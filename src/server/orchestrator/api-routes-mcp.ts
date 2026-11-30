@@ -9,19 +9,32 @@ import {
   applyMcpServerUpdate,
   applyMcpServerRemove,
   startOAuthFlow,
+  startServerOAuthFlow,
   handleOAuthCallback,
+  abandonOAuthFlow,
+  accessTokenForServer,
+  boundOAuthSource,
+  listServerSignIns,
+  tokenDigest,
   listMcpOAuthProviders,
   disconnectMcpOAuth,
   InMemoryOAuthStateStore,
   refreshOAuthTokens,
 } from "./services/index.js";
-import type { McpApplyDeps } from "./services/settings-apply.js";
+import {
+  announceMcpSignInChange,
+  applyMcpServerDisconnect,
+  type McpApplyDeps,
+} from "./services/settings-apply.js";
+import type { McpHttpServerConfig } from "../shared/types/mcp-types.js";
 import {
   isAgentSecretsCapable,
   refreshAgentEnvForAllSessions,
   selectAgentEnvForPush,
   type AccountAgentEnvSource,
 } from "./session-agent-env.js";
+import { isServerOAuthSource, serverOAuthSource } from "./mcp-oauth-providers.js";
+import { WORKER_AUTH_HEADER, tokensMatch } from "../shared/worker-auth.js";
 import { getErrorMessage } from "./validation.js";
 
 export interface McpRoutesDeps {
@@ -29,6 +42,8 @@ export interface McpRoutesDeps {
   runnerRegistry: SessionRunnerRegistry;
   serviceManagers: Map<string, ServiceManager>;
   sseBroadcast: (event: string, data: unknown) => void;
+  /** The secret that only this session's container and the orchestrator hold. */
+  workerTokenFor: (sessionId: string) => string | undefined;
   oauthStateStore?: InMemoryOAuthStateStore;
   oauthRedirectUri?: string;
   oauthFetchImpl?: typeof fetch;
@@ -107,7 +122,7 @@ export async function registerMcpRoutes(
   };
 
   app.get("/api/mcp-servers", async () => {
-    return { servers: listMcpServers(credentialStore) };
+    return { servers: listMcpServers(credentialStore), signIns: listServerSignIns(credentialStore) };
   });
 
   app.post<{ Body: { config?: unknown; secrets?: unknown } }>(
@@ -202,6 +217,11 @@ export async function registerMcpRoutes(
         };
       }
 
+      const source = boundOAuthSource(credentialStore, server);
+      if (server.type === "http" && source && isServerOAuthSource(source)) {
+        return testSignedInServer(runner, server);
+      }
+
       try {
         const first = await runner.proxyMcpTest(server);
         if (!isMcpAuthFailure(first)) return first;
@@ -249,6 +269,40 @@ export async function registerMcpRoutes(
     },
   );
 
+  async function testSignedInServer(
+    runner: McpTestCapableRunner,
+    server: McpHttpServerConfig,
+  ): Promise<unknown> {
+    const request = { credentialStore, serverName: server.name, url: server.url,
+      ...(oauthFetchImpl !== undefined ? { fetchImpl: oauthFetchImpl } : {}) };
+    const before = JSON.stringify(listServerSignIns(credentialStore));
+    const test = async (token: string): Promise<unknown> => {
+      const others = Object.entries(server.headers ?? {})
+        .filter(([name]) => name.trim().toLowerCase() !== "authorization");
+      return runner.proxyMcpTest({
+        ...server,
+        headers: { ...Object.fromEntries(others), Authorization: `Bearer ${token}` },
+      });
+    };
+    try {
+      const token = await accessTokenForServer(request);
+      const first = await test(token);
+      if (!isMcpAuthFailure(first)) return first;
+      const refreshed = await accessTokenForServer({ ...request, rejected: tokenDigest(token) });
+      if (refreshed === token) {
+        return { ok: false, error: "The server rejected the sign-in although its token is new. Reconnect it." };
+      }
+      const retry = await test(refreshed);
+      return isMcpAuthFailure(retry)
+        ? { ok: false, error: "The server rejected the sign-in even after a refresh. Reconnect it." }
+        : retry;
+    } catch (err) {
+      return { ok: false, error: getErrorMessage(err) };
+    } finally {
+      if (JSON.stringify(listServerSignIns(credentialStore)) !== before) announceMcpSignInChange(applyDeps);
+    }
+  }
+
   app.get("/api/mcp-servers/oauth/providers", async () => {
     return {
       providers: listMcpOAuthProviders(credentialStore).map(({ provider, status }) => ({
@@ -293,19 +347,100 @@ export async function registerMcpRoutes(
     },
   );
 
-  app.get<{ Querystring: { code?: string; state?: string; error?: string; error_description?: string } }>(
+  app.post<{ Params: { id: string } }>(
+    "/api/mcp-servers/:id/sign-in",
+    async (request, reply) => {
+      try {
+        return await startServerOAuthFlow({
+          serverName: request.params.id,
+          stateStore: oauthStateStore,
+          redirectUri: deps.oauthRedirectUri ?? deriveCallbackUrl(request.headers),
+          credentialStore,
+          ...(oauthFetchImpl !== undefined ? { fetchImpl: oauthFetchImpl } : {}),
+        });
+      } catch (err) {
+        if (err instanceof ServiceError) {
+          reply.code(err.statusCode);
+          return { error: err.message };
+        }
+        throw err;
+      }
+    },
+  );
+
+  app.delete<{ Params: { id: string } }>(
+    "/api/mcp-servers/:id/sign-in",
+    async (request, reply) => {
+      try {
+        oauthStateStore.cancel(serverOAuthSource(request.params.id));
+        await applyMcpServerDisconnect(applyDeps, request.params.id);
+        return { disconnected: true };
+      } catch (err) {
+        if (err instanceof ServiceError) {
+          reply.code(err.statusCode);
+          return { error: err.message };
+        }
+        throw err;
+      }
+    },
+  );
+
+  // docs/344 — the session's MCP bridge asks for the token of each request. Everything that
+  // decides it is here: the bridge runs where the agent can call this route itself.
+  app.post<{ Params: { sessionId: string }; Body: { server?: unknown; url?: unknown; rejected?: unknown } | null }>(
+    "/api/sessions/:sessionId/mcp/access-token",
+    { config: { containerAccessible: true } },
+    async (request, reply) => {
+      // The answer is a credential, so not being a known container's address is not enough. A
+      // local-mode session has no container, and no bridge that would ask.
+      if (!tokensMatch(deps.workerTokenFor(request.params.sessionId), request.headers[WORKER_AUTH_HEADER])) {
+        reply.code(403);
+        return { error: "This endpoint is for session containers." };
+      }
+      const { server, url, rejected } = request.body ?? {};
+      if (typeof server !== "string" || typeof url !== "string") {
+        reply.code(400);
+        return { error: "server and url are required" };
+      }
+      const before = JSON.stringify(listServerSignIns(credentialStore));
+      try {
+        return {
+          accessToken: await accessTokenForServer({
+            credentialStore,
+            serverName: server,
+            url,
+            ...(typeof rejected === "string" ? { rejected } : {}),
+            ...(oauthFetchImpl !== undefined ? { fetchImpl: oauthFetchImpl } : {}),
+          }),
+        };
+      } catch (err) {
+        if (err instanceof ServiceError) {
+          reply.code(err.statusCode);
+          return { error: err.message };
+        }
+        throw err;
+      } finally {
+        if (JSON.stringify(listServerSignIns(credentialStore)) !== before) announceMcpSignInChange(applyDeps);
+      }
+    },
+  );
+
+  app.get<{ Querystring: {
+    code?: string; state?: string; iss?: string; error?: string; error_description?: string;
+  } }>(
     "/api/mcp-servers/oauth/callback",
     {
       // Permit the provider's redirect; handleOAuthCallback validates one-time state.
       config: { crossOriginNavigation: true },
     },
     async (request, reply) => {
-      const { code, state, error, error_description: errorDescription } = request.query;
+      const { code, state, iss, error, error_description: errorDescription } = request.query;
       if (error) {
         reply.type("text/html");
         return renderClosePopupHtml({
           ok: false,
-          source: state ?? "",
+          // The page that waits knows its own source, not the state.
+          source: (state ? abandonOAuthFlow(oauthStateStore, state) : undefined) ?? "",
           message: errorDescription ?? error,
         });
       }
@@ -317,24 +452,25 @@ export async function registerMcpRoutes(
           message: "Missing code or state parameter",
         });
       }
+      const source = oauthStateStore.sourceOf(state) ?? "";
       try {
         const result = await handleOAuthCallback({
-          input: { code, state },
+          input: { code, state, ...(iss !== undefined ? { iss } : {}) },
           stateStore: oauthStateStore,
           credentialStore,
           fetchImpl: oauthFetchImpl,
         });
-        refreshAgentEnvForAllSessions(serviceManagers);
+        announceMcpSignInChange(applyDeps);
         reply.type("text/html");
         return renderClosePopupHtml({
           ok: true,
           source: result.source,
-          message: `Connected to ${result.provider.label}.`,
+          message: `Connected to ${result.label}.`,
         });
       } catch (err) {
         const message = err instanceof ServiceError ? err.message : getErrorMessage(err);
         reply.code(err instanceof ServiceError ? err.statusCode : 500).type("text/html");
-        return renderClosePopupHtml({ ok: false, source: state, message });
+        return renderClosePopupHtml({ ok: false, source, message });
       }
     },
   );
@@ -374,7 +510,8 @@ function renderClosePopupHtml(opts: { ok: boolean; source: string; message: stri
     ok: opts.ok,
     source: opts.source,
     message: opts.message,
-  });
+    // The message can be the provider's text: `</script>` in it must not end the script.
+  }).replace(/</g, "\\u003c");
   const safeMessage = escapeHtml(opts.message);
   const title = opts.ok ? "Connected" : "Connection failed";
   const color = opts.ok ? "#10b981" : "#ef4444";
@@ -401,6 +538,10 @@ function renderClosePopupHtml(opts: { ok: boolean; source: string; message: stri
       if (window.opener && !window.opener.closed) {
         window.opener.postMessage(${payload}, window.location.origin);
       }
+    } catch (e) {}
+    try {
+      // For a window without an opener, which is how a hand-added server's login page is opened.
+      new BroadcastChannel("shipit-mcp-oauth").postMessage(${payload});
     } catch (e) {}
     setTimeout(function() { window.close(); }, 800);
   </script>

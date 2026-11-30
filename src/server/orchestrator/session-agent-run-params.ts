@@ -13,6 +13,8 @@ import { recordStatusCardSpawn } from "./session-status-spawn-record.js";
 import { codeModeFor } from "./code-mode.js";
 import { autoMemoryFor } from "./claude-memory.js";
 import { recordServiceMcpSpawn, type SessionServiceMcp } from "./service-mcp.js";
+import { mcpSignInKey, recordMcpSignInSpawn } from "./mcp-sign-in-spawn-record.js";
+import { boundOAuthSource } from "./services/mcp-oauth.js";
 import { boundStoredReplay } from "./services/replay.js";
 
 export interface BuildAgentRunParamsDeps {
@@ -60,6 +62,9 @@ export async function buildAgentRunParams(
   const mcpServers = Object.values(deps.credentialStore.getAllMcpServers()).filter(
     (s) => s.enabled,
   );
+  const signedInMcpServers = mcpServers
+    .filter((s) => boundOAuthSource(deps.credentialStore, s) !== undefined)
+    .map((s) => s.name);
   const sessionInfo = deps.sessionManager.get(sessionId);
   // Read, not taken: a spawn that fails before the CLI reports its conversation keeps it
   // for the next spawn. A stored id is always resumed; a replay only starts a conversation.
@@ -98,6 +103,7 @@ export async function buildAgentRunParams(
   // about to start will hold until it is retired.
   recordStatusCardSpawn(sessionId, sessionStatusCard);
   recordServiceMcpSpawn(sessionId, serviceMcpServers);
+  recordMcpSignInSpawn(sessionId, mcpSignInKey(deps.credentialStore));
 
   const userSystemPrompt = await deps.readSystemPrompt(isOps ? "ops" : "standard");
 
@@ -122,6 +128,7 @@ export async function buildAgentRunParams(
     ...(serviceRouting !== undefined ? { serviceRouting } : {}),
     ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
     ...(mcpServers.length > 0 ? { mcpServers } : {}),
+    ...(signedInMcpServers.length > 0 ? { signedInMcpServers } : {}),
     ...(serviceMcpServers.length > 0 ? { serviceMcpServers } : {}),
     ...(serviceMcpCandidates.length > 0 ? { serviceMcpCandidates } : {}),
     ...(sessionStatusCard ? { sessionStatusCard: true } : {}),

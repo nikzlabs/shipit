@@ -2,6 +2,7 @@ import type { AgentProcess } from "../shared/types.js";
 import type { ServiceMcpServer } from "../shared/types/mcp-types.js";
 import type { SessionRunnerInterface } from "./session-runner.js";
 import { forgetStatusCardSpawn, statusCardSpawnValue } from "./session-status-spawn-record.js";
+import { forgetMcpSignInSpawn, mcpSignInSpawnKey } from "./mcp-sign-in-spawn-record.js";
 import { forgetServiceMcpSpawn, serviceMcpSetKey, serviceMcpSpawnKey } from "./service-mcp.js";
 
 // Clearing the slot bypasses displacement handling. Settle before removing its listeners.
@@ -178,6 +179,31 @@ export function releaseResidentOnServiceMcpChange(
   console.log(
     `[spawn-switch] released resident agent for ${runner.sessionId}: `
     + `its MCP servers on Compose services changed in a way a running process cannot take`,
+  );
+  return true;
+}
+
+/**
+ * docs/344-mcp-server-sign-in — the user connected, reconnected or disconnected an MCP
+ * server since this process started. Background work is not ended for it; the turn after
+ * that work compares again.
+ */
+export function releaseResidentOnMcpSignInChange(
+  runner: SessionRunnerInterface | null | undefined,
+  key: string | undefined,
+): boolean {
+  if (!runner || key === undefined) return false;
+  const applied = mcpSignInSpawnKey(runner.sessionId);
+  if (applied === undefined || applied === key) return false;
+  if (runner.backgroundWorkDescriptions.length > 0) return false;
+  const resident = resolveResidentToRetire(runner);
+  if (!resident) return false;
+
+  retire(runner, resident);
+  forgetMcpSignInSpawn(runner.sessionId);
+  console.log(
+    `[spawn-switch] released resident agent for ${runner.sessionId}: `
+    + `an MCP server sign-in changed since it started`,
   );
   return true;
 }

@@ -7,6 +7,7 @@ import { useRepoStore } from "../stores/repo-store.js";
 import { useUiStore } from "../stores/ui-store.js";
 import { usePrStore } from "../stores/pr-store.js";
 import { useSettingsStore } from "../stores/settings-store.js";
+import { useMcpStore } from "../stores/mcp-store.js";
 import { useEgressStore } from "../stores/egress-store.js";
 import { useScheduleStore } from "../stores/schedule-store.js";
 import type { ToastData } from "../components/Toast.js";
@@ -698,6 +699,11 @@ export function useServerEvents(): void {
       void refreshGlobalSettings().catch((err: unknown) => {
         console.error("[settings] refresh after a settings change failed:", err);
       });
+      // Nor is the MCP panel's list. It is loaded only once the panel was opened.
+      if (data.keys?.some((key) => key.startsWith("mcp.")) && useMcpStore.getState().servers.length > 0) {
+        void useMcpStore.getState().fetchServers();
+        void useMcpStore.getState().fetchOAuthProviders();
+      }
       // The allowlist and the containment toggle are not in that payload; the
       // egress store reads them, and only when something is looking at them.
       if (!data.keys?.some((key) => key.startsWith("network."))) return;

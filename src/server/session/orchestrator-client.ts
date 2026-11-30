@@ -69,14 +69,14 @@ export class OrchestratorClient {
     method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE",
     suffix: string,
     body?: unknown,
-    opts?: { timeoutMs?: number; signal?: AbortSignal },
+    opts?: { timeoutMs?: number; signal?: AbortSignal; headers?: Record<string, string> },
   ): Promise<OrchestratorResponse> {
     const payload = body !== undefined && method !== "GET" ? JSON.stringify(body) : undefined;
     const limitMs = opts?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     const failures: string[] = [];
     for (const baseUrl of this.baseUrls) {
       try {
-        return await this.send(method, this.url(baseUrl, suffix), payload, limitMs, opts?.signal);
+        return await this.send(method, this.url(baseUrl, suffix), payload, limitMs, opts?.signal, opts?.headers);
       } catch (err) {
         if (opts?.signal?.aborted) {
           return { ok: false, status: 0, body: { error: "The request was ended, because its caller went away." } };
@@ -111,11 +111,12 @@ export class OrchestratorClient {
     payload: string | undefined,
     limitMs: number,
     signal: AbortSignal | undefined,
+    extraHeaders: Record<string, string> | undefined,
   ): Promise<OrchestratorResponse> {
     return new Promise((resolve, reject) => {
       const u = new URL(url);
       const mod = u.protocol === "https:" ? https : http;
-      const headers: Record<string, string | number> = {};
+      const headers: Record<string, string | number> = { ...extraHeaders };
       if (payload !== undefined) {
         headers["Content-Type"] = "application/json";
         headers["Content-Length"] = Buffer.byteLength(payload);

@@ -45,8 +45,10 @@ import {
   releaseResidentOnPendingRewind,
   releaseResidentOnSpawnChange,
   releaseResidentOnStatusCardChange,
+  releaseResidentOnMcpSignInChange,
   releaseResidentOnServiceMcpChange,
 } from "../resident-spawn-guard.js";
+import { mcpSignInKey } from "../mcp-sign-in-spawn-record.js";
 import { desiredSpawnIdentity, residentRouteNeedsRelease } from "../service-routing.js";
 import { codeModeFor, withCodeMode } from "../code-mode.js";
 import { autoMemoryFor, withAutoMemory } from "../claude-memory.js";
@@ -501,6 +503,7 @@ async function composeAndRunAgentTurn(
   if (useStreaming) {
     releaseResidentOnStatusCardChange(runner, ctx.credentialStore.getSessionStatusCard());
     releaseResidentOnServiceMcpChange(runner, runner?.serviceMcp?.()?.servers ?? null);
+    releaseResidentOnMcpSignInChange(runner, mcpSignInKey(ctx.credentialStore));
   }
   const existingAgent = useStreaming ? (runner?.getAgent() ?? null) : null;
   const currentAgent = existingAgent ?? ctx.agentFactory(agentId);
