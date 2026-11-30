@@ -329,6 +329,8 @@ export const useMcpStore = create<McpState>((set, get) => ({
 }));
 
 const SIGN_IN_CHANNEL = "shipit-mcp-oauth";
+// How long the server keeps a started sign-in.
+const SIGN_IN_LIMIT_MS = 10 * 60 * 1000;
 
 /**
  * Does not watch whether the window is closed: a login page that isolates itself
@@ -341,9 +343,13 @@ function waitForSignIn(
   return new Promise((resolve) => {
     const channel = new BroadcastChannel(SIGN_IN_CHANNEL);
     const finish = (result: { ok: boolean; message?: string }): void => {
+      clearTimeout(limit);
       channel.close();
       resolve(result);
     };
+    const limit = setTimeout(() => {
+      finish({ ok: false, message: "The sign-in was not finished in 10 minutes. Connect again." });
+    }, SIGN_IN_LIMIT_MS);
     channel.onmessage = (ev: MessageEvent<unknown>) => {
       const data = ev.data as { source?: unknown; ok?: unknown; message?: unknown } | null;
       if (data?.source !== source) return;

@@ -186,6 +186,7 @@ export class SessionWorker extends EventEmitter {
     this.registerPresentEndpoints(app);
     registerAgentOpsRoutes(app, {
       createOrchestratorClient: this._createOrchestratorClient,
+      ...(this._workerToken !== undefined ? { workerToken: this._workerToken } : {}),
     });
 
     return app;

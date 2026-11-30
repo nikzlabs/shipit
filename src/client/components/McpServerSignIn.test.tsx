@@ -135,6 +135,18 @@ describe("sign-in on a hand-added MCP server's row (docs/344-mcp-server-sign-in 
     expect((await screen.findByRole("alert")).textContent).toMatch(/Popup was blocked/);
   });
 
+  it("does not wait forever for a window the user closed", async () => {
+    const confirm = await openConfirm();
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(confirm.getByRole("button", { name: "Continue to login.example.net" }));
+      await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect((await screen.findByRole("alert")).textContent).toMatch(/not finished in 10 minutes/);
+  });
+
   it("offers a reconnect when the sign-in has ended, and disconnects", async () => {
     signIns = { tunes: { connected: true, needsReconnect: true, issuer: "https://login.example.net" } };
     render(<McpServerSettings />);

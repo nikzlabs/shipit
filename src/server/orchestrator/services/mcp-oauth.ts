@@ -53,6 +53,7 @@ export interface OAuthFlowState {
 export class InMemoryOAuthStateStore {
   private readonly TTL_MS = 10 * 60 * 1000;
   private readonly store = new Map<string, OAuthFlowState>();
+  private readonly epochs = new Map<string, number>();
 
   put(state: string, value: OAuthFlowState): void {
     this.evictExpired();
@@ -64,6 +65,18 @@ export class InMemoryOAuthStateStore {
     const v = this.store.get(state);
     if (v) this.store.delete(state);
     return v;
+  }
+
+  /** Ends every sign-in for this source that has not stored its tokens yet. */
+  cancel(source: string): void {
+    for (const [state, flow] of this.store) {
+      if (flow.source === source) this.store.delete(state);
+    }
+    this.epochs.set(source, this.epoch(source) + 1);
+  }
+
+  epoch(source: string): number {
+    return this.epochs.get(source) ?? 0;
   }
 
   sourceOf(state: string): string | undefined {
@@ -267,6 +280,11 @@ export async function startServerOAuthFlow(opts: {
   const refusal = serverSignInRefusal(server);
   if (refusal !== null || server.type !== "http") throw new ServiceError(400, refusal ?? "Not an HTTP MCP server");
 
+  // The newest Connect or Disconnect wins, whichever of them finishes last.
+  const source = serverOAuthSource(server.name);
+  opts.stateStore.cancel(source);
+  const epoch = opts.stateStore.epoch(source);
+
   const meta = await discoverOAuthMetadata({
     mcpUrl: server.url,
     trust: "any-server",
@@ -275,7 +293,6 @@ export async function startServerOAuthFlow(opts: {
   if (!meta.issuer) throw new ServiceError(502, "The authorization server names no issuer");
 
   // A client that completed a sign-in is reused; one that did not may be unknown to the server by now.
-  const source = serverOAuthSource(server.name);
   const previous = opts.credentialStore.getMcpOAuthTokens(source);
   let client: RegisteredClient | undefined;
   if (
@@ -305,6 +322,9 @@ export async function startServerOAuthFlow(opts: {
     );
   }
 
+  if (opts.stateStore.epoch(source) !== epoch) {
+    throw new ServiceError(409, `The sign-in to "${server.name}" was replaced by a newer one, or disconnected.`);
+  }
   const started = beginFlow(opts.stateStore, {
     source,
     redirectUri: opts.redirectUri,
@@ -426,9 +446,13 @@ export async function handleOAuthCallback(opts: {
     throw new ServiceError(400, `Unknown OAuth provider for state: ${flow.source}`);
   }
   if (flow.server) requireIssuer(flow.server, opts.input.iss);
+  const epoch = opts.stateStore.epoch(flow.source);
   const requireServer = (): void => {
     const server = flow.server;
     if (!server) return;
+    if (opts.stateStore.epoch(flow.source) !== epoch) {
+      throw new ServiceError(409, `The sign-in to "${server.name}" was replaced by a newer one, or disconnected.`);
+    }
     const current = opts.credentialStore.getMcpServer(server.name);
     if (serverSignInRefusal(current) !== null || current?.type !== "http" || current.url !== server.url) {
       throw new ServiceError(409, `The "${server.name}" MCP server changed during the sign-in. Connect it again.`);

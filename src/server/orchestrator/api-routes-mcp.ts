@@ -33,7 +33,8 @@ import {
   selectAgentEnvForPush,
   type AccountAgentEnvSource,
 } from "./session-agent-env.js";
-import { isServerOAuthSource } from "./mcp-oauth-providers.js";
+import { isServerOAuthSource, serverOAuthSource } from "./mcp-oauth-providers.js";
+import { WORKER_AUTH_HEADER, tokensMatch } from "../shared/worker-auth.js";
 import { getErrorMessage } from "./validation.js";
 
 export interface McpRoutesDeps {
@@ -41,6 +42,8 @@ export interface McpRoutesDeps {
   runnerRegistry: SessionRunnerRegistry;
   serviceManagers: Map<string, ServiceManager>;
   sseBroadcast: (event: string, data: unknown) => void;
+  /** The secret that only this session's container and the orchestrator hold. */
+  workerTokenFor: (sessionId: string) => string | undefined;
   oauthStateStore?: InMemoryOAuthStateStore;
   oauthRedirectUri?: string;
   oauthFetchImpl?: typeof fetch;
@@ -369,6 +372,7 @@ export async function registerMcpRoutes(
     "/api/mcp-servers/:id/sign-in",
     async (request, reply) => {
       try {
+        oauthStateStore.cancel(serverOAuthSource(request.params.id));
         await applyMcpServerDisconnect(applyDeps, request.params.id);
         return { disconnected: true };
       } catch (err) {
@@ -387,8 +391,9 @@ export async function registerMcpRoutes(
     "/api/sessions/:sessionId/mcp/access-token",
     { config: { containerAccessible: true } },
     async (request, reply) => {
-      // A browser always sends one of these; no page has a use for a token.
-      if (request.headers.origin !== undefined || request.headers["sec-fetch-site"] !== undefined) {
+      // The answer is a credential, so not being a known container's address is not enough. A
+      // local-mode session has no container, and no bridge that would ask.
+      if (!tokensMatch(deps.workerTokenFor(request.params.sessionId), request.headers[WORKER_AUTH_HEADER])) {
         reply.code(403);
         return { error: "This endpoint is for session containers." };
       }

@@ -255,6 +255,26 @@ describe("sign-in to a hand-added MCP server (docs/344-mcp-server-sign-in)", () 
       expect(store.getMcpOAuthTokens(SOURCE)).toBeUndefined();
     });
 
+    it("a disconnect or a newer Connect during discovery ends the older one", async () => {
+      const older = start();
+      states.cancel(SOURCE);
+      await expect(older).rejects.toThrow(/replaced by a newer one, or disconnected/);
+
+      const first = start();
+      const second = start();
+      await expect(first).rejects.toThrow(/replaced/);
+      await finish(fake.approve((await second).authorizeUrl));
+      expect(fake.validAccessToken(tokens().accessToken)).toBe(true);
+    });
+
+    it("a disconnect during the code exchange stays a disconnect", async () => {
+      const callback = fake.approve((await start()).authorizeUrl);
+      const finishing = finish(callback);
+      states.cancel(SOURCE);
+      await expect(finishing).rejects.toThrow(/replaced by a newer one, or disconnected/);
+      expect(store.getMcpOAuthTokens(SOURCE)).toBeUndefined();
+    });
+
     it("the agent's process is replaced for a connect and a disconnect, not for a refresh", async () => {
       const none = mcpSignInKey(store);
       await connect();

@@ -346,6 +346,7 @@ export async function registerApiRoutes(
     runnerRegistry: deps.runnerRegistry,
     serviceManagers: deps.serviceManagers ?? new Map<string, ServiceManager>(),
     sseBroadcast: deps.sseBroadcast,
+    workerTokenFor: (sessionId) => deps.containerManager?.get(sessionId)?.workerToken,
     ...(deps.mcpOAuthFetchImpl !== undefined
       ? { oauthFetchImpl: deps.mcpOAuthFetchImpl }
       : {}),

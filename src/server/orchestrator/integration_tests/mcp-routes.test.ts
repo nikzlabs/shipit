@@ -383,6 +383,7 @@ describe("MCP route OAuth refresh retry", () => {
       runnerRegistry: runnerRegistry as never,
       serviceManagers: new Map(),
       sseBroadcast: () => {},
+      workerTokenFor: () => undefined,
       oauthFetchImpl: fetchImpl,
     });
 

@@ -42,11 +42,11 @@ each boundary stops:
 | **A login page the user does not expect** | The prompt names the host before anything opens. The authorize URL must be https, so it cannot be a script. |
 | **The login page navigates ShipIt's tab** | The popup has no `opener`. The callback reports over a `BroadcastChannel`, which also works for a login page that isolates itself. |
 | **The provider's text runs in the callback page** | The message is escaped for HTML and for the script. |
-| **A token reaches a wrong host** | The refresh token never leaves the orchestrator, and goes only to the stored token endpoint. The access token is given for one server name **and** URL that the caller will send to, checked against the configured URL and the URL the user signed in for. A long-lived bridge that still holds an old URL gets nothing. Redirects keep it within the origin. |
+| **A token reaches a wrong host** | The refresh token never leaves the orchestrator, and goes only to the stored token endpoint. The access token is given for one server name **and** URL that the caller will send to, checked against the configured URL and the URL the user signed in for. The caller must hold the session container's worker token, which the worker adds; an address that is not a known container is not proof. A long-lived bridge that still holds an old URL gets nothing. Redirects keep it within the origin. |
 | **A server that borrows another connection's `$platform:` reference** | Hand-added tokens are not in the session's environment at all. A provider's token is bridged only for the provider's own URL. |
-| **A stale flow** | State is single-use with a 10-minute life. The server's URL is checked before the code exchange and again after it. |
+| **A stale flow** | State is single-use with a 10-minute life. The server's URL is checked before the code exchange and again after it. A new Connect or a Disconnect ends every sign-in that has not stored its tokens. |
 
-What it does not stop: code in a session can ask the token route for a server the
+What it does not stop: code in a session can ask the worker for the token of a server the
 session has, and then holds an access token. MCP credentials are reachable inside
 the session today, and guard against accident there; other sessions and other
 hosts are kept out by the container guard and the egress allowlist. A server on a
