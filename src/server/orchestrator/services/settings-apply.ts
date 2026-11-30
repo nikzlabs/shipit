@@ -29,6 +29,7 @@ import type { ServiceManager } from "../service-manager.js";
 import type { SessionRunnerRegistry } from "../session-runner.js";
 import { refreshAgentEnvForAllSessions } from "../session-agent-env.js";
 import { getErrorMessage } from "../validation.js";
+import { disconnectServer } from "./mcp-oauth.js";
 import {
   addMcpServer,
   removeMcpServer,
@@ -803,5 +804,21 @@ export async function applyMcpServerRemove(
     );
     refreshAfterMcpWrite(deps);
     return { value, outcome };
+  });
+}
+
+/**
+ * docs/344-mcp-server-sign-in — a finished, ended or lost sign-in. Not a write of the
+ * server's configuration, but the same list shows it and the same sessions hold it.
+ */
+export function announceMcpSignInChange(deps: Pick<McpApplyDeps, "serviceManagers" | "sseBroadcast">): void {
+  refreshAgentEnvForAllSessions(deps.serviceManagers);
+  broadcastSettingsChanged(deps, ["mcp.servers"]);
+}
+
+export async function applyMcpServerDisconnect(deps: McpApplyDeps, id: string): Promise<void> {
+  await withConflictDomains([mcpServerDomain(id)], () => {
+    disconnectServer(deps.credentialStore, id);
+    announceMcpSignInChange(deps);
   });
 }

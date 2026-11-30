@@ -124,6 +124,7 @@ is. Nobody says "rewind" or "Tailscale" until after they have learned to.
 | "connect Notion", "let it read our Sentry", "add my own tools" | [plugins-and-skills.md](plugins-and-skills.md) — MCP servers |
 | "give the agent our service's MCP tools", "the plugin's MCP tools are missing" | [plugins-and-skills.md](plugins-and-skills.md) — MCP servers on a project's services |
 | "deploy to my server", "ssh into the box", "run this on production", "give it access to my VPS" | [settings-and-accounts.md](settings-and-accounts.md) — SSH hosts, and `/shipit-docs/ssh.md` for using one |
+| "sign in to this MCP server", "the MCP server asks me to log in" | [plugins-and-skills.md](plugins-and-skills.md) — sign in to an HTTP server on its row |
 | "it can't see my Notion pages any more" | [plugins-and-skills.md](plugins-and-skills.md) — reconnect an expired MCP connection |
 | "connect my Claude account", "sign in to ChatGPT", "where do I put my provider key" | [settings-and-accounts.md](settings-and-accounts.md) — connecting a provider |
 | "I've run out", "how much have I got left", "what's my limit", "it says quota" | [settings-and-accounts.md](settings-and-accounts.md) — usage and subscription limits; [troubleshooting.md](troubleshooting.md) for a turn that failed on it |

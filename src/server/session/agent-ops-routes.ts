@@ -67,6 +67,12 @@ export function registerAgentOpsRoutes(
     async (request, reply) => relay("POST", "/voice-note", request.body ?? {}, reply),
   );
 
+  // docs/344-mcp-server-sign-in — asked by `mcp-oauth-bridge.ts` for each request it sends.
+  app.post<{ Body: { server?: string; url?: string; rejected?: string } }>(
+    "/agent-ops/mcp/access-token",
+    async (request, reply) => relay("POST", "/mcp/access-token", request.body ?? {}, reply, { timeoutMs: 45_000 }),
+  );
+
   app.post<{ Body: { title?: string; body?: string } }>(
     "/agent-ops/bug/report",
     async (request, reply) => relay("POST", "/bug-report", request.body ?? {}, reply),

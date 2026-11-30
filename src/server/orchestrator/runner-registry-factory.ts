@@ -79,6 +79,7 @@ import { goalAgentFor, refreshAgentGoalAfterTurn } from "./services/agent-goal.j
 import { residentRouteNeedsRelease} from "./service-routing.js";
 import type { GenerateText } from "./non-turn-model.js";
 import { sessionStatusTurnContext } from "./services/session-status.js";
+import { mcpSignInKey } from "./mcp-sign-in-spawn-record.js";
 import { denyAbandonedPermissionCards } from "./permission-cards.js";
 
 export interface RunnerRegistryDeps {
@@ -488,6 +489,7 @@ export function createRunnerRegistry(
             },
           ),
         statusCardEnabled: () => credentialStore?.getSessionStatusCard() ?? false,
+        ...(credentialStore ? { mcpSignInKey: () => mcpSignInKey(credentialStore) } : {}),
         codeModeFor: (agentId) => codeModeFor(agentId, credentialStore),
         autoMemoryFor: (agentId) => autoMemoryFor(agentId, credentialStore),
         sessionStatusContext: (sessionId) =>

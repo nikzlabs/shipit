@@ -79,7 +79,7 @@ describe("Integration: /api/mcp-servers routes (docs/088)", () => {
   it("GET /api/mcp-servers returns an empty list initially", async () => {
     const res = await app.inject({ method: "GET", url: "/api/mcp-servers" });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ servers: [] });
+    expect(res.json()).toEqual({ servers: [], signIns: {} });
   });
 
   it("GET /api/mcp-servers returns configs sorted by name", async () => {

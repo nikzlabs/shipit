@@ -93,6 +93,13 @@ same name.
 > into the *agent's* MCP servers via the `$platform:<id>` placeholder (resolved
 > from the `MCP_PLATFORM_<ID>` env var). That is the user wiring an MCP server
 > into their own agent — distinct from compose-service secret resolution.
+>
+> **A hand-added HTTP server that the user signed in to** has no placeholder and
+> no environment variable. ShipIt starts a small bridge as that MCP server, and
+> the bridge puts a current access token on each request, for that server's URL
+> only. A one-click provider's server runs through the same bridge, so a token
+> that expires while you work is replaced. There is nothing for you to refresh;
+> if a tool says that the sign-in has ended, the user presses **Reconnect**.
 
 ### Field reference
 

@@ -650,6 +650,8 @@ export interface SystemTurnDeps {
   steerInputs?: () => { liveSteering: boolean; steeringCapable: boolean };
   /** docs/303 req 21 — with the setting off, the freshness mark and the nudge do not run. */
   statusCardEnabled?: () => boolean;
+  /** docs/344 — the MCP sign-ins a process must have to be reused for this turn. */
+  mcpSignInKey?: () => string;
   /** docs/341-code-mode-setting req 6 — the value a resident must have been spawned with. */
   codeModeFor?: (agentId: AgentId) => boolean | undefined;
   /** The Claude Code memory value a resident must have been spawned with. */

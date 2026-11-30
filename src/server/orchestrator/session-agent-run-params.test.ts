@@ -5,7 +5,8 @@ import {
   forgetStatusCardSpawn,
   statusCardSpawnValue,
 } from "./session-status-spawn-record.js";
-import type { AgentId, McpServerConfig, SessionInfo } from "../shared/types.js";
+import { forgetMcpSignInSpawn, mcpSignInSpawnKey } from "./mcp-sign-in-spawn-record.js";
+import type { AgentId, McpServerConfig, OAuthTokens, SessionInfo } from "../shared/types.js";
 import {
   forgetServiceMcpSpawn,
   serviceMcpSetKey,
@@ -41,6 +42,7 @@ function setup(
     agentSessionId?: string;
     compact?: boolean;
     claudeMemory?: boolean;
+    mcpOAuth?: Record<string, OAuthTokens>;
   } = {},
 ) {
   const captured: PrepareRunParamsInput[] = [];
@@ -52,6 +54,7 @@ function setup(
     credentialStore: {
       getAgentSystemInstructionsEnabled: () => opts.agentInstructions === true,
       getAllMcpServers: () => opts.accountMcp ?? {},
+      getMcpOAuthTokens: (source: string) => opts.mcpOAuth?.[source],
       getAutoCreatePr: () => true,
       getSessionStatusCard: () => opts.sessionStatusCard === true,
       getDeclaredSetting: (key: string) => (key === "advanced.claudeMemory" ? opts.claudeMemory ?? true : undefined),
@@ -215,6 +218,25 @@ describe("buildAgentRunParams — docs/327 MCP servers on Compose services", () 
     expect(params.serviceMcpCandidates).toEqual(["verseshot", "requirements"]);
     expect(params.mcpServers?.map((s) => s.name)).toEqual(["linear"]);
     expect(serviceMcpSpawnKey("s1")).toBe(serviceMcpSetKey([verseshot]));
+  });
+
+  it("names the signed-in servers, and records the sign-ins the process starts with (docs/344)", async () => {
+    forgetMcpSignInSpawn("s1");
+    const { run } = setup(makeSession(), undefined, undefined, {
+      accountMcp: { linear: account("linear"), tunes: account("tunes") },
+      mcpOAuth: {
+        server_tunes: {
+          accessToken: "at-secret", connectedAt: "t1",
+          server: { url: "https://tunes.example/mcp", issuer: "i", resource: "r", redirectUri: "c" },
+        },
+      },
+    });
+
+    const params = await run();
+
+    expect(params.signedInMcpServers).toEqual(["tunes"]);
+    expect(JSON.stringify(params)).not.toContain("at-secret");
+    expect(mcpSignInSpawnKey("s1")).toBe(JSON.stringify([["tunes", "t1"]]));
   });
 
   it("records an empty set for a session that declares none", async () => {

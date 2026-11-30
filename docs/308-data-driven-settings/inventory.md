@@ -216,6 +216,7 @@ it — one of which a real setting later did need:**
 | `mcp.servers[].url` | integrations | text | panel | derived | repeated by its panel |
 | `mcp.servers[].env` | integrations | secretBag | panel | configured? | repeated by its panel |
 | `mcp.servers[].headers` | integrations | secretBag | panel | configured? | repeated by its panel |
+| `mcp.servers[].connection` | integrations | text | panel | configured? | repeated by its panel |
 | `mcp.oauthProvider` | integrations | text | panel | configured? | repeated by its panel |
 | `integrations.github.connection` | integrations | text | own route `POST /api/github/token` (write-only) | configured? | `github-connection` component |
 | `integrations.sshHosts` | integrations | collection | panel | derived | **panel** |

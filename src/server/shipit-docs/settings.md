@@ -341,13 +341,18 @@ EOF
 - **Each argument is one word.** The panel edits arguments as one
   space-separated line, so an argument with whitespace in it, or an empty one,
   is refused: it would change the first time the user saves the server.
+- **A server that asks for OAuth** takes its `url` and no `headers`. After Apply
+  the user presses **Connect** on its row; `mcp.servers[].connection` then reads
+  `configured`. Do not name an `Authorization` header for it, because a server
+  with one offers no sign-in.
 - The name is lowercase letters and digits, starting with a letter. A name that
   is taken, a command with shell metacharacters, a URL that is not http(s), and
   an eleventh enabled server are refused before any card exists.
 
 `shipit settings propose mcp.servers --remove NAME --reason "..."` deletes one.
 The card shows the server's fields going, the secret-bearing ones only as
-*configured → not configured*: its stored secret values go with it. A server that
+*configured → not configured*: its stored secret values and its sign-in go with
+it. A server that
 a connected provider manages (the one-click connections at the top of the panel)
 is refused. Disconnecting the provider is what releases it, and that is the
 user's act.

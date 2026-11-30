@@ -145,9 +145,10 @@ export class AgentController {
       if (!agentId || !request.body.params) {
         return reply.code(400).send({ error: "agentId and params are required" });
       }
-      const params = this.deps.mcpConfig.withServiceMcpServers(request.body.params);
+      const signedIn = this.deps.mcpConfig.withSignedInMcpServers(request.body.params);
+      const params = this.deps.mcpConfig.withServiceMcpServers(signedIn);
       // Unchanged params mean the proxy bundle is missing and the agent got no entry.
-      this.liveServiceMcp = params === request.body.params ? [] : (params.serviceMcpServers ?? []);
+      this.liveServiceMcp = params === signedIn ? [] : (params.serviceMcpServers ?? []);
       adoptModelList(request.body.modelList);
 
       let startSettled!: () => void;

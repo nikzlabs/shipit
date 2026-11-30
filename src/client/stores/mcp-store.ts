@@ -16,6 +16,7 @@ import type {
   McpServerState,
   McpTestResult,
   McpOAuthStatus,
+  McpServerSignIn,
 } from "../../server/shared/types.js";
 
 export interface McpOAuthProviderInfo {
@@ -55,6 +56,13 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return res.json() as Promise<T>;
 }
 
+/** What the user confirms before the login page of a server they added opens. */
+export interface McpSignInRequest {
+  authorizeUrl: string;
+  source: string;
+  prompt: { serverHost: string; loginHost: string; tokenHost: string; scopes: string[] };
+}
+
 export interface McpServerStatusEntry {
   state: McpServerState;
   reason?: string;
@@ -62,6 +70,9 @@ export interface McpServerStatusEntry {
 
 interface McpState {
   servers: McpServerConfig[];
+
+  /** By server name; a server that is not signed in to has no entry. */
+  signIns: Record<string, McpServerSignIn>;
 
   statuses: Record<string, McpServerStatusEntry>;
   loading: boolean;
@@ -98,10 +109,22 @@ interface McpState {
   startOAuthFlow: (source: string) => Promise<{ ok: boolean; message?: string }>;
 
   disconnectOAuth: (source: string) => Promise<void>;
+
+  requestSignIn: (name: string) => Promise<McpSignInRequest>;
+
+  /** Must run in the click: the browser blocks a window that no click opened. */
+  completeSignIn: (
+    name: string,
+    request: McpSignInRequest,
+    cancelled: AbortSignal,
+  ) => Promise<{ ok: boolean; message?: string }>;
+
+  disconnectServer: (name: string) => Promise<void>;
 }
 
 export const useMcpStore = create<McpState>((set, get) => ({
   servers: [],
+  signIns: {},
   statuses: {},
   loading: false,
   error: null,
@@ -112,11 +135,11 @@ export const useMcpStore = create<McpState>((set, get) => ({
   fetchServers: async () => {
     set({ loading: true, error: null });
     try {
-      const { servers } = await request<{ servers: McpServerConfig[] }>(
-        "GET",
-        "/api/mcp-servers",
-      );
-      set({ servers, loading: false });
+      const { servers, signIns } = await request<{
+        servers: McpServerConfig[];
+        signIns?: Record<string, McpServerSignIn>;
+      }>("GET", "/api/mcp-servers");
+      set({ servers, signIns: signIns ?? {}, loading: false });
     } catch (err) {
       set({ loading: false, error: err instanceof Error ? err.message : String(err) });
     }
@@ -152,6 +175,8 @@ export const useMcpStore = create<McpState>((set, get) => ({
           .concat(server)
           .sort((a, b) => a.name.localeCompare(b.name)),
       }));
+      // An edit can end a sign-in, and a rename moves it.
+      if (get().signIns[id]) await get().fetchServers();
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       set({ error: message });
@@ -164,10 +189,13 @@ export const useMcpStore = create<McpState>((set, get) => ({
     try {
       await request("DELETE", `/api/mcp-servers/${encodeURIComponent(id)}`);
       set((s) => {
-        const statuses = Object.fromEntries(
-          Object.entries(s.statuses).filter(([name]) => name !== id),
-        );
-        return { servers: s.servers.filter((srv) => srv.name !== id), statuses };
+        const without = <T>(record: Record<string, T>): Record<string, T> =>
+          Object.fromEntries(Object.entries(record).filter(([name]) => name !== id));
+        return {
+          servers: s.servers.filter((srv) => srv.name !== id),
+          statuses: without(s.statuses),
+          signIns: without(s.signIns),
+        };
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -205,6 +233,7 @@ export const useMcpStore = create<McpState>((set, get) => ({
   reset: () =>
     set({
       servers: [],
+      signIns: {},
       statuses: {},
       loading: false,
       error: null,
@@ -274,7 +303,58 @@ export const useMcpStore = create<McpState>((set, get) => ({
       throw err;
     }
   },
+
+  requestSignIn: (name) =>
+    request<McpSignInRequest>("POST", `/api/mcp-servers/${encodeURIComponent(name)}/sign-in`),
+
+  completeSignIn: async (name, signIn, cancelled) => {
+    const popup = window.open("about:blank", `shipit-mcp-sign-in-${name}`, "width=520,height=720,popup=yes");
+    if (!popup) return { ok: false, message: "Popup was blocked. Allow popups for ShipIt and try again." };
+    const result = waitForSignIn(signIn.source, cancelled);
+    // The login page is a site ShipIt does not know: it must not be able to navigate ShipIt's tab.
+    popup.opener = null;
+    popup.location.href = signIn.authorizeUrl;
+    const outcome = await result;
+    popup.close();
+    if (outcome.ok) get().clearStatus(name);
+    await get().fetchServers();
+    return outcome;
+  },
+
+  disconnectServer: async (name) => {
+    await request("DELETE", `/api/mcp-servers/${encodeURIComponent(name)}/sign-in`);
+    get().clearStatus(name);
+    await get().fetchServers();
+  },
 }));
+
+const SIGN_IN_CHANNEL = "shipit-mcp-oauth";
+
+/**
+ * Does not watch whether the window is closed: a login page that isolates itself
+ * (`Cross-Origin-Opener-Policy`) reads as closed while the user signs in to it.
+ */
+function waitForSignIn(
+  source: string,
+  cancelled: AbortSignal,
+): Promise<{ ok: boolean; message?: string }> {
+  return new Promise((resolve) => {
+    const channel = new BroadcastChannel(SIGN_IN_CHANNEL);
+    const finish = (result: { ok: boolean; message?: string }): void => {
+      channel.close();
+      resolve(result);
+    };
+    channel.onmessage = (ev: MessageEvent<unknown>) => {
+      const data = ev.data as { source?: unknown; ok?: unknown; message?: unknown } | null;
+      if (data?.source !== source) return;
+      finish({
+        ok: data.ok === true,
+        ...(typeof data.message === "string" ? { message: data.message } : {}),
+      });
+    };
+    cancelled.addEventListener("abort", () => finish({ ok: false }), { once: true });
+  });
+}
 
 function waitForOAuthCallback(
   source: string,

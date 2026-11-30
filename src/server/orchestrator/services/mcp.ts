@@ -4,6 +4,7 @@ import type {
   McpStdioServerConfig,
   McpHttpServerConfig,
 } from "../../shared/types/mcp-types.js";
+import { serverOAuthSource } from "../mcp-oauth-providers.js";
 import { secretKeysReferencedIn } from "../../shared/mcp-placeholders.js";
 import { ServiceError } from "./types.js";
 
@@ -148,6 +149,7 @@ export function addMcpServer(
       `Cannot enable more than ${MAX_ENABLED_MCP_SERVERS} MCP servers at once`,
     );
   }
+  credentialStore.deleteMcpOAuthTokens(serverOAuthSource(config.name));
   credentialStore.setMcpServer(config.name, config);
   for (const [k, v] of Object.entries(secrets)) {
     credentialStore.setMcpSecret(k, v);
@@ -248,6 +250,30 @@ function reconcileSecrets(
   return { keep, cleared };
 }
 
+export function authorizationHeaderOf(server: McpServerConfig): string | undefined {
+  if (server.type !== "http") return undefined;
+  return Object.entries(server.headers ?? {})
+    .find(([name]) => name.trim().toLowerCase() === "authorization")?.[1];
+}
+
+/**
+ * docs/344-mcp-server-sign-in req 6. A sign-in is for one URL: it follows a rename, and ends
+ * when the URL changes or the user gives the server an Authorization header instead.
+ */
+function reconcileSignIn(credentialStore: CredentialStore, oldName: string, config: McpServerConfig): void {
+  const oldSource = serverOAuthSource(oldName);
+  const newSource = serverOAuthSource(config.name);
+  const tokens = credentialStore.getMcpOAuthTokens(oldSource);
+  if (oldSource !== newSource) credentialStore.deleteMcpOAuthTokens(newSource);
+  const keep = tokens?.server !== undefined
+    && config.type === "http"
+    && config.url === tokens.server.url
+    && authorizationHeaderOf(config) === undefined;
+  if (keep && oldSource === newSource) return;
+  credentialStore.deleteMcpOAuthTokens(oldSource);
+  if (keep) credentialStore.setMcpOAuthTokens(newSource, tokens);
+}
+
 /** Push clearedSecretKeys to the worker as empty strings to remove stale environment values. */
 export function updateMcpServer(
   credentialStore: CredentialStore,
@@ -275,6 +301,7 @@ export function updateMcpServer(
   }
 
   const { keep, cleared } = reconcileSecrets(credentialStore, id, config, secrets);
+  reconcileSignIn(credentialStore, id, config);
   if (isRename) credentialStore.deleteMcpServer(id);
   for (const key of cleared) {
     credentialStore.deleteMcpSecret(key);
@@ -326,6 +353,8 @@ export function removeMcpServer(
   const clearedSecretKeys = Object.keys(credentialStore.getAllAgentEnv()).filter((k) =>
     k.startsWith(prefix),
   );
+  // First: a failed write then leaves a server to sign in to again, not tokens without a server.
+  credentialStore.deleteMcpOAuthTokens(serverOAuthSource(id));
   credentialStore.deleteMcpServer(id);
   credentialStore.deleteMcpSecretsForServer(id);
   return { clearedSecretKeys };

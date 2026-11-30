@@ -2,22 +2,34 @@ import crypto from "node:crypto";
 import type { CredentialStore } from "../credential-store.js";
 import type {
   McpOAuthProviderConfig,
+  McpOAuthTokenAuthMethod,
+  McpServerConfig,
+  McpServerGrantBinding,
+  McpServerSignIn,
   OAuthTokens,
   McpOAuthStatus,
 } from "../../shared/types/mcp-types.js";
 import {
   MCP_OAUTH_PROVIDERS,
   getMcpOAuthProvider,
+  serverOAuthSource,
 } from "../mcp-oauth-providers.js";
 import { ServiceError } from "./types.js";
 import { getErrorMessage } from "../../shared/utils.js";
 import {
+  chooseTokenAuthMethod,
   discoverOAuthMetadata,
   type DiscoveredOAuthMetadata,
 } from "./mcp-oauth-discovery.js";
+import { oauthFetch, readJsonObject, readOAuthError } from "./mcp-oauth-net.js";
+import { authorizationHeaderOf } from "./mcp.js";
 
 // Bound token and registration requests so they cannot hold agent startup indefinitely.
 const OAUTH_FETCH_TIMEOUT_MS = 7_000;
+
+// Longer: a server that rotates has used up the old refresh token once it has answered, so an
+// answer ShipIt did not wait for ends the sign-in. Turn preparation has its own, shorter, limit.
+const OAUTH_REFRESH_TIMEOUT_MS = 30_000;
 
 function oauthFetchSignal(): AbortSignal {
   return AbortSignal.timeout(OAUTH_FETCH_TIMEOUT_MS);
@@ -32,6 +44,9 @@ export interface OAuthFlowState {
   /** Preserve discovered endpoints for the callback instead of resolving them again. */
   authorizationEndpoint: string;
   tokenEndpoint: string;
+  tokenAuthMethod?: McpOAuthTokenAuthMethod;
+  /** Set for a hand-added server (docs/344). */
+  server?: McpServerGrantBinding & { name: string; issInCallback: boolean };
   createdAt: number;
 }
 
@@ -49,6 +64,11 @@ export class InMemoryOAuthStateStore {
     const v = this.store.get(state);
     if (v) this.store.delete(state);
     return v;
+  }
+
+  sourceOf(state: string): string | undefined {
+    this.evictExpired();
+    return this.store.get(state)?.source;
   }
 
   size(): number {
@@ -92,11 +112,27 @@ export interface StartOAuthFlowResult {
 export interface OAuthCallbackInput {
   state: string;
   code: string;
+  /** RFC 9207. */
+  iss?: string;
 }
 
 export interface OAuthCallbackResult {
   source: string;
-  provider: McpOAuthProviderConfig;
+  label: string;
+}
+
+/** What the user confirms before ShipIt opens the login page of a server they added. */
+export interface ServerSignInPrompt {
+  serverHost: string;
+  loginHost: string;
+  /** Where the code and the refresh token go; shown when it is not the login host. */
+  tokenHost: string;
+  scopes: string[];
+}
+
+export interface StartServerOAuthFlowResult extends StartOAuthFlowResult {
+  source: string;
+  prompt: ServerSignInPrompt;
 }
 
 export async function startOAuthFlow(opts: {
@@ -149,7 +185,8 @@ export async function startOAuthFlow(opts: {
       const registered = await registerOAuthClient({
         registrationEndpoint,
         redirectUri: opts.redirectUri,
-        provider,
+        label: provider.label,
+        ...(provider.clientIdEnv !== undefined ? { clientIdEnv: provider.clientIdEnv } : {}),
         ...(fetchImpl !== undefined ? { fetchImpl } : {}),
       });
       opts.credentialStore.setMcpOAuthClient(provider.id, {
@@ -173,57 +210,158 @@ export async function startOAuthFlow(opts: {
     );
   }
 
-  const codeVerifier = generateCodeVerifier();
-  const codeChallenge = deriveCodeChallenge(codeVerifier);
-  const state = generateState();
-
-  opts.stateStore.put(state, {
+  return beginFlow(opts.stateStore, {
     source: provider.id,
-    codeVerifier,
     redirectUri: opts.redirectUri,
     clientId,
     ...(clientSecret !== undefined ? { clientSecret } : {}),
     authorizationEndpoint,
     tokenEndpoint,
-    createdAt: Date.now(),
-  });
+  }, provider.scopes);
+}
 
-  const authorizeUrl = new URL(authorizationEndpoint);
+/** Puts the flow's state and builds its authorize URL. */
+function beginFlow(
+  stateStore: InMemoryOAuthStateStore,
+  flow: Omit<OAuthFlowState, "codeVerifier" | "createdAt">,
+  scopes: readonly string[],
+): StartOAuthFlowResult {
+  const codeVerifier = generateCodeVerifier();
+  const state = generateState();
+  stateStore.put(state, { ...flow, codeVerifier, createdAt: Date.now() });
+
+  const authorizeUrl = new URL(flow.authorizationEndpoint);
   authorizeUrl.searchParams.set("response_type", "code");
-  authorizeUrl.searchParams.set("client_id", clientId);
-  authorizeUrl.searchParams.set("redirect_uri", opts.redirectUri);
+  authorizeUrl.searchParams.set("client_id", flow.clientId);
+  authorizeUrl.searchParams.set("redirect_uri", flow.redirectUri);
   authorizeUrl.searchParams.set("state", state);
-  authorizeUrl.searchParams.set("code_challenge", codeChallenge);
+  authorizeUrl.searchParams.set("code_challenge", deriveCodeChallenge(codeVerifier));
   authorizeUrl.searchParams.set("code_challenge_method", "S256");
-  if (provider.scopes.length > 0) {
-    authorizeUrl.searchParams.set("scope", provider.scopes.join(" "));
+  if (flow.server) authorizeUrl.searchParams.set("resource", flow.server.resource);
+  if (scopes.length > 0) authorizeUrl.searchParams.set("scope", scopes.join(" "));
+  return { authorizeUrl: authorizeUrl.toString(), state };
+}
+
+/** Why this server cannot be signed in to, or null. */
+export function serverSignInRefusal(server: McpServerConfig | undefined): string | null {
+  if (server?.type !== "http") return "Only an HTTP MCP server can be signed in to";
+  if (authorizationHeaderOf(server) !== undefined) {
+    return "This server has an Authorization header. Remove it to sign in instead.";
+  }
+  return null;
+}
+
+/**
+ * docs/344-mcp-server-sign-in — the sign-in for a server the user added, with
+ * everything taken from what the server advertises.
+ */
+export async function startServerOAuthFlow(opts: {
+  serverName: string;
+  stateStore: InMemoryOAuthStateStore;
+  redirectUri: string;
+  credentialStore: CredentialStore;
+  fetchImpl?: typeof fetch;
+}): Promise<StartServerOAuthFlowResult> {
+  const server = opts.credentialStore.getMcpServer(opts.serverName);
+  if (!server) throw new ServiceError(404, `MCP server "${opts.serverName}" not found`);
+  const refusal = serverSignInRefusal(server);
+  if (refusal !== null || server.type !== "http") throw new ServiceError(400, refusal ?? "Not an HTTP MCP server");
+
+  const meta = await discoverOAuthMetadata({
+    mcpUrl: server.url,
+    trust: "any-server",
+    ...(opts.fetchImpl !== undefined ? { fetchImpl: opts.fetchImpl } : {}),
+  });
+  if (!meta.issuer) throw new ServiceError(502, "The authorization server names no issuer");
+
+  // A client that completed a sign-in is reused; one that did not may be unknown to the server by now.
+  const source = serverOAuthSource(server.name);
+  const previous = opts.credentialStore.getMcpOAuthTokens(source);
+  let client: RegisteredClient | undefined;
+  if (
+    previous?.clientId
+    && previous.server?.issuer === meta.issuer
+    && previous.server.redirectUri === opts.redirectUri
+  ) {
+    client = {
+      clientId: previous.clientId,
+      ...(previous.clientSecret !== undefined ? { clientSecret: previous.clientSecret } : {}),
+      ...(previous.tokenAuthMethod !== undefined ? { tokenAuthMethod: previous.tokenAuthMethod } : {}),
+    };
+  } else if (meta.registrationEndpoint) {
+    client = await registerOAuthClient({
+      registrationEndpoint: meta.registrationEndpoint,
+      redirectUri: opts.redirectUri,
+      label: server.name,
+      tokenAuthMethod: chooseTokenAuthMethod(meta.tokenAuthMethods),
+      scopes: meta.scopes,
+      ...(opts.fetchImpl !== undefined ? { fetchImpl: opts.fetchImpl } : {}),
+    });
+  }
+  if (!client) {
+    throw new ServiceError(
+      502,
+      "This server's sign-in has no dynamic client registration, so ShipIt has no client to sign in with",
+    );
   }
 
-  return { authorizeUrl: authorizeUrl.toString(), state };
+  const started = beginFlow(opts.stateStore, {
+    source,
+    redirectUri: opts.redirectUri,
+    clientId: client.clientId,
+    ...(client.clientSecret !== undefined ? { clientSecret: client.clientSecret } : {}),
+    ...(client.tokenAuthMethod !== undefined ? { tokenAuthMethod: client.tokenAuthMethod } : {}),
+    authorizationEndpoint: meta.authorizationEndpoint,
+    tokenEndpoint: meta.tokenEndpoint,
+    server: {
+      name: server.name,
+      url: server.url,
+      issuer: meta.issuer,
+      resource: meta.resource,
+      redirectUri: opts.redirectUri,
+      issInCallback: meta.issInCallback,
+    },
+  }, meta.scopes);
+  return {
+    ...started,
+    source,
+    prompt: {
+      serverHost: new URL(server.url).host,
+      loginHost: new URL(meta.authorizationEndpoint).host,
+      tokenHost: new URL(meta.tokenEndpoint).host,
+      scopes: meta.scopes,
+    },
+  };
+}
+
+export interface RegisteredClient {
+  clientId: string;
+  clientSecret?: string;
+  tokenAuthMethod?: McpOAuthTokenAuthMethod;
 }
 
 /** Use the same redirect URI for registration, authorization, and token exchange. */
 export async function registerOAuthClient(opts: {
   registrationEndpoint: string;
   redirectUri: string;
-  provider: McpOAuthProviderConfig;
+  label: string;
+  clientIdEnv?: string;
+  tokenAuthMethod?: McpOAuthTokenAuthMethod;
+  scopes?: readonly string[];
   fetchImpl?: typeof fetch;
-}): Promise<{
-  clientId: string;
-  clientSecret?: string;
-  registrationClientUri?: string;
-  clientIdIssuedAt?: number;
-}> {
+}): Promise<RegisteredClient> {
+  const requested = opts.tokenAuthMethod ?? "none";
   const body = {
     client_name: "ShipIt",
     redirect_uris: [opts.redirectUri],
-    token_endpoint_auth_method: "none",
+    token_endpoint_auth_method: requested,
     grant_types: ["authorization_code", "refresh_token"],
     response_types: ["code"],
+    ...(opts.scopes && opts.scopes.length > 0 ? { scope: opts.scopes.join(" ") } : {}),
   };
-  const f = opts.fetchImpl ?? fetch;
-  const fallbackHint = opts.provider.clientIdEnv
-    ? ` As a fallback, set ${opts.provider.clientIdEnv} on the orchestrator process.`
+  const f = opts.fetchImpl ?? oauthFetch;
+  const fallbackHint = opts.clientIdEnv
+    ? ` As a fallback, set ${opts.clientIdEnv} on the orchestrator process.`
     : "";
   let res: Response;
   try {
@@ -231,6 +369,7 @@ export async function registerOAuthClient(opts: {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify(body),
+      redirect: "manual",
       signal: oauthFetchSignal(),
     });
   } catch (err) {
@@ -240,36 +379,36 @@ export async function registerOAuthClient(opts: {
     );
   }
   if (!res.ok) {
-    const text = await res.text().catch(() => "");
     throw new ServiceError(
       502,
-      `Dynamic client registration for ${opts.provider.label} returned ${res.status}: ` +
-        `${text.slice(0, 300) || res.statusText}.${fallbackHint}`,
+      `Dynamic client registration for ${opts.label} returned ${res.status}: `
+        + `${(await readOAuthError(res)).text}.${fallbackHint}`,
     );
   }
-  const parsed: unknown = await res.json().catch(() => null);
-  if (!parsed || typeof parsed !== "object") {
+  const r = await readJsonObject(res);
+  if (!r) {
     throw new ServiceError(502, "Dynamic client registration returned a non-object response");
   }
-  const r = parsed as Record<string, unknown>;
   const clientId = typeof r.client_id === "string" ? r.client_id : undefined;
   if (!clientId) {
     throw new ServiceError(502, "Dynamic client registration response missing client_id");
   }
-  const out: {
-    clientId: string;
-    clientSecret?: string;
-    registrationClientUri?: string;
-    clientIdIssuedAt?: number;
-  } = { clientId };
-  if (typeof r.client_secret === "string") out.clientSecret = r.client_secret;
-  if (typeof r.registration_client_uri === "string") {
-    out.registrationClientUri = r.registration_client_uri;
-  }
-  if (typeof r.client_id_issued_at === "number") {
-    out.clientIdIssuedAt = r.client_id_issued_at;
-  }
-  return out;
+  const clientSecret = typeof r.client_secret === "string" ? r.client_secret : undefined;
+  // The server can register another method than the one asked for.
+  const granted = r.token_endpoint_auth_method;
+  const tokenAuthMethod = granted === "none" || granted === "client_secret_post" || granted === "client_secret_basic"
+    ? granted
+    : requested;
+  return {
+    clientId,
+    ...(clientSecret !== undefined ? { clientSecret } : {}),
+    tokenAuthMethod: clientSecret !== undefined && tokenAuthMethod === "none" ? "client_secret_post" : tokenAuthMethod,
+  };
+}
+
+/** A failed or declined sign-in: ends the flow and names whose it was. */
+export function abandonOAuthFlow(stateStore: InMemoryOAuthStateStore, state: string): string | undefined {
+  return stateStore.take(state)?.source;
 }
 
 export async function handleOAuthCallback(opts: {
@@ -283,60 +422,143 @@ export async function handleOAuthCallback(opts: {
     throw new ServiceError(400, "OAuth state token is unknown or expired");
   }
   const provider = getMcpOAuthProvider(flow.source);
-  if (!provider) {
+  if (!provider && !flow.server) {
     throw new ServiceError(400, `Unknown OAuth provider for state: ${flow.source}`);
   }
-  const tokens = await exchangeCodeForTokens({
+  if (flow.server) requireIssuer(flow.server, opts.input.iss);
+  const requireServer = (): void => {
+    const server = flow.server;
+    if (!server) return;
+    const current = opts.credentialStore.getMcpServer(server.name);
+    if (serverSignInRefusal(current) !== null || current?.type !== "http" || current.url !== server.url) {
+      throw new ServiceError(409, `The "${server.name}" MCP server changed during the sign-in. Connect it again.`);
+    }
+  };
+  // Again after the exchange: the user can edit the server while it runs.
+  requireServer();
+  let tokens: OAuthTokens;
+  try {
+    tokens = await exchangeCodeForTokens(flow, opts.input.code, opts.fetchImpl);
+  } catch (err) {
+    if (err instanceof TokenEndpointError && err.code === "invalid_client") {
+      forgetClient(opts.credentialStore, flow.source, flow.clientId);
+    }
+    throw err;
+  }
+  requireServer();
+  const { name: _name, issInCallback: _iss, ...binding } = flow.server ?? { name: "", issInCallback: false };
+  saveTokens(opts.credentialStore, flow.source, {
+    ...tokens,
     tokenEndpoint: flow.tokenEndpoint,
-    code: opts.input.code,
-    codeVerifier: flow.codeVerifier,
-    redirectUri: flow.redirectUri,
-    clientId: flow.clientId,
-    clientSecret: flow.clientSecret,
-    fetchImpl: opts.fetchImpl,
+    ...(flow.tokenAuthMethod !== undefined ? { tokenAuthMethod: flow.tokenAuthMethod } : {}),
+    connectedAt: new Date().toISOString(),
+    ...(flow.server ? { server: binding as McpServerGrantBinding } : {}),
   });
-  opts.credentialStore.setMcpOAuthTokens(flow.source, tokens);
-  return { source: flow.source, provider };
+  return { source: flow.source, label: provider?.label ?? flow.server?.name ?? flow.source };
 }
 
-async function exchangeCodeForTokens(opts: {
+/** RFC 9207: a code that another issuer sent must not reach this one's token endpoint. */
+function requireIssuer(server: NonNullable<OAuthFlowState["server"]>, iss: string | undefined): void {
+  if (iss === undefined && !server.issInCallback) return;
+  if (iss !== server.issuer) {
+    throw new ServiceError(
+      400,
+      `The sign-in came back from ${iss ?? "an unnamed issuer"}, and ShipIt started it with ${server.issuer}`,
+    );
+  }
+}
+
+function saveTokens(credentialStore: CredentialStore, source: string, tokens: OAuthTokens): void {
+  const { outcome } = credentialStore.transact(() => credentialStore.setMcpOAuthTokens(source, tokens));
+  if (outcome.status !== "applied") {
+    throw new ServiceError(500, outcome.detail ?? "ShipIt could not save the sign-in");
+  }
+}
+
+function forgetClient(credentialStore: CredentialStore, source: string, clientId: string): void {
+  const current = credentialStore.getMcpOAuthTokens(source);
+  if (current?.clientId === clientId && current.server) {
+    const { clientId: _id, clientSecret: _secret, ...rest } = current;
+    credentialStore.setMcpOAuthTokens(source, rest);
+  }
+}
+
+export class TokenEndpointError extends Error {
+  constructor(message: string, readonly code: string | undefined) {
+    super(message);
+  }
+}
+
+async function tokenRequest(opts: {
+  label: string;
   tokenEndpoint: string;
-  code: string;
-  codeVerifier: string;
-  redirectUri: string;
-  clientId: string;
-  clientSecret?: string;
+  params: Record<string, string>;
+  client: RegisteredClient;
+  resource?: string;
+  timeoutMs: number;
   fetchImpl?: typeof fetch;
 }): Promise<OAuthTokens> {
-  const body = new URLSearchParams({
-    grant_type: "authorization_code",
-    code: opts.code,
-    redirect_uri: opts.redirectUri,
-    code_verifier: opts.codeVerifier,
-    client_id: opts.clientId,
-  });
-  if (opts.clientSecret) body.set("client_secret", opts.clientSecret);
+  const { clientId, clientSecret, tokenAuthMethod } = opts.client;
+  const body = new URLSearchParams(opts.params);
+  const headers: Record<string, string> = {
+    "Content-Type": "application/x-www-form-urlencoded",
+    Accept: "application/json",
+  };
+  if (tokenAuthMethod === "client_secret_basic" && clientSecret) {
+    const pair = `${encodeURIComponent(clientId)}:${encodeURIComponent(clientSecret)}`;
+    headers.Authorization = `Basic ${Buffer.from(pair).toString("base64")}`;
+  } else {
+    body.set("client_id", clientId);
+    if (clientSecret) body.set("client_secret", clientSecret);
+  }
+  if (opts.resource) body.set("resource", opts.resource);
 
-  const f = opts.fetchImpl ?? fetch;
+  const f = opts.fetchImpl ?? oauthFetch;
   let res: Response;
   try {
     res = await f(opts.tokenEndpoint, {
       method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+      headers,
       body: body.toString(),
-      signal: oauthFetchSignal(),
+      redirect: "manual",
+      signal: AbortSignal.timeout(opts.timeoutMs),
     });
   } catch (err) {
-    throw new Error(`Token endpoint request failed: ${getErrorMessage(err)}`, { cause: err });
+    throw new Error(`${opts.label} request failed: ${getErrorMessage(err)}`, { cause: err });
   }
   if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    throw new Error(
-      `Token endpoint returned ${res.status}: ${text.slice(0, 500) || res.statusText}`,
-    );
+    const error = await readOAuthError(res);
+    throw new TokenEndpointError(`${opts.label} returned ${res.status}: ${error.text}`, error.code);
   }
-  const parsed: unknown = await res.json().catch(() => null);
-  return normalizeTokenResponse(parsed, { clientId: opts.clientId, clientSecret: opts.clientSecret });
+  return normalizeTokenResponse(await readJsonObject(res), {
+    clientId,
+    ...(clientSecret !== undefined ? { clientSecret } : {}),
+  });
+}
+
+async function exchangeCodeForTokens(
+  flow: OAuthFlowState,
+  code: string,
+  fetchImpl: typeof fetch | undefined,
+): Promise<OAuthTokens> {
+  const tokens = await tokenRequest({
+    label: "Token endpoint",
+    tokenEndpoint: flow.tokenEndpoint,
+    params: {
+      grant_type: "authorization_code",
+      code,
+      redirect_uri: flow.redirectUri,
+      code_verifier: flow.codeVerifier,
+    },
+    client: flow,
+    ...(flow.server ? { resource: flow.server.resource } : {}),
+    timeoutMs: OAUTH_FETCH_TIMEOUT_MS,
+    ...(fetchImpl !== undefined ? { fetchImpl } : {}),
+  });
+  if (flow.server && tokens.tokenType?.toLowerCase() !== "bearer") {
+    throw new Error(`The server issued a ${tokens.tokenType} token, and ShipIt can send Bearer tokens only`);
+  }
+  return tokens;
 }
 
 export function normalizeTokenResponse(
@@ -368,55 +590,211 @@ export function normalizeTokenResponse(
   return out;
 }
 
-export async function refreshOAuthTokens(opts: {
+/**
+ * One refresh per stored refresh token, whoever asks: sessions share the store, and a server
+ * that rotates treats a second use of one refresh token as theft and ends the sign-in.
+ */
+const refreshesInFlight = new WeakMap<CredentialStore, Map<string, Promise<OAuthTokens>>>();
+
+export function refreshOAuthTokens(opts: {
   source: string;
   credentialStore: CredentialStore;
   fetchImpl?: typeof fetch;
 }): Promise<OAuthTokens> {
-  const provider = getMcpOAuthProvider(opts.source);
-  if (!provider) {
-    throw new Error(`Unknown MCP OAuth provider: ${opts.source}`);
+  // Not keyed by source: a renamed server keeps its refresh token.
+  const key = opts.credentialStore.getMcpOAuthTokens(opts.source)?.refreshToken ?? `source:${opts.source}`;
+  let flights = refreshesInFlight.get(opts.credentialStore);
+  if (!flights) {
+    flights = new Map();
+    refreshesInFlight.set(opts.credentialStore, flights);
   }
-  const current = opts.credentialStore.getMcpOAuthTokens(opts.source);
-  if (!current?.refreshToken) {
-    throw new Error(`No refresh token on file for ${opts.source}`);
-  }
-  const clientId = current.clientId;
-  if (!clientId) {
-    throw new Error(`No client_id on file for ${opts.source}; reconnect required`);
-  }
-  const body = new URLSearchParams({
-    grant_type: "refresh_token",
-    refresh_token: current.refreshToken,
-    client_id: clientId,
-  });
-  if (current.clientSecret) body.set("client_secret", current.clientSecret);
-
-  const f = opts.fetchImpl ?? fetch;
-  const res = await f(provider.tokenEndpoint, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
-    body: body.toString(),
-    signal: oauthFetchSignal(),
-  });
-  if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    throw new Error(
-      `Refresh endpoint returned ${res.status}: ${text.slice(0, 500) || res.statusText}`,
-    );
-  }
-  const parsed: unknown = await res.json().catch(() => null);
-  const next = normalizeTokenResponse(parsed, {
-    clientId,
-    ...(current.clientSecret !== undefined ? { clientSecret: current.clientSecret } : {}),
-  });
-  // Providers can omit an unchanged refresh token; retain it for the next refresh.
-  if (!next.refreshToken && current.refreshToken) {
-    next.refreshToken = current.refreshToken;
-  }
-  opts.credentialStore.setMcpOAuthTokens(opts.source, next);
-  return next;
+  const running = flights.get(key);
+  if (running) return running;
+  const flight = refreshOnce(opts).finally(() => flights.delete(key));
+  flights.set(key, flight);
+  return flight;
 }
+
+async function refreshOnce(opts: {
+  source: string;
+  credentialStore: CredentialStore;
+  fetchImpl?: typeof fetch;
+}): Promise<OAuthTokens> {
+  const { source, credentialStore } = opts;
+  const current = credentialStore.getMcpOAuthTokens(source);
+  const tokenEndpoint = current?.tokenEndpoint ?? getMcpOAuthProvider(source)?.tokenEndpoint;
+  if (!tokenEndpoint) {
+    throw new Error(`Unknown MCP OAuth provider: ${source}`);
+  }
+  if (!current?.refreshToken) {
+    throw new Error(`No refresh token on file for ${source}`);
+  }
+  if (!current.clientId) {
+    throw new Error(`No client_id on file for ${source}; reconnect required`);
+  }
+  // Where the refresh token is now: gone after a disconnect, under another name after a rename.
+  const holder = (): string | undefined =>
+    Object.entries(credentialStore.getAllMcpOAuthTokens())
+      .find(([, tokens]) => tokens.refreshToken === current.refreshToken)?.[0];
+
+  let next: OAuthTokens;
+  try {
+    next = await tokenRequest({
+      label: "Refresh endpoint",
+      tokenEndpoint,
+      params: { grant_type: "refresh_token", refresh_token: current.refreshToken },
+      client: {
+        clientId: current.clientId,
+        ...(current.clientSecret !== undefined ? { clientSecret: current.clientSecret } : {}),
+        ...(current.tokenAuthMethod !== undefined ? { tokenAuthMethod: current.tokenAuthMethod } : {}),
+      },
+      ...(current.server ? { resource: current.server.resource } : {}),
+      timeoutMs: OAUTH_REFRESH_TIMEOUT_MS,
+      ...(opts.fetchImpl !== undefined ? { fetchImpl: opts.fetchImpl } : {}),
+    });
+  } catch (err) {
+    const code = err instanceof TokenEndpointError ? err.code : undefined;
+    const at = holder();
+    if (at !== undefined && (code === "invalid_grant" || code === "invalid_client")) {
+      markReconnectRequired(credentialStore, at);
+      if (code === "invalid_client") forgetClient(credentialStore, at, current.clientId);
+    }
+    throw err;
+  }
+  // A disconnect, a new sign-in or a new server URL in the meantime wins.
+  const at = holder();
+  if (at === undefined) throw new Error(`The connection changed while ${source} was refreshed`);
+  const { expiresAt: _expired, obtainedAt: _obtained, reconnectRequired: _reconnect, ...kept } = current;
+  saveTokens(credentialStore, at, {
+    ...kept,
+    ...next,
+    // Providers can omit an unchanged refresh token or scope; retain it for the next refresh.
+    refreshToken: next.refreshToken ?? current.refreshToken,
+  });
+  return credentialStore.getMcpOAuthTokens(at) ?? next;
+}
+
+function markReconnectRequired(credentialStore: CredentialStore, source: string): void {
+  const current = credentialStore.getMcpOAuthTokens(source);
+  if (current) credentialStore.setMcpOAuthTokens(source, { ...current, reconnectRequired: true });
+}
+
+/** The stored sign-in cannot give a working token without the user. */
+export function needsReconnect(tokens: OAuthTokens, now: number = Date.now()): boolean {
+  if (tokens.reconnectRequired) return true;
+  return tokens.expiresAt !== undefined && tokens.expiresAt <= now && !tokens.refreshToken;
+}
+
+/** Every hand-added server's sign-in, by server name. */
+export function listServerSignIns(credentialStore: CredentialStore): Record<string, McpServerSignIn> {
+  const out: Record<string, McpServerSignIn> = {};
+  for (const server of Object.values(credentialStore.getAllMcpServers())) {
+    const tokens = credentialStore.getMcpOAuthTokens(serverOAuthSource(server.name));
+    if (!tokens?.server || server.type !== "http" || tokens.server.url !== server.url) continue;
+    out[server.name] = {
+      connected: true,
+      needsReconnect: needsReconnect(tokens),
+      issuer: tokens.server.issuer,
+    };
+  }
+  return out;
+}
+
+export function disconnectServer(credentialStore: CredentialStore, serverName: string): void {
+  if (!credentialStore.getMcpServer(serverName)) {
+    throw new ServiceError(404, `MCP server "${serverName}" not found`);
+  }
+  const { outcome } = credentialStore.transact(() =>
+    credentialStore.deleteMcpOAuthTokens(serverOAuthSource(serverName)));
+  if (outcome.status === "failed") {
+    throw new ServiceError(500, outcome.detail ?? "ShipIt could not disconnect the server");
+  }
+}
+
+/**
+ * The OAuth source whose token belongs to this server's URL, or undefined. A registered
+ * provider's token is bound by its registry URL, so a server that only borrows the
+ * `$platform:` reference for another host is not bound.
+ */
+export function boundOAuthSource(
+  credentialStore: Pick<CredentialStore, "getMcpOAuthTokens">,
+  server: McpServerConfig,
+): string | undefined {
+  if (server.type !== "http") return undefined;
+  const header = authorizationHeaderOf(server);
+  if (header !== undefined) {
+    const id = /^Bearer \$platform:([a-z][a-z0-9_]*)$/i.exec(header.trim())?.[1];
+    const provider = id ? getMcpOAuthProvider(id) : undefined;
+    return provider?.mcpUrl === server.url && credentialStore.getMcpOAuthTokens(provider.id)
+      ? provider.id
+      : undefined;
+  }
+  const source = serverOAuthSource(server.name);
+  return credentialStore.getMcpOAuthTokens(source)?.server?.url === server.url ? source : undefined;
+}
+
+export function tokenDigest(token: string): string {
+  return crypto.createHash("sha256").update(token).digest("hex");
+}
+
+const TOKEN_EXPIRY_MARGIN_MS = 60_000;
+// A server that rejects a token this new does not reject it for its age.
+const FRESH_TOKEN_MS = 30_000;
+
+/**
+ * A token for one request to `url`. `rejected` is the digest of a token the server answered
+ * 401 to: when the store already holds another one, that is the answer, and no refresh runs.
+ */
+export async function accessTokenForServer(opts: {
+  credentialStore: CredentialStore;
+  serverName: string;
+  /** Where the caller will send it. A long-lived agent can hold a URL from before an edit. */
+  url: string;
+  rejected?: string;
+  fetchImpl?: typeof fetch;
+}): Promise<string> {
+  const { credentialStore, serverName } = opts;
+  const server = credentialStore.getMcpServer(serverName);
+  if (server?.type !== "http" || !server.enabled || server.url !== opts.url) {
+    throw new ServiceError(409, `The "${serverName}" MCP server was changed or turned off. A new agent turn takes the change.`);
+  }
+  const source = boundOAuthSource(credentialStore, server);
+  const tokens = source ? credentialStore.getMcpOAuthTokens(source) : undefined;
+  if (!source || !tokens) {
+    throw new ServiceError(409, `The "${serverName}" MCP server is not signed in. ${CONNECT_HINT}`);
+  }
+  const signInAgain = new ServiceError(409, `The sign-in to "${serverName}" has ended. ${RECONNECT_HINT}`);
+  if (needsReconnect(tokens)) throw signInAgain;
+  const refresh = async (): Promise<string> => (await refreshOAuthTokens({
+    source,
+    credentialStore,
+    ...(opts.fetchImpl !== undefined ? { fetchImpl: opts.fetchImpl } : {}),
+  })).accessToken;
+
+  if (opts.rejected !== undefined && opts.rejected === tokenDigest(tokens.accessToken)) {
+    if (!tokens.refreshToken) {
+      markReconnectRequired(credentialStore, source);
+      throw signInAgain;
+    }
+    const age = Date.now() - Date.parse(tokens.obtainedAt ?? "");
+    const expired = tokens.expiresAt !== undefined && tokens.expiresAt <= Date.now();
+    if (age < FRESH_TOKEN_MS && !expired) return tokens.accessToken;
+  } else if (tokens.expiresAt === undefined || tokens.expiresAt > Date.now() + TOKEN_EXPIRY_MARGIN_MS || !tokens.refreshToken) {
+    return tokens.accessToken;
+  }
+  try {
+    return await refresh();
+  } catch (err) {
+    const after = credentialStore.getMcpOAuthTokens(source);
+    if (after && needsReconnect(after)) throw signInAgain;
+    const stillValid = opts.rejected === undefined && tokens.expiresAt !== undefined && tokens.expiresAt > Date.now();
+    if (stillValid && after) return after.accessToken;
+    throw new ServiceError(502, `ShipIt could not refresh the sign-in to "${serverName}": ${getErrorMessage(err)}`);
+  }
+}
+
+const CONNECT_HINT = "Connect it under Settings › Integrations › MCP servers.";
+const RECONNECT_HINT = "Press Reconnect on it under Settings › Integrations › MCP servers.";
 
 export function listMcpOAuthProviders(
   credentialStore: CredentialStore,
@@ -427,6 +805,7 @@ export function listMcpOAuthProviders(
       ? {
           source: provider.id,
           connected: true,
+          needsReconnect: needsReconnect(tokens),
           ...(tokens.expiresAt !== undefined ? { expiresAt: tokens.expiresAt } : {}),
           ...(tokens.obtainedAt !== undefined ? { obtainedAt: tokens.obtainedAt } : {}),
           ...(tokens.scope !== undefined ? { scope: tokens.scope } : {}),
@@ -455,12 +834,13 @@ export async function refreshExpiredMcpOAuthTokens(opts: {
   const all = opts.credentialStore.getAllMcpOAuthTokens();
   const refreshed: string[] = [];
   const failed: { source: string; error: string }[] = [];
-  for (const [source, tokens] of Object.entries(all)) {
-    if (tokens.expiresAt === undefined) continue;
-    if (tokens.expiresAt > now + safetyMarginMs) continue;
+  // Together: one slow server must not hold the others back past the caller's time limit.
+  await Promise.all(Object.entries(all).map(async ([source, tokens]) => {
+    if (tokens.expiresAt === undefined || tokens.expiresAt > now + safetyMarginMs) return;
+    if (tokens.reconnectRequired) return;
     if (!tokens.refreshToken) {
       failed.push({ source, error: "expired and no refresh token on file" });
-      continue;
+      return;
     }
     try {
       await refreshOAuthTokens({
@@ -472,6 +852,6 @@ export async function refreshExpiredMcpOAuthTokens(opts: {
     } catch (err) {
       failed.push({ source, error: getErrorMessage(err) });
     }
-  }
+  }));
   return { refreshed, failed };
 }

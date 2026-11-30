@@ -7,8 +7,30 @@ import type {
 } from "./agents/agent-process.js";
 import { resolveBridge } from "./mcp-bridge-paths.js";
 import { substituteMcpPlaceholders } from "../shared/mcp-placeholders.js";
-import type { ServiceMcpServer } from "../shared/types/mcp-types.js";
+import type { McpHttpServerConfig, ServiceMcpServer } from "../shared/types/mcp-types.js";
+import { bridgeHeaderEnvPrefix } from "../shared/mcp-bridge-headers.js";
 import type { WorkerSSEEvent } from "./sse-broadcaster.js";
+
+/** The other headers go through env, so that no value is in the process list. */
+export function signedInEntry(
+  server: McpHttpServerConfig,
+  bridge: AgentMcpBridge,
+  workerUrl: string,
+): McpServerConfig {
+  const prefix = bridgeHeaderEnvPrefix(server.name);
+  const headers = Object.entries(server.headers ?? {})
+    .filter(([name]) => name.trim().toLowerCase() !== "authorization");
+  return {
+    name: server.name,
+    type: "stdio",
+    command: bridge.tsxBin,
+    args: [bridge.bridgePath, server.name, server.url, workerUrl],
+    ...(headers.length > 0
+      ? { env: Object.fromEntries(headers.map(([name, value], i) => [`${prefix}${i}`, `${name}: ${value}`])) }
+      : {}),
+    enabled: true,
+  };
+}
 
 export interface McpConfigDeps {
   broadcast: (event: WorkerSSEEvent) => void;
@@ -36,6 +58,30 @@ export class McpConfigController {
 
   shipitBridgePaths(): AgentMcpBridge | null {
     return resolveBridge("mcp-shipit-bridge");
+  }
+
+  /**
+   * docs/344-mcp-server-sign-in — a signed-in HTTP server becomes a stdio entry for its
+   * bridge, which adds a current token to each request. A header the agent holds would be
+   * the one of its start, and an access token can expire within a turn.
+   */
+  withSignedInMcpServers(params: AgentRunParams): AgentRunParams {
+    const names = new Set(params.signedInMcpServers ?? []);
+    if (names.size === 0) return params;
+    const bridge = resolveBridge("mcp-oauth-bridge");
+    const workerUrl = `http://127.0.0.1:${process.env.WORKER_PORT || "9100"}`;
+    return {
+      ...params,
+      mcpServers: (params.mcpServers ?? []).flatMap((server): McpServerConfig[] => {
+        if (server.type !== "http" || !names.has(server.name)) return [server];
+        if (!bridge) {
+          const reason = "ShipIt's MCP sign-in bridge is missing from this session image";
+          this.deps.broadcast({ type: "mcp_server_status", data: { name: server.name, state: "failed", reason } });
+          return [];
+        }
+        return [signedInEntry(server, bridge, workerUrl)];
+      }),
+    };
   }
 
   /**

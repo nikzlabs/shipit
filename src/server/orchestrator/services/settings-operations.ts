@@ -54,6 +54,7 @@ import { listConfiguredCredentials } from "../service-routing.js";
 import { listCredentialRoutes } from "./credential-routes.js";
 import { buildEffectiveAllowlist } from "../egress-allowlist.js";
 import { MAX_ENABLED_MCP_SERVERS, validateMcpServerConfig } from "./mcp.js";
+import { listServerSignIns } from "./mcp-oauth.js";
 import {
   applyCredentialLabel,
   applyEgressGlobalEnabled,
@@ -1089,6 +1090,7 @@ const mcpDeleteOperation: SettingsOperation = {
       sideChange("mcp.servers[].url", http?.url, null),
       sideChange("mcp.servers[].env", stdio?.env, null),
       sideChange("mcp.servers[].headers", http?.headers, null),
+      sideChange("mcp.servers[].connection", listServerSignIns(requireCredentialStore(deps))[server.name], null),
       sideChange("mcp.servers[].enabled", server.enabled, null),
     ]);
   },
