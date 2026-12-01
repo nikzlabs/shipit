@@ -115,7 +115,10 @@ default."
 
 ## Open questions
 
-- (none)
+- With croner 11, what happens on the spring day to a skipped time of a schedule
+  with several hours, such as 02:30 and 14:30, or every two hours?
+- On Lord Howe Island's change days, may an hourly schedule's runs come 30
+  minutes apart (req 17)?
 
 ## Resolved questions
 
