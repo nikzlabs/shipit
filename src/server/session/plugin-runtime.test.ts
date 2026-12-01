@@ -323,7 +323,7 @@ describe("preparePlugins — skills (req 22)", () => {
     const realRead = fs.readFileSync;
     let swapped = false;
     vi.spyOn(fs, "readFileSync").mockImplementation((p, options) => {
-      const out = realRead(p as string, options as BufferEncoding);
+      const out = realRead(p as string, options as unknown as BufferEncoding);
       if (!swapped && typeof p === "string" && p.startsWith(store) && p.endsWith("shipit.yaml")) {
         swapped = true;
         publishGeneration("tools", "b".repeat(40), SKILLS_MANIFEST, {
