@@ -18,7 +18,7 @@ import { buildReviewerSettings } from "./reviewer-settings.js";
 import { buildRoleSettings } from "./roles.js";
 import { listCredentialRoutes } from "./credential-routes.js";
 import { listMcpServers } from "./mcp.js";
-import { listMcpOAuthProviders } from "./mcp-oauth.js";
+import { listMcpOAuthProviders, listServerSignIns } from "./mcp-oauth.js";
 import { grantedSshHosts } from "./ssh.js";
 import type { SettingsReadDeps } from "./settings-read-deps.js";
 
@@ -764,6 +764,23 @@ export const BESPOKE_READERS: Record<BespokeSettingKey, StoreReader> = {
     mcpReferringItems(ctx, cache, (server) => mcpBag(server.type === "stdio" ? server.env ?? null : null)),
   "mcp.servers[].headers": (ctx, cache) =>
     mcpReferringItems(ctx, cache, (server) => mcpBag(server.type === "http" ? server.headers ?? null : null)),
+  "mcp.servers[].connection": (ctx, cache) => {
+    const credentialStore = ctx.deps.credentialStore;
+    if (!credentialStore) return unreadable(NO_CREDENTIAL_STORE);
+    const signIns = listServerSignIns(credentialStore);
+    return items(
+      cache.mcpServers().map((server) => {
+        const signIn = signIns[server.name];
+        return {
+          name: { kind: "stored" as const, item: server },
+          raw: signIn && !signIn.needsReconnect ? signIn : null,
+          ...(signIn?.needsReconnect
+            ? { notes: [renderOwn("The sign-in has ended. The user presses Reconnect on this server's row.")] }
+            : {}),
+        };
+      }),
+    );
+  },
   "mcp.oauthProvider": (ctx) => {
     const credentialStore = ctx.deps.credentialStore;
     if (!credentialStore) return unreadable(NO_CREDENTIAL_STORE);

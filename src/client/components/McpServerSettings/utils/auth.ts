@@ -10,6 +10,12 @@ export function oauthSourceForServer(server: McpServerConfig): string | null {
   return null;
 }
 
+/** A hand-added HTTP server that has no credential of its own in its headers. */
+export function canSignIn(server: McpServerConfig): boolean {
+  return server.type === "http"
+    && !Object.keys(server.headers ?? {}).some((name) => name.trim().toLowerCase() === "authorization");
+}
+
 /** Detect rejected stored OAuth credentials from runtime status. */
 export function isAuthRequired(status: McpServerStatusEntry | undefined): boolean {
   if (status?.state !== "failed") return false;
