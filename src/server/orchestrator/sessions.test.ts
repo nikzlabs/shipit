@@ -1701,6 +1701,7 @@ describe("session list rows", () => {
     mgr.setAgentGoal("s1", goal);
     mgr.setConversationReplay("s1", "User: the whole transcript");
     mgr.setAgentResumeAt("s1", "msg-7");
+    mgr.setAgentCodeMode("s1", true);
     mgr.setPendingAgentNotice("s1", "A notice for the agent.");
   }
 
@@ -1713,6 +1714,7 @@ describe("session list rows", () => {
       expect(row).not.toHaveProperty("agentGoal");
       expect(row).not.toHaveProperty("conversationReplay");
       expect(row).not.toHaveProperty("agentResumeAt");
+      expect(row).not.toHaveProperty("agentCodeMode");
       expect(row).not.toHaveProperty("pendingAgentNotice");
     }
     expect(mgr.get("s1")).toMatchObject({ sessionStatus: card, agentGoal: goal });
@@ -1763,6 +1765,18 @@ describe("a rewind point (docs/007 req 4)", () => {
     mgr.setAgentSessionId("s1", "thread-2");
     expect(mgr.get("s1")).toMatchObject({ agentSessionId: "thread-2" });
     expect(mgr.get("s1")?.agentResumeAt).toBeUndefined();
+  });
+
+  it("leaves the conversation's Code Mode as it started (docs/341-code-mode-setting req 7)", () => {
+    const mgr = new SessionManager(dbManager);
+    mgr.track("s1");
+    expect(mgr.get("s1")?.agentCodeMode).toBeUndefined();
+    mgr.setAgentCodeMode("s1", true);
+    mgr.setAgentSessionId("s1", "thread-1");
+    mgr.setAgentSessionId("s1", "thread-2");
+    expect(mgr.get("s1")?.agentCodeMode).toBe(true);
+    mgr.setAgentCodeMode("s1", false);
+    expect(mgr.get("s1")?.agentCodeMode).toBeUndefined();
   });
 
   it("is cleared by an undo, and the stored id stays", () => {

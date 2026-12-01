@@ -206,20 +206,28 @@ propose a change with `shipit settings propose`.
 
 ### Code Mode
 
-Some harnesses have a **Code Mode**: instead of calling MCP tools — the browser,
-ShipIt's own tools — one at a time, the agent writes a short JavaScript program
-that calls them, which saves model round-trips. **Settings → Advanced → Code
-Mode** has one switch per harness whose Code Mode works in ShipIt: OpenCode 2
-(on by default), Codex and OpenCode 1 (both off by default, because upstream
-marks them unfinished or experimental). Claude Code's own Code Mode runs only in
-its interactive terminal, and Grok Build and Antigravity have none, so they get
-no switch. A change applies from each session's next turn. Read the values with
-`shipit settings list --tab advanced` and propose a change with `shipit settings
-propose`.
+Some harnesses have a **Code Mode**: instead of calling tools, above all MCP tools
+such as the browser and ShipIt's own, one at a time, the agent writes a short
+JavaScript program that calls them, which saves model round-trips. **Settings →
+Advanced → Code Mode** has one switch per harness whose Code Mode works in ShipIt:
+OpenCode 2 (on by default), and Claude Code, Codex and OpenCode 1 (off by default,
+because upstream marks them unfinished or experimental). Grok Build and Antigravity
+have none, so they get no switch. A change applies from each session's next turn,
+except for Claude Code. Read the values with `shipit settings list --tab advanced`
+and propose a change with `shipit settings propose`.
+
+**Claude Code** keeps, for each conversation, the value that the switch had when the
+conversation started, so a change reaches new sessions and forks only. It needs
+Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.2 or a later model, directly on Anthropic;
+with another model or service a new conversation runs with the ordinary tools. A
+conversation that did start in Code Mode cannot continue on such a model or service:
+the turn ends with an error that says why, and nothing is lost. The user goes back to
+a model and service that work and sends the message again, or forks the session.
 
 In the transcript, OpenCode's Code Mode call is one **Code** line showing the
 program's first line; the dialog behind it has the whole program and its
-result. Codex instead shows each tool the program called as its own line.
+result. Claude Code and Codex instead show each tool the program called as its own
+line.
 
 ## Choosing what a session runs on
 

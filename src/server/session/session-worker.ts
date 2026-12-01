@@ -342,6 +342,9 @@ export class SessionWorker extends EventEmitter {
         if (typeof body.toolName !== "string" || !body.toolName) {
           return reply.code(400).send({ error: "toolName is required" });
         }
+        // Before the Auto answer, which allows every call.
+        const held = await this.permissionBroker.holdCodeModeCall(body.toolName, body.toolUseId);
+        if (held) return held;
         const subagent = body.toolUseId ? await this.agentController.subagentCaller(body.toolUseId) : undefined;
         // After the wait: Auto can apply during it, and that change allows only requests already in the broker.
         if (this.agentController.approvesEveryCall) return { behavior: "allow" };

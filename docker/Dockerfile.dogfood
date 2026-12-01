@@ -34,6 +34,7 @@ RUN printf '#!/bin/sh\nexec cat >/dev/null 2>&1\n' > /usr/local/bin/shipit-git-c
 COPY docker/agent-hooks/stop-pr-check.sh /etc/shipit/agent-hooks/stop-pr-check.sh
 COPY docker/agent-hooks/block-branch-ops.mjs /etc/shipit/agent-hooks/block-branch-ops.mjs
 COPY docker/agent-hooks/managed-settings.json /etc/shipit/managed-settings.json
+COPY docker/agent-hooks/managed-settings-code-mode.json /etc/shipit/managed-settings-code-mode.json
 RUN chmod 0755 /etc/shipit/agent-hooks/stop-pr-check.sh /etc/shipit/agent-hooks/block-branch-ops.mjs
 
 # Use absolute checkout paths so tsx resolution does not depend on the caller's cwd.

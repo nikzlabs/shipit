@@ -652,7 +652,7 @@ export interface SystemTurnDeps {
   statusCardEnabled?: () => boolean;
   /** docs/344 — the MCP sign-ins a process must have to be reused for this turn. */
   mcpSignInKey?: () => string;
-  /** docs/341-code-mode-setting req 6 — the value a resident must have been spawned with. */
+  /** docs/341-code-mode-setting reqs 6, 7 — the value a resident must have been spawned with. */
   codeModeFor?: (agentId: AgentId) => boolean | undefined;
   /** The Claude Code memory value a resident must have been spawned with. */
   autoMemoryFor?: (agentId: AgentId) => boolean | undefined;

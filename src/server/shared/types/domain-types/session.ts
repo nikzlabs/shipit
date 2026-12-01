@@ -92,6 +92,8 @@ export interface SessionInfo {
   conversationReplay?: string;
   /** docs/007 — a rewind's message id: the next spawn forks the stored conversation there. */
   agentResumeAt?: string;
+  /** docs/341-code-mode-setting req 7 — Claude Code's Code Mode, as the conversation started. */
+  agentCodeMode?: boolean;
   mergedAt?: string;
   closedAt?: string;
   model?: string;
@@ -185,7 +187,7 @@ export interface SessionInfo {
  */
 export type SessionListRow = Omit<
   SessionInfo,
-  "sessionStatus" | "agentGoal" | "conversationReplay" | "agentResumeAt" | "pendingAgentNotice" | "compactAfterMergeOff"
+  "sessionStatus" | "agentGoal" | "conversationReplay" | "agentResumeAt" | "agentCodeMode" | "pendingAgentNotice" | "compactAfterMergeOff"
 >;
 
 /**

@@ -490,7 +490,7 @@ export function createRunnerRegistry(
           ),
         statusCardEnabled: () => credentialStore?.getSessionStatusCard() ?? false,
         ...(credentialStore ? { mcpSignInKey: () => mcpSignInKey(credentialStore) } : {}),
-        codeModeFor: (agentId) => codeModeFor(agentId, credentialStore),
+        codeModeFor: (agentId) => codeModeFor(agentId, credentialStore, sessionManager.get(runner.sessionId)),
         autoMemoryFor: (agentId) => autoMemoryFor(agentId, credentialStore),
         sessionStatusContext: (sessionId) =>
           credentialStore

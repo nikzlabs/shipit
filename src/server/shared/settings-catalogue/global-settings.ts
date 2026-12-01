@@ -183,6 +183,25 @@ export const GLOBAL_SETTINGS = {
     propose: { kind: "yes" },
   }),
 
+  "advanced.codeMode.claude": defineSetting({
+    key: "advanced.codeMode.claude",
+    tab: "advanced",
+    section: "Code Mode",
+    scope: "global",
+    label: "Code Mode for Claude Code",
+    description:
+      "Turns on Claude Code's experimental Code Mode, in which the agent runs its tools from "
+      + "short JavaScript programs. Needs Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.2 or later, "
+      + "directly on Anthropic; other models and services keep the ordinary tools. Each "
+      + "conversation keeps the value it started with. A Code Mode conversation cannot "
+      + "continue on a model or service without Code Mode.",
+    type: bool({ default: false }),
+    store: { kind: "credential-store", field: "codeModeClaude" },
+    wire: "codeModeClaude",
+    emits: plain(),
+    propose: { kind: "yes" },
+  }),
+
   "advanced.codeMode.codex": defineSetting({
     key: "advanced.codeMode.codex",
     tab: "advanced",

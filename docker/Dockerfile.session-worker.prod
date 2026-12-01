@@ -124,6 +124,7 @@ RUN printf '#!/bin/sh\nexec /usr/local/bin/node /app/node_modules/.bin/tsx /app/
 COPY docker/agent-hooks/stop-pr-check.sh /etc/shipit/agent-hooks/stop-pr-check.sh
 COPY docker/agent-hooks/block-branch-ops.mjs /etc/shipit/agent-hooks/block-branch-ops.mjs
 COPY docker/agent-hooks/managed-settings.json /etc/shipit/managed-settings.json
+COPY docker/agent-hooks/managed-settings-code-mode.json /etc/shipit/managed-settings-code-mode.json
 RUN chmod 0755 /etc/shipit/agent-hooks/stop-pr-check.sh /etc/shipit/agent-hooks/block-branch-ops.mjs
 
 RUN mkdir -p /workspace /credentials /home/shipit /home/shipit/.local/share \

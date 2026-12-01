@@ -41,7 +41,8 @@ type BooleanCapabilityKeys = {
 }[keyof AgentCapabilities];
 type Unchecked = Exclude<
   BooleanCapabilityKeys,
-  (typeof FLAGS)[number] | "startsOwnTurns" | "echoesPrompt" | "forksAtMessage" | "savesPromptAtInit"
+  | (typeof FLAGS)[number] | "startsOwnTurns" | "echoesPrompt" | "forksAtMessage" | "savesPromptAtInit"
+  | "codeModePerConversation"
 >;
 const _everyBooleanCapabilityIsChecked: Unchecked extends never ? true : Unchecked = true;
 

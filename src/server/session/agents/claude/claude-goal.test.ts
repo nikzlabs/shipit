@@ -127,6 +127,10 @@ describe("runClaudeGoalControl", () => {
     // `--tools ""` empties the built-in set; `--allowedTools ""` would not.
     expect(seenArgs).not.toContain("--allowedTools");
     expect(seenArgs[seenArgs.indexOf("--tools") + 1]).toBe("");
+    // docs/341-code-mode-setting req 8 — a Code Mode conversation resumes only with the switch.
+    expect(JSON.parse(seenArgs[seenArgs.indexOf("--settings") + 1])).toEqual({
+      env: { CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: "1" },
+    });
     expect(cli.writes.join("")).toContain("/goal");
   });
 

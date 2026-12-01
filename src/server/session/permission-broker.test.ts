@@ -496,3 +496,35 @@ describe("PermissionBroker", () => {
     }
   });
 });
+
+describe("PermissionBroker — questions and plans inside a Code Mode program (docs/341-code-mode-setting req 10)", () => {
+  const CALL = "toolu_cc_1";
+
+  it("holds the call until its result arrives, then denies it", async () => {
+    const broker = new PermissionBroker({ broadcast: () => undefined });
+    for (const toolName of ["AskUserQuestion", "ExitPlanMode"]) {
+      let settled = false;
+      const held = broker.holdCodeModeCall(toolName, CALL)!;
+      void held.finally(() => { settled = true; });
+      await Promise.resolve();
+      expect(settled).toBe(false);
+      broker.endToolUse(CALL);
+      expect((await held).behavior).toBe("deny");
+    }
+  });
+
+  it("denies it when the process ends, or when nothing interrupts it", async () => {
+    const broker = new PermissionBroker({ broadcast: () => undefined });
+    const held = broker.holdCodeModeCall("ExitPlanMode", CALL)!;
+    broker.clearPending();
+    expect((await held).behavior).toBe("deny");
+    expect((await broker.holdCodeModeCall("ExitPlanMode", CALL, 1)!).behavior).toBe("deny");
+  });
+
+  it("holds no other call", () => {
+    const broker = new PermissionBroker({ broadcast: () => undefined });
+    expect(broker.holdCodeModeCall("AskUserQuestion", "toolu_01abc")).toBeUndefined();
+    expect(broker.holdCodeModeCall("AskUserQuestion", undefined)).toBeUndefined();
+    expect(broker.holdCodeModeCall("Write", CALL)).toBeUndefined();
+  });
+});

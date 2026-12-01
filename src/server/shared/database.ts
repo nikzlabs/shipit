@@ -1250,6 +1250,10 @@ const MIGRATIONS: Migration[] = [
   (db) => {
     addSessionColumnIfMissing(db, "auto_resolve_conflicts_paused", "INTEGER NOT NULL DEFAULT 0");
   },
+  // docs/341-code-mode-setting req 7 — Claude Code's Code Mode, as the conversation started.
+  (db) => {
+    addSessionColumnIfMissing(db, "agent_code_mode", "INTEGER");
+  },
 ];
 
 /** Guard tests that rewind user_version and replay later migrations. */

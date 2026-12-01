@@ -38,6 +38,7 @@ interface SessionRow {
   remote_url: string | null;
   conversation_replay: string | null;
   agent_resume_at: string | null;
+  agent_code_mode: number | null;
   archived: number;
   disk_tier: string;
   user_archived: number;
@@ -236,6 +237,7 @@ export function toListRow(session: SessionInfo): SessionListRow {
     agentGoal: _agentGoal,
     conversationReplay: _conversationReplay,
     agentResumeAt: _agentResumeAt,
+    agentCodeMode: _agentCodeMode,
     pendingAgentNotice: _pendingAgentNotice,
     ...row
   } = session;
@@ -362,6 +364,7 @@ export class SessionManager {
     const info: SessionInfo = this.listRowFromRow(row);
     if (row.conversation_replay) info.conversationReplay = row.conversation_replay;
     if (row.agent_resume_at) info.agentResumeAt = row.agent_resume_at;
+    if (row.agent_code_mode === 1) info.agentCodeMode = true;
     if (row.pending_agent_notice) info.pendingAgentNotice = row.pending_agent_notice;
     if (row.compact_after_merge_off) info.compactAfterMergeOff = true;
     if (row.agent_goal) {
@@ -608,6 +611,11 @@ export class SessionManager {
   /** docs/007 req 4 — the message the next spawn forks the stored conversation at; null clears it. */
   setAgentResumeAt(id: string, messageId: string | null): void {
     this.db.prepare("UPDATE sessions SET agent_resume_at = ? WHERE id = ?").run(messageId, id);
+  }
+
+  /** docs/341-code-mode-setting req 7 — written by each spawn that starts a conversation. */
+  setAgentCodeMode(id: string, codeMode: boolean): void {
+    this.db.prepare("UPDATE sessions SET agent_code_mode = ? WHERE id = ?").run(codeMode ? 1 : 0, id);
   }
 
   /**
