@@ -10,4 +10,4 @@
 - [x] `shipit settings` read, wiki and agent docs
 - [x] Fake OAuth/MCP server: cross-origin, rotation, parallel refresh, expiry under a live agent
 - [x] Browser run of the row, and a real Claude CLI through the built bridge, both against the fake server
-- [ ] A real sign-in to a third-party server (the user's step; req 9)
+- [x] A real sign-in to a third-party server (the user's step; req 9)
