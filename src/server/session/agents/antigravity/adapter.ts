@@ -60,7 +60,7 @@ const SUBAGENT_STARTED = "Subagent started. The Antigravity CLI does not stream 
 /** CLI 1.5 puts these two lines before a tool's own output. */
 const OUTPUT_TIMESTAMPS = /^Created At: [^\n]*\nCompleted At: [^\n]*\n/;
 
-/** Read at spawn and handed to the model, because the CLI reads none of them itself. */
+/** Read at spawn and handed to the model. CLI 1.5.16 also reads AGENTS.md and GEMINI.md itself. */
 const REPO_INSTRUCTION_FILES = ["AGENTS.md", "CLAUDE.md", "GEMINI.md"];
 
 const RESULT_EXIT_GRACE_MS = 5_000;
@@ -331,8 +331,8 @@ export class AntigravityAdapter
   }
 
   /**
-   * The CLI reads no workspace AGENTS.md / CLAUDE.md / GEMINI.md in print mode
-   * (probed on 1.2.2), and ShipIt's instruction builder does not include them
+   * The CLI reads no CLAUDE.md, and cuts a rule file at 24,000 bytes (measured on
+   * 1.5.16), and ShipIt's instruction builder includes no repository instructions
    * for any harness — so the plugin rule carries both ShipIt's system prompt and
    * the repository's own instructions, under a heading naming the file.
    */

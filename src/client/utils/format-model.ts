@@ -17,6 +17,7 @@ const LEGACY_DISPLAY_NAMES: Record<string, string> = {
   "gpt-5.3-codex": "GPT-5.3 Codex",
   "gpt-5.3-codex-spark": "GPT-5.3 Codex Spark",
   "gpt-5.2": "GPT-5.2",
+  "google/gemini-3.7-flash": "Gemini 3.7 Flash",
 };
 
 // Rebuilt when the server's published model list replaces the one in effect (docs/318).

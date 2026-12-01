@@ -174,7 +174,9 @@ the ids and 1,048,576 input limits also from the live
 - **Key mode keeps the Gemini 3 rows first**, so its default does not change. The
   model list reaches installs before the CLI does (docs/318-remote-model-list), and
   CLI 1.1.27 refuses every Gemini 4 id: *"--effort is not supported for model
-  gemini-4-neon"*. Until such an install updates, a Gemini 4 row there fails with
+  gemini-4-neon"* (measured in
+  key mode; account mode was not measured, and no model Google still offers there is
+  one 1.1.27 is known to run, so that default does move). Until such an install updates, a Gemini 4 row there fails with
   that sentence. CLI 1.5.16 runs all four (real turns, 2026-12-01).
 - **Gateways:** `google/gemini-3.7-flash` is retired to 3.8 Flash, because Google
   serves 3.7 requests with 3.8. Neon, Carbon and Hydrogen are added at each
