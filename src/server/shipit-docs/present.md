@@ -5,7 +5,8 @@ Active rendered HTML artifacts receive the [Agent Interface SDK](./agent-interfa
 The `present` tool displays self-contained files to the user in ShipIt's
 dedicated **Present** tab — an HTML page, an SVG diagram, a rendered markdown
 doc, a chart, or an image. You **write the file first** (with the `Write`
-tool), then call `present` with its path.
+tool), then call `present` with its path. It is an MCP tool: if it is not loaded,
+find it with your tool search. There is no dev server to run.
 
 **Each call presents one file, but multiple presentations coexist in the tab.**
 The Present tab is a carousel, and **the file path is the identity**:

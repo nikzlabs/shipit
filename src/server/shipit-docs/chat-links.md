@@ -14,7 +14,8 @@ The failing check is on [the run detail page](shipit-preview://web/runs/1183?hig
 ```
 
 Reach for these when the user would otherwise have to go find the thing by
-hand — a specific item, a specific route, a section of a long artifact.
+hand — a specific item, a specific route, a section of a long artifact — and
+always for a step the user checks by hand: link to the exact state it checks.
 
 ## The two schemes
 

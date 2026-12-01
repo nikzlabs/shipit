@@ -40,6 +40,9 @@ RUN chmod 0755 /etc/shipit/agent-hooks/stop-pr-check.sh /etc/shipit/agent-hooks/
 RUN printf '#!/bin/sh\nexec /workspace/node_modules/.bin/tsx /workspace/src/server/session/agent-shim/gh.ts "$@"\n' > /usr/local/bin/gh \
  && chmod 0755 /usr/local/bin/gh
 
+# The agent prompt points at /shipit-docs; the session-worker images copy it there.
+RUN ln -s /workspace/src/server/shipit-docs /shipit-docs
+
 # Compose overrides both homes with a writable path for its session UID.
 ENV HOME=/root
 ENV AGENT_HOME=/root

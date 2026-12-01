@@ -224,7 +224,27 @@ nothing in it is a field of its own, however much a fragment looks like one.
 Some settings ShipIt cannot change on anyone's behalf at all, and `get` names
 which and why: a `secret` the user must type, an `external_flow` that needs a
 sign-in on the provider's own site, a `browser_local` preference that never
-reaches ShipIt's server.
+reaches ShipIt's server. For a token, first check that it is not already in your
+environment; if it is not, ask the user to add it as a Project Secret (Project
+Settings → Secrets, [secrets.md](secrets.md)), never to paste it in chat.
+
+**While a proposal is possible, never write the change as a manual step** or as a
+"go to Settings" instruction.
+
+### A host the egress allowlist blocks
+
+It usually fails as DNS — curl's `Could not resolve host`, Python's `Temporary
+failure in name resolution` — and a DNS failure raises no **Egress blocked**
+card. So when the read shows that the allowlist reaches this session and no card
+names the host, propose it, one card per host:
+
+```
+shipit settings propose "network.egress.hosts[].host" --add <host> --reason "..."
+```
+
+When ShipIt tells you that the card was applied, read the setting again. If it is
+`restart-dependent`, restart your own container ([environment.md → Restarting
+your agent container](environment.md#restarting-your-agent-container)).
 
 ### Naming what to change
 

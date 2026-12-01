@@ -490,7 +490,8 @@ which is what your own `curl` and `browser_navigate` should use. It is not the
 user's preview origin (`{sessionId}--{port}.<host>`), which doesn't resolve from
 inside your container. It is populated only while the service is running.
 
-Add `--json` to any subcommand for a machine-readable object.
+Add `--json` to any subcommand for a machine-readable object. The user can also
+send you service logs directly from the UI.
 
 ### An empty list has two different meanings
 
