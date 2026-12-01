@@ -54,9 +54,9 @@ export const GROK_TOOLS_OFF_ARGS: readonly string[] = [
 export const OPENCODE_TOOLS_OFF_CONFIG: Readonly<Record<string, boolean>> = { "*": false };
 
 /**
- * Antigravity was measured the same way and has no mechanism that empties its
+ * Antigravity was measured the same way (on 1.1.27; not re-measured on 1.5.16) and has no mechanism that empties its
  * tool set, so a tools-off run is refused instead (planning#546). Every
- * configuration tried on the pinned 1.1.27 sent the same 11 tool definitions as
+ * configuration tried on 1.1.27 sent the same 11 tool definitions as
  * the no-flags control, including a deny-everything permissions file — that is
  * an approval gate and leaves the definitions in place, the same trap as
  * Claude's `--allowedTools ""`. What was tried, and the captures:

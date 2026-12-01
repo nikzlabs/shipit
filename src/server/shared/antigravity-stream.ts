@@ -19,7 +19,9 @@ export type AntigravityStepType =
   | "agent_response"
   | "system_message"
   | "error_message"
-  | "tool";
+  | "tool"
+  /** CLI 1.5: an `invoke_subagent` call, carried in `subagent_info`. */
+  | "subagent";
 
 export interface AntigravityStepUpdate {
   conversation_id?: string;
@@ -34,6 +36,9 @@ export interface AntigravityStepUpdate {
     parameters?: Record<string, unknown>;
     output?: string;
     error?: { type?: string; message?: string };
+  };
+  subagent_info?: {
+    subagents?: { type_name?: string; role?: string; initial_prompt?: string }[];
   };
   usage?: AntigravityUsage;
   duration_seconds?: number;
@@ -99,8 +104,9 @@ export function antigravityStderrErrorText(stderr: string): string | undefined {
       continue;
     }
     // Google's refusals continue across lines; keep them until a blank line.
+    // CLI 1.2.6+ follows them with the same failure as JSON.
     if (capturing) {
-      if (line.trim().length === 0) break;
+      if (line.trim().length === 0 || line.startsWith("AGY_ERROR:")) break;
       collected.push(line.trim());
     }
   }

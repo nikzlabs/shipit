@@ -53,8 +53,11 @@ export const MODEL_IDENTITIES = {
   glm52: identity("glm-5.2", "glm"),
   glm53: identity("glm-5.3", "glm"),
 
-  gemini37flash: identity("gemini-3.7-flash", "gemini"),
   gemini38flash: identity("gemini-3.8-flash", "gemini"),
+  gemini4neon: identity("gemini-4-neon", "gemini"),
+  gemini4carbon: identity("gemini-4-carbon", "gemini"),
+  gemini4hydrogen: identity("gemini-4-hydrogen", "gemini"),
+  gemini4argon: identity("gemini-4-argon", "gemini"),
   // The vendor's id carries "-preview"; kept in the key because the GA model,
   // when it lands, is a separate row with its own measurements, not a spelling.
   gemini31proPreview: identity("gemini-3.1-pro-preview", "gemini"),

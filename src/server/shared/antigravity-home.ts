@@ -61,6 +61,13 @@ export function hasAntigravityAccountToken(home: string): boolean {
   }
 }
 
+/** Where the CLI logs one conversation, each tool call with its full arguments. */
+export function antigravityTranscriptFile(home: string, conversationId: string): string {
+  return path.join(
+    antigravityCliDir(home), "brain", conversationId, ".system_generated", "logs", "transcript_full.jsonl",
+  );
+}
+
 /**
  * The CLI reads GEMINI_API_KEY only when `settings.json` selects the gemini
  * provider (probed). The file lives inside the durable directory, so the adapter
@@ -120,8 +127,8 @@ export function antigravityCliModelId(catalogueId: string): string {
 }
 
 export interface AntigravityPluginContent {
-  /** Becomes `rules/AGENTS.md`; delivered inside the CLI's own <RULE> block. */
-  rules?: string;
+  /** Injected before a model call by `hook`, because a rule file is cut at 24,000 bytes. */
+  instructions?: { messages: string[]; hook: string };
   /** Absolute directories symlinked under `skills/`; the CLI follows the links. */
   skillDirs?: string[];
   /** `mcpServers` shape; plugin servers are namespaced `<plugin>_<server>`. */
@@ -137,6 +144,12 @@ export interface AntigravitySpawnHome {
 
 export const ANTIGRAVITY_PLUGIN_NAME = "shipit";
 
+const INSTRUCTIONS_DIR = "shipit-instructions";
+
+function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
 /**
  * A plugin under `config/plugins/<name>/` loads with NO `import_manifest.json`
  * and no `plugin install` step — probed on 1.2.2 against a redirected endpoint,
@@ -144,17 +157,33 @@ export const ANTIGRAVITY_PLUGIN_NAME = "shipit";
  * plugin's own MCP servers all reached the wire. A MALFORMED manifest suppresses
  * loading, so ShipIt writes none.
  */
-function writePlugin(configDir: string, content: AntigravityPluginContent): void {
+function writePlugin(home: string, configDir: string, content: AntigravityPluginContent): void {
   const pluginDir = path.join(configDir, "plugins", ANTIGRAVITY_PLUGIN_NAME);
   fs.mkdirSync(pluginDir, { recursive: true });
   fs.writeFileSync(
     path.join(pluginDir, "plugin.json"),
     `${JSON.stringify({ name: ANTIGRAVITY_PLUGIN_NAME, version: "1.0.0", description: "ShipIt session integration" }, null, 2)}\n`,
   );
-  if (content.rules) {
+  const messages = content.instructions?.messages ?? [];
+  if (content.instructions && messages.length > 0) {
+    const dir = path.join(home, INSTRUCTIONS_DIR);
+    fs.mkdirSync(dir, { recursive: true });
+    messages.forEach((message, i) => {
+      fs.writeFileSync(path.join(dir, `${String(i + 1).padStart(2, "0")}.md`), message);
+    });
+    const command = [process.execPath, content.instructions.hook, dir].map(shellQuote).join(" ");
+    fs.writeFileSync(
+      path.join(pluginDir, "hooks.json"),
+      `${JSON.stringify({ shipit: { PreInvocation: [{ type: "command", command }] } }, null, 2)}\n`,
+    );
+    // The model call right after a compaction runs before the hook can inject again.
     const rulesDir = path.join(pluginDir, "rules");
     fs.mkdirSync(rulesDir, { recursive: true });
-    fs.writeFileSync(path.join(rulesDir, "AGENTS.md"), content.rules);
+    fs.writeFileSync(
+      path.join(rulesDir, "AGENTS.md"),
+      "Your instructions for this session are the messages that start with `[shipit-instructions:`."
+      + ` If your context has none, read every file in ${dir} before you do anything else.\n`,
+    );
   }
   if (content.mcpServers && Object.keys(content.mcpServers).length > 0) {
     fs.writeFileSync(
@@ -211,7 +240,7 @@ export function makeAntigravitySpawnHome(opts: {
   }
   if (opts.plugin) {
     try {
-      writePlugin(configDir, opts.plugin);
+      writePlugin(home, configDir, opts.plugin);
     } catch (err) {
       console.warn(`[antigravity] could not write this spawn's plugin: ${String(err)}`);
     }

@@ -101,6 +101,8 @@ export const GROK_TOOL_NAMES = [
 // The 57 names in the CLI's own `init.tools`, captured on 1.2.2
 // (docs/301-antigravity-harness/probes/flash-test.ndjson). MCP servers do not
 // appear here: every MCP call goes through the `call_mcp_tool` wrapper.
+// `init.tools` on 1.5.16, plus the names its model-facing tools stream under that
+// `init.tools` omits (read_file, write_file, edit_file, update_steps, swarm).
 export const ANTIGRAVITY_TOOL_NAMES = [
   "ask_custom_permission",
   "ask_permission",
@@ -128,6 +130,7 @@ export const ANTIGRAVITY_TOOL_NAMES = [
   "command_status",
   "define_subagent",
   "delete_knowledge",
+  "edit_file",
   "execute_browser_javascript",
   "find_by_name",
   "finish",
@@ -137,6 +140,7 @@ export const ANTIGRAVITY_TOOL_NAMES = [
   "list_browser_pages",
   "list_dir",
   "list_permissions",
+  "list_plugin_accounts",
   "list_resources",
   "manage_inbox",
   "manage_subagents",
@@ -146,18 +150,24 @@ export const ANTIGRAVITY_TOOL_NAMES = [
   "notebook_execution",
   "open_browser_url",
   "read_browser_page",
+  "read_file",
   "read_resource",
   "read_url_content",
   "replace_file_content",
   "run_command",
+  "run_workflow",
   "schedule",
+  "search_marketplace",
   "search_web",
   "sed_file",
   "send_command_input",
   "send_message",
+  "swarm",
+  "update_steps",
   "view_file",
   "wait",
   "wait_5_seconds",
+  "write_file",
   "write_to_file",
 ] as const;
 
