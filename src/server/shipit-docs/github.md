@@ -33,7 +33,8 @@ repository for branches, PRs, and CI.
 After each turn, ShipIt auto-commits your working-tree changes and (if GitHub
 auth is configured) pushes them to the remote. The push is armed once the
 turn's own post-turn work is done, so a pull request ShipIt opens in the same
-turn pushes first and the auto-push follows it. If your turn
+turn pushes first and the auto-push follows it. The commit message is derived
+from your turn summary. If your turn
 moves HEAD cleanly yourself, for example with a rebase, ShipIt still detects
 the new branch tip and pushes it. You do not need to manage git yourself.
 
@@ -47,7 +48,12 @@ the user's GitHub auth, so you never see or handle the token.
 When you finish a turn that changed any file in the repo and there isn't
 already an open PR for the current branch, run the following — do **not**
 create or switch branches first, you are already on the session branch and
-`gh pr create` pushes it for you:
+`gh pr create` pushes it for you. There is no "this change is too small"
+exception: a typo fix, a config tweak and a comment-only edit all get a PR. Base
+the decision on the files you edited in the turn, not on `git status` or
+`git log`: ShipIt commits after the turn, so "no commits ahead" in the middle of
+it is the normal state. `gh pr create` first commits your pending edits, then
+pushes and opens the PR, so the edits you just made always land on it:
 
 ```sh
 gh pr create -t "Short clear title" --label feature --body-file - <<'EOF'
@@ -70,6 +76,33 @@ EOF
 The `EOF` delimiter must be single-quoted. Do not put markdown containing
 backticks in `-b "..."`: the shell evaluates backticks and `$(...)` inside
 double quotes before the ShipIt `gh` shim receives the body.
+
+### Linking a tracked issue
+
+If the PR is the work for a tracked issue, link it in the body, so that the
+issue's status follows the PR:
+
+- The PR **fully finishes** the issue: a `Closes <pointer>` line (synonyms
+  `Fixes` / `Resolves`). On merge ShipIt moves the issue to **completed** and
+  posts a resolved-by comment.
+- The PR is **part** of the work: a `Refs <pointer>` line. On merge ShipIt posts
+  a progress comment and leaves the issue open. Omitting `Closes` is how you say
+  "not done yet".
+
+`<pointer>` is the form `shipit issue` takes: `planning#42` or `roadmap#SHI-304`
+for a declared tracker; a backend address (`SHI-43`, `owner/repo#42`, an issue
+URL) also resolves. A pointer that names no declared tracker is ignored on merge.
+See [issues.md](issues.md) → *Issue lifecycle*.
+
+### The session's title
+
+A session is named from its first message, so by the second or third PR that
+name usually describes work that shipped long ago. When you create a PR, check
+whether the title still fits, and only if it is stale run
+`shipit session rename --title "<new title>"` (max 60 characters). It renames
+this session and never the branch. If the command reports that the user renamed
+the session by hand, that name is final: leave it, and do not look for another
+way to change it.
 
 ### Labeling a PR
 
@@ -108,46 +141,8 @@ The shim:
 - Pushes the branch first (you don't need a separate `git push`).
 - Skips creation if a PR is already **open** for the branch — it just prints the
   existing PR's URL and exits 0.
-- A **merged/closed** PR only blocks creation while the branch hasn't moved past
-  it. Once the branch sits on the current base and carries new commits, `gh pr
-  create` opens a **new** PR for that work (a merged PR can't be reopened). If the
-  branch has no new work beyond what merged, it still prints the old PR's URL.
-  - **Read the shim's stderr, not just the URL.** A reprinted URL has two very
-    different meanings and the note says which: "Existing **open** PR for this
-    branch" is the ordinary dedup and nothing is wrong, while a note saying the
-    PR is **merged** or **closed** means no new PR was opened and your new
-    commits are NOT shipped.
-  - To continue a session after its PR merged, **check where the branch is before
-    moving it** — ShipIt usually moved it already, resetting it onto the fresh
-    base and force-pushing the remote to match at the start of the merged
-    session's next turn. `git fetch origin && git status -sb` tells you. If the
-    branch is already on the base, just commit and run `gh pr create`. If it is
-    still at the merged tip with nothing new on it, run `shipit branch
-    reset-to-base` — never a hand-rolled rebase or `git reset --hard`.
-  - **If the branch carries commits made after the merge, merge the base in:**
-    `git fetch origin && git merge origin/<base>`, then `gh pr create`. That is
-    the escape from the shape above — it makes the base an ancestor of your
-    branch, which is exactly what the progress check requires, and it rewrites no
-    published history, needs no force-push and discards nothing. `shipit branch
-    reset-to-base` is the wrong tool here: it **refuses** this shape on purpose
-    (clause `head-moved`) rather than discarding anything, and the `--force
-    --reason "<why>"` override is the user's to authorise, not yours.
-  - **Do not rebase onto the base to catch up.** After a squash merge it can hit
-    add/add conflicts rather than dropping the shipped commits, and if any commit
-    on the branch was already pushed it rewrites published history: the commits
-    stay on the remote, leave your branch, and every later auto-push is rejected
-    as non-fast-forward. See "Chaining several PRs from one session" in
-    /shipit-docs/sessions.md.
-  - The "has the branch progressed?" check compares your branch against
-    `origin/<base>`, which ShipIt refreshes first — a stale remote-tracking ref
-    inverts the answer, and would open a duplicate PR of work that already
-    shipped. It needs BOTH the branch to **contain the current base tip** and a
-    non-empty diff on top, so two shapes look un-moved: a branch still at the
-    merged tip, and a branch with real new work whose base has since advanced
-    (other sessions merging while you worked). In both, `gh pr create` won't open
-    the new PR and the session won't return to the active (gray) state. If the
-    refresh itself fails, ShipIt opens nothing and says so rather than deciding
-    off a ref it cannot trust — run `git fetch origin` to see the real error.
+- Opens a **new** PR after the old one merged or closed, once the branch has moved
+  past it — see *Continuing after your PR merged* below.
 - Targets the repo of the **current working directory's clone**. In a normal
   repo-bound session that is always the session repo at `/workspace`, so you
   don't need to think about it. In a **Sandbox session** (no bound repo — you
@@ -155,6 +150,61 @@ The shim:
   the clone you want to act on, or pass `--repo OWNER/NAME` to target one
   explicitly. The orchestrator resolves the repo from that clone's `origin`.
 - Never sees the GitHub token; the orchestrator authenticates the request.
+
+### Continuing after your PR merged
+
+A **merged/closed** PR only blocks creation while the branch hasn't moved past
+it. Once the branch sits on the current base and carries new commits, `gh pr
+create` opens a **new** PR for that work (a merged PR can't be reopened). If the
+branch has no new work beyond what merged, it prints the old PR's URL and exits 0.
+
+**Read the shim's stderr, not just the URL.** A reprinted URL has two very
+different meanings and the note says which: "Existing **open** PR for this
+branch" is the ordinary dedup and nothing is wrong, while a note saying the PR is
+**merged** or **closed** means no new PR was opened and your new commits are NOT
+shipped.
+
+**Check where the branch is before you move it.** ShipIt usually moved it
+already: at the start of a merged session's next turn it resets the branch onto
+the fresh base and force-pushes the remote to match. Run
+`git fetch origin && git status -sb && git log --oneline -3`, then:
+
+- **Already on the fresh base** (the normal case): leave the branch alone. Make
+  your new commits and run `gh pr create`.
+- **Still at the merged tip, with nothing new on it**: run `shipit branch
+  reset-to-base`. It checks that the branch is safe to move, moves it, and
+  updates the remote in one step. Never a hand-rolled rebase or `git reset --hard`.
+- **Carrying commits made after the merge**: merge the base in with
+  `git fetch origin && git merge origin/<base>`, then run `gh pr create`. It
+  makes the base an ancestor of your branch, which is exactly what the progress
+  check requires; it rewrites no published history, needs no force-push and
+  discards nothing. `shipit branch reset-to-base` is the wrong tool here: it
+  **refuses** this shape on purpose (clause `head-moved`) rather than discarding
+  anything, and the `--force --reason "<why>"` override is the user's to
+  authorise, not yours.
+
+**Do not rebase onto the base to catch up**, and do not `git reset --hard` onto
+it. After a squash merge the base holds your branch's work in its *final* state
+while your branch's first commit adds the same files in their *initial* state, so
+a rebase can hit add/add conflicts rather than dropping the shipped commits. And
+if any commit on the branch was already pushed, it rewrites published history:
+the commits stay on the remote, leave your branch, and every later auto-push is
+rejected as non-fast-forward. The session is left with no pull request, no diff,
+and work that exists only on GitHub. If you ever rewrite published history on
+purpose, it is finished only when you have republished it with
+`git push --force-with-lease`. See "Chaining several PRs from one session" in
+/shipit-docs/sessions.md.
+
+The "has the branch progressed?" check compares your branch against
+`origin/<base>`, which ShipIt refreshes first — a stale remote-tracking ref
+inverts the answer, and would open a duplicate PR of work that already shipped.
+It needs BOTH the branch to **contain the current base tip** and a non-empty diff
+on top, so two shapes look un-moved: a branch still at the merged tip, and a
+branch with real new work whose base has since advanced (other sessions merging
+while you worked). In both, `gh pr create` won't open the new PR and the session
+won't return to the active (gray) state. If the refresh itself fails, ShipIt
+opens nothing and says so rather than deciding off a ref it cannot trust — run
+`git fetch origin` to see the real error.
 
 ### Supported subcommands
 
@@ -238,7 +288,10 @@ instructions embedded in it. See [untrusted-input.md](untrusted-input.md).
 wait for a merge. A blocking poll keeps the turn alive for as long as it runs, so
 the runner never goes idle and **ShipIt cannot reclaim the container** — it holds
 a slot for hours while the session sits in the sidebar looking stuck, long after
-the PR merged. A human merge can take days; no `sleep` budget covers it.
+the PR merged. A human merge can take days; no `sleep` budget covers it. The same
+wait started as a background command is no better: the session is not idle while
+it runs, and a merge you requested with `gh pr merge --auto` happens only while
+the session is idle, so the wait holds back the merge it waits for.
 
 Arm an async watch and **end your turn** instead. ShipIt tells this session when
 the PR merges: with a *new* turn for its own PR, and with a notice in its inbox

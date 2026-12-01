@@ -74,6 +74,10 @@ What this means in practice:
 | `/opt/playwright-browsers` | The image's browser builds. **Read-only.** |
 | `/home/shipit` | Your home directory. Agent credentials (via symlink), npm global prefix, and caches live here. |
 
+The user can attach files and images to a message; the contents appear in your
+prompt, and the files are in `/uploads`. For an ad-hoc install, run the command in
+bash; list a dependency the project needs in `agent.install`.
+
 ### The npm cache is split
 
 `npm_config_cache` is `/session-state/npm-cache`, which only this session can
@@ -689,6 +693,22 @@ no durability guarantee and belong in `docker-compose.yml`.
   minutes later if the machine fills up. A ShipIt update can take it at any
   moment, and 24 hours idle takes it regardless. **Do not rely on any of it** —
   the cushion is incidental, not a guarantee.
+
+### Waiting for work you started
+
+Wait on something that ends when the work ends:
+
+- A command your harness runs in the background and reports when it exits needs
+  no wait, unless ShipIt tells you that this turn's process exits when your
+  message ends.
+- Otherwise wait in the same command on its process ID:
+  `job & pid=$!; while kill -0 "$pid" 2>/dev/null; do sleep 5; done`.
+- Or wait on a file that the work writes when it is done.
+- For a consult, use `shipit agent result <RUN-ID> --wait` ([agent.md](agent.md)).
+
+Never test with `pgrep -f`, `pkill -f` or `ps | grep` for text that is also in
+your own command: the shell that runs it holds the same text, so the test always
+matches itself and the wait never ends.
 
 ### What survives what
 

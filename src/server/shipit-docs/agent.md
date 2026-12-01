@@ -73,8 +73,36 @@ provider. It never falls through to a pay-as-you-go API key, and model-access
 errors are returned as-is rather than routed around.
 
 For an in-turn fan-out under your *own* model (parallel research, parallel
-codegen you'll synthesize), prefer the built-in `Task` tool. `shipit agent run`
-is for a *different* agent (or a deliberately fresh-context helper).
+codegen you'll synthesize), prefer your harness's own subagent tool (`Agent`,
+`spawn_agent`, `task`, …). `shipit agent run` is for a *different* agent. When the
+user asks for work "with a different agent", "by another agent" or "have a
+separate agent dig into this", that means your own subagent tool too, unless they
+asked for a different model or for a separate session.
+
+**A review is the exception and never goes to your own subagent tool**: a second
+opinion from another copy of you shares your blind spots. It creates no sidebar
+session and no PR of its own, and its work commits under your session.
+
+### Briefing your own in-turn subagent
+
+It runs in this same container against `/workspace`, with your toolset, and ends
+with your turn. It does not have your conversation, so its prompt carries
+**intent, pointers and context it cannot discover — never pasted file contents,
+diffs or command output**:
+
+- A paste is a frozen snapshot: the subagent cannot widen it, jump to a caller or
+  read the tests around a hunk. Give it the **exact command** instead, for
+  example `git diff main...HEAD -- <paths>`, and let it read what surrounds it.
+- Give it the task, the scope (which files or diff, what to ignore), the context
+  it cannot infer (why, decisions made, conventions to respect, pointing at the
+  repository's `CLAUDE.md` and design docs), and the shape of the answer.
+- Inline only what is not on disk: a snippet you propose, or output it cannot
+  reproduce.
+
+Example: *"Find every call site of `resolveLegacyAuth` and say, per site, whether
+it depends on the return being nullable. Search the repo yourself; read
+`CLAUDE.md` and the files around each site. Report as a bulleted list with
+file:line references."*
 
 ## The command
 
@@ -222,8 +250,10 @@ model-retirement behaviour for the rest of its life, and editing the role later
 does not reach back into it.
 
 The prompt is the **single context channel**. Put everything the sub-agent needs
-into it: the task, any `git diff`, file references, focus hints. The sub-agent
-starts with a fresh context and sees only what you give it.
+into it: the task, file references, focus hints, and the commands that show the
+diff (it runs in this workspace, so a command beats a paste). The sub-agent
+starts with a fresh context and sees only what you give it, plus what it reads
+in this workspace.
 
 ### Example — second-opinion review
 
@@ -231,10 +261,10 @@ starts with a fresh context and sees only what you give it.
 shipit agent run --role reviewer --prompt-file - <<'EOF'
 Review only — do not edit this workspace.
 
-Review this diff for correctness bugs and security issues. Report each finding
+Review this branch's changes for correctness bugs and security issues. Get them
+with `git diff main...HEAD`, `git diff` and `git status --short` (this turn's
+work is not committed yet), and read the files around them. Report each finding
 as `file:line — comment`. Be concise; skip praise.
-
-$(git diff)
 EOF
 ```
 
@@ -266,7 +296,9 @@ Claude Code's Bash tool caps a foreground command at 10 minutes and SIGTERMs it
 on expiry — and because output only arrives at exit, a killed foreground run
 hands you *nothing*, even though the sub-agent kept working. So for anything
 review-sized or open-ended, **launch it in the background** (`run_in_background`),
-which has no cap, and collect the output when it finishes.
+which has no cap, and collect the output when it finishes. On a harness whose
+shell tool has no such option, start it detached and read the file when it ends:
+`nohup shipit agent run … > /tmp/consult.log 2>&1 &`.
 
 **Do not pipe the run through `tail`, `head`, `grep`, or any other filter.** The
 sub-agent's report *is* the deliverable, and a review is long precisely when it

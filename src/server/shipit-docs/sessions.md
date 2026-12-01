@@ -144,29 +144,23 @@ each one is a full container with its own resource limits, its own clone
 on disk, and a separate chat surface for the user to monitor. They are not
 a fan-out optimization for your own work.
 
-### Decision rule (Claude)
+### Decision rule
 
-You have two fan-out primitives:
+You have three ways to give work to another agent:
 
-- **`Task` (built-in tool)** — in-turn fan-out. Same workspace, same
-  container, parallel research / parallel codegen / anything you'll
-  synthesize into your current reply. Use this by default for any "do
-  several things in parallel" within a single turn.
-- **`shipit session create` (this shim)** — separate session, separate
+- **Your harness's own subagent tool** (`Agent`, `spawn_agent`, `task`, …) —
+  in-turn fan-out. Same workspace, same container, parallel research / parallel
+  codegen / anything you'll synthesize into your current reply. Use this by
+  default for any "do several things in parallel" within a single turn.
+- **`shipit agent run`** — a one-shot call to another model, a review above all.
+  See [agent.md](agent.md).
+- **`shipit session create`** (this shim) — separate session, separate
   container, separate branch. Use only when the user has explicitly asked
   for "another session" / "a parallel branch" / a workspace they will
-  review independently as a PR.
+  review independently as a PR. It is not a way to make your own work faster.
 
-If you're unsure, ask the user. Spawning a session is a heavier action than
-running a `Task`.
-
-### Decision rule (Codex)
-
-Codex has no in-process subagent primitive. `shipit session create` is your
-only fan-out primitive — and that doesn't make it cheap. The same
-"user-prompted, sidebar-visible" guardrails apply: only spawn when the user
-has signaled they want parallel work. Don't reach for it as a generic
-optimization for your own work.
+If you're unsure, ask the user. Spawning a session is heavy and user-visible: a
+new container, a new branch, a new sidebar entry.
 
 ### Child vs detached spawns
 

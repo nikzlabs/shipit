@@ -11,6 +11,11 @@ Offer it when the user describes a problem with ShipIt and wants it reported —
 e.g. "the preview won't reload", "ShipIt keeps killing my container", "this
 button is broken, file it". You compile the report; the user confirms it.
 
+When the work belongs in another repository the user can reach — ShipIt's own
+included — propose a session there with `propose_repo_session`
+([sessions.md](sessions.md)), not a bug report, unless the user asked for a
+report.
+
 ## The contract
 
 ```jsonc
