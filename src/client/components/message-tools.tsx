@@ -92,7 +92,7 @@ export function ToolUseItem({ tool, result, isLast, isStreaming, onAnswerQuestio
 
   if (tool.name === "Write") {
     const filePath = (tool.input.file_path as string) ?? "unknown";
-    const content = tool.input.content !== null && tool.input.content !== undefined ? (tool.input.content as string) : "";
+    const content = tool.input.content !== null && tool.input.content !== undefined ? (tool.input.content as string) : undefined;
     return (
       <div>
         <DiffBlock

@@ -11,7 +11,7 @@ tool names, so the change belongs to the CLI and not to the model.
 
 | Surface | 1.1.27 | 1.5.16 | Handling |
 |---|---|---|---|
-| Read / write / edit | `view_file`, `write_to_file`, `replace_file_content` (`AbsolutePath`, `TargetFile`) | `read_file`, `write_file`, `edit_file` (`Path`) | mapped; the stream still carries no file content |
+| Read / write / edit | `view_file`, `write_to_file`, `replace_file_content` (`AbsolutePath`, `TargetFile`) | `read_file`, `write_file`, `edit_file` (`Path`) | mapped; the file content comes from the CLI's transcript (docs/301 plan, "File edits in the transcript") |
 | To-do list | none (a file in `brain/`) | `update_steps` `{steps:[{title,status}]}` | mapped to `TodoWrite`; `done` and `skipped` become `completed` |
 | Subagent | not offered to the model | `step_type: "subagent"` with `subagent_info` | an `Agent` card; the report is not in the stream |
 | Shell output | bare | prefixed with `Created At:` / `Completed At:` | prefix removed |
@@ -29,9 +29,7 @@ path: a false unexpired token reaches Google and gets 401 on both versions.
 Not re-measured: tools-off (the refusal stays), `/compact`, `supportsReview`, and
 every account-mode turn.
 
-Found, older than this change, not fixed here: the CLI cuts each rule file at
-24,000 bytes on 1.1.27 **and** 1.5.16. ShipIt writes its whole prompt
-(65,364 characters) and the repository's instructions as one rule file, so most of
-it does not reach the model. The CLI also reads a workspace `AGENTS.md` and
-`GEMINI.md` by itself on both versions once `--add-dir` names the workspace, so
-`AGENTS.md` arrives twice.
+Found, older than this bump: the CLI cuts each rule file at 24,000 bytes on 1.1.27
+**and** 1.5.16, so most of ShipIt's prompt did not reach the model, and `AGENTS.md`
+arrived twice. Both were fixed the same day: docs/301 plan, "How the instructions
+reach the model".

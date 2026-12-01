@@ -63,6 +63,9 @@ const INPUT_KEY_RENAMES: Record<string, string> = {
   Command: "command",
   Url: "url",
   CodeContent: "content",
+  Content: "content",
+  Target: "old_string",
+  Replacement: "new_string",
   TargetContent: "old_string",
   ReplacementContent: "new_string",
 };

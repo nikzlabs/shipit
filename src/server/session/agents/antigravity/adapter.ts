@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { killChild, killProcessTree } from "../../../shared/kill-child.js";
@@ -30,6 +31,8 @@ import {
 import { scrubHarnessEnvCredentials } from "../../../shared/spawn-routing.js";
 import { resolveMcpServer } from "../../mcp-resolve.js";
 import { PLAYWRIGHT_MCP_ARGS, PLAYWRIGHT_MCP_COMMAND } from "../playwright-mcp.js";
+import { antigravityInstructionMessages } from "./instructions.js";
+import { antigravityToolArguments } from "./tool-arguments.js";
 import { antigravitySubagentInput, normalizeAntigravityToolCall } from "./antigravity-tool-normalizer.js";
 import { shipitToolSpec } from "../../mcp-tool-spec.js";
 import {
@@ -60,8 +63,9 @@ const SUBAGENT_STARTED = "Subagent started. The Antigravity CLI does not stream 
 /** CLI 1.5 puts these two lines before a tool's own output. */
 const OUTPUT_TIMESTAMPS = /^Created At: [^\n]*\nCompleted At: [^\n]*\n/;
 
-/** Read at spawn and handed to the model. CLI 1.5.16 also reads AGENTS.md and GEMINI.md itself. */
-const REPO_INSTRUCTION_FILES = ["AGENTS.md", "CLAUDE.md", "GEMINI.md"];
+const FILE_CONTENT_TOOLS = new Set(["write_file", "edit_file"]);
+
+const INSTRUCTIONS_HOOK = fileURLToPath(new URL("./instructions-hook.mjs", import.meta.url));
 
 const RESULT_EXIT_GRACE_MS = 5_000;
 
@@ -127,6 +131,7 @@ export class AntigravityAdapter
   private drainTimer: NodeJS.Timeout | null = null;
   /** A tool step reports twice (ACTIVE then DONE); the id correlates the pair. */
   private stepToolUseIds = new Map<number, string>();
+  private readonly usedTranscriptCalls = new Set<string>();
 
   constructor(opts?: {
     resolveHome?: AgentHomeResolver;
@@ -144,6 +149,7 @@ export class AntigravityAdapter
     }
     this.usage = new AntigravityUsageAccumulator();
     this.stepToolUseIds.clear();
+    this.usedTranscriptCalls.clear();
     this.sawResult = false;
     this.interrupted = false;
     this.reapedAfterResult = false;
@@ -210,7 +216,10 @@ export class AntigravityAdapter
     const home = makeAntigravitySpawnHome({
       credentialHome,
       plugin: {
-        ...(this.pluginRules(params) ? { rules: this.pluginRules(params) } : {}),
+        instructions: {
+          messages: antigravityInstructionMessages(params.systemPrompt, params.cwd),
+          hook: INSTRUCTIONS_HOOK,
+        },
         skillDirs: this.repoSkillDirs(params.cwd),
         mcpServers: this.pendingMcpServers,
       },
@@ -328,29 +337,6 @@ export class AntigravityAdapter
     this.cleanupTurnFiles();
     this.proc = null;
     this.emit("done", this.exitCode ?? 0);
-  }
-
-  /**
-   * The CLI reads no CLAUDE.md, and cuts a rule file at 24,000 bytes (measured on
-   * 1.5.16), and ShipIt's instruction builder includes no repository instructions
-   * for any harness — so the plugin rule carries both ShipIt's system prompt and
-   * the repository's own instructions, under a heading naming the file.
-   */
-  private pluginRules(params: AgentRunParams): string | undefined {
-    const parts: string[] = [];
-    if (params.systemPrompt) parts.push(params.systemPrompt);
-    for (const name of REPO_INSTRUCTION_FILES) {
-      let body: string;
-      try {
-        body = fs.readFileSync(path.join(params.cwd, name), "utf8");
-      } catch {
-        continue;
-      }
-      if (body.trim().length === 0) continue;
-      parts.push(`# ${name} (this repository's own instructions)\n\n${body}`);
-      break;
-    }
-    return parts.length > 0 ? parts.join("\n\n---\n\n") : undefined;
   }
 
   /** docs/209 disclosure: the CLI follows symlinked skill directories (probed). */
@@ -493,10 +479,28 @@ export class AntigravityAdapter
       rawName,
       step.step_type === "subagent"
         ? antigravitySubagentInput(step.subagent_info?.subagents ?? [])
-        : (step.tool_info?.parameters ?? {}),
+        : this.toolInput(rawName, index, step.tool_info?.parameters ?? {}),
     );
     const block: AgentContentBlock = { type: "tool_use", id, name, input };
     this.emit("event", { type: "agent_assistant", content: [block] });
+  }
+
+  /** The stream gives a file tool's path and not its text; the CLI's own transcript has both. */
+  private toolInput(
+    name: string,
+    stepIndex: number,
+    parameters: Record<string, unknown>,
+  ): Record<string, unknown> {
+    if (!FILE_CONTENT_TOOLS.has(name) || !this.spawnHome) return parameters;
+    const found = antigravityToolArguments({
+      home: this.spawnHome.home,
+      conversationId: this.turnSessionId,
+      stepIndex,
+      name,
+      path: parameters.Path,
+      used: this.usedTranscriptCalls,
+    });
+    return found ?? parameters;
   }
 
   /**
