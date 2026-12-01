@@ -1,5 +1,5 @@
 import os from "node:os";
-import { monitorEventLoopDelay, type IntervalHistogram } from "node:perf_hooks";
+import { monitorEventLoopDelay, type ELDHistogram } from "node:perf_hooks";
 
 export const EVENT_LOOP_WINDOW_MS = 10_000;
 export const EVENT_LOOP_P99_WARN_MS = 200;
@@ -13,7 +13,7 @@ export interface EventLoopLagOptions {
   warn?: (line: string) => void;
 }
 
-type LagHistogram = Pick<IntervalHistogram, "percentile" | "max" | "mean">;
+type LagHistogram = Pick<ELDHistogram, "percentile" | "max" | "mean">;
 
 /**
  * Lag alone cannot tell a blocked main thread from a CPU-starved host: high
