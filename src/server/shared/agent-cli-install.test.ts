@@ -167,10 +167,10 @@ ${opts?.breakBin ? `printf '#!/bin/sh\\nexit 1\\n' > "node_modules/.bin/${opts.b
    */
   function stubTarball(opts?: { corrupt?: boolean }): Record<string, string> {
     const src = path.join(tmp, "agy-src");
-    const releases = path.join(tmp, "releases", "1.1.27");
+    const releases = path.join(tmp, "releases", "1.5.16");
     fs.mkdirSync(src, { recursive: true });
     fs.mkdirSync(releases, { recursive: true });
-    fs.writeFileSync(path.join(src, "antigravity"), `#!/bin/sh\necho "1.1.27 (stub)"\n`);
+    fs.writeFileSync(path.join(src, "antigravity"), `#!/bin/sh\necho "1.5.16 (stub)"\n`);
     fs.chmodSync(path.join(src, "antigravity"), 0o755);
     const arch = process.arch === "arm64" ? "arm64" : "x64";
     const tarball = path.join(releases, `agy_cli_linux_${arch}.tar.gz`);
@@ -339,7 +339,7 @@ ${opts?.breakBin ? `printf '#!/bin/sh\\nexit 1\\n' > "node_modules/.bin/${opts.b
     expect(fs.statSync(installDir).mode & 0o222).toBe(0);
     expect(fs.statSync(binary).mode & 0o222).toBe(0);
     expect(execFileSync(path.join(binDir, "antigravity"), ["--version"], { encoding: "utf8" }))
-      .toContain("1.1.27");
+      .toContain("1.5.16");
     // Not on npm: the sentinel package prefix must remove nothing.
     expect(exists(path.join(agentCliDir, "node_modules"))).toBe(true);
   });

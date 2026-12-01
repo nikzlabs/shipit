@@ -106,6 +106,16 @@ None.
   spawns Google's own CLI as the only client, the shape of ShipIt's Claude
   Code subscription use. Recorded as the user's reading; the section grants
   nothing expressly.
+- 2026-12-01 — The user asked to check the use against the terms, which changed
+  between 2026-11-30 07:40 and 2026-12-01 05:05 UTC (Web Archive copies). The
+  sentence the answer above reads is gone. The clause now permits "running the
+  unmodified Antigravity harness through its supported interfaces", naming a
+  third-party UI, a subagent call from another harness, headless mode, and MCP
+  servers, skills, rules and plugins. It forbids (a) use of the credentials
+  "directly within third-party software … outside the official Antigravity
+  runtime", (b) a modified runtime or a "raw model proxy for an external agent loop
+  or inference backend", (c) "sharing, pooling, or reselling individual entitlements
+  across multiple users". How ShipIt stands on each: plan.md, "Terms check".
 - 2026-09-13 — Google refused the user's own account once (age verification).
   The user: "we need to make sure to expose this text to the user". Recorded
   as requirement 4.

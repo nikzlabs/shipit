@@ -30,7 +30,7 @@ import {
 import { scrubHarnessEnvCredentials } from "../../../shared/spawn-routing.js";
 import { resolveMcpServer } from "../../mcp-resolve.js";
 import { PLAYWRIGHT_MCP_ARGS, PLAYWRIGHT_MCP_COMMAND } from "../playwright-mcp.js";
-import { normalizeAntigravityToolCall } from "./antigravity-tool-normalizer.js";
+import { antigravitySubagentInput, normalizeAntigravityToolCall } from "./antigravity-tool-normalizer.js";
 import { shipitToolSpec } from "../../mcp-tool-spec.js";
 import {
   AntigravityUsageAccumulator,
@@ -53,6 +53,12 @@ const PRINT_TIMEOUT = "180m";
  * cannot disagree.
  */
 const DEFAULT_EFFORT = "high";
+
+/** The step ends when the subagent starts; its report never reaches the stream. */
+const SUBAGENT_STARTED = "Subagent started. The Antigravity CLI does not stream its report.";
+
+/** CLI 1.5 puts these two lines before a tool's own output. */
+const OUTPUT_TIMESTAMPS = /^Created At: [^\n]*\nCompleted At: [^\n]*\n/;
 
 /** Read at spawn and handed to the model, because the CLI reads none of them itself. */
 const REPO_INSTRUCTION_FILES = ["AGENTS.md", "CLAUDE.md", "GEMINI.md"];
@@ -436,7 +442,8 @@ export class AntigravityAdapter
         }
         break;
       }
-      case "tool": {
+      case "tool":
+      case "subagent": {
         this.handleToolStep(step);
         break;
       }
@@ -471,7 +478,9 @@ export class AntigravityAdapter
           tool_use_id: id,
           content: failed
             ? (step.tool_info?.error?.message ?? "the Antigravity CLI reported a tool error")
-            : (step.tool_info?.output ?? ""),
+            : step.step_type === "subagent"
+              ? SUBAGENT_STARTED
+              : (step.tool_info?.output ?? "").replace(OUTPUT_TIMESTAMPS, ""),
           ...(failed ? { is_error: true } : {}),
         }],
       });
@@ -480,7 +489,12 @@ export class AntigravityAdapter
     if (this.stepToolUseIds.has(index)) return;
     const id = `antigravity-${String(index)}-${randomUUID().slice(0, 8)}`;
     this.stepToolUseIds.set(index, id);
-    const { name, input } = normalizeAntigravityToolCall(rawName, step.tool_info?.parameters ?? {});
+    const { name, input } = normalizeAntigravityToolCall(
+      rawName,
+      step.step_type === "subagent"
+        ? antigravitySubagentInput(step.subagent_info?.subagents ?? [])
+        : (step.tool_info?.parameters ?? {}),
+    );
     const block: AgentContentBlock = { type: "tool_use", id, name, input };
     this.emit("event", { type: "agent_assistant", content: [block] });
   }

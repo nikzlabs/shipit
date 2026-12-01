@@ -441,6 +441,34 @@ describe("AntigravityAdapter", () => {
       expect((events.at(-1) as { status: string }).status).toBe("success");
     });
 
+    it("replays the 1.5.16 tour: renamed tools, the task list and the subagent", () => {
+      run();
+      proc.stdout.write(fs.readFileSync(path.join(PROBES, "tour-1516.ndjson"), "utf8"));
+      close(0);
+      const calls = events
+        .filter((e): e is Extract<AgentEvent, { type: "agent_assistant" }> => e.type === "agent_assistant")
+        .flatMap((e) => e.content)
+        .filter((b): b is { type: "tool_use"; id: string; name: string; input: Record<string, unknown> } =>
+          b.type === "tool_use");
+      expect(new Set(calls.map((c) => c.name)))
+        .toEqual(new Set(["TodoWrite", "Read", "Write", "Edit", "Bash", "Agent"]));
+      for (const name of ["Read", "Write", "Edit"]) {
+        expect(calls.find((c) => c.name === name)?.input.file_path, name).toEqual(expect.stringContaining("/tmp/pw/"));
+      }
+      expect(calls.find((c) => c.name === "Agent")?.input)
+        .toMatchObject({ subagent_type: "self", description: "Root File Counter" });
+      const results = new Map(events
+        .filter((e): e is Extract<AgentEvent, { type: "agent_tool_result" }> => e.type === "agent_tool_result")
+        .flatMap((e) => e.content as { tool_use_id: string; content: string }[])
+        .map((b) => [b.tool_use_id, b.content]));
+      expect(calls.filter((c) => !results.has(c.id))).toEqual([]);
+      const shell = calls.find((c) => c.name === "Bash" && c.input.command === "echo conversion-probe");
+      expect(results.get(shell?.id ?? "")).toBe(
+        "Command exited with code 0.\n\nCommand output:\nconversion-probe\r\n",
+      );
+      expect((events.at(-1) as { status: string }).status).toBe("success");
+    });
+
     /**
      * An MCP server (or a browser under one) inherits stdout, so `close` can stay
      * pending forever after the CLI itself has exited — and killProcessTree

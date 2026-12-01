@@ -179,6 +179,34 @@ no credential. Each finding cites its capture.
   stderr, code read from stdin within 60 s, token file written
   (candidates.md, probed once with a real account).
 
+## Pin 1.5.16 (2026-12-01)
+
+Raised from 1.1.27 because only 1.5.x runs Gemini 4. What changed in the stream and
+how it is handled:
+[the docs/272 run](../272-harness-conversion-verification/runs/2026-12-01-antigravity-1.5.16.md).
+The sections below keep the version each fact was measured on.
+
+## Terms check (2026-12-01)
+
+Antigravity Additional Terms, text of 2026-12-01, against the code:
+
+- **(a) credentials outside the runtime — in line.** Only Google's CLI sends the
+  token. ShipIt copies the token file between its own homes and reads its `expiry`
+  (`token-sync-manager.ts`); no ShipIt code calls a Google host with it, and the
+  account mode declares no `directCall`.
+- **(b) modified runtime or raw model proxy — in line.** The binary is the release
+  asset, checked by SHA-256 and installed read-only. Every turn is the CLI's own
+  agent loop in headless mode with ShipIt's prompt, skills and MCP servers as a
+  plugin. Session naming, PR descriptions and voice cleanup never run on it
+  (`non-turn-model.ts:backgroundWorkHarnessFor`, `refuseIfToolsStayOn`).
+- **(c) sharing or pooling — depends on the operator.** ShipIt can hold several
+  Google accounts and move to the next one when Google refuses a turn. One person's
+  own accounts are not "multiple users", but the text does not say so expressly.
+  Accounts of different people, or one account for several people on one install,
+  are what the clause forbids; ShipIt does not prevent either.
+- **Claude models** would bring Anthropic's commercial terms; ShipIt does not offer
+  them in account mode.
+
 ## Catalogue row (recipe step 2, req 1)
 
 The row is what makes the harness selectable wherever a harness can be
@@ -199,7 +227,7 @@ selected (req 1): pickers, roles and `SHIPIT_HARNESSES` all derive from
   `<base>/v1beta/models/<id>:streamGenerateContent?alt=sse` with the key on an
   `x-goog-api-key` header, so the bare-host endpoint docs/302 declares is the
   right shape.
-- The `google` `ServiceDef` gains a `sub` mode (the free-preview account)
+- The `google` `ServiceDef` gains a `sub` mode (the account)
   with `login: "google-antigravity-oauth"`, `carriers: ["antigravity"]`, and
   the account-mode models observed in candidates.md (the Gemini pair plus
   `claude-sonnet-4-6`, `claude-opus-4-6-thinking`, `gpt-oss-120b-medium`).

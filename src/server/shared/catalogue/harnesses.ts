@@ -292,6 +292,7 @@ export const HARNESSES = [
           { value: "low", label: "Low" },
           { value: "medium", label: "Medium" },
           { value: "high", label: "High" },
+          { value: "xhigh", label: "Extra high" },
         ],
       },
       // probed on 1.1.27 — the docs/266 item-15 depth-0 probe ran the verbatim
