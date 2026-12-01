@@ -3,10 +3,7 @@ import type { Schedule, ScheduleTiming } from "./types.js";
 
 /**
  * docs/324-scheduled-sessions — when a schedule's runs come due (reqs 16, 17, 29, 34).
- *
- * Every run time comes from `runsAfter`, never from croner's `previousRuns` or
- * `nextRuns`: on a spring change day the first returns a time still to come and the
- * second lists one time twice. The tests pin req 29's daylight-saving behaviour.
+ * Req 29 is croner's default daylight-saving rule; the tests pin it.
  */
 
 export const MIN_RUN_SPACING_MS = 60 * 60 * 1000;
@@ -119,22 +116,9 @@ function compile(timing: ScheduleTiming, timeZone: string): Cron {
   return cron;
 }
 
-/** Longer than any daylight-saving change. */
-const WALK_LOOKBACK_MS = 3 * 60 * 60 * 1000;
-
-/**
- * The run times strictly after `from`, in order. Croner steps in wall-clock time: from
- * inside a repeated hour it can answer with an earlier instant, and from just after a
- * spring gap it misses the run the gap moved past `from`. So the walk starts earlier
- * and keeps only later instants.
- */
+/** The run times strictly after `from`, in order. */
 function* runsAfter(cron: Cron, from: Date): Generator<Date> {
-  let last = from;
-  for (let next = cron.nextRun(new Date(from.getTime() - WALK_LOOKBACK_MS)); next; next = cron.nextRun(next)) {
-    if (next <= last) continue;
-    last = next;
-    yield next;
-  }
+  for (let next = cron.nextRun(from); next; next = cron.nextRun(next)) yield next;
 }
 
 /**
