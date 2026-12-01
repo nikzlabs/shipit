@@ -22,7 +22,7 @@ Examples: `agents/<id>/system-prompt.md`, `voice/cleanup-prompt.md`, `orchestrat
 
 ## What belongs in the agent prompt, and what belongs in a doc
 
-The agent instructions (`prompts/skeleton.md` and its fragments) are paid for by every turn of every session, in every harness; Antigravity also cuts a rule file at 24,000 bytes. So for each topic the prompt holds only what the agent must know **before** it acts:
+The agent instructions (`prompts/skeleton.md` and its fragments) are paid for by every turn of every session, in every harness. So for each topic the prompt holds only what the agent must know **before** it acts:
 
 - **the rule**, in one or two sentences;
 - **the trigger**, with the page to read: "before you do X, read `/shipit-docs/Y.md` → *Section*";
