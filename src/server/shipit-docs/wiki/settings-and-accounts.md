@@ -218,8 +218,9 @@ and propose a change with `shipit settings propose`.
 
 **Claude Code** keeps, for each conversation, the value that the switch had when the
 conversation started, so a change reaches new sessions and forks only. It needs
-Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.2 or a later model, directly on Anthropic;
-with another model or service a new conversation runs with the ordinary tools. A
+Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.2 or a later model, directly on Anthropic and
+not with an `ANTHROPIC_AUTH_TOKEN` credential; otherwise a new conversation runs with
+the ordinary tools. A
 conversation that did start in Code Mode cannot continue on such a model or service:
 the turn ends with an error that says why, and nothing is lost. The user goes back to
 a model and service that work and sends the message again, or forks the session.

@@ -64,9 +64,9 @@ registration.
   conversation with Code Mode off, and keeps the ordinary tools in a conversation that
   started without it. A spawn with no stored conversation id writes the setting to
   `sessions.agent_code_mode`; with an id, `codeModeFor` returns that value. Where the CLI
-  itself declined Code Mode at the start (model, service), the stored value is on and
+  itself declined Code Mode at the start (model, service), or the container's worker is older, the stored value is on and
   the conversation ordinary; the CLI then ignores the switch. A fork is a new session,
-  so it reads the setting.
+  so it reads the setting; a chat rewind continues the conversation, so it keeps the value.
 - **`/goal` (req 8).** `claude-goal.ts` passes the switch inline, always: an ordinary
   conversation ignores it.
 - **A conversation that cannot continue (req 9).** The CLI exits with "This session was
@@ -80,8 +80,9 @@ registration.
   some 20 ms after that answer, before the interrupt, and a denied call does not stop the
   program either (both measured). The tool event comes before the permission request, so
   `PermissionBroker.holdCodeModeCall` holds the answer to a `toolu_cc_` call until the
-  interrupt ends it, at most 30 s. One-shot turns (live steering off) interrupt on such a
-  plan too.
+  interrupt ends it. If none comes in 30 s (an orchestrator restart), the worker interrupts
+  the agent itself. One-shot turns (live steering off) interrupt on such a plan too.
+  Subagents have neither tool (measured).
 
 Not for `shipit agent run`: a one-shot run names no Code Mode, as for the other harnesses.
 
@@ -139,3 +140,16 @@ its Code card shows the program and the text result only.
 Not verified: a real model choosing Code Mode, and a Codex resident retired
 by a toggle in a live session (covered by
 `integration_tests/restart-idle-resident.test.ts`).
+
+## Verified for Claude Code (2026-12-01, 2.1.331)
+
+- The real session worker, adapter, MCP bridge and CLI: a question and a plan held with
+  the interrupt 400 ms late, and a question held with no interrupt at all (the worker
+  stopped the agent at 30 s); a resume with the stored value; `/goal` with no process.
+- The CLI alone: plan and auto mode, stop, steering, `/compact`, a rewind, a subagent, the
+  permission prompt, the deny rules and the branch hook; the refusals for an older model,
+  another base URL, `ANTHROPIC_AUTH_TOKEN`, and a resume or rewind with the switch off.
+- The inner ShipIt: the setting shows and saves, a spawn finds the new file in the image.
+
+Not verified: a real API key, a full turn in a real session container, and whether Code
+Mode saves tokens.
