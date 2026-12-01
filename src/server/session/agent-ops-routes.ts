@@ -3,9 +3,12 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { OrchestratorClient } from "./orchestrator-client.js";
 import { getErrorMessage } from "../shared/utils.js";
+import { WORKER_AUTH_HEADER } from "../shared/worker-auth.js";
 
 export interface AgentOpsDeps {
   createOrchestratorClient?: () => OrchestratorClient;
+  /** Proves to the orchestrator that a call comes from this session's worker. */
+  workerToken?: string;
 }
 
 function prTargetQs(
@@ -50,7 +53,7 @@ export function registerAgentOpsRoutes(
     suffix: string,
     body: unknown,
     reply: FastifyReply,
-    opts?: { timeoutMs?: number; signal?: AbortSignal },
+    opts?: { timeoutMs?: number; signal?: AbortSignal; headers?: Record<string, string> },
   ): Promise<unknown> {
     const client = getClient();
     if ("error" in client) {
@@ -65,6 +68,15 @@ export function registerAgentOpsRoutes(
   app.post<{ Body: { summary?: string; context?: unknown } }>(
     "/agent-ops/voice/note",
     async (request, reply) => relay("POST", "/voice-note", request.body ?? {}, reply),
+  );
+
+  // docs/344-mcp-server-sign-in — asked by `mcp-oauth-bridge.ts` for each request it sends.
+  app.post<{ Body: { server?: string; url?: string; rejected?: string } }>(
+    "/agent-ops/mcp/access-token",
+    async (request, reply) => relay("POST", "/mcp/access-token", request.body ?? {}, reply, {
+      timeoutMs: 45_000,
+      ...(deps.workerToken !== undefined ? { headers: { [WORKER_AUTH_HEADER]: deps.workerToken } } : {}),
+    }),
   );
 
   app.post<{ Body: { title?: string; body?: string } }>(
@@ -474,11 +486,15 @@ export function registerAgentOpsRoutes(
     async (request, reply) => relay("POST", "/agent/spawn", request.body ?? {}, reply, { timeoutMs: 0 }),
   );
 
-  app.get<{ Querystring: { tab?: string } }>(
+  app.get<{ Querystring: { tab?: string; full?: string } }>(
     "/agent-ops/settings/list",
     async (request, reply) => {
       const tab = request.query?.tab?.trim();
-      const qs = tab ? `?${new URLSearchParams({ tab }).toString()}` : "";
+      const params = new URLSearchParams({
+        ...(tab ? { tab } : {}),
+        ...(request.query?.full === "1" ? { full: "1" } : {}),
+      }).toString();
+      const qs = params ? `?${params}` : "";
       return relay("GET", `/settings${qs}`, undefined, reply);
     },
   );

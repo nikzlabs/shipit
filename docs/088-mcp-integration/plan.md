@@ -14,6 +14,10 @@ description: Connect user MCP servers (Linear, Notion, Sentry, etc.) to the inne
 > button anymore. The OAuth descriptions below that say "Connect with Linear"
 > are retained as historical record of the original Phase-2 design.
 
+> **Update (`docs/344-mcp-server-sign-in`).** A hand-added HTTP server can be
+> signed in to, and a signed-in server (Notion's too) reaches the agent through a
+> bridge that puts a current token on each request.
+>
 > **Status: done (Phases 1 & 2 landed and verified).** API-key/token auth,
 > stdio + HTTP transports, tool allowlisting, crash detection, and native
 > OAuth (Notion, with RFC 7591 dynamic client registration via the

@@ -481,6 +481,8 @@ export interface AgentRunParams {
   mcpConfigPath?: string;
   /** Unresolved secret placeholders; the adapter resolves against its environment. */
   mcpServers?: McpServerConfig[];
+  /** docs/344 — names in `mcpServers` that are signed in to; the worker gives each its token bridge. */
+  signedInMcpServers?: string[];
   /** docs/327 — the worker adds each as a stdio proxy entry in `mcpServers`. */
   serviceMcpServers?: ServiceMcpServer[];
   /** docs/327 — names a server can still take while the process runs; the tool allowlist is fixed at spawn. */

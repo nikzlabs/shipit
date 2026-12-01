@@ -1,11 +1,13 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import {
   releaseResidentOnPendingRewind,
+  releaseResidentOnMcpSignInChange,
   releaseResidentOnServiceMcpChange,
   releaseResidentOnSpawnChange,
   releaseResidentOnStatusCardChange,
   releaseResidentsOnStatusCardToggle,
 } from "./resident-spawn-guard.js";
+import { forgetMcpSignInSpawn, recordMcpSignInSpawn } from "./mcp-sign-in-spawn-record.js";
 import { forgetServiceMcpSpawn, recordServiceMcpSpawn } from "./service-mcp.js";
 import {
   forgetStatusCardSpawn,
@@ -279,5 +281,27 @@ describe("releaseResidentsOnStatusCardToggle (docs/303 req 21)", () => {
 
     expect(releaseResidentsOnStatusCardToggle(registryOf({ s1: working }), true)).toBe(0);
     expect(working.getAgent()).not.toBeNull();
+  });
+});
+
+describe("releaseResidentOnMcpSignInChange (docs/344-mcp-server-sign-in)", () => {
+  afterEach(() => { forgetMcpSignInSpawn("s1"); });
+
+  it("ends a resident that started with other sign-ins, and keeps one with the same", () => {
+    const runner = makeRunner({ appliedSpawnIdentity: "claude-opus-5" });
+    recordMcpSignInSpawn("s1", "[]");
+    expect(releaseResidentOnMcpSignInChange(asRunner(runner), "[]")).toBe(false);
+    expect(releaseResidentOnMcpSignInChange(asRunner(runner), '[["tunes","t1"]]')).toBe(true);
+    expect(runner.getAgent()).toBeNull();
+  });
+
+  it("leaves an unrecorded session, an unwired path and running background work alone", () => {
+    const runner = makeRunner({ appliedSpawnIdentity: "claude-opus-5" });
+    expect(releaseResidentOnMcpSignInChange(asRunner(runner), "x")).toBe(false);
+    recordMcpSignInSpawn("s1", "[]");
+    expect(releaseResidentOnMcpSignInChange(asRunner(runner), undefined)).toBe(false);
+    Object.assign(runner, { backgroundWorkDescriptions: ["a build"] });
+    expect(releaseResidentOnMcpSignInChange(asRunner(runner), "x")).toBe(false);
+    expect(runner.agent!.kill).not.toHaveBeenCalled();
   });
 });

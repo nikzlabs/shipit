@@ -11,6 +11,7 @@ import {
 } from "../shared/types/domain-types.js";
 import { storageEnvFor } from "../shared/catalogue/index.js";
 import type { CredentialStore } from "./credential-store.js";
+import { isServerOAuthSource } from "./mcp-oauth-providers.js";
 
 export interface SecretResolution {
   perServiceEnv: Record<string, string>;
@@ -151,6 +152,8 @@ export function collectMcpAgentEnv(
   }
   for (const [source, tokens] of Object.entries(credentialStore.getAllMcpOAuthTokens())) {
     if (!tokens?.accessToken) continue;
+    // A hand-added server's token reaches the session through its bridge only (docs/344).
+    if (isServerOAuthSource(source)) continue;
     // Must match platformSourceEnvName() and the worker's MCP resolver.
     out[`MCP_PLATFORM_${source.toUpperCase()}`] = tokens.accessToken;
   }

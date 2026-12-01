@@ -2,6 +2,7 @@ import type { AgentId, AgentProcess, FileAttachment, ImageAttachment } from "../
 import { executeAgentTurn } from "./turn-executor.js";
 import {
   releaseResidentOnPendingRewind,
+  releaseResidentOnMcpSignInChange,
   releaseResidentOnServiceMcpChange,
   releaseResidentOnSpawnChange,
   releaseResidentOnStatusCardChange,
@@ -441,6 +442,7 @@ async function runDispatchedTurnInner(
       releaseResidentOnStatusCardChange(runner, deps.statusCardEnabled());
     }
     releaseResidentOnServiceMcpChange(runner, runner.serviceMcp?.()?.servers ?? null);
+    releaseResidentOnMcpSignInChange(runner, deps.mcpSignInKey?.());
     // Reuse follows the resident process, even if live steering was since disabled.
     const resident = attempt === 0 && runner.isStreamingActive ? runner.getAgent() : null;
     const reuse = resident !== null;
