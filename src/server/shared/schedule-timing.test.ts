@@ -20,6 +20,17 @@ const iso = (dates: Date[]) => dates.map((d) => d.toISOString());
 const local = (dates: Date[], timeZone: string) =>
   dates.map((d) => d.toLocaleString("sv-SE", { timeZone, dateStyle: "short", timeStyle: "short" }));
 
+/** Half a day before each 2026 change of a zone, to the nearest six hours. */
+function changeDayStarts(zone: string): Date[] {
+  const offset = (t: number) => Date.parse(`${new Date(t).toLocaleString("sv-SE", { timeZone: zone })}Z`.replace(" ", "T")) - t;
+  const starts: Date[] = [];
+  for (let t = Date.UTC(2026, 0, 1); t < Date.UTC(2027, 0, 1); t += 6 * 3_600_000) {
+    if (offset(t) !== offset(t + 6 * 3_600_000)) starts.push(new Date(t - 12 * 3_600_000));
+  }
+  expect(starts.length).toBe(2);
+  return starts;
+}
+
 function schedule(timing: ScheduleTiming, timeZone: string, activeSince: string) {
   return { timing, timeZone, activeSince };
 }
@@ -127,9 +138,9 @@ describe("a schedule that runs once (req 34)", () => {
     expect(dueSlots(resumed, null, at("2026-10-23T00:01:00Z"))).toBeNull();
   });
 
-  it("follows req 29 on daylight-saving days: a missing time runs an hour later, a repeated one once", () => {
+  it("follows req 29 on daylight-saving days: a missing time runs right after the change, a repeated one once", () => {
     const spring = { kind: "once", date: "2026-03-29", hour: 2, minute: 30 } as const;
-    expect(local(nextRuns(spring, BERLIN, 2, at("2026-03-01T00:00:00Z")), BERLIN)).toEqual(["2026-03-29 03:30"]);
+    expect(local(nextRuns(spring, BERLIN, 2, at("2026-03-01T00:00:00Z")), BERLIN)).toEqual(["2026-03-29 03:00"]);
     const autumn = { kind: "once", date: "2026-10-25", hour: 2, minute: 30 } as const;
     expect(iso(nextRuns(autumn, BERLIN, 2, at("2026-10-01T00:00:00Z")))).toEqual(["2026-10-25T00:30:00.000Z"]);
     // The same instant the daily 02:30 gets that day.
@@ -142,24 +153,31 @@ describe("daylight-saving days (req 29)", () => {
   describe("Berlin, spring: 02:00 → 03:00 on 2026-03-29", () => {
     const at0230 = schedule({ kind: "daily", hour: 2, minute: 30 }, BERLIN, "2026-03-28T00:00:00.000Z");
 
-    it("runs a missing 02:30 one hour later, at 03:30", () => {
+    it("runs a missing 02:30 at the first time after the change, 03:00", () => {
       const runs = nextRuns(at0230.timing, BERLIN, 3, at("2026-03-28T00:00:00Z"));
-      expect(local(runs, BERLIN)).toEqual(["2026-03-28 02:30", "2026-03-29 03:30", "2026-03-30 02:30"]);
+      expect(local(runs, BERLIN)).toEqual(["2026-03-28 02:30", "2026-03-29 03:00", "2026-03-30 02:30"]);
     });
 
-    it("does not report the 03:30 slot as due at 03:00, which previousRuns does", () => {
-      expect(dueSlots(at0230, null, at("2026-03-29T01:00:00Z"))).toEqual({ latest: at("2026-03-28T01:30:00Z") });
-      expect(dueSlots(at0230, "2026-03-28T01:30:00.000Z", at("2026-03-29T01:30:00Z")))
-        .toEqual({ latest: at("2026-03-29T01:30:00Z") });
+    it("has the moved run due at 03:00, not before it, and only once", () => {
+      expect(dueSlots(at0230, null, at("2026-03-29T00:59:59Z"))).toEqual({ latest: at("2026-03-28T01:30:00Z") });
+      expect(dueSlots(at0230, "2026-03-28T01:30:00.000Z", at("2026-03-29T01:00:00Z")))
+        .toEqual({ latest: at("2026-03-29T01:00:00Z") });
+      expect(dueSlots(at0230, "2026-03-29T01:00:00.000Z", at("2026-03-29T23:00:00Z"))).toBeNull();
     });
 
-    it("still runs the moved 03:30 when the walk starts after the change, at 03:10", () => {
-      expect(iso(nextRuns(at0230.timing, BERLIN, 1, at("2026-03-29T01:10:00Z")))).toEqual(["2026-03-29T01:30:00.000Z"]);
+    it("gives the next day's run when the walk starts after the moved run, at 03:10", () => {
+      expect(iso(nextRuns(at0230.timing, BERLIN, 1, at("2026-03-29T01:10:00Z")))).toEqual(["2026-03-30T00:30:00.000Z"]);
       const lateStart = schedule(at0230.timing, BERLIN, "2026-03-29T01:10:00.000Z");
-      expect(dueSlots(lateStart, null, at("2026-03-29T02:00:00Z"))).toEqual({ latest: at("2026-03-29T01:30:00Z") });
+      expect(dueSlots(lateStart, null, at("2026-03-29T02:00:00Z"))).toBeNull();
     });
 
-    // Croner's own nextRuns lists 03:30 twice here.
+    it("skips a missing time of a list or a step of hours", () => {
+      const list = nextRuns(cron("30 2,14 * * *"), BERLIN, 2, at("2026-03-28T14:00:00Z"));
+      expect(local(list, BERLIN)).toEqual(["2026-03-29 14:30", "2026-03-30 02:30"]);
+      const step = nextRuns(cron("30 */2 * * *"), BERLIN, 2, at("2026-03-28T23:00:00Z"));
+      expect(local(step, BERLIN)).toEqual(["2026-03-29 00:30", "2026-03-29 04:30"]);
+    });
+
     it("keeps an hourly schedule one hour apart, with nothing at 02:30 and 03:30 once", () => {
       const runs = nextRuns({ kind: "hourly", minute: 30 }, BERLIN, 4, at("2026-03-28T23:00:00Z"));
       expect(local(runs, BERLIN)).toEqual(["2026-03-29 00:30", "2026-03-29 01:30", "2026-03-29 03:30", "2026-03-29 04:30"]);
@@ -196,29 +214,42 @@ describe("daylight-saving days (req 29)", () => {
       expect(iso(nextRuns(at0230.timing, BERLIN, 1, at("2026-10-25T01:10:00Z")))).toEqual(["2026-10-26T01:30:00.000Z"]);
     });
 
-    it("runs an hourly 02:30 once, then 03:30 two hours later", () => {
+    it("runs an hourly schedule at both 02:30s, an hour apart", () => {
       const runs = nextRuns({ kind: "hourly", minute: 30 }, BERLIN, 4, at("2026-10-24T22:00:00Z"));
-      expect(local(runs, BERLIN)).toEqual(["2026-10-25 00:30", "2026-10-25 01:30", "2026-10-25 02:30", "2026-10-25 03:30"]);
-      expect(iso(runs).slice(2)).toEqual(["2026-10-25T00:30:00.000Z", "2026-10-25T02:30:00.000Z"]);
+      expect(local(runs, BERLIN)).toEqual(["2026-10-25 00:30", "2026-10-25 01:30", "2026-10-25 02:30", "2026-10-25 02:30"]);
+      expect(iso(runs).slice(2)).toEqual(["2026-10-25T00:30:00.000Z", "2026-10-25T01:30:00.000Z"]);
+    });
+
+    it("has the second 02:30 of an hourly schedule due after the first is claimed", () => {
+      const hourly = schedule({ kind: "hourly", minute: 30 }, BERLIN, "2026-10-24T22:00:00.000Z");
+      expect(dueSlots(hourly, "2026-10-25T00:30:00.000Z", at("2026-10-25T01:29:00Z"))).toBeNull();
+      expect(dueSlots(hourly, "2026-10-25T00:30:00.000Z", at("2026-10-25T01:30:00Z")))
+        .toEqual({ latest: at("2026-10-25T01:30:00Z") });
+    });
+
+    it("runs a repeated time of a list of hours twice", () => {
+      expect(iso(nextRuns(cron("30 2,14 * * *"), BERLIN, 3, at("2026-10-24T22:00:00Z"))))
+        .toEqual(["2026-10-25T00:30:00.000Z", "2026-10-25T01:30:00.000Z", "2026-10-25T13:30:00.000Z"]);
     });
   });
 
   describe("Lord Howe Island, a 30-minute change", () => {
-    it("runs a missing 02:15 thirty minutes later, at 02:45, on 2026-10-04", () => {
+    it("runs a missing 02:15 at the first time after the change, 02:30, on 2026-10-04", () => {
       const runs = nextRuns({ kind: "daily", hour: 2, minute: 15 }, LORD_HOWE, 3, at("2026-10-02T00:00:00Z"));
-      expect(local(runs, LORD_HOWE)).toEqual(["2026-10-03 02:15", "2026-10-04 02:45", "2026-10-05 02:15"]);
-      expect(iso(runs)[1]).toBe("2026-10-03T15:45:00.000Z");
-      // From 02:40, after the change.
+      expect(local(runs, LORD_HOWE)).toEqual(["2026-10-03 02:15", "2026-10-04 02:30", "2026-10-05 02:15"]);
+      expect(iso(runs)[1]).toBe("2026-10-03T15:30:00.000Z");
+      // From 02:40, after the moved run.
       expect(iso(nextRuns({ kind: "daily", hour: 2, minute: 15 }, LORD_HOWE, 1, at("2026-10-03T15:40:00Z"))))
-        .toEqual(["2026-10-03T15:45:00.000Z"]);
+        .toEqual(["2026-10-04T15:15:00.000Z"]);
     });
 
     it("runs a twice-occurring 01:45 once on 2026-04-05", () => {
       const daily = { kind: "daily", hour: 1, minute: 45 } as const;
       const runs = nextRuns(daily, LORD_HOWE, 3, at("2026-04-03T00:00:00Z"));
       expect(local(runs, LORD_HOWE)).toEqual(["2026-04-04 01:45", "2026-04-05 01:45", "2026-04-06 01:45"]);
-      // The day's run is the second 01:45 (+10:30); after it, the next is the following day.
-      expect(iso(runs)[1]).toBe("2026-04-04T15:15:00.000Z");
+      // The day's run is the first 01:45 (+11:00); after either, the next is the following day.
+      expect(iso(runs)[1]).toBe("2026-04-04T14:45:00.000Z");
+      expect(iso(nextRuns(daily, LORD_HOWE, 1, at("2026-04-04T14:45:00Z")))).toEqual(["2026-04-05T15:15:00.000Z"]);
       expect(iso(nextRuns(daily, LORD_HOWE, 1, at("2026-04-04T15:15:00Z")))).toEqual(["2026-04-05T15:15:00.000Z"]);
     });
   });
@@ -343,17 +374,42 @@ describe("timingProblem", () => {
       expect(timingProblem({ kind: "hourly", minute: 30 }, BERLIN, at("2026-10-24T22:00:00Z"))).toBeNull();
     });
 
-    // 2026-10-07 decision: the hour ignores clock changes, so Lord Howe Island's moved 02:30
-    // may come 30 minutes before 03:00; the overlap rule (req 14) still guards that day.
+    it("keeps runs an hour apart on the change days of a zone with a one-hour change", () => {
+      for (const zone of [BERLIN, "America/New_York", "Africa/Cairo"]) {
+        for (const hours of ["*", "*/2", "0,1", "1,2", "2,3", "1-3", "0,23", "2,14"]) {
+          for (const minute of [0, 15, 30, 45]) {
+            const timing = cron(`${minute} ${hours} * * *`);
+            expect(timingProblem(timing, zone, NOW)).toBeNull();
+            for (const start of changeDayStarts(zone)) {
+              const runs = nextRuns(timing, zone, 40, start);
+              for (let i = 1; i < runs.length; i++) {
+                expect(runs[i].getTime() - runs[i - 1].getTime(), `${zone}, ${timingToCron(timing)}, ${runs[i].toISOString()}`)
+                  .toBeGreaterThanOrEqual(3_600_000);
+              }
+            }
+          }
+        }
+      }
+    });
+
+    // 2026-10-07 and 2026-12-01 decisions: the hour ignores clock changes; the overlap rule
+    // (req 14) still guards Lord Howe Island's change days.
     it("ignores Lord Howe Island's 30-minute change, accepting a timing the same on every date", () => {
       for (const timing of [cron("0 2,3 * * *"), { kind: "hourly", minute: 15 }] satisfies ScheduleTiming[]) {
         for (const now of [at("2026-10-02T00:00:00Z"), at("2026-04-03T00:00:00Z"), NOW]) {
           expect(timingProblem(timing, LORD_HOWE, now)).toBeNull();
         }
       }
-      // The missing 02:00 runs at 02:30, thirty minutes before 03:00.
-      expect(iso(nextRuns(cron("0 2,3 * * *"), LORD_HOWE, 2, at("2026-10-03T14:00:00Z"))))
-        .toEqual(["2026-10-03T15:30:00.000Z", "2026-10-03T16:00:00.000Z"]);
+      // Spring: 02:45 comes thirty minutes after 01:45. Autumn: 01:45 comes twice.
+      const hourly45 = { kind: "hourly", minute: 45 } as const;
+      expect(timingProblem(hourly45, LORD_HOWE, NOW)).toBeNull();
+      expect(iso(nextRuns(hourly45, LORD_HOWE, 2, at("2026-10-03T15:00:00Z"))))
+        .toEqual(["2026-10-03T15:15:00.000Z", "2026-10-03T15:45:00.000Z"]);
+      expect(iso(nextRuns(hourly45, LORD_HOWE, 2, at("2026-04-04T14:30:00Z"))))
+        .toEqual(["2026-04-04T14:45:00.000Z", "2026-04-04T15:15:00.000Z"]);
+      // The missing 02:00 is skipped.
+      expect(iso(nextRuns(cron("0 2,3 * * *"), LORD_HOWE, 1, at("2026-10-03T14:00:00Z"))))
+        .toEqual(["2026-10-03T16:00:00.000Z"]);
     });
 
     it("refuses a too-close timing the same on every date and in every zone", () => {

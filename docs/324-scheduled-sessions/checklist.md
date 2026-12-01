@@ -52,3 +52,4 @@
 - [x] Req 34: **Once** in the editor (date and time), no re-check of an unchanged timing, "the time has passed" in the list, `once` in the proposal YAML
 - [x] Req 34: shipit-docs `schedules.md` and the wiki section; tests (timing, YAML, proposal Confirm, editor, list, one run through the scheduler)
 - [x] Req 34: independent review (three findings: one clock read for the check and `active_since`, the open list renders again at the next run time, the editor test checks the exact run time), all fixed
+- [x] croner 11.0.1: req 29 follows its default daylight-saving rule; the walk's 3-hour lookback removed; tests for fixed times, lists, steps and the spacing on change days
