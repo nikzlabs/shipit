@@ -181,7 +181,7 @@ default."
     "Hour later, once." The option said "This is what the cron library already
     does"; the library moves a missing time by the size of the clock change,
     which is one hour except in a zone such as Lord Howe Island (30 minutes).
-    Req 29 says that. Carried by req 29.
+    Req 29 said that. Replaced on 2026-12-01 (below).
   - *Does one notes approval cover one schedule or all?* "One schedule."
     Carried by req 30.
   - *Do a schedule that could not start and a run that stopped on an error show
@@ -213,7 +213,8 @@ default."
   ignore the shift, refuse such schedules all year, or skip the early run. The
   user chose "Ignore the shift": the check uses the run times as the schedule
   gives them, without clock changes, and the overlap rule (req 14) still skips
-  the next run while the moved run is going. Carried by req 17.
+  the next run while the moved run is going. Carried by req 17. Since 2026-12-01
+  (below) an hourly run is never moved; the close runs come from the change itself.
 - 2026-12-01 — *Accept croner 11's daylight-saving rule, where a fixed time
   inside the spring gap runs at the first valid time after it (02:30 Berlin at
   03:00, not 03:30)?* Asked in the weekly dependency run; the user accepted it.
