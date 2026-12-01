@@ -205,7 +205,7 @@ so the text would reach the model only when it decides to read it.
 
 - `instructions.ts` splits the text into messages of at most 36,000 bytes (the CLI
   cuts a hook message near 50 KB). Each starts with `[shipit-instructions:<hash>]`.
-- `instructions-hook.mjs` runs before each model call. It reads the conversation's
+- `instructions-hook.ts` runs before each model call. It reads the conversation's
   `transcript_full.jsonl` after its last `CHECKPOINT` (a compaction) and injects each
   message whose token is not there. So a resumed turn repeats nothing, a changed
   message is sent again, and an older conversation gets the text. It also fires in a

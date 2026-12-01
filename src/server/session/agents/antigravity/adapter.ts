@@ -65,7 +65,7 @@ const OUTPUT_TIMESTAMPS = /^Created At: [^\n]*\nCompleted At: [^\n]*\n/;
 
 const FILE_CONTENT_TOOLS = new Set(["write_file", "edit_file"]);
 
-const INSTRUCTIONS_HOOK = fileURLToPath(new URL("./instructions-hook.mjs", import.meta.url));
+const INSTRUCTIONS_HOOK = fileURLToPath(new URL("./instructions-hook.ts", import.meta.url));
 
 const RESULT_EXIT_GRACE_MS = 5_000;
 

@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { antigravityInstructionMessages } from "./instructions.js";
 
-const HOOK = fileURLToPath(new URL("./instructions-hook.mjs", import.meta.url));
+const HOOK = fileURLToPath(new URL("./instructions-hook.ts", import.meta.url));
 
 let dir: string;
 beforeEach(() => {
