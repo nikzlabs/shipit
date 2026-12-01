@@ -44,6 +44,8 @@ export function DiffBlock({ filePath, oldString, newString, isWrite, unifiedDiff
     ? countDiffLines(unifiedDiff)
     : { added: countLines(newString ?? ""), removed: countLines(oldString ?? "") });
   const hasContent = added > 0 || removed > 0;
+  // A harness that gives only the path says nothing about what changed.
+  const bodyUnknown = !isUnified && !stats && oldString === undefined && newString === undefined;
   const verb = label ?? (isWrite ? "Write" : "Edit");
   const relativePath = sessionRelativePath(filePath);
   const openFile = () => {
@@ -73,7 +75,7 @@ export function DiffBlock({ filePath, oldString, newString, isWrite, unifiedDiff
             {added > 0 && <span className="text-(--color-success)">+{added}</span>}
             {removed > 0 && <span className="text-(--color-error)">-{removed}</span>}
           </button>
-        ) : (
+        ) : !bodyUnknown && (
           <span className="flex items-center gap-1.5 shrink-0">
             <span className="text-(--color-text-secondary) italic">no changes</span>
           </span>

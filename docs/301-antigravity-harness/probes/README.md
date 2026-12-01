@@ -208,3 +208,10 @@ turn usage (`billingMode: "sub"`, `costUsd: 0`). `account-ui-before-reload.txt` 
 `account-ui-after-reload.txt` — the transcript's accessibility tree before and
 after a page reload, 236 lines each and identical once `[ref=…]` is stripped
 (Playwright re-mints the refs per load, and prefixes the second load's `f1e…`).
+
+## Captured on 1.5.16 (2026-12-01, key mode)
+
+- `tour-1516.ndjson` — the docs/272 tool tour on `gemini-4-hydrogen`, through
+  ShipIt's adapter.
+- `bad-key-1516.stderr.txt` — stderr of a turn with a false key: the `error:` line
+  and the `AGY_ERROR` JSON line after it.

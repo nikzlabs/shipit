@@ -105,13 +105,14 @@ describe("DiffBlock", () => {
 
   describe("empty content", () => {
     it("shows fallback message when both old and new are empty", () => {
-      render(<DiffBlock filePath="f.ts" />);
+      render(<DiffBlock filePath="f.ts" oldString="" newString="" />);
       expect(screen.getByText("no changes")).toBeInTheDocument();
     });
 
-    it("shows fallback when old and new are undefined", () => {
-      render(<DiffBlock filePath="f.ts" oldString={undefined} newString={undefined} />);
-      expect(screen.getByText("no changes")).toBeInTheDocument();
+    it("makes no claim when neither text is known", () => {
+      render(<DiffBlock filePath="f.ts" />);
+      expect(screen.getByText("f.ts")).toBeInTheDocument();
+      expect(screen.queryByText("no changes")).not.toBeInTheDocument();
     });
 
     it("shows fallback for an empty unified diff", () => {

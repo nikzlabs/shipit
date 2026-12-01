@@ -116,8 +116,8 @@ describe("no shipped row still carries a sentinel", () => {
     expect(or("deepseek/deepseek-v4-flash")?.price.input).not.toBe(
       vercel("deepseek/deepseek-v4-flash")?.price.input,
     );
-    expect(or("google/gemini-3.7-flash")?.price.input).not.toBe(
-      vercel("google/gemini-3.7-flash")?.price.input,
+    expect(or("google/gemini-3.8-flash")?.price.input).not.toBe(
+      vercel("google/gemini-3.8-flash")?.price.input,
     );
   });
 });
@@ -1193,21 +1193,45 @@ describe("the Gemini vendor row, now that a harness speaks it (docs/301-antigrav
     }
   });
 
-  it("narrows Pro to the two efforts the CLI offers for it", () => {
-    for (const billingMode of ["sub", "key"] as const) {
-      const pro = getMode("google", billingMode)?.models.find((m) => m.id === "gemini-3.1-pro-preview");
-      expect(pro?.reasoningEfforts, billingMode).toEqual(["low", "high"]);
-      expect(
-        reasoningOptionsFor("antigravity", { serviceId: "google", billingMode, modelId: "gemini-3.1-pro-preview" })
-          .map((o) => o.value),
-      ).toEqual(["low", "high"]);
+  it("offers exactly the efforts the CLI accepts for each model", () => {
+    const efforts = (billingMode: "sub" | "key") => Object.fromEntries(
+      (getMode("google", billingMode)?.models ?? []).map((m) => [
+        m.id,
+        reasoningOptionsFor("antigravity", { serviceId: "google", billingMode, modelId: m.id }).map((o) => o.value),
+      ]),
+    );
+    const base = ["low", "medium", "high"];
+    const gemini4 = {
+      "gemini-4-neon": [...base, "xhigh"],
+      "gemini-4-hydrogen": [...base, "xhigh"],
+      "gemini-4-carbon": base,
+    };
+    expect(efforts("sub")).toEqual(gemini4);
+    expect(efforts("key")).toEqual({
+      ...gemini4,
+      "gemini-4-argon": base,
+      "gemini-3.8-flash": base,
+      "gemini-3.1-pro-preview": ["low", "high"],
+    });
+  });
+
+  it("moves an account pin on a removed model to the one every plan includes", () => {
+    for (const modelId of ["gemini-3.8-flash", "gemini-3.1-pro-preview"]) {
+      expect(getMode("google", "sub")?.retired.find((r) => r.id === modelId)?.successors)
+        .toEqual({ "gemini-generate-content": "gemini-4-hydrogen" });
     }
+    expect(getMode("google", "sub")?.models[0]?.id).toBe("gemini-4-hydrogen");
+  });
+
+  it("keeps the key's default on a model an older CLI still runs", () => {
+    expect(getMode("google", "key")?.models[0]?.id).toBe("gemini-3.8-flash");
   });
 
   it("carries Google's published input limit, not the gateway rows' rounded one", () => {
     for (const billingMode of ["sub", "key"] as const) {
       for (const model of getMode("google", billingMode)?.models ?? []) {
-        expect(model.contextWindow.default, model.id).toBe(1_048_576);
+        const neonOnAccount = billingMode === "sub" && model.id === "gemini-4-neon";
+        expect(model.contextWindow.default, model.id).toBe(neonOnAccount ? 512_000 : 1_048_576);
       }
     }
   });
