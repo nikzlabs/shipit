@@ -44,8 +44,8 @@ Sources: the user's words of 2026-11-10, passed on by the parent session
 
 ## Requirement provenance
 
-Reqs 7 and 8 are option A, which the user chose (below). Reqs 9 and 10 are derived,
-not decided, and are flagged in the pull request. Req 9: the option left the rule
+Reqs 7 and 8 are option A, which the user chose (below). Reqs 9 and 10 were derived
+first and confirmed by the user afterwards (below). Req 9: the option left the rule
 open and gave "start a new conversation" as an example, but
 docs/007-threads-checkpoints reqs 1 and 2 allow that only for a fork. Req 10: without
 it, Code Mode breaks plan mode and questions as they work today.
@@ -77,3 +77,8 @@ None.
   experimental. The user: "a" (reqs 4, 6, 7, 8). The limits listed with the question
   included that Claude Code's stream does not carry the code, so each tool the code
   calls is its own card, as with Codex (req 3).
+- **2026-12-02 — Reqs 9 and 10 were derived, not asked. Do they hold?** The options:
+  for req 9, keep the conversation with a card that says why and offers a fork, or block
+  the model change in the picker; for req 10, hold a question or plan inside code until
+  the user answers, or let the code go on. The user: "both 9 and 10 requirements are
+  good" (reqs 9, 10).
