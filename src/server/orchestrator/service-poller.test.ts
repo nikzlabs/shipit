@@ -612,6 +612,26 @@ describe("ServicePoller — statuses expire when docker stops answering (docs/12
     ]);
   });
 
+  it("waits out the recovery grace instead of re-listing every second", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const health = new SchedulingHealth();
+    const services: PollerService[] = [{ name: "web", preview: "auto", status: "running" }];
+    let listings = 0;
+    const { poller } = buildFailingPoller(services, {
+      schedulingHealth: health,
+      listContainers: () => { listings++; return Promise.reject(new Error("Cannot connect to the Docker daemon")); },
+    });
+
+    await poller.pollOnce();
+    await vi.advanceTimersByTimeAsync(DOCKER_UNREACHABLE_GRACE_MS - 1_000);
+    health.recordLost(Date.now() - 1_000, Date.now());
+    await vi.advanceTimersByTimeAsync(2_000);
+    const before = listings;
+    await vi.advanceTimersByTimeAsync(RECOVERY_GRACE_MS - 5_000);
+    expect(listings - before).toBeLessThanOrEqual(1);
+  });
+
   it("does not repeat the sweep on every subsequent failed poll", async () => {
     vi.useFakeTimers();
     vi.spyOn(console, "warn").mockImplementation(() => {});

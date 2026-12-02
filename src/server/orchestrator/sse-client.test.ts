@@ -181,7 +181,13 @@ describe("connectSSE", () => {
       (err) => errors.push(err),
       () => { /* no close */ },
       undefined,
-      { idleTimeoutMs: 100, listeningMsSince: (since) => Math.max(0, Date.now() - since - lostMs) },
+      {
+        idleTimeoutMs: 100,
+        schedulingHealth: {
+          isDegraded: () => false,
+          listeningMsSince: (since) => Math.max(0, Date.now() - since - lostMs),
+        },
+      },
     );
 
     await server.waitForClient();
@@ -190,6 +196,33 @@ describe("connectSSE", () => {
 
     lostMs = 0;
     await waitFor(() => errors.length === 1, 1000);
+    expect(errors[0].message).toMatch(/stale/i);
+
+    conn.close();
+  });
+
+  it("holds the stale verdict through the recovery grace after a stall", async () => {
+    const errors: Error[] = [];
+    let degraded = true;
+
+    const conn = connectSSE(
+      server.url,
+      () => { /* no event */ },
+      (err) => errors.push(err),
+      () => { /* no close */ },
+      undefined,
+      {
+        idleTimeoutMs: 100,
+        schedulingHealth: { isDegraded: () => degraded, listeningMsSince: (since) => Date.now() - since },
+      },
+    );
+
+    await server.waitForClient();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(errors).toHaveLength(0);
+
+    degraded = false;
+    await waitFor(() => errors.length === 1, 2000);
     expect(errors[0].message).toMatch(/stale/i);
 
     conn.close();

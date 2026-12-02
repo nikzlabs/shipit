@@ -686,9 +686,8 @@ export const WORKER_UNREACHABLE_MS = 90_000;
 
 const WORKER_PROBE_TIMEOUT_MS = 3_000;
 
-/** One timed-out probe can be our own backlog; a wedge must fail several, spaced apart. */
+/** One timed-out probe can be our own backlog; a wedge must fail several passes (30 s apart) in a row. */
 export const WEDGE_PROBE_FAILURES = 3;
-export const WEDGE_PROBE_SPACING_MS = 20_000;
 
 const VANISHED_NOTICE =
   "This session's container is gone — no Docker exit event was received, and Docker reports it is no longer running. "
@@ -733,7 +732,7 @@ export function createMissingContainerReconciler(
     schedulingHealth: health = schedulingHealth,
     now = Date.now,
   } = deps;
-  const failedProbes = new Map<string, { downSince: number; count: number; lastAt: number }>();
+  const failedProbes = new Map<string, { downSince: number; containerId: string; count: number }>();
   return async () => {
     if (!containerManager) return;
     const ids = runnerRegistry.ids();
@@ -766,10 +765,10 @@ export function createMissingContainerReconciler(
           if (health.isDegraded(now())) continue;
           if ((runner.workerStreamDownSince ?? 0) !== downSince) { failedProbes.delete(sid); continue; }
           const prev = failedProbes.get(sid);
-          const streak = prev?.downSince === downSince ? prev : { downSince, count: 0, lastAt: 0 };
-          if (streak.count > 0 && now() - streak.lastAt < WEDGE_PROBE_SPACING_MS) continue;
+          const streak = prev?.downSince === downSince && prev.containerId === probedId
+            ? prev
+            : { downSince, containerId: probedId, count: 0 };
           streak.count += 1;
-          streak.lastAt = now();
           failedProbes.set(sid, streak);
           if (streak.count < WEDGE_PROBE_FAILURES) {
             console.warn(
@@ -779,6 +778,8 @@ export function createMissingContainerReconciler(
             continue;
           }
           failedProbes.delete(sid);
+          // The probes were about this container; a replacement has not failed any.
+          if (containerManager.get(sid)?.id !== probedId) continue;
           console.error(
             `[orphan-runner] Session ${sid} worker has not answered for ${downSeconds}s and failed ${WEDGE_PROBE_FAILURES} health probes (container still running) — reporting it unreachable`,
           );

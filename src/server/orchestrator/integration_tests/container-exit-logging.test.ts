@@ -5,10 +5,11 @@ import {
   createMissingContainerReconciler,
   setupContainerHealthMonitoring,
   WEDGE_PROBE_FAILURES,
-  WEDGE_PROBE_SPACING_MS,
   WORKER_UNREACHABLE_MS,
 } from "../app-lifecycle.js";
 import { SchedulingHealth } from "../scheduling-health.js";
+
+const RECONCILE_PASS_MS = 30_000;
 import { startHealthMonitor, createHealthMonitorState, type HealthDeps } from "../container-health.js";
 import { createOomCircuitBreaker } from "../oom-circuit-breaker.js";
 import { createSessionLoopDetector } from "../loop-detector.js";
@@ -664,7 +665,7 @@ describe("createMissingContainerReconciler (orphan-runner detector)", () => {
     for (let pass = 1; pass < WEDGE_PROBE_FAILURES; pass++) {
       await reconcile();
       expect(disposeCalls).toEqual([]);
-      now += WEDGE_PROBE_SPACING_MS;
+      now += RECONCILE_PASS_MS;
     }
     await reconcile();
 
@@ -676,23 +677,26 @@ describe("createMissingContainerReconciler (orphan-runner detector)", () => {
     expect((containerManager as unknown as { _gone: string[] })._gone).toEqual([]);
   });
 
-  it("does not count probe failures closer together than the spacing", async () => {
+  it("does not carry probe failures over to a replacement container", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     let now = Date.now();
     const { runner, disposeCalls } = makeFakeRunner("sess-e", now - 5 * 60_000);
     const registry = makeFakeRegistry(new Map([["sess-e", runner]]));
+    const containers = new Map(TRACKED);
     const reconcile = createMissingContainerReconciler({
-      containerManager: makeFakeContainerManager(new Map(TRACKED), new Set()),
+      containerManager: makeFakeContainerManager(containers, new Set()),
       runnerRegistry: registry,
       broadcastLog: () => undefined,
       workerResponds: async () => false,
       schedulingHealth: new SchedulingHealth(() => now),
       now: () => now,
     });
-    for (let pass = 0; pass < WEDGE_PROBE_FAILURES * 2; pass++) {
+    for (let pass = 1; pass < WEDGE_PROBE_FAILURES; pass++) {
       await reconcile();
-      now += 1_000;
+      now += RECONCILE_PASS_MS;
     }
+    containers.set("sess-e", { id: "c-e2", sessionId: "sess-e", workerUrl: "http://10.0.0.2:9100" });
+    await reconcile();
     expect(disposeCalls).toEqual([]);
   });
 
@@ -762,7 +766,7 @@ describe("createMissingContainerReconciler (orphan-runner detector)", () => {
     });
     for (let pass = 0; pass < WEDGE_PROBE_FAILURES; pass++) {
       await reconcile();
-      now += WEDGE_PROBE_SPACING_MS;
+      now += RECONCILE_PASS_MS;
     }
     expect(disposeCalls).toEqual([{ force: true }]);
   });

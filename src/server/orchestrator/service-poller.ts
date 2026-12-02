@@ -1,4 +1,4 @@
-import { schedulingHealth, type SchedulingHealth } from "./scheduling-health.js";
+import { RECOVERY_GRACE_MS, schedulingHealth, type SchedulingHealth } from "./scheduling-health.js";
 
 export type ComposeQueryFn = (args: string[], cwd: string) => Promise<string>;
 
@@ -409,10 +409,10 @@ export class ServicePoller {
     const listened = this.health.listeningMsSince(this.psFailingSince, now);
     const degraded = this.health.isDegraded(now);
     if (listened < DOCKER_UNREACHABLE_GRACE_MS || degraded) {
-      // Rebased, so the follow-up deadline stays ahead instead of spinning on a past one.
-      if (degraded || listened < now - this.psFailingSince) {
-        this.psFailingSince = now - Math.min(listened, DOCKER_UNREACHABLE_GRACE_MS - 1_000);
-      }
+      // Rebased so the follow-up deadline lies ahead: past the recovery grace while degraded,
+      // else after the listening time still missing. A past deadline would spin.
+      if (degraded) this.psFailingSince = now + RECOVERY_GRACE_MS - DOCKER_UNREACHABLE_GRACE_MS;
+      else if (listened < now - this.psFailingSince) this.psFailingSince = now - listened;
       return;
     }
     this.unreachableSwept = true;
