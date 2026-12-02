@@ -52,6 +52,8 @@ services:
       - { name: XAI_API_KEY, agent: true }
       # agent: true so harness probes in the session shell can run the Antigravity CLI (docs/301).
       - { name: GEMINI_API_KEY, agent: true }
+      # agent: true so the session shell can call the SubQ API directly.
+      - { name: SUBQ_API_KEY, agent: true }
 
   # Keep service credentials absent so first-run onboarding remains reachable.
   onboarding:
