@@ -1,3 +1,4 @@
+import path from "node:path";
 import type { FastifyInstance } from "fastify";
 import { isUnderEvictionPressure, resolveMemoryTargets } from "./memory-pressure.js";
 import { resolveDeploymentMode } from "./deployment-mode.js";
@@ -339,7 +340,9 @@ export async function startStartupMonitors(
   if (modelListInterval?.unref) modelListInterval.unref();
   if (!isTestMode) void refreshPublishedModelList(modelListDeps);
 
-  const stopEventLoopLagMonitor = isTestMode ? null : startEventLoopLagMonitor();
+  const stopEventLoopLagMonitor = isTestMode ? null : startEventLoopLagMonitor({
+    profileDir: path.join(stateDir, "cpu-profiles"),
+  });
   const stopSchedulingHeartbeat = isTestMode ? null : startSchedulingHeartbeat();
 
   // Not gated on Docker: the machine has a CPU load in local mode too.
