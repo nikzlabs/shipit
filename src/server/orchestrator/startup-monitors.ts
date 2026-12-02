@@ -26,6 +26,7 @@ import { stopWarmPreview } from "./warm-preview.js";
 import { runUpdateCheckIfDue, versionAnchor, UPDATE_CHECK_TICK_MS } from "./services/update-notice.js";
 import type { UpdateNotice } from "../shared/types.js";
 import { startEventLoopLagMonitor } from "./event-loop-lag.js";
+import { startSchedulingHeartbeat } from "./scheduling-health.js";
 import { createHostCpuSampler, HOST_CPU_SAMPLE_MS } from "./host-cpu.js";
 import { MODEL_LIST_REFRESH_MS, refreshPublishedModelList } from "./services/published-model-list.js";
 import { seedAndBuildAgentListPayload } from "./services/settings.js";
@@ -339,6 +340,7 @@ export async function startStartupMonitors(
   if (!isTestMode) void refreshPublishedModelList(modelListDeps);
 
   const stopEventLoopLagMonitor = isTestMode ? null : startEventLoopLagMonitor();
+  const stopSchedulingHeartbeat = isTestMode ? null : startSchedulingHeartbeat();
 
   // Not gated on Docker: the machine has a CPU load in local mode too.
   const sampleHostCpu = isTestMode ? null : createHostCpuSampler();
@@ -425,6 +427,7 @@ export async function startStartupMonitors(
     if (modelListInterval) clearInterval(modelListInterval);
     if (hostCpuInterval) clearInterval(hostCpuInterval);
     stopEventLoopLagMonitor?.();
+    stopSchedulingHeartbeat?.();
     if (repoPrefetcher) repoPrefetcher.stop();
     claudeOAuthRefresherRef.ref?.stop();
     codexOAuthRefresherRef.ref?.stop();

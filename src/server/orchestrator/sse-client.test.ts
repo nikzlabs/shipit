@@ -171,6 +171,30 @@ describe("connectSSE", () => {
     conn.close();
   });
 
+  it("does not call the stream stale for time the orchestrator itself could not listen", async () => {
+    const errors: Error[] = [];
+    let lostMs = 10_000;
+
+    const conn = connectSSE(
+      server.url,
+      () => { /* no event */ },
+      (err) => errors.push(err),
+      () => { /* no close */ },
+      undefined,
+      { idleTimeoutMs: 100, listeningMsSince: (since) => Math.max(0, Date.now() - since - lostMs) },
+    );
+
+    await server.waitForClient();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(errors).toHaveLength(0);
+
+    lostMs = 0;
+    await waitFor(() => errors.length === 1, 1000);
+    expect(errors[0].message).toMatch(/stale/i);
+
+    conn.close();
+  });
+
   it("resets the idle timer on every chunk (keepalive prevents stale)", async () => {
     const errors: Error[] = [];
     const events: { type: string; data: string }[] = [];

@@ -1,5 +1,6 @@
 import http from "node:http";
 import { workerAuthHeaders } from "./worker-auth.js";
+import { schedulingHealth } from "./scheduling-health.js";
 
 export interface SSEEvent {
   type: string;
@@ -13,6 +14,8 @@ export interface ConnectSSEOpts {
   idleTimeoutMs?: number;
   /** Includes keepalive comments discarded by the event parser. */
   onActivity?: () => void;
+  /** Idle time counts only while the orchestrator could read the socket. */
+  listeningMsSince?: (since: number) => number;
 }
 
 export function connectSSE(
@@ -34,16 +37,30 @@ export function connectSSE(
     }
   };
 
+  const listeningMsSince = opts?.listeningMsSince ?? ((since: number) => schedulingHealth.listeningMsSince(since));
+  let idleSince = 0;
+
   const armIdle = (): void => {
     if (!opts?.idleTimeoutMs) return;
+    idleSince = Date.now();
+    scheduleIdleCheck(opts.idleTimeoutMs);
+  };
+
+  const scheduleIdleCheck = (delayMs: number): void => {
     clearIdle();
     idleTimer = setTimeout(() => {
       idleTimer = null;
-      if (destroyed) return;
+      if (destroyed || !opts?.idleTimeoutMs) return;
+      // After our own stall the timer fires before the poll phase reads what the worker sent.
+      const remaining = opts.idleTimeoutMs - listeningMsSince(idleSince);
+      if (remaining > 0) {
+        scheduleIdleCheck(remaining);
+        return;
+      }
       destroyed = true;
       try { req.destroy(); } catch { /* already destroyed */ }
       onError(new Error("SSE stream stale (no activity within idle timeout)"));
-    }, opts.idleTimeoutMs);
+    }, delayMs);
   };
 
   const req = http.request(

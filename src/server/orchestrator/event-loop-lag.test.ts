@@ -18,6 +18,21 @@ describe("lagWarning", () => {
       .toMatch(/^\[event-loop\] lag over 10s: p99=350ms max=600ms mean=40ms cpu=97% load1=41\.2\/\d+$/);
   });
 
+  it("warns on sustained saturation that shows as low lag but a busy main thread", () => {
+    expect(lagWarning(fakeHistogram(40, 300), 10_000, { ...context, utilization: 0.97 }, 200, 1_000))
+      .toMatch(/busy=97%$/);
+  });
+
+  it("warns when the threadpool is slow while the loop itself is fine", () => {
+    expect(lagWarning(fakeHistogram(5, 20), 10_000, { ...context, utilization: 0.2, threadpoolMs: 4_200 }, 200, 1_000))
+      .toMatch(/busy=20% threadpool=4200ms$/);
+  });
+
+  it("stays silent when the main thread is busy but under the threshold", () => {
+    expect(lagWarning(fakeHistogram(5, 20), 10_000, { ...context, utilization: 0.5, threadpoolMs: 3 }, 200, 1_000))
+      .toBeNull();
+  });
+
   it("warns on one long stall that p99 does not show", () => {
     expect(lagWarning(fakeHistogram(30, 5_000), 10_000, context, 200, 1_000)).toContain("max=5000ms");
   });
@@ -35,7 +50,7 @@ describe("startEventLoopLagMonitor", () => {
       while (Date.now() < end) { /* block the event loop */ }
       await new Promise((resolve) => setTimeout(resolve, 700));
       expect(lines.length).toBeGreaterThan(0);
-      expect(lines[0]).toMatch(/^\[event-loop\] lag over 1s: p99=\d+ms max=\d+ms mean=\d+ms cpu=\d+% load1=/);
+      expect(lines[0]).toMatch(/^\[event-loop\] lag over 1s: p99=\d+ms max=\d+ms mean=\d+ms cpu=\d+% load1=[\d.]+\/\d+ busy=\d+% threadpool=\d+ms$/);
     } finally {
       stop();
     }
