@@ -13,6 +13,7 @@ import type { CredentialFailurePolicy } from "../credential-failure-policy.js";
 import { quotaRefusalCanFailOver } from "../credential-failure-policy.js";
 import { toListRow, type SessionManager } from "../sessions.js";
 import type { UsageManager } from "../usage.js";
+import { isCodeModeCallId } from "../../shared/claude-code-mode.js";
 import {
   getAgentCapabilities,
   getContextWindowForModel,
@@ -95,12 +96,29 @@ export const CONTEXT_WINDOW_TOKENS = DEFAULT_CONTEXT_WINDOW_TOKENS;
 const MISSING_CONVERSATION = /No\s*conversation\s*found\s*with\s*session\s*ID/i;
 // docs/007 — the rewind point is not in the stored conversation, or a CLI bump dropped the flag.
 const MISSING_REWIND_POINT = /No\s*message\s*found\s*with\s*message\.uuid|unknown\s*option\s*'--resume-session-at'/i;
-const MISSING_CONVERSATION_WINDOW = 200;
+// docs/341-code-mode-setting req 9 — the reason the CLI gives sits between the two halves.
+const CODE_MODE_CONVERSATION = /started\s*in\s*Code\s*Mode.*can't\s*be\s*resumed/is;
+const CODE_MODE_REASON = /isn't\s*available\s*because\s*(.+?),\s*so\s*it\s*can't\s*be\s*resumed/is;
+const RESUME_FAILURE_WINDOW = 1_000;
 
 const CANNOT_RESUME_MESSAGE = "The agent could not resume this session's conversation. ShipIt kept it and did not "
   + "start a new one. To continue in a new conversation, fork the session.";
 const CANNOT_REWIND_MESSAGE = "The agent could not rewind this session's conversation to the point you chose. "
   + "ShipIt kept the conversation and did not start a new one. To continue from that point, fork the session there.";
+
+function cannotContinueCodeModeMessage(stderr: string): string {
+  const reason = CODE_MODE_REASON.exec(stderr)?.[1]?.replace(/\s+/g, " ").trim();
+  return "This conversation started in Claude Code's Code Mode, and Claude Code could not continue it"
+    + `${reason ? `: ${reason}` : ""}. ShipIt kept the conversation. Choose a model and service that support `
+    + "Code Mode and send the message again, or fork the session to continue in a new conversation.";
+}
+
+function resumeFailureMessage(stderr: string): string | null {
+  if (MISSING_CONVERSATION.test(stderr)) return CANNOT_RESUME_MESSAGE;
+  if (MISSING_REWIND_POINT.test(stderr)) return CANNOT_REWIND_MESSAGE;
+  if (CODE_MODE_CONVERSATION.test(stderr)) return cannotContinueCodeModeMessage(stderr);
+  return null;
+}
 
 export interface WireListenersOpts {
   isNewSession: boolean;
@@ -272,12 +290,10 @@ export function wireAgentListeners(
 
   agent.on("log", (source: string, text: string) => {
     deps.broadcastLog(source as "stderr" | "stdout" | "server", text);
-    if (source === "stderr") recentStderr = (recentStderr + text).slice(-MISSING_CONVERSATION_WINDOW);
+    if (source === "stderr") recentStderr = (recentStderr + text).slice(-RESUME_FAILURE_WINDOW);
     // The stored id is kept and nothing is retried: only a fork starts a new conversation.
     const message = source === "stderr" && !missingConversationDetected
-      ? MISSING_CONVERSATION.test(recentStderr)
-        ? CANNOT_RESUME_MESSAGE
-        : MISSING_REWIND_POINT.test(recentStderr) ? CANNOT_REWIND_MESSAGE : null
+      ? resumeFailureMessage(recentStderr)
       : null;
     if (message) {
       missingConversationDetected = true;
@@ -732,7 +748,10 @@ export function wireAgentListeners(
       }
 
       // Streaming ExitPlanMode also auto-resolves; keep the approval card interactive.
-      if (opts.useStreaming && runner && toolBlocks.some((t) => t.name === "ExitPlanMode")) {
+      // A Code Mode program is held until the interrupt, streaming or not.
+      if (runner && toolBlocks.some(
+        (t) => t.name === "ExitPlanMode" && (opts.useStreaming || isCodeModeCallId(t.id)),
+      )) {
         runner.wasInterrupted = true;
         for (const t of toolBlocks) {
           if (t.name === "ExitPlanMode") suppressedToolResultIds.add(t.id);

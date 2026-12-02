@@ -493,7 +493,7 @@ async function composeAndRunAgentTurn(
       withAutoMemory(
         withCodeMode(
           desiredSpawnIdentity(ctx.sessionManager, capturedSessionId, agentId),
-          codeModeFor(agentId, ctx.credentialStore),
+          codeModeFor(agentId, ctx.credentialStore, ctx.sessionManager.get(capturedSessionId)),
         ),
         autoMemoryFor(agentId, ctx.credentialStore),
       ),

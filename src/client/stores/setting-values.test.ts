@@ -141,6 +141,7 @@ describe("the record covers the settings the converted tabs generate", () => {
       "advanced.claudeMemory",
       "advanced.liveSteering",
       "advanced.codeMode.opencode2",
+      "advanced.codeMode.claude",
       "advanced.codeMode.codex",
       "advanced.codeMode.opencode",
       "integrations.autoCreatePr",

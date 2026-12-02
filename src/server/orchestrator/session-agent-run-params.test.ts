@@ -42,10 +42,12 @@ function setup(
     agentSessionId?: string;
     compact?: boolean;
     claudeMemory?: boolean;
+    codeMode?: boolean;
     mcpOAuth?: Record<string, OAuthTokens>;
   } = {},
 ) {
   const captured: PrepareRunParamsInput[] = [];
+  const codeModeWrites: boolean[] = [];
   const prep: PrepareRunParamsFn = (params, input) => {
     captured.push(input);
     return params;
@@ -57,11 +59,15 @@ function setup(
       getMcpOAuthTokens: (source: string) => opts.mcpOAuth?.[source],
       getAutoCreatePr: () => true,
       getSessionStatusCard: () => opts.sessionStatusCard === true,
-      getDeclaredSetting: (key: string) => (key === "advanced.claudeMemory" ? opts.claudeMemory ?? true : undefined),
+      getDeclaredSetting: (key: string) => {
+        if (key === "advanced.claudeMemory") return opts.claudeMemory ?? true;
+        return key === "advanced.codeMode.claude" ? opts.codeMode ?? false : undefined;
+      },
     },
     githubAuthManager: { authenticated: true },
     sessionManager: {
       get: () => session,
+      setAgentCodeMode: (_id: string, codeMode: boolean) => { codeModeWrites.push(codeMode); },
     },
     readSystemPrompt: async () => undefined,
     getSelectedModel: () => connectionModel,
@@ -81,7 +87,7 @@ function setup(
       ...(opts.compact ? { compact: true } : {}),
     });
 
-  return { run, captured };
+  return { run, captured, codeModeWrites };
 }
 
 describe("buildAgentRunParams — planning#267 destructive-git guard", () => {
@@ -337,5 +343,24 @@ describe("buildAgentRunParams — a rewind point (docs/007 req 4)", () => {
 
     expect(params.sessionId).toBeUndefined();
     expect(params).not.toHaveProperty("resumeAt");
+  });
+});
+
+describe("buildAgentRunParams — Claude Code's Code Mode (docs/341-code-mode-setting req 7)", () => {
+  it("stores the setting with the conversation it starts", async () => {
+    const { run, codeModeWrites } = setup(makeSession(), undefined, undefined, { codeMode: true });
+    expect((await run()).codeMode).toBe(true);
+    expect(codeModeWrites).toEqual([true]);
+  });
+
+  it("resumes with the stored value after the setting changed, and does not store again", async () => {
+    const started = makeSession({ agentSessionId: "c1", agentCodeMode: true });
+    const off = setup(started, undefined, undefined, { agentSessionId: "c1", codeMode: false });
+    expect((await off.run()).codeMode).toBe(true);
+    expect(off.codeModeWrites).toEqual([]);
+
+    const ordinary = makeSession({ agentSessionId: "c1" });
+    const on = setup(ordinary, undefined, undefined, { agentSessionId: "c1", codeMode: true });
+    expect((await on.run()).codeMode).toBe(false);
   });
 });

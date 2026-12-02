@@ -10,3 +10,7 @@
 - [x] Probe each harness on and off through the real adapter and binary
 - [x] Wiki: settings-and-accounts.md
 - [x] Settings dialog checked in the dogfood instance (section, defaults, a toggle saves)
+- [x] Claude Code: setting, value stored per conversation, settings file in every image
+- [x] Claude Code: `/goal`, cannot-continue card, questions and plans held
+- [x] Claude Code: wiki
+- [ ] Claude Code: checked with a real Anthropic API key

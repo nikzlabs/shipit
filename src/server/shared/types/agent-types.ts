@@ -196,6 +196,8 @@ export interface AgentCapabilities {
    * Absent is false.
    */
   savesPromptAtInit?: boolean;
+  /** docs/341-code-mode-setting req 7 — a stored conversation resumes only with the Code Mode it started with. */
+  codeModePerConversation?: boolean;
   /** docs/154 — the CLI owns a goal ShipIt can read and change. Absent is false. */
   supportsGoals?: boolean;
   /** docs/154 — how ShipIt handles each `/goal` action for this harness: "control"

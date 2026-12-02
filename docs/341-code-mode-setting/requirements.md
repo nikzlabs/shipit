@@ -25,11 +25,30 @@ Sources: the user's words of 2026-11-10, passed on by the parent session
 3. **A useful card.** When Code Mode runs, its tool card shows the code it
    ran, its result, and any images the tools inside it returned.
 4. **Defaults.** Code Mode is on by default for OpenCode 2, and off by
-   default for Codex and OpenCode 1.
+   default for Claude Code, Codex and OpenCode 1.
 5. **OpenCode 1 has a control too.** Its default leaves OpenCode 1's
    behaviour unchanged.
 6. **Next turn.** A change applies from the next turn of every session,
-   including sessions already running.
+   including sessions already running. Claude Code is the exception (req 7).
+7. **Claude Code: fixed per conversation.** A Claude Code conversation keeps the
+   value that the setting had when the conversation started. A change applies to
+   conversations that start after it.
+8. **Claude Code: `/goal` works** in a Code Mode conversation, also when no agent
+   process is running.
+9. **Claude Code: a conversation that cannot continue is kept.** When Claude Code
+   refuses to continue a Code Mode conversation (for example on another model or
+   service), ShipIt keeps the conversation, says why, and names the ways on:
+   choose a model and service that work, or fork the session.
+10. **Claude Code: a question or a plan still waits for the user.** Code that asks
+    the user a question or hands in a plan does not go on before the user answers.
+
+## Requirement provenance
+
+Reqs 7 and 8 are option A, which the user chose (below). Reqs 9 and 10 are derived,
+not decided, and are flagged in the pull request. Req 9: the option left the rule
+open and gave "start a new conversation" as an example, but
+docs/007-threads-checkpoints reqs 1 and 2 allow that only for a fork. Req 10: without
+it, Code Mode breaks plan mode and questions as they work today.
 
 ## Open questions
 
@@ -51,3 +70,10 @@ None.
   get a control?** The user: yes, default off (reqs 4, 5).
 - **2026-11-10 — Does a change apply from the next turn, or only to new
   sessions?** The user: from the next turn (req 6).
+- **2026-12-01 — Claude Code's Code Mode now runs headless. Should ShipIt get a
+  setting for it?** The options: (A) add it, default off, fixed per session when its
+  conversation starts, with a change to req 6 for Claude, a `/goal` fix and a rule for
+  model or service changes; (B) correct the docs only; (C) wait until it is no longer
+  experimental. The user: "a" (reqs 4, 6, 7, 8). The limits listed with the question
+  included that Claude Code's stream does not carry the code, so each tool the code
+  calls is its own card, as with Codex (req 3).

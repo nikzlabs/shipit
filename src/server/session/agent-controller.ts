@@ -130,6 +130,14 @@ export class AgentController {
       && (this.permissionMode === undefined || this.permissionMode === "auto");
   }
 
+  get turnInProgress(): boolean {
+    return this.turnActive;
+  }
+
+  interruptAgent(): void {
+    this.agent?.interrupt();
+  }
+
   async subagentCaller(toolUseId: string): Promise<PermissionSubagent | undefined> {
     await this.toolCalls.whenOpened(toolUseId, TOOL_CALL_SEEN_WAIT_MS);
     return this.toolCalls.callerOf(toolUseId);
@@ -653,8 +661,10 @@ export class AgentController {
       }
       const reported = reportedPermissionMode(event);
       if (reported) this.notePermissionMode(reported.mode);
-      if (event.type === "agent_result") this.endTurn();
-      else if (event.type === "agent_background_tasks") this.backgroundTasks = event.tasks;
+      if (event.type === "agent_result") {
+        this.deps.permissionBroker.endTurn();
+        this.endTurn();
+      } else if (event.type === "agent_background_tasks") this.backgroundTasks = event.tasks;
       else if (event.type === "agent_self_wake") this.selfWakeActive = true;
     });
 

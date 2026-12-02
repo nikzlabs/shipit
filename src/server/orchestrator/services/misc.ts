@@ -79,6 +79,7 @@ export async function getBootstrapData(deps: {
         liveSteering: true,
         claudeMemory: true,
         codeModeOpencode2: true,
+        codeModeClaude: false,
         codeModeCodex: false,
         codeModeOpencode: false,
         autoResolveConflicts: false,

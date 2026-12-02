@@ -496,3 +496,68 @@ describe("PermissionBroker", () => {
     }
   });
 });
+
+describe("PermissionBroker — questions and plans inside a Code Mode program (docs/341-code-mode-setting req 10)", () => {
+  const CALL = "toolu_cc_1";
+
+  it("holds the call until its result arrives, then denies it", async () => {
+    const broker = new PermissionBroker({ broadcast: () => undefined });
+    for (const toolName of ["AskUserQuestion", "ExitPlanMode"]) {
+      let settled = false;
+      const held = broker.holdCodeModeCall(toolName, CALL)!;
+      void held.finally(() => { settled = true; });
+      await Promise.resolve();
+      expect(settled).toBe(false);
+      broker.endToolUse(CALL);
+      expect((await held).behavior).toBe("deny");
+    }
+  });
+
+  it("denies it when the process ends", async () => {
+    const interruptAgent = vi.fn();
+    const broker = new PermissionBroker({ broadcast: () => undefined, interruptAgent });
+    const held = broker.holdCodeModeCall("ExitPlanMode", CALL, 5)!;
+    broker.clearPending();
+    expect((await held).behavior).toBe("deny");
+    await new Promise((r) => setTimeout(r, 15));
+    expect(interruptAgent).not.toHaveBeenCalled();
+  });
+
+  it("interrupts the agent when nothing else did, and answers only once the call ended", async () => {
+    const interruptAgent = vi.fn();
+    const broker = new PermissionBroker({ broadcast: () => undefined, interruptAgent });
+    let settled = false;
+    const held = broker.holdCodeModeCall("ExitPlanMode", CALL, 5)!;
+    void held.finally(() => { settled = true; });
+    await vi.waitFor(() => { expect(interruptAgent).toHaveBeenCalledTimes(1); });
+    expect(settled).toBe(false);
+    broker.endToolUse(CALL);
+    expect((await held).behavior).toBe("deny");
+  });
+
+  it("does not interrupt the next turn, and keeps holding a program that outlives its turn", async () => {
+    const interruptAgent = vi.fn();
+    const broker = new PermissionBroker({ broadcast: () => undefined, interruptAgent });
+    let settled = false;
+    void broker.holdCodeModeCall("AskUserQuestion", CALL, 5)!.finally(() => { settled = true; });
+    broker.endTurn();
+    await new Promise((r) => setTimeout(r, 15));
+    expect(interruptAgent).not.toHaveBeenCalled();
+    expect(settled).toBe(false);
+    broker.clearPending();
+  });
+
+  it("joins a retried request to the hold", () => {
+    const broker = new PermissionBroker({ broadcast: () => undefined });
+    const held = broker.holdCodeModeCall("ExitPlanMode", CALL);
+    expect(broker.holdCodeModeCall("ExitPlanMode", CALL)).toBe(held);
+    broker.clearPending();
+  });
+
+  it("holds no other call", () => {
+    const broker = new PermissionBroker({ broadcast: () => undefined });
+    expect(broker.holdCodeModeCall("AskUserQuestion", "toolu_01abc")).toBeUndefined();
+    expect(broker.holdCodeModeCall("AskUserQuestion", undefined)).toBeUndefined();
+    expect(broker.holdCodeModeCall("Write", CALL)).toBeUndefined();
+  });
+});

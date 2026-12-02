@@ -49,6 +49,21 @@ describe("ClaudeAdapter", () => {
     expect(adapter.capabilities.toolNames).toContain("Agent");
   });
 
+  it("starts Code Mode through the settings file, and never for tools-off work (docs/341-code-mode-setting)", () => {
+    const inner = new FakeInnerProcess();
+    const adapter = new ClaudeAdapter(inner as unknown as ClaudeProcess);
+    const settingsPath = "/etc/shipit/managed-settings.json";
+    const pathFor = (params: Partial<AgentRunParams>): unknown => {
+      adapter.run({ prompt: "p", cwd: "/workspace", settingsPath, ...params } as AgentRunParams);
+      return inner.lastRunOpts.settingsPath;
+    };
+
+    expect(pathFor({ codeMode: true })).toBe("/etc/shipit/managed-settings-code-mode.json");
+    expect(pathFor({ codeMode: false })).toBe(settingsPath);
+    expect(pathFor({})).toBe(settingsPath);
+    expect(pathFor({ codeMode: true, toolsOff: true })).toBe(settingsPath);
+  });
+
   it("docs/303 — forwards sessionStatusCard from the run params to the CLI process", () => {
     const inner = new FakeInnerProcess();
     const adapter = new ClaudeAdapter(inner as unknown as ClaudeProcess);
