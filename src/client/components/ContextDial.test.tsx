@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 import { ContextDial } from "./ContextDial.js";
 import type { TurnUsage, UsageTotals } from "../../server/shared/types.js";
@@ -108,6 +108,27 @@ describe("ContextDial", () => {
     );
     fireEvent.click(screen.getByTestId("context-dial"));
     expect(screen.getByTestId("compact-hint")).toBeInTheDocument();
+  });
+
+  it("compacts from the hint's button and closes the popover", () => {
+    const onCompact = vi.fn();
+    render(
+      <ContextDial
+        modelInfo={window200k}
+        turnUsage={[makeTurn(180_000)]}
+        onCompact={onCompact}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("context-dial"));
+    fireEvent.click(screen.getByRole("button", { name: "Compact" }));
+    expect(onCompact).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("context-dial-popover")).not.toBeInTheDocument();
+  });
+
+  it("disables the Compact button when there is no way to send", () => {
+    render(<ContextDial modelInfo={window200k} turnUsage={[makeTurn(180_000)]} />);
+    fireEvent.click(screen.getByTestId("context-dial"));
+    expect(screen.getByRole("button", { name: "Compact" })).toBeDisabled();
   });
 
   it("shows the 'context compacted' pill after a sharp input-token drop", () => {
