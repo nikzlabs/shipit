@@ -698,7 +698,7 @@ export function MessageInput({
   };
 
   // Leaves the draft and its attachments in place: `/compact` carries none (docs/294 reqs 5-6).
-  const handleCompact = disabled || inert || networkSaving
+  const handleCompact = disabled || inert || networkSaving || uploadsInFlight || uploadsFailed
     ? undefined
     : () => { onSend({ text: "/compact", uploadRefs: [], uploads: [], deferredFiles: [] }); };
 
