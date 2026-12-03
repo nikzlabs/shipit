@@ -697,6 +697,11 @@ export function MessageInput({
     setShowSkillMenu(false);
   };
 
+  // Leaves the draft and its attachments in place: `/compact` carries none (docs/294 reqs 5-6).
+  const handleCompact = disabled || inert || networkSaving
+    ? undefined
+    : () => { onSend({ text: "/compact", uploadRefs: [], uploads: [], deferredFiles: [] }); };
+
   const handleKeyDown = (e: React.KeyboardEvent) => {
 
     if (showAutoComplete || showSkillMenu) return;
@@ -1149,6 +1154,7 @@ export function MessageInput({
                       modelInfo={modelInfo ?? null}
                       contextTokensFallback={contextTokens}
                       onOpenUsageDetails={onOpenUsageDetails}
+                      onCompact={handleCompact}
                       compact
                     />
                   </div>
@@ -1327,6 +1333,7 @@ export function MessageInput({
                   modelInfo={modelInfo ?? null}
                   contextTokensFallback={contextTokens}
                   onOpenUsageDetails={onOpenUsageDetails}
+                  onCompact={handleCompact}
                 />
               </div>
             )}

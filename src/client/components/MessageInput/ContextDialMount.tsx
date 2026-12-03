@@ -10,11 +10,13 @@ export function ContextDialMount({
   modelInfo,
   contextTokensFallback,
   onOpenUsageDetails,
+  onCompact,
   compact = false,
 }: {
   modelInfo: ModelInfo | null;
   contextTokensFallback: number;
   onOpenUsageDetails?: () => void;
+  onCompact?: () => void;
 
   compact?: boolean;
 }) {
@@ -48,6 +50,7 @@ export function ContextDialMount({
       cumulativeOutputTokens={cumulativeOutputTokens}
       onOpenUsageDetails={onOpenUsageDetails}
       authoritativeCompacted={authoritativeCompacted}
+      onCompact={onCompact}
       compact={compact}
     />
   );
