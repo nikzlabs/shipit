@@ -531,14 +531,6 @@ export function setupContainerHealthMonitoring(
     }
     const runner = runnerRegistry.get(sessionId);
     if (!runner) return;
-    if (info.oom) {
-      runner.emitMessage({
-        type: "service_oom",
-        sessionId,
-        serviceName: info.serviceName,
-        containerId: info.containerId,
-      });
-    }
     const logText = info.oom
       ? `[compose] ${svcName} was OOM-killed (exit ${info.exitCode}). Increase memory limits in docker-compose.yml or reduce service workload.`
       : `[compose] ${svcName} exited with code ${info.exitCode}.`;

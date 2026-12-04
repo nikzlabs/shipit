@@ -53,21 +53,13 @@ describe("handleStackError (docs/124 §1.1)", () => {
     });
   });
 
-  it("emits both a log_append and stack_error WS message to attached viewers", () => {
+  // The preview banner comes from the runner's own stack_error listener (compose_error), not from here.
+  it("emits only a log_append to attached viewers", () => {
     const { runner, emitted } = makeFakeRunner("sess-2");
 
     handleStackError(runner, new Error("daemon unreachable"));
 
-    const types = emitted.map((m) => m.type);
-    expect(types).toContain("log_append");
-    expect(types).toContain("stack_error");
-
-    const stackErr = emitted.find((m) => m.type === "stack_error");
-    expect(stackErr).toMatchObject({
-      type: "stack_error",
-      sessionId: "sess-2",
-      message: "daemon unreachable",
-    });
+    expect(emitted.map((m) => m.type)).toEqual(["log_append"]);
 
     const logAppend = emitted.find((m) => m.type === "log_append");
     expect(logAppend).toMatchObject({
@@ -84,6 +76,6 @@ describe("handleStackError (docs/124 §1.1)", () => {
     const { runner, emitted } = makeFakeRunner("sess-3");
 
     expect(() => handleStackError(runner, new Error("boom"))).not.toThrow();
-    expect(emitted.find((m) => m.type === "stack_error")).toBeDefined();
+    expect(emitted.map((m) => m.type)).toEqual(["log_append"]);
   });
 });

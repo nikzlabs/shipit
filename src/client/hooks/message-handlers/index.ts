@@ -107,6 +107,7 @@ import { handleSystemUserMessage } from "./system-user-message.js";
 import { handleTemplateApplied } from "./template-applied.js";
 import { handleTerminalExit } from "./terminal-exit.js";
 import { handleTerminalOutput } from "./terminal-output.js";
+import { handleTerminalReconnecting } from "./terminal-reconnecting.js";
 import { handleTurnDiff } from "./turn-diff.js";
 import { handleTurnUsageUpdate } from "./turn-usage-update.js";
 import { handleUsageUpdate } from "./usage-update.js";
@@ -237,6 +238,7 @@ export const messageHandlers: MessageHandlerMap = {
   template_applied: handleTemplateApplied,
   terminal_exit: handleTerminalExit,
   terminal_output: handleTerminalOutput,
+  terminal_reconnecting: handleTerminalReconnecting,
   turn_diff: handleTurnDiff,
   turn_usage_update: handleTurnUsageUpdate,
   usage_update: handleUsageUpdate,

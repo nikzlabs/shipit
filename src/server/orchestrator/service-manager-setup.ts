@@ -49,11 +49,6 @@ export function handleStackError(
   const text = `[compose] Stack error: ${err.message}`;
   if (broadcastLog) broadcastLog(runner.sessionId, "server", text);
   runner.emitMessage(agentLogAppend("server", text));
-  runner.emitMessage({
-    type: "stack_error",
-    sessionId: runner.sessionId,
-    message: err.message,
-  });
 }
 
 export async function applyOverlayDepDirs(

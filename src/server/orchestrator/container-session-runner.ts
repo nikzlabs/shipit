@@ -1796,11 +1796,9 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
   }
 
   private onSseOpen(isReconnect: boolean): void {
+    // Always reset, even with nothing buffered: it also clears the client's reconnecting notice.
     if (isReconnect && this.termBuf.running) {
-      const buffered = this.termBuf.buffer;
-      if (buffered) {
-        this.emitMessage({ type: "terminal_output", data: `\x1bc${  buffered}` });
-      }
+      this.emitMessage({ type: "terminal_output", data: `\x1bc${this.termBuf.buffer}` });
     }
     if (this._installInFlight) {
       void this.resyncInstallStateAfterReconnect();
