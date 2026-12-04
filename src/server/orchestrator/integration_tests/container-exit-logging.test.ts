@@ -985,7 +985,7 @@ describe("setupContainerHealthMonitoring → oomBreaker integration", () => {
     expect(serviceLogs[0]?.text).toContain("exited with code 137");
     expect(serviceLogs[0]?.text).not.toContain("OOM");
     expect(serviceLogs[0]?.text).not.toContain("memory");
-    expect(fake.emitted.some((m) => m.type === "service_oom")).toBe(false);
+    expect(fake.emitted.map((m) => m.type)).toEqual(["log_append"]);
   });
 
   it("still reports a confirmed compose service OOM as one", () => {
@@ -997,7 +997,12 @@ describe("setupContainerHealthMonitoring → oomBreaker integration", () => {
     const serviceLogs = logs.filter((l) => l.text.includes("dev"));
     expect(serviceLogs[0]?.text).toContain("OOM-killed");
     expect(serviceLogs[0]?.text).toContain("Increase memory limits");
-    expect(fake.emitted.some((m) => m.type === "service_oom")).toBe(true);
+    // The Logs line is the whole report to viewers; the service row carries the OOM state itself.
+    expect(fake.emitted).toHaveLength(1);
+    expect(fake.emitted[0]).toMatchObject({
+      type: "log_append",
+      records: [{ source: "server", text: expect.stringContaining("OOM-killed") as string }],
+    });
   });
 
   it("a compose service exit never touches the agent-container OOM breaker", () => {
@@ -1088,7 +1093,6 @@ describe("setupContainerHealthMonitoring → oomBreaker integration", () => {
       containerId: "sidecar-1", exitCode: 137, oom: true, egressSidecar: true,
     });
 
-    expect(fake.emitted.some((m) => m.type === "service_oom")).toBe(false);
     expect(fake.emitted).toHaveLength(0);
     expect(logs).toHaveLength(0);
   });

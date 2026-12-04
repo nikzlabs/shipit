@@ -6,6 +6,7 @@
 - [x] Compose stack startup failure surfaced as `compose_error` WS message (existing, app-lifecycle.ts catch on `mgr.start()`).
 - [x] Per-session log ring entry added on stack startup failure so the Logs panel and the future diagnostics endpoint see the failure.
 - [x] Distinct `stack_error` WS type added. `compose_error` (catch path) stays as the user-facing PreviewFrame banner; `stack_error` (subscriber path) is the typed channel for the manager's emit, ready for non-startup emit sites without re-wiring.
+  - 2026-12-04: WS `stack_error` removed. No client ever handled it, and every manager `stack_error` already reaches the user as `compose_error` (the runner's own listener) plus the Logs line from `handleStackError`.
 
 ### 1.2 Compose-child OOM detection
 - [x] Widen Docker event label filter in `container-health.ts` to dispatch by label inside the handler (Path 1: `shipit-session`, Path 2: `shipit-parent-session`).
@@ -13,6 +14,7 @@
 - [x] Gate `service_exited` on a service NAME (`shipit-service-name`, or Compose's own `com.docker.compose.service` for a stack the session started itself), not on `shipit-parent-session` (§1.2a). The parent label is on every ShipIt-parented container, so egress-sidecar churn was reported as the project's services crashing; `serviceName` is now required and everything else emits `session_child_exited` (console only).
 - [x] Emit `service_oom` runner event with service name + container id (`app-lifecycle.ts` `service_exited` handler).
 - [x] Add `service_oom` to `ws-server-messages.ts`.
+  - 2026-12-04: WS `service_oom` removed. No client ever handled it; the same `service_exited` handler writes the OOM Logs line, and the service row shows the OOM state from `service_status`.
 - [x] Per-session log ring + `log_entry` runner message with OOM-vs-exit guidance text.
 - [x] Annotate `pollStatus` exit messages with "OOMKilled" — heuristic: exit code 137 → "Exited with code 137 (likely OOMKilled)". The Docker event subscriber in container-health.ts is the authoritative path; this is the fallback when that event was missed.
 - [x] Client: surface OOM badge on ServicesPanel service row (red OOM pill in `ServiceList` when `svc.error` matches /oom/i).
