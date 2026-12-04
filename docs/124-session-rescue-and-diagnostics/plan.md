@@ -54,6 +54,8 @@ nothing routes it to the user."
 
 ### 1.1 `stack_error` event is dropped on the floor
 
+> 2026-12-04: the WS `stack_error` message below was removed; no client ever rendered it. The user sees a manager `stack_error` as `compose_error` (the preview banner, from the runner's own listener) plus the Logs line.
+
 `ServiceManager` emits `stack_error` when a stack-level failure
 happens (compose file invalid, daemon unreachable, `docker compose up`
 exits non-zero before any service starts).
@@ -474,8 +476,8 @@ helpful for empirical tuning.
 - `src/server/orchestrator/api-routes-container.ts` — add
   `GET /api/sessions/:id/diagnostics`.
 - `src/server/shared/types/ws-server-messages.ts` — new message types:
-  `stack_error`, ~~`preview_error`~~ *(removed — see §1.5)*,
-  `service_oom`, refined `container_restarting` payload with `phase`.
+  ~~`stack_error`~~, ~~`preview_error`~~ *(removed — see §1.5)*,
+  ~~`service_oom`~~ *(both removed 2026-12-04, never rendered)*, refined `container_restarting` payload with `phase`.
 
 ### Client
 
