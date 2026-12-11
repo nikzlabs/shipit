@@ -5,6 +5,18 @@ description: Let the agent display visual artifacts (HTML, SVG, charts, markdown
 
 # Agent Present — lightweight content display without full preview
 
+> **Update (agent removal):** the agent can take one artifact out of the tab
+> with the `unpresent` MCP tool (`mcp-tools/unpresent.ts`), passing the path it
+> presented. The worker's `POST /agent-ops/present/remove` derives the id the
+> same way `present` does, drops it from its registry, and broadcasts a per-id
+> `present_cleared`. It broadcasts even when its own registry lacks the id,
+> because after a restart that registry is refilled only lazily, while the
+> orchestrator still holds the row. The orchestrator then deletes the row and the
+> cache entry and tells the client, which already handled a per-id clear. The
+> file on disk is untouched; an inline transcript card stays and shows "no
+> longer available". So the "only clear is a full wipe" statements below no
+> longer hold.
+
 > **Update (path-based identity — supersedes the `replaceId` design below):**
 > the `presentId` is now **derived deterministically from the file path**
 > (`derivePresentId(sessionId, resolvedPath)` in `present-registry.ts`), so the

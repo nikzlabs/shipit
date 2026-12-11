@@ -37,6 +37,25 @@ Before/after screenshots belong here, not on a PR — an image can't go in a PR
 body at all ([github.md](github.md)), so present them and describe the change in
 words in the PR body.
 
+## Removing an artifact — `unpresent`
+
+When an artifact is outdated, superseded, or was presented by mistake, take it
+out of the tab with the `unpresent` MCP tool, passing the path you presented:
+
+```
+unpresent({ file: "/persist/variant-b.html" })
+// → { status: "removed" }
+```
+
+- The path rules are the same as `present`: `design/plan.md`,
+  `./design/plan.md` and `/workspace/design/plan.md` name the same entry.
+- One file per call. Removing a path that is not in the tab does nothing, and
+  the tool still answers `removed` — so pass the exact path you presented.
+- The file on disk is **not** touched. Delete it yourself if it should go too.
+- An inline card already in the conversation stays in the transcript, but it
+  shows that the artifact is no longer available.
+- Presenting the same path again brings the entry back, at the end of the list.
+
 ## Throwaway vs. tracked — it's just where you write the file
 
 `present` renders whatever file you point it at. The path's location is the
@@ -199,7 +218,8 @@ what the user sees and would defeat the point of the check.
 ## Limits
 
 - No artifact-size or count caps. A presentation always shows, no matter how
-  large, and every artifact of the session stays in the carousel.
+  large, and every artifact of the session stays in the carousel until you
+  remove it with `unpresent`.
 - The worker keeps only the file's PATH, not its bytes — they're read from disk
   on demand whenever the artifact is served (your screenshot `viewUrl`, the
   user's Present tab). So the file must still exist when it's viewed: a

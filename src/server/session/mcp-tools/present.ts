@@ -40,6 +40,7 @@ const TOOL_DESCRIPTION = [
   "Nothing is rejected for being big — there is no size cap. But keep an inline",
   "artifact small: the chat card is bounded in height, so a large one reads",
   "badly in a box. That is the reason to leave `inline` off, not a limit.",
+  "To take an artifact out of the Present tab, call `unpresent` with its path.",
   "Full guide (screenshot loop, MIME inference, limits): /shipit-docs/present.md.",
 ].join(" ");
 
