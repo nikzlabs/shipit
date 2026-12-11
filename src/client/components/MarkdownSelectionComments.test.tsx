@@ -505,12 +505,12 @@ issue: https://example.com/tickets/42
       await waitFor(() => { expect(screen.queryByPlaceholderText(/Add a comment/)).toBeNull(); });
     });
 
-    it("shows the text in a toast when an add fails after its box was closed", async () => {
+    it("passes the text on when an add fails after its box was closed", async () => {
       let resolveAdd: (value: null) => void = () => {};
       const onAddComment = () => new Promise<null>((resolve) => { resolveAdd = resolve; });
+      const onUnsavedText = vi.fn();
       const user = userEvent.setup();
-      useUiStore.setState({ toast: null });
-      const { container } = render(<MarkdownSelectionComments {...makeProps({ onAddComment })} />);
+      const { container } = render(<MarkdownSelectionComments {...makeProps({ onAddComment })} onUnsavedText={onUnsavedText} />);
       selectText(container, "Architecture body");
       fireEvent.mouseDown(screen.getByTitle("Comment on this selection"));
 
@@ -519,8 +519,7 @@ issue: https://example.com/tickets/42
       await user.click(screen.getByText("Cancel"));
       resolveAdd(null);
 
-      await waitFor(() => { expect(useUiStore.getState().toast?.message).toContain("rescue me"); });
-      expect(useUiStore.getState().toast?.action?.label).toBe("Copy text");
+      await waitFor(() => { expect(onUnsavedText).toHaveBeenCalledWith("rescue me"); });
     });
 
     it("keeps an edit open with its text and an error when the save fails", async () => {
@@ -554,13 +553,14 @@ issue: https://example.com/tickets/42
       let resolveSave: (ok: boolean) => void = () => {};
       const onEditComment = () => new Promise<boolean>((resolve) => { resolveSave = resolve; });
       const user = userEvent.setup();
-      useUiStore.setState({ toast: null });
+      const onUnsavedText = vi.fn();
       render(
         <MarkdownSelectionComments
           {...makeProps({
             comments: [{ id: "c1", quotedText: "Architecture body", contextBefore: "", contextAfter: "", text: "old" }],
             onEditComment,
           })}
+          onUnsavedText={onUnsavedText}
         />,
       );
       await user.click(screen.getByTitle("Edit"));
@@ -572,7 +572,7 @@ issue: https://example.com/tickets/42
       await user.type(screen.getByPlaceholderText(/Add a comment/), " more");
 
       resolveSave(false);
-      await waitFor(() => { expect(useUiStore.getState().toast?.message).toContain("first try"); });
+      await waitFor(() => { expect(onUnsavedText).toHaveBeenCalledWith("first try"); });
       expect(screen.queryByRole("alert")).toBeNull();
       expect(screen.getByPlaceholderText(/Add a comment/)).toHaveValue("old more");
     });

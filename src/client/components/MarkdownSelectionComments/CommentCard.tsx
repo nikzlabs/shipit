@@ -3,7 +3,6 @@ import { useState, useCallback, useEffect, useRef } from "react";
 import { PencilSimpleIcon, TrashIcon } from "@phosphor-icons/react";
 import { ICON_SIZE } from "../../design-tokens.js";
 import { CommentInput } from "./CommentInput.js";
-import { showUnsavedCommentToast } from "../../utils/unsaved-comment-toast.js";
 import type { SelectionCommentData } from "./types.js";
 
 export function CommentCard({
@@ -12,6 +11,7 @@ export function CommentCard({
   onEdit,
   onDelete,
   onEditingChange,
+  onUnsavedText,
   readOnly = false,
 }: {
   comment: SelectionCommentData;
@@ -19,6 +19,7 @@ export function CommentCard({
   onEdit: (commentId: string, text: string) => unknown;
   onDelete: (commentId: string) => void;
   onEditingChange?: (commentId: string, editing: boolean) => void;
+  onUnsavedText?: (text: string) => void;
   readOnly?: boolean;
 }) {
   const [editing, setEditing] = useState(false);
@@ -58,7 +59,7 @@ export function CommentCard({
     const session = editSessionRef.current;
     const finish = (ok: boolean) => {
       if (!mountedRef.current || editSessionRef.current !== session) {
-        if (!ok) showUnsavedCommentToast(text);
+        if (!ok) onUnsavedText?.(text);
       } else if (ok) {
         setEditingAndNotify(false);
       } else {
@@ -80,7 +81,7 @@ export function CommentCard({
       if (mountedRef.current && editSessionRef.current === session) setSaving(false);
       finish(ok);
     })();
-  }, [comment.id, onEdit, setEditingAndNotify]);
+  }, [comment.id, onEdit, onUnsavedText, setEditingAndNotify]);
 
   if (editing) {
     return (

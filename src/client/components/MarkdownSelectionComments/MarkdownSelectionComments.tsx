@@ -10,7 +10,6 @@ import { splitIntoTopLevelBlocks, TOP_MARGIN_CLASS } from "./utils/markdown.js";
 import { useMarkdownSelection } from "./hooks/useMarkdownSelection.js";
 import { useCommentAnchoring } from "./hooks/useCommentAnchoring.js";
 import type { PendingSelection, SelectionCommentData, SelectionSnapshot } from "./types.js";
-import { showUnsavedCommentToast } from "../../utils/unsaved-comment-toast.js";
 
 type AddCommentResult = { id: string } | null | undefined;
 
@@ -30,6 +29,8 @@ export interface MarkdownSelectionCommentsProps {
   onDeleteComment: (commentId: string) => void;
   readOnly?: boolean;
   onComposingChange?: (composing: boolean) => void;
+  /** A save failed after its box was closed; the text is passed on so it can still be recovered. */
+  onUnsavedText?: (text: string) => void;
   /** Render agent-authored ShipIt pointers as pointers (docs/258 req 14). */
   shipitLinks?: boolean;
 }
@@ -42,6 +43,7 @@ export function MarkdownSelectionComments({
   onDeleteComment,
   readOnly = false,
   onComposingChange,
+  onUnsavedText,
   shipitLinks = false,
 }: MarkdownSelectionCommentsProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -118,7 +120,7 @@ export function MarkdownSelectionComments({
             registerLocalAnchor(comment.id, selection.blockIndex);
             setPendingSelection((current) => (current === selection ? null : current));
           } else if (!mountedRef.current || pendingRef.current !== selection) {
-            showUnsavedCommentToast(text);
+            onUnsavedText?.(text);
           } else {
             setAddError({ for: selection, message: "Couldn't save this comment. Your text is kept; press Add to try again." });
           }
@@ -166,6 +168,7 @@ export function MarkdownSelectionComments({
                 onEdit={onEditComment}
                 onDelete={onDeleteComment}
                 onEditingChange={handleEditingChange}
+                onUnsavedText={onUnsavedText}
                 readOnly={readOnly}
               />
             ))}
@@ -190,6 +193,7 @@ export function MarkdownSelectionComments({
               onEdit={onEditComment}
               onDelete={onDeleteComment}
               onEditingChange={handleEditingChange}
+              onUnsavedText={onUnsavedText}
               readOnly={readOnly}
             />
           ))}

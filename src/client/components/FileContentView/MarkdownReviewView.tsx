@@ -2,6 +2,7 @@ import { useCallback, useId } from "react";
 import { MarkdownSelectionComments } from "../MarkdownSelectionComments.js";
 import type { SelectionCommentData } from "../MarkdownSelectionComments.js";
 import { useFileReviewStore } from "../../stores/file-review-store.js";
+import { showUnsavedCommentToast } from "../../utils/unsaved-comment-toast.js";
 
 export function MarkdownReviewView({
   filePath,
@@ -37,6 +38,11 @@ export function MarkdownReviewView({
       return addSelectionComment(sessionId, filePath, quotedText, contextBefore, contextAfter, text);
     },
     [sessionId, filePath, addSelectionComment, readOnly],
+  );
+
+  const handleUnsavedText = useCallback(
+    (text: string) => { showUnsavedCommentToast({ sessionId, filePath, text }); },
+    [sessionId, filePath],
   );
 
   const handleEdit = useCallback(
@@ -86,6 +92,7 @@ export function MarkdownReviewView({
         onEditComment={handleEdit}
         onDeleteComment={handleDelete}
         onComposingChange={handleComposingChange}
+        onUnsavedText={handleUnsavedText}
         readOnly={readOnly}
         shipitLinks={shipitLinks}
       />

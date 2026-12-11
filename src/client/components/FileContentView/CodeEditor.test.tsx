@@ -3,6 +3,7 @@ import { render, cleanup, waitFor } from "@testing-library/react";
 import { CodeEditor } from "./CodeEditor.js";
 import { useFileReviewStore } from "../../stores/file-review-store.js";
 import { useUiStore } from "../../stores/ui-store.js";
+import { resetUnsavedCommentsForTest } from "../../utils/unsaved-comment-toast.js";
 import type { createCommentWidgetManager } from "../MonacoCommentWidgets.js";
 
 type Options = Parameters<typeof createCommentWidgetManager>[1];
@@ -40,9 +41,15 @@ describe("CodeEditor comment wiring", () => {
 
   it("sends text from a save that failed after its box closed to the recovery toast", async () => {
     useUiStore.setState({ toast: null });
+    resetUnsavedCommentsForTest();
     const options = await mount();
     options.onUnsavedText?.("rescue me");
     expect(useUiStore.getState().toast?.message).toContain("rescue me");
+    expect(useUiStore.getState().toast?.message).toContain("src/a.ts");
+    expect(JSON.parse(localStorage.getItem("shipit:unsaved-comments") ?? "[]")).toMatchObject([
+      { sessionId: "s1", filePath: "src/a.ts", text: "rescue me" },
+    ]);
+    resetUnsavedCommentsForTest();
   });
 
   it("reports composing under its own view id", async () => {

@@ -115,7 +115,7 @@ export function CodeEditor({
           void deleteComment(sessionId, filePath, id);
         },
         onInputOpenChange: (open) => { setComposing(sessionId, filePath, viewId, open); },
-        onUnsavedText: showUnsavedCommentToast,
+        onUnsavedText: (text) => { showUnsavedCommentToast({ sessionId, filePath, text }); },
         readOnly,
       });
 
