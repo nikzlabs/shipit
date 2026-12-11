@@ -341,10 +341,12 @@ export async function sendReview(
   }
 
   const content = (await readFileSafe(workspaceDir, review.filePath)) ?? "";
+  // Re-read after the await: a comment added meanwhile must be in the prompt, not only in the sent review.
+  const current = reviewStore.getReview(reviewId) ?? review;
   const prompt = buildReviewPrompt(
-    review.filePath,
-    review.fileType,
-    review.comments,
+    current.filePath,
+    current.fileType,
+    current.comments,
     content,
     note,
   );

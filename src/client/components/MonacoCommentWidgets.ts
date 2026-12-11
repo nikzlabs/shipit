@@ -128,7 +128,8 @@ export function createCommentWidgetManager(
   editorOrDiff: monaco.editor.IStandaloneCodeEditor | monaco.editor.IDiffEditor,
   options: {
     filePath: string;
-    onAddComment: (line: number, text: string) => void;
+    /** Return false (or a promise of false) when the save failed: the input then stays open with its text. */
+    onAddComment: (line: number, text: string) => unknown;
     onEditComment: (commentId: string, text: string) => void;
     onDeleteComment: (commentId: string) => void;
     side?: "modified";
@@ -216,22 +217,22 @@ export function createCommentWidgetManager(
     return { id, stopMeasuring: () => { observer.disconnect(); } };
   }
 
-  function clearAllZones(): void {
+  function clearCommentZones(): void {
     editor.changeViewZones((accessor) => {
       for (const zone of commentZones) {
         zone.stopMeasuring();
         accessor.removeZone(zone.id);
-      }
-      if (inputZone) {
-        inputZone.stopMeasuring();
-        accessor.removeZone(inputZone.id);
-        inputZone = null;
       }
     });
     commentZones.length = 0;
 
     editingIds.clear();
     syncOpenState();
+  }
+
+  function clearAllZones(): void {
+    clearCommentZones();
+    removeInputZone();
   }
 
   function clearDecorations(): void {
@@ -518,20 +519,52 @@ export function createCommentWidgetManager(
     const addBtn = document.createElement("button");
     addBtn.textContent = "Add";
     addBtn.style.cssText = "font-size: 11px; color: #e2e8f0; cursor: pointer; background: #3b82f6; border: none; padding: 4px 8px; border-radius: 4px;";
-    addBtn.addEventListener("click", () => {
-      if (textarea.value.trim()) {
-        options.onAddComment(line, textarea.value.trim());
+    // Red-400: readable on the fixed slate panel above, like the other literals here.
+    const errorEl = document.createElement("div");
+    errorEl.setAttribute("role", "alert");
+    errorEl.style.cssText = "display: none; font-size: 11px; color: #f87171; margin-top: 4px;";
+
+    let submitting = false;
+    const settle = (ok: boolean): void => {
+      submitting = false;
+      addBtn.disabled = false;
+      textarea.readOnly = false;
+      // The user may have cancelled or opened another input meanwhile.
+      if (inputZone?.domNode !== domNode) return;
+      if (ok) {
         removeInputZone();
+      } else {
+        errorEl.textContent = "Couldn't save this comment. Your text is kept; press Add to try again.";
+        errorEl.style.display = "block";
       }
-    });
+    };
+    const submit = (): void => {
+      const text = textarea.value.trim();
+      if (!text || submitting) return;
+      errorEl.style.display = "none";
+      const result = options.onAddComment(line, text);
+      if (result instanceof Promise) {
+        submitting = true;
+        addBtn.disabled = true;
+        // Text typed after Add would be neither saved nor kept.
+        textarea.readOnly = true;
+        void (async () => {
+          let ok = false;
+          try {
+            ok = (await result) !== false;
+          } catch { /* a failed add */ }
+          settle(ok);
+        })();
+      } else {
+        settle(result !== false);
+      }
+    };
+    addBtn.addEventListener("click", submit);
 
     textarea.addEventListener("keydown", (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
         e.preventDefault();
-        if (textarea.value.trim()) {
-          options.onAddComment(line, textarea.value.trim());
-          removeInputZone();
-        }
+        submit();
       }
       if (e.key === "Escape") {
         e.stopPropagation();
@@ -542,6 +575,7 @@ export function createCommentWidgetManager(
     buttons.appendChild(cancelBtn);
     buttons.appendChild(addBtn);
     wrapper.appendChild(textarea);
+    wrapper.appendChild(errorEl);
     wrapper.appendChild(buttons);
     domNode.appendChild(wrapper);
 
@@ -602,7 +636,8 @@ export function createCommentWidgetManager(
   const manager: CommentWidgetManager = {
     setComments(comments: LineCommentLike[]) {
       currentComments = comments;
-      clearAllZones();
+      // Keep the add-comment input: another view's comment must not drop text being typed here.
+      clearCommentZones();
       clearDecorations();
 
       const lineComments = comments.filter(

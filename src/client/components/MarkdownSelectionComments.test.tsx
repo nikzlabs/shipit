@@ -468,6 +468,43 @@ issue: https://example.com/tickets/42
       });
     });
 
+    it("keeps the comment box open with the text and an error when the add fails", async () => {
+      const onAddComment = vi.fn()
+        .mockReturnValueOnce(Promise.resolve(null))
+        .mockReturnValueOnce(Promise.resolve({ id: "c1" }));
+      const user = userEvent.setup();
+      const { container } = render(<MarkdownSelectionComments {...makeProps({ onAddComment })} />);
+      selectText(container, "Architecture body");
+      fireEvent.mouseDown(screen.getByTitle("Comment on this selection"));
+
+      await user.type(screen.getByPlaceholderText(/Add a comment/), "keep this text");
+      await user.click(screen.getByText("Add"));
+
+      expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't save this comment");
+      expect(screen.getByPlaceholderText(/Add a comment/)).toHaveValue("keep this text");
+
+      await user.click(screen.getByText("Add"));
+      await waitFor(() => { expect(screen.queryByPlaceholderText(/Add a comment/)).toBeNull(); });
+      expect(onAddComment).toHaveBeenCalledTimes(2);
+    });
+
+    it("makes the comment text read-only while the add is in flight", async () => {
+      let resolveAdd: (value: { id: string }) => void = () => {};
+      const onAddComment = () => new Promise<{ id: string }>((resolve) => { resolveAdd = resolve; });
+      const user = userEvent.setup();
+      const { container } = render(<MarkdownSelectionComments {...makeProps({ onAddComment })} />);
+      selectText(container, "Architecture body");
+      fireEvent.mouseDown(screen.getByTitle("Comment on this selection"));
+
+      await user.type(screen.getByPlaceholderText(/Add a comment/), "note");
+      await user.click(screen.getByText("Add"));
+      expect(screen.getByPlaceholderText(/Add a comment/)).toHaveAttribute("readonly");
+      expect(screen.getByRole("button", { name: "Add" })).toBeDisabled();
+
+      resolveAdd({ id: "c1" });
+      await waitFor(() => { expect(screen.queryByPlaceholderText(/Add a comment/)).toBeNull(); });
+    });
+
     it("anchors a comment that selects across a code-block boundary into the block whose text contains it", () => {
       const content = "Header text.\n\n```\nspecial_token_inside_code\n```\n\nFollowing paragraph.";
       const comments: SelectionCommentData[] = [

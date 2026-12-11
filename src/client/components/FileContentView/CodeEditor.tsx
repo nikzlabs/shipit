@@ -100,9 +100,9 @@ export function CodeEditor({
 
       managerRef.current = createCommentWidgetManager(editor, {
         filePath,
-        onAddComment: (line, text) => {
-          if (readOnly) return;
-          void addLineComment(sessionId, filePath, line, text);
+        onAddComment: async (line, text) => {
+          if (readOnly) return false;
+          return (await addLineComment(sessionId, filePath, line, text)) !== null;
         },
         onEditComment: (id, text) => {
           if (readOnly) return;
