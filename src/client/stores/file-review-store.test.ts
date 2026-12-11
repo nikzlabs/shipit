@@ -467,6 +467,101 @@ describe("file-review-store", () => {
     expect(useFileReviewStore.getState().getDraft("s1", "plan.md")?.comments.map((c) => c.id)).toEqual(["c1"]);
   });
 
+  it("load() does not bring back a draft that was sent while its request was in flight", async () => {
+    let calls = 0;
+    let release: (draft: FileReview) => void = () => {};
+    const sent: FileReview = { ...makeDraft({ id: "d32", comments: [selectionComment("c1")] }), status: "sent" };
+    const fake = new FakeFetch();
+    fake.on("GET", /file-reviews\?filePath/, () => ({ reviews: [] }));
+    fake.on("POST", "/api/sessions/s1/file-reviews/draft", () => {
+      calls += 1;
+      if (calls === 1) return makeDraft({ id: "d32", comments: [selectionComment("c1")] });
+      return new Promise<FileReview>((resolve) => { release = resolve; });
+    });
+    fake.on("POST", "/api/sessions/s1/file-reviews/d32/send", () => ({ prompt: "p", review: sent }));
+    fake.install();
+
+    await useFileReviewStore.getState().load("s1", "plan.md");
+    const reloading = useFileReviewStore.getState().load("s1", "plan.md");
+    await vi.waitFor(() => { expect(calls).toBe(2); });
+    await useFileReviewStore.getState().sendDraft("s1", "plan.md");
+    release(makeDraft({ id: "d32", comments: [selectionComment("c1")] }));
+    await reloading;
+
+    expect(useFileReviewStore.getState().getDraft("s1", "plan.md")).toBeNull();
+    expect(useFileReviewStore.getState().getHistory("s1", "plan.md").map((r) => r.id)).toEqual(["d32"]);
+  });
+
+  it("load() still applies the fetched history when a comment was added meanwhile", async () => {
+    let calls = 0;
+    let release: (draft: FileReview) => void = () => {};
+    const old: FileReview = { ...makeDraft({ id: "s9" }), status: "sent", sentAt: "2025-01-02T00:00:00Z" };
+    const fake = new FakeFetch();
+    fake.on("GET", /file-reviews\?filePath/, () => ({ reviews: calls === 0 ? [] : [old] }));
+    fake.on("POST", "/api/sessions/s1/file-reviews/draft", () => {
+      calls += 1;
+      if (calls === 1) return makeDraft({ id: "d33" });
+      return new Promise<FileReview>((resolve) => { release = resolve; });
+    });
+    fake.on("POST", "/api/sessions/s1/file-reviews/d33/comments", () => selectionComment("c1", "added"));
+    fake.install();
+
+    await useFileReviewStore.getState().load("s1", "plan.md");
+    const reloading = useFileReviewStore.getState().load("s1", "plan.md");
+    await vi.waitFor(() => { expect(calls).toBe(2); });
+    await useFileReviewStore.getState().addSelectionComment("s1", "plan.md", "anchored text", "", "", "added");
+    release(makeDraft({ id: "d33" }));
+    await reloading;
+
+    expect(useFileReviewStore.getState().getHistory("s1", "plan.md").map((r) => r.id)).toEqual(["s9"]);
+    expect(useFileReviewStore.getState().getDraft("s1", "plan.md")?.comments.map((c) => c.id)).toEqual(["c1"]);
+  });
+
+  it("an add that had to create a draft keeps a comment another add saved meanwhile", async () => {
+    let draftCalls = 0;
+    let release: (draft: FileReview) => void = () => {};
+    const fake = new FakeFetch();
+    fake.on("GET", /file-reviews\?filePath/, () => ({ reviews: [] }));
+    fake.on("POST", "/api/sessions/s1/file-reviews/draft", () => {
+      draftCalls += 1;
+      if (draftCalls === 1) return new Promise<FileReview>((resolve) => { release = resolve; });
+      return makeDraft({ id: "d40" });
+    });
+    fake.on("POST", "/api/sessions/s1/file-reviews/d40/comments", (body) =>
+      selectionComment((body as { text: string }).text === "A" ? "cA" : "cB", (body as { text: string }).text));
+    fake.install();
+
+    const addingA = useFileReviewStore.getState().addSelectionComment("s1", "plan.md", "anchored text", "", "", "A");
+    await vi.waitFor(() => { expect(draftCalls).toBe(1); });
+    await useFileReviewStore.getState().load("s1", "plan.md");
+    await useFileReviewStore.getState().addSelectionComment("s1", "plan.md", "anchored text", "", "", "B");
+    release(makeDraft({ id: "d40" }));
+    await addingA;
+
+    expect(useFileReviewStore.getState().getDraft("s1", "plan.md")?.comments.map((c) => c.id)).toEqual(["cB", "cA"]);
+  });
+
+  it("an older load() finishing last does not overwrite a newer one", async () => {
+    let calls = 0;
+    let releaseFirst: (draft: FileReview) => void = () => {};
+    const fake = new FakeFetch();
+    fake.on("GET", /file-reviews\?filePath/, () => ({ reviews: [] }));
+    fake.on("POST", "/api/sessions/s1/file-reviews/draft", () => {
+      calls += 1;
+      if (calls === 1) return new Promise<FileReview>((resolve) => { releaseFirst = resolve; });
+      return makeDraft({ id: "d41", comments: [selectionComment("c7")] });
+    });
+    fake.install();
+
+    const older = useFileReviewStore.getState().load("s1", "plan.md");
+    await vi.waitFor(() => { expect(calls).toBe(1); });
+    await useFileReviewStore.getState().load("s1", "plan.md");
+    releaseFirst(makeDraft({ id: "d41" }));
+    await older;
+
+    expect(useFileReviewStore.getState().getDraft("s1", "plan.md")?.comments.map((c) => c.id)).toEqual(["c7"]);
+  });
+
   it("load() takes the fetched draft when nothing changed locally meanwhile", async () => {
     const drafts = [makeDraft({ id: "d31" }), makeDraft({ id: "d31", comments: [selectionComment("c7")] })];
     const fake = new FakeFetch();

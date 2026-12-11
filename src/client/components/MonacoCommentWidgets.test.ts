@@ -825,6 +825,19 @@ describe("MonacoCommentWidgets", () => {
       expect(fake.addGlyphLines()).toEqual([]);
     });
 
+    it("repaints the `+` when comments are re-applied after the editor's text was replaced", () => {
+      const manager = makeManager();
+      fake.fireMouseMove(6);
+      // setValue clears every decoration in the model.
+      for (const result of fake.editor.createDecorationsCollection.mock.results) {
+        (result.value as { clear: () => void }).clear();
+      }
+      expect(fake.addGlyphLines()).toEqual([]);
+
+      manager.setComments([]);
+      expect(fake.addGlyphLines()).toEqual([6]);
+    });
+
     it("leaves a commented line showing its own glyph, not a `+`", () => {
       const manager = makeManager();
       manager.setComments([lineComment({ line: 5 })]);

@@ -26,6 +26,8 @@ export function CommentCard({
   readOnly?: boolean;
 }) {
   const [editing, setEditing] = useState(() => editDrafts?.has(comment.id) ?? false);
+  // A save from this card's earlier mount succeeded and cleared the stored edit: close the restored box.
+  if (editing && editDrafts && !editDrafts.has(comment.id)) setEditing(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   // Bumped on every open and close, so a save from an earlier edit session never acts on a reopened box.
@@ -65,7 +67,15 @@ export function CommentCard({
   const submitEdit = useCallback((text: string) => {
     const session = editSessionRef.current;
     const finish = (ok: boolean) => {
-      if (!mountedRef.current || editSessionRef.current !== session) {
+      if (!mountedRef.current) {
+        if (!ok) {
+          onUnsavedText?.(text);
+        } else if (editDrafts?.get(comment.id) === text) {
+          // A remounted card restored this edit; it closes once the stored edit is gone.
+          editDrafts.delete(comment.id);
+          onEditingChangeRef.current?.(comment.id, false);
+        }
+      } else if (editSessionRef.current !== session) {
         if (!ok) onUnsavedText?.(text);
       } else if (ok) {
         setEditingAndNotify(false);
@@ -88,7 +98,7 @@ export function CommentCard({
       if (mountedRef.current && editSessionRef.current === session) setSaving(false);
       finish(ok);
     })();
-  }, [comment.id, onEdit, onUnsavedText, setEditingAndNotify]);
+  }, [comment.id, editDrafts, onEdit, onUnsavedText, setEditingAndNotify]);
 
   if (editing) {
     return (

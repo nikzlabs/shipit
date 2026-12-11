@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { CheckCircleIcon, WarningCircleIcon } from "@phosphor-icons/react";
 import { Button } from "./ui/button.js";
-import { useUiStore } from "../stores/ui-store.js";
+import { markToastDismissed, useUiStore } from "../stores/ui-store.js";
 
 export interface ToastData {
   message: string;
@@ -45,6 +45,7 @@ export function Toast({ toast }: ToastProps) {
   }, [toast]);
 
   const handleDismiss = () => {
+    markToastDismissed(toast);
     setVisible(false);
     setTimeout(() => clearToast(toast), 200);
   };

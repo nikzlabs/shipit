@@ -119,27 +119,38 @@ function noteLocalChange(key: string): void {
   localChanges.set(key, (localChanges.get(key) ?? 0) + 1);
 }
 
-// A local change made while the fetch was in flight is newer than its snapshot of the same draft.
-function newestDraft(key: string, current: FileReview | null | undefined, fetched: FileReview, changesAtStart: number): FileReview {
-  const changedMeanwhile = (localChanges.get(key) ?? 0) !== changesAtStart;
-  return changedMeanwhile && current?.id === fetched.id ? current : fetched;
+// Fetches are numbered as they start, so an older one finishing last cannot overwrite a newer one's result.
+const fetchesStarted = new Map<string, number>();
+const lastPublishedFetch = new Map<string, number>();
+
+interface FetchStart { ticket: number; changes: number }
+
+function startFetch(key: string): FetchStart {
+  const ticket = (fetchesStarted.get(key) ?? 0) + 1;
+  fetchesStarted.set(key, ticket);
+  return { ticket, changes: localChanges.get(key) ?? 0 };
+}
+
+// Stale: a local change (add, edit, delete, send, discard) was made meanwhile, or a later fetch already published.
+function isStale(key: string, start: FetchStart): boolean {
+  return (localChanges.get(key) ?? 0) !== start.changes || (lastPublishedFetch.get(key) ?? 0) > start.ticket;
 }
 
 // The same request load() uses: returns the existing draft or creates one.
 async function ensureDraft(set: SetState, sessionId: string, filePath: string): Promise<FileReview> {
   const key = makeKey(sessionId, filePath);
-  const changesAtStart = localChanges.get(key) ?? 0;
+  const start = startFetch(key);
   const fetched = await request<FileReview>(
     "POST",
     `/api/sessions/${sessionId}/file-reviews/draft`,
     { filePath },
   );
-  let draft = fetched;
-  set((s) => {
-    draft = newestDraft(key, s.draftByKey[key], fetched, changesAtStart);
-    return { draftByKey: { ...s.draftByKey, [key]: draft } };
-  });
-  return draft;
+  if (!isStale(key, start)) {
+    lastPublishedFetch.set(key, start.ticket);
+    set((s) => ({ draftByKey: { ...s.draftByKey, [key]: fetched } }));
+  }
+  // Still the draft to post to: the server returned it as the current one.
+  return fetched;
 }
 
 // Another view of the file can discard the shared draft while this one is still commenting,
@@ -200,7 +211,7 @@ export const useFileReviewStore = create<FileReviewState>((set, get) => ({
   load: async (sessionId, filePath) => {
     const key = makeKey(sessionId, filePath);
     set((s) => ({ loadingByKey: { ...s.loadingByKey, [key]: true } }));
-    const changesAtStart = localChanges.get(key) ?? 0;
+    const start = startFetch(key);
     try {
       const list = await request<{ reviews: FileReview[] }>(
         "GET",
@@ -211,16 +222,19 @@ export const useFileReviewStore = create<FileReviewState>((set, get) => ({
         `/api/sessions/${sessionId}/file-reviews/draft`,
         { filePath },
       );
-      const history = list.reviews.filter((r) => r.status === "sent");
-      let draft = fetched;
+      const fetchedHistory = list.reviews.filter((r) => r.status === "sent");
+      const stale = isStale(key, start);
+      if (!stale) lastPublishedFetch.set(key, start.ticket);
       set((s) => {
-        draft = newestDraft(key, s.draftByKey[key], fetched, changesAtStart);
+        // A review sent while this was in flight is not in the fetched history yet; keep it.
+        const fetchedIds = new Set(fetchedHistory.map((r) => r.id));
+        const sentMeanwhile = (s.historyByKey[key] ?? []).filter((r) => !fetchedIds.has(r.id));
         return {
-          draftByKey: { ...s.draftByKey, [key]: draft },
-          historyByKey: { ...s.historyByKey, [key]: history },
+          ...(stale ? {} : { draftByKey: { ...s.draftByKey, [key]: fetched } }),
+          historyByKey: { ...s.historyByKey, [key]: [...sentMeanwhile, ...fetchedHistory] },
         };
       });
-      return draft;
+      return stale ? get().draftByKey[key] ?? null : fetched;
     } catch (err) {
       console.error("[file-review-store] load failed:", err);
       return null;

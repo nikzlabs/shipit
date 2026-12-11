@@ -19,7 +19,14 @@ import { newSessionAgentId } from "../utils/new-session-agent.js";
 
 // Such a toast (the unsaved-comment recovery) may hold the only copy of the user's text.
 function staysUntilDismissed(toast: ToastData): boolean {
-  return toast.duration === Infinity;
+  return toast.duration === Infinity && !dismissedToasts.has(toast);
+}
+
+// Toasts the user dismissed, or acted on, while they fade out: they must not be put aside and come back.
+const dismissedToasts = new WeakSet<ToastData>();
+
+export function markToastDismissed(toast: ToastData): void {
+  dismissedToasts.add(toast);
 }
 
 export type RightTab =

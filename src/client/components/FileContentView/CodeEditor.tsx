@@ -36,6 +36,29 @@ export function getLanguageFromPath(filePath: string): string {
   return map[ext] ?? "plaintext";
 }
 
+type Monaco = typeof MonacoEditor;
+
+// Scrolls to the line and flashes it.
+function revealAndFlash(editor: MonacoEditor.editor.IStandaloneCodeEditor, monaco: Monaco, line: number): void {
+  const lineCount = editor.getModel()?.getLineCount() ?? line;
+  const target = Math.min(line, lineCount);
+  editor.revealLineInCenter(target);
+  editor.setPosition({ lineNumber: target, column: 1 });
+  const decorations = editor.createDecorationsCollection([
+    {
+      range: new monaco.Range(target, 1, target, 1),
+      options: {
+        isWholeLine: true,
+        className: "shipit-preview-line-highlight",
+      },
+    },
+  ]);
+  setTimeout(() => {
+    // A disposed editor has no model.
+    if (editor.getModel()) decorations.clear();
+  }, 2400);
+}
+
 export function CodeEditor({
   filePath,
   content,
@@ -76,6 +99,9 @@ export function CodeEditor({
   lineCommentsRef.current = lineComments;
   const contentRef = useRef(content);
   contentRef.current = content;
+  const revealLineRef = useRef(revealLine);
+  revealLineRef.current = revealLine;
+  const monacoRef = useRef<Monaco | null>(null);
 
   // eslint-disable-next-line no-restricted-syntax -- Monaco lifecycle (createEditor + cleanup)
   useEffect(() => {
@@ -123,24 +149,9 @@ export function CodeEditor({
 
       managerRef.current.setComments(lineCommentsRef.current);
 
-      if (revealLine && revealLine > 0) {
-        const lineCount = editor.getModel()?.getLineCount() ?? revealLine;
-        const target = Math.min(revealLine, lineCount);
-        editor.revealLineInCenter(target);
-        editor.setPosition({ lineNumber: target, column: 1 });
-        const decorations = editor.createDecorationsCollection([
-          {
-            range: new monaco.Range(target, 1, target, 1),
-            options: {
-              isWholeLine: true,
-              className: "shipit-preview-line-highlight",
-            },
-          },
-        ]);
-        setTimeout(() => {
-          if (!disposed) decorations.clear();
-        }, 2400);
-      }
+      monacoRef.current = monaco;
+      const line = revealLineRef.current;
+      if (line && line > 0) revealAndFlash(editor, monaco, line);
     });
 
     return () => {
@@ -150,8 +161,8 @@ export function CodeEditor({
       editorInstanceRef.current?.dispose();
       editorInstanceRef.current = null;
     };
-    // Adding lineComments or content would recreate Monaco, and drop open comment boxes, on every update.
-  }, [filePath, sessionId, addLineComment, editComment, deleteComment, setComposing, viewId, readOnly, revealLine, language]);
+    // Adding lineComments, content or revealLine would recreate Monaco, and drop open comment boxes, on every update.
+  }, [filePath, sessionId, addLineComment, editComment, deleteComment, setComposing, viewId, readOnly, language]);
 
   // eslint-disable-next-line no-restricted-syntax -- syncing the editor's text with file updates, in place
   useEffect(() => {
@@ -161,6 +172,14 @@ export function CodeEditor({
     // setValue clears decorations (the comment markers); re-apply them. Open boxes are kept.
     managerRef.current?.setComments(lineCommentsRef.current);
   }, [content]);
+
+  // After the content effect: a line in new content must be revealed against the new text.
+  // eslint-disable-next-line no-restricted-syntax -- moving to another line keeps the editor (and its open comment boxes)
+  useEffect(() => {
+    const editor = editorInstanceRef.current;
+    const monaco = monacoRef.current;
+    if (editor && monaco && revealLine && revealLine > 0) revealAndFlash(editor, monaco, revealLine);
+  }, [revealLine]);
 
   // eslint-disable-next-line no-restricted-syntax -- syncing widget state with store updates
   useEffect(() => {

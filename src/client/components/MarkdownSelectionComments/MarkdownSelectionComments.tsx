@@ -95,6 +95,9 @@ export function MarkdownSelectionComments({
 
   const { commentsByBlock, orphaned, pendingBlockIndex, registerLocalAnchor } =
     useCommentAnchoring(blocks, comments, pendingSelection);
+  // Where the open box is now: it may have followed its quote, or gone to the end (null), since it opened.
+  const pendingBlockIndexRef = useRef(pendingBlockIndex);
+  pendingBlockIndexRef.current = pendingBlockIndex;
 
   const { snapshot, setSnapshot } = useMarkdownSelection(containerRef, pendingSelection);
 
@@ -122,7 +125,8 @@ export function MarkdownSelectionComments({
         // Close only once the comment is saved, so a failed add never loses the typed text.
         const finish = (comment: AddCommentResult) => {
           if (comment?.id) {
-            registerLocalAnchor(comment.id, selection.blockIndex);
+            const block = pendingRef.current === selection ? pendingBlockIndexRef.current : selection.blockIndex;
+            if (block !== null) registerLocalAnchor(comment.id, block);
             setPendingSelection((current) => (current === selection ? null : current));
           } else if (!mountedRef.current || pendingRef.current !== selection) {
             onUnsavedText?.(text);
