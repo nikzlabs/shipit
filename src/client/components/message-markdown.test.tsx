@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { render, screen, cleanup } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MarkdownContent } from "./message-markdown.js";
+import { MarkdownContent, MarkdownDocumentPathProvider } from "./message-markdown.js";
 import { useFileStore } from "../stores/file-store.js";
 import { useSessionStore } from "../stores/session-store.js";
 import { useIssuesStore } from "../stores/issues-store.js";
@@ -86,6 +86,26 @@ describe("MarkdownContent links", () => {
     expect(openPreview).toHaveBeenCalledWith("sess-1", "verdicts/flagging_policy.ts", {
       line: undefined,
     });
+  });
+
+  it.each([
+    ["b.md", "docs/some-folder/b.md"],
+    ["./b.md", "docs/some-folder/b.md"],
+    ["../other/c.md", "docs/other/c.md"],
+    ["/docs/some-folder/b.md", "/docs/some-folder/b.md"],
+  ])("inside a document, resolves %s against that document's folder", async (href, expected) => {
+    useSessionStore.setState({ sessionId: "sess-1" });
+    const openPreview = vi.fn().mockResolvedValue(undefined);
+    useFileStore.setState({ openPreview });
+
+    render(
+      <MarkdownDocumentPathProvider value="docs/some-folder/a.md">
+        <MarkdownContent text={`[B](${href})`} />
+      </MarkdownDocumentPathProvider>,
+    );
+    await userEvent.click(screen.getByText("B"));
+
+    expect(openPreview).toHaveBeenCalledWith("sess-1", expected, { line: undefined });
   });
 
   it("does not intercept external links", async () => {

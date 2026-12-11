@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { parseRepoFileLink } from "./repo-file-link.js";
+import { parseRepoFileLink, resolveDocumentRelativePath } from "./repo-file-link.js";
 
 describe("parseRepoFileLink", () => {
   it("parses a plain repo-relative path", () => {
@@ -51,5 +51,24 @@ describe("parseRepoFileLink", () => {
     expect(parseRepoFileLink(undefined)).toBeNull();
     expect(parseRepoFileLink(null)).toBeNull();
     expect(parseRepoFileLink("")).toBeNull();
+  });
+});
+
+describe("resolveDocumentRelativePath", () => {
+  it.each([
+    ["b.md", "docs/f/a.md", "docs/f/b.md"],
+    ["./b.md", "docs/f/a.md", "docs/f/b.md"],
+    ["../g/c.md", "docs/f/a.md", "docs/g/c.md"],
+    ["sub/./d.md", "docs/f/a.md", "docs/f/sub/d.md"],
+    ["b.md", "README.md", "b.md"],
+    ["../../x.md", "docs/f/a.md", "x.md"],
+    ["/docs/x.md", "docs/f/a.md", "/docs/x.md"],
+    ["b.md", "./docs/f/a.md", "docs/f/b.md"],
+    ["b.md", "/workspace/docs/f/a.md", "docs/f/b.md"],
+    ["b.md", "/persist/notes/a.md", "/persist/notes/b.md"],
+    ["../b.md", "docs/draft/../a.md", "b.md"],
+    ["b.md", "../persist/notes/a.md", "/persist/notes/b.md"],
+  ])("resolves %s from %s to %s", (link, doc, expected) => {
+    expect(resolveDocumentRelativePath(link, doc)).toBe(expected);
   });
 });
