@@ -26,6 +26,8 @@ const WAITS_FOR_HISTORY: ReadonlySet<WsServerMessage["type"]> = new Set<WsServer
   ...TRANSCRIPT_CARD_ARRIVALS,
   ...TRANSCRIPT_CARD_UPDATES,
   "fork_breadcrumb",
+  // The history load seeds the dial from the last finished turn, over a starting turn's window.
+  "model_info",
 ]);
 
 export function useMessageHandler(params: {

@@ -268,6 +268,30 @@ describe("wireAgentListeners", () => {
     db.close();
   });
 
+  it.each([
+    ["opencode2", "sub", "gpt-6.1-sol", 500_000],
+    ["opencode", "sub", "gpt-6.3-astra", 272_000],
+    ["opencode2", "key", "gpt-6.1-sol", 1_050_000],
+    ["codex", "sub", "gpt-6.1-sol", 1_050_000],
+  ] as const)("starts a %s turn on openai:%s with %s at the input its route allows", (agentId, billingMode, model, expected) => {
+    const agent = new FakeAgent(agentId);
+    const runner = new SessionRunner({ sessionId: "session-1", sessionDir: "/tmp/session-1", defaultAgentId: agentId });
+    const emitted: { type: string; contextWindowTokens?: number }[] = [];
+    runner.on("message", (msg) => emitted.push(msg as (typeof emitted)[number]));
+    const d = deps();
+    d.sessionManager.get = vi.fn(() => ({ model, serviceId: "openai", billingMode })) as never;
+
+    wireAgentListeners(agent as unknown as AgentProcess, runner, d, {
+      capturedSessionId: "session-1",
+      isNewSession: false,
+      persistUserMessage: vi.fn(),
+    });
+    agent.emit("event", { type: "agent_init", agentId, sessionId: "session-1", model } satisfies AgentEvent);
+
+    expect(emitted.find((m) => m.type === "model_info")?.contextWindowTokens).toBe(expected);
+    runner.dispose({ force: true });
+  });
+
   it("keeps Codex stream-completion events internal so live text is not duplicated", () => {
     const agent = new FakeAgent();
     const runner = new SessionRunner({
