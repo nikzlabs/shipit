@@ -392,7 +392,19 @@ do:
   (`orchestrator-compose.test.ts` fails if the three files disagree).
 - **Isolation:** `--rm`, `--network none` (the CLI reaches the daemon through
   the mounted socket), a read-only root filesystem with a tmpfs `/tmp`,
-  `no-new-privileges`, `--cap-drop ALL`, and `--pull never`.
+  `no-new-privileges`, `--cap-drop ALL`, and `--pull never`. `build` also sets
+  `BUILDKIT_NO_CLIENT_TOKEN=true`. By default BuildKit's client fetches registry
+  tokens (`session/auth/authprovider` `FetchToken`), which fails with no network
+  for any base image that needs one — every Docker Hub pull, anonymous ones
+  included; only an image BuildKit already holds builds. With the variable set,
+  the client answers `GetTokenAuthority` with `Unavailable`, and the daemon
+  takes the client's credentials over the session and fetches the token itself
+  (`util/resolver/authorizer.go`), from the network it pulls the image on. So
+  the helper still needs no network. Both ends have had this path since at
+  least BuildKit v0.11.0, and Compose passes its environment to `buildx bake`.
+  The rejected alternative was putting `build` on Docker's `bridge` network,
+  which gives the helper reach of its own for a registry's token realm to point
+  at.
 - **User:** `config`, the file reads, and `build` run as the session identity
   (`identityForSession`), with the socket's group added for `build`. Anything a
   build writes into the workspace is owned as the agent's files are, which is
@@ -815,6 +827,11 @@ way; the one documented setup that did (the orchestrator run outside Docker, in
 - **Settings.** The registry login is copied to `<stateDir>/compose-registry-login`;
   `SHIPIT_SERVICE_ENV_HOST_DIR` supplies the service-env directory's
   Docker-host path when it is outside the workspace volume.
+- **Registry tokens for `build`.** The deployment checks ran on base images
+  BuildKit already held, so they missed that its client fetches registry tokens.
+  `build` sets `BUILDKIT_NO_CLIENT_TOKEN=true` (Mechanism 1, Isolation), and a
+  build failure that shows a DNS or connection error gets a network note
+  instead of the registry-login note.
 - **Containers started before this change** have no stop record; `stop` stops
   them model-free.
 
@@ -904,6 +921,10 @@ refused; a sandbox's
 socket mount is refused),
 the grant route's refusal of a session's containers, the rewrite, the secret-file copy, the removal of file keys, the plugin-only
 path, and every fail-closed path.
+
+Not yet run on a live daemon: a `build` with `BUILDKIT_NO_CLIENT_TOKEN=true`
+whose base image Docker does not hold (the checks below used base images it
+already had).
 
 ### Deployment checks run on 2026-09-29
 
