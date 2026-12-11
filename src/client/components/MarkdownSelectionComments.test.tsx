@@ -550,6 +550,33 @@ issue: https://example.com/tickets/42
       expect(onEditComment).toHaveBeenLastCalledWith("c1", "new text");
     });
 
+    it("does not let an earlier edit's late failure act on a reopened edit box", async () => {
+      let resolveSave: (ok: boolean) => void = () => {};
+      const onEditComment = () => new Promise<boolean>((resolve) => { resolveSave = resolve; });
+      const user = userEvent.setup();
+      useUiStore.setState({ toast: null });
+      render(
+        <MarkdownSelectionComments
+          {...makeProps({
+            comments: [{ id: "c1", quotedText: "Architecture body", contextBefore: "", contextAfter: "", text: "old" }],
+            onEditComment,
+          })}
+        />,
+      );
+      await user.click(screen.getByTitle("Edit"));
+      await user.clear(screen.getByPlaceholderText(/Add a comment/));
+      await user.type(screen.getByPlaceholderText(/Add a comment/), "first try");
+      await user.click(screen.getByText("Add"));
+      await user.click(screen.getByText("Cancel"));
+      await user.click(screen.getByTitle("Edit"));
+      await user.type(screen.getByPlaceholderText(/Add a comment/), " more");
+
+      resolveSave(false);
+      await waitFor(() => { expect(useUiStore.getState().toast?.message).toContain("first try"); });
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(screen.getByPlaceholderText(/Add a comment/)).toHaveValue("old more");
+    });
+
     it("anchors a comment that selects across a code-block boundary into the block whose text contains it", () => {
       const content = "Header text.\n\n```\nspecial_token_inside_code\n```\n\nFollowing paragraph.";
       const comments: SelectionCommentData[] = [

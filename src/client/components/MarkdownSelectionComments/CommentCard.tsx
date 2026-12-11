@@ -24,8 +24,8 @@ export function CommentCard({
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const editingRef = useRef(editing);
-  editingRef.current = editing;
+  // Bumped on every open and close, so a save from an earlier edit session never acts on a reopened box.
+  const editSessionRef = useRef(0);
   const mountedRef = useRef(true);
   // eslint-disable-next-line no-restricted-syntax -- track unmount so a late failed save can still surface its text
   useEffect(() => {
@@ -44,7 +44,9 @@ export function CommentCard({
 
   const setEditingAndNotify = useCallback(
     (next: boolean) => {
+      editSessionRef.current += 1;
       setEditing(next);
+      setSaving(false);
       setSaveError(null);
       onEditingChangeRef.current?.(comment.id, next);
     },
@@ -53,11 +55,12 @@ export function CommentCard({
 
   // Close only once the edit is saved, so a failed save never loses the typed text.
   const submitEdit = useCallback((text: string) => {
+    const session = editSessionRef.current;
     const finish = (ok: boolean) => {
-      if (ok) {
+      if (!mountedRef.current || editSessionRef.current !== session) {
+        if (!ok) showUnsavedCommentToast(text);
+      } else if (ok) {
         setEditingAndNotify(false);
-      } else if (!mountedRef.current || !editingRef.current) {
-        showUnsavedCommentToast(text);
       } else {
         setSaveError("Couldn't save this edit. Your text is kept; press Add to try again.");
       }
@@ -74,7 +77,7 @@ export function CommentCard({
       try {
         ok = (await result) !== false;
       } catch { /* a failed save */ }
-      setSaving(false);
+      if (mountedRef.current && editSessionRef.current === session) setSaving(false);
       finish(ok);
     })();
   }, [comment.id, onEdit, setEditingAndNotify]);
