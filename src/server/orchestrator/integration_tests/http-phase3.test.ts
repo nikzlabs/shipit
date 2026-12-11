@@ -22,6 +22,7 @@ import { DatabaseManager } from "../../shared/database.js";
 import { GitHubAuthManager } from "../github-auth.js";
 import { CredentialStore } from "../credential-store.js";
 import { initGlobalGitConfig, setGitIdentity } from "../git-config.js";
+import type { UsageManager } from "../usage.js";
 
 describe("Integration: Phase 3 HTTP endpoints", () => {
   let app: FastifyInstance;
@@ -114,6 +115,19 @@ describe("Integration: Phase 3 HTTP endpoints", () => {
       expect(body.fileTree).toBeUndefined();
       const filesRes = await app.inject({ method: "GET", url: "/api/sessions/s1/files" });
       expect(filesRes.json().tree.length).toBeGreaterThan(0);
+    });
+
+    it("sends the capped window for an OpenCode ChatGPT session, and none for Codex", async () => {
+      const usageManager = (app as unknown as { usageManager: UsageManager }).usageManager;
+      for (const [id, agentId, window] of [["oc2-chatgpt", "opencode2", 500_000], ["codex-chatgpt", "codex", undefined]] as const) {
+        await createSession(id, id);
+        sessionManager.setAgentId(id, agentId);
+        sessionManager.setModelSelection(id, { serviceId: "openai", billingMode: "sub", modelId: "gpt-6.1-sol" });
+        usageManager.record(id, 0, 1000, 100, 10, { model: "gpt-6.1-sol", contextTokens: 300_000 });
+
+        const body = (await app.inject({ method: "GET", url: `/api/sessions/${id}/history` })).json();
+        expect(body.contextWindowTokens, id).toBe(window);
+      }
     });
 
     it("answers 304 when the client already holds the current transcript", async () => {

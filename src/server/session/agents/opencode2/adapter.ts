@@ -158,6 +158,7 @@ export class Opencode2Adapter
   private stderrBuffer = "";
   private accumulator = new OpencodeTurnAccumulator();
   private emittedInit = false;
+  private turnModel: string | undefined;
   private resumeSessionId: string | undefined;
   private errorKillTimer: NodeJS.Timeout | null = null;
   private interruptKillTimer: NodeJS.Timeout | null = null;
@@ -231,6 +232,7 @@ export class Opencode2Adapter
     this.edgeBlockShown = false;
     this.usingAccount = isOpenCodeAccountRouting(params.serviceRouting) || this.usingClaude;
     this.emittedInit = false;
+    this.turnModel = params.model;
     this.stallReason = null;
     this.stopped = false;
     this.stdinFailure = null;
@@ -795,6 +797,7 @@ export class Opencode2Adapter
         type: "agent_init",
         agentId: "opencode2",
         sessionId: event.sessionID,
+        ...(this.turnModel ? { model: this.turnModel } : {}),
         tools: [...OPENCODE2_TOOL_NAMES],
       });
       this.toolStarts.setSession(event.sessionID);

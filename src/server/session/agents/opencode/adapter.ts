@@ -77,6 +77,7 @@ export class OpencodeAdapter
   private stderrBuffer = "";
   private accumulator = new OpencodeTurnAccumulator();
   private emittedInit = false;
+  private turnModel: string | undefined;
   private resumeSessionId: string | undefined;
   private errorKillTimer: NodeJS.Timeout | null = null;
   private stopKillTimer: NodeJS.Timeout | null = null;
@@ -134,6 +135,7 @@ export class OpencodeAdapter
     this.turnStopped = false;
     this.usingChatGPT = isOpenCodeAccountRouting(params.serviceRouting);
     this.emittedInit = false;
+    this.turnModel = params.model;
     this.stallReason = null;
     this.resumeSessionId = params.sessionId;
 
@@ -649,6 +651,7 @@ export class OpencodeAdapter
         type: "agent_init",
         agentId: "opencode",
         sessionId: event.sessionID,
+        ...(this.turnModel ? { model: this.turnModel } : {}),
         tools: [...OPENCODE_TOOL_NAMES],
       });
       this.toolStarts.setSession(event.sessionID);

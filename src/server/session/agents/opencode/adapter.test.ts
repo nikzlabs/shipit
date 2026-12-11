@@ -95,6 +95,14 @@ describe("OpencodeAdapter", () => {
     expect(adapter.capabilities.toolNames).toContain("task");
   });
 
+  it("names the turn's model at init, so the context dial is set when the turn starts", () => {
+    const { adapter, child, events } = makeAdapter();
+    adapter.run({ ...RUN_PARAMS, model: "gpt-6.3-astra" });
+    child.emitStdout(CAPTURED);
+    child.close(0);
+    expect(events[0]).toMatchObject({ type: "agent_init", agentId: "opencode", model: "gpt-6.3-astra" });
+  });
+
   it("maps a full captured turn and synthesizes the terminal result from exit", () => {
     const { adapter, child, events } = makeAdapter();
     adapter.run(RUN_PARAMS);
@@ -109,6 +117,7 @@ describe("OpencodeAdapter", () => {
     if (init.type === "agent_init") {
       expect(init.sessionId).toBe(SESSION);
       expect(init.agentId).toBe("opencode");
+      expect(init.model).toBeUndefined();
     }
 
     const assistantToolUse = events.find(

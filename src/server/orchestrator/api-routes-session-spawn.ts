@@ -38,6 +38,7 @@ import {
 } from "./services/index.js";
 import type { AgentId } from "../shared/types.js";
 import { getErrorMessage } from "./validation.js";
+import { openCodeAccountContextWindow } from "../shared/opencode-spawn-shaping.js";
 import { AgentTurnAdmissionError } from "./session-runner.js";
 import type { SessionInbox } from "./services/session-inbox.js";
 
@@ -119,6 +120,8 @@ export async function registerSessionSpawnRoutes(
     const rewindSnapshot = deps.chatHistoryManager.latestRewindSnapshot(request.params.id);
 
     const turnUsage = deps.usageManager.getPerTurnUsage(request.params.id);
+    const lastModel = [...turnUsage].reverse().find((t) => t.model)?.model;
+    const contextWindowTokens = openCodeAccountContextWindow(session.agentId, session.serviceId, session.billingMode, lastModel);
     const sessionUsage = deps.usageManager.getSessionUsage(request.params.id) ?? null;
     const tokenTotals = deps.usageManager.getSessionTokenTotals(request.params.id);
 
@@ -130,6 +133,7 @@ export async function registerSessionSpawnRoutes(
       backgroundTasks,
       rewindSnapshot,
       turnUsage,
+      ...(contextWindowTokens ? { contextWindowTokens } : {}),
       sessionUsage,
       cumulativeInputTokens: tokenTotals?.cumulativeInputTokens,
       cumulativeOutputTokens: tokenTotals?.cumulativeOutputTokens,

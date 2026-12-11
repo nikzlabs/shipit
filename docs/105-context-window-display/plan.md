@@ -215,6 +215,12 @@ The original implementation derived the context window from a static `MODEL_CONT
 - Backend-reported context windows are authoritative for the active session, including Codex profiles that expose less than a model's maximum API context. The static model map remains a first-frame fallback only; completion telemetry replaces it without model-specific reconciliation so the dial reflects the context the backend actually assigned.
 - GPT-5.6's static fallback is Codex's 272K assigned window, not the model's larger API-advertised maximum. ShipIt invokes these profiles through Codex, so showing the API maximum before the first telemetry event overstates the context actually available to the session.
 
+### OpenCode on a ChatGPT login
+
+OpenCode reports no window, so the dial kept the catalogue window: 1,050,000 for GPT-6.1 Sol and GPT-6.3 Astra, while a ChatGPT login lets OpenCode use far less. OpenCode 1 is configured with a 272K input limit (`opencodeAccountConfig`), and OpenCode 2 caps input at the login's own per-model window: 500K for GPT-6.1 Sol and 272K for the GPT-6 models. Those are the `context_window` values in the model list Codex 0.177.1 bundles, and they match what OpenCode 2.2.5 was measured to cap at. A model that list lacks, GPT-6.3 Astra included, is taken at 272K, the value of every Astra so far; this is an assumption, not a measurement.
+
+`openCodeAccountContextWindow` (`opencode-spawn-shaping.ts`) returns that input for the `openai` `sub` route on either OpenCode harness and nothing elsewhere. Both OpenCode adapters now name the turn's model in `agent_init`, so `agent-listeners.ts` sends `model_info` when every OpenCode turn starts: the capped input on a ChatGPT login, the catalogue window on any other route. A turn on a new route therefore replaces the previous route's figure before it runs. `GET /api/sessions/:id/history` sends the capped input as `contextWindowTokens`, which `loadSessionHistory` prefers over the catalogue window on reload; it uses the session's current harness and route with its last turn's model. `model_info` waits for the history load (`WAITS_FOR_HISTORY` in `useMessageHandler.ts`): the load seeds the dial from the last finished turn, and OpenCode sends no later window that would correct a starting turn's figure it overwrote.
+
 ## The current-context reading belongs to the session on screen
 
 `ui-store.contextTokens` is a session-LESS global, and `ContextDialMount` falls

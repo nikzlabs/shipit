@@ -3,6 +3,7 @@ import { renderHook, act, waitFor } from "@testing-library/react";
 import { useMessageHandler } from "./useMessageHandler.js";
 import { useSettingsStore } from "../stores/settings-store.js";
 import { useSessionStore } from "../stores/session-store.js";
+import { useUiStore } from "../stores/ui-store.js";
 import { resumeSessionInternal } from "../stores/actions/session-actions.js";
 import type { WsServerMessage } from "../../server/shared/types.js";
 import type { ChatMessage } from "../components/MessageList.js";
@@ -20,7 +21,31 @@ describe("useMessageHandler", () => {
     session.setSessionId("session-1");
     session.setMessages([]);
     session.setHistoryLoaded(false);
+    useUiStore.getState().setModelInfo(null);
     useSettingsStore.setState({ permissionMode: "auto", permissionModeBySession: {} });
+  });
+
+  it("applies a starting turn's model_info after the history load seeds the dial", async () => {
+    const event: WsServerMessage = { type: "model_info", sessionId: "session-1", model: "gpt-6.3-astra", contextWindowTokens: 272_000 };
+    const queued = [messageEvent(event)];
+    renderHook(() =>
+      useMessageHandler({
+        lastMessage: messageEvent(event),
+        drainMessages: vi.fn(() => queued.splice(0)),
+        send: vi.fn(),
+        terminalRef: { current: null },
+      })
+    );
+
+    expect(useUiStore.getState().modelInfo).toBeNull();
+    act(() => {
+      useUiStore.getState().setModelInfo({ model: "gpt-6.1-sol", contextWindowTokens: 1_050_000 });
+      useSessionStore.getState().setHistoryLoaded(true);
+    });
+
+    await waitFor(() => {
+      expect(useUiStore.getState().modelInfo).toEqual({ model: "gpt-6.3-astra", contextWindowTokens: 272_000 });
+    });
   });
 
   it("queues agent events until HTTP history has loaded", async () => {

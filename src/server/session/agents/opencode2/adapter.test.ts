@@ -233,7 +233,7 @@ describe("Opencode2Adapter — per-turn server", () => {
     const toolResult = h.events.flatMap((e) => (e.type === "agent_tool_result" ? e.content : [])).find((b) => (b as { type?: string }).type === "tool_result");
     expect(toolUse).toEqual({ type: "tool_use", id: "call_phase0", name: "Bash", input: { command: "echo phase0-tool-ran" } });
     expect(toolResult).toMatchObject({ tool_use_id: "call_phase0", content: "phase0-tool-ran\n" });
-    expect(h.events[0]).toMatchObject({ type: "agent_init", agentId: "opencode2", sessionId: SESSION });
+    expect(h.events[0]).toMatchObject({ type: "agent_init", agentId: "opencode2", sessionId: SESSION, model: "deepseek-v4-flash" });
   });
 
   it("passes on the image a read returned, as Claude's tool results carry one", async () => {
