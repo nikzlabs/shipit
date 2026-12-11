@@ -99,7 +99,19 @@ describe("ContextDial", () => {
     expect(screen.getByTestId("context-dial-sparkline")).toBeInTheDocument();
   });
 
-  it("shows the compact hint when context is high but not compacted", () => {
+  it("shows the compact hint at any context level, even right after a compaction", () => {
+    render(
+      <ContextDial
+        modelInfo={window200k}
+        turnUsage={[makeTurn(150_000), makeTurn(10_000)]}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("context-dial"));
+    expect(screen.getByTestId("context-compacted-pill")).toBeInTheDocument();
+    expect(screen.getByTestId("compact-hint")).toBeInTheDocument();
+  });
+
+  it("shows the compact hint when context is high", () => {
     render(
       <ContextDial
         modelInfo={window200k}

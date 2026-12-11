@@ -41,7 +41,7 @@ A compact "context dial" component near the composer footer in `MessageInput.tsx
   - Cumulative graph (sparkline) of input tokens per turn.
   - Top 3 contributors (longest tool results, biggest attachments) with file paths.
   - Cost split: input $X, output $Y, cache savings $Z.
-- When the dial is orange/red, the popover shows *"Summarize chat history to free up context."* with a **Compact** button that sends `/compact` as a chat message (see below).
+- The popover always shows *"Summarize chat history to free up context."* with a **Compact** button that sends `/compact` as a chat message (see below). It used to appear only at orange/red; the user asked on 2026-12-11 for it at every level, so a session can be compacted whenever the user chooses.
 
 ### Cost computation
 
