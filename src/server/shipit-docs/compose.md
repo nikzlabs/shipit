@@ -790,9 +790,8 @@ form), must be inside the workspace; ShipIt refuses any other. For
 be declared in the top-level `volumes:` (`persist` and `persist/<sub>` need no
 declaration), and a mount may be a bind, a volume, or `tmpfs`.
 A build does not get the orchestrator's registry login: use a public base
-image, or publish the image and name it in `image:`. A build reaches
-registries over Docker's default network, as its build steps do, so a failed
-pull that shows a DNS or connection error is a network problem, not a login.
+image, or publish the image and name it in `image:`. A build failure that
+shows a DNS or connection error is a network problem, not a missing login.
 
 ## Pairing with shipit.yaml
 

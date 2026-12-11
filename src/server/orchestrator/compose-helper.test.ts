@@ -80,7 +80,7 @@ afterEach(() => {
 });
 
 describe("ConfinedCompose — every run is a confined throwaway container", () => {
-  it.each(["config", "read", "build", "up"] as const)("%s: --rm, read-only root, no new privileges, labelled", async (command) => {
+  it.each(["config", "read", "build", "up"] as const)("%s: --rm, no network, read-only root, no new privileges, labelled", async (command) => {
     const { calls, run } = recorder({ stdout: framed("services: {}\n", "") });
     const c = confined(run);
     if (command === "config") await c.config({ projectFile: "docker-compose.yml", services: [] });
@@ -93,8 +93,7 @@ describe("ConfinedCompose — every run is a confined throwaway container", () =
     expect(flag(args, "--name")).toEqual([containerName]);
     expect(containerName).toMatch(new RegExp(`^${COMPOSE_HELPER_LABEL}-${command}-0123456789ab-[0-9a-f]{8}$`));
     expect(flag(args, "--label")).toEqual([`${COMPOSE_HELPER_LABEL}=${SID}`, "shipit-stack=shipit"]);
-    // A build's client fetches registry tokens (BuildKit's auth session); nothing else needs a network.
-    expect(flag(args, "--network")).toEqual([command === "build" ? "bridge" : "none"]);
+    expect(flag(args, "--network")).toEqual(["none"]);
     expect(args).toContain("--read-only");
     expect(flag(args, "--tmpfs")[0]).toMatch(/^\/tmp:/);
     expect(flag(args, "--security-opt")).toEqual(["no-new-privileges"]);
@@ -392,6 +391,8 @@ describe("ConfinedCompose.build", () => {
       DOCKER_CONFIG: "/tmp/.docker",
       BUILDX_CONFIG: "/tmp/.docker/buildx",
       DOCKER_HOST: "unix:///var/run/docker.sock",
+      // With no network here, the daemon must fetch registry tokens, not BuildKit's client.
+      BUILDKIT_NO_CLIENT_TOKEN: "true",
     });
     expect(env.DOCKER_CONTEXT).toBeUndefined();
   });
@@ -406,6 +407,7 @@ describe("ConfinedCompose.build", () => {
     "dial udp 1.1.1.1:53: connect: network is unreachable",
     "dial tcp: lookup auth.docker.io: no such host",
     "dial tcp 34.226.69.105:443: i/o timeout",
+    "net/http: TLS handshake timeout",
   ])("names a network failure, not the login, when a token fetch cannot connect: %s", async (cause) => {
     const stderr = "failed to solve: failed to fetch anonymous token: Get \"https://auth.docker.io/token"
       + `?scope=repository%3Alibrary%2Fnode%3Apull&service=registry.docker.io": ${cause}`;
