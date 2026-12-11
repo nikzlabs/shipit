@@ -425,6 +425,22 @@ describe("file-review-store", () => {
     expect(useFileReviewStore.getState().getDraft("s1", "plan.md")?.id).toBe("d15");
   });
 
+  it("editComment() resolves false when the save fails, and true when it succeeds", async () => {
+    let fail = true;
+    const fake = new FakeFetch();
+    fake.on("POST", "/api/sessions/s1/file-reviews/draft", () => makeDraft({ id: "d24", comments: [selectionComment("c1", "old")] }));
+    fake.on("GET", /file-reviews\?filePath/, () => ({ reviews: [] }));
+    fake.on("PATCH", "/api/sessions/s1/file-reviews/d24/comments/c1", () => (fail ? new HttpStatus(500) : { ok: true }));
+    fake.install();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await useFileReviewStore.getState().load("s1", "plan.md");
+    expect(await useFileReviewStore.getState().editComment("s1", "plan.md", "c1", "new")).toBe(false);
+    expect(useFileReviewStore.getState().getDraft("s1", "plan.md")?.comments[0].text).toBe("old");
+    fail = false;
+    expect(await useFileReviewStore.getState().editComment("s1", "plan.md", "c1", "new")).toBe(true);
+  });
+
   it("isolates state between (session, file) pairs", async () => {
     const a = makeDraft({ id: "da", filePath: "a.md" });
     const b = makeDraft({ id: "db", filePath: "b.md" });

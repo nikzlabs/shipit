@@ -1,6 +1,7 @@
 // eslint-disable-next-line no-restricted-imports -- useEffect: Monaco editor lifecycle, useRef: editor ref
-import { useMemo, useEffect, useRef } from "react";
+import { useMemo, useEffect, useRef, useId } from "react";
 import { useFileReviewStore } from "../../stores/file-review-store.js";
+import { showUnsavedCommentToast } from "../../utils/unsaved-comment-toast.js";
 import { createCommentWidgetManager } from "../MonacoCommentWidgets.js";
 import type { CommentWidgetManager, LineCommentLike } from "../MonacoCommentWidgets.js";
 import type * as MonacoEditor from "monaco-editor";
@@ -60,6 +61,7 @@ export function CodeEditor({
   const editComment = useFileReviewStore((s) => s.editComment);
   const deleteComment = useFileReviewStore((s) => s.deleteComment);
   const setComposing = useFileReviewStore((s) => s.setComposing);
+  const viewId = useId();
 
   const lineComments = useMemo<LineCommentLike[]>(() => {
     return comments
@@ -105,14 +107,15 @@ export function CodeEditor({
           return (await addLineComment(sessionId, filePath, line, text)) !== null;
         },
         onEditComment: (id, text) => {
-          if (readOnly) return;
-          void editComment(sessionId, filePath, id, text);
+          if (readOnly) return false;
+          return editComment(sessionId, filePath, id, text);
         },
         onDeleteComment: (id) => {
           if (readOnly) return;
           void deleteComment(sessionId, filePath, id);
         },
-        onInputOpenChange: (open) => { setComposing(sessionId, filePath, open); },
+        onInputOpenChange: (open) => { setComposing(sessionId, filePath, viewId, open); },
+        onUnsavedText: (text) => { showUnsavedCommentToast({ sessionId, filePath, text }); },
         readOnly,
       });
 
@@ -146,7 +149,7 @@ export function CodeEditor({
       editorInstanceRef.current = null;
     };
     // Adding lineComments would recreate Monaco for every comment update.
-  }, [filePath, content, sessionId, addLineComment, editComment, deleteComment, setComposing, readOnly, revealLine, language]);
+  }, [filePath, content, sessionId, addLineComment, editComment, deleteComment, setComposing, viewId, readOnly, revealLine, language]);
 
   // eslint-disable-next-line no-restricted-syntax -- syncing widget state with store updates
   useEffect(() => {

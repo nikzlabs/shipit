@@ -24,10 +24,13 @@ export interface MarkdownSelectionCommentsProps {
     contextAfter: string,
     text: string,
   ) => AddCommentResult | Promise<AddCommentResult>;
-  onEditComment: (commentId: string, text: string) => void;
+  /** Return false (or a promise of false) when the edit was not saved: the edit box then stays open. */
+  onEditComment: (commentId: string, text: string) => unknown;
   onDeleteComment: (commentId: string) => void;
   readOnly?: boolean;
   onComposingChange?: (composing: boolean) => void;
+  /** A save failed after its box was closed; the text is passed on so it can still be recovered. */
+  onUnsavedText?: (text: string) => void;
   /** Render agent-authored ShipIt pointers as pointers (docs/258 req 14). */
   shipitLinks?: boolean;
 }
@@ -40,6 +43,7 @@ export function MarkdownSelectionComments({
   onDeleteComment,
   readOnly = false,
   onComposingChange,
+  onUnsavedText,
   shipitLinks = false,
 }: MarkdownSelectionCommentsProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -47,6 +51,15 @@ export function MarkdownSelectionComments({
   // Keyed to the selection they belong to, so a late result never touches a newer comment box.
   const [addingFor, setAddingFor] = useState<PendingSelection | null>(null);
   const [addError, setAddError] = useState<{ for: PendingSelection; message: string } | null>(null);
+  // A save can fail after its box is gone (cancelled, or the view closed); its text then goes to a toast.
+  const pendingRef = useRef(pendingSelection);
+  pendingRef.current = pendingSelection;
+  const mountedRef = useRef(true);
+  // eslint-disable-next-line no-restricted-syntax -- track unmount so a late failed save can still surface its text
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   // More than one comment card can be edited at once.
   const [editingIds, setEditingIds] = useState<ReadonlySet<string>>(() => new Set());
 
@@ -106,6 +119,8 @@ export function MarkdownSelectionComments({
           if (comment?.id) {
             registerLocalAnchor(comment.id, selection.blockIndex);
             setPendingSelection((current) => (current === selection ? null : current));
+          } else if (!mountedRef.current || pendingRef.current !== selection) {
+            onUnsavedText?.(text);
           } else {
             setAddError({ for: selection, message: "Couldn't save this comment. Your text is kept; press Add to try again." });
           }
@@ -153,6 +168,7 @@ export function MarkdownSelectionComments({
                 onEdit={onEditComment}
                 onDelete={onDeleteComment}
                 onEditingChange={handleEditingChange}
+                onUnsavedText={onUnsavedText}
                 readOnly={readOnly}
               />
             ))}
@@ -177,6 +193,7 @@ export function MarkdownSelectionComments({
               onEdit={onEditComment}
               onDelete={onDeleteComment}
               onEditingChange={handleEditingChange}
+              onUnsavedText={onUnsavedText}
               readOnly={readOnly}
             />
           ))}

@@ -505,6 +505,78 @@ issue: https://example.com/tickets/42
       await waitFor(() => { expect(screen.queryByPlaceholderText(/Add a comment/)).toBeNull(); });
     });
 
+    it("passes the text on when an add fails after its box was closed", async () => {
+      let resolveAdd: (value: null) => void = () => {};
+      const onAddComment = () => new Promise<null>((resolve) => { resolveAdd = resolve; });
+      const onUnsavedText = vi.fn();
+      const user = userEvent.setup();
+      const { container } = render(<MarkdownSelectionComments {...makeProps({ onAddComment })} onUnsavedText={onUnsavedText} />);
+      selectText(container, "Architecture body");
+      fireEvent.mouseDown(screen.getByTitle("Comment on this selection"));
+
+      await user.type(screen.getByPlaceholderText(/Add a comment/), "rescue me");
+      await user.click(screen.getByText("Add"));
+      await user.click(screen.getByText("Cancel"));
+      resolveAdd(null);
+
+      await waitFor(() => { expect(onUnsavedText).toHaveBeenCalledWith("rescue me"); });
+    });
+
+    it("keeps an edit open with its text and an error when the save fails", async () => {
+      const onEditComment = vi.fn()
+        .mockReturnValueOnce(Promise.resolve(false))
+        .mockReturnValueOnce(Promise.resolve(true));
+      const user = userEvent.setup();
+      render(
+        <MarkdownSelectionComments
+          {...makeProps({
+            comments: [{ id: "c1", quotedText: "Architecture body", contextBefore: "", contextAfter: "", text: "old" }],
+            onEditComment,
+          })}
+        />,
+      );
+      await user.click(screen.getByTitle("Edit"));
+      const box = screen.getByPlaceholderText(/Add a comment/);
+      await user.clear(box);
+      await user.type(box, "new text");
+      await user.click(screen.getByText("Add"));
+
+      expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't save this edit");
+      expect(screen.getByPlaceholderText(/Add a comment/)).toHaveValue("new text");
+
+      await user.click(screen.getByText("Add"));
+      await waitFor(() => { expect(screen.queryByPlaceholderText(/Add a comment/)).toBeNull(); });
+      expect(onEditComment).toHaveBeenLastCalledWith("c1", "new text");
+    });
+
+    it("does not let an earlier edit's late failure act on a reopened edit box", async () => {
+      let resolveSave: (ok: boolean) => void = () => {};
+      const onEditComment = () => new Promise<boolean>((resolve) => { resolveSave = resolve; });
+      const user = userEvent.setup();
+      const onUnsavedText = vi.fn();
+      render(
+        <MarkdownSelectionComments
+          {...makeProps({
+            comments: [{ id: "c1", quotedText: "Architecture body", contextBefore: "", contextAfter: "", text: "old" }],
+            onEditComment,
+          })}
+          onUnsavedText={onUnsavedText}
+        />,
+      );
+      await user.click(screen.getByTitle("Edit"));
+      await user.clear(screen.getByPlaceholderText(/Add a comment/));
+      await user.type(screen.getByPlaceholderText(/Add a comment/), "first try");
+      await user.click(screen.getByText("Add"));
+      await user.click(screen.getByText("Cancel"));
+      await user.click(screen.getByTitle("Edit"));
+      await user.type(screen.getByPlaceholderText(/Add a comment/), " more");
+
+      resolveSave(false);
+      await waitFor(() => { expect(onUnsavedText).toHaveBeenCalledWith("first try"); });
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(screen.getByPlaceholderText(/Add a comment/)).toHaveValue("old more");
+    });
+
     it("anchors a comment that selects across a code-block boundary into the block whose text contains it", () => {
       const content = "Header text.\n\n```\nspecial_token_inside_code\n```\n\nFollowing paragraph.";
       const comments: SelectionCommentData[] = [

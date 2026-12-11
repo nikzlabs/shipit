@@ -1,7 +1,8 @@
-import { useCallback } from "react";
+import { useCallback, useId } from "react";
 import { MarkdownSelectionComments } from "../MarkdownSelectionComments.js";
 import type { SelectionCommentData } from "../MarkdownSelectionComments.js";
 import { useFileReviewStore } from "../../stores/file-review-store.js";
+import { showUnsavedCommentToast } from "../../utils/unsaved-comment-toast.js";
 
 export function MarkdownReviewView({
   filePath,
@@ -25,9 +26,10 @@ export function MarkdownReviewView({
   const deleteComment = useFileReviewStore((s) => s.deleteComment);
   const setComposing = useFileReviewStore((s) => s.setComposing);
 
+  const viewId = useId();
   const handleComposingChange = useCallback(
-    (composing: boolean) => { setComposing(sessionId, filePath, composing); },
-    [sessionId, filePath, setComposing],
+    (composing: boolean) => { setComposing(sessionId, filePath, viewId, composing); },
+    [sessionId, filePath, viewId, setComposing],
   );
 
   const handleAdd = useCallback(
@@ -38,10 +40,15 @@ export function MarkdownReviewView({
     [sessionId, filePath, addSelectionComment, readOnly],
   );
 
+  const handleUnsavedText = useCallback(
+    (text: string) => { showUnsavedCommentToast({ sessionId, filePath, text }); },
+    [sessionId, filePath],
+  );
+
   const handleEdit = useCallback(
     (commentId: string, text: string) => {
-      if (readOnly) return;
-      void editComment(sessionId, filePath, commentId, text);
+      if (readOnly) return false;
+      return editComment(sessionId, filePath, commentId, text);
     },
     [sessionId, filePath, editComment, readOnly],
   );
@@ -85,6 +92,7 @@ export function MarkdownReviewView({
         onEditComment={handleEdit}
         onDeleteComment={handleDelete}
         onComposingChange={handleComposingChange}
+        onUnsavedText={handleUnsavedText}
         readOnly={readOnly}
         shipitLinks={shipitLinks}
       />

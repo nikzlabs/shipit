@@ -51,6 +51,27 @@ describe("Toast", () => {
     expect(useUiStore.getState().toast).toBeNull();
   });
 
+  it("keeps an Infinity-duration toast until it is dismissed", () => {
+    vi.useFakeTimers();
+    useUiStore.getState().setToast(makeToast({ duration: Infinity }));
+    render(<Toast toast={useUiStore.getState().toast!} />);
+    act(() => { vi.advanceTimersByTime(48 * 60 * 60 * 1000); });
+    expect(useUiStore.getState().toast).not.toBeNull();
+  });
+
+  it("does not clear a newer toast set while the dismissed one fades out", () => {
+    vi.useFakeTimers();
+    useUiStore.getState().setToast(makeToast());
+    const { rerender } = render(<Toast toast={useUiStore.getState().toast!} />);
+    fireEvent.click(screen.getByLabelText("Dismiss"));
+    const newer = makeToast({ message: "Newer" });
+    act(() => { useUiStore.getState().setToast(newer); });
+    rerender(<Toast toast={newer} />);
+    act(() => { vi.advanceTimersByTime(300); });
+    expect(useUiStore.getState().toast).toBe(newer);
+    expect(screen.getByTestId("toast").className).toContain("opacity-100");
+  });
+
   it("auto-dismisses after the specified duration", () => {
     vi.useFakeTimers();
     useUiStore.getState().setToast(makeToast({ duration: 8000 }));
