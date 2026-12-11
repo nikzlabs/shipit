@@ -1240,6 +1240,42 @@ describe("wireAgentListeners", () => {
       runner.dispose({ force: true });
     });
 
+    it.each([
+      [
+        "Failed to resume session: This session was started in Code Mode (experimental), which isn't available because "
+        + "for now it only works with Opus 5.5, Sonnet 5.5 and later models, so it can't be resumed.",
+        "could not continue it: for now it only works with Opus 5.5, Sonnet 5.5 and later models. ShipIt kept",
+      ],
+      [
+        "Failed to resume session: This session was started in Code Mode (experimental), which is off in this run, so it "
+        + "can't be resumed. To resume it, set CLAUDE_CODE_EXPERIMENTAL_CODE_MODE to 1 in the env block of --settings "
+        + "(the Agent SDK's settings option).",
+        "could not continue it. ShipIt kept",
+      ],
+    ])("says why a Code Mode conversation cannot continue (docs/341-code-mode-setting req 9)", (stderr, expected) => {
+      const agent = new FakeAgent();
+      const runner = new SessionRunner({
+        sessionId: "session-1",
+        sessionDir: "/tmp/session-1",
+        defaultAgentId: "claude",
+      });
+      runner.running = true;
+      const onConversationNotFound = vi.fn();
+      wireAgentListeners(agent as unknown as AgentProcess, runner, deps(), {
+        capturedSessionId: "session-1",
+        isNewSession: false,
+        persistUserMessage: vi.fn(),
+        onConversationNotFound,
+      });
+
+      agent.emit("log", "stderr", stderr);
+
+      expect(onConversationNotFound).toHaveBeenCalledTimes(1);
+      expect(runner.recordedCards).toHaveLength(1);
+      expect(runner.recordedCards[0]!.message.text).toContain(expected);
+      runner.dispose({ force: true });
+    });
+
     it("finds the CLI's line when the pipe splits it across chunks", () => {
       const agent = new FakeAgent();
       const runner = new SessionRunner({
@@ -1344,6 +1380,39 @@ describe("wireAgentListeners", () => {
 
       expect(d.sessionManager.setAgentSessionId).toHaveBeenCalledWith("session-1", "first-thread");
       runner.dispose({ force: true });
+    });
+
+    it("stores a Claude first conversation that a Stop killed before any result", () => {
+      const { agent, runner, d } = wire({});
+
+      agent.emit("event", { type: "agent_init", agentId: "claude", sessionId: "killed-id", tools: [] } as AgentEvent);
+      noteUserStop(runner);
+      agent.emit("done", 143);
+
+      expect(d.sessionManager.setAgentSessionId).toHaveBeenCalledWith("session-1", "killed-id");
+      runner.dispose({ force: true });
+    });
+
+    it("stores nothing at an exit without a Stop, at a Stop with a stored id, or for another agent", () => {
+      const crashed = wire({});
+      crashed.agent.emit("event", { type: "agent_init", agentId: "claude", sessionId: "crashed-id", tools: [] } as AgentEvent);
+      crashed.agent.emit("done", 1);
+      expect(crashed.d.sessionManager.setAgentSessionId).not.toHaveBeenCalled();
+      crashed.runner.dispose({ force: true });
+
+      const stored = wire({ agentSessionId: "stored-id" });
+      stored.agent.emit("event", { type: "agent_init", agentId: "claude", sessionId: "other-id", tools: [] } as AgentEvent);
+      noteUserStop(stored.runner);
+      stored.agent.emit("done", 143);
+      expect(stored.d.sessionManager.setAgentSessionId).not.toHaveBeenCalled();
+      stored.runner.dispose({ force: true });
+
+      const codex = wire({});
+      codex.agent.emit("event", { type: "agent_init", agentId: "codex", sessionId: "thread-id", tools: [] } as AgentEvent);
+      noteUserStop(codex.runner);
+      codex.agent.emit("done", 143);
+      expect(codex.d.sessionManager.setAgentSessionId).not.toHaveBeenCalled();
+      codex.runner.dispose({ force: true });
     });
 
     it("stores it at the first answer, and on a successful result", () => {

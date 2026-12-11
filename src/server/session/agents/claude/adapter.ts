@@ -1,5 +1,6 @@
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
+import { CLAUDE_CODE_MODE_SETTINGS_PATH } from "../../../shared/claude-managed-settings.js";
 import {
   ClaudeProcess,
   StreamingClaudeProcess,
@@ -508,13 +509,17 @@ export class ClaudeAdapter
       serviceRouting: params.serviceRouting,
       homeDir: params.homeDir,
       reasoningEffort: params.reasoningEffort,
-      settingsPath: params.settingsPath,
+      // The orchestrator names no path for it: an older worker image has no such file.
+      settingsPath: params.settingsPath && params.codeMode && !params.toolsOff
+        ? CLAUDE_CODE_MODE_SETTINGS_PATH
+        : params.settingsPath,
       autoCreatePr: params.autoCreatePr,
       sessionStatusCard: params.sessionStatusCard,
       sandbox: params.sandbox,
       guardDestructiveGit: params.guardDestructiveGit,
       permissionPromptTool: this._permissionPromptTool,
       toolsOff: params.toolsOff,
+      autoMemory: params.autoMemory,
     });
   }
 

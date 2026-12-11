@@ -1,5 +1,6 @@
 import { initLocalBlock, assertLoopbackOnlyWithoutBlock } from "./local-block.js";
 import type { LoginIntegrationId } from "../shared/catalogue/types.js";
+import type { AgentMergeClaimStore } from "./agent-merge-claims.js";
 import {
   credentialHarnessForLogin,
   loginIntegrationForService,
@@ -22,6 +23,7 @@ import { warnIfAddressPoolIsSmall } from "./docker-address-pool.js";
 import { COMPOSE_HELPER_IMAGE_ENV, pinComposeHelperImage } from "./compose-helper.js";
 import { preservePartialTurnOnWorkerLoss } from "./startup-tasks.js";
 import { workerGet } from "./worker-http.js";
+import { schedulingHealth, type SchedulingHealth } from "./scheduling-health.js";
 import { isOverlayEnabled } from "./overlay-session.js";
 import { newOverlayClaimToken, releaseOverlayBaseClaims } from "./overlay-base-claims.js";
 import type { SessionOomCircuitBreaker } from "./oom-circuit-breaker.js";
@@ -684,6 +686,9 @@ export const WORKER_UNREACHABLE_MS = 90_000;
 
 const WORKER_PROBE_TIMEOUT_MS = 3_000;
 
+/** One timed-out probe can be our own backlog; a wedge must fail several passes (30 s apart) in a row. */
+export const WEDGE_PROBE_FAILURES = 3;
+
 const VANISHED_NOTICE =
   "This session's container is gone — no Docker exit event was received, and Docker reports it is no longer running. "
   + "The agent's progress up to this point has been preserved. Send a message to start a fresh container.";
@@ -708,6 +713,8 @@ export interface MissingContainerReconcilerDeps {
   broadcastLog: (sessionId: string, source: LogSource, text: string) => void;
   chatHistoryManager?: ChatHistoryManager;
   workerResponds?: (workerUrl: string) => Promise<boolean>;
+  schedulingHealth?: Pick<SchedulingHealth, "isDegraded" | "listeningMsSince">;
+  now?: () => number;
   sessionInfoResolver?: (sessionId: string) => {
     workspaceDir: string;
     dockerAccess: boolean;
@@ -722,10 +729,15 @@ export function createMissingContainerReconciler(
   const {
     containerManager, runnerRegistry, broadcastLog, sessionInfoResolver, chatHistoryManager,
     workerResponds = probeWorkerHealth,
+    schedulingHealth: health = schedulingHealth,
+    now = Date.now,
   } = deps;
+  const failedProbes = new Map<string, { downSince: number; containerId: string; count: number }>();
   return async () => {
     if (!containerManager) return;
-    for (const sid of runnerRegistry.ids()) {
+    const ids = runnerRegistry.ids();
+    for (const sid of failedProbes.keys()) if (!ids.includes(sid)) failedProbes.delete(sid);
+    for (const sid of ids) {
       const runner = runnerRegistry.get(sid);
       if (!runner) continue;
       if (containerManager.isStandby(sid)) continue;
@@ -736,17 +748,40 @@ export function createMissingContainerReconciler(
       const tracked = containerManager.get(sid);
       if (tracked) {
         const downSince = runner.workerStreamDownSince ?? 0;
-        if (downSince === 0 || Date.now() - downSince < WORKER_UNREACHABLE_MS) continue;
-        const downSeconds = Math.round((Date.now() - downSince) / 1000);
+        if (downSince === 0) { failedProbes.delete(sid); continue; }
+        // Time our own main thread was stalled is not time the worker failed to answer.
+        const downMs = health.listeningMsSince(downSince, now());
+        if (downMs < WORKER_UNREACHABLE_MS) continue;
+        const downSeconds = Math.round(downMs / 1000);
         // Capture the ID before awaiting so this probe cannot delete a replacement.
         const probedId = tracked.id;
         const alive = await containerManager.isTrackedContainerRunning(sid);
         // A Docker outage is not proof that a container died.
         if (alive === undefined) continue;
         if (alive) {
-          if (await workerResponds(tracked.workerUrl)) continue;
+          if (health.isDegraded(now())) continue;
+          if (await workerResponds(tracked.workerUrl)) { failedProbes.delete(sid); continue; }
+          // A probe that overlapped our own stall proves nothing about the worker.
+          if (health.isDegraded(now())) continue;
+          if ((runner.workerStreamDownSince ?? 0) !== downSince) { failedProbes.delete(sid); continue; }
+          const prev = failedProbes.get(sid);
+          const streak = prev?.downSince === downSince && prev.containerId === probedId
+            ? prev
+            : { downSince, containerId: probedId, count: 0 };
+          streak.count += 1;
+          failedProbes.set(sid, streak);
+          if (streak.count < WEDGE_PROBE_FAILURES) {
+            console.warn(
+              `[orphan-runner] Session ${sid} worker missed health probe ${streak.count}/${WEDGE_PROBE_FAILURES} `
+              + `(stream down ${downSeconds}s of orchestrator listening time) — checking again before declaring it wedged`,
+            );
+            continue;
+          }
+          failedProbes.delete(sid);
+          // The probes were about this container; a replacement has not failed any.
+          if (containerManager.get(sid)?.id !== probedId) continue;
           console.error(
-            `[orphan-runner] Session ${sid} worker has not answered for ${downSeconds}s (container still running) — reporting it unreachable`,
+            `[orphan-runner] Session ${sid} worker has not answered for ${downSeconds}s and failed ${WEDGE_PROBE_FAILURES} health probes (container still running) — reporting it unreachable`,
           );
           notice = WEDGED_NOTICE;
         } else {
@@ -833,6 +868,8 @@ export interface PrPollerDeps {
   agentFactory?: (agentId: AgentId) => AgentProcess;
   /** The process-lived scheduler, so the poller can heal a branch left ahead. */
   autoPushScheduler?: AutoPushScheduler;
+  /** docs/343-agent-merge-cancel-notice — an auto-resolve rebase moves a pending merge request with it. */
+  agentMergeClaims?: AgentMergeClaimStore;
 }
 
 export function createPrStatusPoller(
@@ -843,7 +880,7 @@ export function createPrStatusPoller(
     runnerRegistry, defaultAgentId, createRepoGit, getBareCacheDir, pruneSessionVolumes,
     onRepoMainAdvanced, containerManager, mergeWatchManager,
     createGitManager, chatHistoryManager, usageManager, credentialStore,
-    drainQueueForSession, agentFactory, autoPushScheduler,
+    drainQueueForSession, agentFactory, autoPushScheduler, agentMergeClaims,
   } = pollerDeps;
 
   // The constructor needs a callback that later reads the constructed poller.
@@ -886,6 +923,7 @@ export function createPrStatusPoller(
           ...(agentFactory ? { agentFactory } : {}),
           ...(drainQueueForSession ? { drainQueue: () => drainQueueForSession(sessionId) } : {}),
           ...(opts?.byUser ? { userStarted: true } : {}),
+          ...(agentMergeClaims ? { agentMergeClaims } : {}),
         },
         baseBranch,
       );
@@ -1070,10 +1108,15 @@ export interface EventWiringDeps {
 }
 
 // One account can serve several harnesses.
-function refreshAuthForAccountHarness(agentRegistry: AgentRegistry, agentId: AgentId): void {
-  const loginId = loginIntegrationForService(nativeServiceForHarness(agentId));
+function refreshAuthForAccountHarness(agentRegistry: AgentRegistry, agentId: AgentId, serviceId?: string): void {
+  const loginId = loginIntegrationForService(serviceId ?? nativeServiceForHarness(agentId));
   if (loginId) agentRegistry.refreshAuthForLogin(loginId);
   else agentRegistry.refreshAuth(agentId);
+}
+
+// The id names the account's own service; OpenCode's can be Claude's (docs/340).
+function accountServiceOf(manager: ProviderAccountManager, agentId: AgentId, accountId: string): string {
+  return manager.getByRouteId(accountId)?.serviceId ?? accountServiceForHarness(agentId);
 }
 
 export function markProviderAccountUnauthenticated(opts: {
@@ -1085,12 +1128,13 @@ export function markProviderAccountUnauthenticated(opts: {
   credentialStore: CredentialStore | undefined;
 }): void {
   const { agentId, accountId, providerAccountManager, agentRegistry, sseBroadcast, credentialStore } = opts;
+  const serviceId = accountServiceOf(providerAccountManager, agentId, accountId);
   try {
-    providerAccountManager.setAccountStatus(accountServiceForHarness(agentId), accountId, "auth_failed");
+    providerAccountManager.setAccountStatus(serviceId, accountId, "auth_failed");
   } catch (err) {
     console.error(`[auth] failed to mark account ${accountId} auth_failed:`, err);
   }
-  refreshAuthForAccountHarness(agentRegistry, agentId);
+  refreshAuthForAccountHarness(agentRegistry, agentId, serviceId);
   sseBroadcast("provider_accounts", { accounts: providerAccountManager.list() });
   sseBroadcast("agent_list", seedAndBuildAgentListPayload(agentRegistry, credentialStore, providerAccountManager));
 }
@@ -1104,15 +1148,16 @@ export function markProviderAccountReauthenticated(opts: {
   credentialStore: CredentialStore | undefined;
 }): void {
   const { agentId, accountId, providerAccountManager, agentRegistry, sseBroadcast, credentialStore } = opts;
-  const current = providerAccountManager.get(accountServiceForHarness(agentId), accountId);
+  const serviceId = accountServiceOf(providerAccountManager, agentId, accountId);
+  const current = providerAccountManager.get(serviceId, accountId);
   if (!current || current.status === "ready") return;
   try {
-    providerAccountManager.setAccountStatus(accountServiceForHarness(agentId), accountId, "ready");
+    providerAccountManager.setAccountStatus(serviceId, accountId, "ready");
   } catch (err) {
     console.error(`[auth] failed to mark account ${accountId} ready:`, err);
     return;
   }
-  refreshAuthForAccountHarness(agentRegistry, agentId);
+  refreshAuthForAccountHarness(agentRegistry, agentId, serviceId);
   sseBroadcast("provider_accounts", { accounts: providerAccountManager.list() });
   sseBroadcast("agent_list", seedAndBuildAgentListPayload(agentRegistry, credentialStore, providerAccountManager));
 }

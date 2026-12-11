@@ -92,6 +92,8 @@ export interface SessionInfo {
   conversationReplay?: string;
   /** docs/007 — a rewind's message id: the next spawn forks the stored conversation there. */
   agentResumeAt?: string;
+  /** docs/341-code-mode-setting req 7 — Claude Code's Code Mode, as the conversation started. */
+  agentCodeMode?: boolean;
   mergedAt?: string;
   closedAt?: string;
   model?: string;
@@ -114,6 +116,7 @@ export interface SessionInfo {
   rootSessionId?: string;
   lastTurnErrored?: boolean;
   autoFixCiPaused?: boolean;
+  autoResolveConflictsPaused?: boolean;
   /** The parent's watch on this session's PR (docs/196). */
   mergeWatch?: SessionMergeWatch;
   /** This session's watch on its own PR (docs/239). Stored apart, so neither arm displaces the other. */
@@ -162,6 +165,11 @@ export interface SessionInfo {
   runStoppedAt?: string;
   lastTurnOutcome?: LastTurnOutcome;
   /**
+   * docs/342-transient-provider-retry req 9 — an automatic continuation after a temporary
+   * provider error waits until this time. Derived from `quota_resume`, never stored.
+   */
+  transientRetryAt?: string;
+  /**
    * Set on runs only, for the "needs you" view (reqs 21, 31): the last turn
    * ended on a question (docs/322), and the status card's manual-step count.
    */
@@ -179,7 +187,7 @@ export interface SessionInfo {
  */
 export type SessionListRow = Omit<
   SessionInfo,
-  "sessionStatus" | "agentGoal" | "conversationReplay" | "agentResumeAt" | "pendingAgentNotice" | "compactAfterMergeOff"
+  "sessionStatus" | "agentGoal" | "conversationReplay" | "agentResumeAt" | "agentCodeMode" | "pendingAgentNotice" | "compactAfterMergeOff"
 >;
 
 /**
@@ -307,8 +315,13 @@ export interface SessionMergeWatch {
  */
 export interface SessionQuotaResume {
   agentId: AgentId;
-  /** What the continuation turn is told: a turn that a quota limit or a renewed sign-in cut short, or a wake that never ran. */
-  cause: "quota" | "auth" | "wake";
+  /**
+   * What the continuation turn is told: a turn that a quota limit, a renewed sign-in or a
+   * temporary provider error (docs/342-transient-provider-retry) cut short, or a wake that never ran.
+   */
+  cause: "quota" | "auth" | "wake" | "transient";
+  /** docs/342-transient-provider-retry — which automatic continuation in a row this wake is, from 1. */
+  transientRetry?: number;
   /** Every turn start stamps lastUsedAt; a change means another turn may have taken the session on. */
   lastUsedAt: string;
   wakeAttempts: number;

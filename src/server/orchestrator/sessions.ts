@@ -38,6 +38,7 @@ interface SessionRow {
   remote_url: string | null;
   conversation_replay: string | null;
   agent_resume_at: string | null;
+  agent_code_mode: number | null;
   archived: number;
   disk_tier: string;
   user_archived: number;
@@ -73,6 +74,7 @@ interface SessionRow {
   role_name: string | null;
   last_turn_errored: number;
   auto_fix_ci_paused: number;
+  auto_resolve_conflicts_paused: number;
   pinned_at: string | null;
   keep_preview_running: number;
   muted_at: string | null;
@@ -99,6 +101,7 @@ interface SessionRow {
   run_stopped_at: string | null;
   last_turn_outcome: string | null;
   schedule_notes_grants: string | null;
+  quota_resume: string | null;
 }
 
 const LAST_TURN_OUTCOMES: readonly LastTurnOutcome[] = ["ok", "errored", "quota-refused"];
@@ -234,6 +237,7 @@ export function toListRow(session: SessionInfo): SessionListRow {
     agentGoal: _agentGoal,
     conversationReplay: _conversationReplay,
     agentResumeAt: _agentResumeAt,
+    agentCodeMode: _agentCodeMode,
     pendingAgentNotice: _pendingAgentNotice,
     ...row
   } = session;
@@ -360,6 +364,7 @@ export class SessionManager {
     const info: SessionInfo = this.listRowFromRow(row);
     if (row.conversation_replay) info.conversationReplay = row.conversation_replay;
     if (row.agent_resume_at) info.agentResumeAt = row.agent_resume_at;
+    if (row.agent_code_mode === 1) info.agentCodeMode = true;
     if (row.pending_agent_notice) info.pendingAgentNotice = row.pending_agent_notice;
     if (row.compact_after_merge_off) info.compactAfterMergeOff = true;
     if (row.agent_goal) {
@@ -434,6 +439,7 @@ export class SessionManager {
     if (row.root_session_id) info.rootSessionId = row.root_session_id;
     if (row.last_turn_errored) info.lastTurnErrored = true;
     if (row.auto_fix_ci_paused) info.autoFixCiPaused = true;
+    if (row.auto_resolve_conflicts_paused) info.autoResolveConflictsPaused = true;
     if (row.pinned_at) info.pinnedAt = row.pinned_at;
     if (row.keep_preview_running) info.keepPreviewRunning = true;
     if (row.muted_at) info.mutedAt = row.muted_at;
@@ -490,6 +496,11 @@ export class SessionManager {
     if (row.run_stopped_at) info.runStoppedAt = row.run_stopped_at;
     const outcome = LAST_TURN_OUTCOMES.find((o) => o === row.last_turn_outcome);
     if (outcome) info.lastTurnOutcome = outcome;
+    const resume = parseQuotaResume(row.quota_resume);
+    // A newer turn supersedes the entry at once, though the manager drops it only at its sweep.
+    if (resume?.cause === "transient" && resume.notBefore && resume.lastUsedAt === row.last_used_at) {
+      info.transientRetryAt = resume.notBefore;
+    }
     const grants = parseStringList(row.schedule_notes_grants);
     if (grants.length > 0) info.scheduleNotesGrants = grants;
     return info;
@@ -600,6 +611,11 @@ export class SessionManager {
   /** docs/007 req 4 — the message the next spawn forks the stored conversation at; null clears it. */
   setAgentResumeAt(id: string, messageId: string | null): void {
     this.db.prepare("UPDATE sessions SET agent_resume_at = ? WHERE id = ?").run(messageId, id);
+  }
+
+  /** docs/341-code-mode-setting req 7 — written by each spawn that starts a conversation. */
+  setAgentCodeMode(id: string, codeMode: boolean): void {
+    this.db.prepare("UPDATE sessions SET agent_code_mode = ? WHERE id = ?").run(codeMode ? 1 : 0, id);
   }
 
   /**
@@ -1147,6 +1163,10 @@ export class SessionManager {
     this.db.prepare("UPDATE sessions SET auto_fix_ci_paused = ? WHERE id = ?").run(paused ? 1 : 0, id);
   }
 
+  setAutoResolveConflictsPaused(id: string, paused: boolean): void {
+    this.db.prepare("UPDATE sessions SET auto_resolve_conflicts_paused = ? WHERE id = ?").run(paused ? 1 : 0, id);
+  }
+
   setCompactAfterMergeOff(id: string, off: boolean): void {
     this.db.prepare("UPDATE sessions SET compact_after_merge_off = ? WHERE id = ?").run(off ? 1 : 0, id);
     this.detailsChanged(id);
@@ -1216,11 +1236,14 @@ export class SessionManager {
     ).run(id).changes > 0;
   }
 
-  /** docs/322 and docs/324 req 33 — a question that waits for the user, or a stopped run, holds every automatic turn. */
-  automaticTurnsHeld(id: string): boolean {
+  /**
+   * docs/322 and docs/324 req 33 — a question that waits for the user, or a stopped run, holds every
+   * automatic turn. `exceptQuestion` reads the stopped run only: the inbox turn passes a question (docs/322 req 2).
+   */
+  automaticTurnsHeld(id: string, opts: { exceptQuestion?: boolean } = {}): boolean {
     const row = this.db.prepare("SELECT awaiting_answer, run_stopped_at FROM sessions WHERE id = ?").get(id) as
       { awaiting_answer: number; run_stopped_at: string | null } | undefined;
-    return row?.awaiting_answer === 1 || !!row?.run_stopped_at;
+    return (!opts.exceptQuestion && row?.awaiting_answer === 1) || !!row?.run_stopped_at;
   }
 
   setRunStoppedAt(id: string, at: string | null): void {

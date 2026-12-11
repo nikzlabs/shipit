@@ -20,6 +20,20 @@ Examples: `agents/<id>/system-prompt.md`, `voice/cleanup-prompt.md`, `orchestrat
 
 **A per-call hole is still data.** `session-namer.ts` loads `session-naming-prompt.md` at module level and fills its `{{MESSAGE}}` per call through `buildSessionNamePrompt`. The file read happens once; only the substitution is per call, which is composition and belongs in TypeScript. A prompt whose text varies per request is not a reason to inline it.
 
+## What belongs in the agent prompt, and what belongs in a doc
+
+The agent instructions (`prompts/skeleton.md` and its fragments) are paid for by every turn of every session, in every harness. So for each topic the prompt holds only what the agent must know **before** it acts:
+
+- **the rule**, in one or two sentences;
+- **the trigger**, with the page to read: "before you do X, read `/shipit-docs/Y.md` → *Section*";
+- **a prohibition** whose breach loses work, publishes something, or cannot be undone.
+
+The procedure, the flags, the edge cases and the reasons for one action go in `src/server/shipit-docs/` (the image's `/shipit-docs/`). A rule that a session needs on most turns (opening a pull request, the status card) keeps its core steps in the prompt. When you fix an agent mistake, put the new sentence in the doc, and change the prompt only when the agent would not know to open that doc. When you take text out of the prompt, first check that the doc holds it.
+
+No per-session condition makes the prompt shorter: every variant is rendered once, below.
+
+**Measure a rewording of a rule that every turn uses**, with several runs per model, old against new. Shorter text can change behaviour it does not mention: one shorter "Session status" made Sonnet 5.5 call the tool first and drop the release marker, and made Opus 5.5 leave the answer out of the chat.
+
 ## Prompt *composition* is code
 
 Axis branching and fragment selection stay in TypeScript. In `agent-instructions.ts`, `renderInstructions` fills `{{TOKEN}}` holes in `prompts/skeleton.md` via `fillPromptTokens`, which **throws on an unfilled token** — that's the guard ensuring no literal `{{FOO}}` ever reaches the model.

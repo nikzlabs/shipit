@@ -11,6 +11,7 @@ import {
   type PollerService,
   type PollerContainer,
 } from "./service-poller.js";
+import { SchedulingHealth, RECOVERY_GRACE_MS } from "./scheduling-health.js";
 
 function buildPoller(overrides: Partial<ServicePollerOptions> = {}): ServicePoller {
   const base: ServicePollerOptions = {
@@ -588,6 +589,47 @@ describe("ServicePoller — statuses expire when docker stops answering (docs/12
     ]);
     expect(updates[0].error).toContain("may still be running");
     expect(leftRunning).toEqual(["web"]);
+  });
+
+  it("does not count the orchestrator's own stall as Docker's silence", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const health = new SchedulingHealth();
+    const services: PollerService[] = [{ name: "web", preview: "auto", status: "running" }];
+    const { poller, updates } = buildFailingPoller(services, { schedulingHealth: health });
+
+    await poller.pollOnce();
+    health.recordLost(Date.now(), Date.now() + DOCKER_UNREACHABLE_GRACE_MS + 1_000);
+    await vi.advanceTimersByTimeAsync(DOCKER_UNREACHABLE_GRACE_MS + 1_000);
+    await poller.pollOnce();
+    expect(updates).toEqual([]);
+
+    // Docker still silent once we are listening again and the recovery grace has passed.
+    await vi.advanceTimersByTimeAsync(RECOVERY_GRACE_MS + DOCKER_UNREACHABLE_GRACE_MS + 2_000);
+    await poller.pollOnce();
+    expect(updates).toEqual([
+      { name: "web", status: "error", error: DOCKER_UNREACHABLE_MESSAGE },
+    ]);
+  });
+
+  it("waits out the recovery grace instead of re-listing every second", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const health = new SchedulingHealth();
+    const services: PollerService[] = [{ name: "web", preview: "auto", status: "running" }];
+    let listings = 0;
+    const { poller } = buildFailingPoller(services, {
+      schedulingHealth: health,
+      listContainers: () => { listings++; return Promise.reject(new Error("Cannot connect to the Docker daemon")); },
+    });
+
+    await poller.pollOnce();
+    await vi.advanceTimersByTimeAsync(DOCKER_UNREACHABLE_GRACE_MS - 1_000);
+    health.recordLost(Date.now() - 1_000, Date.now());
+    await vi.advanceTimersByTimeAsync(2_000);
+    const before = listings;
+    await vi.advanceTimersByTimeAsync(RECOVERY_GRACE_MS - 5_000);
+    expect(listings - before).toBeLessThanOrEqual(1);
   });
 
   it("does not repeat the sweep on every subsequent failed poll", async () => {

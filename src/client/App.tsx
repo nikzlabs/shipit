@@ -60,6 +60,7 @@ import { RocketLaunch } from "./components/RocketLaunch.js";
 import { PreviewFrame } from "./components/PreviewFrame.js";
 import { RepoTrustBanner } from "./components/RepoTrustBanner.js";
 import { RepoTrustNotice } from "./components/RepoTrustNotice.js";
+import { TransientRetryNotice } from "./components/TransientRetryNotice.js";
 import {
   usePreviewErrors,
   type PreviewError,
@@ -132,6 +133,7 @@ import { GoalChip } from "./components/GoalChip.js";
 import { SecretBlockBanner } from "./components/SecretBlockBanner.js";
 import { QueueIndicator } from "./components/QueueIndicator.js";
 import { AgentStatusBar } from "./components/AgentStatusBar.js";
+import { SubagentLines } from "./components/SubagentLines.js";
 import { StaleContainerBanner } from "./components/StaleContainerBanner.js";
 import type { AgentOption, EligibleModelOption, ModelChoice } from "./agent-types.js";
 import type {
@@ -1743,6 +1745,7 @@ export default function App() {
           />
           <div className="flex flex-col gap-2">
             {isLoading && <AgentStatusBar activity={activity} />}
+            <SubagentLines key={wsSessionId ?? "none"} />
             {wsSessionId && <RebaseBanner sessionId={wsSessionId} />}
             {wsSessionId && agentGoal
               && agentList.find((a) => a.id === activeAgentId)?.supportsGoals
@@ -1756,12 +1759,21 @@ export default function App() {
                 }
               />
             )}
-            {wsSessionId && <StaleContainerBanner sessionId={wsSessionId} />}
+            {wsSessionId && (
+              <StaleContainerBanner
+                sessionId={wsSessionId}
+                agentRestartRebuildsServices={composerNetworkState.agentRestartRebuildsServices}
+              />
+            )}
           </div>
         </div>
       )}
       {agentMessagingBlocked && (!showHomeScreen || showNewSessionView) && (
         <RepoTrustNotice repoUrl={currentRepoUrl} />
+      )}
+      {/* The URL's session, and only once the store agrees: mid-switch they differ. */}
+      {!isLoading && !showHomeScreen && wsSessionId && wsSessionId === sessionId && (
+        <TransientRetryNotice sessionId={wsSessionId} rowRetryAt={bannerSession?.transientRetryAt} />
       )}
       {(showHarnessOnboarding || !showHomeScreen || showNewSessionView) && (
         <MessageInput

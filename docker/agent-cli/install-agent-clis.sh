@@ -14,10 +14,10 @@ DEFAULT_HARNESSES="claude codex opencode"
 # raised) because check-deps only reads the two npm manifests. Overridable so the
 # behavioural tests can point the fetch at a local file:// tarball with its own
 # digest — there is ONE fetch path and it always verifies.
-ANTIGRAVITY_VERSION="${ANTIGRAVITY_VERSION:-1.1.27}"
+ANTIGRAVITY_VERSION="${ANTIGRAVITY_VERSION:-1.5.16}"
 ANTIGRAVITY_BASE_URL="${ANTIGRAVITY_BASE_URL:-https://github.com/google-antigravity/antigravity-cli/releases/download}"
-ANTIGRAVITY_SHA256_X64="${ANTIGRAVITY_SHA256_X64:-f874d4f6b8a73c2df660f580f25fb656fcb6e64adbfd746e6692e837fd9a20be}"
-ANTIGRAVITY_SHA256_ARM64="${ANTIGRAVITY_SHA256_ARM64:-97fc9fe5a6067406cd02cbe4ae6e362c9623a24d33bec486911246c17ceb6a94}"
+ANTIGRAVITY_SHA256_X64="${ANTIGRAVITY_SHA256_X64:-9bdab234d06bad1a61be2321072652eb06be78baff1acbfae47331da5a090abc}"
+ANTIGRAVITY_SHA256_ARM64="${ANTIGRAVITY_SHA256_ARM64:-7ddeec790084e550af18adb04a5b6c5fdf2db3e1026854f49901a04cb4265c7e}"
 # Read-only and outside node_modules: the CLI's auto-updater has no off-switch
 # flag and skips itself when its install directory is not writable.
 ANTIGRAVITY_DIR="${ANTIGRAVITY_DIR:-/opt/antigravity}"
@@ -86,10 +86,14 @@ if [ -z "$selected" ]; then
   echo "       Valid harnesses: $(echo $KNOWN_HARNESSES | tr ' ' ',')" >&2
   exit 1
 fi
-# OpenCode needs Codex for ChatGPT login/renewal, without offering its harness.
+# OpenCode needs Codex for ChatGPT login/renewal, and OpenCode 2 needs Claude Code
+# for a Claude subscription (docs/340), without offering either harness.
 required_clis="$selected"
 if { contains opencode $selected || contains opencode2 $selected; } && ! contains codex $selected; then
   required_clis="$required_clis codex"
+fi
+if contains opencode2 $selected && ! contains claude $selected; then
+  required_clis="$required_clis claude"
 fi
 echo "[install-agent-clis] installing harnesses:$selected"
 
@@ -97,7 +101,7 @@ cd "$AGENT_CLI_DIR"
 npm ci --ignore-scripts
 
 # These postinstall scripts materialize binaries inside node_modules.
-if contains claude $selected; then
+if contains claude $required_clis; then
   npm rebuild @anthropic-ai/claude-code
 fi
 

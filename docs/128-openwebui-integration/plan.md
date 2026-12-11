@@ -54,7 +54,7 @@ The server sends ~60 distinct WS message types (`src/server/shared/types/ws-serv
 | Agent stream            | `agent_event`                                                                                                                                            | partial (schema mismatch) |
 | Git                     | `git_log`, `git_committed`, `git_push_rejected`, `commit_linked`, `rollback_complete`, `rewind_complete`, `rebase_started/conflicts/complete/aborted`   | none           |
 | Container / session     | `container_restarting`, `full_reset_complete`, `session_status`, `session_started`, `session_forked`, `session_agent_started/finished`, `install_*`     | none           |
-| Compose / services      | `service_status`, `service_list`, `service_log`, `service_log_buffer`, `service_oom`, `compose_error`, `compose_not_configured`, `stack_error`          | none           |
+| Compose / services      | `service_status`, `service_list`, `service_log`, `service_log_buffer`, `compose_error`, `compose_not_configured`                                       | none           |
 | Preview                 | `preview_status`, `preview_error`                                                                                                                        | none           |
 | Files                   | `file_tree`, `file_content`, `files_changed`, `turn_diff`                                                                                                | none           |
 | Auth                    | `auth_required`, `auth_complete`, `codex_auth_*`, `git_identity_required/set`                                                                            | none           |

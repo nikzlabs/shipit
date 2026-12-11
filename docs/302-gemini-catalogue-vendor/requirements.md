@@ -52,3 +52,6 @@ under Resolved questions with its provenance, so a reader can tell the two apart
   carry? The brief asked for this to be checked and, if so, raised with the user
   rather than answered by the implementer. Checked in `plan.md` § "A service no
   harness carries": nothing rejects it, so no question was raised.
+- 2026-12-01 — The user: "Make sure that our list of Gemini models is up to date."
+  Requirement 3 unchanged; the rows follow Google's lists of that day (`plan.md`,
+  "Models on 2026-12-01").

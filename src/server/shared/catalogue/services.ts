@@ -28,6 +28,8 @@ const ANTHROPIC_PRICES = {
   fable5: { input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5 },
   // Pricing page, 2026-09-01: Fable 5.1 uses a 0.025× cache-read multiplier.
   fable51: { input: 10, output: 50, cacheRead: 0.25, cacheWrite: 12.5 },
+  // Fable 5.2 model page and pricing, 2026-11-09; the same 0.025× cache-read multiplier.
+  fable52: { input: 8, output: 40, cacheRead: 0.2, cacheWrite: 10 },
 } as const;
 
 // OpenAI model/pricing docs: 2026-08-09; Astra 2026-09-04.
@@ -55,8 +57,12 @@ const GLM_PRICES = {
 
 // https://openrouter.ai/api/v1/models, 2026-08-16. Missing cache-write rates use input.
 const OPENROUTER_PRICES = {
-  // Copied verbatim: Google's hourly storage pricing makes write lower than read here.
-  gemini37flash: { input: 0.375, output: 1.875, cacheRead: 0.0375, cacheWrite: 0.020833 },
+  // Copied verbatim 2026-12-01: Google's hourly storage pricing makes write lower than read on
+  // some rows. Carbon is still listed at Google's introductory rate, which ended 2026-11-30.
+  gemini38flash: { input: 0.825, output: 4.125, cacheRead: 0.0825, cacheWrite: 0.041667 },
+  gemini4neon: { input: 3, output: 15, cacheRead: 0.15, cacheWrite: 0.083333 },
+  gemini4carbon: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 0.1875 },
+  gemini4hydrogen: { input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 0.083333 },
   grok46: { input: 2, output: 6, cacheRead: 0.5, cacheWrite: 2 },
   kimiK3: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3 },
   qwen38max: { input: 2, output: 6, cacheRead: 0.25, cacheWrite: 2.5 },
@@ -67,7 +73,12 @@ const OPENROUTER_PRICES = {
 
 // https://ai-gateway.vercel.sh/v1/models, 2026-08-16.
 const VERCEL_PRICES = {
-  gemini37flash: { input: 0.75, output: 3.75, cacheRead: 0.075, cacheWrite: 0.75 },
+  // Gemini rows 2026-12-01; no cache-write rate is listed, so it uses input. Carbon is still
+  // listed at Google's introductory rate, which ended 2026-11-30.
+  gemini38flash: { input: 0.75, output: 3.75, cacheRead: 0.075, cacheWrite: 0.75 },
+  gemini4neon: { input: 3, output: 15, cacheRead: 0.15, cacheWrite: 3 },
+  gemini4carbon: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2 },
+  gemini4hydrogen: { input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 1.5 },
   grok46: { input: 2, output: 6, cacheRead: 0.5, cacheWrite: 2 },
   kimiK3: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3 },
   qwen38max: { input: 2, output: 6, cacheRead: 0.25, cacheWrite: 2.5 },
@@ -140,17 +151,28 @@ const XAI_PRICES = {
 // pay 4 input, 18 output (thinking included) and 0.4 cache reads. The page does not say
 // whether cached tokens count toward the prompt size; the prompt is taken as input +
 // cache reads + cache writes (docs/329-tiered-model-pricing).
+// Gemini 4 rows read 2026-12-01 (the page moved to aistudio.google.com/docs/pricing): Carbon
+// and Argon doubled that day; no long-prompt tier; implicit caching only.
 const GEMINI_PRICES = {
+  gemini4neon: { input: 3, output: 15, cacheRead: 0.15, cacheWrite: 0 },
+  gemini4carbon: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 0 },
+  gemini4hydrogen: { input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 0 },
+  gemini4argon: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 0 },
   gemini38flash: { input: 0.75, output: 3.75, cacheRead: 0.075, cacheWrite: 0 },
   gemini31proPreview: {
     input: 2, output: 12, cacheRead: 0.2, cacheWrite: 0,
     longPrompt: { aboveTokens: 200_000, input: 4, output: 18, cacheRead: 0.4, cacheWrite: 0 },
   },
 } as const;
-// Google's published input limit for the Gemini 3 line; the gateway Gemini rows keep theirs.
+// Google's published limit for the Gemini 3 and 4 lines; the gateway Gemini rows keep theirs.
 const GEMINI_WINDOW = { default: 1_048_576 } as const;
+// antigravity.google/docs/models, 2026-12-01: "Up to 512K tokens" for Neon on an account.
+const NEON_ACCOUNT_WINDOW = { default: 512_000 } as const;
 // `antigravity models` lists gemini-3.1-pro-{high,low} only — no medium tier.
 const PRO_EFFORTS = ["low", "high"];
+// `antigravity models` 1.5.16: only Neon and Hydrogen add xhigh.
+const GEMINI_EFFORTS = ["low", "medium", "high"];
+const GEMINI_XHIGH_EFFORTS = [...GEMINI_EFFORTS, "xhigh"];
 
 // Match the app-server's assigned window, not the larger advertised API maximum.
 const CODEX_WINDOW = { default: 272_000 } as const;
@@ -188,6 +210,7 @@ export const SERVICES = [
           { id: "haiku", apiId: "claude-haiku-4-5", label: "Haiku 4.5", ...MODEL_IDENTITIES.haiku45, styles: [A_MSG], contextWindow: { default: 200_000 }, price: ANTHROPIC_PRICES.haiku45 },
           { id: "claude-haiku-5-5", label: "Haiku 5.5", ...MODEL_IDENTITIES.haiku55, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.haiku55, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
           { id: "claude-fable-5-1", label: "Fable 5.1", ...MODEL_IDENTITIES.fable51, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.fable51 },
+          { id: "claude-fable-5-2", label: "Fable 5.2", ...MODEL_IDENTITIES.fable52, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.fable52, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
         ],
       },
       {
@@ -205,6 +228,7 @@ export const SERVICES = [
           { id: "haiku", apiId: "claude-haiku-4-5", label: "Haiku 4.5", ...MODEL_IDENTITIES.haiku45, styles: [A_MSG], contextWindow: { default: 200_000 }, price: ANTHROPIC_PRICES.haiku45 },
           { id: "claude-haiku-5-5", label: "Haiku 5.5", ...MODEL_IDENTITIES.haiku55, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.haiku55, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
           { id: "claude-fable-5-1", label: "Fable 5.1", ...MODEL_IDENTITIES.fable51, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.fable51 },
+          { id: "claude-fable-5-2", label: "Fable 5.2", ...MODEL_IDENTITIES.fable52, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.fable52, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
         ],
       },
     ],
@@ -309,20 +333,26 @@ export const SERVICES = [
     name: "Gemini (Google)",
     modes: [
       {
-        // The free Antigravity preview, reached by signing in with a Google
-        // account (docs/301 req 2). Google publishes no usage route for it, so
+        // The Antigravity entitlement of a Google account (docs/301 req 2). Google publishes no usage route for it, so
         // the quota id has no reader and the account shows no meters.
         kind: "sub",
         endpoints: { [G_GC]: "https://generativelanguage.googleapis.com" },
         quota: "google-antigravity-usage",
         credentials: [{ via: "account", login: "google-antigravity-oauth", carriers: ["antigravity"] }],
-        retired: [],
-        // Account mode also offers third-party models (Claude, GPT-OSS). They are
-        // left out: ShipIt would misdescribe their wire format, and the vendor's
-        // Additional Terms §8 governs them separately.
+        // Gone from every personal plan (antigravity.google/docs/models, 2026-12-01).
+        // Hydrogen succeeds both: it is the one Gemini 4 model every plan includes.
+        retired: [
+          { id: "gemini-3.8-flash", styles: [G_GC], successors: { [G_GC]: "gemini-4-hydrogen" } },
+          { id: "gemini-3.1-pro-preview", styles: [G_GC], successors: { [G_GC]: "gemini-4-hydrogen" } },
+        ],
+        // Account mode also offers third-party models (Claude). They are left out:
+        // ShipIt would misdescribe their wire format, and the vendor's Additional
+        // Terms put them under their own vendor's terms. Hydrogen is first because
+        // Neon and Carbon need a paid plan.
         models: [
-          { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash", ...MODEL_IDENTITIES.gemini38flash, styles: [G_GC], contextWindow: GEMINI_WINDOW, price: GEMINI_PRICES.gemini38flash },
-          { id: "gemini-3.1-pro-preview", label: "Gemini 3.1 Pro (preview)", ...MODEL_IDENTITIES.gemini31proPreview, styles: [G_GC], contextWindow: GEMINI_WINDOW, price: GEMINI_PRICES.gemini31proPreview, reasoningEfforts: PRO_EFFORTS },
+          { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen", ...MODEL_IDENTITIES.gemini4hydrogen, styles: [G_GC], contextWindow: GEMINI_WINDOW, price: GEMINI_PRICES.gemini4hydrogen, reasoningEfforts: GEMINI_XHIGH_EFFORTS },
+          { id: "gemini-4-neon", label: "Gemini 4 Neon", ...MODEL_IDENTITIES.gemini4neon, styles: [G_GC], contextWindow: NEON_ACCOUNT_WINDOW, price: GEMINI_PRICES.gemini4neon, reasoningEfforts: GEMINI_XHIGH_EFFORTS },
+          { id: "gemini-4-carbon", label: "Gemini 4 Carbon", ...MODEL_IDENTITIES.gemini4carbon, styles: [G_GC], contextWindow: GEMINI_WINDOW, price: GEMINI_PRICES.gemini4carbon, reasoningEfforts: GEMINI_EFFORTS },
         ],
       },
       {
@@ -332,10 +362,16 @@ export const SERVICES = [
         // resolveDirectCall still answers no (docs/302 req 5).
         credentials: [{ via: "string", storageEnv: "GEMINI_API_KEY", directCall: {} }],
         retired: [],
-        // Model ids are Google's own, 2026-09-13.
+        // Model ids are Google's own, 2026-12-01. The Gemini 3 rows stay first so the
+        // published list does not move the default of an install whose older CLI
+        // refuses Gemini 4 (1.1.27 does; measured 2026-12-01).
         models: [
-          { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash", ...MODEL_IDENTITIES.gemini38flash, styles: [G_GC], contextWindow: GEMINI_WINDOW, price: GEMINI_PRICES.gemini38flash },
+          { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash", ...MODEL_IDENTITIES.gemini38flash, styles: [G_GC], contextWindow: GEMINI_WINDOW, price: GEMINI_PRICES.gemini38flash, reasoningEfforts: GEMINI_EFFORTS },
           { id: "gemini-3.1-pro-preview", label: "Gemini 3.1 Pro (preview)", ...MODEL_IDENTITIES.gemini31proPreview, styles: [G_GC], contextWindow: GEMINI_WINDOW, price: GEMINI_PRICES.gemini31proPreview, reasoningEfforts: PRO_EFFORTS },
+          { id: "gemini-4-neon", label: "Gemini 4 Neon", ...MODEL_IDENTITIES.gemini4neon, styles: [G_GC], contextWindow: GEMINI_WINDOW, price: GEMINI_PRICES.gemini4neon, reasoningEfforts: GEMINI_XHIGH_EFFORTS },
+          { id: "gemini-4-carbon", label: "Gemini 4 Carbon", ...MODEL_IDENTITIES.gemini4carbon, styles: [G_GC], contextWindow: GEMINI_WINDOW, price: GEMINI_PRICES.gemini4carbon, reasoningEfforts: GEMINI_EFFORTS },
+          { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen", ...MODEL_IDENTITIES.gemini4hydrogen, styles: [G_GC], contextWindow: GEMINI_WINDOW, price: GEMINI_PRICES.gemini4hydrogen, reasoningEfforts: GEMINI_XHIGH_EFFORTS },
+          { id: "gemini-4-argon", label: "Gemini 4 Argon", ...MODEL_IDENTITIES.gemini4argon, styles: [G_GC], contextWindow: GEMINI_WINDOW, price: GEMINI_PRICES.gemini4argon, reasoningEfforts: GEMINI_EFFORTS },
         ],
       },
     ],
@@ -451,6 +487,8 @@ export const SERVICES = [
             styles: [A_MSG, O_CC],
             successors: { [A_MSG]: "anthropic/claude-fable-5.1", [O_CC]: "anthropic/claude-fable-5.1" },
           },
+          // Google serves 3.7 Flash requests with 3.8 Flash (deprecations page, 2026-12-01).
+          { id: "google/gemini-3.7-flash", styles: [A_MSG, O_CC], successors: { [A_MSG]: "google/gemini-3.8-flash", [O_CC]: "google/gemini-3.8-flash" } },
           // V4 Pro left on 2026-09-10; Flash carries all three of its styles here.
           {
             id: "deepseek/deepseek-v4-pro",
@@ -468,6 +506,8 @@ export const SERVICES = [
           { id: "anthropic/claude-sonnet-5", label: "Sonnet 5", ...MODEL_IDENTITIES.sonnet5, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: ANTHROPIC_PRICES.sonnet5 },
           // Styles carried over from the 5.0 probe, not re-measured for 5.1 (2026-09-01).
           { id: "anthropic/claude-fable-5.1", label: "Fable 5.1", ...MODEL_IDENTITIES.fable51, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: ANTHROPIC_PRICES.fable51 },
+          // Listed by the gateway 2026-11-09 at Anthropic's rates; styles carried over from 5.1, not probed.
+          { id: "anthropic/claude-fable-5.2", label: "Fable 5.2", ...MODEL_IDENTITIES.fable52, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: ANTHROPIC_PRICES.fable52, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
           // ❌ 2026-09-10 — `deepseek/deepseek-v4.1-flash` is absent by
           // measurement, not oversight: OpenRouter lists it, but a live request
           // 404s on "Paid model training violation (account settings)" where the
@@ -477,7 +517,11 @@ export const SERVICES = [
           { id: "deepseek/deepseek-v4-flash", label: "DeepSeek V4 Flash", ...MODEL_IDENTITIES.deepseekV4Flash, styles: [A_MSG, O_CC, O_RESP], contextWindow: ONE_M, price: OPENROUTER_PRICES.v4flash },
           { id: "z-ai/glm-5.2", label: "GLM-5.2", ...MODEL_IDENTITIES.glm52, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: OPENROUTER_PRICES.glm52 },
           { id: "x-ai/grok-4.6", label: "Grok 4.6", ...MODEL_IDENTITIES.grok46, styles: [A_MSG, O_CC], contextWindow: HALF_M, price: OPENROUTER_PRICES.grok46 },
-          { id: "google/gemini-3.7-flash", label: "Gemini 3.7 Flash", ...MODEL_IDENTITIES.gemini37flash, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: OPENROUTER_PRICES.gemini37flash },
+          // Listed by the gateway 2026-12-01; styles carried over from 3.7 Flash, not probed.
+          { id: "google/gemini-3.8-flash", label: "Gemini 3.8 Flash", ...MODEL_IDENTITIES.gemini38flash, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: OPENROUTER_PRICES.gemini38flash },
+          { id: "google/gemini-4-neon", label: "Gemini 4 Neon", ...MODEL_IDENTITIES.gemini4neon, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: OPENROUTER_PRICES.gemini4neon },
+          { id: "google/gemini-4-carbon", label: "Gemini 4 Carbon", ...MODEL_IDENTITIES.gemini4carbon, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: OPENROUTER_PRICES.gemini4carbon },
+          { id: "google/gemini-4-hydrogen", label: "Gemini 4 Hydrogen", ...MODEL_IDENTITIES.gemini4hydrogen, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: OPENROUTER_PRICES.gemini4hydrogen },
           { id: "moonshotai/kimi-k3", label: "Kimi K3", ...MODEL_IDENTITIES.kimiK3, styles: [A_MSG, O_CC, O_RESP], contextWindow: ONE_M, price: OPENROUTER_PRICES.kimiK3 },
           { id: "qwen/qwen3.8-max", label: "Qwen3.8 Max", ...MODEL_IDENTITIES.qwen38max, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: OPENROUTER_PRICES.qwen38max },
           { id: "stealth/ox-alpha", label: "Ox Alpha", ...MODEL_IDENTITIES.oxAlpha, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: OPENROUTER_PRICES.oxAlpha, reasoningEfforts: ["high", "low"] },
@@ -514,6 +558,8 @@ export const SERVICES = [
               [O_RESP]: "zai/glm-5.2",
             },
           },
+          // Google serves 3.7 Flash requests with 3.8 Flash (deprecations page, 2026-12-01).
+          { id: "google/gemini-3.7-flash", styles: [O_CC, O_RESP], successors: { [O_CC]: "google/gemini-3.8-flash", [O_RESP]: "google/gemini-3.8-flash" } },
           // GPT-5.6 rows left the gateway for GPT-6 (req 13). Both styles have a successor on the same row set.
           { id: "openai/gpt-5.6-sol", styles: [O_RESP, O_CC], successors: { [O_RESP]: "openai/gpt-6-sol", [O_CC]: "openai/gpt-6-sol" } },
           { id: "openai/gpt-5.6-terra", styles: [O_RESP, O_CC], successors: { [O_RESP]: "openai/gpt-6-sol", [O_CC]: "openai/gpt-6-sol" } },
@@ -524,6 +570,8 @@ export const SERVICES = [
           { id: "anthropic/claude-sonnet-5", label: "Sonnet 5", ...MODEL_IDENTITIES.sonnet5, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: ANTHROPIC_PRICES.sonnet5 },
           // Styles carried over from 5.0, not re-measured for 5.1 (2026-09-01).
           { id: "anthropic/claude-fable-5.1", label: "Fable 5.1", ...MODEL_IDENTITIES.fable51, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: ANTHROPIC_PRICES.fable51 },
+          // Listed by the gateway 2026-11-09 at Anthropic's rates; styles carried over from 5.1, not probed.
+          { id: "anthropic/claude-fable-5.2", label: "Fable 5.2", ...MODEL_IDENTITIES.fable52, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: ANTHROPIC_PRICES.fable52, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
           // Vercel's changelog lists these two GPT-6 ids; no GPT-6 rate is published there, so OpenAI's list rates stand in.
           { id: "openai/gpt-6-sol", label: "GPT-6 Sol", ...MODEL_IDENTITIES.gpt6sol, styles: [O_RESP, O_CC], contextWindow: { default: 1_050_000 }, price: OPENAI_PRICES.gpt6sol },
           { id: "openai/gpt-6-luna", label: "GPT-6 Luna", ...MODEL_IDENTITIES.gpt6luna, styles: [O_RESP, O_CC], contextWindow: { default: 1_050_000 }, price: OPENAI_PRICES.gpt6luna },
@@ -532,7 +580,11 @@ export const SERVICES = [
           { id: "deepseek/deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash", ...MODEL_IDENTITIES.deepseekV41Flash, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: VERCEL_PRICES.v41flash },
           { id: "zai/glm-5.2", label: "GLM-5.2", ...MODEL_IDENTITIES.glm52, styles: [A_MSG, O_CC, O_RESP], contextWindow: ONE_M, price: VERCEL_PRICES.glm52 },
           { id: "xai/grok-4.6", label: "Grok 4.6", ...MODEL_IDENTITIES.grok46, styles: [A_MSG, O_CC, O_RESP], contextWindow: HALF_M, price: VERCEL_PRICES.grok46 },
-          { id: "google/gemini-3.7-flash", label: "Gemini 3.7 Flash", ...MODEL_IDENTITIES.gemini37flash, styles: [O_CC, O_RESP], contextWindow: ONE_M, price: VERCEL_PRICES.gemini37flash },
+          // Listed by the gateway 2026-12-01; styles carried over from 3.7 Flash, not probed.
+          { id: "google/gemini-3.8-flash", label: "Gemini 3.8 Flash", ...MODEL_IDENTITIES.gemini38flash, styles: [O_CC, O_RESP], contextWindow: ONE_M, price: VERCEL_PRICES.gemini38flash },
+          { id: "google/gemini-4-neon", label: "Gemini 4 Neon", ...MODEL_IDENTITIES.gemini4neon, styles: [O_CC, O_RESP], contextWindow: ONE_M, price: VERCEL_PRICES.gemini4neon },
+          { id: "google/gemini-4-carbon", label: "Gemini 4 Carbon", ...MODEL_IDENTITIES.gemini4carbon, styles: [O_CC, O_RESP], contextWindow: ONE_M, price: VERCEL_PRICES.gemini4carbon },
+          { id: "google/gemini-4-hydrogen", label: "Gemini 4 Hydrogen", ...MODEL_IDENTITIES.gemini4hydrogen, styles: [O_CC, O_RESP], contextWindow: ONE_M, price: VERCEL_PRICES.gemini4hydrogen },
           { id: "moonshotai/kimi-k3", label: "Kimi K3", ...MODEL_IDENTITIES.kimiK3, styles: [A_MSG, O_CC, O_RESP], contextWindow: ONE_M, price: VERCEL_PRICES.kimiK3 },
           { id: "alibaba/qwen3.8-max", label: "Qwen3.8 Max", ...MODEL_IDENTITIES.qwen38max, styles: [A_MSG, O_CC, O_RESP], contextWindow: ONE_M, price: VERCEL_PRICES.qwen38max },
         ],
@@ -578,6 +630,8 @@ export const SERVICES = [
           { id: "claude-sonnet-5", label: "Sonnet 5", ...MODEL_IDENTITIES.sonnet5, styles: [A_MSG], contextWindow: ONE_M, price: OPENCODE_ZEN_PRICES.sonnet5 },
           // 2026-09-01: live model validation rejects 5.1 despite models.dev listing it.
           { id: "claude-fable-5", label: "Fable 5", ...MODEL_IDENTITIES.fable5, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.fable5 },
+          // Zen's runtime list carries 5.2 at Anthropic's rates (2026-11-09); no keyed turn run.
+          { id: "claude-fable-5-2", label: "Fable 5.2", ...MODEL_IDENTITIES.fable52, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.fable52, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
           { id: "claude-haiku-4-5", label: "Haiku 4.5", ...MODEL_IDENTITIES.haiku45, styles: [A_MSG], contextWindow: { default: 200_000 }, price: ANTHROPIC_PRICES.haiku45 },
           { id: "kimi-k3", label: "Kimi K3", ...MODEL_IDENTITIES.kimiK3, styles: [O_CC], contextWindow: ONE_M, price: OPENCODE_ZEN_PRICES.kimiK3 },
           { id: "deepseek-v4-flash", label: "DeepSeek V4 Flash", ...MODEL_IDENTITIES.deepseekV4Flash, styles: [O_CC], contextWindow: ONE_M, price: OPENCODE_ZEN_PRICES.v4flash },

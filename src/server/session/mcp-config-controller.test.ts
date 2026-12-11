@@ -108,3 +108,23 @@ describe("McpConfigController.withServiceMcpServers (docs/327)", () => {
     ]);
   });
 });
+
+describe("McpConfigController.withSignedInMcpServers (docs/344-mcp-server-sign-in)", () => {
+  const base = { prompt: "p", cwd: "/workspace" } as AgentRunParams;
+  const http = (name: string): McpServerConfig => ({ name, type: "http", url: `https://${name}.example/mcp`, enabled: true });
+
+  it("puts the bridge in place of a signed-in server only, and its name stays in the agent's tool list", () => {
+    const controller = new McpConfigController({ broadcast: () => undefined });
+    const params = controller.withSignedInMcpServers({
+      ...base, mcpServers: [http("plain"), http("tunes")], signedInMcpServers: ["tunes"],
+    });
+    expect(params.mcpServers?.map((s) => [s.name, s.type])).toEqual([["plain", "http"], ["tunes", "stdio"]]);
+    expect(JSON.stringify(params.mcpServers?.[1])).toContain("https://tunes.example/mcp");
+  });
+
+  it("changes nothing for a session without one", () => {
+    const controller = new McpConfigController({ broadcast: () => undefined });
+    const params = { ...base, mcpServers: [http("plain")] };
+    expect(controller.withSignedInMcpServers(params)).toBe(params);
+  });
+});

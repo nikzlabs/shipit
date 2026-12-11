@@ -116,8 +116,8 @@ describe("no shipped row still carries a sentinel", () => {
     expect(or("deepseek/deepseek-v4-flash")?.price.input).not.toBe(
       vercel("deepseek/deepseek-v4-flash")?.price.input,
     );
-    expect(or("google/gemini-3.7-flash")?.price.input).not.toBe(
-      vercel("google/gemini-3.7-flash")?.price.input,
+    expect(or("google/gemini-3.8-flash")?.price.input).not.toBe(
+      vercel("google/gemini-3.8-flash")?.price.input,
     );
   });
 });
@@ -652,6 +652,37 @@ describe("the harness\u00d7service join", () => {
     expect(MODEL_ID_ALIASES["claude-haiku-5-5"]).toBe("claude-haiku-5.5");
   });
 
+  it("offers Fable 5.2 beside Fable 5.1 at Anthropic, both gateways and Zen", () => {
+    const price = { input: 8, output: 40, cacheRead: 0.2, cacheWrite: 10 };
+    for (const billingMode of ["sub", "key"] as const) {
+      const selection = { serviceId: "anthropic", billingMode, modelId: "claude-fable-5-2" };
+      expect(getModel(selection)).toMatchObject({
+        label: "Fable 5.2", canonicalModelKey: "claude-fable-5.2", family: "claude",
+        contextWindow: { default: 1_000_000 }, price,
+      });
+      expect(resolveSpawnShaping("claude", selection)?.style).toBe("anthropic-messages");
+      expect(visionSupportFor(selection)).toBe("yes");
+      expect(reasoningOptionsFor("claude", selection).map((option) => option.value))
+        .toEqual(["low", "medium", "high", "xhigh", "max"]);
+      expect(getModel({ serviceId: "anthropic", billingMode, modelId: "claude-fable-5-1" })?.label).toBe("Fable 5.1");
+    }
+    for (const serviceId of ["openrouter", "vercel"]) {
+      expect(getModel({ serviceId, billingMode: "key", modelId: "anthropic/claude-fable-5.2" })).toMatchObject({
+        label: "Fable 5.2", canonicalModelKey: "claude-fable-5.2", price,
+      });
+    }
+    expect(modesOfferingModel("claude-fable-5-2")).toEqual([
+      { serviceId: "anthropic", billingMode: "sub" },
+      { serviceId: "anthropic", billingMode: "key" },
+      { serviceId: "opencode", billingMode: "key" },
+    ]);
+    expect(resolveModelSelection("claude-fable-5-2")?.serviceId).toBe("anthropic");
+    expect(reasoningOptionsFor("opencode", { serviceId: "opencode", billingMode: "key", modelId: "claude-fable-5-2" })
+      .map((option) => option.value)).toEqual(["low", "medium", "high", "xhigh", "max"]);
+    expect(catalogueModelIdsForHarness("claude")[0]).toBe("claude-opus-5");
+    expect(MODEL_ID_ALIASES["claude-fable-5-2"]).toBe("claude-fable-5.2");
+  });
+
   it("offers GPT-6 Astra through both OpenAI billing modes without making it the default", () => {
     const selections = (["sub", "key"] as const).map((billingMode) => ({
       billingMode,
@@ -801,9 +832,13 @@ describe("support before a credential exists (the add-service table)", () => {
   });
 
   it("is not hiding a per-shape difference behind one mode cell", () => {
+    // docs/340: OpenCode 2 reaches a Claude subscription through the login, never a pasted
+    // token, which Anthropic restricts to Claude Code.
+    const splitByDesign = new Set(["anthropic/sub/opencode2"]);
     for (const service of allServices()) {
       for (const harness of allHarnesses()) {
         for (const mode of service.modes) {
+          if (splitByDesign.has(`${service.id}/${mode.kind}/${harness.id}`)) continue;
           const answers = new Set<boolean>();
           for (const credential of mode.credentials) {
             answers.add(
@@ -837,6 +872,7 @@ describe("support before a credential exists (the add-service table)", () => {
     expect(harnessServiceSupport("opencode", "anthropic")).toBe("some");
     expect(harnessServiceSupport("opencode", "openai")).toBe("all");
     expect(harnessSupportsMode("opencode", "anthropic", "sub")).toBe(false);
+    expect(harnessSupportsMode("opencode2", "anthropic", "sub")).toBe(true);
     expect(harnessSupportsMode("opencode", "anthropic", "key")).toBe(true);
     expect(harnessSupportsMode("opencode", "zai", "sub")).toBe(false);
     expect(harnessSupportsMode("opencode", "zai", "key")).toBe(true);
@@ -1157,21 +1193,45 @@ describe("the Gemini vendor row, now that a harness speaks it (docs/301-antigrav
     }
   });
 
-  it("narrows Pro to the two efforts the CLI offers for it", () => {
-    for (const billingMode of ["sub", "key"] as const) {
-      const pro = getMode("google", billingMode)?.models.find((m) => m.id === "gemini-3.1-pro-preview");
-      expect(pro?.reasoningEfforts, billingMode).toEqual(["low", "high"]);
-      expect(
-        reasoningOptionsFor("antigravity", { serviceId: "google", billingMode, modelId: "gemini-3.1-pro-preview" })
-          .map((o) => o.value),
-      ).toEqual(["low", "high"]);
+  it("offers exactly the efforts the CLI accepts for each model", () => {
+    const efforts = (billingMode: "sub" | "key") => Object.fromEntries(
+      (getMode("google", billingMode)?.models ?? []).map((m) => [
+        m.id,
+        reasoningOptionsFor("antigravity", { serviceId: "google", billingMode, modelId: m.id }).map((o) => o.value),
+      ]),
+    );
+    const base = ["low", "medium", "high"];
+    const gemini4 = {
+      "gemini-4-neon": [...base, "xhigh"],
+      "gemini-4-hydrogen": [...base, "xhigh"],
+      "gemini-4-carbon": base,
+    };
+    expect(efforts("sub")).toEqual(gemini4);
+    expect(efforts("key")).toEqual({
+      ...gemini4,
+      "gemini-4-argon": base,
+      "gemini-3.8-flash": base,
+      "gemini-3.1-pro-preview": ["low", "high"],
+    });
+  });
+
+  it("moves an account pin on a removed model to the one every plan includes", () => {
+    for (const modelId of ["gemini-3.8-flash", "gemini-3.1-pro-preview"]) {
+      expect(getMode("google", "sub")?.retired.find((r) => r.id === modelId)?.successors)
+        .toEqual({ "gemini-generate-content": "gemini-4-hydrogen" });
     }
+    expect(getMode("google", "sub")?.models[0]?.id).toBe("gemini-4-hydrogen");
+  });
+
+  it("keeps the key's default on a model an older CLI still runs", () => {
+    expect(getMode("google", "key")?.models[0]?.id).toBe("gemini-3.8-flash");
   });
 
   it("carries Google's published input limit, not the gateway rows' rounded one", () => {
     for (const billingMode of ["sub", "key"] as const) {
       for (const model of getMode("google", billingMode)?.models ?? []) {
-        expect(model.contextWindow.default, model.id).toBe(1_048_576);
+        const neonOnAccount = billingMode === "sub" && model.id === "gemini-4-neon";
+        expect(model.contextWindow.default, model.id).toBe(neonOnAccount ? 512_000 : 1_048_576);
       }
     }
   });
@@ -1374,7 +1434,7 @@ describe("credentials", () => {
     });
 
     it("fans a completed sign-in out to every harness that can use the credential", () => {
-      expect(harnessesForLoginIntegration("anthropic-oauth")).toEqual(["claude"]);
+      expect(harnessesForLoginIntegration("anthropic-oauth")).toEqual(["claude", "opencode2"]);
       expect(harnessesForLoginIntegration("openai-chatgpt")).toEqual(["codex", "opencode2", "opencode"]);
       expect(harnessesForLoginIntegration("xai-oauth")).toEqual(["grok"]);
     });
@@ -1536,4 +1596,10 @@ it("reaches a Responses-only model on OpenCode without moving a dual-shape one",
     ]);
   }
   expect(harnessCanCarry("opencode", { serviceId: "anthropic", billingMode: "sub", via: "account" })).toBe(false);
+  // docs/340: OpenCode 2's account target carries the Claude login without re-pointing a ChatGPT model.
+  expect(harnessCanCarry("opencode2", { serviceId: "anthropic", billingMode: "sub", via: "account" })).toBe(true);
+  expect(harnessCanCarry("opencode2", { serviceId: "anthropic", billingMode: "sub", via: "string" })).toBe(false);
+  for (const model of getMode("openai", "sub")!.models) {
+    expect([model.id, resolveStyle("opencode2", model, "account")]).toEqual([model.id, "openai-responses"]);
+  }
 });

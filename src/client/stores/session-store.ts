@@ -224,12 +224,21 @@ interface SessionState {
   bumpModelSelectionEcho: (sessionId: string) => void;
 
   setAutoFixCiPaused: (sessionId: string, paused: boolean) => Promise<void>;
+  setAutoResolveConflictsPaused: (sessionId: string, paused: boolean) => Promise<void>;
   /** docs/295-compact-context-on-merge reqs 5, 16 — the post-merge compaction, kept for the session. */
   setCompactAfterMerge: (sessionId: string, enabled: boolean) => Promise<void>;
 
   setPinned: (sessionId: string, pinned: boolean) => Promise<void>;
 
   setKeepPreviewRunning: (sessionId: string, enabled: boolean) => Promise<void>;
+  /**
+   * docs/342-transient-provider-retry req 9 — the server's `session_transient_retry`, newest
+   * first: no list fetch or cached row can overwrite it. Absent until the first event.
+   */
+  transientRetries: Record<string, string | null>;
+  setTransientRetryAt: (sessionId: string, at: string | undefined) => void;
+  /** A `session_list` carries these rows as they are now; their row value applies again. */
+  forgetTransientRetries: (sessionIds: readonly string[]) => void;
 
   setMuted: (sessionId: string, muted: boolean) => Promise<void>;
 
@@ -395,6 +404,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   rewindRecoveries: {},
   turnUsage: initialTurnUsage,
   allSessions: [] as SessionListRow[],
+  transientRetries: {},
   allSessionsDialogOpen: false,
   allSessionsDialogRepoUrl: undefined,
 
@@ -491,6 +501,32 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     }
   },
 
+  setAutoResolveConflictsPaused: async (sessionId, paused) => {
+    const patch = (value: boolean) =>
+      set((state) => ({
+        sessions: state.sessions.map((s) =>
+          s.id === sessionId ? { ...s, autoResolveConflictsPaused: value } : s,
+        ),
+      }));
+    const prev = get().sessions.find((s) => s.id === sessionId)?.autoResolveConflictsPaused ?? false;
+    patch(paused);
+    try {
+      const res = await fetch(`/api/sessions/${sessionId}/pr/auto-resolve-pause`, {
+        method: "POST",
+        headers: { Accept: "application/json", "Content-Type": "application/json" },
+        body: JSON.stringify({ paused }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({})) as { error?: string };
+        console.error("[session-store] Auto-resolve pause toggle failed:", data.error);
+        patch(prev);
+      }
+    } catch (err) {
+      console.error("[session-store] Auto-resolve pause toggle failed:", err);
+      patch(prev);
+    }
+  },
+
   setCompactAfterMerge: (sessionId, enabled) => {
     set((state) => ({ pendingCompactAfterMerge: { ...state.pendingCompactAfterMerge, [sessionId]: enabled } }));
     const previous = compactAfterMergeWrites.get(sessionId);
@@ -545,6 +581,16 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       console.error("[session-store] Pin toggle failed:", err);
       patch(prev);          
     }
+  },
+
+  setTransientRetryAt: (sessionId, at) =>
+    set((state) => ({ transientRetries: { ...state.transientRetries, [sessionId]: at ?? null } })),
+
+  forgetTransientRetries: (sessionIds) => {
+    const current = get().transientRetries;
+    if (!sessionIds.some((id) => id in current)) return;
+    const drop = new Set(sessionIds);
+    set({ transientRetries: Object.fromEntries(Object.entries(current).filter(([id]) => !drop.has(id))) });
   },
 
   setKeepPreviewRunning: async (sessionId, enabled) => {

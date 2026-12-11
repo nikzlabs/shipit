@@ -1,5 +1,17 @@
 import { afterEach, describe, it, expect } from "vitest";
-import { opencodeProviderConfig, opencodeModelArg, opencodeAccountConfig, opencode2ModelArg } from "./opencode-spawn-shaping.js";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {
+  claudeVariant,
+  opencode2ModelArg,
+  opencodeAccountConfig,
+  opencode2ClaudeConfig,
+  opencodeModelArg,
+  opencodeProviderConfig,
+  prepareOpenCodeClaudeEnv,
+  requireClaudeLogin,
+} from "./opencode-spawn-shaping.js";
 import {
   adoptModelList,
   applyModelList,
@@ -188,6 +200,120 @@ describe("OpenCode 2 shaping (docs/269)", () => {
   it("declares OpenCode 2's own reasoning levels as variants", () => {
     const config = opencodeProviderConfig(ROUTING, "claude-haiku-4-5", "opencode2") as { shipit: { models: Record<string, { variants: Record<string, unknown> }> } };
     expect(Object.keys(config.shipit.models["claude-haiku-4-5"].variants)).toEqual(["low", "medium", "high", "xhigh", "max"]);
-    expect(opencodeProviderConfig(ROUTING, "claude-haiku-4-5", "opencode2")).toEqual(opencodeProviderConfig(ROUTING, "claude-haiku-4-5"));
+    const v1 = opencodeProviderConfig(ROUTING, "claude-haiku-4-5") as typeof config;
+    expect(config.shipit.models["claude-haiku-4-5"].variants).toEqual(v1.shipit.models["claude-haiku-4-5"].variants);
+  });
+});
+
+// Without a declared limit OpenCode 2 assumes 200K and compacts near 170K, even for a 1M model.
+describe("OpenCode 2 context window", () => {
+  interface Limited { limit?: { context: number; input?: number; output: number } }
+  const ANTHROPIC_KEY: ServiceRouting = {
+    serviceId: "anthropic",
+    serviceName: "Anthropic",
+    billingMode: "key",
+    style: "anthropic-messages",
+    baseUrl: "https://api.anthropic.com",
+    credentialSourceEnv: "ANTHROPIC_API_KEY",
+    credentialTarget: { kind: "env", name: "OPENCODE_PROVIDER_API_KEY" },
+  };
+  const keyModel = (routing: ServiceRouting, modelId: string, harness?: "opencode" | "opencode2") =>
+    (opencodeProviderConfig(routing, modelId, harness) as { shipit: { models: Record<string, Limited> } }).shipit.models[modelId];
+  const accountModel = (modelId: string) =>
+    (opencode2ClaudeConfig(modelId) as { provider: Record<string, { models: Record<string, Limited> }> }).provider["claude-agent"].models[modelId];
+
+  it("declares the catalogue window on the Claude account route", () => {
+    expect(accountModel("claude-opus-5-5").limit).toEqual({ context: 1_000_000, output: 32_000 });
+    expect(accountModel("claude-sonnet-5-5").limit).toEqual({ context: 1_000_000, output: 32_000 });
+    expect(accountModel("haiku").limit).toEqual({ context: 200_000, output: 32_000 });
+  });
+
+  it("declares the catalogue window for every model on the API-key routes", () => {
+    const keyed = catalogueEntriesForHarness("opencode2").filter((e) => e.mode.credentials.some((c) => c.via === "string"));
+    expect(keyed.map((e) => e.model.family)).toEqual(expect.arrayContaining(["claude", "gpt", "deepseek", "glm", "grok", "kimi"]));
+    for (const entry of keyed) {
+      const { serviceId, billingMode, modelId } = entry.selection;
+      const style = resolveStyle("opencode2", entry.model, "string");
+      if (!style) continue;
+      const routing = { ...ANTHROPIC_KEY, serviceId, billingMode, style } as ServiceRouting;
+      expect(keyModel(routing, modelId, "opencode2").limit, `${serviceId}/${modelId}`).toEqual({
+        context: entry.model.contextWindow.byHarness?.opencode2 ?? entry.model.contextWindow.default,
+        output: 32_000,
+      });
+    }
+  });
+
+  // Measured on 2.2.5: the login then caps input at 272K (GPT-6) or 500K (GPT-6.1 and later).
+  it("gives a ChatGPT login the catalogue window, for OpenCode 2 to cap", () => {
+    const chatgpt = (modelId: string, harness: "opencode" | "opencode2") =>
+      (opencodeAccountConfig(modelId, harness) as { provider: { openai: { models: Record<string, Limited> } } }).provider.openai.models[modelId];
+    expect(chatgpt("gpt-6.1-sol", "opencode2").limit).toEqual({ context: 1_050_000, output: 128_000 });
+    expect(chatgpt("gpt-6-astra", "opencode2").limit).toEqual({ context: 272_000, output: 128_000 });
+    expect(chatgpt("gpt-6.1-sol", "opencode").limit).toEqual({ context: 400_000, input: 272_000, output: 128_000 });
+  });
+
+  it("leaves unknown models and OpenCode 1 to OpenCode's own window", () => {
+    expect(keyModel(ANTHROPIC_KEY, "no-such-model", "opencode2").limit).toBeUndefined();
+    expect(keyModel(ANTHROPIC_KEY, "claude-opus-5-5", "opencode").limit).toBeUndefined();
+    const chat = { ...ROUTING, style: "openai-chat-completions", baseUrl: "https://opencode.ai/zen/v1" } as ServiceRouting;
+    expect(keyModel(chat, "kimi-k3", "opencode").limit).toBeUndefined();
+    expect(accountModel("no-such-model").limit).toBeUndefined();
+  });
+});
+
+interface Config {
+  enabled_providers?: string[];
+  small_model?: string;
+  provider: Record<string, { models: Record<string, { id: string; name: string; variants: Record<string, unknown> }> }>;
+}
+
+describe("OpenCode 2 on a Claude account (docs/340)", () => {
+  it("declares the catalogue model under the claude-agent provider, with the id `claude` is given", () => {
+    const v2 = opencode2ClaudeConfig("claude-opus-5-5") as unknown as Config;
+    // A credential another route left behind serves nothing, title generation included.
+    expect(v2.enabled_providers).toEqual(["claude-agent"]);
+    expect(v2.small_model).toBe("claude-agent/claude-opus-5-5");
+    expect(v2.provider["claude-agent"]?.models["claude-opus-5-5"]).toEqual({
+      id: "claude-opus-5-5[1m]",
+      name: "claude-opus-5-5",
+      variants: { low: { effort: "low" }, medium: { effort: "medium" }, high: { effort: "high" }, xhigh: { effort: "xhigh" }, max: { effort: "max" } },
+      limit: { context: 1_000_000, output: 32_000 },
+    });
+    // A row named for a Claude Code alias sends its vendor id, as on Claude Code.
+    const haiku = opencode2ClaudeConfig("haiku") as unknown as Config;
+    expect(haiku.provider["claude-agent"]?.models.haiku?.id).toBe("claude-haiku-4-5");
+  });
+
+  it("drops a reasoning level that is not a Claude effort", () => {
+    expect(claudeVariant("high")).toBe("high");
+    expect(claudeVariant("minimal")).toBeUndefined();
+    expect(claudeVariant("none")).toBeUndefined();
+    expect(claudeVariant(undefined)).toBeUndefined();
+  });
+
+  it("removes every variable that would replace the session's Claude login", () => {
+    const env: Record<string, string> = {
+      PATH: "/usr/bin",
+      CLAUDE_CODE_OAUTH_TOKEN: "t",
+      CLAUDE_CONFIG_DIR: "/elsewhere",
+      ANTHROPIC_BASE_URL: "https://proxy.example",
+      SHIPIT_CREDENTIAL_ABC: "s",
+      OPENCODE_CONFIG_CONTENT: '{"provider":{"claude-agent":{"options":{"apiKey":"sk"}}}}',
+      OPENCODE_CLAUDE_PATH: "/tmp/other-claude",
+    };
+    prepareOpenCodeClaudeEnv(env);
+    expect(env).toEqual({ PATH: "/usr/bin" });
+  });
+
+  it("requires a provisioned Claude login under the home", () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "oc-claude-login-"));
+    try {
+      expect(() => requireClaudeLogin(home)).toThrow(/No Claude login/);
+      fs.mkdirSync(path.join(home, ".claude"));
+      fs.writeFileSync(path.join(home, ".claude", ".credentials.json"), "{}");
+      expect(() => requireClaudeLogin(home)).not.toThrow();
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
   });
 });

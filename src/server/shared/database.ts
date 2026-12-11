@@ -1239,6 +1239,21 @@ const MIGRATIONS: Migration[] = [
   (db) => {
     addSessionColumnIfMissing(db, "last_turn_empty_reason");
   },
+  // docs/337-waiting-card-stays-last req 1 — the user row of a turn that ran while a question waits.
+  (db) => {
+    const columns = db.prepare("PRAGMA table_info(messages)").all() as { name: string }[];
+    if (!columns.some((c) => c.name === "while_answer_waits")) {
+      db.exec("ALTER TABLE messages ADD COLUMN while_answer_waits INTEGER NOT NULL DEFAULT 0");
+    }
+  },
+  // docs/338-pause-conflict-resolve-per-session req 3 — persisted beside the docs/186 CI pause.
+  (db) => {
+    addSessionColumnIfMissing(db, "auto_resolve_conflicts_paused", "INTEGER NOT NULL DEFAULT 0");
+  },
+  // docs/341-code-mode-setting req 7 — Claude Code's Code Mode, as the conversation started.
+  (db) => {
+    addSessionColumnIfMissing(db, "agent_code_mode", "INTEGER");
+  },
 ];
 
 /** Guard tests that rewind user_version and replay later migrations. */

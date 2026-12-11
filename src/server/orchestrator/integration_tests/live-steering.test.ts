@@ -793,6 +793,32 @@ describe("Integration: live steering (docs/140)", () => {
     client.close();
   });
 
+  it("interrupts a plan made inside a Code Mode program when liveSteering is off (docs/341-code-mode-setting req 10)", async () => {
+    credentialStore.setLiveSteering(false);
+
+    const client = await TestClient.connect(port);
+    await client.receive();
+
+    client.send({ type: "send_message", text: "Plan it", permissionMode: "plan" });
+    const claude = await waitForClaude(() => lastClaude);
+    claude.emit("event", {
+      type: "assistant",
+      message: {
+        content: [{
+          type: "tool_use",
+          id: "toolu_cc_1",
+          name: "ExitPlanMode",
+          input: { plan: "Step 1: do the thing" },
+        }],
+      },
+    });
+    await new Promise((r) => setTimeout(r, 30));
+
+    expect(claude.interrupted).toBe(true);
+
+    client.close();
+  });
+
   it("steers a programmatic dispatch (shipit session message / child message) mid-turn instead of queuing it (docs/163)", async () => {
     const client = await TestClient.connect(port);
     await client.receive();

@@ -2,6 +2,7 @@
 // The orchestrator persists cards from broker events.
 
 import { randomUUID } from "node:crypto";
+import { isCodeModeCallId } from "../shared/claude-code-mode.js";
 import type { AgentEvent, PermissionDecision, PermissionRequestInput, PermissionSubagent } from "../shared/types.js";
 
 interface PendingRequest {
@@ -20,6 +21,9 @@ export const DEFAULT_PERMISSION_POLL_MS = 25_000;
 
 // These tools must reach tool_use so ShipIt's question/plan interrupt flow can run.
 const HANDLED_INTERRUPT_TOOLS = new Set(["AskUserQuestion", "ExitPlanMode"]);
+
+// Far above the time the orchestrator's interrupt needs.
+export const HELD_CALL_TIMEOUT_MS = 30_000;
 
 const PATH_KEYS = ["file_path", "notebook_path", "path"];
 
@@ -145,10 +149,17 @@ export class PermissionBroker {
   private pending = new Map<string, PendingRequest>();
   private byToolUse = new Map<string, string>();
   private remembered = new Set<string>();
+  private held = new Map<string, {
+    decision: Promise<PermissionDecision>;
+    timer: ReturnType<typeof setTimeout> | undefined;
+    release: () => void;
+  }>();
   private readonly broadcast: (event: AgentEvent) => void;
+  private readonly interruptAgent: () => void;
 
-  constructor(opts: { broadcast: (event: AgentEvent) => void }) {
+  constructor(opts: { broadcast: (event: AgentEvent) => void; interruptAgent?: () => void }) {
     this.broadcast = opts.broadcast;
+    this.interruptAgent = opts.interruptAgent ?? (() => undefined);
   }
 
   request(input: PermissionRequestInput): Promise<PermissionDecision> {
@@ -165,6 +176,39 @@ export class PermissionBroker {
       void entry.decision.finally(() => signal.removeEventListener("abort", onAbort));
     }
     return entry.decision.finally(() => this.drop(requestId));
+  }
+
+  /**
+   * docs/341-code-mode-setting req 10 — a Code Mode program goes on with its next line once a
+   * question or plan call is answered, allowed or denied, so the call waits for the interrupt to
+   * end it. Undefined for every other call. Without `interruptAfterMs` nothing here interrupts:
+   * the call's turn is over, and an interrupt would hit another one.
+   */
+  holdCodeModeCall(
+    toolName: string,
+    toolUseId: string | undefined,
+    interruptAfterMs?: number,
+  ): Promise<PermissionDecision> | undefined {
+    if (!toolUseId || !isCodeModeCallId(toolUseId) || !HANDLED_INTERRUPT_TOOLS.has(toolName)) return undefined;
+    // Retried POSTs join the hold.
+    const existing = this.held.get(toolUseId);
+    if (existing) return existing.decision;
+    let settle!: (decision: PermissionDecision) => void;
+    const decision = new Promise<PermissionDecision>((resolve) => { settle = resolve; });
+    // The orchestrator did not interrupt (it may be restarting), and an answer would not stop the program.
+    const timer = interruptAfterMs === undefined
+      ? undefined
+      : setTimeout(() => { this.interruptAgent(); }, interruptAfterMs);
+    this.held.set(toolUseId, {
+      decision,
+      timer,
+      release: () => {
+        clearTimeout(timer);
+        this.held.delete(toolUseId);
+        settle({ behavior: "deny", message: "The user has not answered. End your turn and wait for the user." });
+      },
+    });
+    return decision;
   }
 
   openRequest(input: PermissionRequestInput): { requestId?: string; immediate?: PermissionDecision } {
@@ -278,12 +322,19 @@ export class PermissionBroker {
   // The gated call has a result, so the agent no longer waits: Claude's MCP idle timeout
   // ends the call without cancelling it, and the bridge would otherwise poll forever.
   endToolUse(toolUseId: string): void {
+    this.held.get(toolUseId)?.release();
     const requestId = this.byToolUse.get(toolUseId);
     if (requestId) this.expire(requestId, true);
   }
 
+  // A late interrupt would hit the next turn. The call stays held: its program may still run.
+  endTurn(): void {
+    for (const { timer } of this.held.values()) clearTimeout(timer);
+  }
+
   // The agent exited, so no held call can be answered any more.
   clearPending(): void {
+    for (const { release } of [...this.held.values()]) release();
     for (const requestId of [...this.pending.keys()]) this.expire(requestId);
     this.pending.clear();
     this.byToolUse.clear();

@@ -18,6 +18,9 @@ would be a separate prompt. For example, 'Check current security PRs and merge
 them.'" Requirements 1–7 come from this request; 8 to 33 from the user's
 answers on the same day (see "Resolved questions"). Requirement 34 comes from
 the user's request on 2026-10-21: "support one-off scheduled jobs".
+Requirement 35 comes from the user's request on 2026-11-17: "When proposing a
+schedule from a session, it should inherit its model and harness settings by
+default."
 
 1. The user can set up a session that ShipIt starts by itself on a schedule the
    user chooses — for example, every day.
@@ -57,9 +60,9 @@ the user's request on 2026-10-21: "support one-off scheduled jobs".
 17. The times at which a schedule's runs come due are at least one hour apart.
     A catch-up run (req 15) or Run now (req 26) does not move or cancel the next
     scheduled run; only the overlap rule (req 14) can skip it. The hour applies
-    to the times as the schedule gives them, without clock changes: on a
-    daylight-saving day, a run that req 29 moves can come less than one hour
-    before the next run.
+    to the times as the schedule gives them, without clock changes: in a zone
+    whose clock changes by 30 minutes (Lord Howe Island), runs on a
+    daylight-saving day can come 30 minutes apart.
 18. When a run cannot start — for example for want of a credential or quota, or
     because its repository is untrusted or removed — the schedule shows the
     reason and is marked as needing the user.
@@ -90,9 +93,12 @@ the user's request on 2026-10-21: "support one-off scheduled jobs".
 28. An agent in a session that is not a run of the schedule can read the
     schedule's notes only after the user explicitly approves it for that
     session.
-29. On a daylight-saving day, a run time that does not exist runs later by the
-    size of the clock change — one hour in almost every time zone — and a run
-    time that occurs twice runs once.
+29. On a daylight-saving day, a schedule with one fixed time of day whose time
+    does not exist runs at the first time after the clock change (02:30 in
+    Berlin runs at 03:00), and one whose time occurs twice runs once, at the
+    first occurrence. Any other schedule — hourly, or a cron expression with
+    several hours or a wildcard or step in the hour — skips a time that does not
+    exist and runs at both occurrences of a time that occurs twice.
 30. One approval (req 28) covers the notes of the one schedule the agent asked
     about. Another schedule's notes need their own approval.
 31. A schedule that could not start (req 18), and a run that stopped on an
@@ -107,6 +113,8 @@ the user's request on 2026-10-21: "support one-off scheduled jobs".
     run's session stops the run too.
 34. A schedule can run only once, at a date and time the user sets, and not
     repeat.
+35. A new schedule that the agent proposes from a session takes that session's
+    model and harness settings by default. The proposal can name other ones.
 
 ## Open questions
 
@@ -173,7 +181,7 @@ the user's request on 2026-10-21: "support one-off scheduled jobs".
     "Hour later, once." The option said "This is what the cron library already
     does"; the library moves a missing time by the size of the clock change,
     which is one hour except in a zone such as Lord Howe Island (30 minutes).
-    Req 29 says that. Carried by req 29.
+    Req 29 said that. Replaced on 2026-12-01 (below).
   - *Does one notes approval cover one schedule or all?* "One schedule."
     Carried by req 30.
   - *Do a schedule that could not start and a run that stopped on an error show
@@ -205,4 +213,20 @@ the user's request on 2026-10-21: "support one-off scheduled jobs".
   ignore the shift, refuse such schedules all year, or skip the early run. The
   user chose "Ignore the shift": the check uses the run times as the schedule
   gives them, without clock changes, and the overlap rule (req 14) still skips
-  the next run while the moved run is going. Carried by req 17.
+  the next run while the moved run is going. Carried by req 17. Since 2026-12-01
+  (below) an hourly run is never moved; the close runs come from the change itself.
+- 2026-12-01 — *Accept croner 11's daylight-saving rule, where a fixed time
+  inside the spring gap runs at the first valid time after it (02:30 Berlin at
+  03:00, not 03:30)?* Asked in the weekly dependency run; the user accepted it.
+  It replaces the 2026-10-07 answer "Hour later, once". Carried by req 29.
+- 2026-12-01 — Two questions from the croner 11 change:
+  - *What happens on the spring day to a skipped time of a schedule with several
+    hours, such as 02:30 and 14:30, or every two hours?* Offered: croner's
+    default, which drops it; `fixedTimeRule: "no-wildcard"`, which runs a list's
+    time at 03:00 but breaks the one-hour spacing on that day in 125 zones; or
+    that option plus ShipIt's own spacing code. The user chose "croner default:
+    drop it". Carried by req 29.
+  - *May runs on Lord Howe Island come 30 minutes apart on its change days, also
+    when croner repeats a time rather than moves it?* The user: "Accept. And
+    overall, I don't care about these weird corner cases. The agent should just
+    use the reasonable defaults." Carried by req 17.

@@ -60,6 +60,8 @@ export type { ProxyAgentRunner } from "./proxy-agent-process.js";
 
 // Bounds POST acceptance; install completion arrives separately over SSE.
 const INSTALL_POST_TIMEOUT_MS = 180_000;
+const FILE_WATCH_START_ATTEMPTS = 3;
+const FILE_WATCH_RETRY_MS = 5_000;
 
 // Outlasts the worker's 15 s goal control process, so a late success is never reported as a failure.
 const GOAL_WORKER_TIMEOUT_MS = 30_000;
@@ -407,6 +409,7 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
           ...(req.timeoutMs !== undefined ? { timeoutMs: req.timeoutMs } : {}),
           ...(req.maxOutputChars !== undefined ? { maxOutputChars: req.maxOutputChars } : {}),
           ...(req.sandbox ? { sandbox: true } : {}),
+          ...(req.autoMemory === false ? { autoMemory: false } : {}),
           ...modelListField(),
         },
         { timeoutMs: SUB_AGENT_TRANSPORT_TIMEOUT_MS, signal: controller.signal },
@@ -1337,13 +1340,24 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
     await this._workerReady;
     if (this._disposed) { console.log(`[container-runner:${this.sessionId}] Disposed before worker ready`); return; }
 
-    try {
-      const res = await workerPost(this.workerUrl, "/files/watch") as { existing?: boolean };
-      if (!res?.existing) {
-        console.log(`[container-runner:${this.sessionId}] File watcher started on worker`);
+    // A request our own stall delayed can time out on a healthy worker; nothing else restarts the watcher.
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const res = await workerPost(this.workerUrl, "/files/watch") as { existing?: boolean };
+        if (!res?.existing) {
+          console.log(`[container-runner:${this.sessionId}] File watcher started on worker`);
+        }
+        return;
+      } catch (err) {
+        const last = attempt >= FILE_WATCH_START_ATTEMPTS;
+        console.error(
+          `[container-runner:${this.sessionId}] Failed to start file watcher (attempt ${attempt}/${FILE_WATCH_START_ATTEMPTS}${last ? "" : ", retrying"}):`,
+          err,
+        );
+        if (last) return;
       }
-    } catch (err) {
-      console.error(`[container-runner:${this.sessionId}] Failed to start file watcher:`, err);
+      await new Promise((resolve) => { setTimeout(resolve, FILE_WATCH_RETRY_MS).unref(); });
+      if (this._disposed) return;
     }
   }
 
@@ -1782,11 +1796,9 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
   }
 
   private onSseOpen(isReconnect: boolean): void {
+    // Always reset, even with nothing buffered: it also clears the client's reconnecting notice.
     if (isReconnect && this.termBuf.running) {
-      const buffered = this.termBuf.buffer;
-      if (buffered) {
-        this.emitMessage({ type: "terminal_output", data: `\x1bc${  buffered}` });
-      }
+      this.emitMessage({ type: "terminal_output", data: `\x1bc${this.termBuf.buffer}` });
     }
     if (this._installInFlight) {
       void this.resyncInstallStateAfterReconnect();

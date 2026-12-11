@@ -1,3 +1,5 @@
+import { RECOVERY_GRACE_MS, schedulingHealth, type SchedulingHealth } from "./scheduling-health.js";
+
 export type ComposeQueryFn = (args: string[], cwd: string) => Promise<string>;
 
 export interface PollerService {
@@ -110,6 +112,8 @@ export interface ServicePollerOptions {
   /** oomKilled comes from inspect; exit 137 alone does not prove OOM. */
   onExitedWithError: (name: string, exitCode: number, oomKilled?: boolean) => void;
   afterPoll?: () => void | Promise<void>;
+  /** Defaults to the process-wide one. */
+  schedulingHealth?: Pick<SchedulingHealth, "isDegraded" | "listeningMsSince">;
 }
 
 // Bounds the wait without killing the underlying Docker process.
@@ -151,6 +155,7 @@ export class ServicePoller {
   private requestedFollowUpAt: number | null = null;
   private readonly missingSince = new Map<string, number>();
   private psFailingSince: number | null = null;
+  private readonly health: Pick<SchedulingHealth, "isDegraded" | "listeningMsSince">;
   /** The container each service's current address was read from. */
   private readonly addressSource = new Map<string, string>();
   /** Bumped by anything that makes an in-flight listing stale; see `pollOnce`. */
@@ -169,6 +174,7 @@ export class ServicePoller {
 
   constructor(opts: ServicePollerOptions) {
     this.sessionId = opts.sessionId;
+    this.health = opts.schedulingHealth ?? schedulingHealth;
     this.queryCwd = opts.queryCwd ?? (() => opts.workspaceDir);
     this.composeQuery = (args, cwd) => withQueryTimeout(
       opts.composeQuery(args, cwd),
@@ -399,7 +405,16 @@ export class ServicePoller {
       this.psFailingSince = now;
       return;
     }
-    if (now - this.psFailingSince < DOCKER_UNREACHABLE_GRACE_MS) return;
+    // A listing our own stalled main thread left unread is not Docker's silence.
+    const listened = this.health.listeningMsSince(this.psFailingSince, now);
+    const degraded = this.health.isDegraded(now);
+    if (listened < DOCKER_UNREACHABLE_GRACE_MS || degraded) {
+      // Rebased so the follow-up deadline lies ahead: past the recovery grace while degraded,
+      // else after the listening time still missing. A past deadline would spin.
+      if (degraded) this.psFailingSince = now + RECOVERY_GRACE_MS - DOCKER_UNREACHABLE_GRACE_MS;
+      else if (listened < now - this.psFailingSince) this.psFailingSince = now - listened;
+      return;
+    }
     this.unreachableSwept = true;
 
     // An in-flight up cannot confirm that a previously running container still exists.
@@ -408,7 +423,7 @@ export class ServicePoller {
       if (this.isGated(svc.name)) continue;
       console.warn(
         `[compose:${this.sessionId}] service "${svc.name}" was last seen running but docker has not ` +
-        `answered for ${Math.round((now - this.psFailingSince) / 1000)}s — status no longer confirmed`,
+        `answered for ${Math.round(listened / 1000)}s — status no longer confirmed`,
       );
       this.onLeftRunning(svc.name);
       this.updateServiceStatus(svc.name, "error", DOCKER_UNREACHABLE_MESSAGE);

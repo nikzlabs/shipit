@@ -87,7 +87,7 @@ async function request<T>(
   server: Opencode2Server,
   path: string,
   fetchFn: FetchFn,
-  init: { method?: "GET" | "POST"; body?: string } = {},
+  init: { method?: "GET" | "POST" | "DELETE"; body?: string } = {},
 ): Promise<T> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
@@ -148,33 +148,152 @@ export async function waitForMcpServers(
   return { statuses, settled };
 }
 
+export interface Opencode2MessagePart {
+  type?: string;
+  id?: string;
+  text?: string;
+  name?: string;
+  state?: {
+    status?: string;
+    input?: unknown;
+    content?: unknown[];
+    metadata?: Record<string, unknown>;
+    error?: { message?: string };
+  };
+}
+
+/** A session message as the server lists it (2.2.5): `user`, `assistant`, `synthetic`, `idle`, … */
+export interface Opencode2Message {
+  id?: string;
+  type?: string;
+  text?: string;
+  finish?: string;
+  tokens?: OpencodeTokens;
+  cost?: number;
+  time?: { created?: number; completed?: number };
+  error?: { type?: string; message?: string };
+  metadata?: Record<string, unknown>;
+  content?: Opencode2MessagePart[];
+}
+
 interface MessageListResponse {
-  data?: { type?: string; tokens?: OpencodeTokens; cost?: number }[];
+  data?: Opencode2Message[];
   cursor?: { next?: string | null };
 }
 
-/** Every model call of the newest turn: the steps after its user message, oldest first. */
-export async function readTurnSteps(
+/**
+ * The newest turn's messages after its user message, oldest first.
+ * `steerIds` are user messages steered into this turn, which do not start one.
+ */
+export async function readTurnMessages(
   server: Opencode2Server,
   sessionId: string,
   fetchFn: FetchFn,
-): Promise<{ tokens?: OpencodeTokens; cost?: number }[]> {
-  const steps: { tokens?: OpencodeTokens; cost?: number }[] = [];
+  steerIds: ReadonlySet<string> = new Set(),
+): Promise<Opencode2Message[]> {
+  const messages: Opencode2Message[] = [];
   const base = `/api/session/${encodeURIComponent(sessionId)}/message`;
   let path = `${base}?order=desc&limit=${String(MESSAGE_PAGE_LIMIT)}`;
   for (let page = 0; page < MESSAGE_PAGE_MAX; page++) {
     const body = await request<MessageListResponse>(server, path, fetchFn);
     for (const message of body.data ?? []) {
-      if (message.type === "user") return steps.reverse();
-      if ((message.type === "assistant" || message.type === "compaction") && message.tokens) {
-        steps.push({ tokens: message.tokens, ...(typeof message.cost === "number" ? { cost: message.cost } : {}) });
-      }
+      if (message.type === "user" && !steerIds.has(message.id ?? "")) return messages.reverse();
+      messages.push(message);
     }
     const next = body.cursor?.next;
     if (!next) break;
     path = `${base}?limit=${String(MESSAGE_PAGE_LIMIT)}&cursor=${encodeURIComponent(next)}`;
   }
-  return steps.reverse();
+  return messages.reverse();
+}
+
+/**
+ * Messages after `afterId`, oldest first, or, with no id yet, after the newest user
+ * message, whose id comes back so a later read keeps the same start.
+ */
+export async function readMessagesAfter(
+  server: Opencode2Server,
+  sessionId: string,
+  fetchFn: FetchFn,
+  afterId: string | undefined,
+): Promise<{ messages: Opencode2Message[]; boundaryId?: string }> {
+  const messages: Opencode2Message[] = [];
+  const base = `/api/session/${encodeURIComponent(sessionId)}/message`;
+  let path = `${base}?order=desc&limit=${String(MESSAGE_PAGE_LIMIT)}`;
+  for (let page = 0; page < MESSAGE_PAGE_MAX; page++) {
+    const body = await request<MessageListResponse>(server, path, fetchFn);
+    for (const message of body.data ?? []) {
+      if (afterId !== undefined ? message.id === afterId : message.type === "user") {
+        return { messages: messages.reverse(), boundaryId: message.id };
+      }
+      messages.push(message);
+    }
+    const next = body.cursor?.next;
+    if (!next) break;
+    path = `${base}?limit=${String(MESSAGE_PAGE_LIMIT)}&cursor=${encodeURIComponent(next)}`;
+  }
+  return { messages: messages.reverse(), ...(afterId !== undefined ? { boundaryId: afterId } : {}) };
+}
+
+/** Every model call of the newest turn, oldest first. */
+export async function readTurnSteps(
+  server: Opencode2Server,
+  sessionId: string,
+  fetchFn: FetchFn,
+  steerIds: ReadonlySet<string> = new Set(),
+): Promise<{ tokens?: OpencodeTokens; cost?: number }[]> {
+  const messages = await readTurnMessages(server, sessionId, fetchFn, steerIds);
+  return messages.flatMap((message) =>
+    (message.type === "assistant" || message.type === "compaction") && message.tokens
+      ? [{ tokens: message.tokens, ...(typeof message.cost === "number" ? { cost: message.cost } : {}) }]
+      : [],
+  );
+}
+
+interface InboxResponse {
+  data?: { id?: string }[];
+}
+
+/**
+ * Admits a message that the running turn reads at its next step boundary (planning#707).
+ * `resume: false`: on an idle session it stays in the inbox instead of starting a run
+ * that no client follows. Returns the inbox id, which becomes the message id.
+ */
+export async function steerOpencode2Session(
+  server: Opencode2Server,
+  sessionId: string,
+  text: string,
+  fetchFn: FetchFn,
+): Promise<string> {
+  const admitted = await request<{ data?: { id?: string } }>(
+    server,
+    `/api/session/${encodeURIComponent(sessionId)}/prompt`,
+    fetchFn,
+    { method: "POST", body: JSON.stringify({ text, delivery: "steer", resume: false }) },
+  );
+  const id = admitted.data?.id;
+  if (!id) throw new Error("the server admitted no steer");
+  return id;
+}
+
+/** Ids of the session's inbox items that no run has taken yet. */
+export async function readOpencode2Inbox(server: Opencode2Server, sessionId: string, fetchFn: FetchFn): Promise<Set<string>> {
+  const body = await request<InboxResponse | undefined>(server, `/api/session/${encodeURIComponent(sessionId)}/inbox`, fetchFn);
+  // An empty set would read as "every steer was taken", so a malformed body is an error.
+  if (!Array.isArray(body?.data)) throw new Error("the inbox answer has no list");
+  return new Set(body.data.map((item) => item.id ?? "").filter(Boolean));
+}
+
+/** The inbox is durable, so an item left there would reach the session's next turn. */
+export async function cancelOpencode2InboxItem(
+  server: Opencode2Server,
+  sessionId: string,
+  id: string,
+  fetchFn: FetchFn,
+): Promise<void> {
+  await request(server, `/api/session/${encodeURIComponent(sessionId)}/inbox/${encodeURIComponent(id)}`, fetchFn, {
+    method: "DELETE",
+  });
 }
 
 interface CompactionMessage {

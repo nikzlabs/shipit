@@ -1,6 +1,7 @@
 import { Fragment, useState, useMemo } from "react";
 import { INSET_FOCUS_RING, ICON_SIZE } from "../design-tokens.js";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover.js";
+import { Button } from "./ui/button.js";
 import type { ModelInfo } from "../utils/model-info.js";
 import { formatTokenCount, getContextLevel } from "../utils/model-info.js";
 import type { TurnUsage, UsageTotals } from "../../server/shared/types.js";
@@ -114,6 +115,7 @@ export function ContextDial({
   cumulativeOutputTokens,
   onOpenUsageDetails,
   authoritativeCompacted,
+  onCompact,
   compact = false,
 }: {
   modelInfo: ModelInfo | null;
@@ -124,6 +126,8 @@ export function ContextDial({
   cumulativeOutputTokens?: number;
   onOpenUsageDetails?: () => void;
   authoritativeCompacted?: boolean;
+  /** Sends `/compact`; absent while the composer cannot send. */
+  onCompact?: () => void;
   compact?: boolean;
 }) {
   const [open, setOpen] = useState(false);
@@ -268,11 +272,24 @@ export function ContextDial({
 
           {(level === "orange" || level === "red") && !compacted && (
             <div
-              className={`px-2 py-1.5 rounded ${textColor} bg-(--color-bg-tertiary)`}
+              className={`flex items-center gap-2 px-2 py-1.5 rounded ${textColor} bg-(--color-bg-tertiary)`}
               data-testid="compact-hint"
             >
-              Type <code className="font-mono">/compact</code> in the composer to
-              summarize chat history and free up context.
+              <span className="min-w-0 flex-1">
+                Summarize chat history to free up context.
+              </span>
+              <Button
+                size="sm"
+                className="shrink-0"
+                disabled={!onCompact}
+                onClick={() => {
+                  onCompact?.();
+                  setOpen(false);
+                }}
+                data-testid="compact-hint-button"
+              >
+                Compact
+              </Button>
             </div>
           )}
 

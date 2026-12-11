@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
@@ -167,30 +168,22 @@ describe("AntigravityAdapter", () => {
         .toBe(fs.realpathSync(path.join(home, ".gemini", "antigravity-cli")));
     });
 
-    it("carries the system prompt and the repository's own instructions as the plugin rule", () => {
-      fs.writeFileSync(path.join(cwd, "AGENTS.md"), "REPO-RULE-TEXT");
+    it("delivers the instructions by a hook that runs, not as a rule file", () => {
       run({ systemPrompt: "SHIPIT-PROMPT-TEXT" });
       const spawnHome = (spawned[0].opts.env as Record<string, string>).HOME;
-      const rules = fs.readFileSync(
-        path.join(spawnHome, ".gemini/config/plugins/shipit/rules/AGENTS.md"),
-        "utf8",
-      );
-      expect(rules).toContain("SHIPIT-PROMPT-TEXT");
-      expect(rules).toContain("REPO-RULE-TEXT");
-      expect(rules).toContain("AGENTS.md");
-    });
-
-    it("takes only the first repository instruction file that exists", () => {
-      fs.writeFileSync(path.join(cwd, "CLAUDE.md"), "CLAUDE-TEXT");
-      fs.writeFileSync(path.join(cwd, "GEMINI.md"), "GEMINI-TEXT");
-      run();
-      const spawnHome = (spawned[0].opts.env as Record<string, string>).HOME;
-      const rules = fs.readFileSync(
-        path.join(spawnHome, ".gemini/config/plugins/shipit/rules/AGENTS.md"),
-        "utf8",
-      );
-      expect(rules).toContain("CLAUDE-TEXT");
-      expect(rules).not.toContain("GEMINI-TEXT");
+      const plugin = path.join(spawnHome, ".gemini/config/plugins/shipit");
+      const rule = fs.readFileSync(path.join(plugin, "rules/AGENTS.md"), "utf8");
+      expect(rule).not.toContain("SHIPIT-PROMPT-TEXT");
+      const named = /every file in (\S+)/.exec(rule)?.[1] ?? "";
+      expect(fs.readFileSync(path.join(named, "01.md"), "utf8")).toContain("SHIPIT-PROMPT-TEXT");
+      const hooks = JSON.parse(fs.readFileSync(path.join(plugin, "hooks.json"), "utf8")) as {
+        shipit: { PreInvocation: { command: string }[] };
+      };
+      const out = execFileSync("/bin/sh", ["-c", hooks.shipit.PreInvocation[0].command], {
+        input: JSON.stringify({ invocationNum: 0 }), encoding: "utf8",
+      });
+      const { injectSteps } = JSON.parse(out) as { injectSteps: { systemMessage: { systemMessage: string } }[] };
+      expect(injectSteps.map((s) => s.systemMessage.systemMessage).join("")).toContain("SHIPIT-PROMPT-TEXT");
     });
 
     // docs/209 — the CLI reads no workspace skills, so the plugin is the only path.
@@ -439,6 +432,58 @@ describe("AntigravityAdapter", () => {
         .map((b) => b.tool_use_id));
       expect(calls.map((c) => c.id).filter((id) => !answered.has(id))).toEqual([]);
       expect((events.at(-1) as { status: string }).status).toBe("success");
+    });
+
+    it("replays the 1.5.16 tour: renamed tools, the task list and the subagent", () => {
+      run();
+      proc.stdout.write(fs.readFileSync(path.join(PROBES, "tour-1516.ndjson"), "utf8"));
+      close(0);
+      const calls = events
+        .filter((e): e is Extract<AgentEvent, { type: "agent_assistant" }> => e.type === "agent_assistant")
+        .flatMap((e) => e.content)
+        .filter((b): b is { type: "tool_use"; id: string; name: string; input: Record<string, unknown> } =>
+          b.type === "tool_use");
+      expect(new Set(calls.map((c) => c.name)))
+        .toEqual(new Set(["TodoWrite", "Read", "Write", "Edit", "Bash", "Agent"]));
+      for (const name of ["Read", "Write", "Edit"]) {
+        expect(calls.find((c) => c.name === name)?.input.file_path, name).toEqual(expect.stringContaining("/tmp/pw/"));
+      }
+      expect(calls.find((c) => c.name === "Agent")?.input)
+        .toMatchObject({ subagent_type: "self", description: "Root File Counter" });
+      const results = new Map(events
+        .filter((e): e is Extract<AgentEvent, { type: "agent_tool_result" }> => e.type === "agent_tool_result")
+        .flatMap((e) => e.content as { tool_use_id: string; content: string }[])
+        .map((b) => [b.tool_use_id, b.content]));
+      expect(calls.filter((c) => !results.has(c.id))).toEqual([]);
+      const shell = calls.find((c) => c.name === "Bash" && c.input.command === "echo conversion-probe");
+      expect(results.get(shell?.id ?? "")).toBe(
+        "Command exited with code 0.\n\nCommand output:\nconversion-probe\r\n",
+      );
+      expect((events.at(-1) as { status: string }).status).toBe("success");
+    });
+
+    it("gives an edit its text from the CLI's own transcript", () => {
+      run();
+      const logs = path.join(home, ".gemini/antigravity-cli/brain/conv-1/.system_generated/logs");
+      fs.mkdirSync(logs, { recursive: true });
+      const args = { Path: "/w/a.txt", Target: "beta", Replacement: "BETA" };
+      fs.writeFileSync(path.join(logs, "transcript_full.jsonl"), `${JSON.stringify({
+        step_index: 1, source: "MODEL", type: "PLANNER_RESPONSE", tool_calls: [{ name: "edit_file", args }],
+      })}\n`);
+      feed([
+        JSON.stringify({ event: "init", conversation_id: "conv-1", init: {} }),
+        JSON.stringify({
+          event: "step_update",
+          step_update: {
+            step_index: 2, state: "ACTIVE", step_type: "tool", tool_name: "edit_file",
+            tool_info: { name: "edit_file", parameters: { Path: "/w/a.txt" } },
+          },
+        }),
+      ]);
+      const call = events.filter((e) => e.type === "agent_assistant").at(-1) as { content: unknown[] };
+      expect(call.content[0]).toMatchObject({
+        name: "Edit", input: { file_path: "/w/a.txt", old_string: "beta", new_string: "BETA" },
+      });
     });
 
     /**

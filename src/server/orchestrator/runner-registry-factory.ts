@@ -1,4 +1,6 @@
 import { readSessionAccountMarker, readSessionResidentRoute } from "./session-credentials.js";
+import { codeModeFor } from "./code-mode.js";
+import { autoMemoryFor } from "./claude-memory.js";
 import { releaseQueuedTurn } from "./queue-drain.js";
 import type { GitManager } from "../shared/git.js";
 import type { SessionRunnerFactory } from "./session-runner.js";
@@ -31,6 +33,7 @@ import type { ProviderAccountManager } from "./provider-account-manager.js";
 import type { TurnEnd, TurnOutcome } from "./turn-settlement.js";
 import type { AutoPushScheduler } from "./services/auto-push-scheduler.js";
 import type { QuotaContinuationManager, StandDownCause } from "./services/quota-continuation.js";
+import type { TransientProviderErrorKind } from "../shared/provider-errors.js";
 import type { RequestedRestartTurn } from "./services/agent-restart-request.js";
 import {
   applyShipitConfigChange,
@@ -76,6 +79,7 @@ import { goalAgentFor, refreshAgentGoalAfterTurn } from "./services/agent-goal.j
 import { residentRouteNeedsRelease} from "./service-routing.js";
 import type { GenerateText } from "./non-turn-model.js";
 import { sessionStatusTurnContext } from "./services/session-status.js";
+import { mcpSignInKey } from "./mcp-sign-in-spawn-record.js";
 import { denyAbandonedPermissionCards } from "./permission-cards.js";
 
 export interface RunnerRegistryDeps {
@@ -460,6 +464,12 @@ export function createRunnerRegistry(
           continueAfterStandDown: async (sessionId: string) => {
             await getQuotaContinuation()?.continueNow(sessionId);
           },
+          recordTransientProviderError: (args: {
+            sessionId: string;
+            agentId: AgentId;
+            kind: TransientProviderErrorKind;
+            deliveryId?: string | undefined;
+          }) => { getQuotaContinuation()?.recordTransientProviderError(args); },
         } : {}),
         ...(runRequestedRestart ? { runRequestedRestart } : {}),
         ...(runRequestedCompaction ? { runRequestedCompaction } : {}),
@@ -479,6 +489,9 @@ export function createRunnerRegistry(
             },
           ),
         statusCardEnabled: () => credentialStore?.getSessionStatusCard() ?? false,
+        ...(credentialStore ? { mcpSignInKey: () => mcpSignInKey(credentialStore) } : {}),
+        codeModeFor: (agentId) => codeModeFor(agentId, credentialStore, sessionManager.get(runner.sessionId)),
+        autoMemoryFor: (agentId) => autoMemoryFor(agentId, credentialStore),
         sessionStatusContext: (sessionId) =>
           credentialStore
             ? sessionStatusTurnContext({ sessionManager, credentialStore }, sessionId)

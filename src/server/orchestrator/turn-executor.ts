@@ -1,5 +1,7 @@
 import type { AgentId, AgentProcess, PermissionMode, AgentEvent, WsServerMessage, SessionInfo, SessionMessageOrigin, LastTurnOutcome } from "../shared/types.js";
 import { desiredSpawnIdentity } from "./service-routing.js";
+import { withCodeMode } from "./code-mode.js";
+import { withAutoMemory } from "./claude-memory.js";
 import { requeueUndeliveredSteers, wireAgentListeners } from "./ws-handlers/agent-listeners.js";
 import { createAgentStderrTail } from "./agent-stderr-tail.js";
 import {
@@ -76,6 +78,7 @@ import { releaseQueuedTurn } from "./queue-drain.js";
 import { POST_TURN_HOLD_MAX_MS } from "./post-turn-hold.js";
 import { writeAnswerHold } from "./turn-admission.js";
 import { retireRewindUndo } from "./chat-history.js";
+import type { PersistedMessage } from "./chat-history.js";
 import { forgetHeldTurn, restoreHeldTurns } from "./held-turns.js";
 import type { SessionRunnerInterface, SystemTurnDeps } from "./session-runner.js";
 import { formatUnresolvedConflictNotice } from "./services/conflict-marker-notice.js";
@@ -83,11 +86,12 @@ import { formatSecretScanNotice } from "./services/secret-scan-notice.js";
 import { formatUnreadableWorkspaceNotice } from "./services/unreadable-workspace-notice.js";
 import { formatCommitHookNotice } from "./services/commit-hook-notice.js";
 import { sessionAutoCommitAllowed } from "./services/auto-commit-gate.js";
-import { emitChatCard, emitNoticeInTurn, emitNoticePostTurn, finalizeTurnRows } from "./chat-card-persistence.js";
+import { emitChatCard, emitNoticeInTurn, emitNoticePostTurn, finalizeTurnRows, recordedCardsFromRows } from "./chat-card-persistence.js";
 import { denyAbandonedPermissionCards } from "./permission-cards.js";
 import { TURN_COMPLETED, resultIsTheAgentsOwn, turnDropped, turnErrored, turnInterrupted, turnNoResult, turnQuotaRefused, type EmptyTurnReason, type NoticeDelivery, type PromptRepark, type TurnOutcome } from "./turn-settlement.js";
 import type { AgentInterfaceProvenance } from "../shared/agent-interface-sdk/protocol.js";
 import { getAgentCapabilities } from "../shared/agent-registry.js";
+import { transientProviderErrorKind } from "../shared/provider-errors.js";
 
 export interface TurnInput {
   agentId: AgentId;
@@ -116,6 +120,7 @@ export interface TurnInput {
     files?: { path: string; contentPreview: string; startLine?: number; endLine?: number }[];
     uploadPaths?: string[];
     userReview?: { filePaths: string[]; commentCount: number };
+    whileAnswerWaits?: boolean;
   };
   /** A number returned is the row it wrote, which the CLI's echo of the prompt stamps (docs/007 req 5). */
   persistUserMessage: (sessionId: string) => unknown;
@@ -179,6 +184,20 @@ export interface TurnInput {
  * under a turn, and a prompt that keeps its first rendering is better than a turn that
  * never reaches the agent — so a failed read leaves the prompt as it was.
  */
+// A hand-made test fake may lack the method, and a failed read must not stop the turn.
+function adoptSavedCards(
+  runner: SessionRunnerInterface,
+  chatHistoryManager: { loadInProgress?(sessionId: string): PersistedMessage[] },
+  sessionId: string,
+): void {
+  try {
+    const rows = chatHistoryManager.loadInProgress?.(sessionId) ?? [];
+    runner.recordedCards = recordedCardsFromRows(rows);
+  } catch (err) {
+    console.error(`[turn] reading the saved cards of the adopted turn in ${sessionId} failed:`, err);
+  }
+}
+
 function readStatusContext(deps: SystemTurnDeps, sessionId: string): string {
   try {
     return deps.sessionStatusContext?.(sessionId) ?? "";
@@ -604,6 +623,7 @@ export async function executeAgentTurn(
     if (useStreaming && input.reuseExistingAgent !== true && input.adopt !== true) runner.clearBackgroundTasks();
     runner.isStreamingActive = useStreaming;
     resetRunnerTurnState(runner);
+    if (input.adopt) adoptSavedCards(runner, deps.listenerDeps.chatHistoryManager, sessionId);
     noteCompactionTurn(runner, input.compact === true);
   }
   // Late predecessor exits must not finalize a successor's accumulator or history rows.
@@ -634,6 +654,7 @@ export async function executeAgentTurn(
         ...(input.userEcho?.files ? { files: input.userEcho.files } : {}),
         ...(input.userEcho?.uploadPaths ? { uploadPaths: input.userEcho.uploadPaths } : {}),
         ...(input.userEcho?.userReview ? { userReview: input.userEcho.userReview } : {}),
+        ...(input.userEcho?.whileAnswerWaits ? { whileAnswerWaits: true } : {}),
       });
     }
     return true;
@@ -714,7 +735,7 @@ export async function executeAgentTurn(
         const routeId = capturedCredentialRoute.providerRouteId;
         automaticRecoveryInProgress = true;
         // A missing credential can make ensureFresh return before it records auth_failed.
-        deps.listenerDeps.onAgentAuthRequired?.(agentId);
+        deps.listenerDeps.onAgentAuthRequired?.(agentId, routeId);
         await finalizeAttemptOutput();
         await retryOnNextAccount(
           {
@@ -954,6 +975,23 @@ export async function executeAgentTurn(
     );
   };
 
+  // docs/342-transient-provider-retry — never the auth path: this only records a later continuation.
+  let transientErrorNoted = false;
+  const noteTransientProviderError = (errorText: string | undefined): void => {
+    if (transientErrorNoted || maintenanceTurn || input.compact === true || sawAuthRequired) return;
+    if (!turnIsCurrent() || (runner && (runner.wasInterrupted || stoppedByUser(runner)))) return;
+    // A queued message continues the session anyway, and would cancel the continuation.
+    if ((runner?.queueLength ?? 0) > 0) return;
+    const kind = transientProviderErrorKind(errorText);
+    if (!kind || !deps.recordTransientProviderError) return;
+    transientErrorNoted = true;
+    try {
+      deps.recordTransientProviderError({ sessionId, agentId, kind, deliveryId: input.deliveryId });
+    } catch (err) {
+      console.error(`[turn] recording the temporary provider error of ${sessionId} failed:`, err);
+    }
+  };
+
   const runContinuation = async (): Promise<void> => {
     if (!continuationPending) return;
     continuationPending = false;
@@ -1133,6 +1171,10 @@ export async function executeAgentTurn(
       if (!(quota && continuationPending)) {
         recordTurnEnd(quota ? "quota-refused" : "errored", lastAgentError?.message);
       }
+      if (!quota) {
+        const message = lastAgentError?.message;
+        noteTransientProviderError(transientProviderErrorKind(message) ? message : stderrProviderError);
+      }
       settleTurnFacts();
       holdPostTurn();
       try {
@@ -1232,7 +1274,17 @@ export async function executeAgentTurn(
   agent.on("auth_required", () => { sawAuthRequired = true; });
 
   const stderrTail = createAgentStderrTail();
-  agent.on("log", (source: string, text: string) => { stderrTail.record(source, text); });
+  // docs/342-transient-provider-retry — a process that dies without a result wraps this line in a
+  // summary. Only the last stderr line counts, and only with no progress after it.
+  let stderrProviderError: string | undefined;
+  agent.on("log", (source: string, text: string) => {
+    stderrTail.record(source, text);
+    if (!source.endsWith("stderr")) return;
+    // A streaming CLI's chunk can hold several lines.
+    const last = text.split("\n").map((line) => line.trim()).filter(Boolean).at(-1);
+    if (last !== undefined) stderrProviderError = transientProviderErrorKind(last) ? last : undefined;
+  });
+  agent.on("event", () => { stderrProviderError = undefined; });
 
   // docs/235-agent-self-wake-liveness §9 — a one-shot CLI stops the jobs that still run about
   // 5 s after its result, then exits. A job that ends in that window gets a turn of the CLI's
@@ -1726,6 +1778,7 @@ export async function executeAgentTurn(
       empty = settlesThisTurn ? emptyTurnReason(event) : null;
       recordTurnEnd(resultIsTheAgentsOwn(event) ? "ok" : "errored", event.error, empty ?? undefined);
       if (empty) tellEmptyTurn(empty, event);
+      else if (!resultIsTheAgentsOwn(event)) noteTransientProviderError(event.error);
     }
     // Anything riding this prompt is delivered here, and must not be delivered
     // in `settleTurn`: a turn can settle without its prompt having been read, and
@@ -2078,7 +2131,13 @@ export async function executeAgentTurn(
       console.log(`[turn] build-run-params for ${sessionId} took ${Date.now() - paramsBegan}ms; spawning agent`);
       submittedPrompt = runParams.prompt;
       if (stoppedDuringSetup() || settledDuringSetup()) return;
-      const spawnIdentity = desiredSpawnIdentity(deps.listenerDeps.sessionManager, sessionId, agentId);
+      const spawnIdentity = withAutoMemory(
+        withCodeMode(
+          desiredSpawnIdentity(deps.listenerDeps.sessionManager, sessionId, agentId),
+          runParams.codeMode,
+        ),
+        runParams.autoMemory,
+      );
       // planning#700 — the worker keeps it with the process, for an orchestrator that restarts.
       if (spawnIdentity !== undefined) agent.setSpawnIdentity?.(spawnIdentity);
       agent.run(input.useStreaming !== undefined ? { ...runParams, useStreaming: input.useStreaming } : runParams);

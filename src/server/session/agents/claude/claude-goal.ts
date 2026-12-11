@@ -4,6 +4,7 @@ import type {
   AgentGoalCommand,
   AgentGoalCommandResult,
 } from "../../../shared/types/agent-types.js";
+import { CLAUDE_CODE_MODE_INLINE_SETTINGS } from "../../../shared/claude-code-mode.js";
 import { killProcessTree } from "../../../shared/kill-child.js";
 import { stripAnsi } from "../../../shared/strip-ansi.js";
 import type { ClaudeEvent } from "../../../shared/types.js";
@@ -133,6 +134,8 @@ export async function runClaudeGoalControl(
     "--output-format", "stream-json",
     "--verbose",
     "--tools", "",
+    // A Code Mode conversation resumes only with it; an ordinary one ignores it (docs/341-code-mode-setting req 8).
+    "--settings", CLAUDE_CODE_MODE_INLINE_SETTINGS,
     "--resume", opts.threadId,
   ], {
     cwd: opts.cwd,

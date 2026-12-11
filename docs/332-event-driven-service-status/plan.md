@@ -29,7 +29,7 @@ Everything is in-process Engine API through dockerode (`service-manager.ts` alre
 - emit `session_network_changed` for `disconnect` / `destroy` on a `shipit-session-*` network;
 - keep `service_exited` as the authoritative crash signal, and **fix it**: it fired on `oom` *and* on the following `die`, describing one kill twice — once as an exit-1 crash with the OOM flag, once as a non-OOM SIGKILL with the real code. Harmless while it only drove a log line; it would have sent the OOM retry decision the wrong way. It now correlates the two as the agent-container path already did, within a 60 s window.
 
-That correlation trades one thing deliberately: an `oom` with no `die` after it — the kernel killed a *child* and the container survived — now reports nothing, where before it raised a `service_oom` card. The card said the service was OOM-killed, which for a container that is still running was wrong, so the signal lost was a false one.
+That correlation trades one thing deliberately: an `oom` with no `die` after it — the kernel killed a *child* and the container survived — now reports nothing, where before it raised a `service_oom` message (never rendered by the client, and removed 2026-12-04). It said the service was OOM-killed, which for a container that is still running was wrong, so the signal lost was a false one.
 
 ## Routing: project label, not the parent label
 

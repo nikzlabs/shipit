@@ -138,7 +138,7 @@ for a wedged session is on it, in increasing order of violence:
 | **details** | Expands the health detail in place |
 | **Diagnostics** | Opens the full diagnostics panel: services, runner state, recent logs — and a copy button that yields the whole payload as JSON, which is what a bug report wants |
 | **Kill agent** | SIGKILL on the agent process. For when an interrupt did not take |
-| **Restart agent container** | Destroys and recreates **just** the agent container, leaving the Compose stack up. The right one when the agent is wedged but the preview is fine |
+| **Restart agent container** | Destroys and recreates **just** the agent container, leaving the Compose stack up. The right one when the agent is wedged but the preview is fine. Hidden when the session's network mode changed since its services started: the new container would have to stop the stack anyway, so only **Restart all** is offered |
 | **Restart all** | Stops the Compose stack, destroys the agent container, rebuilds it and starts the `auto` services again. `manual` services stay stopped until started |
 
 The agent restarts its own agent container: when a change applies only from the
@@ -428,7 +428,10 @@ Four things users ask about children:
 Those commands reach a session's **own children**, and reporting reaches its
 **own parent** — nothing else, which is what stops one session from starting a
 turn in an unrelated one. So a sibling cannot be reached at all, and neither can
-a session that handed an agent a prompt without spawning it.
+a session that handed an agent a prompt without spawning it. A session's own
+child is unreachable as well once it is resolved — its pull request merged or
+closed after its last turn — so a child with more work after its first merge is
+reached the same way as below.
 
 For that case the agent posts a **"Message for another session"** card naming
 the target session and showing the whole message. The user reads it and sends
@@ -454,7 +457,9 @@ like in any other session.
 control. When the user asks for something to happen regularly, or once at a
 later time, propose the schedule with `shipit schedule propose`
 (`/shipit-docs/schedules.md`); it is
-saved only when the user presses **Confirm** on the card. A change — another
+saved only when the user presses **Confirm** on the card. A new schedule runs
+on the harness and model of the session that proposed it, unless the proposal
+names other ones; the card shows which. A change — another
 time, another prompt, a pause — is a proposal too. `shipit schedule list` says
 what each schedule is now.
 

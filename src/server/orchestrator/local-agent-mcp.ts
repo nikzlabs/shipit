@@ -6,6 +6,8 @@ import type {
 } from "../shared/types/agent-types.js";
 import { selectAgentEnvForPush, type AccountAgentEnvSource } from "./session-agent-env.js";
 import { localAgentOpsSpawnEnv } from "./local-agent-ops.js";
+import type { McpServerConfig } from "../shared/types/mcp-types.js";
+import { serverOAuthSource } from "./mcp-oauth-providers.js";
 import { getErrorMessage } from "../shared/utils.js";
 
 // Local mode has no session worker to serve the internal MCP bridge's requests.
@@ -21,6 +23,24 @@ export function localMcpSpawnEnv(
   credentialStore: LocalAgentMcpDeps["credentialStore"],
 ): Record<string, string> {
   return selectAgentEnvForPush({ serviceManager: null, credentialStore });
+}
+
+/**
+ * docs/344 — no worker means no bridge, so a local process holds the token of its start.
+ * A registered provider's server has its own `$platform:` header.
+ */
+function localSignedInServers(
+  credentialStore: LocalAgentMcpDeps["credentialStore"],
+  params: AgentRunParams,
+): McpServerConfig[] {
+  const names = new Set(params.signedInMcpServers ?? []);
+  const tokens = credentialStore.getAllMcpOAuthTokens();
+  return (params.mcpServers ?? []).map((server) => {
+    const token = names.has(server.name) ? tokens[serverOAuthSource(server.name)] : undefined;
+    return server.type === "http" && token?.server?.url === server.url
+      ? { ...server, headers: { ...server.headers, Authorization: `Bearer ${token.accessToken}` } }
+      : server;
+  });
 }
 
 // The adapter must spawn synchronously, before this restores the environment.
@@ -52,7 +72,7 @@ export function applyLocalMcp(agent: AgentProcess, deps: LocalAgentMcpDeps): Age
       let write: AgentMcpWriteResult = {};
       try {
         write = agent.writeMcpConfig({
-          servers: params.mcpServers ?? [],
+          servers: localSignedInServers(deps.credentialStore, params),
           shipitBridge: LOCAL_SHIPIT_BRIDGE,
           onServerFailed: (name, reason) => {
             console.warn(`[mcp] local spawn dropping server "${name}": ${reason}`);

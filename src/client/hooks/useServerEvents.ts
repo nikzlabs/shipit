@@ -7,6 +7,7 @@ import { useRepoStore } from "../stores/repo-store.js";
 import { useUiStore } from "../stores/ui-store.js";
 import { usePrStore } from "../stores/pr-store.js";
 import { useSettingsStore } from "../stores/settings-store.js";
+import { useMcpStore } from "../stores/mcp-store.js";
 import { useEgressStore } from "../stores/egress-store.js";
 import { useScheduleStore } from "../stores/schedule-store.js";
 import type { ToastData } from "../components/Toast.js";
@@ -161,6 +162,8 @@ export function useServerEvents(): void {
       const data = JSON.parse(e.data as string) as { sessions: SessionListRow[] };
       const store = useSessionStore.getState();
       store.setSessions(data.sessions);
+      // Later on the same stream than any event, so these rows are current, also after a reconnect.
+      store.forgetTransientRetries(data.sessions.map((s) => s.id));
       // This list has no archived rows, and All sessions has its own copy of every row.
       if (store.allSessionsDialogOpen) void store.fetchAllSessions();
     });
@@ -179,6 +182,11 @@ export function useServerEvents(): void {
       useSessionStore.getState().setSessions((prev) =>
         prev.map((s) => s.id === data.session.id ? data.session : s),
       );
+    });
+
+    es.addEventListener("session_transient_retry", (e: MessageEvent) => {
+      const data = JSON.parse(e.data as string) as { sessionId: string; transientRetryAt: string | null };
+      useSessionStore.getState().setTransientRetryAt(data.sessionId, data.transientRetryAt ?? undefined);
     });
 
     es.addEventListener("session_agent_started", (e: MessageEvent) => {
@@ -691,9 +699,17 @@ export function useServerEvents(): void {
       void refreshGlobalSettings().catch((err: unknown) => {
         console.error("[settings] refresh after a settings change failed:", err);
       });
+      // Nor is the MCP panel's list. It is loaded only once the panel was opened.
+      if (data.keys?.some((key) => key.startsWith("mcp.")) && useMcpStore.getState().servers.length > 0) {
+        void useMcpStore.getState().fetchServers();
+        void useMcpStore.getState().fetchOAuthProviders();
+      }
       // The allowlist and the containment toggle are not in that payload; the
       // egress store reads them, and only when something is looking at them.
       if (!data.keys?.some((key) => key.startsWith("network."))) return;
+      // A session that inherits the workspace default resolves differently now.
+      const activeSession = useSessionStore.getState().sessionId;
+      if (activeSession) notifySessionNetworkModeChanged(activeSession);
       const egress = useEgressStore.getState();
       if (!egress.loaded) return;
       void egress.refresh().catch(() => {});
@@ -837,11 +853,22 @@ export function useServerEvents(): void {
         hasConnectedRef.current = true;
         return;
       }
+      // docs/342-transient-provider-retry — an event missed while away; rows past the sidebar's
+      // cap come only from All sessions, so that is read again too.
+      const sessionStore = useSessionStore.getState();
+      if (Object.keys(sessionStore.transientRetries).length > 0) {
+        useSessionStore.setState({ transientRetries: {} });
+        void sessionStore.fetchAllSessions().catch((err: unknown) => {
+          console.error("[sse] refreshing All sessions after a reconnect failed:", err);
+        });
+      }
       void refreshGlobalSettings().catch((err: unknown) => {
         console.error("[settings] refresh after reconnecting failed:", err);
       });
       // The allowlist and the containment toggle are not in that payload, and a
       // viewer that was away missed their broadcast too.
+      const activeSession = useSessionStore.getState().sessionId;
+      if (activeSession) notifySessionNetworkModeChanged(activeSession);
       const egress = useEgressStore.getState();
       if (egress.loaded) void egress.refresh().catch(() => {});
     };
