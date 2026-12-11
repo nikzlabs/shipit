@@ -577,6 +577,173 @@ issue: https://example.com/tickets/42
       expect(screen.getByPlaceholderText(/Add a comment/)).toHaveValue("old more");
     });
 
+    it("keeps an open add box and its text when the document changes and its block is gone", async () => {
+      const user = userEvent.setup();
+      const content = "First block.\n\nSecond block to comment on.";
+      const { container, rerender } = render(<MarkdownSelectionComments {...makeProps({ content })} />);
+      selectText(container, "comment on");
+      fireEvent.mouseDown(screen.getByTitle("Comment on this selection"));
+      await user.type(screen.getByPlaceholderText(/Add a comment/), "still here");
+
+      rerender(<MarkdownSelectionComments {...makeProps({ content: "First block." })} />);
+      expect(screen.getByPlaceholderText(/Add a comment/)).toHaveValue("still here");
+    });
+
+    it("moves an open add box to the end, not onto another paragraph, when a middle paragraph is removed", async () => {
+      const user = userEvent.setup();
+      const content = "First block.\n\nMiddle block to comment on.\n\nLast block.";
+      const { container, rerender } = render(<MarkdownSelectionComments {...makeProps({ content })} />);
+      selectText(container, "comment on");
+      fireEvent.mouseDown(screen.getByTitle("Comment on this selection"));
+      await user.type(screen.getByPlaceholderText(/Add a comment/), "kept");
+
+      rerender(<MarkdownSelectionComments {...makeProps({ content: "First block.\n\nLast block." })} />);
+      const box = screen.getByPlaceholderText(/Add a comment/);
+      expect(box).toHaveValue("kept");
+      const blocks = container.querySelectorAll("[data-markdown-block-index]");
+      for (const block of blocks) expect(block.contains(box)).toBe(false);
+    });
+
+    it("does not move an open add box onto the same words in another paragraph", async () => {
+      const user = userEvent.setup();
+      const content = "Alpha says comment on this.\n\nBeta says comment on that.";
+      const { container, rerender } = render(<MarkdownSelectionComments {...makeProps({ content })} />);
+      selectText(container, "comment on", 1);
+      fireEvent.mouseDown(screen.getByTitle("Comment on this selection"));
+      await user.type(screen.getByPlaceholderText(/Add a comment/), "about beta");
+
+      rerender(<MarkdownSelectionComments {...makeProps({ content: "Alpha says comment on this." })} />);
+      const box = screen.getByPlaceholderText(/Add a comment/);
+      expect(box).toHaveValue("about beta");
+      for (const block of container.querySelectorAll("[data-markdown-block-index]")) expect(block.contains(box)).toBe(false);
+    });
+
+    it("does not leave an open add box on another paragraph that moved into its place", async () => {
+      const user = userEvent.setup();
+      const content = "Intro.\n\nAlpha says comment on this.\n\nBeta says comment on that.";
+      const { container, rerender } = render(<MarkdownSelectionComments {...makeProps({ content })} />);
+      selectText(container, "comment on", 0);
+      fireEvent.mouseDown(screen.getByTitle("Comment on this selection"));
+      await user.type(screen.getByPlaceholderText(/Add a comment/), "about alpha");
+
+      rerender(<MarkdownSelectionComments {...makeProps({ content: "Intro.\n\nBeta says comment on that." })} />);
+      const box = screen.getByPlaceholderText(/Add a comment/);
+      expect(box).toHaveValue("about alpha");
+      for (const block of container.querySelectorAll("[data-markdown-block-index]")) expect(block.contains(box)).toBe(false);
+    });
+
+    it("closes a remounted edit once the save started before the move succeeds", async () => {
+      let resolveSave: (ok: boolean) => void = () => {};
+      const onEditComment = () => new Promise<boolean>((resolve) => { resolveSave = resolve; });
+      const user = userEvent.setup();
+      const comments = [{ id: "c1", quotedText: "Architecture body", contextBefore: "", contextAfter: "", text: "old" }];
+      const { rerender } = render(<MarkdownSelectionComments {...makeProps({ comments, onEditComment })} />);
+      await user.click(screen.getByTitle("Edit"));
+      await user.type(screen.getByPlaceholderText(/Add a comment/), " edited");
+      await user.click(screen.getByText("Add"));
+
+      rerender(<MarkdownSelectionComments {...makeProps({ comments, onEditComment, content: "Intro paragraph.\n\nOther text.\n" })} />);
+      expect(screen.getByPlaceholderText(/Add a comment/)).toHaveValue("old edited");
+      resolveSave(true);
+      await waitFor(() => { expect(screen.queryByPlaceholderText(/Add a comment/)).toBeNull(); });
+    });
+
+    it("moves a comment saved in this view to Orphaned comments once its paragraph is removed", async () => {
+      function Harness({ content }: { content: string }) {
+        const [comments, setComments] = useState<SelectionCommentData[]>([]);
+        return (
+          <MarkdownSelectionComments
+            {...makeProps({
+              content,
+              comments,
+              onAddComment: (quotedText, contextBefore, contextAfter, text) => {
+                setComments([{ id: "c1", quotedText, contextBefore, contextAfter, text }]);
+                return Promise.resolve({ id: "c1" });
+              },
+            })}
+          />
+        );
+      }
+      const user = userEvent.setup();
+      const { container, rerender } = render(<Harness content={"Intro.\n\nAlpha has the quoted words.\n\nBeta is different."} />);
+      selectText(container, "quoted words");
+      fireEvent.mouseDown(screen.getByTitle("Comment on this selection"));
+      await user.type(screen.getByPlaceholderText(/Add a comment/), "about alpha");
+      await user.click(screen.getByText("Add"));
+      await waitFor(() => { expect(screen.getByText("about alpha")).toBeInTheDocument(); });
+
+      rerender(<Harness content={"Intro.\n\nBeta is different."} />);
+      expect(screen.getByText("Orphaned comments")).toBeInTheDocument();
+      const blocks = container.querySelectorAll("[data-markdown-block-index]");
+      for (const block of blocks) expect(within(block as HTMLElement).queryByText("about alpha")).toBeNull();
+    });
+
+    it("saves a comment on the paragraph its box followed, not the box's original position", async () => {
+      let resolveAdd: (value: { id: string }) => void = () => {};
+      function Harness({ content }: { content: string }) {
+        const [comments, setComments] = useState<SelectionCommentData[]>([]);
+        return (
+          <MarkdownSelectionComments
+            {...makeProps({
+              content,
+              comments,
+              onAddComment: (quotedText, contextBefore, contextAfter, text) =>
+                new Promise((resolve) => {
+                  resolveAdd = (value) => {
+                    setComments([{ id: value.id, quotedText, contextBefore, contextAfter, text }]);
+                    resolve(value);
+                  };
+                }),
+            })}
+          />
+        );
+      }
+      const user = userEvent.setup();
+      const { container, rerender } = render(<Harness content={"Intro.\n\nFiller.\n\nTarget has the quoted words.\n\nTail."} />);
+      selectText(container, "quoted words");
+      fireEvent.mouseDown(screen.getByTitle("Comment on this selection"));
+      await user.type(screen.getByPlaceholderText(/Add a comment/), "on target");
+
+      rerender(<Harness content={"Intro.\n\nTarget has the quoted words.\n\nTail."} />);
+      await user.click(screen.getByText("Add"));
+      resolveAdd({ id: "c1" });
+      await waitFor(() => { expect(screen.getByText("on target")).toBeInTheDocument(); });
+      const blocks = container.querySelectorAll("[data-markdown-block-index]");
+      expect(within(blocks[1] as HTMLElement).getByText("on target")).toBeInTheDocument();
+    });
+
+    it("keeps an open add box on its paragraph when other text changes", async () => {
+      const content = "First block.\n\nMiddle block to comment on.\n\nLast block.";
+      const { container, rerender } = render(<MarkdownSelectionComments {...makeProps({ content })} />);
+      selectText(container, "comment on");
+      fireEvent.mouseDown(screen.getByTitle("Comment on this selection"));
+
+      rerender(<MarkdownSelectionComments {...makeProps({ content: "Changed first block.\n\nMiddle block to comment on.\n\nLast block." })} />);
+      const blocks = container.querySelectorAll("[data-markdown-block-index]");
+      expect(blocks[1].contains(screen.getByPlaceholderText(/Add a comment/))).toBe(true);
+    });
+
+    it("keeps an open edit and its text when its comment moves to the orphaned list", async () => {
+      const user = userEvent.setup();
+      const onComposingChange = vi.fn();
+      const comments = [{ id: "c1", quotedText: "Architecture body", contextBefore: "", contextAfter: "", text: "old" }];
+      const { rerender } = render(
+        <MarkdownSelectionComments {...makeProps({ comments })} onComposingChange={onComposingChange} />,
+      );
+      await user.click(screen.getByTitle("Edit"));
+      await user.type(screen.getByPlaceholderText(/Add a comment/), " edited");
+
+      rerender(
+        <MarkdownSelectionComments
+          {...makeProps({ comments, content: "Intro paragraph.\n\n## Testing\n\nTesting body lives here.\n" })}
+          onComposingChange={onComposingChange}
+        />,
+      );
+      expect(screen.getByText("Orphaned comments")).toBeInTheDocument();
+      expect(screen.getByPlaceholderText(/Add a comment/)).toHaveValue("old edited");
+      expect(onComposingChange).toHaveBeenLastCalledWith(true);
+    });
+
     it("anchors a comment that selects across a code-block boundary into the block whose text contains it", () => {
       const content = "Header text.\n\n```\nspecial_token_inside_code\n```\n\nFollowing paragraph.";
       const comments: SelectionCommentData[] = [

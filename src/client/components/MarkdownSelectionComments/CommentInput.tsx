@@ -17,6 +17,7 @@ export function CommentInput({
   quotedText,
   submitting = false,
   error,
+  onTextChange,
 }: {
   onSubmit: (text: string) => void;
   onCancel: () => void;
@@ -24,8 +25,13 @@ export function CommentInput({
   quotedText?: string;
   submitting?: boolean;
   error?: string | null;
+  onTextChange?: (text: string) => void;
 }) {
   const [text, setText] = useState(initialText ?? "");
+  const onTextChangeRef = useRef(onTextChange);
+  onTextChangeRef.current = onTextChange;
+  // eslint-disable-next-line no-restricted-syntax -- mirror the typed text to the parent, which keeps it across a remount
+  useEffect(() => { onTextChangeRef.current?.(text); }, [text]);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const isMobile = useIsMobile();
 

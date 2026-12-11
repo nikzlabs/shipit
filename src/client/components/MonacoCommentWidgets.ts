@@ -726,6 +726,8 @@ export function createCommentWidgetManager(
       }
 
       commentedLines = new Set(lineComments.map((c) => c.line));
+      // Repaint even on the same line: the editor's setValue clears every decoration, the hover + included.
+      renderedHoverLine = -1;
       renderHoverMarker();
 
       if (newDecorations.length > 0) {

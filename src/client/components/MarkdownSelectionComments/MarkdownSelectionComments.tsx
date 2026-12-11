@@ -51,6 +51,9 @@ export function MarkdownSelectionComments({
   // Keyed to the selection they belong to, so a late result never touches a newer comment box.
   const [addingFor, setAddingFor] = useState<PendingSelection | null>(null);
   const [addError, setAddError] = useState<{ for: PendingSelection; message: string } | null>(null);
+  const [editDrafts] = useState(() => new Map<string, string>());
+  // Text of the open add box, kept here so it survives the box moving to another block.
+  const [addDrafts] = useState(() => new WeakMap<PendingSelection, string>());
   // A save can fail after its box is gone (cancelled, or the view closed); its text then goes to a toast.
   const pendingRef = useRef(pendingSelection);
   pendingRef.current = pendingSelection;
@@ -92,6 +95,9 @@ export function MarkdownSelectionComments({
 
   const { commentsByBlock, orphaned, pendingBlockIndex, registerLocalAnchor } =
     useCommentAnchoring(blocks, comments, pendingSelection);
+  // Where the open box is now: it may have followed its quote, or gone to the end (null), since it opened.
+  const pendingBlockIndexRef = useRef(pendingBlockIndex);
+  pendingBlockIndexRef.current = pendingBlockIndex;
 
   const { snapshot, setSnapshot } = useMarkdownSelection(containerRef, pendingSelection);
 
@@ -110,6 +116,8 @@ export function MarkdownSelectionComments({
   const pendingInput = pendingSelection ? (
     <CommentInput
       quotedText={pendingSelection.quotedText}
+      initialText={addDrafts.get(pendingSelection)}
+      onTextChange={(text) => { addDrafts.set(pendingSelection, text); }}
       submitting={addingFor === pendingSelection}
       error={addError?.for === pendingSelection ? addError.message : null}
       onSubmit={(text) => {
@@ -117,7 +125,8 @@ export function MarkdownSelectionComments({
         // Close only once the comment is saved, so a failed add never loses the typed text.
         const finish = (comment: AddCommentResult) => {
           if (comment?.id) {
-            registerLocalAnchor(comment.id, selection.blockIndex);
+            const block = pendingRef.current === selection ? pendingBlockIndexRef.current : selection.blockIndex;
+            if (block !== null) registerLocalAnchor(comment.id, block);
             setPendingSelection((current) => (current === selection ? null : current));
           } else if (!mountedRef.current || pendingRef.current !== selection) {
             onUnsavedText?.(text);
@@ -169,6 +178,7 @@ export function MarkdownSelectionComments({
                 onDelete={onDeleteComment}
                 onEditingChange={handleEditingChange}
                 onUnsavedText={onUnsavedText}
+                editDrafts={editDrafts}
                 readOnly={readOnly}
               />
             ))}
@@ -176,6 +186,9 @@ export function MarkdownSelectionComments({
           </div>
         );
       })}
+
+      {/* Its block is gone (the document changed): keep the box, and its text, at the end. */}
+      {pendingBlockIndex === null && pendingInput}
 
       {orphaned.length > 0 && (
         <div className="mt-6 pt-4 border-t border-(--color-border-secondary)">
@@ -194,6 +207,7 @@ export function MarkdownSelectionComments({
               onDelete={onDeleteComment}
               onEditingChange={handleEditingChange}
               onUnsavedText={onUnsavedText}
+              editDrafts={editDrafts}
               readOnly={readOnly}
             />
           ))}

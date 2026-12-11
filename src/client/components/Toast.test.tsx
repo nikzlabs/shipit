@@ -59,6 +59,19 @@ describe("Toast", () => {
     expect(useUiStore.getState().toast).not.toBeNull();
   });
 
+  it("does not bring back a dismissed toast that stays until dismissed when another toast arrives during its fade-out", () => {
+    vi.useFakeTimers();
+    const sticky = makeToast({ message: "Recovery", duration: Infinity });
+    useUiStore.getState().setToast(sticky);
+    const { rerender } = render(<Toast toast={sticky} />);
+    fireEvent.click(screen.getByLabelText("Dismiss"));
+    const passing = makeToast({ message: "Passing", duration: 1000 });
+    act(() => { useUiStore.getState().setToast(passing); });
+    rerender(<Toast toast={passing} />);
+    act(() => { useUiStore.getState().setToast(null); });
+    expect(useUiStore.getState().toast).toBeNull();
+  });
+
   it("does not clear a newer toast set while the dismissed one fades out", () => {
     vi.useFakeTimers();
     useUiStore.getState().setToast(makeToast());

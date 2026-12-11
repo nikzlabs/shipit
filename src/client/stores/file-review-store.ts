@@ -112,15 +112,45 @@ interface FileReviewState {
 type SetState = StoreApi<FileReviewState>["setState"];
 type GetState = StoreApi<FileReviewState>["getState"];
 
+// Counts local changes per file, so a fetch can tell whether its snapshot is older than the store.
+const localChanges = new Map<string, number>();
+
+function noteLocalChange(key: string): void {
+  localChanges.set(key, (localChanges.get(key) ?? 0) + 1);
+}
+
+// Fetches are numbered as they start, so an older one finishing last cannot overwrite a newer one's result.
+const fetchesStarted = new Map<string, number>();
+const lastPublishedFetch = new Map<string, number>();
+
+interface FetchStart { ticket: number; changes: number }
+
+function startFetch(key: string): FetchStart {
+  const ticket = (fetchesStarted.get(key) ?? 0) + 1;
+  fetchesStarted.set(key, ticket);
+  return { ticket, changes: localChanges.get(key) ?? 0 };
+}
+
+// Stale: a local change (add, edit, delete, send, discard) was made meanwhile, or a later fetch already published.
+function isStale(key: string, start: FetchStart): boolean {
+  return (localChanges.get(key) ?? 0) !== start.changes || (lastPublishedFetch.get(key) ?? 0) > start.ticket;
+}
+
 // The same request load() uses: returns the existing draft or creates one.
 async function ensureDraft(set: SetState, sessionId: string, filePath: string): Promise<FileReview> {
-  const draft = await request<FileReview>(
+  const key = makeKey(sessionId, filePath);
+  const start = startFetch(key);
+  const fetched = await request<FileReview>(
     "POST",
     `/api/sessions/${sessionId}/file-reviews/draft`,
     { filePath },
   );
-  set((s) => ({ draftByKey: { ...s.draftByKey, [makeKey(sessionId, filePath)]: draft } }));
-  return draft;
+  if (!isStale(key, start)) {
+    lastPublishedFetch.set(key, start.ticket);
+    set((s) => ({ draftByKey: { ...s.draftByKey, [key]: fetched } }));
+  }
+  // Still the draft to post to: the server returned it as the current one.
+  return fetched;
 }
 
 // Another view of the file can discard the shared draft while this one is still commenting,
@@ -149,6 +179,7 @@ async function addComment(
       comment = await post(draft.id);
     }
     const posted = draft;
+    noteLocalChange(key);
     set((s) => {
       const current = s.draftByKey[key];
       // A newer draft (this one was sent meanwhile) stays as it is.
@@ -180,24 +211,30 @@ export const useFileReviewStore = create<FileReviewState>((set, get) => ({
   load: async (sessionId, filePath) => {
     const key = makeKey(sessionId, filePath);
     set((s) => ({ loadingByKey: { ...s.loadingByKey, [key]: true } }));
+    const start = startFetch(key);
     try {
-
       const list = await request<{ reviews: FileReview[] }>(
         "GET",
         `/api/sessions/${sessionId}/file-reviews?filePath=${encodeURIComponent(filePath)}`,
       );
-      // Fetched last and published at once: an add finishing meanwhile must not be overwritten by an older copy.
-      const draft = await request<FileReview>(
+      const fetched = await request<FileReview>(
         "POST",
         `/api/sessions/${sessionId}/file-reviews/draft`,
         { filePath },
       );
-      const history = list.reviews.filter((r) => r.status === "sent");
-      set((s) => ({
-        draftByKey: { ...s.draftByKey, [key]: draft },
-        historyByKey: { ...s.historyByKey, [key]: history },
-      }));
-      return draft;
+      const fetchedHistory = list.reviews.filter((r) => r.status === "sent");
+      const stale = isStale(key, start);
+      if (!stale) lastPublishedFetch.set(key, start.ticket);
+      set((s) => {
+        // A review sent while this was in flight is not in the fetched history yet; keep it.
+        const fetchedIds = new Set(fetchedHistory.map((r) => r.id));
+        const sentMeanwhile = (s.historyByKey[key] ?? []).filter((r) => !fetchedIds.has(r.id));
+        return {
+          ...(stale ? {} : { draftByKey: { ...s.draftByKey, [key]: fetched } }),
+          historyByKey: { ...s.historyByKey, [key]: [...sentMeanwhile, ...fetchedHistory] },
+        };
+      });
+      return stale ? get().draftByKey[key] ?? null : fetched;
     } catch (err) {
       console.error("[file-review-store] load failed:", err);
       return null;
@@ -223,6 +260,7 @@ export const useFileReviewStore = create<FileReviewState>((set, get) => ({
         { text },
       );
       // Apply to the current copy: another view may have added a comment meanwhile.
+      noteLocalChange(key);
       set((s) => {
         const current = s.draftByKey[key];
         if (current?.id !== draft.id) return s;
@@ -249,6 +287,7 @@ export const useFileReviewStore = create<FileReviewState>((set, get) => ({
         "DELETE",
         `/api/sessions/${sessionId}/file-reviews/${draft.id}/comments/${commentId}`,
       );
+      noteLocalChange(key);
       set((s) => {
         const current = s.draftByKey[key];
         if (current?.id !== draft.id) return s;
@@ -274,6 +313,7 @@ export const useFileReviewStore = create<FileReviewState>((set, get) => ({
         `/api/sessions/${sessionId}/file-reviews/${draft.id}/send`,
         { note: note?.trim() ?? "" },
       );
+      noteLocalChange(key);
       set((s) => ({
         // Another view may already hold a newer draft for this file.
         draftByKey: s.draftByKey[key]?.id === draft.id ? { ...s.draftByKey, [key]: null } : s.draftByKey,
@@ -306,6 +346,7 @@ export const useFileReviewStore = create<FileReviewState>((set, get) => ({
       // On any failure the draft may still exist, possibly with comments: keep the local copy.
       return;
     }
+    noteLocalChange(key);
     // Another view may have recreated the draft meanwhile; clear only the one deleted.
     set((s) => (s.draftByKey[key]?.id === draft.id ? { draftByKey: { ...s.draftByKey, [key]: null } } : s));
   },
