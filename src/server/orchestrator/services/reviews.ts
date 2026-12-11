@@ -220,6 +220,10 @@ export function deleteDraftReview(reviewStore: FileReviewStore, reviewId: string
   if (review.status !== "draft") {
     throw new ServiceError(400, "Cannot delete a sent review");
   }
+  // The client discards a draft it believes is empty; its copy can be stale (another tab added comments).
+  if (review.comments.length > 0) {
+    throw new ServiceError(409, "Cannot delete a draft that has comments");
+  }
   reviewStore.deleteDraft(reviewId);
 }
 
