@@ -7,6 +7,7 @@ import {
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 
 import { presentTool } from "./mcp-tools/present.js";
+import { unpresentTool } from "./mcp-tools/unpresent.js";
 import { voiceTool } from "./mcp-tools/voice.js";
 import { bugTool } from "./mcp-tools/bug.js";
 import { permissionTool } from "./mcp-tools/permission.js";
@@ -19,6 +20,7 @@ import type { ToolDeps, ToolDescriptor } from "./mcp-tools/types.js";
 
 export const TOOL_REGISTRY: Record<string, ToolDescriptor> = {
   [presentTool.id]: presentTool,
+  [unpresentTool.id]: unpresentTool,
   [voiceTool.id]: voiceTool,
   [bugTool.id]: bugTool,
   [permissionTool.id]: permissionTool,

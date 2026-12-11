@@ -948,7 +948,7 @@ export class Opencode2Adapter
       servers.shipit = {
         type: "local",
         command: [ctx.shipitBridge.tsxBin, ctx.shipitBridge.bridgePath],
-        environment: { SHIPIT_MCP_TOOLS: shipitToolSpec("present,voice,bug,ask,propose_actions,propose_repo_session,propose_session_message", ctx) },
+        environment: { SHIPIT_MCP_TOOLS: shipitToolSpec("present,unpresent,voice,bug,ask,propose_actions,propose_repo_session,propose_session_message", ctx) },
       };
     }
     for (const server of ctx.servers) {

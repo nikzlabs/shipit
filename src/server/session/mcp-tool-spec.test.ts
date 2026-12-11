@@ -42,9 +42,9 @@ function pendingServers(adapter: unknown): Record<string, unknown> {
 }
 
 describe.each([
-  ["grok", () => new GrokAdapter(), "present,voice,bug,ask,propose_actions,propose_repo_session,propose_session_message"],
-  ["antigravity", () => new AntigravityAdapter(), "present,voice,bug,ask,propose_actions,propose_repo_session,propose_session_message"],
-  ["opencode", () => new OpencodeAdapter(), "present,voice,bug,ask,propose_actions,propose_repo_session,propose_session_message"],
+  ["grok", () => new GrokAdapter(), "present,unpresent,voice,bug,ask,propose_actions,propose_repo_session,propose_session_message"],
+  ["antigravity", () => new AntigravityAdapter(), "present,unpresent,voice,bug,ask,propose_actions,propose_repo_session,propose_session_message"],
+  ["opencode", () => new OpencodeAdapter(), "present,unpresent,voice,bug,ask,propose_actions,propose_repo_session,propose_session_message"],
 ])("%s bridge tool list", (_name, make, offSpec) => {
   it("is byte for byte the pre-card list while the setting is off", () => {
     const adapter = make();

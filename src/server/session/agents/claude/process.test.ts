@@ -920,6 +920,7 @@ describe("ClaudeProcess", () => {
       const args = mockChildSpawn.mock.calls[0][1] as string[];
       const tools = args[args.indexOf("--allowedTools") + 1];
       expect(tools.split(",")).toContain("mcp__shipit__present");
+      expect(tools.split(",")).toContain("mcp__shipit__unpresent");
     });
 
     it.each([
