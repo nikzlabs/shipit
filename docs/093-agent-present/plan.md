@@ -14,8 +14,9 @@ description: Let the agent display visual artifacts (HTML, SVG, charts, markdown
 > orchestrator still holds the row. The orchestrator then deletes the row and the
 > cache entry and tells the client, which already handled a per-id clear. The
 > file on disk is untouched; an inline transcript card stays and shows "no
-> longer available". So the "only clear is a full wipe" statements below no
-> longer hold.
+> longer available". Presenting the path inline again records it as new, so it
+> gets a second card at that point in the conversation, and the old card shows
+> the artifact again too.
 
 > **Update (path-based identity — supersedes the `replaceId` design below):**
 > the `presentId` is now **derived deterministically from the file path**
@@ -29,8 +30,8 @@ description: Let the agent display visual artifacts (HTML, SVG, charts, markdown
 > - Because the id is stable across re-presents *and container restarts*,
 >   re-presenting a committed workspace file after a restart updates the existing
 >   persisted row instead of duplicating it — and `viewUrl` stays valid.
-> - The present flow no longer emits a per-id `present_cleared`; the only clear is
->   a full wipe on session switch. The client drops cached bytes on a genuine
+> - Re-presenting never emits a per-id `present_cleared`; the only per-id clear
+>   is the agent's `unpresent` (top banner). The client drops cached bytes on a genuine
 >   re-present (newer `createdAt`) but preserves them on a true event replay
 >   (identical `createdAt`, e.g. a WS reconnect). Motivation: GitHub issue #1543 —
 >   the old `replaceId` framing implied a one-artifact-at-a-time limit and the
@@ -50,8 +51,8 @@ description: Let the agent display visual artifacts (HTML, SVG, charts, markdown
 > from disk on demand each time an artifact is served. Consequences:
 > - **No size or count caps, no eviction.** The old `PresentBuffer` 1 MB / 16 MB
 >   / 20-entry caps are gone — a presentation always shows and every artifact
->   stays in the carousel. The only `present_cleared` paths are a revision
->   superseding an id and a full clear on session switch.
+>   stays in the carousel. At the time, the only `present_cleared` paths were a
+>   revision superseding an id and a full clear on session switch.
 > - **WS messages carry metadata only** (no `content` field). The client fetches
 >   bytes lazily from `GET /api/sessions/:id/present/:presentId/content` (an
 >   authenticated one-time disk read proxied to the worker's `/present/:id/raw`)
@@ -371,7 +372,7 @@ The preview pane maintains an **ordered list of presentations** for the session,
 2. **Revision** — agent passes `replaceId` referencing a previous `presentId`. Replaces that entry in-place, no new slot. If omitted, it's a new entry.
 3. **Navigation** — `◀ ▶` arrows or `2/3` indicator let the user flip between presentations. Keyboard shortcuts (←/→) when pane is focused.
 4. **No user-facing dismiss** — the pane deliberately has **no** close/✕ button. Presentations are ephemeral (not persisted) and the chat card's "View" button re-opens one by looking it up in the store via `focusById`; a manual dismiss removed the only copy and stranded that card with no way back (especially on mobile, where the ✕ reads as "close the panel"). The user navigates away from the Present tab via the tab system / mobile tab bar, which leaves the store intact.
-5. **Clear all** — `present_cleared` message wipes the entire list (e.g., on session switch), or with a `presentId` drops one entry (a revision superseding an old id).
+5. **Clear all** — `present_cleared` message wipes the entire list (e.g., on session switch), or with a `presentId` drops one entry (today only the agent's `unpresent`; originally a revision superseding an old id).
 6. **No artifact-size or entry-count caps, no eviction** — a presentation always shows, no matter how large, and the carousel keeps every artifact of the session. The server retains no bytes (metadata-only `PresentRegistry`; bytes read from disk on demand), so there is nothing to cap. The earlier `PresentBuffer` limits (1 MB per artifact → outright rejection; ~20 entries → silent eviction of the oldest) made the UX worse and were a way an artifact could vanish, so they're gone. See the serve-from-disk banner at the top.
 
 ### Why not tabs?
@@ -478,7 +479,7 @@ The tool description the agent sees must be explicit enough that Claude/Codex pi
 
 The session worker keeps a `PresentRegistry`: a `Map<presentId, { resolvedPath, filePath, mimeType, title, createdAt }>` for the lifetime of the container — **no bytes**. The artifact is read from disk on demand each time it's served (the agent's rendered `/present-files/:id` screenshot URL; the user's raw `/present/:id/raw` fetch proxied through the authenticated session API). Nothing is cached server-side.
 
-Bounds: **none** — no artifact-size cap, no entry-count cap, no eviction. A presentation always shows and every artifact stays in the carousel. `present_cleared` fires only on a revision (`replaceId` superseding an old id) or a full clear (session switch). The file on disk is the single source of truth; if the agent overwrites or deletes it, the next read reflects that. (Historically this was a `PresentBuffer` that held bytes and capped them — see the top banner for why that was removed.)
+Bounds: **none** — no artifact-size cap, no entry-count cap, no eviction. A presentation always shows and every artifact stays in the carousel. `present_cleared` fires only on the agent's `unpresent` or a full clear (session switch); the `replaceId` revision path is historical. The file on disk is the single source of truth; if the agent overwrites or deletes it, the next read reflects that. (Historically this was a `PresentBuffer` that held bytes and capped them — see the top banner for why that was removed.)
 
 For images/SVG, the agent can pass inline content directly:
 ```
@@ -502,7 +503,7 @@ present({
   presentations: Array<{ presentId: string; content: string; mimeType: string; title?: string }>;
   activePresentIndex: number;
   ```
-  On `present_content`: if `replaceId` matches an existing entry, replace it; otherwise append and set as active. On `present_cleared`: if `presentId` is set, drop just that entry (server-side LRU eviction); otherwise wipe the array (session switch, full clear).
+  On `present_content`: if `replaceId` matches an existing entry, replace it; otherwise append and set as active. On `present_cleared`: if `presentId` is set, drop just that entry (today the agent's `unpresent`; originally server-side LRU eviction); otherwise wipe the array (session switch, full clear).
 - **Right panel tabs** (`AppLayout.tsx`): add "Present" tab. Conditionally visible — only rendered when `presentations.length > 0`. Shows badge with count when not focused. Auto-switches to Present tab on first `present_content`.
 - **"Save to project" action**: **Client-driven, not agent-mediated.** Hidden entirely when the presented artifact already lives in the workspace (`inWorkspace`) — it's tracked and auto-committed already, so there's nothing to save; only throwaway (e.g. `/tmp`) artifacts show Save. `inWorkspace` is computed authoritatively on the worker (`path.relative(workspaceDir, resolvedPath)` doesn't climb out via `..` / isn't absolute) and threaded as a required field beside `filePath` through `present_content` → runner cache → store → `PresentPane`. The client can't decide this alone: a relative arg always resolves under the workspace, but an absolute `/workspace/...` arg also counts, and only the worker knows the workspace root. Download stays visible regardless (it targets the user's local machine, not the repo). The button POSTs `{ presentId, destPath }` to a new `/api/sessions/:id/present/save` orchestrator route, which forwards to a worker endpoint that copies the buffered bytes (see "Server-side buffer") to the workspace path and lets the normal file watcher + auto-commit pipeline take it from there. Agent-mediated save was rejected because after context compaction, several turns, or a fresh agent run the model may no longer have the exact content in its context window — it would have to regenerate, potentially producing a different chart/diagram than the one the user saw and approved. Save must be byte-exact with what was displayed.
 - **"Download" action**: **Pure client-side, no server round-trip.** The button sits beside "Save" and pulls the artifact onto the user's *local machine* rather than into the workspace. The artifact content already lives in the browser (`present-store` holds the exact displayed bytes), so download is a `Blob` + transient `<a download>` click. Image artifacts (`data:` URIs) are decoded back to their binary bytes; text artifacts (HTML/SVG/markdown) become a typed text Blob. The filename is the slugified title plus a mime-derived extension, with no directory prefix (the browser's download UI owns placement). This is the complement to Save, not a duplicate: Save's destination is the project (committed, container-side); Download's destination is somewhere ShipIt can't reach (a slide deck, an email, a design tool). It is *not* a link-out (§1/§3) and *not* a shell-shaped affordance (§5) — a browser download to the user's disk is something only the client can do; the agent cannot trigger it. Helpers (`presentationToBlob`, `suggestDownloadName`, `mimeTypeToExtension`) are exported from `PresentPane.tsx` and unit-tested in `PresentPane.test.tsx`.

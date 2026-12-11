@@ -188,6 +188,27 @@ describe("present-store", () => {
     expect(activePresentIndex).toBe(0);
   });
 
+  it("clear with presentId drops state that pointed at the removed entry", () => {
+    useSessionStore.getState().setSessionId("sess_remove");
+    usePresentStore.getState().addOrReplace(makePresent());
+    usePresentStore.getState().addOrReplace(makePresent({ presentId: "p2" }));
+    usePresentStore.getState().setLinkTarget({ presentId: "p2", clickId: 1 });
+    usePresentStore.getState().setGalleryOpen(true);
+    expect(getSavedActivePresentBySession().sess_remove).toBe("p2");
+
+    usePresentStore.getState().clear("p2");
+    const s = usePresentStore.getState();
+    expect(s.presentations.map((p) => p.presentId)).toEqual(["p1"]);
+    expect(s.unseenCount).toBe(1);
+    expect(s.linkTarget).toBeNull();
+    expect(s.galleryOpen).toBe(false);
+    expect(getSavedActivePresentBySession().sess_remove).toBe("p1");
+
+    usePresentStore.getState().clear("p1");
+    expect(usePresentStore.getState().unseenCount).toBe(0);
+    expect(getSavedActivePresentBySession().sess_remove).toBeUndefined();
+  });
+
   it("clear without presentId wipes everything", () => {
     usePresentStore.getState().addOrReplace(makePresent());
     usePresentStore.getState().addOrReplace(makePresent({ presentId: "p2" }));

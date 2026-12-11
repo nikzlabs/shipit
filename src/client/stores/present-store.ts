@@ -199,7 +199,20 @@ export const usePresentStore = create<PresentState>((set) => ({
       if (idx <= active) active = Math.max(0, active - 1);
       if (next.length === 0) active = 0;
       else if (active >= next.length) active = next.length - 1;
-      return { presentations: next, activePresentIndex: active };
+      const sessionId = useSessionStore.getState().sessionId;
+      if (sessionId && lastViewedBySession.get(sessionId) === presentId) {
+        const nextActive = next[active]?.presentId;
+        if (nextActive) lastViewedBySession.set(sessionId, nextActive);
+        else lastViewedBySession.delete(sessionId);
+        persistLastViewed();
+      }
+      return {
+        presentations: next,
+        activePresentIndex: active,
+        unseenCount: Math.min(s.unseenCount, next.length),
+        galleryOpen: s.galleryOpen && next.length > 1,
+        linkTarget: s.linkTarget?.presentId === presentId ? null : s.linkTarget,
+      };
     }),
 
   setActiveIndex: (index) =>

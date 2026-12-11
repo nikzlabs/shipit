@@ -55,6 +55,8 @@ unpresent({ file: "/persist/variant-b.html" })
 - An inline card already in the conversation stays in the transcript, but it
   shows that the artifact is no longer available.
 - Presenting the same path again brings the entry back, at the end of the list.
+  With `inline: true` it also gets a new card at that point in the
+  conversation, and the old card shows the artifact again.
 
 ## Throwaway vs. tracked — it's just where you write the file
 

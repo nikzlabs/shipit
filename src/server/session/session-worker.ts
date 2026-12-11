@@ -480,14 +480,11 @@ export class SessionWorker extends EventEmitter {
         return reply.code(400).send({ error: "file is required and must be a path string" });
       }
       const sessionId = process.env.SESSION_ID ?? "";
-      // `present` keeps an absolute path's spelling, so also match it unnormalized.
-      const resolvedPaths = new Set([path.resolve(this.workspaceDir, file)]);
-      if (path.isAbsolute(file)) resolvedPaths.add(file);
-      for (const resolvedPath of resolvedPaths) {
-        const presentId = derivePresentId(sessionId, resolvedPath);
-        this.presentRegistry.delete(presentId);
-        this.broadcastSSE({ type: "present_cleared", data: { sessionId, presentId } });
-      }
+      // Same derivation as submit, so one call can never remove a second entry.
+      const resolvedPath = path.isAbsolute(file) ? file : path.resolve(this.workspaceDir, file);
+      const presentId = derivePresentId(sessionId, resolvedPath);
+      this.presentRegistry.delete(presentId);
+      this.broadcastSSE({ type: "present_cleared", data: { sessionId, presentId } });
       return { status: "removed" };
     });
 

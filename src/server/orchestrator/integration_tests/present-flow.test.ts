@@ -318,6 +318,28 @@ describe("Integration: present tool pipeline (worker → SSE → runner WS)", ()
     expect((await fetchRaw(workerUrl, keep.presentId)).content).toBe("<p>keep</p>");
   });
 
+  it("removes only the entry whose id the given path derives, like present", async () => {
+    const plain = await submitPresent(workerUrl, { content: "<p>plain</p>", mimeType: "text/html", file: path.join(tmpDir, "same.html") });
+    const dotted = `${tmpDir}/./same.html`;
+    const res = await fetch(`${workerUrl}/agent-ops/present/submit`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ file: dotted }),
+    });
+    const dottedId = ((await res.json()) as { presentId: string }).presentId;
+    await waitFor(() => runner.presentations.length === 2, 3000, "both spellings presented");
+
+    await fetch(`${workerUrl}/agent-ops/present/remove`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ file: dotted }),
+    });
+    await waitFor(() => presentClearedMsgs().length === 1, 3000, "present_cleared");
+    await new Promise((r) => setTimeout(r, 100));
+    expect(presentClearedMsgs().map((m) => m.presentId)).toEqual([dottedId]);
+    expect(runner.presentations.map((p) => p.presentId)).toEqual([plain.presentId]);
+  });
+
   it("rejects a remove without a file", async () => {
     const res = await fetch(`${workerUrl}/agent-ops/present/remove`, {
       method: "POST",
