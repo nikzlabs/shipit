@@ -3,6 +3,7 @@ import { MarkdownSelectionComments } from "../MarkdownSelectionComments.js";
 import type { SelectionCommentData } from "../MarkdownSelectionComments.js";
 import { useFileReviewStore } from "../../stores/file-review-store.js";
 import { showUnsavedCommentToast } from "../../utils/unsaved-comment-toast.js";
+import { MarkdownDocumentPathProvider } from "../message-markdown.js";
 
 export function MarkdownReviewView({
   filePath,
@@ -85,17 +86,19 @@ export function MarkdownReviewView({
           </div>
         </div>
       )}
-      <MarkdownSelectionComments
-        content={content}
-        comments={comments}
-        onAddComment={handleAdd}
-        onEditComment={handleEdit}
-        onDeleteComment={handleDelete}
-        onComposingChange={handleComposingChange}
-        onUnsavedText={handleUnsavedText}
-        readOnly={readOnly}
-        shipitLinks={shipitLinks}
-      />
+      <MarkdownDocumentPathProvider value={filePath}>
+        <MarkdownSelectionComments
+          content={content}
+          comments={comments}
+          onAddComment={handleAdd}
+          onEditComment={handleEdit}
+          onDeleteComment={handleDelete}
+          onComposingChange={handleComposingChange}
+          onUnsavedText={handleUnsavedText}
+          readOnly={readOnly}
+          shipitLinks={shipitLinks}
+        />
+      </MarkdownDocumentPathProvider>
     </div>
   );
 }
