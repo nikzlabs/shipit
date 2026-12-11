@@ -42,6 +42,7 @@ export const MODEL_IDENTITIES = {
   gpt6sol: identity("gpt-6-sol", "gpt"),
   gpt6luna: identity("gpt-6-luna", "gpt"),
   gpt6astra: identity("gpt-6-astra", "gpt"),
+  gpt63astra: identity("gpt-6.3-astra", "gpt"),
 
   deepseekV4Flash: identity("deepseek-v4-flash", "deepseek"),
   // V4.1 Flash is a DISTINCT canonical model, not a spelling of V4 Flash — the

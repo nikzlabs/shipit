@@ -297,6 +297,30 @@ Claude Code and approved an age exception: 2.1.321 (published 2026-11-09) is
 pinned with a regenerated lockfile and an exception expiring 2026-11-23. Its
 binary names `claude-fable-5-2`. No live model response has been verified.
 
+**Catalogue maintenance (2026-12-11): GPT-6.3 Astra.** The user asked for
+GPT-6.3 Astra and a Codex update if needed. OpenAI's
+[model page](https://developers.openai.com/api/docs/models/gpt-6.3-astra), read
+on this date (the release day), gives `gpt-6.3-astra`, image input, a
+1,050,000-token context window, efforts `low` to `max`, and $8 input, $0.40
+cached input, $10 cache writes (30 minutes) and $40 output per million tokens.
+Above 272,000 input tokens the long-context rates apply to the whole request:
+$16, $0.80, $20 and $60, carried as `longPrompt`
+([docs/329-tiered-model-pricing](../329-tiered-model-pricing/plan.md)). Chat
+Completions is listed, but the row uses Responses only, like every GPT-6 row.
+It is added under both OpenAI billing modes, directly after GPT-6.1 Sol, which
+stays the default because Astra access depends on the plan. The initial window
+is the published one: no Codex build carries a 6.3 Astra entry, so there is no
+Codex-assigned window to copy, and Codex telemetry replaces it once reported.
+Both OpenCode ChatGPT-route filters accept the ID.
+
+No Codex update is needed for the ID. Neither the pinned 0.172.0 nor the
+newest 0.177.1 (published that morning) has `gpt-6.3-astra` in its bundled
+model list. Both start an app-server thread with it, unauthenticated, just as
+they do for listed IDs. Codex reads its live model list from OpenAI after
+login, so whether that list sets a minimum client version for the model is
+not known. No authenticated turn has been run. OpenRouter, Vercel and OpenCode
+Zen list the model the same day; no gateway row is added.
+
 **The rows themselves are written out in [`catalogue.md`](./catalogue.md)**, including the
 types. So this phase is transcription for what the repo already settles, research for each 🔍
 marker. **Two** shape questions stay open on purpose, both from the survey and neither

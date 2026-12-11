@@ -50,6 +50,9 @@ table — a phase is checked off when its PR has merged.
       OpenRouter, Vercel and OpenCode Zen, with published metadata
 - [x] Update Claude Code to 2.1.321 with the approved exact-version age exception
 
+- [x] Add GPT-6.3 Astra under both OpenAI billing modes with published metadata
+      and long-prompt pricing; validate the pinned Codex 0.172.0 with the new ID
+
 ## Phase 2 — Credentials and Settings
 
 - [x] `CredentialRoute` — credential storage keyed by `(service, billing mode)`
