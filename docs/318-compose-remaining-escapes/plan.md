@@ -390,9 +390,24 @@ do:
   version, the one the deployment checks below were run on, and a bump repeats
   those checks. The pin is `docker-compose-plugin=5.5.1-1~debian.12~bookworm`
   (`orchestrator-compose.test.ts` fails if the three files disagree).
-- **Isolation:** `--rm`, `--network none` (the CLI reaches the daemon through
-  the mounted socket), a read-only root filesystem with a tmpfs `/tmp`,
-  `no-new-privileges`, `--cap-drop ALL`, and `--pull never`.
+- **Isolation:** `--rm`, `--network none` for `config`, the file reads, and
+  `up` (the CLI reaches the daemon through the mounted socket), a read-only
+  root filesystem with a tmpfs `/tmp`, `no-new-privileges`, `--cap-drop ALL`,
+  and `--pull never`. `build` runs on Docker's default `bridge` network
+  instead: BuildKit's registry auth session runs in the client
+  (`session/auth/authprovider` `FetchToken`), so a base image that needs a
+  token — every Docker Hub pull, anonymous ones included — cannot be pulled with
+  no network. Only an image BuildKit already holds builds offline, which is why
+  `--network none` passed every check below. `bridge` adds no reach: it is the
+  network every `RUN` step of the same build already gets from the daemon
+  (docs/291-contained-builds plan, *What runs where today*), and builds are
+  outside the session's egress allowlist (docs/263-compose-service-egress
+  req 1, docs/319-api-reach-through-host req 10). The helper runs only the
+  Compose CLI, holds nothing the session does not already hold, and the
+  allowlist would gate only the token fetch while the daemon pulls the image
+  itself. Containing builds is docs/291-contained-builds. `up` needs no
+  network: Compose pulls service images through the daemon's API, and the
+  daemon fetches those tokens itself.
 - **User:** `config`, the file reads, and `build` run as the session identity
   (`identityForSession`), with the socket's group added for `build`. Anything a
   build writes into the workspace is owned as the agent's files are, which is
@@ -815,6 +830,10 @@ way; the one documented setup that did (the orchestrator run outside Docker, in
 - **Settings.** The registry login is copied to `<stateDir>/compose-registry-login`;
   `SHIPIT_SERVICE_ENV_HOST_DIR` supplies the service-env directory's
   Docker-host path when it is outside the workspace volume.
+- **The build's network.** The design gave `build` `--network none` too; it
+  failed every base image that needed a registry token, so `build` runs on
+  `bridge` (Mechanism 1, Isolation). A build failure that shows a dial or DNS
+  error gets a network note instead of the registry-login note.
 - **Containers started before this change** have no stop record; `stop` stops
   them model-free.
 
@@ -889,7 +908,7 @@ way; the one documented setup that did (the orchestrator run outside Docker, in
 ## What cannot be verified here
 
 No Docker in a session container. Unit tests cover the `docker run` arguments
-per command (mounts, no socket for `config`, `--network none`, user and group,
+per command (mounts, no socket for `config`, the network, user and group,
 label, cleanup on cancel), the ownership changes, resolved-model validation over
 recorded `config` output (a plain `./sub` stack passes and gets its volume
 declaration; the ops socket mount passes; an interpolated outside bind, a
@@ -922,8 +941,8 @@ passed:
   framing returns the file exactly. ShipIt's validator accepts the real output.
 - A symlinked `env_file`, project file, and build context that point outside
   the workspace are not found inside the helper.
-- `build` as the session user plus the socket group, with `--network none`,
-  builds; `up --no-build` as root from the snapshot and override starts the
+- `build` as the session user plus the socket group, on `bridge`,
+  builds a base image Docker does not yet hold; `up --no-build` as root from the snapshot and override starts the
   services with the right user, values, labels, mounts, and secret (readable
   by a non-root service).
 - `ps` and `logs` with only `-p` in an empty directory; `stop` with the start's
@@ -981,8 +1000,9 @@ These need a check on a deployment, listed in the PR test plan:
 - `ps`, `logs`, and `down` work with `-p <project>` and no model file
   (else the stack-wide-model fallback in Mechanism 1); `stop` with a start's
   snapshot and override runs the service's `pre_stop` hook.
-- The confined containers reach the daemon through the socket with
-  `--network none`, as the session identity plus the socket group; `up` pulls
+- The confined containers reach the daemon through the socket, `build` on
+  `bridge` and the others with `--network none`, as the session identity plus
+  the socket group; `up` pulls
   a private service image with the mounted client configuration.
 - A symlinked `env_file`, `extends` file, build context, and project file that
   point outside the workspace fail inside the container.

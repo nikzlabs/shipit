@@ -80,7 +80,7 @@ afterEach(() => {
 });
 
 describe("ConfinedCompose — every run is a confined throwaway container", () => {
-  it.each(["config", "read", "build", "up"] as const)("%s: --rm, no network, read-only root, no new privileges, labelled", async (command) => {
+  it.each(["config", "read", "build", "up"] as const)("%s: --rm, read-only root, no new privileges, labelled", async (command) => {
     const { calls, run } = recorder({ stdout: framed("services: {}\n", "") });
     const c = confined(run);
     if (command === "config") await c.config({ projectFile: "docker-compose.yml", services: [] });
@@ -93,7 +93,8 @@ describe("ConfinedCompose — every run is a confined throwaway container", () =
     expect(flag(args, "--name")).toEqual([containerName]);
     expect(containerName).toMatch(new RegExp(`^${COMPOSE_HELPER_LABEL}-${command}-0123456789ab-[0-9a-f]{8}$`));
     expect(flag(args, "--label")).toEqual([`${COMPOSE_HELPER_LABEL}=${SID}`, "shipit-stack=shipit"]);
-    expect(flag(args, "--network")).toEqual(["none"]);
+    // A build's client fetches registry tokens (BuildKit's auth session); nothing else needs a network.
+    expect(flag(args, "--network")).toEqual([command === "build" ? "bridge" : "none"]);
     expect(args).toContain("--read-only");
     expect(flag(args, "--tmpfs")[0]).toMatch(/^\/tmp:/);
     expect(flag(args, "--security-opt")).toEqual(["no-new-privileges"]);
@@ -397,6 +398,27 @@ describe("ConfinedCompose.build", () => {
 
   it("names the registry-login exception when a base image needs a login", async () => {
     const { run } = recorder({ code: 1, stderr: "failed to solve: pull access denied, repository does not exist or may require authorization" });
+    await expect(confined(run).build({ buildModel: "", services: [] }))
+      .rejects.toThrow(/Builds do not get ShipIt's registry login/);
+  });
+
+  it.each([
+    "dial udp 1.1.1.1:53: connect: network is unreachable",
+    "dial tcp: lookup auth.docker.io: no such host",
+    "dial tcp 34.226.69.105:443: i/o timeout",
+  ])("names a network failure, not the login, when a token fetch cannot connect: %s", async (cause) => {
+    const stderr = "failed to solve: failed to fetch anonymous token: Get \"https://auth.docker.io/token"
+      + `?scope=repository%3Alibrary%2Fnode%3Apull&service=registry.docker.io": ${cause}`;
+    const { run } = recorder({ code: 1, stderr });
+    const err = await confined(run).build({ buildModel: "", services: [] }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ComposeHelperError);
+    expect((err as Error).message).toMatch(/network failure/);
+    expect((err as Error).message).not.toMatch(/registry login \(only/);
+  });
+
+  it("adds no network note for a failure on the daemon's socket", async () => {
+    const stderr = "failed to fetch anonymous token: dial unix /var/run/docker.sock: connect: permission denied";
+    const { run } = recorder({ code: 1, stderr });
     await expect(confined(run).build({ buildModel: "", services: [] }))
       .rejects.toThrow(/Builds do not get ShipIt's registry login/);
   });

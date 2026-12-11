@@ -424,6 +424,8 @@ interface HelperSpec extends RunOptions {
   onOutput?: ComposeOutputSink;
   captureStdout?: boolean;
   maxStdoutBytes?: number;
+  /** Omitted is `none`. */
+  network?: "bridge";
 }
 
 export type ConfinedComposeApi = Pick<
@@ -557,6 +559,9 @@ export class ConfinedCompose {
       ...(gid !== null ? { groupAdd: gid } : {}),
       workdir: this.workspaceDir,
       mounts: [...this.projectMounts(false), this.socketMount()],
+      // BuildKit fetches registry tokens in the client. `bridge` is the network every RUN step of
+      // this build already gets from the daemon (docs/318-compose-remaining-escapes plan, Isolation).
+      network: "bridge",
       env: {
         ...this.socketEnv(),
         // Build tooling keeps its state here; it goes with the container.
@@ -666,7 +671,7 @@ export class ConfinedCompose {
       "run", "--rm", "--name", containerName,
       ...Object.entries(labels).flatMap(([k, v]) => ["--label", `${k}=${v}`]),
       "--pull", "never",
-      "--network", "none",
+      "--network", spec.network ?? "none",
       "--read-only", "--tmpfs", HELPER_TMPFS,
       "--security-opt", "no-new-privileges",
       "--cap-drop", "ALL",
@@ -721,7 +726,11 @@ export class ConfinedCompose {
       text += "\n\nCompose runs in a container that holds only this session's workspace, so every file "
         + "the project names, and every symlink it follows, must point inside the workspace.";
     }
-    if (notes.registryNote && REGISTRY_AUTH_FAILURE.test(stderr)) {
+    if (notes.registryNote && NETWORK_FAILURE.test(stderr)) {
+      text += "\n\nThe build hit a network failure (a DNS lookup or a connection did not get through), "
+        + "so a registry login would not fix it. Check the host name in the error, and that the Docker "
+        + "host can reach it. Builds are not covered by this session's network allowlist.";
+    } else if (notes.registryNote && REGISTRY_AUTH_FAILURE.test(stderr)) {
       text += "\n\nBuilds do not get ShipIt's registry login (only the service images `up` pulls do), "
         + "so a base image that needs it cannot be pulled here. Use a base image the build can pull "
         + "without a login, or publish the image and name it with `image:` instead.";
@@ -791,6 +800,10 @@ const REBUILD_HELPER_IMAGE = "Rebuild ShipIt's images with the deployment's buil
 
 const REGISTRY_AUTH_FAILURE =
   /\b(?:unauthorized|authentication required|pull access denied|no basic auth credentials|failed to authorize|failed to fetch (?:oauth|anonymous) token)\b|denied: requested access/i;
+
+// Go's dial and resolver errors; a dial on the daemon's unix socket is not one.
+const NETWORK_FAILURE =
+  /\bdial (?:tcp|udp)\b|\bnetwork is unreachable\b|\bno such host\b|\bi\/o timeout\b|\btemporary failure in name resolution\b|\bserver misbehaving\b/i;
 
 /** Service names after `--`, so a name cannot be read as an option. */
 function positional(services: readonly string[]): string[] {
