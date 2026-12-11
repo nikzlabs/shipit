@@ -44,6 +44,9 @@ export function MarkdownSelectionComments({
 }: MarkdownSelectionCommentsProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [pendingSelection, setPendingSelection] = useState<PendingSelection | null>(null);
+  // Keyed to the selection they belong to, so a late result never touches a newer comment box.
+  const [addingFor, setAddingFor] = useState<PendingSelection | null>(null);
+  const [addError, setAddError] = useState<{ for: PendingSelection; message: string } | null>(null);
   // More than one comment card can be edited at once.
   const [editingIds, setEditingIds] = useState<ReadonlySet<string>>(() => new Set());
 
@@ -94,21 +97,39 @@ export function MarkdownSelectionComments({
   const pendingInput = pendingSelection ? (
     <CommentInput
       quotedText={pendingSelection.quotedText}
+      submitting={addingFor === pendingSelection}
+      error={addError?.for === pendingSelection ? addError.message : null}
       onSubmit={(text) => {
-        const blockIndex = pendingSelection.blockIndex;
+        const selection = pendingSelection;
+        // Close only once the comment is saved, so a failed add never loses the typed text.
+        const finish = (comment: AddCommentResult) => {
+          if (comment?.id) {
+            registerLocalAnchor(comment.id, selection.blockIndex);
+            setPendingSelection((current) => (current === selection ? null : current));
+          } else {
+            setAddError({ for: selection, message: "Couldn't save this comment. Your text is kept; press Add to try again." });
+          }
+        };
+        setAddError(null);
         const result = onAddComment(
-          pendingSelection.quotedText,
-          pendingSelection.contextBefore,
-          pendingSelection.contextAfter,
+          selection.quotedText,
+          selection.contextBefore,
+          selection.contextAfter,
           text,
         );
-        void (async () => {
-          const comment = await result;
-          if (comment?.id) {
-            registerLocalAnchor(comment.id, blockIndex);
-          }
-        })();
-        setPendingSelection(null);
+        if (result instanceof Promise) {
+          setAddingFor(selection);
+          void (async () => {
+            let comment: AddCommentResult = null;
+            try {
+              comment = await result;
+            } catch { /* a failed add */ }
+            setAddingFor((current) => (current === selection ? null : current));
+            finish(comment);
+          })();
+        } else {
+          finish(result);
+        }
       }}
       onCancel={() => setPendingSelection(null)}
     />

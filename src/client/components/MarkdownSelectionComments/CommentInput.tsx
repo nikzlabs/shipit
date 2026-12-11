@@ -15,11 +15,15 @@ export function CommentInput({
   onCancel,
   initialText,
   quotedText,
+  submitting = false,
+  error,
 }: {
   onSubmit: (text: string) => void;
   onCancel: () => void;
   initialText?: string;
   quotedText?: string;
+  submitting?: boolean;
+  error?: string | null;
 }) {
   const [text, setText] = useState(initialText ?? "");
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -85,10 +89,10 @@ export function CommentInput({
     (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
         e.preventDefault();
-        if (text.trim()) onSubmit(text.trim());
+        if (text.trim() && !submitting) onSubmit(text.trim());
       }
     },
-    [text, onSubmit],
+    [text, onSubmit, submitting],
   );
 
   return (
@@ -105,7 +109,13 @@ export function CommentInput({
         value={text}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={handleKeyDown}
+        readOnly={submitting}
       />
+      {error && (
+        <p role="alert" className="mt-1 text-xs text-(--color-error)">
+          {error}
+        </p>
+      )}
       <div className="flex items-center justify-between gap-2 mt-2">
         <div className="flex items-center">
           {voiceInputEnabled && (
@@ -127,8 +137,8 @@ export function CommentInput({
           <Button
             variant="primary"
             size="md"
-            onClick={() => { if (text.trim()) onSubmit(text.trim()); }}
-            disabled={!text.trim()}
+            onClick={() => { if (text.trim() && !submitting) onSubmit(text.trim()); }}
+            disabled={!text.trim() || submitting}
           >
             Add
           </Button>

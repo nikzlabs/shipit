@@ -1,6 +1,6 @@
 
 
-import { create } from "zustand";
+import { create, type StoreApi } from "zustand";
 import type { FileReview, ReviewComment } from "../../server/shared/types.js";
 
 function makeKey(sessionId: string, filePath: string): string {
@@ -105,6 +105,60 @@ interface FileReviewState {
   isComposing: (sessionId: string, filePath: string) => boolean;
 }
 
+type SetState = StoreApi<FileReviewState>["setState"];
+type GetState = StoreApi<FileReviewState>["getState"];
+
+// The same request load() uses: returns the existing draft or creates one.
+async function ensureDraft(set: SetState, sessionId: string, filePath: string): Promise<FileReview> {
+  const draft = await request<FileReview>(
+    "POST",
+    `/api/sessions/${sessionId}/file-reviews/draft`,
+    { filePath },
+  );
+  set((s) => ({ draftByKey: { ...s.draftByKey, [makeKey(sessionId, filePath)]: draft } }));
+  return draft;
+}
+
+// Another view of the file can discard the shared draft while this one is still commenting,
+// so a missing or deleted (404) draft is recreated and the add retried once.
+async function addComment(
+  set: SetState,
+  get: GetState,
+  sessionId: string,
+  filePath: string,
+  body: Record<string, unknown>,
+): Promise<ReviewComment | null> {
+  const key = makeKey(sessionId, filePath);
+  const post = (draftId: string) => request<ReviewComment>(
+    "POST",
+    `/api/sessions/${sessionId}/file-reviews/${draftId}/comments`,
+    body,
+  );
+  try {
+    let draft = get().draftByKey[key] ?? await ensureDraft(set, sessionId, filePath);
+    let comment: ReviewComment;
+    try {
+      comment = await post(draft.id);
+    } catch (err) {
+      if (!(err instanceof FileReviewApiError) || err.status !== 404) throw err;
+      draft = await ensureDraft(set, sessionId, filePath);
+      comment = await post(draft.id);
+    }
+    const posted = draft;
+    set((s) => {
+      const current = s.draftByKey[key];
+      // A newer draft (this one was sent meanwhile) stays as it is.
+      if (current && current.id !== posted.id) return s;
+      const base = current ?? posted;
+      return { draftByKey: { ...s.draftByKey, [key]: { ...base, comments: [...base.comments, comment] } } };
+    });
+    return comment;
+  } catch (err) {
+    console.error("[file-review-store] add comment failed:", err);
+    return null;
+  }
+}
+
 export const useFileReviewStore = create<FileReviewState>((set, get) => ({
   draftByKey: {},
   historyByKey: {},
@@ -123,15 +177,15 @@ export const useFileReviewStore = create<FileReviewState>((set, get) => ({
     set((s) => ({ loadingByKey: { ...s.loadingByKey, [key]: true } }));
     try {
 
+      const list = await request<{ reviews: FileReview[] }>(
+        "GET",
+        `/api/sessions/${sessionId}/file-reviews?filePath=${encodeURIComponent(filePath)}`,
+      );
+      // Fetched last and published at once: an add finishing meanwhile must not be overwritten by an older copy.
       const draft = await request<FileReview>(
         "POST",
         `/api/sessions/${sessionId}/file-reviews/draft`,
         { filePath },
-      );
-
-      const list = await request<{ reviews: FileReview[] }>(
-        "GET",
-        `/api/sessions/${sessionId}/file-reviews?filePath=${encodeURIComponent(filePath)}`,
       );
       const history = list.reviews.filter((r) => r.status === "sent");
       set((s) => ({
@@ -147,51 +201,11 @@ export const useFileReviewStore = create<FileReviewState>((set, get) => ({
     }
   },
 
-  addLineComment: async (sessionId, filePath, line, text) => {
-    const key = makeKey(sessionId, filePath);
-    const draft = get().draftByKey[key];
-    if (!draft) return null;
-    try {
-      const comment = await request<ReviewComment>(
-        "POST",
-        `/api/sessions/${sessionId}/file-reviews/${draft.id}/comments`,
-        { kind: "line", line, text },
-      );
-      set((s) => ({
-        draftByKey: {
-          ...s.draftByKey,
-          [key]: { ...draft, comments: [...draft.comments, comment] },
-        },
-      }));
-      return comment;
-    } catch (err) {
-      console.error("[file-review-store] addLineComment failed:", err);
-      return null;
-    }
-  },
+  addLineComment: (sessionId, filePath, line, text) =>
+    addComment(set, get, sessionId, filePath, { kind: "line", line, text }),
 
-  addSelectionComment: async (sessionId, filePath, quotedText, contextBefore, contextAfter, text) => {
-    const key = makeKey(sessionId, filePath);
-    const draft = get().draftByKey[key];
-    if (!draft) return null;
-    try {
-      const comment = await request<ReviewComment>(
-        "POST",
-        `/api/sessions/${sessionId}/file-reviews/${draft.id}/comments`,
-        { kind: "selection", quotedText, contextBefore, contextAfter, text },
-      );
-      set((s) => ({
-        draftByKey: {
-          ...s.draftByKey,
-          [key]: { ...draft, comments: [...draft.comments, comment] },
-        },
-      }));
-      return comment;
-    } catch (err) {
-      console.error("[file-review-store] addSelectionComment failed:", err);
-      return null;
-    }
-  },
+  addSelectionComment: (sessionId, filePath, quotedText, contextBefore, contextAfter, text) =>
+    addComment(set, get, sessionId, filePath, { kind: "selection", quotedText, contextBefore, contextAfter, text }),
 
   editComment: async (sessionId, filePath, commentId, text) => {
     const key = makeKey(sessionId, filePath);
@@ -203,15 +217,17 @@ export const useFileReviewStore = create<FileReviewState>((set, get) => ({
         `/api/sessions/${sessionId}/file-reviews/${draft.id}/comments/${commentId}`,
         { text },
       );
-      set((s) => ({
-        draftByKey: {
-          ...s.draftByKey,
-          [key]: {
-            ...draft,
-            comments: draft.comments.map((c) => (c.id === commentId ? { ...c, text } : c)),
+      // Apply to the current copy: another view may have added a comment meanwhile.
+      set((s) => {
+        const current = s.draftByKey[key];
+        if (current?.id !== draft.id) return s;
+        return {
+          draftByKey: {
+            ...s.draftByKey,
+            [key]: { ...current, comments: current.comments.map((c) => (c.id === commentId ? { ...c, text } : c)) },
           },
-        },
-      }));
+        };
+      });
     } catch (err) {
       console.error("[file-review-store] editComment failed:", err);
     }
@@ -226,15 +242,16 @@ export const useFileReviewStore = create<FileReviewState>((set, get) => ({
         "DELETE",
         `/api/sessions/${sessionId}/file-reviews/${draft.id}/comments/${commentId}`,
       );
-      set((s) => ({
-        draftByKey: {
-          ...s.draftByKey,
-          [key]: {
-            ...draft,
-            comments: draft.comments.filter((c) => c.id !== commentId),
+      set((s) => {
+        const current = s.draftByKey[key];
+        if (current?.id !== draft.id) return s;
+        return {
+          draftByKey: {
+            ...s.draftByKey,
+            [key]: { ...current, comments: current.comments.filter((c) => c.id !== commentId) },
           },
-        },
-      }));
+        };
+      });
     } catch (err) {
       console.error("[file-review-store] deleteComment failed:", err);
     }
@@ -251,7 +268,8 @@ export const useFileReviewStore = create<FileReviewState>((set, get) => ({
         { note: note?.trim() ?? "" },
       );
       set((s) => ({
-        draftByKey: { ...s.draftByKey, [key]: null },
+        // Another view may already hold a newer draft for this file.
+        draftByKey: s.draftByKey[key]?.id === draft.id ? { ...s.draftByKey, [key]: null } : s.draftByKey,
         historyByKey: {
           ...s.historyByKey,
           [key]: [review, ...(s.historyByKey[key] ?? [])],
@@ -273,8 +291,16 @@ export const useFileReviewStore = create<FileReviewState>((set, get) => ({
         "DELETE",
         `/api/sessions/${sessionId}/file-reviews/${draft.id}`,
       );
-    } catch { /* swallow — best-effort tidy-up */ }
-    set((s) => ({ draftByKey: { ...s.draftByKey, [key]: null } }));
+    } catch (err) {
+      // 409: another view added comments since this copy was loaded.
+      if (err instanceof FileReviewApiError && err.status === 409) {
+        await get().load(sessionId, filePath);
+      }
+      // On any failure the draft may still exist, possibly with comments: keep the local copy.
+      return;
+    }
+    // Another view may have recreated the draft meanwhile; clear only the one deleted.
+    set((s) => (s.draftByKey[key]?.id === draft.id ? { draftByKey: { ...s.draftByKey, [key]: null } } : s));
   },
 
   getDraft: (sessionId, filePath) => {

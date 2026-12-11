@@ -220,6 +220,10 @@ export function deleteDraftReview(reviewStore: FileReviewStore, reviewId: string
   if (review.status !== "draft") {
     throw new ServiceError(400, "Cannot delete a sent review");
   }
+  // The client discards a draft it believes is empty; its copy can be stale (another tab added comments).
+  if (review.comments.length > 0) {
+    throw new ServiceError(409, "Cannot delete a draft that has comments");
+  }
   reviewStore.deleteDraft(reviewId);
 }
 
@@ -337,10 +341,12 @@ export async function sendReview(
   }
 
   const content = (await readFileSafe(workspaceDir, review.filePath)) ?? "";
+  // Re-read after the await: a comment added meanwhile must be in the prompt, not only in the sent review.
+  const current = reviewStore.getReview(reviewId) ?? review;
   const prompt = buildReviewPrompt(
-    review.filePath,
-    review.fileType,
-    review.comments,
+    current.filePath,
+    current.fileType,
+    current.comments,
     content,
     note,
   );

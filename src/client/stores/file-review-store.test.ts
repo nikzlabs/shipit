@@ -2,6 +2,10 @@ import { describe, it, expect, beforeEach, vi, afterEach } from "vitest";
 import { useFileReviewStore } from "./file-review-store.js";
 import type { FileReview, ReviewComment } from "../../server/shared/types.js";
 
+class HttpStatus {
+  constructor(public status: number, public body: unknown = { error: "fake" }) {}
+}
+
 interface FakeRoute {
   matches: (method: string, url: string) => boolean;
   respond: (body: unknown) => unknown;
@@ -35,6 +39,9 @@ class FakeFetch {
         );
       }
       const response = route.respond(body);
+      if (response instanceof HttpStatus) {
+        return Promise.resolve(new Response(JSON.stringify(response.body), { status: response.status }));
+      }
       return Promise.resolve(new Response(JSON.stringify(response), { status: 200 }));
     }) as typeof fetch;
   }
@@ -243,6 +250,179 @@ describe("file-review-store", () => {
     await useFileReviewStore.getState().discardEmptyDraft("s1", "plan.md");
     expect(fake.calls.find((c) => c.method === "DELETE")).toBeUndefined();
     expect(useFileReviewStore.getState().getDraft("s1", "plan.md")?.id).toBe("d10");
+  });
+
+  it("addSelectionComment() creates a draft when there is none, then saves the comment", async () => {
+    const fake = new FakeFetch();
+    fake.on("POST", "/api/sessions/s1/file-reviews/draft", () => makeDraft({ id: "d11" }));
+    fake.on("POST", "/api/sessions/s1/file-reviews/d11/comments", () => selectionComment("c1", "hello"));
+    fake.install();
+
+    const comment = await useFileReviewStore.getState().addSelectionComment(
+      "s1", "plan.md", "anchored text", "", "", "hello",
+    );
+    expect(comment?.id).toBe("c1");
+    expect(useFileReviewStore.getState().getDraft("s1", "plan.md")?.id).toBe("d11");
+    expect(useFileReviewStore.getState().getDraft("s1", "plan.md")?.comments.map((c) => c.id)).toEqual(["c1"]);
+  });
+
+  it("addLineComment() recreates a draft deleted on the server (404) and retries once", async () => {
+    const drafts = [makeDraft({ id: "d-old", fileType: "code" }), makeDraft({ id: "d-new", fileType: "code" })];
+    const fake = new FakeFetch();
+    fake.on("POST", "/api/sessions/s1/file-reviews/draft", () => drafts.shift());
+    fake.on("GET", /file-reviews\?filePath/, () => ({ reviews: [] }));
+    fake.on("POST", "/api/sessions/s1/file-reviews/d-old/comments", () => new HttpStatus(404));
+    fake.on("POST", "/api/sessions/s1/file-reviews/d-new/comments", () => lineComment("c1", 5, "fix"));
+    fake.install();
+
+    await useFileReviewStore.getState().load("s1", "src/foo.ts");
+    const comment = await useFileReviewStore.getState().addLineComment("s1", "src/foo.ts", 5, "fix");
+    expect(comment?.id).toBe("c1");
+    const draft = useFileReviewStore.getState().getDraft("s1", "src/foo.ts");
+    expect(draft?.id).toBe("d-new");
+    expect(draft?.comments.map((c) => c.id)).toEqual(["c1"]);
+  });
+
+  it("addLineComment() returns null without retrying on a non-404 failure", async () => {
+    const fake = new FakeFetch();
+    fake.on("POST", "/api/sessions/s1/file-reviews/draft", () => makeDraft({ id: "d12", fileType: "code" }));
+    fake.on("GET", /file-reviews\?filePath/, () => ({ reviews: [] }));
+    fake.on("POST", "/api/sessions/s1/file-reviews/d12/comments", () => new HttpStatus(500));
+    fake.install();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await useFileReviewStore.getState().load("s1", "src/foo.ts");
+    const comment = await useFileReviewStore.getState().addLineComment("s1", "src/foo.ts", 5, "fix");
+    expect(comment).toBeNull();
+    expect(fake.calls.filter((c) => c.url.endsWith("/comments"))).toHaveLength(1);
+  });
+
+  it("discardEmptyDraft() reloads the draft on 409 instead of clearing it", async () => {
+    const loads = [makeDraft({ id: "d13" }), makeDraft({ id: "d13", comments: [selectionComment("c1")] })];
+    const fake = new FakeFetch();
+    fake.on("POST", "/api/sessions/s1/file-reviews/draft", () => loads.shift());
+    fake.on("GET", /file-reviews\?filePath/, () => ({ reviews: [] }));
+    fake.on("DELETE", "/api/sessions/s1/file-reviews/d13", () => new HttpStatus(409));
+    fake.install();
+
+    await useFileReviewStore.getState().load("s1", "plan.md");
+    await useFileReviewStore.getState().discardEmptyDraft("s1", "plan.md");
+    const draft = useFileReviewStore.getState().getDraft("s1", "plan.md");
+    expect(draft?.id).toBe("d13");
+    expect(draft?.comments.map((c) => c.id)).toEqual(["c1"]);
+  });
+
+  it("sendDraft() keeps a newer draft another view created while sending", async () => {
+    const draft = makeDraft({ id: "d18", comments: [selectionComment("c1")] });
+    const fake = new FakeFetch();
+    fake.on("POST", "/api/sessions/s1/file-reviews/draft", () => draft);
+    fake.on("GET", /file-reviews\?filePath/, () => ({ reviews: [] }));
+    fake.on("POST", "/api/sessions/s1/file-reviews/d18/send", () => {
+      useFileReviewStore.setState((s) => ({
+        draftByKey: { ...s.draftByKey, "s1::plan.md": makeDraft({ id: "d19", comments: [selectionComment("c2")] }) },
+      }));
+      return { prompt: "p", review: { ...draft, status: "sent" } };
+    });
+    fake.install();
+
+    await useFileReviewStore.getState().load("s1", "plan.md");
+    await useFileReviewStore.getState().sendDraft("s1", "plan.md");
+    expect(useFileReviewStore.getState().getDraft("s1", "plan.md")?.id).toBe("d19");
+  });
+
+  it("editComment() keeps a comment another view added while the edit was in flight", async () => {
+    const draft = makeDraft({ id: "d20", comments: [selectionComment("c1", "old")] });
+    const fake = new FakeFetch();
+    fake.on("POST", "/api/sessions/s1/file-reviews/draft", () => draft);
+    fake.on("GET", /file-reviews\?filePath/, () => ({ reviews: [] }));
+    fake.on("PATCH", "/api/sessions/s1/file-reviews/d20/comments/c1", () => {
+      useFileReviewStore.setState((s) => ({
+        draftByKey: { ...s.draftByKey, "s1::plan.md": { ...draft, comments: [...draft.comments, selectionComment("c2")] } },
+      }));
+      return { ok: true };
+    });
+    fake.install();
+
+    await useFileReviewStore.getState().load("s1", "plan.md");
+    await useFileReviewStore.getState().editComment("s1", "plan.md", "c1", "new");
+    const comments = useFileReviewStore.getState().getDraft("s1", "plan.md")?.comments ?? [];
+    expect(comments.map((c) => [c.id, c.text])).toEqual([["c1", "new"], ["c2", "x"]]);
+  });
+
+  it("deleteComment() keeps a comment another view added while the delete was in flight", async () => {
+    const draft = makeDraft({ id: "d21", comments: [selectionComment("c1")] });
+    const fake = new FakeFetch();
+    fake.on("POST", "/api/sessions/s1/file-reviews/draft", () => draft);
+    fake.on("GET", /file-reviews\?filePath/, () => ({ reviews: [] }));
+    fake.on("DELETE", "/api/sessions/s1/file-reviews/d21/comments/c1", () => {
+      useFileReviewStore.setState((s) => ({
+        draftByKey: { ...s.draftByKey, "s1::plan.md": { ...draft, comments: [...draft.comments, selectionComment("c2")] } },
+      }));
+      return { ok: true };
+    });
+    fake.install();
+
+    await useFileReviewStore.getState().load("s1", "plan.md");
+    await useFileReviewStore.getState().deleteComment("s1", "plan.md", "c1");
+    expect(useFileReviewStore.getState().getDraft("s1", "plan.md")?.comments.map((c) => c.id)).toEqual(["c2"]);
+  });
+
+  it("addSelectionComment() leaves a newer draft alone when its response arrives late", async () => {
+    const fake = new FakeFetch();
+    fake.on("POST", "/api/sessions/s1/file-reviews/draft", () => makeDraft({ id: "d22" }));
+    fake.on("GET", /file-reviews\?filePath/, () => ({ reviews: [] }));
+    fake.on("POST", "/api/sessions/s1/file-reviews/d22/comments", () => {
+      useFileReviewStore.setState((s) => ({
+        draftByKey: { ...s.draftByKey, "s1::plan.md": makeDraft({ id: "d23", comments: [selectionComment("c9")] }) },
+      }));
+      return selectionComment("c1");
+    });
+    fake.install();
+
+    await useFileReviewStore.getState().load("s1", "plan.md");
+    await useFileReviewStore.getState().addSelectionComment("s1", "plan.md", "anchored text", "", "", "x");
+    const draft = useFileReviewStore.getState().getDraft("s1", "plan.md");
+    expect(draft?.id).toBe("d23");
+    expect(draft?.comments.map((c) => c.id)).toEqual(["c9"]);
+  });
+
+  it("discardEmptyDraft() keeps the local draft when the delete fails", async () => {
+    const fake = new FakeFetch();
+    fake.on("POST", "/api/sessions/s1/file-reviews/draft", () => makeDraft({ id: "d16" }));
+    fake.on("GET", /file-reviews\?filePath/, () => ({ reviews: [] }));
+    fake.on("DELETE", "/api/sessions/s1/file-reviews/d16", () => new HttpStatus(500));
+    fake.install();
+
+    await useFileReviewStore.getState().load("s1", "plan.md");
+    await useFileReviewStore.getState().discardEmptyDraft("s1", "plan.md");
+    expect(useFileReviewStore.getState().getDraft("s1", "plan.md")?.id).toBe("d16");
+  });
+
+  it("load() publishes the draft fetched after history, so it is the newest copy", async () => {
+    const fake = new FakeFetch();
+    fake.on("GET", /file-reviews\?filePath/, () => ({ reviews: [] }));
+    fake.on("POST", "/api/sessions/s1/file-reviews/draft", () => makeDraft({ id: "d17" }));
+    fake.install();
+
+    await useFileReviewStore.getState().load("s1", "plan.md");
+    expect(fake.calls.map((c) => c.method)).toEqual(["GET", "POST"]);
+  });
+
+  it("discardEmptyDraft() keeps a draft another view created while the delete was in flight", async () => {
+    const fake = new FakeFetch();
+    fake.on("POST", "/api/sessions/s1/file-reviews/draft", () => makeDraft({ id: "d14" }));
+    fake.on("GET", /file-reviews\?filePath/, () => ({ reviews: [] }));
+    fake.on("DELETE", "/api/sessions/s1/file-reviews/d14", () => {
+      useFileReviewStore.setState((s) => ({
+        draftByKey: { ...s.draftByKey, "s1::plan.md": makeDraft({ id: "d15", comments: [selectionComment("c1")] }) },
+      }));
+      return { ok: true };
+    });
+    fake.install();
+
+    await useFileReviewStore.getState().load("s1", "plan.md");
+    await useFileReviewStore.getState().discardEmptyDraft("s1", "plan.md");
+    expect(useFileReviewStore.getState().getDraft("s1", "plan.md")?.id).toBe("d15");
   });
 
   it("isolates state between (session, file) pairs", async () => {
