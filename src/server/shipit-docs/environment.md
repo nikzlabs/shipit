@@ -66,13 +66,17 @@ What this means in practice:
 | `/workspace` | Project root. This is the git repo. Your working directory. |
 | `/persist` | **Persistent, non-git scratch.** Writable; survives container restarts and checkout reclaim, but is never committed. Put files here that the user should still see tomorrow without polluting the repo (e.g. presented artifacts you don't want tracked). It is kept while the session is in use. After the session is archived or finished, ShipIt deletes it when a retention period ends — see [What survives what](#what-survives-what). A Compose service can mount it too: the `persist` volume in [compose.md](compose.md). |
 | `/uploads` | User-uploaded files (outside git, never committed). **Read-only** — read attachments here, but copy elsewhere to modify. It has the same retention period as `/persist`. |
-| `/credentials` | OAuth tokens (managed by ShipIt). Holds **only the credentials for this session's agent** — a Claude session sees `~/.claude` but not `~/.codex`, `~/.local/share/opencode`, `~/.local/share/opencode2` or `~/.grok`, and vice versa. The agent is pinned on the first message and can't be changed afterward. Symlinked into your home (`~/.claude`, `~/.claude.json`, `~/.codex`, `~/.grok` → `/credentials/...`). Claude's credential and settings files here are write-protected (see below). |
+| `/credentials` | OAuth tokens (managed by ShipIt). Holds **only the credentials for this session's agent** — a Claude session sees `~/.claude` but not `~/.codex`, `~/.local/share/opencode`, `~/.local/share/opencode2` or `~/.grok`, and vice versa. An OpenCode 2 session on a Claude subscription also holds `~/.claude`, because OpenCode 2 runs `claude`. The agent is pinned on the first message and can't be changed afterward. Symlinked into your home (`~/.claude`, `~/.claude.json`, `~/.codex`, `~/.grok` → `/credentials/...`). Claude's credential and settings files here are write-protected (see below). |
 | `/dep-cache` | Shared download cache across sessions for the same repo: yarn's cache and npm's *package content*. See [The npm cache is split](#the-npm-cache-is-split). Also the place for a lock between those sessions — see [A lock shared by the repo's sessions](#a-lock-shared-by-the-repos-sessions). |
 | `/workspace/.pnpm-store` | **This session's own pnpm store.** Not shared with any other session — see [The pnpm store is yours alone](#the-pnpm-store-is-yours-alone). |
 | `/session-state/npm-cache` | **`npm_config_cache` points here** — your session's own npm cache. Private to this session. |
 | `/session-state/playwright-browsers` | **`PLAYWRIGHT_BROWSERS_PATH` points here** — browser builds for the project's Playwright. Private to this session, writable, and kept across container restarts. See [Playwright](#playwright). |
 | `/opt/playwright-browsers` | The image's browser builds. **Read-only.** |
 | `/home/shipit` | Your home directory. Agent credentials (via symlink), npm global prefix, and caches live here. |
+
+The user can attach files and images to a message; the contents appear in your
+prompt, and the files are in `/uploads`. For an ad-hoc install, run the command in
+bash; list a dependency the project needs in `agent.install`.
 
 ### The npm cache is split
 
@@ -251,6 +255,7 @@ This section is about the Claude agent. The other harnesses were not measured.
   - **ChatGPT subscription** (preferred). The user signs in with `Sign in with ChatGPT` in the UI; the credentials are written to `~/.codex/auth.json` (a symlink onto the credentials volume). Bills against their ChatGPT plan / Codex credits.
   - **OpenCode with ChatGPT** reuses the same connected OpenAI account and quota. The image keeps the Codex CLI as a login and renewal dependency even when only the OpenCode harness is selected. This does not add Codex to the session picker. It gives OpenCode only an access token, account identity, and expiry; Codex's account machinery owns renewal. Managed OpenCode runs use a private XDG data root under `HOME/.local/share/opencode/shipit-data`. Terminal OpenCode logins do not configure this route. Use ShipIt's account settings and model selection; do not copy auth files. Existing conversation state is migrated automatically.
   - **OpenCode 2 with ChatGPT** uses the same connected account the same way. OpenCode 2 keeps everything under its own root, `HOME/.local/share/opencode2` — data in `shipit-data`, state in `shipit-state`, config in `shipit-config` — and never reads OpenCode 1's. Each turn ShipIt starts a private `opencode2 serve` and imports the access token into its database. A bare `opencode2` in the terminal uses the CLI's default root, which is OpenCode 1's, and migrates it: do not run it for the user's work.
+  - **OpenCode 2 with a Claude subscription** uses the connected Anthropic account. ShipIt puts that account's Claude Code login in the session (`~/.claude`, exactly as for a Claude Code session, refreshed and written back the same way), and OpenCode 2's built-in `claude-agent` provider runs the session's own `claude` CLI through Anthropic's Agent SDK. The image keeps Claude Code as a dependency whenever OpenCode 2 is installed, without adding it to the session picker. Only the login reaches OpenCode 2 — a pasted `ANTHROPIC_AUTH_TOKEN` stays Claude Code's. OpenCode 1 has no such provider and does not offer the Claude subscription.
   - **`OPENAI_API_KEY` env var**. Bills against their OpenAI Platform account. ShipIt only injects this into the agent process when no ChatGPT login is present — when both are configured, the env var is stripped so the user isn't double-billed.
 - **Playwright** — the built-in browser behind your browser tools, and the Chromium builds of the current stable Playwright release for a project's own tests. See [Playwright](#playwright) below.
 - **Android build toolchain** — JDK 17 (`JAVA_HOME=/opt/java`), the Android SDK (`ANDROID_SDK_ROOT=/opt/android-sdk` — `sdkmanager`, `adb`, platforms 34/35, build-tools), and Gradle 8.7. Always present, so any Android/Gradle repo builds, lints, and runs JVM/snapshot tests with no per-repo setup (no `shipit.yaml` Android fields). See [android.md](android.md).
@@ -689,6 +694,22 @@ no durability guarantee and belong in `docker-compose.yml`.
   moment, and 24 hours idle takes it regardless. **Do not rely on any of it** —
   the cushion is incidental, not a guarantee.
 
+### Waiting for work you started
+
+Wait on something that ends when the work ends:
+
+- A command your harness runs in the background and reports when it exits needs
+  no wait, unless ShipIt tells you that this turn's process exits when your
+  message ends.
+- Otherwise wait in the same command on its process ID:
+  `job & pid=$!; while kill -0 "$pid" 2>/dev/null; do sleep 5; done`.
+- Or wait on a file that the work writes when it is done.
+- For a consult, use `shipit agent result <RUN-ID> --wait` ([agent.md](agent.md)).
+
+Never test with `pgrep -f`, `pkill -f` or `ps | grep` for text that is also in
+your own command: the shell that runs it holds the same text, so the test always
+matches itself and the wait never ends.
+
 ### What survives what
 
 `/persist` is the session's `scratch` directory on the host. A Compose service
@@ -751,7 +772,10 @@ shipit session restart --note "check that node -v prints 22, then run the tests"
 
 That records the request; ShipIt restarts the agent container **after your
 turn ends**, so the turn that asked is not cut off. The preview services keep
-running. ShipIt then starts a new turn on the new container with your note, so
+running — unless the session's network mode changed since they started, or the
+new container rebuilt the dependency overlay. Then ShipIt stops or removes them
+and starts again the ones that were running, manual ones included; the Logs tab
+says so. ShipIt then starts a new turn on the new container with your note, so
 write in it what to check or do next. A message the user sent during the
 restart runs first, and your note's turn comes after it. Say in your reply what you restart and
 why. See [sessions.md](sessions.md) → `shipit session restart`.

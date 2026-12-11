@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { minimatch } from "minimatch";
+import { CLAUDE_CODE_MODE_SETTINGS_PATH } from "../../shared/claude-managed-settings.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SETTINGS_PATH = path.resolve(
@@ -209,5 +210,21 @@ describe("managed-settings.json", () => {
     expect(settings.includeCoAuthoredBy).toBe(false);
     expect(settings.hooks).toHaveProperty("PreToolUse");
     expect(settings.hooks).toHaveProperty("Stop");
+  });
+});
+
+describe("managed-settings-code-mode.json (docs/341-code-mode-setting)", () => {
+  it("is managed-settings.json plus the Code Mode switch", () => {
+    const file = path.join(path.dirname(SETTINGS_PATH), "managed-settings-code-mode.json");
+    const { env, _code_mode_comment: _comment, ...rest } = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    expect(env).toEqual({ CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: "1" });
+    expect(rest).toEqual(loadSettings());
+  });
+
+  it("is in every image that has managed-settings.json", () => {
+    for (const name of ["Dockerfile.session-worker.prod", "Dockerfile.session-worker.dev", "Dockerfile.dogfood"]) {
+      const dockerfile = readFileSync(path.resolve(path.dirname(SETTINGS_PATH), "..", name), "utf8");
+      expect(dockerfile).toContain(`/managed-settings-code-mode.json ${CLAUDE_CODE_MODE_SETTINGS_PATH}`);
+    }
   });
 });

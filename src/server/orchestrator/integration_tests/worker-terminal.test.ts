@@ -511,6 +511,52 @@ describe("ContainerSessionRunner SSE Disconnect Handling", () => {
     await newWorker.stop();
   });
 
+  it("sends the reset on reconnect even when nothing was buffered", { timeout: 20_000 }, async () => {
+    const runner = new ContainerSessionRunner({
+      sessionId: "replay-empty-test",
+      sessionDir: "/tmp/test",
+      defaultAgentId: "claude",
+      workerUrl,
+    });
+
+    const messages: WsServerMessage[] = [];
+    runner.on("message", (msg) => messages.push(msg));
+
+    runner.attachViewer();
+    await new Promise((r) => setTimeout(r, 200));
+
+    await runner.startTerminalOnWorker(80, 24);
+    await worker.stop();
+    await waitFor(
+      () => messages.some((m) => m.type === "terminal_reconnecting"),
+      5000,
+      "terminal_reconnecting",
+    );
+
+    const newWorker = new SessionWorker({
+      agentFactory: () => new FakeWorkerAgent(),
+      port: Number(new URL(workerUrl).port),
+      host: "127.0.0.1",
+      createTerminal: () => {
+        lastTerminal = new StubTerminal();
+        return lastTerminal as unknown as TerminalProcess;
+      },
+      createFileWatcher: () => {
+        return new StubWatcher() as unknown as FileWatcher;
+      },
+    });
+    await newWorker.start();
+
+    await waitFor(
+      () => messages.some((m) => m.type === "terminal_output" && (m as { data: string }).data === "\x1bc"),
+      10000,
+      "bare terminal reset",
+    );
+
+    runner.dispose();
+    await newWorker.stop();
+  });
+
   it("emits terminal_exit after exhausting reconnection attempts", { timeout: 30_000 }, async () => {
     const runner = new ContainerSessionRunner({
       sessionId: "exhaust-test",

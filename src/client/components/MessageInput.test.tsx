@@ -1454,3 +1454,24 @@ describe("MessageInput", () => {
   });
 
 });
+
+describe("Compact button in the context dial", () => {
+  it("sends /compact without touching the draft", () => {
+    const onSend = vi.fn().mockReturnValue(true);
+    render(
+      <MessageInput
+        onSend={onSend}
+        disabled={false}
+        modelInfo={{ model: "claude-opus-5", contextWindowTokens: 200000 }}
+        contextTokens={180000}
+        hasActiveSession
+      />,
+    );
+    const textarea = screen.getByPlaceholderText("Describe what to build... (type @ to attach files)");
+    fireEvent.change(textarea, { target: { value: "keep me" } });
+    fireEvent.click(screen.getAllByTestId("context-dial")[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Compact" }));
+    expect(onSend).toHaveBeenCalledWith({ text: "/compact", uploadRefs: [], uploads: [], deferredFiles: [] });
+    expect(textarea).toHaveValue("keep me");
+  });
+});

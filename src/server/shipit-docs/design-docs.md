@@ -11,6 +11,8 @@ ShipIt scans the entire workspace recursively for `.md` files (skipping `node_mo
 - **Tracked** — feature-directory `plan.md`/`checklist.md` files, docs with an `issue:` pointer, and docs that have a `checklist.md` sibling.
 - **Other** — incidental markdown (a stray `README.md`, `notes.md`, etc.).
 
+The folder convention affects grouping and ordering (the `NNN` prefix sorts newest-first), never whether a file appears. So treat any markdown you write as user-visible: do not bury a real doc outside `docs/` assuming it is invisible, and do not leave scratch notes in `.md` files.
+
 Within Tracked, docs are grouped by **checklist state**: a doc whose sibling `checklist.md` is 100% complete folds into a collapsed **Done** group; everything else (incomplete checklist, or no checklist at all) stays in the **Active** list.
 
 ## Creating a design doc

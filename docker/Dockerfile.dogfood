@@ -1,5 +1,5 @@
 # Match the worker's Node digest: both containers share compiled native dependencies.
-FROM node:24-slim@sha256:55fb5f5a527ea2c5c4a95f963e48ef90aa38c7b346054fdc8ee9957a2b55d205
+FROM node:24-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
 
 WORKDIR /workspace
 
@@ -34,11 +34,15 @@ RUN printf '#!/bin/sh\nexec cat >/dev/null 2>&1\n' > /usr/local/bin/shipit-git-c
 COPY docker/agent-hooks/stop-pr-check.sh /etc/shipit/agent-hooks/stop-pr-check.sh
 COPY docker/agent-hooks/block-branch-ops.mjs /etc/shipit/agent-hooks/block-branch-ops.mjs
 COPY docker/agent-hooks/managed-settings.json /etc/shipit/managed-settings.json
+COPY docker/agent-hooks/managed-settings-code-mode.json /etc/shipit/managed-settings-code-mode.json
 RUN chmod 0755 /etc/shipit/agent-hooks/stop-pr-check.sh /etc/shipit/agent-hooks/block-branch-ops.mjs
 
 # Use absolute checkout paths so tsx resolution does not depend on the caller's cwd.
 RUN printf '#!/bin/sh\nexec /workspace/node_modules/.bin/tsx /workspace/src/server/session/agent-shim/gh.ts "$@"\n' > /usr/local/bin/gh \
  && chmod 0755 /usr/local/bin/gh
+
+# The agent prompt points at /shipit-docs; the session-worker images copy it there.
+RUN ln -s /workspace/src/server/shipit-docs /shipit-docs
 
 # Compose overrides both homes with a writable path for its session UID.
 ENV HOME=/root

@@ -62,7 +62,6 @@ export async function handleEgressDecision(ctx: EgressCtx, msg: WsEgressDecision
       const message = `Allowlist saved, but running services were stopped because policy refresh failed: ${error instanceof Error ? error.message : String(error)}`;
       ctx.broadcastLog("server", `[compose] Stack error: ${message}`);
       runner.emitMessage(agentLogAppend("server", `[compose] Stack error: ${message}`));
-      runner.emitMessage({ type: "stack_error", sessionId, message });
     });
   }
   const phase: PersistedEgressPrompt["phase"] =

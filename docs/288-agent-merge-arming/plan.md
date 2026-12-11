@@ -425,6 +425,52 @@ own (req 6, last sentence). Both run in a `finally`, **after** the durable state
 change, so a crash in between leaves a row reconciliation resolves rather than a
 queue released against a hold that still exists.
 
+### The branch waits for the next turn (req 9)
+
+The executor does not move the branch. Moving it re-arms the session
+(`detectAndReArmResetSession` → `clearMerged`), and a cleared `mergedAt` takes
+the session out of the sidebar's merged state (`rowPrState` in
+`SessionItem.tsx`), so an `--auto` merge that was the session's last act would
+stop reading as done seconds after it landed. That is the reason for the
+2026-11-13 reversal in `requirements.md`.
+
+What runs instead is the reset every merge already gets: the docs/218 pre-turn
+reset, `applyPreTurnReset` in `pre-turn-reset-hook.ts`, at the start of the next
+turn. It needs only what the merge detection records — `mergedAt`,
+`mergedHeadSha` and the merged PR snapshot, written by the poller's
+`promoteMergedPrByNumber` during settlement — and no executor state. The turns
+that matter all reach it, because every turn, dispatched or typed, goes through
+the turn executor's `preTurnReset` (verified at
+`runner-registry-factory.ts:preTurnReset`):
+
+- a message queued under the merge hold, released by `releaseQueuedTurn()` in
+  `performMerge`'s `finally`;
+- the docs/239 self-merge wake, which also tells the agent to run
+  `shipit branch reset-to-base` first (that answers "already at base" when the
+  pre-turn reset has run).
+
+The pre-turn reset follows `advanced.autoResetMergedBranch`, the composer's
+per-message choice and its own safety checks, as for a merge the user makes.
+
+**The hold lasts until the merge cleanup ends.** Promotion starts the poller's
+merge handling (`onMergeDetected`: `mergedAt` is written first, then the remote
+head branch is deleted) without awaiting it. A turn released at that point sees
+`mergedAt`, so `recheckMergeBeforeTurn` returns `unchanged` without waiting, and
+its reset's push could race the delete. So after a witnessed settlement for this
+session, `performMerge` waits for that handling (`mergeHandlingSettled`, bounded
+by `MERGE_HANDLING_WAIT_MS`) before its `finally` releases the hold. On timeout
+it logs and releases anyway, and the turn's own recheck covers the rest: for a
+session already merged, `recheckMergeBeforeTurn` waits (bounded) for any merge
+handling still running and answers `unsettled` if it has not ended, so that
+turn skips the reset and a later one does it.
+
+**Where the record goes.** The settlement's merge notice for an `--auto` claim
+(`settleAgentMerge`), witnessed or recovered, adds that the branch stays on the
+merged commit and the next turn moves it when that is safe and the setting is
+on. The direct merge's notice is unchanged: its reset runs inside the
+merging turn (`docs/287-agent-merge-per-repo` §6, req 22), where no next turn
+would help.
+
 ### A request that waits on a session that is not idle says so (req 8)
 
 Three places, one rule each.

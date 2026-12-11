@@ -179,6 +179,75 @@ no credential. Each finding cites its capture.
   stderr, code read from stdin within 60 s, token file written
   (candidates.md, probed once with a real account).
 
+## Pin 1.5.16 (2026-12-01)
+
+Raised from 1.1.27 because only 1.5.x runs Gemini 4. What changed in the stream and
+how it is handled:
+[the docs/272 run](../272-harness-conversion-verification/runs/2026-12-01-antigravity-1.5.16.md).
+The sections below keep the version each fact was measured on.
+
+## How the instructions reach the model (2026-12-01)
+
+Goal: all of ShipIt's prompt, the user's rules and the repository's instructions
+reach the model, once, and stay there. Measured on 1.5.16 in key mode with a local
+recorder, the 71,495-byte prompt and this repository's 55,751-byte `AGENTS.md`:
+
+| Channel | Prompt | User rules | `AGENTS.md` | Cost |
+|---|---|---|---|---|
+| one rule file (before) | first 24,000 bytes | none | first 24,000 bytes | cut silently, also on 1.1.27 |
+| split `always_on` rules | about 2/3 | all | none | the 20,000-token rules budget turns the largest files into pointers |
+| custom main agent | all | all | first 24,000 bytes | replaces parts of Google's system prompt; its `tools` list must be complete, and one unknown name makes the turn fail to start |
+| `SessionStart` hook | all | all | first 24,000 bytes | lost at the first compaction; nothing for an older conversation |
+| `PreInvocation` hook, only what is missing (**chosen**) | all | all | all | one model call after a compaction runs without it |
+
+`model_decision` rules were not measured: they carry only a path and a description,
+so the text would reach the model only when it decides to read it.
+
+- `instructions.ts` splits the text into messages of at most 36,000 bytes (the CLI
+  cuts a hook message near 50 KB). Each starts with `[shipit-instructions:<hash>]`.
+- `instructions-hook.ts` runs before each model call. It reads the conversation's
+  `transcript_full.jsonl` after its last `CHECKPOINT` (a compaction) and injects each
+  message whose token is not there. So a resumed turn repeats nothing, a changed
+  message is sent again, and an older conversation gets the text. It also fires in a
+  subagent's conversation.
+- A two-sentence rule names the messages and the directory they are in, for the one
+  model call after a compaction.
+- **The repository:** the CLI reads `AGENTS.md` and `GEMINI.md` itself, up to 24,000
+  bytes of whole lines, so ShipIt sends only the rest of them. It sends `CLAUDE.md`
+  when there is no `AGENTS.md`. This replaces the workspace-instructions finding
+  under Phase 0, which was measured before `--add-dir`.
+- Account mode was not measured.
+
+## File edits in the transcript (2026-12-01)
+
+The stream gives `write_file` and `edit_file` only a path, so their cards said "no
+changes". `tool-arguments.ts` takes the text from the CLI's `transcript_full.jsonl`,
+where the model's call stands before its step starts (every step of the measured
+runs, parallel calls too). Compared: a git diff around the step (needs a git-tracked
+file and mixes parallel edits), a `PreToolUse` hook (a process per call, and it can
+change permissions). When the text is not found, the card makes no claim.
+
+## Terms check (2026-12-01)
+
+Antigravity Additional Terms, text of 2026-12-01, against the code:
+
+- **(a) credentials outside the runtime — in line.** Only Google's CLI sends the
+  token. ShipIt copies the token file between its own homes and reads its `expiry`
+  (`token-sync-manager.ts`); no ShipIt code calls a Google host with it, and the
+  account mode declares no `directCall`.
+- **(b) modified runtime or raw model proxy — in line.** The binary is the release
+  asset, checked by SHA-256 and installed read-only. Every turn is the CLI's own
+  agent loop in headless mode with ShipIt's prompt, skills and MCP servers as a
+  plugin. Session naming, PR descriptions and voice cleanup never run on it
+  (`non-turn-model.ts:backgroundWorkHarnessFor`, `refuseIfToolsStayOn`).
+- **(c) sharing or pooling — depends on the operator.** ShipIt can hold several
+  Google accounts and move to the next one when Google refuses a turn. One person's
+  own accounts are not "multiple users", but the text does not say so expressly.
+  Accounts of different people, or one account for several people on one install,
+  are what the clause forbids; ShipIt does not prevent either.
+- **Claude models** would bring Anthropic's commercial terms; ShipIt does not offer
+  them in account mode.
+
 ## Catalogue row (recipe step 2, req 1)
 
 The row is what makes the harness selectable wherever a harness can be
@@ -199,7 +268,7 @@ selected (req 1): pickers, roles and `SHIPIT_HARNESSES` all derive from
   `<base>/v1beta/models/<id>:streamGenerateContent?alt=sse` with the key on an
   `x-goog-api-key` header, so the bare-host endpoint docs/302 declares is the
   right shape.
-- The `google` `ServiceDef` gains a `sub` mode (the free-preview account)
+- The `google` `ServiceDef` gains a `sub` mode (the account)
   with `login: "google-antigravity-oauth"`, `carriers: ["antigravity"]`, and
   the account-mode models observed in candidates.md (the Gemini pair plus
   `claude-sonnet-4-6`, `claude-opus-4-6-thinking`, `gpt-oss-120b-medium`).
@@ -620,7 +689,8 @@ one non-npm branch, gated on `contains antigravity $selected`:
   `plugin_data/` stay durable and shared) and a fresh `.gemini/config/`
   written per spawn: `mcp_config.json` (Playwright + the `shipit` bridge +
   the user's servers with `$secret:` resolved, in `mcpServers` shape),
-  `plugins/shipit/` (`plugin.json`; `rules/AGENTS.md` = ShipIt's system
+  `plugins/shipit/` (`plugin.json`; the instructions as a hook since 2026-12-01, see
+  "How the instructions reach the model"; at launch `rules/AGENTS.md` = ShipIt's system
   prompt fragment **followed by the repository's own instructions**, read at
   spawn from the workspace's `AGENTS.md`, else `CLAUDE.md`, else `GEMINI.md`,
   under a heading naming the file — because the CLI reads none of them

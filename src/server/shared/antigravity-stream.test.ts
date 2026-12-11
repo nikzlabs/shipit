@@ -192,6 +192,12 @@ describe("the stderr error line", () => {
     expect(antigravityStderrErrorText(`${prefix} the sentence\n`)).toBe("the sentence");
   });
 
+  it("leaves out the JSON copy of the failure that CLI 1.2.6+ prints after it", () => {
+    const text = antigravityStderrErrorText(fs.readFileSync(path.join(PROBES, "bad-key-1516.stderr.txt"), "utf8"));
+    expect(text).toContain("API key not valid. Please pass a valid API key.");
+    expect(text).not.toContain("AGY_ERROR");
+  });
+
   it("reports nothing when the process printed no error line", () => {
     expect(antigravityStderrErrorText("")).toBeUndefined();
     expect(antigravityStderrErrorText("just a warning\n")).toBeUndefined();

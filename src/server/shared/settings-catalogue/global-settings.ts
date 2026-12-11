@@ -106,6 +106,46 @@ export const GLOBAL_SETTINGS = {
     propose: { kind: "yes" },
   }),
 
+  // docs/342-transient-provider-retry req 1.
+  "advanced.retryTransientProviderErrors": defineSetting({
+    key: "advanced.retryTransientProviderErrors",
+    tab: "advanced",
+    section: "Agent",
+    scope: "global",
+    label: "Continue automatically after a temporary provider error",
+    description:
+      "When a model call fails with a temporary provider error — a Cloudflare block page, an "
+      + "overloaded model, or a 5xx server error — and that stops the agent, ShipIt asks the agent "
+      + "to continue where it stopped, in the same conversation, after 30 seconds, 2 minutes and "
+      + "5 minutes, then gives up. The transcript shows each attempt, and a waiting attempt shows "
+      + "above the message box with a Cancel button; your next message cancels it too, and Stop "
+      + "ends the retries. The message you sent is never sent again.",
+    type: bool({ default: false }),
+    store: { kind: "credential-store", field: "retryTransientProviderErrors" },
+    wire: "retryTransientProviderErrors",
+    emits: plain(),
+    propose: { kind: "yes" },
+  }),
+
+  "advanced.claudeMemory": defineSetting({
+    key: "advanced.claudeMemory",
+    tab: "advanced",
+    section: "Agent",
+    scope: "global",
+    label: "Claude Code memory",
+    description:
+      "Lets Claude Code keep its own memory: notes it writes about you and the project and "
+      + "reads again in later conversations. Off, Claude Code neither reads nor writes that "
+      + "memory; the notes already written stay on disk. A session picks up the change at its "
+      + "next turn, and every Claude Code run ShipIt starts for it follows the setting. Other "
+      + "agents are not affected.",
+    type: bool({ default: true }),
+    store: { kind: "credential-store", field: "claudeMemory" },
+    wire: "claudeMemory",
+    emits: plain(),
+    propose: { kind: "yes" },
+  }),
+
   "advanced.liveSteering": defineSetting({
     key: "advanced.liveSteering",
     tab: "advanced",
@@ -120,6 +160,77 @@ export const GLOBAL_SETTINGS = {
     type: bool({ default: true }),
     store: { kind: "credential-store", field: "liveSteering" },
     wire: "liveSteering",
+    emits: plain(),
+    propose: { kind: "yes" },
+  }),
+
+  // docs/341-code-mode-setting reqs 2, 4-6: one per harness whose Code Mode runs in ShipIt.
+  "advanced.codeMode.opencode2": defineSetting({
+    key: "advanced.codeMode.opencode2",
+    tab: "advanced",
+    section: "Code Mode",
+    scope: "global",
+    label: "Code Mode for OpenCode 2",
+    description:
+      "The agent calls MCP tools, such as the browser and ShipIt's own, from short JavaScript "
+      + "programs instead of one call at a time, which saves model round-trips. The chat shows "
+      + "one Code card with the program and its result, not a card per tool call. "
+      + "Applies from each session's next turn.",
+    type: bool({ default: true }),
+    store: { kind: "credential-store", field: "codeModeOpencode2" },
+    wire: "codeModeOpencode2",
+    emits: plain(),
+    propose: { kind: "yes" },
+  }),
+
+  "advanced.codeMode.claude": defineSetting({
+    key: "advanced.codeMode.claude",
+    tab: "advanced",
+    section: "Code Mode",
+    scope: "global",
+    label: "Code Mode for Claude Code",
+    description:
+      "Turns on Claude Code's experimental Code Mode, in which the agent runs its tools from "
+      + "short JavaScript programs. Needs Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.2 or later, "
+      + "directly on Anthropic; other models and services keep the ordinary tools. Each "
+      + "conversation keeps the value it started with. A Code Mode conversation cannot "
+      + "continue on a model or service without Code Mode.",
+    type: bool({ default: false }),
+    store: { kind: "credential-store", field: "codeModeClaude" },
+    wire: "codeModeClaude",
+    emits: plain(),
+    propose: { kind: "yes" },
+  }),
+
+  "advanced.codeMode.codex": defineSetting({
+    key: "advanced.codeMode.codex",
+    tab: "advanced",
+    section: "Code Mode",
+    scope: "global",
+    label: "Code Mode for Codex",
+    description:
+      "Turns on Codex's Code Mode, in which the agent runs its tools from short JavaScript "
+      + "programs. Codex marks it as still under development. Applies from each session's "
+      + "next turn.",
+    type: bool({ default: false }),
+    store: { kind: "credential-store", field: "codeModeCodex" },
+    wire: "codeModeCodex",
+    emits: plain(),
+    propose: { kind: "yes" },
+  }),
+
+  "advanced.codeMode.opencode": defineSetting({
+    key: "advanced.codeMode.opencode",
+    tab: "advanced",
+    section: "Code Mode",
+    scope: "global",
+    label: "Code Mode for OpenCode 1",
+    description:
+      "Turns on OpenCode 1's experimental Code Mode, in which the agent calls MCP tools from "
+      + "short JavaScript programs. Applies from each session's next turn.",
+    type: bool({ default: false }),
+    store: { kind: "credential-store", field: "codeModeOpencode" },
+    wire: "codeModeOpencode",
     emits: plain(),
     propose: { kind: "yes" },
   }),

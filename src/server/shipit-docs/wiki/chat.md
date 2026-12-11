@@ -131,7 +131,8 @@ user installs more.
 The Send button is replaced by a red **Stop**. Two things decide whether they
 can also send:
 
-- **Live steering is on and the harness supports it** — Send stays beside Stop,
+- **Live steering is on and the harness supports it** (Claude Code, Codex and
+  OpenCode 2 do; OpenCode 1, Grok Build and Antigravity do not) — Send stays beside Stop,
   and a message sent now is normally injected into the turn you are already
   running. It appears in the transcript as an ordinary message from them, and
   you see it mid-turn. The switch is *Inject messages mid-turn* in **Settings →
@@ -202,8 +203,20 @@ first, ShipIt starts no turn for it: the transcript normally gets a notice, and
 that notice is the answer when the user asks why a session stopped with a build
 half done. `/shipit-docs/environment.md` has the rule to follow.
 
-While you work, a line under the transcript names what you are doing. When the
-turn ends, ShipIt commits, and pushes if the session has a remote and GitHub is
+While you work, a line under the transcript names what you are doing.
+
+**Sub-agents are shown in a small framed box above the input, not in the transcript** (docs/339). Each
+running sub-agent — one you start with your own Agent tool, or a `shipit agent
+run` consult — has a line of its own there: its name, a short detail, a clock and
+a spinner. Finished ones fold into one **Finished subagents · N** line, which the
+user opens in place; it keeps every sub-agent of the session, and a failed one is
+marked with a red ✗ only in that opened list.
+Clicking a line opens a dialog with that sub-agent's work, prompt and report, or
+a consult's output and the prompt it was sent, which shows while it still runs. Child sessions are not listed there; they are in the sidebar.
+So when a user asks what a sub-agent found, point them at its line rather than
+pasting the report.
+
+When the turn ends, ShipIt commits, and pushes if the session has a remote and GitHub is
 connected; that flow is in `/shipit-docs/github.md`. **Ops and sandbox sessions
 are exempt from the automatic commit entirely** — work there is committed only
 when something asks for it, so say so rather than promising a commit that will
@@ -230,11 +243,18 @@ turn after two minutes, so that you can stop that subagent or change the work.
 which writes raise a prompt and when the line comes.
 
 While a question card or a plan card waits, ShipIt starts **no automatic turn**
-in the session: no CI auto-fix, no automatic conflict resolution, no merge
+in the session, with one exception for messages (below): no CI auto-fix, no automatic conflict resolution, no merge
 notice, finished consult or preview auto-fix. They wait, and run after the
-user's reply turn ends — unless that turn ends on a new question. A child's
-report or a parent's message still goes to the inbox; no turn starts to tell you
-about it, and the notice comes in front of the user's reply instead. The hold and the held turns are saved, so a stopped or
+user's reply turn ends — unless that turn ends on a new question. A message
+from another session — a child's report, a parent's message, a child PR notice —
+is the exception: it goes to the inbox, and ShipIt starts the short inbox turn
+while the question waits. That turn is not the user's reply, so the hold stays
+on. Read the messages, do not do the work that needs the answer, and ask the
+question again (or present the plan again) if you still need the answer. The
+waiting card stays the last thing in the chat, below that turn. When a newer
+question or plan card follows it, the older card turns read-only, with an
+"Asked again below" label. ShipIt starts one such turn for
+each new batch of messages while the question waits. The hold and the held turns are saved, so a stopped or
 restarted container, or a ShipIt restart, loses neither. A turn your own CLI
 starts by itself — a background job of yours finishing — is stopped at once; you
 read what the job returned together with the user's reply. What the user starts
@@ -357,8 +377,9 @@ ways it happens:
   not read the whole conversation again at full price. Read it with
   `shipit settings get advanced.idleCompaction`. It also runs while you wait for
   the user's answer to a question or a plan, which stays open. It skips a done
-  session, a cache that lives under 30 minutes (Claude on an API key, or a
-  Claude model through OpenCode), Grok and OpenCode 2 sessions, and a session whose next turn
+  session, a cache that lives under 30 minutes (Claude on an API key, a Claude
+  model through OpenCode, or one through OpenCode 2 on an API key — OpenCode 2
+  on the Claude subscription has the one-hour cache), Grok sessions, and a session whose next turn
   would run on another account than its last one, because a cache belongs to
   the account. When ShipIt has stopped the session's container — a ShipIt
   update does that to idle sessions — it starts the container for the
@@ -406,7 +427,10 @@ catches people out: if the first artifact of the session was `inline: true`, no
 later one will ever open the tab by itself, so say where it is rather than
 assuming they are looking at it. The file path is the identity — re-presenting
 the same path updates that entry in place — and a second artifact gives the tab
-its previous/next arrows and gallery, which a single one has no need of. Passing
+its previous/next arrows and gallery, which a single one has no need of. The
+header's **Refresh** button re-reads the shown file from disk, so a user who
+edited it (or whose first load failed) can see the current bytes without
+asking you to present it again. Passing
 `inline: true` also puts the artifact in the conversation as a card, where it
 stays.
 

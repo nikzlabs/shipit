@@ -24,30 +24,49 @@ import { scrubHarnessEnvCredentials } from "../../../shared/spawn-routing.js";
 import { resolveMcpServer } from "../../mcp-resolve.js";
 import { PLAYWRIGHT_MCP_ARGS, PLAYWRIGHT_MCP_COMMAND } from "../playwright-mcp.js";
 import {
+  OPENCODE2_CLAUDE_PROVIDER_ID,
+  claudeVariant,
   isOpenCodeAccountRouting,
+  isOpenCodeClaudeRouting,
   opencode2ModelArg,
   opencodeAccountConfig,
+  opencode2ClaudeConfig,
   opencodeProviderConfig,
+  prepareOpenCodeClaudeEnv,
+  requireClaudeLogin,
 } from "../../../shared/opencode-spawn-shaping.js";
 import { SHIPIT_PROVIDER_ID } from "../../../shared/spawn-routing.js";
 import { parseOpencodeLine, OpencodeTurnAccumulator, type OpencodeEvent, type OpencodeToolPart } from "../../../shared/opencode-stream.js";
 import { shipitToolSpec } from "../../mcp-tool-spec.js";
 import { writeOpencodeTurnFiles, type OpencodeTurnFiles } from "../opencode/turn-files.js";
 import { OpenCodeSubscriptionLimits } from "../opencode/subscription-limits.js";
-import { normalizeOpencode2ToolCall, normalizeOpencode2ToolResult } from "./opencode2-tool-normalizer.js";
+import { opencode2ToolResultEvent, opencode2ToolUseEvent } from "./opencode2-tool-normalizer.js";
 import {
   OPENCODE2_BIN,
   basicAuthorization,
   compactOpencode2Session,
   newServerPassword,
+  readTurnMessages,
   readTurnSteps,
   spawnOpencode2Server,
   waitForMcpServers,
   waitForServerUrl,
   type FetchFn,
+  type Opencode2Message,
   type Opencode2Server,
 } from "./server.js";
 import { Opencode2Account, type Opencode2AccountTarget } from "./account.js";
+import { Opencode2Steering } from "./steering.js";
+import { Opencode2ToolStarts, type Opencode2ToolStart } from "./tool-starts.js";
+import {
+  backgroundSubagentSession,
+  messageRunEvents,
+  subagentNotice,
+  subagentSession,
+  type SubagentNotice,
+} from "./background-subagents.js";
+import { Opencode2SubagentWork } from "./subagent-work.js";
+import { textIndicatesProviderEdgeBlock } from "../../../shared/provider-errors.js";
 
 const HARNESS = HARNESSES.find((h) => h.id === "opencode2");
 
@@ -56,11 +75,44 @@ const INTERRUPT_ESCALATE_MS = 5_000;
 // One quiet operation can include a supported 30-minute review wait.
 const STALL_DEADLINE_MS = 45 * 60_000;
 const ACCOUNT_RESYNC_DEBOUNCE_MS = 200;
+// 2.2.5 logs no message-list request, so polling never feeds the stall check's log heartbeat.
+const BACKGROUND_POLL_MS = 1_000;
+const BACKGROUND_POLL_FAILURES = 5;
 
-// `question` and `websearch` need an interactive answer that `run` cancels; Code Mode's
-// `execute` would hide edits from the transcript, and every MCP server sets codemode off.
-const TURN_TOOLS: Readonly<Record<string, boolean>> = { question: false, websearch: false, execute: false };
+// `question` and `websearch` need an interactive answer that `run` cancels.
+const TURN_TOOLS: Readonly<Record<string, boolean>> = { question: false, websearch: false };
 const TOOLS_OFF: Readonly<Record<string, boolean>> = { "*": false };
+
+/**
+ * A provider's CDN refusing the request (an HTML block page, not an API error).
+ * OpenCode 2 can type it `provider.auth`, but no sign-in fixes it.
+ */
+export function isProviderEdgeBlock(error: OpencodeEvent["error"]): boolean {
+  if (!error) return false;
+  const text = [error.message, error.data?.message, error.name, error.response?.body]
+    .filter((s): s is string => typeof s === "string")
+    .join("\n");
+  return textIndicatesProviderEdgeBlock(text, error.status ?? error.data?.statusCode);
+}
+
+function isServerErrorStatus(error: OpencodeEvent["error"]): boolean {
+  const status = error?.status ?? error?.data?.statusCode;
+  return status !== undefined && status >= 500 && status <= 599;
+}
+
+function edgeBlockMessage(claudeRoute: boolean): string {
+  return claudeRoute
+    ? "Anthropic's edge blocked this request: Cloudflare at api.anthropic.com answered with a 403 block page, "
+      + "so this turn stopped. Signing in again will not help. Sending your message again later usually works."
+    : "The provider's edge blocked this request: its Cloudflare front answered with a 403 block page, "
+      + "so this turn stopped. Signing in again will not help. Sending your message again later usually works.";
+}
+
+interface BackgroundCall {
+  callId: string;
+  /** The parent's assistant message that made the call. */
+  messageId?: string;
+}
 
 interface TurnPlan {
   args: string[];
@@ -87,7 +139,7 @@ export class Opencode2Adapter
     models: [],
     ...(HARNESS?.capabilities.reasoning ? { reasoning: HARNESS.capabilities.reasoning } : {}),
     supportsReview: true,
-    supportsSteering: false,
+    supportsSteering: true,
     supportsCompaction: true,
     skillsDirName: ".opencode",
     skillInvocationPrefix: "/",
@@ -96,6 +148,7 @@ export class Opencode2Adapter
   private readonly resolveHome: AgentHomeResolver | undefined;
   private readonly spawnFn: (cmd: string, args: string[], opts: SpawnOptions) => ChildProcess;
   private readonly fetchFn: FetchFn;
+  private readonly backgroundPollMs: number;
   private active = false;
   private server: ChildProcess | null = null;
   private proc: ChildProcess | null = null;
@@ -114,20 +167,56 @@ export class Opencode2Adapter
   private logDir: string | null = null;
   private stdinFailure: NodeJS.ErrnoException | null = null;
   private pendingMcpServers: Record<string, unknown> = {};
-  private usingChatGPT = false;
+  private usingAccount = false;
+  private usingClaude = false;
+  private edgeBlockShown = false;
   private subscriptionLimits: OpenCodeSubscriptionLimits | undefined;
   private accountWatcher: fs.FSWatcher | null = null;
   private accountResyncTimer: NodeJS.Timeout | null = null;
+  private readonly steering: Opencode2Steering;
+  private readonly toolStarts: Opencode2ToolStarts;
+  private readonly subagentWork: Opencode2SubagentWork;
+  // Calls whose `tool_use` went out when they started; their completion adds only the result.
+  private startedCalls = new Set<string>();
+  private finishedCalls = new Set<string>();
+  // Background subagents still running, per child session, oldest launch first: a resumed
+  // child has one entry per launch.
+  private backgroundCalls = new Map<string, BackgroundCall[]>();
+  // Assistant messages this turn has shown, from `run` or from following it.
+  private shownMessages = new Set<string>();
+  private turnResult: AgentEvent | null = null;
 
   constructor(opts?: {
     resolveHome?: AgentHomeResolver;
     spawnFn?: (cmd: string, args: string[], opts: SpawnOptions) => ChildProcess;
     fetchFn?: FetchFn;
+    backgroundPollMs?: number;
   }) {
     super();
     this.resolveHome = opts?.resolveHome;
     this.spawnFn = opts?.spawnFn ?? nodeSpawn;
     this.fetchFn = opts?.fetchFn ?? fetch;
+    this.backgroundPollMs = opts?.backgroundPollMs ?? BACKGROUND_POLL_MS;
+    this.steering = new Opencode2Steering(
+      (event) => this.emit("event", event),
+      this.fetchFn,
+      (message) => this.emit("log", "server", `OpenCode 2 steering: ${message}`),
+    );
+    this.toolStarts = new Opencode2ToolStarts(
+      (start) => this.onToolStart(start),
+      this.fetchFn,
+      (message) => this.emit("log", "server", `OpenCode 2 tool starts: ${message}`),
+      (callId, childSessionId) => {
+        if (this.active && !this.stopped) this.subagentWork.track(childSessionId, callId);
+      },
+    );
+    this.subagentWork = new Opencode2SubagentWork(
+      (event) => this.emit("event", event),
+      this.fetchFn,
+      (message) => this.emit("log", "server", `OpenCode 2 subagent work: ${message}`),
+      this.backgroundPollMs,
+      (callId) => this.startedCalls.has(callId) || this.finishedCalls.has(callId),
+    );
   }
 
   readonly isStreaming = false;
@@ -138,14 +227,25 @@ export class Opencode2Adapter
       return;
     }
     this.accumulator = new OpencodeTurnAccumulator();
-    this.usingChatGPT = isOpenCodeAccountRouting(params.serviceRouting);
+    this.usingClaude = isOpenCodeClaudeRouting(params.serviceRouting);
+    this.edgeBlockShown = false;
+    this.usingAccount = isOpenCodeAccountRouting(params.serviceRouting) || this.usingClaude;
     this.emittedInit = false;
     this.stallReason = null;
     this.stopped = false;
     this.stdinFailure = null;
     this.resumeSessionId = params.sessionId;
+    this.turnResult = null;
+    this.startedCalls = new Set();
+    this.finishedCalls = new Set();
+    this.backgroundCalls = new Map();
+    this.shownMessages = new Set();
+    this.steering.begin(!params.compact);
     const plan = this.prepare(params);
-    if (!plan) return;
+    if (!plan) {
+      void this.steering.close();
+      return;
+    }
     this.active = true;
     void this.execute(params, plan);
   }
@@ -154,14 +254,19 @@ export class Opencode2Adapter
     const args = ["run", "--format", "json", "--auto"];
     if (params.sessionId) args.push("--session", params.sessionId);
 
+    // docs/341-code-mode-setting: off means no `execute`, so every MCP tool must be direct.
+    const codeMode = params.codeMode !== false;
     const config: Record<string, unknown> = {
       $schema: "https://opencode.ai/config.json",
-      tools: { ...(params.toolsOff ? TOOLS_OFF : TURN_TOOLS) },
+      tools: params.toolsOff ? { ...TOOLS_OFF } : { ...TURN_TOOLS, ...(codeMode ? {} : { execute: false }) },
     };
     const variant = params.reasoningEffort;
     if (isOpenCodeAccountRouting(params.serviceRouting) && params.model) {
       Object.assign(config, opencodeAccountConfig(params.model, "opencode2"));
       args.push("--model", opencode2ModelArg("openai", params.model, variant));
+    } else if (isOpenCodeClaudeRouting(params.serviceRouting) && params.model) {
+      Object.assign(config, opencode2ClaudeConfig(params.model));
+      args.push("--model", opencode2ModelArg(OPENCODE2_CLAUDE_PROVIDER_ID, params.model, claudeVariant(variant)));
     } else if (params.serviceRouting && params.model) {
       const provider = opencodeProviderConfig(params.serviceRouting, params.model, "opencode2");
       if (!provider) {
@@ -177,7 +282,13 @@ export class Opencode2Adapter
       args.push("--model", `${params.model}${variant ? `#${variant}` : ""}`);
     }
     const mcpServerNames = params.toolsOff ? [] : Object.keys(this.pendingMcpServers);
-    if (mcpServerNames.length > 0) config.mcp = { servers: this.pendingMcpServers };
+    if (mcpServerNames.length > 0) {
+      config.mcp = {
+        servers: codeMode
+          ? this.pendingMcpServers
+          : Object.fromEntries(Object.entries(this.pendingMcpServers).map(([name, server]) => [name, { ...(server as object), codemode: false }])),
+      };
+    }
 
     const home = resolveAgentHome(params.homeDir ?? this.resolveHome?.());
     const roots = opencode2Roots(home);
@@ -190,8 +301,9 @@ export class Opencode2Adapter
         account = { accountHome: roots.account, accountId: params.serviceRouting.credentialTarget.accountId };
         readOpenCodeAccount(account.accountHome, account.accountId);
       }
+      if (isOpenCodeClaudeRouting(params.serviceRouting)) requireClaudeLogin(home);
     } catch (error) {
-      if (this.usingChatGPT) this.emit("auth_required");
+      if (this.usingAccount) this.emit("auth_required");
       else this.emit("error", error instanceof Error ? error : new Error(String(error)));
       return null;
     }
@@ -221,6 +333,9 @@ export class Opencode2Adapter
           delete env[name];
         }
       }
+    } else if (isOpenCodeClaudeRouting(params.serviceRouting)) {
+      prepareOpenCodeClaudeEnv(env);
+      console.log(`[opencode2] service routing: anthropic/sub -> the session's claude CLI (${OPENCODE2_CLAUDE_PROVIDER_ID})`);
     } else if (params.serviceRouting) {
       const routing = params.serviceRouting;
       const secret = process.env[routing.credentialSourceEnv];
@@ -269,6 +384,7 @@ export class Opencode2Adapter
       if (this.stopped) return;
       const handle: Opencode2Server = { url, authorization: basicAuthorization(plan.env.OPENCODE_PASSWORD) };
       this.serverHandle = handle;
+      this.subagentWork.begin(handle);
       account = new Opencode2Account({
         dataRoot: plan.dataRoot,
         serverUrl: url,
@@ -306,16 +422,27 @@ export class Opencode2Adapter
       if (!settled) console.warn("[opencode2] MCP servers did not settle; sending the turn anyway");
       if (this.stopped) return;
 
+      await this.toolStarts.open(handle);
+      if (this.stopped) return;
       exitCode = await this.runClient(params, plan, handle);
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
       console.warn(`[opencode2] turn failed: ${reason}`);
       if (!this.stopped) this.emitResult({ error: `OpenCode 2 could not run the turn: ${reason}` });
     } finally {
+      this.subagentWork.stop();
+      this.toolStarts.close();
+      await this.steering.close();
       account?.close();
       this.teardown(plan);
+      this.retireUnfinishedBackground();
       this.finishSubscriptionLimits(() => {
         this.active = false;
+        // With steering on, a turn queued behind this one drains at the result and takes this
+        // process as resident until `done`, so the two go out together (planning#707).
+        const result = this.turnResult;
+        this.turnResult = null;
+        if (result) this.emit("event", result);
         this.emit("done", exitCode);
       });
     }
@@ -365,9 +492,18 @@ export class Opencode2Adapter
 
   private async settleClient(exitCode: number | null, signal: NodeJS.Signals | null, handle: Opencode2Server): Promise<void> {
     const sessionId = this.accumulator.sessionId ?? this.resumeSessionId;
+    // Messages sent while it waits go to the next turn: a steer the parent took would read
+    // as the turn's first user message and hide the report behind it.
+    await this.steering.close();
+    if (exitCode === 0 && signal === null && sessionId && this.backgroundCalls.size > 0) {
+      await this.followBackground(handle, sessionId);
+    }
+    if (this.stopped) this.subagentWork.stop();
+    else await this.subagentWork.close();
+    this.toolStarts.close();
     if (sessionId && this.sawAnyEvent()) {
       try {
-        const steps = await readTurnSteps(handle, sessionId, this.fetchFn);
+        const steps = await readTurnSteps(handle, sessionId, this.fetchFn, this.steering.readIds());
         if (steps.length > 0) this.accumulator.replaceSteps(steps);
       } catch (err) {
         console.warn(`[opencode2] could not read the turn's usage: ${err instanceof Error ? err.message : String(err)}`);
@@ -378,6 +514,86 @@ export class Opencode2Adapter
       return;
     }
     this.emitSynthesizedResult(exitCode, signal);
+  }
+
+  /**
+   * The turn's server outlives `run` while background subagents work: each report goes to
+   * its card, and what the parent does after it is shown as `run` would have printed it.
+   */
+  private async followBackground(handle: Opencode2Server, sessionId: string): Promise<void> {
+    const seen = new Set<string>();
+    let failures = 0;
+    // `run`'s close cleared the stall check; a subagent that never reports must still end.
+    this.armWatchdog();
+    while (!this.stopped && this.stallReason === null) {
+      let messages;
+      try {
+        messages = await readTurnMessages(handle, sessionId, this.fetchFn, this.steering.readIds());
+        failures = 0;
+        if (this.stopped) return;
+      } catch (err) {
+        if (this.stopped || this.stallReason !== null) return;
+        if (++failures >= BACKGROUND_POLL_FAILURES) {
+          const reason = err instanceof Error ? err.message : String(err);
+          this.emit("log", "server", `OpenCode 2 stopped following its background subagents: ${reason}`);
+          this.accumulator.observe({ type: "error", error: { message: `ShipIt lost track of a background subagent, so it was stopped: ${reason}` } });
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, this.backgroundPollMs));
+        continue;
+      }
+      for (const [index, message] of messages.entries()) {
+        const id = message.id;
+        if (!id || seen.has(id)) continue;
+        // Later messages wait, so the transcript keeps the session's order.
+        if (message.type === "assistant" && message.time?.completed === undefined) break;
+        seen.add(id);
+        const notice = subagentNotice(message);
+        if (notice) this.retireReported(notice, messages, index);
+        else if (message.type === "assistant" && !this.shownMessages.has(id)) {
+          this.armWatchdog();
+          for (const event of messageRunEvents(sessionId, message)) this.handleEvent(event);
+        }
+      }
+      if (this.backgroundCalls.size === 0 && messages.at(-1)?.type === "idle") return;
+      await new Promise((resolve) => setTimeout(resolve, this.backgroundPollMs));
+    }
+  }
+
+  /**
+   * A report belongs to the oldest launch of its child made before it: a resumed child
+   * reuses its session id, and its earlier run's report must not close the new launch.
+   */
+  private retireReported(notice: SubagentNotice, messages: readonly Opencode2Message[], noticeIndex: number): void {
+    const calls = this.backgroundCalls.get(notice.childSessionId) ?? [];
+    const launchIndex = (c: BackgroundCall) => (c.messageId === undefined ? -1 : messages.findIndex((m) => m.id === c.messageId));
+    // A launch that fell out of the listed window is older than every listed one: the oldest
+    // listed launch is matched first, else the newest unlisted one.
+    const before = calls.filter((c) => launchIndex(c) < noticeIndex);
+    const unlisted = before.filter((c) => launchIndex(c) < 0);
+    const call = before.find((c) => launchIndex(c) >= 0) ?? unlisted.at(-1);
+    if (!call) return;
+    // The other unlisted launches ran earlier and their reports fell out with them: taken as
+    // done rather than holding the turn to the stall limit.
+    for (const older of unlisted) if (older !== call) this.retireBackground(notice.childSessionId, older, "completed");
+    this.retireBackground(notice.childSessionId, call, notice.status, notice.report);
+  }
+
+  private retireBackground(childSessionId: string, call: BackgroundCall, status: "completed" | "failed" | "stopped", summary?: string): void {
+    const calls = this.backgroundCalls.get(childSessionId) ?? [];
+    const rest = calls.filter((c) => c !== call);
+    if (rest.length === calls.length) return;
+    if (rest.length > 0) this.backgroundCalls.set(childSessionId, rest);
+    else this.backgroundCalls.delete(childSessionId);
+    this.subagentWork.finish(childSessionId, call.callId);
+    this.emit("event", { type: "agent_self_wake", taskId: childSessionId, toolUseId: call.callId, status, ...(summary !== undefined ? { summary } : {}) });
+  }
+
+  // The server goes with the turn, and every subagent on it.
+  private retireUnfinishedBackground(): void {
+    for (const [childSessionId, calls] of [...this.backgroundCalls]) {
+      for (const call of calls) this.retireBackground(childSessionId, call, "stopped");
+    }
   }
 
   private async runCompaction(params: AgentRunParams, handle: Opencode2Server): Promise<number> {
@@ -392,7 +608,9 @@ export class Opencode2Adapter
     }
     this.emit("event", { type: "agent_compaction_started", trigger: "manual" });
     try {
-      const providerID = isOpenCodeAccountRouting(params.serviceRouting) ? "openai" : SHIPIT_PROVIDER_ID;
+      const providerID = isOpenCodeAccountRouting(params.serviceRouting)
+        ? "openai"
+        : isOpenCodeClaudeRouting(params.serviceRouting) ? OPENCODE2_CLAUDE_PROVIDER_ID : SHIPIT_PROVIDER_ID;
       await compactOpencode2Session(handle, sessionId, { providerID, id: params.model }, this.fetchFn, {
         isCancelled: () => this.stopped,
       });
@@ -409,12 +627,12 @@ export class Opencode2Adapter
   }
 
   private emitResult(opts: { sessionId?: string; error?: string }): void {
-    this.emit("event", {
+    this.turnResult = {
       type: "agent_result",
       status: opts.error ? "error" : "success",
       sessionId: opts.sessionId ?? this.accumulator.sessionId ?? this.resumeSessionId ?? "",
       ...(opts.error ? { error: opts.error } : {}),
-    });
+    };
   }
 
   private watchAccount(account: Opencode2Account, target: Opencode2AccountTarget): void {
@@ -516,7 +734,7 @@ export class Opencode2Adapter
       acc.input > 0 || acc.output > 0
         ? { input: acc.input, output: acc.output, cacheRead: acc.cacheRead, cacheWrite: acc.cacheWrite }
         : undefined;
-    this.emit("event", {
+    this.turnResult = {
       type: "agent_result",
       status: errored ? "error" : "success",
       sessionId: acc.sessionId ?? this.resumeSessionId ?? "",
@@ -532,7 +750,7 @@ export class Opencode2Adapter
               `OpenCode 2 exited with code ${String(exitCode)}${this.sawAnyEvent() ? "" : " before producing any output"}`,
           }
         : {}),
-    });
+    };
   }
 
   private finishSubscriptionLimits(settle: () => void): void {
@@ -567,22 +785,44 @@ export class Opencode2Adapter
 
   private handleEvent(event: OpencodeEvent): void {
     this.accumulator.observe(event);
+    const shownId = (event.part as { messageID?: unknown } | undefined)?.messageID;
+    if (typeof shownId === "string") this.shownMessages.add(shownId);
     if (!this.emittedInit && typeof event.sessionID === "string") {
       this.emittedInit = true;
+      // The first event means `run` has submitted the turn's prompt.
+      if (this.serverHandle) this.steering.ready(this.serverHandle, event.sessionID);
       this.emit("event", {
         type: "agent_init",
         agentId: "opencode2",
         sessionId: event.sessionID,
         tools: [...OPENCODE2_TOOL_NAMES],
       });
+      this.toolStarts.setSession(event.sessionID);
     }
     for (const mapped of this.mapEvent(event)) this.emit("event", mapped);
+    // After the text is posted, so a call held behind it shows below it.
+    const messageId = (event.part as { messageID?: unknown } | undefined)?.messageID;
+    if (event.type === "text" && typeof messageId === "string") this.toolStarts.textPrinted(messageId);
+    if (event.type === "step_finish" && typeof messageId === "string") this.toolStarts.stepPrinted(messageId);
+    if (event.type === "step_start") this.steering.noteStep();
 
     if (event.type === "error") {
-      if (this.usingChatGPT && (event.error?.status === 401 || event.error?.type === "provider.auth")) {
+      this.emit("log", "server", `OpenCode 2 error: ${this.accumulator.errorMessage ?? "unknown"}`);
+      if (isProviderEdgeBlock(event.error)) {
+        const notice = edgeBlockMessage(this.usingClaude);
+        // The result carries the notice too, not the raw block page.
+        if (!this.edgeBlockShown) {
+          this.edgeBlockShown = true;
+          this.emit("event", { type: "agent_assistant", content: [{ type: "text", text: `\n\n${notice}` }], synthetic: true });
+        }
+        this.accumulator.errorMessage = notice;
+      } else if (isServerErrorStatus(event.error)) {
+        // docs/342-transient-provider-retry — the result keeps the status, which the message can lack.
+        const status = event.error?.status ?? event.error?.data?.statusCode;
+        this.accumulator.errorMessage = `API Error: ${status} ${this.accumulator.errorMessage ?? ""}`.trimEnd();
+      } else if (this.usingAccount && (event.error?.status === 401 || event.error?.type === "provider.auth")) {
         this.emit("auth_required");
       }
-      this.emit("log", "server", `OpenCode 2 error: ${this.accumulator.errorMessage ?? "unknown"}`);
       // 2.1.1 exits right after an error line; the grace only bounds a future hang.
       if (!this.errorKillTimer && this.proc) {
         this.errorKillTimer = setTimeout(() => {
@@ -602,28 +842,42 @@ export class Opencode2Adapter
         return [{ type: "agent_assistant", content: [block] }];
       }
       case "tool_use": {
-        // This wire has no start event; emit both halves to preserve message groups.
-        // 2.x dropped `callID`: `part.id` carries the provider's call id.
-        const part = event.part as OpencodeToolPart & { id?: string };
+        // A completed call. Its `tool_use` went out at the start when the server reported one;
+        // otherwise both halves go out together. 2.x dropped `callID`: `part.id` is the call id.
+        const part = event.part as OpencodeToolPart & { id?: string; messageID?: string };
         const callId = part.callID ?? part.id ?? `opencode2-call-${Date.now()}`;
+        const started = this.startedCalls.has(callId);
+        this.finishedCalls.add(callId);
+        const child = backgroundSubagentSession(part);
+        if (child) {
+          const calls = this.backgroundCalls.get(child) ?? [];
+          if (!calls.some((c) => c.callId === callId)) {
+            this.backgroundCalls.set(child, [...calls, { callId, ...(part.messageID ? { messageId: part.messageID } : {}) }]);
+          }
+        }
+        // Also tracked here in case the progress event that names the child never arrived.
+        const ran = subagentSession(part);
+        if (ran && !this.stopped) {
+          this.subagentWork.track(ran, callId);
+          if (!child) this.subagentWork.finish(ran, callId);
+        }
+        const result = opencode2ToolResultEvent(callId, part);
+        if (started) return [result];
         const rawInput =
           typeof part.state?.input === "object" && part.state.input !== null
             ? (part.state.input as Record<string, unknown>)
             : {};
-        const { name, input } = normalizeOpencode2ToolCall(part.tool ?? "unknown", rawInput);
-        const isError = part.state?.status === "error";
-        const output = normalizeOpencode2ToolResult(part.tool ?? "unknown", part.state?.output ?? "");
-        return [
-          { type: "agent_assistant", content: [{ type: "tool_use", id: callId, name, input }] },
-          {
-            type: "agent_tool_result",
-            content: [{ type: "tool_result", tool_use_id: callId, content: output, ...(isError ? { is_error: true } : {}) }],
-          },
-        ];
+        return [opencode2ToolUseEvent(callId, part.tool ?? "unknown", rawInput), result];
       }
       default:
         return [];
     }
+  }
+
+  private onToolStart(start: Opencode2ToolStart): void {
+    if (!this.active || this.stopped || this.startedCalls.has(start.id) || this.finishedCalls.has(start.id)) return;
+    this.startedCalls.add(start.id);
+    this.emit("event", opencode2ToolUseEvent(start.id, start.tool, start.input));
   }
 
   compact(_instructions?: string): void {
@@ -633,10 +887,7 @@ export class Opencode2Adapter
   }
 
   sendUserMessage(text: string): void {
-    console.warn(
-      `[opencode2-adapter] sendUserMessage called on a one-shot adapter — message DROPPED (text=${JSON.stringify(text.slice(0, 80))})`,
-    );
-    this.emit("error", new Error("OpenCode 2 does not support live steering; the message was not delivered."));
+    this.steering.send(text);
   }
 
   writeStdin(data: string): void {
@@ -647,6 +898,7 @@ export class Opencode2Adapter
     this.subscriptionLimits?.stop();
     if (!this.active) return;
     this.stopped = true;
+    this.subagentWork.stop();
     if (this.watchdog) {
       clearTimeout(this.watchdog);
       this.watchdog = null;
@@ -670,6 +922,7 @@ export class Opencode2Adapter
   kill(): void {
     this.subscriptionLimits?.stop();
     this.stopped = true;
+    this.subagentWork.stop();
     this.clearTimers();
     if (this.proc) killProcessTree(this.proc, "SIGTERM", { label: "opencode2" });
     if (this.server) killProcessTree(this.server, "SIGTERM", { label: "opencode2-server" });
@@ -685,19 +938,16 @@ export class Opencode2Adapter
   }
 
   writeMcpConfig(ctx: AgentMcpWriteContext): AgentMcpWriteResult {
-    // Code Mode is off for every server: `execute` is disabled, so its tools must be direct.
     const servers: Record<string, unknown> = {
       playwright: {
         type: "local",
         command: [PLAYWRIGHT_MCP_COMMAND, ...PLAYWRIGHT_MCP_ARGS],
-        codemode: false,
       },
     };
     if (ctx.shipitBridge) {
       servers.shipit = {
         type: "local",
         command: [ctx.shipitBridge.tsxBin, ctx.shipitBridge.bridgePath],
-        codemode: false,
         environment: { SHIPIT_MCP_TOOLS: shipitToolSpec("present,voice,bug,ask,propose_actions,propose_repo_session,propose_session_message", ctx) },
       };
     }
@@ -706,11 +956,10 @@ export class Opencode2Adapter
       if (resolved) {
         const r = resolved as { command?: string; args?: string[]; env?: Record<string, string>; url?: string; headers?: Record<string, string> };
         servers[server.name] = r.url
-          ? { type: "remote", url: r.url, codemode: false, ...(r.headers ? { headers: r.headers } : {}) }
+          ? { type: "remote", url: r.url, ...(r.headers ? { headers: r.headers } : {}) }
           : {
               type: "local",
               command: [r.command ?? "", ...(r.args ?? [])],
-              codemode: false,
               ...(r.env ? { environment: r.env } : {}),
             };
       } else {

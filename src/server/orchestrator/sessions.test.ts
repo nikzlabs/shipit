@@ -190,6 +190,19 @@ describe("SessionManager", () => {
     expect(new SessionManager(dbManager).get("sess-1")!.autoFixCiPaused).toBeUndefined();
   });
 
+  it("docs/338 req 3: autoResolveConflictsPaused defaults to false and survives a new manager", () => {
+    const mgr = new SessionManager(dbManager);
+    mgr.track("sess-1", "Pausable");
+    expect(mgr.get("sess-1")!.autoResolveConflictsPaused).toBeUndefined();
+
+    mgr.setAutoResolveConflictsPaused("sess-1", true);
+    expect(new SessionManager(dbManager).get("sess-1")!.autoResolveConflictsPaused).toBe(true);
+    expect(mgr.get("sess-1")!.autoFixCiPaused).toBeUndefined();
+
+    mgr.setAutoResolveConflictsPaused("sess-1", false);
+    expect(new SessionManager(dbManager).get("sess-1")!.autoResolveConflictsPaused).toBeUndefined();
+  });
+
   it("docs/322: the answer hold defaults to off and survives a new manager (req 5)", () => {
     const mgr = new SessionManager(dbManager);
     mgr.track("sess-1", "Asks");
@@ -1688,6 +1701,7 @@ describe("session list rows", () => {
     mgr.setAgentGoal("s1", goal);
     mgr.setConversationReplay("s1", "User: the whole transcript");
     mgr.setAgentResumeAt("s1", "msg-7");
+    mgr.setAgentCodeMode("s1", true);
     mgr.setPendingAgentNotice("s1", "A notice for the agent.");
   }
 
@@ -1700,6 +1714,7 @@ describe("session list rows", () => {
       expect(row).not.toHaveProperty("agentGoal");
       expect(row).not.toHaveProperty("conversationReplay");
       expect(row).not.toHaveProperty("agentResumeAt");
+      expect(row).not.toHaveProperty("agentCodeMode");
       expect(row).not.toHaveProperty("pendingAgentNotice");
     }
     expect(mgr.get("s1")).toMatchObject({ sessionStatus: card, agentGoal: goal });
@@ -1750,6 +1765,18 @@ describe("a rewind point (docs/007 req 4)", () => {
     mgr.setAgentSessionId("s1", "thread-2");
     expect(mgr.get("s1")).toMatchObject({ agentSessionId: "thread-2" });
     expect(mgr.get("s1")?.agentResumeAt).toBeUndefined();
+  });
+
+  it("leaves the conversation's Code Mode as it started (docs/341-code-mode-setting req 7)", () => {
+    const mgr = new SessionManager(dbManager);
+    mgr.track("s1");
+    expect(mgr.get("s1")?.agentCodeMode).toBeUndefined();
+    mgr.setAgentCodeMode("s1", true);
+    mgr.setAgentSessionId("s1", "thread-1");
+    mgr.setAgentSessionId("s1", "thread-2");
+    expect(mgr.get("s1")?.agentCodeMode).toBe(true);
+    mgr.setAgentCodeMode("s1", false);
+    expect(mgr.get("s1")?.agentCodeMode).toBeUndefined();
   });
 
   it("is cleared by an undo, and the stored id stays", () => {
@@ -2115,4 +2142,42 @@ describe("docs/239-self-merge-wake — a self-watch stored by older code moves t
     expect(dbManager.db.prepare("SELECT merge_watch FROM sessions WHERE id = 'corrupt'").get())
       .toEqual({ merge_watch: '{"kind":"self"' });
   });
+
+  describe("docs/342-transient-provider-retry req 9: transientRetryAt", () => {
+    const AT = "2026-11-13T10:00:30.000Z";
+    function waiting(mgr: SessionManager, cause: "transient" | "quota", lastUsedAt?: string): void {
+      mgr.track("sess-1");
+      mgr.setQuotaResume("sess-1", {
+        agentId: "claude",
+        cause,
+        lastUsedAt: lastUsedAt ?? mgr.get("sess-1")!.lastUsedAt,
+        wakeAttempts: 0,
+        notBefore: AT,
+        transientRetry: 1,
+      });
+    }
+
+    it("is on the row and the list while a continuation waits", () => {
+      const mgr = new SessionManager(dbManager);
+      waiting(mgr, "transient");
+      expect(mgr.get("sess-1")!.transientRetryAt).toBe(AT);
+      expect(mgr.list().find((r) => r.id === "sess-1")!.transientRetryAt).toBe(AT);
+    });
+
+    it("is gone once a newer turn has started, before the manager drops the entry", () => {
+      const mgr = new SessionManager(dbManager);
+      waiting(mgr, "transient", "2020-01-01T00:00:00.000Z");
+      expect(mgr.get("sess-1")!.transientRetryAt).toBeUndefined();
+    });
+
+    it("is not set for a quota continuation, or once cleared", () => {
+      const mgr = new SessionManager(dbManager);
+      waiting(mgr, "quota");
+      expect(mgr.get("sess-1")!.transientRetryAt).toBeUndefined();
+      waiting(mgr, "transient");
+      mgr.setQuotaResume("sess-1", null);
+      expect(mgr.get("sess-1")!.transientRetryAt).toBeUndefined();
+    });
+  });
 });
+

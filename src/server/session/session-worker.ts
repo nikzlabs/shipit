@@ -7,7 +7,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import type { AgentId } from "./agents/agent-process.js";
 import type { PermissionDecision } from "../shared/types.js";
-import { PermissionBroker } from "./permission-broker.js";
+import { HELD_CALL_TIMEOUT_MS, PermissionBroker } from "./permission-broker.js";
 import { TerminalProcess } from "./terminal.js";
 import { FileWatcher } from "./file-watcher.js";
 import {
@@ -122,6 +122,7 @@ export class SessionWorker extends EventEmitter {
     });
     this.permissionBroker = new PermissionBroker({
       broadcast: (event) => broadcast({ type: "agent_event", data: event }),
+      interruptAgent: () => { this.agentController.interruptAgent(); },
     });
 
     this.mcpConfig = new McpConfigController({ broadcast });
@@ -186,6 +187,7 @@ export class SessionWorker extends EventEmitter {
     this.registerPresentEndpoints(app);
     registerAgentOpsRoutes(app, {
       createOrchestratorClient: this._createOrchestratorClient,
+      ...(this._workerToken !== undefined ? { workerToken: this._workerToken } : {}),
     });
 
     return app;
@@ -341,6 +343,13 @@ export class SessionWorker extends EventEmitter {
         if (typeof body.toolName !== "string" || !body.toolName) {
           return reply.code(400).send({ error: "toolName is required" });
         }
+        // Before the Auto answer, which allows every call.
+        const held = await this.permissionBroker.holdCodeModeCall(
+          body.toolName,
+          body.toolUseId,
+          this.agentController.turnInProgress ? HELD_CALL_TIMEOUT_MS : undefined,
+        );
+        if (held) return held;
         const subagent = body.toolUseId ? await this.agentController.subagentCaller(body.toolUseId) : undefined;
         // After the wait: Auto can apply during it, and that change allows only requests already in the broker.
         if (this.agentController.approvesEveryCall) return { behavior: "allow" };

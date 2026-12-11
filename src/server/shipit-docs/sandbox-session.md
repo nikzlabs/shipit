@@ -99,6 +99,11 @@ gh pr create -t "<title>" --body-file - <<'EOF'
 EOF
 ```
 
+Never poll for a merge (`while … gh pr view … sleep 60`), in the foreground or
+the background: it keeps the session busy for hours and stops ShipIt from
+reclaiming the container. `shipit session notify-on-merge` is not available in a
+sandbox, so end your turn; the user picks it up when the PR lands.
+
 `gh` is the same brokered shim as in a normal session — a curated subset of PR
 operations, with the token never exposed. See [github.md](github.md).
 

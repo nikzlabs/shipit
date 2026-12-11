@@ -130,6 +130,14 @@ export class AgentController {
       && (this.permissionMode === undefined || this.permissionMode === "auto");
   }
 
+  get turnInProgress(): boolean {
+    return this.turnActive;
+  }
+
+  interruptAgent(): void {
+    this.agent?.interrupt();
+  }
+
   async subagentCaller(toolUseId: string): Promise<PermissionSubagent | undefined> {
     await this.toolCalls.whenOpened(toolUseId, TOOL_CALL_SEEN_WAIT_MS);
     return this.toolCalls.callerOf(toolUseId);
@@ -145,9 +153,10 @@ export class AgentController {
       if (!agentId || !request.body.params) {
         return reply.code(400).send({ error: "agentId and params are required" });
       }
-      const params = this.deps.mcpConfig.withServiceMcpServers(request.body.params);
+      const signedIn = this.deps.mcpConfig.withSignedInMcpServers(request.body.params);
+      const params = this.deps.mcpConfig.withServiceMcpServers(signedIn);
       // Unchanged params mean the proxy bundle is missing and the agent got no entry.
-      this.liveServiceMcp = params === request.body.params ? [] : (params.serviceMcpServers ?? []);
+      this.liveServiceMcp = params === signedIn ? [] : (params.serviceMcpServers ?? []);
       adoptModelList(request.body.modelList);
 
       let startSettled!: () => void;
@@ -249,10 +258,10 @@ export class AgentController {
       return { cancelled: true };
     });
 
-    app.post<{ Body: { agentId: AgentId; prompt: string; spawnId: string; depth?: number; model?: string; serviceRouting?: ServiceRouting; homeDir?: string; reasoningEffort?: string; timeoutMs?: number; maxOutputChars?: number; toolsOff?: boolean; sandbox?: boolean; credentialSecret?: string; modelList?: unknown } }>(
+    app.post<{ Body: { agentId: AgentId; prompt: string; spawnId: string; depth?: number; model?: string; serviceRouting?: ServiceRouting; homeDir?: string; reasoningEffort?: string; timeoutMs?: number; maxOutputChars?: number; toolsOff?: boolean; sandbox?: boolean; autoMemory?: boolean; credentialSecret?: string; modelList?: unknown } }>(
       "/agent/spawn",
       async (request, reply) => {
-        const { agentId, prompt, spawnId, depth, model, serviceRouting, homeDir, reasoningEffort, timeoutMs, maxOutputChars, toolsOff, sandbox, credentialSecret } = request.body ?? {};
+        const { agentId, prompt, spawnId, depth, model, serviceRouting, homeDir, reasoningEffort, timeoutMs, maxOutputChars, toolsOff, sandbox, autoMemory, credentialSecret } = request.body ?? {};
         if (!agentId || typeof prompt !== "string" || !spawnId) {
           console.warn("[sub-agent] worker rejected spawn: agentId, prompt, and spawnId are required");
           return reply.code(400).send({ error: "agentId, prompt, and spawnId are required" });
@@ -286,6 +295,7 @@ export class AgentController {
           ...(maxOutputChars !== undefined ? { maxOutputChars } : {}),
           ...(toolsOff !== undefined ? { toolsOff } : {}),
           ...(sandbox === true ? { sandbox: true } : {}),
+          ...(autoMemory === false ? { autoMemory: false } : {}),
         };
         const handle = runAgentToCompletion(agent, runOpts, Date.now());
         this.spawnedAgents.set(spawnId, handle);
@@ -651,8 +661,10 @@ export class AgentController {
       }
       const reported = reportedPermissionMode(event);
       if (reported) this.notePermissionMode(reported.mode);
-      if (event.type === "agent_result") this.endTurn();
-      else if (event.type === "agent_background_tasks") this.backgroundTasks = event.tasks;
+      if (event.type === "agent_result") {
+        this.deps.permissionBroker.endTurn();
+        this.endTurn();
+      } else if (event.type === "agent_background_tasks") this.backgroundTasks = event.tasks;
       else if (event.type === "agent_self_wake") this.selfWakeActive = true;
     });
 

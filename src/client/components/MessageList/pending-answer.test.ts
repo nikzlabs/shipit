@@ -117,14 +117,14 @@ describe("pendingAnswerElementIndex", () => {
     expect(pendingAnswerElementIndex(elements, messages)).toBe(1);
   });
 
-  it("finds a question the agent asked while spawning a sub-agent", () => {
-    // A sub-agent chip is emitted after the element for the message it came
+  it("finds a question the agent asked while running a skill", () => {
+    // A Skill element is emitted after the element for the message it came
     // from, so it lands below the question the same message asked.
     const messages = [
       { role: "user", text: "decide" } as ChatMessage,
       ask({
         toolUse: [
-          { type: "tool_use", id: "task-1", name: "Task", input: { prompt: "look into it" } },
+          { type: "tool_use", id: "task-1", name: "Skill", input: { skill: "look-into-it" } },
           { type: "tool_use", id: "ask-1", name: "AskUserQuestion", input: ASK_INPUT },
         ],
       }),
@@ -179,6 +179,59 @@ describe("pendingAnswerElementIndex", () => {
     const claimed = answerCardElements(elements, messages);
     expect([...claimed.values()]).toEqual(["ask-1"]);
     expect(elements[[...claimed.keys()][0]].kind).toBe("standalone-tool");
+  });
+
+  describe("a turn that ran while the question waited (docs/337-waiting-card-stays-last)", () => {
+    const inboxTurn = (): ChatMessage[] => [
+      { role: "user", text: "New messages from other sessions.", whileAnswerWaits: true } as ChatMessage,
+      {
+        role: "assistant",
+        text: "",
+        toolUse: [{ type: "tool_use", id: "bash-1", name: "Bash", input: { command: "shipit session inbox" } }],
+        toolResults: [{ toolUseId: "bash-1", content: "1 message" }],
+      } as ChatMessage,
+      { role: "assistant", text: "A child reported. The question still waits." } as ChatMessage,
+    ];
+
+    it("keeps the waiting card at the end, below that turn's rows (req 1)", () => {
+      const messages = [{ role: "user", text: "decide" } as ChatMessage, ask(), ...inboxTurn()];
+      expect(find(messages)).toBe(1);
+    });
+
+    it("steps over two such turns in a row", () => {
+      const messages = [{ role: "user", text: "decide" } as ChatMessage, ask(), ...inboxTurn(), ...inboxTurn()];
+      expect(find(messages)).toBe(1);
+    });
+
+    it("finds the card the agent asked again in that turn", () => {
+      const again = ask({ toolUse: [{ type: "tool_use", id: "ask-2", name: "AskUserQuestion", input: ASK_INPUT }] });
+      const messages = [{ role: "user", text: "decide" } as ChatMessage, ask(), ...inboxTurn(), again];
+      const elements = buildVisualElements(messages);
+      const index = pendingAnswerElementIndex(elements, messages);
+      expect(index).not.toBeNull();
+      expect(answerCardElements(elements, messages).get(index!)).toBe("ask-2");
+    });
+
+    it("leaves the card once the user replies past it (req 4)", () => {
+      const messages = [
+        { role: "user", text: "decide" } as ChatMessage,
+        ask(),
+        ...inboxTurn(),
+        { role: "user", text: "Use SQLite." } as ChatMessage,
+        { role: "assistant", text: "Done." } as ChatMessage,
+      ];
+      expect(find(messages)).toBeNull();
+    });
+
+    it("does not claim rows the question's own turn wrote below the card", () => {
+      const messages = [
+        { role: "user", text: "decide" } as ChatMessage,
+        ask(),
+        { role: "assistant", text: "More prose after the question." } as ChatMessage,
+        ...inboxTurn(),
+      ];
+      expect(find(messages)).toBeNull();
+    });
   });
 
   it("ignores a malformed question, which the CLI answers itself and never interrupts", () => {

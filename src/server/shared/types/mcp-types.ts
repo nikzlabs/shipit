@@ -54,6 +54,35 @@ export interface OAuthTokens {
   clientId?: string;
   clientSecret?: string;
   obtainedAt?: string;
+  /** Where a refresh goes. Absent on a provider connection older than docs/344. */
+  tokenEndpoint?: string;
+  tokenAuthMethod?: McpOAuthTokenAuthMethod;
+  /** The issuer rejected the refresh token, so only a new sign-in helps. */
+  reconnectRequired?: boolean;
+  /** When the user signed in; unlike `obtainedAt`, a refresh keeps it. */
+  connectedAt?: string;
+  /** Set for a hand-added server (docs/344), and absent for a registered provider. */
+  server?: McpServerGrantBinding;
+}
+
+export type McpOAuthTokenAuthMethod = "none" | "client_secret_post" | "client_secret_basic";
+
+/** What a hand-added server's sign-in was issued for. */
+export interface McpServerGrantBinding {
+  /** The server URL the user signed in for; the token goes to this URL only. */
+  url: string;
+  issuer: string;
+  /** RFC 8707, sent on every token request. */
+  resource: string;
+  /** The client is registered with this callback, so another one needs a new client. */
+  redirectUri: string;
+}
+
+/** A hand-added server's sign-in as the settings row shows it. No token material. */
+export interface McpServerSignIn {
+  connected: boolean;
+  needsReconnect: boolean;
+  issuer: string;
 }
 
 /** Separate from tokens: registration alone must not report a connected account. */
@@ -83,6 +112,8 @@ export interface McpOAuthProviderConfig {
 export interface McpOAuthStatus {
   source: string;
   connected: boolean;
+  /** Absent when not connected. */
+  needsReconnect?: boolean;
   expiresAt?: number;
   obtainedAt?: string;
   scope?: string;

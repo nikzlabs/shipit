@@ -1,8 +1,21 @@
-import type { ServiceRouting, OpenAIAccountRouting } from "./types/agent-types.js";
-import { SHIPIT_PROVIDER_ID, scrubHarnessEnvCredentials } from "./spawn-routing.js";
+import fs from "node:fs";
+import path from "node:path";
+import type { ServiceRouting, OpenAIAccountRouting, AnthropicAccountRouting } from "./types/agent-types.js";
+import { SHIPIT_PROVIDER_ID, claudeModelArg, scrubHarnessEnvCredentials } from "./spawn-routing.js";
 import { HARNESSES } from "./catalogue/harnesses.js";
-import { apiModelIdFor, visionSupportFor } from "./catalogue/index.js";
+import { apiModelIdFor, contextWindowFor, visionSupportFor } from "./catalogue/index.js";
+import type { ModelSelection } from "./catalogue/types.js";
 import type { OpenCodeHarnessId } from "./opencode-harness.js";
+
+// OpenCode 2's output limit for a model it has no window for; restated so a declared window leaves it unchanged.
+const OPENCODE2_DEFAULT_OUTPUT_TOKENS = 32_000;
+
+// OpenCode 2 assumes 200K for a model it has no window for and compacts near 170K,
+// whatever the model takes. It ignores a limit without `output`.
+function opencode2Limit(selection: ModelSelection, output = OPENCODE2_DEFAULT_OUTPUT_TOKENS): { context: number; output: number } | undefined {
+  const context = contextWindowFor(selection, "opencode2");
+  return context && context > 0 ? { context, output } : undefined;
+}
 
 function reasoningLevels(harness: OpenCodeHarnessId): readonly string[] {
   return (HARNESSES.find((h) => h.id === harness)?.capabilities.reasoning?.options ?? []).map((o) => o.value);
@@ -56,6 +69,7 @@ export function opencodeProviderConfig(
   }
   const selection = { serviceId: routing.serviceId, billingMode: routing.billingMode, modelId };
   const modalities = visionSupportFor(selection) === "no" ? TEXT_ONLY_MODALITIES : IMAGE_MODALITIES;
+  const limit = harness === "opencode2" ? opencode2Limit(selection) : undefined;
   return {
     [SHIPIT_PROVIDER_ID]: {
       name: routing.serviceName,
@@ -66,7 +80,7 @@ export function opencodeProviderConfig(
       },
       // The key stays the row id, which OpenCode reports back; `id` is what it sends.
       models: {
-        [modelId]: { id: apiModelIdFor(selection) ?? modelId, name: modelId, variants, modalities },
+        [modelId]: { id: apiModelIdFor(selection) ?? modelId, name: modelId, variants, modalities, ...(limit ? { limit } : {}) },
       },
     },
   };
@@ -85,13 +99,74 @@ export function isOpenCodeAccountRouting(routing: ServiceRouting | undefined): r
   return routing?.credentialTarget.kind === "openai-chatgpt";
 }
 
+export function isOpenCodeClaudeRouting(routing: ServiceRouting | undefined): routing is AnthropicAccountRouting {
+  return routing?.credentialTarget.kind === "anthropic-oauth";
+}
+
+/** OpenCode 2's built-in provider, which runs the session's `claude` CLI (docs/340). */
+export const OPENCODE2_CLAUDE_PROVIDER_ID = "claude-agent";
+
+// The provider reads the effort from the variant's name; none/minimal are not Claude efforts.
+const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+
+// The provider does not know catalogue ids, so the model is declared with the id `claude` is
+// given. It is the only enabled provider, so a credential another route left behind serves nothing.
+export function opencode2ClaudeConfig(modelId: string): Record<string, unknown> {
+  const providerId = OPENCODE2_CLAUDE_PROVIDER_ID;
+  const limit = opencode2Limit({ serviceId: "anthropic", billingMode: "sub", modelId });
+  return {
+    enabled_providers: [providerId],
+    model: `${providerId}/${modelId}`,
+    small_model: `${providerId}/${modelId}`,
+    provider: {
+      [providerId]: {
+        models: {
+          [modelId]: {
+            id: claudeModelArg(modelId),
+            name: modelId,
+            variants: Object.fromEntries(CLAUDE_EFFORTS.map((level) => [level, { effort: level }])),
+            ...(limit ? { limit } : {}),
+          },
+        },
+      },
+    },
+  };
+}
+
+export function claudeVariant(variant: string | undefined): string | undefined {
+  return variant && (CLAUDE_EFFORTS as readonly string[]).includes(variant) ? variant : undefined;
+}
+
+/** Throws when the `claude` CLI under this home has no login to run on. */
+export function requireClaudeLogin(home: string): void {
+  if (!fs.existsSync(path.join(home, ".claude", ".credentials.json"))) {
+    throw new Error("No Claude login is provisioned for this turn");
+  }
+}
+
+/** A Claude login comes from `~/.claude`; these would replace it or bill elsewhere. */
+export function prepareOpenCodeClaudeEnv(env: Record<string, string>): void {
+  // An inherited inline config loads after ShipIt's file and could re-point the provider;
+  // OPENCODE_CLAUDE_PATH would pick another `claude` than the image's.
+  for (const name of [...Object.keys(env).filter((n) => n.startsWith("SHIPIT_CREDENTIAL_")), "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR", "ANTHROPIC_BASE_URL", "OPENCODE_CONFIG_CONTENT", "OPENCODE_CLAUDE_PATH"]) {
+    // eslint-disable-next-line @typescript-eslint/no-dynamic-delete -- fixed provider-auth denylist.
+    delete env[name];
+  }
+}
+
 const ACCOUNT_MODE = { serviceId: "openai", billingMode: "sub" } as const satisfies Pick<
   OpenAIAccountRouting,
   "serviceId" | "billingMode"
 >;
 
+const ACCOUNT_OUTPUT_TOKENS = 128_000;
+
 // Native auth rewrites Responses to the ChatGPT backend and rereads file auth.
+// OpenCode 2 caps a ChatGPT login's input per model itself, so it gets the full window to cap.
 export function opencodeAccountConfig(modelId: string, harness: OpenCodeHarnessId = "opencode"): Record<string, unknown> {
+  const limit = harness === "opencode2"
+    ? opencode2Limit({ ...ACCOUNT_MODE, modelId }, ACCOUNT_OUTPUT_TOKENS)
+    : { context: 400_000, input: 272_000, output: ACCOUNT_OUTPUT_TOKENS };
   return {
     enabled_providers: ["openai"],
     disabled_providers: [],
@@ -107,7 +182,7 @@ export function opencodeAccountConfig(modelId: string, harness: OpenCodeHarnessI
             id: apiModelIdFor({ ...ACCOUNT_MODE, modelId }) ?? modelId,
             name: modelId,
             modalities: IMAGE_MODALITIES,
-            limit: { context: 400_000, input: 272_000, output: 128_000 },
+            ...(limit ? { limit } : {}),
             variants: Object.fromEntries((harness === "opencode" ? OPENCODE_REASONING_LEVELS : reasoningLevels(harness)).map((level) => [level, { reasoningEffort: level }])),
           },
         },

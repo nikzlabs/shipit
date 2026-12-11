@@ -156,6 +156,21 @@ proposal names no time zone, Confirm sends the browser's. A change card records 
 changed since, Confirm refuses, because the card's "before" is no longer true.
 The command needs no repository, so it works in a sandbox too.
 
+**A new schedule inherits the proposing session's selection (req 35).**
+`inheritedSelection` (`schedule-proposal.ts`) fills in the session's harness,
+model, service, billing mode and reasoning level, key by key, for each key the
+YAML's `params` leave out (a `null` counts as given). It inherits nothing when
+the YAML names a role, another harness, or a model the session's harness
+cannot run. `model: null` keeps the harness. The model, service and billing
+mode come along only if the harness can run them together with the YAML's own
+values (`harnessSupportsMode` and the harness's catalogue entries),
+and the reasoning level only if that model has it, so a proposal never fails,
+and a run never drops a value, that the YAML did not name. A retired model
+moves to its successor, as the session's own next turn would. The values are
+written into the proposal, so the card shows them and the user confirms them.
+A role is not inherited: it carries a brief, not only a model. A change
+(`--id`) inherits nothing.
+
 ## Settings → Schedules (reqs 10, 11, 19, 24, 32, 33)
 
 A **Schedules** tab beside Roles. `Settings.tsx` renders it, not
@@ -221,23 +236,20 @@ then tell the agent to do something else" works as in any session (req 7).
 
 `ScheduleRunner`, started from `startup-monitors.ts`: one pass at startup, then
 every 30 seconds, like the idle enforcer, with an in-flight flag so two passes
-never overlap. Cron evaluation uses `croner` 10.0.1 (published 2026-02-01, no
-dependencies, so it passes `check-deps`); presets compile to cron (daily 09:00
+never overlap. Cron evaluation uses `croner` (exact pin, no dependencies); presets compile to cron (daily 09:00
 is `0 9 * * *`, weekdays `0 9 * * 1-5`).
 
-**Run times come from one forward walk, never from `croner`'s `previousRuns`
-or `nextRuns`.** Both are wrong on clock-change days (checked 2026-10-07): at
-03:00 Berlin time on the spring day, `previousRuns(1, now)` returns 03:30 that
-day, a time that has not come yet; `nextRuns(n)` lists a moved spring time
-twice; and `nextRun` from inside the repeated autumn hour returns an earlier
-instant. So `runsAfter` (`shared/schedule-timing.ts`) steps `nextRun` from 3
-hours before its start point and keeps only the instants after it. A pass walks
+**Run times come from one forward walk.** `runsAfter`
+(`shared/schedule-timing.ts`) steps `nextRun` from its start point. Since croner
+11, `nextRun` moves in real time on clock-change days, so it gives the same next
+run from every start point (checked 2026-12-01 around every 2026 change in every
+zone). croner 10 did not, and the walk then started 3 hours early. A pass walks
 from the later of `active_since` and the schedule's latest non-null `slot_at`
 (`dueSlots`: the latest due slot, plus a count and range of the missed ones).
-The walk moves a missing time by the size of the clock change and runs a
-repeated time once (req 29); tests pin Berlin and Lord Howe Island's 30-minute
-change, where the repeated time runs at its second occurrence. The same
-module's `nextRuns(n)` gives the next run times for the cards and the editor.
+Req 29 is croner's default rule (`fixedTimeRule: "single-value"`): a cron
+expression with one hour and one minute is a fixed time, any other is an
+interval pattern. Tests pin Berlin and Lord Howe Island's 30-minute change. The
+same module's `nextRuns(n)` gives the next run times for the cards and the editor.
 
 **One queue per schedule.** Every start — due or Run now — and every change to
 the schedule — edit, pause, resume, delete, Stop on a `starting` row — goes
@@ -272,9 +284,9 @@ not run.
 the schedule gives them, include two less than an hour apart is refused — for
 example, the cron's next 100 times evaluated in UTC. Clock changes are not
 counted, so a timing is accepted or refused the same on every date. On a day
-with a 30-minute clock change, a moved run (req 29) can come 30 minutes before
-the next one; the overlap rule (req 14) still skips the next while the moved
-run is going. Run now is not counted (req 26).
+with a 30-minute clock change (only Lord Howe Island), two runs can come 30
+minutes apart; the overlap rule (req 14) still skips the second while the first
+is going. In every other zone the hour also holds on change days. Run now is not counted (req 26).
 
 ### Runs once (req 34)
 
@@ -589,6 +601,7 @@ this is the limit it already has.
 | 6 | `spec.prompt`; role optional |
 | 7 | Runs are ordinary sessions |
 | 8, 9 | `shipit schedule propose`, the proposal card on the generalized claim and notice |
+| 35 | `inheritedSelection` in `schedule-proposal.ts` |
 | 10, 24 | Settings → Schedules; `result` copied into the run row |
 | 12 | No input-panel change |
 | 13 | The run's notes folder; earlier notes through `shipit schedule notes`; the `<scheduled_run>` block |
@@ -620,8 +633,11 @@ this is the limit it already has.
 - **A `last_slot_at` cursor written before the start** — it stops a double
   start, but a restart between the write and the start loses that run, which
   req 15 does not allow. The run row is the claim instead.
-- **`previousRuns` for the due slot** — it returns a future time on a spring
-  change day.
+- **`previousRuns` for the due slot** — it does not give the missed slots, which
+  the forward walk counts on its way. (In croner 10 it also returned a future
+  time on a spring change day.)
+- **`fixedTimeRule: "no-wildcard"`** — a list of neighbouring hours then runs
+  less than an hour apart on the spring day in most zones (req 17).
 - **A spacing check over the real run times** — in a zone with a 30-minute
   clock change, it refused an hourly timing only when the change day was among
   the next 100 runs, so the same timing was refused on some dates and not

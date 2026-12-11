@@ -16,6 +16,7 @@ import type { InboxNotice } from "./services/session-inbox-notice.js";
 import type { RoleStandingInstructions } from "./services/session-role.js";
 import type { RequestedRestartTurn } from "./services/agent-restart-request.js";
 import type { StandDownCause } from "./services/quota-continuation.js";
+import type { TransientProviderErrorKind } from "../shared/provider-errors.js";
 import type { SecretFinding } from "../shared/secret-scan.js";
 import type { UnreadableWorkspace, CommitHookFailure } from "../shared/git.js";
 import type { SubAgentSpawnRequest, SubAgentRunResult, SubAgentRunHandle } from "../shared/sub-agent-run.js";
@@ -31,6 +32,7 @@ import { runDispatchedTurn } from "./dispatched-turn.js";
 export { runDispatchedTurn };
 
 import {
+  ANSWER_HOLD_REASON,
   automaticTurnHeldForAnswer,
   isSilentCompaction,
   readAnswerHold,
@@ -286,6 +288,11 @@ export interface DispatchAdmission {
    * which could not tell its result from that of a turn the CLI starts by itself.
    */
   underHold?: SessionHold;
+  /**
+   * docs/322 req 2 — the inbox turn starts while a question waits, but not while a run is
+   * stopped. Automatic, so it keeps the hold.
+   */
+  passesQuestionHold?: boolean;
 }
 
 
@@ -393,7 +400,15 @@ export function dispatchOnRunner(
   const uncommitted = step ? null : turnBlockedByPendingCommit(runner);
   if (uncommitted) return enqueueOrRefuse(uncommitted);
 
-  const answerHeld = isSilentCompaction(opts) ? null : automaticTurnHeldForAnswer(runner, opts.automatic);
+  const answerHeld = isSilentCompaction(opts)
+    ? null
+    : admission?.passesQuestionHold === true
+      // Read again here: the run can have been stopped while the wake booted the container.
+      ? opts.automatic === true
+        && readAnswerHold({ answerHold: runner.answerHoldStore }, runner.sessionId, { exceptQuestion: true })
+        ? ANSWER_HOLD_REASON
+        : null
+      : automaticTurnHeldForAnswer(runner, opts.automatic);
   if (answerHeld) return enqueueOrRefuse(answerHeld);
 
   // Only once admitted: a refused step must not end the process of a turn it did not start.
@@ -586,6 +601,16 @@ export interface SystemTurnDeps {
   /** Start the continuation turn. Runs after the stood-down turn's terminal sequence. */
   continueAfterStandDown?: (sessionId: string) => Promise<void>;
   /**
+   * docs/342-transient-provider-retry — a temporary provider error ended this turn. With the
+   * setting on, a continuation turn follows after a wait; it never touches a credential.
+   */
+  recordTransientProviderError?: (args: {
+    sessionId: string;
+    agentId: AgentId;
+    kind: TransientProviderErrorKind;
+    deliveryId?: string | undefined;
+  }) => void;
+  /**
    * docs/235-agent-self-wake-liveness §9 — these jobs still ran when a one-shot turn's
    * process ended. Runs last in that turn's terminal sequence, because it can start a turn.
    */
@@ -625,6 +650,12 @@ export interface SystemTurnDeps {
   steerInputs?: () => { liveSteering: boolean; steeringCapable: boolean };
   /** docs/303 req 21 — with the setting off, the freshness mark and the nudge do not run. */
   statusCardEnabled?: () => boolean;
+  /** docs/344 — the MCP sign-ins a process must have to be reused for this turn. */
+  mcpSignInKey?: () => string;
+  /** docs/341-code-mode-setting reqs 6, 7 — the value a resident must have been spawned with. */
+  codeModeFor?: (agentId: AgentId) => boolean | undefined;
+  /** The Claude Code memory value a resident must have been spawned with. */
+  autoMemoryFor?: (agentId: AgentId) => boolean | undefined;
   /**
    * docs/303 req 35 — the stored card, rendered for the turn's prompt, or "" when the
    * setting is off or no card is stored. The gate and the read live in the wiring, so a
@@ -1001,6 +1032,7 @@ export class SessionRunner extends EventEmitter<SessionRunnerEvents> implements 
       ...(req.timeoutMs !== undefined ? { timeoutMs: req.timeoutMs } : {}),
       ...(req.maxOutputChars !== undefined ? { maxOutputChars: req.maxOutputChars } : {}),
       ...(req.sandbox ? { sandbox: true } : {}),
+      ...(req.autoMemory === false ? { autoMemory: false } : {}),
     };
     const handle = runAgentToCompletion(agent, runOpts, Date.now());
     this._subAgentHandles.set(handle, req.agentId);

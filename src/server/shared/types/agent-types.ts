@@ -190,6 +190,14 @@ export interface AgentCapabilities {
    * Resolve through the registry; no adapter declares it. Absent is false.
    */
   forksAtMessage?: boolean;
+  /**
+   * docs/007 — the conversation named by `agent_init` already holds the prompt, so it
+   * resumes even when the process is killed right after. Resolve through the registry.
+   * Absent is false.
+   */
+  savesPromptAtInit?: boolean;
+  /** docs/341-code-mode-setting req 7 — a stored conversation resumes only with the Code Mode it started with. */
+  codeModePerConversation?: boolean;
   /** docs/154 — the CLI owns a goal ShipIt can read and change. Absent is false. */
   supportsGoals?: boolean;
   /** docs/154 — how ShipIt handles each `/goal` action for this harness: "control"
@@ -447,7 +455,18 @@ export interface OpenAIAccountRouting {
   credentialTarget: { kind: "openai-chatgpt"; accountId: string };
 }
 
-export type ServiceRouting = StringServiceRouting | OpenAIAccountRouting;
+/** docs/340 — OpenCode runs the session's own `claude` CLI, which reads the account's `.claude` login. */
+export interface AnthropicAccountRouting {
+  serviceId: "anthropic";
+  serviceName: string;
+  billingMode: "sub";
+  style: "anthropic-messages";
+  baseUrl: string;
+  credentialSourceEnv?: never;
+  credentialTarget: { kind: "anthropic-oauth"; accountId: string };
+}
+
+export type ServiceRouting = StringServiceRouting | OpenAIAccountRouting | AnthropicAccountRouting;
 
 export interface AgentRunParams {
   prompt: string;
@@ -464,6 +483,8 @@ export interface AgentRunParams {
   mcpConfigPath?: string;
   /** Unresolved secret placeholders; the adapter resolves against its environment. */
   mcpServers?: McpServerConfig[];
+  /** docs/344 — names in `mcpServers` that are signed in to; the worker gives each its token bridge. */
+  signedInMcpServers?: string[];
   /** docs/327 — the worker adds each as a stdio proxy entry in `mcpServers`. */
   serviceMcpServers?: ServiceMcpServer[];
   /** docs/327 — names a server can still take while the process runs; the tool allowlist is fixed at spawn. */
@@ -483,6 +504,10 @@ export interface AgentRunParams {
   compact?: boolean;
   /** One-shot background work with no tool set; see shared/agent-tools-off.ts. */
   toolsOff?: boolean;
+  /** docs/341-code-mode-setting — undefined leaves the CLI's own default. */
+  codeMode?: boolean;
+  /** Claude Code's auto memory; false turns it off, undefined leaves the CLI's default. */
+  autoMemory?: boolean;
 }
 
 export interface AgentMcpBridge {

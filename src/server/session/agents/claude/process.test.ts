@@ -256,6 +256,39 @@ describe("ClaudeProcess", () => {
       expect(events).toEqual([]);
     });
 
+    // docs/342-transient-provider-retry — the 2026-11-13 incident: the turn sees the error.
+    it("passes a Cloudflare 403 block page through as an error, not as auth_required", () => {
+      const mockProc = createMockChildProcess();
+      mockChildSpawn.mockReturnValue(mockProc as any);
+
+      const claude = new ClaudeProcess();
+      const events: { type: string }[] = [];
+      let authRequiredCount = 0;
+      claude.on("event", (e) => events.push(e));
+      claude.on("auth_required", () => { authRequiredCount += 1; });
+
+      claude.run({ prompt: "test" });
+      const text = "Failed to authenticate. API Error: 403 Attention Required! | Cloudflare";
+      mockProc.simulateData(
+        `${JSON.stringify({
+          type: "assistant",
+          message: { content: [{ type: "text", text }] },
+          error: "authentication_failed",
+          is_api_error_message: true,
+        })}\n${JSON.stringify({
+          type: "result",
+          subtype: "success",
+          is_error: true,
+          terminal_reason: "api_error",
+          session_id: "abc",
+          result: text,
+        })}\n`,
+      );
+
+      expect(authRequiredCount).toBe(0);
+      expect(events.map((e) => e.type)).toEqual(["assistant", "result"]);
+    });
+
     it("raises auth_required again on a later turn of a resident streaming process", () => {
       const mockProc = createMockChildProcess();
       mockChildSpawn.mockReturnValue(mockProc as any);
@@ -654,6 +687,31 @@ describe("ClaudeProcess", () => {
       new ClaudeProcess().run({ prompt: "test" });
       expect((mockChildSpawn.mock.calls[0][2] as { env: Record<string, string> }).env
         .SHIPIT_SESSION_STATUS_CARD).toBeUndefined();
+    });
+
+    it("sets CLAUDE_CODE_DISABLE_AUTO_MEMORY when memory is turned off, in both spawn modes", () => {
+      const envOf = (i: number) => (mockChildSpawn.mock.calls[i][2] as { env: Record<string, string> }).env;
+      const prev = process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY;
+      delete process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY;
+      try {
+        mockChildSpawn.mockImplementation(() => createMockChildProcess() as any);
+        new ClaudeProcess().run({ prompt: "test", autoMemory: false });
+        new StreamingClaudeProcess().run({ prompt: "test", autoMemory: false });
+        new ClaudeProcess().run({ prompt: "test" });
+        new StreamingClaudeProcess().run({ prompt: "test" });
+        expect(envOf(0).CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe("1");
+        expect(envOf(1).CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe("1");
+        expect(envOf(2).CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBeUndefined();
+        expect(envOf(3).CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBeUndefined();
+
+        // A deployment's own opt-out is left alone while the setting is on.
+        process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY = "1";
+        new ClaudeProcess().run({ prompt: "test" });
+        expect(envOf(4).CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe("1");
+      } finally {
+        if (prev === undefined) delete process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY;
+        else process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY = prev;
+      }
     });
 
     it("planning#267 — sets SHIPIT_GUARD_DESTRUCTIVE_GIT=1 when guardDestructiveGit is true", () => {

@@ -1265,8 +1265,9 @@ asks, drop taken ones once done; reviewing or merging the PR is ShipIt's
 default workflow and never an offered action — say "ready to merge" in
 Status; and, carried over from the old section, no routine command
 shortcuts (run the tests, lint) as offers, and a choice that needs discussion
-is a question, not an offer (CLAUDE.md §5). The tool description repeats the
-rules in brief. Tests assert the section is present in the flag-on variants
+is a question, not an offer (CLAUDE.md §5). The section is the gist; the whole
+contract is `src/server/shipit-docs/session-status.md`. The tool description
+repeats the rules in brief. Tests assert the section is present in the flag-on variants
 and absent in the flag-off ones, never its wording.
 
 ## The card reaches the agent every turn (req 35)

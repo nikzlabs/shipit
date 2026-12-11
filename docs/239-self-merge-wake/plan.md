@@ -316,6 +316,14 @@ which would hold disk for the unbounded duration of human review.
 `shipit branch reset-to-base` — an **explicit mode over the existing docs/218 reset
 core**, not a new service. Reuse its gate, fetch, re-gate, reset and live-tip leased push.
 
+> **Later:** when the agent merged the pull request itself with a direct
+> `gh pr merge`, ShipIt now runs this same reset right after the merge, inside
+> that turn (`docs/287-agent-merge-per-repo` §6). A merge ShipIt performs for
+> `gh pr merge --auto` does not: the branch waits for the next turn, so this
+> wake turn's reset is what moves it (`docs/288-agent-merge-arming` req 9).
+> The rule above — no destructive git behind the agent's back — still governs a
+> merge the user makes.
+
 Six things the mode must change or add:
 
 - **Ignore `getAutoResetMergedBranch()`.** A command the agent deliberately invoked must

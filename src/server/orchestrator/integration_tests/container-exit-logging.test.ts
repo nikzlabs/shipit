@@ -4,7 +4,12 @@ import {
   handleContainerExited,
   createMissingContainerReconciler,
   setupContainerHealthMonitoring,
+  WEDGE_PROBE_FAILURES,
+  WORKER_UNREACHABLE_MS,
 } from "../app-lifecycle.js";
+import { SchedulingHealth } from "../scheduling-health.js";
+
+const RECONCILE_PASS_MS = 30_000;
 import { startHealthMonitor, createHealthMonitorState, type HealthDeps } from "../container-health.js";
 import { createOomCircuitBreaker } from "../oom-circuit-breaker.js";
 import { createSessionLoopDetector } from "../loop-detector.js";
@@ -638,27 +643,132 @@ describe("createMissingContainerReconciler (orphan-runner detector)", () => {
   });
 
   it("reports a live container whose worker never answers, without forgetting it", async () => {
-    const { runner, disposeCalls, emitted } = makeFakeRunner("sess-e", DOWN_LONG_AGO());
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    let now = Date.now();
+    const { runner, disposeCalls, emitted } = makeFakeRunner("sess-e", now - 5 * 60_000);
     const registry = makeFakeRegistry(new Map([["sess-e", runner]]));
     const liveness = { impl: async () => true, calls: [] as string[] };
     const containerManager = makeFakeContainerManager(
       new Map(TRACKED), new Set(), undefined, liveness,
     );
     const logged: string[] = [];
+    let probes = 0;
 
     const reconcile = createMissingContainerReconciler({
       containerManager,
       runnerRegistry: registry,
       broadcastLog: (_sid, _source, text) => logged.push(text),
-      workerResponds: async () => false,
+      workerResponds: async () => { probes++; return false; },
+      schedulingHealth: new SchedulingHealth(() => now),
+      now: () => now,
     });
+    for (let pass = 1; pass < WEDGE_PROBE_FAILURES; pass++) {
+      await reconcile();
+      expect(disposeCalls).toEqual([]);
+      now += RECONCILE_PASS_MS;
+    }
     await reconcile();
 
+    expect(probes).toBe(WEDGE_PROBE_FAILURES);
     expect(disposeCalls).toEqual([{ force: true }]);
     expect(emitted.find((m) => m.type === "session_status")).toBeDefined();
     expect(logged[0]).toMatch(/stopped responding/i);
     expect(logged[0]).toMatch(/restart/i);
     expect((containerManager as unknown as { _gone: string[] })._gone).toEqual([]);
+  });
+
+  it("does not carry probe failures over to a replacement container", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    let now = Date.now();
+    const { runner, disposeCalls } = makeFakeRunner("sess-e", now - 5 * 60_000);
+    const registry = makeFakeRegistry(new Map([["sess-e", runner]]));
+    const containers = new Map(TRACKED);
+    const reconcile = createMissingContainerReconciler({
+      containerManager: makeFakeContainerManager(containers, new Set()),
+      runnerRegistry: registry,
+      broadcastLog: () => undefined,
+      workerResponds: async () => false,
+      schedulingHealth: new SchedulingHealth(() => now),
+      now: () => now,
+    });
+    for (let pass = 1; pass < WEDGE_PROBE_FAILURES; pass++) {
+      await reconcile();
+      now += RECONCILE_PASS_MS;
+    }
+    containers.set("sess-e", { id: "c-e2", sessionId: "sess-e", workerUrl: "http://10.0.0.2:9100" });
+    await reconcile();
+    expect(disposeCalls).toEqual([]);
+  });
+
+  it("does not blame a healthy worker for an orchestrator stall longer than the threshold", async () => {
+    let now = Date.now();
+    const downSince = now - (WORKER_UNREACHABLE_MS + 30_000);
+    const { runner, disposeCalls } = makeFakeRunner("sess-e", downSince);
+    const registry = makeFakeRegistry(new Map([["sess-e", runner]]));
+    const liveness = { impl: async () => true, calls: [] as string[] };
+    const health = new SchedulingHealth(() => now);
+    // Our main thread was stalled for the whole time the stream looked down.
+    health.recordLost(downSince - 1_000, now - 500);
+    let probes = 0;
+    const reconcile = createMissingContainerReconciler({
+      containerManager: makeFakeContainerManager(new Map(TRACKED), new Set(), undefined, liveness),
+      runnerRegistry: registry,
+      broadcastLog: () => undefined,
+      // While stalled, a probe to a healthy worker times out on our side.
+      workerResponds: async () => { probes++; return false; },
+      schedulingHealth: health,
+      now: () => now,
+    });
+    for (let pass = 0; pass < 6; pass++) {
+      await reconcile();
+      now += 10_000;
+    }
+    expect(probes).toBe(0);
+    expect(disposeCalls).toEqual([]);
+  });
+
+  it("does not probe during the recovery grace after a stall, even past the threshold", async () => {
+    const now = Date.now();
+    const { runner, disposeCalls } = makeFakeRunner("sess-e", now - 5 * 60_000);
+    const registry = makeFakeRegistry(new Map([["sess-e", runner]]));
+    const health = new SchedulingHealth(() => now);
+    health.recordLost(now - 60_000, now - 5_000);
+    let probes = 0;
+    const reconcile = createMissingContainerReconciler({
+      containerManager: makeFakeContainerManager(new Map(TRACKED), new Set()),
+      runnerRegistry: registry,
+      broadcastLog: () => undefined,
+      workerResponds: async () => { probes++; return false; },
+      schedulingHealth: health,
+      now: () => now,
+    });
+    await reconcile();
+    expect(probes).toBe(0);
+    expect(disposeCalls).toEqual([]);
+  });
+
+  it("still disposes a dead worker once the orchestrator has recovered", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    let now = Date.now();
+    const downSince = now - 10 * 60_000;
+    const { runner, disposeCalls } = makeFakeRunner("sess-e", downSince);
+    const registry = makeFakeRegistry(new Map([["sess-e", runner]]));
+    const health = new SchedulingHealth(() => now);
+    // An earlier stall, long over: it shortens the counted downtime but cannot hide a dead worker.
+    health.recordLost(downSince + 10_000, downSince + 70_000);
+    const reconcile = createMissingContainerReconciler({
+      containerManager: makeFakeContainerManager(new Map(TRACKED), new Set()),
+      runnerRegistry: registry,
+      broadcastLog: () => undefined,
+      workerResponds: async () => false,
+      schedulingHealth: health,
+      now: () => now,
+    });
+    for (let pass = 0; pass < WEDGE_PROBE_FAILURES; pass++) {
+      await reconcile();
+      now += RECONCILE_PASS_MS;
+    }
+    expect(disposeCalls).toEqual([{ force: true }]);
   });
 
   it("never declares a session dead when Docker cannot answer", async () => {
@@ -875,7 +985,7 @@ describe("setupContainerHealthMonitoring → oomBreaker integration", () => {
     expect(serviceLogs[0]?.text).toContain("exited with code 137");
     expect(serviceLogs[0]?.text).not.toContain("OOM");
     expect(serviceLogs[0]?.text).not.toContain("memory");
-    expect(fake.emitted.some((m) => m.type === "service_oom")).toBe(false);
+    expect(fake.emitted.map((m) => m.type)).toEqual(["log_append"]);
   });
 
   it("still reports a confirmed compose service OOM as one", () => {
@@ -887,7 +997,12 @@ describe("setupContainerHealthMonitoring → oomBreaker integration", () => {
     const serviceLogs = logs.filter((l) => l.text.includes("dev"));
     expect(serviceLogs[0]?.text).toContain("OOM-killed");
     expect(serviceLogs[0]?.text).toContain("Increase memory limits");
-    expect(fake.emitted.some((m) => m.type === "service_oom")).toBe(true);
+    // The Logs line is the whole report to viewers; the service row carries the OOM state itself.
+    expect(fake.emitted).toHaveLength(1);
+    expect(fake.emitted[0]).toMatchObject({
+      type: "log_append",
+      records: [{ source: "server", text: expect.stringContaining("OOM-killed") as string }],
+    });
   });
 
   it("a compose service exit never touches the agent-container OOM breaker", () => {
@@ -978,7 +1093,6 @@ describe("setupContainerHealthMonitoring → oomBreaker integration", () => {
       containerId: "sidecar-1", exitCode: 137, oom: true, egressSidecar: true,
     });
 
-    expect(fake.emitted.some((m) => m.type === "service_oom")).toBe(false);
     expect(fake.emitted).toHaveLength(0);
     expect(logs).toHaveLength(0);
   });

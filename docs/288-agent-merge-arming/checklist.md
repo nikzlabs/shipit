@@ -201,3 +201,10 @@ Built on `docs/287-agent-merge-per-repo`, shipped.
 - [x] `npm run lint:dev` and `npm run typecheck` green
 - [x] Three independent cold reviews — 26 findings in total, every one verified
       at the source and fixed; each fix proved red on its own
+
+## The branch waits for the next turn (req 9)
+
+- [x] Executor no longer resets after an `--auto` merge; `resetBranchAfterAutoMerge` and its wiring removed
+- [x] The `--auto` merge notice says the branch moves when the next turn starts
+- [x] The merge hold lasts until the merge cleanup (remote branch delete) ends, so the next turn's reset cannot race it
+- [x] Executor tests: `mergedAt` and `mergedHeadSha` stay after the merge, and the next turn's pre-turn reset moves the branch and re-arms

@@ -2,11 +2,14 @@ import type { AgentId, AgentProcess, FileAttachment, ImageAttachment } from "../
 import { executeAgentTurn } from "./turn-executor.js";
 import {
   releaseResidentOnPendingRewind,
+  releaseResidentOnMcpSignInChange,
   releaseResidentOnServiceMcpChange,
   releaseResidentOnSpawnChange,
   releaseResidentOnStatusCardChange,
 } from "./resident-spawn-guard.js";
 import { desiredSpawnIdentity } from "./service-routing.js";
+import { withCodeMode } from "./code-mode.js";
+import { withAutoMemory } from "./claude-memory.js";
 import { buildTurnMessages, emitNoticePostTurn } from "./chat-card-persistence.js";
 import { resolveFileAttachments, resolveUploadRefs, formatFileContext, imageAttachmentRefusal } from "./validation.js";
 import { modelSelectionOf } from "./session-agent-env.js";
@@ -129,8 +132,11 @@ async function runDispatchedTurnInner(
   // compaction while the resident has background work: a turn of the CLI's own could then come
   // between it and the message, and its result would start the message too early. The claim on
   // `running` keeps other turns out from the decision to the compaction.
+  // An automatic turn admitted under the answer hold passed it (docs/322 req 2); re-queued, it
+  // would be held until the user replies. The next turn compacts instead.
+  const passedAnswerHold = opts.automatic === true && runner.answerHold;
   if (
-    sessionDir && opts.postTurn !== "none" && !isCompactRequest
+    sessionDir && opts.postTurn !== "none" && !isCompactRequest && !passedAnswerHold
     && residentBackgroundWork(runner).length === 0
     && await (deps.shouldCompactBeforeTurn?.(
       runner, agentId, runner.sessionId, sessionDir, opts.compactContext,
@@ -421,7 +427,13 @@ async function runDispatchedTurnInner(
     }
     releaseResidentOnSpawnChange(
       runner,
-      desiredSpawnIdentity(deps.listenerDeps.sessionManager, runner.sessionId, agentId),
+      withAutoMemory(
+        withCodeMode(
+          desiredSpawnIdentity(deps.listenerDeps.sessionManager, runner.sessionId, agentId),
+          deps.codeModeFor?.(agentId),
+        ),
+        deps.autoMemoryFor?.(agentId),
+      ),
     );
     releaseResidentOnPendingRewind(runner, deps.listenerDeps.sessionManager.get(runner.sessionId)?.agentResumeAt);
     // docs/303 req 21, the same comparison the interactive path makes. Skipped when the
@@ -430,6 +442,7 @@ async function runDispatchedTurnInner(
       releaseResidentOnStatusCardChange(runner, deps.statusCardEnabled());
     }
     releaseResidentOnServiceMcpChange(runner, runner.serviceMcp?.()?.servers ?? null);
+    releaseResidentOnMcpSignInChange(runner, deps.mcpSignInKey?.());
     // Reuse follows the resident process, even if live steering was since disabled.
     const resident = attempt === 0 && runner.isStreamingActive ? runner.getAgent() : null;
     const reuse = resident !== null;
@@ -478,6 +491,7 @@ async function runDispatchedTurnInner(
           : {}),
         ...(historyFiles ? { files: historyFiles } : {}),
         ...(uploadPaths && uploadPaths.length > 0 ? { uploadPaths } : {}),
+        ...(passedAnswerHold ? { whileAnswerWaits: true } : {}),
       },
       ...(opts.agentInterface ? { agentInterface: opts.agentInterface } : {}),
       ...(opts.messageOrigin ? { messageOrigin: opts.messageOrigin } : {}),
@@ -496,6 +510,7 @@ async function runDispatchedTurnInner(
                 ...(historyFiles ? { files: historyFiles } : {}),
                 ...(uploadPaths && uploadPaths.length > 0 ? { uploadPaths } : {}),
                 ...(opts.clientRequestId !== undefined ? { clientRequestId: opts.clientRequestId } : {}),
+                ...(passedAnswerHold ? { whileAnswerWaits: true } : {}),
               })
           : () => { /* already persisted, shown before, or silent */ },
       isNewSession: false,

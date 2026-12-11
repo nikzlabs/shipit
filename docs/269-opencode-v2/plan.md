@@ -61,8 +61,9 @@ re-verify anything volatile before acting on it.
 - **Install shape** is unchanged from v1: a postinstall selects the native
   platform binary, so the docs/268 gated `npm rebuild` exception carries over.
 - **Instructions and MCP.** v2 reads `AGENTS.md` only, with no `CLAUDE.md`
-  fallback. MCP `codemode` defaults to true: MCP tools are meant to be reached
-  through one JavaScript `execute` tool — but see "MCP tools miss the first
+  fallback. MCP `codemode` defaults to true: MCP tools are reached through one
+  JavaScript `execute` tool. ShipIt leaves that on by default (see "Tools."
+  below and docs/341-code-mode-setting) — but see "MCP tools miss the first
   step of every turn".
 
 ## How stable the API is
@@ -131,9 +132,10 @@ on v1, but the adapter starts the server itself instead of using
 5. Kill the server's process tree (docs/289); its MCP children go with it.
 
 This adds about 0.9 s per turn. It touches three server routes — `/api/info`,
-`/api/mcp`, `/api/session/<id>/message` — none under `/api/experimental/`, but
+`/api/mcp`, `/api/session/<id>/message` — plus the three steering uses below
+(`/prompt` and `/inbox`, read and cancel), none under `/api/experimental/`, but
 the whole API is still self-declared experimental; client and server are the
-same pinned binary, so a version bump re-verifies all three. It is not the
+same pinned binary, so a version bump re-verifies all of them. It is not the
 deferred attach-to-server shape (below): the server lives for one turn only.
 
 Differences from v1, all observed live on 2.1.1:
@@ -159,6 +161,10 @@ Differences from v1, all observed live on 2.1.1:
   normalizer needs the new names. `part.callID` is gone and `part.id` now
   holds the provider's call id, which the adapter's fallback already reads;
   `state` keeps `status`, `input` (an object), `output`, `title`, `time`.
+  A tool's images (a `read` of a PNG, an MCP screenshot) are only in
+  `state.metadata.content`, as `file` parts with a `data:` URI (2.2.5); the
+  adapter passes them on as `image` blocks, Claude's shape, so the tool card
+  shows them.
 - **Reasoning effort** moved into the model string: `--model
   provider/model#high` put `reasoning_effort: "high"` on the wire (title call
   included). There is no `--variant` flag.
@@ -227,6 +233,13 @@ harness cannot launch on `run --standalone`.
 The proper fix is upstream — wait for each enabled server's `startup` latch,
 bounded by `timeout.startup`, before the first snapshot — but it has not been
 reported there.
+
+**Re-checked on 2.2.5 with Code Mode on** (2026-11-10, through the adapter's
+per-turn server and `run --server`): the first request's system prompt lists
+the MCP server's tool in the Code Mode catalog (`tools.probe.snap`) beside
+`opencode` and `playwright`, and an `execute` on step one calls it and gets
+its text and image back. With Code Mode off, the tool is a direct tool on the
+first request, as before. So the workaround covers both.
 
 ## Keeping OpenCode 1 intact (req 2)
 
@@ -343,7 +356,9 @@ Harness id `opencode2`, display name "OpenCode 2", binary `opencode2`, opt-in
 | File | What it holds |
 |---|---|
 | `session/agents/opencode2/adapter.ts` | The turn: config and env, the per-turn server, the `run --server` client, the synthesized result, interrupt and teardown |
-| `session/agents/opencode2/server.ts` | `serve --port 0` start-up, the MCP readiness wait, per-step usage from the message list, compaction |
+| `session/agents/opencode2/server.ts` | `serve --port 0` start-up, the MCP readiness wait, per-step usage from the message list, compaction, the steering routes |
+| `session/agents/opencode2/steering.ts` | Live steering: a steer into the turn's inbox, acknowledged or taken back before the result |
+| `session/agents/opencode2/tool-starts.ts` | Tool calls as they start, read from the turn server's event stream |
 | `session/agents/opencode2/account.ts` | ChatGPT token delivery into the v2 database |
 | `session/agents/opencode2/opencode2-tool-normalizer.ts` | 2.x tool names and arguments onto transcript names |
 | `shared/opencode-harness.ts` | `isOpenCodeHarness()` and v2's roots |
@@ -367,13 +382,15 @@ Decisions made during the build:
   collide with v1's (`node_modules/`). `OPENCODE_CONFIG_DIR` is used instead
   of `XDG_CONFIG_HOME` for the same reason. v2 runs a config migration on its
   global config dir, so that dir must never be v1's.
-- **Tools.** Every turn sets `tools: {question: false, websearch: false,
-  execute: false}`. `run` cancels `question`, and `websearch` asks the user to
-  pick a provider, so both fail in a turn with nobody to answer. Code Mode's
-  `execute` would hide edits from the transcript. So every MCP server, ShipIt's
-  and the user's, sets `codemode: false`. A tools-off run sets
-  `tools: {"*": false}`; measured on 2.1.1, that sends no tool at all, MCP
-  tools included.
+- **Tools.** Every turn sets `tools: {question: false, websearch: false}`.
+  `run` cancels `question`, and `websearch` asks the user to pick a provider,
+  so both fail in a turn with nobody to answer (re-checked on 2.2.5,
+  2026-11-10: both are cancelled, and `run` then exits 1). Code Mode's `execute` follows
+  the `advanced.codeMode.opencode2` setting, on by default
+  ([docs/341-code-mode-setting](../341-code-mode-setting/plan.md)): off adds
+  `execute: false` and sets `codemode: false` on every MCP server. A tools-off
+  run sets `tools: {"*": false}`; measured on 2.1.1, that sends no tool at
+  all, MCP tools included.
 - **Credentials through the turn's server.** Without `--server`, `opencode2
   auth` reaches for a shared background service. The adapter runs `auth
   import`, `switch` and `logout` with `--server <the turn's server>`, after the
@@ -383,10 +400,92 @@ Decisions made during the build:
   credential. A logout that fails is kept and retried by every later turn,
   and no `auth` output is ever logged, because an import failure can echo
   the token.
+- **Tool calls show when they start.** `run --format json` prints a
+  `tool_use` line only on `session.tool.success`/`failed`, so a call that runs
+  for minutes was invisible until it ended. Before `run`, the adapter opens
+  `GET /api/event?types=session.tool.input.started&types=session.tool.called`
+  on the turn's server (2.2.5: `input.started` carries the tool name,
+  `called` the parsed input, and both carry the same `id` that `run` later
+  prints as `part.id`). A `called` for the turn's session posts the
+  `tool_use` block; the later stdout line then posts only the result. Starts
+  are held until `run`'s first line names the session, so `agent_init` goes
+  first and a subagent's calls are dropped. A call with no start seen (the
+  stream failed, or the start lost a race with the completion) still gets
+  both halves at completion, as before. Text written before a call ends only
+  after the call starts (`session.text.ended` follows `session.tool.called`),
+  and `run` prints text once it has ended, so the stream also takes
+  `session.text.started`/`ended` and a start waits until stdout has printed
+  the session's open text (counted per `assistantMessageID`, which is stdout's
+  `part.messageID`). Text that ends empty, or a printed `step_finish`, stops
+  the wait.
+- **Background subagents keep the turn open** (2.2.5, probed 2026-11-11).
+  `subagent` with `background: true` returns a launch note at once
+  (`metadata.metadata.status: "running"`, the child `sessionID`), and `run`
+  exits as soon as the parent goes idle, which used to tear the server down
+  and kill the subagent with it. Now, when `run` exits cleanly with a
+  background subagent still running, the adapter keeps the server and polls
+  the turn's messages (`background-subagents.ts`). The report arrives as a
+  `synthetic` message (`metadata.source: "subagent"`, `childID`, `state`);
+  it goes to the card as `agent_self_wake`, the same retirement Claude's
+  background agents use. The shared launch-note check
+  (`isBackgroundLaunchAck`) knows OpenCode 2's wording, so the card reads
+  *running · background* until then. The server resumes the parent on its
+  own; its finished messages are fed through the same path as `run`'s lines,
+  and the turn ends on the next `idle` message once no subagent is left. A
+  turn that ends any other way (stop, error, stall) marks the remaining ones
+  *stopped*. A **resumed** child (`subagent` with an earlier call's
+  `sessionID`) keeps its session id, so the adapter keeps one entry per
+  launch, with the `messageID` that made it. A report retires the oldest
+  launch of its child whose message comes before the report in the turn's
+  list (a launch that fell out of the listed window counts as older, and is
+  taken as done once a later listed launch of its child reports). The first
+  run's report then cannot close the resumed launch and end
+  the turn while the child still works (seen in production 2026-11-14), and
+  each report lands on the card of the launch it answers. Background **shell** commands still end with the turn; waiting
+  for them would hold a dev server's turn open until the stall limit, so the
+  agent is told instead (`agents/opencode2/system-prompt.md`). The shared
+  prompt says a background command needs no wait "unless ShipIt tells you
+  this turn's process exits when your message ends", and Claude's per-turn
+  `ONE_SHOT_TURN_NOTE` reaches only harnesses that start their own turns.
+- **A subagent's own work fills its Work tab** (2.2.5, probed 2026-11-11).
+  A subagent runs in a child session that `run` never prints. The tool-start
+  stream also takes `session.tool.progress`, whose `metadata` on a
+  `subagent` call is `{sessionID: <child>, status: "running"}` as the child
+  starts. `subagent-work.ts` then reads the child's messages about once a
+  second and posts its text and calls with `parentToolUseId` set to the
+  launching call, which the orchestrator files under that call as it does
+  for Claude. A call appears once it is `running` (its input is whole), its
+  result once it is `completed` or `error`; text appears once its message is
+  done or another part follows it. The child gets one last read when its
+  call returns (foreground) or its report arrives (background), and every
+  child before the turn's result. A call whose progress event was missed is
+  still read once, from the child id in its result's metadata. A call that
+  resumes a child is added to the child's entry, which keeps what was already
+  shown. A resume adds a user message to the child session, so each message
+  goes under the call whose prompt it follows: the first run's last steps stay
+  on the first card even when one read sees both runs, and the first call's
+  late "done" no longer ends the resumed one. Child reads
+  write no server log line, so they do not feed the stall check either.
 - **Compaction.** The run that compacts starts the server, then `POST
   /api/session/{id}/model` (compaction otherwise runs on the session's last
   model, which this run's config may not declare), then `POST /compact`, then
   polls the compaction message until it is `completed` or `failed`.
+- **Automatic compaction and the window.** OpenCode 2 also compacts by itself
+  once the context passes `window − max(15% of window, 16K)`. A model with no
+  declared window counts as 200K, so it compacted near 170K even on a 1M model.
+  The config therefore declares `limit: { context, output: 32000 }` from the
+  catalogue window for every model, on the API-key and Claude-account routes
+  (`opencode2Limit` in `shared/opencode-spawn-shaping.ts`); the binary ignores
+  a `limit` without `output`, and 32K is its own default. Measured on 2.2.5,
+  all 45 non-Claude API-key rows reported 200K before this. On the ChatGPT
+  route the config declares the catalogue window with output 128K and no
+  `input`: the binary's `openai-context-caps` rule, which runs for an `oauth`
+  login with method `chatgpt-browser` (ShipIt's import), caps input at 272K
+  for GPT-6 and earlier and 500K for GPT-6.1 and later. The old fixed
+  `input: 272000` hid the 500K cap. A turn without that login does not run
+  (`account.sync` failure ends it), so the cap is always in force; without
+  it, OpenCode's own list reports 922K input. OpenCode 1 keeps the fixed
+  400K / 272K limit.
 - **Session naming** uses `run --standalone`: naming starts no MCP server, so
   the race cannot occur. On the ChatGPT route it imports the token with
   `auth import` / `switch --standalone` into a throwaway root first.
@@ -413,9 +512,75 @@ ChatGPT backend, which refused the token, and the adapter raised
 and both: with both, `opencode` reports 1.19.0 and `opencode2` reports 2.1.1.
 
 Not yet verified: the real-account ChatGPT turn, a dogfood turn per auth mode,
-`shipit agent run` in both directions, the depth-0 review probe, and whether a
-new process reads the previous turn's prompt cache. Until that last one is
-probed, idle compaction skips OpenCode 2.
+`shipit agent run` in both directions, and the depth-0 review probe. A new
+process reads the previous turn's prompt cache (probed 2026-11-12 on 2.2.5,
+[docs/333 plan, "Verify first" 1c](../333-idle-compaction/plan.md#1c-across-processes-on-opencode-2--warm)),
+so idle compaction covers OpenCode 2.
+
+## Live steering (req 6, planning#707)
+
+**Probed on 2.2.5** (2026-11-10), through `serve` + `run --server` as the
+adapter runs them, against a mock OpenAI-compatible provider whose first
+request answers after 6 s:
+
+- `POST /api/session/{id}/prompt` with `{text, delivery: "steer"}` admits the
+  text into the session's inbox (`GET /api/session/{id}/inbox`). The running
+  turn takes it at the next step boundary: the model's next request ends with
+  it as a user message, after the tool result or after a final text step.
+  A final text step does not end the turn while a steer waits; `run --server`
+  runs the extra step, then exits 0. The message list keeps the order: prompt,
+  assistant, steer, assistant, `idle`.
+- With `resume: false`, a steer into a busy turn behaves the same. Into an
+  idle session it stays in the inbox and starts nothing. Without it, it would
+  start a run that no client follows.
+- The inbox is durable: an item is still there for the next server on the
+  same data root, and the session's next turn reads it first, before its own
+  prompt. `DELETE /api/session/{id}/inbox/{inboxId}` cancels it (204, also for
+  an item already gone).
+- The stream has no event for a steered message. The inbox id is the id the
+  message keeps.
+
+**Design** (`opencode2/steering.ts`, wired in `opencode2/adapter.ts`):
+
+- `sendUserMessage` holds a steer until the turn's first stream event, which
+  means `run` has submitted the turn's prompt, then posts it with `delivery:
+  "steer", resume: false`, one at a time in the order sent. A compaction turn
+  refuses a steer at once.
+- At each `step_start` the adapter reads the inbox. A steer that left it was
+  read, so the adapter emits `agent_user_replay`.
+- When `run` exits, before the result, every remaining steer is settled. It is
+  refused with `agent_steer_rejected`, which puts it back in the
+  orchestrator's queue (docs/329-user-steers-every-turn), only when it is known
+  not to be in OpenCode: it was never posted, the server refused it, or it was
+  still in the inbox and the cancel succeeded. Every other steer is
+  acknowledged: one that left the inbox was read, and one whose state cannot
+  be read waits in the durable inbox for the next turn. Re-queuing that one
+  would run it twice. After a failed cancel the inbox is read again: still
+  there, the next turn reads it; gone or unreadable, it is re-queued, since
+  running it twice is better than losing it. A malformed inbox answer counts
+  as unreadable, not as empty. A steer that arrives after the turn's
+  end is refused at once.
+- The usage reader counts back to the turn's own prompt and skips the user
+  messages that are this turn's steers. Before, it stopped at the newest user
+  message, so the steps before a steer would have been lost.
+- **The result goes out right before `done`**, after the server is gone and
+  the subscription-limits reading has finished (up to 2 s on the ChatGPT
+  route). With steering on, the orchestrator ends the turn at its result and
+  drains the queue then, and a turn it drains takes the session's process as
+  resident until `done`. A gap between the two would hand that turn's prompt
+  to a process that is shutting down. Codex has the same window, which
+  docs/329-user-steers-every-turn lists as a known limit; this keeps OpenCode
+  2's as small.
+
+Known limit: a post the server admitted but did not answer within the request
+timeout counts as refused, so that steer can run twice (now and at the next
+turn).
+
+Verified through the real adapter and the 2.2.5 binary on the mock: a steer
+sent 2 s into a tool turn reached the model's second request, was
+acknowledged, and both steps were counted; a steer that arrived as a one-step
+turn ended was refused before the result, and the resumed session's next turn
+did not see it.
 
 ## Attach-to-server: deferred
 

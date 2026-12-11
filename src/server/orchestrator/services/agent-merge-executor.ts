@@ -14,9 +14,11 @@ import { mergeDisposition } from "../pr-target.js";
 import {
   describeBackgroundWork, githubRefusalClearsByItself, readMergeObservation,
 } from "./merge-gate.js";
-import { settleAgentMerge, reconcileAgentMergeClaims } from "./agent-merge-settlement.js";
+import { settleAgentMerge, reconcileAgentMergeClaims, type SettlementOutcome } from "./agent-merge-settlement.js";
 import { releaseQueuedTurn } from "../queue-drain.js";
 import { unprobedAfterRestart } from "../restart-turn-reattach.js";
+import { MERGE_HANDLING_WAIT_MS, mergeHandlingSettled } from "../branch-reset-flow.js";
+import { storeAgentMergeEnded, tellAgentMergeEnded } from "./agent-merge-agent-notice.js";
 
 export interface AgentMergeExecutorDeps {
   claims: AgentMergeClaimStore;
@@ -162,6 +164,9 @@ export async function runOneRequest(
   unreadableCounts.delete(unreadableKey(claim));
 
   if (observation.headRefOid !== claim.expectedSha) {
+    // A rebase that took the session during the read moves the request when it pushes (docs/343-agent-merge-cancel-notice req 3).
+    const moving = idleBlocker(deps, claim.sessionId);
+    if (moving) return { result: "waiting", reason: `the branch moved while ${moving.why}` };
     return end(
       deps, claim,
       `Cancelled the merge request for pull request #${claim.prNumber}: the branch has moved past `
@@ -171,7 +176,9 @@ export async function runOneRequest(
   }
 
   if (observation.prState === "MERGED") {
-    return (await settle(deps, claim, false)) ? { result: "merged" } : { result: "waiting", reason: "settling" };
+    return (await settle(deps, claim, false))?.result === "settled"
+      ? { result: "merged" }
+      : { result: "waiting", reason: "settling" };
   }
   if (observation.prState !== "OPEN") {
     return end(
@@ -261,13 +268,9 @@ async function performMerge(
     }
 
     if (!isStillGranted(deps, claim)) {
-      deps.claims.releaseUnmerged(claim.sessionId, claim.expectedSha);
-      notify(
-        deps, claim,
-        `The permission to merge in ${target.owner}/${target.repo} was withdrawn, so ShipIt did not `
-        + `merge pull request #${claim.prNumber}.`,
-        "info",
-      );
+      const message = `The permission to merge in ${target.owner}/${target.repo} was withdrawn, so ShipIt `
+        + `did not merge pull request #${claim.prNumber}.`;
+      releaseUnmerged(deps, claim, message, "info");
       return { result: "ended", reason: "the permission was withdrawn" };
     }
 
@@ -307,16 +310,19 @@ async function performMerge(
       return { result: "ended", reason: "indeterminate" };
     }
     if (attempt.outcome === "refused") {
-      deps.claims.releaseUnmerged(claim.sessionId, claim.expectedSha);
-      notify(
-        deps, claim,
-        `Did not merge pull request #${claim.prNumber}: ${attempt.message}`,
-        "warn",
-      );
+      const message = `Did not merge pull request #${claim.prNumber}: ${attempt.message}`;
+      releaseUnmerged(deps, claim, message, "warn");
       return { result: "ended", reason: attempt.message };
     }
 
-    return (await settle(deps, claim, true)) ? { result: "merged" } : { result: "waiting", reason: "settling" };
+    const settled = await settle(deps, claim, true);
+    if (settled?.result !== "settled") return { result: "waiting", reason: "settling" };
+    // The branch is left for the next turn's reset (docs/288 req 9). Hold that turn until the
+    // merge cleanup has deleted the remote branch, or its reset would race the delete.
+    if (settled.ownSession && !(await mergeHandlingSettled(deps.prStatusPoller, claim.sessionId, MERGE_HANDLING_WAIT_MS))) {
+      console.warn(`[agent-merge] merge cleanup for ${claim.sessionId} did not finish in time; releasing the hold`);
+    }
+    return { result: "merged" };
   } finally {
     deps.claims.clearMergeInFlight(claim.sessionId);
     // Release the original lease, then any hold inherited by a newly created runner.
@@ -331,20 +337,21 @@ async function performMerge(
   }
 }
 
+// Null when another settler holds the session; an outcome without ownSession when it was resolved elsewhere.
 async function settle(
   deps: AgentMergeExecutorDeps,
   claim: AgentMergeClaim,
   witnessed: boolean,
-): Promise<boolean> {
+): Promise<SettlementOutcome | null> {
   // Before the guard: a settling row is the evidence no later open read may discard.
   if (witnessed) deps.claims.markSettling(claim.sessionId, claim.expectedSha);
   // The row leaves `pending` below, where a reconciliation would also settle it.
-  if (!deps.claims.beginSettlement(claim.sessionId)) return false;
+  if (!deps.claims.beginSettlement(claim.sessionId)) return null;
   try {
     // Promote even unwitnessed merges so reconciliation can finish a failed settlement.
     deps.claims.beginMerging(claim);
     const live = deps.claims.get(claim.sessionId);
-    if (live?.expectedSha !== claim.expectedSha) return true;
+    if (live?.expectedSha !== claim.expectedSha) return { result: "settled", merged: true, ownSession: false };
     const outcome = await settleAgentMerge(
       {
         claims: deps.claims,
@@ -352,7 +359,7 @@ async function settle(
         chatHistoryManager: deps.chatHistoryManager,
         ...(deps.prStatusPoller ? { prStatusPoller: deps.prStatusPoller } : {}),
         ...(deps.runnerRegistry ? { runnerRegistry: deps.runnerRegistry } : {}),
-      },
+          },
       live,
       {
         witnessed,
@@ -361,7 +368,7 @@ async function settle(
         stillSafeToSettle: () => isIdle(deps, claim.sessionId, { underHold: witnessed }),
       },
     );
-    return outcome.result === "settled";
+    return outcome;
   } finally {
     deps.claims.endSettlement(claim.sessionId);
   }
@@ -374,13 +381,33 @@ function end(
 ): RequestOutcome {
   unreadableCounts.delete(unreadableKey(claim));
   notYetRefusals.delete(claim.sessionId);
-  // Delete only pending claims, in the same transaction that persists the notice.
+  // Delete only pending claims, in the same transaction that persists both notices.
   const notice = splitNotice(deps, claim, message);
-  if (!deps.claims.releasePending(claim, notice.persist)) {
+  let stored = false;
+  if (!deps.claims.releasePending(claim, () => {
+    notice.persist();
+    stored = storeAgentMergeEnded(deps.claims, claim.sessionId, claim.prNumber, message);
+  })) {
     return { result: "waiting", reason: "the request was resolved by something else" };
   }
   notice.announce();
+  if (stored) tellAgentMergeEnded(deps.claims, claim.sessionId);
   return { result: "ended", reason: message };
+}
+
+// A store that throws keeps the attempt's row, which reconciliation settles and reports.
+function releaseUnmerged(
+  deps: AgentMergeExecutorDeps,
+  claim: AgentMergeClaim,
+  message: string,
+  level: "info" | "warn",
+): void {
+  let stored = false;
+  deps.claims.releaseUnmerged(claim.sessionId, claim.expectedSha, () => {
+    stored = storeAgentMergeEnded(deps.claims, claim.sessionId, claim.prNumber, message);
+  });
+  notify(deps, claim, message, level);
+  if (stored) tellAgentMergeEnded(deps.claims, claim.sessionId);
 }
 
 function isStillGranted(deps: AgentMergeExecutorDeps, claim: AgentMergeClaim): boolean {

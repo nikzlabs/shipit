@@ -284,6 +284,31 @@ name/value pairs and **stored as secrets** — write-only, shown as `(unchanged)
 when editing. This is a place a user genuinely has to type: it is their
 credential, and it must not pass through the chat.
 
+**An HTTP server that asks for OAuth is signed in to on its own row.** Add it
+with its URL and no `Authorization` header. The user presses **Connect**, reads
+which login page the server asks for and what it asks access to, and presses
+**Continue**. A window opens on that page; when they have approved, the row says
+*Signed in*. You cannot do this for them. Things to recognise:
+
+- **The login page is on another host than the server.** That is normal. The row
+  names it first, because the server chose it, and the user decides if they
+  expect it.
+- **Connect answers with an error** when the server does not ask for OAuth, is
+  not https, is not on the public internet, or has no automatic client
+  registration. Such a server needs a token in a header, if it has one. ShipIt
+  also refuses a server whose sign-in it cannot tell apart from another site's;
+  the message says why.
+- **"Sign-in ended — reconnect"** means the refresh was refused. **Reconnect** is
+  the only route. An access token that only expired is refreshed by itself, also
+  while you work.
+- **A sign-in is for one URL.** Changing the URL, or adding an `Authorization`
+  header, ends it; a rename keeps it. **Disconnect** and **Delete** remove
+  ShipIt's copy of the tokens, and do not revoke them at the provider.
+- A session that is already open gets the tools with its next message.
+
+Read `mcp.servers[].connection` with `shipit settings get` before you say that a
+server is or is not signed in.
+
 **You can propose the server instead of describing the form.**
 `shipit settings propose mcp.servers --add NAME --value-file -` posts a card with
 the whole configuration — command, arguments and npm package, or the URL — and
@@ -295,7 +320,8 @@ MCP server*.
 
 **Where the controls are depends on who owns the server.** A hand-added server
 gets its own row, offering **Enable / Disable**, **Test**, **Edit** and
-**Delete**. A server a *connected* OAuth provider owns is **not** in that list
+**Delete**, and for an HTTP server without an `Authorization` header **Connect**,
+or **Reconnect** and **Disconnect**. A server a *connected* OAuth provider owns is **not** in that list
 at all — it lives on the provider's card, which offers Enable/Disable and Test
 while it is healthy, and replaces them with **Reconnect** when authentication
 has failed. **Edit** is never offered there, because the connection manages the

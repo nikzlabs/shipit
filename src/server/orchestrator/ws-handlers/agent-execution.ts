@@ -45,9 +45,13 @@ import {
   releaseResidentOnPendingRewind,
   releaseResidentOnSpawnChange,
   releaseResidentOnStatusCardChange,
+  releaseResidentOnMcpSignInChange,
   releaseResidentOnServiceMcpChange,
 } from "../resident-spawn-guard.js";
+import { mcpSignInKey } from "../mcp-sign-in-spawn-record.js";
 import { desiredSpawnIdentity, residentRouteNeedsRelease } from "../service-routing.js";
+import { codeModeFor, withCodeMode } from "../code-mode.js";
+import { autoMemoryFor, withAutoMemory } from "../claude-memory.js";
 import { saveImagesToUploadsDir, assembleAgentPrompt } from "../prompt-assembly.js";
 import { takeRoleStandingInstructions } from "../services/session-role.js";
 import { dependencyGapAgentPrefix } from "../dependency-staleness.js";
@@ -486,13 +490,20 @@ async function composeAndRunAgentTurn(
   if (useStreaming && capturedSessionId) {
     releaseResidentOnSpawnChange(
       runner,
-      desiredSpawnIdentity(ctx.sessionManager, capturedSessionId, agentId),
+      withAutoMemory(
+        withCodeMode(
+          desiredSpawnIdentity(ctx.sessionManager, capturedSessionId, agentId),
+          codeModeFor(agentId, ctx.credentialStore, ctx.sessionManager.get(capturedSessionId)),
+        ),
+        autoMemoryFor(agentId, ctx.credentialStore),
+      ),
     );
     releaseResidentOnPendingRewind(runner, ctx.sessionManager.get(capturedSessionId)?.agentResumeAt);
   }
   if (useStreaming) {
     releaseResidentOnStatusCardChange(runner, ctx.credentialStore.getSessionStatusCard());
     releaseResidentOnServiceMcpChange(runner, runner?.serviceMcp?.()?.servers ?? null);
+    releaseResidentOnMcpSignInChange(runner, mcpSignInKey(ctx.credentialStore));
   }
   const existingAgent = useStreaming ? (runner?.getAgent() ?? null) : null;
   const currentAgent = existingAgent ?? ctx.agentFactory(agentId);
@@ -787,6 +798,7 @@ async function composeAndRunAgentTurn(
     ...(continuation ? {
       recordStandDown: (args) => continuation.recordStandDown(args),
       continueAfterStandDown: async (sessionId) => { await continuation.continueNow(sessionId); },
+      recordTransientProviderError: (args) => { continuation.recordTransientProviderError(args); },
     } : {}),
     ...(ctx.reportStoppedBackgroundJobs
       ? { reportStoppedBackgroundJobs: ctx.reportStoppedBackgroundJobs }

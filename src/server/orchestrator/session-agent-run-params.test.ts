@@ -5,7 +5,8 @@ import {
   forgetStatusCardSpawn,
   statusCardSpawnValue,
 } from "./session-status-spawn-record.js";
-import type { AgentId, McpServerConfig, SessionInfo } from "../shared/types.js";
+import { forgetMcpSignInSpawn, mcpSignInSpawnKey } from "./mcp-sign-in-spawn-record.js";
+import type { AgentId, McpServerConfig, OAuthTokens, SessionInfo } from "../shared/types.js";
 import {
   forgetServiceMcpSpawn,
   serviceMcpSetKey,
@@ -40,9 +41,13 @@ function setup(
     serviceMcp?: SessionServiceMcp;
     agentSessionId?: string;
     compact?: boolean;
+    claudeMemory?: boolean;
+    codeMode?: boolean;
+    mcpOAuth?: Record<string, OAuthTokens>;
   } = {},
 ) {
   const captured: PrepareRunParamsInput[] = [];
+  const codeModeWrites: boolean[] = [];
   const prep: PrepareRunParamsFn = (params, input) => {
     captured.push(input);
     return params;
@@ -51,12 +56,18 @@ function setup(
     credentialStore: {
       getAgentSystemInstructionsEnabled: () => opts.agentInstructions === true,
       getAllMcpServers: () => opts.accountMcp ?? {},
+      getMcpOAuthTokens: (source: string) => opts.mcpOAuth?.[source],
       getAutoCreatePr: () => true,
       getSessionStatusCard: () => opts.sessionStatusCard === true,
+      getDeclaredSetting: (key: string) => {
+        if (key === "advanced.claudeMemory") return opts.claudeMemory ?? true;
+        return key === "advanced.codeMode.claude" ? opts.codeMode ?? false : undefined;
+      },
     },
     githubAuthManager: { authenticated: true },
     sessionManager: {
       get: () => session,
+      setAgentCodeMode: (_id: string, codeMode: boolean) => { codeModeWrites.push(codeMode); },
     },
     readSystemPrompt: async () => undefined,
     getSelectedModel: () => connectionModel,
@@ -76,7 +87,7 @@ function setup(
       ...(opts.compact ? { compact: true } : {}),
     });
 
-  return { run, captured };
+  return { run, captured, codeModeWrites };
 }
 
 describe("buildAgentRunParams — planning#267 destructive-git guard", () => {
@@ -156,6 +167,13 @@ describe("buildAgentRunParams — the reasoning level comes from the session row
 const promptSection = (name: string): string =>
   fs.readFileSync(new URL(`./prompts/${name}`, import.meta.url), "utf8").trim();
 
+describe("buildAgentRunParams — Claude Code memory", () => {
+  it("turns memory off for a Claude spawn only while the setting is off", async () => {
+    expect((await setup(makeSession(), undefined, undefined, { claudeMemory: false }).run()).autoMemory).toBe(false);
+    expect("autoMemory" in (await setup(makeSession()).run())).toBe(false);
+  });
+});
+
 describe("buildAgentRunParams — docs/303 session status card", () => {
   it("records the value this spawn carries, for the resident-reuse check", async () => {
     forgetStatusCardSpawn("s1");
@@ -206,6 +224,25 @@ describe("buildAgentRunParams — docs/327 MCP servers on Compose services", () 
     expect(params.serviceMcpCandidates).toEqual(["verseshot", "requirements"]);
     expect(params.mcpServers?.map((s) => s.name)).toEqual(["linear"]);
     expect(serviceMcpSpawnKey("s1")).toBe(serviceMcpSetKey([verseshot]));
+  });
+
+  it("names the signed-in servers, and records the sign-ins the process starts with (docs/344)", async () => {
+    forgetMcpSignInSpawn("s1");
+    const { run } = setup(makeSession(), undefined, undefined, {
+      accountMcp: { linear: account("linear"), tunes: account("tunes") },
+      mcpOAuth: {
+        server_tunes: {
+          accessToken: "at-secret", connectedAt: "t1",
+          server: { url: "https://tunes.example/mcp", issuer: "i", resource: "r", redirectUri: "c" },
+        },
+      },
+    });
+
+    const params = await run();
+
+    expect(params.signedInMcpServers).toEqual(["tunes"]);
+    expect(JSON.stringify(params)).not.toContain("at-secret");
+    expect(mcpSignInSpawnKey("s1")).toBe(JSON.stringify([["tunes", "t1"]]));
   });
 
   it("records an empty set for a session that declares none", async () => {
@@ -306,5 +343,24 @@ describe("buildAgentRunParams — a rewind point (docs/007 req 4)", () => {
 
     expect(params.sessionId).toBeUndefined();
     expect(params).not.toHaveProperty("resumeAt");
+  });
+});
+
+describe("buildAgentRunParams — Claude Code's Code Mode (docs/341-code-mode-setting req 7)", () => {
+  it("stores the setting with the conversation it starts", async () => {
+    const { run, codeModeWrites } = setup(makeSession(), undefined, undefined, { codeMode: true });
+    expect((await run()).codeMode).toBe(true);
+    expect(codeModeWrites).toEqual([true]);
+  });
+
+  it("resumes with the stored value after the setting changed, and does not store again", async () => {
+    const started = makeSession({ agentSessionId: "c1", agentCodeMode: true });
+    const off = setup(started, undefined, undefined, { agentSessionId: "c1", codeMode: false });
+    expect((await off.run()).codeMode).toBe(true);
+    expect(off.codeModeWrites).toEqual([]);
+
+    const ordinary = makeSession({ agentSessionId: "c1" });
+    const on = setup(ordinary, undefined, undefined, { agentSessionId: "c1", codeMode: true });
+    expect((await on.run()).codeMode).toBe(false);
   });
 });
