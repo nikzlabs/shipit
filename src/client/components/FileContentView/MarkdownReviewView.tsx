@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useCallback, useId } from "react";
 import { MarkdownSelectionComments } from "../MarkdownSelectionComments.js";
 import type { SelectionCommentData } from "../MarkdownSelectionComments.js";
 import { useFileReviewStore } from "../../stores/file-review-store.js";
@@ -25,9 +25,10 @@ export function MarkdownReviewView({
   const deleteComment = useFileReviewStore((s) => s.deleteComment);
   const setComposing = useFileReviewStore((s) => s.setComposing);
 
+  const viewId = useId();
   const handleComposingChange = useCallback(
-    (composing: boolean) => { setComposing(sessionId, filePath, composing); },
-    [sessionId, filePath, setComposing],
+    (composing: boolean) => { setComposing(sessionId, filePath, viewId, composing); },
+    [sessionId, filePath, viewId, setComposing],
   );
 
   const handleAdd = useCallback(
@@ -40,8 +41,8 @@ export function MarkdownReviewView({
 
   const handleEdit = useCallback(
     (commentId: string, text: string) => {
-      if (readOnly) return;
-      void editComment(sessionId, filePath, commentId, text);
+      if (readOnly) return false;
+      return editComment(sessionId, filePath, commentId, text);
     },
     [sessionId, filePath, editComment, readOnly],
   );

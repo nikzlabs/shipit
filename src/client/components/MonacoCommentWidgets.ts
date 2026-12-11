@@ -82,6 +82,7 @@ export interface CommentWidgetManager {
 interface ViewZoneEntry {
   id: string;
   line: number;
+  commentId?: string;
   domNode: HTMLDivElement;
 
   stopMeasuring: () => void;
@@ -130,8 +131,11 @@ export function createCommentWidgetManager(
     filePath: string;
     /** Return false (or a promise of false) when the save failed: the input then stays open with its text. */
     onAddComment: (line: number, text: string) => unknown;
-    onEditComment: (commentId: string, text: string) => void;
+    /** Return false (or a promise of false) when the edit was not saved: the edit box then stays open. */
+    onEditComment: (commentId: string, text: string) => unknown;
     onDeleteComment: (commentId: string) => void;
+    /** A save failed after its box was closed; the text is passed on so it can still be recovered. */
+    onUnsavedText?: (text: string) => void;
     side?: "modified";
 
     readOnly?: boolean;
@@ -217,21 +221,28 @@ export function createCommentWidgetManager(
     return { id, stopMeasuring: () => { observer.disconnect(); } };
   }
 
-  function clearCommentZones(): void {
+  // keepEditing: a comment being edited keeps its zone, so its unsaved text survives a refresh.
+  function clearCommentZones(keepEditing: boolean): void {
+    const kept: ViewZoneEntry[] = [];
     editor.changeViewZones((accessor) => {
       for (const zone of commentZones) {
+        if (keepEditing && zone.commentId !== undefined && editingIds.has(zone.commentId)) {
+          kept.push(zone);
+          continue;
+        }
         zone.stopMeasuring();
         accessor.removeZone(zone.id);
       }
     });
     commentZones.length = 0;
+    commentZones.push(...kept);
 
-    editingIds.clear();
+    if (!keepEditing) editingIds.clear();
     syncOpenState();
   }
 
   function clearAllZones(): void {
-    clearCommentZones();
+    clearCommentZones(false);
     removeInputZone();
   }
 
@@ -373,39 +384,79 @@ export function createCommentWidgetManager(
       const editButtons = document.createElement("div");
       editButtons.style.cssText = "display: flex; justify-content: flex-end; gap: 4px; margin-top: 4px;";
 
+      const endEdit = (): void => {
+        editingIds.delete(comment.id);
+        manager.setComments(currentComments);
+      };
+
       const cancelBtn = document.createElement("button");
       cancelBtn.textContent = "Cancel";
       cancelBtn.style.cssText = "font-size: 11px; color: #94a3b8; cursor: pointer; background: none; border: none; padding: 4px 8px;";
-      cancelBtn.addEventListener("click", () => {
-
-        manager.setComments(currentComments);
-      });
+      cancelBtn.addEventListener("click", endEdit);
 
       const saveBtn = document.createElement("button");
       saveBtn.textContent = "Save";
       saveBtn.style.cssText = "font-size: 11px; color: #e2e8f0; cursor: pointer; background: #3b82f6; border: none; padding: 4px 8px; border-radius: 4px;";
-      saveBtn.addEventListener("click", () => {
-        if (textarea.value.trim()) {
-          options.onEditComment(comment.id, textarea.value.trim());
+
+      const editError = document.createElement("div");
+      editError.setAttribute("role", "alert");
+      editError.style.cssText = "display: none; font-size: 11px; color: #f87171; margin-top: 4px;";
+
+      // Close only once the edit is saved, so a failed save never loses the typed text.
+      let saving = false;
+      const settleEdit = (ok: boolean, text: string): void => {
+        saving = false;
+        saveBtn.disabled = false;
+        textarea.readOnly = false;
+        const stillOpen = editingIds.has(comment.id) && commentZones.some((z) => z.domNode === domNode);
+        if (!stillOpen) {
+          if (!ok) options.onUnsavedText?.(text);
+          return;
         }
-      });
+        if (ok) {
+          endEdit();
+        } else {
+          editError.textContent = "Couldn't save this edit. Your text is kept; press Save to try again.";
+          editError.style.display = "block";
+        }
+      };
+      const saveEdit = (): void => {
+        const text = textarea.value.trim();
+        if (!text || saving) return;
+        editError.style.display = "none";
+        const result = options.onEditComment(comment.id, text);
+        if (!(result instanceof Promise)) {
+          settleEdit(result !== false, text);
+          return;
+        }
+        saving = true;
+        saveBtn.disabled = true;
+        textarea.readOnly = true;
+        void (async () => {
+          let ok = false;
+          try {
+            ok = (await result) !== false;
+          } catch { /* a failed save */ }
+          settleEdit(ok, text);
+        })();
+      };
+      saveBtn.addEventListener("click", saveEdit);
 
       textarea.addEventListener("keydown", (e) => {
         if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
           e.preventDefault();
-          if (textarea.value.trim()) {
-            options.onEditComment(comment.id, textarea.value.trim());
-          }
+          saveEdit();
         }
         if (e.key === "Escape") {
           e.stopPropagation();
-          manager.setComments(currentComments);
+          endEdit();
         }
       });
 
       editButtons.appendChild(cancelBtn);
       editButtons.appendChild(saveBtn);
       card.appendChild(textarea);
+      card.appendChild(editError);
       card.appendChild(editButtons);
       textarea.focus();
     });
@@ -478,7 +529,7 @@ export function createCommentWidgetManager(
 
       Math.min(220, 68 + replies.length * 42),
     );
-    commentZones.push({ id, line: afterLineNumber, domNode, stopMeasuring });
+    commentZones.push({ id, line: afterLineNumber, commentId: comment.id, domNode, stopMeasuring });
   }
 
   function createInputZone(line: number): void {
@@ -525,12 +576,15 @@ export function createCommentWidgetManager(
     errorEl.style.cssText = "display: none; font-size: 11px; color: #f87171; margin-top: 4px;";
 
     let submitting = false;
-    const settle = (ok: boolean): void => {
+    const settle = (ok: boolean, text: string): void => {
       submitting = false;
       addBtn.disabled = false;
       textarea.readOnly = false;
       // The user may have cancelled or opened another input meanwhile.
-      if (inputZone?.domNode !== domNode) return;
+      if (inputZone?.domNode !== domNode) {
+        if (!ok) options.onUnsavedText?.(text);
+        return;
+      }
       if (ok) {
         removeInputZone();
       } else {
@@ -553,10 +607,10 @@ export function createCommentWidgetManager(
           try {
             ok = (await result) !== false;
           } catch { /* a failed add */ }
-          settle(ok);
+          settle(ok, text);
         })();
       } else {
-        settle(result !== false);
+        settle(result !== false, text);
       }
     };
     addBtn.addEventListener("click", submit);
@@ -636,8 +690,8 @@ export function createCommentWidgetManager(
   const manager: CommentWidgetManager = {
     setComments(comments: LineCommentLike[]) {
       currentComments = comments;
-      // Keep the add-comment input: another view's comment must not drop text being typed here.
-      clearCommentZones();
+      // Keep the add-comment input and open edits: another view's comment must not drop text being typed here.
+      clearCommentZones(true);
       clearDecorations();
 
       const lineComments = comments.filter(
@@ -649,7 +703,7 @@ export function createCommentWidgetManager(
       const newDecorations: monaco.editor.IModelDeltaDecoration[] = [];
 
       for (const comment of lineComments) {
-        createCommentCard(comment, comment.line);
+        if (!editingIds.has(comment.id)) createCommentCard(comment, comment.line);
 
         newDecorations.push({
           range: {

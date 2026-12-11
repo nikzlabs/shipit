@@ -55,12 +55,15 @@ interface FileReviewState {
    *
    * The comment renderers own the flag and clear it on unmount, so closing the
    * viewer mid-compose can't strand it at `true`.
+   *
+   * Held per view (the owner ids with an editor open): one view closing its
+   * editor must not re-enable Send while another view of the file has one open.
    */
-  composingByKey: Record<string, boolean>;
+  composingByKey: Record<string, string[]>;
 
   load: (sessionId: string, filePath: string) => Promise<FileReview | null>;
 
-  setComposing: (sessionId: string, filePath: string, composing: boolean) => void;
+  setComposing: (sessionId: string, filePath: string, owner: string, composing: boolean) => void;
 
   addLineComment: (
     sessionId: string,
@@ -78,12 +81,13 @@ interface FileReviewState {
     text: string,
   ) => Promise<ReviewComment | null>;
 
+  /** Resolves false when the edit was not saved. */
   editComment: (
     sessionId: string,
     filePath: string,
     commentId: string,
     text: string,
-  ) => Promise<void>;
+  ) => Promise<boolean>;
 
   deleteComment: (
     sessionId: string,
@@ -165,11 +169,12 @@ export const useFileReviewStore = create<FileReviewState>((set, get) => ({
   loadingByKey: {},
   composingByKey: {},
 
-  setComposing: (sessionId, filePath, composing) => {
+  setComposing: (sessionId, filePath, owner, composing) => {
     const key = makeKey(sessionId, filePath);
-
-    if ((get().composingByKey[key] ?? false) === composing) return;
-    set((s) => ({ composingByKey: { ...s.composingByKey, [key]: composing } }));
+    const owners = get().composingByKey[key] ?? [];
+    if (owners.includes(owner) === composing) return;
+    const next = composing ? [...owners, owner] : owners.filter((o) => o !== owner);
+    set((s) => ({ composingByKey: { ...s.composingByKey, [key]: next } }));
   },
 
   load: async (sessionId, filePath) => {
@@ -210,7 +215,7 @@ export const useFileReviewStore = create<FileReviewState>((set, get) => ({
   editComment: async (sessionId, filePath, commentId, text) => {
     const key = makeKey(sessionId, filePath);
     const draft = get().draftByKey[key];
-    if (!draft) return;
+    if (!draft) return false;
     try {
       await request<{ ok: true }>(
         "PATCH",
@@ -228,8 +233,10 @@ export const useFileReviewStore = create<FileReviewState>((set, get) => ({
           },
         };
       });
+      return true;
     } catch (err) {
       console.error("[file-review-store] editComment failed:", err);
+      return false;
     }
   },
 
@@ -312,6 +319,6 @@ export const useFileReviewStore = create<FileReviewState>((set, get) => ({
   },
 
   isComposing: (sessionId, filePath) => {
-    return get().composingByKey[makeKey(sessionId, filePath)] ?? false;
+    return (get().composingByKey[makeKey(sessionId, filePath)]?.length ?? 0) > 0;
   },
 }));

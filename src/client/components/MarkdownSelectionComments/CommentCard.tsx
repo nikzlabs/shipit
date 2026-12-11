@@ -3,6 +3,7 @@ import { useState, useCallback, useEffect, useRef } from "react";
 import { PencilSimpleIcon, TrashIcon } from "@phosphor-icons/react";
 import { ICON_SIZE } from "../../design-tokens.js";
 import { CommentInput } from "./CommentInput.js";
+import { showUnsavedCommentToast } from "../../utils/unsaved-comment-toast.js";
 import type { SelectionCommentData } from "./types.js";
 
 export function CommentCard({
@@ -15,12 +16,22 @@ export function CommentCard({
 }: {
   comment: SelectionCommentData;
   showQuote: boolean;
-  onEdit: (commentId: string, text: string) => void;
+  onEdit: (commentId: string, text: string) => unknown;
   onDelete: (commentId: string) => void;
   onEditingChange?: (commentId: string, editing: boolean) => void;
   readOnly?: boolean;
 }) {
   const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const editingRef = useRef(editing);
+  editingRef.current = editing;
+  const mountedRef = useRef(true);
+  // eslint-disable-next-line no-restricted-syntax -- track unmount so a late failed save can still surface its text
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   const onEditingChangeRef = useRef(onEditingChange);
   onEditingChangeRef.current = onEditingChange;
@@ -34,20 +45,48 @@ export function CommentCard({
   const setEditingAndNotify = useCallback(
     (next: boolean) => {
       setEditing(next);
+      setSaveError(null);
       onEditingChangeRef.current?.(comment.id, next);
     },
     [comment.id],
   );
+
+  // Close only once the edit is saved, so a failed save never loses the typed text.
+  const submitEdit = useCallback((text: string) => {
+    const finish = (ok: boolean) => {
+      if (ok) {
+        setEditingAndNotify(false);
+      } else if (!mountedRef.current || !editingRef.current) {
+        showUnsavedCommentToast(text);
+      } else {
+        setSaveError("Couldn't save this edit. Your text is kept; press Add to try again.");
+      }
+    };
+    setSaveError(null);
+    const result = onEdit(comment.id, text);
+    if (!(result instanceof Promise)) {
+      finish(result !== false);
+      return;
+    }
+    setSaving(true);
+    void (async () => {
+      let ok = false;
+      try {
+        ok = (await result) !== false;
+      } catch { /* a failed save */ }
+      setSaving(false);
+      finish(ok);
+    })();
+  }, [comment.id, onEdit, setEditingAndNotify]);
 
   if (editing) {
     return (
       <CommentInput
         initialText={comment.text}
         quotedText={comment.quotedText}
-        onSubmit={(text) => {
-          onEdit(comment.id, text);
-          setEditingAndNotify(false);
-        }}
+        submitting={saving}
+        error={saveError}
+        onSubmit={submitEdit}
         onCancel={() => setEditingAndNotify(false)}
       />
     );

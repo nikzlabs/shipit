@@ -618,6 +618,82 @@ describe("MonacoCommentWidgets", () => {
     expect(onEdit).toHaveBeenCalledWith("c1", "new text");
   });
 
+  it("keeps an open edit and its text when comments are refreshed, and closes it once the save succeeds", async () => {
+    let resolveSave: (ok: boolean) => void = () => {};
+    const manager = createCommentWidgetManager(
+      fake.editor as never,
+      {
+        filePath: "src/a.ts",
+        onAddComment: vi.fn(),
+        onEditComment: () => new Promise<boolean>((resolve) => { resolveSave = resolve; }),
+        onDeleteComment: vi.fn(),
+      },
+    );
+    manager.setComments([lineComment({ id: "c1", line: 7, text: "old" })]);
+    const zone = [...fake.zones.values()][0];
+    [...zone.domNode.querySelectorAll("button")].find((b) => b.textContent === "Edit")!.click();
+    zone.domNode.querySelector("textarea")!.value = "half edited";
+
+    manager.setComments([
+      lineComment({ id: "c1", line: 7, text: "old" }),
+      lineComment({ id: "c2", line: 3, text: "from another view" }),
+    ]);
+    expect([...fake.zones.values()]).toContain(zone);
+    expect(zone.domNode.querySelector("textarea")!.value).toBe("half edited");
+    expect(fake.zones.size).toBe(2);
+
+    [...zone.domNode.querySelectorAll("button")].find((b) => b.textContent === "Save")!.click();
+    expect(zone.domNode.querySelector("textarea")!.readOnly).toBe(true);
+    resolveSave(true);
+    await vi.waitFor(() => { expect([...fake.zones.values()]).not.toContain(zone); });
+    expect(fake.zones.size).toBe(2);
+  });
+
+  it("keeps the edit open with its text and an error when the save fails", async () => {
+    const manager = createCommentWidgetManager(
+      fake.editor as never,
+      {
+        filePath: "src/a.ts",
+        onAddComment: vi.fn(),
+        onEditComment: () => Promise.resolve(false),
+        onDeleteComment: vi.fn(),
+      },
+    );
+    manager.setComments([lineComment({ id: "c1", line: 7, text: "old" })]);
+    const zone = [...fake.zones.values()][0];
+    [...zone.domNode.querySelectorAll("button")].find((b) => b.textContent === "Edit")!.click();
+    zone.domNode.querySelector("textarea")!.value = "new text";
+    [...zone.domNode.querySelectorAll("button")].find((b) => b.textContent === "Save")!.click();
+
+    await vi.waitFor(() => {
+      expect(zone.domNode.querySelector<HTMLElement>("[role=alert]")?.style.display).toBe("block");
+    });
+    expect(zone.domNode.querySelector("textarea")!.value).toBe("new text");
+  });
+
+  it("passes the text on when an add fails after its input was closed", async () => {
+    let resolveAdd: (ok: boolean) => void = () => {};
+    const onUnsavedText = vi.fn();
+    const manager = createCommentWidgetManager(
+      fake.editor as never,
+      {
+        filePath: "src/a.ts",
+        onAddComment: () => new Promise<boolean>((resolve) => { resolveAdd = resolve; }),
+        onEditComment: vi.fn(),
+        onDeleteComment: vi.fn(),
+        onUnsavedText,
+      },
+    );
+    manager.openCommentInput(4);
+    const zone = [...fake.zones.values()][0];
+    zone.domNode.querySelector("textarea")!.value = "lost?";
+    [...zone.domNode.querySelectorAll("button")].find((b) => b.textContent === "Add")!.click();
+    manager.dispose();
+
+    resolveAdd(false);
+    await vi.waitFor(() => { expect(onUnsavedText).toHaveBeenCalledWith("lost?"); });
+  });
+
   describe("onInputOpenChange (blocks Send while an editor is open)", () => {
     it("reports the add-comment input opening and closing", () => {
       const onInputOpenChange = vi.fn();
@@ -640,7 +716,7 @@ describe("MonacoCommentWidgets", () => {
       expect(onInputOpenChange).toHaveBeenLastCalledWith(false);
     });
 
-    it("reports an in-card edit form opening, and closing on re-render", () => {
+    it("reports an in-card edit form opening, staying open across a refresh, and closing on save", () => {
       const onInputOpenChange = vi.fn();
       const manager = createCommentWidgetManager(
         fake.editor as never,
@@ -658,6 +734,9 @@ describe("MonacoCommentWidgets", () => {
       expect(onInputOpenChange).toHaveBeenLastCalledWith(true);
 
       manager.setComments([lineComment({ id: "c1", line: 7, text: "old" })]);
+      expect(onInputOpenChange).toHaveBeenLastCalledWith(true);
+
+      [...zone.domNode.querySelectorAll("button")].find((b) => b.textContent === "Save")!.click();
       expect(onInputOpenChange).toHaveBeenLastCalledWith(false);
     });
 

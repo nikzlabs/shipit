@@ -505,6 +505,51 @@ issue: https://example.com/tickets/42
       await waitFor(() => { expect(screen.queryByPlaceholderText(/Add a comment/)).toBeNull(); });
     });
 
+    it("shows the text in a toast when an add fails after its box was closed", async () => {
+      let resolveAdd: (value: null) => void = () => {};
+      const onAddComment = () => new Promise<null>((resolve) => { resolveAdd = resolve; });
+      const user = userEvent.setup();
+      useUiStore.setState({ toast: null });
+      const { container } = render(<MarkdownSelectionComments {...makeProps({ onAddComment })} />);
+      selectText(container, "Architecture body");
+      fireEvent.mouseDown(screen.getByTitle("Comment on this selection"));
+
+      await user.type(screen.getByPlaceholderText(/Add a comment/), "rescue me");
+      await user.click(screen.getByText("Add"));
+      await user.click(screen.getByText("Cancel"));
+      resolveAdd(null);
+
+      await waitFor(() => { expect(useUiStore.getState().toast?.message).toContain("rescue me"); });
+      expect(useUiStore.getState().toast?.action?.label).toBe("Copy text");
+    });
+
+    it("keeps an edit open with its text and an error when the save fails", async () => {
+      const onEditComment = vi.fn()
+        .mockReturnValueOnce(Promise.resolve(false))
+        .mockReturnValueOnce(Promise.resolve(true));
+      const user = userEvent.setup();
+      render(
+        <MarkdownSelectionComments
+          {...makeProps({
+            comments: [{ id: "c1", quotedText: "Architecture body", contextBefore: "", contextAfter: "", text: "old" }],
+            onEditComment,
+          })}
+        />,
+      );
+      await user.click(screen.getByTitle("Edit"));
+      const box = screen.getByPlaceholderText(/Add a comment/);
+      await user.clear(box);
+      await user.type(box, "new text");
+      await user.click(screen.getByText("Add"));
+
+      expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't save this edit");
+      expect(screen.getByPlaceholderText(/Add a comment/)).toHaveValue("new text");
+
+      await user.click(screen.getByText("Add"));
+      await waitFor(() => { expect(screen.queryByPlaceholderText(/Add a comment/)).toBeNull(); });
+      expect(onEditComment).toHaveBeenLastCalledWith("c1", "new text");
+    });
+
     it("anchors a comment that selects across a code-block boundary into the block whose text contains it", () => {
       const content = "Header text.\n\n```\nspecial_token_inside_code\n```\n\nFollowing paragraph.";
       const comments: SelectionCommentData[] = [
