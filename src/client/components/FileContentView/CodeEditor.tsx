@@ -74,6 +74,8 @@ export function CodeEditor({
   // Cover comment updates while Monaco's dynamic import is pending.
   const lineCommentsRef = useRef(lineComments);
   lineCommentsRef.current = lineComments;
+  const contentRef = useRef(content);
+  contentRef.current = content;
 
   // eslint-disable-next-line no-restricted-syntax -- Monaco lifecycle (createEditor + cleanup)
   useEffect(() => {
@@ -85,7 +87,7 @@ export function CodeEditor({
       if (disposed || !editorRef.current) return;
 
       const editor = monaco.editor.create(editorRef.current, {
-        value: content,
+        value: contentRef.current,
         language: language ?? getLanguageFromPath(filePath),
         theme: "vs-dark",
         readOnly: true,
@@ -148,8 +150,17 @@ export function CodeEditor({
       editorInstanceRef.current?.dispose();
       editorInstanceRef.current = null;
     };
-    // Adding lineComments would recreate Monaco for every comment update.
-  }, [filePath, content, sessionId, addLineComment, editComment, deleteComment, setComposing, viewId, readOnly, revealLine, language]);
+    // Adding lineComments or content would recreate Monaco, and drop open comment boxes, on every update.
+  }, [filePath, sessionId, addLineComment, editComment, deleteComment, setComposing, viewId, readOnly, revealLine, language]);
+
+  // eslint-disable-next-line no-restricted-syntax -- syncing the editor's text with file updates, in place
+  useEffect(() => {
+    const editor = editorInstanceRef.current;
+    if (!editor || editor.getValue() === content) return;
+    editor.setValue(content);
+    // setValue clears decorations (the comment markers); re-apply them. Open boxes are kept.
+    managerRef.current?.setComments(lineCommentsRef.current);
+  }, [content]);
 
   // eslint-disable-next-line no-restricted-syntax -- syncing widget state with store updates
   useEffect(() => {

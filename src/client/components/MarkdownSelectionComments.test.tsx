@@ -577,6 +577,39 @@ issue: https://example.com/tickets/42
       expect(screen.getByPlaceholderText(/Add a comment/)).toHaveValue("old more");
     });
 
+    it("keeps an open add box and its text when the document changes and its block is gone", async () => {
+      const user = userEvent.setup();
+      const content = "First block.\n\nSecond block to comment on.";
+      const { container, rerender } = render(<MarkdownSelectionComments {...makeProps({ content })} />);
+      selectText(container, "comment on");
+      fireEvent.mouseDown(screen.getByTitle("Comment on this selection"));
+      await user.type(screen.getByPlaceholderText(/Add a comment/), "still here");
+
+      rerender(<MarkdownSelectionComments {...makeProps({ content: "First block." })} />);
+      expect(screen.getByPlaceholderText(/Add a comment/)).toHaveValue("still here");
+    });
+
+    it("keeps an open edit and its text when its comment moves to the orphaned list", async () => {
+      const user = userEvent.setup();
+      const onComposingChange = vi.fn();
+      const comments = [{ id: "c1", quotedText: "Architecture body", contextBefore: "", contextAfter: "", text: "old" }];
+      const { rerender } = render(
+        <MarkdownSelectionComments {...makeProps({ comments })} onComposingChange={onComposingChange} />,
+      );
+      await user.click(screen.getByTitle("Edit"));
+      await user.type(screen.getByPlaceholderText(/Add a comment/), " edited");
+
+      rerender(
+        <MarkdownSelectionComments
+          {...makeProps({ comments, content: "Intro paragraph.\n\n## Testing\n\nTesting body lives here.\n" })}
+          onComposingChange={onComposingChange}
+        />,
+      );
+      expect(screen.getByText("Orphaned comments")).toBeInTheDocument();
+      expect(screen.getByPlaceholderText(/Add a comment/)).toHaveValue("old edited");
+      expect(onComposingChange).toHaveBeenLastCalledWith(true);
+    });
+
     it("anchors a comment that selects across a code-block boundary into the block whose text contains it", () => {
       const content = "Header text.\n\n```\nspecial_token_inside_code\n```\n\nFollowing paragraph.";
       const comments: SelectionCommentData[] = [

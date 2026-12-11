@@ -39,6 +39,9 @@ class FakeFetch {
         );
       }
       const response = route.respond(body);
+      if (response instanceof Promise) {
+        return (async () => new Response(JSON.stringify(await response), { status: 200 }))();
+      }
       if (response instanceof HttpStatus) {
         return Promise.resolve(new Response(JSON.stringify(response.body), { status: response.status }));
       }
@@ -439,6 +442,41 @@ describe("file-review-store", () => {
     expect(useFileReviewStore.getState().getDraft("s1", "plan.md")?.comments[0].text).toBe("old");
     fail = false;
     expect(await useFileReviewStore.getState().editComment("s1", "plan.md", "c1", "new")).toBe(true);
+  });
+
+  it("load() keeps a comment added while its draft request was in flight", async () => {
+    let calls = 0;
+    let release: (draft: FileReview) => void = () => {};
+    const fake = new FakeFetch();
+    fake.on("GET", /file-reviews\?filePath/, () => ({ reviews: [] }));
+    fake.on("POST", "/api/sessions/s1/file-reviews/draft", () => {
+      calls += 1;
+      if (calls === 1) return makeDraft({ id: "d30" });
+      return new Promise<FileReview>((resolve) => { release = resolve; });
+    });
+    fake.on("POST", "/api/sessions/s1/file-reviews/d30/comments", () => selectionComment("c1", "added"));
+    fake.install();
+
+    await useFileReviewStore.getState().load("s1", "plan.md");
+    const reloading = useFileReviewStore.getState().load("s1", "plan.md");
+    await vi.waitFor(() => { expect(calls).toBe(2); });
+    await useFileReviewStore.getState().addSelectionComment("s1", "plan.md", "anchored text", "", "", "added");
+    release(makeDraft({ id: "d30" }));
+    await reloading;
+
+    expect(useFileReviewStore.getState().getDraft("s1", "plan.md")?.comments.map((c) => c.id)).toEqual(["c1"]);
+  });
+
+  it("load() takes the fetched draft when nothing changed locally meanwhile", async () => {
+    const drafts = [makeDraft({ id: "d31" }), makeDraft({ id: "d31", comments: [selectionComment("c7")] })];
+    const fake = new FakeFetch();
+    fake.on("GET", /file-reviews\?filePath/, () => ({ reviews: [] }));
+    fake.on("POST", "/api/sessions/s1/file-reviews/draft", () => drafts.shift());
+    fake.install();
+
+    await useFileReviewStore.getState().load("s1", "plan.md");
+    await useFileReviewStore.getState().load("s1", "plan.md");
+    expect(useFileReviewStore.getState().getDraft("s1", "plan.md")?.comments.map((c) => c.id)).toEqual(["c7"]);
   });
 
   it("isolates state between (session, file) pairs", async () => {
