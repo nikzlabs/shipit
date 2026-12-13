@@ -1,5 +1,7 @@
 /**
- * Embedding a Compose service by name (docs/313-embedded-preview-services).
+ * Embedding a Compose service by name (docs/313-embedded-preview-services),
+ * and reporting a click on a `shipit-preview://` link out to ShipIt
+ * (docs/258-agent-authored-links req 16).
  *
  * `shipit-preview://<service>/<path>` works as a link because ShipIt's own code
  * resolves it on a click it observed. As an `<iframe src>` it is resolved by the
@@ -302,6 +304,38 @@ function installShipItEmbedResolver(): void {
     scan(root);
     observeRoot(root);
   }
+
+  /**
+   * A link is resolved by ShipIt, not here: the page only reports the href, and
+   * ShipIt opens it as it does the same pointer in chat (start, toast, in-page
+   * navigation). Capture phase so a page's own `stopPropagation` cannot hide the
+   * click; `composedPath()` so a link in an open shadow root is found. Every
+   * button is prevented — a middle-click would hand the scheme to the OS — but
+   * only a primary click is reported. Inside an embed the parent is the
+   * embedding page, not ShipIt, so a link there opens nothing.
+   */
+  const onLinkClick = (event: MouseEvent): void => {
+    let anchor: Element | null = null;
+    for (const node of event.composedPath()) {
+      const element = node as Element;
+      if (element.nodeType === 1 && element.tagName?.toLowerCase() === "a") {
+        anchor = element;
+        break;
+      }
+    }
+    if (!anchor) return;
+    const href = (anchor.getAttribute("href") ?? "").trim();
+    if (!looksLikeScheme(href)) return;
+    event.preventDefault();
+    if (event.type !== "click" || event.button !== 0 || parent === window) return;
+    try {
+      parent.postMessage({ source, type: "link_click", href }, "*");
+    } catch {
+      // A closed or cross-origin-restricted parent is not an error here.
+    }
+  };
+  document.addEventListener("click", onLinkClick, true);
+  document.addEventListener("auxclick", onLinkClick, true);
 
   document.addEventListener("DOMContentLoaded", () => {
     if (document.documentElement) scan(document.documentElement);

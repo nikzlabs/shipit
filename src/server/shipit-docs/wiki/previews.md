@@ -151,8 +151,10 @@ so they do not land back on the app's front page each time.
 
 You can also send the user straight to a place in their app with a
 `shipit-preview://` link — ShipIt opens the Preview on that path and **starts
-the service first if it is stopped**. It works from chat and from inside an
-artifact you presented. `/shipit-docs/chat-links.md` has the form.
+the service first if it is stopped**. It works from chat, from inside an
+artifact you presented, and as an `<a href>` in a page the project's own
+service shows in the Preview — so one service's page can link to another
+service. `/shipit-docs/chat-links.md` has the form.
 
 ## Phone and tablet viewports — the user's control
 
