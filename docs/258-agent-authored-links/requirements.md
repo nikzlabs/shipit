@@ -60,6 +60,11 @@ one requirement — with no way to make that pointer clickable.
     the same presented artifact, whichever form was used to present it. Session
     isolation, external paths such as `/persist`, fragments, query parameters,
     and updates to an existing presentation keep their existing behavior.
+16. A `shipit-preview://` pointer written as a link **inside a page one of the
+    project's own Compose services serves**, while that page is shown in the
+    Preview, works when clicked as it does in a presented artifact: it opens
+    the named service's Preview at that path, and starts the service first if
+    it is stopped. Reqs 10, 12 and 13 apply to it unchanged.
 
 ## The page-facing contract
 
@@ -82,6 +87,14 @@ respond to every click is a page that should be a preview service.
 _None._
 
 ## Resolved questions
+
+- **2026-12-13 — Must a pointer inside a service page in the Preview work?**
+  Reported by the requester in nikzlabs/shipit#3416: a planning app running as a Compose
+  service links to views of the game with
+  `<a href="shipit-preview://game/dev/gallery.html?show=models">`, and the
+  click does nothing, while the same link works in chat and in a presented
+  artifact. Expected: *"the Preview switches to B at /some/path"*. Recorded as
+  req 16.
 
 - **2026-09-20 — Must workspace path forms match?** The requester reported that
   presenting `design/combat/shared-skills/plan.md` succeeds but a link to

@@ -3,8 +3,9 @@
 You can write a link in chat that, when clicked, opens the Preview or the
 Present tab **at a specific place**. It is an ordinary markdown link with a
 ShipIt URL scheme — no tool call, and it can sit anywhere prose can. The same
-two schemes work inside an artifact you presented; see "Pointers inside a
-presented artifact".
+two schemes work inside an artifact you presented, and `shipit-preview://` also
+works as a link in a page one of the project's services serves; see "Pointers
+inside a presented artifact" and "Pointers inside a service page".
 
 ```markdown
 Two requirements need attention: [REQ-7](shipit-present:/persist/reqs.html#req-7)
@@ -177,6 +178,34 @@ kinds a fragment addresses; an SVG's own `<a>` is left to the browser. And a
 in, so the click is swallowed rather than handed to the OS. A ⌘/Ctrl-click opens
 it here like an ordinary one.
 
+## Pointers inside a service page
+
+A `shipit-preview://` link also works **in a page one of the project's own
+Compose services serves**, while that page is in the Preview. Write an ordinary
+`<a href>`; a click opens the named service's Preview at that path, exactly as
+the same pointer in chat does — a stopped service is started, an unknown one is
+toasted, and a link to the page's own path navigates in place.
+
+```html
+<a href="shipit-preview://game/dev/gallery.html?show=models">open the gallery</a>
+```
+
+This is how one service links to another — a planning app whose items open the
+game at a view — without embedding the target. Dynamic links, links your
+framework renders later, and links in an open shadow root all work; ShipIt
+listens for the click, not for the markup.
+
+The limits:
+
+- **Only `shipit-preview://`.** A `shipit-present:` link in a service page does
+  nothing.
+- **Only the page in the Preview.** A link inside an *embedded* service
+  (`<iframe src="shipit-preview://…">`) opens nothing; put the link in the
+  embedding page.
+- **A middle-click does nothing**, as in a presented artifact. A ⌘/Ctrl-click
+  opens it here like an ordinary one.
+- It needs a service with a port in the project, which any link target has.
+
 ## Choosing how the link looks
 
 Add the reserved `shipit-render` parameter to render the pointer as a badge or a
@@ -209,6 +238,7 @@ that loads your app's own "not found" page looks exactly like one that worked.
 So point at destinations you know exist.
 
 Both schemes are live **only in your own chat messages and in artifacts you
-presented**. They are inert in PR descriptions, issue bodies, comments, review
-text and repository files opened in the file viewer — all content ShipIt renders
-but did not author.
+presented**, and `shipit-preview://` also in a page in the Preview (see
+"Pointers inside a service page"). They are inert in PR descriptions, issue
+bodies, comments, review text and repository files opened in the file viewer —
+all content ShipIt renders but did not author.
