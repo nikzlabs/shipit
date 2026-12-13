@@ -522,8 +522,11 @@ shape as req 14 — the page reports the href and ShipIt resolves it through
 - **The page side** rides in the script the proxy already injects into every
   previewed HTML document that has services to resolve against: the embed
   resolver (`shared/preview-embed/bootstrap.ts`, docs/313-embedded-preview-services).
-  A link needs a service with a port, which is exactly when that script is
-  present, so no new injection, CSP hash or marker is added. The listener copies
+  That script is injected whenever the session declares a service with a port,
+  and a link can only open such a service, so no new injection, CSP hash or
+  marker is added. A page with its own CSP keeps working because the proxy adds
+  the script's hash to `script-src`, and to `script-src-elem` when the page
+  sets one. The listener copies
   req 14's rules: capture phase, the anchor from `composedPath()`, a trimmed
   href, `preventDefault` on every button but a report only for a primary click.
   It forwards only `shipit-preview:` hrefs, and posts nothing when the page is

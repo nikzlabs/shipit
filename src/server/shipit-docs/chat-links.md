@@ -197,14 +197,13 @@ listens for the click, not for the markup.
 
 The limits:
 
-- **Only `shipit-preview://`.** A `shipit-present:` link in a service page does
-  nothing.
+- **Only `shipit-preview://`.** ShipIt does not handle a `shipit-present:`
+  link in a service page.
 - **Only the page in the Preview.** A link inside an *embedded* service
   (`<iframe src="shipit-preview://…">`) opens nothing; put the link in the
   embedding page.
 - **A middle-click does nothing**, as in a presented artifact. A ⌘/Ctrl-click
   opens it here like an ordinary one.
-- It needs a service with a port in the project, which any link target has.
 
 ## Choosing how the link looks
 

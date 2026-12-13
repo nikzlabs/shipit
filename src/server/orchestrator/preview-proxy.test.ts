@@ -816,6 +816,22 @@ describe("allowPreviewBootstrapInCsp", () => {
     expect(result).toContain("connect-src 'self'");
   });
 
+  it("adds the hashes to an explicit script-src-elem, which governs inline scripts", () => {
+    const result = allowPreviewBootstrapInCsp("script-src 'self'; script-src-elem 'self'");
+    const elem = result.split("; ").find((part) => part.startsWith("script-src-elem "));
+    expect(elem?.match(/'sha256-[^']+'/g)).toHaveLength(3);
+    expect(elem).toContain("'self'");
+  });
+
+  it("matches directive names case-insensitively and after any whitespace", () => {
+    const result = allowPreviewBootstrapInCsp("SCRIPT-SRC 'self'; script-src-elem\t'none', Script-Src-Elem 'self'");
+    const [first, second] = result.split(", ").map((policy) => policy.split("; "));
+    expect(first).toHaveLength(2);
+    expect(second.map((part) => part.split(" ")[0])).toEqual(["Script-Src-Elem", "script-src"]);
+    for (const part of [...first, ...second]) expect(part.match(/'sha256-[^']+'/g)).toHaveLength(3);
+    expect(result).not.toContain("'none'");
+  });
+
   it("adds a script directive when only default-src exists", () => {
     expect(allowPreviewBootstrapInCsp("default-src 'none'")).toMatch(/script-src 'sha256-/);
   });
