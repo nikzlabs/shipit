@@ -569,8 +569,8 @@ describe("harnesses", () => {
 describe("the harness\u00d7service join", () => {
   it("leads with the harness's own vendor, in the order the picker had", () => {
     expect(catalogueModelIdsForHarness("claude").slice(0, 7)).toEqual([
-      "claude-opus-5",
       "claude-opus-5-5",
+      "claude-opus-5",
       "claude-sonnet-5",
       "claude-sonnet-5-5",
       "haiku",
@@ -586,7 +586,7 @@ describe("the harness\u00d7service join", () => {
     ]);
   });
 
-  it("offers Opus 5.5 under both Anthropic billing modes without replacing the default", () => {
+  it("offers Opus 5.5 under both Anthropic billing modes as the default", () => {
     for (const billingMode of ["sub", "key"] as const) {
       const selection = { serviceId: "anthropic", billingMode, modelId: "claude-opus-5-5" };
       expect(getModel(selection)).toMatchObject({
@@ -603,8 +603,9 @@ describe("the harness\u00d7service join", () => {
           .toEqual(["low", "medium", "high", "xhigh", "max"]);
       }
       expect(resolveSpawnShaping("codex", selection)).toBeUndefined();
+      expect(getMode("anthropic", billingMode)?.models[0]?.id).toBe("claude-opus-5-5");
     }
-    expect(catalogueModelIdsForHarness("claude")[0]).toBe("claude-opus-5");
+    expect(catalogueModelIdsForHarness("claude")[0]).toBe("claude-opus-5-5");
     expect(MODEL_ID_ALIASES["claude-opus-5-5"]).toBe("claude-opus-5.5");
   });
 
@@ -626,7 +627,7 @@ describe("the harness\u00d7service join", () => {
       }
       expect(resolveSpawnShaping("codex", selection)).toBeUndefined();
     }
-    expect(catalogueModelIdsForHarness("claude")[0]).toBe("claude-opus-5");
+    expect(catalogueModelIdsForHarness("claude")[0]).toBe("claude-opus-5-5");
     expect(MODEL_ID_ALIASES["claude-sonnet-5-5"]).toBe("claude-sonnet-5.5");
   });
 
@@ -649,7 +650,7 @@ describe("the harness\u00d7service join", () => {
       expect(resolveSpawnShaping("codex", selection)).toBeUndefined();
       expect(getModel({ serviceId: "anthropic", billingMode, modelId: "haiku" })?.label).toBe("Haiku 4.5");
     }
-    expect(catalogueModelIdsForHarness("claude")[0]).toBe("claude-opus-5");
+    expect(catalogueModelIdsForHarness("claude")[0]).toBe("claude-opus-5-5");
     expect(MODEL_ID_ALIASES["claude-haiku-5-5"]).toBe("claude-haiku-5.5");
   });
 
@@ -680,7 +681,7 @@ describe("the harness\u00d7service join", () => {
     expect(resolveModelSelection("claude-fable-5-2")?.serviceId).toBe("anthropic");
     expect(reasoningOptionsFor("opencode", { serviceId: "opencode", billingMode: "key", modelId: "claude-fable-5-2" })
       .map((option) => option.value)).toEqual(["low", "medium", "high", "xhigh", "max"]);
-    expect(catalogueModelIdsForHarness("claude")[0]).toBe("claude-opus-5");
+    expect(catalogueModelIdsForHarness("claude")[0]).toBe("claude-opus-5-5");
     expect(MODEL_ID_ALIASES["claude-fable-5-2"]).toBe("claude-fable-5.2");
   });
 
