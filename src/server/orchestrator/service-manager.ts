@@ -301,7 +301,9 @@ export interface ServiceManagerEvents {
 /** A `stop()` ran after the start began. The start ends without `up`, and reports nothing. */
 class StartOvertakenByStop extends Error {}
 
-const PAUSED_CONTAINER_START = /cannot start a paused container/;
+const PAUSED_CONTAINER_START = "cannot start a paused container";
+/** A hung containment pass must not hold a start forever; the retry runs after this either way. */
+export const CONTAINMENT_SETTLE_TIMEOUT_MS = 120_000;
 
 export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
   private readonly sessionId: string;
@@ -1913,9 +1915,14 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     try {
       await this.compose.up(names, start, sink);
     } catch (err) {
-      if (!this.containmentSettledFn || !PAUSED_CONTAINER_START.test((err as Error).message)) throw err;
+      if (!this.containmentSettledFn || !(err as Error).message.includes(PAUSED_CONTAINER_START)) throw err;
       console.log(`[compose:${this.sessionId}] ${names.join(", ")}: a container was paused for egress setup — retrying up after it`);
-      await this.containmentSettledFn();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        this.containmentSettledFn(),
+        new Promise<void>((resolve) => { timer = setTimeout(resolve, CONTAINMENT_SETTLE_TIMEOUT_MS); }),
+      ]);
+      clearTimeout(timer);
       if (start.stops !== this._stops) throw new StartOvertakenByStop();
       await this.compose.up(names, start, sink);
     }

@@ -14,6 +14,7 @@ import {
   GATED_TEARDOWN_GRACE_MARGIN_MS,
   UP_SILENCE_TIMEOUT_MS,
   UP_STALLED_MESSAGE,
+  CONTAINMENT_SETTLE_TIMEOUT_MS,
   COMPOSE_LOG_PREFIX,
   MAX_COMPOSE_LOG_LINE,
   type ComposeRunner,
@@ -1633,7 +1634,8 @@ describe("ServiceManager lifecycle (mocked docker)", () => {
   it.each([
     ["retries up once after containment settles", "Error response from daemon: cannot start a paused container, try unpause instead", ["stop", "up", "up"], "running"],
     ["does not retry any other failure of up", "Error response from daemon: port is already allocated", ["stop", "up"], "error"],
-  ])("restartService %s", async (_title, upError, expected, status) => {
+    ["retries up when containment never settles, after the deadline", "Error response from daemon: cannot start a paused container, try unpause instead", ["stop", "up", "up"], "running", true],
+  ])("restartService %s", async (_title, upError, expected, status, hung = false) => {
     const dir = setup();
     writeCompose(dir, "services:\n  web:\n    image: node:20\n    ports: ['3000:3000']\n");
     const commands: string[] = [];
@@ -1654,7 +1656,7 @@ describe("ServiceManager lifecycle (mocked docker)", () => {
       if (key === "inspect") return Promise.resolve(JSON.stringify([{ NetworkSettings: { Networks: {} } }]));
       return Promise.resolve("");
     };
-    const containmentSettledFn = vi.fn(async () => {});
+    const containmentSettledFn = vi.fn(() => (hung ? new Promise<void>(() => {}) : Promise.resolve()));
     const mgr = testServiceManager({
       sessionId: "test-session",
       workspaceDir: dir,
@@ -1669,7 +1671,17 @@ describe("ServiceManager lifecycle (mocked docker)", () => {
     commands.length = 0;
     failNextUp = true;
 
-    await mgr.restartService("web").catch(() => {});
+    if (hung) vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const restarting = mgr.restartService("web").catch(() => {});
+      if (hung) {
+        while (containmentSettledFn.mock.calls.length === 0) await new Promise((resolve) => setImmediate(resolve));
+        await vi.advanceTimersByTimeAsync(CONTAINMENT_SETTLE_TIMEOUT_MS);
+      }
+      await restarting;
+    } finally {
+      vi.useRealTimers();
+    }
 
     expect(commands).toEqual(expected);
     expect(containmentSettledFn).toHaveBeenCalledTimes(expected.length - 2);

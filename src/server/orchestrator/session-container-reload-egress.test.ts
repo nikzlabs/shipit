@@ -110,7 +110,10 @@ describe("reloadEgress — the return value is the agent's reload (planning#380)
     const first = manager.containComposeServices(SESSION_ID, ["web"]);
     const second = manager.containComposeServices(SESSION_ID, ["web"]).catch(() => {});
     let settled = false;
-    const waiting = manager.composeEgressSettled(SESSION_ID).then(() => { settled = true; });
+    const waiting = (async () => {
+      await manager.composeEgressSettled(SESSION_ID);
+      settled = true;
+    })();
     await vi.waitFor(() => expect(releases).toHaveLength(1));
     releases[0]();
     await first;
