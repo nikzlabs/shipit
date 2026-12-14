@@ -685,6 +685,30 @@ describe("the harness\u00d7service join", () => {
     expect(MODEL_ID_ALIASES["claude-fable-5-2"]).toBe("claude-fable-5.2");
   });
 
+  it("offers Opus 5.5 first at both gateways and Zen, at Anthropic's rates", () => {
+    const price = { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 };
+    const efforts = ["low", "medium", "high", "xhigh", "max"];
+    for (const serviceId of ["openrouter", "vercel"]) {
+      const selection = { serviceId, billingMode: "key" as const, modelId: "anthropic/claude-opus-5.5" };
+      expect(getModel(selection)).toMatchObject({
+        label: "Opus 5.5", canonicalModelKey: "claude-opus-5.5", price,
+        styles: ["anthropic-messages", "openai-chat-completions"], contextWindow: { default: 1_000_000 },
+      });
+      expect(visionSupportFor(selection)).toBe("yes");
+      expect(getMode(serviceId, "key")?.models[0]?.id).toBe("anthropic/claude-opus-5.5");
+    }
+    const zen = { serviceId: "opencode", billingMode: "key" as const, modelId: "claude-opus-5-5" };
+    expect(getModel(zen)).toMatchObject({ label: "Opus 5.5", price, styles: ["anthropic-messages"] });
+    expect(getMode("opencode", "key")?.models[0]?.id).toBe("claude-opus-5-5");
+    expect(reasoningOptionsFor("opencode", zen).map((option) => option.value)).toEqual(efforts);
+    expect(modesOfferingModel("claude-opus-5-5")).toEqual([
+      { serviceId: "anthropic", billingMode: "sub" },
+      { serviceId: "anthropic", billingMode: "key" },
+      { serviceId: "opencode", billingMode: "key" },
+    ]);
+    expect(resolveModelSelection("claude-opus-5-5")?.serviceId).toBe("anthropic");
+  });
+
   it("offers GPT-6 Astra through both OpenAI billing modes without making it the default", () => {
     const selections = (["sub", "key"] as const).map((billingMode) => ({
       billingMode,
