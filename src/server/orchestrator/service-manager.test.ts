@@ -1629,6 +1629,54 @@ describe("ServiceManager lifecycle (mocked docker)", () => {
     expect(mgr.getLogBuffer("nonexistent")).toBe("");
   });
 
+  // #3419: a containment pass of the session can hold a container paused while `up` starts it.
+  it.each([
+    ["retries up once after containment settles", "Error response from daemon: cannot start a paused container, try unpause instead", ["stop", "up", "up"], "running"],
+    ["does not retry any other failure of up", "Error response from daemon: port is already allocated", ["stop", "up"], "error"],
+  ])("restartService %s", async (_title, upError, expected, status) => {
+    const dir = setup();
+    writeCompose(dir, "services:\n  web:\n    image: node:20\n    ports: ['3000:3000']\n");
+    const commands: string[] = [];
+    let failNextUp = false;
+    const composeRunner: ComposeRunner = (args) => {
+      const subcommand = args.find(a => a === "up" || a === "stop" || a === "down");
+      if (subcommand) commands.push(subcommand);
+      if (subcommand === "up" && failNextUp) {
+        failNextUp = false;
+        return Promise.reject(new Error(`docker compose up failed (exit 1): ${upError}`));
+      }
+      return Promise.resolve();
+    };
+    const psOutput = JSON.stringify({ Service: "web", ID: "abc", State: "running", ExitCode: 0 });
+    const composeQuery: ComposeQuery = (args) => {
+      const key = args.find(a => a === "ps" || a === "inspect" || a === "rm" || a === "network") ?? args[0];
+      if (key === "ps") return Promise.resolve(psOutput);
+      if (key === "inspect") return Promise.resolve(JSON.stringify([{ NetworkSettings: { Networks: {} } }]));
+      return Promise.resolve("");
+    };
+    const containmentSettledFn = vi.fn(async () => {});
+    const mgr = testServiceManager({
+      sessionId: "test-session",
+      workspaceDir: dir,
+      serviceEnvDir: serviceEnvOf(dir),
+      composeConfig: { file: "docker-compose.yml", dockerSocket: false },
+      composeRunner,
+      composeQuery,
+      containmentSettledFn,
+      pollIntervalMs: 0,
+    });
+    await mgr.start();
+    commands.length = 0;
+    failNextUp = true;
+
+    await mgr.restartService("web").catch(() => {});
+
+    expect(commands).toEqual(expected);
+    expect(containmentSettledFn).toHaveBeenCalledTimes(expected.length - 2);
+    expect(mgr.getService("web")?.status).toBe(status);
+    await mgr.stop();
+  });
+
   it("restartService stops then starts a service", async () => {
     const dir = setup();
     writeCompose(dir, "services:\n  web:\n    image: node:20\n    ports: ['3000:3000']\n");

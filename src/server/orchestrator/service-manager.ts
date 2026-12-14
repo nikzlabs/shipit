@@ -264,6 +264,8 @@ export interface ServiceManagerOptions {
   stackOwnedFn?: () => boolean;
   networkHealFn?: (networkName: string) => Promise<void>;
   containServicesFn?: (serviceNames: string[]) => Promise<void>;
+  /** Resolves once no containment pass of this session, which pauses services, is running (#3419). */
+  containmentSettledFn?: () => Promise<void>;
   /** What `containServicesFn` installs; omitted means contained. */
   firewallPolicy?: EgressPolicy;
   /** Use the containment sidecar's loopback DNS upstream. */
@@ -298,6 +300,8 @@ export interface ServiceManagerEvents {
 
 /** A `stop()` ran after the start began. The start ends without `up`, and reports nothing. */
 class StartOvertakenByStop extends Error {}
+
+const PAUSED_CONTAINER_START = /cannot start a paused container/;
 
 export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
   private readonly sessionId: string;
@@ -344,6 +348,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
   private readonly stackOwnedFn?: () => boolean;
   private readonly networkHealFn?: (networkName: string) => Promise<void>;
   private containServicesFn?: (serviceNames: string[]) => Promise<void>;
+  private readonly containmentSettledFn?: () => Promise<void>;
   private firewallPolicy: EgressPolicy;
   private containServiceDns: boolean;
   private containServiceProxy: boolean;
@@ -453,6 +458,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     this.stackOwnedFn = opts.stackOwnedFn;
     this.networkHealFn = opts.networkHealFn;
     this.containServicesFn = opts.containServicesFn;
+    this.containmentSettledFn = opts.containmentSettledFn;
     this.firewallPolicy = opts.firewallPolicy ?? "contained";
     this.containServiceDns = opts.containServiceDns ?? false;
     this.containServiceProxy = opts.containServiceProxy ?? false;
@@ -1893,12 +1899,25 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
       [...new Set([...start.snapshotServices, ...names])],
       { id: start.id, snapshot: start.model.snapshotFile !== undefined },
     );
-    const up = this.compose.up(names, start, sink);
+    const up = this.upPastContainment(start, names, sink);
     this.upsRunning.add(up);
     try {
       await up;
     } finally {
       this.upsRunning.delete(up);
+    }
+  }
+
+  // `up` cannot start a container that a containment pass holds paused, the named one or a dependency.
+  private async upPastContainment(start: PreparedStart, names: string[], sink: ComposeOutputSink): Promise<void> {
+    try {
+      await this.compose.up(names, start, sink);
+    } catch (err) {
+      if (!this.containmentSettledFn || !PAUSED_CONTAINER_START.test((err as Error).message)) throw err;
+      console.log(`[compose:${this.sessionId}] ${names.join(", ")}: a container was paused for egress setup — retrying up after it`);
+      await this.containmentSettledFn();
+      if (start.stops !== this._stops) throw new StartOvertakenByStop();
+      await this.compose.up(names, start, sink);
     }
   }
 

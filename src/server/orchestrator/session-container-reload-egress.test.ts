@@ -102,6 +102,26 @@ describe("reloadEgress — the return value is the agent's reload (planning#380)
     expect(containComposeServices).toHaveBeenCalledWith(expect.objectContaining({ hostAddresses: ["203.0.113.7"] }));
   });
 
+  it("reports Compose containment settled only after every queued pass ends (#3419)", async () => {
+    const manager = await buildManager({ contained: true, extraHosts: [] });
+    await expect(manager.composeEgressSettled(SESSION_ID)).resolves.toBeUndefined();
+    const releases: (() => void)[] = [];
+    containComposeServices.mockImplementation(() => new Promise<void>((resolve) => { releases.push(resolve); }));
+    const first = manager.containComposeServices(SESSION_ID, ["web"]);
+    const second = manager.containComposeServices(SESSION_ID, ["web"]).catch(() => {});
+    let settled = false;
+    const waiting = manager.composeEgressSettled(SESSION_ID).then(() => { settled = true; });
+    await vi.waitFor(() => expect(releases).toHaveLength(1));
+    releases[0]();
+    await first;
+    await vi.waitFor(() => expect(releases).toHaveLength(2));
+    expect(settled).toBe(false);
+    releases[1]();
+    await waiting;
+    await second;
+    containComposeServices.mockImplementation(async () => {});
+  });
+
   it("reports false when the agent container is not running, service refresh notwithstanding", async () => {
     const manager = await buildManager({ contained: true, extraHosts: ["fal.run"] });
     manager.get(SESSION_ID)!.status = "stopped";
