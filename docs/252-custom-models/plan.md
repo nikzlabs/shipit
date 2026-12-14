@@ -336,6 +336,17 @@ Gemini 3.8 Flash stays first for a Gemini key: v0.8.0, the first release with
 an Antigravity CLI that runs Gemini 4, shipped 2026-12-11, and older installs
 read this same list.
 
+**Catalogue maintenance (2026-12-14): Opus 5.5 at the gateways.** As a
+follow-up, each gateway's own model list was read on this date: OpenRouter
+`GET /api/v1/models` and Vercel `GET /v1/models` list
+`anthropic/claude-opus-5.5`, and OpenCode Zen's `GET /zen/v1/models` lists
+`claude-opus-5-5` over Messages. All three charge Anthropic's rates ($4 input,
+$20 output, $0.20 cache read, $5 cache write; Vercel's regional rates are 10%
+higher and are not modelled). Each gets an Opus 5.5 row with efforts `low` to
+`max`, placed first, so it becomes that gateway's default; Opus 5 stays.
+Styles are carried over from the Opus 5 rows, not probed, and no keyed turn has
+been run.
+
 **The rows themselves are written out in [`catalogue.md`](./catalogue.md)**, including the
 types. So this phase is transcription for what the repo already settles, research for each 🔍
 marker. **Two** shape questions stay open on purpose, both from the survey and neither

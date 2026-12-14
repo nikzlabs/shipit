@@ -510,6 +510,8 @@ export const SERVICES = [
         ],
         // Gateway styles were probed per model; see docs/252-custom-models/pair-verification.md.
         models: [
+          // Listed by the gateway 2026-12-14 at Anthropic's rates; styles carried over from Opus 5, not probed.
+          { id: "anthropic/claude-opus-5.5", label: "Opus 5.5", ...MODEL_IDENTITIES.opus55, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus55, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
           { id: "anthropic/claude-opus-5", label: "Opus 5", ...MODEL_IDENTITIES.opus5, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus5 },
           { id: "anthropic/claude-sonnet-5", label: "Sonnet 5", ...MODEL_IDENTITIES.sonnet5, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: ANTHROPIC_PRICES.sonnet5 },
           // Styles carried over from the 5.0 probe, not re-measured for 5.1 (2026-09-01).
@@ -574,6 +576,8 @@ export const SERVICES = [
         ],
         // Vercel's translation differs from OpenRouter's: Gemini failed A_MSG; Fable failed O_RESP.
         models: [
+          // Listed by the gateway 2026-12-14 at Anthropic's rates; styles carried over from Opus 5, not probed.
+          { id: "anthropic/claude-opus-5.5", label: "Opus 5.5", ...MODEL_IDENTITIES.opus55, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus55, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
           { id: "anthropic/claude-opus-5", label: "Opus 5", ...MODEL_IDENTITIES.opus5, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus5 },
           { id: "anthropic/claude-sonnet-5", label: "Sonnet 5", ...MODEL_IDENTITIES.sonnet5, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: ANTHROPIC_PRICES.sonnet5 },
           // Styles carried over from 5.0, not re-measured for 5.1 (2026-09-01).
@@ -634,6 +638,8 @@ export const SERVICES = [
         ],
         // Zen does not translate styles; use each model's published endpoint.
         models: [
+          // Zen's runtime list carries 5.5 at Anthropic's rates, over Messages (2026-12-14); no keyed turn run.
+          { id: "claude-opus-5-5", label: "Opus 5.5", ...MODEL_IDENTITIES.opus55, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus55, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
           { id: "claude-opus-5", label: "Opus 5", ...MODEL_IDENTITIES.opus5, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus5 },
           { id: "claude-sonnet-5", label: "Sonnet 5", ...MODEL_IDENTITIES.sonnet5, styles: [A_MSG], contextWindow: ONE_M, price: OPENCODE_ZEN_PRICES.sonnet5 },
           // 2026-09-01: live model validation rejects 5.1 despite models.dev listing it.

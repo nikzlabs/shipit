@@ -148,6 +148,7 @@
     "openrouter": {
       "key": {
         "models": [
+          {"id":"anthropic/claude-opus-5.5","label":"Opus 5.5","canonicalModelKey":"claude-opus-5.5","family":"claude","styles":["anthropic-messages","openai-chat-completions"],"price":{"input":4,"output":20,"cacheRead":0.2,"cacheWrite":5},"contextWindow":{"default":1000000},"reasoningEfforts":["low","medium","high","xhigh","max"]},
           {"id":"anthropic/claude-opus-5","label":"Opus 5","canonicalModelKey":"claude-opus-5","family":"claude","styles":["anthropic-messages","openai-chat-completions"],"price":{"input":5,"output":25,"cacheRead":0.5,"cacheWrite":6.25},"contextWindow":{"default":1000000}},
           {"id":"anthropic/claude-sonnet-5","label":"Sonnet 5","canonicalModelKey":"claude-sonnet-5","family":"claude","styles":["anthropic-messages","openai-chat-completions"],"price":{"input":2,"output":10,"cacheRead":0.2,"cacheWrite":2.5},"contextWindow":{"default":1000000}},
           {"id":"anthropic/claude-fable-5.1","label":"Fable 5.1","canonicalModelKey":"claude-fable-5.1","family":"claude","styles":["anthropic-messages","openai-chat-completions"],"price":{"input":10,"output":50,"cacheRead":0.25,"cacheWrite":12.5},"contextWindow":{"default":1000000}},
@@ -173,6 +174,7 @@
     "vercel": {
       "key": {
         "models": [
+          {"id":"anthropic/claude-opus-5.5","label":"Opus 5.5","canonicalModelKey":"claude-opus-5.5","family":"claude","styles":["anthropic-messages","openai-chat-completions"],"price":{"input":4,"output":20,"cacheRead":0.2,"cacheWrite":5},"contextWindow":{"default":1000000},"reasoningEfforts":["low","medium","high","xhigh","max"]},
           {"id":"anthropic/claude-opus-5","label":"Opus 5","canonicalModelKey":"claude-opus-5","family":"claude","styles":["anthropic-messages","openai-chat-completions"],"price":{"input":5,"output":25,"cacheRead":0.5,"cacheWrite":6.25},"contextWindow":{"default":1000000}},
           {"id":"anthropic/claude-sonnet-5","label":"Sonnet 5","canonicalModelKey":"claude-sonnet-5","family":"claude","styles":["anthropic-messages","openai-chat-completions"],"price":{"input":2,"output":10,"cacheRead":0.2,"cacheWrite":2.5},"contextWindow":{"default":1000000}},
           {"id":"anthropic/claude-fable-5.1","label":"Fable 5.1","canonicalModelKey":"claude-fable-5.1","family":"claude","styles":["anthropic-messages","openai-chat-completions"],"price":{"input":10,"output":50,"cacheRead":0.25,"cacheWrite":12.5},"contextWindow":{"default":1000000}},
@@ -202,6 +204,7 @@
     "opencode": {
       "key": {
         "models": [
+          {"id":"claude-opus-5-5","label":"Opus 5.5","canonicalModelKey":"claude-opus-5.5","family":"claude","styles":["anthropic-messages"],"price":{"input":4,"output":20,"cacheRead":0.2,"cacheWrite":5},"contextWindow":{"default":1000000},"reasoningEfforts":["low","medium","high","xhigh","max"]},
           {"id":"claude-opus-5","label":"Opus 5","canonicalModelKey":"claude-opus-5","family":"claude","styles":["anthropic-messages"],"price":{"input":5,"output":25,"cacheRead":0.5,"cacheWrite":6.25},"contextWindow":{"default":1000000}},
           {"id":"claude-sonnet-5","label":"Sonnet 5","canonicalModelKey":"claude-sonnet-5","family":"claude","styles":["anthropic-messages"],"price":{"input":2,"output":10,"cacheRead":0.2,"cacheWrite":2.5},"contextWindow":{"default":1000000}},
           {"id":"claude-fable-5","label":"Fable 5","canonicalModelKey":"claude-fable-5","family":"claude","styles":["anthropic-messages"],"price":{"input":10,"output":50,"cacheRead":1,"cacheWrite":12.5},"contextWindow":{"default":1000000}},
