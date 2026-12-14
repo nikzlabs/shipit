@@ -4,6 +4,8 @@ import {
   buildDnsmasqConfig,
   EGRESS_IPSET_V4,
   EGRESS_IPSET_V6,
+  RESOLVER_MAX_PORT,
+  RESOLVER_MIN_PORT,
 } from "./egress-dns.js";
 
 describe("allowlistEntryToDomain", () => {
@@ -72,6 +74,13 @@ describe("buildDnsmasqConfig", () => {
 
   it("drops to the resolver user (for the firewall owner-match)", () => {
     expect(buildDnsmasqConfig(base)).toContain("user=egressdns");
+  });
+
+  it("queries upstream only from ports outside the kernel's ephemeral range (#3419)", () => {
+    const cfg = buildDnsmasqConfig(base);
+    expect(cfg).toContain(`min-port=${RESOLVER_MIN_PORT}`);
+    expect(cfg).toContain(`max-port=${RESOLVER_MAX_PORT}`);
+    expect(RESOLVER_MIN_PORT).toBeGreaterThan(60999);
   });
 
   it("throws if no upstream is given", () => {

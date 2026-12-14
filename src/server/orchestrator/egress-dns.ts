@@ -11,6 +11,9 @@ export const EGRESS_RESOLVER_LISTEN = "127.0.0.1";
 
 export const DOCKER_EMBEDDED_DNS = "127.0.0.11";
 
+export const RESOLVER_MIN_PORT = 61000;
+export const RESOLVER_MAX_PORT = 65535;
+
 export function allowlistEntryToDomain(entry: string): string {
   const h = normalizeHost(entry);
   return h.startsWith(".") ? h.slice(1) : h;
@@ -50,6 +53,11 @@ export function buildDnsmasqConfig(opts: DnsmasqConfigOpts): string {
     "port=53",
     `user=${user}`,
     "cache-size=1000",
+    "# Query upstream from ports above the kernel's ephemeral range (32768-60999): a",
+    "# client's redirected query on the same port would share its conntrack entry",
+    "# and be lost (#3419).",
+    `min-port=${RESOLVER_MIN_PORT}`,
+    `max-port=${RESOLVER_MAX_PORT}`,
     "",
     "# Allowlisted PUBLIC domains: forward to the upstream AND pin resolved IPs",
     "# into the egress firewall ipset (resolve-and-pin → no stale-IP breakage).",
