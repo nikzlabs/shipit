@@ -321,6 +321,17 @@ login, so whether that list sets a minimum client version for the model is
 not known. No authenticated turn has been run. OpenRouter, Vercel and OpenCode
 Zen list the model the same day; no gateway row is added.
 
+**Catalogue maintenance (2026-12-14): Opus 5.5 becomes the Anthropic default.**
+The user asked for Opus 5.5 as the default Anthropic model and for sensible
+defaults on the other services. Opus 5.5 now leads both Anthropic billing modes,
+so a session with no pinned model gets it; a pinned Opus 5 stays pinned. Every
+other mode already led with its best listed model and keeps it: GPT-6.1 Sol
+(Astra depends on the plan), Grok 4.6, Gemini 4 Hydrogen on a Google account,
+GLM-5.3, V4.1 Flash, and Opus 5 on the gateways, which carry no Opus 5.5 row.
+Gemini 3.8 Flash stays first for a Gemini key: v0.8.0, the first release with
+an Antigravity CLI that runs Gemini 4, shipped 2026-12-11, and older installs
+read this same list.
+
 **The rows themselves are written out in [`catalogue.md`](./catalogue.md)**, including the
 types. So this phase is transcription for what the repo already settles, research for each 🔍
 marker. **Two** shape questions stay open on purpose, both from the survey and neither
