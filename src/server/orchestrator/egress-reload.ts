@@ -5,7 +5,7 @@ import {
   launchEgressResolver,
   EGRESS_RESOLVER_LABEL,
 } from "./egress-dns-install.js";
-import { DOCKER_EMBEDDED_DNS, publicDnsDomains } from "./egress-dns.js";
+import { avoidsClientPorts, DOCKER_EMBEDDED_DNS, publicDnsDomains } from "./egress-dns.js";
 
 export interface ReloadEgressOpts {
   docker: Docker;
@@ -72,7 +72,8 @@ function envValue(env: string[], key: string): string | undefined {
  * keeps the names it was started with, so after ShipIt is recreated a kept agent
  * could not find it by name (planning#626). A resolver from before agents could
  * look up their Compose services by name is stale too, and so is one that sends a
- * service name to the public upstream (#3166). A missing sidecar is not.
+ * service name to the public upstream (#3166), or that may query from a client's
+ * source port (#3419). A missing sidecar is not.
  */
 export async function staleEgressSidecars(
   docker: Docker,
@@ -93,6 +94,7 @@ export async function staleEgressSidecars(
       const forwarded = new Set(config.split("\n"));
       if (opts.internalNames.some((name) => !forwarded.has(`server=/${name}/${DOCKER_EMBEDDED_DNS}`))) resolver = true;
       if (!forwarded.has(`server=//${DOCKER_EMBEDDED_DNS}`)) resolver = true;
+      if (!avoidsClientPorts(config)) resolver = true;
       if (opts.allowlist && [...forwarded].some((line) => shadowsServiceName(line, publicDomains))) resolver = true;
     }
   }

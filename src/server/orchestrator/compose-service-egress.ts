@@ -15,7 +15,7 @@ import {
   launchEgressResolver,
   EGRESS_RESOLVER_LABEL,
 } from "./egress-dns-install.js";
-import { EGRESS_RESOLVER_UID } from "./egress-dns.js";
+import { avoidsClientPorts, EGRESS_RESOLVER_UID } from "./egress-dns.js";
 import {
   buildProxyAllowed,
   launchEgressProxy,
@@ -54,6 +54,20 @@ export interface ContainComposeServicesOptions {
   orchestratorHost?: string;
   orchestratorPort?: string;
   refresh?: boolean;
+}
+
+/** Whether a running Compose service resolver of this session predates #3419's port range. */
+export async function hasComposeResolverOnClientPorts(docker: Docker, sessionId: string): Promise<boolean> {
+  const sidecars = await docker.listContainers({
+    filters: { label: [`${EGRESS_RESOLVER_LABEL}=${sessionId}`, COMPOSE_EGRESS_SIDECAR_LABEL] },
+  });
+  for (const entry of sidecars) {
+    const env = (await docker.getContainer(entry.Id).inspect()).Config?.Env ?? [];
+    const key = "EGRESS_DNSMASQ_CONFIG_B64=";
+    const b64 = env.find((e) => e.startsWith(key))?.slice(key.length) ?? "";
+    if (!avoidsClientPorts(Buffer.from(b64, "base64").toString("utf-8"))) return true;
+  }
+  return false;
 }
 
 function egressNetworkName(sessionId: string): string {

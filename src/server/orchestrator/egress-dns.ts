@@ -14,6 +14,12 @@ export const DOCKER_EMBEDDED_DNS = "127.0.0.11";
 export const RESOLVER_MIN_PORT = 61000;
 export const RESOLVER_MAX_PORT = 65535;
 
+/** Whether a resolver config keeps its upstream queries off client source ports (#3419). */
+export function avoidsClientPorts(config: string): boolean {
+  const lines = config.split("\n");
+  return lines.includes(`min-port=${RESOLVER_MIN_PORT}`) && lines.includes(`max-port=${RESOLVER_MAX_PORT}`);
+}
+
 export function allowlistEntryToDomain(entry: string): string {
   const h = normalizeHost(entry);
   return h.startsWith(".") ? h.slice(1) : h;
@@ -53,9 +59,7 @@ export function buildDnsmasqConfig(opts: DnsmasqConfigOpts): string {
     "port=53",
     `user=${user}`,
     "cache-size=1000",
-    "# Query upstream from ports above the kernel's ephemeral range (32768-60999): a",
-    "# client's redirected query on the same port would share its conntrack entry",
-    "# and be lost (#3419).",
+    "# Upstream ports stay above the kernel's default ephemeral range (docs/172-agent-containment/egress-control.md, #3419).",
     `min-port=${RESOLVER_MIN_PORT}`,
     `max-port=${RESOLVER_MAX_PORT}`,
     "",

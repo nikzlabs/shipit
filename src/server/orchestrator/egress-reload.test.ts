@@ -175,6 +175,15 @@ describe("staleEgressSidecars", () => {
     await expect(check(docker, { allowlist: ["fal.run", ".dev"] })).resolves.toEqual({ resolver: false, proxy: false });
   });
 
+  it("finds a resolver that may query upstream from a client's source port (#3419)", async () => {
+    const config = Buffer.from(resolverEnv(["new-host", "shipit"])[0].split("=").slice(1).join("="), "base64")
+      .toString("utf-8").split("\n").filter((line) => !line.startsWith("min-port=") && !line.startsWith("max-port="));
+    const docker = sidecarDocker([
+      { label: RESOLVER, env: [`EGRESS_DNSMASQ_CONFIG_B64=${Buffer.from(config.join("\n")).toString("base64")}`] },
+    ]);
+    await expect(check(docker)).resolves.toEqual({ resolver: true, proxy: false });
+  });
+
   it("finds a proxy that asks the previous ShipIt for decisions", async () => {
     const docker = sidecarDocker([
       { label: PROXY, env: ["EGRESS_PROXY_DECISION_URL=http://old-host:4123/api/egress/decision"] },
