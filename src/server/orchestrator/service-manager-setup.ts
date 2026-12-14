@@ -620,6 +620,7 @@ export function buildServiceManager(args: {
           await containerManager.containComposeServices(sessionId, serviceNames);
         }
       : undefined,
+    ...(containerManager ? { containmentSettledFn: () => containerManager.composeEgressSettled(sessionId) } : {}),
     firewallPolicy: containerManager?.isEgressContained(sessionId) ? "contained" : "open",
     containServiceDns: containerManager?.isEgressDnsContained(sessionId) ?? false,
     containServiceProxy: containerManager?.isEgressProxyContained(sessionId) ?? false,

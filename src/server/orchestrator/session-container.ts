@@ -750,6 +750,15 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
     }
   }
 
+  /** Resolves once no Compose containment pass of this session is queued or running. */
+  async composeEgressSettled(sessionId: string): Promise<void> {
+    let seen: Promise<void> | undefined;
+    for (let run = this.composeEgressRuns.get(sessionId); run && run !== seen; run = this.composeEgressRuns.get(sessionId)) {
+      seen = run;
+      try { await run; } catch { /* the pass reports its own failure */ }
+    }
+  }
+
   get workerImageName(): string {
     return this.imageName;
   }
