@@ -55,7 +55,11 @@ Invariants preserved (defense in depth):
 Stats source: the existing `readDockerMemoryStats()` poll that runs
 every 10 s. The most recent reading is cached in `latestMemoryStats`
 in `index.ts` and exposed to the enforcer via the new optional
-`getMemoryStats` dep.
+`getMemoryStats` dep. Each container counts as `usage` minus its
+reclaimable file cache (`inactive_file` on cgroup v2,
+`total_inactive_file` on cgroup v1), the same number `docker stats`
+shows; raw `usage` includes page cache that grows to fill free RAM, so
+it overstated real use several times over (#3431).
 
 **Edge-triggered immediate eviction**: when a poll detects a
 *newly* crossed pressure threshold, the orchestrator fires the idle
