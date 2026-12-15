@@ -86,6 +86,19 @@ what the CLI did with the prompt, not what a model did next.
 The September findings hold on today's pin. Grok was not re-measured; its rows
 above are docs/298's.
 
+`@opencode/cli` 2.3.0 (OpenCode 2, the pin), `run --format json --auto` against
+a local fake chat-completions endpoint, with a command defined in
+`.opencode/command/probeargs.md`: the model received `/probeargs make it fast`
+as plain text in all three shapes (alone, notice before, text after), on stdin
+and as an argument, and `--command probeargs` failed. So no expansion was seen,
+and it is not established that this is where OpenCode 2 reads commands from.
+What it does show is that delivering a command alone costs nothing there: the
+notices wait one turn.
+
+**Not measured:** Codex (`$` prefix) and Grok on today's pin. For both, the
+declared `skillInvocationPrefix` is taken at its word; if it is wrong, the cost
+is a notice deferred by one turn, never a lost command.
+
 ## Design
 
 One rule, in one predicate:

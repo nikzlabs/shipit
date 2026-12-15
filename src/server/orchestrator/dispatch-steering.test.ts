@@ -121,16 +121,17 @@ describe("deliverWaitingMessages", () => {
 
   // docs/299-native-command-prompt — every command, not only these two: steered text is not read as one.
   it.each(["/compact", "/compact keep the API notes", "/goal ship the release", "/code-review high", "$deploy staging"])(
-    "leaves the harness command %s to a turn of its own",
+    "leaves the harness command %s to a turn of its own, with what follows it behind it",
     async (command) => {
       runner.enqueue(typed(command));
       runner.enqueue(typed("plain"));
 
       await deliverWaitingMessages(runner, deps());
 
-      expect(sent).toEqual(["plain"]);
-      expect(runner.messageQueue.map((m) => m.text)).toEqual([command]);
-      expect(userMessageWaits(runner)).toBe(false);
+      // The command keeps a turn of its own, and the user's later message does not pass it.
+      expect(sent).toEqual([]);
+      expect(runner.messageQueue.map((m) => m.text)).toEqual([command, "plain"]);
+      expect(userMessageWaits(runner)).toBe(true);
     },
   );
 

@@ -171,14 +171,17 @@ export function trySteerDispatch(
   return true;
 }
 
-/**
- * A message that the user wrote in this chat, and that waits in the queue. Not a command of
- * the harness: steered text is not read as one, so `/compact` and `/goal` keep their turn.
- */
+/** A message that the user wrote in this chat, and that waits in the queue. */
 function isWaitingUserMessage(entry: QueuedMessage): boolean {
-  return entry.execution === "interactive"
-    && entry.automatic !== true
-    && !isCompactCommand(entry.text)
+  return entry.execution === "interactive" && entry.automatic !== true;
+}
+
+/**
+ * Not a command of the harness: steered text is not read as one, so a command keeps its turn
+ * (docs/299-native-command-prompt). It still waits in the user's order, so nothing passes it.
+ */
+function isSteerableUserMessage(entry: QueuedMessage): boolean {
+  return !isCompactCommand(entry.text)
     && parseGoalCommand(entry.text) === null
     && !mayBeHarnessCommand(entry.text);
 }
@@ -238,7 +241,8 @@ export async function deliverWaitingMessages(
       if (!takesMessagesNow()) return;
       returnQueueSentBeforeStop(runner);
       const entry = runner.messageQueue.find((m) => isWaitingUserMessage(m) && !unprepared.has(m));
-      if (!entry) return;
+      // A command waits for a turn of its own, and what the user sent after it waits behind it.
+      if (!entry || !isSteerableUserMessage(entry)) return;
       const prepared = await prepareSteer(runner.sessionDir, entry);
       if ("error" in prepared) {
         unprepared.add(entry);

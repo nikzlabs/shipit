@@ -416,6 +416,20 @@ export class AgentController {
         console.log(
           `[steer-worker] /agent/message → agent.sendUserMessage (bytes=${text.length}, text=${snippet})`,
         );
+        // docs/299-native-command-prompt — a command turn left the Node notice pending, and a
+        // resident process gets its next turn here rather than through /agent/start.
+        const runtime = this.nodeNoticeDelivered ? null : await whenNodeRuntimeReady();
+        let delivered = text;
+        if (
+          runtime && !this.turnActive
+          && !isCommandInvocation(text, getAgentCapabilities(this.agent.agentId)?.skillInvocationPrefix)
+        ) {
+          const notice = formatNodeRuntimeNotice(runtime);
+          if (notice) {
+            this.nodeNoticeDelivered = true;
+            delivered = prefixPromptWithNotice(text, notice);
+          }
+        }
         // Preserve the replay anchor when steering an active turn.
         const startsTurn = !this.turnActive;
         if (startsTurn) this.beginTurn();
@@ -430,7 +444,7 @@ export class AgentController {
         // run without an event that marks its start here, so a mark kept for it would land
         // on whichever turn begins next.
         if (startsTurn) this.turnSilentCompaction = request.body?.silentCompaction === true;
-        this.agent.sendUserMessage(text);
+        this.agent.sendUserMessage(delivered);
         return { success: true };
       },
     );

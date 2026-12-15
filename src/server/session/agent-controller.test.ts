@@ -241,6 +241,25 @@ describe("AgentController — Node pin notice on the first turn", () => {
     expect(next).toContain("EAI_AGAIN");
   });
 
+  it("gives a notice a command left pending to the resident process's next turn", async () => {
+    await provisionFailure();
+    const start = await app.inject({
+      method: "POST",
+      url: "/agent/start",
+      payload: { agentId: "claude", params: { prompt: "/compact", cwd: workspace } },
+    });
+    expect(start.statusCode, start.body).toBe(200);
+    const agent = agents.at(-1)!;
+    expect(agent.lastParams?.prompt).toBe("/compact");
+    agent.emit("event", { type: "agent_result" });
+
+    const next = await app.inject({ method: "POST", url: "/agent/message", payload: { text: "now the build" } });
+    expect(next.statusCode, next.body).toBe(200);
+    expect(agent.messages).toHaveLength(1);
+    expect(agent.messages[0].startsWith("<system>")).toBe(true);
+    expect(agent.messages[0].endsWith("now the build")).toBe(true);
+  });
+
   it("does not fire for a pin that resolves cleanly", async () => {
     fs.writeFileSync(path.join(workspace, ".nvmrc"), "22\n");
     const status = await provisionNodeRuntime({

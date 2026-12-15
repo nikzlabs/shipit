@@ -240,6 +240,11 @@ describe("Integration: a command invocation reaches the harness alone (docs/299)
     await new Promise((r) => setTimeout(r, 100));
     expect(claude.stdinData.join("\n")).not.toContain("/code-review high");
 
+    // What the user sends after the command does not pass it into the running turn.
+    client.send({ type: "send_message", text: "include the routes" });
+    await new Promise((r) => setTimeout(r, 100));
+    expect(claude.stdinData.join("\n")).not.toContain("include the routes");
+
     // The fake acknowledges no steer, so the ordinary message comes back as a turn of its own.
     claude.finish("native-command-session");
     const waitForPrompt = async (prompt: string): Promise<FakeClaudeProcess> => {
