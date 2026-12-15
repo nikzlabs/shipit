@@ -185,10 +185,15 @@ decision, before any take is consumed:
   a command invocation: that wrapper is the message's provenance and dropping it
   would be the silent loss this doc is about, while a sibling agent's `/goal` is
   not the user typing in the composer. Requirement 1 is about the user's message.
-- **Steering** — a message steered into a running turn reaches the resident CLI's
-  stdin mid-turn, where it is read as text, never as a command (docs/329 already
-  keeps `/compact` and `/goal` out of steering for this reason). So a command
-  invocation is **not steered**: `send-message.ts` queues it, the waiting-message
+- **Steering** — a command invocation is **not steered**. Measured on Claude Code
+  2.1.339 (fake API, 2026-12-15): a command written to the resident CLI's stdin
+  while a turn runs a tool step is **not** injected into that turn; the CLI holds
+  it, ends the turn, and runs it as a turn of its own, expanded. So steering would
+  not corrupt it on Claude, contrary to docs/329's reasoning. It is still kept
+  out, for three reasons: ShipIt then owns that turn (its commit, PR card, notice
+  bookkeeping and the user's order) instead of learning of a turn the CLI started
+  by itself; the user can still cancel it in the queue; and Codex and OpenCode 2
+  were not measured. Concretely: `send-message.ts` queues it, the waiting-message
   delivery (`isWaitingUserMessage`) skips it, and a machine dispatch whose text is
   a bare command is not steered either (`isSteerableDispatch`). It then runs as a
   turn of its own through the dispatched path above, alone. The queue does not
