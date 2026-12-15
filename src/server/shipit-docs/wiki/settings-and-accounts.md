@@ -9,6 +9,7 @@ and tell the user — never make them go and look:
 ```
 shipit settings list [--tab NAME]   # every setting, with its current value
 shipit settings get  <key>          # one setting in full, in the user's own words
+shipit settings list --json         # the export: every value whole, every role and slot
 shipit agent roles                  # the roles this install has
 shipit agent params                 # the harnesses, models and effort levels it has
 shipit service list                 # this project's Compose services
@@ -68,7 +69,7 @@ not "Services" — that is only its internal id.
 | **Keyboard** | Rebind shortcuts |
 | **Voice** | Dictation and spoken voice notes — providers, keys, language, voice, speed, delivery |
 | **Network** | The workspace default for outbound network access, and the host allowlist |
-| **Advanced** | Updates and release channel, live steering, PR automations — auto-create-PR, auto-fix CI, auto-resolve conflicts, reset after a merge — multi-agent sessions, letting the agent compact its own context, compacted turns, notifications, GPU access, the memory budget, and a full reset |
+| **Advanced** | Updates and release channel, live steering, Claude Code memory, Code Mode per harness, PR automations — auto-create-PR, auto-fix CI, auto-resolve conflicts, reset after a merge — multi-agent sessions, letting the agent compact its own context, compacting idle sessions before the prompt cache expires, compacted turns, notifications, GPU access, the memory budget, and a full reset |
 
 Several of those are covered in depth elsewhere: Skills and MCP servers in
 `/shipit-docs/skills.md` and `/shipit-docs/plugins.md`, Voice in
@@ -105,6 +106,12 @@ A subscription arrives one of two ways, and some services take both at once:
   its own page.
 - **A supplied secret** — a token or plan key pasted in, handled as an ordinary
   row from then on.
+
+The two ways are not always worth the same. A **Claude subscription** runs on
+Claude Code and OpenCode 2 when it is a signed-in account — OpenCode 2 drives
+the session's own Claude Code for it — but a pasted Claude token runs on
+Claude Code only, and OpenCode 1 does not offer the Claude subscription at all.
+The ChatGPT account runs on Codex and both OpenCodes.
 
 **This is the user's act, and only theirs.** Say which service and which mode
 the work needs, then: *Settings → Model providers → Add a model provider*. Do
@@ -164,8 +171,12 @@ never finished, signed out, refused — reads *Connect*, and one mid-sign-in rea
 
 ## Harnesses, and why there is no control for them
 
-A harness is the agent CLI that actually runs a turn. Five exist: **Claude
-Code**, **Codex**, **OpenCode**, **Grok Build** and **Antigravity**.
+A harness is the agent CLI that actually runs a turn. Six exist: **Claude
+Code**, **Codex**, **OpenCode**, **OpenCode 2**, **Grok Build** and
+**Antigravity**. OpenCode 1 and OpenCode 2 are separate harnesses that can be
+installed side by side; when ShipIt picks a harness for a model both of them
+run, it picks OpenCode 2, unless the reviewer rule or a parent session's
+harness decides first.
 
 **Which of them a given install has is decided when the image is built, and
 there is no control in Settings — or anywhere else — that adds one.** The
@@ -179,6 +190,45 @@ That read-out earns its place because **a credential alone cannot run a turn**.
 A model becomes usable only when an installed harness can carry it — which is
 why a user with a working key can still find nothing to select. The two halves
 sit on one screen for exactly that reason.
+
+### Claude Code memory
+
+Claude Code keeps its own **memory**: notes it writes about the user and the
+project and reads again in later conversations. **Settings → Advanced → Agent →
+Claude Code memory** (on by default) turns it off: Claude Code then neither
+reads nor writes those notes — in session turns, in `shipit agent run` spawns,
+and in the Claude Code runs ShipIt does for a session's own work, such as naming
+it or describing its pull request. Notes already written stay where they are,
+and turning the switch back on brings them back. Other harnesses are not
+affected. A running session picks up the change at its next turn; a spawn reads
+it when it starts. Read it with `shipit settings get advanced.claudeMemory` and
+propose a change with `shipit settings propose`.
+
+### Code Mode
+
+Some harnesses have a **Code Mode**: instead of calling tools, above all MCP tools
+such as the browser and ShipIt's own, one at a time, the agent writes a short
+JavaScript program that calls them, which saves model round-trips. **Settings →
+Advanced → Code Mode** has one switch per harness whose Code Mode works in ShipIt:
+OpenCode 2 (on by default), and Claude Code, Codex and OpenCode 1 (off by default,
+because upstream marks them unfinished or experimental). Grok Build and Antigravity
+have none, so they get no switch. A change applies from each session's next turn,
+except for Claude Code. Read the values with `shipit settings list --tab advanced`
+and propose a change with `shipit settings propose`.
+
+**Claude Code** keeps, for each conversation, the value that the switch had when the
+conversation started, so a change reaches new sessions and forks only. It needs
+Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.2 or a later model, directly on Anthropic and
+not with an `ANTHROPIC_AUTH_TOKEN` credential; otherwise a new conversation runs with
+the ordinary tools. A
+conversation that did start in Code Mode cannot continue on such a model or service:
+the turn ends with an error that says why, and nothing is lost. The user goes back to
+a model and service that work and sends the message again, or forks the session.
+
+In the transcript, OpenCode's Code Mode call is one **Code** line showing the
+program's first line; the dialog behind it has the whole program and its
+result. Claude Code and Codex instead show each tool the program called as its own
+line.
 
 ## Choosing what a session runs on
 
@@ -287,6 +337,12 @@ Advanced, *"Allow spawning another agent for a sub-task"*
 it — a review written by the model that wrote the work is not a second opinion,
 so when the brokered run cannot happen, tell the user why instead of reviewing
 it yourself.
+
+**Reviews are limited by how many run at once, not by how many a turn makes.** A
+session can have 16 runs in progress at the same time unless the operator
+changed the number. A call past that is refused until a run finishes: wait, then
+run it again. Every run shares the memory of the session's container, so on a
+machine with little memory the user can tell you to start fewer at a time.
 
 ## SSH hosts
 
@@ -409,7 +465,15 @@ The same meter under Settings → Model providers shows its countdown too.
 context window, token totals, every turn listed newest first, and a weekly trend
 chart that toggles between metered spend, spend at API rates, and tokens. The
 dial's own popover — before you open the dialog — carries the context bar and a
-*Largest turns* top three.
+*Largest turns* top three, and a **Compact** button, at every context level,
+which sends `/compact` to the chat for the user.
+
+Some models cost more per token once a request's prompt passes a size — Haiku
+5.5 above 100K tokens, for example. Spend at API rates, and the spend of a key
+whose harness reports no cost of its own, price each such request at that
+higher rate. Turns recorded before tiered pricing keep the figure they had. The
+**Supported models** dialog shows the higher price under a model's standard
+one, such as *5× above 100K*.
 
 ## Themes
 

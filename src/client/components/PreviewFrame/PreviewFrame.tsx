@@ -23,6 +23,7 @@ import { ComposeErrorBanner } from "./ComposeErrorBanner.js";
 import { PreviewSetupInvite } from "./PreviewSetupInvite.js";
 import { SecretsMissingBanner } from "./SecretsMissingBanner.js";
 import { handleAgentInterfaceRequest } from "../../agent-interface-sdk/handle-request.js";
+import { openShipitLinkHref } from "../../utils/open-shipit-link.js";
 import type { AgentInterfaceProvenance } from "../../../server/shared/agent-interface-sdk/protocol.js";
 
 export interface PreviewStatus {
@@ -41,6 +42,7 @@ export interface PreviewStatus {
 
 const READY_BUFFER_LIMIT = 8;
 const READY_BUFFER_TTL_MS = 2_000;
+const FOCUS_STEAL_WINDOW_MS = 500;
 
 function previewOrigin(url: string): string | null {
   try {
@@ -120,6 +122,13 @@ export function PreviewFrame({
   const [slotCanGoBack, setSlotCanGoBack] = useState<Map<string, boolean>>(new Map());
   const [errorPanelOpen, setErrorPanelOpen] = useState(false);
   const [portSelectorOpen, setPortSelectorOpen] = useState(false);
+  const [maximized, setMaximized] = useState(false);
+
+  // An Escape that a menu or dialog already handled closes only that layer.
+  // Keys typed inside the iframe go to the previewed page, never to this window.
+  useEventListener(maximized ? window : null, "keydown", (e) => {
+    if (e.key === "Escape" && !e.defaultPrevented) setMaximized(false);
+  });
 
   const {
     deviceContainerRef,
@@ -191,6 +200,14 @@ export function PreviewFrame({
    * overlay. A preview no service owns (Vite) has no name and is never this.
    */
   const waitingForService = !!activePort && !!targetServiceName && activeServiceState?.status !== "running";
+  /**
+   * Waiting on a status the server reported, now or earlier for this slot. With
+   * no row yet and no outage seen — a switch back to a session whose service
+   * list has not landed — the status is unknown, not down: hiding the retained
+   * iframe then, and reading the row's arrival as a recovery, made every such
+   * return a blank pane and a reload.
+   */
+  const serviceDown = waitingForService && (!!activeServiceState || !!activeSlot?.outage);
 
   usePreviewSlot({
     activeSlotKey,
@@ -297,9 +314,43 @@ export function PreviewFrame({
     });
   };
 
+  // Where focus was before a preview page's own script took it, so `focus_taken`
+  // can hand it back. A Tab into the frame is the user's move, not a steal.
+  const lastFocusOutRef = useRef<{ el: HTMLElement; at: number } | null>(null);
+  const lastTabAtRef = useRef(0);
+  useEventListener(document, "focusout", (e) => {
+    if (e.target instanceof HTMLElement) lastFocusOutRef.current = { el: e.target, at: Date.now() };
+  }, true);
+  useEventListener(document, "keydown", (e) => {
+    if (e.key === "Tab") lastTabAtRef.current = Date.now();
+  }, true);
+
+  // A page can post without a click, so a request that boots a container or
+  // moves the Preview must come from the active slot, from its own origin, while
+  // the pane is visible. The pane hides with `visibility: hidden`, which the
+  // page's own IntersectionObserver cannot see, so that last gate is not
+  // redundant with the slot check.
+  const isFromVisibleActiveSlot = (event: MessageEvent): boolean => {
+    if (!event.source) return false;
+    const key = slotKeyForWindow(event.source);
+    if (!key || key !== activeSlotKeyRef.current || hideIframe) return false;
+    const slot = slots.get(key);
+    const expectedOrigin = slot ? previewOrigin(slot.url) : null;
+    return !!expectedOrigin && event.origin === expectedOrigin;
+  };
+
   useEventListener(window, "message", (event) => {
     const data = event.data as { source?: string; type?: string } | undefined;
     if (data?.source !== "shipit-preview") return;
+    if (data.type === "focus_taken" && event.source) {
+      const key = slotKeyForWindow(event.source);
+      const prev = lastFocusOutRef.current;
+      const now = Date.now();
+      if (!key || !prev || document.activeElement !== iframeRefs.current.get(key)) return;
+      if (now - prev.at > FOCUS_STEAL_WINDOW_MS || now - lastTabAtRef.current < FOCUS_STEAL_WINDOW_MS) return;
+      if (prev.el.isConnected) prev.el.focus({ preventScroll: true });
+      return;
+    }
     if (data.type === "agent_message" && onAgentInterfaceMessage && activeSlotKeyRef.current) {
       const iframe = iframeRefs.current.get(activeSlotKeyRef.current);
       const slot = slots.get(activeSlotKeyRef.current);
@@ -316,19 +367,17 @@ export function PreviewFrame({
       return;
     }
     if (data.type === "embed_start_service") {
-      // Four gates, and the last is not redundant with the third: the pane is
-      // hidden with `visibility: hidden`, which is invisible to geometry, so the
-      // page's own IntersectionObserver reports an embed as on screen while the
-      // user is looking at the Files tree. Without this, a hidden tab would
-      // still boot containers.
       const name = (data as { name?: unknown }).name;
-      if (!event.source || typeof name !== "string" || !onEmbedStartService) return;
-      const key = slotKeyForWindow(event.source);
-      if (!key || key !== activeSlotKeyRef.current || hideIframe) return;
-      const slot = slots.get(key);
-      const expectedOrigin = slot ? previewOrigin(slot.url) : null;
-      if (!expectedOrigin || event.origin !== expectedOrigin) return;
-      onEmbedStartService(name);
+      if (typeof name !== "string" || !onEmbedStartService) return;
+      if (isFromVisibleActiveSlot(event)) onEmbedStartService(name);
+      return;
+    }
+    if (data.type === "link_click") {
+      // Only the preview scheme: a service page is the project's content, not
+      // the agent's, and docs/258-agent-authored-links req 16 asked for this one.
+      const href = (data as { href?: unknown }).href;
+      if (typeof href !== "string" || !/^shipit-preview:/i.test(href)) return;
+      if (isFromVisibleActiveSlot(event)) openShipitLinkHref(href);
       return;
     }
     if (data.type === "ready" && event.source) {
@@ -477,23 +526,22 @@ export function PreviewFrame({
     }
   }, [refreshKey, activeSlotKey, activeSlotUrl, iframeRefs]);
 
-  // The ref holds the SLOT KEY that was waiting, never a bare boolean. A key
-  // carries the session, and a boolean cannot: switching from a waiting session
-
-  const waitingSlotRef = useRef<string | null>(null);
+  // The outage is marked on the SLOT, never as a bare boolean: a slot carries
+  // the session, so a switch that ends one session's wait cannot reload another
+  // session's iframe, and a slot rebuilt meanwhile starts unmarked.
   // eslint-disable-next-line no-restricted-syntax -- reacts to a service returning to `running` over WS
   useEffect(() => {
-    const waitingSlot = waitingSlotRef.current;
-    waitingSlotRef.current = waitingForService ? activeSlotKey : null;
-    if (
-      waitingSlot
-      && waitingSlot === activeSlotKey
-      && activeServiceState?.status === "running"
-      && createdSlotsRef.current.has(activeSlotKey)
-    ) {
-      setRefreshKey((k) => k + 1);
+    if (!activeSlotKey) return;
+    const slot = getSlot(activeSlotKey);
+    if (!slot) return;
+    if (serviceDown) {
+      if (!slot.outage) setSlot(activeSlotKey, { ...slot, outage: true });
+      return;
     }
-  }, [waitingForService, activeSlotKey, activeServiceState?.status, createdSlotsRef]);
+    if (waitingForService || !slot.outage) return;
+    setSlot(activeSlotKey, { ...slot, outage: false });
+    if (activeServiceState?.status === "running") setRefreshKey((k) => k + 1);
+  }, [waitingForService, serviceDown, activeSlotKey, activeServiceState?.status, getSlot, setSlot]);
 
   const lastPortLabel = useRef<string | null>(null);
 
@@ -555,7 +603,7 @@ export function PreviewFrame({
 
   // because they have the same two consequences: the slot is given
 
-  const hideIframe = (!isRunning && !showStarting) || !paneVisible || waitingForService;
+  const hideIframe = (!isRunning && !showStarting) || !paneVisible || serviceDown;
 
   // `iframeRefs` is a ref (stable) and `drainPendingReady` is only invoked, never
   // captured — the effect must fire on slot/visibility changes, not on either
@@ -689,7 +737,11 @@ export function PreviewFrame({
   }
 
   return (
-    <div className={`flex flex-col h-full ${autoFixEnabled ? "ring-2 ring-(--color-autofix) ring-inset" : ""}`}>
+    // Maximizing restyles this root in place. Moving the iframe in the DOM (a
+    // portal, a modal) would reload it and lose the page's state (docs/089).
+    <div
+      className={`flex flex-col ${maximized ? "fixed inset-0 z-40 bg-(--color-bg-primary)" : "h-full"} ${autoFixEnabled ? "ring-2 ring-(--color-autofix) ring-inset" : ""}`}
+    >
       {/* Top bar — always rendered for layout stability */}
       <PreviewToolbar
         isRunning={isRunning}
@@ -743,6 +795,8 @@ export function PreviewFrame({
         activeSlotUrl={activeSlotUrl}
         previewPath={activePath}
         previewFullUrl={activeFullUrl}
+        maximized={maximized}
+        onToggleMaximized={() => setMaximized((m) => !m)}
       />
 
       {/* Missing-required-secrets banner (087 Phase 2). One row at the top of

@@ -1,6 +1,7 @@
 // eslint-disable-next-line no-restricted-imports -- useEffect: Monaco editor lifecycle, useRef: editor ref
-import { useMemo, useEffect, useRef } from "react";
+import { useMemo, useEffect, useRef, useId } from "react";
 import { useFileReviewStore } from "../../stores/file-review-store.js";
+import { showUnsavedCommentToast } from "../../utils/unsaved-comment-toast.js";
 import { createCommentWidgetManager } from "../MonacoCommentWidgets.js";
 import type { CommentWidgetManager, LineCommentLike } from "../MonacoCommentWidgets.js";
 import type * as MonacoEditor from "monaco-editor";
@@ -35,6 +36,29 @@ export function getLanguageFromPath(filePath: string): string {
   return map[ext] ?? "plaintext";
 }
 
+type Monaco = typeof MonacoEditor;
+
+// Scrolls to the line and flashes it.
+function revealAndFlash(editor: MonacoEditor.editor.IStandaloneCodeEditor, monaco: Monaco, line: number): void {
+  const lineCount = editor.getModel()?.getLineCount() ?? line;
+  const target = Math.min(line, lineCount);
+  editor.revealLineInCenter(target);
+  editor.setPosition({ lineNumber: target, column: 1 });
+  const decorations = editor.createDecorationsCollection([
+    {
+      range: new monaco.Range(target, 1, target, 1),
+      options: {
+        isWholeLine: true,
+        className: "shipit-preview-line-highlight",
+      },
+    },
+  ]);
+  setTimeout(() => {
+    // A disposed editor has no model.
+    if (editor.getModel()) decorations.clear();
+  }, 2400);
+}
+
 export function CodeEditor({
   filePath,
   content,
@@ -60,6 +84,7 @@ export function CodeEditor({
   const editComment = useFileReviewStore((s) => s.editComment);
   const deleteComment = useFileReviewStore((s) => s.deleteComment);
   const setComposing = useFileReviewStore((s) => s.setComposing);
+  const viewId = useId();
 
   const lineComments = useMemo<LineCommentLike[]>(() => {
     return comments
@@ -72,6 +97,11 @@ export function CodeEditor({
   // Cover comment updates while Monaco's dynamic import is pending.
   const lineCommentsRef = useRef(lineComments);
   lineCommentsRef.current = lineComments;
+  const contentRef = useRef(content);
+  contentRef.current = content;
+  const revealLineRef = useRef(revealLine);
+  revealLineRef.current = revealLine;
+  const monacoRef = useRef<Monaco | null>(null);
 
   // eslint-disable-next-line no-restricted-syntax -- Monaco lifecycle (createEditor + cleanup)
   useEffect(() => {
@@ -83,7 +113,7 @@ export function CodeEditor({
       if (disposed || !editorRef.current) return;
 
       const editor = monaco.editor.create(editorRef.current, {
-        value: content,
+        value: contentRef.current,
         language: language ?? getLanguageFromPath(filePath),
         theme: "vs-dark",
         readOnly: true,
@@ -100,42 +130,28 @@ export function CodeEditor({
 
       managerRef.current = createCommentWidgetManager(editor, {
         filePath,
-        onAddComment: (line, text) => {
-          if (readOnly) return;
-          void addLineComment(sessionId, filePath, line, text);
+        onAddComment: async (line, text) => {
+          if (readOnly) return false;
+          return (await addLineComment(sessionId, filePath, line, text)) !== null;
         },
         onEditComment: (id, text) => {
-          if (readOnly) return;
-          void editComment(sessionId, filePath, id, text);
+          if (readOnly) return false;
+          return editComment(sessionId, filePath, id, text);
         },
         onDeleteComment: (id) => {
           if (readOnly) return;
           void deleteComment(sessionId, filePath, id);
         },
-        onInputOpenChange: (open) => { setComposing(sessionId, filePath, open); },
+        onInputOpenChange: (open) => { setComposing(sessionId, filePath, viewId, open); },
+        onUnsavedText: (text) => { showUnsavedCommentToast({ sessionId, filePath, text }); },
         readOnly,
       });
 
       managerRef.current.setComments(lineCommentsRef.current);
 
-      if (revealLine && revealLine > 0) {
-        const lineCount = editor.getModel()?.getLineCount() ?? revealLine;
-        const target = Math.min(revealLine, lineCount);
-        editor.revealLineInCenter(target);
-        editor.setPosition({ lineNumber: target, column: 1 });
-        const decorations = editor.createDecorationsCollection([
-          {
-            range: new monaco.Range(target, 1, target, 1),
-            options: {
-              isWholeLine: true,
-              className: "shipit-preview-line-highlight",
-            },
-          },
-        ]);
-        setTimeout(() => {
-          if (!disposed) decorations.clear();
-        }, 2400);
-      }
+      monacoRef.current = monaco;
+      const line = revealLineRef.current;
+      if (line && line > 0) revealAndFlash(editor, monaco, line);
     });
 
     return () => {
@@ -145,8 +161,25 @@ export function CodeEditor({
       editorInstanceRef.current?.dispose();
       editorInstanceRef.current = null;
     };
-    // Adding lineComments would recreate Monaco for every comment update.
-  }, [filePath, content, sessionId, addLineComment, editComment, deleteComment, setComposing, readOnly, revealLine, language]);
+    // Adding lineComments, content or revealLine would recreate Monaco, and drop open comment boxes, on every update.
+  }, [filePath, sessionId, addLineComment, editComment, deleteComment, setComposing, viewId, readOnly, language]);
+
+  // eslint-disable-next-line no-restricted-syntax -- syncing the editor's text with file updates, in place
+  useEffect(() => {
+    const editor = editorInstanceRef.current;
+    if (!editor || editor.getValue() === content) return;
+    editor.setValue(content);
+    // setValue clears decorations (the comment markers); re-apply them. Open boxes are kept.
+    managerRef.current?.setComments(lineCommentsRef.current);
+  }, [content]);
+
+  // After the content effect: a line in new content must be revealed against the new text.
+  // eslint-disable-next-line no-restricted-syntax -- moving to another line keeps the editor (and its open comment boxes)
+  useEffect(() => {
+    const editor = editorInstanceRef.current;
+    const monaco = monacoRef.current;
+    if (editor && monaco && revealLine && revealLine > 0) revealAndFlash(editor, monaco, revealLine);
+  }, [revealLine]);
 
   // eslint-disable-next-line no-restricted-syntax -- syncing widget state with store updates
   useEffect(() => {

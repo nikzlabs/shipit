@@ -20,12 +20,13 @@ container-accessible — is the user's click.
 agent → propose_session_message (MCP)
       → POST /agent-ops/propose-session-message          (worker relay)
       → POST /api/sessions/:id/propose-session-message   (containerAccessible)
-          ├─ refuses now: unknown target, self, a direct child, archived   (req 8, 9)
+          ├─ refuses now: unknown target, self, an unresolved direct child,
+          │  archived                                                     (req 8, 9)
           └─ emitChatCard → persisted SessionMessageProposalCard           (req 12)
 
 user click (browser only, NOT containerAccessible)                         (req 7)
       → POST /api/sessions/:id/session-message-proposals/:cardId/deliver
-          └─ deliverSessionMessage(...) → runner.dispatch on the TARGET    (req 4)
+          └─ deliverSessionMessage(...) → the TARGET's inbox               (req 4)
 ```
 
 The two halves are what make req 7 hold mechanically: a session container can
@@ -39,23 +40,27 @@ enforce, which is inherited and not introduced here.
 
 ## Where the delivery comes from
 
-`sendChildMessage` (`orchestrator/services/child-sessions.ts:600`) already does
-everything a delivery needs — dispose a runner that outlived its container,
-`getOrCreate`, reconcile the agent, prepare the credential environment, wait for
-the worker, then `runner.dispatch(prepareDispatch({...}))` with a
-`messageOrigin`. Only its first three lines are child-specific:
+`sendChildMessage` (`orchestrator/services/child-sessions.ts`) already does
+everything a delivery needs. Only its first three lines are child-specific:
 `assertChildOfParent`, the `ResolvedChildMessageError` grouping check, and the
 archived check.
 
-So split it: the body below those checks becomes `deliverSessionMessage(...,
+So split it: the body below those checks is `deliverSessionMessage(...,
 origin: SessionMessageOrigin)`, and `sendChildMessage` keeps its checks and
 calls it with `relation: "parent"`. One delivery path, two callers with
-different admission rules — a behaviour change to dispatch cannot diverge
+different admission rules — a behaviour change to delivery cannot diverge
 between them.
 
-The grouping check stays in `sendChildMessage` alone: `isResolvedForGrouping`
-asks whether a *child* is finished for sidebar-grouping purposes, which is not a
-question about an arbitrary session.
+Since docs/328-session-message-inbox that body does two things: it puts the
+message in the target's transcript with the sender's name (req 6), and it stores
+the message in the target's inbox, which tells the target's agent. A message the
+user approved is not automatic work, so its notice does not wait behind a
+question that the target's agent asked.
+
+The resolved-child check (`isChildResolved`) applies to a *child* only: it is
+what `sendChildMessage` refuses on, what `shipit session view` reports as
+`resolved`, and what lets the propose route accept the caller's own child. It is
+not a question about an arbitrary session, so no other target is tested with it.
 
 ## Refusing at call time (req 8, 9)
 
@@ -66,7 +71,7 @@ names the fix:
 |---|---|---|
 | Target id unknown | 404 | The agent can correct the id this turn. |
 | Target is the proposing session | 400 | A session messaging itself is a queued turn, not a proposal. |
-| `target.parentSessionId === proposingId` | 400 | `shipit session message` already reaches it (req 9). |
+| `target.parentSessionId === proposingId`, and the child is not resolved | 400 | `shipit session message` already reaches it (req 9). A resolved child is refused there (docs/233-child-session-report req 1), so the card is the parent's way to reach it (nikzlabs/shipit#3316). |
 | Target is the proposer's own parent | 400 | `shipit session report` already wakes it, with no card (req 9). |
 | Target is a warm-pool session | 400 | A pooled empty session is not work the user is following; a turn would claim it. |
 | Target archived / `userArchived` | 400 | It cannot take a turn; the user would click into a failure. |
@@ -76,7 +81,9 @@ names the fix:
 
 The target is re-resolved at **deliver** time too — a session can be archived
 between the card and the click — and a failure there sets `state: "failed"` with
-the reason on the card, which is the docs/303 behaviour.
+the reason on the card, which is the docs/303 behaviour. The own-child rule is
+skipped there: a resolved child that became active after the card was written is
+one the proposer may message anyway, so the user's click still delivers.
 
 ## Once, and only once (req 5)
 
@@ -85,7 +92,7 @@ Three guards, because each covers what the others cannot:
 1. A process-lived in-flight set, for two clicks racing inside one process.
 2. The persisted `delivered` state, which is terminal server-side and hides the
    send button client-side. This is the one that survives a reload.
-3. Dispatch is the point of no return: once `deliverSessionMessage` returns, a
+3. Delivery is the point of no return: once `deliverSessionMessage` returns, a
    later throw (persisting the terminal state, say) must NOT mark the card
    failed, because `failed` offers a *Try again* that would deliver it twice.
    The route answers 500 with `delivered: true` and leaves the card alone. It
@@ -94,7 +101,7 @@ Three guards, because each covers what the others cannot:
    it — the stored card still reads `delivering`, so without that a reload would
    offer a second send, or a decline over a message that already landed.
 
-The residual is an orchestrator that stops between the dispatch and the write,
+The residual is an orchestrator that stops between the delivery and the write,
 or restarts after a failed write. The card is then left `delivering`, which is
 deliberately retryable — a card that spins forever is worse than one the user
 can re-send — so that window trades once-only for liveness. The same leftover
@@ -104,12 +111,12 @@ reconcile against, which is more machinery than the case is worth.
 
 ## Reporting what actually happened
 
-The card's "queued" line comes from the dispatch's own `TurnHandle.admitted`,
-not from whether the target's runner was running when we looked. A *running*
-target that is steerable takes the message immediately (`steered`), and an
-*idle* one under a merge hold queues it — so the runner's state is the wrong
-question, and answering it that way would print "Queued behind…" over a message
-that already arrived.
+The card's "queued" line comes from how the inbox told the target (`told`), not
+from whether the target's runner was running when we looked. A *running* target
+that is steerable takes the notice immediately (`steered`), and an *idle* one
+under a merge hold is told later — so the runner's state is the wrong question,
+and answering it that way would print "its agent is told when it is free" over a
+notice that already arrived.
 
 ## Message length
 

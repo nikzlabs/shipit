@@ -72,12 +72,6 @@ export interface WsComposeError {
   message: string;
 }
 
-export interface WsStackError {
-  type: "stack_error";
-  sessionId: string;
-  message: string;
-}
-
 export interface WsComposeNotConfigured {
   type: "compose_not_configured";
   sessionId: string;
@@ -93,11 +87,4 @@ export interface WsSecretsStatus {
   missingRequired: string[];
   /** Project secrets only; platform credentials cannot satisfy these. Excluded from missingRequired. */
   plugins: PluginCredentialGroup[];
-}
-
-export interface WsServiceOom {
-  type: "service_oom";
-  sessionId: string;
-  serviceName?: string;
-  containerId: string;
 }

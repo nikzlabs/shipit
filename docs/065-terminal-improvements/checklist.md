@@ -37,7 +37,7 @@
 ### P1 — Robustness
 - [x] Detect SSE disconnection in `ContainerSessionRunner`
 - [x] Add reconnection with exponential backoff (3 retries)
-- [x] Send `terminal_reconnecting` status to client during recovery
+- [x] Send `terminal_reconnecting` status to client during recovery (client half added 2026-12-04: `message-handlers/terminal-reconnecting.ts` writes the notice into the shell)
 - [x] Add integration test for SSE disconnect → reconnect flow
 - [x] Prepend terminal reset sequence (`\x1bc`) to replayed buffer on reconnect
 - [x] Truncate output buffer at last complete line or reset sequence, not arbitrary byte

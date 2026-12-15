@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 import { ContextDial } from "./ContextDial.js";
 import type { TurnUsage, UsageTotals } from "../../server/shared/types.js";
@@ -99,7 +99,19 @@ describe("ContextDial", () => {
     expect(screen.getByTestId("context-dial-sparkline")).toBeInTheDocument();
   });
 
-  it("shows the compact hint when context is high but not compacted", () => {
+  it("shows the compact hint at any context level, even right after a compaction", () => {
+    render(
+      <ContextDial
+        modelInfo={window200k}
+        turnUsage={[makeTurn(150_000), makeTurn(10_000)]}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("context-dial"));
+    expect(screen.getByTestId("context-compacted-pill")).toBeInTheDocument();
+    expect(screen.getByTestId("compact-hint")).toBeInTheDocument();
+  });
+
+  it("shows the compact hint when context is high", () => {
     render(
       <ContextDial
         modelInfo={window200k}
@@ -108,6 +120,27 @@ describe("ContextDial", () => {
     );
     fireEvent.click(screen.getByTestId("context-dial"));
     expect(screen.getByTestId("compact-hint")).toBeInTheDocument();
+  });
+
+  it("compacts from the hint's button and closes the popover", () => {
+    const onCompact = vi.fn();
+    render(
+      <ContextDial
+        modelInfo={window200k}
+        turnUsage={[makeTurn(180_000)]}
+        onCompact={onCompact}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("context-dial"));
+    fireEvent.click(screen.getByRole("button", { name: "Compact" }));
+    expect(onCompact).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("context-dial-popover")).not.toBeInTheDocument();
+  });
+
+  it("disables the Compact button when there is no way to send", () => {
+    render(<ContextDial modelInfo={window200k} turnUsage={[makeTurn(180_000)]} />);
+    fireEvent.click(screen.getByTestId("context-dial"));
+    expect(screen.getByRole("button", { name: "Compact" })).toBeDisabled();
   });
 
   it("shows the 'context compacted' pill after a sharp input-token drop", () => {

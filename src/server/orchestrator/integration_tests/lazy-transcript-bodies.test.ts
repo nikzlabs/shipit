@@ -128,7 +128,7 @@ describe("Integration: lazy transcript bodies (planning#269)", () => {
     expect(body).not.toContain("body line 799");
     expect(body).not.toContain("instruction 399");
     expect(body).not.toContain("finding 4999");
-    expect(body).toContain("finding 0");
+    expect(body).not.toContain("finding 0");
   });
 
   it("ships no body at all for a modal-only result, keeping only its metadata", async () => {
@@ -139,15 +139,14 @@ describe("Integration: lazy transcript bodies (planning#269)", () => {
     expect(bash.totalLines).toBe(40_000);
   });
 
-  it("serves the clamped head of the subagent final report, not the whole thing", async () => {
+  // docs/339 — the transcript draws no report; the dialog fetches it on open.
+  it("serves the subagent final report's text empty, marked for the fetch", async () => {
     const { messages } = await loadHistory();
     const task = messages[1]!.toolResults!.find((r) => r.toolUseId === "task-1")!;
 
     expect(task.truncated).toBe(true);
     expect(task.totalLines).toBe(5_000);
-    expect(task.content).not.toBe("");
-    expect(SUBAGENT_REPORT.startsWith(task.content)).toBe(true);
-    expect(task.content.length).toBeLessThan(SUBAGENT_REPORT.length / 100);
+    expect(parseSubagentReport(task.content).text).toBe("");
   });
 
   it("serves the whole report from the fetch endpoint the modal opens", async () => {
@@ -437,7 +436,7 @@ describe("Integration: lazy transcript bodies (planning#269)", () => {
     expect(card.outputTruncated).toBe(true);
     expect(card.outputMarkdown!.length).toBeLessThan(200);
     expect(res.rawPayload.toString("utf8")).not.toContain("review note 4999");
-    expect(res.rawPayload.toString("utf8")).toContain("finding 0");
+    expect(res.rawPayload.toString("utf8")).toContain("review note 0");
     expect(res.rawPayload.toString("utf8")).not.toContain("review note 0\nreview note 1");
     expect(card.status).toBe("success");
     expect(card.durationMs).toBe(900_000);
@@ -447,6 +446,45 @@ describe("Integration: lazy transcript bodies (planning#269)", () => {
     expect((full.json() as { outputMarkdown: string }).outputMarkdown).toBe(CONSULT_OUTPUT);
 
     expect(history.listSubAgentConsultCards(sessionId)[0]!.outputMarkdown).toBe(CONSULT_OUTPUT);
+  });
+
+  it("serves a running consult's prompt behind a fetch", async () => {
+    const prompt = "Review the branch diff, do not edit.\n".repeat(40);
+    history.append(sessionId, {
+      role: "assistant",
+      text: "",
+      subAgentConsult: {
+        cardId: "consult-2",
+        spawnId: "spawn-2",
+        subAgentId: "codex",
+        status: "pending",
+        prompt,
+        createdAt: "2026-08-04T00:00:00.000Z",
+      },
+    });
+
+    const res = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/history` });
+    const card = (res.json() as { messages: { subAgentConsult?: { prompt?: string; promptTruncated?: true } }[] })
+      .messages.at(-1)!.subAgentConsult!;
+    expect(card.promptTruncated).toBe(true);
+    expect(card.prompt).toBeUndefined();
+
+    const full = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/sub-agent-consults/consult-2?part=prompt` });
+    expect(full.json()).toEqual({ prompt });
+    const output = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/sub-agent-consults/consult-2` });
+    expect(output.json()).toEqual({ outputMarkdown: "" });
+
+    const result = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/agent/result?spawnId=spawn-2` });
+    expect(result.statusCode).toBe(200);
+    expect((result.json() as { spawnId: string }).spawnId).toBe("spawn-2");
+    expect(result.rawPayload.toString("utf8")).not.toContain("Review the branch diff");
+
+    history.updateSubAgentConsultCard(sessionId, "consult-2", { status: "success", outputMarkdown: "Done." });
+    const waited = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/agent/result?spawnId=spawn-2&wait=true&timeout=1` });
+    expect(waited.statusCode).toBe(200);
+    expect(waited.json()).toMatchObject({ spawnId: "spawn-2", status: "success" });
+    expect(waited.json()).not.toHaveProperty("prompt");
+    expect(waited.json()).not.toHaveProperty("promptTruncated");
   });
 
   it("a read-modify-write updater does not write back a sliced body", async () => {

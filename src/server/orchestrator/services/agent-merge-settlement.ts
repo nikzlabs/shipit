@@ -6,6 +6,7 @@ import type { AgentMergeClaim, AgentMergeClaimStore } from "../agent-merge-claim
 import { mergeRecordId } from "../agent-merge-claims.js";
 import { persistNoticeUnattached } from "../chat-card-persistence.js";
 import { ownerRepoFromRepoId, repoId } from "../git-utils.js";
+import { storeAgentMergeEnded, tellAgentMergeEnded } from "./agent-merge-agent-notice.js";
 
 export interface AgentMergeSettlementDeps {
   claims: AgentMergeClaimStore;
@@ -16,18 +17,31 @@ export interface AgentMergeSettlementDeps {
 }
 
 export type SettlementOutcome =
-  | { result: "settled"; merged: true }
+  // ownSession is false when the session had moved to another pull request and was left alone.
+  | { result: "settled"; merged: true; ownSession: boolean }
   | { result: "not-merged" }
   | { result: "deferred"; reason: string };
 
-// Direct merges return a command reply; automatic requests need a persisted result.
-function noticeForRequest(
+/**
+ * Direct merges return a command reply; automatic requests need a persisted result, which the
+ * agent is told too (docs/343-agent-merge-cancel-notice). Recorded in the delete's transaction, so
+ * a write that throws keeps the row for the next reconciliation.
+ */
+function releaseNotMerged(
   deps: AgentMergeSettlementDeps,
   claim: AgentMergeClaim,
   message: string,
 ): void {
-  if (claim.origin !== "auto") return;
-  persistNoticeUnattached(deps.chatHistoryManager, claim.sessionId, message, "warn");
+  if (claim.origin !== "auto") {
+    deps.claims.release(claim.sessionId, claim.expectedSha);
+    return;
+  }
+  let stored = false;
+  const released = deps.claims.releaseAfterRecording(claim.sessionId, claim.expectedSha, () => {
+    persistNoticeUnattached(deps.chatHistoryManager, claim.sessionId, message, "warn");
+    stored = storeAgentMergeEnded(deps.claims, claim.sessionId, claim.prNumber, message);
+  });
+  if (released && stored) tellAgentMergeEnded(deps.claims, claim.sessionId);
 }
 
 function sessionStillOwns(deps: AgentMergeSettlementDeps, claim: AgentMergeClaim): boolean {
@@ -63,9 +77,11 @@ export async function settleAgentMerge(
   if (!deps.prStatusPoller) return { result: "deferred", reason: "no pull-request poller" };
   const target = ownerRepoFor(claim);
   if (!target) return { result: "deferred", reason: "the claim has no readable repository" };
+  // A settling row stores a merge response received before it could be recorded.
+  const witnessed = opts.witnessed || live.state === "settling";
 
   if (!sessionStillOwns(deps, claim)) {
-    return settleWithoutSession(deps, claim, target);
+    return settleWithoutSession(deps, claim, target, { witnessed, settling: live.state === "settling" });
   }
 
   if (opts.witnessed && deps.runnerRegistry) {
@@ -85,11 +101,12 @@ export async function settleAgentMerge(
     owner: target.owner,
     repo: target.repo,
     prNumber: claim.prNumber,
+    mergedHeadSha: claim.expectedSha,
     // Recheck after the GitHub await, before promotion writes session state.
     guard: (pr) => {
       if (opts.stillSafeToSettle && !opts.stillSafeToSettle()) return false;
       // Witnessed merges pinned expected_sha; branch deletion can change head_sha.
-      if (!opts.witnessed && pr.merged_at !== null && pr.head_sha !== claim.expectedSha) return false;
+      if (!witnessed && pr.merged_at !== null && pr.head_sha !== claim.expectedSha) return false;
       return true;
     },
   });
@@ -109,43 +126,46 @@ export async function settleAgentMerge(
     if (live.state === "settling") {
       return { result: "deferred", reason: "the pull request does not read as merged yet" };
     }
-    noticeForRequest(
+    releaseNotMerged(
       deps, claim,
       `ShipIt checked, and pull request #${claim.prNumber} did not merge at `
       + `${claim.expectedSha.slice(0, 8)}. Nothing was merged; ask again to retry.`,
     );
-    deps.claims.release(claim.sessionId, claim.expectedSha);
     return { result: "not-merged" };
   }
 
-  if (!opts.witnessed && facts.head_sha !== claim.expectedSha) {
+  if (!witnessed && facts.head_sha !== claim.expectedSha) {
     console.warn(
       `[agent-merge] ${mergeRecordId(claim)} — PR #${claim.prNumber} merged at `
       + `${facts.head_sha ?? "an unknown commit"}, not the claimed commit. Recording nothing.`,
     );
-    noticeForRequest(
+    releaseNotMerged(
       deps, claim,
       `Pull request #${claim.prNumber} merged at a different commit than the `
       + `${claim.expectedSha.slice(0, 8)} this session asked ShipIt to merge. Nothing this session `
       + "asked for was merged.",
     );
-    deps.claims.release(claim.sessionId, claim.expectedSha);
     return { result: "not-merged" };
   }
 
   if (!read.promoted) return { result: "deferred", reason: "a turn started on this session" };
 
-  const message = opts.witnessed
+  const merged = witnessed
     ? `Merged pull request #${claim.prNumber} at ${claim.expectedSha.slice(0, 8)}.`
     // Recovery proves the commit merged, but not who merged it.
     : `The commit this session asked to merge (${claim.expectedSha.slice(0, 8)}) is now merged as `
       + `pull request #${claim.prNumber}.`;
+  // docs/288-agent-merge-arming req 9: an --auto merge leaves the branch for the next turn's reset.
+  const message = claim.origin === "auto"
+    ? `${merged} The branch stays on the merged commit for now; the next turn moves it to the `
+      + "latest base when that is safe and the “start from the latest base” setting is on."
+    : merged;
 
   deps.claims.releaseAfterRecording(claim.sessionId, claim.expectedSha, () => {
     persistNoticeUnattached(deps.chatHistoryManager, claim.sessionId, message, "info");
   });
 
-  return { result: "settled", merged: true };
+  return { result: "settled", merged: true, ownSession: true };
 }
 
 // Use the claim's repository after a session moves; do not promote its new PR.
@@ -153,40 +173,48 @@ async function settleWithoutSession(
   deps: AgentMergeSettlementDeps,
   claim: AgentMergeClaim,
   target: { owner: string; repo: string },
+  opts: { witnessed: boolean; settling: boolean },
 ): Promise<SettlementOutcome> {
+  const { witnessed } = opts;
   const recordId = mergeRecordId(claim);
   if (!deps.sessionManager.get(claim.sessionId)) {
     deps.claims.release(claim.sessionId, claim.expectedSha);
     return { result: "not-merged" };
   }
-  const facts = await deps.prStatusPoller?.readPrByNumber(target.owner, target.repo, claim.prNumber);
-  if (facts === undefined || facts === null) {
-    return { result: "deferred", reason: "GitHub did not answer about the moved pull request" };
+  // A settling row is the merge response itself, and a moved session has nothing to promote.
+  if (!opts.settling) {
+    const facts = await deps.prStatusPoller?.readPrByNumber(target.owner, target.repo, claim.prNumber);
+    if (facts === undefined || facts === null) {
+      return { result: "deferred", reason: "GitHub did not answer about the moved pull request" };
+    }
+    if (facts.merged_at === null || (!witnessed && facts.head_sha !== claim.expectedSha)) {
+      console.warn(
+        `[agent-merge] ${recordId} — the session's pull request moved on, and the claimed commit is `
+        + "not merged. Nothing to record.",
+      );
+      releaseNotMerged(
+        deps, claim,
+        `ShipIt checked, and the commit this session asked to merge (${claim.expectedSha.slice(0, 8)}) `
+        + `is not merged in pull request #${claim.prNumber}. Nothing was merged.`,
+      );
+      return { result: "not-merged" };
+    }
   }
-  if (facts.merged_at === null || facts.head_sha !== claim.expectedSha) {
-    console.warn(
-      `[agent-merge] ${recordId} — the session's pull request moved on, and the claimed commit is `
-      + "not merged. Nothing to record.",
-    );
-    noticeForRequest(
-      deps, claim,
-      `ShipIt checked, and the commit this session asked to merge (${claim.expectedSha.slice(0, 8)}) `
-      + `is not merged in pull request #${claim.prNumber}. Nothing was merged.`,
-    );
-    deps.claims.release(claim.sessionId, claim.expectedSha);
-    return { result: "not-merged" };
-  }
+  const merged = witnessed
+    ? `Merged pull request #${claim.prNumber} in ${target.owner}/${target.repo} at `
+      + `${claim.expectedSha.slice(0, 8)}.`
+    : `The commit this session asked to merge (${claim.expectedSha.slice(0, 8)}) is now merged as `
+      + `pull request #${claim.prNumber} in ${target.owner}/${target.repo}.`;
   deps.claims.releaseAfterRecording(claim.sessionId, claim.expectedSha, () => {
     persistNoticeUnattached(
       deps.chatHistoryManager,
       claim.sessionId,
-      `The commit this session asked to merge (${claim.expectedSha.slice(0, 8)}) is now merged as `
-      + `pull request #${claim.prNumber} in ${target.owner}/${target.repo}. This session has since `
-      + "moved to a different pull request, so its own state is unchanged.",
+      `${merged} This session has since moved to a different pull request, so its own state is `
+      + "unchanged.",
       "info",
     );
   });
-  return { result: "settled", merged: true };
+  return { result: "settled", merged: true, ownSession: false };
 }
 
 export async function reconcileAgentMergeClaims(
@@ -199,6 +227,7 @@ export async function reconcileAgentMergeClaims(
 
   for (const claim of claims) {
     if (hasActiveTurn(deps, claim)) continue;
+    if (!deps.claims.beginSettlement(claim.sessionId)) continue;
     try {
       const outcome = await settleAgentMerge(deps, claim, {
         witnessed: false,
@@ -211,6 +240,8 @@ export async function reconcileAgentMergeClaims(
       }
     } catch (err) {
       console.error(`[agent-merge] reconciling ${claim.sessionId} PR #${claim.prNumber} failed:`, err);
+    } finally {
+      deps.claims.endSettlement(claim.sessionId);
     }
   }
 }
@@ -238,6 +269,6 @@ export function captureTurn(
   return { runner, epoch: runner.turnEpoch ?? 0 };
 }
 
-function isSameTurn(active: TurnToken, claimed: TurnToken | null | undefined): boolean {
+export function isSameTurn(active: TurnToken, claimed: TurnToken | null | undefined): boolean {
   return claimed?.runner === active.runner && claimed.epoch === active.epoch;
 }

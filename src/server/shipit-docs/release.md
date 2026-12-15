@@ -153,7 +153,9 @@ When the user asks to cut/tag/publish a release:
 3. Derive the tag: `v{version}` (e.g. `v0.3.0`).
 4. Draft a short notes preview, and write the full notes to
    `RELEASE_NOTES.draft.md` — see *Release notes* below.
-5. **Emit a proposal marker** on its own line, then stop and wait:
+5. **Emit a proposal marker** on its own line of your reply, then stop and wait.
+   Make it the end of the turn, with no `session_status` call after or before it:
+   a turn that waits for the user is complete without one.
 
 ```
 <!--shipit:release {"action":"propose","version":"0.3.0","bumpType":"minor","tag":"v0.3.0","prerelease":false}-->
@@ -227,7 +229,8 @@ the user merges; CI does the rest.
 
 This is the **one** sanctioned exception to "don't run git yourself". For a
 confirmed release you take explicit control so the tag points at exactly the
-right commit:
+right commit (ShipIt's auto-commit would create that commit only after the turn
+ends):
 
 ```
 # Set the version to 0.3.0.
@@ -298,13 +301,16 @@ both. Then:
    A squash-merged maintenance branch has release commits unreachable from the
    source branch, so that range returns everything since the branches diverged,
    already-released work included. Use the payload instead: for `--from
-   <branch>`, that branch's work since the previous release's point on it; for
+   <branch>`, that branch's work since the previous release's point on it (anchor
+   on the previous release's version-sync commit on that branch, or on the
+   previous tag's date); for
    `--pick`, exactly the picked commits; for `--bootstrap`, the branch as a
    first release; for `--allow-empty`, say it ships no changes. Say in chat
    which anchor you used, so the user can tell whether the summary covers the
    right span. Write it to **`RELEASE_NOTES.draft.md`** at the repo root:
    grouped highlights in the user's terms, not one line per commit or per PR,
-   which is the thing the generated notes already do.
+   which is the thing the generated notes already do. Write it as final text: it
+   is what publishes unless the user edits it.
 2. **Tell the user the draft is there** and that they can edit it before
    confirming. The card links to it, and the file tree opens it too. It is
    gitignored, so their edit

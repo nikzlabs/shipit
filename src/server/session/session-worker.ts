@@ -7,11 +7,12 @@ import path from "node:path";
 import crypto from "node:crypto";
 import type { AgentId } from "./agents/agent-process.js";
 import type { PermissionDecision } from "../shared/types.js";
-import { PermissionBroker } from "./permission-broker.js";
+import { HELD_CALL_TIMEOUT_MS, PermissionBroker } from "./permission-broker.js";
 import { TerminalProcess } from "./terminal.js";
 import { FileWatcher } from "./file-watcher.js";
 import {
   CONTAINER_WORKSPACE_DIR,
+  CONTAINER_PERSIST_DIR,
   CONTAINER_SESSION_STATE_DIR,
   DEP_CACHE_CONTAINER_PATH,
 } from "../shared/fs-constants.js";
@@ -21,11 +22,13 @@ import {
   startNodeRuntimeProvisioning,
 } from "./node-runtime.js";
 import { linkSessionNpmCache } from "../shared/npm-cache.js";
+import { linkBakedPlaywrightBrowsers } from "../shared/playwright-browsers.js";
 import { getErrorMessage } from "../shared/utils.js";
 import { ClaudeProcess } from "./agents/claude/process.js";
 import { ClaudeAdapter } from "./agents/claude/adapter.js";
 import { CodexAdapter } from "./agents/codex/adapter.js";
 import { OpencodeAdapter } from "./agents/opencode/adapter.js";
+import { Opencode2Adapter } from "./agents/opencode2/adapter.js";
 import { GrokAdapter } from "./agents/grok/adapter.js";
 import { AntigravityAdapter } from "./agents/antigravity/adapter.js";
 import { registerAgentOpsRoutes } from "./agent-ops-routes.js";
@@ -59,6 +62,8 @@ export interface SessionWorkerDeps {
   port?: number;
   host?: string;
   workspaceDir?: string;
+  /** Watched beside the workspace when set; only a container has its own /persist. */
+  persistDir?: string;
   stateDir?: string;
   createFileWatcher?: () => FileWatcher;
   createTerminal?: () => TerminalProcess;
@@ -117,6 +122,7 @@ export class SessionWorker extends EventEmitter {
     });
     this.permissionBroker = new PermissionBroker({
       broadcast: (event) => broadcast({ type: "agent_event", data: event }),
+      interruptAgent: () => { this.agentController.interruptAgent(); },
     });
 
     this.mcpConfig = new McpConfigController({ broadcast });
@@ -144,6 +150,7 @@ export class SessionWorker extends EventEmitter {
     this.fileWatcherController = new FileWatcherController({
       createFileWatcher: deps.createFileWatcher ?? (() => new FileWatcher()),
       workspaceDir: this.workspaceDir,
+      persistDir: deps.persistDir,
       broadcast,
     });
     this.installController = new InstallController({
@@ -180,6 +187,7 @@ export class SessionWorker extends EventEmitter {
     this.registerPresentEndpoints(app);
     registerAgentOpsRoutes(app, {
       createOrchestratorClient: this._createOrchestratorClient,
+      ...(this._workerToken !== undefined ? { workerToken: this._workerToken } : {}),
     });
 
     return app;
@@ -335,12 +343,25 @@ export class SessionWorker extends EventEmitter {
         if (typeof body.toolName !== "string" || !body.toolName) {
           return reply.code(400).send({ error: "toolName is required" });
         }
+        // Before the Auto answer, which allows every call.
+        const held = await this.permissionBroker.holdCodeModeCall(
+          body.toolName,
+          body.toolUseId,
+          this.agentController.turnInProgress ? HELD_CALL_TIMEOUT_MS : undefined,
+        );
+        if (held) return held;
+        const subagent = body.toolUseId ? await this.agentController.subagentCaller(body.toolUseId) : undefined;
+        // After the wait: Auto can apply during it, and that change allows only requests already in the broker.
+        if (this.agentController.approvesEveryCall) return { behavior: "allow" };
         const agentId = this.agentController.currentAgentId;
+        // A kill or an exit, also one during the wait, left no process to act on an answer.
+        if (!agentId) return { behavior: "deny", message: "The agent process that made this request has ended." };
         const opened = this.permissionBroker.openRequest({
           toolName: body.toolName,
           input: body.input,
           ...(body.toolUseId ? { toolUseId: body.toolUseId } : {}),
-          ...(agentId ? { agentId } : {}),
+          agentId,
+          ...(subagent ? { subagent } : {}),
         });
         if (opened.immediate) {
           return {
@@ -450,6 +471,21 @@ export class SessionWorker extends EventEmitter {
 
       const viewUrl = `http://127.0.0.1:${this.port}/present-files/${presentId}`;
       return { presentId, status: "presented", viewUrl };
+    });
+
+    // The registry can lag the orchestrator's list after a restart, so always broadcast.
+    app.post<{ Body: { file?: string } }>("/agent-ops/present/remove", async (request, reply) => {
+      const { file } = request.body ?? {};
+      if (typeof file !== "string" || file.length === 0) {
+        return reply.code(400).send({ error: "file is required and must be a path string" });
+      }
+      const sessionId = process.env.SESSION_ID ?? "";
+      // Same derivation as submit, so one call can never remove a second entry.
+      const resolvedPath = path.isAbsolute(file) ? file : path.resolve(this.workspaceDir, file);
+      const presentId = derivePresentId(sessionId, resolvedPath);
+      this.presentRegistry.delete(presentId);
+      this.broadcastSSE({ type: "present_cleared", data: { sessionId, presentId } });
+      return { status: "removed" };
     });
 
     registerPresentFilesRoutes(app, this.presentRegistry);
@@ -620,12 +656,15 @@ export const createWorkerAgent: WorkerAgentFactory = (agentId: AgentId) =>
       agentId === "opencode"
       ? new OpencodeAdapter()
       : // eslint-disable-next-line no-restricted-syntax -- docs/155 hair 11: same construction switch
-        agentId === "grok"
-        ? new GrokAdapter()
+        agentId === "opencode2"
+        ? new Opencode2Adapter()
         : // eslint-disable-next-line no-restricted-syntax -- docs/155 hair 11: same construction switch
-          agentId === "antigravity"
-          ? new AntigravityAdapter()
-          : new ClaudeAdapter(new ClaudeProcess());
+          agentId === "grok"
+          ? new GrokAdapter()
+          : // eslint-disable-next-line no-restricted-syntax -- docs/155 hair 11: same construction switch
+            agentId === "antigravity"
+            ? new AntigravityAdapter()
+            : new ClaudeAdapter(new ClaudeProcess());
 
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1])) {
   const workspaceDir = process.env.WORKSPACE_DIR || CONTAINER_WORKSPACE_DIR;
@@ -643,6 +682,7 @@ if (process.argv[1] && import.meta.url.endsWith(process.argv[1])) {
     agentFactory: createWorkerAgent,
     port: Number(process.env.WORKER_PORT) || 9100,
     workspaceDir,
+    persistDir: CONTAINER_PERSIST_DIR,
     workerToken,
   });
 
@@ -652,6 +692,9 @@ if (process.argv[1] && import.meta.url.endsWith(process.argv[1])) {
   // docs/276 H1 — before the listener opens, so no install, terminal or service can
   // reach npm while the private index still lacks its link to the shared content store.
   linkSessionNpmCache(nodeStateDir);
+
+  // Before the listener opens, so no turn, terminal or install starts Playwright first.
+  linkBakedPlaywrightBrowsers();
 
   startNodeRuntimeProvisioning({
     workspaceDir,

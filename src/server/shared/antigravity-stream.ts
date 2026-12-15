@@ -1,3 +1,5 @@
+import type { AgentRequestUsage } from "./types/agent-types.js";
+
 /**
  * The Antigravity CLI's NDJSON stream, as captured on 1.2.2
  * (docs/301-antigravity-harness/probes/). Three events: `init`, `step_update`
@@ -17,7 +19,9 @@ export type AntigravityStepType =
   | "agent_response"
   | "system_message"
   | "error_message"
-  | "tool";
+  | "tool"
+  /** CLI 1.5: an `invoke_subagent` call, carried in `subagent_info`. */
+  | "subagent";
 
 export interface AntigravityStepUpdate {
   conversation_id?: string;
@@ -32,6 +36,9 @@ export interface AntigravityStepUpdate {
     parameters?: Record<string, unknown>;
     output?: string;
     error?: { type?: string; message?: string };
+  };
+  subagent_info?: {
+    subagents?: { type_name?: string; role?: string; initial_prompt?: string }[];
   };
   usage?: AntigravityUsage;
   duration_seconds?: number;
@@ -97,8 +104,9 @@ export function antigravityStderrErrorText(stderr: string): string | undefined {
       continue;
     }
     // Google's refusals continue across lines; keep them until a blank line.
+    // CLI 1.2.6+ follows them with the same failure as JSON.
     if (capturing) {
-      if (line.trim().length === 0) break;
+      if (line.trim().length === 0 || line.startsWith("AGY_ERROR:")) break;
       collected.push(line.trim());
     }
   }
@@ -125,6 +133,8 @@ export class AntigravityUsageAccumulator {
   private seen = false;
   /** A step is reported on both ACTIVE and DONE; count each index once. */
   private readonly countedSteps = new Set<number>();
+  /** One entry per counted step, for prompt-length pricing (docs/329-tiered-model-pricing). */
+  private readonly steps: AgentRequestUsage[] = [];
 
   observe(step: AntigravityStepUpdate): void {
     const usage = step.usage;
@@ -137,12 +147,22 @@ export class AntigravityUsageAccumulator {
     this.totals.output += usage.output_tokens ?? 0;
     this.totals.cacheRead += usage.cache_read_tokens ?? 0;
     this.totals.thinking += usage.thinking_tokens ?? 0;
+    // Output already includes thinking; Antigravity reports no cache writes.
+    this.steps.push({
+      input: usage.input_tokens ?? 0,
+      output: usage.output_tokens ?? 0,
+      cacheRead: usage.cache_read_tokens ?? 0,
+    });
     const context = (usage.input_tokens ?? 0) + (usage.cache_read_tokens ?? 0);
     if (context > 0) this.lastContext = context;
   }
 
   get tokens(): AntigravityTurnTokens | undefined {
     return this.seen ? { ...this.totals } : undefined;
+  }
+
+  get requests(): AgentRequestUsage[] {
+    return [...this.steps];
   }
 
   /** The last step's prompt occupancy: uncached input plus what was read from cache. */

@@ -4,9 +4,11 @@ import type {
   AgentGoalCommand,
   AgentGoalCommandResult,
 } from "../../../shared/types/agent-types.js";
+import { CLAUDE_CODE_MODE_INLINE_SETTINGS } from "../../../shared/claude-code-mode.js";
 import { killProcessTree } from "../../../shared/kill-child.js";
 import { stripAnsi } from "../../../shared/strip-ansi.js";
 import type { ClaudeEvent } from "../../../shared/types.js";
+import { closesTaskNoticeWithoutTurn } from "./task-notice.js";
 
 /** The CLI prints its goal answers through this wrapper; the model cannot produce one. */
 const LOCAL_COMMAND_STDOUT = /^<local-command-stdout>([\s\S]*)<\/local-command-stdout>$/;
@@ -132,6 +134,8 @@ export async function runClaudeGoalControl(
     "--output-format", "stream-json",
     "--verbose",
     "--tools", "",
+    // A Code Mode conversation resumes only with it; an ordinary one ignores it (docs/341-code-mode-setting req 8).
+    "--settings", CLAUDE_CODE_MODE_INLINE_SETTINGS,
     "--resume", opts.threadId,
   ], {
     cwd: opts.cwd,
@@ -162,8 +166,9 @@ export async function runClaudeGoalControl(
           } catch {
             continue;
           }
-          // The result carries the same text as the meta message and ends the run.
-          if (event.type !== "result") continue;
+          // The result carries the same text as the meta message and ends the run. A notice
+          // the thread's previous process left is closed by a result of its own, first.
+          if (event.type !== "result" || closesTaskNoticeWithoutTurn(event)) continue;
           finish(() => {
             try {
               resolve({ goal: goalFromAnswer(parseGoalAnswer(event.result ?? "")) });

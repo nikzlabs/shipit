@@ -48,34 +48,16 @@ describe("CodexAdapter.writeMcpConfig (docs/125, docs/155 hair 10, planning#130)
     expect(cfg).toContain("--browser chromium");
   });
 
-  it("forwards PLAYWRIGHT_BROWSERS_PATH to the playwright MCP server (SHI-#1558)", () => {
-    const prev = process.env.PLAYWRIGHT_BROWSERS_PATH;
-    process.env.PLAYWRIGHT_BROWSERS_PATH = "/opt/playwright-browsers";
+  it("starts the playwright server on the image's browser store, not the session's (SHI-#1558, docs/335)", () => {
+    vi.stubEnv("PLAYWRIGHT_BROWSERS_PATH", "/session-state/playwright-browsers");
     try {
       const runtimeEnv = write([], null);
       const cfg = configText();
-      expect(cfg).toContain('env_vars = ["PLAYWRIGHT_BROWSERS_PATH"]');
-      expect(runtimeEnv).toMatchObject({
-        PLAYWRIGHT_BROWSERS_PATH: "/opt/playwright-browsers",
-      });
-    } finally {
-      if (prev === undefined) delete process.env.PLAYWRIGHT_BROWSERS_PATH;
-      else process.env.PLAYWRIGHT_BROWSERS_PATH = prev;
-    }
-  });
-
-  it("omits playwright env_vars when PLAYWRIGHT_BROWSERS_PATH is unset", () => {
-    const prev = process.env.PLAYWRIGHT_BROWSERS_PATH;
-    delete process.env.PLAYWRIGHT_BROWSERS_PATH;
-    try {
-      const runtimeEnv = write([], null);
-      const cfg = configText();
-      expect(cfg).toContain("[mcp_servers.playwright]");
+      expect(cfg).toContain("export PLAYWRIGHT_BROWSERS_PATH=/opt/playwright-browsers");
       expect(cfg).not.toContain('env_vars = ["PLAYWRIGHT_BROWSERS_PATH"]');
       expect(runtimeEnv?.PLAYWRIGHT_BROWSERS_PATH).toBeUndefined();
     } finally {
-      if (prev === undefined) delete process.env.PLAYWRIGHT_BROWSERS_PATH;
-      else process.env.PLAYWRIGHT_BROWSERS_PATH = prev;
+      vi.unstubAllEnvs();
     }
   });
 
@@ -86,7 +68,7 @@ describe("CodexAdapter.writeMcpConfig (docs/125, docs/155 hair 10, planning#130)
     expect(cfg).toContain("mcp-shipit-bridge.js");
     expect(cfg).toMatch(/command = ".+node"/);
     expect(cfg).toContain('env_vars = ["SHIPIT_MCP_TOOLS"]');
-    expect(runtimeEnv).toMatchObject({ SHIPIT_MCP_TOOLS: "present,voice,ask,bug,propose_actions,propose_repo_session,propose_session_message" });
+    expect(runtimeEnv).toMatchObject({ SHIPIT_MCP_TOOLS: "present,unpresent,voice,ask,bug,propose_actions,propose_repo_session,propose_session_message" });
     expect(cfg).not.toContain("[mcp_servers.shipit-review]");
     expect(cfg).not.toContain("[mcp_servers.shipit-ask]");
   });
@@ -116,7 +98,7 @@ describe("CodexAdapter.writeMcpConfig (docs/125, docs/155 hair 10, planning#130)
       onServerFailed,
     }).runtimeEnv;
     expect(runtimeEnv?.SHIPIT_MCP_TOOLS)
-      .toBe("present,voice,ask,bug,session_status,propose_repo_session,propose_session_message");
+      .toBe("present,unpresent,voice,ask,bug,session_status,propose_repo_session,propose_session_message");
   });
 
   it("is idempotent — repeat calls do not duplicate the block", () => {

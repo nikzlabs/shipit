@@ -55,3 +55,32 @@ describe("useUiStore.reset", () => {
     expect(localStorage.getItem("vibe-agent-id")).toBe("claude");
   });
 });
+
+describe("setToast with a toast that stays until dismissed", () => {
+  const sticky = { message: "unsaved text", duration: Infinity };
+  const passing = { message: "Pushed", duration: 8000 };
+  beforeEach(() => { useUiStore.setState({ toast: null, stashedToast: null }); });
+
+  it("puts it aside while a passing toast shows, and brings it back when that one clears", () => {
+    useUiStore.getState().setToast(sticky);
+    useUiStore.getState().setToast(passing);
+    expect(useUiStore.getState().toast).toBe(passing);
+    useUiStore.getState().setToast(null);
+    expect(useUiStore.getState().toast).toBe(sticky);
+  });
+
+  it("is gone for good once it is dismissed itself", () => {
+    useUiStore.getState().setToast(sticky);
+    useUiStore.getState().setToast(null);
+    expect(useUiStore.getState().toast).toBeNull();
+  });
+
+  it("is replaced, not stacked, by a newer toast of the same kind", () => {
+    const newer = { message: "more unsaved text", duration: Infinity };
+    useUiStore.getState().setToast(sticky);
+    useUiStore.getState().setToast(passing);
+    useUiStore.getState().setToast(newer);
+    useUiStore.getState().setToast(null);
+    expect(useUiStore.getState().toast).toBeNull();
+  });
+});

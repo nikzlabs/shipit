@@ -5,7 +5,8 @@ Active rendered HTML artifacts receive the [Agent Interface SDK](./agent-interfa
 The `present` tool displays self-contained files to the user in ShipIt's
 dedicated **Present** tab — an HTML page, an SVG diagram, a rendered markdown
 doc, a chart, or an image. You **write the file first** (with the `Write`
-tool), then call `present` with its path.
+tool), then call `present` with its path. It is an MCP tool: if it is not loaded,
+find it with your tool search. There is no dev server to run.
 
 **Each call presents one file, but multiple presentations coexist in the tab.**
 The Present tab is a carousel, and **the file path is the identity**:
@@ -35,6 +36,27 @@ Form and limits: [chat-links.md](chat-links.md).
 Before/after screenshots belong here, not on a PR — an image can't go in a PR
 body at all ([github.md](github.md)), so present them and describe the change in
 words in the PR body.
+
+## Removing an artifact — `unpresent`
+
+When an artifact is outdated, superseded, or was presented by mistake, take it
+out of the tab with the `unpresent` MCP tool, passing the path you presented:
+
+```
+unpresent({ file: "/persist/variant-b.html" })
+// → { status: "removed" }
+```
+
+- The path rules are the same as `present`: `design/plan.md`,
+  `./design/plan.md` and `/workspace/design/plan.md` name the same entry.
+- One file per call. Removing a path that is not in the tab does nothing, and
+  the tool still answers `removed` — so pass the exact path you presented.
+- The file on disk is **not** touched. Delete it yourself if it should go too.
+- An inline card already in the conversation stays in the transcript, but it
+  shows that the artifact is no longer available.
+- Presenting the same path again brings the entry back, at the end of the list.
+  With `inline: true` it also gets a new card at that point in the
+  conversation, and the old card shows the artifact again.
 
 ## Throwaway vs. tracked — it's just where you write the file
 
@@ -178,7 +200,9 @@ has to:
    refreshes and keeps its slot (no id to pass back, no version flag).
    The user sees each revision land in the Present tab as you iterate.
    **Re-presenting is also how you reload** — there is no live file watcher;
-   call `present` again after editing the file.
+   call `present` again after editing the file. (The user also has a
+   **Refresh** button in the Present tab header that re-reads the file from
+   disk, but only `present` tells them a revision landed.)
 5. Re-navigate to the same `viewUrl` and screenshot again to confirm the fix.
    (`viewUrl` is stable across re-presents of the same path, so it stays valid.)
 
@@ -196,7 +220,8 @@ what the user sees and would defeat the point of the check.
 ## Limits
 
 - No artifact-size or count caps. A presentation always shows, no matter how
-  large, and every artifact of the session stays in the carousel.
+  large, and every artifact of the session stays in the carousel until you
+  remove it with `unpresent`.
 - The worker keeps only the file's PATH, not its bytes — they're read from disk
   on demand whenever the artifact is served (your screenshot `viewUrl`, the
   user's Present tab). So the file must still exist when it's viewed: a

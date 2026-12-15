@@ -76,11 +76,72 @@ export const GLOBAL_SETTINGS = {
     description:
       "Lets the agent compact its context itself with the shipit compact command, at a point it chooses — "
       + "for example between two features — keeping the instructions it names. The compaction "
-      + "runs after the agent's turn. The harness's automatic compaction and your own /compact "
+      + "runs after the agent's turn, and only on a context of 200K tokens or more, except when "
+      + "you ask the agent to compact. The harness's automatic compaction and your own /compact "
       + "work either way.",
     type: bool({ default: false }),
     store: { kind: "credential-store", field: "agentCompaction" },
     wire: "agentCompaction",
+    emits: plain(),
+    propose: { kind: "yes" },
+  }),
+
+  // docs/333-idle-compaction req 5.
+  "advanced.idleCompaction": defineSetting({
+    key: "advanced.idleCompaction",
+    tab: "advanced",
+    section: "Agent",
+    scope: "global",
+    label: "Compact idle sessions before the prompt cache expires",
+    description:
+      "When a session's context is 200K tokens or more and nobody has used it for most of its "
+      + "prompt cache's lifetime, ShipIt compacts the context shortly before the cache expires, "
+      + "so the next message does not read the whole conversation again at full price. The "
+      + "transcript shows each compaction. Only caches that live 30 minutes or more qualify; "
+      + "Grok sessions are not compacted.",
+    type: bool({ default: false }),
+    store: { kind: "credential-store", field: "idleCompaction" },
+    wire: "idleCompaction",
+    emits: plain(),
+    propose: { kind: "yes" },
+  }),
+
+  // docs/342-transient-provider-retry req 1.
+  "advanced.retryTransientProviderErrors": defineSetting({
+    key: "advanced.retryTransientProviderErrors",
+    tab: "advanced",
+    section: "Agent",
+    scope: "global",
+    label: "Continue automatically after a temporary provider error",
+    description:
+      "When a model call fails with a temporary provider error — a Cloudflare block page, an "
+      + "overloaded model, or a 5xx server error — and that stops the agent, ShipIt asks the agent "
+      + "to continue where it stopped, in the same conversation, after 30 seconds, 2 minutes and "
+      + "5 minutes, then gives up. The transcript shows each attempt, and a waiting attempt shows "
+      + "above the message box with a Cancel button; your next message cancels it too, and Stop "
+      + "ends the retries. The message you sent is never sent again.",
+    type: bool({ default: false }),
+    store: { kind: "credential-store", field: "retryTransientProviderErrors" },
+    wire: "retryTransientProviderErrors",
+    emits: plain(),
+    propose: { kind: "yes" },
+  }),
+
+  "advanced.claudeMemory": defineSetting({
+    key: "advanced.claudeMemory",
+    tab: "advanced",
+    section: "Agent",
+    scope: "global",
+    label: "Claude Code memory",
+    description:
+      "Lets Claude Code keep its own memory: notes it writes about you and the project and "
+      + "reads again in later conversations. Off, Claude Code neither reads nor writes that "
+      + "memory; the notes already written stay on disk. A session picks up the change at its "
+      + "next turn, and every Claude Code run ShipIt starts for it follows the setting. Other "
+      + "agents are not affected.",
+    type: bool({ default: true }),
+    store: { kind: "credential-store", field: "claudeMemory" },
+    wire: "claudeMemory",
     emits: plain(),
     propose: { kind: "yes" },
   }),
@@ -99,6 +160,77 @@ export const GLOBAL_SETTINGS = {
     type: bool({ default: true }),
     store: { kind: "credential-store", field: "liveSteering" },
     wire: "liveSteering",
+    emits: plain(),
+    propose: { kind: "yes" },
+  }),
+
+  // docs/341-code-mode-setting reqs 2, 4-6: one per harness whose Code Mode runs in ShipIt.
+  "advanced.codeMode.opencode2": defineSetting({
+    key: "advanced.codeMode.opencode2",
+    tab: "advanced",
+    section: "Code Mode",
+    scope: "global",
+    label: "Code Mode for OpenCode 2",
+    description:
+      "The agent calls MCP tools, such as the browser and ShipIt's own, from short JavaScript "
+      + "programs instead of one call at a time, which saves model round-trips. The chat shows "
+      + "one Code card with the program and its result, not a card per tool call. "
+      + "Applies from each session's next turn.",
+    type: bool({ default: true }),
+    store: { kind: "credential-store", field: "codeModeOpencode2" },
+    wire: "codeModeOpencode2",
+    emits: plain(),
+    propose: { kind: "yes" },
+  }),
+
+  "advanced.codeMode.claude": defineSetting({
+    key: "advanced.codeMode.claude",
+    tab: "advanced",
+    section: "Code Mode",
+    scope: "global",
+    label: "Code Mode for Claude Code",
+    description:
+      "Turns on Claude Code's experimental Code Mode, in which the agent runs its tools from "
+      + "short JavaScript programs. Needs Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.2 or later, "
+      + "directly on Anthropic; other models and services keep the ordinary tools. Each "
+      + "conversation keeps the value it started with. A Code Mode conversation cannot "
+      + "continue on a model or service without Code Mode.",
+    type: bool({ default: false }),
+    store: { kind: "credential-store", field: "codeModeClaude" },
+    wire: "codeModeClaude",
+    emits: plain(),
+    propose: { kind: "yes" },
+  }),
+
+  "advanced.codeMode.codex": defineSetting({
+    key: "advanced.codeMode.codex",
+    tab: "advanced",
+    section: "Code Mode",
+    scope: "global",
+    label: "Code Mode for Codex",
+    description:
+      "Turns on Codex's Code Mode, in which the agent runs its tools from short JavaScript "
+      + "programs. Codex marks it as still under development. Applies from each session's "
+      + "next turn.",
+    type: bool({ default: false }),
+    store: { kind: "credential-store", field: "codeModeCodex" },
+    wire: "codeModeCodex",
+    emits: plain(),
+    propose: { kind: "yes" },
+  }),
+
+  "advanced.codeMode.opencode": defineSetting({
+    key: "advanced.codeMode.opencode",
+    tab: "advanced",
+    section: "Code Mode",
+    scope: "global",
+    label: "Code Mode for OpenCode 1",
+    description:
+      "Turns on OpenCode 1's experimental Code Mode, in which the agent calls MCP tools from "
+      + "short JavaScript programs. Applies from each session's next turn.",
+    type: bool({ default: false }),
+    store: { kind: "credential-store", field: "codeModeOpencode" },
+    wire: "codeModeOpencode",
     emits: plain(),
     propose: { kind: "yes" },
   }),
@@ -185,8 +317,10 @@ export const GLOBAL_SETTINGS = {
     description:
       "When you continue a session whose PR already merged and the branch hasn't moved since, "
       + "this does two things before the next turn: resets the branch to the latest base, so the "
-      + "agent builds on current code, and compacts the agent's context, so the shipped work stops "
-      + "filling it. A per-message checkbox lets you skip either one for any one send.",
+      + "agent builds on current code, and compacts the agent's context when it is 200K tokens or "
+      + "more, so the shipped work stops filling it. A checkbox in the composer skips the reset for "
+      + "one message, and another "
+      + "turns the compaction off for that session until you turn it on again.",
     type: bool({ default: true }),
     store: { kind: "credential-store", field: "autoResetMergedBranch" },
     wire: "autoResetMergedBranch",
@@ -207,7 +341,9 @@ export const GLOBAL_SETTINGS = {
       + "services that declare a GPU, and containers the agent starts through Docker. Docker on "
       + "this machine must support GPUs — Docker Desktop with the WSL 2 backend, or Docker Engine "
       + "with the NVIDIA Container Toolkit. When Docker cannot give the GPU, the session starts "
-      + "without it and says why. A running session gets the change when its container next starts.",
+      + "without it and says why. On WSL2 the agent's built-in browser then draws WebGL on the GPU, "
+      + "so its screenshots of WebGL content are not pixel-identical to software-drawn ones. "
+      + "A running session gets the change when its container next starts.",
     type: bool({ default: false }),
     store: { kind: "credential-store", field: "sessionGpu" },
     wire: "sessionGpu",

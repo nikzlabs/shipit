@@ -15,13 +15,23 @@ export function CommentInput({
   onCancel,
   initialText,
   quotedText,
+  submitting = false,
+  error,
+  onTextChange,
 }: {
   onSubmit: (text: string) => void;
   onCancel: () => void;
   initialText?: string;
   quotedText?: string;
+  submitting?: boolean;
+  error?: string | null;
+  onTextChange?: (text: string) => void;
 }) {
   const [text, setText] = useState(initialText ?? "");
+  const onTextChangeRef = useRef(onTextChange);
+  onTextChangeRef.current = onTextChange;
+  // eslint-disable-next-line no-restricted-syntax -- mirror the typed text to the parent, which keeps it across a remount
+  useEffect(() => { onTextChangeRef.current?.(text); }, [text]);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const isMobile = useIsMobile();
 
@@ -85,10 +95,10 @@ export function CommentInput({
     (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
         e.preventDefault();
-        if (text.trim()) onSubmit(text.trim());
+        if (text.trim() && !submitting) onSubmit(text.trim());
       }
     },
-    [text, onSubmit],
+    [text, onSubmit, submitting],
   );
 
   return (
@@ -105,7 +115,13 @@ export function CommentInput({
         value={text}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={handleKeyDown}
+        readOnly={submitting}
       />
+      {error && (
+        <p role="alert" className="mt-1 text-xs text-(--color-error)">
+          {error}
+        </p>
+      )}
       <div className="flex items-center justify-between gap-2 mt-2">
         <div className="flex items-center">
           {voiceInputEnabled && (
@@ -127,8 +143,8 @@ export function CommentInput({
           <Button
             variant="primary"
             size="md"
-            onClick={() => { if (text.trim()) onSubmit(text.trim()); }}
-            disabled={!text.trim()}
+            onClick={() => { if (text.trim() && !submitting) onSubmit(text.trim()); }}
+            disabled={!text.trim() || submitting}
           >
             Add
           </Button>

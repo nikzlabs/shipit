@@ -378,6 +378,78 @@ describe("MonacoCommentWidgets", () => {
     expect(fake.zones.size).toBe(0);
   });
 
+  it("input zone stays open with its text and an error when the add fails", async () => {
+    const onAdd = vi.fn(() => Promise.resolve(false));
+    const manager = createCommentWidgetManager(
+      fake.editor as never,
+      {
+        filePath: "src/a.ts",
+        onAddComment: onAdd,
+        onEditComment: vi.fn(),
+        onDeleteComment: vi.fn(),
+      },
+    );
+    manager.openCommentInput(7);
+
+    const zone = [...fake.zones.values()][0];
+    const textarea = zone.domNode.querySelector("textarea")!;
+    textarea.value = "looks wrong";
+    const addBtn = [...zone.domNode.querySelectorAll("button")].find((b) => b.textContent === "Add")!;
+    addBtn.click();
+    await vi.waitFor(() => {
+      expect(zone.domNode.querySelector<HTMLElement>("[role=alert]")?.style.display).toBe("block");
+    });
+
+    expect(fake.zones.size).toBe(1);
+    expect(textarea.value).toBe("looks wrong");
+    expect(addBtn.disabled).toBe(false);
+  });
+
+  it("input zone is read-only while saving and closes once an async add succeeds", async () => {
+    const manager = createCommentWidgetManager(
+      fake.editor as never,
+      {
+        filePath: "src/a.ts",
+        onAddComment: () => Promise.resolve(true),
+        onEditComment: vi.fn(),
+        onDeleteComment: vi.fn(),
+      },
+    );
+    manager.openCommentInput(7);
+    const zone = [...fake.zones.values()][0];
+    const textarea = zone.domNode.querySelector("textarea")!;
+    textarea.value = "fine";
+    [...zone.domNode.querySelectorAll("button")].find((b) => b.textContent === "Add")!.click();
+
+    expect(fake.zones.size).toBe(1);
+    expect(textarea.readOnly).toBe(true);
+    await vi.waitFor(() => { expect(fake.zones.size).toBe(0); });
+  });
+
+  it("setComments keeps an open add-comment input and its text", () => {
+    const onInputOpenChange = vi.fn();
+    const manager = createCommentWidgetManager(
+      fake.editor as never,
+      {
+        filePath: "src/a.ts",
+        onAddComment: vi.fn(),
+        onEditComment: vi.fn(),
+        onDeleteComment: vi.fn(),
+        onInputOpenChange,
+      },
+    );
+    manager.openCommentInput(7);
+    const input = [...fake.zones.values()][0];
+    input.domNode.querySelector("textarea")!.value = "half typed";
+
+    manager.setComments([{ id: "c1", kind: "line", line: 2, text: "from another view" }]);
+
+    expect([...fake.zones.values()]).toContain(input);
+    expect(input.domNode.querySelector("textarea")!.value).toBe("half typed");
+    expect(fake.zones.size).toBe(2);
+    expect(onInputOpenChange).not.toHaveBeenLastCalledWith(false);
+  });
+
   it("input zone trims whitespace and skips empty submissions", () => {
     const onAdd = vi.fn();
     const manager = createCommentWidgetManager(
@@ -546,6 +618,82 @@ describe("MonacoCommentWidgets", () => {
     expect(onEdit).toHaveBeenCalledWith("c1", "new text");
   });
 
+  it("keeps an open edit and its text when comments are refreshed, and closes it once the save succeeds", async () => {
+    let resolveSave: (ok: boolean) => void = () => {};
+    const manager = createCommentWidgetManager(
+      fake.editor as never,
+      {
+        filePath: "src/a.ts",
+        onAddComment: vi.fn(),
+        onEditComment: () => new Promise<boolean>((resolve) => { resolveSave = resolve; }),
+        onDeleteComment: vi.fn(),
+      },
+    );
+    manager.setComments([lineComment({ id: "c1", line: 7, text: "old" })]);
+    const zone = [...fake.zones.values()][0];
+    [...zone.domNode.querySelectorAll("button")].find((b) => b.textContent === "Edit")!.click();
+    zone.domNode.querySelector("textarea")!.value = "half edited";
+
+    manager.setComments([
+      lineComment({ id: "c1", line: 7, text: "old" }),
+      lineComment({ id: "c2", line: 3, text: "from another view" }),
+    ]);
+    expect([...fake.zones.values()]).toContain(zone);
+    expect(zone.domNode.querySelector("textarea")!.value).toBe("half edited");
+    expect(fake.zones.size).toBe(2);
+
+    [...zone.domNode.querySelectorAll("button")].find((b) => b.textContent === "Save")!.click();
+    expect(zone.domNode.querySelector("textarea")!.readOnly).toBe(true);
+    resolveSave(true);
+    await vi.waitFor(() => { expect([...fake.zones.values()]).not.toContain(zone); });
+    expect(fake.zones.size).toBe(2);
+  });
+
+  it("keeps the edit open with its text and an error when the save fails", async () => {
+    const manager = createCommentWidgetManager(
+      fake.editor as never,
+      {
+        filePath: "src/a.ts",
+        onAddComment: vi.fn(),
+        onEditComment: () => Promise.resolve(false),
+        onDeleteComment: vi.fn(),
+      },
+    );
+    manager.setComments([lineComment({ id: "c1", line: 7, text: "old" })]);
+    const zone = [...fake.zones.values()][0];
+    [...zone.domNode.querySelectorAll("button")].find((b) => b.textContent === "Edit")!.click();
+    zone.domNode.querySelector("textarea")!.value = "new text";
+    [...zone.domNode.querySelectorAll("button")].find((b) => b.textContent === "Save")!.click();
+
+    await vi.waitFor(() => {
+      expect(zone.domNode.querySelector<HTMLElement>("[role=alert]")?.style.display).toBe("block");
+    });
+    expect(zone.domNode.querySelector("textarea")!.value).toBe("new text");
+  });
+
+  it("passes the text on when an add fails after its input was closed", async () => {
+    let resolveAdd: (ok: boolean) => void = () => {};
+    const onUnsavedText = vi.fn();
+    const manager = createCommentWidgetManager(
+      fake.editor as never,
+      {
+        filePath: "src/a.ts",
+        onAddComment: () => new Promise<boolean>((resolve) => { resolveAdd = resolve; }),
+        onEditComment: vi.fn(),
+        onDeleteComment: vi.fn(),
+        onUnsavedText,
+      },
+    );
+    manager.openCommentInput(4);
+    const zone = [...fake.zones.values()][0];
+    zone.domNode.querySelector("textarea")!.value = "lost?";
+    [...zone.domNode.querySelectorAll("button")].find((b) => b.textContent === "Add")!.click();
+    manager.dispose();
+
+    resolveAdd(false);
+    await vi.waitFor(() => { expect(onUnsavedText).toHaveBeenCalledWith("lost?"); });
+  });
+
   describe("onInputOpenChange (blocks Send while an editor is open)", () => {
     it("reports the add-comment input opening and closing", () => {
       const onInputOpenChange = vi.fn();
@@ -568,7 +716,7 @@ describe("MonacoCommentWidgets", () => {
       expect(onInputOpenChange).toHaveBeenLastCalledWith(false);
     });
 
-    it("reports an in-card edit form opening, and closing on re-render", () => {
+    it("reports an in-card edit form opening, staying open across a refresh, and closing on save", () => {
       const onInputOpenChange = vi.fn();
       const manager = createCommentWidgetManager(
         fake.editor as never,
@@ -586,6 +734,9 @@ describe("MonacoCommentWidgets", () => {
       expect(onInputOpenChange).toHaveBeenLastCalledWith(true);
 
       manager.setComments([lineComment({ id: "c1", line: 7, text: "old" })]);
+      expect(onInputOpenChange).toHaveBeenLastCalledWith(true);
+
+      [...zone.domNode.querySelectorAll("button")].find((b) => b.textContent === "Save")!.click();
       expect(onInputOpenChange).toHaveBeenLastCalledWith(false);
     });
 
@@ -672,6 +823,19 @@ describe("MonacoCommentWidgets", () => {
       fake.fireMouseMove(6);
       fake.fireMouseMove(null,                      13);
       expect(fake.addGlyphLines()).toEqual([]);
+    });
+
+    it("repaints the `+` when comments are re-applied after the editor's text was replaced", () => {
+      const manager = makeManager();
+      fake.fireMouseMove(6);
+      // setValue clears every decoration in the model.
+      for (const result of fake.editor.createDecorationsCollection.mock.results) {
+        (result.value as { clear: () => void }).clear();
+      }
+      expect(fake.addGlyphLines()).toEqual([]);
+
+      manager.setComments([]);
+      expect(fake.addGlyphLines()).toEqual([6]);
     });
 
     it("leaves a commented line showing its own glyph, not a `+`", () => {

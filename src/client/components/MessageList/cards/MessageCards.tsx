@@ -29,7 +29,6 @@ import { ReleaseLifecycleCard } from "../../ReleaseLifecycleCard.js";
 import type { ChatMessage } from "../types.js";
 import type { AgentInterfaceProvenance } from "../../../../server/shared/agent-interface-sdk/protocol.js";
 import type { ReleaseMechanism } from "../../../../server/shared/types.js";
-import { SubAgentConsultCardRow } from "./SubAgentCards.js";
 import type { TrackerId } from "../../../../server/shared/types.js";
 
 export interface MessageCardCallbacks {
@@ -62,7 +61,7 @@ export interface MessageCardCallbacks {
   onScheduleProposalDecision?: (cardId: string, action: ScheduleProposalAction, timeZone?: string) => Promise<void>;
   onScheduleNotesAccessDecision?: (cardId: string, action: ScheduleNotesAccessAction) => Promise<void>;
 
-  onStartRepoSession?: (cardId: string) => Promise<void>;
+  onStartRepoSession?: (cardId: string, options?: { trust: true }) => Promise<void>;
   onDeclineRepoSession?: (cardId: string) => Promise<void>;
   onDeliverSessionMessage?: (cardId: string) => Promise<void>;
   onDeclineSessionMessage?: (cardId: string) => Promise<void>;
@@ -157,7 +156,7 @@ export function renderMessageCard(msg: ChatMessage, cb: MessageCardCallbacks): R
             fromTitle={msg.sessionReport.fromTitle}
             {...(msg.sessionReport.fromBranch ? { fromBranch: msg.sessionReport.fromBranch } : {})}
             relation={msg.sessionReport.relation}
-            severity={msg.sessionReport.severity}
+            {...(msg.sessionReport.severity ? { severity: msg.sessionReport.severity } : {})}
             {...(msg.sessionReport.subject ? { subject: msg.sessionReport.subject } : {})}
             body={msg.sessionReport.body}
             {...(cb.onResumeSession ? { onOpen: cb.onResumeSession } : {})}
@@ -216,14 +215,6 @@ export function renderMessageCard(msg: ChatMessage, cb: MessageCardCallbacks): R
         <div className="max-w-2xl w-full">
           <CompactionCard card={msg.compaction} />
         </div>
-      </div>
-    );
-  }
-
-  if (msg.subAgentConsult) {
-    return (
-      <div className="flex justify-start">
-        <SubAgentConsultCardRow card={msg.subAgentConsult} />
       </div>
     );
   }

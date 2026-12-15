@@ -25,6 +25,13 @@ import { getErrorMessage } from "./validation.js";
 import { AgentTurnAdmissionError } from "./session-runner.js";
 import { followReportedTurn } from "./restart-turn-reattach.js";
 import type { AgentInterfaceProvenance } from "../shared/agent-interface-sdk/protocol.js";
+import type { SubAgentConsultCard } from "../shared/types.js";
+
+// The caller wrote the prompt; echoing up to 200k characters back on every lookup is waste.
+function withoutPrompt(card: SubAgentConsultCard): SubAgentConsultCard {
+  const { prompt: _prompt, promptTruncated: _flag, ...rest } = card;
+  return rest;
+}
 
 export async function registerAgentRoutes(
   app: FastifyInstance,
@@ -50,6 +57,8 @@ export async function registerAgentRoutes(
       compactContext?: boolean;
       /** docs/322 — the browser's own automation sent this, so it waits for the user's answer. */
       automatic?: boolean;
+      /** planning#691 — the id of the sender's optimistic bubble. */
+      requestId?: string;
     };
   }>(
     "/api/sessions/:id/agent/dispatch",
@@ -104,6 +113,7 @@ export async function registerAgentRoutes(
             ...(body.resetMergedBranch !== undefined ? { resetMergedBranch: body.resetMergedBranch } : {}),
             ...(body.compactContext !== undefined ? { compactContext: body.compactContext } : {}),
             ...(body.automatic === true ? { automatic: true } : {}),
+            ...(body.requestId !== undefined ? { clientRequestId: body.requestId } : {}),
           },
         );
         reply.send(result);
@@ -165,6 +175,7 @@ export async function registerAgentRoutes(
                   credentialStore: deps.credentialStore,
                   providerAccountManager: deps.providerAccountManager,
                   containerManager: deps.containerManager,
+                  quotaContinuation: deps.quotaContinuation,
                 },
                 req,
               ),
@@ -207,6 +218,19 @@ export async function registerAgentRoutes(
       } catch (err) {
         reply.code(500).send({ error: `Could not follow the turn: ${getErrorMessage(err)}` });
       }
+    },
+  );
+
+  // docs/342-transient-provider-retry reqs 9-11 — the chat's cancel for a waiting
+  // continuation. No turn runs then, so it needs no runner.
+  app.post<{ Params: { id: string } }>(
+    "/api/sessions/:id/agent/transient-retry/cancel",
+    async (request, reply) => {
+      if (!deps.sessionManager.get(request.params.id)) {
+        reply.code(404).send({ error: "Session not found" });
+        return;
+      }
+      reply.send({ cancelled: deps.quotaContinuation?.cancelTransientRetry(request.params.id) ?? false });
     },
   );
 
@@ -264,7 +288,7 @@ export async function registerAgentRoutes(
             request.params.id,
             { ...(spawnId ? { spawnId } : {}), segmentMs },
           );
-          reply.send({ ...result.card, outcome: result.outcome });
+          reply.send({ ...withoutPrompt(result.card), outcome: result.outcome });
           return;
         }
         const card = getSubAgentResult(
@@ -272,7 +296,7 @@ export async function registerAgentRoutes(
           request.params.id,
           spawnId || undefined,
         );
-        reply.send(card);
+        reply.send(withoutPrompt(card));
       } catch (err) {
         if (err instanceof ServiceError) {
           reply.code(err.statusCode).send({ error: err.message });

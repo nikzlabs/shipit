@@ -71,6 +71,7 @@ function makeGit(over: Partial<Record<keyof GitManager, unknown>> = {}): GitMana
     fetch: vi.fn().mockResolvedValue(undefined),
     resetHardToRemoteBase: vi.fn().mockResolvedValue({ from: MERGED_SHA, to: BASE_TIP }),
     forcePush: vi.fn().mockResolvedValue("Force pushed to origin/shipit/fix-login"),
+    forcePushWithLease: vi.fn().mockResolvedValue("Force pushed to origin/shipit/fix-login"),
     ...over,
   } as unknown as GitManager;
 }
@@ -371,6 +372,44 @@ describe("autoResetMergedBranchOnContinue", () => {
     expect(out.moved).toBe(false);
   });
 
+  it("says why when a reset that was due throws before the branch moved", async () => {
+    const git = makeGit({
+      fetch: vi.fn().mockRejectedValue(new Error("fatal: unable to access the remote\nsecond line")),
+    });
+    const out = await autoResetMergedBranchOnContinue(makeDeps({ createGitManager: () => git }), "s1", "/ws");
+    expect(out.moved).toBe(false);
+    expect(out.skip?.clause).toBe("reset-failed");
+    expect(out.skip?.level).toBe("warn");
+    expect(out.skip?.detail).toContain("fatal: unable to access the remote");
+    expect(out.skip?.detail).not.toContain("second line");
+    // Nothing ended the offer, so the next turn does try again.
+    expect(out.skip?.notice).toContain("re-evaluated every turn");
+    // A failed reset proves nothing about the branch or the push guard: neither text may say so.
+    expect(out.agentPrefix).toContain("NOT reset to origin/main");
+    for (const text of [out.agentPrefix!, out.skip!.notice!]) {
+      expect(text).not.toContain("behind the base");
+      expect(text).not.toContain("auto-push");
+      expect(text).not.toContain("already-merged commits");
+    }
+  });
+
+  it("says why when the first checks throw, before any fetch", async () => {
+    const git = makeGit({ isClean: vi.fn().mockRejectedValue(new Error("index is corrupt")) });
+    const out = await autoResetMergedBranchOnContinue(makeDeps({ createGitManager: () => git }), "s1", "/ws");
+    expect(git.fetch).not.toHaveBeenCalled();
+    expect(out.skip?.clause).toBe("reset-failed");
+    expect(out.skip?.detail).toContain("index is corrupt");
+  });
+
+  it("does not say the branch was not reset when the throw comes after it moved", async () => {
+    vi.mocked(restoreLfsAfterTreeRewrite).mockRejectedValueOnce(new Error("lfs blew up"));
+    const git = makeGit();
+    const out = await autoResetMergedBranchOnContinue(makeDeps({ createGitManager: () => git }), "s1", "/ws");
+    expect(git.resetHardToRemoteBase).toHaveBeenCalledOnce();
+    expect(out.moved).toBe(false);
+    expect(out.skip).toBeUndefined();
+  });
+
   it("still reports moved:true when the remote-heal force-push fails (best-effort)", async () => {
     const git = makeGit({ forcePush: vi.fn().mockRejectedValue(new Error("(stale info)")) });
     const out = await autoResetMergedBranchOnContinue(makeDeps({ createGitManager: () => git }), "s1", "/ws");
@@ -480,6 +519,29 @@ describe("autoResetMergedBranchOnContinue", () => {
       expect(out.skip?.notice).toContain("will not auto-push");
       expect(out.agentPrefix).toContain("already merged");
       expect(out.agentPrefix).toContain("no open pull request");
+    });
+
+    // reset-to-base refuses head-moved, and its --force would discard the unshipped commits.
+    it("sends the agent to merge the base, not to reset-to-base, when the branch has unshipped commits", async () => {
+      const git = makeGit({ getHeadHash: vi.fn().mockResolvedValue("deadbeef000000000000000000000000000beef1") });
+      const out = await autoResetMergedBranchOnContinue(makeDeps({ createGitManager: () => git }), "s1", "/ws");
+      expect(out.skip?.clause).toBe("head-moved");
+      expect(out.agentPrefix).toContain("git fetch origin && git merge origin/main");
+      expect(out.agentPrefix).toContain("gh pr create");
+      expect(out.agentPrefix).not.toContain("if the user wants the branch moved, use");
+    });
+
+    // These clauses are reported before the commits are checked, so the branch can still carry unshipped work.
+    it.each([
+      ["dirty-tree", { createGitManager: () => makeGit({ isClean: vi.fn().mockResolvedValue(false) }) }, undefined],
+      ["setting-off", { getAutoResetMergedBranch: () => false }, undefined],
+      ["opted-out", {}, false],
+    ] as const)("on %s, offers reset-to-base and says how unshipped commits ship", async (clause, over, intent) => {
+      const out = await autoResetMergedBranchOnContinue(makeDeps(over), "s1", "/ws", intent);
+      expect(out.skip?.clause).toBe(clause);
+      expect(out.agentPrefix).toContain("if the user wants the branch moved, use `shipit branch reset-to-base`");
+      expect(out.agentPrefix).toContain("It refuses a branch that carries commits that never shipped");
+      expect(out.agentPrefix).toContain("git fetch origin && git merge origin/main");
     });
 
     it.each([
@@ -1013,6 +1075,20 @@ describe("emitResetEligible (the one emit path, and its log line)", () => {
     log.mockRestore();
   });
 
+  it("keeps the reset on offer and says the compaction is spent (docs/218 req 6)", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const emit = vi.fn();
+    const s = makeSession();
+    s.mergeContinueCompactedAnchor = mergeContinueAnchor(s)!;
+    await emitResetEligible(makeDeps({ getSession: () => s }), {
+      sessionId: "s1", sessionDir: "/ws", origin: "post-turn", emit,
+    });
+    expect(emit).toHaveBeenCalledWith({
+      type: "reset_eligible", sessionId: "s1", eligible: true, compactionSpent: true,
+    });
+    log.mockRestore();
+  });
+
   it("logs the clause that refused, including the dirty paths", async () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     const git = makeGit({
@@ -1100,6 +1176,47 @@ describe("resetBranchToBaseExplicit (docs/239)", () => {
     );
     expect(result.outcome).toBe("already-at-base");
     expect(git.resetHardToRemoteBase).not.toHaveBeenCalled();
+  });
+
+  it("pushes again on a retry after an earlier reset's push failed", async () => {
+    // HEAD is the base already; the remote branch still names the merged commit.
+    const refs: Record<string, string> = { "origin/main": BASE_TIP, "origin/shipit/fix-login": MERGED_SHA };
+    const git = gitWith({
+      getHeadHash: vi.fn().mockResolvedValue(BASE_TIP),
+      getRefHash: vi.fn((ref: string) => Promise.resolve(refs[ref] ?? null)),
+    });
+    const result = await resetBranchToBaseExplicit(makeDeps({ createGitManager: () => git }), "s1", "/ws");
+    expect(result.outcome).toBe("already-at-base");
+    // Leased on the tip that passed the check.
+    expect(git.forcePushWithLease).toHaveBeenCalledWith(
+      "origin", "shipit/fix-login", MERGED_SHA, { allowRewind: true },
+    );
+  });
+
+  it("does not push over a remote branch that holds commits that never shipped", async () => {
+    const refs: Record<string, string> = { "origin/main": BASE_TIP, "origin/shipit/fix-login": "c0ffee" };
+    const git = gitWith({
+      getHeadHash: vi.fn().mockResolvedValue(BASE_TIP),
+      getRefHash: vi.fn((ref: string) => Promise.resolve(refs[ref] ?? null)),
+      isAncestor: vi.fn().mockResolvedValue(false),
+    });
+    const result = await resetBranchToBaseExplicit(makeDeps({ createGitManager: () => git }), "s1", "/ws");
+    expect(result).toMatchObject({ outcome: "refused" });
+    expect(result.reason).toContain("carries commits that are not in the base");
+    expect(git.forcePushWithLease).not.toHaveBeenCalled();
+
+    // The CLI's refusal guidance names --force as the user's override; it must work here too.
+    const forced = await resetBranchToBaseExplicit(
+      makeDeps({ createGitManager: () => git }), "s1", "/ws", { force: { reason: "user said so" } },
+    );
+    expect(forced.outcome).toBe("already-at-base");
+    expect(git.forcePushWithLease).toHaveBeenCalledWith("origin", "shipit/fix-login", "c0ffee", { allowRewind: true });
+  });
+
+  it("says the tree moved when restoring LFS files throws after the reset", async () => {
+    vi.mocked(restoreLfsAfterTreeRewrite).mockRejectedValueOnce(new Error("lfs broke"));
+    const result = await resetBranchToBaseExplicit(makeDeps({ createGitManager: () => gitWith() }), "s1", "/ws");
+    expect(result).toMatchObject({ outcome: "refused", movedLocally: true, base: "main", toSha: BASE_TIP });
   });
 
   it("still reports already-at-base when a docs/218 reset already cleared mergedHeadSha", async () => {
@@ -1205,6 +1322,8 @@ describe("resetBranchToBaseExplicit (docs/239)", () => {
     );
     expect(result.outcome).toBe("refused");
     expect(result.reason).toMatch(/stale info/);
+    // The tree already moved: callers must still run the rewrite bookkeeping.
+    expect(result).toMatchObject({ movedLocally: true, base: "main" });
   });
 
   it("hands workspace ownership back to the worker on EVERY path", async () => {

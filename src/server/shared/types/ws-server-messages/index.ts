@@ -55,10 +55,8 @@ import type {
   WsServiceList,
   WsComposeError,
   WsPluginReposUpdated,
-  WsStackError,
   WsComposeNotConfigured,
   WsSecretsStatus,
-  WsServiceOom,
 } from "./service.js";
 import type { WsDocList, WsDocContent, WsFileTree, WsFileContent, WsFilesChanged } from "./files.js";
 import type { WsPreviewStatus } from "./preview.js";
@@ -280,11 +278,9 @@ export type WsServerMessage =
   | WsSessionReportCard
   | WsServiceStatus
   | WsServiceList
-  | WsServiceOom
   | WsSessionMemoryExhausted
   | WsComposeError
   | WsPluginReposUpdated
-  | WsStackError
   | WsComposeNotConfigured
   | WsSecretsStatus
   | WsInstallStatus

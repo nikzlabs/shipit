@@ -54,10 +54,12 @@ import {
   type LocalTcpAccept,
 } from "./egress-firewall-install.js";
 import { localBlockActive, hostAddresses as readHostAddresses } from "./local-block.js";
+import type { EgressContainment } from "./service-manager.js";
 import { extractNetworkGateways, extractNetworkSubnets } from "./egress-firewall.js";
 import {
   containComposeServices as applyComposeServiceEgress,
   invalidateComposeServiceContainment,
+  hasComposeResolverOnClientPorts,
 } from "./compose-service-egress.js";
 import { egressDnsEnabled, orchestratorCallbackHost, sessionInternalNames } from "./egress-dns-install.js";
 import {
@@ -76,7 +78,7 @@ import { reloadEgressSidecars, staleEgressSidecars } from "./egress-reload.js";
 import { listEgressAllowedHosts } from "./egress-policy.js";
 import type { PluginEgressPolicy } from "./plugin-egress.js";
 import { STACK_LABEL } from "./stack-label.js";
-import type { ResolvedEgressConfig } from "./egress-allowlist.js";
+import { EGRESS_DEFAULT_ALLOWLIST, type ResolvedEgressConfig } from "./egress-allowlist.js";
 import type { SessionGpu } from "./session-gpu.js";
 import type { SessionCapabilities, SessionInfo } from "../shared/types.js";
 
@@ -231,6 +233,10 @@ export interface SessionContainerManagerEvents {
     oom: boolean;
     egressSidecar: boolean;
   }];
+  /** A Compose project's container appeared or went away; its status needs reconciling (docs/332). */
+  compose_project_changed: [project: string];
+  /** A `shipit-session-*` network lost an endpoint or was removed. */
+  session_network_changed: [networkName: string];
   health_monitor_resumed: [info: { gapMs: number }];
 }
 
@@ -502,8 +508,8 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
    * accept for it is replaced — only that chain, because a reinstall would drop
    * the resolver's pinned addresses. A namespace from before docs/319 has no
    * such chain and is reinstalled whole, and Compose services still on an old
-   * session network are contained again (their start stops them if the network
-   * cannot hold them). A contained agent's resolver and proxy are replaced where
+   * session network, or with a resolver from before #3419, are contained again
+   * (their start stops them if the network cannot hold them). A contained agent's resolver and proxy are replaced where
    * they name a previous ShipIt host. Runs in the background; each step is retried.
    */
   async reconcileAdoptedFirewalls(opts: { attempts?: number; retryDelayMs?: number } = {}): Promise<void> {
@@ -570,8 +576,13 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
       try {
         info = await this.docker.getNetwork(`shipit-session-${sessionId}`).inspect();
       } catch { /* no session network: nothing ShipIt contains */ continue; }
-      if (info.Internal && info.Options?.["com.docker.network.bridge.inhibit_ipv4"] === "true") continue;
-      await retry(`[${sessionId}] Compose services`, () => this.containComposeServices(sessionId, [], true));
+      const current = info.Internal && info.Options?.["com.docker.network.bridge.inhibit_ipv4"] === "true";
+      // Decided once: a failed refresh has already removed the old resolvers.
+      let stale: boolean | undefined = current ? undefined : true;
+      await retry(`[${sessionId}] Compose services`, async () => {
+        stale ??= await hasComposeResolverOnClientPorts(this.docker, sessionId);
+        if (stale) await this.containComposeServices(sessionId, [], true);
+      });
     }
   }
 
@@ -587,10 +598,16 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
     sidecarImage: string,
     decided: StaleSidecarDecision,
   ): Promise<void> {
+    const current = this.resolveEgressConfig?.(sc.sessionId) ?? { contained: true, extraHosts: [] };
     decided.stale ??= await staleEgressSidecars(this.docker, {
       sessionId: sc.sessionId,
       agentContainerId: sc.id,
-      ...(egressDnsEnabled() ? { internalNames: sessionInternalNames({ opsSession: sc.opsSession }) } : {}),
+      ...(egressDnsEnabled()
+        ? {
+          internalNames: sessionInternalNames({ opsSession: sc.opsSession }),
+          allowlist: [...(current.base ?? EGRESS_DEFAULT_ALLOWLIST), ...current.extraHosts],
+        }
+        : {}),
       ...(egressProxyEnabled() ? { decisionUrl: agentEgressDecisionUrl() } : {}),
     });
     const stale = decided.stale;
@@ -621,6 +638,17 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
 
   isEgressProxyContained(sessionId: string): boolean {
     return this.isEgressContained(sessionId) && egressProxyEnabled();
+  }
+
+  /** The containment a replacement container would start its services under, from current policy. */
+  replacementEgressContainment(sessionId: string): EgressContainment {
+    const contained = egressEnforceEnabled() && (this.resolveEgressConfig?.(sessionId)?.contained ?? true);
+    return {
+      isolated: contained || localBlockActive(),
+      dns: contained && egressDnsEnabled(),
+      proxy: contained && egressProxyEnabled(),
+      policy: contained ? "contained" : "open",
+    };
   }
 
   async resetSessionNetwork(sessionId: string): Promise<void> {
@@ -719,6 +747,15 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
       await run;
     } finally {
       if (this.composeEgressRuns.get(sessionId) === run) this.composeEgressRuns.delete(sessionId);
+    }
+  }
+
+  /** Resolves once no Compose containment pass of this session is queued or running. */
+  async composeEgressSettled(sessionId: string): Promise<void> {
+    let seen: Promise<void> | undefined;
+    for (let run = this.composeEgressRuns.get(sessionId); run && run !== seen; run = this.composeEgressRuns.get(sessionId)) {
+      seen = run;
+      try { await run; } catch { /* the pass reports its own failure */ }
     }
   }
 

@@ -119,7 +119,7 @@ describe("firstEligibleSelectionForHarness", () => {
     expect(selection).toEqual({
       serviceId: "anthropic",
       billingMode: "sub",
-      modelId: "claude-opus-5",
+      modelId: "claude-opus-5-5",
     });
   });
 
@@ -142,7 +142,7 @@ describe("firstEligibleSelectionForHarness", () => {
     expect(selection).toEqual({
       serviceId: "anthropic",
       billingMode: "key",
-      modelId: "claude-opus-5",
+      modelId: "claude-opus-5-5",
     });
   });
 
@@ -727,14 +727,30 @@ describe("residentRouteNeedsRelease — a live session moves only when it must (
 });
 
 it("captures an OpenCode account route and refuses a model OpenCode's filter rejects", () => {
-  const selection = { serviceId: "openai", billingMode: "sub" as const, modelId: "gpt-5.5" };
+  const selection = { serviceId: "openai", billingMode: "sub" as const, modelId: "gpt-6.1-sol" };
   const account = { kind: "account" as const, id: "account-a" };
-  for (const modelId of ["gpt-5.5", "gpt-6-astra"]) {
+  for (const modelId of ["gpt-6.1-sol", "gpt-6-astra"]) {
     expect(serviceRoutingForSelection("opencode", { ...selection, modelId }, account, storeHolding())).toMatchObject({
       style: "openai-responses",
       credentialTarget: { kind: "openai-chatgpt", accountId: "account-a" },
     });
   }
-  // gpt-5.2 is refused by id inside the CLI, so no route may be captured for it.
-  expect(serviceRoutingForSelection("opencode", { ...selection, modelId: "gpt-5.2" }, account, storeHolding())).toBeUndefined();
+  // gpt-5.5-pro is refused by id inside the CLI, so no route may be captured for it.
+  expect(serviceRoutingForSelection("opencode", { ...selection, modelId: "gpt-5.5-pro" }, account, storeHolding())).toBeUndefined();
+});
+
+it("captures a Claude account route for OpenCode 2 and none for OpenCode 1 or Claude Code (docs/340)", () => {
+  const selection = { serviceId: "anthropic", billingMode: "sub" as const, modelId: "claude-opus-5-5" };
+  const account = { kind: "account" as const, id: "account-c" };
+  expect(serviceRoutingForSelection("opencode2", selection, account, storeHolding())).toEqual({
+    serviceId: "anthropic",
+    serviceName: "Anthropic",
+    billingMode: "sub",
+    style: "anthropic-messages",
+    baseUrl: "https://api.anthropic.com",
+    credentialTarget: { kind: "anthropic-oauth", accountId: "account-c" },
+  });
+  expect(serviceRoutingForSelection("opencode", selection, account, storeHolding())).toBeUndefined();
+  // Claude Code reads its own scoped home; it takes no routing.
+  expect(serviceRoutingForSelection("claude", selection, account, storeHolding())).toBeUndefined();
 });

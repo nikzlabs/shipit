@@ -9,6 +9,13 @@ import { stripAnsi } from "../../../shared/strip-ansi.js";
 import type { AgentHomeResolver } from "../../../shared/agent-home.js";
 import { resolveAgentHome } from "../../../shared/agent-home.js";
 import { CLAUDE_TOOLS_OFF_ARGS } from "../../../shared/agent-tools-off.js";
+import { textIndicatesProviderEdgeBlock } from "../../../shared/provider-errors.js";
+
+// The CLI's own switch; it neither reads nor writes the memory directory while set.
+// Undefined leaves the inherited environment alone, so a deployment's own opt-out holds.
+function applyAutoMemory(env: Record<string, string>, autoMemory: boolean | undefined): void {
+  if (autoMemory === false) env.CLAUDE_CODE_DISABLE_AUTO_MEMORY = "1";
+}
 
 // Environment credentials override disk login; unscoped routes still need them.
 export function scrubEnvAuthForScopedHome(env: Record<string, string>, scopedHome: string | undefined): void {
@@ -36,7 +43,9 @@ const AUTH_ERROR_PATTERNS = [
   "invalid x-api-key",
 ];
 
+// The CLI words a Cloudflare 403 block page "Failed to authenticate" (docs/342-transient-provider-retry).
 export function textIndicatesAuthFailure(text: string): boolean {
+  if (textIndicatesProviderEdgeBlock(text)) return false;
   const lc = text.toLowerCase();
   return AUTH_ERROR_PATTERNS.some((p) => lc.includes(p));
 }
@@ -60,10 +69,11 @@ export function resultEventIndicatesAuthFailure(event: ClaudeEvent): boolean {
 // Require the synthetic error flag so model prose cannot trigger auth recovery.
 export function assistantEventIndicatesAuthFailure(event: ClaudeEvent): boolean {
   if (event.type !== "assistant" || event.is_api_error_message !== true) return false;
+  const texts = event.message.content.flatMap((block) => (block.type === "text" ? [block.text] : []));
+  // The CLI codes a 403 `authentication_failed` whatever its body says.
+  if (texts.some((text) => textIndicatesProviderEdgeBlock(text))) return false;
   if (typeof event.error === "string" && textIndicatesAuthFailure(event.error)) return true;
-  return event.message.content.some(
-    (block) => block.type === "text" && textIndicatesAuthFailure(block.text),
-  );
+  return texts.some((text) => textIndicatesAuthFailure(text));
 }
 
 // Swallow both auth frames; the caller raises once per turn to prevent duplicate retries.
@@ -78,6 +88,7 @@ function consumeAuthFailureEvent(event: ClaudeEvent, raiseAuthRequiredOnce: () =
 export interface ClaudeRunOptions {
   prompt: string;
   sessionId?: string;
+  resumeAt?: string;
   systemPrompt?: string;
   images?: ImageAttachment[];
   cwd?: string;
@@ -95,6 +106,17 @@ export interface ClaudeRunOptions {
   guardDestructiveGit?: boolean;
   permissionPromptTool?: string;
   toolsOff?: boolean;
+  autoMemory?: boolean;
+}
+
+/**
+ * docs/007 — a rewind point forks the stored conversation at that message, leaving the
+ * stored file as it was. `--resume-session-at` is not in `--help`; verified on 2.1.300.
+ */
+export function resumeArgs(sessionId: string, resumeAt: string | undefined): string[] {
+  return resumeAt
+    ? ["--resume", sessionId, "--resume-session-at", resumeAt, "--fork-session"]
+    : ["--resume", sessionId];
 }
 
 // Files avoid Linux's 128 KiB limit per argument. The caller deletes the file.
@@ -127,8 +149,8 @@ const PARTIAL_MESSAGE_ARGS = ["--include-partial-messages"] as const;
 // here — one missing is routed to the gate, so the user hand-approves an
 // internal ShipIt tool before its card appears (`shipit-tool-allowlist.test.ts`).
 // ExitPlanMode needs headless approval; explicit skills can write even in plan mode.
-const AUTO_TOOL_SPEC = "Write,Read,Edit,NotebookEdit,Bash,PowerShell,Monitor,Glob,Grep,LSP,WebFetch,WebSearch,AskUserQuestion,ExitPlanMode,Skill,ShareOnboardingGuide,Workflow,mcp__playwright__*,mcp__shipit__present,mcp__shipit__voice_note,mcp__shipit__report_shipit_bug,mcp__shipit__propose_actions,mcp__shipit__propose_repo_session,mcp__shipit__propose_session_message";
-const PLAN_TOOL_SPEC = "Read,Glob,Grep,WebFetch,WebSearch,AskUserQuestion,ExitPlanMode,Skill,mcp__playwright__browser_navigate,mcp__playwright__browser_snapshot,mcp__playwright__browser_take_screenshot,mcp__shipit__present,mcp__shipit__voice_note,mcp__shipit__report_shipit_bug,mcp__shipit__propose_actions,mcp__shipit__propose_repo_session,mcp__shipit__propose_session_message";
+const AUTO_TOOL_SPEC = "Write,Read,Edit,NotebookEdit,Bash,PowerShell,Monitor,Glob,Grep,LSP,WebFetch,WebSearch,AskUserQuestion,ExitPlanMode,Skill,ShareOnboardingGuide,Workflow,mcp__playwright__*,mcp__shipit__present,mcp__shipit__unpresent,mcp__shipit__voice_note,mcp__shipit__report_shipit_bug,mcp__shipit__propose_actions,mcp__shipit__propose_repo_session,mcp__shipit__propose_session_message";
+const PLAN_TOOL_SPEC = "Read,Glob,Grep,WebFetch,WebSearch,AskUserQuestion,ExitPlanMode,Skill,mcp__playwright__browser_navigate,mcp__playwright__browser_snapshot,mcp__playwright__browser_take_screenshot,mcp__shipit__present,mcp__shipit__unpresent,mcp__shipit__voice_note,mcp__shipit__report_shipit_bug,mcp__shipit__propose_actions,mcp__shipit__propose_repo_session,mcp__shipit__propose_session_message";
 
 export class ClaudeProcess extends EventEmitter {
   private proc: ChildProcess | null = null;
@@ -188,7 +210,7 @@ export class ClaudeProcess extends EventEmitter {
     }
 
     if (sessionId) {
-      args.push("--resume", sessionId);
+      args.push(...resumeArgs(sessionId, opts.resumeAt));
     }
 
     if (mcpConfigPath) {
@@ -268,6 +290,7 @@ export class ClaudeProcess extends EventEmitter {
     } else {
       delete spawnEnv.SHIPIT_GUARD_DESTRUCTIVE_GIT;
     }
+    applyAutoMemory(spawnEnv, opts.autoMemory);
 
     try {
       this.proc = spawn("claude", args, {
@@ -421,6 +444,14 @@ export class ClaudeProcess extends EventEmitter {
 }
 
 // Open stdin keeps the CLI alive across turns; result ends a turn, done ends the process.
+const SET_MCP_SERVERS_TIMEOUT_MS = 15_000;
+
+interface McpSetServersResponse {
+  subtype?: string;
+  request_id?: string;
+  response?: { errors?: Record<string, unknown> };
+}
+
 export class StreamingClaudeProcess extends EventEmitter {
   private proc: ChildProcess | null = null;
 
@@ -470,7 +501,7 @@ export class StreamingClaudeProcess extends EventEmitter {
     }
 
     if (serviceRouting) args.push(...PARTIAL_MESSAGE_ARGS);
-    if (sessionId) args.push("--resume", sessionId);
+    if (sessionId) args.push(...resumeArgs(sessionId, opts.resumeAt));
     if (mcpConfigPath) args.push("--mcp-config", mcpConfigPath);
     if (permissionPromptTool) args.push("--permission-prompt-tool", permissionPromptTool);
     if (model) args.push("--model", claudeModelArg(model));
@@ -519,12 +550,14 @@ export class StreamingClaudeProcess extends EventEmitter {
     } else {
       delete spawnEnv.SHIPIT_SANDBOX;
     }
-    // System turns use a fresh process, so self-merge wakes get the updated guard.
+    // Only the hook's fallback: this process outlives the merged state it started in, so
+    // the hook asks ShipIt at each call (docs/130-block-branch-ops).
     if (guardDestructiveGit) {
       spawnEnv.SHIPIT_GUARD_DESTRUCTIVE_GIT = "1";
     } else {
       delete spawnEnv.SHIPIT_GUARD_DESTRUCTIVE_GIT;
     }
+    applyAutoMemory(spawnEnv, opts.autoMemory);
 
     console.log("[streaming-claude] spawning:", "claude", args.slice(0, 8).join(" "), "| cwd:", cwd);
 
@@ -618,6 +651,42 @@ export class StreamingClaudeProcess extends EventEmitter {
     this.writeToStdin(`${JSON.stringify(msg)}\n`);
   }
 
+  /**
+   * docs/327 — adds MCP servers to the running CLI, and resolves true only when
+   * the CLI confirms them. Verified on CLI 2.1.284: a server sent again with the
+   * same config is not restarted, and the servers of `--mcp-config` that a
+   * request leaves out stay connected.
+   */
+  setMcpServers(servers: Record<string, unknown>, timeoutMs = SET_MCP_SERVERS_TIMEOUT_MS): Promise<boolean> {
+    if (!this.alive) return Promise.resolve(false);
+    const requestId = `set-mcp-${++this.requestIdCounter}-${Date.now()}`;
+    return new Promise((resolve) => {
+      const settle = (confirmed: boolean): void => {
+        clearTimeout(timer);
+        this.off("event", onEvent);
+        this.off("done", onDone);
+        resolve(confirmed);
+      };
+      const onEvent = (raw: { type?: string; response?: McpSetServersResponse }): void => {
+        if (raw.type !== "control_response" || raw.response?.request_id !== requestId) return;
+        const errors = raw.response.response?.errors ?? {};
+        settle(raw.response.subtype === "success" && Object.keys(errors).length === 0);
+      };
+      const onDone = (): void => settle(false);
+      // A CLI that does not know the request must not leave the caller waiting.
+      const timer = setTimeout(() => settle(false), timeoutMs);
+      timer.unref();
+      this.on("event", onEvent);
+      this.on("done", onDone);
+      console.log(`[streaming-claude] setMcpServers → ${Object.keys(servers).join(", ") || "(none)"}`);
+      this.writeToStdin(`${JSON.stringify({
+        type: "control_request",
+        request_id: requestId,
+        request: { subtype: "mcp_set_servers", servers },
+      })}\n`);
+    });
+  }
+
   kill(): void {
     this.clearWatchdog();
     if (this.proc) {
@@ -676,6 +745,7 @@ export class StreamingClaudeProcess extends EventEmitter {
   }
 
   private checkAuthMessages(text: string): void {
+    if (textIndicatesProviderEdgeBlock(text)) return;
     const lc = text.toLowerCase();
     if (
       lc.includes("not authenticated") ||

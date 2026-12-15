@@ -12,7 +12,7 @@ export const AUTO_RESOLVE_DEFERRED_COOLDOWN_MS = 60 * 1000;
 export const AUTO_RESOLVE_SETTLE_MS = 60 * 1000;
 
 /**
- * The one deferral reason that is not transient: a system turn cannot displace a resident
+ * The one deferral reason that is not transient: the resolution turn cannot replace a resident
  * agent running background work, and that work can last an hour. Retrying it on the
  * ordinary deferred cooldown is an unbounded loop (nikzlabs/shipit#2751).
  */
@@ -57,6 +57,7 @@ export class AutoConflictResolveManager extends AutoRemediationManager<ConflictS
     arbiter?: RemediationArbiter,
     ensureRunner?: (sessionId: string) => Promise<SessionRunnerInterface | undefined>,
     automaticTurnsHeld?: (sessionId: string) => boolean,
+    isSessionEnabled?: (sessionId: string) => boolean,
   ) {
     super({
       name: "auto-resolve",
@@ -68,6 +69,7 @@ export class AutoConflictResolveManager extends AutoRemediationManager<ConflictS
       ...(arbiter ? { arbiter } : {}),
       ...(ensureRunner ? { ensureRunner } : {}),
       ...(automaticTurnsHeld ? { automaticTurnsHeld } : {}),
+      ...(isSessionEnabled ? { isSessionEnabled } : {}),
     });
     this.rebaseAndResolveCb = rebaseAndResolveCb;
   }

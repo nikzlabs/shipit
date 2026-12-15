@@ -11,9 +11,9 @@ import path from "node:path";
  *   the `brain/` transcripts, the MCP schema cache and `settings.json`. It is
  *   the credential root ShipIt links into the container.
  * - `~/.gemini/config/` is PER SPAWN — the MCP servers and the ShipIt plugin
- *   that carries this turn's system prompt and skills. A cross-harness
- *   `shipit agent run`, and every spawn in local mode, would otherwise share
- *   one `mcp_config.json` with the session's own turns.
+ *   that carries this turn's system prompt and skills. Every spawn in local
+ *   mode would otherwise share one `mcp_config.json` with the session's own
+ *   turns.
  *
  * So a spawn runs on a throwaway HOME whose `antigravity-cli` is a symlink back
  * to the durable one, and whose `config/` is written fresh.
@@ -61,6 +61,13 @@ export function hasAntigravityAccountToken(home: string): boolean {
   }
 }
 
+/** Where the CLI logs one conversation, each tool call with its full arguments. */
+export function antigravityTranscriptFile(home: string, conversationId: string): string {
+  return path.join(
+    antigravityCliDir(home), "brain", conversationId, ".system_generated", "logs", "transcript_full.jsonl",
+  );
+}
+
 /**
  * The CLI reads GEMINI_API_KEY only when `settings.json` selects the gemini
  * provider (probed). The file lives inside the durable directory, so the adapter
@@ -68,18 +75,12 @@ export function hasAntigravityAccountToken(home: string): boolean {
  * cannot see on every spawn path: an account token present means the account
  * wins and the key is scrubbed anyway.
  *
- * ⚠️ **This is shared state, and the sharing is not this module's to fix.** Two
- * Antigravity spawns against one credential subtree — a key-mode and an
- * account-mode consult from the same session, or local mode — see each other's
- * `settings.json` and each other's credentials, because ShipIt's cross-harness
- * BORROW path provisions one subtree per session and neither serializes the
- * runs nor reference-counts the cleanup (`session-agent-credentials.ts`). The
- * per-spawn HOME isolates `config/`; it deliberately does not isolate the
- * durable directory, since that is where the token and the conversations live.
- * The write below is atomic so a reader never sees a torn file — which is worth
- * having and is NOT a fix for the interleaving. Tracked on planning#543; no
- * `modelProvider` environment override exists to sidestep it (checked against
- * the pinned binary's compiled strings).
+ * ⚠️ **Shared state in local mode.** A session container gives each brokered
+ * run a credential home of its own. Local mode provisions none, so a key-mode
+ * and an account-mode spawn there see each other's `settings.json` and
+ * credentials (planning#572). The atomic write below stops a torn read; it is
+ * NOT a fix for that interleaving. No `modelProvider` environment override
+ * exists (checked against the pinned binary's compiled strings).
  */
 export function syncAntigravityModelProvider(home: string, useKey: boolean): void {
   const cliDir = antigravityCliDir(home);
@@ -126,8 +127,8 @@ export function antigravityCliModelId(catalogueId: string): string {
 }
 
 export interface AntigravityPluginContent {
-  /** Becomes `rules/AGENTS.md`; delivered inside the CLI's own <RULE> block. */
-  rules?: string;
+  /** Injected before a model call by `hook`, because a rule file is cut at 24,000 bytes. */
+  instructions?: { messages: string[]; hook: string };
   /** Absolute directories symlinked under `skills/`; the CLI follows the links. */
   skillDirs?: string[];
   /** `mcpServers` shape; plugin servers are namespaced `<plugin>_<server>`. */
@@ -143,6 +144,12 @@ export interface AntigravitySpawnHome {
 
 export const ANTIGRAVITY_PLUGIN_NAME = "shipit";
 
+const INSTRUCTIONS_DIR = "shipit-instructions";
+
+function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
 /**
  * A plugin under `config/plugins/<name>/` loads with NO `import_manifest.json`
  * and no `plugin install` step — probed on 1.2.2 against a redirected endpoint,
@@ -150,17 +157,33 @@ export const ANTIGRAVITY_PLUGIN_NAME = "shipit";
  * plugin's own MCP servers all reached the wire. A MALFORMED manifest suppresses
  * loading, so ShipIt writes none.
  */
-function writePlugin(configDir: string, content: AntigravityPluginContent): void {
+function writePlugin(home: string, configDir: string, content: AntigravityPluginContent): void {
   const pluginDir = path.join(configDir, "plugins", ANTIGRAVITY_PLUGIN_NAME);
   fs.mkdirSync(pluginDir, { recursive: true });
   fs.writeFileSync(
     path.join(pluginDir, "plugin.json"),
     `${JSON.stringify({ name: ANTIGRAVITY_PLUGIN_NAME, version: "1.0.0", description: "ShipIt session integration" }, null, 2)}\n`,
   );
-  if (content.rules) {
+  const messages = content.instructions?.messages ?? [];
+  if (content.instructions && messages.length > 0) {
+    const dir = path.join(home, INSTRUCTIONS_DIR);
+    fs.mkdirSync(dir, { recursive: true });
+    messages.forEach((message, i) => {
+      fs.writeFileSync(path.join(dir, `${String(i + 1).padStart(2, "0")}.md`), message);
+    });
+    const command = [process.execPath, content.instructions.hook, dir].map(shellQuote).join(" ");
+    fs.writeFileSync(
+      path.join(pluginDir, "hooks.json"),
+      `${JSON.stringify({ shipit: { PreInvocation: [{ type: "command", command }] } }, null, 2)}\n`,
+    );
+    // The model call right after a compaction runs before the hook can inject again.
     const rulesDir = path.join(pluginDir, "rules");
     fs.mkdirSync(rulesDir, { recursive: true });
-    fs.writeFileSync(path.join(rulesDir, "AGENTS.md"), content.rules);
+    fs.writeFileSync(
+      path.join(rulesDir, "AGENTS.md"),
+      "Your instructions for this session are the messages that start with `[shipit-instructions:`."
+      + ` If your context has none, read every file in ${dir} before you do anything else.\n`,
+    );
   }
   if (content.mcpServers && Object.keys(content.mcpServers).length > 0) {
     fs.writeFileSync(
@@ -217,7 +240,7 @@ export function makeAntigravitySpawnHome(opts: {
   }
   if (opts.plugin) {
     try {
-      writePlugin(configDir, opts.plugin);
+      writePlugin(home, configDir, opts.plugin);
     } catch (err) {
       console.warn(`[antigravity] could not write this spawn's plugin: ${String(err)}`);
     }

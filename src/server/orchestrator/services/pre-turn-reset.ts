@@ -43,7 +43,8 @@ export type ResetSkipClause =
   | "wrong-branch"
   | "rebase-in-progress"
   | "sequencer-in-progress"
-  | "head-moved";
+  | "head-moved"
+  | "reset-failed";
 
 export type ResetPreconditionClause = Extract<
   ResetSkipClause,
@@ -97,6 +98,19 @@ const ALREADY_DECLINED: ResetSkip = {
     "“start from the latest base” was unticked when this pull request merged, and that "
     + "choice stands for this merge rather than being re-offered on every later message",
 };
+
+/**
+ * docs/218 req 6 — this merge's compaction offer is spent: a message started the
+ * compaction, or unticked it. A reset that does not move the branch leaves the
+ * session merged, clean and on `mergedHeadSha`, which is exactly the eligible
+ * state, so without this the next message compacted again. It says nothing about
+ * the reset: that stays offered, with its own control, until it moves the branch
+ * or the user unticks it.
+ */
+export function compactedThisMerge(session: SessionInfo | undefined): boolean {
+  const anchor = mergeContinueAnchor(session);
+  return anchor !== undefined && session?.mergeContinueCompactedAnchor === anchor;
+}
 
 const DIRTY_PATH_LIMIT = 10;
 
@@ -206,6 +220,8 @@ export interface ResetEligibility {
   eligible: boolean;
   merged: boolean;
   blocker: ResetSkip | null;
+  /** docs/295 — the reset may still be on offer, but this merge's compaction is not. */
+  compactionSpent: boolean;
   error?: string;
 }
 
@@ -215,21 +231,29 @@ export async function computeResetEligibility(
   sessionDir: string,
 ): Promise<ResetEligibility> {
   let merged = false;
+  let compactionSpent = false;
   try {
     const session = deps.getSession(sessionId);
-    if (!session?.mergedAt) return { eligible: false, merged: false, blocker: null };
+    if (!session?.mergedAt) return { eligible: false, merged: false, blocker: null, compactionSpent };
     merged = true;
+    compactionSpent = compactedThisMerge(session);
     // Answered for this merge: no control, and no compaction either — the
     // compaction decision reads this same predicate (docs/295).
     if (declinedThisMerge(session)) {
-      return { eligible: false, merged: true, blocker: ALREADY_DECLINED };
+      return { eligible: false, merged: true, blocker: ALREADY_DECLINED, compactionSpent };
     }
     const prStatus = deps.getPrStatus(sessionId);
     const git = deps.createGitManager(sessionDir);
     const blocker = await computeResetBlocker(session, prStatus, git);
-    return { eligible: blocker === null, merged: true, blocker };
+    // Read again: a turn can spend the offer while the git reads above run, and an
+    // answer from before that would put the compaction control back on screen.
+    compactionSpent = compactedThisMerge(deps.getSession(sessionId));
+    return { eligible: blocker === null, merged: true, blocker, compactionSpent };
   } catch (err) {
-    return { eligible: false, merged, blocker: null, error: err instanceof Error ? err.message : String(err) };
+    return {
+      eligible: false, merged, blocker: null, compactionSpent,
+      error: err instanceof Error ? err.message : String(err),
+    };
   }
 }
 
@@ -251,14 +275,15 @@ export async function emitResetEligible(
 ): Promise<ResetEligibility> {
   const { sessionId, sessionDir, origin, emit } = args;
   const result = await computeResetEligibility(deps, sessionId, sessionDir);
-  const { eligible, merged, blocker, error } = result;
+  const { eligible, merged, blocker, compactionSpent, error } = result;
   if (merged) {
     const why = error
       ? `: computation failed (${error}) — failing closed`
       : blocker ? `: ${blocker.clause} — ${blocker.detail}` : "";
-    console.log(`[pre-turn-reset] reset_eligible=${eligible} for ${sessionId} (${origin})${why}`);
+    const spent = compactionSpent ? " [compaction spent for this merge]" : "";
+    console.log(`[pre-turn-reset] reset_eligible=${eligible} for ${sessionId} (${origin})${why}${spent}`);
   }
-  emit({ type: "reset_eligible", sessionId, eligible });
+  emit({ type: "reset_eligible", sessionId, eligible, ...(compactionSpent ? { compactionSpent: true } : {}) });
   return result;
 }
 
@@ -288,6 +313,8 @@ export async function announceResetStateOnMerge(
       clearResetSkipEpisode(sessionId);
       return;
     }
+    // A declined offer is not a refusal of the reset; the notice below would say it was.
+    if (blocker.clause === "already-declined") return;
 
     if (!deps.chatHistory) {
       console.error(
@@ -350,6 +377,8 @@ export async function autoResetMergedBranchOnContinue(
   intent?: boolean,
 ): Promise<ResetOutcome> {
   let mutatedWorkspace = false;
+  // Set once nothing but git stands between this turn and the reset; cleared when the branch moved.
+  let due: { session: SessionInfo; prStatus: PrStatusSummary | null } | null = null;
   try {
     const session = deps.getSession(sessionId);
     const prStatus = deps.getPrStatus(sessionId);
@@ -377,6 +406,7 @@ export async function autoResetMergedBranchOnContinue(
       return skipped(sessionId, session, prStatus, ALREADY_DECLINED);
     }
 
+    due = { session, prStatus };
     const git = deps.createGitManager(sessionDir);
 
     const blocker = await computeResetBlocker(session, prStatus, git);
@@ -398,6 +428,7 @@ export async function autoResetMergedBranchOnContinue(
     }
 
     const { from, to } = await git.resetHardToRemoteBase(base);
+    due = null;
 
     // Orchestrator git disables LFS smudge; restore assets before the agent reads them.
     const lfs = await restoreLfsAfterTreeRewrite(sessionDir, `Reset onto ${base}`, (message) =>
@@ -434,6 +465,15 @@ export async function autoResetMergedBranchOnContinue(
     };
   } catch (err) {
     console.error(`[pre-turn-reset] auto-reset failed for ${sessionId} (running turn on the un-moved branch):`, err);
+    // A reset that could not be done must say so: without the notice and the prefix, the
+    // turn runs on already-merged commits and neither the user nor the agent knows.
+    if (due) {
+      const why = (err instanceof Error ? err.message : String(err)).trim().split("\n")[0].slice(0, 300);
+      return skipped(sessionId, due.session, due.prStatus, {
+        clause: "reset-failed",
+        detail: `the reset could not be completed (${why})`,
+      });
+    }
     return NOT_MOVED;
   } finally {
     // Reconcile git/worktree owners after any write, including a failed fetch or reset.
@@ -479,11 +519,14 @@ function buildSkipNotice(skip: ResetSkip, prNumber?: number, base?: string): str
       ? `To move the branch after all, ask the agent to run \`shipit branch reset-to-base\`.`
       : `Clear the reason above and send another message (the reset is re-evaluated every turn), `
         + `or ask the agent to run \`shipit branch reset-to-base\`.`;
+  // A failed reset proves nothing about where the branch is, or what the push guard will do.
+  const consequence = skip.clause === "reset-failed"
+    ? ""
+    : `It still sits on the already-merged commits, so anything committed here belongs to no `
+      + `open pull request — and ShipIt will not auto-push it.\n\n`;
   return (
     `Branch not updated to the latest base. Pull request ${pr} merged${into}, but this branch `
-    + `was not reset to ${target} because ${skip.detail}.\n\n`
-    + `It still sits on the already-merged commits, so anything committed here belongs to no `
-    + `open pull request — and ShipIt will not auto-push it.\n\n${howToGetIt}`
+    + `was not reset to ${target} because ${skip.detail}.\n\n${consequence}${howToGetIt}`
   );
 }
 
@@ -491,13 +534,34 @@ function buildSkipAgentPrefix(skip: ResetSkip, prNumber?: number, base?: string)
   const pr = prNumber ? ` (#${prNumber})` : "";
   const into = base ? ` into ${base}` : "";
   const target = base ? `origin/${base}` : "the latest base";
+  // A failed reset proves nothing about where the branch is, or what the push guard will do.
+  if (skip.clause === "reset-failed") {
+    return (
+      `[System] This session's pull request${pr} was already merged${into}, and the branch was `
+      + `NOT reset to ${target}: ${skip.detail}. The branch was left where it was. Tell the user `
+      + `this before doing work that assumes a fresh base. Do not run a manual `
+      + `\`git reset --hard\` or \`git push --force\`; if the user wants the branch moved, use `
+      + `\`shipit branch reset-to-base\`.`
+    );
+  }
+  const merge = `\`git fetch origin && git merge origin/${base ?? "<base>"}\``;
+  // reset-to-base refuses unshipped commits, and its --force would discard them. Other clauses
+  // are reported before the commits are checked, so they can carry unshipped commits too.
+  const remedy = skip.clause === "head-moved"
+    ? `To ship those commits, merge the base into the branch (${merge}) and open a new pull `
+      + `request with \`gh pr create\`. Do not rebase, and do not run a manual \`git reset --hard\` `
+      + `or \`git push --force\`; \`shipit branch reset-to-base\` refuses this branch, and `
+      + `discarding its commits with \`--force\` is the user's decision.`
+    : `Do not run a manual \`git reset --hard\` or \`git push --force\`; if the user wants the `
+      + `branch moved, use \`shipit branch reset-to-base\`. It refuses a branch that carries `
+      + `commits that never shipped: those ship by merging the base (${merge}) and running `
+      + `\`gh pr create\`.`;
   return (
     `[System] This session's pull request${pr} was already merged${into}, and the branch was `
     + `NOT reset to ${target}: ${skip.detail}. The branch still contains the merged commits, `
     + `is behind the base, and has no open pull request — anything you commit here will not be `
     + `auto-pushed and belongs to no pull request. Tell the user this before doing work that `
-    + `assumes a fresh base. Do not run a manual \`git reset --hard\` or \`git push --force\`; `
-    + `if the user wants the branch moved, use \`shipit branch reset-to-base\`.`
+    + `assumes a fresh base. ${remedy}`
   );
 }
 
@@ -524,19 +588,26 @@ function buildAgentPrefix(prNumber: number | undefined, base: string): string {
   );
 }
 
+/** Who moved the branch: the user from the UI, or ShipIt after the agent's own merge. */
+export type ResetActor = "user" | "agent-merge";
+
 export function buildManualResetAgentNotice(opts: {
   base: string;
   fromSha?: string;
   toSha?: string;
   prNumber?: number;
+  by?: ResetActor;
 }): string {
   const shas = opts.fromSha && opts.toSha
     ? ` (was ${opts.fromSha.slice(0, 7)} → now ${opts.toSha.slice(0, 7)})`
     : "";
   const pr = opts.prNumber ? ` (#${opts.prNumber})` : "";
+  const target = `the latest origin/${opts.base}${shas}`;
+  const what = opts.by === "agent-merge"
+    ? `After your \`gh pr merge\`, ShipIt reset this branch to ${target}.`
+    : `While you were idle, the user reset this branch to ${target} from the ShipIt UI.`;
   return (
-    `[System] While you were idle, the user reset this branch to the latest `
-    + `origin/${opts.base}${shas} from the ShipIt UI. It no longer contains the commits `
+    `[System] ${what} It no longer contains the commits `
     + `from the merged pull request${pr} and starts from current code. Your working tree `
     + `was rewritten from outside the session: files you read earlier in this conversation `
     + `may have changed, so re-read before editing, and do not re-apply or recreate `
@@ -547,6 +618,8 @@ export function buildManualResetAgentNotice(opts: {
 export interface ExplicitResetOutcome {
   outcome: "reset" | "already-at-base" | "refused";
   reason?: string;
+  /** Refused after the local reset: the tree moved, but the remote still names the old commit. */
+  movedLocally?: boolean;
   base?: string;
   fromSha?: string;
   toSha?: string;
@@ -655,6 +728,41 @@ function resolveResetBase(session: SessionInfo, prStatus: PrStatusSummary | null
   return session.mergedAt ? undefined : session.previousMergedPr?.baseBranch;
 }
 
+/**
+ * A reset whose force-push failed left the remote on the merged commit while HEAD is
+ * already the base, so a retry lands on "already at base". Push again — but only over
+ * a remote branch that holds nothing unshipped. Returns the refusal text, or null.
+ */
+async function healRemoteAfterEarlierReset(
+  session: SessionInfo,
+  git: GitManager,
+  base: string,
+  head: string,
+  forced: boolean,
+): Promise<string | null> {
+  const branch = await git.currentBranchOrNull();
+  if (!branch) return null;
+  const remote = await git.getRefHash(`origin/${branch}`);
+  if (!remote || remote === head) return null;
+  const anchor = session.mergedHeadSha ?? session.previousMergedPr?.mergedHeadSha;
+  // --force is the user's override of exactly this check: nothing beyond the merged PR.
+  if (!forced && remote !== anchor && !(await git.isAncestor(remote, `origin/${base}`))) {
+    return `This branch already matches origin/${base} here, but the remote branch '${branch}' `
+      + `(${remote.slice(0, 7)}) carries commits that are not in the base, so ShipIt did not `
+      + "overwrite it. Ask the user what those commits are before doing anything else.";
+  }
+  try {
+    // Lease on the tip that passed the check, not on whatever the remote holds by now.
+    await git.forcePushWithLease("origin", branch, remote, { allowRewind: true });
+    return null;
+  } catch (err) {
+    return `This branch already matches origin/${base}, but the remote branch could not be updated `
+      + `to match (${err instanceof Error ? err.message : String(err)}). Later pushes would be `
+      + "rejected as non-fast-forward: run `shipit branch reset-to-base` again to retry the push, "
+      + "and do not continue until it succeeds.";
+  }
+}
+
 export async function resetBranchToBaseExplicit(
   deps: ResetEligibleSignalDeps,
   sessionId: string,
@@ -664,6 +772,7 @@ export async function resetBranchToBaseExplicit(
   },
 ): Promise<ExplicitResetOutcome> {
   const force = opts?.force;
+  let moved: { base: string; fromSha: string; toSha: string } | null = null;
   try {
     const session = deps.getSession(sessionId);
     if (!session) return refuse(sessionId, "no-session", "Session not found.");
@@ -698,6 +807,8 @@ export async function resetBranchToBaseExplicit(
     const head = await git.getHeadHash();
     const baseTip = await git.getRefHash(`origin/${base}`);
     if (head && baseTip && head === baseTip) {
+      const healFailure = await healRemoteAfterEarlierReset(session, git, base, head, Boolean(force));
+      if (healFailure) return refuse(sessionId, "remote-heal-failed", healFailure);
       return { outcome: "already-at-base", base, ...(head ? { toSha: head } : {}) };
     }
 
@@ -717,6 +828,7 @@ export async function resetBranchToBaseExplicit(
     }
 
     const { from, to } = await git.resetHardToRemoteBase(base);
+    moved = { base, fromSha: from, toSha: to };
 
     await restoreLfsAfterTreeRewrite(sessionDir, `Reset onto ${base}`, (message) =>
       console.warn(`[branch-reset] ${message}`),
@@ -727,13 +839,20 @@ export async function resetBranchToBaseExplicit(
     try {
       await git.forcePush("origin", undefined, { allowRewind: true });
     } catch (err) {
-      return refuse(
-        sessionId,
-        "remote-heal-failed",
-        `The branch was reset locally to origin/${base}, but the remote branch could not be `
-        + `updated to match (${err instanceof Error ? err.message : String(err)}). Later pushes `
-        + "would be rejected as non-fast-forward, so stop here rather than continuing.",
-      );
+      return {
+        ...refuse(
+          sessionId,
+          "remote-heal-failed",
+          `The branch was reset locally to origin/${base}, but the remote branch could not be `
+          + `updated to match (${err instanceof Error ? err.message : String(err)}). Later pushes `
+          + "would be rejected as non-fast-forward: run `shipit branch reset-to-base` again to retry "
+          + "the push, and do not continue until it succeeds.",
+        ),
+        movedLocally: true,
+        base,
+        fromSha: from,
+        toSha: to,
+      };
     }
 
     clearResetSkipEpisode(sessionId);
@@ -746,11 +865,13 @@ export async function resetBranchToBaseExplicit(
       ...(force ? { forced: true, forceReason: force.reason } : {}),
     };
   } catch (err) {
-    return refuse(
+    const refused = refuse(
       sessionId,
       "error",
       `The reset could not be completed: ${err instanceof Error ? err.message : String(err)}`,
     );
+    // A throw after the hard reset still leaves a rewritten tree.
+    return moved ? { ...refused, movedLocally: true, ...moved } : refused;
   } finally {
     handWorkspaceBackToWorker(sessionDir);
   }

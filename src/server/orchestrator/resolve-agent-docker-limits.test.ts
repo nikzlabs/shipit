@@ -114,7 +114,7 @@ describe("deriveSessionMemorySizing", () => {
       if (p === "/sys/fs/cgroup/memory.max") return `${8 * GIB}`;
       if (typeof p === "string" && p.startsWith("/sys/fs/cgroup")) throw new Error("ENOENT");
       throw new Error("unexpected read");
-    }) as typeof fs.readFileSync);
+    }) as unknown as typeof fs.readFileSync);
     const s = deriveSessionMemorySizing();
     expect(s.hostMb).toBe(8192);
     expect(s.effectiveMb).toBe(4096);
@@ -127,7 +127,7 @@ describe("deriveSessionMemorySizing", () => {
       if (p === "/sys/fs/cgroup/memory.max") return "max";
       if (typeof p === "string" && p.startsWith("/sys/fs/cgroup")) throw new Error("ENOENT");
       throw new Error("unexpected read");
-    }) as typeof fs.readFileSync);
+    }) as unknown as typeof fs.readFileSync);
     expect(deriveSessionMemorySizing().hostMb).toBe(8192);
   });
 });

@@ -571,6 +571,25 @@ describe("MCP servers", () => {
     expect(JSON.stringify(entry)).not.toContain(TOKEN);
   });
 
+  it("reads a hand-added server's sign-in as configured while it works, never its tokens", async () => {
+    const url = "https://signed.example/mcp";
+    credentialStore.setMcpServer("signed", { name: "signed", type: "http", url, enabled: true });
+    const read = async () => {
+      const entry = await detail("mcp.servers[].connection");
+      expect(JSON.stringify(entry)).not.toContain(TOKEN);
+      return entry.items?.find((i) => i.address === "signed");
+    };
+    expect((await read())?.display).toBe("not configured");
+    const tokens = {
+      accessToken: TOKEN, refreshToken: TOKEN, server: { url, issuer: "https://login.example", resource: url, redirectUri: "x" },
+    };
+    credentialStore.setMcpOAuthTokens("server_signed", tokens);
+    expect((await read())?.display).toBe("configured");
+    credentialStore.setMcpOAuthTokens("server_signed", { ...tokens, reconnectRequired: true });
+    expect((await read())?.display).toBe("not configured");
+    expect(JSON.stringify(await read())).toContain("Reconnect");
+  });
+
   it("names every MCP OAuth provider and reads none of them as connected", async () => {
     const entry = await detail("mcp.oauthProvider");
     expect(entry.items?.map((i) => i.address).sort()).toEqual(

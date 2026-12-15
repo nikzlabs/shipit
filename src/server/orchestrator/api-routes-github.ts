@@ -47,10 +47,12 @@ import { getErrorMessage } from "./validation.js";
 import { guardMergeSync } from "./services/branch-sync.js";
 import { mergeFlushRefusal } from "./services/merge-gate.js";
 import { captureTurn, settleAgentMerge, type TurnToken } from "./services/agent-merge-settlement.js";
+import { resetBranchAfterDirectMerge } from "./branch-reset-flow.js";
 import { parseGitHubRemote, repoId } from "./git-utils.js";
 import { mergeMethodFor } from "./agent-merge-claims.js";
 import { resolvePrTarget, gitCredentialAllowed, mergeDisposition, agentMergeOwnership } from "./pr-target.js";
 import { recordWitnessedPrCreate } from "./services/pr-provenance.js";
+import { reArmForPrOpenedPastMerge } from "./services/pr-rearm.js";
 import type { FastifyReply } from "fastify";
 import type { SessionInfo } from "../shared/types.js";
 import { resolveShipitConfig } from "../shared/shipit-config.js";
@@ -269,6 +271,16 @@ export async function registerGitHubRoutes(
           runnerRegistry: deps.runnerRegistry,
           ...(deps.cancelAutoPush ? { cancelAutoPush: deps.cancelAutoPush } : {}),
           chatHistory: deps.chatHistoryManager,
+        });
+        // Before the provenance write: clearMerged also clears the recorded PR number.
+        reArmForPrOpenedPastMerge({
+          deps: {
+            sessionManager,
+            sseBroadcast: deps.sseBroadcast,
+            ...(deps.prStatusPoller ? { prStatusPoller: deps.prStatusPoller } : {}),
+          },
+          sessionId: request.params.id,
+          created: result,
         });
         recordWitnessedPrCreate(sessionManager, request.params.id, result);
         if (deps.prStatusPoller && session.remoteUrl) {
@@ -1170,6 +1182,19 @@ export async function registerGitHubRoutes(
         }
         : null;
       let turn: TurnToken | null = null;
+      let settlementHeld = false;
+      // Set only by this request's own settlement onto this session (docs/287 §6).
+      let resetDue = false;
+      // docs/343-agent-merge-cancel-notice — a pending `--auto` request this direct merge replaced.
+      const displaced: { claim: { prNumber: number; expectedSha: string } | null } = { claim: null };
+      // Every answer that is not a merge says so, including an error thrown after the replacement.
+      const withDisplaced = (message: string): string => {
+        const replaced = displaced.claim;
+        if (!replaced) return message;
+        return `${message} This replaced your \`--auto\` request for pull request `
+          + `#${replaced.prNumber} at ${replaced.expectedSha.slice(0, 8)}, which is no longer armed. `
+          + `Run \`gh pr merge ${replaced.prNumber} --auto\` again if it should still merge.`;
+      };
       try {
       if (repoBound) {
         let currentBranch: string | null;
@@ -1249,6 +1274,7 @@ export async function registerGitHubRoutes(
           auto: request.body?.auto,
           remoteUrl,
           repoBound,
+          backgroundWork: () => deps.runnerRegistry.get(request.params.id)?.backgroundWorkDescriptions ?? [],
           ...(localHead ? { localHead } : {}),
           ...(deps.prStatusPoller && session.remoteUrl && mergeRepoKey
             ? {
@@ -1278,7 +1304,10 @@ export async function registerGitHubRoutes(
                   return `Not merged — PR #${num} is no longer the pull request ShipIt opened for `
                     + "this session. Nothing was merged.";
                 }
-                if (!claimDeps.claims.claim({
+                // Held until the request resolves: the turn can end before GitHub answers.
+                settlementHeld = claimDeps.claims.beginSettlement(request.params.id);
+                const prior = claimDeps.claims.get(request.params.id);
+                if (!settlementHeld || !claimDeps.claims.claim({
                   sessionId: request.params.id,
                   repoId: claimRepoId,
                   prNumber: num,
@@ -1289,6 +1318,7 @@ export async function registerGitHubRoutes(
                     + "ShipIt will not start a second one over it. It resolves that attempt at the end "
                     + "of the turn; try again after that.";
                 }
+                if (prior?.state === "pending" && prior.origin === "auto") displaced.claim = prior;
                 return null;
               },
               onArm: (expectedSha: string) => {
@@ -1317,13 +1347,20 @@ export async function registerGitHubRoutes(
                 return null;
               },
               onMerged: async (expectedSha: string) => {
-                const claim = claimDeps.claims.get(request.params.id);
-                if (claim?.expectedSha !== expectedSha) return "settled";
-                claimDeps.claims.markSettling(request.params.id, expectedSha);
-                const outcome = await settleAgentMerge(
-                  claimDeps, { ...claim, state: "settling" }, { witnessed: true, turn },
-                );
-                return outcome.result === "settled" ? "settled" : "deferred";
+                // The merge is done: a recording that throws is retried, and is not a failed merge.
+                try {
+                  const claim = claimDeps.claims.get(request.params.id);
+                  if (claim?.expectedSha !== expectedSha) return "settled";
+                  claimDeps.claims.markSettling(request.params.id, expectedSha);
+                  const outcome = await settleAgentMerge(
+                    claimDeps, { ...claim, state: "settling" }, { witnessed: true, turn },
+                  );
+                  if (outcome.result === "settled" && outcome.ownSession) resetDue = true;
+                  return outcome.result === "settled" ? "settled" : "deferred";
+                } catch (err) {
+                  console.error(`[agent-merge] recording the merge for ${request.params.id} failed:`, err);
+                  return "deferred";
+                }
               },
               onRefused: (expectedSha: string) => {
                 claimDeps.claims.releaseUnmerged(request.params.id, expectedSha);
@@ -1334,13 +1371,28 @@ export async function registerGitHubRoutes(
             }
             : {}),
         });
-        return result;
+        if (!result.success) return { ...result, message: withDisplaced(result.message) };
+        if (!resetDue || !result.success) return result;
+        const resetNote = await resetBranchAfterDirectMerge(
+          {
+            sessionManager,
+            createGitManager,
+            runnerRegistry: deps.runnerRegistry,
+            chatHistoryManager: deps.chatHistoryManager,
+            ...(deps.prStatusPoller ? { prStatusPoller: deps.prStatusPoller } : {}),
+            sseBroadcast: deps.sseBroadcast,
+          },
+          { sessionId: request.params.id, sessionDir: dir, turn },
+        );
+        return { ...result, message: `${result.message}. ${resetNote}` };
       } catch (err) {
         if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
+          reply.code(err.statusCode).send({ error: withDisplaced(err.message) });
           return;
         }
-        return { success: false, message: `Merge failed: ${getErrorMessage(err)}` };
+        return { success: false, message: withDisplaced(`Merge failed: ${getErrorMessage(err)}`) };
+      } finally {
+        if (settlementHeld) claimDeps?.claims.endSettlement(request.params.id);
       }
     },
   );
@@ -1407,6 +1459,45 @@ export async function registerGitHubRoutes(
       if (request.body.paused) deps.prStatusPoller?.withdrawAutoFix(request.params.id);
       deps.sseBroadcast("session_list", { sessions: sessionManager.list() });
       return { paused: request.body.paused };
+    },
+  );
+
+  // docs/338-pause-conflict-resolve-per-session. The resolution turn is never queued, so unlike
+  // the CI pause there is no waiting turn to withdraw; an attempt already under way finishes.
+  app.post<{ Params: { id: string }; Body: { paused: boolean } }>(
+    "/api/sessions/:id/pr/auto-resolve-pause",
+    async (request, reply) => {
+      const session = sessionManager.get(request.params.id);
+      if (!session) {
+        reply.code(404).send({ error: "Session not found" });
+        return;
+      }
+      if (typeof request.body?.paused !== "boolean") {
+        reply.code(400).send({ error: "\"paused\" field is required (boolean)" });
+        return;
+      }
+      sessionManager.setAutoResolveConflictsPaused(request.params.id, request.body.paused);
+      deps.sseBroadcast("session_list", { sessions: sessionManager.list() });
+      return { paused: request.body.paused };
+    },
+  );
+
+  // docs/295-compact-context-on-merge reqs 5, 16 — the composer control and the PR card menu both
+  // write here; the session's viewers get the new value on `session_details`.
+  app.post<{ Params: { id: string }; Body: { enabled: boolean } }>(
+    "/api/sessions/:id/pr/compact-after-merge",
+    async (request, reply) => {
+      const session = sessionManager.get(request.params.id);
+      if (!session) {
+        reply.code(404).send({ error: "Session not found" });
+        return;
+      }
+      if (typeof request.body?.enabled !== "boolean") {
+        reply.code(400).send({ error: "\"enabled\" field is required (boolean)" });
+        return;
+      }
+      sessionManager.setCompactAfterMergeOff(request.params.id, !request.body.enabled);
+      return { enabled: request.body.enabled };
     },
   );
 

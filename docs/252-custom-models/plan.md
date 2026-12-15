@@ -244,6 +244,109 @@ The same pricing page says the planned rise of Sonnet 5 to $3/$15 on
 2026-09-01 was cancelled and $2/$10 is its standard price, so Sonnet 5's
 rates are corrected to match Sonnet 5.5's, with the user's approval.
 
+**Catalogue maintenance (2026-10-12): Haiku 5.5.** The user asked for the new
+Haiku. Anthropic's [model page](https://platform.claude.com/docs/en/models/haiku-5-5/overview),
+read on this date, gives `claude-haiku-5-5` (released 2026-10-07), image input,
+a 1M context window and 128K output. Claude Code's own catalog gives efforts
+`low` to `max`. The price is tiered by prompt length: $0.10 input, $0.50
+output, $0.01 cache reads and $0.125 five-minute cache writes per million
+tokens up to 100K prompt tokens, and five times each rate above. The row
+first carried the lower tier only; it now carries both, priced per request
+([docs/329-tiered-model-pricing](../329-tiered-model-pricing/plan.md)). It uses Anthropic Messages under both Anthropic billing modes, directly
+after Haiku 4.5, which stays. Gateway availability is not inferred.
+
+Claude Code 2.1.284 runs the new ID through ShipIt's spawn (1M window, a
+completed tool call), but logs `unrecognized_model` and reports
+`costBasis: "unknown"`: a measured turn reported $0.132 where list rates give
+about $0.0036. So the CLI moves to 2.1.293 (published 2026-10-07), the first
+release that describes Haiku 5.5; on the same turn shape it reports
+`costBasis: "list"` and exactly the list-rate cost. The user approved its
+exact-version dependency-age exception on 2026-10-12; it expires on 2026-10-14.
+
+2.1.293 also points Claude Code's `haiku` alias at Haiku 5.5 on the
+first-party API, and the Haiku 4.5 row's id is that alias, so passing the row id
+would run Haiku 5.5 under a Haiku 4.5 label and price. `claudeModelArg` (turns)
+and session naming now pass a row's `apiId` (`claude-haiku-4-5`) when it has
+one, and `unshapeClaudeModelId` maps the echoed vendor id back to the row id. OpenCode
+posted the row id (`haiku`) too, since before this release; its model entries (provider and
+ChatGPT account) now set `id` to the `apiId` and stay keyed by the row id, which is what it
+reports back. The row id
+stays `haiku`: renaming it would strand every place a selection is stored
+(browser preference, roles, schedules, cached published lists), and none of
+them goes through retirement.
+
+Measured on 2.1.293 with `--permission-mode auto`: Haiku 5.5 starts in auto
+(guarded) mode and Haiku 4.5 falls back to default. So the guarded-mode gate
+refuses only Haiku before 5.5, only for the Claude harness (Grok has its own
+guarded mode), and it normalizes a saved id the same way as a reported one.
+
+**Catalogue maintenance (2026-11-09): Fable 5.2.** The user asked to add Fable
+5.2. Anthropic's [model page](https://platform.claude.com/docs/en/models/fable-5-2/overview)
+and [pricing](https://platform.claude.com/docs/en/about-claude/pricing), read on
+this date, give `claude-fable-5-2` (released 2026-11-09), image input, a 1M
+context window, 128K output, all five efforts `low` to `max`, and $8 input,
+$40 output, $0.20 cache reads and $10 five-minute cache writes per million
+tokens. The row is added after Fable 5.1, which stays, under both Anthropic
+billing modes. OpenRouter's and Vercel's live model lists carry
+`anthropic/claude-fable-5.2` at the same rates, so both gateways get a row too;
+its styles are carried over from the 5.1 row, not probed. OpenCode Zen's live
+`GET /zen/v1/models` began listing `claude-fable-5-2` the same day, at the same
+rates and efforts, so Zen gets an Anthropic Messages row; no keyed turn has run
+there. The user also asked for the latest
+Claude Code and approved an age exception: 2.1.321 (published 2026-11-09) is
+pinned with a regenerated lockfile and an exception expiring 2026-11-23. Its
+binary names `claude-fable-5-2`. No live model response has been verified.
+
+**Catalogue maintenance (2026-12-11): GPT-6.3 Astra.** The user asked for
+GPT-6.3 Astra and a Codex update if needed. OpenAI's
+[model page](https://developers.openai.com/api/docs/models/gpt-6.3-astra), read
+on this date (the release day), gives `gpt-6.3-astra`, image input, a
+1,050,000-token context window, efforts `low` to `max`, and $8 input, $0.40
+cached input, $10 cache writes (30 minutes) and $40 output per million tokens.
+Above 272,000 input tokens the long-context rates apply to the whole request:
+$16, $0.80, $20 and $60, carried as `longPrompt`
+([docs/329-tiered-model-pricing](../329-tiered-model-pricing/plan.md)). Chat
+Completions is listed, but the row uses Responses only, like every GPT-6 row.
+It is added under both OpenAI billing modes, directly after GPT-6.1 Sol, which
+stays the default because Astra access depends on the plan. The initial window
+is the published one: no Codex build carries a 6.3 Astra entry, so there is no
+Codex-assigned window to copy, and Codex telemetry replaces it once reported.
+Both OpenCode ChatGPT-route filters accept the ID.
+
+No Codex update is needed for the ID. Neither the pinned 0.172.0 nor the
+newest 0.177.1 (published that morning) has `gpt-6.3-astra` in its bundled
+model list. Both start an app-server thread with it, unauthenticated, just as
+they do for listed IDs. Codex reads its live model list from OpenAI after
+login, so whether that list sets a minimum client version for the model is
+not known. No authenticated turn has been run. OpenRouter, Vercel and OpenCode
+Zen list the model the same day; no gateway row is added.
+
+**Catalogue maintenance (2026-12-14): Opus 5.5 becomes the Anthropic default.**
+The user asked for Opus 5.5 as the default Anthropic model and for sensible
+defaults on the other services. Opus 5.5 now leads both Anthropic billing modes,
+so pickers, routing and the automatic reviewers take it; a pinned Opus 5 stays
+pinned. A Claude Code session on an Anthropic login with no saved model passes
+no `--model`, and Claude Code 2.1.331 then runs its own default, `opus`, which
+it resolves to `claude-opus-5-5` unless the organisation sets another. Every
+other mode already led with a sensible default and keeps it: GPT-6.1 Sol
+(GPT-6.3 Astra is the flagship but depends on the plan and costs four times as
+much), Grok 4.6, Gemini 4 Hydrogen on a Google account,
+GLM-5.3, V4.1 Flash, and Opus 5 on the gateways, which carry no Opus 5.5 row.
+Gemini 3.8 Flash stays first for a Gemini key: v0.8.0, the first release with
+an Antigravity CLI that runs Gemini 4, shipped 2026-12-11, and older installs
+read this same list.
+
+**Catalogue maintenance (2026-12-14): Opus 5.5 at the gateways.** As a
+follow-up, each gateway's own model list was read on this date: OpenRouter
+`GET /api/v1/models` and Vercel `GET /v1/models` list
+`anthropic/claude-opus-5.5`, and OpenCode Zen's `GET /zen/v1/models` lists
+`claude-opus-5-5` over Messages. All three charge Anthropic's rates ($4 input,
+$20 output, $0.20 cache read, $5 cache write; Vercel's regional rates are 10%
+higher and are not modelled). Each gets an Opus 5.5 row with efforts `low` to
+`max`, placed first, so it becomes that gateway's default; Opus 5 stays.
+Styles are carried over from the Opus 5 rows, not probed, and no keyed turn has
+been run.
+
 **The rows themselves are written out in [`catalogue.md`](./catalogue.md)**, including the
 types. So this phase is transcription for what the repo already settles, research for each 🔍
 marker. **Two** shape questions stay open on purpose, both from the survey and neither

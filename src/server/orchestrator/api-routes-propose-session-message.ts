@@ -4,10 +4,10 @@ import type { ApiDeps } from "./api-routes.js";
 import { emitChatCard, persistCardTransition } from "./chat-card-persistence.js";
 import type { SessionInfo, SessionMessageProposalCard } from "../shared/types.js";
 import { validateSessionMessageProposal } from "../shared/session-message-proposal-validation.js";
-import { deliverSessionMessage, ServiceError } from "./services/index.js";
+import { deliverSessionMessage, isChildResolved, ServiceError } from "./services/index.js";
 import { asQuotedData } from "./services/repo-session-outcome-notice.js";
 import { getErrorMessage } from "./validation.js";
-import type { SessionRunnerInterface } from "./session-runner.js";
+import type { SessionRunnerInterface, SessionRunnerRegistry } from "./session-runner.js";
 import type { SessionManager } from "./sessions.js";
 import { runnerForContainerCall } from "./restart-turn-reattach.js";
 
@@ -22,10 +22,17 @@ import { runnerForContainerCall } from "./restart-turn-reattach.js";
  * Nothing in this file relaxes `assertChildOfParent`.
  */
 
+interface TargetChecks {
+  sessionManager: SessionManager;
+  runnerRegistry: Pick<SessionRunnerRegistry, "get">;
+  isRepoTrusted: (remoteUrl: string) => boolean;
+  /** The user's click: a child the proposer could message by now is still theirs to send to. */
+  atDelivery: boolean;
+}
+
 /** Refuse at CALL time, so a bad address fails back to the agent (req 8). */
 function resolveTarget(
-  sessionManager: SessionManager,
-  isRepoTrusted: (remoteUrl: string) => boolean,
+  { sessionManager, runnerRegistry, isRepoTrusted, atDelivery }: TargetChecks,
   proposingSessionId: string,
   targetSessionId: string,
 ): { session: SessionInfo } | { error: string; code: number } {
@@ -47,12 +54,16 @@ function resolveTarget(
         "That is this session. A message to yourself is your own next turn, not a proposal.",
     };
   }
-  if (target.parentSessionId === proposingSessionId) {
+  // A resolved child refuses `shipit session message` (docs/233-child-session-report req 1),
+  // so the card is the parent's only way to reach it (req 9).
+  if (target.parentSessionId === proposingSessionId && !atDelivery
+    && !isChildResolved(sessionManager, runnerRegistry, target)) {
     return {
       code: 400,
       error:
         `${title} is a session you spawned, so you can already reach it directly: `
-        + `run \`shipit session message ${targetSessionId} -m "…"\`. `
+        + `run \`shipit session message ${targetSessionId} --body-file - <<'EOF'\`, `
+        + "with the text on the next lines and `EOF` alone on the last. "
         + "A proposal card is for a session you cannot address.",
     };
   }
@@ -64,7 +75,8 @@ function resolveTarget(
       code: 400,
       error:
         `${title} is the session that spawned you, so you can already reach it directly: `
-        + "run `shipit session report --body-file -`. "
+        + "run `shipit session report --body-file - <<'EOF'`, "
+        + "with the text on the next lines and `EOF` alone on the last. "
         + "A proposal card is for a session you cannot address.",
     };
   }
@@ -103,6 +115,15 @@ function resolveTarget(
   return { session: target };
 }
 
+function targetChecks(deps: ApiDeps, atDelivery: boolean): TargetChecks {
+  return {
+    sessionManager: deps.sessionManager,
+    runnerRegistry: deps.runnerRegistry,
+    isRepoTrusted: (url) => deps.repoStore.isTrusted(url),
+    atDelivery,
+  };
+}
+
 export async function registerProposeSessionMessageRoutes(
   app: FastifyInstance,
   deps: ApiDeps,
@@ -128,8 +149,7 @@ export async function registerProposeSessionMessageRoutes(
       }
 
       const resolved = resolveTarget(
-        deps.sessionManager,
-        (url) => deps.repoStore.isTrusted(url),
+        targetChecks(deps, false),
         sessionId,
         validated.sessionId,
       );
@@ -238,8 +258,7 @@ export async function registerProposeSessionMessageRoutes(
 
         // Re-resolved: the target may have been archived since the card was written.
         const resolved = resolveTarget(
-          deps.sessionManager,
-          (url) => deps.repoStore.isTrusted(url),
+          targetChecks(deps, true),
           sessionId,
           card.targetSessionId,
         );
@@ -248,26 +267,22 @@ export async function registerProposeSessionMessageRoutes(
         }
 
         const proposer = deps.sessionManager.get(sessionId);
+        if (!deps.sessionInbox) {
+          throw new ServiceError(503, "Session messages are not available on this ShipIt instance.");
+        }
         const result = await deliverSessionMessage(
-          deps.sessionManager,
-          deps.runnerRegistry,
+          {
+            sessionInbox: deps.sessionInbox,
+            runnerRegistry: deps.runnerRegistry,
+            chatHistoryManager: deps.chatHistoryManager,
+          },
           resolved.session,
           card.message,
-          {
-            sessionId,
-            sessionTitle: proposer?.title ?? "Another session",
-            relation: "proposed",
-          },
-          deps.defaultAgentId,
-          deps.credentialsDir,
-          deps.credentialStore,
-          deps.providerAccountManager,
-          deps.containerManager,
+          { sessionId, sessionTitle: proposer?.title ?? "Another session", relation: "proposed" },
         );
-        // The dispatch's own admission, not a guess from the runner's state: a
-        // steered message reaches a RUNNING target immediately, and an idle one
-        // under a merge hold is queued.
-        const queued = result.admitted === "queued";
+        // docs/328-session-message-inbox — the message is in the target's inbox either way;
+        // `queued` says that its agent learns of it later and not now.
+        const queued = result.enqueued;
         const deliveredAt = new Date().toISOString();
         delivered = { state: "delivered", deliveredAt, queued };
         patch(delivered);

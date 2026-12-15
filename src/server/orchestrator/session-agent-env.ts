@@ -1,11 +1,11 @@
-import { ensureManagedOpenCodeData } from "../shared/opencode-account.js";
+import { ensureOpenCodeAccountHome } from "../shared/opencode-account.js";
+import { isOpenCodeHarness } from "../shared/opencode-harness.js";
 import { perSessionCredentialsDir } from "./session-credentials-scaffold.js";
 import { revokeOpenCodeAccount } from "./openai-account-delivery.js";
 import type { ProviderRouteKind } from "../shared/types/domain-types/provider.js";
 import path from "node:path";
 import type { SessionRunnerInterface, SystemTurnDeps } from "./session-runner.js";
 import type { SessionManager } from "./sessions.js";
-import type { ChatHistoryManager } from "./chat-history.js";
 import type { CredentialStore } from "./credential-store.js";
 import type { ServiceManager } from "./service-manager.js";
 import type { AgentId, SessionInfo } from "../shared/types.js";
@@ -37,11 +37,10 @@ import {
   linkAgentHomeToCredentials,
 } from "./local-agent-credentials.js";
 import { provisionSessionSshFromGrant } from "./ssh-provision.js";
-import { clearConversationThread } from "./services/session-status.js";
 import { repoUrlToHash } from "./git-utils.js";
 import { agentHome, codexHome } from "../shared/agent-home.js";
 import type { ProviderAccountManager, ProviderRoute } from "./provider-account-manager.js";
-import { accountServiceForHarness, providerAccountCredentialRoot } from "./provider-account-manager.js";
+import { accountCredentialHarness, accountServiceForHarness, providerAccountCredentialRoot } from "./provider-account-manager.js";
 import { routeFromSelection } from "./provider-route-preflight.js";
 import {
   markCredentialRouteUsed,
@@ -60,7 +59,6 @@ import {
   nativeServiceForHarness,
 } from "../shared/catalogue/index.js";
 import { CREDENTIAL_ROUTE_ENV_PREFIX } from "../shared/types/domain-types/credential-route.js";
-import { armConversationReplay, replaySpillDirs } from "./services/replay.js";
 import { getErrorMessage } from "./validation.js";
 
 export const MCP_OAUTH_REFRESH_TIMEOUT_MS = 8_000;
@@ -108,9 +106,6 @@ export interface SessionAgentEnvDeps {
   sessionManager: SessionManager;
   providerAccountManager?: ProviderAccountManager;
   ensureAgentTokenFresh?: (agentId: AgentId, accountId?: string) => Promise<boolean>;
-  chatHistoryManager?: Pick<ChatHistoryManager, "load" | "replaceInProgress" | "append">;
-  /** Optional: without it a discarded conversation still marks the card stale, unannounced. */
-  sseBroadcast?: (event: string, data: unknown) => void;
 }
 
 type PrepareAgentEnvOpts = NonNullable<Parameters<
@@ -122,8 +117,8 @@ type PrepareAgentEnvOpts = NonNullable<Parameters<
  *
  * Both wiring sites — `runner-registry-factory.ts` for dispatched turns and
  * `ws-handlers/agent-execution.ts` for interactive ones — rebuilt this object, and they
- * drifted: `ownUserText` was added to one and silently dropped by the other, so the fix
- * reached only half the turns. Add per-turn options here, not at a call site.
+ * drifted: an option added to one was silently dropped by the other, so the fix reached
+ * only half the turns. Add per-turn options here, not at a call site.
  */
 export function agentEnvTurnArgs(envOpts: PrepareAgentEnvOpts | undefined): {
   reusingResidentAgent?: boolean;
@@ -131,7 +126,6 @@ export function agentEnvTurnArgs(envOpts: PrepareAgentEnvOpts | undefined): {
   residentRoute?: { kind: ProviderRouteKind; id: string };
   previousRouteId?: string;
   requireResidentRoute?: boolean;
-  ownUserText?: string;
 } {
   return {
     ...(envOpts?.reusingResidentAgent ? { reusingResidentAgent: true } : {}),
@@ -139,33 +133,7 @@ export function agentEnvTurnArgs(envOpts: PrepareAgentEnvOpts | undefined): {
     ...(envOpts?.residentRoute ? { residentRoute: envOpts.residentRoute } : {}),
     ...(envOpts?.previousRouteId ? { previousRouteId: envOpts.previousRouteId } : {}),
     ...(envOpts?.requireResidentRoute ? { requireResidentRoute: true } : {}),
-    ...(envOpts?.ownUserText !== undefined ? { ownUserText: envOpts.ownUserText } : {}),
   };
-}
-
-// Run-parameter construction consumes this replay in the same turn; a retry re-arms it.
-function armReplayForClearedThread(
-  deps: SessionAgentEnvDeps,
-  sessionId: string,
-  opts: { ownUserText?: string; workspaceDir?: string },
-): void {
-  try {
-    // Only reached from the container path, where scratch is mounted at /persist.
-    const spill = opts.workspaceDir
-      ? { spill: replaySpillDirs(path.dirname(opts.workspaceDir), { containerized: true }) }
-      : {};
-    // No `requireReply` here: an earlier unanswered user message is real history, and
-    // dropping this turn's own row is what keeps the agent from reading it twice.
-    if (!armConversationReplay(deps, sessionId, {
-      ...(opts.ownUserText !== undefined ? { dropTrailingUserText: opts.ownUserText } : {}),
-      ...spill,
-    })) return;
-    console.log(
-      `[credentials] armed visible-history replay for ${sessionId} — the new agent conversation continues the transcript instead of starting empty`,
-    );
-  } catch (err) {
-    console.warn("[credentials] failed to arm conversation replay:", getErrorMessage(err));
-  }
 }
 
 // Worker pushes replace the tracked set, so include Compose and account values together.
@@ -238,14 +206,14 @@ export function refreshAgentEnvForAllSessions(
 
 export interface PrepareSessionAgentEnvironmentResult {
   turnRoute?: ProviderRoute;
-  // Undefined preserves the captured resume ID; null clears it; a string replaces it.
-  overrideAgentSessionId?: string | null;
 }
+
+type TurnRouteDeps = Pick<SessionAgentEnvDeps, "credentialsDir" | "credentialStore" | "providerAccountManager">;
 
 function selectTurnRoute(
   agentId: AgentId,
   session: SessionInfo,
-  deps: SessionAgentEnvDeps,
+  deps: TurnRouteDeps,
   opts: {
     excludeRouteIds?: readonly string[] | undefined;
     residentRoute?: { kind: ProviderRouteKind; id: string } | undefined;
@@ -285,6 +253,29 @@ function selectTurnRoute(
   return routeFromSelection(agentId, selection, blockedSubjectFor(agentId, session));
 }
 
+/**
+ * docs/333-idle-compaction — the route a turn's preparation would select now, without preparing
+ * anything. Null when no route can run a turn.
+ */
+export function nextTurnRouteId(
+  agentId: AgentId,
+  session: SessionInfo,
+  deps: TurnRouteDeps,
+  runner: Pick<SessionRunnerInterface, "residentRoute"> | undefined,
+  previousRouteId: string | undefined,
+): string | null {
+  // Not `requireResidentRoute`: a dispatch first retires a resident whose route this
+  // selection would leave (`residentRouteNeedsRelease`), so the selection is the answer.
+  try {
+    return selectTurnRoute(agentId, session, deps, {
+      residentRoute: runner?.residentRoute,
+      previousRouteId,
+    })?.id ?? null;
+  } catch {
+    return null;
+  }
+}
+
 function blockedSubjectFor(agentId: AgentId, session: SessionInfo): string | undefined {
   const serviceId = session.serviceId;
   if (!serviceId) return undefined;
@@ -318,11 +309,6 @@ export async function prepareSessionAgentEnvironment(
     requireResidentRoute?: boolean;
     // Subtree repair removes files a live CLI can reread; defer repair until a fresh spawn.
     reusingResidentAgent?: boolean;
-    /**
-     * The message this turn is about to submit. Its row is already in chat history, so a
-     * replay armed here would end with the text that immediately follows it as the prompt.
-     */
-    ownUserText?: string;
   },
 ): Promise<PrepareSessionAgentEnvironmentResult> {
   const { sessionId, agentId, deps } = args;
@@ -361,15 +347,32 @@ export async function prepareSessionAgentEnvironment(
       })
     : undefined;
 
+  const routeServiceId = selectedRoute?.kind === "account"
+    ? deps.credentialStore.getCredentialRoute(selectedRoute.id)?.serviceId
+    : undefined;
+  // The files an account route places in the session belong to this harness.
+  const credentialAgentId = selectedRoute?.kind === "account" ? accountCredentialHarness(agentId, routeServiceId) : agentId;
+
   // Refresh the source account before creating its cross-harness projection.
-  // eslint-disable-next-line no-restricted-syntax -- OpenCode needs an access-only ChatGPT projection in a private XDG home.
-  if (isTurn && agentId === "opencode") {
-    if (isLocalRuntime()) ensureManagedOpenCodeData(perSessionCredentialsDir(deps.credentialsDir, sessionId), agentHome());
-    if (selectedRoute?.kind === "account") {
+  // OpenCode needs an access-only ChatGPT projection in a private XDG home.
+  if (isTurn && isOpenCodeHarness(agentId)) {
+    if (isLocalRuntime()) ensureOpenCodeAccountHome(perSessionCredentialsDir(deps.credentialsDir, sessionId), agentId, agentHome());
+    if (selectedRoute?.kind === "account" && credentialAgentId !== agentId) {
+      // docs/340 — the turn's `claude` CLI reads Claude's own files; no ChatGPT credential may ride along.
+      revokeOpenCodeAccount(perSessionCredentialsDir(deps.credentialsDir, sessionId), undefined, agentId);
+      // Containers copy the files below. Local mode has no write-back, so `claude` runs on the
+      // account's own files, as a local Claude Code turn does.
+      if (isLocalRuntime()) {
+        linkAgentHomeToCredentials({
+          credentialsDir: deps.credentialsDir, agentId: credentialAgentId, accountId: selectedRoute.id,
+          home: perSessionCredentialsDir(deps.credentialsDir, sessionId),
+        });
+      }
+    } else if (selectedRoute?.kind === "account") {
       if (deps.ensureAgentTokenFresh && !await deps.ensureAgentTokenFresh("codex", selectedRoute.id)) throw new Error("ChatGPT account renewal failed. Reconnect the OpenAI account.");
       ensureSessionAccountCredentials(deps.credentialsDir, sessionId, agentId, selectedRoute.id);
     } else {
-      revokeOpenCodeAccount(perSessionCredentialsDir(deps.credentialsDir, sessionId));
+      revokeOpenCodeAccount(perSessionCredentialsDir(deps.credentialsDir, sessionId), undefined, agentId);
     }
   }
 
@@ -388,7 +391,7 @@ export async function prepareSessionAgentEnvironment(
   }
 
   if (selectedRoute?.kind === "account" && deps.providerAccountManager) {
-    deps.providerAccountManager.markAccountUsed(accountServiceForHarness(agentId), selectedRoute.id);
+    deps.providerAccountManager.markAccountUsed(routeServiceId ?? accountServiceForHarness(agentId), selectedRoute.id);
   }
   markCredentialRouteUsed(deps.credentialStore, selectedRoute);
 
@@ -402,7 +405,7 @@ export async function prepareSessionAgentEnvironment(
     // Identity checks must throw on failure; the old files may belong to another account.
     if (selectedRoute?.kind === "account") {
       const outcome = ensureSessionAccountCredentials(
-        deps.credentialsDir, sessionId, agentId, selectedRoute.id,
+        deps.credentialsDir, sessionId, credentialAgentId, selectedRoute.id,
       );
       if (outcome !== "match") {
         console.log(
@@ -445,8 +448,8 @@ export async function prepareSessionAgentEnvironment(
   }
 
   // Local fallback HOME is shared; other sessions may have changed its links.
-  // eslint-disable-next-line no-restricted-syntax -- OpenCode needs an access-only ChatGPT projection in a private XDG home.
-  if (isLocalRuntime() && isTurn && agentId !== "opencode") {
+  // OpenCode needs an access-only ChatGPT projection in a private XDG home.
+  if (isLocalRuntime() && isTurn && !isOpenCodeHarness(agentId)) {
     const accountId = selectedRoute?.kind === "account" ? selectedRoute.id : undefined;
     try {
       const outcomes = selectedRoute?.kind === "reserved"
@@ -514,48 +517,20 @@ export async function prepareSessionAgentEnvironment(
     const ensureFresh = deps.ensureAgentTokenFresh;
     await withFailOpenTimeout(
       "token-fresh",
-      () => ensureFresh(agentId, accountId),
+      () => ensureFresh(credentialAgentId, accountId),
       ENSURE_TOKEN_FRESH_TIMEOUT_MS,
     );
   }
 
-  let overrideAgentSessionId: string | null | undefined;
   // Warm-ups have no route and must not copy the flat token over an account's subtree.
   if (isTurn && runner instanceof ContainerSessionRunner) {
     try {
-      // Update both the row and the caller's already-captured resume ID.
-      const onRecover = (recoveredOrClear: string | null): void => {
-        const current = deps.sessionManager.get(sessionId)?.agentSessionId;
-        if (recoveredOrClear === null) {
-          overrideAgentSessionId = null;
-          if (current) {
-            console.log(`[credentials] clearing agent_session_id for ${sessionId} (was ${current}; no resumable conversation found on disk)`);
-            clearConversationThread(deps, sessionId);
-            armReplayForClearedThread(deps, sessionId, {
-              ...(args.ownUserText !== undefined ? { ownUserText: args.ownUserText } : {}),
-              ...(session.workspaceDir ? { workspaceDir: session.workspaceDir } : {}),
-            });
-          }
-          return;
-        }
-        overrideAgentSessionId = recoveredOrClear;
-        if (current === recoveredOrClear) return;
-        const wasNote = current ? ` (was ${current})` : "";
-        console.log(`[credentials] recovered agent_session_id for ${sessionId}: ${recoveredOrClear}${wasNote}`);
-        deps.sessionManager.setAgentSessionId(sessionId, recoveredOrClear);
-      };
-      const currentAgentSessionId = session.agentSessionId ?? null;
+      // The CLI owns its conversations: nothing here reads them or touches the stored resume id.
       const syncOpts = { repairLeakedSubtrees: !args.reusingResidentAgent };
       if (selectedRoute?.kind === "account") {
-        syncProviderAccountTokenIn(
-          deps.credentialsDir, sessionId, agentId, selectedRoute.id,
-          onRecover, currentAgentSessionId, syncOpts,
-        );
+        syncProviderAccountTokenIn(deps.credentialsDir, sessionId, credentialAgentId, selectedRoute.id, syncOpts);
       } else if (selectedRoute?.id !== "claude-env-oauth") {
-        syncAgentTokenIn(
-          deps.credentialsDir, sessionId, agentId,
-          onRecover, currentAgentSessionId, syncOpts,
-        );
+        syncAgentTokenIn(deps.credentialsDir, sessionId, agentId, syncOpts);
       }
     } catch (err) {
       console.warn("[credentials] token sync-in failed:", getErrorMessage(err));
@@ -566,7 +541,7 @@ export async function prepareSessionAgentEnvironment(
   if (runner instanceof ContainerSessionRunner && args.enforceAccountRouting) {
     if (selectedRoute?.kind === "account") {
       startTokenWriteBackWatch({
-        credentialsDir: deps.credentialsDir, sessionId, agentId,
+        credentialsDir: deps.credentialsDir, sessionId, agentId: credentialAgentId,
         accountId: selectedRoute.id, runner,
       });
     } else if (selectedRoute?.id !== "claude-env-oauth") {
@@ -596,10 +571,7 @@ export async function prepareSessionAgentEnvironment(
     );
   }
 
-  return {
-    ...(selectedRoute ? { turnRoute: selectedRoute } : {}),
-    ...(overrideAgentSessionId !== undefined ? { overrideAgentSessionId } : {}),
-  };
+  return selectedRoute ? { turnRoute: selectedRoute } : {};
 }
 
 // After a 401, bypass expiry ordering: a later expiry does not prove a token is still valid.
@@ -609,9 +581,13 @@ export function repushSessionAgentToken(
 ): void {
   if (!(runner instanceof ContainerSessionRunner)) return;
   try {
-    const marked = readSessionAccountMarker(args.deps.credentialsDir, args.sessionId)[args.agentId];
+    const markers = readSessionAccountMarker(args.deps.credentialsDir, args.sessionId);
+    const residentId = runner.residentRoute?.kind === "account" ? runner.residentRoute.id : undefined;
+    // docs/340 — an OpenCode turn on a Claude account holds Claude's files under Claude's marker.
+    const claudeHeld = isOpenCodeHarness(args.agentId) && residentId !== undefined && markers.claude === residentId;
+    const marked = claudeHeld ? markers.claude : markers[args.agentId];
     if (marked) {
-      repushProviderAccountToken(args.deps.credentialsDir, args.sessionId, args.agentId, marked);
+      repushProviderAccountToken(args.deps.credentialsDir, args.sessionId, claudeHeld ? "claude" : args.agentId, marked);
     } else if (runner.residentRoute?.id !== "claude-env-oauth") {
       repushAgentToken(args.deps.credentialsDir, args.sessionId, args.agentId);
     }
@@ -643,15 +619,16 @@ export function finalizeSessionAgentEnvironment(
       : undefined);
   try {
     if (route?.providerRouteKind === "account" && route.providerRouteId) {
+      const serviceId = args.deps.credentialStore.getCredentialRoute(route.providerRouteId)?.serviceId;
       syncProviderAccountTokenBack(
         args.deps.credentialsDir,
         args.sessionId,
-        args.agentId,
+        accountCredentialHarness(args.agentId, serviceId),
         route.providerRouteId,
         { sessionOwnRoute: true },
       );
     } else if (route?.providerRouteId !== "claude-env-oauth") {
-      syncAgentTokenBack(args.deps.credentialsDir, args.sessionId, args.agentId, { sessionOwnRoute: true });
+      syncAgentTokenBack(args.deps.credentialsDir, args.sessionId, args.agentId);
     }
   } catch (err) {
     console.warn("[credentials] token sync-back failed:", getErrorMessage(err));

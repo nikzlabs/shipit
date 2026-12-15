@@ -13,7 +13,7 @@ import {
   type SessionNameResult,
 } from "../session-namer.js";
 import type { ProviderAccountManager } from "../provider-account-manager.js";
-import { accountServiceForHarness, providerAccountCredentialRoot } from "../provider-account-manager.js";
+import { accountCredentialHarness, accountServiceForHarness, providerAccountCredentialRoot } from "../provider-account-manager.js";
 import { getErrorMessage } from "../validation.js";
 import { isTitleLockedAgainst } from "./session-title.js";
 import { nativeServiceForHarness, selectionExists } from "../../shared/catalogue/index.js";
@@ -21,6 +21,7 @@ import type { BillingMode } from "../../shared/catalogue/index.js";
 import { resolveNonTurnModel, unavailableFrom, type NonTurnDirectTarget } from "../non-turn-model.js";
 import {
   emitNonTurnFailure,
+  oneRequest,
   recordNonTurnUsage,
   runNonTurnDirect,
   type NonTurnFailurePersister,
@@ -177,7 +178,12 @@ function scheduleSessionNaming(deps: ScheduleSessionNamingDeps, opts: ScheduleSe
   // A missing pinned model stops naming; no eligible selection allows the legacy CLI fallback.
   const pinUnavailable = resolution !== undefined && !resolution.ok
     && resolution.reason === "pin_unavailable";
-  const namingHarness = target?.harnessId ?? agentId;
+  // docs/340 — the namer drives OpenCode on ChatGPT only. On a Claude account the same model
+  // names on Claude Code, whose namer runs in a private copy of the login.
+  const namingHarness = target
+    ? (target.route?.kind === "account" ? accountCredentialHarness(target.harnessId, target.selection.serviceId) : target.harnessId)
+    : agentId;
+  const namingOnOwnHarness = !target || namingHarness === target.harnessId;
 
   const namingRoute = directTarget
     ? null
@@ -187,6 +193,13 @@ function scheduleSessionNaming(deps: ScheduleSessionNamingDeps, opts: ScheduleSe
   const namingAccountId = namingRoute?.kind === "account" ? namingRoute.id : undefined;
   const namingCredentialRoot = namingAccountId && credentialsDir
     ? providerAccountCredentialRoot(credentialsDir, namingHarness, namingAccountId)
+    : undefined;
+  // A CLI in the account root can rotate or blank the account's only copy (docs/153).
+  const copyRunner = namingHarness === "claude" && namingAccountId && namingCredentialRoot
+    ? providerAccountManager?.claudeCredentialCopyRunner() ?? null
+    : null;
+  const inCredentialCopy = copyRunner && namingAccountId
+    ? <T>(run: (home: string) => Promise<T>): Promise<T> => copyRunner(namingAccountId, run)
     : undefined;
 
   // Persist failures: background naming can finish after the user switches sessions.
@@ -278,9 +291,10 @@ function scheduleSessionNaming(deps: ScheduleSessionNamingDeps, opts: ScheduleSe
     const result = await generateSessionName(userText, {
       harnessId: namingHarness,
       ...(target?.selection.modelId ? { model: target.selection.modelId } : {}),
-      ...(target?.serviceRouting ? { serviceRouting: target.serviceRouting } : {}),
+      ...(target?.serviceRouting && namingOnOwnHarness ? { serviceRouting: target.serviceRouting } : {}),
       ...(target?.credentialSecret ? { credentialSecret: target.credentialSecret } : {}),
       ...(namingCredentialRoot ? { credentialRoot: namingCredentialRoot } : {}),
+      ...(inCredentialCopy ? { inCredentialCopy } : {}),
     });
     // Count usage even when title parsing fails or the legacy fallback has no target.
     if (result.usage) {
@@ -291,7 +305,8 @@ function scheduleSessionNaming(deps: ScheduleSessionNamingDeps, opts: ScheduleSe
           harnessId: namingHarness,
           ...(target ? { target } : {}),
           purpose: "session-naming",
-          telemetry: result.usage,
+          // Naming is one tool-less request, so its totals are that request.
+          telemetry: { ...result.usage, requests: oneRequest(result.usage) },
         },
       );
     }

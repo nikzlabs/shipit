@@ -140,7 +140,15 @@ const HMR_WS_PATCH = `<script>(function(){` +
     `window.addEventListener("popstate",rp);` +
     `window.addEventListener("hashchange",rp);` +
     // Direct Navigation API calls bypass the History wrappers.
-    `if(nav)nav.addEventListener("currententrychange",rp)` +
+    `if(nav)nav.addEventListener("currententrychange",rp);` +
+    // Focus arriving with no gesture in this frame was taken by page script;
+    // the parent hands it back so the user's typing stays in ShipIt.
+    `var g=0;var mark=function(){g=Date.now()};` +
+    `["pointerdown","pointerup","mousedown","touchstart","touchend","keydown"].forEach(function(t){` +
+      `window.addEventListener(t,mark,true)});` +
+    `window.addEventListener("blur",function(){g=0});` +
+    `window.addEventListener("focus",function(){if(Date.now()-g<500)return;` +
+      `try{window.parent.postMessage({source:"shipit-preview",type:"focus_taken"},"*")}catch(e7){}})` +
   `}` +
   `})()</script>`;
 
@@ -181,14 +189,18 @@ const INJECTED_SCRIPT_HASHES = [
 export function allowPreviewBootstrapInCsp(csp: string): string {
   return csp.split(",").map((policy) => {
     const directives = policy.split(";").map((part) => part.trim()).filter(Boolean);
-    const index = directives.findIndex((part) => part === "script-src" || part.startsWith("script-src "));
-    if (index === -1) {
-      directives.push(`script-src ${INJECTED_SCRIPT_HASHES.join(" ")}`);
-    } else {
+    const find = (name: string) => directives.findIndex((part) => part.split(/\s+/)[0].toLowerCase() === name);
+    const allow = (index: number) => {
       const tokens = directives[index].split(/\s+/).filter((token) => token !== "'none'");
       for (const hash of INJECTED_SCRIPT_HASHES) if (!tokens.includes(hash)) tokens.push(hash);
       directives[index] = tokens.join(" ");
-    }
+    };
+    const scriptSrc = find("script-src");
+    if (scriptSrc === -1) directives.push(`script-src ${INJECTED_SCRIPT_HASHES.join(" ")}`);
+    else allow(scriptSrc);
+    // An explicit script-src-elem, not script-src, governs inline <script> elements.
+    const scriptSrcElem = find("script-src-elem");
+    if (scriptSrcElem !== -1) allow(scriptSrcElem);
     return directives.join("; ");
   }).join(", ");
 }

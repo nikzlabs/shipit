@@ -56,7 +56,7 @@ export function OAuthProviderCards({
           const serverStatus: McpServerStatusEntry | undefined = managedServer
             ? statuses[managedServer.name]
             : undefined;
-          const authExpired = connected && isAuthRequired(serverStatus);
+          const authExpired = connected && (isAuthRequired(serverStatus) || provider.status.needsReconnect === true);
           return (
             <li
               key={provider.id}

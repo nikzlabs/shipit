@@ -1,3 +1,5 @@
+import { CONTAINER_WORKSPACE_DIR } from "../../server/shared/fs-constants.js";
+
 /**
  * Repo file-link detection for markdown surfaces (chat, docs, PR bodies).
  *
@@ -19,6 +21,27 @@ export interface RepoFileLink {
   path: string;
 
   line?: number;
+}
+
+const WORKSPACE_PREFIX = `${CONTAINER_WORKSPACE_DIR}/`;
+
+/**
+ * Resolves a link path written inside a markdown file against that file's
+ * folder, as GitHub does: `b.md`, `./b.md` and `../b.md` are relative to the
+ * document, while a path starting with `/` stays relative to the repo root.
+ * A relative document path is read from the workspace, as `present` does.
+ */
+export function resolveDocumentRelativePath(linkPath: string, documentPath: string): string {
+  if (linkPath.startsWith("/")) return linkPath;
+  const base = documentPath.startsWith("/") ? documentPath : `${WORKSPACE_PREFIX}${documentPath}`;
+  const segments: string[] = [];
+  for (const segment of [...base.split("/").slice(0, -1), ...linkPath.split("/")]) {
+    if (segment === "" || segment === ".") continue;
+    if (segment === "..") segments.pop();
+    else segments.push(segment);
+  }
+  const resolved = `/${segments.join("/")}`;
+  return resolved.startsWith(WORKSPACE_PREFIX) ? resolved.slice(WORKSPACE_PREFIX.length) : resolved;
 }
 
 const SCHEME_AUTHORITY = /^[a-z][a-z0-9+.-]*:\/\//i;

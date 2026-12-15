@@ -85,7 +85,7 @@ export function useFileReviewControls({
   const history = useFileReviewStore((s) =>
     key ? s.historyByKey[key] ?? EMPTY_HISTORY : EMPTY_HISTORY,
   );
-  const composing = useFileReviewStore((s) => (key ? s.composingByKey[key] ?? false : false));
+  const composing = useFileReviewStore((s) => (key ? (s.composingByKey[key]?.length ?? 0) > 0 : false));
   const load = useFileReviewStore((s) => s.load);
   const sendDraft = useFileReviewStore((s) => s.sendDraft);
   const discardEmptyDraft = useFileReviewStore((s) => s.discardEmptyDraft);

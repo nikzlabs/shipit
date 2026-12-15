@@ -40,6 +40,8 @@ export function buildTurnMessages(
     images: s.images,
     files: s.files,
     uploadPaths: s.uploadPaths,
+    // The bubble's id, so a reload or a replayed steer event finds this row (planning#691).
+    ...(s.clientRequestId !== undefined ? { clientRequestId: s.clientRequestId } : {}),
     ...flag,
   });
 
@@ -66,6 +68,7 @@ export function buildTurnMessages(
       toolUse: g.toolUse.length > 0 ? g.toolUse : undefined,
       toolResults: g.toolResults?.length ? g.toolResults : undefined,
       subagentEvents: g.subagentEvents?.length ? g.subagentEvents : undefined,
+      ...(g.agentMessageId !== undefined ? { agentMessageId: g.agentMessageId } : {}),
       ...flag,
     });
   }
@@ -141,6 +144,28 @@ export function persistTurnInProgress(
   chatHistoryManager.replaceInProgress(sessionId, messages);
   // Mark the written snapshot, not live groups that can keep accumulating content.
   if (runner.committedBodyIds) markMessagesCommitted(runner.committedBodyIds, messages);
+}
+
+/**
+ * The cards, notices and error rows among a turn's saved in-progress rows, anchored as
+ * `buildTurnMessages` wrote them. A turn adopted after a restart rebuilds its agent rows
+ * from the worker's replay, which holds none of these, so its next row rebuild would
+ * delete them. Steers are left out: one restored without its delivery ack is re-queued.
+ */
+export function recordedCardsFromRows(rows: PersistedMessage[]): RecordedChatCard[] {
+  const cards: RecordedChatCard[] = [];
+  let groups = 0;
+  for (const row of rows) {
+    if (row.role !== "assistant") continue;
+    const agentRow = !row.notice && !row.isError && (!!row.text || (row.toolUse?.length ?? 0) > 0);
+    if (agentRow) {
+      groups++;
+      continue;
+    }
+    const { inProgress: _inProgress, ...message } = row;
+    cards.push({ afterGroupIndex: groups, message });
+  }
+  return cards;
 }
 
 export function recordChatCard(

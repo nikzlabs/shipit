@@ -42,6 +42,10 @@ export interface SubAgentConsultCard {
   outputMarkdown?: string;
   /** Serve-only preview flag; persisted output remains complete. */
   outputTruncated?: true;
+  /** What the sub-agent was sent, role instructions included; absent on cards that predate it. */
+  prompt?: string;
+  /** Serve-only: the wire copy left the prompt out, so the dialog fetches it. */
+  promptTruncated?: true;
   createdAt: string;
   /** Present only if ShipIt attempted a result wake; absence does not mean delivery failed. */
   wakeDelivery?: {
@@ -315,6 +319,12 @@ export interface RepoSessionProposalCard {
   createdAt: string;
   /** Absent until the user clicks. */
   state?: "starting" | "started" | "failed" | "declined";
+  /**
+   * The session a start allocated, recorded before its prompt is sent. It is what lets a
+   * later click find a session whose start never reported back, instead of making a second.
+   * It can name a session that is gone; `startedSessionId` replaces it once the start is recorded.
+   */
+  pendingSessionId?: string;
   startedSessionId?: string;
   startedAt?: string;
   declinedAt?: string;

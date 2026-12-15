@@ -256,6 +256,39 @@ describe("ClaudeProcess", () => {
       expect(events).toEqual([]);
     });
 
+    // docs/342-transient-provider-retry — the 2026-11-13 incident: the turn sees the error.
+    it("passes a Cloudflare 403 block page through as an error, not as auth_required", () => {
+      const mockProc = createMockChildProcess();
+      mockChildSpawn.mockReturnValue(mockProc as any);
+
+      const claude = new ClaudeProcess();
+      const events: { type: string }[] = [];
+      let authRequiredCount = 0;
+      claude.on("event", (e) => events.push(e));
+      claude.on("auth_required", () => { authRequiredCount += 1; });
+
+      claude.run({ prompt: "test" });
+      const text = "Failed to authenticate. API Error: 403 Attention Required! | Cloudflare";
+      mockProc.simulateData(
+        `${JSON.stringify({
+          type: "assistant",
+          message: { content: [{ type: "text", text }] },
+          error: "authentication_failed",
+          is_api_error_message: true,
+        })}\n${JSON.stringify({
+          type: "result",
+          subtype: "success",
+          is_error: true,
+          terminal_reason: "api_error",
+          session_id: "abc",
+          result: text,
+        })}\n`,
+      );
+
+      expect(authRequiredCount).toBe(0);
+      expect(events.map((e) => e.type)).toEqual(["assistant", "result"]);
+    });
+
     it("raises auth_required again on a later turn of a resident streaming process", () => {
       const mockProc = createMockChildProcess();
       mockChildSpawn.mockReturnValue(mockProc as any);
@@ -375,10 +408,20 @@ describe("ClaudeProcess", () => {
       const mockProc = createMockChildProcess();
       mockChildSpawn.mockReturnValue(mockProc as any);
 
+      new ClaudeProcess().run({ prompt: "hi", model: "claude-haiku-4-5" });
+
+      const args = mockChildSpawn.mock.calls[0][1] as string[];
+      expect(args[args.indexOf("--model") + 1]).toBe("claude-haiku-4-5");
+    });
+
+    it("sends the Haiku 4.5 row's vendor id, never Claude Code's `haiku` alias", () => {
+      const mockProc = createMockChildProcess();
+      mockChildSpawn.mockReturnValue(mockProc as any);
+
       new ClaudeProcess().run({ prompt: "hi", model: "haiku" });
 
       const args = mockChildSpawn.mock.calls[0][1] as string[];
-      expect(args[args.indexOf("--model") + 1]).toBe("haiku");
+      expect(args[args.indexOf("--model") + 1]).toBe("claude-haiku-4-5");
     });
 
     it("writes no system-prompt file when there is no system prompt", () => {
@@ -456,6 +499,31 @@ describe("ClaudeProcess", () => {
         expect.arrayContaining(["--resume", "session-123"]),
         expect.any(Object),
       );
+    });
+
+    // docs/007 req 4 — verified on 2.1.300: a new conversation from that message, the stored one untouched.
+    it("forks the stored conversation at a rewind point", () => {
+      const mockProc = createMockChildProcess();
+      mockChildSpawn.mockReturnValue(mockProc as any);
+
+      new ClaudeProcess().run({ prompt: "hello", sessionId: "session-123", resumeAt: "msg-7" });
+
+      const args = mockChildSpawn.mock.calls[0][1] as string[];
+      const at = args.indexOf("--resume");
+      expect(args.slice(at, at + 5)).toEqual([
+        "--resume", "session-123", "--resume-session-at", "msg-7", "--fork-session",
+      ]);
+    });
+
+    it("forks nothing without a rewind point", () => {
+      const mockProc = createMockChildProcess();
+      mockChildSpawn.mockReturnValue(mockProc as any);
+
+      new ClaudeProcess().run({ prompt: "hello", sessionId: "session-123" });
+
+      const args = mockChildSpawn.mock.calls[0][1] as string[];
+      expect(args).not.toContain("--resume-session-at");
+      expect(args).not.toContain("--fork-session");
     });
 
     it("does not include --resume when no sessionId", () => {
@@ -619,6 +687,31 @@ describe("ClaudeProcess", () => {
       new ClaudeProcess().run({ prompt: "test" });
       expect((mockChildSpawn.mock.calls[0][2] as { env: Record<string, string> }).env
         .SHIPIT_SESSION_STATUS_CARD).toBeUndefined();
+    });
+
+    it("sets CLAUDE_CODE_DISABLE_AUTO_MEMORY when memory is turned off, in both spawn modes", () => {
+      const envOf = (i: number) => (mockChildSpawn.mock.calls[i][2] as { env: Record<string, string> }).env;
+      const prev = process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY;
+      delete process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY;
+      try {
+        mockChildSpawn.mockImplementation(() => createMockChildProcess() as any);
+        new ClaudeProcess().run({ prompt: "test", autoMemory: false });
+        new StreamingClaudeProcess().run({ prompt: "test", autoMemory: false });
+        new ClaudeProcess().run({ prompt: "test" });
+        new StreamingClaudeProcess().run({ prompt: "test" });
+        expect(envOf(0).CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe("1");
+        expect(envOf(1).CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe("1");
+        expect(envOf(2).CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBeUndefined();
+        expect(envOf(3).CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBeUndefined();
+
+        // A deployment's own opt-out is left alone while the setting is on.
+        process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY = "1";
+        new ClaudeProcess().run({ prompt: "test" });
+        expect(envOf(4).CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe("1");
+      } finally {
+        if (prev === undefined) delete process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY;
+        else process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY = prev;
+      }
     });
 
     it("planning#267 — sets SHIPIT_GUARD_DESTRUCTIVE_GIT=1 when guardDestructiveGit is true", () => {
@@ -827,6 +920,7 @@ describe("ClaudeProcess", () => {
       const args = mockChildSpawn.mock.calls[0][1] as string[];
       const tools = args[args.indexOf("--allowedTools") + 1];
       expect(tools.split(",")).toContain("mcp__shipit__present");
+      expect(tools.split(",")).toContain("mcp__shipit__unpresent");
     });
 
     it.each([
@@ -1357,6 +1451,19 @@ describe("StreamingClaudeProcess", () => {
     vi.useRealTimers();
   });
 
+  it("forks the stored conversation at a rewind point (docs/007 req 4)", () => {
+    const mockProc = createMockChildProcess();
+    mockChildSpawn.mockReturnValue(mockProc as any);
+
+    new StreamingClaudeProcess().run({ prompt: "first", sessionId: "session-123", resumeAt: "msg-7" });
+
+    const args = mockChildSpawn.mock.calls[0][1] as string[];
+    const at = args.indexOf("--resume");
+    expect(args.slice(at, at + 5)).toEqual([
+      "--resume", "session-123", "--resume-session-at", "msg-7", "--fork-session",
+    ]);
+  });
+
   describe("allowlist", () => {
     it.each([
       ["auto", undefined],
@@ -1838,6 +1945,60 @@ describe("StreamingClaudeProcess", () => {
         return parsed.request.mode;
       });
       expect(modes).toEqual(["auto", "default"]);
+    });
+  });
+
+  describe("setMcpServers (docs/327)", () => {
+    const servers = { verseshot: { command: "/usr/bin/node", args: ["/proxy.js", "http://verseshot:8787/mcp"] } };
+
+    function started() {
+      const mockProc = createMockChildProcess();
+      mockChildSpawn.mockReturnValue(mockProc as never);
+      const streaming = new StreamingClaudeProcess();
+      streaming.run({ prompt: "first" });
+      mockProc.stdinWrites.length = 0;
+      const answer = (response: Record<string, unknown>): void => {
+        const request = JSON.parse(mockProc.stdinWrites[0]) as { request_id: string };
+        const line = { type: "control_response", response: { request_id: request.request_id, ...response } };
+        mockProc.stdout.emit("data", Buffer.from(`${JSON.stringify(line)}\n`));
+      };
+      return { streaming, mockProc, answer };
+    }
+
+    it("writes an mcp_set_servers control_request, and confirms when the CLI holds the servers", async () => {
+      const { streaming, mockProc, answer } = started();
+
+      const confirmed = streaming.setMcpServers(servers);
+      expect(mockProc.stdinWrites).toHaveLength(1);
+      const parsed = JSON.parse(mockProc.stdinWrites[0]) as { type: string; request: unknown };
+      expect(parsed.type).toBe("control_request");
+      expect(parsed.request).toEqual({ subtype: "mcp_set_servers", servers });
+
+      answer({ subtype: "success", response: { added: ["verseshot"], removed: [], errors: {} } });
+      expect(await confirmed).toBe(true);
+    });
+
+    it("does not confirm a server the CLI could not connect", async () => {
+      const { streaming, answer } = started();
+      const confirmed = streaming.setMcpServers(servers);
+      answer({ subtype: "success", response: { added: [], removed: [], errors: { verseshot: "spawn ENOENT" } } });
+      expect(await confirmed).toBe(false);
+    });
+
+    it("does not confirm when the CLI refuses the request, or never answers it", async () => {
+      const refused = started();
+      const first = refused.streaming.setMcpServers(servers);
+      refused.answer({ subtype: "error", error: "Unsupported control request subtype: mcp_set_servers" });
+      expect(await first).toBe(false);
+
+      const silent = started();
+      const second = silent.streaming.setMcpServers(servers, 20);
+      vi.advanceTimersByTime(20);
+      expect(await second).toBe(false);
+    });
+
+    it("says no when there is no process to take them", async () => {
+      expect(await new StreamingClaudeProcess().setMcpServers({})).toBe(false);
     });
   });
 });

@@ -25,3 +25,17 @@ export function getMcpOAuthProvider(id: string): McpOAuthProviderConfig | undefi
 export function platformSourceEnvName(source: string): string {
   return `MCP_PLATFORM_${source.toUpperCase()}`;
 }
+
+/**
+ * docs/344 — the store key of a hand-added server's sign-in. No provider id starts with
+ * `server_`, and these tokens are never placed in a session's environment.
+ */
+const SERVER_SOURCE_PREFIX = "server_";
+
+export function serverOAuthSource(serverName: string): string {
+  return `${SERVER_SOURCE_PREFIX}${serverName}`;
+}
+
+export function isServerOAuthSource(source: string): boolean {
+  return source.startsWith(SERVER_SOURCE_PREFIX);
+}

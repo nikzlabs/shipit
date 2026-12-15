@@ -464,6 +464,21 @@ export const INTEGRATIONS_SETTINGS = {
     propose: { kind: "no", reason: "secret" },
   }),
 
+  "mcp.servers[].connection": defineSetting({
+    key: "mcp.servers[].connection",
+    tab: "integrations",
+    scope: "global",
+    address: MCP_ADDRESS,
+    label: "Sign-in",
+    description:
+      "An HTTP server that asks for OAuth is signed in to with Connect on its row. ShipIt reports "
+      + "whether a sign-in is stored and whether it still works, never its tokens.",
+    type: text({ maxLength: 200, noun: "MCP server sign-in" }),
+    store: { kind: "bespoke", ownedBy: "MCP OAuth tokens (/api/mcp-servers/:id/sign-in)" },
+    emits: configuredOnly(),
+    propose: { kind: "no", reason: "external_flow" },
+  }),
+
   /**
    * Addressed by a provider and belonging to no collection of its own, so it
    * names the panel that repeats it — `voice.providerKey`'s shape (P11). An

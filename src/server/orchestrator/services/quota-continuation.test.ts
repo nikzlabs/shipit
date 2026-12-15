@@ -1,9 +1,11 @@
-import { describe, it, expect, vi } from "vitest";
-import { QuotaContinuationManager } from "./quota-continuation.js";
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { QuotaContinuationManager, TRANSIENT_RETRY_DELAYS_MS, transientRetryOf } from "./quota-continuation.js";
 import type { QuotaContinuationDeps } from "./quota-continuation.js";
-import type { CredentialRoute, SessionInfo } from "../../shared/types.js";
+import type { CredentialRoute, SessionInfo, SessionQuotaResume } from "../../shared/types.js";
 import type { ModelSelection } from "../../shared/catalogue/types.js";
 import { allServices, harnessCanCarry, modeCredentialFor } from "../../shared/catalogue/index.js";
+import { MAX_QUOTA_REFUSALS } from "../quota-wait.js";
+import { TURN_COMPLETED, turnQuotaRefused, turnRefused, type TurnOutcome } from "../turn-settlement.js";
 
 /**
  * Any subscription the catalogue delivers to this harness as a string rather than an
@@ -64,8 +66,8 @@ function makeHarness(opts?: { accounts?: CredentialRoute[]; strings?: Credential
   const accounts = opts?.accounts ?? [account("acct-a"), account("acct-b")];
   const strings = opts?.strings ?? [];
   const blocked = new Set<string>();
-  const dispatch = vi.fn();
-  const runner = { agentId: "claude", running: false, agentBusy: false, disposed: false, dispatch };
+  const dispatch = vi.fn((..._args: unknown[]): unknown => ({ admitted: "started", settled: new Promise(() => {}) }));
+  const runner = { agentId: "claude", running: false, agentBusy: false, disposed: false, dispatch, emitMessage: vi.fn() };
 
   const listCredentialRoutes = (serviceId: string, billingMode: string): CredentialRoute[] =>
     [...accounts, ...strings].filter(
@@ -94,9 +96,29 @@ function makeHarness(opts?: { accounts?: CredentialRoute[]; strings?: Credential
     getByRouteId: (id: string) => accounts.find((a) => a.id === id),
   };
 
+  // The table column, as the sessions table holds it: a restart builds a new manager over it.
+  const resumes = new Map<string, string>();
+  const notices: { text: string; level: string }[] = [];
   const deps = {
-    sessionManager: { get: (id: string) => (id === session.value?.id ? session.value : undefined) },
+    sessionManager: {
+      get: (id: string) => (id === session.value?.id ? session.value : undefined),
+      getQuotaResume: (id: string) => {
+        const json = resumes.get(id);
+        return json ? (JSON.parse(json) as SessionQuotaResume) : undefined;
+      },
+      setQuotaResume: (id: string, resume: SessionQuotaResume | null) => {
+        if (resume) resumes.set(id, JSON.stringify(resume));
+        else resumes.delete(id);
+      },
+      listQuotaResumes: () =>
+        [...resumes].map(([sessionId, json]) => ({ sessionId, resume: JSON.parse(json) as SessionQuotaResume })),
+    },
     runnerRegistry: { get: () => runner, getOrCreate: () => runner, dispose: vi.fn() },
+    chatHistoryManager: {
+      append: (_id: string, message: { text: string; noticeLevel: string }) => {
+        notices.push({ text: message.text, level: message.noticeLevel });
+      },
+    },
     defaultAgentId: "claude",
     credentialStore,
     providerAccountManager,
@@ -105,7 +127,7 @@ function makeHarness(opts?: { accounts?: CredentialRoute[]; strings?: Credential
   const standDown = (manager: QuotaContinuationManager) =>
     manager.recordStandDown({ sessionId: "s1", agentId: "claude", benchedRouteId: "acct-a" });
 
-  return { deps, session, runner, dispatch, blocked, standDown };
+  return { deps, session, runner, dispatch, blocked, standDown, resumes, notices };
 }
 
 describe("quota continuation", () => {
@@ -170,11 +192,62 @@ describe("quota continuation", () => {
     await manager.continueNow("s1");
 
     expect(h.dispatch).toHaveBeenCalledTimes(1);
-    const dispatched = h.dispatch.mock.calls[0]![0] as { text: string; systemTurn: boolean };
-    expect(dispatched.systemTurn).toBe(true);
+    const dispatched = h.dispatch.mock.calls[0]![0] as { text: string };
+    // A turn of its own, never steered into another and never queued behind one.
+    expect(h.dispatch.mock.calls[0]![1]).toEqual({ whenBusy: "refuse" });
     expect(dispatched.text).toContain("A quota limit stopped your previous turn");
 
     manager.stop();
+  });
+
+  // docs/140-live-steering Phase 6.13 — the same wake, for a turn a renewed sign-in cut short.
+  describe("a stand-down after a sign-in renewal", () => {
+    const dispatchedText = (h: ReturnType<typeof makeHarness>, call: number): string =>
+      (h.dispatch.mock.calls[call]![0] as { text: string }).text;
+
+    it("counts the renewed credential itself as a way to continue", () => {
+      // The only account is the one that was renewed; nothing was benched.
+      const h = makeHarness({ accounts: [account("acct-a")] });
+      const manager = new QuotaContinuationManager(h.deps);
+
+      expect(manager.recordStandDown({ sessionId: "s1", agentId: "claude", cause: "auth" }))
+        .toEqual({ continues: true });
+
+      manager.stop();
+    });
+
+    it("tells the continuation turn what stopped the work", async () => {
+      const quota = makeHarness();
+      const quotaManager = new QuotaContinuationManager(quota.deps);
+      quota.standDown(quotaManager);
+      await quotaManager.continueNow("s1");
+
+      const auth = makeHarness();
+      const authManager = new QuotaContinuationManager(auth.deps);
+      authManager.recordStandDown({ sessionId: "s1", agentId: "claude", cause: "auth" });
+      await authManager.continueNow("s1");
+
+      expect(dispatchedText(auth, 0)).not.toBe("");
+      expect(dispatchedText(auth, 0)).not.toBe(dispatchedText(quota, 0));
+
+      quotaManager.stop();
+      authManager.stop();
+    });
+
+    it("keeps the cause across a wake that could not be delivered", async () => {
+      const h = makeHarness();
+      const manager = new QuotaContinuationManager(h.deps);
+      manager.recordStandDown({ sessionId: "s1", agentId: "claude", cause: "auth" });
+      h.dispatch.mockImplementationOnce(() => { throw new Error("container would not resume"); });
+
+      await manager.continueNow("s1");
+      await manager.sweep();
+
+      expect(h.dispatch).toHaveBeenCalledTimes(2);
+      expect(dispatchedText(h, 1)).toBe(dispatchedText(h, 0));
+
+      manager.stop();
+    });
   });
 
   it("leaves the continuation to a turn that has already taken the session on", async () => {
@@ -286,5 +359,531 @@ describe("quota continuation", () => {
 
       manager.stop();
     });
+  });
+
+  // docs/306-quota-continuation — a wake that no credential could run, from any owner.
+  describe("an automatic wake that every credential refused for quota", () => {
+    const T0 = Date.parse("2026-10-11T16:00:00.000Z");
+    const at = (minutes: number): number => T0 + minutes * 60_000;
+    const iso = (minutes: number): string => new Date(at(minutes)).toISOString();
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    /** Each dispatched turn starts, stamps the session, and ends with `outcome()`. */
+    function settleDispatches(h: ReturnType<typeof makeHarness>, outcome: () => TurnOutcome): void {
+      let turn = 0;
+      h.dispatch.mockImplementation((...args: unknown[]) => {
+        const prepared = args[0] as { onTurnComplete?: (o: TurnOutcome) => void };
+        turn += 1;
+        const settled = outcome();
+        h.session.value = makeSession({
+          lastUsedAt: new Date(Date.now() + turn).toISOString(),
+          lastTurnOutcome: settled.quotaRefused ? "quota-refused" : "ok",
+        });
+        prepared.onTurnComplete?.(settled);
+        return { admitted: "started", settled: Promise.resolve(settled) };
+      });
+    }
+
+    it("resumes the session once, at the earliest reset the providers stated", async () => {
+      vi.useFakeTimers({ now: T0 });
+      const h = makeHarness();
+      const restoreWorkspace = vi.fn(() => Promise.resolve(true));
+      (h.deps as { restoreWorkspace?: () => Promise<boolean> }).restoreWorkspace = restoreWorkspace;
+      const manager = new QuotaContinuationManager(h.deps);
+
+      manager.recordRefusedWake({ sessionId: "s1", resetsAt: [iso(80), iso(60)] });
+
+      // The router would already re-probe a benched credential here; the stated reset decides.
+      vi.setSystemTime(at(30));
+      await manager.sweep();
+      vi.setSystemTime(at(60) + 30_000);
+      await manager.sweep();
+      expect(h.dispatch).not.toHaveBeenCalled();
+      // A weekly limit means days of ticks: none of them restores the workspace.
+      expect(restoreWorkspace).not.toHaveBeenCalled();
+
+      vi.setSystemTime(at(61));
+      await manager.sweep();
+      await manager.sweep();
+      expect(h.dispatch).toHaveBeenCalledTimes(1);
+      expect((h.dispatch.mock.calls[0]![0] as { text: string }).text).toContain("never reached you");
+      expect(h.notices).toEqual([
+        { text: expect.stringContaining("ShipIt will continue it at 2026-10-11 17:01 UTC") as unknown, level: "info" },
+      ]);
+      expect(h.notices[0]!.text).not.toMatch(/send/i);
+
+      manager.stop();
+    });
+
+    it("waits at least a minute when the stated reset has already passed", async () => {
+      vi.useFakeTimers({ now: T0 });
+      const h = makeHarness();
+      const manager = new QuotaContinuationManager(h.deps);
+
+      manager.recordRefusedWake({ sessionId: "s1", resetsAt: [iso(-10)] });
+      vi.setSystemTime(at(0) + 30_000);
+      await manager.sweep();
+      expect(h.dispatch).not.toHaveBeenCalled();
+
+      vi.setSystemTime(at(1) + 1_000);
+      await manager.sweep();
+      expect(h.dispatch).toHaveBeenCalledTimes(1);
+
+      manager.stop();
+    });
+
+    it("survives a restart: a new manager resumes what the old one recorded", async () => {
+      vi.useFakeTimers({ now: T0 });
+      const h = makeHarness();
+      const before = new QuotaContinuationManager(h.deps);
+      before.recordRefusedWake({ sessionId: "s1", resetsAt: [iso(60)] });
+      before.stop();
+
+      const after = new QuotaContinuationManager(h.deps);
+      after.start();
+      await vi.advanceTimersByTimeAsync(at(62) - T0);
+
+      expect(h.dispatch).toHaveBeenCalledTimes(1);
+
+      after.stop();
+    });
+
+    it("records a continuation that every credential refuses too, and stops after MAX_QUOTA_REFUSALS", async () => {
+      vi.useFakeTimers({ now: T0 });
+      const h = makeHarness();
+      const manager = new QuotaContinuationManager(h.deps);
+      settleDispatches(h, () => turnQuotaRefused([new Date(Date.now() + 60 * 60_000).toISOString()]));
+
+      manager.recordRefusedWake({ sessionId: "s1", resetsAt: [iso(60)] });
+      for (let hour = 1; hour <= MAX_QUOTA_REFUSALS + 1; hour++) {
+        vi.setSystemTime(at(hour * 61 + 1));
+        await manager.sweep();
+      }
+
+      // The owner's refusal was the first; each continuation after it is one more.
+      expect(h.dispatch).toHaveBeenCalledTimes(MAX_QUOTA_REFUSALS - 1);
+      expect(h.resumes.has("s1")).toBe(false);
+      expect(h.notices.at(-1)).toEqual({ text: expect.stringContaining("stopped waiting") as unknown, level: "warn" });
+
+      manager.stop();
+    });
+
+    it("records a stand-down's continuation that every credential refused, and keeps what it is told", async () => {
+      vi.useFakeTimers({ now: T0 });
+      const h = makeHarness();
+      h.blocked.add("acct-a");
+      h.blocked.add("acct-b");
+      const manager = new QuotaContinuationManager(h.deps);
+      manager.recordStandDown({ sessionId: "s1", agentId: "claude", cause: "auth" });
+      let refuse = true;
+      settleDispatches(h, () => (refuse ? turnQuotaRefused([iso(120)]) : TURN_COMPLETED));
+
+      h.blocked.delete("acct-b");
+      await manager.sweep();
+      expect(h.dispatch).toHaveBeenCalledTimes(1);
+
+      refuse = false;
+      vi.setSystemTime(at(119));
+      await manager.sweep();
+      expect(h.dispatch).toHaveBeenCalledTimes(1);
+      vi.setSystemTime(at(122));
+      await manager.sweep();
+      expect(h.dispatch).toHaveBeenCalledTimes(2);
+      const text = (call: number): string => (h.dispatch.mock.calls[call]![0] as { text: string }).text;
+      expect(text(1)).toBe(text(0));
+
+      manager.stop();
+    });
+
+    it("is superseded by any turn since, also one that no credential could run", async () => {
+      vi.useFakeTimers({ now: T0 });
+      const refused = makeHarness();
+      const ran = makeHarness();
+      const managers = [refused, ran].map((h) => {
+        const manager = new QuotaContinuationManager(h.deps);
+        manager.recordRefusedWake({ sessionId: "s1", resetsAt: [iso(60)] });
+        return manager;
+      });
+      refused.session.value = makeSession({ lastUsedAt: iso(10), lastTurnOutcome: "quota-refused" });
+      ran.session.value = makeSession({ lastUsedAt: iso(10), lastTurnOutcome: "ok" });
+
+      vi.setSystemTime(at(62));
+      for (const manager of managers) await manager.sweep();
+
+      for (const h of [refused, ran]) {
+        expect(h.dispatch).not.toHaveBeenCalled();
+        expect(h.resumes.has("s1")).toBe(false);
+      }
+
+      for (const manager of managers) manager.stop();
+    });
+  });
+
+  it("keeps the entry through a restart during the wake's preparation", async () => {
+    const h = makeHarness();
+    const before = new QuotaContinuationManager(h.deps);
+    h.blocked.add("acct-a");
+    h.blocked.add("acct-b");
+    h.standDown(before);
+    h.blocked.delete("acct-b");
+    // The workspace restore never finishes: the process ends during it.
+    (h.deps as { restoreWorkspace?: () => Promise<boolean> }).restoreWorkspace = () => new Promise(() => {});
+    void before.sweep();
+    await Promise.resolve();
+    before.stop();
+    expect(h.resumes.has("s1")).toBe(true);
+
+    (h.deps as { restoreWorkspace?: () => Promise<boolean> }).restoreWorkspace = () => Promise.resolve(true);
+    const after = new QuotaContinuationManager(h.deps);
+    await after.sweep();
+
+    expect(h.dispatch).toHaveBeenCalledTimes(1);
+    expect(h.resumes.has("s1")).toBe(false);
+
+    after.stop();
+  });
+
+  it("prepares one wake at a time for a session", async () => {
+    const h = makeHarness();
+    const manager = new QuotaContinuationManager(h.deps);
+    h.standDown(manager);
+    const restores: (() => void)[] = [];
+    (h.deps as { restoreWorkspace?: () => Promise<boolean> }).restoreWorkspace = () =>
+      new Promise((resolve) => { restores.push(() => resolve(true)); });
+
+    const sweep = manager.sweep();
+    await Promise.resolve();
+    // The executor's continuation step lands while the sweep's wake is still being prepared.
+    const now = manager.continueNow("s1");
+    await Promise.resolve();
+    for (const restore of restores) restore();
+    await Promise.all([sweep, now]);
+
+    expect(h.dispatch).toHaveBeenCalledTimes(1);
+
+    manager.stop();
+  });
+
+  it("starts no wake that a turn superseded during its preparation", async () => {
+    const h = makeHarness();
+    const manager = new QuotaContinuationManager(h.deps);
+    h.standDown(manager);
+    let restored!: () => void;
+    (h.deps as { restoreWorkspace?: () => Promise<boolean> }).restoreWorkspace = () =>
+      new Promise((resolve) => { restored = () => resolve(true); });
+
+    const sweep = manager.sweep();
+    await Promise.resolve();
+    // A message of the user's starts and ends while the workspace is restored.
+    h.session.value = makeSession({ lastUsedAt: "2026-09-14T12:10:00.000Z", lastTurnOutcome: "ok" });
+    restored();
+    await sweep;
+
+    expect(h.dispatch).not.toHaveBeenCalled();
+    expect(h.resumes.has("s1")).toBe(false);
+
+    manager.stop();
+  });
+
+  it("starts no wake whose entry a refusal replaced during its preparation", async () => {
+    const h = makeHarness();
+    const manager = new QuotaContinuationManager(h.deps);
+    h.standDown(manager);
+    let restored!: () => void;
+    (h.deps as { restoreWorkspace?: () => Promise<boolean> }).restoreWorkspace = () =>
+      new Promise((resolve) => { restored = () => resolve(true); });
+
+    const sweep = manager.sweep();
+    await Promise.resolve();
+    // Another owner's wake is refused meanwhile; its reset is hours away.
+    h.session.value = makeSession({ lastUsedAt: "2026-09-14T12:10:00.000Z", lastTurnOutcome: "quota-refused" });
+    manager.recordRefusedWake({ sessionId: "s1", resetsAt: [new Date(Date.now() + 3 * 60 * 60_000).toISOString()] });
+    restored();
+    await sweep;
+
+    expect(h.dispatch).not.toHaveBeenCalled();
+    expect(h.resumes.get("s1")).toContain("notBefore");
+
+    manager.stop();
+  });
+
+  it("does not let a failed delivery overwrite a refusal recorded meanwhile", async () => {
+    const h = makeHarness();
+    const manager = new QuotaContinuationManager(h.deps);
+    h.standDown(manager);
+    let failed!: () => void;
+    (h.deps as { restoreWorkspace?: () => Promise<boolean> }).restoreWorkspace = () =>
+      new Promise((_resolve, reject) => { failed = () => reject(new Error("workspace would not restore")); });
+
+    const sweep = manager.sweep();
+    await Promise.resolve();
+    h.session.value = makeSession({ lastUsedAt: "2026-09-14T12:10:00.000Z", lastTurnOutcome: "quota-refused" });
+    manager.recordRefusedWake({ sessionId: "s1", resetsAt: ["2026-09-14T14:00:00.000Z"] });
+    const refusal = h.resumes.get("s1");
+    failed();
+    await sweep;
+
+    expect(h.resumes.get("s1")).toBe(refusal);
+
+    manager.stop();
+  });
+
+  it("keeps the entry for the sweep when the session refuses the wake", async () => {
+    const h = makeHarness();
+    const manager = new QuotaContinuationManager(h.deps);
+    h.standDown(manager);
+    h.dispatch.mockImplementationOnce(() => ({ admitted: "refused", settled: Promise.resolve(turnRefused("busy")) }));
+
+    await manager.continueNow("s1");
+    expect(h.resumes.has("s1")).toBe(true);
+
+    await manager.sweep();
+    expect(h.dispatch).toHaveBeenCalledTimes(2);
+    expect(h.resumes.has("s1")).toBe(false);
+
+    manager.stop();
+  });
+
+  it("does not continue now an entry that waits for a stated reset", async () => {
+    vi.useFakeTimers({ now: Date.parse("2026-10-11T16:00:00.000Z") });
+    const h = makeHarness();
+    const restoreWorkspace = vi.fn(() => Promise.resolve(true));
+    (h.deps as { restoreWorkspace?: () => Promise<boolean> }).restoreWorkspace = restoreWorkspace;
+    const manager = new QuotaContinuationManager(h.deps);
+    manager.recordRefusedWake({ sessionId: "s1", resetsAt: ["2026-10-11T17:00:00.000Z"] });
+
+    await manager.continueNow("s1");
+
+    expect(h.dispatch).not.toHaveBeenCalled();
+    expect(restoreWorkspace).not.toHaveBeenCalled();
+    manager.stop();
+    vi.useRealTimers();
+  });
+
+  it("leaves the continuation to the sweep while a drained turn is still in setup", async () => {
+    const h = makeHarness();
+    const manager = new QuotaContinuationManager(h.deps);
+    h.standDown(manager);
+    // The drained turn has claimed `running`, and not yet stamped the session.
+    h.runner.running = true;
+
+    await manager.continueNow("s1");
+
+    expect(h.dispatch).not.toHaveBeenCalled();
+    expect(h.resumes.has("s1")).toBe(true);
+
+    manager.stop();
+  });
+});
+
+describe("a temporary provider error (docs/342-transient-provider-retry)", () => {
+  const T0 = Date.parse("2026-11-13T10:00:00.000Z");
+  const dispatched = (h: ReturnType<typeof makeHarness>, call: number) =>
+    h.dispatch.mock.calls[call]![0] as { text: string; deliveryId?: string; automatic?: boolean };
+
+  function setup(enabled = true) {
+    vi.useFakeTimers({ now: T0 });
+    const h = makeHarness();
+    const setting = { enabled };
+    (h.deps as { transientRetryEnabled?: () => boolean }).transientRetryEnabled = () => setting.enabled;
+    const manager = new QuotaContinuationManager(h.deps);
+    const fail = (deliveryId?: string) =>
+      manager.recordTransientProviderError({ sessionId: "s1", agentId: "claude", kind: "edge-block", deliveryId });
+    return { h, manager, setting, fail };
+  }
+
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("does nothing while the setting is off", async () => {
+    const { h, manager, fail } = setup(false);
+
+    fail();
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+
+    expect(h.resumes.has("s1")).toBe(false);
+    expect(h.dispatch).not.toHaveBeenCalled();
+    expect(h.notices).toEqual([]);
+    manager.stop();
+  });
+
+  it("continues the same session with the continuation prompt after the first wait", async () => {
+    const { h, manager, fail } = setup();
+
+    fail("user-turn");
+    expect(h.notices).toEqual([
+      { text: expect.stringContaining("continue in 30 seconds (attempt 1 of 3)") as unknown, level: "info" },
+    ]);
+    await vi.advanceTimersByTimeAsync(TRANSIENT_RETRY_DELAYS_MS[0]! - 1);
+    expect(h.dispatch).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(h.dispatch).toHaveBeenCalledTimes(1);
+    const wake = dispatched(h, 0);
+    // A short ShipIt prompt, never the user's message again.
+    expect(wake.text).toMatch(/^\[ShipIt\] The last model call failed with a temporary provider error/);
+    expect(wake.automatic).toBe(true);
+    expect(transientRetryOf(wake.deliveryId)).toBe(1);
+    expect(h.resumes.has("s1")).toBe(false);
+    manager.stop();
+  });
+
+  it("backs off 30 s, 2 min, 5 min across continuations that fail again, then stops", async () => {
+    const { h, manager, fail } = setup();
+    let deliveryId: string | undefined;
+    for (const [i, delay] of TRANSIENT_RETRY_DELAYS_MS.entries()) {
+      fail(deliveryId);
+      expect(h.resumes.get("s1")).toContain(new Date(Date.now() + delay).toISOString());
+      await vi.advanceTimersByTimeAsync(delay);
+      expect(h.dispatch).toHaveBeenCalledTimes(i + 1);
+      deliveryId = dispatched(h, i).deliveryId;
+      expect(transientRetryOf(deliveryId)).toBe(i + 1);
+    }
+
+    // The third continuation failed too: no fourth.
+    fail(deliveryId);
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(h.dispatch).toHaveBeenCalledTimes(3);
+    expect(h.resumes.has("s1")).toBe(false);
+    expect(h.notices.map((n) => n.text)).toEqual([
+      expect.stringContaining("in 30 seconds (attempt 1 of 3)"),
+      expect.stringContaining("in 2 minutes (attempt 2 of 3)"),
+      expect.stringContaining("in 5 minutes (attempt 3 of 3)"),
+      expect.stringContaining("continued it 3 times automatically, so it stops trying"),
+    ]);
+    manager.stop();
+  });
+
+  it("starts the count again for a turn the user started", async () => {
+    const { h, manager, fail } = setup();
+    fail(`transient-provider-retry:3:x`);
+    fail("a-user-turn");
+
+    expect(h.notices.at(-1)!.text).toContain("attempt 1 of 3");
+    manager.stop();
+  });
+
+  it("is cancelled by a message the user sends meanwhile", async () => {
+    const { h, manager, fail } = setup();
+    fail();
+    h.session.value = { ...h.session.value!, lastUsedAt: "2026-11-13T10:00:10.000Z" };
+
+    await vi.advanceTimersByTimeAsync(TRANSIENT_RETRY_DELAYS_MS[0]!);
+
+    expect(h.dispatch).not.toHaveBeenCalled();
+    expect(h.resumes.has("s1")).toBe(false);
+    manager.stop();
+  });
+
+  it("is cancelled by Stop", async () => {
+    const { h, manager, fail } = setup();
+    fail();
+
+    expect(manager.cancelTransientRetry("s1")).toBe(true);
+    await vi.advanceTimersByTimeAsync(TRANSIENT_RETRY_DELAYS_MS[0]!);
+
+    expect(h.dispatch).not.toHaveBeenCalled();
+    expect(manager.cancelTransientRetry("s1")).toBe(false);
+    manager.stop();
+  });
+
+  it("leaves a quota continuation alone on Stop", () => {
+    const { h, manager } = setup();
+    h.standDown(manager);
+
+    expect(manager.cancelTransientRetry("s1")).toBe(false);
+    expect(h.resumes.has("s1")).toBe(true);
+    manager.stop();
+  });
+
+  it("is cancelled by turning the setting off", async () => {
+    const { h, manager, setting, fail } = setup();
+    fail();
+    setting.enabled = false;
+
+    await vi.advanceTimersByTimeAsync(TRANSIENT_RETRY_DELAYS_MS[0]!);
+
+    expect(h.dispatch).not.toHaveBeenCalled();
+    expect(h.resumes.has("s1")).toBe(false);
+    manager.stop();
+  });
+
+  it("waits while the failed turn's post-turn work is still in flight", async () => {
+    const { h, manager, fail } = setup();
+    fail();
+    h.runner.agentBusy = true;
+
+    await vi.advanceTimersByTimeAsync(TRANSIENT_RETRY_DELAYS_MS[0]!);
+    expect(h.dispatch).not.toHaveBeenCalled();
+
+    h.runner.agentBusy = false;
+    await manager.sweep();
+    expect(h.dispatch).toHaveBeenCalledTimes(1);
+    manager.stop();
+  });
+
+  it("keeps the attempt when a continuation is refused for quota, so the cap still holds", async () => {
+    const { h, manager, fail } = setup();
+    fail("transient-provider-retry:2:x");
+    let settle!: (outcome: TurnOutcome) => void;
+    h.dispatch.mockImplementationOnce((...args: unknown[]) => {
+      const prepared = args[0] as { onTurnComplete?: (outcome: TurnOutcome) => void };
+      settle = (outcome) => prepared.onTurnComplete?.(outcome);
+      return { admitted: "started", settled: new Promise(() => {}) };
+    });
+    await vi.advanceTimersByTimeAsync(TRANSIENT_RETRY_DELAYS_MS[2]!);
+    expect(transientRetryOf(dispatched(h, 0).deliveryId)).toBe(3);
+
+    // The third continuation is refused for quota; the session waits for the stated reset.
+    settle(turnQuotaRefused([new Date(Date.now() + 60 * 60_000).toISOString()]));
+    expect(JSON.parse(h.resumes.get("s1")!)).toMatchObject({ cause: "transient", transientRetry: 3 });
+    await vi.advanceTimersByTimeAsync(2 * 60 * 60_000);
+    expect(h.dispatch).toHaveBeenCalledTimes(2);
+    const again = dispatched(h, 1).deliveryId;
+    expect(transientRetryOf(again)).toBe(3);
+
+    // And when that one fails again, ShipIt stops.
+    fail(again);
+    expect(h.notices.at(-1)!.text).toContain("so it stops trying");
+    manager.stop();
+  });
+
+  it("tells the chat each time a waiting continuation begins or ends (req 9)", async () => {
+    const { h, manager: unused } = setup();
+    unused.stop();
+    const changed = vi.fn();
+    (h.deps as { onTransientRetryChanged?: (id: string) => void }).onTransientRetryChanged = changed;
+    const manager = new QuotaContinuationManager(h.deps);
+
+    manager.recordTransientProviderError({ sessionId: "s1", agentId: "claude", kind: "overloaded" });
+    expect(changed).toHaveBeenCalledTimes(1);
+    manager.cancelTransientRetry("s1");
+    expect(changed).toHaveBeenCalledTimes(2);
+
+    manager.recordTransientProviderError({ sessionId: "s1", agentId: "claude", kind: "overloaded" });
+    await vi.advanceTimersByTimeAsync(TRANSIENT_RETRY_DELAYS_MS[0]!);
+    expect(h.dispatch).toHaveBeenCalledTimes(1);
+    expect(changed).toHaveBeenCalledTimes(4);
+
+    // A quota continuation is not this one.
+    h.standDown(manager);
+    expect(changed).toHaveBeenCalledTimes(4);
+    manager.stop();
+  });
+
+  it("survives a restart: a new manager continues what the old one recorded", async () => {
+    const { h, manager, fail } = setup();
+    fail();
+    manager.stop();
+
+    const next = new QuotaContinuationManager(h.deps);
+    next.start();
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(h.dispatch).toHaveBeenCalledTimes(1);
+    expect(transientRetryOf(dispatched(h, 0).deliveryId)).toBe(1);
+    next.stop();
   });
 });

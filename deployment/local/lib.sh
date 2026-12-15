@@ -148,7 +148,8 @@ shipit_refresh_tailnet_bind() {
   # Disconnected Tailscale must not trip callers' `set -e`.
   local ts_ip="" ts_bin=""
   ts_bin="$(shipit_tailscale_bin || true)"
-  if [ -n "$ts_bin" ]; then
+  # A stopped Tailscale still prints its last address from `ip -4`; only `status` fails.
+  if [ -n "$ts_bin" ] && "$ts_bin" status >/dev/null 2>&1; then
     ts_ip="$("$ts_bin" ip -4 2>/dev/null | head -n1 || true)"
   fi
 
@@ -222,6 +223,8 @@ shipit_build_and_up() {
   export SHIPIT_BUILD_ID
   echo "==> Building ShipIt images..."
   docker compose -f "$COMPOSE_FILE" build --pull session-worker shipit egress-sidecar compose-helper
+  # The Docker-capable image builds on the worker image above, which no registry has.
+  docker compose -f "$COMPOSE_FILE" build session-worker-docker
   # The probe runs the sidecar image just built, and decides the bindings below.
   shipit_apply_local_block
   shipit_refresh_tailnet_bind

@@ -1,6 +1,9 @@
 import { Button } from "../ui/button.js";
 import { useMcpStore } from "../../stores/mcp-store.js";
 import { McpTestResult } from "./McpTestResult.js";
+import { SignInBadge, SignInButtons, SignInStepPanel } from "./McpServerSignIn.js";
+import { useMcpServerSignIn } from "./hooks/useMcpServerSignIn.js";
+import { canSignIn, isAuthRequired } from "./utils/auth.js";
 import type { McpServerConfig, McpTestResult as McpTestResultData } from "../../../server/shared/types.js";
 
 export function StatusBadge({ name }: { name: string }) {
@@ -46,13 +49,17 @@ export function McpServerRow({
   onDelete: () => void;
 }) {
   const isTesting = result === "loading";
+  const signIn = useMcpStore((s) => s.signIns[server.name]);
+  const status = useMcpStore((s) => s.statuses[server.name]);
+  const { step, connect, proceed, cancel, disconnect } = useMcpServerSignIn(server.name);
+  const offersSignIn = !managedBy && canSignIn(server);
   return (
     <li
       className="rounded-lg border border-(--color-border-secondary) bg-(--color-bg-secondary) p-3 flex flex-col gap-2"
       data-testid={`mcp-server-${server.name}`}
     >
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
           <span className="text-sm font-medium text-(--color-text-primary) truncate">
             {server.name}
           </span>
@@ -68,9 +75,21 @@ export function McpServerRow({
           {!server.enabled && (
             <span className="text-xs text-(--color-text-tertiary)">(disabled)</span>
           )}
-          <StatusBadge name={server.name} />
+          {offersSignIn && <SignInBadge signIn={signIn} />}
+          {!signIn?.needsReconnect && <StatusBadge name={server.name} />}
         </div>
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex flex-wrap items-center justify-end gap-1 ml-auto">
+          {offersSignIn && (
+            <SignInButtons
+              name={server.name}
+              signIn={signIn}
+              step={step}
+              authRequired={isAuthRequired(status)}
+              disabled={isDeleting}
+              onConnect={() => void connect()}
+              onDisconnect={() => void disconnect()}
+            />
+          )}
           <Button
             size="md"
             variant="ghost"
@@ -118,6 +137,14 @@ export function McpServerRow({
           ? `${server.command} ${(server.args ?? []).join(" ")}`
           : server.url}
       </p>
+      {offersSignIn && (
+        <SignInStepPanel
+          name={server.name}
+          step={step}
+          onProceed={(request) => void proceed(request)}
+          onCancel={cancel}
+        />
+      )}
       <McpTestResult result={result} />
     </li>
   );

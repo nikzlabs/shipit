@@ -28,7 +28,10 @@ issues:
       name: roadmap
 ```
 
-Read the repository's `shipit.yaml` to see what it declares. If a declaration is
+Read the repository's `shipit.yaml` to see what it declares, or run
+`shipit issue list --tracker nope`: the error names every declared tracker. Do
+not conclude that you lack access to a tracker because no MCP server or tool for
+it is exposed. If a declaration is
 malformed — an unrecognized `kind`, a missing identifying field, a duplicate
 `name` — every `shipit issue` command prints the warning on stderr, so you can
 repair it or raise it with the user.

@@ -511,6 +511,49 @@ not as a second requirement: resolution is one parser and one `openShipitLink`,
 so honouring one scheme and dropping the other would be an extra branch whose
 only effect is a dead link between two artifacts.
 
+## Pointers in a previewed service page (req 16)
+
+A service page is the project's own document, served through the preview
+proxy, so a `shipit-preview://` href there was handed to the browser, which can
+do nothing with an unregistered scheme: the click was dead. The fix has the same
+shape as req 14 — the page reports the href and ShipIt resolves it through
+`openShipitLinkHref` — and only the transport differs.
+
+- **The page side** rides in the script the proxy already injects into every
+  previewed HTML document that has services to resolve against: the embed
+  resolver (`shared/preview-embed/bootstrap.ts`, docs/313-embedded-preview-services).
+  That script is injected whenever the session declares a service with a port,
+  and a link can only open such a service, so no new injection, CSP hash or
+  marker is added. A page with its own CSP keeps working because the proxy adds
+  the script's hash to `script-src`, and to `script-src-elem` when the page
+  sets one. The listener copies
+  req 14's rules: capture phase, the anchor from `composedPath()`, a trimmed
+  href, `preventDefault` on every button but a report only for a primary click.
+  It forwards only `shipit-preview:` hrefs, and posts nothing when the page is
+  not framed.
+- **The ShipIt side** is `PreviewFrame`, which honours `link_click` under the
+  same gate it already applies to `embed_start_service`: the message must come
+  from the **active slot's** window, from that slot's **origin**, while the pane
+  is **visible**. A page can post without a click, so this is the check that
+  holds, exactly as req 14's reasoning says.
+
+**Only the preview scheme.** Unlike req 14, `shipit-present:` does not ride
+along: a service page is the project's content, not the agent's, and nikzlabs/shipit#3416 asked
+for the preview scheme only. `PreviewFrame` refuses any other scheme itself, so
+the page's filter is not the boundary.
+
+**Why this widens no boundary that matters.** The page is not agent-authored,
+which is why the schemes stay off for repository text. But a previewed page
+already runs its own scripts, already reaches the agent through
+`window.shipit` (docs/242), and already starts a sibling service by naming it
+in an embed (docs/313-embedded-preview-services req 5, under this same gate).
+Opening a declared service of the same session at a path is no more than that.
+
+**A link inside an embed opens nothing.** An embed's parent is the embedding
+page, not ShipIt, so its report goes nowhere — the same dead end an embed's
+start request has, and docs/313-embedded-preview-services req 7 says an embed
+is not the active surface.
+
 ## Unopenable pointers (req 10)
 
 Req 10 is **best effort**: this table is the set of failures ShipIt can
@@ -580,6 +623,9 @@ So ShipIt links are an explicit **renderer capability, default off**, switched o
 only where the content is agent-authored — assistant chat messages
 (`MessageList.tsx:316`) and presented artifacts (req 14, below). Everywhere else
 the href falls through to the existing branches and renders as it does today.
+The one surface outside this rule is the previewed service page (req 16), which
+is not rendered through markdown at all; see "Pointers in a previewed service
+page" for why it is allowed.
 
 Mechanically this is a second **module-level** components map, selected by a
 `shipitLinks` prop that defaults to off. It must stay module-level, because
@@ -716,7 +762,8 @@ status bar on hover and hand it to the OS protocol handler on middle-click or
 | `src/client/utils/preview-link-navigation.ts` | Navigate / already-there / outside-preview, against the page's reported path |
 | `src/client/App.tsx` | Sends `start_service` for an intent whose service is stopped (req 12) |
 | `src/client/stores/present-store.ts` | `focusByPath` (closes the gallery), `linkTarget` |
-| `src/client/components/PreviewFrame/PreviewFrame.tsx` | Hand the destination to the live slot's injected script (falling back to `src`) |
+| `src/client/components/PreviewFrame/PreviewFrame.tsx` | Hand the destination to the live slot's injected script (falling back to `src`); open a pointer the previewed page reports (req 16) |
+| `src/server/shared/preview-embed/bootstrap.ts` | Injected into a previewed page: reports a click on a `shipit-preview://` link (req 16) |
 | `src/server/orchestrator/preview-proxy.ts` | The injected script's `navigate` command: same-document hash change vs. a real navigation (req 13) |
 | `src/client/components/PresentPane.tsx` | Scroll a markdown artifact; pass the fragment to the rendered frame; open a pointer the frame reports (req 14) |
 | `src/client/components/PresentInlineCard.tsx` | The same, for an inline artifact — scoped to its transcript's session |

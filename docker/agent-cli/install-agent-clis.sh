@@ -5,7 +5,7 @@ AGENT_CLI_DIR="${AGENT_CLI_DIR:-/opt/agent-cli}"
 BIN_DIR="${BIN_DIR:-/usr/local/bin}"
 INSTALL_REPORT="${SHIPIT_AGENTS_INSTALL_REPORT:-/opt/shipit/agents/installed.json}"
 
-KNOWN_HARNESSES="claude codex opencode grok antigravity"
+KNOWN_HARNESSES="claude codex opencode opencode2 grok antigravity"
 # New harnesses are opt-in until added here and to the setup pickers' defaults.
 DEFAULT_HARNESSES="claude codex opencode"
 
@@ -14,10 +14,10 @@ DEFAULT_HARNESSES="claude codex opencode"
 # raised) because check-deps only reads the two npm manifests. Overridable so the
 # behavioural tests can point the fetch at a local file:// tarball with its own
 # digest — there is ONE fetch path and it always verifies.
-ANTIGRAVITY_VERSION="${ANTIGRAVITY_VERSION:-1.1.27}"
+ANTIGRAVITY_VERSION="${ANTIGRAVITY_VERSION:-1.5.16}"
 ANTIGRAVITY_BASE_URL="${ANTIGRAVITY_BASE_URL:-https://github.com/google-antigravity/antigravity-cli/releases/download}"
-ANTIGRAVITY_SHA256_X64="${ANTIGRAVITY_SHA256_X64:-f874d4f6b8a73c2df660f580f25fb656fcb6e64adbfd746e6692e837fd9a20be}"
-ANTIGRAVITY_SHA256_ARM64="${ANTIGRAVITY_SHA256_ARM64:-97fc9fe5a6067406cd02cbe4ae6e362c9623a24d33bec486911246c17ceb6a94}"
+ANTIGRAVITY_SHA256_X64="${ANTIGRAVITY_SHA256_X64:-9bdab234d06bad1a61be2321072652eb06be78baff1acbfae47331da5a090abc}"
+ANTIGRAVITY_SHA256_ARM64="${ANTIGRAVITY_SHA256_ARM64:-7ddeec790084e550af18adb04a5b6c5fdf2db3e1026854f49901a04cb4265c7e}"
 # Read-only and outside node_modules: the CLI's auto-updater has no off-switch
 # flag and skips itself when its install directory is not writable.
 ANTIGRAVITY_DIR="${ANTIGRAVITY_DIR:-/opt/antigravity}"
@@ -28,6 +28,8 @@ harness_pkg_prefix() {
     claude) echo "@anthropic-ai/claude-code" ;;
     codex) echo "@openai/codex" ;;
     opencode) echo "opencode" ;;
+    # Covers the @opencode/cli-<platform> payloads; v1's `opencode*` never matches a scope.
+    opencode2) echo "@opencode/cli" ;;
     grok) echo "@xai-official/grok" ;;
     # Not an npm package; the sentinel matches no node_modules entry so the
     # generic prune loop is a no-op for it (the tarball prune is explicit).
@@ -41,6 +43,7 @@ harness_bin() {
     claude) echo "claude" ;;
     codex) echo "codex" ;;
     opencode) echo "opencode" ;;
+    opencode2) echo "opencode2" ;;
     grok) echo "grok" ;;
     antigravity) echo "antigravity" ;;
     *) return 1 ;;
@@ -83,10 +86,14 @@ if [ -z "$selected" ]; then
   echo "       Valid harnesses: $(echo $KNOWN_HARNESSES | tr ' ' ',')" >&2
   exit 1
 fi
-# OpenCode needs Codex for ChatGPT login/renewal, without offering its harness.
+# OpenCode needs Codex for ChatGPT login/renewal, and OpenCode 2 needs Claude Code
+# for a Claude subscription (docs/340), without offering either harness.
 required_clis="$selected"
-if contains opencode $selected && ! contains codex $selected; then
+if { contains opencode $selected || contains opencode2 $selected; } && ! contains codex $selected; then
   required_clis="$required_clis codex"
+fi
+if contains opencode2 $selected && ! contains claude $selected; then
+  required_clis="$required_clis claude"
 fi
 echo "[install-agent-clis] installing harnesses:$selected"
 
@@ -94,12 +101,22 @@ cd "$AGENT_CLI_DIR"
 npm ci --ignore-scripts
 
 # These postinstall scripts materialize binaries inside node_modules.
-if contains claude $selected; then
+if contains claude $required_clis; then
   npm rebuild @anthropic-ai/claude-code
 fi
 
 if contains opencode $selected; then
   npm rebuild opencode-ai
+fi
+
+if contains opencode2 $selected; then
+  npm rebuild @opencode/cli
+fi
+
+# @opencode/cli also declares an `opencode` bin, which npm links over v1's after
+# an install or a rebuild that includes it. The OpenCode 1 harness spawns `opencode`.
+if contains opencode $selected; then
+  ln -sfn ../opencode-ai/bin/opencode.exe "$AGENT_CLI_DIR/node_modules/.bin/opencode"
 fi
 
 # Grok's postinstall writes outside node_modules. Decompress once here to avoid
@@ -193,6 +210,15 @@ for harness in $required_clis; do
   echo "[install-agent-clis] verified $bin --version: $(printf '%s' "$out" | head -n 1)"
 done
 rm -rf "$verify_home"
+
+if contains opencode $selected; then
+  case "$("$BIN_DIR/opencode" --version 2>&1 | head -n 1)" in
+    2.*|*" v2."*)
+      echo "ERROR: opencode resolves to OpenCode 2; the OpenCode 1 harness would run the wrong CLI." >&2
+      exit 1
+      ;;
+  esac
+fi
 
 ln -sf "$AGENT_CLI_DIR/node_modules/.bin/playwright-mcp" "$BIN_DIR/playwright-mcp"
 

@@ -84,6 +84,11 @@ async function openRoleMenu() {
     requestAnimationFrame(() => resolve(null));
   });
 
+  // jsdom 31 moves focus off a removed element asynchronously; let that settle too.
+  await new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
+
   // click sequence can race focus work when the full client suite runs.
   fireEvent.pointerDown(screen.getByTestId("role-selector-trigger"), {
     button: 0,

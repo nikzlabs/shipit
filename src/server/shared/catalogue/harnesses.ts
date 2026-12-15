@@ -6,6 +6,7 @@ import {
   CODEX_TOOL_NAMES,
   GROK_TOOL_NAMES,
   OPENCODE_TOOL_NAMES,
+  OPENCODE2_TOOL_NAMES,
 } from "../agent-tool-names.js";
 import type { HarnessDef } from "./types.js";
 
@@ -47,7 +48,13 @@ export const HARNESSES = [
       supportsReview: true,
       supportsSteering: true,
       startsOwnTurns: true,
+      // `--replay-user-messages`, on every spawn (`claude/process.ts`).
+      echoesPrompt: true,
       supportsCompaction: true,
+      forksAtMessage: true,
+      // Measured on 2.1.321: killed at its init, the CLI's file already held the prompt.
+      savesPromptAtInit: true,
+      codeModePerConversation: true,
       // docs/297 — the CLI's own `/goal`: no pause, no resume, and a set that
       // starts work at once, so it has to ride the turn.
       supportsGoals: true,
@@ -102,6 +109,58 @@ export const HARNESSES = [
       supportsGoals: true,
       skillsDirName: ".codex",
       skillInvocationPrefix: "$",
+    },
+  },
+  // Before `opencode`: list order is the tie-break for a model both offer (docs/269 req 5).
+  {
+    id: "opencode2",
+    name: "OpenCode 2",
+    // `@opencode/cli` also installs an `opencode` bin; the installer points that name at v1.
+    binary: "opencode2",
+    nativeService: "opencode",
+    styles: ["openai-chat-completions", "anthropic-messages", "openai-responses"],
+    spawn: {
+      credential: {
+        string: { kind: "env", name: "OPENCODE_PROVIDER_API_KEY", styles: ["openai-chat-completions", "anthropic-messages", "openai-responses"] },
+        // ChatGPT through a Codex projection; Claude through the session's `claude` CLI (docs/340).
+        account: { kind: "scoped-home", styles: ["openai-responses", "anthropic-messages"] },
+      },
+      // shipit/<modelId>#<variant>; accounts use openai/ (ChatGPT) or claude-agent/ (Claude).
+      model: { kind: "flag", flag: "--model" },
+      endpoint: { kind: "config-file", path: "opencode.json", pointer: "/provider/shipit/options/baseURL" },
+    },
+    capabilities: {
+      supportsResume: true,
+      // probed on 2.1.1 — a PNG read by `read` reached a mock provider as image content.
+      supportsImages: true,
+      supportsSystemPrompt: true,
+      supportsPermissionModes: false,
+      supportedPermissionModes: [],
+      toolNames: [...OPENCODE2_TOOL_NAMES],
+      reasoning: {
+        label: "Reasoning variant",
+        options: [
+          { value: "none", label: "None" },
+          { value: "minimal", label: "Minimal" },
+          { value: "low", label: "Low" },
+          { value: "medium", label: "Medium" },
+          { value: "high", label: "High" },
+          { value: "xhigh", label: "Extra high" },
+          { value: "max", label: "Max" },
+        ],
+      },
+      // structural on 2.1.1 — `shell` takes a `timeout` (0 disables) and `subagent` starts a
+      // fresh context; the depth-0 review probe needs a live model (docs/269 checklist).
+      supportsReview: true,
+      // probed on 2.2.5 — a `delivery: "steer"` prompt on the turn's server is read at the
+      // next step boundary and `run --server` ends normally; planning#707.
+      supportsSteering: true,
+      // structural — the server lives for one turn.
+      startsOwnTurns: false,
+      // probed on 2.1.1 — POST /api/session/{id}/compact on the turn's server.
+      supportsCompaction: true,
+      skillsDirName: ".opencode",
+      skillInvocationPrefix: "/",
     },
   },
   {
@@ -234,6 +293,7 @@ export const HARNESSES = [
           { value: "low", label: "Low" },
           { value: "medium", label: "Medium" },
           { value: "high", label: "High" },
+          { value: "xhigh", label: "Extra high" },
         ],
       },
       // probed on 1.1.27 — the docs/266 item-15 depth-0 probe ran the verbatim

@@ -63,7 +63,7 @@ no `targetOverride` and no `carriers` (there is no harness to restrict), and
   environment into its child (docs/252-custom-models/catalogue.md,
   "Credentials belong to the billing mode"), so without the scrub an OpenCode
   spawn would register a live metered Google provider ShipIt never routed to.
-- **Models: the current flagship pair**, `gemini-3.8-flash` ("Gemini 3.8
+- **Models at launch (2026-09-13; the current list is below): the flagship pair**, `gemini-3.8-flash` ("Gemini 3.8
   Flash") and `gemini-3.1-pro-preview` ("Gemini 3.1 Pro (preview)"). The
   subset rule is docs/272's frontier coding set. Google's model list on
   2026-09-13 also carries 3.7 Flash and 3.6 Flash at the same introductory
@@ -151,6 +151,37 @@ agent, though not by the one that typed it. That is the receipt the checklist
 item asked for; what remains 🔍 in `catalogue.md`'s sense is only what no
 harness can yet measure — that a turn on these rows transports images and
 bills at these rates.
+
+## Models on 2026-12-01
+
+Read first-hand from Google's own pages (moved to `aistudio.google.com/docs/`:
+`models`, `pricing`, `deprecations`) and from `antigravity.google/docs/models`;
+the ids and 1,048,576 input limits also from the live
+`generativelanguage.googleapis.com/v1beta/models`.
+
+| Row | key mode | account mode | input / output / cacheRead | efforts |
+|---|---|---|---|---|
+| `gemini-4-neon` | yes | paid plans | 3 / 15 / 0.15 | low–xhigh |
+| `gemini-4-carbon` | yes | paid plans | 4 / 20 / 0.2 | low–high |
+| `gemini-4-hydrogen` | yes | every plan | 1.5 / 7.5 / 0.075 | low–xhigh |
+| `gemini-4-argon` | yes | no (Enterprise only) | 4 / 20 / 0.2 | low–high |
+| `gemini-3.8-flash` | yes | removed | 0.75 / 3.75 / 0.075 until 2026-12-31, then double | low–high |
+| `gemini-3.1-pro-preview` | yes | removed | 2 / 12 / 0.2 (over 200K: 4 / 18 / 0.4) | low, high |
+
+- **Account mode retires 3.8 Flash and 3.1 Pro to Hydrogen.** Google lists both as
+  Enterprise-only. Hydrogen and not Carbon succeeds Pro because a free plan has no
+  Carbon. Neon's account window is 512,000 ("Up to 512K tokens").
+- **Key mode keeps the Gemini 3 rows first**, so its default does not change. The
+  model list reaches installs before the CLI does (docs/318-remote-model-list), and
+  CLI 1.1.27 refuses every Gemini 4 id: *"--effort is not supported for model
+  gemini-4-neon"* (measured in
+  key mode; account mode was not measured, and no model Google still offers there is
+  one 1.1.27 is known to run, so that default does move). Until such an install updates, a Gemini 4 row there fails with
+  that sentence. CLI 1.5.16 runs all four (real turns, 2026-12-01).
+- **Gateways:** `google/gemini-3.7-flash` is retired to 3.8 Flash, because Google
+  serves 3.7 requests with 3.8. Neon, Carbon and Hydrogen are added at each
+  gateway's own listed price; Carbon is still listed there at the rate Google ended
+  on 2026-11-30. Their styles are carried over from 3.7 Flash, not probed.
 
 ## A service no harness carries (req 5)
 

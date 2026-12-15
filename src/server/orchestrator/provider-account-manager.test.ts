@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { CredentialStore } from "./credential-store.js";
-import { accountServiceForHarness, ProviderAccountManager } from "./provider-account-manager.js";
+import { accountCredentialHarness, accountServiceForHarness, ProviderAccountManager } from "./provider-account-manager.js";
 import type { AgentAuthManager, AgentAuthManagerEvents, AgentAuthStartOptions, AgentAuthScopeOptions } from "./agent-auth-manager.js";
 
 class FakeAuthManager extends EventEmitter<AgentAuthManagerEvents> implements AgentAuthManager {
@@ -440,6 +440,28 @@ describe("ProviderAccountManager", () => {
       });
     });
 
+    it("does not route a turn to an account whose sign-in has removed its credential", () => {
+      const { mgr, claude, account } = setup();
+      const other = mgr.create("anthropic", "Other");
+      mgr.setAccountStatus("anthropic", other.id, "ready");
+      claude.configured = false;
+      mgr.startAccountAuth("anthropic", account.id);
+
+      expect(mgr.selectAccountForTurn("anthropic")).toEqual({ ok: true, route: { kind: "account", id: other.id } });
+
+      mgr.setAccountStatus("anthropic", other.id, "unavailable");
+      const alone = mgr.selectAccountForTurn("anthropic");
+      expect(alone.ok && alone.route.kind === "account").toBe(false);
+    });
+
+    it("still routes a turn to an account that keeps its credential while it signs in again", () => {
+      const { mgr, claude, account } = setup();
+      claude.configured = true;
+      mgr.startAccountAuth("anthropic", account.id);
+
+      expect(mgr.selectAccountForTurn("anthropic")).toEqual({ ok: true, route: { kind: "account", id: account.id } });
+    });
+
     it("cancelAccountAuth resets status from the on-disk credential check", () => {
       const { mgr, claude, account } = setup();
       mgr.startAccountAuth("anthropic", account.id);
@@ -451,6 +473,19 @@ describe("ProviderAccountManager", () => {
       mgr.startAccountAuth("anthropic", account.id);
       claude.configured = true;
       expect(mgr.cancelAccountAuth("anthropic", account.id).status).toBe("ready");
+    });
+
+    it("endInterruptedSignIns leaves a row whose sign-in is still running", () => {
+      const { mgr, claude, codex, account } = setup();
+      const interrupted = mgr.create("anthropic", "Interrupted");
+      mgr.setAccountStatus("anthropic", interrupted.id, "authenticating");
+      mgr.startAccountAuth("anthropic", account.id);
+
+      mgr.endInterruptedSignIns(new Map([["anthropic-oauth", claude], ["openai-chatgpt", codex]]));
+
+      expect(mgr.get("anthropic", account.id)?.status).toBe("authenticating");
+      expect(mgr.get("anthropic", interrupted.id)?.status).toBe("unavailable");
+      expect(claude.cancelCalls).toBe(0);
     });
 
     it("submitAccountCode delegates to the manager's submitCode", () => {
@@ -1291,5 +1326,17 @@ describe("ProviderAccountManager", () => {
         expect(store.getCredentialRoute(account.id)?.exhaustedUntil).toBe(near);
       });
     });
+  });
+});
+
+describe("accountCredentialHarness (docs/340)", () => {
+  it("gives OpenCode 2 Claude's files for a Claude account and keeps every other pair as it was", () => {
+    expect(accountCredentialHarness("opencode2", "anthropic")).toBe("claude");
+    // OpenCode 1 has no Claude route (req 2).
+    expect(accountCredentialHarness("opencode", "anthropic")).toBe("opencode");
+    expect(accountCredentialHarness("opencode2", "openai")).toBe("opencode2");
+    expect(accountCredentialHarness("opencode", undefined)).toBe("opencode");
+    expect(accountCredentialHarness("claude", "anthropic")).toBe("claude");
+    expect(accountCredentialHarness("codex", "openai")).toBe("codex");
   });
 });

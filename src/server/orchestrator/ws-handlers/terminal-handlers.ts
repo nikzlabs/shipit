@@ -8,6 +8,7 @@ type WsTerminalInput = Extract<WsClientMessage, { type: "terminal_input" }>;
 type WsTerminalResize = Extract<WsClientMessage, { type: "terminal_resize" }>;
 
 function isContainerRunner(runner: unknown): runner is ContainerSessionRunner {
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-class-instance-assignment -- a structural check, so runner doubles pass.
   return !!runner && typeof (runner as ContainerSessionRunner).startTerminalOnWorker === "function";
 }
 

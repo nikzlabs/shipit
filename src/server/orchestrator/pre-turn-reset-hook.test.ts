@@ -106,7 +106,7 @@ function makeHarness(over: {
       setMergeContinueDeclined: vi.fn(),
       appendPendingAgentNotice: (_sid: string, notice: string) => { parkedNotices.push(notice); },
     },
-    prStatusPoller: { getStatus: () => prStatus ?? null, reArm: vi.fn() },
+    prStatusPoller: { getStatus: () => prStatus ?? null, reArm: vi.fn(), awaitMergeHandling: async () => {} },
     createGitManager: () => over.git ?? makeGit(),
     sseBroadcast: vi.fn(),
     chatHistoryManager: {
@@ -351,6 +351,15 @@ describe("applyPreTurnReset — the branch did not move", () => {
       "s1",
       mergeContinueAnchor(noAnchor),
     );
+  });
+
+  it("records nothing when a reset that was due failed: the next turn offers it again", async () => {
+    const h = makeHarness({ git: makeGit({ fetch: vi.fn().mockRejectedValue(new Error("no network")) }) });
+    const result = await run(h);
+
+    expect(h.deps.sessionManager.setMergeContinueDeclined).not.toHaveBeenCalled();
+    expect(h.emitted.filter((m) => m.type === "reset_eligible")).toEqual([]);
+    expect(result.agentPrefix).toContain("the reset could not be completed (no network)");
   });
 
   it("records nothing when the reset was refused rather than declined", async () => {

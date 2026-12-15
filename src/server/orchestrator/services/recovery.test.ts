@@ -1,15 +1,16 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { EventEmitter } from "node:events";
-import { killAgent, restartAgent, restartContainer } from "./recovery.js";
+import { agentRestartRebuildsServices, killAgent, restartAgent, restartContainer } from "./recovery.js";
 import { createOomCircuitBreaker } from "../oom-circuit-breaker.js";
 import { createSessionLoopDetector } from "../loop-detector.js";
 import type { SessionManager } from "../sessions.js";
-import type { SessionContainerManager } from "../session-container.js";
+import { SessionContainerManager } from "../session-container.js";
 import { SessionRunnerRegistry, type SessionRunnerInterface } from "../session-runner.js";
 import type { ServiceManager } from "../service-manager.js";
 import type { PostInterruptCommitDeps } from "./post-interrupt-commit.js";
 import type { WsServerMessage, WsContainerRestarting } from "../../shared/types.js";
 import { beginTurnSetup } from "../turn-stop-request.js";
+import { takeSessionHold } from "../session-hold.js";
 
 type StubRunner = SessionRunnerInterface & {
   killAgentOnWorker?: (opts?: { timeoutMs?: number }) => Promise<void>;
@@ -664,21 +665,21 @@ describe("restartAgent carryQueue — queued messages survive an agent-requested
     expect(replacement).not.toBe(old);
     expect(replacement!.messageQueue.map((m) => m.text)).toEqual(["first", "second"]);
     expect(counts.dropped).toBe(0);
-    expect(replacement!.systemTurnInProgress).toBe(true);
+    expect(replacement!.sessionHold).not.toBeNull();
     // Leased too: the idle enforcer must not reclaim the runner holding the carried queue.
     expect(replacement!.postTurnWorkInFlight).toBe(true);
     expect(result.held?.runner).toBe(replacement);
 
     result.held!.release();
     result.held!.release();
-    expect(replacement!.systemTurnInProgress).toBe(false);
+    expect(replacement!.sessionHold).toBeNull();
     expect(replacement!.postTurnWorkInFlight).toBe(false);
   });
 
   it("carries a message sent while no runner was registered, which queued on the held old runner", async () => {
     const registry = new SessionRunnerRegistry();
     const old = registry.getOrCreate("rescue-1", "/tmp/ws", "claude");
-    old.systemTurnInProgress = true;
+    takeSessionHold(old);
     const cm = makeStubContainerManager({ hasExisting: true, finalState: "running" });
     const destroy = cm.destroyAgentContainer.bind(cm);
     (cm as unknown as { destroyAgentContainer: (id: string) => Promise<void> }).destroyAgentContainer =
@@ -698,6 +699,33 @@ describe("restartAgent carryQueue — queued messages survive an agent-requested
     expect(registry.get("rescue-1")!.messageQueue.map((m) => m.text)).toEqual(["sent in the gap"]);
   });
 
+  it("carries every accepted message, also past the queue's cap, and still hands over the hold", async () => {
+    const registry = new SessionRunnerRegistry();
+    const old = registry.getOrCreate("rescue-1", "/tmp/ws", "claude");
+    for (let i = 0; i < 50; i++) old.enqueue({ text: `queued ${i}`, execution: "interactive" });
+    takeSessionHold(old);
+    const cm = makeStubContainerManager({ hasExisting: true, finalState: "running" });
+    const destroy = cm.destroyAgentContainer.bind(cm);
+    (cm as unknown as { destroyAgentContainer: (id: string) => Promise<void> }).destroyAgentContainer =
+      async (id: string) => {
+        old.enqueue({ text: "sent in the gap", execution: "interactive" });
+        await destroy(id);
+      };
+
+    const result = await restartAgent(
+      { sessionManager, containerManager: cm, runnerRegistry: registry, defaultAgentId: "claude" as never },
+      "rescue-1",
+      { carryQueue: true },
+    );
+
+    const replacement = registry.get("rescue-1")!;
+    expect(replacement.queueLength).toBe(51);
+    expect(replacement.messageQueue.at(-1)?.text).toBe("sent in the gap");
+    expect(result.held?.runner).toBe(replacement);
+    result.held!.release();
+    expect(replacement.sessionHold).toBeNull();
+  });
+
   it("the Restart agent container button, which does not ask, still drops the queue", async () => {
     const registry = new SessionRunnerRegistry();
     const old = registry.getOrCreate("rescue-1", "/tmp/ws", "claude");
@@ -715,7 +743,7 @@ describe("restartAgent carryQueue — queued messages survive an agent-requested
 
     expect(counts.dropped).toBe(1);
     expect(registry.get("rescue-1")!.queueLength).toBe(0);
-    expect(registry.get("rescue-1")!.systemTurnInProgress).toBe(false);
+    expect(registry.get("rescue-1")!.sessionHold).toBeNull();
     expect(result.held).toBeUndefined();
   });
 });
@@ -760,5 +788,48 @@ describe("killAgent — Stop, and a turn that started while it waited (docs/324-
     const { runner, deps } = setupKill((r) => { beginTurnSetup(r); r.running = true; });
     await killAgent(deps, "rescue-1");
     expect(runner.running).toBe(true);
+  });
+});
+
+describe("agentRestartRebuildsServices", () => {
+  const STARTED_CONTAINED = { isolated: true, dns: true, proxy: true, policy: "contained" as const };
+  let savedEnv: NodeJS.ProcessEnv;
+  beforeEach(() => {
+    savedEnv = { ...process.env };
+    process.env.SESSION_EGRESS_ENFORCE = "1";
+    delete process.env.SESSION_EGRESS_DNS;
+    delete process.env.SESSION_EGRESS_PROXY;
+  });
+  afterEach(() => {
+    process.env = savedEnv;
+  });
+
+  function containerManager(contained: boolean): SessionContainerManager {
+    return new SessionContainerManager({
+      docker: {} as never,
+      imageName: "shipit-session-worker:test",
+      networkName: "shipit-test",
+      skipHealthCheck: true,
+      stackName: "shipit-test",
+      resolveEgressConfig: () => ({ contained, extraHosts: [] }),
+    });
+  }
+  const mgr = { egressContainment: () => STARTED_CONTAINED };
+
+  it("is true when services started contained and the session is open now", () => {
+    expect(agentRestartRebuildsServices(mgr, containerManager(false), "s1")).toBe(true);
+  });
+
+  it("is false when the replacement starts under the same containment", () => {
+    expect(agentRestartRebuildsServices(mgr, containerManager(true), "s1")).toBe(false);
+  });
+
+  it("is true when only the DNS and proxy containment would differ", () => {
+    process.env.SESSION_EGRESS_DNS = "0";
+    expect(agentRestartRebuildsServices(mgr, containerManager(true), "s1")).toBe(true);
+  });
+
+  it("is false when the session has no compose stack", () => {
+    expect(agentRestartRebuildsServices(undefined, containerManager(false), "s1")).toBe(false);
   });
 });

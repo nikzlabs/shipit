@@ -41,7 +41,7 @@ A compact "context dial" component near the composer footer in `MessageInput.tsx
   - Cumulative graph (sparkline) of input tokens per turn.
   - Top 3 contributors (longest tool results, biggest attachments) with file paths.
   - Cost split: input $X, output $Y, cache savings $Z.
-- When the dial is yellow/red, the popover shows a hint: *"Type `/compact` in the composer to summarize history and free up context."* No button — `/compact` is a slash command the user types in chat (per CLAUDE.md §5: user-driven tasks happen in chat, not via quick-action buttons).
+- The popover always shows *"Summarize chat history to free up context."* with a **Compact** button that sends `/compact` as a chat message (see below). It used to appear only at orange/red; the user asked on 2026-12-11 for it at every level, so a session can be compacted whenever the user chooses.
 
 ### Cost computation
 
@@ -64,16 +64,16 @@ The dial re-targets the new model's window immediately. Historic usage is comput
 - New component: `src/client/components/ContextDial.tsx` (the compact + popover combo).
 - Mount in `MessageInput.tsx` between the model picker and send button.
 
-### Compaction is user-typed, not button-driven
+### Compaction is a chat message
 
-Claude Code already accepts `/compact` as a chat input. The composer routes slash-prefixed messages straight to the agent. This feature does **not** add a button or WS message to invoke compaction — that would be a shell-shaped affordance (CLAUDE.md §5). Instead:
+Claude Code already accepts `/compact` as a chat input. The composer routes slash-prefixed messages straight to the agent. There is no separate WS message or endpoint for compaction:
 
-1. User types `/compact` in the composer.
+1. User types `/compact` in the composer, or presses **Compact** in the dial's popover. The button was asked for by the user on 2026-12-03, replacing the earlier "type `/compact`" hint. It calls the composer's own `onSend` with exactly the payload a typed `/compact` produces, so the command still lands in the chat history and the agent stays the actor (§5). It leaves the composer's draft and attachments alone, and is disabled while the composer cannot send.
 2. The composer (existing path) sends it to the agent like any other message.
 3. CLI replaces in-context history with a summary, emits a normal turn.
 4. The dial detects the drop in token usage on the next `turn_usage_update` and shows a small "context compacted" pill above the next message group.
 
-The dial's job is purely to **inform**: it surfaces enough state for the user to decide whether to run `/compact`, and the chat composer is where they act on that decision.
+The dial surfaces enough state for the user to decide whether to run `/compact`; acting on it is one click, and it still goes through chat.
 
 ## Tests
 
@@ -214,6 +214,12 @@ The original implementation derived the context window from a static `MODEL_CONT
 - The static map is still used (a) for the first frame before `result` arrives, and (b) for adapters that can't surface the field. `"claude-opus-4-7": 1_000_000` was added so even the first-frame fallback is correct.
 - Backend-reported context windows are authoritative for the active session, including Codex profiles that expose less than a model's maximum API context. The static model map remains a first-frame fallback only; completion telemetry replaces it without model-specific reconciliation so the dial reflects the context the backend actually assigned.
 - GPT-5.6's static fallback is Codex's 272K assigned window, not the model's larger API-advertised maximum. ShipIt invokes these profiles through Codex, so showing the API maximum before the first telemetry event overstates the context actually available to the session.
+
+### OpenCode on a ChatGPT login
+
+OpenCode reports no window, so the dial kept the catalogue window: 1,050,000 for GPT-6.1 Sol and GPT-6.3 Astra, while a ChatGPT login lets OpenCode use far less. OpenCode 1 is configured with a 272K input limit (`opencodeAccountConfig`), and OpenCode 2 caps input at the login's own per-model window: 500K for GPT-6.1 Sol and 272K for the GPT-6 models. Those are the `context_window` values in the model list Codex 0.177.1 bundles, and they match what OpenCode 2.2.5 was measured to cap at. A model that list lacks, GPT-6.3 Astra included, is taken at 272K, the value of every Astra so far; this is an assumption, not a measurement.
+
+`openCodeAccountContextWindow` (`opencode-spawn-shaping.ts`) returns that input for the `openai` `sub` route on either OpenCode harness and nothing elsewhere. Both OpenCode adapters now name the turn's model in `agent_init`, so `agent-listeners.ts` sends `model_info` when every OpenCode turn starts: the capped input on a ChatGPT login, the catalogue window on any other route. A turn on a new route therefore replaces the previous route's figure before it runs. `GET /api/sessions/:id/history` sends the capped input as `contextWindowTokens`, which `loadSessionHistory` prefers over the catalogue window on reload; it uses the session's current harness and route with its last turn's model. `model_info` waits for the history load (`WAITS_FOR_HISTORY` in `useMessageHandler.ts`): the load seeds the dial from the last finished turn, and OpenCode sends no later window that would correct a starting turn's figure it overwrote.
 
 ## The current-context reading belongs to the session on screen
 

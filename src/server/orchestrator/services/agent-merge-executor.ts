@@ -7,14 +7,18 @@ import type { SessionRunnerRegistry } from "../session-runner.js";
 import type { MergeAttempt } from "../github-auth-prs.js";
 import type { AgentMergeClaim, AgentMergeClaimStore } from "../agent-merge-claims.js";
 import {
-  persistNoticeUnattached, emitNoticePostTurn, buildSystemNotice,
+  persistNoticeUnattached, emitNoticePostTurn, emitNoticeInTurn, buildSystemNotice, turnRowsFinalized,
 } from "../chat-card-persistence.js";
 import { ownerRepoFromRepoId, repoId } from "../git-utils.js";
 import { mergeDisposition } from "../pr-target.js";
-import { githubRefusalClearsByItself, readMergeObservation } from "./merge-gate.js";
-import { settleAgentMerge, reconcileAgentMergeClaims } from "./agent-merge-settlement.js";
+import {
+  describeBackgroundWork, githubRefusalClearsByItself, readMergeObservation,
+} from "./merge-gate.js";
+import { settleAgentMerge, reconcileAgentMergeClaims, type SettlementOutcome } from "./agent-merge-settlement.js";
 import { releaseQueuedTurn } from "../queue-drain.js";
 import { unprobedAfterRestart } from "../restart-turn-reattach.js";
+import { MERGE_HANDLING_WAIT_MS, mergeHandlingSettled } from "../branch-reset-flow.js";
+import { storeAgentMergeEnded, tellAgentMergeEnded } from "./agent-merge-agent-notice.js";
 
 export interface AgentMergeExecutorDeps {
   claims: AgentMergeClaimStore;
@@ -80,10 +84,17 @@ export async function runAgentMergeRequests(deps: AgentMergeExecutorDeps): Promi
   });
   reportStuckAttempts(deps, before);
 
-  for (const claim of deps.claims.listPending()) {
+  const pending = deps.claims.listPending();
+  for (const sessionId of waits.keys()) {
+    if (!pending.some((claim) => claim.sessionId === sessionId)) waits.delete(sessionId);
+  }
+
+  for (const claim of pending) {
     try {
       const outcome = await runOneRequest(deps, claim);
-      if (outcome.result !== "waiting") {
+      if (outcome.result === "waiting") {
+        logWaitOnce(claim, outcome.reason);
+      } else {
         const why = outcome.result === "ended" ? ` — ${outcome.reason}` : "";
         console.log(`[agent-merge] request ${claim.sessionId} PR #${claim.prNumber}: ${outcome.result}${why}`);
       }
@@ -128,7 +139,12 @@ export async function runOneRequest(
     );
   }
 
-  if (!isIdle(deps, claim.sessionId)) return { result: "waiting", reason: "the session is busy" };
+  const blocker = idleBlocker(deps, claim.sessionId);
+  if (blocker) {
+    noteHold(deps, claim, blocker);
+    return { result: "waiting", reason: `the session is not idle: ${blocker.why}` };
+  }
+  waitState(claim).heldSince = null;
 
   const observation = await readMergeObservation(
     deps.githubAuthManager, target.owner, target.repo, claim.prNumber,
@@ -148,6 +164,9 @@ export async function runOneRequest(
   unreadableCounts.delete(unreadableKey(claim));
 
   if (observation.headRefOid !== claim.expectedSha) {
+    // A rebase that took the session during the read moves the request when it pushes (docs/343-agent-merge-cancel-notice req 3).
+    const moving = idleBlocker(deps, claim.sessionId);
+    if (moving) return { result: "waiting", reason: `the branch moved while ${moving.why}` };
     return end(
       deps, claim,
       `Cancelled the merge request for pull request #${claim.prNumber}: the branch has moved past `
@@ -157,7 +176,9 @@ export async function runOneRequest(
   }
 
   if (observation.prState === "MERGED") {
-    return (await settle(deps, claim, false)) ? { result: "merged" } : { result: "waiting", reason: "settling" };
+    return (await settle(deps, claim, false))?.result === "settled"
+      ? { result: "merged" }
+      : { result: "waiting", reason: "settling" };
   }
   if (observation.prState !== "OPEN") {
     return end(
@@ -224,15 +245,17 @@ async function performMerge(
   claim: AgentMergeClaim,
   target: { owner: string; repo: string },
 ): Promise<RequestOutcome> {
+  // The reads were awaited: a turn can start and end inside one, and leave work running.
+  // Nothing is awaited from here to the merge call, so this answer still holds there.
+  const blocker = idleBlocker(deps, claim.sessionId);
+  if (blocker) return { result: "waiting", reason: `the session is not idle: ${blocker.why}` };
+
   const runner = deps.runnerRegistry?.get(claim.sessionId);
   // The store mark blocks reconciliation without a runner and seeds newly created runners.
   deps.claims.markMergeInFlight(claim.sessionId);
   if (runner) runner.mergeHold = true;
   let leased = false;
   try {
-    if (!isIdle(deps, claim.sessionId, { underHold: true })) {
-      return { result: "waiting", reason: "a turn started while ShipIt was reading GitHub" };
-    }
     // Prevent disposal as well as turn admission. Take the lease after the idle
     // check because the lease itself makes agentBusy true.
     if (runner) {
@@ -245,13 +268,9 @@ async function performMerge(
     }
 
     if (!isStillGranted(deps, claim)) {
-      deps.claims.releaseUnmerged(claim.sessionId, claim.expectedSha);
-      notify(
-        deps, claim,
-        `The permission to merge in ${target.owner}/${target.repo} was withdrawn, so ShipIt did not `
-        + `merge pull request #${claim.prNumber}.`,
-        "info",
-      );
+      const message = `The permission to merge in ${target.owner}/${target.repo} was withdrawn, so ShipIt `
+        + `did not merge pull request #${claim.prNumber}.`;
+      releaseUnmerged(deps, claim, message, "info");
       return { result: "ended", reason: "the permission was withdrawn" };
     }
 
@@ -291,16 +310,19 @@ async function performMerge(
       return { result: "ended", reason: "indeterminate" };
     }
     if (attempt.outcome === "refused") {
-      deps.claims.releaseUnmerged(claim.sessionId, claim.expectedSha);
-      notify(
-        deps, claim,
-        `Did not merge pull request #${claim.prNumber}: ${attempt.message}`,
-        "warn",
-      );
+      const message = `Did not merge pull request #${claim.prNumber}: ${attempt.message}`;
+      releaseUnmerged(deps, claim, message, "warn");
       return { result: "ended", reason: attempt.message };
     }
 
-    return (await settle(deps, claim, true)) ? { result: "merged" } : { result: "waiting", reason: "settling" };
+    const settled = await settle(deps, claim, true);
+    if (settled?.result !== "settled") return { result: "waiting", reason: "settling" };
+    // The branch is left for the next turn's reset (docs/288 req 9). Hold that turn until the
+    // merge cleanup has deleted the remote branch, or its reset would race the delete.
+    if (settled.ownSession && !(await mergeHandlingSettled(deps.prStatusPoller, claim.sessionId, MERGE_HANDLING_WAIT_MS))) {
+      console.warn(`[agent-merge] merge cleanup for ${claim.sessionId} did not finish in time; releasing the hold`);
+    }
+    return { result: "merged" };
   } finally {
     deps.claims.clearMergeInFlight(claim.sessionId);
     // Release the original lease, then any hold inherited by a newly created runner.
@@ -315,33 +337,41 @@ async function performMerge(
   }
 }
 
+// Null when another settler holds the session; an outcome without ownSession when it was resolved elsewhere.
 async function settle(
   deps: AgentMergeExecutorDeps,
   claim: AgentMergeClaim,
   witnessed: boolean,
-): Promise<boolean> {
-  // Promote even unwitnessed merges so reconciliation can finish a failed settlement.
-  deps.claims.beginMerging(claim);
+): Promise<SettlementOutcome | null> {
+  // Before the guard: a settling row is the evidence no later open read may discard.
   if (witnessed) deps.claims.markSettling(claim.sessionId, claim.expectedSha);
-  const live = deps.claims.get(claim.sessionId);
-  if (live?.expectedSha !== claim.expectedSha) return true;
-  const outcome = await settleAgentMerge(
-    {
-      claims: deps.claims,
-      sessionManager: deps.sessionManager,
-      chatHistoryManager: deps.chatHistoryManager,
-      ...(deps.prStatusPoller ? { prStatusPoller: deps.prStatusPoller } : {}),
-      ...(deps.runnerRegistry ? { runnerRegistry: deps.runnerRegistry } : {}),
-    },
-    live,
-    {
-      witnessed,
-      turn: null,
-      // Unwitnessed settlement has no hold; recheck after its GitHub read.
-      stillSafeToSettle: () => isIdle(deps, claim.sessionId, { underHold: witnessed }),
-    },
-  );
-  return outcome.result === "settled";
+  // The row leaves `pending` below, where a reconciliation would also settle it.
+  if (!deps.claims.beginSettlement(claim.sessionId)) return null;
+  try {
+    // Promote even unwitnessed merges so reconciliation can finish a failed settlement.
+    deps.claims.beginMerging(claim);
+    const live = deps.claims.get(claim.sessionId);
+    if (live?.expectedSha !== claim.expectedSha) return { result: "settled", merged: true, ownSession: false };
+    const outcome = await settleAgentMerge(
+      {
+        claims: deps.claims,
+        sessionManager: deps.sessionManager,
+        chatHistoryManager: deps.chatHistoryManager,
+        ...(deps.prStatusPoller ? { prStatusPoller: deps.prStatusPoller } : {}),
+        ...(deps.runnerRegistry ? { runnerRegistry: deps.runnerRegistry } : {}),
+          },
+      live,
+      {
+        witnessed,
+        turn: null,
+        // Unwitnessed settlement has no hold; recheck after its GitHub read.
+        stillSafeToSettle: () => isIdle(deps, claim.sessionId, { underHold: witnessed }),
+      },
+    );
+    return outcome;
+  } finally {
+    deps.claims.endSettlement(claim.sessionId);
+  }
 }
 
 function end(
@@ -351,13 +381,33 @@ function end(
 ): RequestOutcome {
   unreadableCounts.delete(unreadableKey(claim));
   notYetRefusals.delete(claim.sessionId);
-  // Delete only pending claims, in the same transaction that persists the notice.
+  // Delete only pending claims, in the same transaction that persists both notices.
   const notice = splitNotice(deps, claim, message);
-  if (!deps.claims.releasePending(claim, notice.persist)) {
+  let stored = false;
+  if (!deps.claims.releasePending(claim, () => {
+    notice.persist();
+    stored = storeAgentMergeEnded(deps.claims, claim.sessionId, claim.prNumber, message);
+  })) {
     return { result: "waiting", reason: "the request was resolved by something else" };
   }
   notice.announce();
+  if (stored) tellAgentMergeEnded(deps.claims, claim.sessionId);
   return { result: "ended", reason: message };
+}
+
+// A store that throws keeps the attempt's row, which reconciliation settles and reports.
+function releaseUnmerged(
+  deps: AgentMergeExecutorDeps,
+  claim: AgentMergeClaim,
+  message: string,
+  level: "info" | "warn",
+): void {
+  let stored = false;
+  deps.claims.releaseUnmerged(claim.sessionId, claim.expectedSha, () => {
+    stored = storeAgentMergeEnded(deps.claims, claim.sessionId, claim.prNumber, message);
+  });
+  notify(deps, claim, message, level);
+  if (stored) tellAgentMergeEnded(deps.claims, claim.sessionId);
 }
 
 function isStillGranted(deps: AgentMergeExecutorDeps, claim: AgentMergeClaim): boolean {
@@ -446,23 +496,127 @@ function splitNotice(deps: AgentMergeExecutorDeps, claim: AgentMergeClaim, messa
   };
 }
 
+interface IdleBlocker {
+  /** Completes "…, and <why>" in a notice. It is also logged, so it carries no agent text. */
+  why: string;
+  work?: string[];
+  /** Set while a turn runs. Epochs start again on a new runner, so the pair names the turn. */
+  turn?: HoldingTurn;
+}
+
+interface HoldingTurn {
+  runner: object;
+  epoch: number;
+}
+
+function idleBlocker(deps: AgentMergeExecutorDeps, sessionId: string): IdleBlocker | null {
+  const runner = deps.runnerRegistry?.get(sessionId);
+  if (!runner) {
+    // A failed startup probe can hide a surviving turn despite an absent runner.
+    return unprobedAfterRestart.has(sessionId)
+      ? { why: "ShipIt restarted and has not confirmed that this session's last turn ended" }
+      : null;
+  }
+  unprobedAfterRestart.delete(sessionId);
+  if (runner.running) return { why: "a turn is running", turn: { runner, epoch: runner.turnEpoch ?? 0 } };
+  if (runner.sessionHold) return { why: "ShipIt is working on this session's branch" };
+  if (runner.agentBusy) {
+    // Background work normally ends by starting a turn that no hold can keep back (docs/288-agent-merge-arming req 6).
+    const work = runner.backgroundWorkDescriptions;
+    return work.length > 0
+      ? { why: `background work is still running (${work.length})`, work }
+      : { why: "ShipIt still has work in progress on this session (a commit, a push or an install)" };
+  }
+  if (runner.queueLength > 0) return { why: "a queued message is waiting to start" };
+  if (runner.mergeHold) return { why: "another merge is in progress" };
+  return null;
+}
+
 function isIdle(
   deps: AgentMergeExecutorDeps,
   sessionId: string,
   opts: { underHold?: boolean } = {},
 ): boolean {
+  if (opts.underHold !== true) return idleBlocker(deps, sessionId) === null;
   const runner = deps.runnerRegistry?.get(sessionId);
-  if (!runner) {
-    // A failed startup probe can hide a surviving turn despite an absent runner.
-    return !unprobedAfterRestart.has(sessionId);
-  }
+  if (!runner) return !unprobedAfterRestart.has(sessionId);
   unprobedAfterRestart.delete(sessionId);
-  if (runner.running || runner.systemTurnInProgress) return false;
-
   // Under our hold, ignore our own lease and messages queued behind the merge.
-  if (opts.underHold === true) return true;
+  return !runner.running && !runner.sessionHold;
+}
 
-  if (runner.agentBusy) return false;
-  if (runner.queueLength > 0) return false;
-  return !runner.mergeHold;
+interface WaitState {
+  request: string;
+  logged: string | null;
+  heldSince: number | null;
+  /** The turn that holds the request, or null when no turn runs. */
+  heldByTurn: HoldingTurn | null;
+  announced: boolean;
+}
+
+// A session holds at most one request, and a request armed again starts over.
+const waits = new Map<string, WaitState>();
+
+function waitState(claim: AgentMergeClaim): WaitState {
+  const request = `${claim.prNumber}@${claim.expectedSha}@${claim.createdAt}`;
+  let state = waits.get(claim.sessionId);
+  if (state?.request !== request) {
+    state = { request, logged: null, heldSince: null, heldByTurn: null, announced: false };
+    waits.set(claim.sessionId, state);
+  }
+  return state;
+}
+
+function logWaitOnce(claim: AgentMergeClaim, reason: string): void {
+  const state = waitState(claim);
+  if (state.logged === reason) return;
+  state.logged = reason;
+  console.log(`[agent-merge] request ${claim.sessionId} PR #${claim.prNumber}: waiting — ${reason}`);
+}
+
+// Longer than the commit and push that follow every turn, which hold the session too.
+const HOLD_NOTICE_AFTER_MS = 120_000;
+// A turn that asks for the merge usually ends soon after; only one that goes on is news.
+const TURN_HOLD_NOTICE_AFTER_MS = 600_000;
+
+/** Say once per request what holds it, after the hold has lasted longer than the usual one. */
+function noteHold(deps: AgentMergeExecutorDeps, claim: AgentMergeClaim, blocker: IdleBlocker): void {
+  const state = waitState(claim);
+  const now = Date.now();
+  const turn = blocker.turn ?? null;
+  // The count is for one turn, or for the time with no turn: the commit and push after a long
+  // turn are not announced, and a turn that has just started is not either.
+  const sameHold = state.heldByTurn?.runner === turn?.runner && state.heldByTurn?.epoch === turn?.epoch;
+  if (state.heldSince === null || !sameHold) {
+    state.heldSince = now;
+    state.heldByTurn = turn;
+  }
+  const delay = turn === null ? HOLD_NOTICE_AFTER_MS : TURN_HOLD_NOTICE_AFTER_MS;
+  if (state.announced || now - state.heldSince < delay) return;
+  const why = blocker.work
+    ? `background work is still running (${describeBackgroundWork(blocker.work)})`
+    : blocker.why;
+  const message = `ShipIt has not merged pull request #${claim.prNumber}: it merges on request only while this `
+    + `session is idle, and ${why}. The request stays armed — ShipIt merges once the session is idle `
+    + "and the checks have passed.";
+  const runner = turn === null ? undefined : deps.runnerRegistry?.get(claim.sessionId);
+  // A turn that has not started its rows yet takes the notice as a final row, like no turn.
+  if (runner && !turnRowsFinalized(runner)) {
+    const recorded = runner.recordedCards;
+    try {
+      // The turn rebuilds its rows from the runner, so the notice is recorded there.
+      emitNoticeInTurn(runner, claim.sessionId, message, deps.chatHistoryManager);
+    } catch (err) {
+      // A notice already on the runner is written with the turn's next rows; another would double it.
+      if (runner.recordedCards !== recorded) state.announced = true;
+      throw err;
+    }
+    state.announced = true;
+    return;
+  }
+  const notice = splitNotice(deps, claim, message);
+  // A write that fails is tried again on the next pass, and nothing shows that history lacks.
+  notice.persist();
+  state.announced = true;
+  notice.announce();
 }

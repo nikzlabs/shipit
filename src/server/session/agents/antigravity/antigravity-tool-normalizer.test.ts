@@ -5,6 +5,7 @@ import {
   ANTIGRAVITY_TRANSCRIPT_TOOL_NAMES,
   ANTIGRAVITY_UNNORMALIZED_INTERACTIVE_TOOLS,
   antigravityMcpLabel,
+  antigravitySubagentInput,
   normalizeAntigravityToolCall,
 } from "./antigravity-tool-normalizer.js";
 import { ANTIGRAVITY_TOOL_NAMES } from "../../../shared/agent-tool-names.js";
@@ -67,8 +68,8 @@ describe("the Antigravity tool vocabulary", () => {
     }
   });
 
-  it("declares and treats every tool name the captured tour actually used", () => {
-    const capture = fs.readFileSync(path.join(PROBES, "tour2.ndjson"), "utf8");
+  it.each(["tour2.ndjson", "tour-1516.ndjson"])("declares and treats every tool name %s used", (file) => {
+    const capture = fs.readFileSync(path.join(PROBES, file), "utf8");
     // An empty capture would satisfy both filters without checking anything.
     expect(toolNamesIn(capture).length).toBeGreaterThan(5);
     expect(undeclaredToolNamesIn(capture)).toEqual([]);
@@ -113,6 +114,34 @@ describe("the Antigravity tool vocabulary", () => {
     expect(normalizeAntigravityToolCall("find_by_name", {
       Pattern: "package.json", SearchDirectory: "/workspace",
     })).toEqual({ name: "Glob", input: { pattern: "package.json", path: "/workspace" } });
+  });
+
+  it("turns the CLI's step list into the task panel's to-dos", () => {
+    expect(normalizeAntigravityToolCall("update_steps", {
+      steps: [
+        { title: "a", status: "done" },
+        { title: "b", status: "in_progress" },
+        { title: "c", status: "pending" },
+        { title: "d", status: "skipped" },
+      ],
+    })).toEqual({
+      name: "TodoWrite",
+      input: {
+        todos: [
+          { content: "a", status: "completed" },
+          { content: "b", status: "in_progress" },
+          { content: "c", status: "pending" },
+          { content: "d", status: "completed" },
+        ],
+      },
+    });
+  });
+
+  it("joins several subagents of one step into one card", () => {
+    expect(antigravitySubagentInput([
+      { type_name: "self", role: "Counter", initial_prompt: "Count." },
+      { type_name: "research", role: "Reader", initial_prompt: "Read." },
+    ])).toEqual({ subagent_type: "self, research", description: "Counter, Reader", prompt: "Count.\n\nRead." });
   });
 
   it("carries an edit's before and after text, so the diff renders", () => {

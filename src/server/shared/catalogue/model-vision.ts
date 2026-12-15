@@ -13,26 +13,22 @@ export const MODEL_VISION: Record<CanonicalModelKey, VisionSupport> = {
   // Anthropic Sonnet 5.5 model page, 2026-09-29.
   "claude-sonnet-5.5": "yes",
   "claude-haiku-4.5": "yes",
+  // Anthropic Haiku 5.5 model page, 2026-10-12.
+  "claude-haiku-5.5": "yes",
   "claude-fable-5": "yes",
   "claude-fable-5.1": "yes",
+  // Anthropic Fable 5.2 model page, 2026-11-09.
+  "claude-fable-5.2": "yes",
 
   // Verified from OpenAI's model page and Codex 0.153.2 metadata, 2026-09-04.
   "gpt-6-astra": "yes",
   // OpenAI model page, 2026-09-29.
   "gpt-6.1-sol": "yes",
+  // OpenAI model page, 2026-12-11.
+  "gpt-6.3-astra": "yes",
   // OpenAI model pages, 2026-09-22.
   "gpt-6-sol": "yes",
   "gpt-6-luna": "yes",
-  "gpt-5.6-sol": "yes",
-  "gpt-5.6-terra": "yes",
-  "gpt-5.6-luna": "yes",
-  "gpt-5.5": "yes",
-  "gpt-5.4": "yes",
-  "gpt-5.4-mini": "yes",
-  "gpt-5.3-codex": "yes",
-  // Neither gateway carries Spark; sibling capabilities are not evidence for it.
-  "gpt-5.3-codex-spark": "unverified",
-  "gpt-5.2": "yes",
 
   "deepseek-v4-flash": "no",
   "glm-5.2": "no",
@@ -44,11 +40,15 @@ export const MODEL_VISION: Record<CanonicalModelKey, VisionSupport> = {
   // agree, as does the vendor's own table (Vision ✓ here, ✗ for V4 Pro).
   "deepseek-v4.1-flash": "yes",
 
-  "gemini-3.7-flash": "yes",
   // Google's model pages describe the Gemini 3 line as natively multimodal
   // with image input (2026-09-13); not measured through any ShipIt harness.
   "gemini-3.8-flash": "yes",
   "gemini-3.1-pro-preview": "yes",
+  // Image input on each model page, 2026-12-01; not measured through a harness.
+  "gemini-4-neon": "yes",
+  "gemini-4-carbon": "yes",
+  "gemini-4-hydrogen": "yes",
+  "gemini-4-argon": "yes",
 
   "grok-4.6": "yes",
   "grok-4.5": "yes",

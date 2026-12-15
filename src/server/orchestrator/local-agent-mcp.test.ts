@@ -86,6 +86,17 @@ describe("applyLocalMcp", () => {
     expect(agent.runParams?.mcpConfigPath).toBe("/tmp/mcp-config-1.json");
   });
 
+  it("puts a signed-in server's token in its header, because local mode has no bridge (docs/344)", () => {
+    const agent = fakeAgent();
+    const url = "https://tunes.example/mcp";
+    applyLocalMcp(agent, {
+      credentialStore: credentialStore({}, { server_tunes: { accessToken: "at", server: { url } } as never }),
+    });
+    const server: McpServerConfig = { name: "tunes", type: "http", url, enabled: true };
+    agent.run({ ...baseParams, mcpServers: [server], signedInMcpServers: ["tunes"] });
+    expect(agent.writeCtx?.servers).toEqual([{ ...server, headers: { Authorization: "Bearer at" } }]);
+  });
+
   it("gives a local spawn no `shipit` bridge — its tools are worker transports", () => {
     const agent = fakeAgent();
     applyLocalMcp(agent, { credentialStore: credentialStore() });

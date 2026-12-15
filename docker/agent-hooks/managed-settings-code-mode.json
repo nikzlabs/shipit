@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "_comment": "ShipIt-managed Claude Code settings. The hooks protect the session branch and enforce PR creation when enabled.",
+  "_permissions_comment": "Explicit file-tool permissions protect settings and credential files while keeping project memory writable. Only Edit(path) rules are path-matched, and they cover Write and NotebookEdit too; //x is absolute, ~/x is under HOME, and a single leading / is relative to this file's directory (docs/097-explicit-session-agent-permissions).",
+  "_persist_comment": "The //persist rule names the real path: a write through a workspace symlink waits for the user's approval unless a path rule matches its target (docs/193-sensitive-file-permission).",
+  "_connectors_comment": "Disable account connectors because session containers cannot complete their OAuth flows.",
+  "_code_mode_comment": "managed-settings.json plus the env block: Claude Code reads the Code Mode switch of a headless run only from --settings (docs/341-code-mode-setting). managed-settings.test.ts keeps the two in step.",
+  "env": {
+    "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE": "1"
+  },
+  "includeCoAuthoredBy": false,
+  "disableClaudeAiConnectors": true,
+  "permissions": {
+    "allow": [
+      "Read(**)",
+      "Edit(**)",
+      "Edit(//persist/**)",
+      "Bash",
+      "Grep(**)",
+      "WebFetch",
+      "WebSearch",
+      "AskUserQuestion"
+    ],
+    "deny": [
+      "Edit(//etc/shipit/**)",
+      "Edit(~/.claude/.credentials.json)",
+      "Edit(~/.claude/credentials.json)",
+      "Edit(~/.claude/auth.json)",
+      "Edit(~/.claude/settings*.json)",
+      "Edit(~/.claude.json)",
+      "Edit(//credentials/.claude/.credentials.json)",
+      "Edit(//credentials/.claude/credentials.json)",
+      "Edit(//credentials/.claude/auth.json)",
+      "Edit(//credentials/.claude/settings*.json)",
+      "Edit(//credentials/.claude.json)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Monitor",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/etc/shipit/agent-hooks/block-branch-ops.mjs"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/etc/shipit/agent-hooks/stop-pr-check.sh"
+          }
+        ]
+      }
+    ]
+  }
+}

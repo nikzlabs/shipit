@@ -4,6 +4,11 @@ description: Dynamic OAuth client registration (RFC 7591) + metadata discovery f
 
 # MCP Dynamic Client Registration (RFC 7591)
 
+> **Update (`docs/344-mcp-server-sign-in`).** A server the user adds by hand can
+> be signed in to. The same-origin rules below hold for registered providers only;
+> that document has the threat model for any other server. A refresh now uses the
+> token endpoint stored at connect, and the registry's only for an older record.
+
 Extends the MCP OAuth flow from `docs/088-mcp-integration/` (Phase 2). Today
 the "Connect with Notion" / "Connect with Linear" buttons require the operator
 to pre-allocate an OAuth client and set `<PROVIDER>_OAUTH_CLIENT_ID` on the

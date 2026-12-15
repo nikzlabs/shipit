@@ -150,14 +150,14 @@ describe("Integration: adopting a turn that outlived the orchestrator (docs/240)
     return runner;
   }
 
-  async function startPreRestartTurn(runToken = "pre-restart-token"): Promise<void> {
+  async function startPreRestartTurn(runToken = "pre-restart-token", permissionMode?: PermissionMode): Promise<void> {
     const res = await fetch(`${workerUrl}/agent/start`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         agentId: "claude",
         runToken,
-        params: { prompt: "refactor the parser", cwd: "/workspace", useStreaming: true },
+        params: { prompt: "refactor the parser", cwd: "/workspace", useStreaming: true, ...(permissionMode ? { permissionMode } : {}) },
       }),
     });
     expect(res.status).toBe(200);
@@ -267,6 +267,41 @@ describe("Integration: adopting a turn that outlived the orchestrator (docs/240)
     expect(history.some((m) => m.inProgress)).toBe(false);
   });
 
+  it("keeps a card the turn posted before the restart, where it was, through the replayed rows", async () => {
+    await startPreRestartTurn();
+    seedPreCrashHistory();
+    earlierProcess.append(SESSION_ID, {
+      role: "assistant",
+      text: "",
+      inProgress: true,
+      settingsProposal: {
+        cardId: "set-before-restart",
+        target: { key: "roles[].harness", item: "AstraOpenCode" },
+        label: "Harness",
+        description: "d",
+        path: "Settings › Roles",
+        from: "claude",
+        to: "opencode2",
+        phase: "pending",
+        createdAt: new Date().toISOString(),
+      },
+    });
+
+    const runner = makeRunner();
+    await runner.resumeInFlightTurn();
+    await waitFor(() => runner.accumulatedText.includes("MIDTURN_TEXT"), 3000, "replay");
+    lastAgent.emit("event", { type: "agent_assistant", content: [{ type: "tool_use", id: "toolu_1", name: "Bash", input: { command: "ls" } }] });
+    lastAgent.emit("event", { type: "agent_tool_result", content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "ok" }] });
+    lastAgent.emit("event", { type: "agent_assistant", content: [{ type: "text", text: "DONE_TEXT" }] });
+    lastAgent.emit("event", { type: "agent_result", status: "success", sessionId: "cli-session-1" });
+    await waitFor(() => !runner.running, 3000, "turn finished");
+
+    const rows = chatHistoryManager.load(SESSION_ID).map((m) => m.settingsProposal?.cardId ?? m.text);
+    expect(rows.filter((r) => r === "set-before-restart")).toHaveLength(1);
+    expect(rows.indexOf("set-before-restart")).toBeGreaterThan(rows.findIndex((r) => r.includes("MIDTURN_TEXT")));
+    expect(rows.indexOf("set-before-restart")).toBeLessThan(rows.findIndex((r) => r.includes("DONE_TEXT")));
+  });
+
   it("runs the post-turn commit + push flow off the replayed agent_result", async () => {
     await startPreRestartTurn();
     seedPreCrashHistory();
@@ -316,7 +351,8 @@ describe("Integration: adopting a turn that outlived the orchestrator (docs/240)
 
   it("keeps a saved card the adopted worker still waits on and denies one it no longer holds (docs/193)", async () => {
     savePendingCard("perm_from_an_older_turn");
-    await startPreRestartTurn();
+    // Claude in Auto mode raises no card (docs/193-sensitive-file-permission req 9).
+    await startPreRestartTurn(undefined, "guarded");
     const liveId = await openWorkerPermissionRequest();
     seedPreCrashHistory();
     savePendingCard(liveId, true);
@@ -331,7 +367,20 @@ describe("Integration: adopting a turn that outlived the orchestrator (docs/240)
   });
 
   it("denies a saved card when no adopted turn can relay the answer (docs/193)", async () => {
+    // A background subagent's request still waits after the main turn ended.
+    await startPreRestartTurn(undefined, "guarded");
+    lastAgent.emit("event", { type: "agent_assistant", content: [{ type: "tool_use", id: "agent-bg", name: "Agent", input: {} }] });
+    lastAgent.emit("event", { type: "agent_tool_result", content: [{ type: "tool_result", tool_use_id: "agent-bg", content: "launched" }] });
+    lastAgent.emit("event", {
+      type: "agent_assistant",
+      content: [{ type: "tool_use", id: "toolu_live", name: "Bash", input: { command: "curl example.com" } }],
+      parentToolUseId: "agent-bg",
+    });
     const orphanId = await openWorkerPermissionRequest();
+    lastAgent.emit("event", { type: "agent_result", status: "success", sessionId: "cli-session-1" });
+    const status = await (await fetch(`${workerUrl}/agent/status`)).json() as WorkerAgentStatus;
+    expect(status.turnActive).toBe(false);
+    expect(status.pendingPermissionIds).toEqual([orphanId]);
     savePendingCard(orphanId, true);
 
     const runner = makeRunner();

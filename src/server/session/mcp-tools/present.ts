@@ -28,7 +28,8 @@ const TOOL_DESCRIPTION = [
   "widget. It renders as a card in the conversation itself AND still appears in",
   "the Present tab. Everything else is identical: same file argument, same MIME",
   "inference, same path identity (re-presenting the same file inline updates the",
-  "card already in the transcript rather than adding a second one). Leave it off",
+  "card already in the transcript rather than adding a second one, unless you",
+  "removed it with `unpresent` in between). Leave it off",
   "for anything the user needs room to study — a full mockup, a large diagram, a",
   "long rendered doc — those belong in the Present tab alone.",
   "Returns `{ status, viewUrl }`. To verify how the artifact actually",
@@ -40,6 +41,7 @@ const TOOL_DESCRIPTION = [
   "Nothing is rejected for being big — there is no size cap. But keep an inline",
   "artifact small: the chat card is bounded in height, so a large one reads",
   "badly in a box. That is the reason to leave `inline` off, not a limit.",
+  "To take an artifact out of the Present tab, call `unpresent` with its path.",
   "Full guide (screenshot loop, MIME inference, limits): /shipit-docs/present.md.",
 ].join(" ");
 
