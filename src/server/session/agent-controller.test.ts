@@ -230,11 +230,34 @@ describe("AgentController — Node pin notice on the first turn", () => {
     expect(second).toBe("two");
   });
 
-  it("keeps a slash command at position 0", async () => {
+  // docs/299-native-command-prompt — the CLI reads a command only as the whole prompt.
+  it("leaves a command alone and gives the notice to the next turn", async () => {
     await provisionFailure();
-    const prompt = await startTurn("/compact");
-    expect(prompt.startsWith("/compact")).toBe(true);
-    expect(prompt).toContain("<system>");
+    const command = await startTurn("/compact");
+    const next = await startTurn("why does the native module not build?");
+
+    expect(command).toBe("/compact");
+    expect(next.startsWith("<system>")).toBe(true);
+    expect(next).toContain("EAI_AGAIN");
+  });
+
+  it("gives a notice a command left pending to the resident process's next turn", async () => {
+    await provisionFailure();
+    const start = await app.inject({
+      method: "POST",
+      url: "/agent/start",
+      payload: { agentId: "claude", params: { prompt: "/compact", cwd: workspace } },
+    });
+    expect(start.statusCode, start.body).toBe(200);
+    const agent = agents.at(-1)!;
+    expect(agent.lastParams?.prompt).toBe("/compact");
+    agent.emit("event", { type: "agent_result" });
+
+    const next = await app.inject({ method: "POST", url: "/agent/message", payload: { text: "now the build" } });
+    expect(next.statusCode, next.body).toBe(200);
+    expect(agent.messages).toHaveLength(1);
+    expect(agent.messages[0].startsWith("<system>")).toBe(true);
+    expect(agent.messages[0].endsWith("now the build")).toBe(true);
   });
 
   it("does not fire for a pin that resolves cleanly", async () => {

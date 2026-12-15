@@ -512,10 +512,11 @@ describe("same-turn quota failover (docs/150-multiple-provider-subscriptions req
     runner.dispose({ force: true });
   });
 
-  it("keeps a slash command first in the replayed prompt, with the note after it", async () => {
+  // docs/299-native-command-prompt — text after a command lands in its argument, so the note waits.
+  it("replays a command alone and parks the note for the next turn", async () => {
     const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
     const agents: FakeAgent[] = [];
-    const { deps } = makeDeps(agents);
+    const { deps, appendPendingAgentNotice } = makeDeps(agents);
     runner.setSystemTurnDeps(deps);
 
     runner.dispatch(testDispatch({ text: "/code-review high" }));
@@ -525,7 +526,8 @@ describe("same-turn quota failover (docs/150-multiple-provider-subscriptions req
 
     const prompts = runPrompts(agents);
     expect(prompts[0]).toBe("/code-review high");
-    expect(prompts[1]).toBe(`/code-review high\n\n${buildAccountFailoverNote([])}`);
+    expect(prompts[1]).toBe("/code-review high");
+    expect(appendPendingAgentNotice).toHaveBeenCalledWith("s1", buildParkedFailoverNotice([]));
 
     agents[1]!.emit("event", { type: "agent_result", status: "success", sessionId: "agent-sid" });
     agents[1]!.emit("done", 0);

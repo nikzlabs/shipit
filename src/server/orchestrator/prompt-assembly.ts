@@ -39,7 +39,10 @@ export function isSlashInvocation(text: string): boolean {
   return /^\/[a-zA-Z0-9._-]+/.test(text.trimStart());
 }
 
-/** Append context for slash invocations: Claude CLI needs the command at the start. */
+/**
+ * docs/299-native-command-prompt — a command invocation never reaches here: the caller delivers it
+ * alone, because no ordering of added context makes a CLI read it as a command.
+ */
 export function assembleAgentPrompt(input: {
   userText: string;
   fileContext: string;
@@ -50,11 +53,7 @@ export function assembleAgentPrompt(input: {
 }): string {
   const { userText, fileContext, imageContext, dictated, roleContext } = input;
   const dictationContext = dictated ? DICTATION_CONTEXT : "";
-  return (
-    isSlashInvocation(userText)
-      ? [userText, fileContext, imageContext, dictationContext, roleContext ?? ""]
-      : [roleContext ?? "", dictationContext, imageContext, fileContext, userText]
-  )
+  return [roleContext ?? "", dictationContext, imageContext, fileContext, userText]
     .filter(Boolean)
     .join("\n\n");
 }

@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import type { AgentId } from "../shared/types.js";
 import { SessionRunner, type QueuedMessage, type SystemTurnDeps } from "./session-runner.js";
-import { deliverWaitingMessages, prepareSteer, userMessageWaits } from "./dispatch-steering.js";
+import { deliverWaitingMessages, isSteerableDispatch, prepareSteer, userMessageWaits } from "./dispatch-steering.js";
 import {
   beginTurnSetup,
   noteCompactionTurn,
@@ -119,17 +119,19 @@ describe("deliverWaitingMessages", () => {
     expect(steered?.files?.map((f) => f.path)).toEqual(["note.txt"]);
   });
 
-  it.each(["/compact", "/compact keep the API notes", "/goal ship the release"])(
-    "leaves the harness command %s to a turn of its own",
+  // docs/299-native-command-prompt — every command, not only these two: steered text is not read as one.
+  it.each(["/compact", "/compact keep the API notes", "/goal ship the release", "/code-review high", "$deploy staging"])(
+    "leaves the harness command %s to a turn of its own, with what follows it behind it",
     async (command) => {
       runner.enqueue(typed(command));
       runner.enqueue(typed("plain"));
 
       await deliverWaitingMessages(runner, deps());
 
-      expect(sent).toEqual(["plain"]);
-      expect(runner.messageQueue.map((m) => m.text)).toEqual([command]);
-      expect(userMessageWaits(runner)).toBe(false);
+      // The command keeps a turn of its own, and the user's later message does not pass it.
+      expect(sent).toEqual([]);
+      expect(runner.messageQueue.map((m) => m.text)).toEqual([command, "plain"]);
+      expect(userMessageWaits(runner)).toBe(true);
     },
   );
 
@@ -468,5 +470,22 @@ describe("prepareSteer", () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+// docs/299-native-command-prompt — a dispatch steered into a running turn is read as text.
+describe("isSteerableDispatch", () => {
+  it("keeps a bare command out of a running turn", () => {
+    expect(isSteerableDispatch(testDispatch({ text: "/code-review high" }))).toBe(false);
+    expect(isSteerableDispatch(testDispatch({ text: "$deploy staging" }))).toBe(false);
+  });
+
+  it("steers ordinary text, and a command wrapped with its origin", () => {
+    expect(isSteerableDispatch(testDispatch({ text: "/tmp/foo.ts is broken" }))).toBe(true);
+    expect(isSteerableDispatch(testDispatch({ text: "review the auth module" }))).toBe(true);
+    expect(isSteerableDispatch(testDispatch({
+      text: "/goal ship the release",
+      messageOrigin: { sessionId: "other", sessionTitle: "Sibling", relation: "sibling" },
+    }))).toBe(true);
   });
 });

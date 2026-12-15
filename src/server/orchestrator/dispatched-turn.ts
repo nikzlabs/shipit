@@ -46,6 +46,7 @@ import { residentBackgroundWork } from "./turn-admission.js";
 import { claimTakenBeforeSubmit, currentTurnPhase, endOwnClaim } from "./turn-stop-request.js";
 import { isCompactCommand } from "../shared/compact-command.js";
 import { getAgentCapabilities } from "../shared/agent-registry.js";
+import { isCommandInvocation } from "../shared/command-invocation.js";
 import { loadPrompt } from "./load-prompt.js";
 import { imageHash, imageUrl } from "./transcript-projection.js";
 
@@ -246,8 +247,20 @@ async function runDispatchedTurnInner(
     ? formatSessionMessagePrompt(surfacedText, opts.messageOrigin)
     : surfacedText;
 
+  // docs/299-native-command-prompt — the harness reads its own command only when the message is
+  // exactly the command, so it is delivered alone and nothing that would have ridden it is
+  // consumed. A message wrapped with its origin is excluded: that wrapper is the message's
+  // provenance, and a sibling agent's command is not the user's own text. Compaction is not an
+  // exclusion: the Claude CLI compacts only when the prompt is the `/compact` command alone.
+  const nativeCommand =
+    !opts.messageOrigin
+    && !opts.agentInterface
+    && validatedFiles.length === 0
+    && !(images && images.length > 0)
+    && isCommandInvocation(text, getAgentCapabilities(agentId)?.skillInvocationPrefix);
+
   // Reset once per message, outside retries. postTurn:none belongs to an ongoing git operation.
-  const reset = sessionDir && opts.postTurn !== "none" && !isCompactRequest
+  const reset = sessionDir && opts.postTurn !== "none" && !isCompactRequest && !nativeCommand
     ? await deps.preTurnReset?.(
         runner, runner.sessionId, sessionDir, opts.resetMergedBranch,
       )
@@ -265,7 +278,7 @@ async function runDispatchedTurnInner(
     return;
   }
 
-  const pendingNotice = opts.postTurn !== "none" && !isCompactRequest
+  const pendingNotice = opts.postTurn !== "none" && !isCompactRequest && !nativeCommand
     ? deps.consumePendingAgentNotice?.(runner.sessionId) ?? ""
     : "";
   // Consumption clears the notice; restore it if the turn never reaches an agent.
@@ -277,7 +290,7 @@ async function runDispatchedTurnInner(
   }
 
   // Bug outcomes are intentionally consumed at most once, including failed delivery.
-  const bugOutcomeNotice = opts.postTurn === "none" || isCompactRequest
+  const bugOutcomeNotice = opts.postTurn === "none" || isCompactRequest || nativeCommand
     ? ""
     : buildBugOutcomeNotice(deps.consumeBugOutcomes?.(runner.sessionId) ?? []);
 
@@ -291,20 +304,20 @@ async function runDispatchedTurnInner(
   // at all (the pending notice, the bug outcome and the dependency gap are all
   // excluded above), because its prompt is an instruction to summarise and its
   // result replaces the context a notice would have been read in.
-  const cardOutcomes = isCompactRequest
+  const cardOutcomes = isCompactRequest || nativeCommand
     ? []
     : deps.cardOutcomeNotices?.(runner.sessionId) ?? [];
   // docs/303-cross-repo-session-proposal req 11 — the same delivery rule as above.
-  const repoSessionOutcome = isCompactRequest
+  const repoSessionOutcome = isCompactRequest || nativeCommand
     ? null
     : deps.repoSessionOutcomeNotice?.(runner.sessionId) ?? null;
   // docs/314-session-message-proposal req 14 — the same again.
-  const sessionMessageOutcome = isCompactRequest
+  const sessionMessageOutcome = isCompactRequest || nativeCommand
     ? null
     : deps.sessionMessageOutcomeNotice?.(runner.sessionId) ?? null;
   // docs/328-session-message-inbox — not on a driver-owned turn: its prompt is the driver's
   // script, and the messages are work for a turn of the session's own.
-  const inboxNotice = isCompactRequest || opts.postTurn === "none"
+  const inboxNotice = isCompactRequest || nativeCommand || opts.postTurn === "none"
     ? null
     : deps.inboxNotice?.(runner.sessionId) ?? null;
   const noticeDeliveries = [...cardOutcomes, repoSessionOutcome, sessionMessageOutcome, inboxNotice]
@@ -314,7 +327,7 @@ async function runDispatchedTurnInner(
   // every turn. Not on the nudge, whose own prompt carries the same block, and not on
   // a driver-owned turn, which is never checked for an update either.
   const statusContext =
-    opts.postTurn !== "none" && !isCompactRequest
+    opts.postTurn !== "none" && !isCompactRequest && !nativeCommand
       ? deps.sessionStatusContext?.(runner.sessionId) ?? ""
       : "";
 
@@ -326,7 +339,7 @@ async function runDispatchedTurnInner(
   // still retire that one, and the note costs nothing on a process that stays up.
   const startedByShipIt = opts.automatic === true || opts.unattended === true;
   const oneShotTurnNote =
-    startedByShipIt && !useStreaming && opts.postTurn !== "none" && !isCompactRequest
+    startedByShipIt && !useStreaming && opts.postTurn !== "none" && !isCompactRequest && !nativeCommand
     && (getAgentCapabilities(agentId)?.startsOwnTurns ?? false)
       ? ONE_SHOT_TURN_NOTE
       : "";
@@ -339,7 +352,7 @@ async function runDispatchedTurnInner(
     sessionMessageOutcome?.notice,
     inboxNotice?.notice,
     reset?.agentPrefix,
-    isCompactRequest ? "" : dependencyGapAgentPrefix(runner.dependencyGap),
+    isCompactRequest || nativeCommand ? "" : dependencyGapAgentPrefix(runner.dependencyGap),
     oneShotTurnNote,
     statusContext,
   ]
@@ -348,20 +361,27 @@ async function runDispatchedTurnInner(
   // docs/303 req 35 — where a retry of this turn swaps its own rendering in. The prefix
   // heads the prompt, so its offset is the prompt's.
   const insertedStatusContext = locateStatusContext(agentPrefix, statusContext);
-  const role = deps.takeRoleInstructions?.(runner.sessionId) ?? { instructions: "" };
+  // takeRoleInstructions is a take, so reading it on a turn that cannot carry it would destroy
+  // the role's brief for good.
+  const role = nativeCommand
+    ? { instructions: "" }
+    : deps.takeRoleInstructions?.(runner.sessionId) ?? { instructions: "" };
   // Keyed by the dispatch's delivery id rather than taken, so a re-sent first prompt carries it again.
   const scheduledRun = deps.scheduledRunContext?.(runner.sessionId, opts.deliveryId) ?? "";
+  // Only a run's first prompt carries it, so a command in that place parks it for the next one.
+  if (nativeCommand && scheduledRun) deps.restorePendingAgentNotice?.(runner.sessionId, scheduledRun);
   const roleContext = [role.instructions, scheduledRun].filter(Boolean).join("\n\n");
   takes.add(role.repark);
-  const prompt =
-    (agentPrefix ? `${agentPrefix}\n\n` : "") +
-    assembleAgentPrompt({
-      userText: agentText,
-      fileContext,
-      imageContext,
-      ...(roleContext ? { roleContext } : {}),
-      dictated: opts.dictated,
-    });
+  const prompt = nativeCommand
+    ? agentText.trim()
+    : (agentPrefix ? `${agentPrefix}\n\n` : "") +
+      assembleAgentPrompt({
+        userText: agentText,
+        fileContext,
+        imageContext,
+        ...(roleContext ? { roleContext } : {}),
+        dictated: opts.dictated,
+      });
 
   const historyImages = images?.map((img) => ({ data: img.data, mediaType: img.mediaType }));
   const historyFiles =
@@ -467,6 +487,7 @@ async function runDispatchedTurnInner(
       ...(reuse ? { reuseExistingAgent: true } : {}),
       ...(opts.permissionMode !== undefined ? { permissionMode: opts.permissionMode } : {}),
       ...(isCompactRequest ? { compact: true } : {}),
+      ...(nativeCommand ? { verbatimCommand: true } : {}),
       ...(opts.postTurn !== undefined ? { postTurn: opts.postTurn } : {}),
       ...(opts.automatic !== undefined ? { automatic: opts.automatic } : {}),
       ...(opts.heldId !== undefined ? { heldId: opts.heldId } : {}),

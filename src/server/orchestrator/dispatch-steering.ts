@@ -18,6 +18,7 @@ import { releaseQueuedTurn } from "./queue-drain.js";
 import { returnQueueSentBeforeStop } from "./queue-return.js";
 import { isCompactCommand } from "../shared/compact-command.js";
 import { parseGoalCommand } from "../shared/goal-command.js";
+import { isCommandInvocation } from "../shared/command-invocation.js";
 
 // Callers must check that a resident agent exists.
 export interface SteerDecisionInputs {
@@ -91,11 +92,21 @@ export async function prepareSteer(dir: string, source: SteerSource): Promise<Pr
   };
 }
 
+/**
+ * docs/299-native-command-prompt — steered text is not read as a command, so a message that may be
+ * one keeps a turn of its own. The queue does not know the harness, so both invocation prefixes
+ * count; a false match costs only a turn of its own instead of the running one.
+ */
+function mayBeHarnessCommand(text: string): boolean {
+  return isCommandInvocation(text, "/") || isCommandInvocation(text, "$");
+}
+
 // Steering has no separate teardown to fire an incoming turn's completion callback, and it
 // sends the text alone: a dispatch that carries attachments would lose them.
 export function isSteerableDispatch(opts: AgentDispatchOptions): boolean {
   const attachments = (opts.images?.length ?? 0) + (opts.files?.length ?? 0) + (opts.uploads?.length ?? 0);
-  return !opts.onTurnComplete && attachments === 0;
+  const wrapped = opts.agentInterface !== undefined || opts.messageOrigin !== undefined;
+  return !opts.onTurnComplete && attachments === 0 && (wrapped || !mayBeHarnessCommand(opts.text));
 }
 
 /** Returns false when the caller must enqueue the message. */
@@ -160,15 +171,19 @@ export function trySteerDispatch(
   return true;
 }
 
-/**
- * A message that the user wrote in this chat, and that waits in the queue. Not a command of
- * the harness: steered text is not read as one, so `/compact` and `/goal` keep their turn.
- */
+/** A message that the user wrote in this chat, and that waits in the queue. */
 function isWaitingUserMessage(entry: QueuedMessage): boolean {
-  return entry.execution === "interactive"
-    && entry.automatic !== true
-    && !isCompactCommand(entry.text)
-    && parseGoalCommand(entry.text) === null;
+  return entry.execution === "interactive" && entry.automatic !== true;
+}
+
+/**
+ * Not a command of the harness: steered text is not read as one, so a command keeps its turn
+ * (docs/299-native-command-prompt). It still waits in the user's order, so nothing passes it.
+ */
+function isSteerableUserMessage(entry: QueuedMessage): boolean {
+  return !isCompactCommand(entry.text)
+    && parseGoalCommand(entry.text) === null
+    && !mayBeHarnessCommand(entry.text);
 }
 
 /** A newer message of the user's must not pass one that still waits; see `deliverWaitingMessages`. */
@@ -226,7 +241,8 @@ export async function deliverWaitingMessages(
       if (!takesMessagesNow()) return;
       returnQueueSentBeforeStop(runner);
       const entry = runner.messageQueue.find((m) => isWaitingUserMessage(m) && !unprepared.has(m));
-      if (!entry) return;
+      // A command waits for a turn of its own, and what the user sent after it waits behind it.
+      if (!entry || !isSteerableUserMessage(entry)) return;
       const prepared = await prepareSteer(runner.sessionDir, entry);
       if ("error" in prepared) {
         unprepared.add(entry);
