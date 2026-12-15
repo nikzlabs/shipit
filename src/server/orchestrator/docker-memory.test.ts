@@ -94,6 +94,10 @@ describe("memoryUsageWithoutCache", () => {
     expect(memoryUsageWithoutCache({ usage: 1000, stats: { total_inactive_file: 600, inactive_file: 50 } })).toBe(400);
   });
 
+  it("falls back to inactive_file when total_inactive_file is not below usage", () => {
+    expect(memoryUsageWithoutCache({ usage: 1000, stats: { total_inactive_file: 1200, inactive_file: 300 } })).toBe(700);
+  });
+
   it("keeps raw usage when no cache figure is reported", () => {
     expect(memoryUsageWithoutCache({ usage: 1000 })).toBe(1000);
     expect(memoryUsageWithoutCache(undefined)).toBe(0);

@@ -13,8 +13,10 @@ export function memoryUsageWithoutCache(memoryStats: ContainerStats["memory_stat
   const usage = memoryStats?.usage ?? 0;
   const stats = memoryStats?.stats ?? {};
   // cgroup v1 also reports a non-hierarchical inactive_file, so check its total first.
-  const inactiveFile = stats.total_inactive_file ?? stats.inactive_file;
-  return inactiveFile !== undefined && inactiveFile < usage ? usage - inactiveFile : usage;
+  for (const inactiveFile of [stats.total_inactive_file, stats.inactive_file]) {
+    if (inactiveFile !== undefined && inactiveFile < usage) return usage - inactiveFile;
+  }
+  return usage;
 }
 
 export async function readDockerMemoryStats(
