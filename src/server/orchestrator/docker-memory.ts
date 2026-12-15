@@ -1,11 +1,23 @@
 import Docker from "dockerode";
 import type { DockerMemoryStats, SessionMemoryUsage } from "../shared/types.js";
 
-interface ContainerStats { memory_stats?: { usage?: number } }
+interface ContainerStats { memory_stats?: { usage?: number; stats?: Record<string, number> } }
 
 // Attribute only containers the reclaim tiers can stop; plugin containers count in the total.
 const AGENT_SESSION_LABEL = "shipit-session-id";
 const SERVICE_SESSION_LABEL = "shipit-parent-session";
+
+// Raw usage includes reclaimable page cache, which grows to fill free RAM and would
+// trip memory pressure on idle hosts; subtract it as the docker stats CLI does.
+export function memoryUsageWithoutCache(memoryStats: ContainerStats["memory_stats"]): number {
+  const usage = memoryStats?.usage ?? 0;
+  const stats = memoryStats?.stats ?? {};
+  // cgroup v1 also reports a non-hierarchical inactive_file, so check its total first.
+  for (const inactiveFile of [stats.total_inactive_file, stats.inactive_file]) {
+    if (inactiveFile !== undefined && inactiveFile < usage) return usage - inactiveFile;
+  }
+  return usage;
+}
 
 export async function readDockerMemoryStats(
   docker: Docker,
@@ -24,7 +36,7 @@ export async function readDockerMemoryStats(
       try {
         const container = docker.getContainer(ci.Id);
         const stats: ContainerStats = await container.stats({ stream: false });
-        return { bytes: stats.memory_stats?.usage ?? 0, labels: ci.Labels ?? {}, ok: true };
+        return { bytes: memoryUsageWithoutCache(stats.memory_stats), labels: ci.Labels ?? {}, ok: true };
       } catch {
         return { bytes: 0, labels: ci.Labels ?? {}, ok: false };
       }
