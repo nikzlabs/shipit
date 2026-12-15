@@ -1,8 +1,9 @@
 // Checks the OpenCode 2 behaviour behind the @opencode/cli hold in docker/agent-cli/package.json.
 // Since 2.3.1, a shell command that reaches its timeout moves to the background, and
 // `opencode2 run` keeps waiting for it instead of exiting when the turn ends. ShipIt's turn then
-// never finishes. This runs one turn the way the adapter does (`run --format json --auto`)
-// against a local fake model that asks for `sleep 300` with a 2 s timeout, and checks that
+// never finishes. This runs one turn the way the adapter does: `opencode2 serve` started by the
+// adapter's own spawnOpencode2Server, then `run --format json --auto --server <url>` with the
+// prompt on stdin, against a local fake model that asks for `sleep 300` with a 2 s timeout, and checks that
 // `run` exits soon after the model's last reply. Measured on 2026-12-15: 2.3.0 exits in ~3.5 s;
 // 2.4.3 and 2.4.6 emit background_wait and are still running at 75 s.
 // Run: node --import tsx scripts/probe-opencode2-background-wait.mjs   [OPENCODE2_BIN=/path/to/opencode2]
@@ -13,6 +14,11 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { killProcessTree } from "../src/server/shared/kill-child.ts";
+import {
+  newServerPassword,
+  spawnOpencode2Server,
+  waitForServerUrl,
+} from "../src/server/session/agents/opencode2/server.ts";
 
 const bin = process.env.OPENCODE2_BIN ?? "opencode2";
 // Generous next to the ~3.5 s a working CLI needs; a hung one never exits on its own.
@@ -33,7 +39,7 @@ function check(ok, label, detail = "") {
 // yet, it asks for a long shell command; after the result, it ends the turn. Any other request
 // (the session title) gets plain text.
 function startFakeModel() {
-  const seen = { turnRequests: 0, toolResult: null };
+  const seen = { turnRequests: 0, toolResult: null, finalReplies: 0 };
   const server = http.createServer((req, res) => {
     let body = "";
     req.on("data", (chunk) => { body += chunk; });
@@ -60,6 +66,7 @@ function startFakeModel() {
       } else {
         seen.turnRequests++;
         seen.toolResult ??= typeof toolMessage.content === "string" ? toolMessage.content : JSON.stringify(toolMessage.content);
+        seen.finalReplies++;
         send({ role: "assistant", content: "done" }, "stop");
       }
     });
@@ -71,6 +78,7 @@ function startFakeModel() {
 
 async function main() {
   const { server, seen, port } = await startFakeModel();
+  let serve = null;
   try {
     const home = path.join(root, "home");
     const work = path.join(root, "work");
@@ -91,6 +99,7 @@ async function main() {
       },
     }));
 
+    const password = newServerPassword();
     const env = {
       PATH: process.env.PATH ?? "",
       HOME: home,
@@ -100,13 +109,22 @@ async function main() {
       OPENCODE_CONFIG: configPath,
       OPENCODE_DISABLE_AUTOUPDATE: "1",
       OPENCODE_DISABLE_MODELS_FETCH: "1",
+      OPENCODE_PASSWORD: password,
+      OPENCODE_SERVER_PASSWORD: password,
     };
+    // The adapter's own server spawn, with the binary under test in place of `opencode2`.
+    serve = spawnOpencode2Server((_cmd, args, opts) => spawn(bin, args, opts), work, env);
+    serve.on("error", () => { /* surfaced by waitForServerUrl */ });
+    const url = await waitForServerUrl(serve);
+
     const started = Date.now();
-    const child = spawn(bin, ["run", "--format", "json", "--auto", "--model", "probe/m1", "Run the command."], {
+    const child = spawn(bin, ["run", "--format", "json", "--auto", "--model", "probe/m1", "--server", url], {
       cwd: work,
       env,
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: ["pipe", "pipe", "pipe"],
     });
+    child.stdin.on("error", () => { /* a CLI that never reads stdin fails the checks below */ });
+    child.stdin.end("Run the command.");
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (chunk) => { stdout += chunk; });
@@ -119,14 +137,21 @@ async function main() {
     const elapsedMs = Date.now() - started;
     if (exit === null) killProcessTree(child, "SIGKILL", { label: "opencode2 probe" });
 
-    const events = stdout.split("\n").flatMap((line) => {
-      try { return [JSON.parse(line).type]; } catch { return []; }
+    const parsed = stdout.split("\n").flatMap((line) => {
+      try { return [JSON.parse(line)]; } catch { return []; }
     });
+    const events = parsed.map((event) => event.type);
+    const finalText = parsed.some((event) => event.type === "text" && event.part?.text === "done");
     console.log(`info  ${bin} ${elapsedMs} ms, exit=${exit ?? "still running"}, events=${events.join(",")}`);
     check(
       seen.toolResult !== null && /background|timed out/i.test(seen.toolResult),
       "the shell call ran and reached its timeout (the model saw its result)",
       `tool result=${JSON.stringify(seen.toolResult)?.slice(0, 200)} stderr=${stderr.slice(-400)}`,
+    );
+    check(
+      seen.finalReplies > 0 && finalText,
+      "the turn reached the model's final reply after the shell result",
+      `final replies requested=${seen.finalReplies} final text seen=${finalText}`,
     );
     check(
       exit === 0,
@@ -136,6 +161,7 @@ async function main() {
         : `exit=${exit} stderr=${stderr.slice(-400)}`,
     );
   } finally {
+    if (serve) killProcessTree(serve, "SIGKILL", { label: "opencode2 probe server" });
     server.close();
   }
   console.log(`${checks} checks, ${failed} failed`);

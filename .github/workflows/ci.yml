@@ -72,7 +72,7 @@ jobs:
             echo "codex-probe=false" >> "$GITHUB_OUTPUT"
           fi
           # OpenCode 2: whether `run` exits while a timed-out shell command runs on (the hold on @opencode/cli).
-          if printf '%s\n' "$changed" | grep -qE '^(docker/agent-cli/(package\.json|package-lock\.json|install-agent-clis\.sh)|scripts/probe-opencode2-background-wait\.mjs|\.github/workflows/ci\.yml)$'; then
+          if printf '%s\n' "$changed" | grep -qE '^(docker/agent-cli/(package\.json|package-lock\.json|install-agent-clis\.sh)|scripts/probe-opencode2-background-wait\.mjs|src/server/session/agents/opencode2/(adapter|server)\.ts|\.github/workflows/ci\.yml)$'; then
             echo "opencode2-probe=true" >> "$GITHUB_OUTPUT"
           else
             echo "opencode2-probe=false" >> "$GITHUB_OUTPUT"
