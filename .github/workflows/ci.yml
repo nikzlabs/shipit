@@ -23,6 +23,7 @@ jobs:
       egress: ${{ steps.filter.outputs.egress }}
       claude-probe: ${{ steps.filter.outputs.claude-probe }}
       codex-probe: ${{ steps.filter.outputs.codex-probe }}
+      opencode2-probe: ${{ steps.filter.outputs.opencode2-probe }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -38,6 +39,7 @@ jobs:
             echo "egress=true" >> "$GITHUB_OUTPUT"
             echo "claude-probe=true" >> "$GITHUB_OUTPUT"
             echo "codex-probe=true" >> "$GITHUB_OUTPUT"
+            echo "opencode2-probe=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # Compare PR endpoints, not GitHub's synthetic merge commit.
@@ -68,6 +70,12 @@ jobs:
             echo "codex-probe=true" >> "$GITHUB_OUTPUT"
           else
             echo "codex-probe=false" >> "$GITHUB_OUTPUT"
+          fi
+          # OpenCode 2: whether `run` exits while a timed-out shell command runs on (the hold on @opencode/cli).
+          if printf '%s\n' "$changed" | grep -qE '^(docker/agent-cli/(package\.json|package-lock\.json|install-agent-clis\.sh)|scripts/probe-opencode2-background-wait\.mjs|src/server/session/agents/opencode2/(adapter|server)\.ts|\.github/workflows/ci\.yml)$'; then
+            echo "opencode2-probe=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "opencode2-probe=false" >> "$GITHUB_OUTPUT"
           fi
 
   check:
@@ -207,6 +215,45 @@ jobs:
         env:
           CODEX_BIN: ${{ runner.temp }}/agent-bin/codex
         run: node --import tsx scripts/probe-codex-refresh.mjs
+
+  # The OpenCode 2 hold: since 2.3.1, `run` waits on a shell command that moved to the background
+  # at its timeout. One turn against a local fake model; the job needs no secret. Red means the
+  # pinned version still hangs; green on a Renovate PR means the release can lift the hold.
+  opencode2-background-wait-probe:
+    name: OpenCode 2 Background Wait Probe
+    needs: changes
+    if: needs.changes.outputs.opencode2-probe == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/cache@v5
+        id: node-modules-cache
+        with:
+          path: node_modules
+          key: node-modules-ubuntu24-node24-${{ hashFiles('package-lock.json') }}
+      - if: steps.node-modules-cache.outputs.cache-hit != 'true'
+        run: npm ci
+      - name: Install the pinned OpenCode 2 CLI as the images do
+        env:
+          AGENT_CLI_DIR: ${{ github.workspace }}/docker/agent-cli
+          BIN_DIR: ${{ runner.temp }}/agent-bin
+          SHIPIT_AGENTS_INSTALL_REPORT: ${{ runner.temp }}/agents-installed.json
+          SHIPIT_HARNESSES: opencode2
+        run: |
+          mkdir -p "$BIN_DIR"
+          sh docker/agent-cli/install-agent-clis.sh
+      - name: Run the background wait probe
+        env:
+          OPENCODE2_BIN: ${{ runner.temp }}/agent-bin/opencode2
+        run: node --import tsx scripts/probe-opencode2-background-wait.mjs
 
   # Assert the privileged egress image contract, including orchestrator UIDs.
   egress-sidecar-image:
