@@ -40,6 +40,12 @@ const OPENAI_PRICES = {
   gpt6sol: { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 },
   gpt6luna: { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
   gpt6astra: { input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5 },
+  // https://developers.openai.com/api/docs/models/gpt-6.3-astra, 2026-12-11: above 272K input
+  // tokens the long-context rates apply to the whole request; cache writes are the 30-minute rate.
+  gpt63astra: {
+    input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10,
+    longPrompt: { aboveTokens: 272_000, input: 16, output: 60, cacheRead: 0.8, cacheWrite: 20 },
+  },
 } as const;
 
 // api-docs.deepseek.com/quick_start/pricing, 2026-09-10.
@@ -202,8 +208,8 @@ export const SERVICES = [
         ],
         retired: [{ id: "claude-fable-5", styles: [A_MSG], successors: { [A_MSG]: "claude-fable-5-1" } }],
         models: [
-          { id: "claude-opus-5", label: "Opus 5", ...MODEL_IDENTITIES.opus5, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus5 },
           { id: "claude-opus-5-5", label: "Opus 5.5", ...MODEL_IDENTITIES.opus55, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus55, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
+          { id: "claude-opus-5", label: "Opus 5", ...MODEL_IDENTITIES.opus5, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus5 },
           { id: "claude-sonnet-5", label: "Sonnet 5", ...MODEL_IDENTITIES.sonnet5, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.sonnet5 },
           { id: "claude-sonnet-5-5", label: "Sonnet 5.5", ...MODEL_IDENTITIES.sonnet55, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.sonnet55, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
           // The row id is Claude Code's alias, which names Haiku 5.5 from 2.1.293, so every call sends the vendor id.
@@ -220,8 +226,8 @@ export const SERVICES = [
         credentials: [{ via: "string", storageEnv: "ANTHROPIC_API_KEY", directCall: {} }],
         retired: [{ id: "claude-fable-5", styles: [A_MSG], successors: { [A_MSG]: "claude-fable-5-1" } }],
         models: [
-          { id: "claude-opus-5", label: "Opus 5", ...MODEL_IDENTITIES.opus5, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus5 },
           { id: "claude-opus-5-5", label: "Opus 5.5", ...MODEL_IDENTITIES.opus55, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus55, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
+          { id: "claude-opus-5", label: "Opus 5", ...MODEL_IDENTITIES.opus5, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus5 },
           { id: "claude-sonnet-5", label: "Sonnet 5", ...MODEL_IDENTITIES.sonnet5, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.sonnet5 },
           { id: "claude-sonnet-5-5", label: "Sonnet 5.5", ...MODEL_IDENTITIES.sonnet55, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.sonnet55, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
           // The row id is Claude Code's alias, which names Haiku 5.5 from 2.1.293, so every call sends the vendor id.
@@ -261,6 +267,7 @@ export const SERVICES = [
           // `opencode-subscription-models.test.ts`. Absent means every carrier.
           // Keep Sol first: Astra may be hidden by account entitlement.
           { id: "gpt-6.1-sol", label: "GPT-6.1 Sol", ...MODEL_IDENTITIES.gpt61sol, styles: [O_RESP], contextWindow: { default: 1_050_000 }, price: OPENAI_PRICES.gpt61sol, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
+          { id: "gpt-6.3-astra", label: "GPT-6.3 Astra", ...MODEL_IDENTITIES.gpt63astra, styles: [O_RESP], contextWindow: { default: 1_050_000 }, price: OPENAI_PRICES.gpt63astra, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
           { id: "gpt-6-astra", label: "GPT-6 Astra", ...MODEL_IDENTITIES.gpt6astra, styles: [O_RESP], contextWindow: CODEX_WINDOW, price: OPENAI_PRICES.gpt6astra, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
           { id: "gpt-6-sol", label: "GPT-6 Sol", ...MODEL_IDENTITIES.gpt6sol, styles: [O_RESP], contextWindow: { default: 1_050_000 }, price: OPENAI_PRICES.gpt6sol, reasoningEfforts: ["none", "low", "medium", "high", "xhigh", "max"] },
           { id: "gpt-6-luna", label: "GPT-6 Luna", ...MODEL_IDENTITIES.gpt6luna, styles: [O_RESP], contextWindow: { default: 1_050_000 }, price: OPENAI_PRICES.gpt6luna, reasoningEfforts: ["none", "low", "medium", "high", "xhigh", "max"] },
@@ -286,6 +293,7 @@ export const SERVICES = [
         models: [
           // GPT-6 reasoning with tools requires Responses.
           { id: "gpt-6.1-sol", label: "GPT-6.1 Sol", ...MODEL_IDENTITIES.gpt61sol, styles: [O_RESP], contextWindow: { default: 1_050_000 }, price: OPENAI_PRICES.gpt61sol, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
+          { id: "gpt-6.3-astra", label: "GPT-6.3 Astra", ...MODEL_IDENTITIES.gpt63astra, styles: [O_RESP], contextWindow: { default: 1_050_000 }, price: OPENAI_PRICES.gpt63astra, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
           { id: "gpt-6-astra", label: "GPT-6 Astra", ...MODEL_IDENTITIES.gpt6astra, styles: [O_RESP], contextWindow: CODEX_WINDOW, price: OPENAI_PRICES.gpt6astra, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
           { id: "gpt-6-sol", label: "GPT-6 Sol", ...MODEL_IDENTITIES.gpt6sol, styles: [O_RESP], contextWindow: { default: 1_050_000 }, price: OPENAI_PRICES.gpt6sol, reasoningEfforts: ["none", "low", "medium", "high", "xhigh", "max"] },
           { id: "gpt-6-luna", label: "GPT-6 Luna", ...MODEL_IDENTITIES.gpt6luna, styles: [O_RESP], contextWindow: { default: 1_050_000 }, price: OPENAI_PRICES.gpt6luna, reasoningEfforts: ["none", "low", "medium", "high", "xhigh", "max"] },
@@ -502,6 +510,8 @@ export const SERVICES = [
         ],
         // Gateway styles were probed per model; see docs/252-custom-models/pair-verification.md.
         models: [
+          // Listed by the gateway 2026-12-14 at Anthropic's rates; styles carried over from Opus 5, not probed.
+          { id: "anthropic/claude-opus-5.5", label: "Opus 5.5", ...MODEL_IDENTITIES.opus55, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus55, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
           { id: "anthropic/claude-opus-5", label: "Opus 5", ...MODEL_IDENTITIES.opus5, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus5 },
           { id: "anthropic/claude-sonnet-5", label: "Sonnet 5", ...MODEL_IDENTITIES.sonnet5, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: ANTHROPIC_PRICES.sonnet5 },
           // Styles carried over from the 5.0 probe, not re-measured for 5.1 (2026-09-01).
@@ -566,6 +576,8 @@ export const SERVICES = [
         ],
         // Vercel's translation differs from OpenRouter's: Gemini failed A_MSG; Fable failed O_RESP.
         models: [
+          // Listed by the gateway 2026-12-14 at Anthropic's rates; styles carried over from Opus 5, not probed.
+          { id: "anthropic/claude-opus-5.5", label: "Opus 5.5", ...MODEL_IDENTITIES.opus55, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus55, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
           { id: "anthropic/claude-opus-5", label: "Opus 5", ...MODEL_IDENTITIES.opus5, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus5 },
           { id: "anthropic/claude-sonnet-5", label: "Sonnet 5", ...MODEL_IDENTITIES.sonnet5, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: ANTHROPIC_PRICES.sonnet5 },
           // Styles carried over from 5.0, not re-measured for 5.1 (2026-09-01).
@@ -626,6 +638,8 @@ export const SERVICES = [
         ],
         // Zen does not translate styles; use each model's published endpoint.
         models: [
+          // Zen's runtime list carries 5.5 at Anthropic's rates, over Messages (2026-12-14); no keyed turn run.
+          { id: "claude-opus-5-5", label: "Opus 5.5", ...MODEL_IDENTITIES.opus55, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus55, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
           { id: "claude-opus-5", label: "Opus 5", ...MODEL_IDENTITIES.opus5, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus5 },
           { id: "claude-sonnet-5", label: "Sonnet 5", ...MODEL_IDENTITIES.sonnet5, styles: [A_MSG], contextWindow: ONE_M, price: OPENCODE_ZEN_PRICES.sonnet5 },
           // 2026-09-01: live model validation rejects 5.1 despite models.dev listing it.

@@ -1,5 +1,8 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { render, screen, cleanup } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { useFileStore } from "../../stores/file-store.js";
+import { useSessionStore } from "../../stores/session-store.js";
 import { FileContentView } from "./FileContentView.js";
 import { svgToMarkup } from "./RenderedFrame.js";
 import { AGENT_INTERFACE_SDK_MARKER } from "../../../server/shared/agent-interface-sdk/bootstrap.js";
@@ -23,7 +26,10 @@ vi.mock("monaco-editor", () => ({
   },
 }));
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 const base = {
   sessionId: "",
@@ -126,5 +132,22 @@ describe("svgToMarkup", () => {
   });
   it("decodes a url-encoded data URI", () => {
     expect(svgToMarkup("data:image/svg+xml,%3Csvg%3E%3C%2Fsvg%3E")).toBe("<svg></svg>");
+  });
+});
+
+describe("FileContentView markdown links", () => {
+  it("fetches a sibling doc linked as b.md from the document's own folder", async () => {
+    useSessionStore.setState({ sessionId: "sess-1" });
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve({ content: "# B" }) });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <FileContentView {...base} filePath="docs/some-folder/a.md" content="[B](b.md)" kind="markdown" viewMode="rendered" />,
+    );
+    await userEvent.click(screen.getByText("B"));
+
+    expect(fetchMock).toHaveBeenCalledWith("/api/sessions/sess-1/docs/docs/some-folder/b.md");
+    await vi.waitFor(() => expect(useFileStore.getState().previewContent).toBe("# B"));
+    expect(useFileStore.getState().previewFile).toBe("docs/some-folder/b.md");
   });
 });

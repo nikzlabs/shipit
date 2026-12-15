@@ -173,6 +173,20 @@ Key properties:
   >    isn't told about). Both now derive from one `orchestratorCallbackHost()` so they can't
   >    diverge; prod and the dev compose set `SHIPIT_ORCHESTRATOR_HOST=shipit` for an explicit,
   >    stable alias.
+  > 4. **The resolver's upstream ports stay above the kernel's ephemeral range** (`min-port=61000`,
+  >    #3419). The REDIRECT applies only to a connection's first packet, and the client's
+  >    redirected query and dnsmasq's own query to `127.0.0.11:53` share one conntrack tuple
+  >    when their source ports match. dnsmasq picks ports from the whole range, so it reused
+  >    ports clients had used in the last 30–120 s: its forwarded query looped back to itself
+  >    (the client waited the 5 s resolver timeout), or a client's query followed dnsmasq's
+  >    unredirected entry and the firewall dropped it. AAAA lookups of service names showed it
+  >    most, because Docker's empty AAAA answer carries no SOA, so dnsmasq never caches it.
+  >    Measured in a contained agent: through `127.0.0.11`, 351 of 1500 AAAA queries went
+  >    unanswered and 0 of 1500 A queries (both got some EPERM, which a new flow gets only by
+  >    matching an existing unredirected entry); sent straight to `127.0.0.1:53`, none were
+  >    lost. At startup ShipIt replaces a kept agent's resolver without the range
+  >    (`staleEgressSidecars`) and contains again a session's Compose services when one of their
+  >    resolvers lacks it (`hasComposeResolverOnClientPorts`).
 - **Tier C** adds the transparent proxy for L7: hostname-level HTTPS policy that survives
   shared CDN IPs, the **allow-once / add-to-allowlist** interactive flow, per-host
   observability, and the hook for the Phase-2 identity-validating proxy (verify a request

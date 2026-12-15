@@ -42,7 +42,7 @@ import { useSessionStore } from "../stores/session-store.js";
 import { loadPresentContent } from "../utils/present-content-fetch.js";
 import { kindFromMimeType } from "../utils/file-content-kind.js";
 import { RenderedFrame } from "./FileContentView/RenderedFrame.js";
-import { MarkdownContent, useShipitPointerSession } from "./message-markdown.js";
+import { MarkdownContent, MarkdownDocumentPathProvider, useShipitPointerSession } from "./message-markdown.js";
 import { openShipitLinkHref } from "../utils/open-shipit-link.js";
 import { handleAgentInterfaceRequest } from "../agent-interface-sdk/handle-request.js";
 import { useEventListener } from "../hooks/useEventListener.js";
@@ -254,7 +254,9 @@ function PresentInlineBody({
         style={{ maxHeight: MAX_FRAME_H }}
         className="overflow-auto px-3 py-2 text-sm text-(--color-text-primary)"
       >
-        <MarkdownContent text={content} shipitLinks />
+        <MarkdownDocumentPathProvider value={card.filePath}>
+          <MarkdownContent text={content} shipitLinks />
+        </MarkdownDocumentPathProvider>
       </div>
     );
   }

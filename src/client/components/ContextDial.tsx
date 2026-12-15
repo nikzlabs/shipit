@@ -270,28 +270,26 @@ export function ContextDial({
             </div>
           )}
 
-          {(level === "orange" || level === "red") && !compacted && (
-            <div
-              className={`flex items-center gap-2 px-2 py-1.5 rounded ${textColor} bg-(--color-bg-tertiary)`}
-              data-testid="compact-hint"
+          <div
+            className={`flex items-center gap-2 px-2 py-1.5 rounded ${textColor} bg-(--color-bg-tertiary)`}
+            data-testid="compact-hint"
+          >
+            <span className="min-w-0 flex-1">
+              Summarize chat history to free up context.
+            </span>
+            <Button
+              size="sm"
+              className="shrink-0"
+              disabled={!onCompact}
+              onClick={() => {
+                onCompact?.();
+                setOpen(false);
+              }}
+              data-testid="compact-hint-button"
             >
-              <span className="min-w-0 flex-1">
-                Summarize chat history to free up context.
-              </span>
-              <Button
-                size="sm"
-                className="shrink-0"
-                disabled={!onCompact}
-                onClick={() => {
-                  onCompact?.();
-                  setOpen(false);
-                }}
-                data-testid="compact-hint-button"
-              >
-                Compact
-              </Button>
-            </div>
-          )}
+              Compact
+            </Button>
+          </div>
 
           {turnUsage.length > 0 && (
             <div className="space-y-1">

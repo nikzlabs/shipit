@@ -545,4 +545,30 @@ Unit and integration tests.
     });
     expect(draftRes.statusCode).toBe(404);
   });
+
+  it("DELETE /file-reviews/:reviewId refuses a draft that has comments", async () => {
+    const draft = (await app.inject({
+      method: "POST",
+      url: `/api/sessions/${sessionId}/file-reviews/draft`,
+      payload: { filePath: planPath },
+    })).json() as FileReview;
+    await app.inject({
+      method: "POST",
+      url: `/api/sessions/${sessionId}/file-reviews/${draft.id}/comments`,
+      payload: { kind: "selection", quotedText: "Plugin-based", contextBefore: "", contextAfter: "", text: "keep me" },
+    });
+
+    const res = await app.inject({
+      method: "DELETE",
+      url: `/api/sessions/${sessionId}/file-reviews/${draft.id}`,
+    });
+    expect(res.statusCode).toBe(409);
+
+    const draftRes = await app.inject({
+      method: "GET",
+      url: `/api/sessions/${sessionId}/file-reviews/draft?filePath=${encodeURIComponent(planPath)}`,
+    });
+    expect(draftRes.statusCode).toBe(200);
+    expect((draftRes.json() as FileReview).comments).toHaveLength(1);
+  });
 });

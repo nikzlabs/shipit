@@ -465,8 +465,8 @@ The same meter under Settings → Model providers shows its countdown too.
 context window, token totals, every turn listed newest first, and a weekly trend
 chart that toggles between metered spend, spend at API rates, and tokens. The
 dial's own popover — before you open the dialog — carries the context bar and a
-*Largest turns* top three. When the context is nearly full it also has a
-**Compact** button, which sends `/compact` to the chat for the user.
+*Largest turns* top three, and a **Compact** button, at every context level,
+which sends `/compact` to the chat for the user.
 
 Some models cost more per token once a request's prompt passes a size — Haiku
 5.5 above 100K tokens, for example. Spend at API rates, and the spend of a key

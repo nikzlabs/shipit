@@ -296,6 +296,58 @@ describe("Integration: present tool pipeline (worker → SSE → runner WS)", ()
     expect(runner.presentations.map((p) => p.presentId)).toEqual(ids);
     expect(presentClearedMsgs()).toHaveLength(0);
   });
+
+  it.each(["relative", "absolute"])("removes one artifact by its %s path and keeps the rest", async (form) => {
+    const keep = await submitPresent(workerUrl, { content: "<p>keep</p>", mimeType: "text/html" });
+    const gone = await submitPresent(workerUrl, { content: "<p>gone</p>", mimeType: "text/html" });
+    await waitFor(() => runner.presentations.length === 2, 3000, "both presented");
+
+    const file = form === "relative" ? `./${path.relative(tmpDir, gone.filePath)}` : gone.filePath;
+    const res = await fetch(`${workerUrl}/agent-ops/present/remove`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ file }),
+    });
+    expect(res.ok).toBe(true);
+    expect(await res.json()).toEqual({ status: "removed" });
+
+    await waitFor(() => presentClearedMsgs().some((m) => m.presentId === gone.presentId), 3000, "present_cleared");
+    expect(presentClearedMsgs()[0]).toMatchObject({ sessionId: "present-session", presentId: gone.presentId });
+    expect(runner.presentations.map((p) => p.presentId)).toEqual([keep.presentId]);
+    expect((await fetch(`${workerUrl}/present/${gone.presentId}/raw`)).status).toBe(404);
+    expect((await fetchRaw(workerUrl, keep.presentId)).content).toBe("<p>keep</p>");
+  });
+
+  it("removes only the entry whose id the given path derives, like present", async () => {
+    const plain = await submitPresent(workerUrl, { content: "<p>plain</p>", mimeType: "text/html", file: path.join(tmpDir, "same.html") });
+    const dotted = `${tmpDir}/./same.html`;
+    const res = await fetch(`${workerUrl}/agent-ops/present/submit`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ file: dotted }),
+    });
+    const dottedId = ((await res.json()) as { presentId: string }).presentId;
+    await waitFor(() => runner.presentations.length === 2, 3000, "both spellings presented");
+
+    await fetch(`${workerUrl}/agent-ops/present/remove`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ file: dotted }),
+    });
+    await waitFor(() => presentClearedMsgs().length === 1, 3000, "present_cleared");
+    await new Promise((r) => setTimeout(r, 100));
+    expect(presentClearedMsgs().map((m) => m.presentId)).toEqual([dottedId]);
+    expect(runner.presentations.map((p) => p.presentId)).toEqual([plain.presentId]);
+  });
+
+  it("rejects a remove without a file", async () => {
+    const res = await fetch(`${workerUrl}/agent-ops/present/remove`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(res.status).toBe(400);
+  });
 });
 
 describe("Integration: present persistence across container restart", () => {
@@ -397,6 +449,35 @@ describe("Integration: present persistence across container restart", () => {
     await new Promise((r) => setTimeout(r, 100));
 
     expect(runnerB.presentations.map((p) => p.presentId)).toEqual([presentId]);
+    await expect(runnerB.proxyPresentRaw(presentId)).rejects.toThrow();
+
+    runnerB.dispose({ force: true });
+    await b.worker.stop();
+  });
+
+  it("removes a persisted artifact after a restart, when the new worker never saw it", async () => {
+    const filePath = path.join(work, "stale.html");
+
+    const a = await startWorker();
+    const runnerA = makeRunner(a.url);
+    await new Promise((r) => setTimeout(r, 200));
+    const presentId = await submit(a.url, filePath, "<p>stale</p>");
+    await waitFor(() => presentStore.list("restart-session").length === 1, 3000, "persisted");
+    runnerA.dispose({ force: true });
+    await a.worker.stop();
+
+    const b = await startWorker();
+    const runnerB = makeRunner(b.url);
+    await new Promise((r) => setTimeout(r, 200));
+    const res = await fetch(`${b.url}/agent-ops/present/remove`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ file: "stale.html" }),
+    });
+    expect(res.ok).toBe(true);
+
+    await waitFor(() => presentStore.list("restart-session").length === 0, 3000, "row deleted");
+    expect(runnerB.presentations.map((p) => p.presentId)).not.toContain(presentId);
     await expect(runnerB.proxyPresentRaw(presentId)).rejects.toThrow();
 
     runnerB.dispose({ force: true });

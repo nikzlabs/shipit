@@ -17,6 +17,18 @@ import {
 import type { SidebarView } from "../utils/local-storage.js";
 import { newSessionAgentId } from "../utils/new-session-agent.js";
 
+// Such a toast (the unsaved-comment recovery) may hold the only copy of the user's text.
+function staysUntilDismissed(toast: ToastData): boolean {
+  return toast.duration === Infinity && !dismissedToasts.has(toast);
+}
+
+// Toasts the user dismissed, or acted on, while they fade out: they must not be put aside and come back.
+const dismissedToasts = new WeakSet<ToastData>();
+
+export function markToastDismissed(toast: ToastData): void {
+  dismissedToasts.add(toast);
+}
+
 export type RightTab =
   | "preview"
   | "docs"
@@ -89,6 +101,8 @@ interface UiState {
   sidebarView: SidebarView;
   mobileSidebarOpen: boolean;
   toast: ToastData | null;
+  /** A toast that stays until dismissed, put aside while a passing toast shows; it returns when that one clears. */
+  stashedToast: ToastData | null;
   bootstrapLoaded: boolean;
   dockerMemory: DockerMemoryStats | null;
   hostCpu: HostCpuStats | null;
@@ -175,6 +189,7 @@ const initialState = {
   sidebarView: getSavedSidebarView(),
   mobileSidebarOpen: false,
   toast: null as ToastData | null,
+  stashedToast: null as ToastData | null,
   bootstrapLoaded: false,
   dockerMemory: null as DockerMemoryStats | null,
   hostCpu: null as HostCpuStats | null,
@@ -254,7 +269,14 @@ export const useUiStore = create<UiState>((set) => ({
 
   setMobileSidebarOpen: (mobileSidebarOpen) => set({ mobileSidebarOpen }),
 
-  setToast: (toast) => set({ toast }),
+  setToast: (toast) =>
+    set((s) => {
+      if (toast === null) return { toast: s.stashedToast, stashedToast: null };
+      if (s.toast && s.toast !== toast && staysUntilDismissed(s.toast) && !staysUntilDismissed(toast)) {
+        return { toast, stashedToast: s.toast };
+      }
+      return { toast, stashedToast: staysUntilDismissed(toast) ? null : s.stashedToast };
+    }),
 
   setDockerMemory: (dockerMemory) => set({ dockerMemory }),
   setHostCpu: (hostCpu) => set({ hostCpu }),

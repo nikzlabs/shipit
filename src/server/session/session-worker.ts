@@ -473,6 +473,21 @@ export class SessionWorker extends EventEmitter {
       return { presentId, status: "presented", viewUrl };
     });
 
+    // The registry can lag the orchestrator's list after a restart, so always broadcast.
+    app.post<{ Body: { file?: string } }>("/agent-ops/present/remove", async (request, reply) => {
+      const { file } = request.body ?? {};
+      if (typeof file !== "string" || file.length === 0) {
+        return reply.code(400).send({ error: "file is required and must be a path string" });
+      }
+      const sessionId = process.env.SESSION_ID ?? "";
+      // Same derivation as submit, so one call can never remove a second entry.
+      const resolvedPath = path.isAbsolute(file) ? file : path.resolve(this.workspaceDir, file);
+      const presentId = derivePresentId(sessionId, resolvedPath);
+      this.presentRegistry.delete(presentId);
+      this.broadcastSSE({ type: "present_cleared", data: { sessionId, presentId } });
+      return { status: "removed" };
+    });
+
     registerPresentFilesRoutes(app, this.presentRegistry);
   }
 

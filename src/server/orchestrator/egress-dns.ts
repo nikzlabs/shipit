@@ -11,6 +11,15 @@ export const EGRESS_RESOLVER_LISTEN = "127.0.0.1";
 
 export const DOCKER_EMBEDDED_DNS = "127.0.0.11";
 
+export const RESOLVER_MIN_PORT = 61000;
+export const RESOLVER_MAX_PORT = 65535;
+
+/** Whether a resolver config keeps its upstream queries off client source ports (#3419). */
+export function avoidsClientPorts(config: string): boolean {
+  const lines = config.split("\n");
+  return lines.includes(`min-port=${RESOLVER_MIN_PORT}`) && lines.includes(`max-port=${RESOLVER_MAX_PORT}`);
+}
+
 export function allowlistEntryToDomain(entry: string): string {
   const h = normalizeHost(entry);
   return h.startsWith(".") ? h.slice(1) : h;
@@ -50,6 +59,9 @@ export function buildDnsmasqConfig(opts: DnsmasqConfigOpts): string {
     "port=53",
     `user=${user}`,
     "cache-size=1000",
+    "# Upstream ports stay above the kernel's default ephemeral range (docs/172-agent-containment/egress-control.md, #3419).",
+    `min-port=${RESOLVER_MIN_PORT}`,
+    `max-port=${RESOLVER_MAX_PORT}`,
     "",
     "# Allowlisted PUBLIC domains: forward to the upstream AND pin resolved IPs",
     "# into the egress firewall ipset (resolve-and-pin → no stale-IP breakage).",

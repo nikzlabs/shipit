@@ -7,7 +7,7 @@ import { CopyButton } from "./ui/copy-button.js";
 import { ICON_SIZE } from "../design-tokens.js";
 import type { MessageSegment } from "./MessageList.js";
 import type { OpenIssueRef } from "../stores/issues-store.js";
-import { parseRepoFileLink } from "../utils/repo-file-link.js";
+import { parseRepoFileLink, resolveDocumentRelativePath } from "../utils/repo-file-link.js";
 import { parseTrackerIssueLink } from "../utils/tracker-link.js";
 import { highlightCached } from "../utils/highlight-cache.js";
 import { remarkLinkifyPaths } from "../utils/linkify-paths.js";
@@ -126,6 +126,16 @@ export function useShipitPointerSession(): string | null {
 }
 
 /**
+ * The path of the markdown file being rendered, so a relative link in it opens
+ * the file next to it rather than one at the repo root. `null` outside a
+ * file (chat, PR bodies), where links stay repo-root relative. Context for the
+ * same memo reason as {@link ShipitPointerSessionContext}.
+ */
+const MarkdownDocumentPathContext = createContext<string | null>(null);
+
+export const MarkdownDocumentPathProvider = MarkdownDocumentPathContext.Provider;
+
+/**
  * An agent-authored pointer into the user's own app or a presented artifact
  * (docs/258). All three forms — inline link, badge, block button — parse,
  * resolve and click **identically**; the form the agent picked selects styling
@@ -209,8 +219,9 @@ function ShipitPointer({ link, title, children }: {
  *     repo-file branch because the short form (`owner/repo#42`) would otherwise
  *     be misread by `parseRepoFileLink` as the path `owner/repo` at line 42.
  *  3. **Repo file links** (relative paths, optionally `:line` suffixed) open the
- *     in-app file preview modal — a bare `target="_blank"` would resolve the
- *     relative href against `/sessions/<id>` and 404. This branch renders an
+ *     in-app file preview modal, relative to the rendered file's folder when
+ *     there is one (`MarkdownDocumentPathProvider`). A bare `target="_blank"`
+ *     would resolve the relative href against `/sessions/<id>` and 404. This branch renders an
  *     anchor with **no `href` at all**: the click handler is the whole
  *     behaviour, and a repo file has no URL of its own (the preview is modal
  *     state, not a route). Keeping a relative `href` for styling made the
@@ -239,6 +250,8 @@ function MarkdownLink({
 
   shipitLinks?: boolean;
 }) {
+  const documentPath = useContext(MarkdownDocumentPathContext);
+
   if (isShipitLinkHref(href)) {
 
     // scheme reaches `urlTransform` intact (so this branch can see it) but never
@@ -284,10 +297,11 @@ function MarkdownLink({
 
   const repoLink = parseRepoFileLink(href);
   if (repoLink) {
+    const path = documentPath ? resolveDocumentRelativePath(repoLink.path, documentPath) : repoLink.path;
     const openPreview = () => {
       const sessionId = useSessionStore.getState().sessionId;
       if (!sessionId) return;
-      void useFileStore.getState().openPreview(sessionId, repoLink.path, { line: repoLink.line });
+      void useFileStore.getState().openPreview(sessionId, path, { line: repoLink.line });
     };
     const onKeyDown = (e: React.KeyboardEvent) => {
       if (e.key !== "Enter" && e.key !== " ") return;

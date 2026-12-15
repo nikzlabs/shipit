@@ -27,7 +27,8 @@ import { _setLocalBlockForTest, hostAddresses as readHostAddresses } from "./loc
 import { LegacyEgressNamespaceError } from "./egress-firewall-install.js";
 import type { ResolvedEgressConfig } from "./egress-allowlist.js";
 import { OPS_DOCKER_HOST } from "./container-lifecycle.js";
-import { OPS_DOCKER_PROXY_DNS_NAME } from "./egress-dns-install.js";
+import { EGRESS_RESOLVER_LABEL, OPS_DOCKER_PROXY_DNS_NAME } from "./egress-dns-install.js";
+import { buildDnsmasqConfig } from "./egress-dns.js";
 
 const SESSION_ID = "sess-reload-1";
 const NETWORK = "shipit-test";
@@ -99,6 +100,29 @@ describe("reloadEgress — the return value is the agent's reload (planning#380)
     // A cached read can list the gateway of a removed network whose range the session network reuses.
     expect(readHostAddresses).toHaveBeenCalledWith(expect.anything(), "shipit-egress-sidecar:test", { fresh: true });
     expect(containComposeServices).toHaveBeenCalledWith(expect.objectContaining({ hostAddresses: ["203.0.113.7"] }));
+  });
+
+  it("reports Compose containment settled only after every queued pass ends (#3419)", async () => {
+    const manager = await buildManager({ contained: true, extraHosts: [] });
+    await expect(manager.composeEgressSettled(SESSION_ID)).resolves.toBeUndefined();
+    const releases: (() => void)[] = [];
+    containComposeServices.mockImplementation(() => new Promise<void>((resolve) => { releases.push(resolve); }));
+    const first = manager.containComposeServices(SESSION_ID, ["web"]);
+    const second = manager.containComposeServices(SESSION_ID, ["web"]).catch(() => {});
+    let settled = false;
+    const waiting = (async () => {
+      await manager.composeEgressSettled(SESSION_ID);
+      settled = true;
+    })();
+    await vi.waitFor(() => expect(releases).toHaveLength(1));
+    releases[0]();
+    await first;
+    await vi.waitFor(() => expect(releases).toHaveLength(2));
+    expect(settled).toBe(false);
+    releases[1]();
+    await waiting;
+    await second;
+    containComposeServices.mockImplementation(async () => {});
   });
 
   it("reports false when the agent container is not running, service refresh notwithstanding", async () => {
@@ -370,24 +394,78 @@ describe("reconcileAdoptedFirewalls (docs/319)", () => {
     expect(manager.get(SESSION_ID)?.firewallPolicy).toBe("open");
   });
 
-  it("contains Compose services again only where their session network is from before docs/319", async () => {
-    const manager = await buildManager({ contained: false, extraHosts: [] });
+  /** Two sessions with a running service; `resolverConfigs` are the service resolvers of each. */
+  function composeSessions(manager: SessionContainerManager, resolverConfigs: Record<string, string> = {}) {
     const docker = manager.dockerClient as unknown as {
       listContainers: ReturnType<typeof vi.fn>;
+      getContainer: ReturnType<typeof vi.fn>;
       getNetwork: ReturnType<typeof vi.fn>;
     };
-    docker.listContainers.mockResolvedValue([
-      { Id: "svc-old", Labels: { "shipit-parent-session": "old", "shipit-service-name": "web" }, State: "running" },
-      { Id: "svc-new", Labels: { "shipit-parent-session": "new", "shipit-service-name": "web" }, State: "running" },
-    ]);
+    docker.listContainers.mockImplementation(async (opts: { filters: { label: string[] } }) => {
+      const resolverOf = opts.filters.label.find((l) => l.startsWith(`${EGRESS_RESOLVER_LABEL}=`))?.split("=")[1];
+      if (resolverOf) return resolverConfigs[resolverOf] === undefined ? [] : [{ Id: `resolver-${resolverOf}` }];
+      return [
+        { Id: "svc-old", Labels: { "shipit-parent-session": "old", "shipit-service-name": "web" }, State: "running" },
+        { Id: "svc-new", Labels: { "shipit-parent-session": "new", "shipit-service-name": "web" }, State: "running" },
+      ];
+    });
+    docker.getContainer.mockImplementation((id: string) => ({
+      inspect: vi.fn(async () => ({
+        Config: { Env: [`EGRESS_DNSMASQ_CONFIG_B64=${Buffer.from(resolverConfigs[id.slice("resolver-".length)] ?? "").toString("base64")}`] },
+      })),
+    }));
     docker.getNetwork.mockImplementation((name: string) => ({
       inspect: vi.fn(async () => (name === "shipit-session-new"
         ? { Internal: true, Options: { "com.docker.network.bridge.inhibit_ipv4": "true" } }
         : { Internal: false, IPAM: { Config: [{ Subnet: "172.18.0.0/16" }] } })),
     }));
+  }
+  const containedSessions = () =>
+    (containComposeServices.mock.calls as unknown as [{ sessionId: string }][]).map((call) => call[0].sessionId);
+
+  it("contains Compose services again only where their session network is from before docs/319", async () => {
+    const manager = await buildManager({ contained: false, extraHosts: [] });
+    composeSessions(manager, { new: buildDnsmasqConfig({ publicDomains: [], publicUpstreams: ["1.1.1.1"] }) });
     await manager.reconcileAdoptedFirewalls({ retryDelayMs: 0 });
-    const calls = containComposeServices.mock.calls as unknown as [{ sessionId: string }][];
-    expect(calls.map((call) => call[0].sessionId)).toEqual(["old"]);
+    expect(containedSessions()).toEqual(["old"]);
+  });
+
+  // #3419: a service resolver started before the fix may query upstream from a client's source port.
+  it("contains Compose services again where a service resolver has no upstream port range", async () => {
+    const manager = await buildManager({ contained: false, extraHosts: [] });
+    composeSessions(manager, { new: "no-resolv\nserver=//127.0.0.11\n" });
+    await manager.reconcileAdoptedFirewalls({ retryDelayMs: 0 });
+    expect(containedSessions()).toEqual(["old", "new"]);
+  });
+
+  it("reads a resolver again after a Docker error, and refreshes nothing it could never read", async () => {
+    const manager = await buildManager({ contained: false, extraHosts: [] });
+    composeSessions(manager, { new: "no-resolv\n" });
+    const docker = manager.dockerClient as unknown as { getContainer: ReturnType<typeof vi.fn> };
+    const readable = docker.getContainer.getMockImplementation()!;
+    docker.getContainer.mockImplementationOnce(() => ({ inspect: vi.fn(async () => { throw new Error("daemon busy"); }) }));
+    await manager.reconcileAdoptedFirewalls({ retryDelayMs: 0 });
+    expect(containedSessions()).toEqual(["old", "new"]);
+
+    containComposeServices.mockClear();
+    docker.getContainer.mockImplementation(() => ({ inspect: vi.fn(async () => { throw new Error("daemon busy"); }) }));
+    await manager.reconcileAdoptedFirewalls({ retryDelayMs: 0 });
+    expect(containedSessions()).toEqual(["old"]);
+    docker.getContainer.mockImplementation(readable);
+  });
+
+  it("does not read the resolvers again after a refresh that failed", async () => {
+    const manager = await buildManager({ contained: false, extraHosts: [] });
+    composeSessions(manager, { new: "no-resolv\n" });
+    const docker = manager.dockerClient as unknown as { getContainer: ReturnType<typeof vi.fn> };
+    let failed = false;
+    containComposeServices.mockImplementation((async (opts: { sessionId: string }) => {
+      if (opts.sessionId === "new" && !failed) { failed = true; throw new Error("pause failed"); }
+    }) as never);
+    await manager.reconcileAdoptedFirewalls({ retryDelayMs: 0 });
+    containComposeServices.mockImplementation(async () => {});
+    expect(containedSessions()).toEqual(["old", "new", "new"]);
+    expect(docker.getContainer.mock.calls.filter(([id]) => id === "resolver-new")).toHaveLength(1);
   });
 
   it("retries a failed refresh", async () => {

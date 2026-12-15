@@ -53,7 +53,7 @@ describe("selectTools", () => {
 
   it("registers all internal tools", () => {
     expect(Object.keys(TOOL_REGISTRY).sort()).toEqual(
-      ["ask", "bug", "permission", "present", "propose_actions", "propose_repo_session", "propose_session_message", "session_status", "voice"],
+      ["ask", "bug", "permission", "present", "propose_actions", "propose_repo_session", "propose_session_message", "session_status", "unpresent", "voice"],
     );
   });
 });
@@ -134,6 +134,23 @@ describe("createShipitBridgeServer — CallTool dispatch", () => {
 
     expect(fetchMock).toHaveBeenCalledWith(`${WORKER}/agent-ops/voice/note`, expect.objectContaining({ method: "POST" }));
     expect(JSON.parse(firstText(result))).toEqual({ status: "delivered", delivered: true });
+  });
+
+  it("forwards `unpresent` to the worker's remove endpoint and surfaces a failure", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse(200, { status: "removed" }))
+      .mockResolvedValueOnce(jsonResponse(400, { error: "file is required" }));
+    vi.stubGlobal("fetch", fetchMock);
+    bridge = await connect(selectTools("unpresent"));
+
+    const ok = await bridge.client.callTool({ name: "unpresent", arguments: { file: "/persist/a.html" } });
+    expect(fetchMock).toHaveBeenCalledWith(`${WORKER}/agent-ops/present/remove`, expect.objectContaining({ method: "POST" }));
+    expect(JSON.parse((fetchMock.mock.calls[0][1] as { body: string }).body)).toEqual({ file: "/persist/a.html" });
+    expect(JSON.parse(firstText(ok))).toEqual({ status: "removed" });
+
+    const failed = await bridge.client.callTool({ name: "unpresent", arguments: { file: "" } });
+    expect((failed as { isError?: boolean }).isError).toBe(true);
+    expect(firstText(failed)).toContain("file is required");
   });
 
   it("treats a missing `delivered` field as not delivered (no success masking)", async () => {

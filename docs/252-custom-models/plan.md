@@ -297,6 +297,56 @@ Claude Code and approved an age exception: 2.1.321 (published 2026-11-09) is
 pinned with a regenerated lockfile and an exception expiring 2026-11-23. Its
 binary names `claude-fable-5-2`. No live model response has been verified.
 
+**Catalogue maintenance (2026-12-11): GPT-6.3 Astra.** The user asked for
+GPT-6.3 Astra and a Codex update if needed. OpenAI's
+[model page](https://developers.openai.com/api/docs/models/gpt-6.3-astra), read
+on this date (the release day), gives `gpt-6.3-astra`, image input, a
+1,050,000-token context window, efforts `low` to `max`, and $8 input, $0.40
+cached input, $10 cache writes (30 minutes) and $40 output per million tokens.
+Above 272,000 input tokens the long-context rates apply to the whole request:
+$16, $0.80, $20 and $60, carried as `longPrompt`
+([docs/329-tiered-model-pricing](../329-tiered-model-pricing/plan.md)). Chat
+Completions is listed, but the row uses Responses only, like every GPT-6 row.
+It is added under both OpenAI billing modes, directly after GPT-6.1 Sol, which
+stays the default because Astra access depends on the plan. The initial window
+is the published one: no Codex build carries a 6.3 Astra entry, so there is no
+Codex-assigned window to copy, and Codex telemetry replaces it once reported.
+Both OpenCode ChatGPT-route filters accept the ID.
+
+No Codex update is needed for the ID. Neither the pinned 0.172.0 nor the
+newest 0.177.1 (published that morning) has `gpt-6.3-astra` in its bundled
+model list. Both start an app-server thread with it, unauthenticated, just as
+they do for listed IDs. Codex reads its live model list from OpenAI after
+login, so whether that list sets a minimum client version for the model is
+not known. No authenticated turn has been run. OpenRouter, Vercel and OpenCode
+Zen list the model the same day; no gateway row is added.
+
+**Catalogue maintenance (2026-12-14): Opus 5.5 becomes the Anthropic default.**
+The user asked for Opus 5.5 as the default Anthropic model and for sensible
+defaults on the other services. Opus 5.5 now leads both Anthropic billing modes,
+so pickers, routing and the automatic reviewers take it; a pinned Opus 5 stays
+pinned. A Claude Code session on an Anthropic login with no saved model passes
+no `--model`, and Claude Code 2.1.331 then runs its own default, `opus`, which
+it resolves to `claude-opus-5-5` unless the organisation sets another. Every
+other mode already led with a sensible default and keeps it: GPT-6.1 Sol
+(GPT-6.3 Astra is the flagship but depends on the plan and costs four times as
+much), Grok 4.6, Gemini 4 Hydrogen on a Google account,
+GLM-5.3, V4.1 Flash, and Opus 5 on the gateways, which carry no Opus 5.5 row.
+Gemini 3.8 Flash stays first for a Gemini key: v0.8.0, the first release with
+an Antigravity CLI that runs Gemini 4, shipped 2026-12-11, and older installs
+read this same list.
+
+**Catalogue maintenance (2026-12-14): Opus 5.5 at the gateways.** As a
+follow-up, each gateway's own model list was read on this date: OpenRouter
+`GET /api/v1/models` and Vercel `GET /v1/models` list
+`anthropic/claude-opus-5.5`, and OpenCode Zen's `GET /zen/v1/models` lists
+`claude-opus-5-5` over Messages. All three charge Anthropic's rates ($4 input,
+$20 output, $0.20 cache read, $5 cache write; Vercel's regional rates are 10%
+higher and are not modelled). Each gets an Opus 5.5 row with efforts `low` to
+`max`, placed first, so it becomes that gateway's default; Opus 5 stays.
+Styles are carried over from the Opus 5 rows, not probed, and no keyed turn has
+been run.
+
 **The rows themselves are written out in [`catalogue.md`](./catalogue.md)**, including the
 types. So this phase is transcription for what the repo already settles, research for each 🔍
 marker. **Two** shape questions stay open on purpose, both from the survey and neither

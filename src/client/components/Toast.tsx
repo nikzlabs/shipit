@@ -2,11 +2,12 @@
 import { useEffect, useState } from "react";
 import { CheckCircleIcon, WarningCircleIcon } from "@phosphor-icons/react";
 import { Button } from "./ui/button.js";
-import { useUiStore } from "../stores/ui-store.js";
+import { markToastDismissed, useUiStore } from "../stores/ui-store.js";
 
 export interface ToastData {
   message: string;
   action?: { label: string; onClick: () => void };
+  /** Milliseconds; Infinity keeps the toast until it is dismissed. */
   duration?: number;
 
   variant?: "success" | "error";
@@ -16,27 +17,37 @@ interface ToastProps {
   toast: ToastData;
 }
 
-function clearToast(): void {
-  useUiStore.getState().setToast(null);
+// Clears only this toast: a newer one set during the fade-out must survive it.
+function clearToast(toast: ToastData): void {
+  if (useUiStore.getState().toast === toast) useUiStore.getState().setToast(null);
 }
 
 export function Toast({ toast }: ToastProps) {
   const [visible, setVisible] = useState(true);
+  // The one Toast instance is reused, so a toast arriving during the previous one's fade-out must start visible.
+  const [shownFor, setShownFor] = useState(toast);
+  if (shownFor !== toast) {
+    setShownFor(toast);
+    setVisible(true);
+  }
 
   // eslint-disable-next-line no-restricted-syntax -- existing usage
   useEffect(() => {
     const duration = toast.duration ?? 8000;
+    // setTimeout would treat Infinity as 0.
+    if (!Number.isFinite(duration)) return;
     const timer = setTimeout(() => {
       setVisible(false);
 
-      setTimeout(clearToast, 200);
+      setTimeout(() => clearToast(toast), 200);
     }, duration);
     return () => clearTimeout(timer);
   }, [toast]);
 
   const handleDismiss = () => {
+    markToastDismissed(toast);
     setVisible(false);
-    setTimeout(clearToast, 200);
+    setTimeout(() => clearToast(toast), 200);
   };
 
   const isError = toast.variant === "error";

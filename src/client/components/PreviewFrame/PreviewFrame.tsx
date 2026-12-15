@@ -23,6 +23,7 @@ import { ComposeErrorBanner } from "./ComposeErrorBanner.js";
 import { PreviewSetupInvite } from "./PreviewSetupInvite.js";
 import { SecretsMissingBanner } from "./SecretsMissingBanner.js";
 import { handleAgentInterfaceRequest } from "../../agent-interface-sdk/handle-request.js";
+import { openShipitLinkHref } from "../../utils/open-shipit-link.js";
 import type { AgentInterfaceProvenance } from "../../../server/shared/agent-interface-sdk/protocol.js";
 
 export interface PreviewStatus {
@@ -324,6 +325,20 @@ export function PreviewFrame({
     if (e.key === "Tab") lastTabAtRef.current = Date.now();
   }, true);
 
+  // A page can post without a click, so a request that boots a container or
+  // moves the Preview must come from the active slot, from its own origin, while
+  // the pane is visible. The pane hides with `visibility: hidden`, which the
+  // page's own IntersectionObserver cannot see, so that last gate is not
+  // redundant with the slot check.
+  const isFromVisibleActiveSlot = (event: MessageEvent): boolean => {
+    if (!event.source) return false;
+    const key = slotKeyForWindow(event.source);
+    if (!key || key !== activeSlotKeyRef.current || hideIframe) return false;
+    const slot = slots.get(key);
+    const expectedOrigin = slot ? previewOrigin(slot.url) : null;
+    return !!expectedOrigin && event.origin === expectedOrigin;
+  };
+
   useEventListener(window, "message", (event) => {
     const data = event.data as { source?: string; type?: string } | undefined;
     if (data?.source !== "shipit-preview") return;
@@ -352,19 +367,17 @@ export function PreviewFrame({
       return;
     }
     if (data.type === "embed_start_service") {
-      // Four gates, and the last is not redundant with the third: the pane is
-      // hidden with `visibility: hidden`, which is invisible to geometry, so the
-      // page's own IntersectionObserver reports an embed as on screen while the
-      // user is looking at the Files tree. Without this, a hidden tab would
-      // still boot containers.
       const name = (data as { name?: unknown }).name;
-      if (!event.source || typeof name !== "string" || !onEmbedStartService) return;
-      const key = slotKeyForWindow(event.source);
-      if (!key || key !== activeSlotKeyRef.current || hideIframe) return;
-      const slot = slots.get(key);
-      const expectedOrigin = slot ? previewOrigin(slot.url) : null;
-      if (!expectedOrigin || event.origin !== expectedOrigin) return;
-      onEmbedStartService(name);
+      if (typeof name !== "string" || !onEmbedStartService) return;
+      if (isFromVisibleActiveSlot(event)) onEmbedStartService(name);
+      return;
+    }
+    if (data.type === "link_click") {
+      // Only the preview scheme: a service page is the project's content, not
+      // the agent's, and docs/258-agent-authored-links req 16 asked for this one.
+      const href = (data as { href?: unknown }).href;
+      if (typeof href !== "string" || !/^shipit-preview:/i.test(href)) return;
+      if (isFromVisibleActiveSlot(event)) openShipitLinkHref(href);
       return;
     }
     if (data.type === "ready" && event.source) {

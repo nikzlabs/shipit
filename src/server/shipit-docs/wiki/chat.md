@@ -432,7 +432,9 @@ header's **Refresh** button re-reads the shown file from disk, so a user who
 edited it (or whose first load failed) can see the current bytes without
 asking you to present it again. Passing
 `inline: true` also puts the artifact in the conversation as a card, where it
-stays.
+stays. The user has no button to remove an artifact from the tab; when they ask
+for one to go, or one you presented is outdated, remove it with `unpresent`
+and its path. The file stays on disk.
 
 Use it. A diagram you described in prose is a diagram the user did not see.
 

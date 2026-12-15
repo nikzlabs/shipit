@@ -1,10 +1,16 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, it, expect } from "vitest";
 import type { ReviewComment, SelectionReviewComment } from "../../shared/types.js";
+import { DatabaseManager } from "../../shared/database.js";
+import { FileReviewStore } from "../review-store.js";
 import {
   reanchorComments,
   locateSelection,
   buildReviewPrompt,
   detectFileReviewType,
+  sendReview,
 } from "./reviews.js";
 
 function selectionComment(
@@ -285,5 +291,28 @@ describe("buildReviewPrompt (note)", () => {
       "plan.md", "markdown", MARKDOWN_COMMENTS, CONTENT, "  padded  ",
     );
     expect(prompt).toContain("feedback:\n\npadded\n\n");
+  });
+});
+
+describe("sendReview", () => {
+  it("includes a comment added while the file is being read", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "send-review-"));
+    fs.writeFileSync(path.join(dir, "plan.md"), "alpha beta\n");
+    const dbManager = new DatabaseManager(":memory:");
+    try {
+      const store = new FileReviewStore(dbManager);
+      const draft = store.createDraft("s1", "plan.md", "markdown", "h");
+      store.addSelectionComment(draft.id, "alpha", "", "", "first");
+
+      const sending = sendReview(store, draft.id, dir);
+      store.addSelectionComment(draft.id, "beta", "", "", "late");
+      const { prompt, review } = await sending;
+
+      expect(review.comments).toHaveLength(2);
+      expect(prompt).toContain("late");
+    } finally {
+      dbManager.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

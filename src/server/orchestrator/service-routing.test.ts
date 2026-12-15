@@ -119,7 +119,7 @@ describe("firstEligibleSelectionForHarness", () => {
     expect(selection).toEqual({
       serviceId: "anthropic",
       billingMode: "sub",
-      modelId: "claude-opus-5",
+      modelId: "claude-opus-5-5",
     });
   });
 
@@ -142,7 +142,7 @@ describe("firstEligibleSelectionForHarness", () => {
     expect(selection).toEqual({
       serviceId: "anthropic",
       billingMode: "key",
-      modelId: "claude-opus-5",
+      modelId: "claude-opus-5-5",
     });
   });
 

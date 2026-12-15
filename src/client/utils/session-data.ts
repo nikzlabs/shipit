@@ -51,6 +51,8 @@ interface HistoryResponse {
   backgroundTasks?: string[];
 
   turnUsage?: TurnUsage[];
+  /** The last turn's window where the harness's route caps it below the model's. */
+  contextWindowTokens?: number;
 
   sessionUsage?: SessionUsage | null;
   cumulativeInputTokens?: number;
@@ -504,7 +506,7 @@ export async function loadSessionHistory(sessionId: string): Promise<void> {
     if (lastWithModel?.model) {
       ui.setModelInfo({
         model: lastWithModel.model,
-        contextWindowTokens: getContextWindowForModel(lastWithModel.model),
+        contextWindowTokens: data.contextWindowTokens ?? getContextWindowForModel(lastWithModel.model),
       });
     }
   }

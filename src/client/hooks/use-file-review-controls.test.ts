@@ -136,7 +136,7 @@ describe("useFileReviewControls — canSend", () => {
     expect(result.current.canSend).toBe(true);
 
     act(() => {
-      useFileReviewStore.getState().setComposing("sess_1", "docs/x.md", true);
+      useFileReviewStore.getState().setComposing("sess_1", "docs/x.md", "view-a", true);
     });
     expect(result.current.composing).toBe(true);
     expect(result.current.canSend).toBe(false);
@@ -148,7 +148,20 @@ describe("useFileReviewControls — canSend", () => {
 
     seedDraft();
     act(() => {
-      useFileReviewStore.getState().setComposing("sess_1", "docs/x.md", false);
+      useFileReviewStore.getState().setComposing("sess_1", "docs/x.md", "view-a", false);
+    });
+    expect(result.current.canSend).toBe(true);
+
+    act(() => {
+      useFileReviewStore.getState().setComposing("sess_1", "docs/x.md", "view-a", true);
+      useFileReviewStore.getState().setComposing("sess_1", "docs/x.md", "view-b", true);
+      useFileReviewStore.getState().setComposing("sess_1", "docs/x.md", "view-a", false);
+    });
+    expect(result.current.composing).toBe(true);
+    expect(result.current.canSend).toBe(false);
+
+    act(() => {
+      useFileReviewStore.getState().setComposing("sess_1", "docs/x.md", "view-b", false);
     });
     expect(result.current.canSend).toBe(true);
   });

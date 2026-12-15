@@ -114,6 +114,26 @@ describe("loadSessionHistory — modelInfo seeding", () => {
     expect(info?.contextWindowTokens).toBe(1_000_000);
   });
 
+  it("prefers the window the server sends for a capped route", async () => {
+    useSessionStore.getState().setSessionId("sess-capped");
+    fetchSpy.mockImplementation((url: string) =>
+      url.includes("/history")
+        ? Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({
+            messages: [],
+            commits: [],
+            agentRunning: false,
+            turnUsage: [{ inputTokens: 1, outputTokens: 1, costUsd: 0, timestamp: "2026-12-11T00:00:00Z", model: "gpt-6.3-astra" }],
+            contextWindowTokens: 272_000,
+          }),
+        })
+        : Promise.resolve({ ok: false, status: 404 }));
+
+    await loadSessionHistory("sess-capped");
+    expect(useUiStore.getState().modelInfo).toEqual({ model: "gpt-6.3-astra", contextWindowTokens: 272_000 });
+  });
+
   it("leaves modelInfo null when no turn recorded a model", async () => {
     useSessionStore.getState().setSessionId("sess-3");
     fetchSpy.mockImplementation((url: string) => {

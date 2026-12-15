@@ -24,10 +24,13 @@ export interface MarkdownSelectionCommentsProps {
     contextAfter: string,
     text: string,
   ) => AddCommentResult | Promise<AddCommentResult>;
-  onEditComment: (commentId: string, text: string) => void;
+  /** Return false (or a promise of false) when the edit was not saved: the edit box then stays open. */
+  onEditComment: (commentId: string, text: string) => unknown;
   onDeleteComment: (commentId: string) => void;
   readOnly?: boolean;
   onComposingChange?: (composing: boolean) => void;
+  /** A save failed after its box was closed; the text is passed on so it can still be recovered. */
+  onUnsavedText?: (text: string) => void;
   /** Render agent-authored ShipIt pointers as pointers (docs/258 req 14). */
   shipitLinks?: boolean;
 }
@@ -40,10 +43,26 @@ export function MarkdownSelectionComments({
   onDeleteComment,
   readOnly = false,
   onComposingChange,
+  onUnsavedText,
   shipitLinks = false,
 }: MarkdownSelectionCommentsProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [pendingSelection, setPendingSelection] = useState<PendingSelection | null>(null);
+  // Keyed to the selection they belong to, so a late result never touches a newer comment box.
+  const [addingFor, setAddingFor] = useState<PendingSelection | null>(null);
+  const [addError, setAddError] = useState<{ for: PendingSelection; message: string } | null>(null);
+  const [editDrafts] = useState(() => new Map<string, string>());
+  // Text of the open add box, kept here so it survives the box moving to another block.
+  const [addDrafts] = useState(() => new WeakMap<PendingSelection, string>());
+  // A save can fail after its box is gone (cancelled, or the view closed); its text then goes to a toast.
+  const pendingRef = useRef(pendingSelection);
+  pendingRef.current = pendingSelection;
+  const mountedRef = useRef(true);
+  // eslint-disable-next-line no-restricted-syntax -- track unmount so a late failed save can still surface its text
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   // More than one comment card can be edited at once.
   const [editingIds, setEditingIds] = useState<ReadonlySet<string>>(() => new Set());
 
@@ -76,6 +95,9 @@ export function MarkdownSelectionComments({
 
   const { commentsByBlock, orphaned, pendingBlockIndex, registerLocalAnchor } =
     useCommentAnchoring(blocks, comments, pendingSelection);
+  // Where the open box is now: it may have followed its quote, or gone to the end (null), since it opened.
+  const pendingBlockIndexRef = useRef(pendingBlockIndex);
+  pendingBlockIndexRef.current = pendingBlockIndex;
 
   const { snapshot, setSnapshot } = useMarkdownSelection(containerRef, pendingSelection);
 
@@ -94,21 +116,44 @@ export function MarkdownSelectionComments({
   const pendingInput = pendingSelection ? (
     <CommentInput
       quotedText={pendingSelection.quotedText}
+      initialText={addDrafts.get(pendingSelection)}
+      onTextChange={(text) => { addDrafts.set(pendingSelection, text); }}
+      submitting={addingFor === pendingSelection}
+      error={addError?.for === pendingSelection ? addError.message : null}
       onSubmit={(text) => {
-        const blockIndex = pendingSelection.blockIndex;
+        const selection = pendingSelection;
+        // Close only once the comment is saved, so a failed add never loses the typed text.
+        const finish = (comment: AddCommentResult) => {
+          if (comment?.id) {
+            const block = pendingRef.current === selection ? pendingBlockIndexRef.current : selection.blockIndex;
+            if (block !== null) registerLocalAnchor(comment.id, block);
+            setPendingSelection((current) => (current === selection ? null : current));
+          } else if (!mountedRef.current || pendingRef.current !== selection) {
+            onUnsavedText?.(text);
+          } else {
+            setAddError({ for: selection, message: "Couldn't save this comment. Your text is kept; press Add to try again." });
+          }
+        };
+        setAddError(null);
         const result = onAddComment(
-          pendingSelection.quotedText,
-          pendingSelection.contextBefore,
-          pendingSelection.contextAfter,
+          selection.quotedText,
+          selection.contextBefore,
+          selection.contextAfter,
           text,
         );
-        void (async () => {
-          const comment = await result;
-          if (comment?.id) {
-            registerLocalAnchor(comment.id, blockIndex);
-          }
-        })();
-        setPendingSelection(null);
+        if (result instanceof Promise) {
+          setAddingFor(selection);
+          void (async () => {
+            let comment: AddCommentResult = null;
+            try {
+              comment = await result;
+            } catch { /* a failed add */ }
+            setAddingFor((current) => (current === selection ? null : current));
+            finish(comment);
+          })();
+        } else {
+          finish(result);
+        }
       }}
       onCancel={() => setPendingSelection(null)}
     />
@@ -132,6 +177,8 @@ export function MarkdownSelectionComments({
                 onEdit={onEditComment}
                 onDelete={onDeleteComment}
                 onEditingChange={handleEditingChange}
+                onUnsavedText={onUnsavedText}
+                editDrafts={editDrafts}
                 readOnly={readOnly}
               />
             ))}
@@ -139,6 +186,9 @@ export function MarkdownSelectionComments({
           </div>
         );
       })}
+
+      {/* Its block is gone (the document changed): keep the box, and its text, at the end. */}
+      {pendingBlockIndex === null && pendingInput}
 
       {orphaned.length > 0 && (
         <div className="mt-6 pt-4 border-t border-(--color-border-secondary)">
@@ -156,6 +206,8 @@ export function MarkdownSelectionComments({
               onEdit={onEditComment}
               onDelete={onDeleteComment}
               onEditingChange={handleEditingChange}
+              onUnsavedText={onUnsavedText}
+              editDrafts={editDrafts}
               readOnly={readOnly}
             />
           ))}

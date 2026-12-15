@@ -160,13 +160,31 @@ const ACCOUNT_MODE = { serviceId: "openai", billingMode: "sub" } as const satisf
 >;
 
 const ACCOUNT_OUTPUT_TOKENS = 128_000;
+const ACCOUNT_INPUT_TOKENS = 272_000;
+
+// A ChatGPT login's input window where it is over 272K, from the model list Codex 0.177.1
+// bundles; it matches what OpenCode 2.2.5 was measured to cap at. Every Astra so far is 272K.
+const CHATGPT_LOGIN_WINDOWS: Readonly<Record<string, number>> = { "gpt-6.1-sol": 500_000 };
+
+/** The input a ChatGPT login lets OpenCode use, for the context meter; undefined off that route. */
+export function openCodeAccountContextWindow(
+  harness: string | undefined,
+  serviceId: string | undefined,
+  billingMode: string | undefined,
+  modelId: string | undefined,
+): number | undefined {
+  if (serviceId !== ACCOUNT_MODE.serviceId || billingMode !== ACCOUNT_MODE.billingMode || !modelId) return undefined;
+  if (harness === "opencode") return ACCOUNT_INPUT_TOKENS;
+  if (harness === "opencode2") return CHATGPT_LOGIN_WINDOWS[modelId] ?? ACCOUNT_INPUT_TOKENS;
+  return undefined;
+}
 
 // Native auth rewrites Responses to the ChatGPT backend and rereads file auth.
 // OpenCode 2 caps a ChatGPT login's input per model itself, so it gets the full window to cap.
 export function opencodeAccountConfig(modelId: string, harness: OpenCodeHarnessId = "opencode"): Record<string, unknown> {
   const limit = harness === "opencode2"
     ? opencode2Limit({ ...ACCOUNT_MODE, modelId }, ACCOUNT_OUTPUT_TOKENS)
-    : { context: 400_000, input: 272_000, output: ACCOUNT_OUTPUT_TOKENS };
+    : { context: 400_000, input: ACCOUNT_INPUT_TOKENS, output: ACCOUNT_OUTPUT_TOKENS };
   return {
     enabled_providers: ["openai"],
     disabled_providers: [],

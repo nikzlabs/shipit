@@ -391,12 +391,36 @@ describe("ConfinedCompose.build", () => {
       DOCKER_CONFIG: "/tmp/.docker",
       BUILDX_CONFIG: "/tmp/.docker/buildx",
       DOCKER_HOST: "unix:///var/run/docker.sock",
+      // With no network here, the daemon must fetch registry tokens, not BuildKit's client.
+      BUILDKIT_NO_CLIENT_TOKEN: "true",
     });
     expect(env.DOCKER_CONTEXT).toBeUndefined();
   });
 
   it("names the registry-login exception when a base image needs a login", async () => {
     const { run } = recorder({ code: 1, stderr: "failed to solve: pull access denied, repository does not exist or may require authorization" });
+    await expect(confined(run).build({ buildModel: "", services: [] }))
+      .rejects.toThrow(/Builds do not get ShipIt's registry login/);
+  });
+
+  it.each([
+    "dial udp 1.1.1.1:53: connect: network is unreachable",
+    "dial tcp: lookup auth.docker.io: no such host",
+    "dial tcp 34.226.69.105:443: i/o timeout",
+    "net/http: TLS handshake timeout",
+  ])("names a network failure, not the login, when a token fetch cannot connect: %s", async (cause) => {
+    const stderr = "failed to solve: failed to fetch anonymous token: Get \"https://auth.docker.io/token"
+      + `?scope=repository%3Alibrary%2Fnode%3Apull&service=registry.docker.io": ${cause}`;
+    const { run } = recorder({ code: 1, stderr });
+    const err = await confined(run).build({ buildModel: "", services: [] }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ComposeHelperError);
+    expect((err as Error).message).toMatch(/network failure/);
+    expect((err as Error).message).not.toMatch(/registry login \(only/);
+  });
+
+  it("adds no network note for a failure on the daemon's socket", async () => {
+    const stderr = "failed to fetch anonymous token: dial unix /var/run/docker.sock: connect: permission denied";
+    const { run } = recorder({ code: 1, stderr });
     await expect(confined(run).build({ buildModel: "", services: [] }))
       .rejects.toThrow(/Builds do not get ShipIt's registry login/);
   });

@@ -14,6 +14,7 @@ import { quotaRefusalCanFailOver } from "../credential-failure-policy.js";
 import { toListRow, type SessionManager } from "../sessions.js";
 import type { UsageManager } from "../usage.js";
 import { isCodeModeCallId } from "../../shared/claude-code-mode.js";
+import { openCodeAccountContextWindow } from "../../shared/opencode-spawn-shaping.js";
 import {
   getAgentCapabilities,
   getContextWindowForModel,
@@ -642,7 +643,10 @@ export function wireAgentListeners(
           type: "model_info",
           sessionId: turnSessionId,
           model: event.model,
-          contextWindowTokens: getContextWindowForModel(event.model),
+          // OpenCode reports no window, and a ChatGPT login caps its input below the model's.
+          contextWindowTokens: openCodeAccountContextWindow(
+            event.agentId, sessionAtTurnStart?.serviceId, sessionAtTurnStart?.billingMode, event.model,
+          ) ?? getContextWindowForModel(event.model),
         });
       }
 

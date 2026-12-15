@@ -18,6 +18,8 @@ const UPDATE_SH = fileURLToPath(
   new URL("../../../../deployment/local/update.sh", import.meta.url),
 );
 
+const tsScript = (ip: string): string => `#!/bin/sh\ncase "$1" in ip) echo "${ip}" ;; esac\n`;
+
 describe("deployment/local/lib.sh — tailnet bind resolution (docs/254)", () => {
   let root: string;
   let home: string;
@@ -39,11 +41,13 @@ describe("deployment/local/lib.sh — tailnet bind resolution (docs/254)", () =>
     fs.rmSync(root, { recursive: true, force: true });
   });
 
-  function stubTailscale(ip: string | null): void {
+  function stubTailscale(ip: string | null, opts: { stopped?: boolean } = {}): void {
     const script =
       ip === null
         ? "#!/bin/sh\nexit 1\n"
-        : `#!/bin/sh\n[ "$1" = "ip" ] && echo "${ip}"\n`;
+        : opts.stopped
+          ? `#!/bin/sh\ncase "$1" in ip) echo "${ip}" ;; *) exit 1 ;; esac\n`
+          : tsScript(ip);
     const p = path.join(binDir, "tailscale");
     fs.writeFileSync(p, script);
     fs.chmodSync(p, 0o755);
@@ -116,6 +120,19 @@ describe("deployment/local/lib.sh — tailnet bind resolution (docs/254)", () =>
     expect(stderr).toContain("localhost only");
   });
 
+  it("still starts, on loopback only, when Tailscale is stopped but still reports its last address (req 5)", () => {
+    fs.writeFileSync(envFile, "SHIPIT_TAILNET_BIND=1\n");
+    stubTailscale("100.83.12.47");
+    refresh({ withTailscale: true });
+    stubTailscale("100.83.12.47", { stopped: true });
+
+    const { args, stderr } = refresh({ withTailscale: true });
+
+    expect(fs.existsSync(overlay)).toBe(false);
+    expect(args.trim().split("\n").filter((p) => p === "-f")).toHaveLength(1);
+    expect(stderr).toContain("localhost only");
+  });
+
   it("re-derives a changed tailnet address instead of reusing the old one (req 6)", () => {
     fs.writeFileSync(envFile, "SHIPIT_TAILNET_BIND=1\n");
     stubTailscale("100.83.12.47");
@@ -135,7 +152,7 @@ describe("deployment/local/lib.sh — tailnet bind resolution (docs/254)", () =>
     const bundleDir = path.join(root, "prefix", "Applications", "Tailscale.app", "Contents", "MacOS");
     fs.mkdirSync(bundleDir, { recursive: true });
     const bundleBin = path.join(bundleDir, "Tailscale");
-    fs.writeFileSync(bundleBin, '#!/bin/sh\n[ "$1" = "ip" ] && echo 100.76.154.41\n');
+    fs.writeFileSync(bundleBin, tsScript("100.76.154.41"));
     fs.chmodSync(bundleBin, 0o755);
 
     const stderrFile = path.join(root, "bundle-err.txt");
@@ -169,7 +186,7 @@ describe("deployment/local/lib.sh — tailnet bind resolution (docs/254)", () =>
     fs.writeFileSync(envFile, "SHIPIT_TAILNET_BIND=1\n");
     const custom = path.join(root, "somewhere", "ts");
     fs.mkdirSync(path.dirname(custom), { recursive: true });
-    fs.writeFileSync(custom, '#!/bin/sh\n[ "$1" = "ip" ] && echo 100.5.5.5\n');
+    fs.writeFileSync(custom, tsScript("100.5.5.5"));
     fs.chmodSync(custom, 0o755);
     stubTailscale("100.99.99.99");
 
@@ -278,7 +295,7 @@ describe("deployment/local/lib.sh — loopback only without the local block (doc
     overlay = path.join(home, ".shipit-tailnet.compose.yml");
     dockerLog = path.join(root, "docker.log");
     const tailscale = path.join(binDir, "tailscale");
-    fs.writeFileSync(tailscale, '#!/bin/sh\n[ "$1" = "ip" ] && echo 100.83.12.47\n');
+    fs.writeFileSync(tailscale, tsScript("100.83.12.47"));
     fs.chmodSync(tailscale, 0o755);
     // Records each call with the bind address Compose would read; `run` is the probe.
     const docker = path.join(binDir, "docker");

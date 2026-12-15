@@ -6,6 +6,7 @@ import {
   claudeVariant,
   opencode2ModelArg,
   opencodeAccountConfig,
+  openCodeAccountContextWindow,
   opencode2ClaudeConfig,
   opencodeModelArg,
   opencodeProviderConfig,
@@ -250,6 +251,21 @@ describe("OpenCode 2 context window", () => {
     expect(chatgpt("gpt-6.1-sol", "opencode2").limit).toEqual({ context: 1_050_000, output: 128_000 });
     expect(chatgpt("gpt-6-astra", "opencode2").limit).toEqual({ context: 272_000, output: 128_000 });
     expect(chatgpt("gpt-6.1-sol", "opencode").limit).toEqual({ context: 400_000, input: 272_000, output: 128_000 });
+  });
+
+  it("tells the context meter the input a ChatGPT login lets OpenCode use", () => {
+    expect(openCodeAccountContextWindow("opencode", "openai", "sub", "gpt-6.1-sol")).toBe(272_000);
+    expect(openCodeAccountContextWindow("opencode", "openai", "sub", "gpt-6.3-astra")).toBe(272_000);
+    expect(openCodeAccountContextWindow("opencode2", "openai", "sub", "gpt-6.1-sol")).toBe(500_000);
+    expect(openCodeAccountContextWindow("opencode2", "openai", "sub", "gpt-6-astra")).toBe(272_000);
+    expect(openCodeAccountContextWindow("opencode2", "openai", "sub", "gpt-6.3-astra")).toBe(272_000);
+  });
+
+  it("leaves the meter on the catalogue window off the ChatGPT login", () => {
+    expect(openCodeAccountContextWindow("codex", "openai", "sub", "gpt-6.1-sol")).toBeUndefined();
+    expect(openCodeAccountContextWindow("opencode2", "openai", "key", "gpt-6.1-sol")).toBeUndefined();
+    expect(openCodeAccountContextWindow("opencode", "opencode", "key", "gpt-6.1-sol")).toBeUndefined();
+    expect(openCodeAccountContextWindow("opencode2", "openai", "sub", undefined)).toBeUndefined();
   });
 
   it("leaves unknown models and OpenCode 1 to OpenCode's own window", () => {
