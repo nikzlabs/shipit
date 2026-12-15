@@ -1,5 +1,4 @@
 import type { WsServerMessage, ImageAttachment, FileAttachment, PermissionMode } from "../../shared/types.js";
-import type { AgentCapabilities } from "../../shared/types/agent-types.js";
 import type { ConnectionCtx, RunnerCtx, AppCtx } from "./types.js";
 import { getErrorMessage, resolveFileAttachments, resolveUploadRefs, formatFileContext } from "../validation.js";
 import type { AgentListenerDeps } from "./agent-listeners.js";
@@ -8,7 +7,7 @@ import { postTurnCommit } from "./post-turn.js";
 import { billingModeForRoute } from "../sessions.js";
 import { resolveRunner } from "./resolve-runner.js";
 import { parseCompactCommand } from "../../shared/compact-command.js";
-import { parseGoalCommand } from "../../shared/goal-command.js";
+import { isCommandInvocation } from "../../shared/command-invocation.js";
 import {
   shouldCompactBeforeTurn,
   compactionCardBefore,
@@ -112,20 +111,6 @@ export async function drainNextQueuedMessage(
     console.error("[queue] Error processing queued message:", getErrorMessage(err));
     endOwnClaim(runner, claim);
   });
-}
-
-/**
- * docs/297 — true when the message is a `/goal` action this harness answers by
- * letting the user's own text reach the CLI. The CLI treats it as a command only
- * when it is the whole message, so nothing may be added before or after it.
- */
-export function ridesTurnGoalCommand(
-  text: string,
-  capabilities: Pick<AgentCapabilities, "supportsGoals" | "goalActions"> | undefined,
-): boolean {
-  if (!(capabilities?.supportsGoals ?? false)) return false;
-  const command = parseGoalCommand(text);
-  return command !== null && capabilities?.goalActions?.[command.action] === "turn";
 }
 
 function isCompactCommandFor(ctx: FullCtx, text: string): boolean {
@@ -300,9 +285,6 @@ interface RunAgentWithMessageOpts {
   permissionMode?: PermissionMode;
   isNewSession: boolean;
   uploadPaths?: string[];
-  /** docs/298 — the harness reads this text as its own command only when the prompt
-   *  is exactly the command, so nothing may be prepended or appended. */
-  verbatim?: boolean;
   userReview?: { filePaths: string[]; commentCount: number };
   compact?: boolean;
   /** false skips reset; true/undefined follows the global setting. */
@@ -406,12 +388,15 @@ async function composeAndRunAgentTurn(
       }
     : undefined;
 
-  // docs/297 — a goal command the harness runs as a turn is a NATIVE CLI command:
-  // the CLI reads it only when it is the whole message, and reads everything after
-  // `/goal ` as the objective. So it is delivered verbatim, and the notices that
-  // would otherwise ride it are left pending for the next turn rather than eaten.
+  // docs/299-native-command-prompt — the harness reads its own command only when the message is
+  // exactly the command, so it is delivered alone and every notice that would have ridden it stays
+  // pending for the next turn. Attachments are refused at the entry point, so one still present
+  // here came from a machine sender, and keeping its context beats dropping it. `opts.compact` is
+  // not an exclusion: a typed `/compact` and POST_MERGE_COMPACT_PROMPT compact only as the whole prompt.
   const ridesTurnAsCommand =
-    !opts.compact && (opts.verbatim ?? ridesTurnGoalCommand(userText, agentInfo?.capabilities));
+    validatedFiles.length === 0
+    && !(images && images.length > 0)
+    && isCommandInvocation(userText, agentInfo?.capabilities.skillInvocationPrefix);
 
   // docs/303 req 36 — the harness answers this turn by compacting the conversation, so it
   // produces no work of the agent's own. A verbatim `/goal` is deliberately not one: it is

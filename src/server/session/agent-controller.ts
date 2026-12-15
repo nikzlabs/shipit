@@ -21,6 +21,7 @@ import type { WorkerSSEEvent } from "./sse-broadcaster.js";
 import type { McpConfigController } from "./mcp-config-controller.js";
 import { getErrorMessage } from "../shared/utils.js";
 import { getAgentCapabilities } from "../shared/agent-registry.js";
+import { isCommandInvocation } from "../shared/command-invocation.js";
 import { reportedPermissionMode } from "../shared/cli-permission-mode.js";
 import { adoptModelList } from "../shared/catalogue/model-list.js";
 import { restoreFullResolutionScreenshots } from "./playwright-screenshot.js";
@@ -164,8 +165,14 @@ export class AgentController {
       try {
         const nodeRuntime = await whenNodeRuntimeReady();
 
-        // Add the notice to the turn prompt so the cached system prompt stays byte-stable.
-        const nodeNotice = this.nodeNoticeDelivered ? null : formatNodeRuntimeNotice(nodeRuntime);
+        // Add the notice to the turn prompt so the cached system prompt stays byte-stable. A command
+        // invocation is read only as the whole prompt (docs/299-native-command-prompt), so the
+        // notice waits for the next turn.
+        const promptIsCommand = isCommandInvocation(
+          request.body.params.prompt,
+          getAgentCapabilities(agentId)?.skillInvocationPrefix,
+        );
+        const nodeNotice = this.nodeNoticeDelivered || promptIsCommand ? null : formatNodeRuntimeNotice(nodeRuntime);
         if (nodeNotice) this.nodeNoticeDelivered = true;
 
         // Capture turn identity and replay position before the adapter emits anything.

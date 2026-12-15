@@ -143,7 +143,11 @@ can also send:
   from the moment the agent has that turn's prompt. A message sent before
   that, while the turn starts, waits in the queue for those seconds and is then
   normally given to the same turn, after its prompt and in the order they sent
-  it; a `/compact` or `/goal` that waits in the queue keeps a turn of its own.
+  it. A command of the agent's CLI — `/compact`, `/goal`, a skill such as
+  `/code-review` — is never given to a running turn, because the CLI reads it
+  as a command only when it is the whole message: it waits in the queue and
+  runs as a turn of its own, alone. For the same reason a command cannot carry
+  attachments; ShipIt refuses it and says to send them in a separate message.
   The turn that resolves the conflicts of a rebase takes one too. One turn
   takes none: a compaction turn, whoever started it (`/compact`, or one that
   ShipIt starts). There, and while a merge is being held, the message stays in

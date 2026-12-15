@@ -18,6 +18,7 @@ import { releaseQueuedTurn } from "./queue-drain.js";
 import { returnQueueSentBeforeStop } from "./queue-return.js";
 import { isCompactCommand } from "../shared/compact-command.js";
 import { parseGoalCommand } from "../shared/goal-command.js";
+import { isCommandInvocation } from "../shared/command-invocation.js";
 
 // Callers must check that a resident agent exists.
 export interface SteerDecisionInputs {
@@ -91,11 +92,21 @@ export async function prepareSteer(dir: string, source: SteerSource): Promise<Pr
   };
 }
 
+/**
+ * docs/299-native-command-prompt — steered text is not read as a command, so a message that may be
+ * one keeps a turn of its own. The queue does not know the harness, so both invocation prefixes
+ * count; a false match costs only a turn of its own instead of the running one.
+ */
+function mayBeHarnessCommand(text: string): boolean {
+  return isCommandInvocation(text, "/") || isCommandInvocation(text, "$");
+}
+
 // Steering has no separate teardown to fire an incoming turn's completion callback, and it
 // sends the text alone: a dispatch that carries attachments would lose them.
 export function isSteerableDispatch(opts: AgentDispatchOptions): boolean {
   const attachments = (opts.images?.length ?? 0) + (opts.files?.length ?? 0) + (opts.uploads?.length ?? 0);
-  return !opts.onTurnComplete && attachments === 0;
+  const wrapped = opts.agentInterface !== undefined || opts.messageOrigin !== undefined;
+  return !opts.onTurnComplete && attachments === 0 && (wrapped || !mayBeHarnessCommand(opts.text));
 }
 
 /** Returns false when the caller must enqueue the message. */
@@ -168,7 +179,8 @@ function isWaitingUserMessage(entry: QueuedMessage): boolean {
   return entry.execution === "interactive"
     && entry.automatic !== true
     && !isCompactCommand(entry.text)
-    && parseGoalCommand(entry.text) === null;
+    && parseGoalCommand(entry.text) === null
+    && !mayBeHarnessCommand(entry.text);
 }
 
 /** A newer message of the user's must not pass one that still waits; see `deliverWaitingMessages`. */

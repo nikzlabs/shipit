@@ -4,7 +4,8 @@ import type { ConnectionCtx, RunnerCtx, AppCtx } from "./types.js";
 import { validateImages, imageAttachmentRefusal, resolveFileAttachments, resolveUploadRefs } from "../validation.js";
 import { parseCompactCommand } from "../../shared/compact-command.js";
 import { parseGoalCommand } from "../../shared/goal-command.js";
-import { emitGoalNotice, handleGoalCommand } from "./goal-command.js";
+import { handleGoalCommand } from "./goal-command.js";
+import { isCommandInvocation } from "../../shared/command-invocation.js";
 import { modelSelectionOf } from "../session-agent-env.js";
 import { graduateSession } from "../services/graduate-session.js";
 import { pinIssueSeededSession } from "../services/issue-seeded-session.js";
@@ -109,6 +110,23 @@ export async function handleSendMessage(
   // docs/154 — before the auth gate: reading or clearing a goal starts no turn.
   const goalCommand = parseGoalCommand(msg.text);
   const caps = ctx.agentRegistry.get(ctx.getActiveAgentId())?.capabilities;
+
+  // docs/299-native-command-prompt — the harness reads its own command only when the message is
+  // exactly the command (measured: text before it means no command at all, text after it lands in
+  // the argument). Attachments have nowhere to go, so refuse before the message can be queued or
+  // answered out of band; an upload becomes a file downstream like the rest. An `error`, not a
+  // notice: only the error handler settles the bubble and spinner the browser added for the send.
+  const nativeCommand = isCommandInvocation(msg.text, caps?.skillInvocationPrefix);
+  if (nativeCommand && (msg.images?.length || msg.files?.length || msg.uploads?.length)) {
+    ctx.send({
+      type: "error",
+      message:
+        `\`${msg.text.trimStart().split(/\s/, 1)[0]}\` reaches the agent's CLI as a command, so it `
+        + "cannot carry attachments. Send them in a separate message.",
+      ...(msg.requestId ? { requestId: msg.requestId } : {}),
+    });
+    return;
+  }
   const mode = goalCommand
     ? (caps?.goalActions ? caps.goalActions[goalCommand.action] : "control")
     : undefined;
@@ -121,24 +139,6 @@ export async function handleSendMessage(
       return;
     }
     await handleGoalCommand(ctx, goalCommand, activeSessionId);
-    return;
-  }
-
-  // docs/297 — a "turn" action rides the turn path, and the CLI reads it as its
-  // own command only when the prompt is exactly the command (measured: a prefix
-  // sets no goal at all, a suffix lands inside the objective). Attachments have
-  // nowhere to go, so the message is refused rather than silently mangled. An
-  // upload becomes a validated file below, so it appends context like the rest.
-  if (goalCommand && mode === "turn" && (msg.images?.length || msg.files?.length || msg.uploads?.length)) {
-    const sessionId = ctx.getActiveAppSessionId() ?? undefined;
-    if (sessionId) {
-      emitGoalNotice(
-        ctx,
-        sessionId,
-        "A `/goal` command cannot carry attachments. Send them in a separate message.",
-        "warn",
-      );
-    }
     return;
   }
 
@@ -182,7 +182,7 @@ export async function handleSendMessage(
   const sendOrder = nextSendOrder();
   const releaseTurnClaim = await acquireSendGate(targetSessionId);
   try {
-    await decideAndRunSend(ctx, msg, { images, isCompactRequest, compactParsed, releaseTurnClaim, sendOrder });
+    await decideAndRunSend(ctx, msg, { images, isCompactRequest, compactParsed, nativeCommand, releaseTurnClaim, sendOrder });
   } finally {
     releaseTurnClaim();
   }
@@ -192,6 +192,8 @@ interface GatedSend {
   images: ImageAttachment[] | undefined;
   isCompactRequest: boolean;
   compactParsed: { match: boolean; instructions?: string };
+  /** docs/299-native-command-prompt — steered text is not read as a command, so it waits for a turn. */
+  nativeCommand: boolean;
   /** Call as soon as the turn is claimed; the `finally` covers every other exit. */
   releaseTurnClaim: () => void;
   /** planning#691 — when the message reached ShipIt. */
@@ -207,7 +209,7 @@ async function acquireSendGate(sessionId: string | undefined): Promise<() => voi
 async function decideAndRunSend(
   ctx: FullCtx,
   msg: WsSendMessage,
-  { images, isCompactRequest, compactParsed, releaseTurnClaim, sendOrder }: GatedSend,
+  { images, isCompactRequest, compactParsed, nativeCommand, releaseTurnClaim, sendOrder }: GatedSend,
 ): Promise<void> {
   const runnerForQueue = resolveRunner(ctx);
   if (runnerForQueue) runnerForQueue.assertCanDispatch();
@@ -289,7 +291,7 @@ async function decideAndRunSend(
 
       // A newer message does not pass an earlier one that still waits: the queue keeps the
       // order, and the delivery gives both to the turn (`deliverWaitingMessages`).
-      if (!heldByMerge && !userMessageWaits(runnerForQueue) && shouldSteerMessage({
+      if (!heldByMerge && !nativeCommand && !userMessageWaits(runnerForQueue) && shouldSteerMessage({
         steeringCapable,
         liveSteering,
         streamingActive,

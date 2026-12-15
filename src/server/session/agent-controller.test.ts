@@ -230,11 +230,15 @@ describe("AgentController — Node pin notice on the first turn", () => {
     expect(second).toBe("two");
   });
 
-  it("keeps a slash command at position 0", async () => {
+  // docs/299-native-command-prompt — the CLI reads a command only as the whole prompt.
+  it("leaves a command alone and gives the notice to the next turn", async () => {
     await provisionFailure();
-    const prompt = await startTurn("/compact");
-    expect(prompt.startsWith("/compact")).toBe(true);
-    expect(prompt).toContain("<system>");
+    const command = await startTurn("/compact");
+    const next = await startTurn("why does the native module not build?");
+
+    expect(command).toBe("/compact");
+    expect(next.startsWith("<system>")).toBe(true);
+    expect(next).toContain("EAI_AGAIN");
   });
 
   it("does not fire for a pin that resolves cleanly", async () => {
