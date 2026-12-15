@@ -947,8 +947,8 @@ path, its owner, and the service that most likely wrote it, not a bare errno.
   `api-container-guard.test.ts` (loopback / own-address / exemption, and the
   address-added-after-startup case).
 
-  **The residual E6 does NOT close, surfaced by the review and left as an open
-  question (req 16, Open questions).** The git child shares the orchestrator's
+  **The residual E6 does NOT close, surfaced by the review and accepted as a
+  tracked residual (requirements.md → Resolved questions, 2026-10-10; planning#675).** The git child shares the orchestrator's
   netns but is not behind an egress firewall (only session containers are). On a
   host with a **forwarder** — the VPS Tailscale `socat` forwarder
   (`deployment/vps/tailscale.sh`) — the child can reach the forwarder's address
@@ -1218,9 +1218,9 @@ Sequence:
    network namespace, so it could reach `PUT /api/secrets` over loopback, where
    `api-container-guard.ts` trusted any non-container source as the user. The
    guard now refuses the orchestrator's own loopback and own addresses, with an
-   exemption for the single-container dev stack and local/test mode. *Shipped
-   2026-10-10. See §2's "Loopback surface" residual for the reproduction, the
-   mechanism and the narrow own-address-enumeration residual.*
+   exemption for the single-container dev stack and local/test mode. *Merged
+   2026-12-15. See §2's "Loopback surface" residual for the reproduction, the
+   mechanism and the host-forwarder residual tracked as planning#675.*
 
 The follow-up in step 7 inherits req 12: per-session uids change
 `SHIPIT_SESSION_WORKER_UID` from one global value into an allocated one, so its

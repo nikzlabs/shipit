@@ -21,12 +21,11 @@ Build sequence from [plan.md](./plan.md) §5. Requirements are cited as `(req N)
       `api-container-guard.test.ts` (loopback / own-address / exemption, and an
       address gained after startup). The Docker proxy was already fail-closed on
       an unknown source IP.
-- [ ] **E6 residual (req 16 Open questions): a host-side forwarder relay.** The
-      git child is in the orchestrator's netns but behind no egress firewall, so
-      on a host with the VPS Tailscale `socat` forwarder it can relay to the
-      published API port and the guard sees a trusted host peer. Open question for
-      the requester: accept-and-track, or add a network-layer control on the git
-      child (uid-keyed egress rule, or netns isolation). Found by the E6 review.
+- [x] **E6 residual: a host-side forwarder relay.** The git child is in the
+      orchestrator's netns but behind no egress firewall, so on a host with the
+      VPS Tailscale `socat` forwarder it can relay to the published API port and
+      the guard sees a trusted host peer. The requester chose accept-and-track
+      (requirements.md → Resolved questions, 2026-10-10); the fix is planning#675.
 - [x] **E1 — orchestrator git on a session workspace runs as the tree's owner**
       (reqs 1, 2, 3, 11). `shared/git-tree-uid.ts` decides by **ownership**, the
       same fact git's own CVE-2022-24765 check tests, applied inside
