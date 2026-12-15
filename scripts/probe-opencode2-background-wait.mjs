@@ -131,7 +131,8 @@ async function main() {
     child.stderr.on("data", (chunk) => { stderr += chunk; });
     const exit = await new Promise((resolve) => {
       const timer = setTimeout(() => resolve(null), EXIT_WITHIN_MS);
-      child.on("exit", (code) => { clearTimeout(timer); resolve(code); });
+      // The adapter settles a turn on `close` (its pipes closed), not on `exit`.
+      child.on("close", (code) => { clearTimeout(timer); resolve(code); });
       child.on("error", (error) => { clearTimeout(timer); stderr += String(error); resolve(-1); });
     });
     const elapsedMs = Date.now() - started;
