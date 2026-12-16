@@ -29,6 +29,14 @@ specific to it.
 8. There is no provider-specific code, card or registry entry for a server that
    is connected this way.
 9. ShipIt does not claim that a server works before a real sign-in succeeded.
+10. When ShipIt is open over plain HTTP on an address that is not localhost, and
+    the server refuses that address for its sign-in (OAuth 2.1 servers such as
+    Linear do), Connect still completes: ShipIt gives the server a loopback
+    address instead, the login page ends on a page that does not load, and the
+    user pastes that page's address into a box on the server's row or on the
+    settings card, which finishes the sign-in.
+11. A server that accepts ShipIt's own address keeps the sign-in without a
+    paste step.
 
 ## Open questions
 
@@ -36,5 +44,10 @@ None.
 
 ## Resolved questions
 
-None. Every requirement above is from the request that started the feature
-(2026-11-30).
+- Requirements 1–9 are from the request that started the feature (2026-11-30).
+- 2026-12-16 — Linear refused the plain-HTTP Tailscale address (nikzlabs/shipit#3439).
+  Asked whether to build a paste-back sign-in, serve an HTTPS address for
+  sign-ins, or only document a localhost workaround. The user uses the HTTPS
+  address today and asked to also build the paste-back sign-in (req 10). Req 11
+  keeps the flow unchanged where the server accepts ShipIt's address, since the
+  user named the paste step for a server that refuses it.

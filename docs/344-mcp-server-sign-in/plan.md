@@ -80,6 +80,31 @@ the registry's origin.
 - Transient errors keep the sign-in. `invalid_grant` marks it
   `reconnectRequired`, which the row shows, and stops further tries.
 
+## Pasting the address back (req 10, req 11)
+
+- `startServerOAuthFlow` registers ShipIt's own callback first. Only when that
+  is plain HTTP on a non-loopback host and the server refuses it
+  (`RedirectRefusedError`, from `registerOAuthClient`) does it register
+  `http://127.0.0.1:<the same port>/api/mcp-servers/oauth/callback` and answer
+  `pasteBack: true`. A server that accepts ShipIt's address never sees the
+  loopback one (req 11). The same port means a user who forwards that port to
+  ShipIt reaches the ordinary callback route and pastes nothing.
+- A reconnect reuses a client stored for either address, so the loopback client
+  is not registered again on each Connect from the same plain-HTTP address.
+- `POST /api/mcp-servers/:id/sign-in/finish` takes the pasted address and runs
+  `finishServerSignInFromAddress`: the `state` must be a pending sign-in of
+  that server, an `error` in the address ends the sign-in, and the rest is
+  `handleOAuthCallback` as for the redirect, `iss` check included. A pasted
+  code is worth nothing without the PKCE verifier, which never leaves the
+  orchestrator, so the page that does not load leaks nothing usable.
+- The client opens the login in a tab rather than a popup, so its address bar
+  can be copied. The paste box is part of `SignInStepPanel`, so the row and
+  the settings card both have it. A successful paste is announced on the
+  sign-in `BroadcastChannel`, which ends the waiting step exactly as the
+  callback page does.
+- One-click providers (`startOAuthFlow`) keep the explained error of #3439:
+  the user asked for the paste step on the server's row and card.
+
 ## A token that expires under a running agent (req 5)
 
 Checked: a resident Claude process, and any turn longer than the token's life,

@@ -29,6 +29,9 @@ class FakeChannel {
   static open: FakeChannel[] = [];
   onmessage: ((ev: { data: unknown }) => void) | null = null;
   constructor(readonly name: string) { FakeChannel.open.push(this); }
+  postMessage(data: unknown): void {
+    for (const channel of FakeChannel.open) if (channel !== this) channel.onmessage?.({ data });
+  }
   close(): void { FakeChannel.open = FakeChannel.open.filter((c) => c !== this); }
 }
 const callbackSays = (data: unknown): void => {
@@ -41,6 +44,7 @@ describe("sign-in on an applied MCP server card (docs/299-agent-settings-access 
   let calls: string[];
   let listAnswer: () => Promise<Response>;
   let signInAnswer: () => Response;
+  let finishAnswer: (body: string) => Response;
   let popup: { opener: unknown; location: { href: string }; close: () => void };
 
   beforeEach(() => {
@@ -50,6 +54,7 @@ describe("sign-in on an applied MCP server card (docs/299-agent-settings-access 
     calls = [];
     FakeChannel.open = [];
     popup = { opener: window, location: { href: "" }, close: vi.fn() };
+    finishAnswer = () => new Response("{}", { status: 404 });
     vi.stubGlobal("BroadcastChannel", FakeChannel);
     vi.stubGlobal("open", vi.fn(() => popup));
     listAnswer = () => Promise.resolve(new Response(JSON.stringify({ servers, signIns })));
@@ -62,6 +67,7 @@ describe("sign-in on an applied MCP server card (docs/299-agent-settings-access 
       calls.push(call);
       if (call === "GET /api/mcp-servers") return listAnswer();
       if (call === "POST /api/mcp-servers/tunes/sign-in") return Promise.resolve(signInAnswer());
+      if (call === "POST /api/mcp-servers/tunes/sign-in/finish") return Promise.resolve(finishAnswer(init?.body as string));
       return Promise.resolve(new Response("{}", { status: 404 }));
     });
   });
@@ -87,6 +93,37 @@ describe("sign-in on an applied MCP server card (docs/299-agent-settings-access 
     callbackSays({ source: "server_tunes", ok: true });
     expect(await screen.findByText("● Signed in")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /tunes/ })).not.toBeInTheDocument();
+  });
+
+  it("finishes from a pasted address when the server refuses ShipIt's address (docs/344-mcp-server-sign-in req 10)", async () => {
+    signInAnswer = () => new Response(JSON.stringify({
+      authorizeUrl: AUTHORIZE, source: "server_tunes", pasteBack: true,
+      prompt: { serverHost: "mcp.example.com", loginHost: "login.example.net", tokenHost: "login.example.net", scopes: [] },
+    }));
+    const LANDED = "http://127.0.0.1/api/mcp-servers/oauth/callback?code=c&state=s";
+    finishAnswer = (body) => (JSON.parse(body) as { address: string }).address === LANDED
+      ? new Response(JSON.stringify({ ok: true, message: "Connected to tunes." }))
+      : new Response(JSON.stringify({ error: "This address has no sign-in code." }), { status: 400 });
+    render(<SettingsProposalCard card={created()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Connect tunes" }));
+    expect(await screen.findByText(/does not accept ShipIt's plain-HTTP address/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Continue to login.example.net" }));
+
+    // A tab, so the user can copy its address.
+    expect(window.open).toHaveBeenCalledWith("about:blank", "shipit-mcp-sign-in-tunes", undefined);
+    expect(popup.location.href).toBe(AUTHORIZE);
+    const field = await screen.findByRole("textbox", { name: "Address the sign-in to tunes ended on" });
+
+    fireEvent.change(field, { target: { value: "http://127.0.0.1/api/mcp-servers/oauth/callback?state=s" } });
+    fireEvent.click(screen.getByRole("button", { name: "Finish sign-in" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("This address has no sign-in code.");
+
+    signIns = { tunes: { connected: true, needsReconnect: false, issuer: "https://login.example.net" } };
+    fireEvent.change(field, { target: { value: ` ${LANDED} ` } });
+    fireEvent.click(screen.getByRole("button", { name: "Finish sign-in" }));
+    expect(await screen.findByText("● Signed in")).toBeInTheDocument();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(popup.close).toHaveBeenCalled();
   });
 
   it("shows a failed sign-in on the card, with Try again", async () => {

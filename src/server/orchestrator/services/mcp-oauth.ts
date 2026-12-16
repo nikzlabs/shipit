@@ -146,6 +146,8 @@ export interface ServerSignInPrompt {
 export interface StartServerOAuthFlowResult extends StartOAuthFlowResult {
   source: string;
   prompt: ServerSignInPrompt;
+  /** docs/344 req 10: the login ends on a loopback page whose address the user pastes back. */
+  pasteBack: boolean;
 }
 
 export async function startOAuthFlow(opts: {
@@ -294,28 +296,43 @@ export async function startServerOAuthFlow(opts: {
   });
   if (!meta.issuer) throw new ServiceError(502, "The authorization server names no issuer");
 
+  // docs/344 req 10: where a server refuses ShipIt's plain-HTTP address, the user pastes this one back.
+  const loopback = isPlainHttpNonLoopback(opts.redirectUri) ? loopbackCallbackFor(opts.redirectUri) : undefined;
+  let redirectUri = opts.redirectUri;
+
   // A client that completed a sign-in is reused; one that did not may be unknown to the server by now.
   const previous = opts.credentialStore.getMcpOAuthTokens(source);
+  const previousRedirect = previous?.server?.redirectUri;
   let client: RegisteredClient | undefined;
   if (
     previous?.clientId
     && previous.server?.issuer === meta.issuer
-    && previous.server.redirectUri === opts.redirectUri
+    && previousRedirect !== undefined
+    && (previousRedirect === opts.redirectUri || previousRedirect === loopback)
   ) {
+    redirectUri = previousRedirect;
     client = {
       clientId: previous.clientId,
       ...(previous.clientSecret !== undefined ? { clientSecret: previous.clientSecret } : {}),
       ...(previous.tokenAuthMethod !== undefined ? { tokenAuthMethod: previous.tokenAuthMethod } : {}),
     };
   } else if (meta.registrationEndpoint) {
-    client = await registerOAuthClient({
-      registrationEndpoint: meta.registrationEndpoint,
-      redirectUri: opts.redirectUri,
+    const { registrationEndpoint } = meta;
+    const register = (uri: string) => registerOAuthClient({
+      registrationEndpoint,
+      redirectUri: uri,
       label: server.name,
       tokenAuthMethod: chooseTokenAuthMethod(meta.tokenAuthMethods),
       scopes: meta.scopes,
       ...(opts.fetchImpl !== undefined ? { fetchImpl: opts.fetchImpl } : {}),
     });
+    try {
+      client = await register(opts.redirectUri);
+    } catch (err) {
+      if (!(err instanceof RedirectRefusedError) || loopback === undefined) throw err;
+      client = await register(loopback);
+      redirectUri = loopback;
+    }
   }
   if (!client) {
     throw new ServiceError(
@@ -329,7 +346,7 @@ export async function startServerOAuthFlow(opts: {
   }
   const started = beginFlow(opts.stateStore, {
     source,
-    redirectUri: opts.redirectUri,
+    redirectUri,
     clientId: client.clientId,
     ...(client.clientSecret !== undefined ? { clientSecret: client.clientSecret } : {}),
     ...(client.tokenAuthMethod !== undefined ? { tokenAuthMethod: client.tokenAuthMethod } : {}),
@@ -340,7 +357,7 @@ export async function startServerOAuthFlow(opts: {
       url: server.url,
       issuer: meta.issuer,
       resource: meta.resource,
-      redirectUri: opts.redirectUri,
+      redirectUri,
       issInCallback: meta.issInCallback,
     },
   }, meta.scopes);
@@ -353,13 +370,64 @@ export async function startServerOAuthFlow(opts: {
       tokenHost: new URL(meta.tokenEndpoint).host,
       scopes: meta.scopes,
     },
+    pasteBack: redirectUri === loopback,
   };
+}
+
+/** docs/344 req 10: finishes a server's sign-in from the address its login page ended on. */
+export async function finishServerSignInFromAddress(opts: {
+  serverName: string;
+  address: string;
+  stateStore: InMemoryOAuthStateStore;
+  credentialStore: CredentialStore;
+  fetchImpl?: typeof fetch;
+}): Promise<OAuthCallbackResult> {
+  let url: URL;
+  try {
+    url = new URL(opts.address.trim());
+  } catch {
+    throw new ServiceError(400, "That is not an address. Copy the whole address of the page the sign-in ended on.");
+  }
+  const params = url.searchParams;
+  const state = params.get("state");
+  if (!state || opts.stateStore.sourceOf(state) !== serverOAuthSource(opts.serverName)) {
+    throw new ServiceError(
+      400,
+      `This address is not from the sign-in to "${opts.serverName}" that is waiting. Connect again if you started another one.`,
+    );
+  }
+  const error = params.get("error");
+  if (error) {
+    abandonOAuthFlow(opts.stateStore, state);
+    throw new ServiceError(400, params.get("error_description") ?? error);
+  }
+  const code = params.get("code");
+  if (!code) {
+    throw new ServiceError(400, "This address has no sign-in code. Copy it from the page the sign-in ended on, after you approved.");
+  }
+  const iss = params.get("iss");
+  return handleOAuthCallback({
+    input: { code, state, ...(iss !== null ? { iss } : {}) },
+    stateStore: opts.stateStore,
+    credentialStore: opts.credentialStore,
+    ...(opts.fetchImpl !== undefined ? { fetchImpl: opts.fetchImpl } : {}),
+  });
 }
 
 export interface RegisteredClient {
   clientId: string;
   clientSecret?: string;
   tokenAuthMethod?: McpOAuthTokenAuthMethod;
+}
+
+/** A server refused ShipIt's plain-HTTP callback on a non-loopback host. */
+export class RedirectRefusedError extends ServiceError {}
+
+/** The same port, so a user who forwards it to ShipIt finishes without pasting. */
+export function loopbackCallbackFor(redirectUri: string): string {
+  const url = new URL(redirectUri);
+  url.hostname = "127.0.0.1";
+  return url.toString();
 }
 
 /** OAuth 2.1 and RFC 8252 allow plain HTTP redirects only on a loopback address. */
@@ -428,7 +496,7 @@ export async function registerOAuthClient(opts: {
   if (!res.ok) {
     const error = await readOAuthError(res);
     if (isPlainHttpNonLoopback(opts.redirectUri) && refusesRedirect(error)) {
-      throw new ServiceError(502, plainHttpRedirectRefusal(opts.label, opts.redirectUri, error.text));
+      throw new RedirectRefusedError(502, plainHttpRedirectRefusal(opts.label, opts.redirectUri, error.text));
     }
     throw new ServiceError(
       502,

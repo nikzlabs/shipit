@@ -10,6 +10,7 @@ import {
   applyMcpServerRemove,
   startOAuthFlow,
   startServerOAuthFlow,
+  finishServerSignInFromAddress,
   handleOAuthCallback,
   abandonOAuthFlow,
   accessTokenForServer,
@@ -359,6 +360,35 @@ export async function registerMcpRoutes(
           credentialStore,
           ...(oauthFetchImpl !== undefined ? { fetchImpl: oauthFetchImpl } : {}),
         });
+      } catch (err) {
+        if (err instanceof ServiceError) {
+          reply.code(err.statusCode);
+          return { error: err.message };
+        }
+        throw err;
+      }
+    },
+  );
+
+  // docs/344 req 10 — the address a paste-back sign-in ended on.
+  app.post<{ Params: { id: string }; Body: { address?: unknown } | null }>(
+    "/api/mcp-servers/:id/sign-in/finish",
+    async (request, reply) => {
+      const address = request.body?.address;
+      if (typeof address !== "string" || !address.trim()) {
+        reply.code(400);
+        return { error: "address is required" };
+      }
+      try {
+        const result = await finishServerSignInFromAddress({
+          serverName: request.params.id,
+          address,
+          stateStore: oauthStateStore,
+          credentialStore,
+          ...(oauthFetchImpl !== undefined ? { fetchImpl: oauthFetchImpl } : {}),
+        });
+        announceMcpSignInChange(applyDeps);
+        return { ok: true, message: `Connected to ${result.label}.` };
       } catch (err) {
         if (err instanceof ServiceError) {
           reply.code(err.statusCode);

@@ -1,4 +1,6 @@
+import { useState } from "react";
 import { Button } from "../ui/button.js";
+import { inputClass } from "./shared.js";
 import type { McpServerSignIn as McpServerSignInState } from "../../../server/shared/types.js";
 import type { SignInStep } from "./hooks/useMcpServerSignIn.js";
 import type { McpSignInRequest } from "../../stores/mcp-store.js";
@@ -66,13 +68,18 @@ export function SignInStepPanel({
   name,
   step,
   onProceed,
+  onFinishFromAddress,
   onCancel,
 }: {
   name: string;
   step: SignInStep | null;
   onProceed: (request: McpSignInRequest) => void;
+  onFinishFromAddress: (address: string) => void;
   onCancel: () => void;
 }) {
+  if (step?.kind === "paste") {
+    return <PasteBackStep name={name} step={step} onFinish={onFinishFromAddress} onCancel={onCancel} />;
+  }
   if (step?.kind === "failed") {
     return <p role="alert" className="text-xs text-(--color-error)">{step.message}</p>;
   }
@@ -103,6 +110,12 @@ export function SignInStepPanel({
         The MCP server chose this login page. Continue only if you expect it.
         {tokenHost !== loginHost && <> The sign-in is stored with <strong className="wrap-anywhere">{tokenHost}</strong>.</>}
       </p>
+      {step.request.pasteBack && (
+        <p className="text-xs text-(--color-text-secondary)">
+          This server does not accept ShipIt&apos;s plain-HTTP address for a sign-in, so the login opens in a new
+          tab. After you approve, that tab ends on a page that does not load: you paste its address here.
+        </p>
+      )}
       {scopes.length > 0 && (
         <p className="text-xs text-(--color-text-secondary)">
           It asks for: <span className="font-mono break-words">{scopes.join(", ")}</span>
@@ -120,5 +133,49 @@ export function SignInStepPanel({
         <Button size="md" variant="ghost" onClick={onCancel}>Cancel</Button>
       </div>
     </div>
+  );
+}
+
+/** docs/344-mcp-server-sign-in req 10. */
+function PasteBackStep({
+  name,
+  step,
+  onFinish,
+  onCancel,
+}: {
+  name: string;
+  step: Extract<SignInStep, { kind: "paste" }>;
+  onFinish: (address: string) => void;
+  onCancel: () => void;
+}) {
+  const [address, setAddress] = useState("");
+  return (
+    <form
+      className="rounded-md border border-(--color-border-secondary) bg-(--color-bg-tertiary) p-3 flex flex-col gap-2"
+      data-testid={`mcp-sign-in-paste-${name}`}
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (address.trim()) onFinish(address.trim());
+      }}
+    >
+      <p className="text-sm text-(--color-text-primary)">
+        Approve on <strong className="wrap-anywhere">{step.loginHost}</strong> in the new tab. It then ends on a page
+        at 127.0.0.1 that does not load. Copy that page&apos;s whole address and paste it here.
+      </p>
+      <input
+        className={inputClass}
+        value={address}
+        placeholder="http://127.0.0.1/api/mcp-servers/oauth/callback?code=…"
+        aria-label={`Address the sign-in to ${name} ended on`}
+        onChange={(e) => setAddress(e.target.value)}
+      />
+      {step.error && <p role="alert" className="text-xs text-(--color-error)">{step.error}</p>}
+      <div className="flex gap-2">
+        <Button size="md" variant="primary" type="submit" disabled={step.finishing || !address.trim()}>
+          {step.finishing ? "Finishing…" : "Finish sign-in"}
+        </Button>
+        <Button size="md" variant="ghost" type="button" onClick={onCancel}>Cancel</Button>
+      </div>
+    </form>
   );
 }

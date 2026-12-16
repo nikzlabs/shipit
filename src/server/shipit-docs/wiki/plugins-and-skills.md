@@ -298,14 +298,20 @@ which login page the server asks for and what it asks access to, and presses
   registration. Such a server needs a token in a header, if it has one. ShipIt
   also refuses a server whose sign-in it cannot tell apart from another site's;
   the message says why.
-- **"…refused ShipIt's sign-in address http://…"** means ShipIt is open over
-  plain HTTP on an address that is not `localhost` (a tailnet or LAN address,
-  an IP), and the provider (Linear is one) follows OAuth 2.1, which allows a
-  plain-HTTP callback only on loopback. Notion does not check this, so the same
-  install can connect Notion and fail here. Two ways out, both the user's: open
-  ShipIt over HTTPS, or do this one sign-in with ShipIt open at
-  `http://localhost` or `http://127.0.0.1`, on its own machine or through an
-  SSH port forward. The sign-in then keeps working from any address.
+- **A paste step on the row or card** comes up when ShipIt is open over plain
+  HTTP on an address that is not `localhost` (a tailnet or LAN address, an IP)
+  and the server follows OAuth 2.1, which allows a plain-HTTP callback only on
+  loopback (Linear is one; Notion does not check). The login then opens in a
+  new tab and ends on a `127.0.0.1` page that does not load; the user copies
+  that page's whole address into the box and presses **Finish sign-in**. That
+  is expected, not a failure. A user who forwards ShipIt's port to their own
+  `127.0.0.1` finishes without pasting.
+- **"…refused ShipIt's sign-in address http://…"** is the same refusal where no
+  paste step can help: a one-click provider card, or a server that also refused
+  the loopback address. Two ways out, both the user's: open ShipIt over HTTPS,
+  or do this one sign-in with ShipIt open at `http://localhost` or
+  `http://127.0.0.1` (an SSH port forward works). The sign-in then keeps
+  working from any address.
 - **"Sign-in ended — reconnect"** means the refresh was refused. **Reconnect** is
   the only route. An access token that only expired is refreshed by itself, also
   while you work.

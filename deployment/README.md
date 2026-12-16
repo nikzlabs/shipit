@@ -163,12 +163,14 @@ http://100-83-12-47.sslip.io:4123
 address, a wildcard certificate for it, and a reverse proxy in front of ShipIt. The DNS record alone
 is not enough.
 
-**MCP sign-ins that follow OAuth 2.1 need HTTPS or `localhost`.** Pressing **Connect** on an MCP
+**MCP sign-ins that follow OAuth 2.1 take one paste over plain HTTP.** Pressing **Connect** on an MCP
 server sends the provider ShipIt's callback at the address in your browser's address bar. Providers
-that follow OAuth 2.1 (Linear, for one) refuse a plain-HTTP callback on any host but loopback, so on
-the sslip.io or MagicDNS URL that sign-in fails and the row says why. Either serve ShipIt over HTTPS,
-or do that one sign-in at `http://localhost:4123` (on the machine, or through
-`ssh -L 4123:localhost:4123 <host>`): the stored sign-in keeps working from every address afterwards.
+that follow OAuth 2.1 (Linear, for one) refuse a plain-HTTP callback on any host but loopback. On the
+sslip.io or MagicDNS URL, ShipIt then gives the provider a `127.0.0.1` callback instead: the login
+opens in a new tab, ends on a page that does not load, and you paste that page's address into the box
+on the server's row. Over HTTPS, or with ShipIt open at `http://localhost:4123`, there is no paste
+step. A one-click provider card has no paste step either; for it, use HTTPS or `localhost` (through
+`ssh -L 4123:localhost:4123 <host>` if needed). A stored sign-in keeps working from every address.
 
 To opt out, remove `SHIPIT_TAILNET_BIND` from `~/.shipit/.shipit.env` and re-run `update.sh`.
 

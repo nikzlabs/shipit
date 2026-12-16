@@ -61,6 +61,8 @@ export interface McpSignInRequest {
   authorizeUrl: string;
   source: string;
   prompt: { serverHost: string; loginHost: string; tokenHost: string; scopes: string[] };
+  /** docs/344-mcp-server-sign-in req 10: the user pastes back the address the login ends on. */
+  pasteBack?: boolean;
 }
 
 export interface McpServerStatusEntry {
@@ -119,6 +121,9 @@ interface McpState {
     request: McpSignInRequest,
     cancelled: AbortSignal,
   ) => Promise<{ ok: boolean; message?: string }>;
+
+  /** Resolves the matching `completeSignIn` through the sign-in channel; throws the server's reason. */
+  finishSignInFromAddress: (name: string, source: string, address: string) => Promise<void>;
 
   disconnectServer: (name: string) => Promise<void>;
 }
@@ -312,7 +317,12 @@ export const useMcpStore = create<McpState>((set, get) => ({
     request<McpSignInRequest>("POST", `/api/mcp-servers/${encodeURIComponent(name)}/sign-in`),
 
   completeSignIn: async (name, signIn, cancelled) => {
-    const popup = window.open("about:blank", `shipit-mcp-sign-in-${name}`, "width=520,height=720,popup=yes");
+    // A tab, not a popup, for a paste-back: the user copies the address from its address bar.
+    const popup = window.open(
+      "about:blank",
+      `shipit-mcp-sign-in-${name}`,
+      signIn.pasteBack ? undefined : "width=520,height=720,popup=yes",
+    );
     if (!popup) return { ok: false, message: "Popup was blocked. Allow popups for ShipIt and try again." };
     const result = waitForSignIn(signIn.source, cancelled);
     // The login page is a site ShipIt does not know: it must not be able to navigate ShipIt's tab.
@@ -323,6 +333,17 @@ export const useMcpStore = create<McpState>((set, get) => ({
     if (outcome.ok) get().clearStatus(name);
     await get().fetchServers();
     return outcome;
+  },
+
+  finishSignInFromAddress: async (name, source, address) => {
+    const result = await request<{ ok: boolean; message?: string }>(
+      "POST",
+      `/api/mcp-servers/${encodeURIComponent(name)}/sign-in/finish`,
+      { address },
+    );
+    const channel = new BroadcastChannel(SIGN_IN_CHANNEL);
+    channel.postMessage({ source, ok: result.ok, ...(result.message !== undefined ? { message: result.message } : {}) });
+    channel.close();
   },
 
   disconnectServer: async (name) => {
