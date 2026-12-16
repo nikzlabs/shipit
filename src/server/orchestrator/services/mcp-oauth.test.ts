@@ -12,6 +12,7 @@ import {
   listMcpOAuthProviders,
   disconnectMcpOAuth,
   normalizeTokenResponse,
+  isPlainHttpNonLoopback,
 } from "./mcp-oauth.js";
 import { _clearDiscoveryCache } from "./mcp-oauth-discovery.js";
 import { ServiceError } from "./types.js";
@@ -126,6 +127,7 @@ describe("services/mcp-oauth (docs/088 Phase 2, docs/139 DCR)", () => {
       store.setMcpOAuthClient("notion_oauth", {
         clientId: "cached_cid",
         registeredAt: Date.now(),
+        redirectUri: REDIRECT,
       });
       const { fetchImpl, urls } = makeNotionDiscoveryFetch({ clientId: "should_not_be_used" });
       const result = await startOAuthFlow({
@@ -138,6 +140,20 @@ describe("services/mcp-oauth (docs/088 Phase 2, docs/139 DCR)", () => {
       });
       expect(new URL(result.authorizeUrl).searchParams.get("client_id")).toBe("cached_cid");
       expect(urls).not.toContain("https://mcp.notion.com/register");
+    });
+
+    it("registers again when the cached client was for another callback, or predates the record of one", async () => {
+      for (const previous of [{ redirectUri: "http://shipit.example.com/api/mcp-servers/oauth/callback" }, {}]) {
+        store.setMcpOAuthClient("notion_oauth", { clientId: "old_cid", registeredAt: Date.now(), ...previous });
+        _clearDiscoveryCache();
+        const { fetchImpl, urls } = makeNotionDiscoveryFetch({ clientId: "new_cid" });
+        const result = await startOAuthFlow({
+          source: "notion_oauth", stateStore, redirectUri: REDIRECT, credentialStore: store, env: {}, fetchImpl,
+        });
+        expect(new URL(result.authorizeUrl).searchParams.get("client_id")).toBe("new_cid");
+        expect(urls).toContain("https://mcp.notion.com/register");
+        expect(store.getMcpOAuthClient("notion_oauth")).toMatchObject({ clientId: "new_cid", redirectUri: REDIRECT });
+      }
     });
 
     it("operator env-var override wins over registration", async () => {
@@ -175,6 +191,60 @@ describe("services/mcp-oauth (docs/088 Phase 2, docs/139 DCR)", () => {
         expect((err as ServiceError).statusCode).toBe(502);
         expect((err as ServiceError).message).toContain("NOTION_OAUTH_CLIENT_ID");
       }
+    });
+
+    it("explains a refused plain-HTTP redirect on a non-loopback host (#3439)", async () => {
+      const providerError = {
+        error: "invalid_redirect_uri",
+        error_description: "plaintext HTTP is allowed only for loopback addresses.",
+      };
+      const { fetchImpl } = makeNotionDiscoveryFetch({ registerStatus: 400, registerBody: providerError });
+      const plainHttp = "http://100.64.1.2.sslip.io:4123/api/mcp-servers/oauth/callback";
+      const err = await startOAuthFlow({
+        source: "notion_oauth", stateStore, redirectUri: plainHttp, credentialStore: store, env: {}, fetchImpl,
+      }).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ServiceError);
+      const message = (err as ServiceError).message;
+      expect(message).toContain(plainHttp);
+      expect(message).toContain("HTTPS");
+      expect(message).toContain("http://localhost");
+      expect(message).toContain("plaintext HTTP is allowed only for loopback addresses");
+
+      // Over HTTPS the redirect is not the plain-HTTP problem, so the provider's text stays as it was.
+      _clearDiscoveryCache();
+      const again = makeNotionDiscoveryFetch({ registerStatus: 400, registerBody: providerError });
+      const raw = await startOAuthFlow({
+        source: "notion_oauth", stateStore, redirectUri: REDIRECT, credentialStore: store, env: {}, fetchImpl: again.fetchImpl,
+      }).catch((e: unknown) => e);
+      expect((raw as ServiceError).message).toContain("returned 400: invalid_redirect_uri");
+      expect((raw as ServiceError).message).not.toContain("http://localhost");
+    });
+
+    it("keeps the provider's text for another error that mentions a redirect", async () => {
+      const { fetchImpl } = makeNotionDiscoveryFetch({
+        registerStatus: 400,
+        registerBody: { error: "invalid_scope", error_description: "scope not allowed for this redirect" },
+      });
+      const err = await startOAuthFlow({
+        source: "notion_oauth", stateStore, redirectUri: "http://192.168.1.5:4123/api/mcp-servers/oauth/callback",
+        credentialStore: store, env: {}, fetchImpl,
+      }).catch((e: unknown) => e);
+      expect((err as ServiceError).message).toContain("returned 400: invalid_scope");
+    });
+  });
+
+  describe("isPlainHttpNonLoopback", () => {
+    it.each([
+      ["http://192.168.1.5:4123/cb", true],
+      ["http://shipit.tailnet.ts.net/cb", true],
+      ["https://192.168.1.5/cb", false],
+      ["http://localhost:4123/cb", false],
+      ["http://app.localhost/cb", false],
+      ["http://127.0.0.1:4123/cb", false],
+      ["http://[::1]:4123/cb", false],
+      ["not a url", false],
+    ])("%s → %s", (uri, expected) => {
+      expect(isPlainHttpNonLoopback(uri)).toBe(expected);
     });
   });
 
