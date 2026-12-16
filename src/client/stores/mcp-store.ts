@@ -84,7 +84,8 @@ interface McpState {
 
   oauthError: string | null;
 
-  fetchServers: () => Promise<void>;
+  /** Resolves the error this read hit, if any; `error` can be another action's. */
+  fetchServers: () => Promise<string | null>;
   /**
    * Add a server. `config` carries `$secret:` placeholders; `secrets` maps
    * `mcp__<name>__*` keys to raw values (stored server-side, never echoed).
@@ -140,8 +141,11 @@ export const useMcpStore = create<McpState>((set, get) => ({
         signIns?: Record<string, McpServerSignIn>;
       }>("GET", "/api/mcp-servers");
       set({ servers, signIns: signIns ?? {}, loading: false });
+      return null;
     } catch (err) {
-      set({ loading: false, error: err instanceof Error ? err.message : String(err) });
+      const message = err instanceof Error ? err.message : String(err);
+      set({ loading: false, error: message });
+      return message;
     }
   },
 

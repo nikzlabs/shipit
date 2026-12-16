@@ -1641,9 +1641,12 @@ stays in Settings, since it is not a step after Apply.
 **The sign-in state is read, not stored.** The card's row keeps no sign-in field:
 the state lives with the server, can change from Settings or an expired refresh,
 and a stored copy would go stale. The card fetches the server list when its
-server is not in the store, and shows nothing when the server is gone, is not
-HTTP, carries an `Authorization` header, or belongs to a one-click provider —
-the row's own `canSignIn` rule. To tell a create from a delete the card now
+server is not in the store — once, and after any fetch already running, since
+that one can predate the Apply — and says so when the list cannot be read. It
+shows nothing when the server is gone, is not HTTP, carries an `Authorization`
+header, or belongs to a one-click provider — the row's own `canSignIn` rule.
+Each card runs its own flow, as the row does, so once the server is signed in
+anywhere a card shows only the badge and drops a leftover failure. To tell a create from a delete the card now
 records its `operation`; a card written before that field shows no sign-in.
 
 ## Apply goes through a shared layer
