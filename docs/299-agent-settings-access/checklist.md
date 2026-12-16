@@ -999,3 +999,15 @@ Two findings, both the same class one layer down, both reproduced at the code.
       mark rather than print a cut export from an orchestrator mid-deploy
 - [x] A body that keeps the model but changes the level is a card, not "already set"
 - [x] A `reasoningEffort` that is named but empty, null or not text is refused
+
+## Req 15 — sign in to an MCP server from its card
+
+- [x] The card records its `operation`, so a create is told from a delete
+- [x] `McpSignInOnCard` renders the row's Connect step on an applied MCP server
+      card, reusing `useMcpServerSignIn` and `SignInStepPanel`
+- [x] The card says *Signed in*, *Not signed in* or *Sign-in ended*, read live
+- [x] A failure shows on the card with **Try again**
+- [x] Tests: Connect → login host and scopes → Continue → Signed in; failure and
+      Try again; Reconnect after an ended sign-in; nothing on a removal, before
+      Apply, or for a server with its own credential
+- [x] `settings.md` and the wiki point at the card instead of Settings

@@ -110,6 +110,12 @@ agent is the actor.
     so pinning a slot fully — including one on automatic — takes one card and
     one click. When a level is proposed for a slot that pins no model, the
     refusal names the way out.
+15. An applied card that created or changed an HTTP MCP server that signs in with
+    OAuth offers the sign-in on the card itself: the same Connect step the
+    server's settings row offers (the login host, the access asked for, Continue,
+    the popup), then *Signed in*, or the error with **Try again**. The card also
+    says whether the server is signed in, the way it says whether a value is in
+    effect, so the agent and the user see the same state.
 
 ## Open questions
 
@@ -154,6 +160,14 @@ agent is the actor.
   dropped.
 
 ## Resolved questions
+
+- 2026-12-16 — *Must the user leave the card to sign in to an MCP server it
+  created?* They had to: an applied card said only "Applied", and the sign-in was
+  on the server's row under Settings › Integrations › MCP servers, a step the
+  agent cannot take (`mcp.servers[].connection` is `external_flow`). The user
+  filed nikzlabs/shipit#3440 asking for the row's Connect step on the applied
+  card, with the failure and **Try again** there too, and the signed-in state
+  shown afterwards. → requirement 15.
 
 - 2026-11-27 — *Can a reviewer slot's model and level be proposed in one go?*
   They could not. With both slots on automatic, an agent proposed a model for

@@ -362,9 +362,11 @@ EOF
   space-separated line, so an argument with whitespace in it, or an empty one,
   is refused: it would change the first time the user saves the server.
 - **A server that asks for OAuth** takes its `url` and no `headers`. After Apply
-  the user presses **Connect** on its row; `mcp.servers[].connection` then reads
-  `configured`. Do not name an `Authorization` header for it, because a server
-  with one offers no sign-in.
+  the card itself offers **Connect**, the same sign-in step as the server's row
+  in Settings, and then says *Signed in*, or shows the error with **Try again**.
+  So point the user at the card, not at Settings. The sign-in is still theirs;
+  `mcp.servers[].connection` reads `configured` once it is done. Do not name an
+  `Authorization` header for it, because a server with one offers no sign-in.
 - The name is lowercase letters and digits, starting with a letter. A name that
   is taken, a command with shell metacharacters, a URL that is not http(s), and
   an eleventh enabled server are refused before any card exists.
