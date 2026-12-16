@@ -12,7 +12,7 @@ export function McpSignInOnCard({ name }: { name: string }) {
   const signIn = useMcpStore((s) => s.signIns[name]);
   const status = useMcpStore((s) => s.statuses[name]);
   const loading = useMcpStore((s) => s.loading);
-  const { step, connect, proceed, cancel } = useMcpServerSignIn(name);
+  const { step, connect, proceed, finishFromAddress, cancel } = useMcpServerSignIn(name);
   const fetched = useRef(false);
   const [listError, setListError] = useState<string | null>(null);
   const missing = !server;
@@ -60,7 +60,13 @@ export function McpSignInOnCard({ name }: { name: string }) {
           </Button>
         )}
       </div>
-      <SignInStepPanel name={name} step={activeStep} onProceed={(request) => void proceed(request)} onCancel={cancel} />
+      <SignInStepPanel
+        name={name}
+        step={activeStep}
+        onProceed={(request) => void proceed(request)}
+        onFinishFromAddress={(address) => void finishFromAddress(address)}
+        onCancel={cancel}
+      />
     </div>
   );
 }

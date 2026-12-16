@@ -106,6 +106,22 @@ describe("mcp-store (docs/088)", () => {
     expect(useMcpStore.getState().error).toBe("boom");
   });
 
+  it("fetchServers() keeps the newest read when an older one answers last", async () => {
+    const answers: ((body: object) => void)[] = [];
+    globalThis.fetch = (() => new Promise<Response>((resolve) => {
+      answers.push((body) => resolve(new Response(JSON.stringify(body))));
+    })) as typeof fetch;
+    const older = useMcpStore.getState().fetchServers();
+    const newer = useMcpStore.getState().fetchServers();
+    answers[1]({ servers: [sentryConfig], signIns: { sentry: { connected: true, needsReconnect: false, issuer: "i" } } });
+    await newer;
+    answers[0]({ servers: [], signIns: {} });
+    await older;
+    expect(useMcpStore.getState().servers.map((s) => s.name)).toEqual(["sentry"]);
+    expect(useMcpStore.getState().signIns.sentry?.connected).toBe(true);
+    expect(useMcpStore.getState().loading).toBe(false);
+  });
+
   it("addServer() POSTs config+secrets and appends to the sorted list", async () => {
     const fake = new FakeFetch();
     fake.on("POST", "/api/mcp-servers", () => ({ server: sentryConfig }));

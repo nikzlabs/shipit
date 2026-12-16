@@ -12,6 +12,7 @@ import {
   accessTokenForServer,
   boundOAuthSource,
   disconnectServer,
+  finishServerSignInFromAddress,
   handleOAuthCallback,
   listServerSignIns,
   refreshExpiredMcpOAuthTokens,
@@ -130,6 +131,91 @@ describe("sign-in to a hand-added MCP server (docs/344-mcp-server-sign-in)", () 
       fake.config.challenge = null;
       fake.config.resourceMetadata = {};
       await expect(start()).rejects.toThrow(/authorization server/);
+    });
+  });
+
+  describe("pasting the address back (req 10, req 11)", () => {
+    const PLAIN = "http://nik.example.ts.net:8080/api/mcp-servers/oauth/callback";
+    const LOOPBACK = "http://127.0.0.1:8080/api/mcp-servers/oauth/callback";
+    // Like Linear: plain HTTP only on loopback.
+    let refusing = true;
+    const strict: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (refusing && url.endsWith("/register")) {
+        const [uri] = (JSON.parse(init?.body as string) as { redirect_uris: string[] }).redirect_uris;
+        if (uri.startsWith("http:") && !uri.startsWith("http://127.0.0.1")) {
+          return new Response(JSON.stringify({
+            error: "invalid_redirect_uri", error_description: "plaintext HTTP is allowed only for loopback addresses",
+          }), { status: 400 });
+        }
+      }
+      return fake.fetchImpl(input, init);
+    };
+    const startStrict = (redirectUri = PLAIN) => startServerOAuthFlow({
+      serverName: "tunes", stateStore: states, redirectUri, credentialStore: store, fetchImpl: strict,
+    });
+    const pasted = (address: string, serverName = "tunes") => finishServerSignInFromAddress({
+      serverName, address, stateStore: states, credentialStore: store, fetchImpl: strict,
+    });
+    const landedOn = (authorizeUrl: string): string => {
+      const { code, state } = fake.approve(authorizeUrl);
+      return `${LOOPBACK}?code=${encodeURIComponent(code)}&state=${encodeURIComponent(state)}`;
+    };
+    const registered = () => fake.requests.filter((r) => r.url.endsWith("/register"))
+      .map((r) => (JSON.parse(r.body) as { redirect_uris: string[] }).redirect_uris[0]);
+
+    it("registers the loopback address on the same port when the server refuses ShipIt's, and signs in from the pasted address", async () => {
+      const started = await startStrict();
+      expect(started.pasteBack).toBe(true);
+      expect(new URL(started.authorizeUrl).searchParams.get("redirect_uri")).toBe(LOOPBACK);
+      expect(registered()).toEqual([LOOPBACK]);
+
+      expect(await pasted(`  ${landedOn(started.authorizeUrl)}  `)).toEqual({ source: SOURCE, label: "tunes" });
+      expect(listServerSignIns(store)).toEqual({ tunes: { connected: true, needsReconnect: false, issuer: ISSUER } });
+      expect(tokens().server?.redirectUri).toBe(LOOPBACK);
+      expect(fake.validAccessToken(await token())).toBe(true);
+    });
+
+    it("reuses the loopback client on a reconnect from the same address", async () => {
+      await pasted(landedOn((await startStrict()).authorizeUrl));
+      const again = await startStrict();
+      expect(again.pasteBack).toBe(true);
+      expect(registered()).toEqual([LOOPBACK]);
+    });
+
+    it("tries ShipIt's own address again on a reconnect, and drops the paste step once the server accepts it", async () => {
+      await pasted(landedOn((await startStrict()).authorizeUrl));
+      refusing = false;
+      const again = await startStrict();
+      expect(again.pasteBack).toBe(false);
+      expect(new URL(again.authorizeUrl).searchParams.get("redirect_uri")).toBe(PLAIN);
+      expect(registered()).toEqual([LOOPBACK, PLAIN]);
+      refusing = true;
+    });
+
+    it("keeps the one-step sign-in where the server accepts ShipIt's address", async () => {
+      const started = await start(PLAIN);
+      expect(started.pasteBack).toBe(false);
+      expect(new URL(started.authorizeUrl).searchParams.get("redirect_uri")).toBe(PLAIN);
+      expect((await start()).pasteBack).toBe(false);
+    });
+
+    it("refuses an address from another sign-in, or one without a code, and keeps the sign-in waiting", async () => {
+      addMcpServer(store, { ...SERVER, name: "other" }, undefined);
+      const started = await startStrict();
+      const address = landedOn(started.authorizeUrl);
+      await expect(pasted(address, "other")).rejects.toThrow(/not from the sign-in to "other"/);
+      await expect(pasted("not an address")).rejects.toThrow(/not an address/);
+      await expect(pasted(`${LOOPBACK}?state=${new URL(address).searchParams.get("state")}`)).rejects.toThrow(/no sign-in code/);
+      expect(await pasted(address)).toEqual({ source: SOURCE, label: "tunes" });
+      await expect(pasted(address)).rejects.toThrow(/not from the sign-in/);
+    });
+
+    it("ends the sign-in when the pasted address carries the server's refusal", async () => {
+      const { state } = fake.approve((await startStrict()).authorizeUrl);
+      await expect(pasted(`${LOOPBACK}?error=access_denied&error_description=The+user+said+no&state=${state}`))
+        .rejects.toThrow("The user said no");
+      expect(states.size()).toBe(0);
     });
   });
 

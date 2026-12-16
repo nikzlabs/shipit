@@ -96,6 +96,20 @@ describe("Integration: sign-in to a hand-added MCP server (docs/344-mcp-server-s
     expect((await accessToken()).statusCode).toBe(409);
   });
 
+  it("finishes a sign-in from the address the user pastes back (req 10)", async () => {
+    const finish = (payload: object) => app.inject({ method: "POST", url: "/api/mcp-servers/tunes/sign-in/finish", payload });
+    expect((await finish({})).statusCode).toBe(400);
+    const bogus = await finish({ address: "http://127.0.0.1/api/mcp-servers/oauth/callback?code=c&state=unknown" });
+    expect(bogus.statusCode).toBe(400);
+    expect(bogus.json()).toMatchObject({ error: expect.stringContaining("not from the sign-in") });
+
+    const { code, state } = fake.approve((await start()).authorizeUrl);
+    const done = await finish({ address: `http://127.0.0.1/api/mcp-servers/oauth/callback?${new URLSearchParams({ code, state })}` });
+    expect(done.statusCode).toBe(200);
+    expect(done.json()).toMatchObject({ ok: true, message: "Connected to tunes.", signIn: { connected: true, needsReconnect: false } });
+    expect(await signIns()).toMatchObject({ tunes: { connected: true } });
+  });
+
   it("gives a token only to the session's own worker, and only for the server's URL", async () => {
     await callback(fake.approve((await start()).authorizeUrl));
     expect((await accessToken({ token: "wrong" })).statusCode).toBe(403);

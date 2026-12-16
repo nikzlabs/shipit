@@ -61,6 +61,8 @@ export interface McpSignInRequest {
   authorizeUrl: string;
   source: string;
   prompt: { serverHost: string; loginHost: string; tokenHost: string; scopes: string[] };
+  /** docs/344-mcp-server-sign-in req 10: the user pastes back the address the login ends on. */
+  pasteBack?: boolean;
 }
 
 export interface McpServerStatusEntry {
@@ -120,6 +122,9 @@ interface McpState {
     cancelled: AbortSignal,
   ) => Promise<{ ok: boolean; message?: string }>;
 
+  /** Resolves the matching `completeSignIn` through the sign-in channel; throws the server's reason. */
+  finishSignInFromAddress: (name: string, source: string, address: string) => Promise<void>;
+
   disconnectServer: (name: string) => Promise<void>;
 }
 
@@ -134,16 +139,19 @@ export const useMcpStore = create<McpState>((set, get) => ({
   oauthError: null,
 
   fetchServers: async () => {
+    // An older read that answers last would put back a list from before a sign-in.
+    const read = ++latestServerRead;
     set({ loading: true, error: null });
     try {
       const { servers, signIns } = await request<{
         servers: McpServerConfig[];
         signIns?: Record<string, McpServerSignIn>;
       }>("GET", "/api/mcp-servers");
-      set({ servers, signIns: signIns ?? {}, loading: false });
+      if (read === latestServerRead) set({ servers, signIns: signIns ?? {}, loading: false });
       return null;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
+      if (read !== latestServerRead) return null;
       set({ loading: false, error: message });
       return message;
     }
@@ -312,7 +320,12 @@ export const useMcpStore = create<McpState>((set, get) => ({
     request<McpSignInRequest>("POST", `/api/mcp-servers/${encodeURIComponent(name)}/sign-in`),
 
   completeSignIn: async (name, signIn, cancelled) => {
-    const popup = window.open("about:blank", `shipit-mcp-sign-in-${name}`, "width=520,height=720,popup=yes");
+    // A tab, not a popup, for a paste-back: the user copies the address from its address bar.
+    const popup = window.open(
+      "about:blank",
+      `shipit-mcp-sign-in-${name}`,
+      signIn.pasteBack ? undefined : "width=520,height=720,popup=yes",
+    );
     if (!popup) return { ok: false, message: "Popup was blocked. Allow popups for ShipIt and try again." };
     const result = waitForSignIn(signIn.source, cancelled);
     // The login page is a site ShipIt does not know: it must not be able to navigate ShipIt's tab.
@@ -325,12 +338,30 @@ export const useMcpStore = create<McpState>((set, get) => ({
     return outcome;
   },
 
+  finishSignInFromAddress: async (name, source, address) => {
+    const result = await request<{ ok: boolean; message?: string; signIn?: McpServerSignIn }>(
+      "POST",
+      `/api/mcp-servers/${encodeURIComponent(name)}/sign-in/finish`,
+      { address },
+    );
+    const { signIn } = result;
+    if (signIn) set((s) => ({ signIns: { ...s.signIns, [name]: signIn } }));
+    // For other tabs that wait on the same sign-in.
+    const channel = new BroadcastChannel(SIGN_IN_CHANNEL);
+    channel.postMessage({ source, ok: result.ok, ...(result.message !== undefined ? { message: result.message } : {}) });
+    channel.close();
+    get().clearStatus(name);
+    await get().fetchServers();
+  },
+
   disconnectServer: async (name) => {
     await request("DELETE", `/api/mcp-servers/${encodeURIComponent(name)}/sign-in`);
     get().clearStatus(name);
     await get().fetchServers();
   },
 }));
+
+let latestServerRead = 0;
 
 const SIGN_IN_CHANNEL = "shipit-mcp-oauth";
 // How long the server keeps a started sign-in.

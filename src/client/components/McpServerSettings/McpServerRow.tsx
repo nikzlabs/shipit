@@ -51,7 +51,7 @@ export function McpServerRow({
   const isTesting = result === "loading";
   const signIn = useMcpStore((s) => s.signIns[server.name]);
   const status = useMcpStore((s) => s.statuses[server.name]);
-  const { step, connect, proceed, cancel, disconnect } = useMcpServerSignIn(server.name);
+  const { step, connect, proceed, finishFromAddress, cancel, disconnect } = useMcpServerSignIn(server.name);
   const offersSignIn = !managedBy && canSignIn(server);
   return (
     <li
@@ -142,6 +142,7 @@ export function McpServerRow({
           name={server.name}
           step={step}
           onProceed={(request) => void proceed(request)}
+          onFinishFromAddress={(address) => void finishFromAddress(address)}
           onCancel={cancel}
         />
       )}
