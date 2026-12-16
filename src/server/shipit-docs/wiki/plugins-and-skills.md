@@ -304,8 +304,7 @@ which login page the server asks for and what it asks access to, and presses
   loopback (Linear is one; Notion does not check). The login then opens in a
   new tab and ends on a `127.0.0.1` page that does not load; the user copies
   that page's whole address into the box and presses **Finish sign-in**. That
-  is expected, not a failure. A user who forwards ShipIt's port to their own
-  `127.0.0.1` finishes without pasting.
+  is expected, not a failure.
 - **"…refused ShipIt's sign-in address http://…"** is the same refusal where no
   paste step can help: a one-click provider card, or a server that also refused
   the loopback address. Two ways out, both the user's: open ShipIt over HTTPS,

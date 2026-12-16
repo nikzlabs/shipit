@@ -174,7 +174,7 @@ function PasteBackStep({
         <Button size="md" variant="primary" type="submit" disabled={step.finishing || !address.trim()}>
           {step.finishing ? "Finishing…" : "Finish sign-in"}
         </Button>
-        <Button size="md" variant="ghost" type="button" onClick={onCancel}>Cancel</Button>
+        <Button size="md" variant="ghost" type="button" onClick={onCancel} disabled={step.finishing}>Cancel</Button>
       </div>
     </form>
   );

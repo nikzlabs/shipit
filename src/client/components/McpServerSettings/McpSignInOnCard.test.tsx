@@ -126,6 +126,47 @@ describe("sign-in on an applied MCP server card (docs/299-agent-settings-access 
     expect(popup.close).toHaveBeenCalled();
   });
 
+  it("ends the paste step when the sign-in lands another way, such as a forwarded port", async () => {
+    signInAnswer = () => new Response(JSON.stringify({
+      authorizeUrl: AUTHORIZE, source: "server_tunes", pasteBack: true,
+      prompt: { serverHost: "a", loginHost: "b", tokenHost: "b", scopes: [] },
+    }));
+    signIns = { tunes: { connected: true, needsReconnect: true, issuer: "https://login.example.net" } };
+    render(<SettingsProposalCard card={created({ target: { key: "mcp.servers[].enabled", item: "tunes" }, operation: "set" })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Reconnect tunes" }));
+    // The agent saw the server ask for a sign-in before this one.
+    act(() => useMcpStore.setState({ statuses: { tunes: { state: "failed", reason: "auth required" } } }));
+    fireEvent.click(await screen.findByRole("button", { name: "Continue to b" }));
+    await screen.findByRole("textbox", { name: "Address the sign-in to tunes ended on" });
+
+    signIns = { tunes: { connected: true, needsReconnect: false, issuer: "https://login.example.net" } };
+    await act(() => useMcpStore.getState().fetchServers());
+    expect(await screen.findByText("● Signed in")).toBeInTheDocument();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /tunes/ })).not.toBeInTheDocument();
+    await waitFor(() => expect(popup.close).toHaveBeenCalled());
+  });
+
+  it("shows Signed in after a paste even when the list cannot be read again", async () => {
+    signInAnswer = () => new Response(JSON.stringify({
+      authorizeUrl: AUTHORIZE, source: "server_tunes", pasteBack: true,
+      prompt: { serverHost: "a", loginHost: "b", tokenHost: "b", scopes: [] },
+    }));
+    finishAnswer = () => new Response(JSON.stringify({
+      ok: true, message: "Connected to tunes.",
+      signIn: { connected: true, needsReconnect: false, issuer: "https://login.example.net" },
+    }));
+    render(<SettingsProposalCard card={created()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Connect tunes" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Continue to b" }));
+    const field = await screen.findByRole("textbox", { name: "Address the sign-in to tunes ended on" });
+    listAnswer = () => Promise.resolve(new Response(JSON.stringify({ error: "orchestrator down" }), { status: 500 }));
+    fireEvent.change(field, { target: { value: "http://127.0.0.1/api/mcp-servers/oauth/callback?code=c&state=s" } });
+    fireEvent.click(screen.getByRole("button", { name: "Finish sign-in" }));
+    expect(await screen.findByText("● Signed in")).toBeInTheDocument();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  });
+
   it("shows a failed sign-in on the card, with Try again", async () => {
     signInAnswer = () => new Response(JSON.stringify({ error: "did not ask for OAuth" }), { status: 502 });
     render(<SettingsProposalCard card={created()} />);

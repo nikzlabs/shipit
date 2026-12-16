@@ -139,16 +139,19 @@ export const useMcpStore = create<McpState>((set, get) => ({
   oauthError: null,
 
   fetchServers: async () => {
+    // An older read that answers last would put back a list from before a sign-in.
+    const read = ++latestServerRead;
     set({ loading: true, error: null });
     try {
       const { servers, signIns } = await request<{
         servers: McpServerConfig[];
         signIns?: Record<string, McpServerSignIn>;
       }>("GET", "/api/mcp-servers");
-      set({ servers, signIns: signIns ?? {}, loading: false });
+      if (read === latestServerRead) set({ servers, signIns: signIns ?? {}, loading: false });
       return null;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
+      if (read !== latestServerRead) return null;
       set({ loading: false, error: message });
       return message;
     }
@@ -336,14 +339,19 @@ export const useMcpStore = create<McpState>((set, get) => ({
   },
 
   finishSignInFromAddress: async (name, source, address) => {
-    const result = await request<{ ok: boolean; message?: string }>(
+    const result = await request<{ ok: boolean; message?: string; signIn?: McpServerSignIn }>(
       "POST",
       `/api/mcp-servers/${encodeURIComponent(name)}/sign-in/finish`,
       { address },
     );
+    const { signIn } = result;
+    if (signIn) set((s) => ({ signIns: { ...s.signIns, [name]: signIn } }));
+    // For other tabs that wait on the same sign-in.
     const channel = new BroadcastChannel(SIGN_IN_CHANNEL);
     channel.postMessage({ source, ok: result.ok, ...(result.message !== undefined ? { message: result.message } : {}) });
     channel.close();
+    get().clearStatus(name);
+    await get().fetchServers();
   },
 
   disconnectServer: async (name) => {
@@ -352,6 +360,8 @@ export const useMcpStore = create<McpState>((set, get) => ({
     await get().fetchServers();
   },
 }));
+
+let latestServerRead = 0;
 
 const SIGN_IN_CHANNEL = "shipit-mcp-oauth";
 // How long the server keeps a started sign-in.

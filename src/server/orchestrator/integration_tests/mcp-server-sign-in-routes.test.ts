@@ -106,7 +106,7 @@ describe("Integration: sign-in to a hand-added MCP server (docs/344-mcp-server-s
     const { code, state } = fake.approve((await start()).authorizeUrl);
     const done = await finish({ address: `http://127.0.0.1/api/mcp-servers/oauth/callback?${new URLSearchParams({ code, state })}` });
     expect(done.statusCode).toBe(200);
-    expect(done.json()).toEqual({ ok: true, message: "Connected to tunes." });
+    expect(done.json()).toMatchObject({ ok: true, message: "Connected to tunes.", signIn: { connected: true, needsReconnect: false } });
     expect(await signIns()).toMatchObject({ tunes: { connected: true } });
   });
 

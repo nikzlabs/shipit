@@ -307,15 +307,9 @@ export async function startServerOAuthFlow(opts: {
   if (
     previous?.clientId
     && previous.server?.issuer === meta.issuer
-    && previousRedirect !== undefined
-    && (previousRedirect === opts.redirectUri || previousRedirect === loopback)
+    && previousRedirect === opts.redirectUri
   ) {
-    redirectUri = previousRedirect;
-    client = {
-      clientId: previous.clientId,
-      ...(previous.clientSecret !== undefined ? { clientSecret: previous.clientSecret } : {}),
-      ...(previous.tokenAuthMethod !== undefined ? { tokenAuthMethod: previous.tokenAuthMethod } : {}),
-    };
+    client = clientOf(previous);
   } else if (meta.registrationEndpoint) {
     const { registrationEndpoint } = meta;
     const register = (uri: string) => registerOAuthClient({
@@ -330,7 +324,10 @@ export async function startServerOAuthFlow(opts: {
       client = await register(opts.redirectUri);
     } catch (err) {
       if (!(err instanceof RedirectRefusedError) || loopback === undefined) throw err;
-      client = await register(loopback);
+      // ShipIt's own address is tried first each time, so a server that starts accepting it ends the paste step.
+      client = previous?.clientId && previous.server?.issuer === meta.issuer && previousRedirect === loopback
+        ? clientOf(previous)
+        : await register(loopback);
       redirectUri = loopback;
     }
   }
@@ -423,7 +420,14 @@ export interface RegisteredClient {
 /** A server refused ShipIt's plain-HTTP callback on a non-loopback host. */
 export class RedirectRefusedError extends ServiceError {}
 
-/** The same port, so a user who forwards it to ShipIt finishes without pasting. */
+function clientOf(stored: { clientId?: string; clientSecret?: string; tokenAuthMethod?: McpOAuthTokenAuthMethod }): RegisteredClient {
+  return {
+    clientId: stored.clientId ?? "",
+    ...(stored.clientSecret !== undefined ? { clientSecret: stored.clientSecret } : {}),
+    ...(stored.tokenAuthMethod !== undefined ? { tokenAuthMethod: stored.tokenAuthMethod } : {}),
+  };
+}
+
 export function loopbackCallbackFor(redirectUri: string): string {
   const url = new URL(redirectUri);
   url.hostname = "127.0.0.1";

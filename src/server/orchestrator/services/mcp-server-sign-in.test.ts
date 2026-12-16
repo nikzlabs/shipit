@@ -138,9 +138,10 @@ describe("sign-in to a hand-added MCP server (docs/344-mcp-server-sign-in)", () 
     const PLAIN = "http://nik.example.ts.net:8080/api/mcp-servers/oauth/callback";
     const LOOPBACK = "http://127.0.0.1:8080/api/mcp-servers/oauth/callback";
     // Like Linear: plain HTTP only on loopback.
+    let refusing = true;
     const strict: typeof fetch = async (input, init) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      if (url.endsWith("/register")) {
+      if (refusing && url.endsWith("/register")) {
         const [uri] = (JSON.parse(init?.body as string) as { redirect_uris: string[] }).redirect_uris;
         if (uri.startsWith("http:") && !uri.startsWith("http://127.0.0.1")) {
           return new Response(JSON.stringify({
@@ -180,6 +181,16 @@ describe("sign-in to a hand-added MCP server (docs/344-mcp-server-sign-in)", () 
       const again = await startStrict();
       expect(again.pasteBack).toBe(true);
       expect(registered()).toEqual([LOOPBACK]);
+    });
+
+    it("tries ShipIt's own address again on a reconnect, and drops the paste step once the server accepts it", async () => {
+      await pasted(landedOn((await startStrict()).authorizeUrl));
+      refusing = false;
+      const again = await startStrict();
+      expect(again.pasteBack).toBe(false);
+      expect(new URL(again.authorizeUrl).searchParams.get("redirect_uri")).toBe(PLAIN);
+      expect(registered()).toEqual([LOOPBACK, PLAIN]);
+      refusing = true;
     });
 
     it("keeps the one-step sign-in where the server accepts ShipIt's address", async () => {

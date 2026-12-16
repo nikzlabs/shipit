@@ -388,7 +388,9 @@ export async function registerMcpRoutes(
           ...(oauthFetchImpl !== undefined ? { fetchImpl: oauthFetchImpl } : {}),
         });
         announceMcpSignInChange(applyDeps);
-        return { ok: true, message: `Connected to ${result.label}.` };
+        // The row shows this even when its next read of the list fails.
+        const signIn = listServerSignIns(credentialStore)[request.params.id];
+        return { ok: true, message: `Connected to ${result.label}.`, ...(signIn ? { signIn } : {}) };
       } catch (err) {
         if (err instanceof ServiceError) {
           reply.code(err.statusCode);
