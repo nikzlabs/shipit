@@ -314,7 +314,11 @@ server is or is not signed in.
 the whole configuration — command, arguments and npm package, or the URL — and
 the **names** of the environment variables or headers. A card never carries a
 value. After Apply the user types those values with **Edit** on the server's row,
-and the server cannot work until they do. `--remove NAME` proposes deleting a
+and the server cannot work until they do. **An HTTP server with no headers is
+signed in to on the applied card itself**: it shows *Not signed in* and
+**Connect**, runs the same step as the row, and then says *Signed in* or shows the
+error with **Try again**. Any later card that changes that server shows the same
+state. So after Apply, point the user at the card, not at Settings. `--remove NAME` proposes deleting a
 server. Syntax and limits: `/shipit-docs/settings.md` → *Creating or deleting an
 MCP server*.
 

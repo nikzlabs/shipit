@@ -146,6 +146,7 @@ export function postSettingsProposal(
     ...(args.textChange ? { textChange: args.textChange } : {}),
     ...(args.alsoChanges && args.alsoChanges.length > 0 ? { alsoChanges: args.alsoChanges } : {}),
     ...(reason ? { reason } : {}),
+    operation: args.operation,
     phase: "pending",
     createdAt,
   };

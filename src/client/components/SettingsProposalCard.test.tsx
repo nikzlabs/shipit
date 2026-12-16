@@ -1,7 +1,10 @@
-import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen, cleanup, fireEvent } from "@testing-library/react";
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
+import { render, screen, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import { SettingsProposalCard } from "./SettingsProposalCard.js";
+import { useMcpStore } from "../stores/mcp-store.js";
 import type {
+  McpServerConfig,
+  McpServerSignIn,
   SettingsProposalCard as CardData,
   SettingsProposalPhase,
 } from "../../server/shared/types.js";
@@ -358,5 +361,118 @@ describe("SettingsProposalCard — resolved", () => {
     expect(el).toHaveTextContent(/containment was fixed at start/);
     expect(el.textContent!.indexOf("The name was saved"))
       .toBeLessThan(el.textContent!.indexOf("containment was fixed"));
+  });
+});
+
+describe("SettingsProposalCard — sign-in for an MCP server it created (issue #3440)", () => {
+  const AUTHORIZE = "https://login.example.net/authorize?state=s";
+  const tunes: McpServerConfig = { name: "tunes", type: "http", url: "https://mcp.example.com/mcp", enabled: true };
+  const created = (over: Partial<CardData> = {}): CardData => card({
+    target: { key: "mcp.servers", item: "tunes" },
+    label: "MCP servers",
+    from: "no such server",
+    to: "created",
+    operation: "add",
+    phase: "applied",
+    outcome: "created the tunes MCP server",
+    ...over,
+  });
+
+  class FakeChannel {
+    static open: FakeChannel[] = [];
+    onmessage: ((ev: { data: unknown }) => void) | null = null;
+    constructor(readonly name: string) { FakeChannel.open.push(this); }
+    close(): void { FakeChannel.open = FakeChannel.open.filter((c) => c !== this); }
+  }
+  const callbackSays = (data: unknown): void => {
+    for (const channel of [...FakeChannel.open]) channel.onmessage?.({ data });
+  };
+
+  let servers: McpServerConfig[];
+  let signIns: Record<string, McpServerSignIn>;
+  let calls: string[];
+  let signInAnswer: () => Response;
+  let popup: { opener: unknown; location: { href: string }; close: () => void };
+
+  beforeEach(() => {
+    useMcpStore.getState().reset();
+    servers = [tunes];
+    signIns = {};
+    calls = [];
+    FakeChannel.open = [];
+    popup = { opener: window, location: { href: "" }, close: vi.fn() };
+    vi.stubGlobal("BroadcastChannel", FakeChannel);
+    vi.stubGlobal("open", vi.fn(() => popup));
+    signInAnswer = () => new Response(JSON.stringify({
+      authorizeUrl: AUTHORIZE, source: "server_tunes",
+      prompt: { serverHost: "mcp.example.com", loginHost: "login.example.net", tokenHost: "login.example.net", scopes: ["library:read"] },
+    }));
+    vi.stubGlobal("fetch", (input: string, init?: RequestInit) => {
+      const call = `${init?.method ?? "GET"} ${input}`;
+      calls.push(call);
+      if (call === "GET /api/mcp-servers") return Promise.resolve(new Response(JSON.stringify({ servers, signIns })));
+      if (call === "POST /api/mcp-servers/tunes/sign-in") return Promise.resolve(signInAnswer());
+      return Promise.resolve(new Response("{}", { status: 404 }));
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("offers Connect, names the login host and the access, and says Signed in afterwards", async () => {
+    render(<SettingsProposalCard card={created()} />);
+    expect(await screen.findByText("● Not signed in")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Connect tunes" }));
+
+    const confirm = within(await screen.findByTestId("mcp-sign-in-tunes"));
+    expect(confirm.getByText("login.example.net")).toBeInTheDocument();
+    expect(confirm.getByText("library:read")).toBeInTheDocument();
+    fireEvent.click(confirm.getByRole("button", { name: "Continue to login.example.net" }));
+    expect(popup.location.href).toBe(AUTHORIZE);
+    expect(await screen.findByText(/Finish the sign-in/)).toBeInTheDocument();
+
+    signIns = { tunes: { connected: true, needsReconnect: false, issuer: "https://login.example.net" } };
+    callbackSays({ source: "server_tunes", ok: true });
+    expect(await screen.findByText("● Signed in")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /tunes/ })).not.toBeInTheDocument();
+  });
+
+  it("shows a failed sign-in on the card, with Try again", async () => {
+    signInAnswer = () => new Response(JSON.stringify({ error: "did not ask for OAuth" }), { status: 502 });
+    render(<SettingsProposalCard card={created()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Connect tunes" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("did not ask for OAuth");
+
+    signInAnswer = () => new Response(JSON.stringify({
+      authorizeUrl: AUTHORIZE, source: "server_tunes",
+      prompt: { serverHost: "a", loginHost: "b", tokenHost: "b", scopes: [] },
+    }));
+    fireEvent.click(screen.getByRole("button", { name: "Try again: sign in to tunes" }));
+    expect(await screen.findByRole("button", { name: "Continue to b" })).toBeInTheDocument();
+  });
+
+  it("offers Reconnect when the sign-in ended", async () => {
+    signIns = { tunes: { connected: true, needsReconnect: true, issuer: "https://login.example.net" } };
+    render(<SettingsProposalCard card={created({ target: { key: "mcp.servers[].enabled", item: "tunes" }, operation: "set" })} />);
+    expect(await screen.findByText(/Sign-in ended/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reconnect tunes" })).toBeInTheDocument();
+  });
+
+  it("is not offered on a removal, before Apply, or for a server with its own credential", async () => {
+    servers = [
+      { ...tunes, headers: { authorization: "$secret:mcp__tunes__x" } },
+      { ...tunes, name: "gone" },
+    ];
+    const { rerender } = render(<SettingsProposalCard card={created()} />);
+    await waitFor(() => expect(calls).toContain("GET /api/mcp-servers"));
+    await waitFor(() => expect(useMcpStore.getState().loading).toBe(false));
+    expect(screen.queryByText("● Not signed in")).not.toBeInTheDocument();
+
+    rerender(<SettingsProposalCard card={created({ target: { key: "mcp.servers", item: "gone" }, operation: "remove" })} />);
+    rerender(<SettingsProposalCard card={created({ target: { key: "mcp.servers", item: "gone" }, phase: "pending" })} />);
+    rerender(<SettingsProposalCard card={created({ target: { key: "mcp.servers", item: "gone" }, operation: undefined })} />);
+    expect(screen.queryByText("● Not signed in")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Connect/ })).not.toBeInTheDocument();
   });
 });

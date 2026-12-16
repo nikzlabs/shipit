@@ -234,6 +234,8 @@ export interface SettingsProposalCard {
   alsoChanges?: SettingsProposalSideChange[];
   /** The agent's words, flattened to one line and capped. */
   reason?: string;
+  /** What the click does; absent on a card written before it was recorded. */
+  operation?: SettingsProposalOperation;
   phase: SettingsProposalPhase;
   createdAt: string;
   resolvedAt?: string;

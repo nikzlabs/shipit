@@ -1628,6 +1628,24 @@ new name as well as the old one's, and the lock has to hold both before either i
 read. Validation moved just outside the lock to make that possible — it is pure,
 so it never needed one.
 
+#### Signing in to an MCP server from its card (req 15)
+
+An applied (or `partial`, or `uncertain`) card whose target is an MCP server —
+an `add` on `mcp.servers`, or any `mcp.servers[].*` field — renders
+`McpSignInOnCard` under its line. That component is the settings row's flow, not
+a copy of it: `useMcpServerSignIn` and `SignInStepPanel` are the row's own, and
+so is the `mcp-store` they write. Only the button differs: it is shown while a
+sign-in is needed, and after a failure it reads **Try again**. **Disconnect**
+stays in Settings, since it is not a step after Apply.
+
+**The sign-in state is read, not stored.** The card's row keeps no sign-in field:
+the state lives with the server, can change from Settings or an expired refresh,
+and a stored copy would go stale. The card fetches the server list when its
+server is not in the store, and shows nothing when the server is gone, is not
+HTTP, carries an `Authorization` header, or belongs to a one-click provider —
+the row's own `canSignIn` rule. To tell a create from a delete the card now
+records its `operation`; a card written before that field shows no sign-in.
+
 ## Apply goes through a shared layer
 
 Calling the service under a route does **not** inherit the route's behaviour:

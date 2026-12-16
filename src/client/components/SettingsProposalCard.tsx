@@ -46,6 +46,7 @@ import {
   DialogTitle,
 } from "./ui/dialog.js";
 import { Spinner } from "./Spinner.js";
+import { McpSignInOnCard } from "./McpServerSettings/McpSignInOnCard.js";
 import type {
   SettingsProposalCard as SettingsProposalCardData,
   SettingsProposalDiffLine,
@@ -95,6 +96,17 @@ function standardClause(card: SettingsProposalCardData): string {
     default:
       return card.label;
   }
+}
+
+/**
+ * The MCP server an applied card created or changed, when there is one: the
+ * card then offers the sign-in the agent cannot do (issue #3440).
+ */
+function mcpServerSignInTarget(card: SettingsProposalCardData): string | undefined {
+  if (!["applied", "partial", "uncertain"].includes(card.phase) || !card.target.item) return undefined;
+  const { key } = card.target;
+  const createdOrChanged = key === "mcp.servers" ? card.operation === "add" : key.startsWith("mcp.servers[].");
+  return createdOrChanged ? card.target.item : undefined;
 }
 
 /** The two phases whose sub-line is always the same sentence. */
@@ -235,6 +247,7 @@ export function SettingsProposalCard({ card, onDecide }: SettingsProposalCardPro
   if (card.phase !== "pending") {
     const { icon: Icon, tone, headline } = RESOLVED[card.phase];
     const details = subLines(card);
+    const signInServer = mcpServerSignInTarget(card);
     return (
       <div
         data-testid="settings-proposal-card"
@@ -254,6 +267,7 @@ export function SettingsProposalCard({ card, onDecide }: SettingsProposalCardPro
             {detail}
           </span>
         ))}
+        {signInServer && <McpSignInOnCard name={signInServer} />}
       </div>
     );
   }
