@@ -127,6 +127,7 @@ describe("services/mcp-oauth (docs/088 Phase 2, docs/139 DCR)", () => {
       store.setMcpOAuthClient("notion_oauth", {
         clientId: "cached_cid",
         registeredAt: Date.now(),
+        redirectUri: REDIRECT,
       });
       const { fetchImpl, urls } = makeNotionDiscoveryFetch({ clientId: "should_not_be_used" });
       const result = await startOAuthFlow({
@@ -139,6 +140,20 @@ describe("services/mcp-oauth (docs/088 Phase 2, docs/139 DCR)", () => {
       });
       expect(new URL(result.authorizeUrl).searchParams.get("client_id")).toBe("cached_cid");
       expect(urls).not.toContain("https://mcp.notion.com/register");
+    });
+
+    it("registers again when the cached client was for another callback, or predates the record of one", async () => {
+      for (const previous of [{ redirectUri: "http://shipit.example.com/api/mcp-servers/oauth/callback" }, {}]) {
+        store.setMcpOAuthClient("notion_oauth", { clientId: "old_cid", registeredAt: Date.now(), ...previous });
+        _clearDiscoveryCache();
+        const { fetchImpl, urls } = makeNotionDiscoveryFetch({ clientId: "new_cid" });
+        const result = await startOAuthFlow({
+          source: "notion_oauth", stateStore, redirectUri: REDIRECT, credentialStore: store, env: {}, fetchImpl,
+        });
+        expect(new URL(result.authorizeUrl).searchParams.get("client_id")).toBe("new_cid");
+        expect(urls).toContain("https://mcp.notion.com/register");
+        expect(store.getMcpOAuthClient("notion_oauth")).toMatchObject({ clientId: "new_cid", redirectUri: REDIRECT });
+      }
     });
 
     it("operator env-var override wins over registration", async () => {
@@ -203,6 +218,18 @@ describe("services/mcp-oauth (docs/088 Phase 2, docs/139 DCR)", () => {
       }).catch((e: unknown) => e);
       expect((raw as ServiceError).message).toContain("returned 400: invalid_redirect_uri");
       expect((raw as ServiceError).message).not.toContain("http://localhost");
+    });
+
+    it("keeps the provider's text for another error that mentions a redirect", async () => {
+      const { fetchImpl } = makeNotionDiscoveryFetch({
+        registerStatus: 400,
+        registerBody: { error: "invalid_scope", error_description: "scope not allowed for this redirect" },
+      });
+      const err = await startOAuthFlow({
+        source: "notion_oauth", stateStore, redirectUri: "http://192.168.1.5:4123/api/mcp-servers/oauth/callback",
+        credentialStore: store, env: {}, fetchImpl,
+      }).catch((e: unknown) => e);
+      expect((err as ServiceError).message).toContain("returned 400: invalid_scope");
     });
   });
 

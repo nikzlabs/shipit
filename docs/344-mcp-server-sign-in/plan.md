@@ -66,7 +66,8 @@ the registry's origin.
   `X-Forwarded-Proto` still gets an https callback; `Host` is the fallback. A
   provider that refuses a plain-HTTP callback on a non-loopback host gets a
   message naming the fix (HTTPS, or the sign-in once on `localhost`) in place of
-  its raw `invalid_redirect_uri` (#3439).
+  its raw `invalid_redirect_uri` (#3439). A registered provider's cached client
+  records its callback too, and is registered again when the callback changes.
 - A client is reused only when a sign-in with it succeeded, for the same issuer
   and callback URL. One that the server forgot (`invalid_client`) is dropped, so
   the next Connect registers again.

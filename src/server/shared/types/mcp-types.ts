@@ -90,6 +90,8 @@ export interface McpOAuthRegisteredClient {
   clientId: string;
   clientSecret?: string;
   registeredAt: number;
+  /** A record without it predates #3439 and is registered again. */
+  redirectUri?: string;
 }
 
 export interface McpOAuthProviderConfig {

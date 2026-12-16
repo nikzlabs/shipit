@@ -191,7 +191,8 @@ export async function startOAuthFlow(opts: {
     clientSecret = provider.clientSecretEnv ? env[provider.clientSecretEnv] : undefined;
   } else {
     const cached = opts.credentialStore.getMcpOAuthClient(provider.id);
-    if (cached) {
+    // A client is registered for one callback; ShipIt reached at another address needs its own.
+    if (cached && (cached.redirectUri === opts.redirectUri || !registrationEndpoint)) {
       clientId = cached.clientId;
       clientSecret = cached.clientSecret;
     } else if (registrationEndpoint) {
@@ -208,6 +209,7 @@ export async function startOAuthFlow(opts: {
           ? { clientSecret: registered.clientSecret }
           : {}),
         registeredAt: Date.now(),
+        redirectUri: opts.redirectUri,
       });
       clientId = registered.clientId;
       clientSecret = registered.clientSecret;
@@ -374,7 +376,8 @@ export function isPlainHttpNonLoopback(redirectUri: string): boolean {
 }
 
 function refusesRedirect(error: { code?: string; text: string }): boolean {
-  return error.code === "invalid_redirect_uri" || /redirect/i.test(error.text);
+  return error.code === "invalid_redirect_uri"
+    || (error.code === "invalid_client_metadata" && /redirect/i.test(error.text));
 }
 
 function plainHttpRedirectRefusal(label: string, redirectUri: string, providerText: string): string {
