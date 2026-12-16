@@ -163,6 +163,13 @@ http://100-83-12-47.sslip.io:4123
 address, a wildcard certificate for it, and a reverse proxy in front of ShipIt. The DNS record alone
 is not enough.
 
+**MCP sign-ins that follow OAuth 2.1 need HTTPS or `localhost`.** Pressing **Connect** on an MCP
+server sends the provider ShipIt's callback at the address in your browser's address bar. Providers
+that follow OAuth 2.1 (Linear, for one) refuse a plain-HTTP callback on any host but loopback, so on
+the sslip.io or MagicDNS URL that sign-in fails and the row says why. Either serve ShipIt over HTTPS,
+or do that one sign-in at `http://localhost:4123` (on the machine, or through
+`ssh -L 4123:localhost:4123 <host>`): the stored sign-in keeps working from every address afterwards.
+
 To opt out, remove `SHIPIT_TAILNET_BIND` from `~/.shipit/.shipit.env` and re-run `update.sh`.
 
 **macOS: the CLI lives inside the app bundle.** The standalone Tailscale app from

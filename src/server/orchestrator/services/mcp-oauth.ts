@@ -360,6 +360,30 @@ export interface RegisteredClient {
   tokenAuthMethod?: McpOAuthTokenAuthMethod;
 }
 
+/** OAuth 2.1 and RFC 8252 allow plain HTTP redirects only on a loopback address. */
+export function isPlainHttpNonLoopback(redirectUri: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(redirectUri);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== "http:") return false;
+  const host = url.hostname.toLowerCase();
+  return !(host === "localhost" || host.endsWith(".localhost") || host === "[::1]" || /^127\.\d+\.\d+\.\d+$/.test(host));
+}
+
+function refusesRedirect(error: { code?: string; text: string }): boolean {
+  return error.code === "invalid_redirect_uri" || /redirect/i.test(error.text);
+}
+
+function plainHttpRedirectRefusal(label: string, redirectUri: string, providerText: string): string {
+  return `${label} refused ShipIt's sign-in address ${redirectUri}, because it accepts a plain-HTTP `
+    + "address only on localhost. Open ShipIt over HTTPS and connect again, or do this one sign-in "
+    + "with ShipIt open at http://localhost or http://127.0.0.1 (an SSH port forward works). The "
+    + `sign-in then keeps working from any address. (${label} said: ${providerText})`;
+}
+
 /** Use the same redirect URI for registration, authorization, and token exchange. */
 export async function registerOAuthClient(opts: {
   registrationEndpoint: string;
@@ -399,10 +423,14 @@ export async function registerOAuthClient(opts: {
     );
   }
   if (!res.ok) {
+    const error = await readOAuthError(res);
+    if (isPlainHttpNonLoopback(opts.redirectUri) && refusesRedirect(error)) {
+      throw new ServiceError(502, plainHttpRedirectRefusal(opts.label, opts.redirectUri, error.text));
+    }
     throw new ServiceError(
       502,
       `Dynamic client registration for ${opts.label} returned ${res.status}: `
-        + `${(await readOAuthError(res)).text}.${fallbackHint}`,
+        + `${error.text}.${fallbackHint}`,
     );
   }
   const r = await readJsonObject(res);

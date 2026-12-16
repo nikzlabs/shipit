@@ -61,6 +61,12 @@ the registry's origin.
   none.
 - The client is public with PKCE where the server allows it. A server that takes
   only a secret gets `client_secret_post` or `client_secret_basic`.
+- The callback URL is built from the request's `Origin`, which the origin guard
+  has matched to ShipIt's own address, so a TLS proxy that sends no
+  `X-Forwarded-Proto` still gets an https callback; `Host` is the fallback. A
+  provider that refuses a plain-HTTP callback on a non-loopback host gets a
+  message naming the fix (HTTPS, or the sign-in once on `localhost`) in place of
+  its raw `invalid_redirect_uri` (#3439).
 - A client is reused only when a sign-in with it succeeded, for the same issuer
   and callback URL. One that the server forgot (`invalid_client`) is dropped, so
   the next Connect registers again.

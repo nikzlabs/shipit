@@ -36,6 +36,7 @@ import {
 import { isServerOAuthSource, serverOAuthSource } from "./mcp-oauth-providers.js";
 import { WORKER_AUTH_HEADER, tokensMatch } from "../shared/worker-auth.js";
 import { getErrorMessage } from "./validation.js";
+import { parseOrigin } from "./api-origin-guard.js";
 
 export interface McpRoutesDeps {
   credentialStore: CredentialStore;
@@ -493,7 +494,11 @@ export async function registerMcpRoutes(
   );
 }
 
-function deriveCallbackUrl(headers: Record<string, string | string[] | undefined>): string {
+export function deriveCallbackUrl(headers: Record<string, string | string[] | undefined>): string {
+  // The origin guard has matched Origin to ShipIt's own address, and unlike the headers below it
+  // keeps the page's https behind a TLS proxy that sends no X-Forwarded-Proto (#3439).
+  const origin = parseOrigin(headerString(headers.origin) ?? "");
+  if (origin) return `${origin.protocol}//${origin.host}/api/mcp-servers/oauth/callback`;
   const proto = headerString(headers["x-forwarded-proto"]) ?? "http";
   const host = headerString(headers["x-forwarded-host"]) ?? headerString(headers.host) ?? "localhost:3000";
   return `${proto}://${host}/api/mcp-servers/oauth/callback`;

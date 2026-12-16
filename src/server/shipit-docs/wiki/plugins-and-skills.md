@@ -298,6 +298,14 @@ which login page the server asks for and what it asks access to, and presses
   registration. Such a server needs a token in a header, if it has one. ShipIt
   also refuses a server whose sign-in it cannot tell apart from another site's;
   the message says why.
+- **"…refused ShipIt's sign-in address http://…"** means ShipIt is open over
+  plain HTTP on an address that is not `localhost` (a tailnet or LAN address,
+  an IP), and the provider (Linear is one) follows OAuth 2.1, which allows a
+  plain-HTTP callback only on loopback. Notion does not check this, so the same
+  install can connect Notion and fail here. Two ways out, both the user's: open
+  ShipIt over HTTPS, or do this one sign-in with ShipIt open at
+  `http://localhost` or `http://127.0.0.1`, on its own machine or through an
+  SSH port forward. The sign-in then keeps working from any address.
 - **"Sign-in ended — reconnect"** means the refresh was refused. **Reconnect** is
   the only route. An access token that only expired is refreshed by itself, also
   while you work.

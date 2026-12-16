@@ -157,6 +157,32 @@ describe("Integration: MCP OAuth routes (docs/088 Phase 2)", () => {
     expect(url.searchParams.get("state")).toBe(body.state);
   });
 
+  it("POST start registers the callback at the browser's Origin when it is ShipIt's own (#3439)", async () => {
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/mcp-servers/oauth/start",
+      headers: { host: "localhost:4123", origin: "https://localhost:4123" },
+      payload: { source: "notion_oauth" },
+    });
+    expect(res.statusCode).toBe(200);
+    const url = new URL((res.json() as { authorizeUrl: string }).authorizeUrl);
+    expect(url.searchParams.get("redirect_uri")).toBe("https://localhost:4123/api/mcp-servers/oauth/callback");
+    const register = fetchCalls.find((c) => c.url === "https://mcp.notion.com/register");
+    expect(JSON.parse(register!.body).redirect_uris).toEqual(["https://localhost:4123/api/mcp-servers/oauth/callback"]);
+  });
+
+  it("POST start falls back to the Host header without an Origin", async () => {
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/mcp-servers/oauth/start",
+      headers: { host: "localhost:4123" },
+      payload: { source: "notion_oauth" },
+    });
+    expect(res.statusCode).toBe(200);
+    const url = new URL((res.json() as { authorizeUrl: string }).authorizeUrl);
+    expect(url.searchParams.get("redirect_uri")).toBe("http://localhost:4123/api/mcp-servers/oauth/callback");
+  });
+
   it("POST start returns 404 for unknown provider", async () => {
     const res = await app.inject({
       method: "POST",
