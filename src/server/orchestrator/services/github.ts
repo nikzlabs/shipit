@@ -1129,6 +1129,19 @@ export async function markPrReady(
   return { number: prNumber, message: result.message };
 }
 
+export async function markPrDraft(
+  git: GitManager,
+  githubAuthManager: GitHubAuthManager,
+  options: { number: number; remoteUrl?: string },
+): Promise<{ number: number; message: string }> {
+  if (!githubAuthManager.authenticated) throw new ServiceError(401, "Not authenticated with GitHub");
+  const remote = await resolveGitHubRemote(git, options.remoteUrl);
+  if ("error" in remote) throw new ServiceError(400, remote.error);
+  const result = await githubAuthManager.convertPullRequestToDraft(remote.owner, remote.repo, options.number);
+  if (!result.success) throw new ServiceError(500, result.message);
+  return { number: options.number, message: result.message };
+}
+
 export async function closePullRequest(
   git: GitManager,
   githubAuthManager: GitHubAuthManager,

@@ -463,6 +463,95 @@ describe("pr-store", () => {
     });
   });
 
+  describe("setDraft", () => {
+    it("converts to draft via the draft route and updates the card at once", async () => {
+      usePrStore.getState().updateCard("s1", makeCard("open"));
+      const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({}) });
+      globalThis.fetch = fetchMock as typeof fetch;
+
+      const err = await usePrStore.getState().setDraft("s1", true);
+
+      expect(err).toBeNull();
+      expect(fetchMock).toHaveBeenCalledWith("/api/sessions/s1/pr/1/draft", expect.objectContaining({ method: "POST" }));
+      expect(usePrStore.getState().cardBySession.s1?.pr?.isDraft).toBe(true);
+    });
+
+    it("marks ready via the ready route", async () => {
+      const card = makeCard("open");
+      usePrStore.getState().updateCard("s1", { ...card, pr: { ...card.pr!, isDraft: true } });
+      const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({}) });
+      globalThis.fetch = fetchMock as typeof fetch;
+
+      const err = await usePrStore.getState().setDraft("s1", false);
+
+      expect(err).toBeNull();
+      expect(fetchMock).toHaveBeenCalledWith("/api/sessions/s1/pr/1/ready", expect.objectContaining({ method: "POST" }));
+      expect(usePrStore.getState().cardBySession.s1?.pr?.isDraft).toBe(false);
+    });
+
+    it("reverts the draft flag and returns the error when the request fails", async () => {
+      usePrStore.getState().updateCard("s1", makeCard("open"));
+      globalThis.fetch = vi.fn().mockResolvedValue({
+        ok: false,
+        status: 500,
+        json: async () => ({ error: "Draft pull requests are not supported in this repository." }),
+      }) as typeof fetch;
+
+      const err = await usePrStore.getState().setDraft("s1", true);
+
+      expect(err).toBe("Draft pull requests are not supported in this repository.");
+      expect(usePrStore.getState().cardBySession.s1?.pr?.isDraft).toBeUndefined();
+    });
+
+    it("keeps the requested state when a stale poll lands during the request", async () => {
+      usePrStore.getState().updateCard("s1", makeCard("open"));
+      let finish!: (r: unknown) => void;
+      globalThis.fetch = vi.fn().mockReturnValue(new Promise((r) => { finish = r; })) as typeof fetch;
+
+      const pending = usePrStore.getState().setDraft("s1", true);
+      usePrStore.getState().applyPrStatusUpdates([makePrStatus({ isDraft: false })]);
+      expect(usePrStore.getState().cardBySession.s1?.pr?.isDraft).toBe(true);
+
+      finish({ ok: true, status: 200, json: async () => ({}) });
+      expect(await pending).toBeNull();
+      usePrStore.getState().applyPrStatusUpdates([makePrStatus({ isDraft: false })]);
+      expect(usePrStore.getState().cardBySession.s1?.pr?.isDraft).toBe(false);
+    });
+
+    it("does not let an older failed request undo a newer one", async () => {
+      usePrStore.getState().applyPrStatusUpdates([makePrStatus({ isDraft: false })]);
+      const finishers: ((r: unknown) => void)[] = [];
+      globalThis.fetch = vi.fn().mockImplementation(() => new Promise((r) => { finishers.push(r); })) as typeof fetch;
+
+      const first = usePrStore.getState().setDraft("s1", true);
+      const second = usePrStore.getState().setDraft("s1", false);
+      finishers[0]!({ ok: false, status: 500, json: async () => ({ error: "nope" }) });
+      await first;
+      finishers[1]!({ ok: true, status: 200, json: async () => ({}) });
+      await second;
+
+      expect(usePrStore.getState().cardBySession.s1?.pr?.isDraft).toBe(false);
+    });
+
+    it("reverts to the latest polled state when the request fails", async () => {
+      usePrStore.getState().applyPrStatusUpdates([makePrStatus({ isDraft: false })]);
+      let finish!: (r: unknown) => void;
+      globalThis.fetch = vi.fn().mockReturnValue(new Promise((r) => { finish = r; })) as typeof fetch;
+
+      const pending = usePrStore.getState().setDraft("s1", false);
+      usePrStore.getState().applyPrStatusUpdates([makePrStatus({ isDraft: true })]);
+      finish({ ok: false, status: 500, json: async () => ({ error: "nope" }) });
+
+      expect(await pending).toBe("nope");
+      expect(usePrStore.getState().cardBySession.s1?.pr?.isDraft).toBe(true);
+    });
+
+    it("carries the draft flag from a status update onto the card", () => {
+      usePrStore.getState().applyPrStatusUpdates([makePrStatus({ isDraft: true })]);
+      expect(usePrStore.getState().cardBySession.s1?.pr?.isDraft).toBe(true);
+    });
+  });
+
   describe("closePr", () => {
     it("posts to the close route with the card's PR number and flips the card to closed", async () => {
       usePrStore.getState().updateCard("s1", makeCard("open"));

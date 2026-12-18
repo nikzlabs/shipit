@@ -119,6 +119,44 @@ describe("PrDetailPanel", () => {
     expect(screen.getByText("lint")).toBeInTheDocument();
   });
 
+  it("shows a Draft badge and marks a draft PR ready for review", async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(JSON.stringify({ number: 42 }), { status: 200 }));
+    setCard("s1", { ...openPrCard, pr: { ...openPrCard.pr!, isDraft: true } });
+    render(<PrDetailPanel sessionId="s1" />);
+
+    expect(screen.getByText("Draft")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Ready for review" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Convert to draft" })).toBeInTheDocument();
+    });
+    expect(screen.queryByText("Draft")).not.toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith("/api/sessions/s1/pr/42/ready", expect.objectContaining({ method: "POST" }));
+  });
+
+  it("converts an open PR to draft", async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(JSON.stringify({ number: 42 }), { status: 200 }));
+    setCard("s1", openPrCard);
+    render(<PrDetailPanel sessionId="s1" />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Convert to draft" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Ready for review" })).toBeInTheDocument();
+    });
+    expect(fetchMock).toHaveBeenCalledWith("/api/sessions/s1/pr/42/draft", expect.objectContaining({ method: "POST" }));
+  });
+
+  it("offers no draft toggle on a merged PR", () => {
+    setCard("s1", { ...openPrCard, phase: "merged" });
+    render(<PrDetailPanel sessionId="s1" />);
+    expect(screen.queryByRole("button", { name: "Convert to draft" })).not.toBeInTheDocument();
+  });
+
   it("links the Open state badge to the PR on GitHub", () => {
     setCard("s1", openPrCard);
     render(<PrDetailPanel sessionId="s1" />);

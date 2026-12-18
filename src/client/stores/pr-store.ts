@@ -42,6 +42,7 @@ export interface PrCardState {
     createdAt?: string;
     author?: { login: string; avatarUrl: string };
     url: string;
+    isDraft?: boolean;
     baseBranch: string;
     headBranch: string;
     insertions: number;
@@ -218,6 +219,9 @@ interface PrState {
 
   closePr: (sessionId: string) => Promise<string | null>;
 
+  /** Marks the open PR draft or ready for review; resolves an error message or null. */
+  setDraft: (sessionId: string, draft: boolean) => Promise<string | null>;
+
   toggleAutoMerge: (sessionId: string, enabled: boolean) => Promise<void>;
 
   setMergeMethod: (sessionId: string, method: "squash" | "merge" | "rebase") => Promise<void>;
@@ -245,6 +249,17 @@ const initialState = {
  * would become current again.
  */
 let repoSearchGeneration = 0;
+
+/**
+ * The draft state of an in-flight toggle, per session: a poll that started
+ * before the mutation must not flip the button back while it runs.
+ */
+const pendingDraft = new Map<string, { prNumber: number; draft: boolean }>();
+
+function draftFromUpdate(update: PrStatusSummary): boolean | undefined {
+  const pending = pendingDraft.get(update.sessionId);
+  return pending?.prNumber === update.prNumber ? pending.draft : update.isDraft;
+}
 
 export const usePrStore = create<PrState>((set, get) => ({
   ...initialState,
@@ -320,6 +335,7 @@ export const usePrStore = create<PrState>((set, get) => ({
               createdAt: update.prCreatedAt,
               author: update.prAuthor,
               url: update.prUrl,
+              isDraft: draftFromUpdate(update),
               baseBranch: update.baseBranch,
               headBranch: update.headBranch,
               insertions: update.insertions,
@@ -345,6 +361,7 @@ export const usePrStore = create<PrState>((set, get) => ({
               createdAt: update.prCreatedAt,
               author: update.prAuthor,
               url: update.prUrl,
+              isDraft: draftFromUpdate(update),
               baseBranch: update.baseBranch,
               headBranch: update.headBranch,
               insertions: update.insertions,
@@ -844,6 +861,55 @@ export const usePrStore = create<PrState>((set, get) => ({
     }
   },
 
+  setDraft: async (sessionId, draft) => {
+    const card = get().cardBySession[sessionId];
+    if (!card?.pr || card.phase !== "open") return "No open pull request";
+    const prNumber = card.pr.number;
+    const prev = card.pr.isDraft;
+    const fallback = draft ? "Failed to convert to draft" : "Failed to mark ready for review";
+
+    const applyDraft = (isDraft: boolean | undefined) => {
+      set((state) => {
+        const existing = state.cardBySession[sessionId];
+        if (existing?.pr?.number !== prNumber) return state;
+        return {
+          cardBySession: {
+            ...state.cardBySession,
+            [sessionId]: { ...existing, pr: { ...existing.pr, isDraft } },
+          },
+        };
+      });
+    };
+
+    const entry = { prNumber, draft };
+    pendingDraft.set(sessionId, entry);
+    applyDraft(draft);
+    const owns = () => pendingDraft.get(sessionId) === entry;
+    // Falls back to the latest polled state, and only while this request is the newest one.
+    const revert = () => {
+      if (!owns()) return;
+      pendingDraft.delete(sessionId);
+      const status = get().statusBySession[sessionId];
+      applyDraft(status?.prNumber === prNumber ? status.isDraft : prev);
+    };
+    try {
+      const res = await fetch(`/api/sessions/${sessionId}/pr/${prNumber}/${draft ? "draft" : "ready"}`, {
+        method: "POST",
+        headers: { Accept: "application/json" },
+      });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+        revert();
+        return data.error || data.message || fallback;
+      }
+      if (owns()) pendingDraft.delete(sessionId);
+      return null;
+    } catch (err) {
+      revert();
+      return err instanceof Error ? err.message : fallback;
+    }
+  },
+
   toggleAutoMerge: async (sessionId, enabled) => {
 
     const prevAutoMerge = get().autoMergeBySession[sessionId];
@@ -978,7 +1044,10 @@ export const usePrStore = create<PrState>((set, get) => ({
 
   setImportSearchResults: (importSearchResults) => set({ importSearchResults }),
 
-  reset: () => set(initialState),
+  reset: () => {
+    pendingDraft.clear();
+    set(initialState);
+  },
 
   searchRepos: async (query) => {
     // Claimed before the await: responses can settle out of order, and a slow

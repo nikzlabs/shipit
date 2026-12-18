@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import {
   viewPullRequestConversation, viewPullRequest, viewPullRequestResult, listPullRequests,
-  findPullRequest, findPullRequestAnyState, findPullRequestByNumber,
+  findPullRequest, findPullRequestAnyState, findPullRequestByNumber, convertPullRequestToDraft,
 } from "./github-auth-prs.js";
 import { GITHUB_READ_TIMEOUT_MS } from "./github-api.js";
 import { mockGitHubPulls, mockGitHubThatNeverAnswers, type FakePr } from "./github-pulls-test-helpers.js";
@@ -38,6 +38,50 @@ function graphqlPr(over: Record<string, unknown> = {}): unknown {
     },
   };
 }
+
+describe("convertPullRequestToDraft", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  function mockSequence(...responses: { payload: unknown; status?: number }[]): string[] {
+    const bodies: string[] = [];
+    const spy = vi.spyOn(globalThis, "fetch");
+    for (const { payload, status = 200 } of responses) {
+      spy.mockImplementationOnce(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        bodies.push(typeof init?.body === "string" ? init.body : "");
+        return new Response(JSON.stringify(payload), { status, headers: { "Content-Type": "application/json" } });
+      });
+    }
+    return bodies;
+  }
+
+  it("runs the convertPullRequestToDraft mutation on the PR's node id", async () => {
+    const bodies = mockSequence(
+      { payload: { node_id: "PR_node" } },
+      { payload: { data: { convertPullRequestToDraft: { pullRequest: { isDraft: true } } } } },
+    );
+    await expect(convertPullRequestToDraft("t", "o", "r", 7)).resolves.toEqual({
+      success: true, message: "Pull request converted to draft",
+    });
+    expect(bodies[1]).toContain("convertPullRequestToDraft");
+    expect(bodies[1]).toContain("PR_node");
+  });
+
+  it("returns GitHub's GraphQL error message", async () => {
+    mockSequence(
+      { payload: { node_id: "PR_node" } },
+      { payload: { errors: [{ message: "Draft pull requests are not supported in this repository." }] } },
+    );
+    await expect(convertPullRequestToDraft("t", "o", "r", 7)).resolves.toEqual({
+      success: false, message: "Draft pull requests are not supported in this repository.",
+    });
+  });
+
+  it("fails without a mutation when the PR cannot be read", async () => {
+    mockSequence({ payload: { message: "Not Found" }, status: 404 });
+    await expect(convertPullRequestToDraft("t", "o", "r", 7)).resolves.toMatchObject({ success: false });
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe("viewPullRequestConversation", () => {
   afterEach(() => vi.restoreAllMocks());

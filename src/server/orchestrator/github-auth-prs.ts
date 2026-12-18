@@ -535,6 +535,33 @@ export async function markPullRequestReady(
   return { success: true, message: "Pull request marked ready for review" };
 }
 
+export async function convertPullRequestToDraft(
+  token: string,
+  owner: string,
+  repo: string,
+  pullNumber: number,
+): Promise<{ success: boolean; message: string }> {
+  const nodeId = await getPullRequestNodeId(token, owner, repo, pullNumber);
+  if (!nodeId) return { success: false, message: "Failed to fetch PR details" };
+
+  const graphqlRes = await fetchGitHubGraphQL(
+    token,
+    `mutation ConvertToDraft($prId: ID!) {
+      convertPullRequestToDraft(input: { pullRequestId: $prId }) {
+        pullRequest { isDraft }
+      }
+    }`,
+    { prId: nodeId },
+  );
+
+  if (!graphqlRes.ok) return { success: false, message: "Failed to convert PR to draft" };
+  const graphqlData = (await graphqlRes.json()) as { errors?: { message: string }[] };
+  if (graphqlData.errors) {
+    return { success: false, message: graphqlData.errors[0]?.message ?? "Unknown error" };
+  }
+  return { success: true, message: "Pull request converted to draft" };
+}
+
 export type PrListState = "open" | "closed" | "merged" | "all";
 
 export const PR_LIST_STATES: readonly PrListState[] = ["open", "closed", "merged", "all"];

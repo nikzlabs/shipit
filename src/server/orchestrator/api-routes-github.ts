@@ -18,6 +18,7 @@ import {
   commentOnPullRequest,
   addIssueComment,
   markPrReady,
+  markPrDraft,
   closePullRequest,
   reopenPullRequest,
   viewPullRequest,
@@ -964,16 +965,49 @@ export async function registerGitHubRoutes(
         if (gitBrokerDenied(session, reply)) return;
         const { gitDir, remoteUrl } = resolvePrTarget(session ?? { remoteUrl: "" }, dir, request.body ?? {});
         const git = createGitManager(gitDir);
-        return await markPrReady(git, deps.githubAuthManager, {
+        const result = await markPrReady(git, deps.githubAuthManager, {
           number: num,
           remoteUrl,
         });
+        void deps.prStatusPoller?.forceRefreshSession(request.params.id);
+        return result;
       } catch (err) {
         if (err instanceof ServiceError) {
           reply.code(err.statusCode).send({ error: err.message });
           return;
         }
         reply.code(500).send({ error: `Failed to mark PR ready: ${getErrorMessage(err)}` });
+      }
+    },
+  );
+
+  app.post<{ Params: { id: string; number: string } }>(
+    "/api/sessions/:id/pr/:number/draft",
+    async (request, reply) => {
+      const dir = resolveSessionDir(sessionManager, request.params.id, reply);
+      if (!dir) return;
+      const num = Number(request.params.number);
+      if (!Number.isFinite(num) || num <= 0) {
+        reply.code(400).send({ error: "Invalid PR number" });
+        return;
+      }
+      try {
+        const session = sessionManager.get(request.params.id);
+        if (gitBrokerDenied(session, reply)) return;
+        const { gitDir, remoteUrl } = resolvePrTarget(session ?? { remoteUrl: "" }, dir, {});
+        const git = createGitManager(gitDir);
+        const result = await markPrDraft(git, deps.githubAuthManager, {
+          number: num,
+          remoteUrl,
+        });
+        void deps.prStatusPoller?.forceRefreshSession(request.params.id);
+        return result;
+      } catch (err) {
+        if (err instanceof ServiceError) {
+          reply.code(err.statusCode).send({ error: err.message });
+          return;
+        }
+        reply.code(500).send({ error: `Failed to convert PR to draft: ${getErrorMessage(err)}` });
       }
     },
   );

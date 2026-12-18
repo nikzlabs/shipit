@@ -22,7 +22,7 @@ import { usePrStore, type PrCardState } from "../../stores/pr-store.js";
 import { Banner } from "../ui/banner.js";
 import { Button } from "../ui/button.js";
 
-function StateBadge({ phase, url }: { phase: PrCardState["phase"]; url?: string }) {
+function StateBadge({ phase, isDraft, url }: { phase: PrCardState["phase"]; isDraft?: boolean; url?: string }) {
   const base = "inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-medium border";
   let colors: string;
   let icon: ReactNode;
@@ -35,6 +35,10 @@ function StateBadge({ phase, url }: { phase: PrCardState["phase"]; url?: string 
     colors = "bg-(--color-bg-tertiary) text-(--color-text-tertiary) border-(--color-border-secondary)";
     icon = <GitBranchIcon size={ICON_SIZE.XS} />;
     label = "Closed";
+  } else if (isDraft) {
+    colors = "bg-(--color-bg-tertiary) text-(--color-text-secondary) border-(--color-border-secondary)";
+    icon = <GitPullRequestIcon size={ICON_SIZE.XS} />;
+    label = "Draft";
   } else {
     colors = "bg-(--color-success-subtle) text-(--color-success) border-(--color-success-border)";
     icon = <GitPullRequestIcon size={ICON_SIZE.XS} />;
@@ -128,7 +132,7 @@ export function PrDetailHeader({
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2 flex-wrap">
-            <StateBadge phase={card.phase} url={pr.url} />
+            <StateBadge phase={card.phase} isDraft={pr.isDraft} url={pr.url} />
             <span className="text-(--color-text-tertiary) text-sm font-mono">#{pr.number}</span>
           </div>
           {editingTitle ? (

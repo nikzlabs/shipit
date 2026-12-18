@@ -99,12 +99,14 @@ conversation, the checks and the file list current.
 
 It holds five sections:
 
-- **Header** — the state badge (again a link to GitHub), the number, the title,
+- **Header** — the state badge (again a link to GitHub; **Draft** for a draft
+  pull request), the number, the title,
   the author, when it was opened, `base ← head`, and the diff stats. The title
   is editable **while the pull request is open**, from the pencil beside it.
 - **Description** — the body, rendered as markdown, editable while open.
 - **Status** — the checks in full, with every failing one named; the review
-  verdict; the merge, auto-merge, fix-CI and resolve-conflicts controls; the
+  verdict; the merge, auto-merge, fix-CI and resolve-conflicts controls;
+  **Ready for review** on a draft and **Convert to draft** otherwise; the
   same **⋮** menu as the card; and any deployment environments with their state
   and URL.
 - **Conversation** — the issue-style comments and the inline review threads,
@@ -237,7 +239,9 @@ none), no conflicts, no review outstanding, and no auto-merge — arming that
 replaces the button rather than sitting beside it. It is disabled while you are
 still working, and
 while the session holds commits GitHub has not received, because merging then
-would ship the branch without them.
+would ship the branch without them. On a draft pull request it reads **Draft
+can't be merged** and stays disabled until the pull request is marked ready for
+review (the **Ready for review** button in the PR tab's Status section).
 
 The caret beside it chooses the method — **Squash and merge** (the default),
 **Create a merge commit**, or **Rebase and merge**. The choice is remembered for
