@@ -71,7 +71,8 @@ updates the card at once and reverts on error. It posts to the existing
 PR status refresh. While the request is in flight a stale poll cannot flip it
 back; the post-turn `pr_lifecycle_update` keeps the known `isDraft` for the same
 PR, since that card does not carry it. The toggle is panel-only, not on the
-inline card.
+inline card. On a draft, the shared `MergeButton` (card and panel) is disabled
+and reads "Draft can't be merged"; its caret menu stays usable.
 
 **Deferred follow-ups (not blocking this feature):** activity timeline,
 file-focused diff opening, regenerate-description, and swapping the body editor

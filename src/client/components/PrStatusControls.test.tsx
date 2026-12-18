@@ -252,3 +252,28 @@ describe("MergeButton — unsynced local work", () => {
     expect(screen.getByText("Squash and merge")).not.toBeDisabled();
   });
 });
+
+describe("MergeButton — draft pull request", () => {
+  beforeEach(() => {
+    usePrStore.setState({ cardBySession: { s1: { ...openCard, pr: { ...openCard.pr!, isDraft: true } } } });
+  });
+
+  it("is disabled and says a draft can't be merged", () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch");
+    render(<MergeButton sessionId="s1" />);
+
+    const merge = screen.getByText("Draft can't be merged");
+    expect(merge).toBeDisabled();
+    expect(merge.getAttribute("title")).toContain("ready for review");
+    merge.click();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps the dropdown reachable", async () => {
+    const user = userEvent.setup();
+    render(<MergeButton sessionId="s1" />);
+
+    await user.click(screen.getByLabelText("Select merge method"));
+    expect(screen.getByText("Close pull request")).toBeTruthy();
+  });
+});

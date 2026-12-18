@@ -239,7 +239,9 @@ none), no conflicts, no review outstanding, and no auto-merge — arming that
 replaces the button rather than sitting beside it. It is disabled while you are
 still working, and
 while the session holds commits GitHub has not received, because merging then
-would ship the branch without them.
+would ship the branch without them. On a draft pull request it reads **Draft
+can't be merged** and stays disabled until the pull request is marked ready for
+review (the **Ready for review** button in the PR tab's Status section).
 
 The caret beside it chooses the method — **Squash and merge** (the default),
 **Create a merge commit**, or **Rebase and merge**. The choice is remembered for

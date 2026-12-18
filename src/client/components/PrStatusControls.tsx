@@ -393,6 +393,7 @@ export function MergeButton({ sessionId, autoMerge }: { sessionId: string; autoM
   const setToast = useUiStore((s) => s.setToast);
   const isAgentRunning = useSessionStore((s) => s.activeRunnerSessions.has(sessionId));
   const branchSync = usePrStore((s) => s.statusBySession[sessionId]?.branchSync);
+  const isDraft = usePrStore((s) => s.cardBySession[sessionId]?.pr?.isDraft === true);
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [merging, setMerging] = useState(false);
   const { confirmClose, closing, handleClose, reset } = useClosePr(sessionId);
@@ -400,10 +401,11 @@ export function MergeButton({ sessionId, autoMerge }: { sessionId: string; autoM
   const method = autoMerge?.mergeMethod ?? "squash";
   const label = MERGE_METHOD_LABELS[method] ?? "Squash and merge";
   const unsyncedReason = branchSyncBlockReason(branchSync);
-  const disabled = merging || isAgentRunning || unsyncedReason !== undefined;
+  const disabled = merging || isAgentRunning || isDraft || unsyncedReason !== undefined;
   const title = isAgentRunning
     ? "Agent is still working; merge will be available when the turn finishes"
     : unsyncedReason;
+  const mergeTitle = isDraft ? "Mark the pull request ready for review in the PR tab to merge it" : title;
 
   // Reset the armed-confirm state whenever the menu closes so it never reopens
 
@@ -431,10 +433,10 @@ export function MergeButton({ sessionId, autoMerge }: { sessionId: string; autoM
       <button
         onClick={handleMerge}
         disabled={disabled}
-        title={title}
+        title={mergeTitle}
         className="h-6 px-2 text-xs font-medium whitespace-nowrap bg-(--color-success) hover:opacity-90 text-(--color-text-inverse) rounded-l transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
       >
-        {merging ? "Merging..." : label}
+        {merging ? "Merging..." : isDraft ? "Draft can't be merged" : label}
       </button>
       <button
         onClick={() => (dropdownOpen ? closeDropdown() : setDropdownOpen(true))}
