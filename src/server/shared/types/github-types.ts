@@ -167,6 +167,7 @@ export interface PrStatusSummary {
   prCreatedAt?: string;
   prAuthor?: PrAuthor;
   prState: "open" | "merged" | "closed";
+  isDraft?: boolean;
   baseBranch: string;
   headBranch: string;
   insertions: number;

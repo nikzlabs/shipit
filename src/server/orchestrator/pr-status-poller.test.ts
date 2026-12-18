@@ -114,6 +114,11 @@ describe("parsePrNode", () => {
     expect(result.checks).toMatchObject({ state: "none", total: 0, passed: 0, failed: 0, pending: 0 });
   });
 
+  it("carries the draft flag", () => {
+    expect(parsePrNode(makeGraphQLPrNode({ isDraft: true }) as never, "s").isDraft).toBe(true);
+    expect(parsePrNode(makeGraphQLPrNode() as never, "s").isDraft).toBe(false);
+  });
+
   it("detects auto-merge enabled", () => {
     const node = makeGraphQLPrNode({
       autoMergeRequest: { mergeMethod: "SQUASH" },
@@ -349,6 +354,12 @@ describe("parseConversation (docs/133 Phase 4)", () => {
 
 describe("prStatusEqual conversation comparison (docs/133 Phase 4)", () => {
   const base = parsePrNode(makeGraphQLPrNode(CONVERSATION_OVERRIDES) as never, "s1");
+
+  it("detects a draft flip", () => {
+    const ready = parsePrNode(makeGraphQLPrNode() as never, "s1");
+    const draft = parsePrNode(makeGraphQLPrNode({ isDraft: true }) as never, "s1");
+    expect(prStatusEqual(ready, draft)).toBe(false);
+  });
 
   it("treats both-undefined conversation as equal", () => {
     const a = parsePrNode(makeGraphQLPrNode() as never, "s1");

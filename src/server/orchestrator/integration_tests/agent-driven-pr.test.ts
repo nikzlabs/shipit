@@ -890,6 +890,7 @@ describe("repo-aware PR brokering (docs/211)", () => {
         { method: "PATCH", url: `/api/sessions/${sessionId}/pr/1`, payload: { title: "x" } },
         { method: "POST", url: `/api/sessions/${sessionId}/pr/1/comment`, payload: { body: "x" } },
         { method: "POST", url: `/api/sessions/${sessionId}/pr/1/ready`, payload: {} },
+        { method: "POST", url: `/api/sessions/${sessionId}/pr/1/draft`, payload: {} },
         { method: "POST", url: `/api/sessions/${sessionId}/pr/1/close`, payload: {} },
         { method: "POST", url: `/api/sessions/${sessionId}/pr/1/reopen`, payload: {} },
         { method: "POST", url: `/api/sessions/${sessionId}/pr/1/merge`, payload: {} },

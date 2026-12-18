@@ -99,12 +99,14 @@ conversation, the checks and the file list current.
 
 It holds five sections:
 
-- **Header** — the state badge (again a link to GitHub), the number, the title,
+- **Header** — the state badge (again a link to GitHub; **Draft** for a draft
+  pull request), the number, the title,
   the author, when it was opened, `base ← head`, and the diff stats. The title
   is editable **while the pull request is open**, from the pencil beside it.
 - **Description** — the body, rendered as markdown, editable while open.
 - **Status** — the checks in full, with every failing one named; the review
-  verdict; the merge, auto-merge, fix-CI and resolve-conflicts controls; the
+  verdict; the merge, auto-merge, fix-CI and resolve-conflicts controls;
+  **Ready for review** on a draft and **Convert to draft** otherwise; the
   same **⋮** menu as the card; and any deployment environments with their state
   and URL.
 - **Conversation** — the issue-style comments and the inline review threads,

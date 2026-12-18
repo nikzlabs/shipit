@@ -61,6 +61,15 @@ renders author + opened age, and the Files section renders per-file rows with
 change type and +/- stats. Per-row "View diff" currently opens the shared full
 diff viewer; file-focused diff opening remains a small follow-up.
 
+**Shipped (draft toggle):** the PR status poll selects `isDraft`, carried as
+`PrStatusSummary.isDraft` → `PrCardState.pr.isDraft`. The header badge reads
+**Draft** for an open draft, and the Status action row offers **Ready for review**
+(draft) or **Convert to draft** (otherwise) via `pr-store.setDraft`, which
+updates the card at once and reverts on error. It posts to the existing
+`POST /api/sessions/:id/pr/:number/ready` or the new `…/draft` route
+(`markPrDraft` → `convertPullRequestToDraft` GraphQL mutation); both force a
+PR status refresh. The toggle is panel-only, not on the inline card.
+
 **Deferred follow-ups (not blocking this feature):** activity timeline,
 file-focused diff opening, regenerate-description, and swapping the body editor
 to Monaco are polish/follow-up work rather than required PR detail panel scope.

@@ -42,6 +42,7 @@ export interface PrCardState {
     createdAt?: string;
     author?: { login: string; avatarUrl: string };
     url: string;
+    isDraft?: boolean;
     baseBranch: string;
     headBranch: string;
     insertions: number;
@@ -218,6 +219,9 @@ interface PrState {
 
   closePr: (sessionId: string) => Promise<string | null>;
 
+  /** Marks the open PR draft or ready for review; resolves an error message or null. */
+  setDraft: (sessionId: string, draft: boolean) => Promise<string | null>;
+
   toggleAutoMerge: (sessionId: string, enabled: boolean) => Promise<void>;
 
   setMergeMethod: (sessionId: string, method: "squash" | "merge" | "rebase") => Promise<void>;
@@ -320,6 +324,7 @@ export const usePrStore = create<PrState>((set, get) => ({
               createdAt: update.prCreatedAt,
               author: update.prAuthor,
               url: update.prUrl,
+              isDraft: update.isDraft,
               baseBranch: update.baseBranch,
               headBranch: update.headBranch,
               insertions: update.insertions,
@@ -345,6 +350,7 @@ export const usePrStore = create<PrState>((set, get) => ({
               createdAt: update.prCreatedAt,
               author: update.prAuthor,
               url: update.prUrl,
+              isDraft: update.isDraft,
               baseBranch: update.baseBranch,
               headBranch: update.headBranch,
               insertions: update.insertions,
@@ -841,6 +847,44 @@ export const usePrStore = create<PrState>((set, get) => ({
       return null;
     } catch (err) {
       return err instanceof Error ? err.message : "Failed to close pull request";
+    }
+  },
+
+  setDraft: async (sessionId, draft) => {
+    const card = get().cardBySession[sessionId];
+    if (!card?.pr || card.phase !== "open") return "No open pull request";
+    const prNumber = card.pr.number;
+    const prev = card.pr.isDraft;
+    const fallback = draft ? "Failed to convert to draft" : "Failed to mark ready for review";
+
+    const applyDraft = (isDraft: boolean | undefined) => {
+      set((state) => {
+        const existing = state.cardBySession[sessionId];
+        if (existing?.pr?.number !== prNumber) return state;
+        return {
+          cardBySession: {
+            ...state.cardBySession,
+            [sessionId]: { ...existing, pr: { ...existing.pr, isDraft } },
+          },
+        };
+      });
+    };
+
+    applyDraft(draft);
+    try {
+      const res = await fetch(`/api/sessions/${sessionId}/pr/${prNumber}/${draft ? "draft" : "ready"}`, {
+        method: "POST",
+        headers: { Accept: "application/json" },
+      });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+        applyDraft(prev);
+        return data.error || data.message || fallback;
+      }
+      return null;
+    } catch (err) {
+      applyDraft(prev);
+      return err instanceof Error ? err.message : fallback;
     }
   },
 

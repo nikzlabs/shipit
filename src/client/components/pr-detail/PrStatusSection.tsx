@@ -17,10 +17,12 @@ import {
   SealCheckIcon,
   EyeIcon,
 } from "@phosphor-icons/react";
+import { useState } from "react";
 import { ICON_SIZE } from "../../design-tokens.js";
 import type { PrReviewDecision } from "../../../server/shared/types.js";
 import { usePrStore, useActiveAutoMerge } from "../../stores/pr-store.js";
 import { useGitStore } from "../../stores/git-store.js";
+import { useUiStore } from "../../stores/ui-store.js";
 import type { PrCardState } from "../../stores/pr-store.js";
 import { useCiDisplay, type CiDisplay } from "../../hooks/useCiDisplay.js";
 import {
@@ -33,6 +35,33 @@ import {
 } from "../PrStatusControls.js";
 import { PrActionsMenu } from "../PrActionsMenu.js";
 import { Spinner } from "../Spinner.js";
+import { Button } from "../ui/button.js";
+
+function DraftToggleButton({ sessionId, isDraft }: { sessionId: string; isDraft: boolean }) {
+  const setDraft = usePrStore((s) => s.setDraft);
+  const setToast = useUiStore((s) => s.setToast);
+  const [busy, setBusy] = useState(false);
+
+  const handleClick = async () => {
+    if (busy) return;
+    setBusy(true);
+    const error = await setDraft(sessionId, !isDraft);
+    setBusy(false);
+    if (error) setToast({ message: `${isDraft ? "Mark ready" : "Convert to draft"} failed: ${error}` });
+  };
+
+  return (
+    <Button
+      variant={isDraft ? "cta" : "ghost"}
+      size="sm"
+      onClick={() => void handleClick()}
+      disabled={busy}
+      className="shrink-0 h-6"
+    >
+      {isDraft ? "Ready for review" : "Convert to draft"}
+    </Button>
+  );
+}
 
 function ChecksSummary({ display, checks }: { display: CiDisplay; checks: PrCardState["checks"] }) {
   if (display.kind === "unknown") {
@@ -148,6 +177,7 @@ export function PrStatusSection({ sessionId, card }: { sessionId: string; card: 
           {showConflictUi && (
             <ResolveConflictsButton sessionId={sessionId} baseBranch={pr.baseBranch} />
           )}
+          {pr && <DraftToggleButton sessionId={sessionId} isDraft={pr.isDraft === true} />}
           {/* PR actions (Sync / Copy branch / Close) live next to the merge
               controls — where the user looks for merge-related actions —
               rather than tucked into the panel header. `ml-auto` keeps the ⋮

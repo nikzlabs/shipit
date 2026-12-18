@@ -16,6 +16,7 @@ const PR_LIGHT_FIELDS = `
         author { login avatarUrl }
         url
         state
+        isDraft
         mergeable
         reviewDecision
         autoMergeRequest { mergeMethod }
@@ -140,6 +141,7 @@ export interface GraphQLPrNode {
   author?: { login: string; avatarUrl: string | null } | null;
   url: string;
   state: string;
+  isDraft?: boolean;
   mergeable: string;
   reviewDecision: string | null;
   autoMergeRequest: { mergeMethod: string } | null;
@@ -347,6 +349,7 @@ export function parsePrNode(
     prCreatedAt: node.createdAt,
     prAuthor: node.author ? { login: node.author.login, avatarUrl: node.author.avatarUrl ?? "" } : undefined,
     prState: "open",
+    isDraft: node.isDraft === true,
     baseBranch: node.baseRefName,
     headBranch: node.headRefName,
     insertions: node.additions,
@@ -448,6 +451,7 @@ export function extractFailedCheckRuns(node: GraphQLPrNode): {
 export function prStatusEqual(a: PrStatusSummary, b: PrStatusSummary): boolean {
   return (
     a.prState === b.prState &&
+    a.isDraft === b.isDraft &&
     a.prTitle === b.prTitle &&
     a.prBody === b.prBody &&
     a.prCreatedAt === b.prCreatedAt &&

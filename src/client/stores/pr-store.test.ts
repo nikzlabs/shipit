@@ -463,6 +463,52 @@ describe("pr-store", () => {
     });
   });
 
+  describe("setDraft", () => {
+    it("converts to draft via the draft route and updates the card at once", async () => {
+      usePrStore.getState().updateCard("s1", makeCard("open"));
+      const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({}) });
+      globalThis.fetch = fetchMock as typeof fetch;
+
+      const err = await usePrStore.getState().setDraft("s1", true);
+
+      expect(err).toBeNull();
+      expect(fetchMock).toHaveBeenCalledWith("/api/sessions/s1/pr/1/draft", expect.objectContaining({ method: "POST" }));
+      expect(usePrStore.getState().cardBySession.s1?.pr?.isDraft).toBe(true);
+    });
+
+    it("marks ready via the ready route", async () => {
+      const card = makeCard("open");
+      usePrStore.getState().updateCard("s1", { ...card, pr: { ...card.pr!, isDraft: true } });
+      const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({}) });
+      globalThis.fetch = fetchMock as typeof fetch;
+
+      const err = await usePrStore.getState().setDraft("s1", false);
+
+      expect(err).toBeNull();
+      expect(fetchMock).toHaveBeenCalledWith("/api/sessions/s1/pr/1/ready", expect.objectContaining({ method: "POST" }));
+      expect(usePrStore.getState().cardBySession.s1?.pr?.isDraft).toBe(false);
+    });
+
+    it("reverts the draft flag and returns the error when the request fails", async () => {
+      usePrStore.getState().updateCard("s1", makeCard("open"));
+      globalThis.fetch = vi.fn().mockResolvedValue({
+        ok: false,
+        status: 500,
+        json: async () => ({ error: "Draft pull requests are not supported in this repository." }),
+      }) as typeof fetch;
+
+      const err = await usePrStore.getState().setDraft("s1", true);
+
+      expect(err).toBe("Draft pull requests are not supported in this repository.");
+      expect(usePrStore.getState().cardBySession.s1?.pr?.isDraft).toBeUndefined();
+    });
+
+    it("carries the draft flag from a status update onto the card", () => {
+      usePrStore.getState().applyPrStatusUpdates([makePrStatus({ isDraft: true })]);
+      expect(usePrStore.getState().cardBySession.s1?.pr?.isDraft).toBe(true);
+    });
+  });
+
   describe("closePr", () => {
     it("posts to the close route with the card's PR number and flips the card to closed", async () => {
       usePrStore.getState().updateCard("s1", makeCard("open"));
