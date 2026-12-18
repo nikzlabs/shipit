@@ -250,6 +250,17 @@ const initialState = {
  */
 let repoSearchGeneration = 0;
 
+/**
+ * The draft state of an in-flight toggle, per session: a poll that started
+ * before the mutation must not flip the button back while it runs.
+ */
+const pendingDraft = new Map<string, { prNumber: number; draft: boolean }>();
+
+function draftFromUpdate(update: PrStatusSummary): boolean | undefined {
+  const pending = pendingDraft.get(update.sessionId);
+  return pending?.prNumber === update.prNumber ? pending.draft : update.isDraft;
+}
+
 export const usePrStore = create<PrState>((set, get) => ({
   ...initialState,
 
@@ -324,7 +335,7 @@ export const usePrStore = create<PrState>((set, get) => ({
               createdAt: update.prCreatedAt,
               author: update.prAuthor,
               url: update.prUrl,
-              isDraft: update.isDraft,
+              isDraft: draftFromUpdate(update),
               baseBranch: update.baseBranch,
               headBranch: update.headBranch,
               insertions: update.insertions,
@@ -350,7 +361,7 @@ export const usePrStore = create<PrState>((set, get) => ({
               createdAt: update.prCreatedAt,
               author: update.prAuthor,
               url: update.prUrl,
-              isDraft: update.isDraft,
+              isDraft: draftFromUpdate(update),
               baseBranch: update.baseBranch,
               headBranch: update.headBranch,
               insertions: update.insertions,
@@ -870,7 +881,17 @@ export const usePrStore = create<PrState>((set, get) => ({
       });
     };
 
+    const entry = { prNumber, draft };
+    pendingDraft.set(sessionId, entry);
     applyDraft(draft);
+    const owns = () => pendingDraft.get(sessionId) === entry;
+    // Falls back to the latest polled state, and only while this request is the newest one.
+    const revert = () => {
+      if (!owns()) return;
+      pendingDraft.delete(sessionId);
+      const status = get().statusBySession[sessionId];
+      applyDraft(status?.prNumber === prNumber ? status.isDraft : prev);
+    };
     try {
       const res = await fetch(`/api/sessions/${sessionId}/pr/${prNumber}/${draft ? "draft" : "ready"}`, {
         method: "POST",
@@ -878,12 +899,13 @@ export const usePrStore = create<PrState>((set, get) => ({
       });
       if (!res.ok) {
         const data = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
-        applyDraft(prev);
+        revert();
         return data.error || data.message || fallback;
       }
+      if (owns()) pendingDraft.delete(sessionId);
       return null;
     } catch (err) {
-      applyDraft(prev);
+      revert();
       return err instanceof Error ? err.message : fallback;
     }
   },
@@ -1022,7 +1044,10 @@ export const usePrStore = create<PrState>((set, get) => ({
 
   setImportSearchResults: (importSearchResults) => set({ importSearchResults }),
 
-  reset: () => set(initialState),
+  reset: () => {
+    pendingDraft.clear();
+    set(initialState);
+  },
 
   searchRepos: async (query) => {
     // Claimed before the await: responses can settle out of order, and a slow

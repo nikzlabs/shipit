@@ -68,7 +68,10 @@ diff viewer; file-focused diff opening remains a small follow-up.
 updates the card at once and reverts on error. It posts to the existing
 `POST /api/sessions/:id/pr/:number/ready` or the new `…/draft` route
 (`markPrDraft` → `convertPullRequestToDraft` GraphQL mutation); both force a
-PR status refresh. The toggle is panel-only, not on the inline card.
+PR status refresh. While the request is in flight a stale poll cannot flip it
+back; the post-turn `pr_lifecycle_update` keeps the known `isDraft` for the same
+PR, since that card does not carry it. The toggle is panel-only, not on the
+inline card.
 
 **Deferred follow-ups (not blocking this feature):** activity timeline,
 file-focused diff opening, regenerate-description, and swapping the body editor
