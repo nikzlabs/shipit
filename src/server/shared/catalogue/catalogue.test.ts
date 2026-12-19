@@ -1254,10 +1254,9 @@ describe("the Gemini vendor row, now that a harness speaks it (docs/301-antigrav
       "gemini-4-hydrogen": [...base, "xhigh"],
       "gemini-4-carbon": base,
     };
-    expect(efforts("sub")).toEqual(gemini4);
+    expect(efforts("sub")).toEqual({ ...gemini4, "gemini-helium": [...base, "xhigh"] });
     expect(efforts("key")).toEqual({
       ...gemini4,
-      "gemini-4-argon": base,
       "gemini-3.8-flash": base,
       "gemini-3.1-pro-preview": ["low", "high"],
     });
@@ -1278,8 +1277,8 @@ describe("the Gemini vendor row, now that a harness speaks it (docs/301-antigrav
   it("carries Google's published input limit, not the gateway rows' rounded one", () => {
     for (const billingMode of ["sub", "key"] as const) {
       for (const model of getMode("google", billingMode)?.models ?? []) {
-        const neonOnAccount = billingMode === "sub" && model.id === "gemini-4-neon";
-        expect(model.contextWindow.default, model.id).toBe(neonOnAccount ? 512_000 : 1_048_576);
+        const accountCap = billingMode === "sub" && ["gemini-4-neon", "gemini-helium"].includes(model.id);
+        expect(model.contextWindow.default, model.id).toBe(accountCap ? 512_000 : 1_048_576);
       }
     }
   });

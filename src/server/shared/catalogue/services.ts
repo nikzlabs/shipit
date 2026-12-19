@@ -64,11 +64,12 @@ const GLM_PRICES = {
 // https://openrouter.ai/api/v1/models, 2026-08-16. Missing cache-write rates use input.
 const OPENROUTER_PRICES = {
   // Copied verbatim 2026-12-01: Google's hourly storage pricing makes write lower than read on
-  // some rows. Carbon is still listed at Google's introductory rate, which ended 2026-11-30.
+  // some rows. Carbon and Helium read 2026-12-19, with no cache-write rate listed, so it uses input.
   gemini38flash: { input: 0.825, output: 4.125, cacheRead: 0.0825, cacheWrite: 0.041667 },
   gemini4neon: { input: 3, output: 15, cacheRead: 0.15, cacheWrite: 0.083333 },
-  gemini4carbon: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 0.1875 },
+  gemini4carbon: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 4 },
   gemini4hydrogen: { input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 0.083333 },
+  geminiHelium: { input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 1.5 },
   grok46: { input: 2, output: 6, cacheRead: 0.5, cacheWrite: 2 },
   kimiK3: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3 },
   qwen38max: { input: 2, output: 6, cacheRead: 0.25, cacheWrite: 2.5 },
@@ -79,12 +80,12 @@ const OPENROUTER_PRICES = {
 
 // https://ai-gateway.vercel.sh/v1/models, 2026-08-16.
 const VERCEL_PRICES = {
-  // Gemini rows 2026-12-01; no cache-write rate is listed, so it uses input. Carbon is still
-  // listed at Google's introductory rate, which ended 2026-11-30.
+  // Gemini rows 2026-12-01, Carbon and Helium 2026-12-19; no cache-write rate is listed, so it uses input.
   gemini38flash: { input: 0.75, output: 3.75, cacheRead: 0.075, cacheWrite: 0.75 },
   gemini4neon: { input: 3, output: 15, cacheRead: 0.15, cacheWrite: 3 },
-  gemini4carbon: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2 },
+  gemini4carbon: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 4 },
   gemini4hydrogen: { input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 1.5 },
+  geminiHelium: { input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 1.5 },
   grok46: { input: 2, output: 6, cacheRead: 0.5, cacheWrite: 2 },
   kimiK3: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3 },
   qwen38max: { input: 2, output: 6, cacheRead: 0.25, cacheWrite: 2.5 },
@@ -158,12 +159,13 @@ const XAI_PRICES = {
 // whether cached tokens count toward the prompt size; the prompt is taken as input +
 // cache reads + cache writes (docs/329-tiered-model-pricing).
 // Gemini 4 rows read 2026-12-01 (the page moved to aistudio.google.com/docs/pricing): Carbon
-// and Argon doubled that day; no long-prompt tier; implicit caching only.
+// and Argon doubled that day; no long-prompt tier; implicit caching only. Helium read
+// 2026-12-19. From 2027-01-12 Gemini 4 cache writes cost 1.25x input (same page).
 const GEMINI_PRICES = {
   gemini4neon: { input: 3, output: 15, cacheRead: 0.15, cacheWrite: 0 },
   gemini4carbon: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 0 },
   gemini4hydrogen: { input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 0 },
-  gemini4argon: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 0 },
+  geminiHelium: { input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 0 },
   gemini38flash: { input: 0.75, output: 3.75, cacheRead: 0.075, cacheWrite: 0 },
   gemini31proPreview: {
     input: 2, output: 12, cacheRead: 0.2, cacheWrite: 0,
@@ -172,11 +174,11 @@ const GEMINI_PRICES = {
 } as const;
 // Google's published limit for the Gemini 3 and 4 lines; the gateway Gemini rows keep theirs.
 const GEMINI_WINDOW = { default: 1_048_576 } as const;
-// antigravity.google/docs/models, 2026-12-01: "Up to 512K tokens" for Neon on an account.
-const NEON_ACCOUNT_WINDOW = { default: 512_000 } as const;
+// antigravity.google/docs/models: "Up to 512K tokens" on an account, Neon 2026-12-01, Helium 2026-12-19.
+const ACCOUNT_512K_WINDOW = { default: 512_000 } as const;
 // `antigravity models` lists gemini-3.1-pro-{high,low} only — no medium tier.
 const PRO_EFFORTS = ["low", "high"];
-// `antigravity models` 1.5.16: only Neon and Hydrogen add xhigh.
+// `antigravity models` 1.6.1: only Neon and Hydrogen add xhigh. Helium does too (antigravity.google/docs/models).
 const GEMINI_EFFORTS = ["low", "medium", "high"];
 const GEMINI_XHIGH_EFFORTS = [...GEMINI_EFFORTS, "xhigh"];
 
@@ -356,10 +358,13 @@ export const SERVICES = [
         // Account mode also offers third-party models (Claude). They are left out:
         // ShipIt would misdescribe their wire format, and the vendor's Additional
         // Terms put them under their own vendor's terms. Hydrogen is first because
-        // Neon and Carbon need a paid plan.
+        // Neon and Carbon need a paid plan. Helium is on every plan too, but comes
+        // second so the default does not move to a row no account turn has run.
         models: [
           { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen", ...MODEL_IDENTITIES.gemini4hydrogen, styles: [G_GC], contextWindow: GEMINI_WINDOW, price: GEMINI_PRICES.gemini4hydrogen, reasoningEfforts: GEMINI_XHIGH_EFFORTS },
-          { id: "gemini-4-neon", label: "Gemini 4 Neon", ...MODEL_IDENTITIES.gemini4neon, styles: [G_GC], contextWindow: NEON_ACCOUNT_WINDOW, price: GEMINI_PRICES.gemini4neon, reasoningEfforts: GEMINI_XHIGH_EFFORTS },
+          // Id from the docs' `--model gemini-helium-xhigh` example (2026-12-19); not measured.
+          { id: "gemini-helium", label: "Gemini Helium", ...MODEL_IDENTITIES.geminiHelium, styles: [G_GC], contextWindow: ACCOUNT_512K_WINDOW, price: GEMINI_PRICES.geminiHelium, reasoningEfforts: GEMINI_XHIGH_EFFORTS },
+          { id: "gemini-4-neon", label: "Gemini 4 Neon", ...MODEL_IDENTITIES.gemini4neon, styles: [G_GC], contextWindow: ACCOUNT_512K_WINDOW, price: GEMINI_PRICES.gemini4neon, reasoningEfforts: GEMINI_XHIGH_EFFORTS },
           { id: "gemini-4-carbon", label: "Gemini 4 Carbon", ...MODEL_IDENTITIES.gemini4carbon, styles: [G_GC], contextWindow: GEMINI_WINDOW, price: GEMINI_PRICES.gemini4carbon, reasoningEfforts: GEMINI_EFFORTS },
         ],
       },
@@ -369,17 +374,18 @@ export const SERVICES = [
         // The key permits a direct call; no client speaks G_GC yet, so
         // resolveDirectCall still answers no (docs/302 req 5).
         credentials: [{ via: "string", storageEnv: "GEMINI_API_KEY", directCall: {} }],
-        retired: [],
+        // Google serves Argon requests with Carbon since 2026-12-15 (deprecations page; measured 2026-12-19).
+        retired: [{ id: "gemini-4-argon", styles: [G_GC], successors: { [G_GC]: "gemini-4-carbon" } }],
         // Model ids are Google's own, 2026-12-01. The Gemini 3 rows stay first so the
         // published list does not move the default of an install whose older CLI
-        // refuses Gemini 4 (1.1.27 does; measured 2026-12-01).
+        // refuses Gemini 4 (1.1.27 does; measured 2026-12-01). No Helium row: CLI 1.6.1 with
+        // a key does not list it and refuses `--model gemini-helium` (measured 2026-12-19).
         models: [
           { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash", ...MODEL_IDENTITIES.gemini38flash, styles: [G_GC], contextWindow: GEMINI_WINDOW, price: GEMINI_PRICES.gemini38flash, reasoningEfforts: GEMINI_EFFORTS },
           { id: "gemini-3.1-pro-preview", label: "Gemini 3.1 Pro (preview)", ...MODEL_IDENTITIES.gemini31proPreview, styles: [G_GC], contextWindow: GEMINI_WINDOW, price: GEMINI_PRICES.gemini31proPreview, reasoningEfforts: PRO_EFFORTS },
           { id: "gemini-4-neon", label: "Gemini 4 Neon", ...MODEL_IDENTITIES.gemini4neon, styles: [G_GC], contextWindow: GEMINI_WINDOW, price: GEMINI_PRICES.gemini4neon, reasoningEfforts: GEMINI_XHIGH_EFFORTS },
           { id: "gemini-4-carbon", label: "Gemini 4 Carbon", ...MODEL_IDENTITIES.gemini4carbon, styles: [G_GC], contextWindow: GEMINI_WINDOW, price: GEMINI_PRICES.gemini4carbon, reasoningEfforts: GEMINI_EFFORTS },
           { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen", ...MODEL_IDENTITIES.gemini4hydrogen, styles: [G_GC], contextWindow: GEMINI_WINDOW, price: GEMINI_PRICES.gemini4hydrogen, reasoningEfforts: GEMINI_XHIGH_EFFORTS },
-          { id: "gemini-4-argon", label: "Gemini 4 Argon", ...MODEL_IDENTITIES.gemini4argon, styles: [G_GC], contextWindow: GEMINI_WINDOW, price: GEMINI_PRICES.gemini4argon, reasoningEfforts: GEMINI_EFFORTS },
         ],
       },
     ],
@@ -532,6 +538,8 @@ export const SERVICES = [
           { id: "google/gemini-4-neon", label: "Gemini 4 Neon", ...MODEL_IDENTITIES.gemini4neon, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: OPENROUTER_PRICES.gemini4neon },
           { id: "google/gemini-4-carbon", label: "Gemini 4 Carbon", ...MODEL_IDENTITIES.gemini4carbon, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: OPENROUTER_PRICES.gemini4carbon },
           { id: "google/gemini-4-hydrogen", label: "Gemini 4 Hydrogen", ...MODEL_IDENTITIES.gemini4hydrogen, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: OPENROUTER_PRICES.gemini4hydrogen },
+          // Listed by the gateway 2026-12-19; styles carried over from Hydrogen, not probed.
+          { id: "google/gemini-helium", label: "Gemini Helium", ...MODEL_IDENTITIES.geminiHelium, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: OPENROUTER_PRICES.geminiHelium },
           { id: "moonshotai/kimi-k3", label: "Kimi K3", ...MODEL_IDENTITIES.kimiK3, styles: [A_MSG, O_CC, O_RESP], contextWindow: ONE_M, price: OPENROUTER_PRICES.kimiK3 },
           { id: "qwen/qwen3.8-max", label: "Qwen3.8 Max", ...MODEL_IDENTITIES.qwen38max, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: OPENROUTER_PRICES.qwen38max },
           { id: "stealth/ox-alpha", label: "Ox Alpha", ...MODEL_IDENTITIES.oxAlpha, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: OPENROUTER_PRICES.oxAlpha, reasoningEfforts: ["high", "low"] },
@@ -597,6 +605,8 @@ export const SERVICES = [
           { id: "google/gemini-4-neon", label: "Gemini 4 Neon", ...MODEL_IDENTITIES.gemini4neon, styles: [O_CC, O_RESP], contextWindow: ONE_M, price: VERCEL_PRICES.gemini4neon },
           { id: "google/gemini-4-carbon", label: "Gemini 4 Carbon", ...MODEL_IDENTITIES.gemini4carbon, styles: [O_CC, O_RESP], contextWindow: ONE_M, price: VERCEL_PRICES.gemini4carbon },
           { id: "google/gemini-4-hydrogen", label: "Gemini 4 Hydrogen", ...MODEL_IDENTITIES.gemini4hydrogen, styles: [O_CC, O_RESP], contextWindow: ONE_M, price: VERCEL_PRICES.gemini4hydrogen },
+          // Listed by the gateway 2026-12-19; styles carried over from Hydrogen, not probed.
+          { id: "google/gemini-helium", label: "Gemini Helium", ...MODEL_IDENTITIES.geminiHelium, styles: [O_CC, O_RESP], contextWindow: ONE_M, price: VERCEL_PRICES.geminiHelium },
           { id: "moonshotai/kimi-k3", label: "Kimi K3", ...MODEL_IDENTITIES.kimiK3, styles: [A_MSG, O_CC, O_RESP], contextWindow: ONE_M, price: VERCEL_PRICES.kimiK3 },
           { id: "alibaba/qwen3.8-max", label: "Qwen3.8 Max", ...MODEL_IDENTITIES.qwen38max, styles: [A_MSG, O_CC, O_RESP], contextWindow: ONE_M, price: VERCEL_PRICES.qwen38max },
         ],

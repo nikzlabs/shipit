@@ -10,14 +10,15 @@ KNOWN_HARNESSES="claude codex opencode opencode2 grok antigravity"
 DEFAULT_HARNESSES="claude codex opencode"
 
 # Antigravity ships a per-version GitHub release tarball, not an npm package. The
-# pin is hand-verified against the release list (>= 7 days old at the time it was
-# raised) because check-deps only reads the two npm manifests. Overridable so the
+# pin is hand-verified against the release list because check-deps only reads the
+# two npm manifests. 1.6.1 was one day old when pinned (2026-12-19): the 7-day rule
+# was waived by the user. Overridable so the
 # behavioural tests can point the fetch at a local file:// tarball with its own
 # digest — there is ONE fetch path and it always verifies.
-ANTIGRAVITY_VERSION="${ANTIGRAVITY_VERSION:-1.5.16}"
+ANTIGRAVITY_VERSION="${ANTIGRAVITY_VERSION:-1.6.1}"
 ANTIGRAVITY_BASE_URL="${ANTIGRAVITY_BASE_URL:-https://github.com/google-antigravity/antigravity-cli/releases/download}"
-ANTIGRAVITY_SHA256_X64="${ANTIGRAVITY_SHA256_X64:-9bdab234d06bad1a61be2321072652eb06be78baff1acbfae47331da5a090abc}"
-ANTIGRAVITY_SHA256_ARM64="${ANTIGRAVITY_SHA256_ARM64:-7ddeec790084e550af18adb04a5b6c5fdf2db3e1026854f49901a04cb4265c7e}"
+ANTIGRAVITY_SHA256_X64="${ANTIGRAVITY_SHA256_X64:-773d7e6bdcd48d5d522e09ffa100b56d3247a95d570f41ad72fe4ce4dd2f963b}"
+ANTIGRAVITY_SHA256_ARM64="${ANTIGRAVITY_SHA256_ARM64:-ca5075ade756035c111c4e7a94387e28aa51d07e2eba7f3cdebd44a01ae895aa}"
 # Read-only and outside node_modules: the CLI's auto-updater has no off-switch
 # flag and skips itself when its install directory is not writable.
 ANTIGRAVITY_DIR="${ANTIGRAVITY_DIR:-/opt/antigravity}"

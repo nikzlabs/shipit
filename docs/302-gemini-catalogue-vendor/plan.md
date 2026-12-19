@@ -183,6 +183,26 @@ the ids and 1,048,576 input limits also from the live
   gateway's own listed price; Carbon is still listed there at the rate Google ended
   on 2026-11-30. Their styles are carried over from 3.7 Flash, not probed.
 
+## Models on 2026-12-19
+
+Read from the same Google pages and the live `v1beta/models` list, and from both
+gateways' model lists.
+
+- **Gemini Helium** (`gemini-helium`, released 2026-12-18): 1.5 / 7.5 / 0.075, low–xhigh,
+  image input. Added to account mode, second so the default stays Hydrogen, with a
+  512,000 window ("Up to 512K tokens"); its id comes from the docs' example
+  `--model gemini-helium-xhigh`, and no account turn was run. **Not in key mode:**
+  CLI 1.6.1 with a key does not list it and refuses it. The API also answers to
+  `gemini-4-helium`, as an alias. Added to OpenRouter and Vercel as
+  `google/gemini-helium`, styles carried over from Hydrogen, not probed.
+- **Argon retired to Carbon in key mode.** Google routes Argon requests to Carbon
+  from 2026-12-15, and a request to `gemini-4-argon` came back from
+  `gemini-4-carbon`.
+- **Gateway Carbon** is now listed at Google's rate, 4 / 20 / 0.2. Neither gateway
+  lists a cache-write rate for Carbon or Helium, so it is the input rate.
+- From 2027-01-12 Google charges 1.25x input for Gemini 4 cache writes. The rows
+  keep 0 until then, like the Flash price change.
+
 ## A service no harness carries (req 5)
 
 The brief asked whether anything rejects or mis-renders a service no harness

@@ -215,3 +215,10 @@ after a page reload, 236 lines each and identical once `[ref=…]` is stripped
   ShipIt's adapter.
 - `bad-key-1516.stderr.txt` — stderr of a turn with a false key: the `error:` line
   and the `AGY_ERROR` JSON line after it.
+
+## Captured on 1.6.1 (2026-12-19, key mode)
+
+- `tour-161.ndjson` — the same tool tour on `gemini-4-hydrogen`, `-p` with the
+  adapter's other flags. Same event, step and tool vocabulary and the same field
+  paths as `tour-1516.ndjson`; replayed through `AntigravityAdapter` with the
+  1.5.16 test's assertions.
