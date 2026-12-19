@@ -12,6 +12,7 @@ import { serviceRoutingForSelection } from "./service-routing.js";
 import { recordStatusCardSpawn } from "./session-status-spawn-record.js";
 import { codeModeFor, codeModePerConversation } from "./code-mode.js";
 import { autoMemoryFor } from "./claude-memory.js";
+import { autoCompactWindowFor } from "./claude-compact-window.js";
 import { recordServiceMcpSpawn, type SessionServiceMcp } from "./service-mcp.js";
 import { mcpSignInKey, recordMcpSignInSpawn } from "./mcp-sign-in-spawn-record.js";
 import { boundOAuthSource } from "./services/mcp-oauth.js";
@@ -102,6 +103,7 @@ export async function buildAgentRunParams(
     deps.sessionManager.setAgentCodeMode(sessionId, codeMode);
   }
   const autoMemory = autoMemoryFor(agentId, deps.credentialStore);
+  const autoCompactWindow = autoCompactWindowFor(agentId, deps.credentialStore);
   // Only a spawning turn builds run params, so this is the value the process
   // about to start will hold until it is retired.
   recordStatusCardSpawn(sessionId, sessionStatusCard);
@@ -138,6 +140,7 @@ export async function buildAgentRunParams(
     ...(compact && !compactsNothing ? { compact: true } : {}),
     ...(codeMode !== undefined ? { codeMode } : {}),
     ...(autoMemory !== undefined ? { autoMemory } : {}),
+    ...(autoCompactWindow !== undefined ? { autoCompactWindow } : {}),
   };
   const prepare = getPrepareRunParams(deps.runParamsPreps, agentId);
   return prepare(baseParams, {

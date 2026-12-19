@@ -620,6 +620,7 @@ export async function registerSessionSpawnRoutes(
             sessionManager,
             defaultAgentId: deps.defaultAgentId,
             isEnabled: () => deps.credentialStore.getAgentCompaction(),
+            getCompactionMinimum: () => deps.credentialStore.getCompactionMinContextTokens(),
           },
           request.params.sessionId,
           request.body ?? {},

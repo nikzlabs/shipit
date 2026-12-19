@@ -3,6 +3,7 @@ import { DEFAULT_VOICE_DELIVERY_MODE } from "../types/voice-note-types.js";
 import { bool, enumOf, gitIdentity, modelSelection, numeric, text } from "./value-types.js";
 import { defineSetting, isPayloadDeclaration, plain, userText } from "./types.js";
 import { VOICE_NOTES_ORDER } from "./voice-settings.js";
+import { DEFAULT_COMPACTION_MIN_CONTEXT_TOKENS } from "../compaction-threshold.js";
 import type {
   AnyPayloadDeclaration,
   AnySettingDeclaration,
@@ -76,9 +77,9 @@ export const GLOBAL_SETTINGS = {
     description:
       "Lets the agent compact its context itself with the shipit compact command, at a point it chooses — "
       + "for example between two features — keeping the instructions it names. The compaction "
-      + "runs after the agent's turn, and only on a context of 200K tokens or more, except when "
-      + "you ask the agent to compact. The harness's automatic compaction and your own /compact "
-      + "work either way.",
+      + "runs after the agent's turn, and only on a context of at least \"Minimum context for "
+      + "ShipIt's compactions\" (200K tokens by default), except when you ask the agent to "
+      + "compact. The harness's automatic compaction and your own /compact work either way.",
     type: bool({ default: false }),
     store: { kind: "credential-store", field: "agentCompaction" },
     wire: "agentCompaction",
@@ -94,14 +95,52 @@ export const GLOBAL_SETTINGS = {
     scope: "global",
     label: "Compact idle sessions before the prompt cache expires",
     description:
-      "When a session's context is 200K tokens or more and nobody has used it for most of its "
-      + "prompt cache's lifetime, ShipIt compacts the context shortly before the cache expires, "
+      "When a session's context is at least \"Minimum context for ShipIt's compactions\" "
+      + "(200K tokens by default) and nobody has used it for most of its prompt cache's lifetime, ShipIt compacts the context shortly before the cache expires, "
       + "so the next message does not read the whole conversation again at full price. The "
       + "transcript shows each compaction. Only caches that live 30 minutes or more qualify; "
       + "Grok sessions are not compacted.",
     type: bool({ default: false }),
     store: { kind: "credential-store", field: "idleCompaction" },
     wire: "idleCompaction",
+    emits: plain(),
+    propose: { kind: "yes" },
+  }),
+
+  // docs/345-compaction-settings req 1.
+  "advanced.compactionMinContextTokens": defineSetting({
+    key: "advanced.compactionMinContextTokens",
+    tab: "advanced",
+    section: "Agent",
+    scope: "global",
+    label: "Minimum context for ShipIt's compactions",
+    description:
+      "ShipIt compacts a session's context by itself — after a merge, when the agent asks with "
+      + "shipit compact, and when a session is idle — only when the context is at least this "
+      + "many tokens. Your own /compact, and a compaction you ask the agent for, run at any "
+      + "size. The harness's own automatic compaction is not affected.",
+    type: numeric({ default: DEFAULT_COMPACTION_MIN_CONTEXT_TOKENS, min: 0, integer: true, unit: "tokens" }),
+    store: { kind: "credential-store", field: "compactionMinContextTokens" },
+    wire: "compactionMinContextTokens",
+    emits: plain(),
+    propose: { kind: "yes" },
+  }),
+
+  // docs/345-compaction-settings req 2. Claude Code reads a smaller value as its 100K minimum.
+  "advanced.claudeAutoCompactWindow": defineSetting({
+    key: "advanced.claudeAutoCompactWindow",
+    tab: "advanced",
+    section: "Agent",
+    scope: "global",
+    label: "Claude Code auto-compact window",
+    description:
+      "The context size, in tokens, at which Claude Code compacts the conversation by itself. "
+      + "Empty keeps Claude Code's own window for the model. At least 100,000; when the model's "
+      + "context window is smaller, Claude Code uses that. A session picks up a change at its "
+      + "next turn. Other agents are not affected.",
+    type: numeric({ default: null, nullable: true, min: 100_000, integer: true, unit: "tokens" }),
+    store: { kind: "credential-store", field: "claudeAutoCompactWindow" },
+    wire: "claudeAutoCompactWindow",
     emits: plain(),
     propose: { kind: "yes" },
   }),
@@ -317,8 +356,9 @@ export const GLOBAL_SETTINGS = {
     description:
       "When you continue a session whose PR already merged and the branch hasn't moved since, "
       + "this does two things before the next turn: resets the branch to the latest base, so the "
-      + "agent builds on current code, and compacts the agent's context when it is 200K tokens or "
-      + "more, so the shipped work stops filling it. A checkbox in the composer skips the reset for "
+      + "agent builds on current code, and compacts the agent's context when it is at least "
+      + "\"Minimum context for ShipIt's compactions\" (200K tokens by default), so the shipped "
+      + "work stops filling it. A checkbox in the composer skips the reset for "
       + "one message, and another "
       + "turns the compaction off for that session until you turn it on again.",
     type: bool({ default: true }),

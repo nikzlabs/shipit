@@ -51,6 +51,7 @@ import { mcpSignInKey } from "../mcp-sign-in-spawn-record.js";
 import { desiredSpawnIdentity, residentRouteNeedsRelease } from "../service-routing.js";
 import { codeModeFor, withCodeMode } from "../code-mode.js";
 import { autoMemoryFor, withAutoMemory } from "../claude-memory.js";
+import { autoCompactWindowFor, withAutoCompactWindow } from "../claude-compact-window.js";
 import { saveImagesToUploadsDir, assembleAgentPrompt } from "../prompt-assembly.js";
 import { takeRoleStandingInstructions } from "../services/session-role.js";
 import { dependencyGapAgentPrefix } from "../dependency-staleness.js";
@@ -147,6 +148,7 @@ export async function decideCompactBeforeTurn(
       markCompacted: (id, anchor) => ctx.sessionManager.setMergeContinueCompacted(id, anchor),
       getContextTokens: (id) =>
         ctx.usageManager.latestContextTokens(id, ctx.chatHistoryManager.latestCompactionCard(id)),
+      getCompactionMinimum: () => ctx.credentialStore.getCompactionMinContextTokens(),
       mergeRecheckDeps: {
         verifyPrState: (id) =>
           ctx.prStatusPoller.forceVerifySessionPrState(id, { armAbsentDebounce: false }),
@@ -475,12 +477,15 @@ async function composeAndRunAgentTurn(
   if (useStreaming && capturedSessionId) {
     releaseResidentOnSpawnChange(
       runner,
-      withAutoMemory(
-        withCodeMode(
-          desiredSpawnIdentity(ctx.sessionManager, capturedSessionId, agentId),
-          codeModeFor(agentId, ctx.credentialStore, ctx.sessionManager.get(capturedSessionId)),
+      withAutoCompactWindow(
+        withAutoMemory(
+          withCodeMode(
+            desiredSpawnIdentity(ctx.sessionManager, capturedSessionId, agentId),
+            codeModeFor(agentId, ctx.credentialStore, ctx.sessionManager.get(capturedSessionId)),
+          ),
+          autoMemoryFor(agentId, ctx.credentialStore),
         ),
-        autoMemoryFor(agentId, ctx.credentialStore),
+        autoCompactWindowFor(agentId, ctx.credentialStore),
       ),
     );
     releaseResidentOnPendingRewind(runner, ctx.sessionManager.get(capturedSessionId)?.agentResumeAt);

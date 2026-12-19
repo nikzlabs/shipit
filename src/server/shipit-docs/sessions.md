@@ -686,8 +686,9 @@ compacting would genuinely help, propose it with
   running, a merge holds the session, you are waiting for the user's answer, or
   you have background work in flight when your turn ends, the compaction waits
   for the next turn's end.
-- **It compacts only a context of 200,000 tokens or more**, measured when your
-  turn ends — the same minimum as every other compaction ShipIt starts by
+- **It compacts only a context at or above the user's minimum**, measured when
+  your turn ends — the setting `advanced.compactionMinContextTokens`, 200,000
+  tokens by default, the same minimum as every other compaction ShipIt starts by
   itself. Under that, nothing is compacted, the user sees no card, and your
   next turn starts with a notice that gives the size. A `--note` still gives you
   that turn. A compaction the user asked for (`--user-asked`) has no minimum,

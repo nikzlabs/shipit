@@ -8,7 +8,6 @@ import { modelIdentityFor } from "../../shared/catalogue/index.js";
 import { getAgentCapabilities } from "../../shared/agent-registry.js";
 import { GLOBAL_SETTINGS } from "../../shared/settings-catalogue/global-settings.js";
 import { doneSessionTest } from "../../shared/session-resolution.js";
-import { AUTOMATIC_COMPACTION_MIN_CONTEXT_TOKENS } from "../../shared/compaction-threshold.js";
 import type { CompactionCard, SessionInfo } from "../../shared/types.js";
 import type { SessionManager } from "../sessions.js";
 import type { AnchoredTurn, CacheTtl, UsageManager } from "../usage.js";
@@ -94,6 +93,8 @@ export function idleCompactionExclusion(agentId: AgentId): string | null {
 export interface IdleCompactionDeps {
   /** req 5 — `advanced.idleCompaction`, off by default. Read at the fire. */
   isEnabled: () => boolean;
+  /** req 6 — `advanced.compactionMinContextTokens`. */
+  getCompactionMinimum: () => number;
   defaultAgentId: AgentId;
   sessionManager: Pick<SessionManager, "get" | "listAll">;
   usageManager: Pick<UsageManager, "latestContextTokens" | "observedCacheTtl" | "anchoredTurnsSince">;
@@ -286,7 +287,7 @@ export class IdleCompaction {
     const context = this.deps.usageManager.latestContextTokens(
       sessionId, this.deps.chatHistoryManager.latestCompactionCard(sessionId),
     );
-    return context !== undefined && context >= AUTOMATIC_COMPACTION_MIN_CONTEXT_TOKENS;
+    return context !== undefined && context >= this.deps.getCompactionMinimum();
   }
 
   private blockedReason(
@@ -306,7 +307,9 @@ export class IdleCompaction {
     if (session.agentResumeAt) return "a rewind waits for the next turn";
     // Never on a cold cache: it would cost a full read and save nothing.
     if (Date.now() >= deadline.expires) return "the cache has expired";
-    if (!this.contextLargeEnough(sessionId)) return "the context is under 200K tokens (req 6)";
+    if (!this.contextLargeEnough(sessionId)) {
+      return `the context is under ${this.deps.getCompactionMinimum().toLocaleString("en-US")} tokens (req 6)`;
+    }
     if (this.accountMoved(session, agentId, deadline, runner)) return "a turn would run on another account, whose cache is cold";
     if (runner) {
       // The question hold is the one part this skips (req 12).

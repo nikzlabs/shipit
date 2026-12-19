@@ -893,7 +893,7 @@ describe("MessageInput", () => {
 
     afterEach(() => {
       usePrStore.setState({ resetEligibleBySession: {}, mergeContinueOptOutBySession: {} });
-      useSettingsStore.setState({ autoResetMergedBranch: true });
+      useSettingsStore.setState({ autoResetMergedBranch: true, compactionMinContextTokens: 200_000 });
       useSessionStore.setState({ sessionDetails: {}, pendingCompactAfterMerge: {}, turnUsage: {} });
       vi.unstubAllGlobals();
       localStorage.clear();
@@ -913,8 +913,17 @@ describe("MessageInput", () => {
       renderComposer();
       expect(screen.getByTestId("compact-context-control")).toBeInTheDocument();
       const hint = screen.getByTestId("compact-context-under-minimum");
-      expect(hint).toHaveTextContent("under 200K tokens, so no compaction runs");
+      expect(hint).toHaveTextContent("under 200,000 tokens, so no compaction runs");
       expect(hint).toHaveTextContent("/compact");
+    });
+
+    it("follows the user's minimum (docs/345-compaction-settings req 1)", () => {
+      usePrStore.setState({ resetEligibleBySession: { s1: true } });
+      useSettingsStore.setState({ compactionMinContextTokens: 500_000 });
+      lastContext(300_000);
+      renderComposer();
+      expect(screen.getByTestId("compact-context-under-minimum"))
+        .toHaveTextContent("under 500,000 tokens, so no compaction runs");
     });
 
     it("shows no hint at 200K tokens (req 18)", () => {

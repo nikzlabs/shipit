@@ -225,6 +225,8 @@ interface SettingsState {
   sessionStatusCard: boolean;
 
   autoResetMergedBranch: boolean;
+  /** docs/345-compaction-settings req 1. */
+  compactionMinContextTokens: number;
 
   enableSubAgents: boolean;
   /**
@@ -474,6 +476,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   autoFixCi: initial("advanced.autoFixCi"),
   sessionStatusCard: initial("advanced.sessionStatusCard"),
   autoResetMergedBranch: initial("advanced.autoResetMergedBranch"),
+  compactionMinContextTokens: initialNumber("advanced.compactionMinContextTokens"),
   enableSubAgents: initial("advanced.enableSubAgents"),
   failoverCutoffs: {},
   accountSelectionMode: {},

@@ -11,7 +11,6 @@ import {
 } from "./services/pre-turn-merge-recheck.js";
 import type { SessionRunnerInterface } from "./session-runner.js";
 import { getAgentCapabilities } from "../shared/agent-registry.js";
-import { AUTOMATIC_COMPACTION_MIN_CONTEXT_TOKENS } from "../shared/compaction-threshold.js";
 import { emitNoticePostTurn } from "./chat-card-persistence.js";
 import type { PersistedMessage } from "./chat-history.js";
 
@@ -34,6 +33,8 @@ export interface CompactBeforeTurnDeps extends ResetEligibleSignalDeps {
   markCompacted: (sessionId: string, anchor: string) => void;
   /** The context size after the last turn (`UsageManager.latestContextTokens`); undefined when unknown. */
   getContextTokens: (sessionId: string) => number | undefined;
+  /** `advanced.compactionMinContextTokens`, read at each turn. */
+  getCompactionMinimum: () => number;
 }
 
 export interface CompactBeforeTurnArgs {
@@ -61,10 +62,11 @@ export async function shouldCompactBeforeTurn(args: CompactBeforeTurnArgs): Prom
   // docs/295 req 15, also with the box ticked; an unknown size compacts. Not recorded against
   // the merge: nothing is spent.
   const context = deps.getContextTokens(sessionId);
-  if (context !== undefined && context < AUTOMATIC_COMPACTION_MIN_CONTEXT_TOKENS) {
+  const minimum = deps.getCompactionMinimum();
+  if (context !== undefined && context < minimum) {
     console.log(
       `[compact-before-turn] skipping for ${sessionId}: the context is ${context} tokens `
-      + `(minimum ${AUTOMATIC_COMPACTION_MIN_CONTEXT_TOKENS})`,
+      + `(minimum ${minimum})`,
     );
     return false;
   }

@@ -508,6 +508,8 @@ export interface AgentRunParams {
   codeMode?: boolean;
   /** Claude Code's auto memory; false turns it off, undefined leaves the CLI's default. */
   autoMemory?: boolean;
+  /** Claude Code's auto-compact window in tokens; undefined leaves the CLI's default. */
+  autoCompactWindow?: number;
 }
 
 export interface AgentMcpBridge {

@@ -36,6 +36,7 @@ const LARGE = 250_000;
 interface Setup {
   agentId?: AgentId;
   enabled?: () => boolean;
+  minimum?: number;
   container?: "running" | "none" | "standby" | "local";
   session?: Partial<SessionInfo>;
   /** The route a turn would take now; absent leaves the account check out. */
@@ -118,6 +119,7 @@ function setup(opts: Setup = {}) {
   const sessionManager = { get: (id: string) => sessions.get(id), listAll: () => [...sessions.values()] } as never;
   const deps: IdleCompactionDeps = {
     isEnabled: opts.enabled ?? (() => true),
+    getCompactionMinimum: () => opts.minimum ?? 200_000,
     defaultAgentId: "claude",
     sessionManager,
     usageManager: usage,
@@ -222,6 +224,16 @@ describe("arming the deadline (req 1, 6, 11)", () => {
     vi.advanceTimersByTime(2_000);
     expect(fire).toHaveBeenCalledWith(SESSION);
     expect(idle.isWaiting(SESSION)).toBe(false);
+  });
+
+  it("follows the user's minimum (docs/345-compaction-settings req 1)", () => {
+    const lower = setup({ minimum: 100_000 });
+    lower.turn({ context: 150_000 });
+    expect(lower.idle.isWaiting(SESSION)).toBe(true);
+
+    const higher = setup({ minimum: 500_000 });
+    higher.turn({ context: 300_000 });
+    expect(higher.idle.isWaiting(SESSION)).toBe(false);
   });
 
   it("arms nothing under 200K, or without any context reading (req 6)", () => {

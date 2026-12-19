@@ -5,7 +5,6 @@ import type { AgentId } from "../../shared/types.js";
 import { getAgentCapabilities } from "../../shared/agent-registry.js";
 import { GLOBAL_SETTINGS } from "../../shared/settings-catalogue/global-settings.js";
 import { settingPath } from "../../shared/settings-catalogue/tabs.js";
-import { AUTOMATIC_COMPACTION_MIN_CONTEXT_TOKENS } from "../../shared/compaction-threshold.js";
 import type { PendingCompaction, SessionManager } from "../sessions.js";
 import type { PersistedMessage } from "../chat-history.js";
 import type { SessionRunnerInterface, SessionRunnerRegistry } from "../session-runner.js";
@@ -43,13 +42,14 @@ export interface CompactionRequestDeps {
   defaultAgentId: AgentId;
   /** docs/324-agent-requested-compaction req 11 — `advanced.agentCompaction`, off by default. */
   isEnabled: () => boolean;
+  getCompactionMinimum: () => number;
 }
 
 export function recordCompactionRequest(
   deps: CompactionRequestDeps,
   sessionId: string,
   body: { instructions?: unknown; note?: unknown; userAsked?: unknown },
-): { requested: true; continues: boolean } {
+): { requested: true; continues: boolean; minimumTokens: number } {
   const instructions = optionalText(body.instructions, "instructions");
   const note = optionalText(body.note, "note");
   if (body.userAsked !== undefined && typeof body.userAsked !== "boolean") {
@@ -70,7 +70,7 @@ export function recordCompactionRequest(
     ...(note !== undefined ? { note } : {}),
     ...(body.userAsked === true ? { userAsked: true as const } : {}),
   });
-  return { requested: true, continues: note !== undefined };
+  return { requested: true, continues: note !== undefined, minimumTokens: deps.getCompactionMinimum() };
 }
 
 function optionalText(value: unknown, label: string): string | undefined {
@@ -101,6 +101,8 @@ export interface CompactionStepDeps {
   isEnabled: () => boolean;
   /** `UsageManager.latestContextTokens`, which by now has the requesting turn's row. */
   getContextTokens: (sessionId: string) => number | undefined;
+  /** req 12 — `advanced.compactionMinContextTokens`, read when the turn ends. */
+  getCompactionMinimum: () => number;
 }
 
 /**
@@ -163,8 +165,9 @@ export async function runRequestedCompaction(
   }
   // req 12, which a compaction the user asked for skips (req 13); an unknown size compacts.
   const context = request.userAsked ? undefined : deps.getContextTokens(sessionId);
-  if (context !== undefined && context < AUTOMATIC_COMPACTION_MIN_CONTEXT_TOKENS) {
-    skipUnderMinimum(deps, runner, request, context);
+  const minimum = deps.getCompactionMinimum();
+  if (context !== undefined && context < minimum) {
+    skipUnderMinimum(deps, runner, request, context, minimum);
     return;
   }
 
@@ -267,15 +270,16 @@ function skipUnderMinimum(
   runner: SessionRunnerInterface,
   request: PendingCompaction,
   context: number,
+  minimum: number,
 ): void {
   const { sessionId } = runner;
   console.log(
     `[agent-compaction] not compacting ${sessionId}: the context is ${context} tokens `
-    + `(minimum ${AUTOMATIC_COMPACTION_MIN_CONTEXT_TOKENS})`,
+    + `(minimum ${minimum})`,
   );
   parkNotice(deps, sessionId, `[System] ${fillPromptTokens(UNDER_MINIMUM, {
     TOKENS: context.toLocaleString("en-US"),
-    MINIMUM: AUTOMATIC_COMPACTION_MIN_CONTEXT_TOKENS.toLocaleString("en-US"),
+    MINIMUM: minimum.toLocaleString("en-US"),
   })}`);
   if (request.note === undefined) return;
   try {

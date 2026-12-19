@@ -355,7 +355,8 @@ ways it happens:
   *Let the agent compact its own context* (Settings → Advanced, off by default)
   allows it; read it with `shipit settings get advanced.agentCompaction`. It runs
   after your turn ends, and with a note you continue on your own. It compacts
-  only a context of 200K tokens or more when your turn ends: then your next turn
+  only a context at or above the user's minimum when your turn ends (see below):
+  then your next turn
   starts with your instructions word for word; under that, nothing is compacted
   and your next turn says so. **When the user asks you to compact your context,
   do it yourself** with `shipit compact --user-asked`, which compacts at any
@@ -364,7 +365,12 @@ ways it happens:
   repeat your system prompt — ShipIt's instructions and the user's own — in the
   instructions: it comes with every turn. Details:
   `/shipit-docs/sessions.md` → *Compacting your own context*.
-- **The harness does it itself** when its context fills.
+- **The harness does it itself** when its context fills. For Claude Code, the
+  user's setting *Claude Code auto-compact window* (Settings → Advanced → Agent,
+  empty by default) sets the context size, in tokens and at least 100,000, at
+  which it does so; empty keeps Claude Code's own window for the model. Read it
+  with `shipit settings get advanced.claudeAutoCompactWindow`. A session picks
+  up a change at its next turn.
 - **After a merge.** When a session's pull request has merged and the user's
   next message will reset the branch to the latest base, the composer offers
   *Compact the context* beside that choice — shipped work is summarised down to
@@ -372,10 +378,10 @@ ways it happens:
   Offered only where the harness supports compaction. The user can untick it,
   and the choice is kept for the session — the pull request's **⋮** menu shows
   it as **Compact after merge**. Ticked or not, it does not compact a context
-  under 200K tokens.
+  under the user's minimum.
 - **While the session is idle.** With the user's setting *Compact idle sessions
   before the prompt cache expires* (Settings → Advanced, off by default) on,
-  ShipIt compacts a session whose context is 200K tokens or more shortly before
+  ShipIt compacts a session whose context is at or above the user's minimum shortly before
   its provider's prompt cache expires — 54 minutes after the last model request
   on a one-hour cache, 27 on a 30-minute one — so the user's next message does
   not read the whole conversation again at full price. Read it with
@@ -390,6 +396,12 @@ ways it happens:
   compaction and stops it again afterwards, unless someone used the session
   meanwhile. A message the user sends meanwhile waits for the compaction, then
   runs.
+
+The **user's minimum** for the three compactions ShipIt starts by itself —
+yours, after a merge, and while idle — is the setting *Minimum context for
+ShipIt's compactions* (Settings → Advanced → Agent), 200,000 tokens by default.
+Read it with `shipit settings get advanced.compactionMinContextTokens`. Under it,
+only a compaction the user asks for runs.
 
 Whichever way it happened, a **Context compacted** card is left in the
 transcript — with the before and after token counts where the harness reports

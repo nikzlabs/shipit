@@ -1,6 +1,7 @@
 import { readSessionAccountMarker, readSessionResidentRoute } from "./session-credentials.js";
 import { codeModeFor } from "./code-mode.js";
 import { autoMemoryFor } from "./claude-memory.js";
+import { autoCompactWindowFor } from "./claude-compact-window.js";
 import { releaseQueuedTurn } from "./queue-drain.js";
 import type { GitManager } from "../shared/git.js";
 import type { SessionRunnerFactory } from "./session-runner.js";
@@ -492,6 +493,7 @@ export function createRunnerRegistry(
         ...(credentialStore ? { mcpSignInKey: () => mcpSignInKey(credentialStore) } : {}),
         codeModeFor: (agentId) => codeModeFor(agentId, credentialStore, sessionManager.get(runner.sessionId)),
         autoMemoryFor: (agentId) => autoMemoryFor(agentId, credentialStore),
+        autoCompactWindowFor: (agentId) => autoCompactWindowFor(agentId, credentialStore),
         sessionStatusContext: (sessionId) =>
           credentialStore
             ? sessionStatusTurnContext({ sessionManager, credentialStore }, sessionId)
@@ -530,6 +532,7 @@ export function createRunnerRegistry(
               markCompacted: (id, anchor) => sessionManager.setMergeContinueCompacted(id, anchor),
               getContextTokens: (id) =>
                 usageManager.latestContextTokens(id, chatHistoryManager.latestCompactionCard(id)),
+              getCompactionMinimum: () => credentialStore.getCompactionMinContextTokens(),
               ...(prStatusPoller
                 ? {
                     mergeRecheckDeps: {

@@ -1,9 +1,9 @@
 // docs/324-agent-requested-compaction — the agent compacts its own context after its turn.
-import { AUTOMATIC_COMPACTION_MIN_CONTEXT_TOKENS } from "../../shared/compaction-threshold.js";
+import { DEFAULT_COMPACTION_MIN_CONTEXT_TOKENS } from "../../shared/compaction-threshold.js";
 import { fail, parseFlags, success } from "./shim-common.js";
 import { formatError, REJECTED_HELP, type RunDeps } from "./shipit.js";
 
-const MINIMUM = AUTOMATIC_COMPACTION_MIN_CONTEXT_TOKENS.toLocaleString("en-US");
+const DEFAULT_MINIMUM = DEFAULT_COMPACTION_MIN_CONTEXT_TOKENS.toLocaleString("en-US");
 
 export const COMPACT_USAGE = `shipit compact [INSTRUCTIONS] [--note "TEXT"] [--user-asked] [--json]
 
@@ -16,9 +16,10 @@ With --note, ShipIt gives you a new turn after the compaction with the note,
 and you continue. Without one, the session waits for the user's next message.
 After a compaction, your next turn starts with your INSTRUCTIONS, word for word.
 
-ShipIt compacts only a context of ${MINIMUM} tokens or more, measured when this
-turn ends. Under that, nothing is compacted, your next turn says so, and a
---note still gives you that turn.
+ShipIt compacts only a context at or above the user's minimum, measured when
+this turn ends: the setting 'advanced.compactionMinContextTokens', ${DEFAULT_MINIMUM}
+tokens by default. Under that, nothing is compacted, your next turn says so, and
+a --note still gives you that turn.
 
 When the USER asks you to compact your context, run this command yourself with
 --user-asked; never tell them to type /compact. A compaction the user asked for
@@ -33,6 +34,14 @@ automatic compaction is not affected.
 The command needs the user's setting 'advanced.agentCompaction', which is off
 by default; while it is off, the command is refused. Read it with
 'shipit settings get advanced.agentCompaction'. See /shipit-docs/sessions.md.`;
+
+// An orchestrator older than the setting answers without it.
+function minimumOf(body: unknown): string {
+  const value = (body as { minimumTokens?: unknown } | null)?.minimumTokens;
+  return typeof value === "number"
+    ? value.toLocaleString("en-US")
+    : `the user's setting 'advanced.compactionMinContextTokens' (${DEFAULT_MINIMUM} by default)`;
+}
 
 export async function handleCompact(args: string[], deps: RunDeps): Promise<void> {
   if (args.includes("--help") || args.includes("-h")) {
@@ -83,7 +92,7 @@ export async function handleCompact(args: string[], deps: RunDeps): Promise<void
       "when:    after this turn ends. Nothing is compacted while you are still working.",
       userAsked
         ? "minimum: none — the user asked for this compaction."
-        : `minimum: ${MINIMUM} tokens of context when this turn ends. Under that, nothing is compacted.`,
+        : `minimum: ${minimumOf(res.body)} tokens of context when this turn ends. Under that, nothing is compacted.`,
       `then:    ${then}`,
       "now:     finish this piece of work and end your turn. Say in your reply that you asked for a compaction and why.",
     ].join("\n"),

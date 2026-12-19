@@ -335,7 +335,8 @@ merge, a message from another session — has no tick to read, so the setting
 decides and it resets and compacts — unless the session's compaction choice is
 off, which holds for these turns too.
 
-No continuation compacts a context under 200,000 tokens — not even one sent
+No continuation compacts a context under the user's minimum — the setting
+`advanced.compactionMinContextTokens`, 200,000 tokens by default — not even one sent
 with **Compact the context** ticked. The box is still shown, with a hint under
 it that says so, and the branch is still reset; only the compaction is left
 out. Under that size, the context is compacted only when the user asks for it:

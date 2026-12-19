@@ -303,6 +303,46 @@ describe("every generated row has a control", () => {
   });
 });
 
+/** A number row saves on its own button, with the declared range checked first. */
+describe("a number row", () => {
+  const MIN = "advanced.compactionMinContextTokens";
+  const WINDOW = "advanced.claudeAutoCompactWindow";
+
+  it("shows the stored value and stores a new one under its wire field", async () => {
+    render(<DeclaredSettings tab="advanced" />);
+    const box = screen.getByRole("spinbutton", { name: findSetting(MIN)!.label });
+    expect(box).toHaveValue(200_000);
+    fireEvent.change(box, { target: { value: "150000" } });
+    await userEvent.click(screen.getByRole("button", { name: `Save ${findSetting(MIN)!.label}` }));
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, { method: string; body: string }];
+    expect(url).toBe("/api/settings");
+    expect(init.method).toBe("PUT");
+    expect(JSON.parse(init.body)).toEqual({ compactionMinContextTokens: 150_000 });
+    expect(settingValue(MIN)).toBe(150_000);
+  });
+
+  it("refuses a value outside the declared range, and an empty box clears a nullable one", async () => {
+    render(<DeclaredSettings tab="advanced" />);
+    const label = findSetting(WINDOW)!.label;
+    const box = screen.getByRole("spinbutton", { name: label });
+    const save = screen.getByRole("button", { name: `Save ${label}` });
+    expect(box).toHaveValue(null);
+
+    fireEvent.change(box, { target: { value: "50000" } });
+    expect(save).toBeDisabled();
+    expect(screen.getByText(/at least 100000 tokens/)).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    fireEvent.change(box, { target: { value: "600000" } });
+    await userEvent.click(save);
+    fireEvent.change(box, { target: { value: "" } });
+    await userEvent.click(save);
+    const bodies = fetchMock.mock.calls.map((call) => JSON.parse((call[1] as { body: string }).body) as unknown);
+    expect(bodies).toEqual([{ claudeAutoCompactWindow: 600_000 }, { claudeAutoCompactWindow: null }]);
+  });
+});
+
 /**
  * The Save a draft-holding row needs is the RENDERER's, and no tab file places
  * one (req 1). Rendering the block ALONE is what says so: there is no tab file
