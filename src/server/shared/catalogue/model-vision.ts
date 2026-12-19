@@ -48,7 +48,8 @@ export const MODEL_VISION: Record<CanonicalModelKey, VisionSupport> = {
   "gemini-4-neon": "yes",
   "gemini-4-carbon": "yes",
   "gemini-4-hydrogen": "yes",
-  "gemini-4-argon": "yes",
+  // Image input on its model page, 2026-12-19; not measured through a harness.
+  "gemini-helium": "yes",
 
   "grok-4.6": "yes",
   "grok-4.5": "yes",

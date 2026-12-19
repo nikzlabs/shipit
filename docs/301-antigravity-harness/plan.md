@@ -186,6 +186,16 @@ how it is handled:
 [the docs/272 run](../272-harness-conversion-verification/runs/2026-12-01-antigravity-1.5.16.md).
 The sections below keep the version each fact was measured on.
 
+## Pin 1.6.1 (2026-12-19)
+
+Raised from 1.5.16 to the newest release, one day old. The user waived the 7-day
+rule for it. Nothing ShipIt reads changed:
+[the docs/272 run](../272-harness-conversion-verification/runs/2026-12-19-antigravity-1.6.1.md).
+One behaviour did change (1.5.20): a `--conversation` id the CLI does not have now
+fails the turn (`conversation "<id>" not found`, exit 1) instead of starting a new
+conversation. ShipIt shows that error. That matches its rule for Claude, which keeps
+a conversation it cannot resume rather than start a new one.
+
 ## How the instructions reach the model (2026-12-01)
 
 Goal: all of ShipIt's prompt, the user's rules and the repository's instructions
