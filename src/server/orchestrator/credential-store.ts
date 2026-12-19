@@ -916,6 +916,10 @@ export class CredentialStore {
     return this.getDeclaredSetting("advanced.idleCompaction");
   }
 
+  getCompactionMinContextTokens(): number {
+    return this.getDeclaredSetting("advanced.compactionMinContextTokens");
+  }
+
   getRetryTransientProviderErrors(): boolean {
     return this.getDeclaredSetting("advanced.retryTransientProviderErrors");
   }

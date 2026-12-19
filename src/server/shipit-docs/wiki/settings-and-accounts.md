@@ -69,7 +69,7 @@ not "Services" — that is only its internal id.
 | **Keyboard** | Rebind shortcuts |
 | **Voice** | Dictation and spoken voice notes — providers, keys, language, voice, speed, delivery |
 | **Network** | The workspace default for outbound network access, and the host allowlist |
-| **Advanced** | Updates and release channel, live steering, Claude Code memory, Code Mode per harness, PR automations — auto-create-PR, auto-fix CI, auto-resolve conflicts, reset after a merge — multi-agent sessions, letting the agent compact its own context, compacting idle sessions before the prompt cache expires, compacted turns, notifications, GPU access, the memory budget, and a full reset |
+| **Advanced** | Updates and release channel, live steering, Claude Code memory, Code Mode per harness, PR automations — auto-create-PR, auto-fix CI, auto-resolve conflicts, reset after a merge — multi-agent sessions, letting the agent compact its own context, compacting idle sessions before the prompt cache expires, the minimum context for ShipIt's compactions, Claude Code's auto-compact window, compacted turns, notifications, GPU access, the memory budget, and a full reset |
 
 Several of those are covered in depth elsewhere: Skills and MCP servers in
 `/shipit-docs/skills.md` and `/shipit-docs/plugins.md`, Voice in
@@ -203,6 +203,26 @@ and turning the switch back on brings them back. Other harnesses are not
 affected. A running session picks up the change at its next turn; a spawn reads
 it when it starts. Read it with `shipit settings get advanced.claudeMemory` and
 propose a change with `shipit settings propose`.
+
+### Compaction sizes
+
+Two number fields under **Settings → Advanced → Agent**, each saved with its own
+Save button:
+
+- **Minimum context for ShipIt's compactions** (200,000 tokens by default):
+  ShipIt compacts by itself — after a merge, at the agent's request, and when a
+  session is idle — only a context at least this large. The user's own
+  `/compact`, and a compaction they ask the agent for, run at any size. Key:
+  `advanced.compactionMinContextTokens`.
+- **Claude Code auto-compact window** (empty by default): the context size at
+  which Claude Code compacts the conversation by itself, at least 100,000 tokens.
+  Empty keeps Claude Code's own window for the model; when the model's context
+  window is smaller than the value, Claude Code uses that. It applies to a
+  session's own turns, from the next turn. Other harnesses are not affected.
+  Key: `advanced.claudeAutoCompactWindow`.
+
+Read either with `shipit settings get` and propose a change with
+`shipit settings propose`.
 
 ### Code Mode
 

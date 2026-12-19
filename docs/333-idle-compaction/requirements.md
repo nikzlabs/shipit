@@ -100,8 +100,9 @@ a hazard a ShipIt design must also answer.
 5. Idle compaction is off by default. One global setting in Settings →
    Advanced turns it on.
 
-6. An idle compaction runs only when the agent's context is 200K tokens or
-   more.
+6. An idle compaction runs only when the agent's context is at least the
+   minimum of docs/345-compaction-settings req 1 (a setting, 200K tokens by
+   default).
 
 7. A done session (docs/316) gets no idle compaction.
 
@@ -272,3 +273,8 @@ None.
   each such session after an update) or "keep the exception" with that
   container-start cost as its reason. The user chose to remove the
   exception. Requirement 13 changed.
+
+- 2026-12-19 — The user: "Currently, we don't auto-compact below 200,000 tokens.
+  Please make it a setting instead, with the same default value." An instruction,
+  recorded here as its receipt. Requirement 6 now names the setting of
+  docs/345-compaction-settings req 1, 200,000 tokens by default.

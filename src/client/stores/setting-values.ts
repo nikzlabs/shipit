@@ -47,11 +47,9 @@ const WRITABLE_STORES: ReadonlySet<string> = new Set([
 /**
  * The value kinds the control table has a control for, except `text`, whose
  * control is chosen by the store rather than by the kind — see {@link hasControl}.
- * `number` is absent because the one generated tab that has one gives it a
- * component (P4).
  */
 const GENERATED_KINDS: ReadonlySet<SettingValueKind> = new Set<SettingValueKind>([
-  "bool", "enum", "gitIdentity",
+  "bool", "enum", "gitIdentity", "number",
 ]);
 
 /**

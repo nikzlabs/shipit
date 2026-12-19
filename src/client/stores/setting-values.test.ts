@@ -137,6 +137,8 @@ describe("the record covers the settings the converted tabs generate", () => {
       "advanced.enableSubAgents",
       "advanced.agentCompaction",
       "advanced.idleCompaction",
+      "advanced.compactionMinContextTokens",
+      "advanced.claudeAutoCompactWindow",
       "advanced.retryTransientProviderErrors",
       "advanced.claudeMemory",
       "advanced.liveSteering",

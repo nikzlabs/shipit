@@ -18,6 +18,7 @@ import { resolveHarnessOnboarding, listAgents, getGlobalSettings } from "./setti
 import { getGitHubStatus } from "./github.js";
 import { listRepos } from "./repos.js";
 import { sessionCredentialsRoot } from "../session-credentials.js";
+import { DEFAULT_COMPACTION_MIN_CONTEXT_TOKENS } from "../../shared/compaction-threshold.js";
 
 export function getUsageStats(usageManager: UsageManager) {
   return usageManager.getStats();
@@ -88,6 +89,8 @@ export async function getBootstrapData(deps: {
         enableSubAgents: true,
         agentCompaction: false,
         idleCompaction: false,
+        compactionMinContextTokens: DEFAULT_COMPACTION_MIN_CONTEXT_TOKENS,
+        claudeAutoCompactWindow: null,
         retryTransientProviderErrors: false,
         sessionStatusCard: false,
         sessionGpu: false,

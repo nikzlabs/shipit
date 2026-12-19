@@ -6,7 +6,6 @@ import {
   contextUnderCompactionMinimum,
   useSessionStore,
 } from "../../stores/session-store.js";
-import { AUTOMATIC_COMPACTION_MIN_CONTEXT_TOKENS } from "../../../server/shared/compaction-threshold.js";
 import { useUiStore } from "../../stores/ui-store.js";
 import { useIsMobile } from "../../hooks/useMediaQuery.js";
 import { useNarrowContainer } from "../../hooks/useNarrowContainer.js";
@@ -349,7 +348,10 @@ export function MessageInput({
   const compactionSpent = usePrStore((s) => (sessionId ? s.compactionSpentBySession[sessionId] ?? false : false));
   const showCompactControl = showResetControl && agentSupportsCompaction && !compactionSpent;
   // docs/295 req 18 — still offered under the minimum, with a hint that it compacts nothing.
-  const compactUnderMinimum = useSessionStore((s) => (sessionId ? contextUnderCompactionMinimum(s, sessionId) : false));
+  const compactionMinimum = useSettingsStore((s) => s.compactionMinContextTokens);
+  const compactUnderMinimum = useSessionStore((s) => (
+    sessionId ? contextUnderCompactionMinimum(s, sessionId, compactionMinimum) : false
+  ));
 
   /**
    * The reset control's tick state, and why it is not component state.
@@ -1010,7 +1012,7 @@ export function MessageInput({
                         data-testid="compact-context-under-minimum"
                         className="block text-[11px] text-(--color-text-tertiary) mt-0.5"
                       >
-                        The context is under {AUTOMATIC_COMPACTION_MIN_CONTEXT_TOKENS / 1000}K tokens, so no compaction runs.
+                        The context is under {compactionMinimum.toLocaleString("en-US")} tokens, so no compaction runs.
                         Send <code className="font-mono">/compact</code> to compact it anyway.
                       </span>
                     )}

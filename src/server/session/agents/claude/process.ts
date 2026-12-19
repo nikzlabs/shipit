@@ -17,6 +17,11 @@ function applyAutoMemory(env: Record<string, string>, autoMemory: boolean | unde
   if (autoMemory === false) env.CLAUDE_CODE_DISABLE_AUTO_MEMORY = "1";
 }
 
+// Undefined leaves the inherited environment alone, as above.
+function applyAutoCompactWindow(env: Record<string, string>, window: number | undefined): void {
+  if (window !== undefined) env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = String(window);
+}
+
 // Environment credentials override disk login; unscoped routes still need them.
 export function scrubEnvAuthForScopedHome(env: Record<string, string>, scopedHome: string | undefined): void {
   if (!scopedHome) return;
@@ -107,6 +112,7 @@ export interface ClaudeRunOptions {
   permissionPromptTool?: string;
   toolsOff?: boolean;
   autoMemory?: boolean;
+  autoCompactWindow?: number;
 }
 
 /**
@@ -291,6 +297,7 @@ export class ClaudeProcess extends EventEmitter {
       delete spawnEnv.SHIPIT_GUARD_DESTRUCTIVE_GIT;
     }
     applyAutoMemory(spawnEnv, opts.autoMemory);
+    applyAutoCompactWindow(spawnEnv, opts.autoCompactWindow);
 
     try {
       this.proc = spawn("claude", args, {
@@ -558,6 +565,7 @@ export class StreamingClaudeProcess extends EventEmitter {
       delete spawnEnv.SHIPIT_GUARD_DESTRUCTIVE_GIT;
     }
     applyAutoMemory(spawnEnv, opts.autoMemory);
+    applyAutoCompactWindow(spawnEnv, opts.autoCompactWindow);
 
     console.log("[streaming-claude] spawning:", "claude", args.slice(0, 8).join(" "), "| cwd:", cwd);
 

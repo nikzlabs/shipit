@@ -8,7 +8,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { DeclaredSettings, controlFor } from "./DeclaredSettings.js";
 import { CONTROLS } from "./declared-controls.js";
@@ -300,6 +300,55 @@ describe("every generated row has a control", () => {
         `${declaration.key} is a generated row with no control to edit it`,
       ).toBeTruthy();
     }
+  });
+});
+
+/** A number row saves on its own button, with the declared range checked first. */
+describe("a number row", () => {
+  const MIN = "advanced.compactionMinContextTokens";
+  const WINDOW = "advanced.claudeAutoCompactWindow";
+
+  it("shows the stored value and stores a new one under its wire field", async () => {
+    render(<DeclaredSettings tab="advanced" />);
+    const box = screen.getByRole("spinbutton", { name: findSetting(MIN)!.label });
+    expect(box).toHaveValue(200_000);
+    fireEvent.change(box, { target: { value: "150000" } });
+    await userEvent.click(screen.getByRole("button", { name: `Save ${findSetting(MIN)!.label}` }));
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, { method: string; body: string }];
+    expect(url).toBe("/api/settings");
+    expect(init.method).toBe("PUT");
+    expect(JSON.parse(init.body)).toEqual({ compactionMinContextTokens: 150_000 });
+    expect(settingValue(MIN)).toBe(150_000);
+  });
+
+  it("says so when the stored value changes during an edit", () => {
+    render(<DeclaredSettings tab="advanced" />);
+    fireEvent.change(screen.getByRole("spinbutton", { name: findSetting(MIN)!.label }), { target: { value: "150000" } });
+    expect(screen.queryByTestId(`setting-changed-elsewhere-${MIN}`)).toBeNull();
+    act(() => { useSettingsStore.getState().setSettingValue(MIN, 300_000); });
+    expect(screen.getByTestId(`setting-changed-elsewhere-${MIN}`)).toBeInTheDocument();
+    expect(screen.getByRole("spinbutton", { name: findSetting(MIN)!.label })).toHaveValue(150_000);
+  });
+
+  it("refuses a value outside the declared range, and an empty box clears a nullable one", async () => {
+    render(<DeclaredSettings tab="advanced" />);
+    const label = findSetting(WINDOW)!.label;
+    const box = screen.getByRole("spinbutton", { name: label });
+    const save = screen.getByRole("button", { name: `Save ${label}` });
+    expect(box).toHaveValue(null);
+
+    fireEvent.change(box, { target: { value: "50000" } });
+    expect(save).toBeDisabled();
+    expect(screen.getByText(/at least 100000 tokens/)).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    fireEvent.change(box, { target: { value: "600000" } });
+    await userEvent.click(save);
+    fireEvent.change(box, { target: { value: "" } });
+    await userEvent.click(save);
+    const bodies = fetchMock.mock.calls.map((call) => JSON.parse((call[1] as { body: string }).body) as unknown);
+    expect(bodies).toEqual([{ claudeAutoCompactWindow: 600_000 }, { claudeAutoCompactWindow: null }]);
   });
 });
 

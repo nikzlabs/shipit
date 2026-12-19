@@ -59,8 +59,9 @@ instructions (in addition to the harness-native compaction)."
 11. The feature is behind a setting, off by default. While the setting is off,
     the agent cannot compact its own context with the command.
 
-12. The compaction runs only when the agent's context is 200,000 tokens or
-    more, the same minimum as docs/295-compact-context-on-merge req 15 and
+12. The compaction runs only when the agent's context is at least the minimum
+    of docs/345-compaction-settings req 1 (a setting, 200,000 tokens by
+    default), the same minimum as docs/295-compact-context-on-merge req 15 and
     docs/333-idle-compaction req 6. Under that size the command compacts
     nothing: only a compaction that the user asks for compacts a smaller
     context — a `/compact` that the user sends, or a compaction that the user
@@ -132,3 +133,8 @@ None.
 - 2026-10-30 — The user: "also agents think they need to add my instructions to
   the compact message, whereas they are injected as system prompt". An
   instruction, recorded here as its receipt. Requirement 14 added.
+
+- 2026-12-19 — The user: "Currently, we don't auto-compact below 200,000 tokens.
+  Please make it a setting instead, with the same default value." An instruction,
+  recorded here as its receipt. Requirement 12 now names the setting of
+  docs/345-compaction-settings req 1, 200,000 tokens by default.

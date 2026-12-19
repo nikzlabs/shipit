@@ -42,6 +42,7 @@ function setup(
     agentSessionId?: string;
     compact?: boolean;
     claudeMemory?: boolean;
+    claudeCompactWindow?: number | null;
     codeMode?: boolean;
     mcpOAuth?: Record<string, OAuthTokens>;
   } = {},
@@ -61,6 +62,7 @@ function setup(
       getSessionStatusCard: () => opts.sessionStatusCard === true,
       getDeclaredSetting: (key: string) => {
         if (key === "advanced.claudeMemory") return opts.claudeMemory ?? true;
+        if (key === "advanced.claudeAutoCompactWindow") return opts.claudeCompactWindow ?? null;
         return key === "advanced.codeMode.claude" ? opts.codeMode ?? false : undefined;
       },
     },
@@ -171,6 +173,14 @@ describe("buildAgentRunParams — Claude Code memory", () => {
   it("turns memory off for a Claude spawn only while the setting is off", async () => {
     expect((await setup(makeSession(), undefined, undefined, { claudeMemory: false }).run()).autoMemory).toBe(false);
     expect("autoMemory" in (await setup(makeSession()).run())).toBe(false);
+  });
+});
+
+describe("buildAgentRunParams — Claude Code auto-compact window (docs/345-compaction-settings req 2)", () => {
+  it("carries the window only while the setting holds one", async () => {
+    const run = await setup(makeSession(), undefined, undefined, { claudeCompactWindow: 600_000 }).run();
+    expect(run.autoCompactWindow).toBe(600_000);
+    expect("autoCompactWindow" in (await setup(makeSession()).run())).toBe(false);
   });
 });
 

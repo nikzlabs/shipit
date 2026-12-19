@@ -83,11 +83,12 @@ later turn, and the agent reads them as live work in progress.
     merge, a message from another session — stays under requirement 13.
 
 15. A continuation does not compact when the agent's context is smaller than
-    200,000 tokens. This applies when the control of requirements 1 to 3 is
+    the minimum of docs/345-compaction-settings req 1 (a setting, 200,000 tokens
+    by default). This applies when the control of requirements 1 to 3 is
     ticked, and to a continuation that has no checkbox (requirement 13). Its
     branch is still reset. The control is still offered whatever the size of
     the context (requirement 3). Under that size, only a `/compact` that the
-    user sends compacts the context. The 200,000 tokens are the same minimum as
+    user sends compacts the context. The minimum is the same as
     docs/333-idle-compaction req 6 and docs/324-agent-requested-compaction
     req 12.
 
@@ -101,7 +102,7 @@ later turn, and the agent reads them as live work in progress.
 
 18. When the context is smaller than the minimum of requirement 15, the
     composer shows a short hint by the compaction control. The hint says that
-    the context is under 200,000 tokens, so no compaction runs, and that a
+    the context is under the minimum, giving its size, so no compaction runs, and that a
     `/compact` that the user sends still compacts. The control itself is still
     offered (requirement 3).
 
@@ -202,3 +203,8 @@ None.
   is under the minimum, that says no compaction runs and that `/compact`
   still compacts. An instruction, not an answer to an open question; recorded
   here as its receipt. Requirement 18 added.
+
+- 2026-12-19 — The user: "Currently, we don't auto-compact below 200,000 tokens.
+  Please make it a setting instead, with the same default value." An instruction,
+  recorded here as its receipt. Requirement 15 (and the hint of 18) now names the setting of
+  docs/345-compaction-settings req 1, 200,000 tokens by default.

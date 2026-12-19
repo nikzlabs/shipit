@@ -14,7 +14,7 @@
  * disagree.
  */
 
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type {
   SettingKey,
   SettingValueKind,
@@ -29,6 +29,7 @@ import {
 } from "./declared.js";
 import { settingOf, settingOptions } from "./setting-copy.js";
 import { inputClass } from "./shared.js";
+import { Button } from "../ui/button.js";
 
 function GeneratedToggle({ settingKey }: { settingKey: SettingKey }) {
   const { value, set } = useSetting(settingKey);
@@ -168,6 +169,66 @@ function GeneratedGitIdentity({ settingKey }: { settingKey: SettingKey }) {
   );
 }
 
+/** Empty is null for a nullable setting; anything else is handed to `validate()` as typed. */
+function parseNumber(text: string): number | null {
+  return text.trim() === "" ? null : Number(text);
+}
+
+/**
+ * A number with its own Save, as the memory budget has, rather than the tab's:
+ * the Advanced tab is long, and a Save at its foot is far from the box it saves.
+ */
+function GeneratedNumber({ settingKey }: { settingKey: SettingKey }) {
+  const { value, set } = useSetting(settingKey);
+  const declaration = settingOf(settingKey);
+  const stored = typeof value === "number" ? String(value) : "";
+  // `seed` is the stored value the edit began from, so a value saved elsewhere meanwhile shows.
+  const [draft, setDraft] = useState<{ text: string; seed: string } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const text = draft?.text ?? stored;
+  const check = declaration.type.validate(parseNumber(text), declaration.label);
+  const unit = declaration.type.shape.unit;
+
+  const save = async () => {
+    setSaving(true);
+    const landed = await set(parseNumber(text));
+    setSaving(false);
+    if (landed) setDraft(null);
+  };
+
+  return (
+    <div className="space-y-2">
+      <SettingCopy settingKey={settingKey} />
+      {draft !== null && draft.seed !== stored && <ChangedElsewhere settingKey={settingKey} />}
+      <div className="flex items-center gap-3">
+        <input
+          id={`setting-${settingKey}`}
+          type="number"
+          inputMode="numeric"
+          aria-label={declaration.label}
+          placeholder={declaration.type.shape.nullable ? "Default" : undefined}
+          value={text}
+          disabled={saving}
+          onChange={(e) => { setDraft({ text: e.target.value, seed: draft?.seed ?? stored }); }}
+          className="w-40 rounded-md border border-(--color-border-secondary) bg-(--color-bg-tertiary) px-3 py-2 text-sm text-(--color-text-primary) focus:border-(--color-border-focus) focus:outline-none"
+        />
+        {typeof unit === "string" && <span className="text-sm text-(--color-text-secondary)">{unit}</span>}
+        <Button
+          variant="primary"
+          size="md"
+          disabled={saving || draft === null || !check.ok}
+          aria-label={`Save ${declaration.label}`}
+          onClick={() => { void save(); }}
+          className="rounded-md"
+        >
+          {saving ? "Saving…" : "Save"}
+        </Button>
+      </div>
+      {!check.ok && <Refusal message={check.message} />}
+    </div>
+  );
+}
+
 interface Control {
   render: (key: SettingKey) => ReactNode;
   /**
@@ -180,6 +241,7 @@ interface Control {
 export const CONTROLS: Partial<Record<SettingValueKind, Control>> = {
   bool: { render: (key) => <GeneratedToggle settingKey={key} /> },
   enum: { render: (key) => <GeneratedEnum settingKey={key} /> },
+  number: { render: (key) => <GeneratedNumber settingKey={key} /> },
   text: { render: (key) => <GeneratedTextarea settingKey={key} />, commitsOnButton: true },
   gitIdentity: {
     render: (key) => <GeneratedGitIdentity settingKey={key} />,

@@ -656,6 +656,8 @@ export interface SystemTurnDeps {
   codeModeFor?: (agentId: AgentId) => boolean | undefined;
   /** The Claude Code memory value a resident must have been spawned with. */
   autoMemoryFor?: (agentId: AgentId) => boolean | undefined;
+  /** docs/345-compaction-settings req 2 — the Claude Code window a resident must have been spawned with. */
+  autoCompactWindowFor?: (agentId: AgentId) => number | undefined;
   /**
    * docs/303 req 35 — the stored card, rendered for the turn's prompt, or "" when the
    * setting is off or no card is stored. The gate and the read live in the wiring, so a

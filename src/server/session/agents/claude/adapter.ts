@@ -520,6 +520,7 @@ export class ClaudeAdapter
       permissionPromptTool: this._permissionPromptTool,
       toolsOff: params.toolsOff,
       autoMemory: params.autoMemory,
+      autoCompactWindow: params.autoCompactWindow,
     });
   }
 

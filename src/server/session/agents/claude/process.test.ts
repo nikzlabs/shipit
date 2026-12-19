@@ -714,6 +714,24 @@ describe("ClaudeProcess", () => {
       }
     });
 
+    it("sets CLAUDE_CODE_AUTO_COMPACT_WINDOW from the setting, in both spawn modes", () => {
+      const envOf = (i: number) => (mockChildSpawn.mock.calls[i][2] as { env: Record<string, string> }).env;
+      const prev = process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW;
+      delete process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW;
+      try {
+        mockChildSpawn.mockImplementation(() => createMockChildProcess() as any);
+        new ClaudeProcess().run({ prompt: "test", autoCompactWindow: 600_000 });
+        new StreamingClaudeProcess().run({ prompt: "test", autoCompactWindow: 600_000 });
+        new ClaudeProcess().run({ prompt: "test" });
+        expect(envOf(0).CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe("600000");
+        expect(envOf(1).CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe("600000");
+        expect(envOf(2).CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBeUndefined();
+      } finally {
+        if (prev === undefined) delete process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW;
+        else process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = prev;
+      }
+    });
+
     it("planning#267 — sets SHIPIT_GUARD_DESTRUCTIVE_GIT=1 when guardDestructiveGit is true", () => {
       const mockProc = createMockChildProcess();
       mockChildSpawn.mockReturnValue(mockProc as any);

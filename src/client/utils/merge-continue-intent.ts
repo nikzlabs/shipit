@@ -112,7 +112,8 @@ export function compactRunsBeforeTurn(sessionId: string | undefined, text: strin
   const supportsCompaction =
     ui.agentList.find((a) => a.id === ui.activeAgentId)?.supportsCompaction ?? false;
   if (!supportsCompaction) return false;
-  if (contextUnderCompactionMinimum(useSessionStore.getState(), sessionId)) return false;
+  const minimum = useSettingsStore.getState().compactionMinContextTokens;
+  if (contextUnderCompactionMinimum(useSessionStore.getState(), sessionId, minimum)) return false;
   return compactAfterMergeEnabled(useSessionStore.getState(), sessionId);
 }
 

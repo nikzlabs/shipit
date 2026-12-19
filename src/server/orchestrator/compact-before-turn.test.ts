@@ -70,6 +70,7 @@ function ask(over: {
   unsettled?: boolean;
   marked?: string[];
   context?: number;
+  minimum?: number;
 } = {}): Promise<boolean> {
   const unsettled = over.unsettled === true;
   const sessionRef = {
@@ -99,6 +100,7 @@ function ask(over: {
       getAutoResetMergedBranch: () => over.setting ?? true,
       markCompacted: (_id: string, anchor: string) => { over.marked?.push(anchor); },
       getContextTokens: () => over.context,
+      getCompactionMinimum: () => over.minimum ?? 200_000,
       mergeRecheckDeps: {
         verifyPrState: () => {
           if (unsettled) sessionRef.value = makeSession();
@@ -172,6 +174,11 @@ describe("shouldCompactBeforeTurn", () => {
     expect(await ask({ intent: undefined, context: 199_999, marked })).toBe(false);
     // Nothing was compacted, so a later message of the same merge can still compact.
     expect(marked).toEqual([]);
+  });
+
+  it("follows the user's minimum (docs/345-compaction-settings req 1)", async () => {
+    expect(await ask({ intent: true, context: 150_000, minimum: 100_000 })).toBe(true);
+    expect(await ask({ intent: true, context: 300_000, minimum: 500_000 })).toBe(false);
   });
 
   it("says yes at 200K tokens, or when the size is not known", async () => {

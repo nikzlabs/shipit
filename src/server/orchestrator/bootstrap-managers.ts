@@ -724,6 +724,7 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
       chatHistoryManager,
       isEnabled: () => credentialStore.getAgentCompaction(),
       getContextTokens: (id) => usageManager.latestContextTokens(id, chatHistoryManager.latestCompactionCard(id)),
+      getCompactionMinimum: () => credentialStore.getCompactionMinContextTokens(),
     }, turn);
   };
 
@@ -803,6 +804,7 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
 
   const idleCompaction = new IdleCompaction({
     isEnabled: () => credentialStore.getIdleCompaction(),
+    getCompactionMinimum: () => credentialStore.getCompactionMinContextTokens(),
     defaultAgentId,
     sessionManager,
     usageManager,
