@@ -182,9 +182,10 @@ function GeneratedNumber({ settingKey }: { settingKey: SettingKey }) {
   const { value, set } = useSetting(settingKey);
   const declaration = settingOf(settingKey);
   const stored = typeof value === "number" ? String(value) : "";
-  const [draft, setDraft] = useState<string | null>(null);
+  // `seed` is the stored value the edit began from, so a value saved elsewhere meanwhile shows.
+  const [draft, setDraft] = useState<{ text: string; seed: string } | null>(null);
   const [saving, setSaving] = useState(false);
-  const text = draft ?? stored;
+  const text = draft?.text ?? stored;
   const check = declaration.type.validate(parseNumber(text), declaration.label);
   const unit = declaration.type.shape.unit;
 
@@ -198,6 +199,7 @@ function GeneratedNumber({ settingKey }: { settingKey: SettingKey }) {
   return (
     <div className="space-y-2">
       <SettingCopy settingKey={settingKey} />
+      {draft !== null && draft.seed !== stored && <ChangedElsewhere settingKey={settingKey} />}
       <div className="flex items-center gap-3">
         <input
           id={`setting-${settingKey}`}
@@ -206,7 +208,8 @@ function GeneratedNumber({ settingKey }: { settingKey: SettingKey }) {
           aria-label={declaration.label}
           placeholder={declaration.type.shape.nullable ? "Default" : undefined}
           value={text}
-          onChange={(e) => { setDraft(e.target.value); }}
+          disabled={saving}
+          onChange={(e) => { setDraft({ text: e.target.value, seed: draft?.seed ?? stored }); }}
           className="w-40 rounded-md border border-(--color-border-secondary) bg-(--color-bg-tertiary) px-3 py-2 text-sm text-(--color-text-primary) focus:border-(--color-border-focus) focus:outline-none"
         />
         {typeof unit === "string" && <span className="text-sm text-(--color-text-secondary)">{unit}</span>}

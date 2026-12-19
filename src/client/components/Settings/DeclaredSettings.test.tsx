@@ -8,7 +8,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { DeclaredSettings, controlFor } from "./DeclaredSettings.js";
 import { CONTROLS } from "./declared-controls.js";
@@ -320,6 +320,15 @@ describe("a number row", () => {
     expect(init.method).toBe("PUT");
     expect(JSON.parse(init.body)).toEqual({ compactionMinContextTokens: 150_000 });
     expect(settingValue(MIN)).toBe(150_000);
+  });
+
+  it("says so when the stored value changes during an edit", () => {
+    render(<DeclaredSettings tab="advanced" />);
+    fireEvent.change(screen.getByRole("spinbutton", { name: findSetting(MIN)!.label }), { target: { value: "150000" } });
+    expect(screen.queryByTestId(`setting-changed-elsewhere-${MIN}`)).toBeNull();
+    act(() => { useSettingsStore.getState().setSettingValue(MIN, 300_000); });
+    expect(screen.getByTestId(`setting-changed-elsewhere-${MIN}`)).toBeInTheDocument();
+    expect(screen.getByRole("spinbutton", { name: findSetting(MIN)!.label })).toHaveValue(150_000);
   });
 
   it("refuses a value outside the declared range, and an empty box clears a nullable one", async () => {
