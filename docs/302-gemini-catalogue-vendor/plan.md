@@ -191,7 +191,10 @@ gateways' model lists.
 - **Gemini Helium** (`gemini-helium`, released 2026-12-18): 1.5 / 7.5 / 0.075, low–xhigh,
   image input. Added to account mode, second so the default stays Hydrogen, with a
   512,000 window ("Up to 512K tokens"); its id comes from the docs' example
-  `--model gemini-helium-xhigh`, and no account turn was run. **Not in key mode:**
+  `--model gemini-helium-xhigh`, and no account turn was run. Neither the 1.5.16 nor
+  the 1.6.1 binary contains a Helium id, and both list the same key-mode models, so
+  whether an account accepts it depends on Google's account model list, not on the
+  CLI version. **Not in key mode:**
   CLI 1.6.1 with a key does not list it and refuses it. The API also answers to
   `gemini-4-helium`, as an alias. Added to OpenRouter and Vercel as
   `google/gemini-helium`, styles carried over from Hydrogen, not probed.
