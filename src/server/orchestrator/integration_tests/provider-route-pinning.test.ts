@@ -24,6 +24,7 @@ class FakeRunner extends EventEmitter {
   sessionDir = "/tmp/s1";
   residentRoute: { kind: ProviderRouteKind; id: string } | undefined = undefined;
   pushAgentEnv = () => {};
+  emitMessage = () => {};
 }
 
 function seedAccountCredentials(

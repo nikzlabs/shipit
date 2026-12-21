@@ -376,13 +376,22 @@ then asked for Opus 5.6 as the default. It moves above Opus 5.5 in every list
 Opus 5.5 led: both Anthropic billing modes, OpenRouter, Vercel and OpenCode Zen.
 Pickers, routing and the automatic reviewers take it; a pinned Opus 5.5 stays
 pinned. On an Anthropic-only install the two reviewer slots are now Opus 5.6
-then Opus 5.5. One path does not read the list: a Claude Code session whose
-harness is not pinned, on Anthropic (login or API key), with no saved model,
-passes no `--model` (the 2026-12-14 decision; `session-agent-env.ts`), so
-Claude Code picks. Both 2.1.339 and 2.1.354 pick `claude-opus-5-5` on a login
-(measured; an API key was not measured), so that path does not get Opus 5.6
-from this change. A pinned Claude session gets the first row on connection and
-runs Opus 5.6.
+then Opus 5.5.
+
+A Claude Code session on Anthropic (login or API key) with no saved model used
+to pass no `--model` (the 2026-12-14 decision), so Claude Code picked, and both
+2.1.339 and 2.1.354 pick `claude-opus-5-5` on a login (measured). The picker
+showed Opus 5.6 before the first turn and Opus 5.5 after it. With the user's
+approval, a harness can now set `pinsCatalogueDefault`, and Claude Code does:
+such a session is settled onto the first row (Opus 5.6) like any other service,
+without the "No model was selected" toast, since its own vendor is the expected
+outcome. This gives up an organisation's own default model on that path; an
+organisation that blocks Opus 5.6 gets a refused turn until the user picks
+another model. The saved selection pins its billing mode, as an explicit pick
+does: if the last Claude account is later removed while an Anthropic API key
+stays, that session's next turn has no route until the user picks the key's
+row, where an unsaved session used to fall back to the key. Other harnesses
+with a native login (Codex, Grok, Antigravity) keep their CLI's default.
 
 **The rows themselves are written out in [`catalogue.md`](./catalogue.md)**, including the
 types. So this phase is transcription for what the repo already settles, research for each 🔍

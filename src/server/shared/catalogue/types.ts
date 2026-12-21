@@ -171,6 +171,8 @@ export interface HarnessDef {
   name: string;
   binary: string;
   nativeService?: string;
+  /** Pass the catalogue's first row even on a native login, whose CLI default lags it. */
+  pinsCatalogueDefault?: boolean;
   /** Ordered by preference when several styles match. */
   styles: ApiStyle[];
   spawn: SpawnShape;
