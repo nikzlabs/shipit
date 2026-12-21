@@ -12,6 +12,9 @@ export const MODEL_VISION: Record<CanonicalModelKey, VisionSupport> = {
   "claude-sonnet-5": "yes",
   // Anthropic Sonnet 5.5 model page, 2026-09-29.
   "claude-sonnet-5.5": "yes",
+  // Anthropic Opus 5.6 and Sonnet 5.6 model pages, 2026-12-21.
+  "claude-opus-5.6": "yes",
+  "claude-sonnet-5.6": "yes",
   "claude-haiku-4.5": "yes",
   // Anthropic Haiku 5.5 model page, 2026-10-12.
   "claude-haiku-5.5": "yes",

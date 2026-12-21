@@ -16,6 +16,8 @@ export const HARNESSES = [
     name: "Claude Code",
     binary: "claude",
     nativeService: "anthropic",
+    // Claude Code 2.1.354 still defaults to Opus 5.5 behind an Opus 5.6 first row (docs/252-custom-models).
+    pinsCatalogueDefault: true,
     // Claude appends /v1/messages; catalogue base URLs omit /v1.
     styles: ["anthropic-messages"],
     spawn: {

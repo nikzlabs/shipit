@@ -54,6 +54,7 @@ import { refreshExpiredMcpOAuthTokens } from "./services/mcp-oauth.js";
 import { collectAccountAgentEnv, collectServiceCredentialEnv } from "./secret-resolver.js";
 import {
   credentialStorageEnvNames,
+  getHarness,
   getService,
   loginIntegrationForService,
   nativeServiceForHarness,
@@ -318,10 +319,12 @@ export async function prepareSessionAgentEnvironment(
   // Persist the default so credential routing and spawn parameters read the same selection.
   if (isTurn && !modelSelectionOf(session)) {
     const derived = firstEligibleSelectionForHarness(agentId, { credentialStore: deps.credentialStore });
-    // Keep native login defaults; key-only native services still need explicit shaping.
-    const nativeAuthenticatesUnshaped =
-      loginIntegrationForService(nativeServiceForHarness(agentId)) !== undefined;
-    if (derived && (derived.serviceId !== nativeServiceForHarness(agentId) || !nativeAuthenticatesUnshaped)) {
+    const nativeService = nativeServiceForHarness(agentId);
+    // Keep native login defaults unless the harness pins the first row; key-only native
+    // services still need explicit shaping.
+    const nativeLogin = loginIntegrationForService(nativeService) !== undefined;
+    const keepNativeDefault = nativeLogin && !getHarness(agentId)?.pinsCatalogueDefault;
+    if (derived && (derived.serviceId !== nativeService || !keepNativeDefault)) {
       deps.sessionManager.setModelSelection(sessionId, derived);
       session = deps.sessionManager.get(sessionId) ?? session;
       runner?.emitMessage({
@@ -332,9 +335,14 @@ export async function prepareSessionAgentEnvironment(
         modelId: derived.modelId,
         reasoningEffort: session.reasoningEffort ?? null,
         roleName: session.roleName ?? null,
-        notice: `No model was selected, so this session is running ${
-          getService(derived.serviceId)?.name ?? derived.serviceId
-        }.`,
+        // No toast for the harness's own logged-in vendor: that is where the user expects to be.
+        ...(derived.serviceId !== nativeService || !nativeLogin
+          ? {
+              notice: `No model was selected, so this session is running ${
+                getService(derived.serviceId)?.name ?? derived.serviceId
+              }.`,
+            }
+          : {}),
       });
     }
   }

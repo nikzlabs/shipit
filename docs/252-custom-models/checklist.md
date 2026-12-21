@@ -57,6 +57,14 @@ table — a phase is checked off when its PR has merged.
 - [x] Add Opus 5.5 at OpenRouter, Vercel and OpenCode Zen with each gateway's
       listed metadata, first in each list
 
+- [x] Add Opus 5.6 and Sonnet 5.6 under both Anthropic billing modes, OpenRouter,
+      Vercel and OpenCode Zen, with published metadata; validate the pinned
+      Claude Code 2.1.339 with both IDs
+- [x] Make Opus 5.6 the default where Opus 5.5 led: both Anthropic billing
+      modes, OpenRouter, Vercel and OpenCode Zen
+- [x] Settle a Claude Code session with no saved model onto the first row
+      instead of Claude Code's own default (`pinsCatalogueDefault`)
+
 ## Phase 2 — Credentials and Settings
 
 - [x] `CredentialRoute` — credential storage keyed by `(service, billing mode)`

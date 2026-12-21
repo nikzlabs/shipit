@@ -537,19 +537,42 @@ describe("prepareSessionAgentEnvironment", () => {
       expect(state.setModelSelectionCalls).toEqual([deepseekSelection]);
     });
 
-    it("writes nothing when the first eligible model is the harness's own vendor", async () => {
-      for (const [name, value] of [
-        ["ANTHROPIC_AUTH_TOKEN", "tok"],
-        ["ANTHROPIC_API_KEY", "sk-ant"],
+    it("writes Claude's first row on its own vendor, since Claude Code's default lags the catalogue", async () => {
+      for (const [name, value, billingMode] of [
+        ["ANTHROPIC_AUTH_TOKEN", "tok", "sub"],
+        ["ANTHROPIC_API_KEY", "sk-ant", "key"],
       ] as const) {
         vi.stubEnv(name, value);
         const { state } = await prep({});
-        expect(state.setModelSelectionCalls, `${name} must stay unshaped`).toEqual([]);
+        expect(state.setModelSelectionCalls, name).toEqual([
+          { serviceId: "anthropic", billingMode, modelId: "claude-opus-5-6" },
+        ]);
         vi.stubEnv(name, "");
       }
     });
 
-    it("writes nothing when the native vendor has an account, even with another service configured", async () => {
+    it("does not toast when Claude settles on its own vendor", async () => {
+      vi.stubEnv("ANTHROPIC_API_KEY", "sk-ant");
+      const runner = new FakeContainerRunner();
+      const { sm } = makeFakeSessionManager({ agentPinned: true });
+      await prepareSessionAgentEnvironment(runner as unknown as SessionRunnerInterface, {
+        sessionId: "s1",
+        agentId: "claude",
+        enforceAccountRouting: true,
+        deps: { credentialsDir: tmpDir, credentialStore: makeFakeCredentialStore({}), sessionManager: sm },
+      });
+      const sent = runner.emitted.find((m) => m.type === "model_selection_changed");
+      expect(sent).toMatchObject({ selection: { serviceId: "anthropic", modelId: "claude-opus-5-6" } });
+      expect(sent).not.toHaveProperty("notice");
+    });
+
+    it("keeps another harness's native login default unshaped", async () => {
+      vi.stubEnv("OPENAI_API_KEY", "sk-oa");
+      const { state } = await prep({ agent: "codex" });
+      expect(state.setModelSelectionCalls).toEqual([]);
+    });
+
+    it("prefers Claude's own vendor account over another configured service", async () => {
       const { state } = await prep({
         routes: [
           {
@@ -560,7 +583,9 @@ describe("prepareSessionAgentEnvironment", () => {
         ],
         secrets: { cred_ds: "sk-ds" },
       });
-      expect(state.setModelSelectionCalls).toEqual([]);
+      expect(state.setModelSelectionCalls).toEqual([
+        { serviceId: "anthropic", billingMode: "sub", modelId: "claude-opus-5-6" },
+      ]);
     });
 
     it("still writes when the derived service IS the native one but has no login (docs/272)", async () => {
@@ -581,7 +606,7 @@ describe("prepareSessionAgentEnvironment", () => {
         secrets: { cred_oc: "sk-oc" },
       });
       expect(state.setModelSelectionCalls).toEqual([
-        { serviceId: "opencode", billingMode: "key", modelId: "claude-opus-5-5" },
+        { serviceId: "opencode", billingMode: "key", modelId: "claude-opus-5-6" },
       ]);
     });
 

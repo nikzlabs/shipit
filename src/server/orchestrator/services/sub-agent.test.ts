@@ -616,7 +616,7 @@ describe("runSubAgent — --role reviewer", () => {
     await runSubAgent(deps, "s1", { target: { kind: "role", role: "reviewer", overrides: {} }, prompt: "review", depth: 0 });
     const arg = (runner.spawnSubAgent as unknown as { mock: { calls: Record<string, unknown>[][] } })
       .mock.calls[0][0];
-    expect(arg.model).toBe("claude-opus-5-5");
+    expect(arg.model).toBe("claude-opus-5-6");
   });
 
   it("refuses when no configured reviewer has a usable credential", async () => {
