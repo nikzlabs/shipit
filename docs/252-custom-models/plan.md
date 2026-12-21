@@ -371,6 +371,19 @@ window and 128K output, and reports `costBasis: "list"` with exactly the
 list-rate cost (checked by hand against the 1-hour cache-write rate it used).
 2.1.354, published the same day, names both IDs.
 
+**Catalogue maintenance (2026-12-21): Opus 5.6 becomes the default.** The user
+then asked for Opus 5.6 as the default. It moves above Opus 5.5 in every list
+Opus 5.5 led: both Anthropic billing modes, OpenRouter, Vercel and OpenCode Zen.
+Pickers, routing and the automatic reviewers take it; a pinned Opus 5.5 stays
+pinned. On an Anthropic-only install the two reviewer slots are now Opus 5.6
+then Opus 5.5. One path does not read the list: a Claude Code session whose
+harness is not pinned, on Anthropic (login or API key), with no saved model,
+passes no `--model` (the 2026-12-14 decision; `session-agent-env.ts`), so
+Claude Code picks. Both 2.1.339 and 2.1.354 pick `claude-opus-5-5` on a login
+(measured; an API key was not measured), so that path does not get Opus 5.6
+from this change. A pinned Claude session gets the first row on connection and
+runs Opus 5.6.
+
 **The rows themselves are written out in [`catalogue.md`](./catalogue.md)**, including the
 types. So this phase is transcription for what the repo already settles, research for each 🔍
 marker. **Two** shape questions stay open on purpose, both from the survey and neither

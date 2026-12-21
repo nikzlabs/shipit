@@ -569,8 +569,8 @@ describe("harnesses", () => {
 describe("the harness\u00d7service join", () => {
   it("leads with the harness's own vendor, in the order the picker had", () => {
     expect(catalogueModelIdsForHarness("claude").slice(0, 9)).toEqual([
-      "claude-opus-5-5",
       "claude-opus-5-6",
+      "claude-opus-5-5",
       "claude-opus-5",
       "claude-sonnet-5",
       "claude-sonnet-5-5",
@@ -588,7 +588,7 @@ describe("the harness\u00d7service join", () => {
     ]);
   });
 
-  it("offers Opus 5.5 under both Anthropic billing modes as the default", () => {
+  it("offers Opus 5.5 under both Anthropic billing modes behind Opus 5.6", () => {
     for (const billingMode of ["sub", "key"] as const) {
       const selection = { serviceId: "anthropic", billingMode, modelId: "claude-opus-5-5" };
       expect(getModel(selection)).toMatchObject({
@@ -605,9 +605,8 @@ describe("the harness\u00d7service join", () => {
           .toEqual(["low", "medium", "high", "xhigh", "max"]);
       }
       expect(resolveSpawnShaping("codex", selection)).toBeUndefined();
-      expect(getMode("anthropic", billingMode)?.models[0]?.id).toBe("claude-opus-5-5");
+      expect(getMode("anthropic", billingMode)?.models[1]?.id).toBe("claude-opus-5-5");
     }
-    expect(catalogueModelIdsForHarness("claude")[0]).toBe("claude-opus-5-5");
     expect(MODEL_ID_ALIASES["claude-opus-5-5"]).toBe("claude-opus-5.5");
   });
 
@@ -629,7 +628,7 @@ describe("the harness\u00d7service join", () => {
       }
       expect(resolveSpawnShaping("codex", selection)).toBeUndefined();
     }
-    expect(catalogueModelIdsForHarness("claude")[0]).toBe("claude-opus-5-5");
+    expect(catalogueModelIdsForHarness("claude")[0]).toBe("claude-opus-5-6");
     expect(MODEL_ID_ALIASES["claude-sonnet-5-5"]).toBe("claude-sonnet-5.5");
   });
 
@@ -652,7 +651,7 @@ describe("the harness\u00d7service join", () => {
       expect(resolveSpawnShaping("codex", selection)).toBeUndefined();
       expect(getModel({ serviceId: "anthropic", billingMode, modelId: "haiku" })?.label).toBe("Haiku 4.5");
     }
-    expect(catalogueModelIdsForHarness("claude")[0]).toBe("claude-opus-5-5");
+    expect(catalogueModelIdsForHarness("claude")[0]).toBe("claude-opus-5-6");
     expect(MODEL_ID_ALIASES["claude-haiku-5-5"]).toBe("claude-haiku-5.5");
   });
 
@@ -683,11 +682,11 @@ describe("the harness\u00d7service join", () => {
     expect(resolveModelSelection("claude-fable-5-2")?.serviceId).toBe("anthropic");
     expect(reasoningOptionsFor("opencode", { serviceId: "opencode", billingMode: "key", modelId: "claude-fable-5-2" })
       .map((option) => option.value)).toEqual(["low", "medium", "high", "xhigh", "max"]);
-    expect(catalogueModelIdsForHarness("claude")[0]).toBe("claude-opus-5-5");
+    expect(catalogueModelIdsForHarness("claude")[0]).toBe("claude-opus-5-6");
     expect(MODEL_ID_ALIASES["claude-fable-5-2"]).toBe("claude-fable-5.2");
   });
 
-  it("offers Opus 5.5 first at both gateways and Zen, at Anthropic's rates", () => {
+  it("offers Opus 5.5 at both gateways and Zen, at Anthropic's rates, behind Opus 5.6", () => {
     const price = { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 };
     const efforts = ["low", "medium", "high", "xhigh", "max"];
     for (const serviceId of ["openrouter", "vercel"]) {
@@ -697,11 +696,11 @@ describe("the harness\u00d7service join", () => {
         styles: ["anthropic-messages", "openai-chat-completions"], contextWindow: { default: 1_000_000 },
       });
       expect(visionSupportFor(selection)).toBe("yes");
-      expect(getMode(serviceId, "key")?.models[0]?.id).toBe("anthropic/claude-opus-5.5");
+      expect(getMode(serviceId, "key")?.models[1]?.id).toBe("anthropic/claude-opus-5.5");
     }
     const zen = { serviceId: "opencode", billingMode: "key" as const, modelId: "claude-opus-5-5" };
     expect(getModel(zen)).toMatchObject({ label: "Opus 5.5", price, styles: ["anthropic-messages"] });
-    expect(getMode("opencode", "key")?.models[0]?.id).toBe("claude-opus-5-5");
+    expect(getMode("opencode", "key")?.models[1]?.id).toBe("claude-opus-5-5");
     expect(reasoningOptionsFor("opencode", zen).map((option) => option.value)).toEqual(efforts);
     expect(modesOfferingModel("claude-opus-5-5")).toEqual([
       { serviceId: "anthropic", billingMode: "sub" },
@@ -711,7 +710,7 @@ describe("the harness\u00d7service join", () => {
     expect(resolveModelSelection("claude-opus-5-5")?.serviceId).toBe("anthropic");
   });
 
-  it("offers Opus 5.6 and Sonnet 5.6 at Anthropic, both gateways and Zen without replacing the default", () => {
+  it("offers Opus 5.6 and Sonnet 5.6 at Anthropic, both gateways and Zen, with Opus 5.6 the default", () => {
     const efforts = ["low", "medium", "high", "xhigh", "max"];
     const rows = [
       { id: "claude-opus-5-6", gatewayId: "anthropic/claude-opus-5.6", label: "Opus 5.6", key: "claude-opus-5.6",
@@ -730,7 +729,7 @@ describe("the harness\u00d7service join", () => {
         expect(visionSupportFor(selection)).toBe("yes");
         expect(reasoningOptionsFor("claude", selection).map((option) => option.value)).toEqual(efforts);
         expect(resolveSpawnShaping("codex", selection)).toBeUndefined();
-        expect(getMode("anthropic", billingMode)?.models[0]?.id).toBe("claude-opus-5-5");
+        expect(getMode("anthropic", billingMode)?.models[0]?.id).toBe("claude-opus-5-6");
       }
       for (const serviceId of ["openrouter", "vercel"]) {
         const selection = { serviceId, billingMode: "key" as const, modelId: row.gatewayId };
@@ -739,7 +738,7 @@ describe("the harness\u00d7service join", () => {
           styles: ["anthropic-messages", "openai-chat-completions"], contextWindow: { default: 1_000_000 },
         });
         expect(visionSupportFor(selection)).toBe("yes");
-        expect(getMode(serviceId, "key")?.models[0]?.id).toBe("anthropic/claude-opus-5.5");
+        expect(getMode(serviceId, "key")?.models[0]?.id).toBe("anthropic/claude-opus-5.6");
       }
       const zen = { serviceId: "opencode", billingMode: "key" as const, modelId: row.id };
       expect(getModel(zen)).toMatchObject({ label: row.label, price: row.price, styles: ["anthropic-messages"] });
@@ -752,8 +751,8 @@ describe("the harness\u00d7service join", () => {
       expect(resolveModelSelection(row.id)?.serviceId).toBe("anthropic");
       expect(MODEL_ID_ALIASES[row.id]).toBe(row.key);
     }
-    expect(getMode("opencode", "key")?.models[0]?.id).toBe("claude-opus-5-5");
-    expect(catalogueModelIdsForHarness("claude")[0]).toBe("claude-opus-5-5");
+    expect(getMode("opencode", "key")?.models[0]?.id).toBe("claude-opus-5-6");
+    expect(catalogueModelIdsForHarness("claude")[0]).toBe("claude-opus-5-6");
   });
 
   it("offers GPT-6 Astra through both OpenAI billing modes without making it the default", () => {

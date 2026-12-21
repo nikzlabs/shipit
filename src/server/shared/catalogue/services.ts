@@ -213,8 +213,8 @@ export const SERVICES = [
         ],
         retired: [{ id: "claude-fable-5", styles: [A_MSG], successors: { [A_MSG]: "claude-fable-5-1" } }],
         models: [
-          { id: "claude-opus-5-5", label: "Opus 5.5", ...MODEL_IDENTITIES.opus55, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus55, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
           { id: "claude-opus-5-6", label: "Opus 5.6", ...MODEL_IDENTITIES.opus56, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus56, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
+          { id: "claude-opus-5-5", label: "Opus 5.5", ...MODEL_IDENTITIES.opus55, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus55, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
           { id: "claude-opus-5", label: "Opus 5", ...MODEL_IDENTITIES.opus5, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus5 },
           { id: "claude-sonnet-5", label: "Sonnet 5", ...MODEL_IDENTITIES.sonnet5, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.sonnet5 },
           { id: "claude-sonnet-5-5", label: "Sonnet 5.5", ...MODEL_IDENTITIES.sonnet55, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.sonnet55, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
@@ -233,8 +233,8 @@ export const SERVICES = [
         credentials: [{ via: "string", storageEnv: "ANTHROPIC_API_KEY", directCall: {} }],
         retired: [{ id: "claude-fable-5", styles: [A_MSG], successors: { [A_MSG]: "claude-fable-5-1" } }],
         models: [
-          { id: "claude-opus-5-5", label: "Opus 5.5", ...MODEL_IDENTITIES.opus55, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus55, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
           { id: "claude-opus-5-6", label: "Opus 5.6", ...MODEL_IDENTITIES.opus56, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus56, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
+          { id: "claude-opus-5-5", label: "Opus 5.5", ...MODEL_IDENTITIES.opus55, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus55, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
           { id: "claude-opus-5", label: "Opus 5", ...MODEL_IDENTITIES.opus5, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus5 },
           { id: "claude-sonnet-5", label: "Sonnet 5", ...MODEL_IDENTITIES.sonnet5, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.sonnet5 },
           { id: "claude-sonnet-5-5", label: "Sonnet 5.5", ...MODEL_IDENTITIES.sonnet55, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.sonnet55, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
@@ -523,10 +523,10 @@ export const SERVICES = [
         ],
         // Gateway styles were probed per model; see docs/252-custom-models/pair-verification.md.
         models: [
-          // Listed by the gateway 2026-12-14 at Anthropic's rates; styles carried over from Opus 5, not probed.
-          { id: "anthropic/claude-opus-5.5", label: "Opus 5.5", ...MODEL_IDENTITIES.opus55, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus55, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
           // Listed by the gateway 2026-12-21 at Anthropic's rates; styles carried over from Opus 5.5, not probed.
           { id: "anthropic/claude-opus-5.6", label: "Opus 5.6", ...MODEL_IDENTITIES.opus56, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus56, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
+          // Listed by the gateway 2026-12-14 at Anthropic's rates; styles carried over from Opus 5, not probed.
+          { id: "anthropic/claude-opus-5.5", label: "Opus 5.5", ...MODEL_IDENTITIES.opus55, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus55, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
           { id: "anthropic/claude-opus-5", label: "Opus 5", ...MODEL_IDENTITIES.opus5, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus5 },
           { id: "anthropic/claude-sonnet-5", label: "Sonnet 5", ...MODEL_IDENTITIES.sonnet5, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: ANTHROPIC_PRICES.sonnet5 },
           // Listed by the gateway 2026-12-21 at Anthropic's rates; styles carried over from Sonnet 5, not probed.
@@ -595,10 +595,10 @@ export const SERVICES = [
         ],
         // Vercel's translation differs from OpenRouter's: Gemini failed A_MSG; Fable failed O_RESP.
         models: [
-          // Listed by the gateway 2026-12-14 at Anthropic's rates; styles carried over from Opus 5, not probed.
-          { id: "anthropic/claude-opus-5.5", label: "Opus 5.5", ...MODEL_IDENTITIES.opus55, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus55, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
           // Listed by the gateway 2026-12-21 at Anthropic's rates; styles carried over from Opus 5.5, not probed.
           { id: "anthropic/claude-opus-5.6", label: "Opus 5.6", ...MODEL_IDENTITIES.opus56, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus56, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
+          // Listed by the gateway 2026-12-14 at Anthropic's rates; styles carried over from Opus 5, not probed.
+          { id: "anthropic/claude-opus-5.5", label: "Opus 5.5", ...MODEL_IDENTITIES.opus55, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus55, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
           { id: "anthropic/claude-opus-5", label: "Opus 5", ...MODEL_IDENTITIES.opus5, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus5 },
           { id: "anthropic/claude-sonnet-5", label: "Sonnet 5", ...MODEL_IDENTITIES.sonnet5, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: ANTHROPIC_PRICES.sonnet5 },
           // Listed by the gateway 2026-12-21 at Anthropic's rates; styles carried over from Sonnet 5, not probed.
@@ -663,10 +663,10 @@ export const SERVICES = [
         ],
         // Zen does not translate styles; use each model's published endpoint.
         models: [
-          // Zen's runtime list carries 5.5 at Anthropic's rates, over Messages (2026-12-14); no keyed turn run.
-          { id: "claude-opus-5-5", label: "Opus 5.5", ...MODEL_IDENTITIES.opus55, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus55, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
           // Zen's runtime list carries Opus and Sonnet 5.6 at Anthropic's rates, over Messages (2026-12-21); no keyed turn run.
           { id: "claude-opus-5-6", label: "Opus 5.6", ...MODEL_IDENTITIES.opus56, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus56, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
+          // Zen's runtime list carries 5.5 at Anthropic's rates, over Messages (2026-12-14); no keyed turn run.
+          { id: "claude-opus-5-5", label: "Opus 5.5", ...MODEL_IDENTITIES.opus55, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus55, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
           { id: "claude-opus-5", label: "Opus 5", ...MODEL_IDENTITIES.opus5, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus5 },
           { id: "claude-sonnet-5", label: "Sonnet 5", ...MODEL_IDENTITIES.sonnet5, styles: [A_MSG], contextWindow: ONE_M, price: OPENCODE_ZEN_PRICES.sonnet5 },
           { id: "claude-sonnet-5-6", label: "Sonnet 5.6", ...MODEL_IDENTITIES.sonnet56, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.sonnet56, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },

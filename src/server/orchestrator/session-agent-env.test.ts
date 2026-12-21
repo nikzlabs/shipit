@@ -581,7 +581,7 @@ describe("prepareSessionAgentEnvironment", () => {
         secrets: { cred_oc: "sk-oc" },
       });
       expect(state.setModelSelectionCalls).toEqual([
-        { serviceId: "opencode", billingMode: "key", modelId: "claude-opus-5-5" },
+        { serviceId: "opencode", billingMode: "key", modelId: "claude-opus-5-6" },
       ]);
     });
 

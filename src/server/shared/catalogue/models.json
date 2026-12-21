@@ -4,8 +4,8 @@
     "anthropic": {
       "sub": {
         "models": [
-          {"id":"claude-opus-5-5","label":"Opus 5.5","canonicalModelKey":"claude-opus-5.5","family":"claude","styles":["anthropic-messages"],"price":{"input":4,"output":20,"cacheRead":0.2,"cacheWrite":5},"contextWindow":{"default":1000000},"reasoningEfforts":["low","medium","high","xhigh","max"]},
           {"id":"claude-opus-5-6","label":"Opus 5.6","canonicalModelKey":"claude-opus-5.6","family":"claude","styles":["anthropic-messages"],"price":{"input":4,"output":20,"cacheRead":0.2,"cacheWrite":5},"contextWindow":{"default":1000000},"reasoningEfforts":["low","medium","high","xhigh","max"]},
+          {"id":"claude-opus-5-5","label":"Opus 5.5","canonicalModelKey":"claude-opus-5.5","family":"claude","styles":["anthropic-messages"],"price":{"input":4,"output":20,"cacheRead":0.2,"cacheWrite":5},"contextWindow":{"default":1000000},"reasoningEfforts":["low","medium","high","xhigh","max"]},
           {"id":"claude-opus-5","label":"Opus 5","canonicalModelKey":"claude-opus-5","family":"claude","styles":["anthropic-messages"],"price":{"input":5,"output":25,"cacheRead":0.5,"cacheWrite":6.25},"contextWindow":{"default":1000000}},
           {"id":"claude-sonnet-5","label":"Sonnet 5","canonicalModelKey":"claude-sonnet-5","family":"claude","styles":["anthropic-messages"],"price":{"input":2,"output":10,"cacheRead":0.2,"cacheWrite":2.5},"contextWindow":{"default":1000000}},
           {"id":"claude-sonnet-5-5","label":"Sonnet 5.5","canonicalModelKey":"claude-sonnet-5.5","family":"claude","styles":["anthropic-messages"],"price":{"input":2,"output":10,"cacheRead":0.2,"cacheWrite":2.5},"contextWindow":{"default":1000000},"reasoningEfforts":["low","medium","high","xhigh","max"]},
@@ -21,8 +21,8 @@
       },
       "key": {
         "models": [
-          {"id":"claude-opus-5-5","label":"Opus 5.5","canonicalModelKey":"claude-opus-5.5","family":"claude","styles":["anthropic-messages"],"price":{"input":4,"output":20,"cacheRead":0.2,"cacheWrite":5},"contextWindow":{"default":1000000},"reasoningEfforts":["low","medium","high","xhigh","max"]},
           {"id":"claude-opus-5-6","label":"Opus 5.6","canonicalModelKey":"claude-opus-5.6","family":"claude","styles":["anthropic-messages"],"price":{"input":4,"output":20,"cacheRead":0.2,"cacheWrite":5},"contextWindow":{"default":1000000},"reasoningEfforts":["low","medium","high","xhigh","max"]},
+          {"id":"claude-opus-5-5","label":"Opus 5.5","canonicalModelKey":"claude-opus-5.5","family":"claude","styles":["anthropic-messages"],"price":{"input":4,"output":20,"cacheRead":0.2,"cacheWrite":5},"contextWindow":{"default":1000000},"reasoningEfforts":["low","medium","high","xhigh","max"]},
           {"id":"claude-opus-5","label":"Opus 5","canonicalModelKey":"claude-opus-5","family":"claude","styles":["anthropic-messages"],"price":{"input":5,"output":25,"cacheRead":0.5,"cacheWrite":6.25},"contextWindow":{"default":1000000}},
           {"id":"claude-sonnet-5","label":"Sonnet 5","canonicalModelKey":"claude-sonnet-5","family":"claude","styles":["anthropic-messages"],"price":{"input":2,"output":10,"cacheRead":0.2,"cacheWrite":2.5},"contextWindow":{"default":1000000}},
           {"id":"claude-sonnet-5-5","label":"Sonnet 5.5","canonicalModelKey":"claude-sonnet-5.5","family":"claude","styles":["anthropic-messages"],"price":{"input":2,"output":10,"cacheRead":0.2,"cacheWrite":2.5},"contextWindow":{"default":1000000},"reasoningEfforts":["low","medium","high","xhigh","max"]},
@@ -154,8 +154,8 @@
     "openrouter": {
       "key": {
         "models": [
-          {"id":"anthropic/claude-opus-5.5","label":"Opus 5.5","canonicalModelKey":"claude-opus-5.5","family":"claude","styles":["anthropic-messages","openai-chat-completions"],"price":{"input":4,"output":20,"cacheRead":0.2,"cacheWrite":5},"contextWindow":{"default":1000000},"reasoningEfforts":["low","medium","high","xhigh","max"]},
           {"id":"anthropic/claude-opus-5.6","label":"Opus 5.6","canonicalModelKey":"claude-opus-5.6","family":"claude","styles":["anthropic-messages","openai-chat-completions"],"price":{"input":4,"output":20,"cacheRead":0.2,"cacheWrite":5},"contextWindow":{"default":1000000},"reasoningEfforts":["low","medium","high","xhigh","max"]},
+          {"id":"anthropic/claude-opus-5.5","label":"Opus 5.5","canonicalModelKey":"claude-opus-5.5","family":"claude","styles":["anthropic-messages","openai-chat-completions"],"price":{"input":4,"output":20,"cacheRead":0.2,"cacheWrite":5},"contextWindow":{"default":1000000},"reasoningEfforts":["low","medium","high","xhigh","max"]},
           {"id":"anthropic/claude-opus-5","label":"Opus 5","canonicalModelKey":"claude-opus-5","family":"claude","styles":["anthropic-messages","openai-chat-completions"],"price":{"input":5,"output":25,"cacheRead":0.5,"cacheWrite":6.25},"contextWindow":{"default":1000000}},
           {"id":"anthropic/claude-sonnet-5","label":"Sonnet 5","canonicalModelKey":"claude-sonnet-5","family":"claude","styles":["anthropic-messages","openai-chat-completions"],"price":{"input":2,"output":10,"cacheRead":0.2,"cacheWrite":2.5},"contextWindow":{"default":1000000}},
           {"id":"anthropic/claude-sonnet-5.6","label":"Sonnet 5.6","canonicalModelKey":"claude-sonnet-5.6","family":"claude","styles":["anthropic-messages","openai-chat-completions"],"price":{"input":2,"output":10,"cacheRead":0.1,"cacheWrite":2.5},"contextWindow":{"default":1000000},"reasoningEfforts":["low","medium","high","xhigh","max"]},
@@ -183,8 +183,8 @@
     "vercel": {
       "key": {
         "models": [
-          {"id":"anthropic/claude-opus-5.5","label":"Opus 5.5","canonicalModelKey":"claude-opus-5.5","family":"claude","styles":["anthropic-messages","openai-chat-completions"],"price":{"input":4,"output":20,"cacheRead":0.2,"cacheWrite":5},"contextWindow":{"default":1000000},"reasoningEfforts":["low","medium","high","xhigh","max"]},
           {"id":"anthropic/claude-opus-5.6","label":"Opus 5.6","canonicalModelKey":"claude-opus-5.6","family":"claude","styles":["anthropic-messages","openai-chat-completions"],"price":{"input":4,"output":20,"cacheRead":0.2,"cacheWrite":5},"contextWindow":{"default":1000000},"reasoningEfforts":["low","medium","high","xhigh","max"]},
+          {"id":"anthropic/claude-opus-5.5","label":"Opus 5.5","canonicalModelKey":"claude-opus-5.5","family":"claude","styles":["anthropic-messages","openai-chat-completions"],"price":{"input":4,"output":20,"cacheRead":0.2,"cacheWrite":5},"contextWindow":{"default":1000000},"reasoningEfforts":["low","medium","high","xhigh","max"]},
           {"id":"anthropic/claude-opus-5","label":"Opus 5","canonicalModelKey":"claude-opus-5","family":"claude","styles":["anthropic-messages","openai-chat-completions"],"price":{"input":5,"output":25,"cacheRead":0.5,"cacheWrite":6.25},"contextWindow":{"default":1000000}},
           {"id":"anthropic/claude-sonnet-5","label":"Sonnet 5","canonicalModelKey":"claude-sonnet-5","family":"claude","styles":["anthropic-messages","openai-chat-completions"],"price":{"input":2,"output":10,"cacheRead":0.2,"cacheWrite":2.5},"contextWindow":{"default":1000000}},
           {"id":"anthropic/claude-sonnet-5.6","label":"Sonnet 5.6","canonicalModelKey":"claude-sonnet-5.6","family":"claude","styles":["anthropic-messages","openai-chat-completions"],"price":{"input":2,"output":10,"cacheRead":0.1,"cacheWrite":2.5},"contextWindow":{"default":1000000},"reasoningEfforts":["low","medium","high","xhigh","max"]},
@@ -216,8 +216,8 @@
     "opencode": {
       "key": {
         "models": [
-          {"id":"claude-opus-5-5","label":"Opus 5.5","canonicalModelKey":"claude-opus-5.5","family":"claude","styles":["anthropic-messages"],"price":{"input":4,"output":20,"cacheRead":0.2,"cacheWrite":5},"contextWindow":{"default":1000000},"reasoningEfforts":["low","medium","high","xhigh","max"]},
           {"id":"claude-opus-5-6","label":"Opus 5.6","canonicalModelKey":"claude-opus-5.6","family":"claude","styles":["anthropic-messages"],"price":{"input":4,"output":20,"cacheRead":0.2,"cacheWrite":5},"contextWindow":{"default":1000000},"reasoningEfforts":["low","medium","high","xhigh","max"]},
+          {"id":"claude-opus-5-5","label":"Opus 5.5","canonicalModelKey":"claude-opus-5.5","family":"claude","styles":["anthropic-messages"],"price":{"input":4,"output":20,"cacheRead":0.2,"cacheWrite":5},"contextWindow":{"default":1000000},"reasoningEfforts":["low","medium","high","xhigh","max"]},
           {"id":"claude-opus-5","label":"Opus 5","canonicalModelKey":"claude-opus-5","family":"claude","styles":["anthropic-messages"],"price":{"input":5,"output":25,"cacheRead":0.5,"cacheWrite":6.25},"contextWindow":{"default":1000000}},
           {"id":"claude-sonnet-5","label":"Sonnet 5","canonicalModelKey":"claude-sonnet-5","family":"claude","styles":["anthropic-messages"],"price":{"input":2,"output":10,"cacheRead":0.2,"cacheWrite":2.5},"contextWindow":{"default":1000000}},
           {"id":"claude-sonnet-5-6","label":"Sonnet 5.6","canonicalModelKey":"claude-sonnet-5.6","family":"claude","styles":["anthropic-messages"],"price":{"input":2,"output":10,"cacheRead":0.1,"cacheWrite":2.5},"contextWindow":{"default":1000000},"reasoningEfforts":["low","medium","high","xhigh","max"]},

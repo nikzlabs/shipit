@@ -60,6 +60,8 @@ table — a phase is checked off when its PR has merged.
 - [x] Add Opus 5.6 and Sonnet 5.6 under both Anthropic billing modes, OpenRouter,
       Vercel and OpenCode Zen, with published metadata; validate the pinned
       Claude Code 2.1.339 with both IDs
+- [x] Make Opus 5.6 the default where Opus 5.5 led: both Anthropic billing
+      modes, OpenRouter, Vercel and OpenCode Zen
 
 ## Phase 2 — Credentials and Settings
 
