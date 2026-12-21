@@ -347,6 +347,30 @@ higher and are not modelled). Each gets an Opus 5.5 row with efforts `low` to
 Styles are carried over from the Opus 5 rows, not probed, and no keyed turn has
 been run.
 
+**Catalogue maintenance (2026-12-21): Opus 5.6 and Sonnet 5.6.** The user asked
+for Opus and Sonnet 5.6. Anthropic's model pages
+([Opus](https://platform.claude.com/docs/en/models/opus-5-6/overview),
+[Sonnet](https://platform.claude.com/docs/en/models/sonnet-5-6/overview)) and
+[pricing](https://platform.claude.com/docs/en/about-claude/pricing), read on this
+date (the release day), give `claude-opus-5-6` and `claude-sonnet-5-6`, image
+input, a 1M context window and 128K output. Opus 5.6 costs $4 input, $20 output,
+$0.20 cache reads and $5 five-minute cache writes; Sonnet 5.6 costs $2, $10,
+$0.10 and $2.50 (its cache reads are half of Sonnet 5.5's). OpenCode Zen's live
+list gives efforts `low` to `max` for both. Each row goes directly after its
+5.5 row under both Anthropic billing modes; Opus 5.5 stays the default.
+OpenRouter `GET /api/v1/models`, Vercel `GET /v1/models` and Zen's
+`GET /zen/v1/models` list both at Anthropic's rates the same day, so each gets
+both rows after its Opus 5.5 and Sonnet 5 rows, which stay first. Gateway styles
+are carried over from Opus 5.5 and Sonnet 5, not probed, and no keyed gateway
+turn has run.
+
+No Claude Code update is needed. The pinned 2.1.339 does not contain either ID
+and logs `unrecognized_model`, but through ShipIt's spawn shape (`[1m]`,
+`--effort xhigh`) it completes a Bash tool call on both models, keeps the 1M
+window and 128K output, and reports `costBasis: "list"` with exactly the
+list-rate cost (checked by hand against the 1-hour cache-write rate it used).
+2.1.354, published the same day, names both IDs.
+
 **The rows themselves are written out in [`catalogue.md`](./catalogue.md)**, including the
 types. So this phase is transcription for what the repo already settles, research for each 🔍
 marker. **Two** shape questions stay open on purpose, both from the survey and neither

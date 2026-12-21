@@ -18,6 +18,9 @@ const ANTHROPIC_PRICES = {
   sonnet5: { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 },
   // Anthropic Sonnet 5.5 model page and pricing, 2026-09-29.
   sonnet55: { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 },
+  // Anthropic Opus 5.6 and Sonnet 5.6 model pages and pricing, 2026-12-21.
+  opus56: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
+  sonnet56: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
   haiku45: { input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1.25 },
   // Pricing page, 2026-10-12: a request whose prompt (input + cache reads + cache writes) is
   // over 100,000 tokens pays every rate 5×, output included; each request is priced on its own.
@@ -211,9 +214,11 @@ export const SERVICES = [
         retired: [{ id: "claude-fable-5", styles: [A_MSG], successors: { [A_MSG]: "claude-fable-5-1" } }],
         models: [
           { id: "claude-opus-5-5", label: "Opus 5.5", ...MODEL_IDENTITIES.opus55, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus55, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
+          { id: "claude-opus-5-6", label: "Opus 5.6", ...MODEL_IDENTITIES.opus56, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus56, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
           { id: "claude-opus-5", label: "Opus 5", ...MODEL_IDENTITIES.opus5, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus5 },
           { id: "claude-sonnet-5", label: "Sonnet 5", ...MODEL_IDENTITIES.sonnet5, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.sonnet5 },
           { id: "claude-sonnet-5-5", label: "Sonnet 5.5", ...MODEL_IDENTITIES.sonnet55, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.sonnet55, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
+          { id: "claude-sonnet-5-6", label: "Sonnet 5.6", ...MODEL_IDENTITIES.sonnet56, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.sonnet56, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
           // The row id is Claude Code's alias, which names Haiku 5.5 from 2.1.293, so every call sends the vendor id.
           { id: "haiku", apiId: "claude-haiku-4-5", label: "Haiku 4.5", ...MODEL_IDENTITIES.haiku45, styles: [A_MSG], contextWindow: { default: 200_000 }, price: ANTHROPIC_PRICES.haiku45 },
           { id: "claude-haiku-5-5", label: "Haiku 5.5", ...MODEL_IDENTITIES.haiku55, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.haiku55, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
@@ -229,9 +234,11 @@ export const SERVICES = [
         retired: [{ id: "claude-fable-5", styles: [A_MSG], successors: { [A_MSG]: "claude-fable-5-1" } }],
         models: [
           { id: "claude-opus-5-5", label: "Opus 5.5", ...MODEL_IDENTITIES.opus55, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus55, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
+          { id: "claude-opus-5-6", label: "Opus 5.6", ...MODEL_IDENTITIES.opus56, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus56, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
           { id: "claude-opus-5", label: "Opus 5", ...MODEL_IDENTITIES.opus5, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus5 },
           { id: "claude-sonnet-5", label: "Sonnet 5", ...MODEL_IDENTITIES.sonnet5, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.sonnet5 },
           { id: "claude-sonnet-5-5", label: "Sonnet 5.5", ...MODEL_IDENTITIES.sonnet55, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.sonnet55, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
+          { id: "claude-sonnet-5-6", label: "Sonnet 5.6", ...MODEL_IDENTITIES.sonnet56, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.sonnet56, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
           // The row id is Claude Code's alias, which names Haiku 5.5 from 2.1.293, so every call sends the vendor id.
           { id: "haiku", apiId: "claude-haiku-4-5", label: "Haiku 4.5", ...MODEL_IDENTITIES.haiku45, styles: [A_MSG], contextWindow: { default: 200_000 }, price: ANTHROPIC_PRICES.haiku45 },
           { id: "claude-haiku-5-5", label: "Haiku 5.5", ...MODEL_IDENTITIES.haiku55, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.haiku55, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
@@ -518,8 +525,12 @@ export const SERVICES = [
         models: [
           // Listed by the gateway 2026-12-14 at Anthropic's rates; styles carried over from Opus 5, not probed.
           { id: "anthropic/claude-opus-5.5", label: "Opus 5.5", ...MODEL_IDENTITIES.opus55, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus55, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
+          // Listed by the gateway 2026-12-21 at Anthropic's rates; styles carried over from Opus 5.5, not probed.
+          { id: "anthropic/claude-opus-5.6", label: "Opus 5.6", ...MODEL_IDENTITIES.opus56, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus56, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
           { id: "anthropic/claude-opus-5", label: "Opus 5", ...MODEL_IDENTITIES.opus5, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus5 },
           { id: "anthropic/claude-sonnet-5", label: "Sonnet 5", ...MODEL_IDENTITIES.sonnet5, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: ANTHROPIC_PRICES.sonnet5 },
+          // Listed by the gateway 2026-12-21 at Anthropic's rates; styles carried over from Sonnet 5, not probed.
+          { id: "anthropic/claude-sonnet-5.6", label: "Sonnet 5.6", ...MODEL_IDENTITIES.sonnet56, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: ANTHROPIC_PRICES.sonnet56, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
           // Styles carried over from the 5.0 probe, not re-measured for 5.1 (2026-09-01).
           { id: "anthropic/claude-fable-5.1", label: "Fable 5.1", ...MODEL_IDENTITIES.fable51, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: ANTHROPIC_PRICES.fable51 },
           // Listed by the gateway 2026-11-09 at Anthropic's rates; styles carried over from 5.1, not probed.
@@ -586,8 +597,12 @@ export const SERVICES = [
         models: [
           // Listed by the gateway 2026-12-14 at Anthropic's rates; styles carried over from Opus 5, not probed.
           { id: "anthropic/claude-opus-5.5", label: "Opus 5.5", ...MODEL_IDENTITIES.opus55, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus55, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
+          // Listed by the gateway 2026-12-21 at Anthropic's rates; styles carried over from Opus 5.5, not probed.
+          { id: "anthropic/claude-opus-5.6", label: "Opus 5.6", ...MODEL_IDENTITIES.opus56, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus56, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
           { id: "anthropic/claude-opus-5", label: "Opus 5", ...MODEL_IDENTITIES.opus5, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus5 },
           { id: "anthropic/claude-sonnet-5", label: "Sonnet 5", ...MODEL_IDENTITIES.sonnet5, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: ANTHROPIC_PRICES.sonnet5 },
+          // Listed by the gateway 2026-12-21 at Anthropic's rates; styles carried over from Sonnet 5, not probed.
+          { id: "anthropic/claude-sonnet-5.6", label: "Sonnet 5.6", ...MODEL_IDENTITIES.sonnet56, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: ANTHROPIC_PRICES.sonnet56, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
           // Styles carried over from 5.0, not re-measured for 5.1 (2026-09-01).
           { id: "anthropic/claude-fable-5.1", label: "Fable 5.1", ...MODEL_IDENTITIES.fable51, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: ANTHROPIC_PRICES.fable51 },
           // Listed by the gateway 2026-11-09 at Anthropic's rates; styles carried over from 5.1, not probed.
@@ -650,8 +665,11 @@ export const SERVICES = [
         models: [
           // Zen's runtime list carries 5.5 at Anthropic's rates, over Messages (2026-12-14); no keyed turn run.
           { id: "claude-opus-5-5", label: "Opus 5.5", ...MODEL_IDENTITIES.opus55, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus55, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
+          // Zen's runtime list carries Opus and Sonnet 5.6 at Anthropic's rates, over Messages (2026-12-21); no keyed turn run.
+          { id: "claude-opus-5-6", label: "Opus 5.6", ...MODEL_IDENTITIES.opus56, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus56, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
           { id: "claude-opus-5", label: "Opus 5", ...MODEL_IDENTITIES.opus5, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.opus5 },
           { id: "claude-sonnet-5", label: "Sonnet 5", ...MODEL_IDENTITIES.sonnet5, styles: [A_MSG], contextWindow: ONE_M, price: OPENCODE_ZEN_PRICES.sonnet5 },
+          { id: "claude-sonnet-5-6", label: "Sonnet 5.6", ...MODEL_IDENTITIES.sonnet56, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.sonnet56, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
           // 2026-09-01: live model validation rejects 5.1 despite models.dev listing it.
           { id: "claude-fable-5", label: "Fable 5", ...MODEL_IDENTITIES.fable5, styles: [A_MSG], contextWindow: ONE_M, price: ANTHROPIC_PRICES.fable5 },
           // Zen's runtime list carries 5.2 at Anthropic's rates (2026-11-09); no keyed turn run.
