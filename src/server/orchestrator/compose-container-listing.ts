@@ -20,14 +20,18 @@ export function mapEngineContainer(
 ): PollerContainer {
   const labels = ci.Labels ?? {};
   // A service on a namespace holder has no address of its own (docs/263-compose-service-egress).
-  const owner = holders.get(netnsParentId(ci.HostConfig?.NetworkMode) ?? "") ?? ci;
-  const nets = owner.NetworkSettings?.Networks ?? {};
+  const holderId = netnsParentId(ci.HostConfig?.NetworkMode);
+  const holder = holderId ? holders.get(holderId) : undefined;
+  const nets = (holder ?? ci).NetworkSettings?.Networks ?? {};
+  // Its process can outlive the holder, with no network that anything can repair: only a new start helps.
+  const cutOff = holderId !== null && ci.State === "running" && !["running", "paused"].includes(holder?.State ?? "");
   const networks: Record<string, string | undefined> = {};
   for (const [name, settings] of Object.entries(nets)) networks[name] = settings?.IPAddress;
   return {
     ref: ci.Id,
     service: labels[COMPOSE_SERVICE_LABEL],
-    state: ci.State ?? "",
+    state: cutOff ? "exited" : ci.State ?? "",
+    ...(cutOff ? { exitCode: 1 } : {}),
     oneOff: labels[COMPOSE_ONEOFF_LABEL] === "True",
     networks,
   };

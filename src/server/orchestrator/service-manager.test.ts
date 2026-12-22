@@ -168,7 +168,10 @@ describe("ServiceManager", () => {
         containServicesFn: async () => { events.push("contain"); },
         ensureNamespacesFn: async (specs) => {
           events.push(`namespaces:${specs.map((spec) => `${spec.service}/${spec.hostname ?? ""}`).sort().join(",")}`);
-          return new Map(specs.map((spec) => [spec.service, `holder-${spec.service}`]));
+          return {
+            holders: new Map(specs.map((spec) => [spec.service, `holder-${spec.service}`])),
+            settle: async () => { events.push("settle"); },
+          };
         },
         releaseNamespacesFn: async () => { events.push("release"); },
         ...overrides,
@@ -182,7 +185,7 @@ describe("ServiceManager", () => {
       const mgr = namespaceManager(dir, events);
       await mgr.start();
       await mgr.startService("web");
-      expect(events).toEqual(["namespaces:db/,web/web.local", "up", "contain"]);
+      expect(events).toEqual(["namespaces:db/,web/web.local", "up", "settle", "contain"]);
       const override = parseYaml(recordedOverride(dir, "web")) as {
         services: Record<string, Record<string, unknown>>; networks: Record<string, unknown>;
       };
@@ -219,13 +222,29 @@ describe("ServiceManager", () => {
         ensureNamespacesFn: async () => {
           stopped = mgr.stop();
           await stopped;
-          events.push("made late");
-          return new Map([["web", "holder-web"], ["db", "holder-db"]]);
+          return { holders: new Map([["web", "holder-web"]]), settle: async () => { events.push("settle"); } };
         },
       });
       await mgr.start();
       await mgr.startService("web");
-      expect(events).toEqual(["release", "down", "made late", "release"]);
+      expect(events).toEqual(["release", "down", "settle"]);
+    });
+
+    it("leaves the namespaces of the running services alone when the build fails", async () => {
+      const dir = setup();
+      writeCompose(dir, COMPOSE.replace("    image: node:20\n", "    build: .\n"));
+      const events: string[] = [];
+      const mgr = namespaceManager(dir, events, {
+        confinedCompose: new FakeConfinedCompose({
+          workspaceDir: dir,
+          sessionId: "test-session",
+          buildRunner: async () => { throw new Error("build failed"); },
+        }),
+      });
+      await mgr.start();
+      await expect(mgr.startService("web")).rejects.toThrow("build failed");
+      expect(events).toEqual([]);
+      await mgr.stop();
     });
   });
 

@@ -3,6 +3,7 @@ import type Docker from "dockerode";
 import {
   COMPOSE_NETNS_HOLDER_LABEL,
   ensureNetnsHolders,
+  pruneNetnsHolders,
   releaseNetnsHolders,
   startClosure,
   takeServiceNamespaces,
@@ -34,7 +35,7 @@ describe("takeServiceNamespaces", () => {
     };
     expect(take({ web }).get("web")).toEqual({
       service: "web",
-      aliases: ["web", "my-web"],
+      aliases: ["my-web", "web"],
       hostname: "web.local",
       domainname: "example",
       extraHosts: ["db.local:10.0.0.5", "gw:host-gateway"],
@@ -49,9 +50,14 @@ describe("takeServiceNamespaces", () => {
   it("gives the target of a link its alias", () => {
     const app: Record<string, unknown> = { links: ["db:database", "cache"] };
     const specs = take({ app, db: {}, cache: {} });
-    expect(specs.get("db")?.aliases).toEqual(["db", "database"]);
+    expect(specs.get("db")?.aliases).toEqual(["database", "db"]);
     expect(specs.get("cache")?.aliases).toEqual(["cache"]);
     expect(app.links).toBeUndefined();
+  });
+
+  it("reads links from the whole project, so a holder does not depend on what else starts", () => {
+    const [db] = takeServiceNamespaces(new Map([["db", {}]]), [{ links: ["db:database"] }, null]);
+    expect(db.aliases).toEqual(["database", "db"]);
   });
 
   it.each([
@@ -79,10 +85,11 @@ interface FakeContainer {
   Id: string;
   State: string;
   Labels: Record<string, string>;
+  HostConfig?: { NetworkMode: string };
   NetworkSettings: { Networks: Record<string, { IPAddress: string }> };
 }
 
-function fakeDocker(opts: { network?: boolean; startFails?: boolean } = {}) {
+function fakeDocker(opts: { network?: boolean; startFails?: string } = {}) {
   const containers = new Map<string, FakeContainer>();
   const removed: string[] = [];
   const networks: Docker.NetworkCreateOptions[] = [];
@@ -107,7 +114,9 @@ function fakeDocker(opts: { network?: boolean; startFails?: boolean } = {}) {
       return {
         id,
         start: async () => {
-          if (opts.startFails) throw new Error("no subnet");
+          if (opts.startFails === request.Labels?.[COMPOSE_NETNS_HOLDER_LABEL]) throw new Error("no subnet");
+          // A slow daemon: other holders are still being made when one fails.
+          await new Promise((resolve) => setTimeout(resolve, 5));
           containers.get(id)!.State = "running";
         },
       };
@@ -158,12 +167,9 @@ describe("ensureNetnsHolders", () => {
 
   it("keeps a running holder, so Compose does not recreate the service on it", async () => {
     const { docker, removed, requests } = fakeDocker();
-    const first = await ensure(docker, { web: {}, db: {}, app: { links: ["db:database"] } });
-    const again = await ensure(docker, { web: {}, db: {} });
-    expect(again.get("web")).toBe(first.get("web"));
-    // It still has the alias another service's link gave it.
-    expect(again.get("db")).toBe(first.get("db"));
-    expect(requests).toHaveLength(3);
+    const first = await ensure(docker, { web: {}, db: {} });
+    expect([...await ensure(docker, { db: {}, web: {} })].sort()).toEqual([...first].sort());
+    expect(requests).toHaveLength(2);
     expect(removed).toEqual([]);
   });
 
@@ -171,20 +177,34 @@ describe("ensureNetnsHolders", () => {
     ["stopped", (entry) => { entry.State = "exited"; }, {}],
     ["lost the session network", (entry) => { entry.NetworkSettings.Networks = {}; }, {}],
     ["has another configuration", () => undefined, { hostname: "new" }],
-    ["lacks an alias", () => undefined, { container_name: "new" }],
-  ])("replaces a holder that %s", async (_what, change, svc) => {
+    ["has other aliases", () => undefined, { container_name: "new" }],
+  ])("makes a new holder when the old one %s, and leaves the old one to the service on it", async (_what, change, svc) => {
     const { docker, containers, removed } = fakeDocker();
     await ensure(docker, { web: {} });
     change(containers.get("holder-1")!);
     expect((await ensure(docker, { web: svc })).get("web")).toBe("holder-2");
-    expect(removed).toEqual(["holder-1"]);
+    expect(removed).toEqual([]);
   });
 
-  it("leaves nothing behind when a holder cannot start", async () => {
-    const { docker, containers } = fakeDocker({ startFails: true });
-    await expect(ensure(docker, { web: {} })).rejects.toThrow("no subnet");
+  it("fails only once every holder is made, so that a cleanup finds them all", async () => {
+    const { docker, containers } = fakeDocker({ startFails: "web" });
+    await expect(ensure(docker, { web: {}, db: {} })).rejects.toThrow("no subnet");
+    expect([...containers.values()].map((entry) => entry.State)).toEqual(["created", "running"]);
+    await pruneNetnsHolders(docker, SESSION, new Set());
     expect(containers.size).toBe(0);
   });
+});
+
+it("pruneNetnsHolders keeps a holder that a stopped service or a start in progress uses", async () => {
+  const { docker, containers, removed } = fakeDocker();
+  const holders = await ensure(docker, { web: {}, starting: {}, gone: {} });
+  const add = (id: string, labels: Record<string, string>, holder: string) => containers.set(id, {
+    Id: id, State: "exited", Labels: labels, HostConfig: { NetworkMode: `container:${holder}` }, NetworkSettings: { Networks: {} },
+  });
+  add("web-1", { "shipit-service-name": "web" }, holders.get("web")!);
+  add("resolver", { "shipit-egress-resolver": SESSION }, holders.get("gone")!);
+  await pruneNetnsHolders(docker, SESSION, new Set([holders.get("starting")!]));
+  expect(removed).toEqual([holders.get("gone")]);
 });
 
 it("releaseNetnsHolders removes the session's holders", async () => {

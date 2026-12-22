@@ -6,43 +6,88 @@ description: Internal-network bootstrap and per-service namespace enforcement fo
 
 # Compose service egress containment
 
-Contained Compose runtime services use a dedicated, trusted network-namespace
-holder for each service. ShipIt starts the holder on the internal session
-network, attaches its private egress bridge, installs the existing Tier A/B/C
-controls, opens only the session subnet, and verifies the policy before it
-starts repository code. The Compose service then starts with
-`network_mode: container:<holder>`, so its original image entrypoint and command
-have allowlisted access from their first instruction. Open sessions keep the old
-networking behavior.
+Implements [requirements.md](./requirements.md).
 
-Repository-defined networks are replaced with Compose's `!override` tag. This
-requires Docker Compose 2.24.4 or newer. Capability additions are rejected, and
-contained services receive `no-new-privileges`, because either escape would let
-service code alter or bypass the namespace firewall.
-Repository-defined DNS is replaced while containment is active. Services must
-declare a numeric, non-root, non-reserved runtime UID and lose `SETUID` and
-`SETGID`. Thus repository images cannot assume resolver or proxy UIDs that the
-namespace firewall trusts. Root-init images require an Open session. A holder
-outlives service-process restarts, so a restarted service re-enters the same
-already-contained namespace instead of creating an unprotected namespace.
+Compose runtime services use a dedicated, trusted network-namespace holder for
+each service. ShipIt starts the holder on the internal session network, attaches
+its private egress bridge, installs the Tier A/B/C controls, opens only the
+session subnet, and waits until the resolver and the proxy listen. The Compose
+service then starts with `network_mode: container:<holder>`, so its original image
+entrypoint and command have allowlisted access from their first instruction
+(req 2).
+
+Open sessions on a host with the local block (docs/319-api-reach-through-host)
+start the same way, with the open policy and no resolver or proxy. Where neither
+applies, Compose networking is unchanged (req 6).
+
+Repository-defined networks are dropped, so each service is only on the session
+network. This requires Docker Compose 2.24.4 or newer. `NET_ADMIN` is rejected,
+and contained services receive `no-new-privileges`, because either escape would
+let service code alter or bypass the namespace firewall. Repository-defined DNS is
+replaced while containment is active. Contained services must have a numeric,
+non-root, non-reserved runtime UID and lose `SETUID` and `SETGID`. Thus repository
+images cannot assume the resolver or proxy UIDs that the namespace firewall
+trusts. Root-init images require an Open session.
 
 ## Startup ordering
 
-The holder is trusted ShipIt code and contains no repository entrypoint or
-command. `prepareComposeServiceStart` creates one holder per service, connects
-it to the internal session network with the service DNS aliases, attaches the
-egress bridge, and installs containment. If any step fails, Compose startup is
-not invoked. Only after every required holder is ready does ShipIt run Compose.
+The holder runs `sleep` from the sidecar image, with no capabilities, and contains
+no repository entrypoint or command. After the build and before `up`,
+`ServiceManager.buildAndUp` asks for one holder for each service that `up` can
+start: the named ones and everything they depend on. `ensureServiceNamespaces`
+creates them with the service DNS aliases and contains them. If any step fails,
+Compose startup is not invoked (req 5). Only then does ShipIt write the override
+with the holders' ids and run Compose.
 
-The service override uses the holder's network namespace. ShipIt does not
-replace or reconstruct the image entrypoint, command, or health check. This
-preserves startup behavior for package installation, database initialization,
-and similar tasks that need allowlisted internet access.
+ShipIt does not replace or reconstruct the image entrypoint, command, or health
+check. So this works for an image with no shell, and for
+`depends_on: service_healthy`, where `up` itself waits for a service to become
+healthy.
 
-Fields incompatible with container network mode are rejected or reset while
-containment is active. Preview address resolution and service-origin lookup use
-the holder's session-network address when the workload container has no address
-of its own.
+- **Fields.** Docker refuses most network fields beside a container network mode.
+  `takeServiceNamespaces` moves `hostname`, `domainname`, `extra_hosts`, `dns`,
+  `dns_search`, `dns_opt` and the `net.*` sysctls to the holder, turns `links` into
+  aliases of the target, and drops `networks` and `expose`.
+- **Identity.** A holder that still runs with the same configuration is kept. Its id
+  is in the override, so a kept holder keeps the service container, and a new one
+  makes Compose recreate it. The old holder stays until `up` has settled, because its
+  service still runs and the start can fail. Then ShipIt removes each holder that no
+  service container joins and no other start in progress uses. While both exist, the
+  service's name resolves to both.
+- **A holder that dies** takes the service's network with it, and only a new start
+  helps. The listing therefore reports such a service as exited, with an error.
+- **Addresses.** The service container has no address. The listing
+  (`compose-container-listing.ts`) and the API guard's origin index read the
+  holder's.
+- **Teardown.** ShipIt removes the holders before `down`, because Compose keeps a
+  network that still has a container on it. The holder has Compose's project label
+  and not its config hash, so ShipIt's listings and the stack reaper see it and
+  Compose does not take it for a service.
+- **The session network** exists before the first `up`, so ShipIt creates it with
+  Compose's own labels, and the override calls it external.
+- **The Docker proxy** refuses the holder like a sidecar, by its `shipit-egress-`
+  label. This does not limit an agent with Docker access: it can exec in the service
+  as any user, and the containers it starts have the open policy anyway
+  (docs/319-api-reach-through-host).
+
+**Req 2 does not hold for a service with several replicas.** They cannot share
+ports, so they cannot share a holder, and Compose has one definition for all of
+them. Such a service keeps the older start: ShipIt pauses each running container,
+contains its own namespace, and resumes it. That is also how a service from before
+an upgrade is refreshed, until its next start. A service that names its own
+`network_mode` gets no holder either; Compose refuses it in an isolated session,
+because the override adds the session network.
+
+## Alternatives
+
+- **An entrypoint wrapper that waits for a marker** needs the image's own
+  entrypoint and command read back, and a static binary for images with no shell.
+  It deadlocks with `depends_on: service_healthy`: `up` waits for the health check
+  before the rules go in.
+- **Pausing a container on its Docker start event** leaves a window of some
+  milliseconds, so a fast program would fail at random.
+- **Keeping the pause after `up`** left each service without DNS for about two
+  seconds, and longer behind a health-gated dependency (nikzlabs/shipit#3471).
 
 ## Scope boundary
 
@@ -55,8 +100,10 @@ this feature.
 
 ## Key files
 
-- `src/server/orchestrator/compose-service-egress.ts` — serialized, fail-closed service namespace setup.
-- `src/server/orchestrator/compose-netns-holder.ts` — per-service trusted namespace lifecycle and policy preparation.
-- `src/server/orchestrator/compose-generator.ts` — internal bootstrap network and service hardening.
+- `src/server/orchestrator/compose-netns-holder.ts` — the holders: which services get one, their configuration, reuse and removal.
+- `src/server/orchestrator/compose-service-egress.ts` — serialized, fail-closed containment of each namespace.
+- `src/server/orchestrator/service-manager.ts` — makes the namespaces before `up` and removes them before `down`.
+- `src/server/orchestrator/compose-generator.ts` — the override and service hardening.
 - `src/server/orchestrator/session-container.ts` — policy resolution, serialization, and allowlist refresh.
 - `src/server/orchestrator/egress-reload.ts` — parent-scoped agent sidecar reload.
+- `scripts/verify-compose-start-network.ts` — req 2 against a real Docker daemon and Compose, in the CI job "Egress Sidecar Image".

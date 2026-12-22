@@ -131,7 +131,8 @@ export async function startHealthMonitor(
         if (action === "start" && containerId) state.recentOoms.delete(containerId);
         const project = attrs[DOCKER_COMPOSE_PROJECT_LABEL];
         // A project container appearing or going away changes what the stack's status should read.
-        if (project && (action === "start" || action === "destroy")) {
+        if (project && (action === "start" || action === "destroy"
+          || (action === "die" && attrs[COMPOSE_NETNS_HOLDER_LABEL]))) {
           deps.emitter.emit("compose_project_changed", project);
         }
         // Compose down removes a service without its egress sidecars, which are not in its project.

@@ -21,7 +21,13 @@ import {
   type DiscoveryDeps,
 } from "./container-discovery.js";
 import { netnsParentId, reapSessionEgressSidecars } from "./egress-orphan-reaper.js";
-import { ensureNetnsHolders, releaseNetnsHolders, type ServiceNamespaceSpec } from "./compose-netns-holder.js";
+import {
+  ensureNetnsHolders,
+  pruneNetnsHolders,
+  releaseNetnsHolders,
+  type ServiceNamespaceLease,
+  type ServiceNamespaceSpec,
+} from "./compose-netns-holder.js";
 import {
   startHealthMonitor,
   stopHealthMonitor,
@@ -318,6 +324,8 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
   private containers = new Map<string, SessionContainer>();
   private composeEgressRuns = new Map<string, Promise<void>>();
   private composeNamespaceRuns = new Map<string, Promise<unknown>>();
+  /** The namespaces of starts whose `up` has not settled. */
+  private composeNamespaceLeases = new Map<string, Set<ReadonlyMap<string, string>>>();
   private composeServiceNames = new Map<string, string[]>();
   private containerOriginSessions = new Map<string, string>();
   private containerOriginRefresh?: Promise<void>;
@@ -700,25 +708,25 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
   }
 
   /**
-   * Contained namespaces for services that have not started yet, by service (docs/263-compose-service-egress).
-   * Throws, and so stops the start, when one cannot be contained.
+   * Contained namespaces for services that have not started yet (docs/263-compose-service-egress).
+   * Throws, and so stops the start, when one cannot be contained. The caller settles the lease after
+   * its `up`, which removes each namespace that no service joined.
    */
   async ensureServiceNamespaces(
     sessionId: string,
     specs: readonly ServiceNamespaceSpec[],
     serviceNames: string[],
-  ): Promise<ReadonlyMap<string, string>> {
-    const prior = this.composeNamespaceRuns.get(sessionId) ?? Promise.resolve();
-    const run = (async () => {
-      try { await prior; } catch { /* a failed predecessor must not poison the queue */ }
+  ): Promise<ServiceNamespaceLease> {
+    return this.queueNamespaceRun(sessionId, async () => {
       const sidecarImage = process.env.SESSION_EGRESS_SIDECAR_IMAGE;
       if (!sidecarImage) {
         throw new Error("Compose egress containment is on but SESSION_EGRESS_SIDECAR_IMAGE is not set");
       }
+      const leases = this.composeNamespaceLeases.get(sessionId) ?? new Set();
+      this.composeNamespaceLeases.set(sessionId, leases);
       const endTopologyChange = this.beginContainerTopologyChange();
-      let holders: Map<string, string>;
       try {
-        holders = await ensureNetnsHolders({
+        const holders = await ensureNetnsHolders({
           docker: this.docker,
           sessionId,
           sidecarImage,
@@ -727,11 +735,41 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
           proxyEnabled: this.isEgressProxyContained(sessionId),
           labels: this.baseLabels(),
         });
+        await this.containComposeServices(sessionId, serviceNames);
+        leases.add(holders);
+        return {
+          holders,
+          settle: () => this.queueNamespaceRun(sessionId, async () => {
+            leases.delete(holders);
+            await this.pruneServiceNamespaces(sessionId);
+          }),
+        };
+      } catch (error) {
+        await this.pruneServiceNamespaces(sessionId).catch((err: unknown) => {
+          console.warn(`[compose:${sessionId}] could not remove the namespaces of a failed start:`, err);
+        });
+        throw error;
       } finally {
         endTopologyChange();
       }
-      await this.containComposeServices(sessionId, serviceNames);
-      return holders;
+    });
+  }
+
+  async releaseServiceNamespaces(sessionId: string): Promise<void> {
+    await this.queueNamespaceRun(sessionId, () => releaseNetnsHolders(this.docker, sessionId));
+  }
+
+  private async pruneServiceNamespaces(sessionId: string): Promise<void> {
+    const leased = [...(this.composeNamespaceLeases.get(sessionId) ?? [])].flatMap((holders) => [...holders.values()]);
+    if (leased.length === 0) this.composeNamespaceLeases.delete(sessionId);
+    await pruneNetnsHolders(this.docker, sessionId, new Set(leased));
+  }
+
+  private async queueNamespaceRun<T>(sessionId: string, work: () => Promise<T>): Promise<T> {
+    const prior = this.composeNamespaceRuns.get(sessionId) ?? Promise.resolve();
+    const run = (async () => {
+      try { await prior; } catch { /* a failed predecessor must not poison the queue */ }
+      return work();
     })();
     this.composeNamespaceRuns.set(sessionId, run);
     try {
@@ -739,10 +777,6 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
     } finally {
       if (this.composeNamespaceRuns.get(sessionId) === run) this.composeNamespaceRuns.delete(sessionId);
     }
-  }
-
-  async releaseServiceNamespaces(sessionId: string): Promise<void> {
-    await releaseNetnsHolders(this.docker, sessionId);
   }
 
   async containComposeServices(sessionId: string, serviceNames: string[], refresh = false): Promise<void> {

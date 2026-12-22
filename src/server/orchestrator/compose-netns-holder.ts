@@ -2,16 +2,14 @@ import { createHash } from "node:crypto";
 import type Docker from "dockerode";
 import { COMPOSE_PROJECT_LABEL, composeProjectName } from "./compose-stack-reaper.js";
 import { NO_HOST_ADDRESS_OPTION } from "./egress-firewall.js";
-import { reapParentlessEgressSidecars } from "./egress-orphan-reaper.js";
+import { netnsParentId, reapParentlessEgressSidecars } from "./egress-orphan-reaper.js";
 
 /**
  * A container ShipIt owns that holds one service's network namespace (docs/263-compose-service-egress).
- * The `shipit-egress-` prefix makes the Docker proxy refuse it: an exec there as a sidecar's UID
- * would pass the firewall.
+ * The `shipit-egress-` prefix makes the Docker proxy refuse it, as it refuses ShipIt's sidecars.
  */
 export const COMPOSE_NETNS_HOLDER_LABEL = "shipit-egress-netns-holder";
 const HOLDER_CONFIG_LABEL = "shipit-egress-netns-config";
-const HOLDER_ALIASES_LABEL = "shipit-egress-netns-aliases";
 
 const HOLDER_MEMORY_BYTES = 64 * 1024 * 1024;
 const HOLDER_PIDS_LIMIT = 16;
@@ -28,6 +26,12 @@ export interface ServiceNamespaceSpec {
   dnsSearch: string[];
   dnsOptions: string[];
   sysctls: Record<string, string>;
+}
+
+export interface ServiceNamespaceLease {
+  /** The holder's container id, by service. */
+  holders: ReadonlyMap<string, string>;
+  settle(): Promise<void>;
 }
 
 type Definition = Record<string, unknown>;
@@ -64,11 +68,15 @@ function linkTargets(svc: Definition): { service: string; alias: string }[] {
 /**
  * Takes the network fields out of each definition and returns them as holder specs. A service keeps
  * its own namespace, and is contained after it starts, when it runs several containers (they cannot
- * share ports) or names a `network_mode` of its own.
+ * share ports) or names a `network_mode` of its own. `linking` is every service whose `links` can
+ * name one of these: with the whole project, a holder does not depend on what else is starting.
  */
-export function takeServiceNamespaces(definitions: ReadonlyMap<string, Definition>): ServiceNamespaceSpec[] {
+export function takeServiceNamespaces(
+  definitions: ReadonlyMap<string, Definition>,
+  linking: Iterable<unknown> = [...definitions.values()],
+): ServiceNamespaceSpec[] {
   const specs = new Map<string, ServiceNamespaceSpec>();
-  const links: { service: string; alias: string }[] = [];
+  const links = [...linking].filter(isMapping).flatMap(linkTargets);
   for (const [service, svc] of definitions) {
     if (svc.network_mode !== undefined && svc.network_mode !== null) continue;
     if (!runsOneContainer(svc)) continue;
@@ -85,7 +93,6 @@ export function takeServiceNamespaces(definitions: ReadonlyMap<string, Definitio
       dnsOptions: strings(svc.dns_opt),
       sysctls: Object.fromEntries(sysctls.filter(([key]) => key.startsWith("net."))),
     });
-    links.push(...linkTargets(svc));
     for (const field of [
       "networks", "hostname", "domainname", "extra_hosts", "dns", "dns_search", "dns_opt", "links", "expose",
       "sysctls",
@@ -93,7 +100,7 @@ export function takeServiceNamespaces(definitions: ReadonlyMap<string, Definitio
     if (own.length > 0) svc.sysctls = Object.fromEntries(own);
   }
   for (const { service, alias } of links) specs.get(service)?.aliases.push(alias);
-  return [...specs.values()].map((spec) => ({ ...spec, aliases: [...new Set(spec.aliases)] }));
+  return [...specs.values()].map((spec) => ({ ...spec, aliases: [...new Set(spec.aliases)].sort() }));
 }
 
 /** `names` and every service they depend on: what one `up` creates or recreates. */
@@ -195,26 +202,16 @@ function holderRequest(
       // With only the project label, Compose ignores the holder and ShipIt's own listings see it.
       [COMPOSE_PROJECT_LABEL]: composeProjectName(opts.sessionId),
       [COMPOSE_NETNS_HOLDER_LABEL]: spec.service,
-      [HOLDER_CONFIG_LABEL]: createHash("sha256").update(JSON.stringify(request)).digest("hex").slice(0, 16),
-      [HOLDER_ALIASES_LABEL]: JSON.stringify(aliases),
+      [HOLDER_CONFIG_LABEL]: createHash("sha256").update(JSON.stringify({ request, aliases })).digest("hex").slice(0, 16),
     },
     NetworkingConfig: { EndpointsConfig: { [network]: { Aliases: aliases } } },
   };
 }
 
 function isReusable(entry: Docker.ContainerInfo, request: Docker.ContainerCreateOptions, network: string): boolean {
-  if (entry.State !== "running" || !entry.NetworkSettings?.Networks?.[network]?.IPAddress) return false;
-  if (entry.Labels?.[HOLDER_CONFIG_LABEL] !== request.Labels?.[HOLDER_CONFIG_LABEL]) return false;
-  const held = parseAliases(entry.Labels?.[HOLDER_ALIASES_LABEL]);
-  return parseAliases(request.Labels?.[HOLDER_ALIASES_LABEL]).every((alias) => held.includes(alias));
-}
-
-function parseAliases(label: string | undefined): string[] {
-  try {
-    return strings(JSON.parse(label ?? "[]"));
-  } catch {
-    return [];
-  }
+  return entry.State === "running"
+    && Boolean(entry.NetworkSettings?.Networks?.[network]?.IPAddress)
+    && entry.Labels?.[HOLDER_CONFIG_LABEL] === request.Labels?.[HOLDER_CONFIG_LABEL];
 }
 
 async function removeHolder(docker: Docker, id: string): Promise<void> {
@@ -223,6 +220,12 @@ async function removeHolder(docker: Docker, id: string): Promise<void> {
   } catch (error) {
     if (statusCode(error) !== 404 && statusCode(error) !== 409) throw error;
   }
+}
+
+async function removeHolders(docker: Docker, ids: string[]): Promise<void> {
+  if (ids.length === 0) return;
+  await Promise.all(ids.map((id) => removeHolder(docker, id)));
+  await reapParentlessEgressSidecars(docker, { parentIds: ids });
 }
 
 function listHolders(docker: Docker, sessionId: string): Promise<Docker.ContainerInfo[]> {
@@ -234,38 +237,46 @@ function listHolders(docker: Docker, sessionId: string): Promise<Docker.Containe
 
 /**
  * A running holder for each spec, on the session network only; the caller contains them before any
- * service joins. A kept holder keeps its id, so Compose does not recreate the service on it.
+ * service joins. A kept holder keeps its id, so Compose does not recreate the service on it. A
+ * replaced one stays until `pruneNetnsHolders`: its service still runs, and the start can fail.
  */
 export async function ensureNetnsHolders(opts: EnsureNetnsHoldersOptions): Promise<Map<string, string>> {
   const network = `shipit-session-${opts.sessionId}`;
   await ensureSessionNetwork(opts, network);
   const existing = await listHolders(opts.docker, opts.sessionId);
-  const held = await Promise.all(opts.specs.map(async (spec): Promise<[string, string]> => {
+  const made = await Promise.allSettled(opts.specs.map(async (spec): Promise<[string, string]> => {
     const request = holderRequest(opts, spec, network);
-    const mine = existing.filter((entry) => entry.Labels?.[COMPOSE_NETNS_HOLDER_LABEL] === spec.service);
-    const kept = mine.find((entry) => isReusable(entry, request, network));
-    for (const entry of mine) {
-      if (entry !== kept) await removeHolder(opts.docker, entry.Id);
-    }
+    const kept = existing.find((entry) =>
+      entry.Labels?.[COMPOSE_NETNS_HOLDER_LABEL] === spec.service && isReusable(entry, request, network));
     if (kept) return [spec.service, kept.Id];
     const holder = await opts.docker.createContainer(request);
-    try {
-      await holder.start();
-    } catch (error) {
-      await removeHolder(opts.docker, holder.id);
-      throw error;
-    }
+    await holder.start();
     return [spec.service, holder.id];
   }));
-  return new Map(held);
+  // Settled first: a holder still being made after a throw would outlive the caller's cleanup.
+  const failed = made.find((result) => result.status === "rejected");
+  if (failed) throw failed.reason;
+  return new Map(made.flatMap((result) => (result.status === "fulfilled" ? [result.value] : [])));
+}
+
+/** Removes each holder that no service container joins, in any state, and that is not in `keep`. */
+export async function pruneNetnsHolders(docker: Docker, sessionId: string, keep: ReadonlySet<string>): Promise<void> {
+  const entries = await docker.listContainers({
+    all: true,
+    filters: { label: [`shipit-parent-session=${sessionId}`] },
+  });
+  // The sidecars of a holder join it too.
+  const joined = new Set(entries
+    .filter((entry) => entry.Labels?.["shipit-service-name"])
+    .map((entry) => netnsParentId(entry.HostConfig?.NetworkMode)));
+  await removeHolders(docker, entries
+    .filter((entry) => entry.Labels?.[COMPOSE_NETNS_HOLDER_LABEL] && !joined.has(entry.Id) && !keep.has(entry.Id))
+    .map((entry) => entry.Id));
 }
 
 /** Before Compose's `down`, which keeps a network that still has a holder on it. */
 export async function releaseNetnsHolders(docker: Docker, sessionId: string): Promise<void> {
-  const holders = await listHolders(docker, sessionId);
-  if (holders.length === 0) return;
-  await Promise.all(holders.map((entry) => removeHolder(docker, entry.Id)));
-  await reapParentlessEgressSidecars(docker, { parentIds: holders.map((entry) => entry.Id) });
+  await removeHolders(docker, (await listHolders(docker, sessionId)).map((entry) => entry.Id));
 }
 
 /** A sidecar's start returns before it listens, and the service's first instruction can be a lookup. */

@@ -15,6 +15,7 @@ import { generateComposeOverride } from "../src/server/orchestrator/compose-gene
 import { listProjectContainers } from "../src/server/orchestrator/compose-container-listing.js";
 import {
   ensureNetnsHolders,
+  pruneNetnsHolders,
   releaseNetnsHolders,
   takeServiceNamespaces,
 } from "../src/server/orchestrator/compose-netns-holder.js";
@@ -63,7 +64,7 @@ async function verify(policy: EgressPolicy): Promise<void> {
   };
   const names = Object.keys(services);
   const composeServices = names.map((name) => ({ name, user: "1000:1000" }));
-  const specs = takeServiceNamespaces(new Map(Object.entries(services)));
+  let specs = takeServiceNamespaces(new Map(Object.entries(services)));
   const baseFile = path.join(dir, "snapshot.yml");
   const overrideFile = path.join(dir, "override.yml");
   fs.writeFileSync(baseFile, stringify({ services }));
@@ -91,6 +92,7 @@ async function verify(policy: EgressPolicy): Promise<void> {
       netnsHolders: holders,
     }));
     execFileSync("docker", ["compose", "-p", project, "-f", baseFile, "-f", overrideFile, "up", "-d", ...names], { stdio: "inherit" });
+    await pruneNetnsHolders(docker, sessionId, new Set());
     await contain();
     return holders;
   };
@@ -129,6 +131,16 @@ async function verify(policy: EgressPolicy): Promise<void> {
     const after = (await listProjectContainers(docker, project)()).find((row) => row.service === "db");
     check(after?.ref === db!.ref, "and does not recreate a running service");
     check((await finished("first")).code === 0, "a restarted service has its network at once too");
+
+    specs = specs.map((spec) => (spec.service === "db" ? { ...spec, hostname: "renamed" } : spec));
+    const changed = await start();
+    check(changed.get("db") !== holders.get("db") && changed.get("peer") === holders.get("peer"), "a changed service gets a new holder");
+    const moved = (await listProjectContainers(docker, project)()).find((row) => row.service === "db");
+    check(moved?.state === "running" && moved.ref !== db!.ref, "and Compose recreates the service on it");
+    check((await finished("peer")).code === 0, "which others still reach by name");
+    const holderIds = (await docker.listContainers({ filters: { label: [`shipit-parent-session=${sessionId}`, "shipit-egress-netns-holder"] } }))
+      .map((entry) => entry.Id);
+    check(!holderIds.includes(holders.get("db")!) && holderIds.length === holders.size, "the old holder is gone");
 
     await releaseNetnsHolders(docker, sessionId);
     execFileSync("docker", ["compose", "-p", project, "down", "--remove-orphans"], { stdio: "inherit", cwd: fs.mkdtempSync(path.join(dir, "empty-")) });

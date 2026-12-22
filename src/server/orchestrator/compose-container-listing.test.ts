@@ -70,6 +70,16 @@ describe("a service on a namespace holder", () => {
     expect(await listProjectContainers(docker, "shipit-abc123")()).toEqual(expected);
     expect((await listAllComposeProjects(docker)).get("shipit-abc123")).toEqual(expected);
   });
+
+  it.each([
+    ["is gone", [service], "exited"],
+    ["stopped", [service, { ...holder, State: "exited" }], "exited"],
+    ["is paused for a rule refresh", [service, { ...holder, State: "paused" }], "running"],
+  ])("reads as %3$s when its holder %1$s", async (_what, list, state) => {
+    const [mapped] = await listProjectContainers({ listContainers: async () => list } as unknown as Docker, "shipit-abc123")();
+    expect(mapped.state).toBe(state);
+    expect(mapped.exitCode).toBe(state === "exited" ? 1 : undefined);
+  });
 });
 
 describe("listProjectContainers", () => {
