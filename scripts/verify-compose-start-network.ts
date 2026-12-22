@@ -62,12 +62,14 @@ async function verify(policy: EgressPolicy): Promise<void> {
     peer: { ...curl("http://db:3000/passwd"), depends_on: { db: { condition: "service_healthy" } } },
     blocked: curl(BLOCKED_URL),
     // Looks a name up without a pause, so any moment without its resolver leaves a line in its log.
+    // A name of this session, because a public one can fail outside ShipIt.
     steady: {
       image: sidecarImage,
       user: "1000:1000",
+      depends_on: { db: { condition: "service_started" } },
       entrypoint: ["sh", "-c", `while :; do
         read began _ < /proc/uptime
-        getent ahosts api.github.com >/dev/null || { read ended _ < /proc/uptime; echo "LOOKUP-FAILED $began $ended"; }
+        getent ahosts db >/dev/null || { read ended _ < /proc/uptime; echo "LOOKUP-FAILED $began $ended"; }
         sleep 0.05
       done`],
     },
