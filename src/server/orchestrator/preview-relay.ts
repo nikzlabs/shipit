@@ -484,8 +484,9 @@ export class PreviewRelay {
     const staying = wanted.filter(isSame);
     const leaving = [...relay.attached.values()].filter((a) => !staying.some((s) => s.sessionId === a.sessionId));
     const joining = wanted.filter((s) => !isSame(s));
-    // Only closes: a join can take long, and what is new waits for the second reading.
-    if (relay.listening && leaving.length + joining.length > 0) {
+    // Only closes: a leave or a join can take long, and what is new waits for the second reading.
+    const changes = leaving.length + joining.length > 0;
+    if (relay.listening && changes) {
       const stillOpen = (s: SessionNetwork): string[] =>
         s.servers.filter((server) => relay.open.get(s.sessionId)?.includes(server));
       await this.apply(relay, staying.map((s) => ({ ...s, servers: stillOpen(s) })).filter((s) => s.servers.length > 0));
@@ -495,8 +496,8 @@ export class PreviewRelay {
     for (const session of joining) {
       if (!isRelayNetworkHeld(session.sessionId)) await this.join(relay, session);
     }
-    // Read again: a server can have moved while the relay joined.
-    const served = joining.length === 0 ? staying : (await this.readSessions()).filter(isSame);
+    // Read again: a server can have moved, or lost its mark, meanwhile.
+    const served = !changes ? staying : (await this.readSessions()).filter(isSame);
     await this.apply(relay, served);
     if (served.length < relay.attached.size) this.again = true;
     return served;

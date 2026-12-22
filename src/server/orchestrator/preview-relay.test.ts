@@ -28,6 +28,7 @@ class FakeDocker {
   /** Set to make every later read of ShipIt's own container, or join, wait. */
   selfGate: Promise<void> | undefined;
   joinGate: Promise<void> | undefined;
+  leaveGate: Promise<void> | undefined;
   /** Set to make the next firewall helper wait. */
   firewallGate: Promise<void> | undefined;
   relayRunning = false;
@@ -141,6 +142,7 @@ class FakeDocker {
       },
       disconnect: async ({ Container }: { Container: string }) => {
         if (!this.find(ref)) throw notFound();
+        await this.leaveGate;
         if (this.disconnectFails) throw Object.assign(new Error("denied"), { statusCode: 403 });
         this.log.push(`leave ${this.nameOf(ref).replace("shipit-session-", "")[0]}`);
         this.find(ref)!.members.delete(Container);
@@ -348,6 +350,27 @@ describe("PreviewRelay", () => {
     joined();
     const after = await steps();
     expect(after).toContain("join b");
+    expect(after.join()).not.toContain(added);
+  });
+
+  it("does not open a server that loses its mark while the relay leaves another network", async () => {
+    docker.addService(A, "livekit");
+    docker.addService(B, "sfu");
+    marks[A] = ["livekit"];
+    marks[B] = ["sfu"];
+    const r = await start();
+    await steps();
+    const added = docker.addService(A, "sfu");
+    marks[A] = ["livekit", "sfu"];
+    marks[B] = [];
+    let left = (): void => undefined;
+    docker.leaveGate = new Promise((resolve) => { left = resolve; });
+    r.request();
+    await steps();
+    marks[A] = ["livekit"];
+    left();
+    const after = await steps();
+    expect(after).toContain("leave b");
     expect(after.join()).not.toContain(added);
   });
 
