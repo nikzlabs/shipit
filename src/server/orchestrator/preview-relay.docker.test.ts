@@ -207,8 +207,8 @@ describe.skipIf(!IMAGE || !PEER)("PreviewRelay on real Docker networks", () => {
     await vi.waitFor(async () => {
       expect(await exists("container", RELAY)).toBe(false);
       expect(await exists("network", RELAY)).toBe(false);
+      for (const address of addresses) expect(isUntrustedContainerIp(address)).toBe(false);
     }, { timeout: 30_000 });
-    for (const address of addresses) expect(isUntrustedContainerIp(address)).toBe(false);
   }, 60_000);
 
   it("says in the service's log when the port is taken, and starts when it is free", async () => {

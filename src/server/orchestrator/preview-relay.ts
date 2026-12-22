@@ -324,7 +324,7 @@ export class PreviewRelay {
       if (statusCode(err) === 404) return undefined;
       throw err;
     }
-    const closed = info.Internal === true && info.EnableIPv6 !== true
+    const closed = info.Internal && !info.EnableIPv6
       && info.Options?.["com.docker.network.bridge.inhibit_ipv4"] === "true";
     if (!closed) {
       console.warn(`[preview-relay] ${networkName} is not an internal network without a host address; left out`);
@@ -429,7 +429,7 @@ export class PreviewRelay {
     await this.removeLeftovers();
     const labels = { ...stackLabel(stackName), [PREVIEW_RELAY_LABEL]: "true" };
     await docker.createNetwork({ Name: this.name, Driver: "bridge", EnableIPv6: false, Labels: labels });
-    const network = await docker.getNetwork(this.name).inspect() as Docker.NetworkInspectInfo;
+    const network = await docker.getNetwork(this.name).inspect();
     const subnets = (network.IPAM?.Config ?? []).map((c) => c.Subnet).filter((s): s is string => Boolean(s));
     if (subnets.length === 0) throw new Error("the relay's network has no address range");
     for (const subnet of subnets) this.refuse(subnet);

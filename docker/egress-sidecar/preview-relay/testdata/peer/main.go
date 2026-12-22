@@ -2,11 +2,13 @@
 //
 //	peer echo PORT...            answer on UDP and TCP with "NAME:" and the bytes received
 //	peer probe NET ADDR:PORT [SOURCE]   print "answered ..." or "silent ..."
+//	peer forward PORT ADDR:PORT   pass TCP connections on
 //	peer turn NET RELAY USER PASSWORD ADDR:PORT   the same, through the relay
 package main
 
 import (
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"time"
@@ -31,6 +33,8 @@ func main() {
 		select {}
 	case "probe":
 		probe(os.Args[2], os.Args[3], os.Args[4:])
+	case "forward":
+		forward(os.Args[2], os.Args[3])
 	case "turn":
 		throughRelay(os.Args[2], os.Args[3], os.Args[4], os.Args[5], os.Args[6])
 	}
@@ -63,6 +67,25 @@ func serveTCP(l net.Listener, name string) {
 		}
 		_, _ = c.Write([]byte(name + ":tcp"))
 		_ = c.Close()
+	}
+}
+
+func forward(port, target string) {
+	l, err := net.Listen("tcp4", ":"+port)
+	check(err)
+	for {
+		in, err := l.Accept()
+		check(err)
+		go func() {
+			defer in.Close()
+			out, err := net.Dial("tcp4", target)
+			if err != nil {
+				return
+			}
+			defer out.Close()
+			go func() { _, _ = io.Copy(out, in); _ = out.Close() }()
+			_, _ = io.Copy(in, out)
+		}()
 	}
 }
 
