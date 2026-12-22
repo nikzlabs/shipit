@@ -65,10 +65,11 @@ so an installation builds and updates no further image. Beside the library, it d
   that network even if the list is wrong.
 - **It limits callers without a password:** a TCP connection that holds no relay address is closed after 10
   seconds, and at most 256 of them are open. Above that the oldest one goes. So idle connections do not keep a
-  session's browser out; a stranger who opens new ones fast enough could. A session can hold 500 relay addresses; a page with LiveKit uses a few.
+  session's browser out; a stranger who opens new ones fast enough could. A session can hold 500 relay addresses with 100 channels each; a page with LiveKit uses a few.
 
 ShipIt creates the container (`preview-relay.ts`), from the image that had the sidecar's name when ShipIt
-started. If that image is removed, live video waits for the next start of ShipIt:
+started, so a session with Docker access cannot slip in another one under that name. Without that image, live
+video waits for the next start of ShipIt:
 
 - **Networks:** one network of its own, for the published port, and the network of each running session
   that has a marked service. A session network is joined only after ShipIt has inspected it: `internal: true`,
@@ -88,8 +89,9 @@ started. If that image is removed, live video waits for the next start of ShipIt
   once. And a network is left, its rules included, before another one is joined, because Docker gives the
   next network the same interface name and possibly the same address range.
 - **The API guard refuses the relay's addresses** as those of an untrusted container
-  (`registerUntrustedContainerNetwork`), from the moment Docker has given one, which is before the firewall opens
-  anything there, until Docker confirms that the relay no longer has it. Without that, the guard would take
+  (`registerUntrustedContainerNetwork`). ShipIt can read an address only after Docker has given it; until then the
+  firewall is closed there in both directions. The refusal ends when Docker confirms that the relay no longer has
+  the address. Without that, the guard would take
   an address it does not know for the user's browser, and the firewall would be the only wall in front of ShipIt.
 - **When a marked service stops or moves,** its address leaves the list and the firewall, and the session's
   connections are closed. Docker can give the address to another container before that. For that moment, a page
@@ -98,7 +100,8 @@ started. If that image is removed, live video waits for the next start of ShipIt
   and removes the relay when it starts itself, so the rule for its own address is always right.
 - **Code that removes a session network** first takes the relay off it (`withoutPreviewRelay` in
   `preview-relay-hooks.ts`); otherwise the network would stay, with a piece of Docker's address pool. A relay
-  that has not left after 12 seconds is ended.
+  that has not left after 12 seconds is ended. If Docker does not remove it even then, its process is over all the
+  same, and the network can stay until the next start of ShipIt.
 - **Hardening:** no capabilities, no new privileges, not root, read-only, no mounts, no Docker socket, no
   `shipit-parent-session` label (so an agent with Docker access cannot manage it), the installation's
   `shipit-stack` label, no packet forwarding between its networks, and memory and process limits. Docker never
@@ -158,6 +161,8 @@ the relay to the helpers that the app passes. It also covers `setConfiguration`.
   it can send UDP to the marked media servers of all sessions that run at that time, and can watch or cut
   their encrypted media. The firewall leaves nothing beyond that: no other service, no TCP, no ShipIt, no
   host. With one port for all, no shape avoids a shared part.
+- **A forged sender address.** Over UDP, someone who knows the address and port of a running connection can send
+  a packet into it under that address, as with every TURN relay. WebRTC's own encryption discards it.
 - **A leaked password stays valid** for the life of the session. An expiry would limit that, and running
   video would go on; but a page that is open for longer than the expiry could not connect again after an
   interruption until it is loaded anew. The password opens only the media server, which has its own

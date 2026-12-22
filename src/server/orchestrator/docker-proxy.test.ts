@@ -1260,6 +1260,13 @@ describe("Docker API proxy", () => {
   });
 
   describe("network scoping", () => {
+    it("POST /networks/create refuses a label ShipIt uses for its own networks", async () => {
+      const res = await makeRequest(proxyUrl, "POST", "/v1.41/networks/create", {
+        Name: "my-net", Labels: { "shipit-egress-preview-relay": "true" },
+      });
+      expect(res.status).toBe(403);
+    });
+
     it("POST /networks/create overwrites session label", async () => {
       const res = await makeRequest(proxyUrl, "POST", "/v1.41/networks/create", {
         Name: "my-net",

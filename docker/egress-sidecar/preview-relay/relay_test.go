@@ -52,8 +52,16 @@ func freePort(t *testing.T) int {
 	t.Helper()
 	for range 50 {
 		port := 20000 + rand.IntN(10000)
-		if free, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port))); err == nil {
-			must(t, free.Close())
+		address := net.JoinHostPort("0.0.0.0", strconv.Itoa(port))
+		tcp, tcpErr := net.Listen("tcp4", address)
+		udp, udpErr := net.ListenPacket("udp4", address)
+		if tcpErr == nil {
+			must(t, tcp.Close())
+		}
+		if udpErr == nil {
+			must(t, udp.Close())
+		}
+		if tcpErr == nil && udpErr == nil {
 			return port
 		}
 	}
@@ -197,6 +205,26 @@ func TestPermissionForAnotherServerIsRefused(t *testing.T) {
 				t.Errorf("%s: permission for %s: %v", network, peer, err)
 			}
 		}
+	}
+}
+
+func TestChannelsOfOneSocketAreLimited(t *testing.T) {
+	sessions := newRegistry()
+	sessions.apply([]sessionEntry{entryFor("a", "127.0.0.2")})
+	o := &owners{sessions: sessions}
+	client, peer := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 1}, net.IPv4(127, 0, 0, 2)
+	o.created(client, "a")
+	o.channels(client, maxChannelsPerSocket-1)
+	if !o.mayReach(client, peer) {
+		t.Error("refused below the limit")
+	}
+	o.channels(client, 1)
+	if o.mayReach(client, peer) {
+		t.Error("allowed at the limit")
+	}
+	o.channels(client, -1)
+	if !o.mayReach(client, peer) {
+		t.Error("refused after a channel ended")
 	}
 }
 

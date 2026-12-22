@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/netip"
 	"sync"
+	"sync/atomic"
 	"syscall"
 
 	"github.com/pion/turn/v5"
@@ -129,20 +130,34 @@ func (s *session) allowsIP(ip netip.Addr) bool {
 // the client's address only. A permission is refused before the library stores it.
 type owners struct {
 	sessions *registry
-	byClient sync.Map // client address to session id
+	byClient sync.Map // client address to *owned
 }
 
-func (o *owners) created(client net.Addr, id string) { o.byClient.Store(client.String(), id) }
-func (o *owners) deleted(client net.Addr)            { o.byClient.Delete(client.String()) }
+type owned struct {
+	session  string
+	channels atomic.Int32
+}
+
+func (o *owners) created(client net.Addr, id string) {
+	o.byClient.Store(client.String(), &owned{session: id})
+}
+func (o *owners) deleted(client net.Addr) { o.byClient.Delete(client.String()) }
+
+// The library keeps a channel per server port and has no limit for them.
+func (o *owners) channels(client net.Addr, change int32) {
+	if v, ok := o.byClient.Load(client.String()); ok {
+		v.(*owned).channels.Add(change)
+	}
+}
 
 func (o *owners) mayReach(client net.Addr, peer net.IP) bool {
-	id, ok := o.byClient.Load(client.String())
-	if !ok {
+	v, ok := o.byClient.Load(client.String())
+	if !ok || v.(*owned).channels.Load() >= maxChannelsPerSocket {
 		return false
 	}
 	ip, ok := netip.AddrFromSlice(peer)
 	o.sessions.mu.RLock()
-	s := o.sessions.sessions[id.(string)]
+	s := o.sessions.sessions[v.(*owned).session]
 	o.sessions.mu.RUnlock()
 	return ok && s != nil && s.allowsIP(ip)
 }

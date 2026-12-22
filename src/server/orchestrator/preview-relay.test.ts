@@ -3,7 +3,7 @@ import type Docker from "dockerode";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearUntrustedContainerNetworks, isUntrustedContainerIp } from "./api-container-guard.js";
 import { composeProjectName } from "./compose-stack-reaper.js";
-import { PreviewRelay, previewRelayPort, publishedAddresses, type PreviewRelayDeps } from "./preview-relay.js";
+import { PreviewRelay, pinPreviewRelayImage, previewRelayImage, previewRelayPort, publishedAddresses, type PreviewRelayDeps } from "./preview-relay.js";
 import { withoutPreviewRelay } from "./preview-relay-hooks.js";
 
 const A = "aaaaaaaa-0000-4000-8000-000000000001";
@@ -14,7 +14,7 @@ function notFound(): Error {
   return Object.assign(new Error("no such object"), { statusCode: 404 });
 }
 
-interface FakeNetwork { id: string; internal: boolean; noHostAddress: boolean; prefix: string; next: number; members: Map<string, string> }
+interface FakeNetwork { relayLabel?: boolean; id: string; internal: boolean; noHostAddress: boolean; prefix: string; next: number; members: Map<string, string> }
 
 /** The parts of Docker the relay uses, and the order it uses them in. */
 class FakeDocker {
@@ -24,9 +24,11 @@ class FakeDocker {
   image = 1;
   removalFails = false;
   disconnectFails = false;
+  /** Set to make every later read of ShipIt's own container, or join, wait. */
+  selfGate: Promise<void> | undefined;
+  joinGate: Promise<void> | undefined;
   /** Set to make the next firewall helper wait. */
   firewallGate: Promise<void> | undefined;
-  readonly images: string[] = [];
   relayRunning = false;
   relayStream: Duplex | undefined;
   relayOptions: Docker.ContainerCreateOptions | undefined;
@@ -90,7 +92,7 @@ class FakeDocker {
         return { Id: `sha256:${name}-${this.image}` };
       },
     }),
-    listNetworks: async () => [...this.networks].filter(([name]) => name === RELAY).map(([, n]) => ({ Id: n.id })),
+    listNetworks: async () => [...this.networks].filter(([, n]) => n.relayLabel).map(([Name, n]) => ({ Id: n.id, Name })),
     listContainers: async ({ filters }: { filters: { label: string[] } }) => (filters.label[0] === "shipit-egress-preview-relay=true"
       ? (this.relayRunning ? [{ Id: "relay-id" }] : [])
       : this.services
@@ -101,7 +103,7 @@ class FakeDocker {
       } }))),
     createNetwork: async ({ Name }: { Name: string }) => {
       this.log.push("create network");
-      this.addNetwork(Name, "10.9.9", { internal: false });
+      this.addNetwork(Name, "10.9.9", { internal: false, relayLabel: true });
     },
     getNetwork: (ref: string) => ({
       inspect: async () => {
@@ -115,6 +117,7 @@ class FakeDocker {
         };
       },
       connect: async ({ Container }: { Container: string }) => {
+        await this.joinGate;
         if (!this.find(ref)) throw notFound();
         this.log.push(`join ${this.nameOf(ref).replace("shipit-session-", "")[0]}`);
         this.join(ref, Container);
@@ -130,7 +133,6 @@ class FakeDocker {
       },
     }),
     createContainer: async (options: Docker.ContainerCreateOptions) => {
-      this.images.push(options.Image!);
       if (options.name === RELAY) {
         this.relayOptions = options;
         return this.client.getContainer("relay-id");
@@ -155,9 +157,11 @@ class FakeDocker {
         this.relayRunning = true;
         this.join(RELAY, "relay-id");
       },
-      inspect: async () => (ref === "relay-id"
-        ? { NetworkSettings: { Networks: { [RELAY]: { IPAddress: this.find(RELAY)!.members.get("relay-id") } } } }
-        : { Id: "shipit-id", NetworkSettings: { Ports: this.ports } }),
+      inspect: async () => {
+        if (ref === "relay-id") return { NetworkSettings: { Networks: { [RELAY]: { IPAddress: this.find(RELAY)!.members.get("relay-id") } } } };
+        await this.selfGate;
+        return { Id: "shipit-id", NetworkSettings: { Ports: this.ports } };
+      },
       remove: async () => {
         if (!this.relayRunning) throw notFound();
         if (this.removalFails) throw new Error("docker is busy");
@@ -284,14 +288,25 @@ describe("PreviewRelay", () => {
     expect(await steps()).toEqual([]);
   });
 
-  it("keeps the image it found at the start, whatever gets its name later", async () => {
-    docker.addService(A, "livekit");
-    const r = await start();
+  it("uses the image that had the name when ShipIt started, or none", async () => {
+    const client = docker.client as unknown as Docker;
+    await pinPreviewRelayImage(client, "sidecar");
     docker.image = 2;
+    expect(previewRelayImage()).toBe("sha256:sidecar-1");
+    docker.image = 0;
+    await pinPreviewRelayImage(client, "sidecar");
+    docker.image = 3;
+    expect(previewRelayImage()).toBeUndefined();
+  });
+
+  it("removes only its own network, not one that carries its label under another name", async () => {
+    const foreign = docker.addNetwork("mine", "10.7.7", { relayLabel: true });
+    foreign.members.set("a-container", "10.7.7.2");
+    docker.addService(A, "livekit");
     marks[A] = ["livekit"];
-    r.request();
-    await steps();
-    expect(new Set(docker.images)).toEqual(new Set(["sha256:sidecar-1"]));
+    await start();
+    expect(await steps()).toContain("start relay");
+    expect(docker.networks.has("mine")).toBe(true);
   });
 
   it("follows a server to its new address without leaving the network", async () => {
@@ -468,6 +483,73 @@ describe("PreviewRelay", () => {
     expect(await steps()).toContain("join a");
   });
 
+  it("lets a held network go while other events keep the relay busy", async () => {
+    docker.addService(A, "livekit");
+    docker.addService(B, "sfu");
+    marks[A] = ["livekit"];
+    marks[B] = ["sfu"];
+    const r = await start();
+    await steps();
+    const noise = setInterval(() => r.request(), 1);
+    try {
+      await withoutPreviewRelay(A, async () => {
+        expect(docker.networks.get(`shipit-session-${A}`)!.members.has("relay-id")).toBe(false);
+      });
+    } finally {
+      clearInterval(noise);
+    }
+    expect(docker.log).not.toContain("remove relay");
+  });
+
+  it("does not join a network that is held since the pass began, also when the mark is gone", async () => {
+    docker.addService(A, "livekit");
+    marks[A] = ["livekit"];
+    const r = await start();
+    await steps();
+    docker.addService(B, "sfu");
+    marks[B] = ["sfu"];
+    r.request();
+    await new Promise((resolve) => { setTimeout(resolve, 2); });
+    let open = (): void => undefined;
+    docker.selfGate = new Promise((resolve) => { open = resolve; });
+    marks[B] = [];
+    await withoutPreviewRelay(B, async () => {
+      docker.selfGate = undefined;
+      open();
+      await steps();
+      expect(docker.networks.get(`shipit-session-${B}`)!.members.has("relay-id")).toBe(false);
+    });
+  });
+
+  it("waits for a join that is under way before it lets the network go", async () => {
+    docker.addService(A, "livekit");
+    marks[A] = ["livekit"];
+    let open = (): void => undefined;
+    docker.joinGate = new Promise((resolve) => { open = resolve; });
+    await start();
+    await vi.waitFor(() => { expect(docker.log).toContain("firewall -"); });
+    await new Promise((resolve) => { setTimeout(resolve, 5); });
+    const work = vi.fn(async () => {
+      expect(docker.networks.get(`shipit-session-${A}`)!.members.has("relay-id")).toBe(false);
+    });
+    const held = withoutPreviewRelay(A, work);
+    await new Promise((resolve) => { setTimeout(resolve, 5); });
+    expect(work).not.toHaveBeenCalled();
+    docker.joinGate = undefined;
+    open();
+    await held;
+    expect(work).toHaveBeenCalledOnce();
+  });
+
+  it("does not name another session in a service's log", async () => {
+    docker.addService(A, "livekit");
+    marks[A] = ["livekit"];
+    docker.startError = new Error(`network shipit-session-${B} is broken`);
+    await start();
+    await vi.waitFor(() => { expect(notes).toHaveLength(1); });
+    expect(notes[0]).not.toContain(B);
+  });
+
   it("ends a relay that cannot leave a held network in time", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
     try {
@@ -509,7 +591,7 @@ describe("PreviewRelay", () => {
   });
 
   it.each([
-    ["no image", { image: undefined }, "no egress sidecar image"],
+    ["no image", { image: undefined }, "egress sidecar image was not on this machine"],
     ["no firewall", { firewallAvailable: () => false }, "cannot run ShipIt's firewall"],
     ["no usable port", { port: null }, "SHIPIT_PREVIEW_RELAY_PORT must be"],
   ])("does not run with %s, and says why", async (_name, overrides, reason) => {

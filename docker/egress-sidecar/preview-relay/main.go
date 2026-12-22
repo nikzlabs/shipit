@@ -33,6 +33,7 @@ const (
 	signInTimeout        = 10 * time.Second
 	maxWaitingClients    = 256
 	maxSocketsPerSession = 500
+	maxChannelsPerSocket = 100
 
 	maxListBytes = 4 << 20
 )
@@ -101,6 +102,7 @@ func listen(port int, sessions *registry) (*turn.Server, error) {
 	}
 	tcp, err := net.Listen("tcp4", address)
 	if err != nil {
+		_ = udp.Close()
 		return nil, err
 	}
 	clients := newClientListener(tcp, signInTimeout, maxWaitingClients)
@@ -136,6 +138,8 @@ func listen(port int, sessions *registry) (*turn.Server, error) {
 				ownersOf(src).deleted(src)
 				clients.signedOut(src)
 			},
+			OnChannelCreated: func(src, _ net.Addr, _, _, _ string, _, _ net.Addr, _ uint16) { ownersOf(src).channels(src, 1) },
+			OnChannelDeleted: func(src, _ net.Addr, _, _, _ string, _, _ net.Addr, _ uint16) { ownersOf(src).channels(src, -1) },
 		},
 		PacketConnConfigs: []turn.PacketConnConfig{{
 			PacketConn: vitalConn{udp}, RelayAddressGenerator: sessions, PermissionHandler: overUDP.mayReach,

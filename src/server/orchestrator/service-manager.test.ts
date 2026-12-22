@@ -1,4 +1,5 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
+import { registerPreviewRelay } from "./preview-relay-hooks.js";
 import type { ChildProcess } from "node:child_process";
 import type * as childProcessModule from "node:child_process";
 import fs from "node:fs";
@@ -2683,6 +2684,27 @@ describe("ServiceManager install-running retry gate", () => {
 
     await mgr.stop();
     expect(mgr.webrtcServices()).toEqual([]);
+  });
+
+  it("follows the mark also when only the secrets are read again", async () => {
+    const dir = setup();
+    const compose = (mark: string): void => {
+      writeCompose(dir, `services:\n  web:\n    image: node:20\n    ports: ['5173:5173']\n${mark}`);
+    };
+    compose("    x-shipit-webrtc: true\n");
+    const { mgr, setPsResponse } = makeManager(dir);
+    setPsResponse(runningPs());
+    await mgr.start();
+    const changed = vi.fn();
+    const unregister = registerPreviewRelay(async () => undefined, changed);
+
+    compose("");
+    await mgr.refreshSecretsStatus();
+    expect(mgr.webrtcServices()).toEqual([]);
+    expect(changed).toHaveBeenCalledOnce();
+
+    unregister();
+    await mgr.stop();
   });
 
   it("keeps the WebRTC mark while a reconcile reads the file, and drops it when the file does", async () => {

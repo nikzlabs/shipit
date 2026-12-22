@@ -9,7 +9,7 @@ import {
   registerShutdownHook,
 } from "./app-lifecycle.js";
 import { resolveAgentDockerLimits } from "./session-container.js";
-import { PreviewRelay, previewRelayPort } from "./preview-relay.js";
+import { PreviewRelay, previewRelayImage, previewRelayPort } from "./preview-relay.js";
 import { PreviewRelayCredentials } from "./preview-relay-credentials.js";
 import { ServiceEventRouter } from "./service-event-router.js";
 import { readTailnetPreviewHost } from "./services/misc.js";
@@ -432,7 +432,7 @@ export async function startStartupMonitors(
         serviceManagers,
         password: (sessionId) => credentials.password(sessionId),
         tailnetHost: readTailnetPreviewHost,
-        image: process.env.SESSION_EGRESS_SIDECAR_IMAGE,
+        image: previewRelayImage(),
         port: previewRelayPort(),
         ownPort: Number(process.env.PORT) || 3000,
         ...(process.env.DOCKER_STACK ? { stackName: process.env.DOCKER_STACK } : {}),
@@ -444,7 +444,7 @@ export async function startStartupMonitors(
       containerManager.on("session_network_changed", changed);
       containerManager.on("health_monitor_resumed", changed);
       app.addHook("onClose", async () => relay.stop());
-      void relay.start();
+      await relay.start();
     }
   }
 

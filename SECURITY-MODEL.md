@@ -396,9 +396,9 @@ Sessions are independent all the way down:
 - **One relay for live video serves several sessions (docs/352).** While a project marks a WebRTC
   media server, ShipIt runs a TURN relay in a container of its own, on every network of a session
   with such a server. A session's password opens only UDP to its own marked servers. Three layers hold
-  that, and CI tests each alone on real Docker networks: the relay checks each packet, each media
-  socket is tied to the session's network, and a firewall the relay cannot change allows UDP to and
-  from marked servers only, with ShipIt's own address refused first. The accepted residual: someone
+  that, and CI tests them on real Docker networks: the relay checks each packet, each media socket is
+  tied to the session's network, and a firewall the relay cannot change allows UDP to and from marked
+  servers only, with ShipIt's own address refused first. The accepted residual: someone
   who takes over the relay's process reaches the marked media servers of all sessions running at that
   time, and can watch or cut their encrypted media, but nothing else.
 - **Capability-scoped sandbox sessions (docs/211).** A *sandbox* session is a bare container

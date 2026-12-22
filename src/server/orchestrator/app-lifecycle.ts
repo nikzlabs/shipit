@@ -1,4 +1,4 @@
-import { removePreviewRelay } from "./preview-relay.js";
+import { pinPreviewRelayImage, removePreviewRelay } from "./preview-relay.js";
 import { initLocalBlock, assertLoopbackOnlyWithoutBlock } from "./local-block.js";
 import type { LoginIntegrationId } from "../shared/catalogue/types.js";
 import type { AgentMergeClaimStore } from "./agent-merge-claims.js";
@@ -194,6 +194,7 @@ export async function setupContainerManager(
       const helperImage = await pinComposeHelperImage(
         containerManager.getDockerClient(), process.env[COMPOSE_HELPER_IMAGE_ENV],
       );
+      await pinPreviewRelayImage(containerManager.getDockerClient(), process.env.SESSION_EGRESS_SIDECAR_IMAGE);
       if (helperImage.status === "ready") {
         console.log(`[server] Compose helper image ${helperImage.name} pinned to ${helperImage.id}`);
       } else {

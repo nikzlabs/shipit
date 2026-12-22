@@ -68,6 +68,7 @@ import {
 import type { PluginCredentialDeclaration } from "../shared/plugin-credentials.js";
 import type { EgressPolicy } from "./egress-firewall-install.js";
 import { ServicePoller, type PollerContainer } from "./service-poller.js";
+import { notePreviewRelayChange } from "./preview-relay-hooks.js";
 import {
   connectContainerViaApi,
   inspectContainerViaApi,
@@ -113,10 +114,6 @@ export interface ManagedService {
 }
 
 type PortHolder = Pick<ManagedService, "name" | "origin">;
-
-function markedForWebrtc(services: readonly ComposeService[]): string[] {
-  return services.filter((svc) => svc.webrtc).map((svc) => svc.name);
-}
 
 export function originView(origin: ComposeServiceOrigin): ComposeServiceOriginView {
   return { kind: "plugin", repo: origin.repo, alias: origin.alias, plugin: origin.plugin };
@@ -595,6 +592,14 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     return this._disposed ? [] : this.webrtcMarks;
   }
 
+  // At once: what loses the mark must not wait for the rest of a start, which can fail.
+  private setWebrtcMarks(services: readonly ComposeService[]): void {
+    const marks = services.filter((svc) => svc.webrtc).map((svc) => svc.name);
+    if (marks.join("\n") === this.webrtcMarks.join("\n")) return;
+    this.webrtcMarks = marks;
+    notePreviewRelayChange();
+  }
+
   /** A line of ShipIt's own in a service's log, once its follower has decided what to replay. */
   noteForService(name: string, text: string): void {
     if (this._disposed) return;
@@ -1034,7 +1039,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
 
     if (this.noProjectCompose) this._projectComposeFailure = null;
 
-    if (this.noProjectCompose) this.webrtcMarks = [];
+    if (this.noProjectCompose) this.setWebrtcMarks([]);
     if (this.noProjectCompose && this.pluginServices.length === 0) {
       console.log(`[compose:${this.sessionId}] no project compose file and no plugin services — nothing to start`);
       this._startupComplete = true;
@@ -1042,7 +1047,6 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     }
 
     const parsedServices = this.noProjectCompose ? [] : await this.readProjectCompose();
-    this.webrtcMarks = markedForWebrtc(parsedServices);
 
     // Judge port collisions against this parse; the service map can still contain old rows.
     this.portRefusals.clear();
@@ -1637,6 +1641,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     projectServices: ComposeService[],
     plugins: readonly PluginComposeService[],
   ): Promise<void> {
+    this.setWebrtcMarks(projectServices);
     await this.secrets.sync(projectServices, plugins);
     this._syncedProjectServices = JSON.stringify(projectServices);
   }
@@ -1731,7 +1736,6 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
       if (JSON.stringify(projectServices) !== this._syncedProjectServices) {
         console.log(`[compose:${this.sessionId}] compose file changed since the last start — refreshing service secrets`);
         await this.syncSecrets(projectServices, admitted);
-        this.webrtcMarks = markedForWebrtc(projectServices);
       }
       const snapshotServices = Object.keys(services);
       const overrideServices = snapshotServices.map((name) => {

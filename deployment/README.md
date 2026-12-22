@@ -197,7 +197,7 @@ no different from any internet client, so ShipIt cannot keep a session away from
 **Live video in previews uses a second port.** While a session runs whose project marks a WebRTC media
 server (`x-shipit-webrtc: true`), ShipIt also opens port 4125, UDP and TCP, on the addresses it is itself
 published on; on a VPS with the Tailscale forwarder, also on the tailnet address. It is a relay that
-passes media between a preview page and that media server, and refuses callers without the session's
+passes media between a preview page and that media server. Reaching the server takes the session's
 password. `SHIPIT_PREVIEW_RELAY_PORT` in the install's environment file (`~/.shipit/.shipit.env`, or
 `/etc/shipit/shipit.env` on a VPS) changes the number. A Cloudflare Tunnel does not carry it, so over
 Cloudflare live video works only on a device that is also on the tailnet. See
