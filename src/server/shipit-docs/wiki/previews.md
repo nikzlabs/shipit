@@ -156,6 +156,33 @@ artifact you presented, and as an `<a href>` in a page the project's own
 service shows in the Preview — so one service's page can link to another
 service. `/shipit-docs/chat-links.md` has the form.
 
+## Live video, audio and data channels (WebRTC)
+
+A preview can carry them, also to a browser on another computer, when the
+project's media server is a Compose service with the mark
+`x-shipit-webrtc: true`. Adding the mark is yours; `/shipit-docs/compose.md` →
+"`x-shipit-webrtc`" has it, with the one setting LiveKit needs. ShipIt then runs
+a relay for the browser's media, on one extra port of the machine.
+
+Whether it reaches the user depends on how they open ShipIt:
+
+| ShipIt opened through | Live video and data channels |
+|---|---|
+| `localhost` | Yes |
+| Tailscale | Yes. Sending camera or microphone needs https, which the default Tailscale address does not have |
+| Cloudflare, on a device that is also on the installation's tailnet | Yes, over the tailnet |
+| Cloudflare only | **No.** A tunnel carries web traffic only |
+| An SSH tunnel | Only when it also forwards the relay's port, 4125 unless the installation changed it |
+
+It also needs a machine that can run ShipIt's firewall (rootless Docker cannot).
+Tested so far: LiveKit with Chrome on the machine that runs ShipIt. The other
+rows, Safari, and a Mac or Windows host follow from the design; say so when the
+user asks.
+
+A project without the mark gets no relay and no extra port. When there is no
+picture, read the media service's log first: `[shipit] Live video …` says whether
+the relay runs.
+
 ## Phone and tablet viewports — the user's control
 
 This one is theirs. The device selector is in the preview toolbar, and offers:

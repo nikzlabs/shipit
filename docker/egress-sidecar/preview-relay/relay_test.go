@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/netip"
 	"strconv"
@@ -27,14 +28,16 @@ type runningRelay struct {
 
 func startRelay(t *testing.T) *runningRelay {
 	t.Helper()
-	free, err := net.Listen("tcp4", "127.0.0.1:0")
-	must(t, err)
-	port := free.Addr().(*net.TCPAddr).Port
-	must(t, free.Close())
+	port := freePort(t)
 	stdinR, stdinW := io.Pipe()
 	stdoutR, stdoutW := io.Pipe()
 	r := &runningRelay{t: t, port: port, stdin: stdinW, applied: make(chan string, 16), ended: make(chan error, 1)}
-	go func() { r.ended <- run(stdinR, stdoutW, strconv.Itoa(port)) }()
+	go func() {
+		err := run(stdinR, stdoutW, strconv.Itoa(port))
+		_ = stdinR.Close()
+		_ = stdoutW.Close()
+		r.ended <- err
+	}()
 	go func() {
 		for s := bufio.NewScanner(stdoutR); s.Scan(); {
 			r.applied <- s.Text()
@@ -42,6 +45,20 @@ func startRelay(t *testing.T) *runningRelay {
 	}()
 	t.Cleanup(func() { _ = stdinW.Close() })
 	return r
+}
+
+// freePort stays below the media range, where the system also takes its own free ports from.
+func freePort(t *testing.T) int {
+	t.Helper()
+	for range 50 {
+		port := 20000 + rand.IntN(10000)
+		if free, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port))); err == nil {
+			must(t, free.Close())
+			return port
+		}
+	}
+	t.Fatal("no free port")
+	return 0
 }
 
 func (r *runningRelay) apply(entries ...sessionEntry) {
@@ -167,6 +184,22 @@ func TestWrongCredentialsGetNoRelayAddress(t *testing.T) {
 	}
 }
 
+func TestPermissionForAnotherServerIsRefused(t *testing.T) {
+	r := startRelay(t)
+	r.apply(entryFor("a", "127.0.0.2"), entryFor("b", "127.0.0.3"))
+	for _, network := range []string{"udp", "tcp"} {
+		relayed, err := allocate(t, network, r.address(), "a", "secret-a")
+		must(t, err)
+		for peer, allowed := range map[string]bool{"127.0.0.2": true, "127.0.0.3": false, "127.0.0.4": false} {
+			// The client asks for the permission before it sends the first packet.
+			_, err := relayed.WriteTo([]byte("x"), &net.UDPAddr{IP: net.ParseIP(peer), Port: 9})
+			if (err == nil) != allowed {
+				t.Errorf("%s: permission for %s: %v", network, peer, err)
+			}
+		}
+	}
+}
+
 func TestLostServerEndsTheConnection(t *testing.T) {
 	server := echoServer(t, "127.0.0.2")
 	r := startRelay(t)
@@ -273,7 +306,12 @@ func TestStrangersAreBounded(t *testing.T) {
 	if !isOpen(browser) {
 		t.Error("the signed-in connection was closed")
 	}
+	fourth, _ := open()
+	fifth, _ := open()
 	l.signedOut(inside.RemoteAddr())
+	if isOpen(fourth) || !isOpen(fifth) {
+		t.Error("a client that signed out did not count against the limit")
+	}
 	time.Sleep(800 * time.Millisecond)
 	if isOpen(browser) {
 		t.Error("the connection outlived its relay address")

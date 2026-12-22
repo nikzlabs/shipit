@@ -393,6 +393,14 @@ Sessions are independent all the way down:
   chat history, and per-session in-memory runner state (message queue, terminal buffer,
   event stream). There is no shared mutable session state that one session can use to
   observe another.
+- **One relay for live video serves several sessions (docs/352).** While a project marks a WebRTC
+  media server, ShipIt runs a TURN relay in a container of its own, on every network of a session
+  with such a server. A session's password opens only UDP to its own marked servers. Three layers hold
+  that, and CI tests each alone on real Docker networks: the relay checks each packet, each media
+  socket is tied to the session's network, and a firewall the relay cannot change allows UDP to and
+  from marked servers only, with ShipIt's own address refused first. The accepted residual: someone
+  who takes over the relay's process reaches the marked media servers of all sessions running at that
+  time, and can watch or cut their encrypted media, but nothing else.
 - **Capability-scoped sandbox sessions (docs/211).** A *sandbox* session is a bare container
   with an empty `/workspace` and an explicit, immutable per-session set of granted
   capabilities (`SessionCapabilities`): `git` (the GitHub credential broker), `docker`
@@ -425,6 +433,12 @@ but it means **you must not expose a raw ShipIt instance to the public internet.
   (required SSO / email allow-list by default) and/or **Tailscale**, with **no open inbound
   ports** in either case. See [`deployment/README.md`](deployment/README.md) for the access
   policies.
+- **A second port, for live video, is open only while a session needs it (docs/352).** ShipIt
+  publishes it on the addresses where ShipIt itself listens. The relay behind it gives a caller
+  without a session's password nothing but an error or the caller's own address, and limits how many
+  such callers it holds. ShipIt puts the password only into a preview page that the user's browser
+  opens under one of ShipIt's own names: not into the answer to a cross-origin request, and not under
+  a name another website points at ShipIt.
 - **A session's own containers are not a way in.** They cannot reach this machine, private
   networks or the tailnet in either egress mode (see *Network egress containment*), so a
   session cannot reach the orchestrator through a tailnet, LAN or host address. That needs the

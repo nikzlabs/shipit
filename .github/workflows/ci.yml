@@ -54,7 +54,7 @@ jobs:
             echo "code=false" >> "$GITHUB_OUTPUT"
           fi
           # Include UID sources because the image contract reads them below.
-          if printf '%s\n' "$changed" | grep -qE '^(docker/Dockerfile\.egress-sidecar|src/server/orchestrator/egress-dns\.ts|src/server/orchestrator/egress-proxy-install\.ts|src/server/orchestrator/preview-(relay[a-z.-]*|proxy)\.ts|src/server/shared/preview-webrtc/bootstrap\.ts|\.github/workflows/ci\.yml)$|^docker/egress-sidecar/'; then
+          if printf '%s\n' "$changed" | grep -qE '^(docker/Dockerfile\.egress-sidecar|src/server/orchestrator/egress-dns\.ts|src/server/orchestrator/egress-proxy-install\.ts|src/server/orchestrator/(preview-(relay[a-z.-]*|proxy)|api-container-guard|session-network-release)\.ts|src/server/shared/preview-webrtc/bootstrap\.ts|\.github/workflows/ci\.yml)$|^docker/egress-sidecar/'; then
             echo "egress=true" >> "$GITHUB_OUTPUT"
           else
             echo "egress=false" >> "$GITHUB_OUTPUT"
@@ -333,9 +333,7 @@ jobs:
           PREVIEW_RELAY_BROWSER_MODULES: ${{ runner.temp }}/browser/node_modules
         run: |
           npm install --prefix "$RUNNER_TEMP/browser" --ignore-scripts --no-audit --no-fund livekit-client@2.26.3 playwright-core@1.66.0
-          npx vitest run src/server/orchestrator/preview-relay.livekit.docker.test.ts
-          docker image inspect "$PREVIEW_RELAY_LIVEKIT_IMAGE" --format '{{json .RepoDigests}} {{.Created}}'
-      # docs/319: the local block, installed in a real namespace, refuses what it must.
+          npx vitest run src/server/orchestrator/preview-relay.livekit.docker.test.ts      # docs/319: the local block, installed in a real namespace, refuses what it must.
       - name: Verify the local block in a real network namespace
         run: |
           set -euo pipefail

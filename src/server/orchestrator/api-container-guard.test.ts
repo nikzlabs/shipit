@@ -9,6 +9,7 @@ import {
   isHardDeniedGlobal,
   normalizeRemoteIp,
   registerUntrustedContainerNetwork,
+  unregisterUntrustedContainerNetwork,
   clearUntrustedContainerNetworks,
   isUntrustedContainerIp,
 } from "./api-container-guard.js";
@@ -504,6 +505,13 @@ describe("untrusted container networks", () => {
 
   it("refuses a CIDR it cannot match, rather than registering a no-op", () => {
     expect(registerUntrustedContainerNetwork("fd00::/64")).toBe(false);
+    // Docker gives a removed network's range to the next one, which can have another owner.
+    registerUntrustedContainerNetwork("172.29.0.0/16", "relay");
+    registerUntrustedContainerNetwork("172.29.0.0/16");
+    unregisterUntrustedContainerNetwork("172.29.0.0/16", "relay");
+    expect(isUntrustedContainerIp("172.29.0.2")).toBe(true);
+    unregisterUntrustedContainerNetwork("172.29.0.0/16", "permanent");
+    expect(isUntrustedContainerIp("172.29.0.2")).toBe(false);
     expect(registerUntrustedContainerNetwork("172.28.0.0/33")).toBe(false);
     expect(registerUntrustedContainerNetwork("nonsense")).toBe(false);
   });

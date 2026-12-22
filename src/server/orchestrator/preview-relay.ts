@@ -16,13 +16,14 @@ import { EGRESS_SIDECAR_MARKER_LABEL } from "./egress-firewall-install.js";
 import { localBlockActive } from "./local-block.js";
 import { attachStdio } from "./plugin-cli-run.js";
 import { isRelayNetworkHeld, registerPreviewRelay } from "./preview-relay-hooks.js";
-import { stackLabel } from "./stack-label.js";
+import { stackLabel, stackLabelFilters } from "./stack-label.js";
 
 export const DEFAULT_PREVIEW_RELAY_PORT = 4125;
 
 /** The `shipit-egress-` prefix is one the Docker proxy refuses from sessions. */
 export const PREVIEW_RELAY_LABEL = "shipit-egress-preview-relay";
 
+const GUARD_OWNER = "preview-relay";
 const RELAY_USER = "913:913";
 /** Match mediaPortMin in preview-relay/main.go: the relay's own port stays below it. */
 const MEDIA_PORT_MIN = 49152;
@@ -33,10 +34,17 @@ const RETRY_MAX_MS = 5 * 60_000;
 /** Lost events, and a tailnet address that changed: neither announces itself. */
 const BACKSTOP_MS = 5 * 60_000;
 const ANSWER_TIMEOUT_MS = 15_000;
+/** Shorter than the time the hook gives it (preview-relay-hooks.ts). */
+const LEAVE_TIMEOUT_MS = 15_000;
 const HELPER_TIMEOUT_MS = 60_000;
+/** A Docker that never answers must not hold every later pass. */
+const DOCKER_TIMEOUT_MS = 30_000;
+/** A relay that ran this long and then ended is not one that keeps ending. */
+const STABLE_MS = 5 * 60_000;
 
 const PARENT_SESSION_LABEL = "shipit-parent-session";
 const SERVICE_NAME_LABEL = "shipit-service-name";
+const ONE_OFF_LABEL = "com.docker.compose.oneoff";
 
 export interface PreviewRelaySession {
   /** The services the project marks with `x-shipit-webrtc: true`. */
@@ -48,6 +56,8 @@ export interface PreviewRelayDeps {
   docker: Docker;
   serviceManagers: ReadonlyMap<string, PreviewRelaySession>;
   password: (sessionId: string) => string;
+  /** ShipIt's own port inside its container: the relay is published where that port is. */
+  ownPort: number;
   /** The Tailscale forwarder's `100-x-y-z.sslip.io[:port]`, when the installation has one. */
   tailnetHost: () => Promise<string | undefined>;
   image: string | undefined;
@@ -72,8 +82,8 @@ interface SessionNetwork {
 }
 
 interface RunningRelay {
-  container: Docker.Container;
   id: string;
+  startedAt: number;
   publishedAddress: string;
   bindings: string;
   stdin: Duplex;
@@ -98,17 +108,15 @@ export function previewRelayPort(env: NodeJS.ProcessEnv = process.env): number |
  * The addresses ShipIt itself is published on, so the relay is reachable exactly where ShipIt is.
  * IPv4 only: the relay has no IPv6, and every address ShipIt documents is IPv4.
  */
-export function publishedAddresses(inspect: unknown): string[] {
+export function publishedAddresses(inspect: unknown, ownPort: number): string[] {
   const ports = (inspect as {
     NetworkSettings?: { Ports?: Record<string, { HostIp?: string }[] | null> };
   }).NetworkSettings?.Ports ?? {};
   const out = new Set<string>();
-  for (const bindings of Object.values(ports)) {
-    for (const { HostIp } of bindings ?? []) {
-      const ip = HostIp?.trim() ?? "";
-      if (ip === "" || ip === "0.0.0.0") return ["0.0.0.0"];
-      if (isValidIp(ip) && !ip.includes(":")) out.add(ip);
-    }
+  for (const { HostIp } of ports[`${ownPort}/tcp`] ?? []) {
+    const ip = HostIp?.trim() ?? "";
+    if (ip === "" || ip === "0.0.0.0") return ["0.0.0.0"];
+    if (isValidIp(ip) && !ip.includes(":")) out.add(ip);
   }
   return [...out].sort();
 }
@@ -123,6 +131,10 @@ export class PreviewRelay {
   /** Of the container and of the network its port is published from. */
   private readonly name: string;
   private relay: RunningRelay | null = null;
+  /** True until Docker has confirmed that no relay is left, also one of an earlier ShipIt. */
+  private mayExist = true;
+  /** By id: a name can be given to another image while ShipIt runs. */
+  private imageId: string | undefined;
   /** Refused at ShipIt's API until the relay's container is gone. */
   private readonly refused = new Set<string>();
   private tailnetName: string | undefined;
@@ -140,28 +152,28 @@ export class PreviewRelay {
     this.name = relayName(deps.stackName);
   }
 
-  /** A relay from an earlier ShipIt has no list it can trust, and its rules name old addresses. */
   async start(): Promise<void> {
     if (this.started) return;
     this.started = true;
-    this.unregisterHolder = registerPreviewRelay(
-      async (sessionId) => {
-        if (this.relay?.attached.has(sessionId) || this.running) await this.settle();
-      },
-      () => this.request(),
-    );
+    this.unregisterHolder = registerPreviewRelay(async (sessionId) => this.leaveNetworkOf(sessionId), () => this.request());
     this.backstop = setInterval(() => this.request(), BACKSTOP_MS);
     this.backstop.unref?.();
-    this.running = (async () => {
-      try {
-        await this.removeLeftovers();
-      } catch (err) {
-        console.warn("[preview-relay] could not remove an earlier relay:", getErrorMessage(err));
-      }
-    })();
-    await this.running;
-    this.running = null;
+    // Now, and not with the first relay: a page can be opened before that runs.
+    await this.readTailnetName();
+    await this.resolveImage();
     this.request();
+  }
+
+  /** A relay that cannot leave in time is ended: its rules must not outlive the network. */
+  private async leaveNetworkOf(sessionId: string): Promise<void> {
+    const marked = (this.deps.serviceManagers.get(sessionId)?.webrtcServices().length ?? 0) > 0;
+    if (!this.relay?.attached.has(sessionId) && !(marked && this.running)) return;
+    try {
+      await within(this.settle(), LEAVE_TIMEOUT_MS, "leaving a session network");
+    } catch (err) {
+      this.relay?.stdin.destroy();
+      throw err;
+    }
   }
 
   async stop(): Promise<void> {
@@ -170,8 +182,13 @@ export class PreviewRelay {
     if (this.timer) clearTimeout(this.timer);
     if (this.backstop) clearInterval(this.backstop);
     this.unregisterHolder?.();
+    this.again = false;
     await this.running;
-    await this.tearDown();
+    try {
+      await this.tearDown();
+    } catch (err) {
+      console.warn("[preview-relay] could not remove the relay:", getErrorMessage(err));
+    }
   }
 
   /** Something changed that can matter: compare with Docker soon. Free when no project has a mark. */
@@ -181,7 +198,7 @@ export class PreviewRelay {
       this.again = true;
       return;
     }
-    if (!this.relay && !this.anyMark()) return;
+    if (!this.relay && !this.mayExist && !this.anyMark()) return;
     if (this.timer) return;
     const wait = Math.max(this.deps.coalesceMs ?? COALESCE_MS, this.failedUntil - Date.now());
     this.timer = setTimeout(() => {
@@ -196,12 +213,15 @@ export class PreviewRelay {
     const { port } = this.deps;
     if (!this.started || port === null || this.unavailable()) return undefined;
     if (!this.deps.serviceManagers.get(sessionId)?.webrtcServices().length) return undefined;
-    return {
-      port,
-      hosts: this.tailnetName ? [this.tailnetName] : [],
-      username: sessionId,
-      credential: this.deps.password(sessionId),
-    };
+    let credential: string;
+    try {
+      credential = this.deps.password(sessionId);
+    } catch (err) {
+      // The page itself must still open.
+      this.note([sessionId], `Live video does not work: ShipIt could not read its key (${getErrorMessage(err)}).`);
+      return undefined;
+    }
+    return { port, hosts: this.tailnetName ? [this.tailnetName] : [], username: sessionId, credential };
   }
 
   private anyMark(): boolean {
@@ -236,37 +256,44 @@ export class PreviewRelay {
     try {
       const reason = this.unavailable();
       if (reason) {
-        this.noteAll(`Live video is not available: ${reason}.`);
+        this.note(null, `Live video is not available: ${reason}.`);
         await this.tearDown();
         return;
       }
       const wanted = await this.readSessions();
-      for (const sessionId of this.lastNote.keys()) {
-        if (!wanted.some((s) => s.sessionId === sessionId)) this.lastNote.delete(sessionId);
-      }
       if (wanted.length === 0) {
         await this.tearDown();
         return;
       }
-      await this.converge(wanted);
-      this.failures = 0;
-      this.failedUntil = 0;
-      this.noteAll(`Live video: the relay is ready on port ${this.deps.port} (UDP and TCP).`, wanted.map((s) => s.sessionId));
+      await this.resolveImage();
+      const served = await this.converge(wanted);
+      if (this.relay && Date.now() - this.relay.startedAt > STABLE_MS) this.failures = 0;
+      this.note(served.map((s) => s.sessionId), `Live video: the relay is ready on port ${this.deps.port} (UDP and TCP).`);
     } catch (err) {
+      // The id names nothing after an image cleanup; the name is trusted again, as at the start.
+      if (statusCode(err) === 404 && /no such image/i.test(getErrorMessage(err))) this.imageId = undefined;
       // Closed is the safe state: a half-built relay is removed and built again.
-      await this.tearDown();
+      try {
+        await this.tearDown();
+      } catch (removal) {
+        console.warn("[preview-relay] could not remove the relay:", getErrorMessage(removal));
+      }
       this.retryLater(err);
     }
   }
 
-  private retryLater(err: unknown): void {
-    const message = getErrorMessage(err);
-    const min = this.deps.retryMinMs ?? RETRY_MIN_MS;
-    const wait = Math.min(RETRY_MAX_MS, min * 2 ** Math.min(this.failures, 10));
+  private pauseAfterFailure(): number {
+    const wait = Math.min(RETRY_MAX_MS, (this.deps.retryMinMs ?? RETRY_MIN_MS) * 2 ** Math.min(this.failures, 10));
     this.failures++;
     this.failedUntil = Date.now() + wait;
+    return wait;
+  }
+
+  private retryLater(err: unknown): void {
+    const message = getErrorMessage(err);
+    const wait = this.pauseAfterFailure();
     console.warn(`[preview-relay] not running, next attempt in ${Math.round(wait / 1000)}s: ${message}`);
-    this.noteAll(/already allocated|address already in use/i.test(message)
+    this.note(null, /already allocated|address already in use/i.test(message)
       ? `Live video does not work: port ${this.deps.port} on this machine is in use by another program. `
         + "Set SHIPIT_PREVIEW_RELAY_PORT to a free port in ShipIt's environment. The rest of the preview is not affected."
       : `Live video does not work: the relay could not start (${message.split("\n")[0]}). ShipIt tries again.`);
@@ -280,13 +307,29 @@ export class PreviewRelay {
     this.timer.unref?.();
   }
 
-  private noteAll(text: string, sessionIds?: string[]): void {
+  /** Once per service and text; null means every session with a mark. */
+  private note(sessionIds: string[] | null, text: string): void {
+    const current = new Set<string>();
     for (const [sessionId, mgr] of this.deps.serviceManagers) {
-      if (sessionIds && !sessionIds.includes(sessionId)) continue;
-      const services = mgr.webrtcServices();
-      if (services.length === 0 || this.lastNote.get(sessionId) === text) continue;
-      this.lastNote.set(sessionId, text);
-      for (const name of services) mgr.noteForService(name, text);
+      for (const name of mgr.webrtcServices()) {
+        const key = `${sessionId} ${name}`;
+        current.add(key);
+        if ((sessionIds && !sessionIds.includes(sessionId)) || this.lastNote.get(key) === text) continue;
+        this.lastNote.set(key, text);
+        mgr.noteForService(name, text);
+      }
+    }
+    for (const key of this.lastNote.keys()) if (!current.has(key)) this.lastNote.delete(key);
+  }
+
+  private async resolveImage(): Promise<void> {
+    if (this.imageId || !this.deps.image) return;
+    try {
+      const { Id } = await within(this.deps.docker.getImage(this.deps.image).inspect(), DOCKER_TIMEOUT_MS, "reading the relay's image");
+      this.imageId = Id;
+    } catch (err) {
+      // At ShipIt's start this only means a later try; a pass that needs the image fails in launch.
+      console.warn(`[preview-relay] image ${this.deps.image} is not there:`, getErrorMessage(err));
     }
   }
 
@@ -312,14 +355,14 @@ export class PreviewRelay {
   ): Promise<SessionNetwork | undefined> {
     const networkName = `shipit-session-${sessionId}`;
     // Listed first: a server that leaves in between is missing from the network's members.
-    const containers = await this.deps.docker.listContainers({
+    const containers = await within(this.deps.docker.listContainers({
       filters: {
         label: [`${PARENT_SESSION_LABEL}=${sessionId}`, `${COMPOSE_PROJECT_LABEL}=${composeProjectName(sessionId)}`],
       },
-    });
+    }), DOCKER_TIMEOUT_MS, "listing a session's services");
     let info: Docker.NetworkInspectInfo;
     try {
-      info = await this.deps.docker.getNetwork(networkName).inspect();
+      info = await this.inspectNetwork(networkName);
     } catch (err) {
       if (statusCode(err) === 404) return undefined;
       throw err;
@@ -327,7 +370,7 @@ export class PreviewRelay {
     const closed = info.Internal && !info.EnableIPv6
       && info.Options?.["com.docker.network.bridge.inhibit_ipv4"] === "true";
     if (!closed) {
-      console.warn(`[preview-relay] ${networkName} is not an internal network without a host address; left out`);
+      this.note([sessionId], "Live video does not work: this session's network has a way out, so the relay does not join it.");
       return undefined;
     }
     const members = info.Containers ?? {};
@@ -339,7 +382,8 @@ export class PreviewRelay {
     const shipitAddress = addressOf(selfId);
     if (!shipitAddress) return undefined;
     const servers = containers
-      .filter((c) => services.has(c.Labels?.[SERVICE_NAME_LABEL] ?? ""))
+      // `docker compose run` gives a helper container its service's labels.
+      .filter((c) => services.has(c.Labels?.[SERVICE_NAME_LABEL] ?? "") && c.Labels?.[ONE_OFF_LABEL] !== "True")
       .map((c) => addressOf(c.Id))
       .filter((a): a is string => a !== undefined)
       .sort();
@@ -352,13 +396,23 @@ export class PreviewRelay {
   }
 
   private async inspectSelf(): Promise<Docker.ContainerInspectInfo> {
-    return this.deps.docker.getContainer((this.deps.selfId ?? os.hostname)()).inspect();
+    const self = this.deps.docker.getContainer((this.deps.selfId ?? os.hostname)());
+    return within(self.inspect(), DOCKER_TIMEOUT_MS, "reading ShipIt's own container");
+  }
+
+  private async inspectNetwork(idOrName: string): Promise<Docker.NetworkInspectInfo> {
+    return within(this.deps.docker.getNetwork(idOrName).inspect(), DOCKER_TIMEOUT_MS, "reading a network");
+  }
+
+  private async readTailnetName(): Promise<string | undefined> {
+    const host = await this.deps.tailnetHost();
+    this.tailnetName = host?.split(":")[0];
+    return host;
   }
 
   private async readBindings(): Promise<string[]> {
-    const addresses = new Set(publishedAddresses(await this.inspectSelf()));
-    const host = await this.deps.tailnetHost();
-    this.tailnetName = host?.split(":")[0];
+    const addresses = new Set(publishedAddresses(await this.inspectSelf(), this.deps.ownPort));
+    const host = await this.readTailnetName();
     const tailnet = host ? tailnetAddress(host) : undefined;
     if (tailnet && !addresses.has("0.0.0.0")) addresses.add(tailnet);
     if (addresses.size === 0) throw new Error("ShipIt is not published on an IPv4 address of this machine");
@@ -367,7 +421,8 @@ export class PreviewRelay {
 
   // --- Building it --------------------------------------------------------
 
-  private async converge(wanted: SessionNetwork[]): Promise<void> {
+  /** Returns the sessions the relay serves afterwards. */
+  private async converge(wanted: SessionNetwork[]): Promise<SessionNetwork[]> {
     const bindings = await this.readBindings();
     if (this.relay && (this.relay.ended || this.relay.bindings !== bindings.join(" "))) await this.tearDown();
     this.relay ??= await this.launch(bindings);
@@ -385,63 +440,78 @@ export class PreviewRelay {
     }
 
     const joining = wanted.filter((s) => !isSame(s));
-    for (const session of joining) {
-      await this.deps.docker.getNetwork(session.networkId).connect({ Container: relay.id });
-      relay.attached.set(session.sessionId, session);
-    }
-    if (joining.length === 0) {
-      await this.apply(relay, staying);
-      return;
-    }
-    // Read again: the relay's own addresses exist only now, and a server can have moved.
-    const now = (await this.readSessions()).filter((s) => relay.attached.get(s.sessionId)?.networkId === s.networkId);
-    for (const session of now) {
-      if (!session.relayAddress) throw new Error(`the relay got no address on ${session.networkName}`);
-      this.refuse(`${session.relayAddress}/32`);
-      relay.attached.set(session.sessionId, session);
-    }
-    await this.apply(relay, now);
-    if (now.length < relay.attached.size) this.again = true;
+    for (const session of joining) await this.join(relay, session);
+    // Read again: a server can have moved while the relay joined.
+    const served = joining.length === 0 ? staying : (await this.readSessions()).filter(isSame);
+    await this.apply(relay, served);
+    if (served.length < relay.attached.size) this.again = true;
+    return served;
+  }
+
+  /** The relay's address there is refused at ShipIt's API before the firewall opens anything to it. */
+  private async join(relay: RunningRelay, session: SessionNetwork): Promise<void> {
+    const network = this.deps.docker.getNetwork(session.networkId);
+    await within(network.connect({ Container: relay.id }), DOCKER_TIMEOUT_MS, "joining a session network");
+    relay.attached.set(session.sessionId, session);
+    const members = (await this.inspectNetwork(session.networkId)).Containers ?? {};
+    const relayAddress = members[relay.id]?.IPv4Address?.split("/")[0];
+    if (!relayAddress) throw new Error(`the relay got no address on ${session.networkName}`);
+    this.refuse(`${relayAddress}/32`);
+    relay.attached.set(session.sessionId, { ...session, relayAddress });
   }
 
   private async leave(relay: RunningRelay, session: SessionNetwork): Promise<void> {
+    const network = this.deps.docker.getNetwork(session.networkId);
     try {
-      await this.deps.docker.getNetwork(session.networkId).disconnect({ Container: relay.id, Force: true });
+      await within(network.disconnect({ Container: relay.id, Force: true }), DOCKER_TIMEOUT_MS, "leaving a session network");
     } catch (err) {
-      if (![403, 404].includes(statusCode(err)) && !/not connected/i.test(getErrorMessage(err))) throw err;
+      if (await this.isMember(relay, session)) throw err;
     }
     relay.attached.delete(session.sessionId);
     if (session.relayAddress) this.stopRefusing(`${session.relayAddress}/32`);
   }
 
+  private async isMember(relay: RunningRelay, session: SessionNetwork): Promise<boolean> {
+    try {
+      return relay.id in ((await this.inspectNetwork(session.networkId)).Containers ?? {});
+    } catch (err) {
+      if (statusCode(err) === 404) return false;
+      throw err;
+    }
+  }
+
   private refuse(cidr: string): void {
-    if (!registerUntrustedContainerNetwork(cidr)) throw new Error(`ShipIt cannot refuse ${cidr} at its own API`);
+    if (!registerUntrustedContainerNetwork(cidr, GUARD_OWNER)) throw new Error(`ShipIt cannot refuse ${cidr} at its own API`);
     this.refused.add(cidr);
   }
 
   private stopRefusing(cidr: string): void {
-    unregisterUntrustedContainerNetwork(cidr);
+    unregisterUntrustedContainerNetwork(cidr, GUARD_OWNER);
     this.refused.delete(cidr);
   }
 
   private async launch(bindings: string[]): Promise<RunningRelay> {
-    const { docker, port, stackName } = this.deps;
-    await this.removeLeftovers();
-    const labels = { ...stackLabel(stackName), [PREVIEW_RELAY_LABEL]: "true" };
-    await docker.createNetwork({ Name: this.name, Driver: "bridge", EnableIPv6: false, Labels: labels });
-    const network = await docker.getNetwork(this.name).inspect();
+    const { docker, port } = this.deps;
+    if (!this.imageId) throw new Error("ShipIt's egress sidecar image is not on this machine");
+    await this.remove();
+    this.mayExist = true;
+    await within(
+      docker.createNetwork({ Name: this.name, Driver: "bridge", EnableIPv6: false, Labels: this.labels() }),
+      DOCKER_TIMEOUT_MS, "creating the relay's network",
+    );
+    const network = await this.inspectNetwork(this.name);
     const subnets = (network.IPAM?.Config ?? []).map((c) => c.Subnet).filter((s): s is string => Boolean(s));
     if (subnets.length === 0) throw new Error("the relay's network has no address range");
     for (const subnet of subnets) this.refuse(subnet);
 
     const ports = [`${port}/tcp`, `${port}/udp`];
-    const container = await docker.createContainer({
+    const container = await within(docker.createContainer({
       name: this.name,
-      Image: this.deps.image,
+      Image: this.imageId,
       Entrypoint: ["/usr/local/bin/preview-relay"],
       User: RELAY_USER,
       Env: [`PREVIEW_RELAY_PORT=${port}`],
-      Labels: labels,
+      Labels: this.labels(),
       // The list of sessions goes in here, and the relay ends when ShipIt's end closes.
       OpenStdin: true,
       StdinOnce: true,
@@ -457,28 +527,38 @@ export class PreviewRelay {
         SecurityOpt: ["no-new-privileges"],
         ReadonlyRootfs: true,
         Sysctls: { "net.ipv4.ip_forward": "0" },
-        PidsLimit: 64,
+        // Go starts threads by the number of cores.
+        PidsLimit: 512,
         Memory: 256 * 1024 * 1024,
         MemorySwap: 256 * 1024 * 1024,
         // A restart by Docker would come up in a new namespace, without the firewall.
         RestartPolicy: { Name: "no" },
         LogConfig: { Type: "json-file", Config: { "max-size": "1m", "max-file": "1" } },
       },
-    });
-    const stdin = await attachStdio(docker, container.id);
+    }), DOCKER_TIMEOUT_MS, "creating the relay");
+    const stdin = await within(attachStdio(docker, container.id), DOCKER_TIMEOUT_MS, "attaching to the relay");
     const relay: RunningRelay = {
-      container, id: container.id, publishedAddress: "", bindings: bindings.join(" "), stdin,
+      id: container.id, startedAt: Date.now(), publishedAddress: "", bindings: bindings.join(" "), stdin,
       ended: false, listening: false, revision: 0, answers: new Map(), firewall: "", list: "", attached: new Map(),
     };
     this.follow(relay);
-    await container.start();
-    const info = await container.inspect();
-    const address = info.NetworkSettings.Networks[this.name]?.IPAddress ?? "";
-    if (!isValidIp(address)) throw new Error("the relay got no address on its own network");
-    relay.publishedAddress = address;
-    // Everything is closed before the first session network is attached.
-    await this.applyFirewall(relay, []);
+    try {
+      await within(container.start(), DOCKER_TIMEOUT_MS, "starting the relay");
+      const info = await within(container.inspect(), DOCKER_TIMEOUT_MS, "reading the relay's address");
+      const address = info.NetworkSettings.Networks[this.name]?.IPAddress ?? "";
+      if (!isValidIp(address)) throw new Error("the relay got no address on its own network");
+      relay.publishedAddress = address;
+      // Everything is closed before the first session network is attached.
+      await this.applyFirewall(relay, []);
+    } catch (err) {
+      stdin.destroy();
+      throw err;
+    }
     return relay;
+  }
+
+  private labels(): Record<string, string> {
+    return { ...stackLabel(this.deps.stackName), [PREVIEW_RELAY_LABEL]: "true" };
   }
 
   private follow(relay: RunningRelay): void {
@@ -498,9 +578,8 @@ export class PreviewRelay {
       out.end();
       err.end();
       if (this.relay !== relay || !this.started) return;
-      // A relay that keeps ending must not be rebuilt in a tight loop.
-      this.failedUntil = Date.now() + (this.deps.retryMinMs ?? RETRY_MIN_MS);
-      console.warn("[preview-relay] the relay ended");
+      if (Date.now() - relay.startedAt > STABLE_MS) this.failures = 0;
+      console.warn(`[preview-relay] the relay ended; a new one in ${Math.round(this.pauseAfterFailure() / 1000)}s at the earliest`);
       this.request();
     };
     relay.stdin.on("end", ended);
@@ -513,10 +592,14 @@ export class PreviewRelay {
    * what it no longer allows is closed before the rules change.
    */
   private async apply(relay: RunningRelay, sessions: SessionNetwork[]): Promise<void> {
-    if (!relay.listening) await this.applyFirewall(relay, sessions);
-    await this.applyList(relay, sessions);
-    relay.listening = true;
-    await this.applyFirewall(relay, sessions);
+    if (relay.listening) {
+      await this.applyList(relay, sessions);
+      await this.applyFirewall(relay, sessions);
+    } else {
+      await this.applyFirewall(relay, sessions);
+      await this.applyList(relay, sessions);
+      relay.listening = true;
+    }
   }
 
   private async applyList(relay: RunningRelay, sessions: SessionNetwork[]): Promise<void> {
@@ -545,30 +628,26 @@ export class PreviewRelay {
   private async applyFirewall(relay: RunningRelay, sessions: SessionNetwork[]): Promise<void> {
     const rules = sessions.map((s) => `${s.relayAddress}|${s.shipitAddress}|${s.servers.join(",")}`).join(" ");
     if (relay.firewall === `rules:${rules}`) return;
-    const helper = await this.deps.docker.createContainer({
-      Image: this.deps.image,
+    const helper = await within(this.deps.docker.createContainer({
+      Image: this.imageId,
       Entrypoint: ["/usr/local/bin/relay-firewall.sh"],
-      Labels: { ...stackLabel(this.deps.stackName), [EGRESS_SIDECAR_MARKER_LABEL]: "true" },
+      Labels: { ...this.labels(), [EGRESS_SIDECAR_MARKER_LABEL]: "true" },
       Env: [`RELAY_PORT=${this.deps.port}`, `RELAY_PUBLISHED=${relay.publishedAddress}`, `RELAY_SESSIONS=${rules}`],
       HostConfig: { NetworkMode: `container:${relay.id}`, CapAdd: ["NET_ADMIN"], AutoRemove: false },
-    });
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    }), DOCKER_TIMEOUT_MS, "creating the relay's firewall helper");
     try {
-      await helper.start();
-      const { StatusCode } = await Promise.race([
-        helper.wait() as Promise<{ StatusCode: number }>,
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error("the relay's firewall helper did not finish")), HELPER_TIMEOUT_MS);
-          timer.unref?.();
-        }),
-      ]);
+      await within(helper.start(), DOCKER_TIMEOUT_MS, "starting the relay's firewall helper");
+      const { StatusCode } = await within(
+        helper.wait() as Promise<{ StatusCode: number }>, HELPER_TIMEOUT_MS, "installing the relay's firewall",
+      );
       if (StatusCode !== 0) {
-        const logs = (await helper.logs({ stdout: true, stderr: true, tail: 20 })).toString("utf-8").replace(/[^\x20-\x7e\n]/g, "");
-        throw new Error(`the relay's firewall helper exited ${StatusCode}: ${logs.trim()}`);
+        const logs = await within(helper.logs({ stdout: true, stderr: true, tail: 20 }), DOCKER_TIMEOUT_MS, "reading the helper's log");
+        const text = logs.toString("utf-8").replace(/[^\x20-\x7e\n]/g, "").trim();
+        throw new Error(`the relay's firewall helper exited ${StatusCode}: ${text}`);
       }
     } finally {
-      if (timer) clearTimeout(timer);
-      try { await helper.remove({ force: true }); } catch { /* already gone */ }
+      // One that stays is removed with the relay, by its label.
+      await within(helper.remove({ force: true }), DOCKER_TIMEOUT_MS, "removing the helper").catch(() => undefined);
     }
     relay.firewall = `rules:${rules}`;
   }
@@ -576,22 +655,17 @@ export class PreviewRelay {
   // --- Taking it away -----------------------------------------------------
 
   private async tearDown(): Promise<void> {
-    const relay = this.relay;
+    // The relay ends with its stdin, so it is closed even when Docker does not remove it.
+    this.relay?.stdin.destroy();
     this.relay = null;
-    if (!relay && this.refused.size === 0) return;
-    try {
-      await this.removeLeftovers();
-    } catch (err) {
-      console.warn("[preview-relay] could not remove the relay:", getErrorMessage(err));
-      return;
-    }
-    relay?.stdin.destroy();
-    // Only now: until the container is gone it still holds these addresses.
-    for (const cidr of this.refused) this.stopRefusing(cidr);
+    if (this.mayExist) await this.remove();
   }
 
-  private async removeLeftovers(): Promise<void> {
+  private async remove(): Promise<void> {
     await removePreviewRelay(this.deps.docker, this.deps.stackName);
+    this.mayExist = false;
+    // Only now: until the container is gone it still holds these addresses.
+    for (const cidr of this.refused) this.stopRefusing(cidr);
   }
 }
 
@@ -599,15 +673,37 @@ function relayName(stackName: string | undefined): string {
   return stackName ? `shipit-preview-relay-${stackName}` : "shipit-preview-relay";
 }
 
-/** Also for ShipIt's start, before the sweeps: a relay of an earlier process holds session networks. */
+/**
+ * Removes the relay, its helpers and its network by their label, never by name. Also for ShipIt's
+ * start, before the sweeps: a relay of an earlier process holds session networks.
+ */
 export async function removePreviewRelay(docker: Docker, stackName: string | undefined): Promise<void> {
-  const name = relayName(stackName);
-  for (const leftover of [docker.getContainer(name), docker.getNetwork(name)]) {
+  const filters = { label: [`${PREVIEW_RELAY_LABEL}=true`, ...stackLabelFilters(stackName)] };
+  const gone = async (removal: Promise<unknown>): Promise<void> => {
     try {
-      await leftover.remove({ force: true });
+      await within(removal, DOCKER_TIMEOUT_MS, "removing the relay");
     } catch (err) {
       if (statusCode(err) !== 404) throw err;
     }
+  };
+  const containers = await within(docker.listContainers({ all: true, filters }), DOCKER_TIMEOUT_MS, "looking for a relay");
+  for (const { Id } of containers) await gone(docker.getContainer(Id).remove({ force: true }));
+  const networks = await within(docker.listNetworks({ filters }), DOCKER_TIMEOUT_MS, "looking for the relay's network");
+  for (const { Id } of networks) await gone(docker.getNetwork(Id).remove());
+}
+
+async function within<T>(work: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${what} took longer than ${Math.round(ms / 1000)} seconds`)), ms);
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 

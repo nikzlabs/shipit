@@ -151,7 +151,7 @@ describe.skipIf(!IMAGE || !PEER || !MODULES || !LIVEKIT)("LiveKit in a preview",
     relay = new PreviewRelay({
       docker: new Docker(), serviceManagers, password: () => "a-password", tailnetHost: async () => undefined,
       image: IMAGE, port: PORT, stackName: STACK,
-      firewallAvailable: () => true, selfId: () => "livekittest-shipit", coalesceMs: 10,
+      ownPort: 4123, firewallAvailable: () => true, selfId: () => "livekittest-shipit", coalesceMs: 10,
     });
     await relay.start();
     shipit = Fastify();

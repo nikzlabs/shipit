@@ -2672,9 +2672,35 @@ describe("ServiceManager install-running retry gate", () => {
     await mgr.start();
 
     expect(mgr.webrtcServices()).toEqual(["web"]);
-    mgr.noteForService("web", "Live video works.");
-    mgr.noteForService("unknown", "nothing");
-    expect(mgr.getLogBuffer("web")).toContain("[shipit] Live video works.\n");
+    // Before the follower starts, a line in the durable log would suppress the container's first output.
+    const db = "db";
+    mgr.streamLogs(db)();
+    mgr.noteForService(db, "Live video works.");
+    expect(mgr.getLogBuffer(db)).toBe("");
+    const stopFollowing = mgr.streamLogs(db);
+    expect(mgr.getLogBuffer(db)).toBe("[shipit] Live video works.\n");
+    stopFollowing();
+
+    await mgr.stop();
+    expect(mgr.webrtcServices()).toEqual([]);
+  });
+
+  it("keeps the WebRTC mark while a reconcile reads the file, and drops it when the file does", async () => {
+    const dir = setup();
+    const compose = (mark: string): void => {
+      writeCompose(dir, `services:\n  web:\n    image: node:20\n    ports: ['5173:5173']\n${mark}`);
+    };
+    compose("    x-shipit-webrtc: true\n");
+    const { mgr, setPsResponse } = makeManager(dir);
+    setPsResponse(runningPs());
+    await mgr.start();
+
+    compose("");
+    const reconciled = mgr.reconcile();
+    expect(mgr.getServices()).toEqual([]);
+    expect(mgr.webrtcServices()).toEqual(["web"]);
+    await reconciled;
+    expect(mgr.webrtcServices()).toEqual([]);
 
     await mgr.stop();
   });

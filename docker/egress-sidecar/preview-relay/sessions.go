@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/subtle"
 	"errors"
 	"fmt"
 	"log"
@@ -89,7 +88,7 @@ func (r *registry) apply(entries []sessionEntry) {
 }
 
 func (s *session) continues(e sessionEntry, servers map[netip.Addr]bool) bool {
-	if subtle.ConstantTimeCompare([]byte(s.password), []byte(e.Password)) != 1 || s.relayAddress != e.RelayAddress {
+	if s.password != e.Password || s.relayAddress != e.RelayAddress {
 		return false
 	}
 	s.mu.Lock()
@@ -117,13 +116,35 @@ func (s *session) end() {
 
 func (s *session) allows(addr net.Addr) bool {
 	udp, ok := addr.(*net.UDPAddr)
+	return ok && s.allowsIP(udp.AddrPort().Addr())
+}
+
+func (s *session) allowsIP(ip netip.Addr) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.servers[ip.Unmap()]
+}
+
+// owners remembers whose each relay address is, because the library asks about a permission with
+// the client's address only. A permission is refused before the library stores it.
+type owners struct {
+	sessions *registry
+	byClient sync.Map // client address to session id
+}
+
+func (o *owners) created(client net.Addr, id string) { o.byClient.Store(client.String(), id) }
+func (o *owners) deleted(client net.Addr)            { o.byClient.Delete(client.String()) }
+
+func (o *owners) mayReach(client net.Addr, peer net.IP) bool {
+	id, ok := o.byClient.Load(client.String())
 	if !ok {
 		return false
 	}
-	ip := udp.AddrPort().Addr().Unmap()
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.servers[ip]
+	ip, ok := netip.AddrFromSlice(peer)
+	o.sessions.mu.RLock()
+	s := o.sessions.sessions[id.(string)]
+	o.sessions.mu.RUnlock()
+	return ok && s != nil && s.allowsIP(ip)
 }
 
 func (r *registry) Validate() error { return nil }

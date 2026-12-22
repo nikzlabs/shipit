@@ -827,7 +827,8 @@ describe("the relay in a preview page", () => {
 
   it("may run under the page's own content security policy", () => {
     const hash = createHash("sha256").update(WEBRTC_RELAY_SOURCE).digest("base64");
-    expect(allowPreviewBootstrapInCsp("script-src 'self'")).toContain(`'sha256-${hash}'`);
+    expect(allowPreviewBootstrapInCsp("script-src 'self'", { webrtc: true })).toContain(`'sha256-${hash}'`);
+    expect(allowPreviewBootstrapInCsp("script-src 'self'")).not.toContain(hash);
   });
 
   it.each(["localhost:4123", "100-64-0-7.sslip.io:4123", "machine.tail1234.ts.net", "shipit.example.com"])(
@@ -837,7 +838,7 @@ describe("the relay in a preview page", () => {
   );
 
   // The proxy answers to any name, so a website could point one of its own at ShipIt.
-  it.each(["evil.example", "evil.example:4123", "shipit.example.com.evil.example", "evil.localhost.example"])(
+  it.each(["evil.example", "evil.example:4123", "shipit.example.com.evil.example", "evil.localhost.example", "com", "com.", "COM:4123"])(
     "is not given to a page under another website's name %s", (name) => {
       expect(mayCarryRelayPassword({ host: `${id}--3000.${name}` }, policy)).toBe(false);
     },

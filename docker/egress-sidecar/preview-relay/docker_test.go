@@ -126,7 +126,7 @@ func (w *world) startRelay() {
 	cmd := exec.Command("docker", "run", "-i", "--name", name("relay"), "--network", name("published"),
 		"-p", "127.0.0.1:"+relayPort+":"+relayPort+"/tcp", "-p", "127.0.0.1:"+relayPort+":"+relayPort+"/udp",
 		"--user", "913:913", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only",
-		"--sysctl", "net.ipv4.ip_forward=0", "--pids-limit", "64", "--memory", "256m",
+		"--sysctl", "net.ipv4.ip_forward=0", "--pids-limit", "512", "--memory", "256m",
 		"-e", "PREVIEW_RELAY_PORT="+relayPort, "--entrypoint", "/usr/local/bin/preview-relay", w.image)
 	stdin, err := cmd.StdinPipe()
 	must(w.t, err)
@@ -214,9 +214,14 @@ func (w *world) signIn(network, id string) net.PacketConn {
 
 // from runs a probe in a container's network namespace, without any rights.
 func (w *world) from(n, network, target string, source ...string) string {
-	args := []string{"run", "--rm", "--network", "container:" + name(n), "--user", "913:913", "--cap-drop", "ALL",
-		"-v", w.peer + ":/peer:ro", "--entrypoint", "/peer", w.image, "probe", network, target}
-	return docker(w.t, append(args, source...)...)
+	return w.peerIn(n, append([]string{"probe", network, target}, source...)...)
+}
+
+func (w *world) stun(n, network, target string) string { return w.peerIn(n, "stun", network, target) }
+
+func (w *world) peerIn(n string, args ...string) string {
+	return docker(w.t, append([]string{"run", "--rm", "--network", "container:" + name(n), "--user", "913:913", "--cap-drop", "ALL",
+		"-v", w.peer + ":/peer:ro", "--entrypoint", "/peer", w.image}, args...)...)
 }
 
 func hostAddress(t *testing.T) string {
@@ -409,12 +414,19 @@ func TestDockerSessionsStaySeparated(t *testing.T) {
 				t.Errorf("a packet of %s passed: %s", sender, got)
 			}
 		}
+		w.noFirewall()
+		for _, protocol := range []string{"udp4", "tcp4"} {
+			if got := w.stun("database-a", protocol, w.at["relay@session-a"]+":"+relayPort); !strings.HasPrefix(got, "answered") {
+				t.Fatalf("control: without the firewall the relay's port must answer over %s: %s", protocol, got)
+			}
+		}
+		w.normalFirewall()
 		for sender, network := range map[string]string{
 			"media-a": "session-a", "database-a": "session-a", "media-b": "session-b", "database-b": "session-b",
 		} {
 			for _, protocol := range []string{"udp4", "tcp4"} {
 				for _, address := range []string{w.at["relay@"+network], w.at["relay@published"]} {
-					if got := w.from(sender, protocol, address+":"+relayPort); !strings.HasPrefix(got, "silent") {
+					if got := w.stun(sender, protocol, address+":"+relayPort); !strings.HasPrefix(got, "silent") {
 						t.Errorf("%s reached the relay's port over %s: %s", sender, protocol, got)
 					}
 				}

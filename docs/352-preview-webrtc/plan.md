@@ -6,7 +6,8 @@ description: One relay process with one port of its own passes media to the medi
 
 # Live video and data channels in previews — design
 
-Implements [requirements.md](requirements.md), cited as (req N). **Nothing here is built.**
+Implements [requirements.md](requirements.md), cited as (req N). What is built and how it was tested is under
+[Key files](#key-files) and [What was checked](#what-was-checked).
 
 ## Summary
 
@@ -21,8 +22,7 @@ Implements [requirements.md](requirements.md), cited as (req N). **Nothing here 
 - The relay's container has no access to Docker or to ShipIt's data, and a firewall that lets it send UDP
   to the marked media servers only.
 
-A throwaway version ran a stock LiveKit server and its web client over UDP and over TCP, outside Docker.
-See [What was checked](#what-was-checked).
+A stock LiveKit server and its web client run through it in Chrome, over UDP and over TCP, in CI.
 
 ## The parts
 
@@ -49,58 +49,75 @@ password.
 
 ### 2. The relay
 
-A small Go program on top of **pion**, the TURN library that LiveKit itself uses. ShipIt already builds a
-Go program into its firewall image (`docker/egress-sidecar/sni-proxy`). Beside the library, it does this:
+A small Go program on top of **pion**, the TURN library that LiveKit itself uses
+(`docker/egress-sidecar/preview-relay`). It is in ShipIt's firewall image, beside the other Go program there,
+so an installation builds and updates no further image. Beside the library, it does this:
 
-- **It knows the sessions:** a list of session id, password, session network, and the addresses of the
-  marked services. ShipIt writes the list to a file that the relay can only read.
-- **It checks each packet.** What a session sends goes only to an address on that session's list, and only
-  such an address may send back.
+- **It knows the sessions:** a list of session id, password, the relay's address on the session's network, and
+  the addresses of the marked services. ShipIt writes the list to the program's standard input, whole, on each
+  change, and the program answers when it is in force. So no password is in a file, in the container's settings
+  or in a log. The program listens only after the first list, and ends when ShipIt's end of that connection
+  closes.
+- **It checks each permission and each packet.** What a session sends goes only to an address on that session's
+  list, and only such an address may send back. A browser must ask for a permission first, and one for another
+  address is refused before the library stores it.
 - **It ties each media socket to the session's network interface.** The kernel then keeps the packet on
   that network even if the list is wrong.
-- **It limits callers without a password:** a connection that has not signed in is closed after 10 seconds,
-  and only a fixed number of them may be open.
+- **It limits callers without a password:** a TCP connection that holds no relay address is closed after 10
+  seconds, and at most 256 of them are open. Above that the oldest one goes. So idle connections do not keep a
+  session's browser out; a stranger who opens new ones fast enough could. A session can hold 500 relay addresses; a page with LiveKit uses a few.
 
-ShipIt creates the container:
+ShipIt creates the container (`preview-relay.ts`), from the image that had the sidecar's name when ShipIt
+started:
 
 - **Networks:** one network of its own, for the published port, and the network of each running session
-  that has a marked service. ShipIt attaches and detaches it as it does with its own container
-  (`joinSessionNetworkEndpoints`, `releaseSessionNetwork`; `resetSessionNetwork` detaches everybody). A
-  network is attached only after ShipIt has inspected it: `internal: true`, no address for the host, no IPv6.
-- **Firewall, in both directions,** in place before the relay starts and before each new network is
-  attached. Each rule names the network interface.
+  that has a marked service. A session network is joined only after ShipIt has inspected it: `internal: true`,
+  no address for the host, no IPv6, and ShipIt itself is on it.
+- **Firewall, in both directions** (`relay-firewall.sh`). Each rule names the network interface.
   - Published network: only the relay's port comes in, and only answers go out.
   - Session networks: first a rule that drops ShipIt's own address there; then only UDP from and to the
-    marked addresses, between the media ports and never the relay's own port.
+    marked addresses, on the relay's side between ports 49152 and 65535. The relay's own port is below that.
 
   Everything else is dropped. So the relay can open no TCP connection, ShipIt included. A marked service can
   send UDP to the media sockets, which it must; the relay passes that on to the browser of the same session
-  without reading it. No other session container reaches the relay, except for the moment described below. A short-lived helper installs it, as for session containers
-  (docs/319-api-reach-through-host). The incoming rules are new: today's script has only outgoing ones. The
-  relay has no right to change them.
+  without reading it. No other session container reaches the relay, except for the moment described below. A
+  short-lived helper installs the rules, as for session containers (docs/319-api-reach-through-host), and
+  replaces all of them in one step. The relay has no right to change them.
+- **The order of each change.** Everything is closed before the first session network is joined. The rules come
+  before the relay listens. Later, the list comes before the rules, so what is no longer allowed is cut at
+  once. And a network is left, its rules included, before another one is joined, because Docker gives the
+  next network the same interface name and possibly the same address range.
 - **The API guard refuses the relay's addresses** as those of an untrusted container
-  (`registerUntrustedContainerNetwork`). Without that, the guard would take an address it does not know for the
-  user's browser, and the firewall would be the only wall in front of ShipIt.
-- **When a marked service stops or moves,** its address leaves the list and the firewall, and connections to
-  it are closed. Docker can give the address to another container before that. For that moment, a page of the
-  same session and that other container of the session could exchange UDP through the relay. Neither ShipIt nor another session
-  can get into this position. ShipIt joins a session network before the relay does and removes the relay when
-  it starts itself, so the rule for its own address is always right. And it detaches the relay before a
-  session network is removed, and the rules name the interface.
-- **Hardening:** no capabilities, no new privileges, not root, read-only, no Docker socket, no
+  (`registerUntrustedContainerNetwork`), from the moment Docker has given one, which is before the firewall opens
+  anything there, until Docker confirms that the relay no longer has it. Without that, the guard would take
+  an address it does not know for the user's browser, and the firewall would be the only wall in front of ShipIt.
+- **When a marked service stops or moves,** its address leaves the list and the firewall, and the session's
+  connections are closed. Docker can give the address to another container before that. For that moment, a page
+  of the same session and that other container of the session could exchange UDP through the relay. Neither
+  ShipIt nor another session can get into this position. ShipIt joins a session network before the relay does
+  and removes the relay when it starts itself, so the rule for its own address is always right.
+- **Code that removes a session network** first takes the relay off it (`withoutPreviewRelay` in
+  `preview-relay-hooks.ts`); otherwise the network would stay, with a piece of Docker's address pool. A relay
+  that has not left after 15 seconds is ended.
+- **Hardening:** no capabilities, no new privileges, not root, read-only, no mounts, no Docker socket, no
   `shipit-parent-session` label (so an agent with Docker access cannot manage it), the installation's
-  `shipit-stack` label, no packet forwarding between its networks, and memory and process limits.
-- **Lifetime:** it runs while a session with a marked service runs. The port is closed otherwise.
+  `shipit-stack` label, no packet forwarding between its networks, and memory and process limits. Docker never
+  restarts it: a restart would come up without the firewall.
+- **Lifetime:** it runs while a session with a marked service runs. The port is closed otherwise. Docker's events
+  tell ShipIt about changes; one check every five minutes covers a lost event. After a failure the relay is
+  ended and removed, and built again with a growing pause. ShipIt tries the removal until Docker confirms it.
 
-On a host that cannot run ShipIt's firewall there is no relay.
+On a host that cannot run ShipIt's firewall there is no relay, and the media service's log says so.
 
 ### 3. The port (req 5, 10)
 
-One number, for UDP and TCP, with a default that an installation can change. ShipIt publishes it on the
-addresses where ShipIt itself listens. It reads those from its own container, and on a VPS it adds the
+One number, for UDP and TCP: 4125 (4126 in the developer install), or `SHIPIT_PREVIEW_RELAY_PORT` (1024 to
+49151). ShipIt publishes it on the
+addresses where its own port is published, IPv4 only. It reads those from its own container, and on a VPS it adds the
 tailnet address that the Tailscale forwarder records (`/opt/shipit/.tailnet-preview-host`). So no setup
 script and no forwarder is needed for it. When an address changes, ShipIt creates the container again.
-When the number is taken, the media service's log says so and the preview works without the relay.
+When the number is taken, the media service's log says so, the preview works without the relay, and ShipIt
+tries again.
 
 ### 4. The script in the preview page (req 8)
 
@@ -111,14 +128,16 @@ the relay to the helpers that the app passes. It also covers `setConfiguration`.
 - **Addresses:** the page's own host name with the relay's port, once for UDP and once for TCP. The browser
   tries both and prefers UDP. When the installation has a Tailscale forwarder, its host name is added too
   (`readTailnetPreviewHost` in `services/misc.ts`); that is what makes a page opened through Cloudflare work.
-- **Password:** random, one per session. It is an attribute of the script tag, as in the embed resolver, so
+- **Password:** one per session, derived from a random key of the installation (in ShipIt's credentials
+  directory). So a page that is open while ShipIt restarts can connect again without a reload. It is an attribute of the script tag, as in the embed resolver, so
   that the script's hash for a content security policy stays constant.
 - **Not for other websites.** Two checks, and both are needed:
   - The name after `<session>--<port>.` must be one that ShipIt answers to (`isTrustedRequestHost` in
-    `api-origin-guard.ts`). The preview proxy itself accepts any name, so a website could point a name of
-    its own at ShipIt and read the page as its own.
+    `api-origin-guard.ts`), and it must be `localhost` or have a dot: a registered name like
+    `<session>--<port>.com` leaves one word. The preview proxy itself accepts any name, so a website could point a
+    name of its own at ShipIt and read the page as its own.
   - A request with an `Origin` header gets the page without the password, and the page is marked
-    `Vary: Origin` so that a cache does not mix the two. Some development servers let every website read
+    `Vary: Origin` so that a cache does not mix the two; the one with the password is not cached at all. Some development servers let every website read
     their pages, and a browser sends the header with every such request.
 
 ## What each boundary must stop
@@ -187,17 +206,18 @@ one part fails. "Marked servers" means UDP to the marked media servers of the ru
 | VPS with Cloudflare only | Nobody outside: the port is on 127.0.0.1 | Nothing |
 | `SHIPIT_BIND_ADDR` on a LAN or public address | Everyone who can open ShipIt there | The same. They already have the whole ShipIt |
 
-On a public address, UDP adds one thing: the relay's answer can be sent to a forged address. The answers are
-small packets; their size against the request must be measured, and limited if it is larger.
+On a public address, UDP adds one thing: the relay's answer can be sent to a forged address. The answer to a
+request without a password was 68 bytes for a request of 20, measured for each request type of the protocol: twice
+the traffic with the headers. That is too little to be useful for an attack, so there is no limit for it.
 
 ## Where it works (req 5)
 
-The host must be able to run ShipIt's firewall; rootless Docker and some locked-down kernels cannot. No real
-installation was tested; see [What was checked](#what-was-checked).
+The host must be able to run ShipIt's firewall; rootless Docker and some locked-down kernels cannot. "Expected"
+means that it was not tested; see [What was checked](#what-was-checked).
 
 | ShipIt opened through | Receives video, data channel | Sends camera and microphone |
 |---|---|---|
-| `localhost` | yes, over TCP: Chromium did not use a UDP relay on localhost | yes, once the pane permits it (nikzlabs/shipit#3480) |
+| `localhost` | yes. The browser chooses: Chrome in CI took UDP, an older Chromium only TCP | yes, once the pane permits it (nikzlabs/shipit#3480) |
 | Tailscale, default address (`http`) | expected, UDP or TCP | **no**: browsers offer them only on https or localhost |
 | Tailscale with an own https domain | expected, if the domain leads to the machine itself | expected, once the pane permits it |
 | Cloudflare, device on the installation's tailnet | expected, over the tailnet | expected, once the pane permits it |
@@ -217,8 +237,10 @@ host name.
 in Chromium 160 and Firefox 162 today, without a question to the user. Chromium has a stricter rule in its
 code that is still off by default (`LocalNetworkAccessChecksWebRTC`): a page from the internet then needs the
 user's permission to reach a private address, and Tailscale's range counts as one. With the rule switched on,
-the test needed that permission **and** `allow="local-network-access"` on the preview frame. So the frame
-permissions of #3480 should include it. Pages opened on localhost or the tailnet are not affected.
+the test needed that permission **and** `allow="local-network-access"` on the preview frame. The frame does not
+have it (`ALWAYS_ALLOWED` in `src/client/utils/preview-permissions.ts`): it would let a preview reach the user's
+local network, and nothing needs it while the rule is off. If Chromium switches the rule on, the user decides
+whether marked previews get it. Pages opened on localhost or the tailnet are not affected.
 
 ## What the project changes
 
@@ -232,7 +254,7 @@ permissions of #3480 should include it. Pages opened on localhost or the tailnet
       LIVEKIT_RTC_USE_EXTERNAL_IP: "false"
 ```
 
-Both go into `/shipit-docs/compose.md`. A direct connection between two browsers without a media server gets
+Both are in `/shipit-docs/compose.md`. A direct connection between two browsers without a media server gets
 no help from the relay, and neither does a client that is not a web page.
 
 ## Would anyone notice if it were removed?
@@ -247,7 +269,7 @@ no help from the relay, and neither does a client that is not a web page.
 | The firewall | A taken-over relay reaches the host, the internet and ShipIt | yes |
 | The API guard knowing the relay | Nothing, until the firewall has a fault | yes, it is one call |
 | The two checks before the password goes into a page | A website that knows the preview's address could use the relay | yes |
-| TCP | No connection on localhost in Chromium, through SSH, or where UDP is blocked | yes |
+| TCP | No connection through SSH, where UDP is blocked, or on localhost in some versions of Chromium | yes |
 | Stopping the relay when no session needs it | An open port for nothing | yes |
 | A relay per session | See option B | no |
 | Passwords that expire | A leaked password works for the life of the session | no |
@@ -256,63 +278,41 @@ no help from the relay, and neither does a client that is not a web page.
 
 ## What was checked
 
-Two throwaway builds on 2026-12-22, in one container without Docker, with LiveKit 1.14.0, its ordinary
-settings file, and its web client. One page sent video and data, one received. In each run every direct way
-was closed, so only the relay was left.
+**In CI, on real Docker networks** (job "Egress Sidecar Image", on each change to these files):
 
-**The relay of this design** (Go with pion, UDP and TCP on one port, a list of sessions, the check on each
-packet), in Chromium 160, at a private address:
+| Test | What it shows |
+|---|---|
+| `preview-relay/docker_test.go` | A session's password reaches its own marked server, and not its other services, the other session, ShipIt, the host or the internet. The firewall holds alone (from inside the relay's container), and so does the socket's tie between sessions (with a wrong list and no firewall). The program's own check is tested alone in `relay_test.go`. Session containers cannot reach the relay. An address, a range or ShipIt's own address that changes hands is not reachable. 1000 idle connections do not stop the service |
+| `preview-relay.docker.test.ts` | The life cycle: nothing without a mark; two sessions; a server that moves; a network that is replaced; a relay that dies; a ShipIt that restarts; a port that is taken; nothing left at the end |
+| `preview-relay.livekit.docker.test.ts` | LiveKit 1.14.0 and its web client in Chrome, through the real preview proxy: video and data over UDP, on localhost, and over TCP where the browser may not use UDP. Without the mark there is no connection |
+
+**By hand on 2026-12-22,** with throwaway builds outside Docker:
 
 | Check | Result |
 |---|---|
-| UDP only; TCP only; both | Video and data channel run each time; with both, the browser takes UDP |
-| The page and the relay on localhost | TCP runs. Chromium gets no address over UDP |
-| Wrong password | No connection |
-| Session B's valid password, towards A's media server | No connection; the relay logged the refused packet |
-| Tying a socket to a network interface without special rights | Possible on kernel 6.8. That it keeps sessions apart could not be shown on one machine |
-| Memory of the relay | About 12 MB |
-
-**An earlier build** with coturn behind the web port, for the parts that stay the same:
-
-| Check | Result |
-|---|---|
-| Chromium 160 and Firefox 162, with and without the script and relay, over TCP | With: video and data. Without: no connection |
-| Host name `<session>--<port>.localhost` | Both browsers resolve it |
+| Firefox 162 over TCP, with and without the relay | With: video and data. Without: no connection |
+| Host name `<session>--<port>.localhost` | Chromium 160 and Firefox 162 resolve it |
 | Public https page, private relay address | Works in both. With Chromium's stricter rule on: only with permission and the frame's `allow` |
+| Tying a socket to an interface without special rights | Works on kernel 6.8; the kernel must be 5.7 or later |
+| Memory of the relay | About 12 MB |
 
 **Not checked:**
 
-- The relay on real session networks, its firewall, and that one session cannot reach another through it.
-  This container could not create Docker networks.
-- The port on a tailnet address, on macOS and WSL2, and a browser on another computer.
+- A whole installation: ShipIt itself in its container, with a session made in the app.
+- A tailnet, Cloudflare, macOS and WSL2, and a browser on another computer.
 - UDP in Firefox. Safari at all; there is a bug report about relay addresses with `?transport=tcp` in its
   preview version.
 - Behaviour on a connection that loses packets.
 
-The first item must be the first thing that is tested if this is built.
+## Key files
 
-## If it is built
-
-Files: `compose-generator.ts` (the mark), a new `preview-relay.ts` (container, networks, list), the Go program
-and its image under `docker/`, the firewall helper in `docker/egress-sidecar`, `session-network-release.ts` and
-`session-container.ts` (attach and detach), `preview-proxy.ts` (script), `startup-janitor.ts` and the stop
-scripts (removal), `SECURITY-MODEL.md`, `/shipit-docs/compose.md`, and the wiki pages on previews and installing.
-
-Tests that must exist:
-
-- A's password reaches A's marked server, and not A's other services, B's marked server, the host, the
-  internet or ShipIt.
-- From inside the relay's container, past the relay's own check: the marked servers are reachable, and
-  nothing else. The API guard refuses the relay's addresses with the firewall off.
-- A marked service's address that Docker gives to another container, and a session network's range that it
-  gives to another session, are not reachable after the change.
-- An unmarked session container cannot reach the relay on any port or address, except in the moment
-  described in part 2. A marked one reaches only the
-  media sockets of its own session.
-- ShipIt's own address on a session network is refused, also when Docker gave it to a marked service before.
-- Many connections without a password do not stop the relay from serving a session.
-- Another website gets no password, by a cross-origin request or under a name of its own.
-- A restarted service, a restarted stack, a replaced network and a restarted ShipIt get a working relay
-  again; nothing is left over after a stop.
-- Without a mark: no container, no port, no script.
-- LiveKit over UDP and over TCP between Docker networks.
+| File | Holds |
+|---|---|
+| `docker/egress-sidecar/preview-relay/` | The relay program: `sessions.go` (list, packet check, sockets), `clients.go` (callers without a password) |
+| `docker/egress-sidecar/relay-firewall.sh` | The rules |
+| `src/server/orchestrator/preview-relay.ts` | The container, its networks, the order of changes |
+| `src/server/orchestrator/preview-relay-hooks.ts` | What other code tells the relay: a held network, a changed mark |
+| `src/server/orchestrator/preview-relay-credentials.ts` | The passwords |
+| `src/server/shared/preview-webrtc/bootstrap.ts` | The script in the page |
+| `src/server/orchestrator/preview-proxy.ts` | Which page gets it (`mayCarryRelayPassword`) |
+| `src/server/orchestrator/compose-generator.ts` | The mark |

@@ -194,6 +194,15 @@ you control, and don't count on a host firewall to contain it (Docker's publishe
 reach makes ShipIt public with no sign-in: anyone on the internet has your access, and a session is
 no different from any internet client, so ShipIt cannot keep a session away from its own API.
 
+**Live video in previews uses a second port.** While a session runs whose project marks a WebRTC media
+server (`x-shipit-webrtc: true`), ShipIt also opens port 4125, UDP and TCP, on the addresses it is itself
+published on; on a VPS with the Tailscale forwarder, also on the tailnet address. It is a relay that
+passes media between a preview page and that media server, and refuses callers without the session's
+password. `SHIPIT_PREVIEW_RELAY_PORT` in the install's environment file (`~/.shipit/.shipit.env`, or
+`/etc/shipit/shipit.env` on a VPS) changes the number. A Cloudflare Tunnel does not carry it, so over
+Cloudflare live video works only on a device that is also on the tailnet. See
+[`docs/352-preview-webrtc`](../docs/352-preview-webrtc/plan.md).
+
 **Sessions cannot reach this machine.** In both egress modes, a session's containers cannot reach
 this machine, private networks or the tailnet; open mode keeps internet access. A granted SSH
 destination is the one exception, on its own port only. This needs the egress sidecar. On a host that

@@ -434,6 +434,7 @@ export async function startStartupMonitors(
         tailnetHost: readTailnetPreviewHost,
         image: process.env.SESSION_EGRESS_SIDECAR_IMAGE,
         port: previewRelayPort(),
+        ownPort: Number(process.env.PORT) || 3000,
         ...(process.env.DOCKER_STACK ? { stackName: process.env.DOCKER_STACK } : {}),
       });
       previewRelay = relay;

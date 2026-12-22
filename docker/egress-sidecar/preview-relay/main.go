@@ -104,6 +104,14 @@ func listen(port int, sessions *registry) (*turn.Server, error) {
 		return nil, err
 	}
 	clients := newClientListener(tcp, signInTimeout, maxWaitingClients)
+	// A UDP and a TCP client can have the same address and port.
+	overUDP, overTCP := &owners{sessions: sessions}, &owners{sessions: sessions}
+	ownersOf := func(client net.Addr) *owners {
+		if _, ok := client.(*net.TCPAddr); ok {
+			return overTCP
+		}
+		return overUDP
+	}
 	quiet := logging.NewDefaultLoggerFactory()
 	// A stranger could fill the log through the library's own messages.
 	quiet.DefaultLogLevel = logging.LogLevelDisabled
@@ -120,11 +128,21 @@ func listen(port int, sessions *registry) (*turn.Server, error) {
 			return ra.Username, turn.GenerateAuthKey(ra.Username, ra.Realm, password), true
 		},
 		EventHandler: turn.EventHandler{
-			OnAllocationCreated: func(src, _ net.Addr, _, _, _ string, _ net.Addr, _ int) { clients.signedIn(src) },
-			OnAllocationDeleted: func(src, _ net.Addr, _, _, _ string) { clients.signedOut(src) },
+			OnAllocationCreated: func(src, _ net.Addr, _, id, _ string, _ net.Addr, _ int) {
+				ownersOf(src).created(src, id)
+				clients.signedIn(src)
+			},
+			OnAllocationDeleted: func(src, _ net.Addr, _, _, _ string) {
+				ownersOf(src).deleted(src)
+				clients.signedOut(src)
+			},
 		},
-		PacketConnConfigs: []turn.PacketConnConfig{{PacketConn: vitalConn{udp}, RelayAddressGenerator: sessions}},
-		ListenerConfigs:   []turn.ListenerConfig{{Listener: clients, RelayAddressGenerator: sessions}},
+		PacketConnConfigs: []turn.PacketConnConfig{{
+			PacketConn: vitalConn{udp}, RelayAddressGenerator: sessions, PermissionHandler: overUDP.mayReach,
+		}},
+		ListenerConfigs: []turn.ListenerConfig{{
+			Listener: clients, RelayAddressGenerator: sessions, PermissionHandler: overTCP.mayReach,
+		}},
 	})
 }
 

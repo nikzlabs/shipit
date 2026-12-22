@@ -66,6 +66,7 @@ describe.skipIf(!IMAGE || !PEER)("PreviewRelay on real Docker networks", () => {
     image: IMAGE,
     port: PORT,
     stackName: STACK,
+    ownPort: 4123,
     firewallAvailable: () => true,
     selfId: () => "relaytest-shipit",
     coalesceMs: 10,
@@ -192,7 +193,8 @@ describe.skipIf(!IMAGE || !PEER)("PreviewRelay on real Docker networks", () => {
     await relay.stop();
     expect(await exists("container", RELAY)).toBe(false);
     // One that ShipIt could not take down, as after a crash.
-    await docker("run", "-d", "--name", RELAY, "--network", network(A), "--entrypoint", "sleep", IMAGE!, "600");
+    await docker("run", "-d", "--name", RELAY, "--network", network(A),
+      "--label", `shipit-stack=${STACK}`, "--label", "shipit-egress-preview-relay=true", "--entrypoint", "sleep", IMAGE!, "600");
     relay = create();
     await relay.start();
     await reaches("udp", B, "media-b");

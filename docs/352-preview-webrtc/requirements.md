@@ -11,9 +11,7 @@ media over a connection of its own, beside the page's normal web traffic, and th
 cannot reach a session's services today.
 
 Requirements 1 to 4 come from the feature request nikzlabs/shipit#3478, and 5 to 10 from the user's
-answers of 2026-12-22 (see "Resolved questions"). On 2026-12-22 the user
-decided to have the requirements and the security design written first, and to decide after that
-whether it is built. The request's proposed mechanism (one relay for the installation, with
+answers of 2026-12-22 (see "Resolved questions"). The request's proposed mechanism (one relay for the installation, with
 short-lived credentials passed as environment variables) is a suggestion and not a requirement. A
 relay is a helper server that passes media on; its *peers* are the addresses it sends to.
 

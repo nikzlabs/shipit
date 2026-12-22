@@ -106,7 +106,6 @@ export interface ManagedService {
   origin?: ComposeServiceOrigin;
   /** Defaults to true for auto-preview services. */
   dependsOnInstall: boolean;
-  webrtc?: boolean;
   stopGracePeriodMs?: number;
   containerIp?: string;
   /** Direct agent URL; a starting container can have an address before it is ready. */
@@ -114,6 +113,10 @@ export interface ManagedService {
 }
 
 type PortHolder = Pick<ManagedService, "name" | "origin">;
+
+function markedForWebrtc(services: readonly ComposeService[]): string[] {
+  return services.filter((svc) => svc.webrtc).map((svc) => svc.name);
+}
 
 export function originView(origin: ComposeServiceOrigin): ComposeServiceOriginView {
   return { kind: "plugin", repo: origin.repo, alias: origin.alias, plugin: origin.plugin };
@@ -332,6 +335,9 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
   private pluginServices: PluginComposeService[] = [];
   // The project parse the service-env files were last written for.
   private _syncedProjectServices: string | null = null;
+  /** Kept apart from `services`, which a reconcile empties while the stack runs on. */
+  private webrtcMarks: string[] = [];
+  private readonly pendingNotes = new Map<string, string>();
   // Preserve start()'s admission decision for every later start.
   private _overrideAdmittedPlugins: PluginComposeService[] = [];
   private pendingPortRefusals: { service: string; message: string }[] = [];
@@ -586,13 +592,14 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
 
   /** The services the project marks as its WebRTC media servers (docs/352-preview-webrtc). */
   webrtcServices(): string[] {
-    if (this._disposed) return [];
-    return [...this.services.values()].filter((svc) => svc.webrtc).map((svc) => svc.name);
+    return this._disposed ? [] : this.webrtcMarks;
   }
 
-  /** A line of ShipIt's own in a service's log. */
+  /** A line of ShipIt's own in a service's log, once its follower has decided what to replay. */
   noteForService(name: string, text: string): void {
-    if (!this._disposed && this.services.has(name)) this.bufferServiceLog(name, `[shipit] ${text}\n`);
+    if (this._disposed) return;
+    if (this.logProcesses.has(name)) this.appendShipitLog(name, text);
+    else this.pendingNotes.set(name, text);
   }
 
   /** The agent's attachment to the session network, after a network event touched it. */
@@ -1027,6 +1034,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
 
     if (this.noProjectCompose) this._projectComposeFailure = null;
 
+    if (this.noProjectCompose) this.webrtcMarks = [];
     if (this.noProjectCompose && this.pluginServices.length === 0) {
       console.log(`[compose:${this.sessionId}] no project compose file and no plugin services — nothing to start`);
       this._startupComplete = true;
@@ -1034,6 +1042,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     }
 
     const parsedServices = this.noProjectCompose ? [] : await this.readProjectCompose();
+    this.webrtcMarks = markedForWebrtc(parsedServices);
 
     // Judge port collisions against this parse; the service map can still contain old rows.
     this.portRefusals.clear();
@@ -1048,7 +1057,6 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
         preview,
         status: "stopped",
         dependsOnInstall: svc.dependsOnInstall ?? (preview === "auto"),
-        ...(svc.webrtc ? { webrtc: true } : {}),
         ...(svc.stopGracePeriodMs !== undefined ? { stopGracePeriodMs: svc.stopGracePeriodMs } : {}),
       });
     }
@@ -1320,6 +1328,9 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     });
 
     this.logProcesses.set(name, proc);
+    const note = this.pendingNotes.get(name);
+    this.pendingNotes.delete(name);
+    if (note) this.appendShipitLog(name, note);
 
     return () => {
       killChild(proc);
@@ -1720,6 +1731,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
       if (JSON.stringify(projectServices) !== this._syncedProjectServices) {
         console.log(`[compose:${this.sessionId}] compose file changed since the last start — refreshing service secrets`);
         await this.syncSecrets(projectServices, admitted);
+        this.webrtcMarks = markedForWebrtc(projectServices);
       }
       const snapshotServices = Object.keys(services);
       const overrideServices = snapshotServices.map((name) => {

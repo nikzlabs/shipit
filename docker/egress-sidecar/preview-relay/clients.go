@@ -54,22 +54,25 @@ func (l *clientListener) add(conn net.Conn) *client {
 	c := &client{Conn: conn, owner: l, key: conn.RemoteAddr().String()}
 	l.mu.Lock()
 	l.clients[c.key] = c
+	l.mu.Unlock()
 	l.wait(c)
+	return c
+}
+
+func (l *clientListener) wait(c *client) {
+	l.mu.Lock()
 	var oldest *client
-	if l.waiting.Len() > l.maxWaiting {
-		oldest, _ = l.waiting.Front().Value.(*client)
+	if l.clients[c.key] == c && c.place == nil {
+		c.place = l.waiting.PushBack(c)
+		c.timer = time.AfterFunc(l.timeout, func() { _ = c.Close() })
+		if l.waiting.Len() > l.maxWaiting {
+			oldest, _ = l.waiting.Front().Value.(*client)
+		}
 	}
 	l.mu.Unlock()
 	if oldest != nil {
 		_ = oldest.Close()
 	}
-	return c
-}
-
-// wait needs l.mu.
-func (l *clientListener) wait(c *client) {
-	c.place = l.waiting.PushBack(c)
-	c.timer = time.AfterFunc(l.timeout, func() { _ = c.Close() })
 }
 
 // stopWaiting needs l.mu.
@@ -91,8 +94,9 @@ func (l *clientListener) signedIn(addr net.Addr) {
 
 func (l *clientListener) signedOut(addr net.Addr) {
 	l.mu.Lock()
-	defer l.mu.Unlock()
-	if c := l.find(addr); c != nil && c.place == nil {
+	c := l.find(addr)
+	l.mu.Unlock()
+	if c != nil {
 		l.wait(c)
 	}
 }
@@ -103,6 +107,16 @@ func (l *clientListener) find(addr net.Addr) *client {
 		return nil
 	}
 	return l.clients[addr.String()]
+}
+
+// Write gives up on a client that does not read: it would hold its media socket for good.
+func (c *client) Write(b []byte) (int, error) {
+	_ = c.Conn.SetWriteDeadline(time.Now().Add(c.owner.timeout))
+	n, err := c.Conn.Write(b)
+	if err != nil {
+		_ = c.Close()
+	}
+	return n, err
 }
 
 func (c *client) Close() error {

@@ -2,6 +2,7 @@
 //
 //	peer echo PORT...            answer on UDP and TCP with "NAME:" and the bytes received
 //	peer probe NET ADDR:PORT [SOURCE]   print "answered ..." or "silent ..."
+//	peer stun NET ADDR:PORT      the same with a STUN request, which any TURN server answers
 //	peer forward PORT ADDR:PORT   pass TCP connections on
 //	peer turn NET RELAY USER PASSWORD ADDR:PORT   the same, through the relay
 package main
@@ -32,7 +33,10 @@ func main() {
 		fmt.Println("ready")
 		select {}
 	case "probe":
-		probe(os.Args[2], os.Args[3], os.Args[4:])
+		probe(os.Args[2], os.Args[3], os.Args[4:], []byte("probe"))
+	case "stun":
+		// A Binding request: type, length 0, magic cookie, transaction id.
+		probe(os.Args[2], os.Args[3], nil, append([]byte{0, 1, 0, 0, 0x21, 0x12, 0xa4, 0x42}, "123456789012"...))
 	case "forward":
 		forward(os.Args[2], os.Args[3])
 	case "turn":
@@ -127,7 +131,7 @@ func throughRelay(network, relay, user, password, target string) {
 	fmt.Println("answered", string(b[:n]))
 }
 
-func probe(network, target string, source []string) {
+func probe(network, target string, source []string, message []byte) {
 	d := net.Dialer{Timeout: 2 * time.Second}
 	if len(source) > 0 {
 		a, err := net.ResolveUDPAddr(network, source[0])
@@ -139,11 +143,9 @@ func probe(network, target string, source []string) {
 		fmt.Println("silent", err)
 		return
 	}
-	if network == "udp4" {
-		if _, err := c.Write([]byte("probe")); err != nil {
-			fmt.Println("silent", err)
-			return
-		}
+	if _, err := c.Write(message); err != nil {
+		fmt.Println("silent", err)
+		return
 	}
 	_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
 	b := make([]byte, 2048)
