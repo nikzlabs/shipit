@@ -165,8 +165,8 @@ inherit the previous element's confirmation.
 
 Chrome opens WebSockets to one IP address and port one at a time, and every
 preview shares that address with ShipIt's own UI. One handshake without an answer
-therefore holds back every new WebSocket to that address in the browser profile
-(nikzlabs/shipit#3473). So `proxyWebSocket` ends every handshake:
+therefore can hold back new WebSockets to that address in all of the browser's
+tabs (nikzlabs/shipit#3473). So `proxyWebSocket` ends every handshake:
 
 | What happens before the upgrade | What the browser gets |
 |---|---|
