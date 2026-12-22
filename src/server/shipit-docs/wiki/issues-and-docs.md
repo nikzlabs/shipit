@@ -192,7 +192,12 @@ from the issue, for the user to edit and send.
 - If the current session already has messages, or another repository was picked,
   ShipIt opens a fresh session first rather than appending to that conversation.
 
-When that first message is sent, four things follow:
+**If somebody else is assigned, ShipIt asks first**: a dialog names them and
+offers **Cancel** or **Start anyway**. Starting anyway leaves their assignment
+as it is. "Somebody else" means anybody but the account whose tracker token
+this ShipIt uses.
+
+When that first message is sent, five things follow:
 
 1. The session's **branch and title come from the issue**, not from the usual
    naming pass.
@@ -205,8 +210,12 @@ When that first message is sent, four things follow:
    duplication.
 3. **The session is attached to the issue**, also when another session was. See
    [A comment that wakes a session](#a-comment-that-wakes-a-session).
-4. The reference travels **alongside** that first message rather than inside
-   the editable prompt, so 1 to 3 still happen even if the user rewrites the
+4. **ShipIt shows on the tracker who has the issue.** It assigns the issue to
+   the user if nobody has it, and comments on it with the session's branch and
+   repository. Each write posts a card with **Undo**; a notice in the
+   conversation says when the tracker refused one. Do not repeat either by hand.
+5. The reference travels **alongside** that first message rather than inside
+   the editable prompt, so 1 to 4 still happen even if the user rewrites the
    prompt entirely. The pull-request card's **From session** chip is the
    exception: it is read from the message *text*, so deleting the reference
    while editing loses the chip while keeping the branch and the status.
@@ -214,6 +223,24 @@ When that first message is sent, four things follow:
 **The one case where you do mark it started yourself** is the other one: the
 user pasted a pointer into chat instead of starting from the panel. Then run
 `shipit issue status <pointer> started` when you begin.
+
+**Giving the issue back.** When the user archives a session that has an issue,
+and none of its pull requests has merged, ShipIt asks whether to give it back.
+**Give back and archive** removes the user as assignee, restores the status from
+before the start, and adds a comment that the session stopped; **Archive and
+keep it** changes nothing on the issue. ShipIt does not ask when the issue is
+already done, no longer assigned to the user, or still worked on by another of the
+user's sessions that started from it, and it leaves a status that
+somebody changed. Removing a repository archives its sessions without this
+question. When the user wants to give an issue back earlier, do it for them. First read it with
+`shipit issue view <pointer> --json`: go on only if the user is the one assignee (an
+`assignees` list means that there are several) and the status is still the one the
+start set. Then run `shipit issue assign <pointer> --none`, which removes every
+assignee, set the status back, and comment that the work stopped.
+
+The assignment, the question before a start, the comment and the offer to give
+back are one setting, on by default: Settings → Advanced, under **Automation**,
+**Assign the issue when a session starts from it**.
 
 ## A comment that wakes a session
 
@@ -402,7 +429,7 @@ turn on the open file with no comments needed.
 |---|---|
 | Connects Linear or GitHub in Settings → Integrations | Declare the tracker in `shipit.yaml` so its tab appears |
 | Sets status, priority, labels; posts a comment in the panel | Create, assign, edit, nest, and everything else — `shipit issue` |
-| Presses Start session on an issue, then edits and sends the prompt | The work; ShipIt tries to move the issue to *started*, so check rather than repeat it |
+| Presses Start session on an issue, then edits and sends the prompt | The work; ShipIt assigns the issue, comments on it and tries to move it to *started*, so check rather than repeat it |
 | Confirms the issue rule on its card; pauses or deletes it in Settings → Integrations | Propose the rule, and attach your session to an issue you need an answer on |
 | Merges the pull request | Put `Closes <pointer>` in its body so the merge completes the issue |
 | Comments on a selection in a doc and presses Send | Answer every comment, including the orphaned ones |

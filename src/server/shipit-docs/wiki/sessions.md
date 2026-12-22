@@ -331,6 +331,11 @@ it takes the session's **children** with it, since archiving a parent is one
 user action. (Ops sessions are the exception: their children are independent
 fixes and stay alive.)
 
+When the session was started from an issue that is still assigned to the user,
+and no pull request merged, ShipIt first asks whether to give the issue back.
+When it does not ask: [issues-and-docs.md](issues-and-docs.md), "Giving the issue
+back".
+
 **Archiving is the user's, in the UI — the agent cannot do it.** There is no
 agent command for it, deliberately: a parent agent cannot read its children's
 chats, so it cannot tell a child that is finished from one waiting on the user.

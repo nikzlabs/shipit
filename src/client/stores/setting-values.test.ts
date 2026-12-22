@@ -150,6 +150,7 @@ describe("the record covers the settings the converted tabs generate", () => {
       "integrations.agentCommentPrefix",
       "integrations.issueCheckMinutes",
       "advanced.autoFixCi",
+      "advanced.assignIssueOnStart",
       "advanced.sessionStatusCard",
       "advanced.autoResolveConflicts",
       "advanced.autoResetMergedBranch",

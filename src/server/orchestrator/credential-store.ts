@@ -932,6 +932,10 @@ export class CredentialStore {
     return this.getDeclaredSetting("advanced.retryTransientProviderErrors");
   }
 
+  getAssignIssueOnStart(): boolean {
+    return this.getDeclaredSetting("advanced.assignIssueOnStart");
+  }
+
   setSessionStatusCard(enabled: boolean): void {
     this.setDeclaredSetting("advanced.sessionStatusCard", enabled);
   }

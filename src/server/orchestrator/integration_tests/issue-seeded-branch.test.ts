@@ -60,6 +60,8 @@ describe("Integration: issue-seeded session branch + started (planning#322)", ()
   let sessionDir: string;
   let issueState: "open" | "closed";
   let statusPatches: { state?: string }[];
+  let assignees: string[];
+  let comments: string[];
 
   beforeEach(async () => {
     dbManager = createTestDatabaseManager();
@@ -74,6 +76,8 @@ describe("Integration: issue-seeded session branch + started (planning#322)", ()
     // A closed issue makes the transition to started observable.
     issueState = "closed";
     statusPatches = [];
+    assignees = [];
+    comments = [];
 
     const trackerFetch = vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
       if (/\/issues\/\d+$/.test(url) && init?.method === "PATCH") {
@@ -83,6 +87,15 @@ describe("Integration: issue-seeded session branch + started (planning#322)", ()
         return jsonResponse(issueIssueBody());
       }
       if (/\/issues\/\d+$/.test(url)) return jsonResponse(issueIssueBody());
+      if (url.endsWith("/user")) return jsonResponse({ login: "octocat" });
+      if (url.endsWith("/comments")) {
+        comments.push((JSON.parse(init!.body!) as { body: string }).body);
+        return jsonResponse({ id: comments.length, body: "", user: { login: "octocat" } });
+      }
+      if (url.endsWith("/assignees")) {
+        assignees = init?.method === "DELETE" ? [] : (JSON.parse(init!.body!) as { assignees: string[] }).assignees;
+        return jsonResponse(issueIssueBody());
+      }
       return jsonResponse({ message: "Not Found" }, 404);
     });
     const issueIssueBody = () => ({
@@ -92,6 +105,7 @@ describe("Integration: issue-seeded session branch + started (planning#322)", ()
       html_url: ISSUE_REF.url,
       state: issueState,
       labels: [],
+      assignee: assignees[0] ? { login: assignees[0] } : null,
       body: "Reported by a customer.",
     });
 
@@ -169,6 +183,43 @@ describe("Integration: issue-seeded session branch + started (planning#322)", ()
     expect(statusPatches[0]).toMatchObject({ state: "open" });
 
     client.close();
+  });
+
+  it("assigns the issue, names the pinned branch on it, and gives it back on request", async () => {
+    const client = await TestClient.connect(port, sessionId);
+    await client.receive();
+    client.send({ type: "send_message", text: seededPrompt, sessionId, issueRef: ISSUE_REF });
+    await waitFor(() => comments.length > 0, "session comment");
+
+    expect(assignees).toEqual(["octocat"]);
+    expect(comments[0]).toContain(sessionManager.get(sessionId)!.branch);
+
+    const claims = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/issue-claims` });
+    expect(claims.json()).toEqual({
+      claims: [{ sessionId, identifier: ISSUE_REF.identifier, title: ISSUE_TITLE }],
+    });
+
+    const back = await app.inject({ method: "POST", url: `/api/sessions/${sessionId}/give-back-issue` });
+    expect(back.statusCode).toBe(200);
+    expect(assignees).toEqual([]);
+    // It was closed before the start.
+    expect(issueState).toBe("closed");
+
+    const again = await app.inject({ method: "POST", url: `/api/sessions/${sessionId}/give-back-issue` });
+    expect(again.statusCode).toBe(404);
+    client.close();
+  });
+
+  it("names the other assignee before a start, unless the setting is off", async () => {
+    assignees = ["ana"];
+    const url = `/api/issue/other-assignees?tracker=github&id=42&sessionId=${sessionId}`;
+    expect((await app.inject({ method: "GET", url })).json()).toEqual({ assignees: ["ana"] });
+
+    credentialStore.setDeclaredSetting("advanced.assignIssueOnStart", false);
+    expect((await app.inject({ method: "GET", url })).json()).toEqual({ assignees: [] });
+
+    const missing = await app.inject({ method: "GET", url: "/api/issue/other-assignees?tracker=github" });
+    expect(missing.statusCode).toBe(400);
   });
 
   it("leaves an ordinary first message on the AI-named branch", async () => {

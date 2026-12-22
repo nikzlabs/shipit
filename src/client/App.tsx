@@ -23,6 +23,8 @@ import { useAppViewportHeight } from "./hooks/useAppViewportHeight.js";
 import { useNotification } from "./hooks/useNotification.js";
 import { useAttentionNotifications } from "./hooks/useAttentionNotifications.js";
 import { useTheme } from "./hooks/useTheme.js";
+import { archiveWithOffer, confirmIssueStart } from "./stores/issue-claim-store.js";
+import { IssueClaimDialogs } from "./components/IssueClaimDialogs.js";
 import { useKeybinding } from "./keybindings/use-keybinding.js";
 import { useAutoFix } from "./hooks/useAutoFix.js";
 import { useContextWindowModelInfo } from "./hooks/useContextWindowModelInfo.js";
@@ -1071,6 +1073,10 @@ export default function App() {
 
   const handleIssueStartSession = useCallback(
     async (issue: TrackerIssue, tracker: TrackerId, pickedRepoUrl?: string) => {
+      const startedFrom = useSessionStore.getState().sessionId;
+      if (!(await confirmIssueStart(tracker, issue))) return;
+      // The user went to another session during the check; its composer is not this issue's.
+      if (useSessionStore.getState().sessionId !== startedFrom) return;
       const { messages, sessions, sessionId } = useSessionStore.getState();
       const defaultRepoUrl =
         sessions.find((s) => s.id === sessionId)?.remoteUrl ??
@@ -1082,6 +1088,8 @@ export default function App() {
       if (repoUrl && (switchingRepo || messages.length > 0)) {
         if (switchingRepo) useRepoStore.getState().setActiveRepoUrl(repoUrl);
         await handleNewSessionForRepo(repoUrl);
+        // The same, during the claim of the new session.
+        if (parseNewSessionSlug(window.location.pathname) !== parseRepoLabel(repoUrl)) return;
       }
 
       useSessionStore.getState().setPrefillText(buildIssueSeedPrompt(issue));
@@ -2056,17 +2064,19 @@ export default function App() {
             handleSessionResume(sid, navigate);
           }}
           onArchiveSession={async (sid: string) => {
-            const archivedRepoUrl = useSessionStore
-              .getState()
-              .sessions.find((s) => s.id === sid)?.remoteUrl;
-            await useSessionStore.getState().archiveSession(sid);
-            if (sid === useSessionStore.getState().sessionId) {
-              const repoUrl = archivedRepoUrl ?? activeRepoUrl;
-              if (repoUrl)
-                {void handleNewSessionForRepo(repoUrl, {
-                  preserveMobileView: true,
-                });}
-            }
+            await archiveWithOffer(sid, async () => {
+              const archivedRepoUrl = useSessionStore
+                .getState()
+                .sessions.find((s) => s.id === sid)?.remoteUrl;
+              await useSessionStore.getState().archiveSession(sid);
+              if (sid === useSessionStore.getState().sessionId) {
+                const repoUrl = archivedRepoUrl ?? activeRepoUrl;
+                if (repoUrl)
+                  {void handleNewSessionForRepo(repoUrl, {
+                    preserveMobileView: true,
+                  });}
+              }
+            });
           }}
           onNewSessionForRepo={handleNewSessionForRepo}
           onToggleSidebarCollapse={() =>
@@ -2140,6 +2150,7 @@ export default function App() {
           }
           repos={repos}
         />
+        <IssueClaimDialogs />
         <AllSessionsDialogWithRows
           open={allSessionsDialogOpen}
           onClose={() =>
@@ -2152,7 +2163,7 @@ export default function App() {
           onUnarchive={(sid) =>
             useSessionStore.getState().unarchiveSession(sid)
           }
-          onArchive={(sid) => useSessionStore.getState().archiveSession(sid)}
+          onArchive={(sid) => archiveWithOffer(sid, () => useSessionStore.getState().archiveSession(sid))}
         />
         {newRepoDialogOpen && (
           <NewRepoDialog

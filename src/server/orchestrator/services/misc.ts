@@ -87,6 +87,7 @@ export async function getBootstrapData(deps: {
         codeModeOpencode: false,
         autoResolveConflicts: false,
         autoFixCi: false,
+        assignIssueOnStart: true,
         autoResetMergedBranch: true,
         enableSubAgents: true,
         agentCompaction: false,

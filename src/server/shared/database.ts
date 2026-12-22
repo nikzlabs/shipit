@@ -1323,6 +1323,10 @@ const MIGRATIONS: Migration[] = [
       );
     `);
   },
+  // docs/349-start-session-assigns-issue — the issue a session took, for giving it back.
+  (db) => {
+    addSessionColumnIfMissing(db, "issue_claim");
+  },
 ];
 
 /** Guard tests that rewind user_version and replay later migrations. */

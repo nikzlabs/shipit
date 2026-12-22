@@ -127,6 +127,7 @@ describe("the Advanced tab's rows come from the declarations", () => {
       .toEqual([
         findSetting("integrations.autoCreatePr")!.label,
         findSetting("advanced.autoFixCi")!.label,
+        findSetting("advanced.assignIssueOnStart")!.label,
         findSetting("advanced.autoResolveConflicts")!.label,
         findSetting("advanced.autoResetMergedBranch")!.label,
       ]);

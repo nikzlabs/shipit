@@ -358,6 +358,25 @@ export const GLOBAL_SETTINGS = {
     propose: { kind: "yes" },
   }),
 
+  // docs/349-start-session-assigns-issue req 6.
+  "advanced.assignIssueOnStart": defineSetting({
+    key: "advanced.assignIssueOnStart",
+    tab: "advanced",
+    section: "Automation",
+    scope: "global",
+    label: "Assign the issue when a session starts from it",
+    description:
+      "Shows everybody on the tracker who has an issue. When you start a session from an issue, "
+      + "ShipIt assigns it to you if nobody has it, asks first if somebody else has it, and comments on it "
+      + "with the session's branch and repository. When you archive the session before a "
+      + "pull request merged, ShipIt offers to give the issue back.",
+    type: bool({ default: true }),
+    store: { kind: "credential-store", field: "assignIssueOnStart" },
+    wire: "assignIssueOnStart",
+    emits: plain(),
+    propose: { kind: "yes" },
+  }),
+
   "advanced.sessionStatusCard": defineSetting({
     key: "advanced.sessionStatusCard",
     tab: "advanced",

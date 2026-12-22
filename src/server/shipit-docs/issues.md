@@ -634,6 +634,10 @@ it, so you rarely set status by hand. Two transitions:
   begins — you don't need to do anything. If instead you're working an issue
   the session was *not* seeded with (the user pasted a pointer in chat), mark it
   yourself when you begin: `shipit issue status <reference> started`.
+  Only for a session launched **from** an issue, ShipIt also assigns the issue to
+  the user if nobody has it, and comments on it with the session's branch and
+  repository, unless the user turned that off
+  (`shipit settings get advanced.assignIssueOnStart`). Do not repeat either.
 
 - **→ completed (on merge).** Don't run `status completed` manually for the
   finishing PR. Instead, declare it in the **PR body**: a `Closes <reference>`

@@ -35,6 +35,8 @@ export interface TrackerIssue {
   assignee?: { name: string; avatarUrl?: string };
   /** Native ID for exact undo, without ambiguous name resolution. */
   assigneeId?: string;
+  /** Everybody on an issue that has several assignees (GitHub); `assignee` is the first. */
+  assignees?: IssueAssignee[];
   /** Populated by getIssue, not listIssues. */
   availableStatuses?: { name: string; type?: string; color?: string }[];
   /** Populated only for `shipit issue view`; an absent `links` means the tracker has none. */
@@ -75,6 +77,22 @@ export interface IssueEndpoint {
 export type IssueLinkChange =
   | { kind: "relation"; op: "add" | "remove"; type: IssueRelationType; source: IssueEndpoint; target: IssueEndpoint }
   | { kind: "link"; op: "add" | "remove"; linkId: string; url: string; title: string };
+
+export interface IssueAssignee {
+  id: string;
+  name: string;
+}
+
+/** docs/349-start-session-assigns-issue — the issue a session took when it started. */
+export interface SessionIssueClaim {
+  tracker: TrackerId;
+  issueId: string;
+  identifier: string;
+  title: string;
+  assigneeId: string;
+  /** Set when the start moved the status, so giving the issue back can move it back. */
+  status?: { from: string; to: string };
+}
 
 export interface TrackerComment {
   id: string;
@@ -122,7 +140,8 @@ export type IssueWriteUndo =
       linkChanges?: IssueLinkChange[];
     }
   | { kind: "status"; previousStatus: string }
-  | { kind: "assignee"; previousAssigneeId: string | null }
+  /** With `assignedId`, undo removes only that assignee, so people who joined later stay. */
+  | { kind: "assignee"; previousAssigneeId: string | null; assignedId?: string }
   // Creation undo cancels the issue rather than deleting it.
   | { kind: "create"; linkChanges?: IssueLinkChange[] }
   // Delete only while unused.

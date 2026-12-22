@@ -2,22 +2,26 @@ import { randomUUID } from "node:crypto";
 import type { CredentialStore } from "./credential-store.js";
 import type { GitHubAuthManager } from "./github-auth.js";
 import type { SessionManager } from "./sessions.js";
-import type { ChatHistoryManager } from "./chat-history.js";
+import type { ChatHistoryManager, PersistedMessage } from "./chat-history.js";
 import type { SessionRunnerRegistry } from "./session-runner.js";
-import type { IssueRef, IssueWriteCard, TrackerId, WsServerMessage } from "../shared/types.js";
+import type { IssueRef, IssueWriteCard, SessionIssueClaim, TrackerId, WsServerMessage } from "../shared/types.js";
 import {
   setIssueStatusForTracker,
   commentOnIssueForTracker,
   type IssueWriteOutcome,
 } from "./services/issues.js";
 import { noteAgentComment, type IssueTriggers } from "./services/issue-sessions.js";
+import { assignIssueIfFree, giveBackIssue, isIssueClaimOpen, sessionsArchivedWith } from "./services/issue-claim.js";
+import { ServiceError } from "./services/types.js";
+import { buildSystemNotice, emitChatCard } from "./chat-card-persistence.js";
+import { getErrorMessage } from "./validation.js";
 import { resolveGitHubTrackerContext } from "./api-routes-issues.js";
 import { buildTrackerRegistry, type GitHubTrackerContext } from "./trackers/index.js";
-import { parseIssueRef } from "../shared/issue-ref.js";
+import { parseIssueRef, type ParsedIssueRef } from "../shared/issue-ref.js";
 import { resolveParsedIssueRef } from "../shared/issue-ref-resolution.js";
-import type { TrackerDestination } from "../shared/declared-tracker.js";
+import { declaredTrackerId, type DeclaredTracker, type TrackerDestination } from "../shared/declared-tracker.js";
 import { addressedAsPluginRepo } from "../shared/plugin-feedback.js";
-import { isGitHubTracker } from "../shared/tracker-id.js";
+import { githubTrackerId, isGitHubTracker, parseGitHubTrackerId, parseLinearTrackerId } from "../shared/tracker-id.js";
 import { parsePrBodyIssueRefs } from "../shared/pr-issue-refs.js";
 
 export interface IssueLifecycleDeps {
@@ -38,7 +42,6 @@ export interface MergedPrInfo {
   body: string | null | undefined;
 }
 
-// These writes can occur outside a turn; persist cards directly before broadcasting.
 function surfaceWriteCard(
   deps: IssueLifecycleDeps,
   sessionId: string,
@@ -69,11 +72,22 @@ function surfaceWriteCard(
     undoState: "available",
     createdAt: new Date().toISOString(),
   };
-  deps.chatHistoryManager.append(sessionId, { role: "assistant", text: "", issueWrite: card });
+  surfaceTranscriptRow(
+    deps, sessionId, { type: "issue_write_card", sessionId, card }, { role: "assistant", text: "", issueWrite: card },
+  );
+}
+
+function surfaceTranscriptRow(
+  deps: IssueLifecycleDeps,
+  sessionId: string,
+  ws: WsServerMessage,
+  persisted: PersistedMessage,
+): void {
   const runner = deps.runnerRegistry.get(sessionId);
   if (runner) {
-    const message: WsServerMessage = { type: "issue_write_card", sessionId, card };
-    runner.emitMessage(message);
+    emitChatCard(runner, ws, persisted, { chatHistoryManager: deps.chatHistoryManager, sessionId });
+  } else {
+    deps.chatHistoryManager.append(sessionId, persisted);
   }
 }
 
@@ -93,35 +107,266 @@ function nameForTracker(destinations: TrackerDestination[], trackerId: TrackerId
   return destinations.find((d) => d.id === trackerId)?.name;
 }
 
-export async function markIssueStartedFromSeed(
+// An archive or a merge that arrives during these writes must see their result.
+const pendingStarts = new Map<string, Promise<void>>();
+
+export function markIssueStartedFromSeed(
   deps: IssueLifecycleDeps,
   sessionId: string,
   issueRef: IssueRef,
 ): Promise<void> {
+  const run = takeIssue(deps, sessionId, issueRef).finally(() => {
+    if (pendingStarts.get(sessionId) === run) pendingStarts.delete(sessionId);
+  });
+  pendingStarts.set(sessionId, run);
+  return run;
+}
+
+function isArchived(deps: IssueLifecycleDeps, sessionId: string): boolean {
+  return deps.sessionManager.get(sessionId)?.userArchived === true;
+}
+
+async function startSettled(sessionId: string): Promise<void> {
+  await pendingStarts.get(sessionId)?.catch(() => {});
+}
+
+/** The browser waits 8 s for an answer about an archive. */
+const START_SETTLE_MS = 3_000;
+const CLAIM_READ_MS = 4_000;
+
+function within<T>(ms: number, work: Promise<T>, onTimeout: () => T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  const timeout = new Promise<T>((resolve, reject) => {
+    timer = setTimeout(() => {
+      try {
+        resolve(onTimeout());
+      } catch (err) {
+        reject(err instanceof Error ? err : new Error(String(err)));
+      }
+    }, ms);
+  });
+  return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
+}
+
+async function takeIssue(deps: IssueLifecycleDeps, sessionId: string, issueRef: IssueRef): Promise<void> {
   const parsed = parseIssueRef(issueRef.url ?? issueRef.identifier);
   if (!parsed.issueId) return;
-  // Use the resolved seed destination: the clone may not yet contain shipit.yaml.
-  const trackerId = issueRef.tracker;
+  const { trackerId, github } = seedDestination(deps, sessionId, issueRef, parsed);
   let trackerName: string | undefined;
   try {
     trackerName = nameForTracker(destinationsFor(deps, sessionId), trackerId);
   } catch {
     /* Use the destination id if name lookup fails. */
   }
+  const issueId = parsed.issueId;
+  const surface = (outcome: IssueWriteOutcome) =>
+    surfaceWriteCard(deps, sessionId, trackerId, trackerName, issueId, outcome);
+  const claiming = deps.credentialStore.getAssignIssueOnStart();
+  const archived = () => isArchived(deps, sessionId);
+  const problems: string[] = [];
+
+  let claim: SessionIssueClaim | undefined;
+  if (claiming) {
+    try {
+      const { assigneeId, outcome } = await assignIssueIfFree(
+        deps.credentialStore,
+        trackerId,
+        issueId,
+        deps.trackerFetchImpl,
+        github,
+        () => !archived(),
+      );
+      if (outcome) surface(outcome);
+      if (assigneeId) {
+        claim = {
+          tracker: absoluteTrackerId(github, trackerId),
+          issueId,
+          identifier: issueRef.identifier,
+          title: issueRef.title,
+          assigneeId,
+        };
+        // Another live session on this issue already moved the status; only its claim knows from where.
+        const earlier = deps.sessionManager.listIssueClaims()
+          .find((c) => !c.userArchived && isSameIssue(c.claim, claim!));
+        if (earlier?.claim.status) claim.status = earlier.claim.status;
+        deps.sessionManager.setIssueClaim(sessionId, claim);
+      }
+    } catch (err) {
+      problems.push(`it could not assign the issue to you (${getErrorMessage(err)})`);
+    }
+    if (archived()) return;
+  }
+
   try {
     const outcome = await setIssueStatusForTracker(
       deps.credentialStore,
       trackerId,
-      parsed.issueId,
+      issueId,
       "started",
       deps.trackerFetchImpl,
-      githubContext(deps, sessionId),
+      github,
     );
-    if (outcome.content?.status && outcome.content.status.from === outcome.content.status.to) return;
-    surfaceWriteCard(deps, sessionId, trackerId, trackerName, parsed.issueId, outcome);
+    const status = outcome.content?.status;
+    if (!status || status.from !== status.to) {
+      surface(outcome);
+      // An Undo of the assignment during this write already dropped the claim.
+      if (claim && status && deps.sessionManager.getIssueClaim(sessionId)) {
+        deps.sessionManager.setIssueClaim(sessionId, { ...claim, status });
+      }
+    }
   } catch (err) {
     console.warn(`[issue-lifecycle] seed 'started' for ${issueRef.identifier} failed:`, err);
   }
+
+  if (claiming && !archived()) {
+    try {
+      surface(await commentOnIssueForTracker(
+        deps.credentialStore,
+        trackerId,
+        issueId,
+        `Started a ShipIt session${describeSessionPlace(deps, sessionId)}.`,
+        deps.trackerFetchImpl,
+        github,
+      ));
+    } catch (err) {
+      problems.push(`it could not comment on the issue (${getErrorMessage(err)})`);
+    }
+  }
+  if (problems.length > 0) {
+    surfaceNotice(deps, sessionId, `ShipIt could not fully take ${issueRef.identifier}: ${problems.join("; ")}.`, "warn");
+  }
+}
+
+/** Bare "github" means the session's own repository, so two sessions can name one issue differently. */
+function absoluteTrackerId(github: GitHubTrackerContext, trackerId: TrackerId): TrackerId {
+  return trackerId === "github" && github.repo ? githubTrackerId(github.repo) : trackerId;
+}
+
+/**
+ * The issue can belong to another repository than the session's: bare "github" then names the wrong
+ * one, and this repository may not declare the tracker. The issue's own address decides.
+ */
+function seedDestination(
+  deps: IssueLifecycleDeps,
+  sessionId: string,
+  issueRef: IssueRef,
+  parsed: ParsedIssueRef,
+): { trackerId: TrackerId; github: GitHubTrackerContext } {
+  const github = githubContext(deps, sessionId);
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  const trackerId =
+    parsed.tracker === "unknown" || same(parsed.tracker, absoluteTrackerId(github, issueRef.tracker))
+      ? issueRef.tracker
+      : parsed.tracker;
+  if (trackerId === "github" || github.declared?.some((d) => declaredTrackerId(d) === trackerId)) {
+    return { trackerId, github };
+  }
+  const repo = parseGitHubTrackerId(trackerId);
+  const team = parseLinearTrackerId(trackerId);
+  const name = parseIssueRef(issueRef.identifier).trackerName;
+  const source: DeclaredTracker | null = repo
+    ? { kind: "github", name: name ?? `${repo.owner}/${repo.repo}`, ...repo }
+    : team
+      ? { kind: "linear", name: name ?? team, team }
+      : null;
+  return { trackerId, github: source ? { ...github, declared: [...(github.declared ?? []), source] } : github };
+}
+
+type IssueKey = Pick<SessionIssueClaim, "tracker" | "issueId">;
+
+function isSameIssue(a: IssueKey, b: IssueKey): boolean {
+  return a.tracker.toLowerCase() === b.tracker.toLowerCase() && a.issueId === b.issueId;
+}
+
+function describeSessionPlace(deps: IssueLifecycleDeps, sessionId: string): string {
+  const session = deps.sessionManager.get(sessionId);
+  // The last two parts of the address, so a credential in a remote URL never reaches the tracker.
+  const repo = /[/:]([^/:@]+\/[^/:@]+?)(?:\.git)?\/*$/.exec(session?.remoteUrl ?? "")?.[1];
+  return `${session?.branch ? ` on branch \`${session.branch}\`` : ""}${repo ? ` in ${repo}` : ""}`;
+}
+
+function surfaceNotice(deps: IssueLifecycleDeps, sessionId: string, message: string, level: "info" | "warn"): void {
+  const { ws, persisted } = buildSystemNotice(sessionId, message, level);
+  surfaceTranscriptRow(deps, sessionId, ws, persisted);
+}
+
+export interface OpenIssueClaim {
+  sessionId: string;
+  identifier: string;
+  title: string;
+}
+
+/** docs/349-start-session-assigns-issue req 4 — what archiving this session would leave taken. */
+export async function listOpenIssueClaims(
+  deps: IssueLifecycleDeps,
+  sessionId: string,
+): Promise<OpenIssueClaim[]> {
+  if (!deps.credentialStore.getAssignIssueOnStart()) return [];
+  const archiving = new Set(sessionsArchivedWith(deps.sessionManager, sessionId).map((s) => s.id));
+  await within(START_SETTLE_MS, Promise.all([...archiving].map(startSettled)), () => {
+    throw new ServiceError(504, "The session is still taking its issue");
+  });
+  const all = deps.sessionManager.listIssueClaims();
+  const stillWorking = all.filter((c) => !archiving.has(c.sessionId) && !c.userArchived);
+  const claims = all
+    .filter((c) => archiving.has(c.sessionId))
+    .filter((c, i, own) => own.findIndex((o) => isSameIssue(o.claim, c.claim)) === i)
+    .filter((c) => !stillWorking.some((o) => isSameIssue(o.claim, c.claim)));
+  const open = await Promise.all(
+    claims.map(({ sessionId: id, claim }) =>
+      // Offer an issue that cannot be read: giving it back then says why.
+      within(
+        CLAIM_READ_MS,
+        isIssueClaimOpen(deps.credentialStore, claim, deps.trackerFetchImpl, githubContext(deps, id)).catch(() => true),
+        () => true,
+      )),
+  );
+  return claims
+    .filter((_, i) => open[i])
+    .map(({ sessionId: id, claim }) => ({ sessionId: id, identifier: claim.identifier, title: claim.title }));
+}
+
+/** The user no longer has this issue, so no session's record of taking it holds. */
+export function dropIssueClaims(
+  sessionManager: SessionManager,
+  github: GitHubTrackerContext,
+  trackerId: TrackerId,
+  issueId: string,
+): void {
+  const issue = { tracker: absoluteTrackerId(github, trackerId), issueId };
+  for (const { sessionId, claim } of sessionManager.listIssueClaims()) {
+    if (isSameIssue(claim, issue)) sessionManager.setIssueClaim(sessionId, null);
+  }
+}
+
+const pendingGiveBacks = new Map<string, Promise<{ message: string }>>();
+
+/** docs/349-start-session-assigns-issue req 5. A repeated request joins the one that still runs. */
+export function giveBackSessionIssue(deps: IssueLifecycleDeps, sessionId: string): Promise<{ message: string }> {
+  const running = pendingGiveBacks.get(sessionId);
+  if (running) return running;
+  const run = giveBack(deps, sessionId).finally(() => pendingGiveBacks.delete(sessionId));
+  pendingGiveBacks.set(sessionId, run);
+  return run;
+}
+
+async function giveBack(deps: IssueLifecycleDeps, sessionId: string): Promise<{ message: string }> {
+  await startSettled(sessionId);
+  const claim = deps.sessionManager.getIssueClaim(sessionId);
+  if (!claim) throw new ServiceError(404, "This session has no issue to give back");
+  // Older sessions' claims end too; one that a session makes while this runs is new and stays.
+  const ending = deps.sessionManager.listIssueClaims().filter((c) => isSameIssue(c.claim, claim));
+  const message = await giveBackIssue(
+    deps.credentialStore,
+    claim,
+    `The ShipIt session${describeSessionPlace(deps, sessionId)} stopped before the work was done.`,
+    deps.trackerFetchImpl,
+    githubContext(deps, sessionId),
+    () => !isArchived(deps, sessionId),
+  );
+  for (const c of ending) deps.sessionManager.setIssueClaim(c.sessionId, null);
+  surfaceNotice(deps, sessionId, message, "info");
+  return { message };
 }
 
 // Persist successful effects because reconnects can repeat merge notifications.
@@ -181,6 +426,9 @@ export async function applyMergedPrIssueRefs(
   deps: IssueLifecycleDeps,
   info: MergedPrInfo,
 ): Promise<void> {
+  // docs/349-start-session-assigns-issue req 4: a merge ends the offer to give the issue back.
+  await startSettled(info.sessionId);
+  deps.sessionManager.setIssueClaim(info.sessionId, null);
   const { closes, refs } = parsePrBodyIssueRefs(info.body);
   if (closes.length === 0 && refs.length === 0) return;
 

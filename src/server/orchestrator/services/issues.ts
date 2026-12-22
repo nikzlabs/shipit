@@ -194,7 +194,7 @@ export async function listStatusesForTracker(
   }
 }
 
-function resolveConfiguredTracker(
+export function resolveConfiguredTracker(
   credentialStore: CredentialStore,
   trackerId: string,
   fetchImpl?: FetchImpl,
@@ -415,7 +415,7 @@ function describeAttrs(issue: TrackerIssue): string {
   return parts.length > 0 ? ` (${parts.join("; ")})` : "";
 }
 
-async function loadIssueOr404(tracker: Tracker, id: string): Promise<TrackerIssue> {
+export async function loadIssueOr404(tracker: Tracker, id: string): Promise<TrackerIssue> {
   let issue: TrackerIssue | null;
   try {
     issue = await tracker.getIssue(id);
@@ -913,6 +913,10 @@ export async function undoIssueWrite(
         await tracker.setStatus(card.issueId, card.undo.previousStatus);
         return;
       case "assignee":
+        if (card.undo.assignedId) {
+          await tracker.removeAssignee(card.issueId, card.undo.assignedId);
+          return;
+        }
         await tracker.setAssignee(card.issueId, card.undo.previousAssigneeId, { raw: true });
         return;
       case "create":

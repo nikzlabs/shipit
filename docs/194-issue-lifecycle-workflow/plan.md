@@ -270,7 +270,8 @@ Note how short this is — no session-metadata changes, no new CLI verb.
 
 ## Decisions (resolved)
 
-- **No session-stored linkage.** ShipIt does not keep an `issueRef` on the
+- **No session-stored linkage.** *(Since docs/349-start-session-assigns-issue the session
+  row does store the issue it took, only to offer it back at archive.)* ShipIt does not keep an `issueRef` on the
   session. `started` is a one-shot at seed-time (or the agent's own `status`
   call); `completed` reads the PR body. Neither needs persisted state. *(This is
   the simplification that removed the metadata migration and the `attach`

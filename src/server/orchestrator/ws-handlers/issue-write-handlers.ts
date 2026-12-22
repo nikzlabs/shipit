@@ -6,6 +6,7 @@ import { resolveRunner } from "./resolve-runner.js";
 import { persistCardTransition } from "../chat-card-persistence.js";
 import { undoIssueWrite } from "../services/issues.js";
 import { undoSessionLink } from "../services/issue-sessions.js";
+import { dropIssueClaims } from "../issue-lifecycle.js";
 import { resolveGitHubTrackerContext } from "../api-routes-issues.js";
 
 type IssueWriteCtx = ConnectionCtx &
@@ -78,6 +79,7 @@ export async function handleUndoIssueWrite(
     });
     return;
   }
+  if (card.undo.kind === "assignee") dropIssueClaims(ctx.sessionManager, github, card.tracker, card.issueId);
 
   runner.emitMessage({ type: "issue_write_update", sessionId, cardId: msg.cardId, undoState: "undone" });
   persistIssueWriteTransition(ctx, runner, sessionId, msg.cardId, {

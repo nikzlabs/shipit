@@ -25,6 +25,7 @@ export * from "./credential-routes.js";
 export * from "./issues.js";
 export * from "./issue-docs.js";
 export type { LinkRequest, LinkRequests, RelationRequest } from "./issue-relations.js";
+export * from "./issue-claim.js";
 export * from "./mcp.js";
 export * from "./mcp-oauth.js";
 export * from "./templates.js";

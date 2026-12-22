@@ -1,5 +1,5 @@
 import path from "node:path";
-import type { LastTurnOutcome, PreviousMergedPr, ProviderRouteKind, SessionCapabilities, SessionInfo, SessionListRow, SessionMergeWatch, SessionQuotaResume, SessionSecretBlock, SessionStatus, SessionTitleSource, WorkspaceBlockKind } from "../shared/types.js";
+import type { LastTurnOutcome, PreviousMergedPr, ProviderRouteKind, SessionCapabilities, SessionInfo, SessionIssueClaim, SessionListRow, SessionMergeWatch, SessionQuotaResume, SessionSecretBlock, SessionStatus, SessionTitleSource, WorkspaceBlockKind } from "../shared/types.js";
 import { normalizeCapabilities } from "../shared/types.js";
 import { doneSessionTest, isWorkResolved, scheduledViewTest, workResolvedAt } from "../shared/session-resolution.js";
 import { dataDeletionTimeMs, type DataRetentionConfig } from "../shared/session-retention.js";
@@ -220,6 +220,15 @@ function parseQuotaResume(json: string | null): SessionQuotaResume | undefined {
   if (!json) return undefined;
   try {
     return JSON.parse(json) as SessionQuotaResume;
+  } catch {
+    return undefined;
+  }
+}
+
+function parseIssueClaim(json: string | null): SessionIssueClaim | undefined {
+  if (!json) return undefined;
+  try {
+    return JSON.parse(json) as SessionIssueClaim;
   } catch {
     return undefined;
   }
@@ -729,6 +738,28 @@ export class SessionManager {
   }
 
   // docs/306-quota-continuation — QuotaContinuationManager's registry.
+  setIssueClaim(id: string, claim: SessionIssueClaim | null): void {
+    this.db.prepare("UPDATE sessions SET issue_claim = ? WHERE id = ?")
+      .run(claim ? JSON.stringify(claim) : null, id);
+  }
+
+  getIssueClaim(id: string): SessionIssueClaim | undefined {
+    const row = this.db.prepare("SELECT issue_claim FROM sessions WHERE id = ?").get(id) as
+      { issue_claim: string | null } | undefined;
+    return parseIssueClaim(row?.issue_claim ?? null);
+  }
+
+  /** Newest session first. */
+  listIssueClaims(): { sessionId: string; userArchived: boolean; claim: SessionIssueClaim }[] {
+    const rows = this.db.prepare(
+      "SELECT id, user_archived, issue_claim FROM sessions WHERE issue_claim IS NOT NULL ORDER BY created_at DESC, rowid DESC",
+    ).all() as { id: string; user_archived: number; issue_claim: string }[];
+    return rows.flatMap((row) => {
+      const claim = parseIssueClaim(row.issue_claim);
+      return claim ? [{ sessionId: row.id, userArchived: row.user_archived === 1, claim }] : [];
+    });
+  }
+
   setQuotaResume(id: string, resume: SessionQuotaResume | null): void {
     this.db.prepare("UPDATE sessions SET quota_resume = ? WHERE id = ?")
       .run(resume ? JSON.stringify(resume) : null, id);

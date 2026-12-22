@@ -26,6 +26,7 @@ import {
   disconnectLinear,
   listTrackerDestinations,
   findDocsForIssue,
+  otherIssueAssignees,
   ServiceError,
   type IssueWriteOutcome,
   type LabelWrite,
@@ -49,6 +50,7 @@ import { resolveDestinationByName } from "../shared/issue-ref-resolution.js";
 import { getErrorMessage } from "./validation.js";
 import { emitChatCard } from "./chat-card-persistence.js";
 import { runnerForContainerCall } from "./restart-turn-reattach.js";
+import { dropIssueClaims, giveBackSessionIssue, listOpenIssueClaims } from "./issue-lifecycle.js";
 
 export function resolveGitHubTrackerContext(
   githubAuthManager: GitHubAuthManager,
@@ -277,6 +279,52 @@ export async function registerIssueRoutes(
       }
     },
   );
+
+  app.get<{ Querystring: { tracker?: string; id?: string; sessionId?: string } }>(
+    "/api/issue/other-assignees",
+    async (request, reply) => {
+      const { tracker, id, sessionId } = request.query;
+      if (!tracker || !id) {
+        reply.code(400).send({ error: "tracker and id are required" });
+        return;
+      }
+      if (!credentialStore.getAssignIssueOnStart()) return { assignees: [] };
+      try {
+        return {
+          assignees: await otherIssueAssignees(
+            credentialStore, tracker, id, trackerFetchImpl, resolveGitHubContext(sessionId),
+          ),
+        };
+      } catch (err) {
+        reply.code(err instanceof ServiceError ? err.statusCode : 500).send({ error: getErrorMessage(err) });
+      }
+    },
+  );
+
+  const lifecycleDeps = {
+    credentialStore,
+    ...(trackerFetchImpl ? { trackerFetchImpl } : {}),
+    githubAuthManager,
+    sessionManager,
+    chatHistoryManager: deps.chatHistoryManager,
+    runnerRegistry: deps.runnerRegistry,
+  };
+
+  app.get<{ Params: { id: string } }>("/api/sessions/:id/issue-claims", async (request, reply) => {
+    try {
+      return { claims: await listOpenIssueClaims(lifecycleDeps, request.params.id) };
+    } catch (err) {
+      reply.code(err instanceof ServiceError ? err.statusCode : 500).send({ error: getErrorMessage(err) });
+    }
+  });
+
+  app.post<{ Params: { id: string } }>("/api/sessions/:id/give-back-issue", async (request, reply) => {
+    try {
+      return await giveBackSessionIssue(lifecycleDeps, request.params.id);
+    } catch (err) {
+      reply.code(err instanceof ServiceError ? err.statusCode : 500).send({ error: getErrorMessage(err) });
+    }
+  });
 
   app.get<{ Querystring: { tracker?: string; id?: string; sessionId?: string } }>(
     "/api/issue/comments",
@@ -1008,9 +1056,11 @@ export async function registerIssueRoutes(
         reply.code(400).send({ error: "tracker and id are required" });
         return;
       }
-      return handleWrite(request.params.sessionId, tracker, trackerName, id, reply, "Failed to set assignee", { verb: "assign", content: String(assignee) }, (github) =>
-        setIssueAssigneeForTracker(credentialStore, tracker, id, assignee, trackerFetchImpl, github),
-      );
+      return handleWrite(request.params.sessionId, tracker, trackerName, id, reply, "Failed to set assignee", { verb: "assign", content: String(assignee) }, async (github) => {
+        const outcome = await setIssueAssigneeForTracker(credentialStore, tracker, id, assignee, trackerFetchImpl, github);
+        if (assignee?.trim().toLowerCase() !== "me") dropIssueClaims(sessionManager, github, tracker as TrackerId, id);
+        return outcome;
+      });
     },
   );
 }

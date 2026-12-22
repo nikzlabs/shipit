@@ -101,6 +101,7 @@ interface GitHubIssueNode {
   state: string;
   labels?: (string | { name?: string | null; color?: string | null })[];
   assignee?: { login?: string | null; avatar_url?: string | null } | null;
+  assignees?: { login?: string | null }[] | null;
   created_at?: string | null;
   pull_request?: unknown;
   repository_url?: string | null;
@@ -158,6 +159,7 @@ function toTrackerIssue(
   formatRef: (issueNumber: string) => string,
 ): TrackerIssue {
   const assigneeName = node.assignee?.login ?? undefined;
+  const logins = (node.assignees ?? []).flatMap((a) => (a.login ? [a.login] : []));
   const isClosed = node.state === "closed";
   const labels = issueLabels(node);
   return {
@@ -178,6 +180,7 @@ function toTrackerIssue(
       ? { assignee: { name: assigneeName, ...(node.assignee?.avatar_url ? { avatarUrl: node.assignee.avatar_url } : {}) } }
       : {}),
     ...(assigneeName ? { assigneeId: assigneeName } : {}),
+    ...(logins.length > 1 ? { assignees: logins.map((login) => ({ id: login, name: login })) } : {}),
   };
 }
 
@@ -666,6 +669,25 @@ export class GitHubTracker implements Tracker {
       assignees = [assignee];
     }
     return this.patchIssue(id, { assignees });
+  }
+
+  viewerId(): Promise<string> {
+    return this.resolveViewerLogin();
+  }
+
+  addAssignee(id: string, assigneeId: string): Promise<TrackerIssue> {
+    return this.changeAssignees("POST", id, assigneeId);
+  }
+
+  removeAssignee(id: string, assigneeId: string): Promise<TrackerIssue> {
+    return this.changeAssignees("DELETE", id, assigneeId);
+  }
+
+  private async changeAssignees(method: "POST" | "DELETE", id: string, assigneeId: string): Promise<TrackerIssue> {
+    const node = await this.api<GitHubIssueNode>(method, `issues/${encodeURIComponent(id)}/assignees`, {
+      assignees: [assigneeId],
+    });
+    return toTrackerIssue(node, this.requireRepo(), this.formatRef);
   }
 
   private async patchIssue(id: string, body: Record<string, unknown>): Promise<TrackerIssue> {
