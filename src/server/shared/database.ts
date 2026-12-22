@@ -1324,8 +1324,8 @@ const MIGRATIONS: Migration[] = [
     `);
   },
   // docs/316-done-sessions-return-memory req 12 — an open question now keeps a merged session
-  // active, so a question left open before that rule is closed once. The rows in held_turns stay:
-  // merge-watch counts a saved wake as in flight, and would send a deleted one again.
+  // active, so one left open when this first runs is closed. The rows in held_turns stay:
+  // merge-watch counts a saved wake as in flight, and can send a deleted one again.
   (db) => {
     db.exec(`
       UPDATE sessions SET awaiting_answer = 0

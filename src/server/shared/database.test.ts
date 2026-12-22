@@ -1615,7 +1615,7 @@ describe("docs/316-done-sessions-return-memory req 12 — old questions on resol
         ('reopened-old-format', 'S', 'x', '2026-12-20 11:00:00', '2026-12-20T10:00:00.000Z', NULL, NULL, 1),
         ('open', 'S', 'x', '2026-12-20T09:00:00.000Z', NULL, NULL, NULL, 1),
         ('scheduled', 'S', 'x', '2026-12-20T09:00:00.000Z', '2026-12-20T10:00:00.000Z', NULL, 'sch', 1);
-      INSERT INTO held_turns (session_id, delivery_id, entry, created_at) VALUES ('merged', 'w:1', '{}', 'x');
+      INSERT INTO held_turns (session_id, delivery_id, entry, created_at) VALUES ('merged', 'w:1', '{"text":"Resume","execution":"dispatched"}', 'x');
     `);
     m.db.pragma(`user_version = ${OLD_QUESTIONS_MIGRATION}`);
     m.close();
@@ -1623,8 +1623,8 @@ describe("docs/316-done-sessions-return-memory req 12 — old questions on resol
     const migrated = new DatabaseManager(file);
     expect(migrated.db.prepare("SELECT id FROM sessions WHERE awaiting_answer = 1 ORDER BY id").pluck().all())
       .toEqual(["open", "reopened", "reopened-old-format", "scheduled"]);
-    expect(migrated.db.prepare("SELECT session_id, delivery_id FROM held_turns").all())
-      .toEqual([{ session_id: "merged", delivery_id: "w:1" }]);
+    expect(migrated.db.prepare("SELECT session_id, delivery_id, entry FROM held_turns").all())
+      .toEqual([{ session_id: "merged", delivery_id: "w:1", entry: '{"text":"Resume","execution":"dispatched"}' }]);
     migrated.close();
   });
 });
