@@ -177,7 +177,7 @@ Specifically:
 | Chat history persisted in SQLite | `chat-history.ts` | Survives orchestrator AND container restarts. `finalizeInProgress()` cleans up half-streamed messages on boot. |
 | SSE auto-reconnect with backoff | `container-session-runner.ts:614–705` | Worker → orchestrator stream re-establishes itself when a new orchestrator boots. |
 | WS auto-reconnect with backoff | `useWebSocket.ts:35–100`, `useConnectionSync.ts` | Browser → orchestrator stream re-establishes itself when the new orchestrator is up. |
-| Client/server build id | `build-id.ts`, `client-build.ts`, `useServerEvents.ts` | On SSE reconnect, the new orchestrator sends its build id (`SHIPIT_BUILD_ID`, falling back to git SHA in dev). A browser tab whose baked client build id differs hard-reloads so it runs the matching client bundle. |
+| Client/server build id | `build-id.ts`, `client-build.ts`, `useServerEvents.ts` | On SSE reconnect, the new orchestrator sends its build id (`SHIPIT_BUILD_ID`, falling back to git SHA in dev). A browser tab whose baked client build id differs hard-reloads so it runs the matching client bundle. Over plain http the reload is a document swap, see [Staying on http](#staying-on-http). |
 | Terminal output buffer + xterm reset | `container-session-runner.ts` (~line 642) | Re-attach replays the recent scrollback without corrupting rendering. |
 | `ContainerSessionRunner` placeholder workerUrl | `container-session-runner.ts:136–160` | Runner can exist before the worker URL is known; it resolves on adoption. |
 
@@ -186,6 +186,24 @@ Doc 041 is explicit: "Closing a tab, switching sessions, or navigating
 away should never affect running agents." The update flow is the one
 remaining place where the orchestrator violates that contract by
 reaching outside its own process and killing the agents on the way out.
+
+### Staying on http
+
+An install opened over plain http (the default Tailscale address) has no https to go to, but a
+browser may still retry a page load over https. Chrome 160 does so for a public-looking name on
+port 80, such as `<node>.<tailnet>.ts.net`, unless its own exception for the host is still valid
+(15 days, renewed by each load). When https fails it covers the page with "This site doesn't
+support a secure connection", so `location.reload()` could end an update there.
+
+On an `http:` page `reloadForUpdate()` (`src/client/utils/reload-for-update.ts`) therefore makes no
+page load. It fetches the new shell, which a browser does not upgrade, and replaces the document
+through a `javascript:` URL. The new document has the same address and a new global scope, and adds
+no history entry. Over https it is a normal reload, and so it is on http as a last resort: when five
+tries do not return a page, or a proxy's Content-Security-Policy blocks the `javascript:` URL.
+
+Rejected: a form POST to the same address. Chrome does not upgrade it, but it always adds a history
+entry, and Back to the older one can land on the same warning. A page load the user starts is the
+browser's own decision and is not changed.
 
 ## The option space
 

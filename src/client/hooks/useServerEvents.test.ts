@@ -11,6 +11,9 @@ import { getParkedHarness, getSavedModelId } from "../utils/local-storage.js";
 import { persistHarnessPick } from "../utils/harness-seed.js";
 import { applyModelList, exportModelList, getModel, serializeModelList } from "../../server/shared/catalogue/index.js";
 
+const reloadForUpdate = vi.hoisted(() => vi.fn(() => Promise.resolve()));
+vi.mock("../utils/reload-for-update.js", () => ({ reloadForUpdate }));
+
 class FakeEventSource {
   static CONNECTING = 0;
   static OPEN = 1;
@@ -601,11 +604,7 @@ describe("useServerEvents — SSE reconnect after a failed connection", () => {
 
   it("reloads the page when the reconnected orchestrator advertises a new build id", () => {
     vi.stubGlobal("__SHIPIT_CLIENT_BUILD_ID__", "old-build");
-    const reload = vi.fn();
-    Object.defineProperty(window, "location", {
-      value: Object.assign(Object.create(null), window.location, { reload }),
-      writable: true,
-    });
+    reloadForUpdate.mockClear();
 
     renderHook(() => useServerEvents());
     const stranded = FakeEventSource.last!;
@@ -627,7 +626,7 @@ describe("useServerEvents — SSE reconnect after a failed connection", () => {
       });
     });
 
-    expect(reload).toHaveBeenCalled();
+    expect(reloadForUpdate).toHaveBeenCalledOnce();
   });
 });
 
