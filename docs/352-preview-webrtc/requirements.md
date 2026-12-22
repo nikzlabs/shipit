@@ -10,7 +10,8 @@ WebRTC is the browser function for live video, live audio and direct data channe
 media over a connection of its own, beside the page's normal web traffic, and that connection
 cannot reach a session's services today.
 
-Requirements 1 to 5 come from the feature request nikzlabs/shipit#3478. On 2026-12-22 the user
+Requirements 1 to 4 come from the feature request nikzlabs/shipit#3478, and 5 to 9 from the user's
+answers of 2026-12-22 (see "Resolved questions"). On 2026-12-22 the user
 decided to have the requirements and the security design written first, and to decide after that
 whether it is built. The request's proposed mechanism (one relay for the installation, with
 short-lived credentials passed as environment variables) is a suggestion and not a requirement. A
@@ -23,7 +24,15 @@ relay is a helper server that passes media on; its *peers* are the addresses it 
 3. A session's credentials allow only peers in that session's own service network.
 4. They never allow the machine that runs ShipIt, private networks, the tailnet, other sessions, or
    ShipIt itself.
-5. Access through Cloudflare Tunnel may stay unsupported. The documentation then says so.
+5. It works when ShipIt is opened on the machine itself, over the tailnet, and through Cloudflare when
+   the user's device is also on the installation's tailnet. Cloudflare alone is not supported, and the
+   documentation says so.
+6. Media can run over UDP and over TCP.
+7. The use case today is LiveKit.
+8. ShipIt adds the relay to a project's preview pages by itself, but only when the project indicates that
+   it needs WebRTC.
+9. The media server is a service in the project's Compose file. A media server that the agent starts in
+   its own container is not covered.
 
 The camera, the microphone and similar permissions of the preview pane are not part of this feature
 (nikzlabs/shipit#3480). Https previews on a Tailscale install are not part of it either
@@ -32,34 +41,23 @@ The camera, the microphone and similar permissions of the preview pane are not p
 ## Open questions
 
 - **Is this built?** The design is in [plan.md](plan.md). Nothing is built.
-- **Which ways to open ShipIt must carry live video?**
-  - *A (recommended):* the machine itself, the tailnet, and Cloudflare when the user's device is also
-    on the installation's tailnet.
-  - *B:* A, and also Cloudflare alone. This needs a media port that the whole internet can reach, or a
-    paid Cloudflare product.
-  - *C:* only the machine itself and the tailnet.
-- **Is TCP enough for the first version, or must media also run over UDP?**
-  - *TCP only (recommended):* no new port, and nothing to set up. On a connection that loses packets
-    the picture stops for a moment where production would skip ahead.
-  - *TCP and UDP:* closer to production on a bad connection. Every kind of installation must then also
-    open and forward UDP, which none does today.
-- **Does ShipIt add the relay to every preview page by itself?**
-  - *Yes (recommended):* the app's code and the media server's settings do not name the relay.
-    ShipIt's script changes one browser function in the preview page.
-  - *No, the project does it:* ShipIt passes the relay's address and credentials as environment
-    variables, and each project wires them into its media server or its page.
-- **May ShipIt's main process check the relay's password itself?** It is the process with access to
-  Docker and to every session.
-  - *Yes (recommended):* no new port. A small part there reads two short messages from callers who have
-    not shown a password. A security fault in it would open everything ShipIt can reach.
-  - *No, one port per session:* the main process only copies bytes. A range of ports must be opened and
-    forwarded on every installation, and a stranger who reaches one talks to the relay software directly.
-- **Is it enough that the media server is a Compose service?**
-  - *Yes (recommended):* the request's own case.
-  - *No:* a media server that the agent starts in its own container works too. That container can be on a
-    network without the isolation that the design relies on.
+- **One new port with a separate process: is that the shape to build?** The user asked: "Can we add a
+  single new port with a separate process?" It can be done, and media over UDP needs a new port in any case.
+  - *Yes (recommended):* one process serves all sessions. If an attacker takes it over, they reach the
+    media servers of all running sessions that use it, and nothing else.
+  - *One port per session instead:* a taken-over process reaches one session. Every installation must then
+    open a range of ports.
 
 ## Resolved questions
 
 - 2026-12-22 — Build at once, or design first? The user chose: requirements and the security design
   first, then the decision whether to build.
+- 2026-12-22 — Which ways to open ShipIt must carry live video: the machine itself, the tailnet and
+  Cloudflare with the device on the tailnet; also Cloudflare alone; or no Cloudflare? The user chose the
+  first. Requirement 5 was changed.
+- 2026-12-22 — Is TCP enough for the first version? The user: "Let's try both. The current use-case is
+  LiveKit". Requirements 6 and 7 were added.
+- 2026-12-22 — Does ShipIt add the relay to every preview page by itself? The user: "yes. Only when a
+  project indicates that they need WebRTC." Requirement 8 was added.
+- 2026-12-22 — Is it enough that the media server is a Compose service? The user: yes. Requirement 9 was
+  added.
