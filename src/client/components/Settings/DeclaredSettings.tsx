@@ -19,7 +19,7 @@ import {
   type SettingTab,
 } from "../../../server/shared/settings-catalogue/index.js";
 import { GENERATED_SETTINGS } from "../../stores/setting-values.js";
-import { CONTROLS } from "./declared-controls.js";
+import { controlOf } from "./declared-controls.js";
 import { DeclaredCommit } from "./DeclaredCommit.js";
 import { SETTING_COMPONENTS } from "./components/registry.js";
 
@@ -43,7 +43,7 @@ import { SETTING_COMPONENTS } from "./components/registry.js";
 export function controlFor(declaration: AnySettingDeclaration): ReactNode {
   const key = declaration.key as SettingKey;
   const name = declaration.component;
-  if (name === undefined) return CONTROLS[declaration.type.kind]?.render(key);
+  if (name === undefined) return controlOf(declaration)?.render(key);
   const Component = SETTING_COMPONENTS[name];
   return Component ? <Component settingKey={key} /> : null;
 }
@@ -62,7 +62,7 @@ function needsCommit(tab: SettingTab): boolean {
     (declaration) =>
       declaration.tab === tab
       && declaration.component === undefined
-      && CONTROLS[declaration.type.kind]?.commitsOnButton === true,
+      && controlOf(declaration)?.commitsOnButton === true,
   );
 }
 

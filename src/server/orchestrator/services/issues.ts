@@ -26,6 +26,7 @@ import {
   type FetchImpl,
   type GitHubTrackerContext,
 } from "../trackers/index.js";
+import { withAgentCommentPrefix } from "../../shared/agent-comment-prefix.js";
 import type { TrackerDestination } from "../../shared/declared-tracker.js";
 import { describeDeclaredNames } from "../../shared/issue-ref-resolution.js";
 import {
@@ -669,9 +670,10 @@ export async function commentOnIssueForTracker(
 ): Promise<IssueWriteOutcome> {
   const tracker = resolveConfiguredTracker(credentialStore, trackerId, fetchImpl, github);
   const issue = await loadIssueOr404(tracker, id);
+  const marked = withAgentCommentPrefix(credentialStore.getAgentCommentPrefix(), body);
   let commentId: string;
   try {
-    commentId = (await tracker.addComment(id, body)).id;
+    commentId = (await tracker.addComment(id, marked)).id;
   } catch (err) {
     toResolutionServiceError(err);
   }
@@ -680,7 +682,7 @@ export async function commentOnIssueForTracker(
     verb: "comment",
     summary: `commented on ${issue.identifier}`,
     undo: { kind: "comment", commentId: commentId! },
-    content: { comment: clipComment(body) },
+    content: { comment: clipComment(marked) },
   };
 }
 
@@ -696,9 +698,10 @@ export async function editCommentForTracker(
 ): Promise<IssueWriteOutcome> {
   const tracker = resolveConfiguredTracker(credentialStore, trackerId, fetchImpl, github);
   const issue = await loadIssueOr404(tracker, id);
+  const marked = withAgentCommentPrefix(credentialStore.getAgentCommentPrefix(), body);
   let previousBody: string;
   try {
-    ({ previousBody } = await tracker.updateComment(id, commentId, body));
+    ({ previousBody } = await tracker.updateComment(id, commentId, marked));
   } catch (err) {
     toResolutionServiceError(err);
   }
@@ -707,7 +710,7 @@ export async function editCommentForTracker(
     verb: "comment-edit",
     summary: `edited a comment on ${issue.identifier}`,
     undo: { kind: "comment-edit", commentId, previousBody: previousBody! },
-    content: { comment: clipComment(body) },
+    content: { comment: clipComment(marked) },
   };
 }
 

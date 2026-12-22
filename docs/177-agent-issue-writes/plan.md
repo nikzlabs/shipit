@@ -205,7 +205,8 @@ deployment, not the acting user. The provenance card (and any audit text) should
 therefore not claim per-user authorship for Linear writes; it should attribute
 them to the ShipIt agent / workspace PAT. Closing this gap (true per-user Linear
 attribution) would require per-user Linear auth, which is out of scope here and
-noted as a limitation rather than solved.
+noted as a limitation rather than solved. What marks a comment as an agent's on
+either tracker is the text prefix ShipIt adds to it (docs/346-agent-comment-prefix).
 
 This is the outward-action backstop in place of a pre-gate: every write is
 visible, attributable, and reversible. It composes with docs/176 (so a write the

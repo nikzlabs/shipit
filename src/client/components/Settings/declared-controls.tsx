@@ -16,6 +16,7 @@
 
 import { useState, type ReactNode } from "react";
 import type {
+  AnySettingDeclaration,
   SettingKey,
   SettingValueKind,
 } from "../../../server/shared/settings-catalogue/index.js";
@@ -88,11 +89,10 @@ function Refusal({ message }: { message: string }) {
  * Prose: a textarea, a count against the declared maximum, and the value type's
  * refusal when there is one.
  *
- * **The store is what makes it a textarea** — `system-prompt-file` is the only
- * one whose values are prose, which is why the design rejected a
- * `presentation: "multiline"` field for the same job. A `text` row over another
- * store has no control yet and so is not generated at all
- * (`setting-values.ts` → `hasControl`).
+ * **The store is what makes it prose** — `system-prompt-file` is the only
+ * one whose values are, which is why the design rejected a
+ * `presentation: "multiline"` field for the same job. A `text` row over the
+ * credential store is a {@link GeneratedText} instead.
  */
 function GeneratedTextarea({ settingKey }: { settingKey: SettingKey }) {
   const { value, changedElsewhere, set } = useSettingDraft(settingKey);
@@ -169,37 +169,73 @@ function GeneratedGitIdentity({ settingKey }: { settingKey: SettingKey }) {
   );
 }
 
+/**
+ * A row with its own Save, as the memory budget has, rather than the tab's: on a
+ * long tab a Save at the foot is far from the box it saves.
+ */
+function useOwnSaveRow(
+  settingKey: SettingKey,
+  toText: (value: unknown) => string,
+  fromText: (text: string) => unknown,
+) {
+  const { value, set } = useSetting(settingKey);
+  const declaration = settingOf(settingKey);
+  const stored = toText(value);
+  // `seed` is the stored value the edit began from, so a value saved elsewhere meanwhile shows.
+  const [draft, setDraft] = useState<{ text: string; seed: string } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const text = draft?.text ?? stored;
+  const check = declaration.type.validate(fromText(text), declaration.label);
+
+  const save = async () => {
+    setSaving(true);
+    const landed = await set(fromText(text));
+    setSaving(false);
+    if (landed) setDraft(null);
+  };
+
+  return {
+    text,
+    saving,
+    // A save moves the stored value before it lands, which is not somebody else's change.
+    changedElsewhere: draft !== null && !saving && draft.seed !== stored,
+    refusal: check.ok ? null : check.message,
+    canSave: !saving && draft !== null && check.ok,
+    edit: (next: string) => { setDraft({ text: next, seed: draft?.seed ?? stored }); },
+    save,
+  };
+}
+
+function RowSave({ settingKey, row }: { settingKey: SettingKey; row: ReturnType<typeof useOwnSaveRow> }) {
+  return (
+    <Button
+      variant="primary"
+      size="md"
+      disabled={!row.canSave}
+      aria-label={`Save ${settingOf(settingKey).label}`}
+      onClick={() => { void row.save(); }}
+      className="rounded-md"
+    >
+      {row.saving ? "Saving…" : "Save"}
+    </Button>
+  );
+}
+
+const numberText = (value: unknown): string => (typeof value === "number" ? String(value) : "");
+
 /** Empty is null for a nullable setting; anything else is handed to `validate()` as typed. */
 function parseNumber(text: string): number | null {
   return text.trim() === "" ? null : Number(text);
 }
 
-/**
- * A number with its own Save, as the memory budget has, rather than the tab's:
- * the Advanced tab is long, and a Save at its foot is far from the box it saves.
- */
 function GeneratedNumber({ settingKey }: { settingKey: SettingKey }) {
-  const { value, set } = useSetting(settingKey);
+  const row = useOwnSaveRow(settingKey, numberText, parseNumber);
   const declaration = settingOf(settingKey);
-  const stored = typeof value === "number" ? String(value) : "";
-  // `seed` is the stored value the edit began from, so a value saved elsewhere meanwhile shows.
-  const [draft, setDraft] = useState<{ text: string; seed: string } | null>(null);
-  const [saving, setSaving] = useState(false);
-  const text = draft?.text ?? stored;
-  const check = declaration.type.validate(parseNumber(text), declaration.label);
   const unit = declaration.type.shape.unit;
-
-  const save = async () => {
-    setSaving(true);
-    const landed = await set(parseNumber(text));
-    setSaving(false);
-    if (landed) setDraft(null);
-  };
-
   return (
     <div className="space-y-2">
       <SettingCopy settingKey={settingKey} />
-      {draft !== null && draft.seed !== stored && <ChangedElsewhere settingKey={settingKey} />}
+      {row.changedElsewhere && <ChangedElsewhere settingKey={settingKey} />}
       <div className="flex items-center gap-3">
         <input
           id={`setting-${settingKey}`}
@@ -207,24 +243,44 @@ function GeneratedNumber({ settingKey }: { settingKey: SettingKey }) {
           inputMode="numeric"
           aria-label={declaration.label}
           placeholder={declaration.type.shape.nullable ? "Default" : undefined}
-          value={text}
-          disabled={saving}
-          onChange={(e) => { setDraft({ text: e.target.value, seed: draft?.seed ?? stored }); }}
+          value={row.text}
+          disabled={row.saving}
+          onChange={(e) => { row.edit(e.target.value); }}
           className="w-40 rounded-md border border-(--color-border-secondary) bg-(--color-bg-tertiary) px-3 py-2 text-sm text-(--color-text-primary) focus:border-(--color-border-focus) focus:outline-none"
         />
         {typeof unit === "string" && <span className="text-sm text-(--color-text-secondary)">{unit}</span>}
-        <Button
-          variant="primary"
-          size="md"
-          disabled={saving || draft === null || !check.ok}
-          aria-label={`Save ${declaration.label}`}
-          onClick={() => { void save(); }}
-          className="rounded-md"
-        >
-          {saving ? "Saving…" : "Save"}
-        </Button>
+        <RowSave settingKey={settingKey} row={row} />
       </div>
-      {!check.ok && <Refusal message={check.message} />}
+      {row.refusal && <Refusal message={row.refusal} />}
+    </div>
+  );
+}
+
+const plainText = (value: unknown): string => (typeof value === "string" ? value : "");
+
+/**
+ * A short text value, stored exactly as typed. A textarea that grows from one line, because an
+ * `<input>` drops the line breaks of a value an agent proposed, and the next save would store that.
+ */
+function GeneratedText({ settingKey }: { settingKey: SettingKey }) {
+  const row = useOwnSaveRow(settingKey, plainText, (text) => text);
+  return (
+    <div className="space-y-2">
+      <SettingCopy settingKey={settingKey} />
+      {row.changedElsewhere && <ChangedElsewhere settingKey={settingKey} />}
+      <div className="flex items-center gap-3">
+        <textarea
+          id={`setting-${settingKey}`}
+          rows={1}
+          aria-label={settingOf(settingKey).label}
+          value={row.text}
+          disabled={row.saving}
+          onChange={(e) => { row.edit(e.target.value); }}
+          className="field-sizing-content max-h-40 w-64 resize-none rounded-md border border-(--color-border-secondary) bg-(--color-bg-tertiary) px-3 py-2 text-sm text-(--color-text-primary) focus:border-(--color-border-focus) focus:outline-none"
+        />
+        <RowSave settingKey={settingKey} row={row} />
+      </div>
+      {row.refusal && <Refusal message={row.refusal} />}
     </div>
   );
 }
@@ -248,3 +304,11 @@ export const CONTROLS: Partial<Record<SettingValueKind, Control>> = {
     commitsOnButton: true,
   },
 };
+
+const SHORT_TEXT: Control = { render: (key) => <GeneratedText settingKey={key} /> };
+
+/** The prompt files hold prose; any other text is short, and saves on its own row. */
+export function controlOf(declaration: AnySettingDeclaration): Control | undefined {
+  if (declaration.type.kind === "text" && declaration.store.kind !== "system-prompt-file") return SHORT_TEXT;
+  return CONTROLS[declaration.type.kind];
+}
