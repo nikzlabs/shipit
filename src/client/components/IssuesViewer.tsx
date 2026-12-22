@@ -11,6 +11,7 @@ import {
 } from "@phosphor-icons/react";
 import { Button } from "./ui/button.js";
 import { StartSessionButton } from "./StartSessionButton.js";
+import { useIssueClaimStore } from "../stores/issue-claim-store.js";
 import { IssuesFilterBar } from "./IssuesFilterBar.js";
 import { IssuesSortModal } from "./IssuesSortModal.js";
 import { describeSort, isNonDefaultSort, type IssueRowItem, type IssueSection, type SortPrefs } from "./issues-sort.js";
@@ -198,6 +199,7 @@ function IssueRow({
   const mobileIndent = Math.min(depth, MOBILE_INDENT_MAX_DEPTH) * MOBILE_INDENT_STEP;
   const desktopIndent = Math.min(depth, DESKTOP_INDENT_MAX_DEPTH) * DESKTOP_INDENT_STEP;
   const toggle = () => onSetCollapsed(issue.id, !collapsed);
+  const checkingStart = useIssueClaimStore((s) => s.checkingIssueId === issue.id);
   return (
     <div
       role="button"
@@ -354,6 +356,7 @@ function IssueRow({
 
       <div className={`[grid-area:action] ${FIRST_LINE} w-full justify-center`}>
         <StartSessionButton
+          busy={checkingStart}
           disabled={!canStart}
           title={canStart ? "Seed a ShipIt session prompt from this issue" : "Add a repo first to start a session"}
           onClick={(e) => {

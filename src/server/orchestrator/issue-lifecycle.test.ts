@@ -75,6 +75,8 @@ function makeHarness(initialState: "open" | "closed" = "open", archived = false,
         set.add(key);
         appliedEffects.set(id, set);
       },
+      setIssueClaim: () => {},
+      listIssueClaims: () => [],
     } as unknown as SessionManager,
     chatHistoryManager: {
       append: (_sid: string, msg: PersistedMessage) => {
@@ -85,6 +87,7 @@ function makeHarness(initialState: "open" | "closed" = "open", archived = false,
     runnerRegistry: {
       get: () => ({ emitMessage: (m: WsServerMessage) => emitted.push(m) }),
     } as unknown as SessionRunnerRegistry,
+    issueTriggers: undefined,
   };
   return { deps, calls, appended, emitted };
 }
@@ -294,6 +297,7 @@ describe("markIssueStartedFromSeed — started at seed time", () => {
 
   it("emits a provenance card when the status actually moves (reopen)", async () => {
     const { deps, calls, appended } = makeHarness("closed");
+    deps.credentialStore.setDeclaredSetting("advanced.assignIssueOnStart", false);
     await markIssueStartedFromSeed(deps, "s1", ref);
 
     const patch = calls.find((c) => c.method === "PATCH");
@@ -305,6 +309,7 @@ describe("markIssueStartedFromSeed — started at seed time", () => {
 
   it("skips the card when the status didn't change (already-open GitHub issue)", async () => {
     const { deps, calls, appended } = makeHarness("open");
+    deps.credentialStore.setDeclaredSetting("advanced.assignIssueOnStart", false);
     await markIssueStartedFromSeed(deps, "s1", ref);
     expect(calls.some((c) => c.method === "PATCH")).toBe(true);
     expect(appended.filter((m) => m.issueWrite)).toHaveLength(0);

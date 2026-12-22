@@ -1335,6 +1335,10 @@ const MIGRATIONS: Migration[] = [
         AND COALESCE(julianday(last_used_at) <= julianday(COALESCE(merged_at, closed_at)), 1)
     `);
   },
+  // docs/349-start-session-assigns-issue — the issue a session took, for giving it back.
+  (db) => {
+    addSessionColumnIfMissing(db, "issue_claim");
+  },
 ];
 
 /** Guard tests that rewind user_version and replay later migrations. */

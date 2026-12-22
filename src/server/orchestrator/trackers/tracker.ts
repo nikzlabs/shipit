@@ -187,4 +187,13 @@ export interface Tracker {
   setStatus(id: string, status: string): Promise<TrackerIssue>;
 
   setAssignee(id: string, assignee: string | null, opts?: SetAssigneeOptions): Promise<TrackerIssue>;
+
+  /** The assignee id of the token's owner. */
+  viewerId(): Promise<string>;
+
+  /** Add one assignee by id. GitHub keeps the others; Linear has room for one, so a taken issue stays as it is. */
+  addAssignee(id: string, assigneeId: string): Promise<TrackerIssue>;
+
+  /** Remove one assignee and keep any others; no change when it is not assigned. */
+  removeAssignee(id: string, assigneeId: string): Promise<TrackerIssue>;
 }

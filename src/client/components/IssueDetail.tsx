@@ -16,6 +16,7 @@ import { Banner } from "./ui/banner.js";
 import { Button } from "./ui/button.js";
 import { StartSessionButton } from "./StartSessionButton.js";
 import { IssueSessionLine } from "./IssueSessionLine.js";
+import { useIssueClaimStore } from "../stores/issue-claim-store.js";
 import { MarkdownContent } from "./message-markdown.js";
 import { labelDotColor } from "./issue-label-color.js";
 import { IssueLabelsEditor } from "./IssueLabelsEditor.js";
@@ -139,6 +140,7 @@ export function IssueDetail({
   const trackerLabel = info?.label ?? (isGitHubTracker(selection.tracker) ? "GitHub" : "Linear");
   const surfaceLum = useSurfaceLuminance("--color-bg-primary");
   const showSkeleton = loading && !detail;
+  const checkingStart = useIssueClaimStore((s) => s.checkingIssueId !== null && s.checkingIssueId === detail?.id);
 
   return (
     <div className="flex flex-col h-full animate-in fade-in-0 duration-200">
@@ -315,6 +317,7 @@ export function IssueDetail({
       {detail && (
         <div className="shrink-0 flex justify-end border-t border-(--color-border-secondary) bg-(--color-bg-secondary) px-4 py-2.5">
           <StartSessionButton
+            busy={checkingStart}
             label="Start session from this issue"
             variant="primary"
             disabled={!canStart}

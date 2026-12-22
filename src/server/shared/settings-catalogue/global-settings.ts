@@ -313,9 +313,9 @@ export const GLOBAL_SETTINGS = {
     description:
       "ShipIt puts this text at the start of every comment an agent writes on an issue, on GitHub "
       + "and Linear, or on a pull request, so nobody takes it for a comment you wrote yourself. The "
-      + "comments ShipIt posts on an issue when a pull request merges get it too. It is used "
-      + "exactly as typed, spaces and line breaks included. Leave it empty for no prefix. Comments "
-      + "you write in ShipIt yourself never get one.",
+      + "comments ShipIt posts on an issue when a session starts or stops and when a pull request "
+      + "merges get it too. It is used exactly as typed, spaces and line breaks included. Leave it "
+      + "empty for no prefix. Comments you write in ShipIt yourself never get one.",
     type: text({ maxLength: 500, default: DEFAULT_AGENT_COMMENT_PREFIX }),
     store: { kind: "credential-store", field: "agentCommentPrefix" },
     wire: "agentCommentPrefix",
@@ -354,6 +354,25 @@ export const GLOBAL_SETTINGS = {
     type: bool({ default: false }),
     store: { kind: "credential-store", field: "autoFixCi" },
     wire: "autoFixCi",
+    emits: plain(),
+    propose: { kind: "yes" },
+  }),
+
+  // docs/349-start-session-assigns-issue req 6.
+  "advanced.assignIssueOnStart": defineSetting({
+    key: "advanced.assignIssueOnStart",
+    tab: "advanced",
+    section: "Automation",
+    scope: "global",
+    label: "Assign the issue when a session starts from it",
+    description:
+      "Shows everybody on the tracker who has an issue. When you start a session from an issue, "
+      + "ShipIt assigns it to you if nobody has it, asks first if somebody else has it, and comments on it "
+      + "with the session's branch and repository. When you archive the session before a "
+      + "pull request merged, ShipIt offers to give the issue back.",
+    type: bool({ default: true }),
+    store: { kind: "credential-store", field: "assignIssueOnStart" },
+    wire: "assignIssueOnStart",
     emits: plain(),
     propose: { kind: "yes" },
   }),

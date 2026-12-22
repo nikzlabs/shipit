@@ -30,6 +30,7 @@
 
 import type { MouseEvent } from "react";
 import { CaretDownIcon, RocketLaunchIcon } from "@phosphor-icons/react";
+import { Spinner } from "./Spinner.js";
 import { Button, type ButtonProps } from "./ui/button.js";
 import {
   DropdownMenu,
@@ -52,6 +53,7 @@ export function StartSessionButton({
   repos,
   targetRepoUrl,
   onStartInRepo,
+  busy = false,
 }: {
 
   label?: string;
@@ -68,6 +70,8 @@ export function StartSessionButton({
   targetRepoUrl?: string;
 
   onStartInRepo?: (repoUrl: string) => void;
+
+  busy?: boolean;
 }) {
   const showPicker = Boolean(onStartInRepo) && (repos?.length ?? 0) > 1;
 
@@ -76,15 +80,20 @@ export function StartSessionButton({
       variant={variant}
 
       size="md"
-      disabled={disabled}
+      disabled={disabled || busy}
+      aria-busy={busy || undefined}
       title={title}
       onClick={onClick}
       className={cn("group/ss", showPicker ? "flex-1 rounded-r-none" : className)}
     >
-      <RocketLaunchIcon
-        size={16}
-        className="transition-transform duration-200 ease-out group-hover/ss:-translate-y-0.5 group-hover/ss:translate-x-0.5"
-      />
+      {busy ? (
+        <Spinner size={16} />
+      ) : (
+        <RocketLaunchIcon
+          size={16}
+          className="transition-transform duration-200 ease-out group-hover/ss:-translate-y-0.5 group-hover/ss:translate-x-0.5"
+        />
+      )}
       {label}
     </Button>
   );
@@ -100,7 +109,7 @@ export function StartSessionButton({
           <Button
             variant={variant}
             size="md"
-            disabled={disabled}
+            disabled={disabled || busy}
             aria-label="Start session in another repository"
             title="Start session in another repository"
 

@@ -1024,6 +1024,26 @@ export class LinearTracker implements Tracker {
     return this.runIssueUpdate(issueId, { assigneeId });
   }
 
+  async viewerId(): Promise<string> {
+    const data = await this.gql<{ viewer: { id: string } }>(`query Viewer { viewer { id } }`, {});
+    return data.viewer.id;
+  }
+
+  addAssignee(id: string, assigneeId: string): Promise<TrackerIssue> {
+    return this.replaceAssignee(id, undefined, assigneeId);
+  }
+
+  removeAssignee(id: string, assigneeId: string): Promise<TrackerIssue> {
+    return this.replaceAssignee(id, assigneeId, null);
+  }
+
+  // Linear has no conditional write, so nothing may come between this read and the update.
+  private async replaceAssignee(id: string, from: string | undefined, to: string | null): Promise<TrackerIssue> {
+    const issue = await this.getIssue(id);
+    if (!issue) throw new Error(`Linear issue not found: ${id}`);
+    return issue.assigneeId === from ? this.runIssueUpdate(issue.id, { assigneeId: to }) : issue;
+  }
+
   private async runIssueUpdate(issueId: string, input: Record<string, unknown>): Promise<TrackerIssue> {
     const data = await this.gql<{ issueUpdate: { success: boolean; issue: LinearIssueNode | null } }>(
       `mutation IssueUpdate($id: String!, $input: IssueUpdateInput!) {
@@ -1068,8 +1088,7 @@ export class LinearTracker implements Tracker {
   private async resolveAssigneeId(assignee: string): Promise<string> {
     const handle = assignee.trim();
     if (handle.toLowerCase() === "me") {
-      const data = await this.gql<{ viewer: { id: string } }>(`query Viewer { viewer { id } }`, {});
-      return data.viewer.id;
+      return this.viewerId();
     }
     return (await this.findUser(handle, "assignee")).id;
   }

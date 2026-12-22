@@ -493,6 +493,7 @@ async function decideAndRunSend(
             sessionManager: ctx.sessionManager,
             chatHistoryManager: ctx.chatHistoryManager,
             runnerRegistry: ctx.getRunnerRegistry(),
+            issueTriggers: ctx.issueTriggers,
           },
           effectiveSessionId,
           msg.issueRef,
