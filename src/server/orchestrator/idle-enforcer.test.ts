@@ -116,6 +116,20 @@ describe("docs/316-done-sessions-return-memory — done sessions return their me
     expect(stopServices).not.toHaveBeenCalled();
   });
 
+  it("leaves a merged session whose question is open, and starts the wait when it closes (req 12)", () => {
+    const sessions = [session({ awaitingAnswer: true })];
+    const { enforce, destroy, stopServices } = harness(sessions);
+    afterWait(enforce);
+    expect(destroy).not.toHaveBeenCalled();
+    expect(stopServices).not.toHaveBeenCalled();
+    delete sessions[0].awaitingAnswer;
+    enforce();
+    expect(destroy).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(WAIT);
+    enforce();
+    expect(destroy).toHaveBeenCalledWith(ID);
+  });
+
   it("stops a done session the user has open, 10 minutes after it became done (req 8)", () => {
     const runner = { viewerCount: 1, agentBusy: false, running: false, backgroundWorkDescriptions: [] as string[], disposed: false, queueLength: 0, lastViewerDetachAt: 0 };
     const { enforce, destroy, dispose } = harness([session()], runner);

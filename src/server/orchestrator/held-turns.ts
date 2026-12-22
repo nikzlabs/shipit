@@ -42,6 +42,18 @@ export function restoreHeldTurns(
   }
 }
 
+/** Restores the held turns and shows them in the queue. Never throws: turn settlement calls it. */
+export function requeueHeldTurns(
+  runner: Parameters<typeof restoreHeldTurns>[0] & Pick<SessionRunnerInterface, "emitMessage" | "getQueueSnapshot">,
+): void {
+  if (restoreHeldTurns(runner) === 0) return;
+  try {
+    runner.emitMessage({ type: "queue_updated", sessionId: runner.sessionId, queue: runner.getQueueSnapshot() });
+  } catch (err) {
+    console.error(`[held-turns] showing the held turns of ${runner.sessionId} failed:`, err);
+  }
+}
+
 /** A restart kept the row but not the callback; a delivery its owner can re-bind gets it back. */
 function withRestartSettlement(
   entry: QueuedMessage,

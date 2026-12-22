@@ -40,6 +40,18 @@ describe("session resolution", () => {
     expect(isSessionDone(resolved, alone)).toBe(true);
   });
 
+  // docs/316-done-sessions-return-memory req 12.
+  it.each(["mergedAt", "closedAt"] as const)("keeps a session with an open question active past its %s, with its parent", (field) => {
+    const parent = make({ id: "parent", [field]: "2026-08-14 11:00:00" });
+    const answered = make({ id: "kid", parentSessionId: "parent", rootSessionId: "parent", [field]: "2026-08-14 11:00:00" });
+    const asking = { ...answered, awaitingAnswer: true };
+    expect(isWorkResolved(asking)).toBe(false);
+    expect(doneSessionTest([parent, asking], noAgent)(asking)).toBe(false);
+    expect(doneSessionTest([parent, asking], noAgent)(parent)).toBe(false);
+    expect(doneSessionTest([parent, answered], noAgent)(answered)).toBe(true);
+    expect(doneSessionTest([parent, answered], noAgent)(parent)).toBe(true);
+  });
+
   it("keeps a session with a Keep preview running reservation active", () => {
     const resolved = make({ mergedAt: "2026-08-14 11:00:00" });
     expect(isSessionDone({ ...resolved, keepPreviewRunning: true }, alone)).toBe(false);
@@ -104,6 +116,12 @@ describe("docs/324-scheduled-sessions: a run's resolution", () => {
     expect(workResolvedAt(run({ mergedAt: "2026-08-14 11:00:00" }))).toBeUndefined();
     expect(workResolvedAt(run({ runFinishedAt: "2026-08-14T12:00:00.000Z", mergedAt: "2026-08-14 11:00:00" })))
       .toBe("2026-08-14T12:00:00.000Z");
+  });
+
+  it("keeps a run the user stopped on a question finished (req 33)", () => {
+    const stopped = run({ awaitingAnswer: true, runStoppedAt: "2026-08-14T12:00:00.000Z", runFinishedAt: "2026-08-14T12:00:00.000Z" });
+    expect(isWorkResolved(stopped)).toBe(true);
+    expect(doneSessionTest([stopped], noAgent)(stopped)).toBe(true);
   });
 
   it("leaves any other session to its PR", () => {

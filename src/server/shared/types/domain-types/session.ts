@@ -169,11 +169,9 @@ export interface SessionInfo {
    * provider error waits until this time. Derived from `quota_resume`, never stored.
    */
   transientRetryAt?: string;
-  /**
-   * Set on runs only, for the "needs you" view (reqs 21, 31): the last turn
-   * ended on a question (docs/322), and the status card's manual-step count.
-   */
+  /** docs/322 — the last turn ended on a question or a plan to approve, and the user has not replied. */
   awaitingAnswer?: boolean;
+  /** Set on runs only (docs/324 reqs 21, 31): the status card's manual-step count. */
   manualStepCount?: number;
   /** Req 28, req 30 — the schedules whose notes the user let this session read, by id. */
   scheduleNotesGrants?: string[];

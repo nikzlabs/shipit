@@ -25,17 +25,29 @@ nothing could read it before an automatic turn starts.
 ## The mark
 
 `sessions.awaiting_answer` (migration in `shared/database.ts`), read and written
-through `SessionManager.isAwaitingAnswer` / `setAwaitingAnswer`. It is ShipIt's
-own bookkeeping, so it is not on `SessionInfo`. On the session row it survives a
-reclaimed container and a restart (req 5).
+through `SessionManager.isAwaitingAnswer` / `setAwaitingAnswer`. On the session row
+it survives a reclaimed container and a restart (req 5). `SessionInfo.awaitingAnswer`
+carries it to the browser for every session, where it is the "Waiting for your answer"
+reason (docs/082-session-status-indicators); each change of the mark broadcasts the list.
 
 - **Set** at turn settlement (`settleTurnFacts` in `turn-executor.ts`), when the
   turn's `awaitingUserAnswer` fact is true — for any turn, including an
   automatic one and a CLI-started one, since each can ask (req 1).
 - **Cleared** when a turn that is not automatic starts (req 3): the executor's
-  turn start, skipped for a turn adopted after a restart.
-  A settling turn that did not ask leaves the mark alone, so an automatic turn
-  can never clear it.
+  turn start, skipped for a turn adopted after a restart. An automatic turn that
+  the user did not write into leaves the mark alone, at its start and its end.
+- **Cleared also** at the settlement of a turn that acknowledged a message of the
+  user's and did not ask again: the user can answer while an automatic turn, such
+  as the inbox turn, runs, and with live steering no turn start follows. The held
+  turns go back into the queue just before the drain; after a Stop they wait for
+  the user's next turn. A message the agent did not read goes back to the queue,
+  and clears the mark when its own turn starts. Accepted limit: a ShipIt restart
+  or an account retry inside that automatic turn forgets the acknowledgement, so
+  the mark stays until the user's next message.
+
+A turn that has asked takes no more messages (`turnTakesMessages` in
+`turn-stop-request.ts`), so a reply sent while it winds down is the next turn and
+clears the mark at its start.
 
 Both writes go through `SystemTurnDeps.answerHold` (the `SessionManager`), and
 the runner reads it back as `runner.answerHold`. A failed read counts as "not

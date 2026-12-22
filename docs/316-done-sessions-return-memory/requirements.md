@@ -38,6 +38,11 @@ expects a finished session to use no memory.
     "continuing work" for requirement 5.
 11. A session in which an agent is working is not done. It is not under
     **Recently resolved**, and the sidebar cap does not hide it.
+12. A session whose agent waits for the user's answer — a question, or a plan to
+    approve — is not done, also when its pull request has merged or closed. It
+    stays in the active list, marked, until the user answers. A scheduled run
+    that the user stopped is the exception: it is finished
+    (docs/324-scheduled-sessions req 33).
 
 ## Open questions
 
@@ -45,6 +50,11 @@ expects a finished session to use no memory.
 
 ## Resolved questions
 
+- 2026-12-22 — *When a pull request merges while the session's question is open,
+  does the session go quiet under **Recently resolved**?* No. The user approved
+  the offer "Keep a session active while its question is open, even after its PR
+  merges", which named the cost: such a session also stops counting as done for
+  the sidebar limit and the memory reclaim. Carried by req 12.
 - 2026-10-29 — The user: "If an agent is working in a session, this session
   could not be considered 'done'." A working session had moved under
   **Recently resolved**, which "should only happen for the sessions that are

@@ -66,6 +66,10 @@ describe("the turn phase: ready and compaction", () => {
     expect(turnTakesMessages(runner)).toBe(true);
   });
 
+  it("takes no message once the turn has asked the user (docs/322)", () => {
+    expect(turnTakesMessages({ running: true, awaitingUserAnswer: true })).toBe(false);
+  });
+
   it("reads a runner with no record as ready", () => {
     expect(turnTakesMessages({ running: true })).toBe(true);
     expect(turnAwaitsAgent({ running: true })).toBe(false);

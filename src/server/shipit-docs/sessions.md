@@ -103,8 +103,8 @@ Six things to know:
   or the one that spawned you (`shipit session report`). An id you got wrong is
   yours to correct, not the user's to discover on the click.
 - **A resolved child is reached here too.** A child is *resolved* when its pull
-  request merged or closed after its last turn, and it is not pinned, working, or
-  coordinating children of its own. `shipit session view` shows it as
+  request merged or closed after its last turn, and it is not pinned, working,
+  waiting for the user's answer to a question, or coordinating children of its own. `shipit session view` shows it as
   `resolved: yes`, and `shipit session message` refuses it. When a resolved child
   still has work — a multi-PR child after its first merge — propose the message
   here: the user's click puts it in the child's inbox and ShipIt wakes the
@@ -874,7 +874,8 @@ Spawn limits are enforced fail-closed:
 - **Per-parent cap on unfinished children** — default 16 per parent. A child
   **stops counting** once its pull request merges or closes, so shipping work
   frees slots on its own and a long-running orchestration does not run itself
-  out of room. A child still counts while it is running, while it has unfinished
+  out of room. A child still counts while it is running, while a question
+  of its waits for the user's answer, while it has unfinished
   children of its own, while it is pinned, and when it never opened a PR at all —
   work that never shipped is not finished work. Hitting the cap with every child
   genuinely live is not something you clear yourself: archiving is the user's

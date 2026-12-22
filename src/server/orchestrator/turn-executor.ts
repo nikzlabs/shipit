@@ -77,10 +77,10 @@ import {
 } from "./services/session-status.js";
 import { releaseQueuedTurn } from "./queue-drain.js";
 import { POST_TURN_HOLD_MAX_MS } from "./post-turn-hold.js";
-import { writeAnswerHold } from "./turn-admission.js";
+import { publishAnswerHold } from "./turn-admission.js";
 import { retireRewindUndo } from "./chat-history.js";
 import type { PersistedMessage } from "./chat-history.js";
-import { forgetHeldTurn, restoreHeldTurns } from "./held-turns.js";
+import { forgetHeldTurn, requeueHeldTurns } from "./held-turns.js";
 import type { SessionRunnerInterface, SystemTurnDeps } from "./session-runner.js";
 import { formatUnresolvedConflictNotice } from "./services/conflict-marker-notice.js";
 import { formatSecretScanNotice } from "./services/secret-scan-notice.js";
@@ -275,17 +275,6 @@ export async function executeAgentTurn(
       });
     }
   }
-  // docs/324-scheduled-sessions — a run's list row carries the mark for "needs you" (req 21).
-  // Never throws, like `writeAnswerHold`: the clear is in the turn start, the set in its settlement.
-  const writeAnswerHoldAndList = (awaiting: boolean): void => {
-    if (!writeAnswerHold(deps, sessionId, awaiting)) return;
-    try {
-      const sessions = deps.listenerDeps.sessionManager;
-      if (sessions.get(sessionId)?.scheduleId) deps.listenerDeps.sseBroadcast("session_list", { sessions: sessions.list() });
-    } catch (err) {
-      console.error(`[turn] listing the answer hold for ${sessionId} failed:`, err);
-    }
-  };
   // docs/324-scheduled-sessions req 33 — a user turn makes a stopped or finished run active
   // again, and its end decides again. Before the restore below, since the drain reads the hold.
   const reopenStoppedOrFinishedRun = (): void => {
@@ -607,13 +596,11 @@ export async function executeAgentTurn(
   // what holds it.
   forgetHeldTurn(deps.answerHold, input);
   if (input.automatic !== true && !input.adopt) {
-    writeAnswerHoldAndList(false);
+    publishAnswerHold(deps.answerHold, deps.listenerDeps, sessionId, false);
     // A Stop pressed while this turn set up is the user's last word; a retry of it counts too.
     if (!(runner && stoppedByUser(runner))) reopenStoppedOrFinishedRun();
     // req 4 — what the hold kept runs after this turn, from the queue it waits in now.
-    if (runner && restoreHeldTurns(runner) > 0) {
-      runner.emitMessage({ type: "queue_updated", sessionId: runner.sessionId, queue: runner.getQueueSnapshot() });
-    }
+    if (runner) requeueHeldTurns(runner);
   }
   retireRewindUndo(deps.listenerDeps.chatHistoryManager, sessionId);
   if (runner) {
@@ -1104,9 +1091,16 @@ export async function executeAgentTurn(
       userStopped: runner?.wasInterrupted ?? false,
       writeSeq: 0,
     };
-    // docs/322 — before the drain reads it. Only set here: a turn that did not ask leaves
-    // the hold to whatever the user does next.
-    if (facts.awaitingAnswer) writeAnswerHoldAndList(true);
+    // docs/322 — before the drain reads it. A turn that did not ask, and that the user did not
+    // write into, leaves the hold to whatever the user does next.
+    if (facts.awaitingAnswer) {
+      publishAnswerHold(deps.answerHold, deps.listenerDeps, sessionId, true);
+    } else if (runner?.steeredMessages.some((s) => s.delivered && s.automatic !== true)) {
+      // req 3 — the agent read a reply of the user's inside an automatic turn. After a Stop the
+      // held turns wait for the user's next turn.
+      const released = publishAnswerHold(deps.answerHold, deps.listenerDeps, sessionId, false);
+      if (released && !facts.userStopped) requeueHeldTurns(runner);
+    }
     try {
       // Nothing to read while the feature is off, and nothing will be decided from it.
       if (cardOn) facts.writeSeq = storedStatus()?.writeSeq ?? 0;

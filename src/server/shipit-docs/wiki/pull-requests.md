@@ -307,7 +307,8 @@ the session.
 ## After it merges
 
 The card turns to **Merged**, and the session counts as resolved — it stops
-asking for attention and drops down the sidebar. The branch still sits on the
+asking for attention and drops down the sidebar, unless a question of its agent
+still waits for the user's answer. The branch still sits on the
 merged tip, which is no use for more work, so before anything else run
 `shipit branch reset-to-base`. Never a hand-rolled rebase or `git reset --hard`
 onto the base.

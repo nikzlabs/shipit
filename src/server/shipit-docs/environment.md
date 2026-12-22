@@ -724,7 +724,7 @@ lifecycle. A project's own named volumes are different:
 | Checkout reclaim, then a fresh clone | Kept | Kept |
 | Archive | Kept for the retention period, then **deleted** | Can be deleted |
 | Restore from the archive | Kept, as it was, if the period did not end. Empty after that | Empty, if they were deleted |
-| The pull request merged or closed, and the session was not used since | Kept for the retention period, then **deleted** | Can be deleted |
+| The pull request merged or closed, the session was not used since, and no question waits for an answer | Kept for the retention period, then **deleted** | Can be deleted |
 | Delete — there is no separate session delete; removing a repository archives its sessions | As archive | Can be deleted |
 | **Full reset** (Settings → Advanced) | **Deleted** | Deleted |
 
@@ -741,7 +741,8 @@ a `persist` mount.
 
 - **Which sessions.** A session that the user archived, and a session that is
   finished: its pull request merged or closed and it was not used since. A
-  pinned session, and a session with **Keep preview running**, is not finished.
+  pinned session, a session with **Keep preview running**, and a session whose
+  agent waits for the user's answer to a question are not finished.
   A session in use keeps its files with no time limit.
 - **How long.** 60 days. 14 days when the files use 100 MB or more. The person
   who deploys ShipIt can change these values.

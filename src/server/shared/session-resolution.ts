@@ -16,9 +16,12 @@ export function isTerminalPrResolved(session: SessionInfo): boolean {
 }
 
 // docs/324-scheduled-sessions — a run's "finished" (req 22) is ShipIt's saved
-// decision; any other session's is its PR's.
+// decision; any other session's is its PR's, once no question waits for the user
+// (docs/316-done-sessions-return-memory req 12).
 export function isWorkResolved(session: SessionInfo): boolean {
-  return session.scheduleId ? !!session.runFinishedAt : isTerminalPrResolved(session);
+  return session.scheduleId
+    ? !!session.runFinishedAt
+    : isTerminalPrResolved(session) && !session.awaitingAnswer;
 }
 
 export function workResolvedAt(session: SessionInfo): string | undefined {

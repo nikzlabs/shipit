@@ -266,6 +266,30 @@ describe("useAttentionNotifications", () => {
     expect(notify).not.toHaveBeenCalled();
   });
 
+  it("docs/322: fires for a question while checks are pending, and once only when they finish", () => {
+    const checks = (state: "pending" | "success"): PrCardState => ({
+      cardId: "c1",
+      phase: "open",
+      checks: { state, total: 1, passed: state === "success" ? 1 : 0, failed: 0, pending: state === "pending" ? 1 : 0 },
+    });
+    useSessionStore.setState({ sessions: [session("s1")] });
+    setAgentRunning("s1", true);
+    setCard("s1", checks("pending"));
+
+    const notify = vi.fn();
+    renderHook(() => useAttentionNotifications(notify));
+
+    act(() => { useSessionStore.setState({ sessions: [session("s1", { awaitingAnswer: true })] }); });
+    act(() => setAgentRunning("s1", false));
+    settle();
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledWith("Waiting for your answer", expect.any(Object));
+
+    act(() => setCard("s1", checks("success")));
+    settle();
+    expect(notify).toHaveBeenCalledTimes(1);
+  });
+
   it("does not fire again when reason changes from one non-null value to another", () => {
     useSessionStore.setState({ sessions: [session("s1")] });
     setAgentRunning("s1", true);

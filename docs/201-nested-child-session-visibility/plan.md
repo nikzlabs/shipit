@@ -200,7 +200,8 @@ A big feature spawns 10–15 children and most of them finish merged, so a brood
 whose members all stayed visible turned the sidebar into a long scroll of
 completed work the user had to archive by hand. `pushTree` therefore splits the
 brood: live members render as before, and the members `isRecentlyResolved()`
-considers resolved (merged **or** closed-without-merge, not reopened since) are
+considers resolved (merged **or** closed-without-merge, not reopened since, no
+question open — docs/316-done-sessions-return-memory) are
 tucked behind a per-root control — the same affordance as the repo-level
 "Recently resolved" section from docs/161, indented to child level and labelled
 `N resolved`.

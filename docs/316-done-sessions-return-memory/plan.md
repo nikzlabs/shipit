@@ -19,7 +19,7 @@ the idle enforcer did not ask at all.
 Now `src/server/shared/session-resolution.ts` owns it:
 
 - `isSessionDone(session, { hasUnfinishedDescendant, agentWorking })` — PR
-  resolved and not used since, not pinned, no workspace block, no **Keep
+  resolved and not used since, no question open (req 12), not pinned, no workspace block, no **Keep
   preview running** reservation (req 7), no agent working in it (req 11), and
   no unfinished descendant.
 - `doneSessionTest(sessions, isAgentWorking)` — builds the descendant context
@@ -126,12 +126,29 @@ no longer done (req 5) and the next turn starts a fresh container.
   dispatched turn's no-result retry, and startup adoption. These pass
   `continuesTurn`. So a PR that merges during a turn resolves the session, and
   the rest of that turn does not undo it. The session becomes done when the
-  agent stops working (req 11).
+  agent stops working (req 11), unless it stopped on a question (req 12).
 - `markMerged` / `markClosed` store the time with milliseconds
   (`strftime('%Y-%m-%dT%H:%M:%fZ')`), so a turn that starts in the same second
   as the merge is ordered correctly. Older rows keep the SQLite
   `YYYY-MM-DD HH:MM:SS` form; both parse as UTC, and in a string sort a new
   row still sorts after an old row of the same day.
+
+## An open question keeps a session active (req 12)
+
+`isWorkResolved` is false while `awaitingAnswer` is set on an ordinary session,
+so every reader follows from one place: Recently resolved, the sidebar cap and
+its ranking, the reclaim above, the kept-file sweep
+(docs/323-archived-session-data-retention), the parent's "resolved child" rules,
+and the attention reason (docs/082-session-status-indicators). A run keeps its own
+rule, the stored finish, so a run stopped on a question stays finished.
+
+`touchUnlessResolved` ignores the question on purpose. Otherwise the end of a turn
+that started before the merge would count as use after it, and the session would
+stay active after its question closed.
+
+The disk ladder does not read "done". It goes by idle age and `mergedAt`, so a
+merged session with an open question still loses its dependencies and its stored
+checkout on the same schedule; opening it brings them back.
 
 Known limit: the disk ladder reads `last_used_at` as idle age. A turn that ran
 more than 24 hours and saw its PR merge keeps its start time, so the ladder can

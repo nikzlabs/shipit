@@ -484,9 +484,9 @@ export class SessionManager {
       info.prNumber = row.pr_number;
       info.prRepoId = row.pr_repo_id;
     }
+    if (row.awaiting_answer) info.awaitingAnswer = true;
     if (row.schedule_id) {
       info.scheduleId = row.schedule_id;
-      if (row.awaiting_answer) info.awaitingAnswer = true;
       const steps = row.session_status ? parseSessionStatus(row.session_status)?.needsYou?.length ?? 0 : 0;
       if (steps > 0) info.manualStepCount = steps;
     }
@@ -551,10 +551,11 @@ export class SessionManager {
   }
 
   // docs/316-done-sessions-return-memory req 5: only a turn that starts after
-  // the merge reopens a session, so work inside an earlier turn must not.
+  // the merge reopens a session, so work inside an earlier turn must not. Nor may an
+  // open question let it: the session would stay active after the answer.
   touchUnlessResolved(id: string): void {
     const session = this.get(id);
-    if (!session || isWorkResolved(session)) return;
+    if (!session || isWorkResolved({ ...session, awaitingAnswer: false })) return;
     this.db.prepare("UPDATE sessions SET last_used_at = ? WHERE id = ?").run(new Date().toISOString(), id);
   }
 
