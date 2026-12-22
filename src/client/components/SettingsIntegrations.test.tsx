@@ -11,6 +11,7 @@ import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import { render, screen, cleanup, waitFor } from "@testing-library/react";
 import { SettingsIntegrations } from "./SettingsIntegrations.js";
 import { DeclaredSettings } from "./Settings/DeclaredSettings.js";
+import { useIssueRuleStore } from "../stores/issue-rule-store.js";
 import { useMcpStore } from "../stores/mcp-store.js";
 import { useSettingsStore } from "../stores/settings-store.js";
 import { GLOBAL_SETTINGS } from "../../server/shared/settings-catalogue/index.js";
@@ -34,6 +35,7 @@ describe("SettingsIntegrations (docs/201)", () => {
     useMcpStore.getState().reset();
     useSettingsStore.getState().setGithubStatus({ authenticated: false });
     installFetchStub();
+    useIssueRuleStore.setState({ rules: [], links: [], loaded: true });
   });
 
   afterEach(() => {
@@ -42,7 +44,7 @@ describe("SettingsIntegrations (docs/201)", () => {
     vi.clearAllMocks();
   });
 
-  it("renders the tiers in order: connected services, then SSH hosts, then MCP", async () => {
+  it("renders the tiers in order: connected services, then SSH hosts, MCP, and issue rules", async () => {
     const { container } = render(<SettingsIntegrations />);
 
     const headings = [...container.querySelectorAll("h3")]
@@ -52,7 +54,7 @@ describe("SettingsIntegrations (docs/201)", () => {
     // words: the section headings from `section`, the four below them from the
     // label of the setting that names each component.
     expect(headings).toEqual([
-      "Connected services", "GitHub", "Linear", "SSH hosts", "MCP servers",
+      "Connected services", "GitHub", "Linear", "SSH hosts", "MCP servers", "Issue rules",
     ]);
 
     await waitFor(() => expect(screen.getByTestId("settings-trackers")).toBeInTheDocument());

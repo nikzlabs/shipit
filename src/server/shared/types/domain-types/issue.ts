@@ -80,7 +80,8 @@ export interface TrackerComment {
   id: string;
   url?: string;
   body: string;
-  author?: { name: string; avatarUrl?: string };
+  /** `id` identifies the account: the GitHub or Linear user id, which survives a rename. */
+  author?: { name: string; id?: string; avatarUrl?: string };
   createdAt?: string;
 }
 
@@ -92,7 +93,9 @@ export type IssueWriteVerb =
   | "assignee"
   | "create"
   | "label"
-  | "label-edit";
+  | "label-edit"
+  | "attach"
+  | "detach";
 
 /** Display-only changes; undo uses its own pre-write snapshot. */
 export interface IssueWriteContent {
@@ -131,7 +134,9 @@ export type IssueWriteUndo =
       previousName?: string;
       previousColor?: string;
       previousDescription?: string;
-    };
+    }
+  // docs/350-issue-event-triggers — not a tracker write: which session the issue had before.
+  | { kind: "session-link"; previousSessionId: string | null; attachedAt: string | null };
 
 export type IssueWriteUndoState = "available" | "undoing" | "undone" | "failed";
 

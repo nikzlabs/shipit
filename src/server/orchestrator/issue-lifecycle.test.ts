@@ -98,6 +98,18 @@ const mergedPr = (body: string | null) => ({
 });
 
 describe("applyMergedPrIssueRefs — completed on merge", () => {
+  it("notes the comments ShipIt posts on a merge as not a person's (docs/350-issue-event-triggers req 7)", async () => {
+    for (const archived of [false, true]) {
+      const { deps } = makeHarness("open", archived);
+      const noted: string[] = [];
+      deps.issueTriggers = {
+        rules: { addAgentComment: (key: string, id: string) => { noted.push(`${key} ${id}`); } },
+      } as unknown as NonNullable<IssueLifecycleDeps["issueTriggers"]>;
+      await applyMergedPrIssueRefs(deps, mergedPr("Closes octocat/hello-world#42\nRefs octocat/hello-world#43"));
+      expect(noted).toEqual(["github:octocat/hello-world 1042", "github:octocat/hello-world 1043"]);
+    }
+  });
+
   it("closes the issue and posts a resolved-by comment for a Closes pointer", async () => {
     const { deps, calls, appended } = makeHarness("open");
     await applyMergedPrIssueRefs(deps, mergedPr("## Summary\nDone.\n\nCloses octocat/hello-world#42"));

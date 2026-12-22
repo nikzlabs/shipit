@@ -21,6 +21,7 @@ import { handleSessionRenamedCard } from "./session-renamed-card.js";
 import { handleSessionSettingsChangeCard } from "./session-settings-change-card.js";
 import { handleSshHostKeyCard } from "./ssh-host-key-card.js";
 import { handleSettingsProposalCard, handleSettingsProposalUpdate } from "./settings-proposal-card.js";
+import { handleIssueRuleProposalCard, handleIssueRuleProposalUpdate } from "./issue-rule-proposal-card.js";
 import { handleScheduleProposalCard, handleScheduleProposalUpdate } from "./schedule-proposal-card.js";
 import { handleScheduleNotesAccessCard, handleScheduleNotesAccessUpdate } from "./schedule-notes-access-card.js";
 import { handleBranchSyncedCard } from "./branch-synced-card.js";
@@ -149,6 +150,8 @@ export const messageHandlers: MessageHandlerMap = {
   settings_proposal_update: handleSettingsProposalUpdate,
   schedule_proposal_card: handleScheduleProposalCard,
   schedule_proposal_update: handleScheduleProposalUpdate,
+  issue_rule_proposal_card: handleIssueRuleProposalCard,
+  issue_rule_proposal_update: handleIssueRuleProposalUpdate,
   schedule_notes_access_card: handleScheduleNotesAccessCard,
   schedule_notes_access_update: handleScheduleNotesAccessUpdate,
   branch_synced_card: handleBranchSyncedCard,
@@ -275,6 +278,7 @@ export const TRANSCRIPT_CARD_ARRIVALS: ReadonlySet<WsMessageType> = new Set<WsMe
   "ssh_host_key_card",
   "settings_proposal_card",
   "schedule_proposal_card",
+  "issue_rule_proposal_card",
   "schedule_notes_access_card",
   "session_report_card",
   "non_turn_failure_card",
@@ -303,6 +307,7 @@ export const TRANSCRIPT_CARD_UPDATES: ReadonlySet<WsMessageType> = new Set<WsMes
   "permission_resolved",
   "settings_proposal_update",
   "schedule_proposal_update",
+  "issue_rule_proposal_update",
   "schedule_notes_access_update",
   "non_turn_failure_dismissed",
 ]);

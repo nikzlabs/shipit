@@ -596,6 +596,12 @@ const GOLDEN_CONTAINER_ROUTES = [
   "POST /api/sessions/:sessionId/issue/status",
   "POST /api/sessions/:sessionId/issue/assign",
   "POST /api/sessions/:sessionId/issue/label/create",
+  // docs/350-issue-event-triggers req 2 — an agent proposes a rule; `…/issue-rule-proposals/:cardId/confirm`
+  // and `/api/issue-rules/*` are absent on purpose, so only the user's click saves or changes one.
+  "POST /api/sessions/:id/issue/attach",
+  "POST /api/sessions/:id/issue/detach",
+  "GET /api/sessions/:id/issue/rule",
+  "POST /api/sessions/:id/issue/rule/propose",
   "POST /api/sessions/:sessionId/issue/label/edit",
   "GET /api/sessions/:id/source/status",
   "GET /api/sessions/:id/source/tree",

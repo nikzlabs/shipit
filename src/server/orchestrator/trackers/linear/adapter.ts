@@ -21,11 +21,13 @@ import {
   requireWholeRead,
   type IssueListing,
   type ListIssuesOptions,
+  type RecentComments,
   type SetAssigneeOptions,
   type Tracker,
   type TrackerLink,
   type TrackerLinks,
   type TrackerRelation,
+  type TrackerAccount,
 } from "../tracker.js";
 
 const LINEAR_STATE_TYPES = new Set([
@@ -194,7 +196,7 @@ interface LinearCommentNode {
   body: string;
   url?: string | null;
   createdAt?: string | null;
-  user?: { name?: string | null; displayName?: string | null; avatarUrl?: string | null } | null;
+  user?: { id?: string | null; name?: string | null; displayName?: string | null; avatarUrl?: string | null } | null;
 }
 
 const COMMENT_FIELDS = `
@@ -202,7 +204,7 @@ const COMMENT_FIELDS = `
   body
   url
   createdAt
-  user { name displayName avatarUrl }
+  user { id name displayName avatarUrl }
 `;
 
 function toTrackerComment(node: LinearCommentNode): TrackerComment {
@@ -213,7 +215,13 @@ function toTrackerComment(node: LinearCommentNode): TrackerComment {
     ...(node.url ? { url: node.url } : {}),
     ...(node.createdAt ? { createdAt: node.createdAt } : {}),
     ...(authorName
-      ? { author: { name: authorName, ...(node.user?.avatarUrl ? { avatarUrl: node.user.avatarUrl } : {}) } }
+      ? {
+          author: {
+            name: authorName,
+            ...(node.user?.id ? { id: node.user.id } : {}),
+            ...(node.user?.avatarUrl ? { avatarUrl: node.user.avatarUrl } : {}),
+          },
+        }
       : {}),
   };
 }
@@ -628,6 +636,67 @@ export class LinearTracker implements Tracker {
     if (!data.attachmentDelete.success) throw new Error("Linear rejected the web link delete");
   }
 
+  async listCommentsSince(since: string): Promise<RecentComments> {
+    if (!this.token || !this.teamKey) {
+      throw new Error("Linear is not configured (missing token or declared team)");
+    }
+    // Linear answers an unknown team with an empty list; this names the problem instead.
+    await this.resolveTeamId();
+    type Node = LinearCommentNode & { issue?: { identifier: string } | null };
+    const readUntil = (until: string | null) => collectLinearPages<Node>(async (after) => {
+      const data = await this.gql<{ comments: LinearConnection<Node> }>(
+        `query RecentComments($filter: CommentFilter!, $after: String) {
+          comments(first: 100, after: $after, filter: $filter) {
+            nodes { ${COMMENT_FIELDS} issue { identifier } } ${PAGE_INFO}
+          }
+        }`,
+        {
+          filter: {
+            createdAt: { gte: since, ...(until ? { lte: until } : {}) },
+            issue: { team: { key: { eq: this.teamKey } } },
+          },
+          after,
+        },
+      );
+      return data.comments;
+    }, PAGED_READ_CEILING);
+    // Newest first, so past the ceiling it goes on from the oldest one read. The caller drops repeats by id.
+    const nodes: Node[] = [];
+    let until: string | null = null;
+    for (;;) {
+      const read = await readUntil(until);
+      nodes.push(...read.items);
+      if (read.complete) break;
+      const oldest = read.items.at(-1)?.createdAt ?? null;
+      if (!oldest || oldest === until) throw new Error("Linear's comment list did not end, so ShipIt used none of it.");
+      until = oldest;
+    }
+    return {
+      comments: nodes.flatMap((node) =>
+        node.issue
+          ? [{
+              issueId: node.issue.identifier.toUpperCase(),
+              identifier: this.formatRef(node.issue.identifier),
+              comment: toTrackerComment(node),
+            }]
+          : [],
+      ),
+      readThrough: nodes.map((node) => node.createdAt ?? "").sort().at(-1) || null,
+    };
+  }
+
+  async resolveAccount(handle: string): Promise<TrackerAccount> {
+    if (handle.trim().toLowerCase() === "me") {
+      const { viewer } = await this.gql<{ viewer: { id: string; displayName?: string | null; name?: string | null } }>(
+        `query ViewerAccount { viewer { id displayName name } }`,
+        {},
+      );
+      return { id: viewer.id, name: viewer.displayName ?? viewer.name ?? viewer.id };
+    }
+    const user = await this.findUser(handle, "account");
+    return { id: user.id, name: user.displayName || user.name };
+  }
+
   // Labels are workspace-wide, so a large workspace holds more than one page.
   private async pagedLabels<T>(queryName: string, fields: string): Promise<T[]> {
     const read = await collectLinearPages<T>(async (after) => {
@@ -1002,6 +1071,10 @@ export class LinearTracker implements Tracker {
       const data = await this.gql<{ viewer: { id: string } }>(`query Viewer { viewer { id } }`, {});
       return data.viewer.id;
     }
+    return (await this.findUser(handle, "assignee")).id;
+  }
+
+  private async findUser(handle: string, kind: "assignee" | "account"): Promise<LinearUserNode> {
     const read = await collectLinearPages<LinearUserNode>(async (after) => {
       const data = await this.gql<{ users: LinearConnection<LinearUserNode> }>(
         `query Users($after: String) { users(first: 250, after: $after) { nodes { id name displayName email } ${PAGE_INFO} } }`,
@@ -1010,24 +1083,24 @@ export class LinearTracker implements Tracker {
       return data.users;
     }, PAGED_READ_CEILING);
     const users = requireWholeRead(read, "The workspace's user list");
-    const needle = handle.toLowerCase();
+    const needle = handle.trim().toLowerCase();
     const matches = users.filter(
       (u) =>
         u.displayName?.toLowerCase() === needle ||
         u.name?.toLowerCase() === needle ||
         u.email?.toLowerCase() === needle,
     );
-    if (matches.length === 1) return matches[0].id;
+    if (matches.length === 1) return matches[0];
     if (matches.length === 0) {
       throw new TrackerResolutionError(
-        `No Linear user matches "${assignee}".`,
-        "assignee",
+        `No Linear user matches "${handle}".`,
+        kind,
         users.map((u) => u.displayName || u.name).slice(0, 25),
       );
     }
     throw new TrackerResolutionError(
-      `"${assignee}" is ambiguous — it matches multiple Linear users.`,
-      "assignee",
+      `"${handle}" is ambiguous — it matches multiple Linear users.`,
+      kind,
       matches.map((u) => `${u.displayName} <${u.email ?? u.name}>`),
     );
   }

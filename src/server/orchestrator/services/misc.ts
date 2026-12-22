@@ -20,6 +20,7 @@ import { listRepos } from "./repos.js";
 import { sessionCredentialsRoot } from "../session-credentials.js";
 import { DEFAULT_AGENT_COMMENT_PREFIX } from "../../shared/agent-comment-prefix.js";
 import { DEFAULT_COMPACTION_MIN_CONTEXT_TOKENS } from "../../shared/compaction-threshold.js";
+import { DEFAULT_ISSUE_CHECK_MINUTES } from "../../shared/issue-check.js";
 
 export function getUsageStats(usageManager: UsageManager) {
   return usageManager.getStats();
@@ -91,6 +92,7 @@ export async function getBootstrapData(deps: {
         agentCompaction: false,
         idleCompaction: false,
         compactionMinContextTokens: DEFAULT_COMPACTION_MIN_CONTEXT_TOKENS,
+        issueCheckMinutes: DEFAULT_ISSUE_CHECK_MINUTES,
         claudeAutoCompactWindow: null,
         agentCommentPrefix: DEFAULT_AGENT_COMMENT_PREFIX,
         retryTransientProviderErrors: false,

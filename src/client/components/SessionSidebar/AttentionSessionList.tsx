@@ -1,10 +1,10 @@
 import { useMemo, useState } from "react";
-import { ClockIcon } from "@phosphor-icons/react";
+import { BellRingingIcon, ClockIcon, type Icon } from "@phosphor-icons/react";
 import { ICON_SIZE } from "../../design-tokens.js";
 import { parseRepoName } from "../../utils/repo-label.js";
 import { scheduleNeedsYou } from "../../stores/schedule-store.js";
 import { ATTENTION_MARKER_STYLE, SessionItem } from "./SessionItem.js";
-import type { ScheduleView, SessionInfo } from "../../../server/shared/types.js";
+import type { IssueRuleView, ScheduleView, SessionInfo } from "../../../server/shared/types.js";
 
 interface AttentionSessionListProps {
 
@@ -14,6 +14,9 @@ interface AttentionSessionListProps {
   /** Every schedule: one whose start failed is a row of its own (docs/324-scheduled-sessions req 31). */
   schedules: ScheduleView[];
   onOpenSchedule: (scheduleId: string) => void;
+  /** One that cannot read its tracker is a row of its own (docs/350-issue-event-triggers req 19). */
+  issueRules: IssueRuleView[];
+  onOpenIssueRules: () => void;
   currentSessionId: string | undefined;
   onResume: (sessionId: string) => void;
   onSelectCurrent?: () => void;
@@ -23,10 +26,12 @@ interface AttentionSessionListProps {
 
 type AttentionRow =
   | { kind: "session"; key: string; session: SessionInfo }
-  | { kind: "schedule"; key: string; schedule: ScheduleView };
+  | { kind: "schedule"; key: string; schedule: ScheduleView }
+  | { kind: "rule"; key: string; rule: IssueRuleView };
 
 /** Schedule ids and session ids share the order list, so a schedule's key says what it is. */
 const scheduleKey = (scheduleId: string) => `schedule:${scheduleId}`;
+const ruleKey = (repoUrl: string) => `rule:${repoUrl}`;
 
 /**
  * docs/260 — the sidebar's second view: one flat list of the sessions that need
@@ -69,6 +74,8 @@ export function AttentionSessionList({
   attentionIds,
   schedules,
   onOpenSchedule,
+  issueRules,
+  onOpenIssueRules,
   currentSessionId,
   onResume,
   onSelectCurrent,
@@ -80,14 +87,19 @@ export function AttentionSessionList({
   // discarded with it, and an effect would paint the list once without a row that qualifies.
   const [order, setOrder] = useState<string[]>([]);
   const needing = useMemo(
-    () => new Set([...attentionIds, ...schedules.filter(scheduleNeedsYou).map((s) => scheduleKey(s.id))]),
-    [attentionIds, schedules],
+    () => new Set([
+      ...attentionIds,
+      ...schedules.filter(scheduleNeedsYou).map((s) => scheduleKey(s.id)),
+      ...issueRules.filter((r) => r.needsUserReason).map((r) => ruleKey(r.repoUrl)),
+    ]),
+    [attentionIds, schedules, issueRules],
   );
   const arrived = [...needing].filter((key) => !order.includes(key));
   if (arrived.length > 0) {
     const createdAt = new Map([
       ...sessions.map((s) => [s.id, s.createdAt ?? ""] as const),
       ...schedules.map((s) => [scheduleKey(s.id), s.createdAt] as const),
+      ...issueRules.map((r) => [ruleKey(r.repoUrl), r.createdAt] as const),
     ]);
 
     arrived.sort((a, b) => (createdAt.get(b) ?? "").localeCompare(createdAt.get(a) ?? ""));
@@ -101,9 +113,13 @@ export function AttentionSessionList({
         const key = scheduleKey(schedule.id);
         return [key, { kind: "schedule", key, schedule }] as const;
       }),
+      ...issueRules.map((rule) => {
+        const key = ruleKey(rule.repoUrl);
+        return [key, { kind: "rule", key, rule }] as const;
+      }),
     ]);
     return order.map((key) => byKey.get(key)).filter((row): row is AttentionRow => row !== undefined);
-  }, [sessions, schedules, order]);
+  }, [sessions, schedules, issueRules, order]);
 
   if (listed.length === 0) {
     return (
@@ -131,8 +147,26 @@ export function AttentionSessionList({
               repoLabel={row.session.remoteUrl ? parseRepoName(row.session.remoteUrl) : undefined}
               isTouch={isTouch}
             />
+          ) : row.kind === "schedule" ? (
+            <SettingsAttentionItem
+              icon={ClockIcon}
+              name={row.schedule.name}
+              tag="schedule"
+              reason={row.schedule.needsUserReason}
+              title={row.schedule.needsUserReason && `Could not start: ${row.schedule.needsUserReason}`}
+              onOpen={() => onOpenSchedule(row.schedule.id)}
+              testId="schedule-attention-item"
+            />
           ) : (
-            <ScheduleAttentionItem schedule={row.schedule} onOpen={onOpenSchedule} />
+            <SettingsAttentionItem
+              icon={BellRingingIcon}
+              name={parseRepoName(row.rule.repoUrl)}
+              tag="issue rule"
+              reason={row.rule.needsUserReason}
+              title={row.rule.needsUserReason}
+              onOpen={onOpenIssueRules}
+              testId="issue-rule-attention-item"
+            />
           )}
         </div>
       ))}
@@ -141,33 +175,40 @@ export function AttentionSessionList({
 }
 
 /**
- * A schedule whose start failed, in the shape of a `SessionItem` row: the same two lines, the
+ * A schedule whose start failed, or an issue rule that cannot read its tracker, in the shape of a `SessionItem` row: the same two lines, the
  * marker while it needs the user. The second line keeps its tag after the reason clears, so a
  * settled row keeps its height and no row below it moves (req 7).
  */
-function ScheduleAttentionItem({ schedule, onOpen }: { schedule: ScheduleView; onOpen: (scheduleId: string) => void }) {
-  const reason = schedule.needsUserReason;
+function SettingsAttentionItem({ icon: Icon, name, tag, reason, title, onOpen, testId }: {
+  icon: Icon;
+  name: string;
+  tag: string;
+  reason: string | undefined;
+  title: string | undefined;
+  onOpen: () => void;
+  testId: string;
+}) {
   return (
     <button
       type="button"
-      onClick={() => onOpen(schedule.id)}
+      onClick={onOpen}
       className="flex w-[calc(100%-0.5rem)] items-start gap-1.5 rounded mx-1 px-2 py-1.5 text-left text-xs text-(--color-text-secondary) transition-colors hover:bg-(--color-bg-hover) hover:text-(--color-text-primary)"
       style={reason ? ATTENTION_MARKER_STYLE : undefined}
-      title={reason ? `Could not start: ${reason}` : undefined}
-      data-testid="schedule-attention-item"
+      title={title}
+      data-testid={testId}
     >
       <span
         className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 border border-(--color-border-secondary) ${
           reason ? "bg-(--color-warning-subtle) text-(--color-warning)" : "bg-(--color-bg-tertiary) text-(--color-text-tertiary)"
         }`}
       >
-        <ClockIcon size={ICON_SIZE.SM} />
+        <Icon size={ICON_SIZE.SM} />
       </span>
       <span className="flex-1 min-w-0">
-        <p className="truncate leading-snug">{schedule.name}</p>
+        <p className="truncate leading-snug">{name}</p>
         <span className="flex items-center gap-1.5 mt-0.5">
           <span className="text-[9px] font-semibold uppercase tracking-wide text-(--color-text-tertiary) border border-(--color-border-secondary) rounded px-1 leading-tight shrink-0">
-            schedule
+            {tag}
           </span>
           {reason && <span className="truncate text-[10px] text-(--color-text-tertiary)">{reason}</span>}
         </span>

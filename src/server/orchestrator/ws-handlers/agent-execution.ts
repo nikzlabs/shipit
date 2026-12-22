@@ -525,6 +525,7 @@ async function composeAndRunAgentTurn(
             settingsProposals: ctx.settingsProposals,
             scheduleProposals: ctx.scheduleProposals,
             scheduleNotesRequests: ctx.scheduleNotesRequests,
+            issueRuleProposals: ctx.issueTriggers?.proposals,
           },
           capturedSessionId,
         )

@@ -591,7 +591,7 @@ describe("the Integrations tab's rows", () => {
     const { container } = render(<DeclaredSettings tab="integrations" />);
 
     expect([...container.querySelectorAll("section")].map((s) => s.getAttribute("aria-label")))
-      .toEqual(["Connected services", null]);
+      .toEqual(["Connected services", null, "Issue rules"]);
     expect(screen.getByTestId("settings-github")).toBeInTheDocument();
     expect(screen.getByTestId("settings-trackers")).toBeInTheDocument();
   });

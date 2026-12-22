@@ -39,6 +39,7 @@ import {
   handleIssueStatuses,
   handleIssueView,
 } from "./shipit-issue.js";
+import { handleIssueAttach, handleIssueDetach, handleIssueRule } from "./shipit-issue-rule.js";
 import {
   handleAgentRun,
   handleAgentResult,
@@ -169,7 +170,7 @@ Issues (tracker-neutral; docs/175 + docs/177 + docs/187 + docs/248):
   shipit issue labels    [--tracker NAME] [--json]
   shipit issue statuses  [--tracker NAME] [--json]
   shipit issue create    --tracker NAME --title T [--body B | --body-file FILE] [--label NAME]... [--create-missing-labels] [--priority P]
-                         [--blocks <ref>]... [--blocked-by <ref>]... [--related <ref>]... [--link URL --link-title T]... [--json]
+                         [--blocks <ref>]... [--blocked-by <ref>]... [--related <ref>]... [--link URL --link-title T]... [--attach] [--json]
   shipit issue comment   <ref> -b BODY | --body-file FILE [--tracker NAME] [--json]
   shipit issue comment edit <ref> --comment ID -b BODY | --body-file FILE [--tracker NAME] [--json]
   shipit issue edit      <ref> [--title T] [--body B | --body-file FILE] [--label NAME]... [--create-missing-labels] [--priority P]
@@ -179,6 +180,17 @@ Issues (tracker-neutral; docs/175 + docs/177 + docs/187 + docs/248):
   shipit issue assign    <ref> <user|me | --none> [--tracker NAME] [--json]
   shipit issue label create --tracker NAME --name NAME [--color '#rrggbb'] [--description TEXT] [--json]
   shipit issue label edit   --tracker NAME --name NAME [--new-name NAME] [--color '#rrggbb'] [--description TEXT] [--json]
+  shipit issue attach    <ref> [--take-over] [--tracker NAME] [--json]
+  shipit issue detach    <ref> [--tracker NAME] [--json]
+  shipit issue rule      [--json]
+  shipit issue rule propose [--tracker NAME]... [--account NAME]... [--pause | --resume] [--json]
+
+  'attach' makes this session the one that a comment on the issue wakes. Do it
+  (or pass --attach on 'create') when you ask a question on an issue and need the
+  answer. An issue has at most one session: when another has it you are refused,
+  and --take-over is for when the USER tells you to take it. 'rule' shows whose
+  comments wake sessions in this repository, and which issues this session is
+  attached to; 'rule propose' posts a card the user confirms.
 
   Every tracker this repository uses is declared in its shipit.yaml with a NAME;
   there is no built-in tracker and no implicit fallback. Three reference forms
@@ -677,6 +689,9 @@ const ISSUE_HANDLERS: Record<
   status: handleIssueStatus,
   assign: handleIssueAssign,
   label: handleIssueLabel,
+  attach: handleIssueAttach,
+  detach: handleIssueDetach,
+  rule: handleIssueRule,
 };
 
 const COMMAND_DOCS: Record<string, string> = {

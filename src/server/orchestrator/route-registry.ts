@@ -235,7 +235,7 @@ export async function registerRoutes(
   const { kickDiskEscalation } = monitors;
   const {
     agentMergeClaims, agentMergeExecutor, claimSessionService, scheduleStore, scheduleRunner, scheduleProposals,
-    scheduleNotes, scheduleNotesRequests, sessionInbox, sessionInboxStore,
+    scheduleNotes, scheduleNotesRequests, sessionInbox, sessionInboxStore, issueTriggers,
   } = rt;
   const wsOriginPolicy = readOriginPolicyFromEnv();
 
@@ -303,6 +303,7 @@ export async function registerRoutes(
     scheduleProposals,
     scheduleNotes,
     scheduleNotesRequests,
+    issueTriggers,
     containerManager: containerManager ?? undefined,
     // planning#668: the own-container API denial is skipped only where ShipIt's own
     // UI calls the API over the orchestrator's loopback — the single-container dev
@@ -1074,7 +1075,7 @@ export async function registerRoutes(
         ...(deps.trackerFetchImpl !== undefined ? { trackerFetchImpl: deps.trackerFetchImpl } : {}),
         repoStore, warmSessionForRepo, generateText,
         egressAllowlistStore,
-        settingsProposals, scheduleProposals, scheduleNotesRequests, sessionInboxStore,
+        settingsProposals, scheduleProposals, scheduleNotesRequests, sessionInboxStore, issueTriggers,
         secretStore, serviceManagers, agentMergeClaims,
         ...(scheduleRunner ? { scheduledRuns: scheduleRunner } : {}),
         ...(containerManager ? { containerManager } : {}),

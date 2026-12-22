@@ -10,6 +10,7 @@ import { modelSelectionOf } from "../session-agent-env.js";
 import { graduateSession } from "../services/graduate-session.js";
 import { pinIssueSeededSession } from "../services/issue-seeded-session.js";
 import { markIssueStartedFromSeed } from "../issue-lifecycle.js";
+import { attachSeededIssue } from "../services/issue-sessions.js";
 import { recordSteeredMessage, persistTurnInProgress } from "./agent-listeners.js";
 import { persistCardTransition } from "../chat-card-persistence.js";
 import type { SessionRunnerInterface } from "../session-runner.js";
@@ -483,6 +484,7 @@ async function decideAndRunSend(
       );
 
       if (msg.issueRef) {
+        if (ctx.issueTriggers) attachSeededIssue(ctx.issueTriggers.links, effectiveSessionId, msg.issueRef);
         void markIssueStartedFromSeed(
           {
             credentialStore: ctx.credentialStore,

@@ -8,6 +8,7 @@ import {
   USAGE_ATTRIBUTION_MIGRATION,
   CODEX_ROLLUP_REPAIR_MIGRATION,
   INSTALL_LEVEL_USAGE_MIGRATION,
+  ISSUE_RULES_MIGRATION,
   STALE_PERMISSION_CARD_MIGRATION,
   DATA_RETENTION_MIGRATION,
   SCHEDULES_MIGRATION,
@@ -1544,6 +1545,46 @@ describe("docs/329-tiered-model-pricing — the stored at-API-rates figure (real
 
     const replayed = new DatabaseManager(file);
     expect(stored(replayed)[0].usd).toBe(99);
+    replayed.close();
+  });
+});
+
+describe("docs/350-issue-event-triggers — issue rules and attached sessions (real migration)", () => {
+  let dir: string;
+  let file: string;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "shipit-migration-"));
+    file = join(dir, "test.db");
+  });
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const TABLES = [
+    "agent_issue_comments", "issue_rule_comments", "issue_rule_proposals", "issue_rules", "issue_sessions", "issue_tracker_checks",
+  ];
+  const tables = (m: DatabaseManager) =>
+    (m.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE '%issue%'").all() as { name: string }[])
+      .map((t) => t.name).sort();
+
+  it("adds the tables and the card column to an older database, and replays over them", () => {
+    const m = new DatabaseManager(file);
+    for (const table of ["issue_rule_comments", ...TABLES.filter((t) => t !== "issue_rule_comments")]) m.db.exec(`DROP TABLE ${table}`);
+    m.db.exec("ALTER TABLE messages DROP COLUMN issue_rule_proposal");
+    m.db.pragma(`user_version = ${ISSUE_RULES_MIGRATION}`);
+    m.close();
+
+    const migrated = new DatabaseManager(file);
+    expect(tables(migrated)).toEqual(TABLES);
+    migrated.db.exec("INSERT INTO issue_rules (repo_url, trackers, accounts, created_at, updated_at) VALUES ('r', '[]', '[]', 'x', 'x')");
+    migrated.db.pragma(`user_version = ${ISSUE_RULES_MIGRATION}`);
+    migrated.close();
+
+    const replayed = new DatabaseManager(file);
+    expect(replayed.db.prepare("SELECT repo_url FROM issue_rules").all()).toEqual([{ repo_url: "r" }]);
+    expect(replayed.db.prepare("SELECT issue_rule_proposal FROM messages").all()).toEqual([]);
     replayed.close();
   });
 });

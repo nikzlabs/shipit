@@ -16,6 +16,7 @@ import type { AgentRegistry } from "../../shared/agent-registry.js";
 import type { RepoStore } from "../repo-store.js";
 import type { EgressAllowlistStore } from "../egress-allowlist-store.js";
 import type { SettingsProposalStore } from "../settings-proposal-store.js";
+import type { IssueTriggers } from "../services/issue-sessions.js";
 import type { ScheduleProposalStore } from "../schedule-proposal-store.js";
 import type { ScheduleNotesRequestStore } from "../schedule-notes-request-store.js";
 import type { SessionInboxStore } from "../session-inbox-store.js";
@@ -114,6 +115,8 @@ export interface AppCtx {
   /** So a turn carries the outcome notice of a schedule proposal (docs/324-scheduled-sessions req 9). */
   scheduleProposals?: ScheduleProposalStore;
   scheduleNotesRequests?: ScheduleNotesRequestStore;
+  /** docs/350-issue-event-triggers — the sessions attached to issues, and the rules on their comments. */
+  issueTriggers?: IssueTriggers;
   /** So a turn the user starts carries the inbox notice (docs/328-session-message-inbox). */
   sessionInboxStore?: SessionInboxStore;
   secretStore?: SecretStore;

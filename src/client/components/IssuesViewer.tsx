@@ -3,6 +3,7 @@ import {
   ArrowClockwiseIcon,
   CaretRightIcon,
   CheckCircleIcon,
+  LinkIcon,
   PlugIcon,
   SlidersHorizontalIcon,
   UserIcon,
@@ -27,10 +28,12 @@ import { labelDotColor } from "./issue-label-color.js";
 import { useSurfaceLuminance } from "../hooks/useSurfaceLuminance.js";
 import { adaptColorForSurface } from "../utils/status-color.js";
 import { ICON_SIZE } from "../design-tokens.js";
+import { linkOfIssue } from "../stores/issue-rule-store.js";
 import { isGitHubTracker } from "../../server/shared/tracker-id.js";
 import type {
   IssueLabel,
   IssuePriorityLevel,
+  IssueSessionLink,
   RepoInfo,
   TrackerId,
   TrackerInfo,
@@ -54,6 +57,7 @@ export interface IssuesViewerProps {
   info?: TrackerInfo;
   loading: boolean;
   error: string | null;
+  sessionLinks?: readonly IssueSessionLink[];
   canStart: boolean;
   repos: RepoInfo[];
   targetRepoUrl?: string;
@@ -163,6 +167,7 @@ const MOBILE_INDENT_MAX_DEPTH = 3;
 
 function IssueRow({
   row,
+  sessionLink,
   canStart,
   repos,
   targetRepoUrl,
@@ -176,6 +181,7 @@ function IssueRow({
   onStartSession,
 }: {
   row: IssueRowItem;
+  sessionLink?: IssueSessionLink | undefined;
   canStart: boolean;
   repos: RepoInfo[];
   targetRepoUrl?: string;
@@ -252,6 +258,16 @@ function IssueRow({
         {issue.description && (
           <div className="text-[11px] text-(--color-text-tertiary) line-clamp-1 mt-0.5">
             {issue.description}
+          </div>
+        )}
+        {sessionLink && (
+          <div
+            className="mt-0.5 flex min-w-0 items-center gap-1 text-[11px] text-(--color-text-tertiary)"
+            title={`Attached session: ${sessionLink.sessionTitle}`}
+            data-testid="issue-row-session"
+          >
+            <LinkIcon size={ICON_SIZE.XS} className="shrink-0" aria-hidden />
+            <span className="truncate">{sessionLink.sessionTitle}</span>
           </div>
         )}
         <IssueLabels labels={issue.labels} />
@@ -385,6 +401,7 @@ export function IssuesViewer({
   info,
   loading,
   error,
+  sessionLinks = [],
   canStart,
   repos,
   targetRepoUrl,
@@ -614,6 +631,7 @@ export function IssuesViewer({
                       <IssueRow
                         key={row.issue.id}
                         row={row}
+                        sessionLink={linkOfIssue(sessionLinks, activeInfo, row.issue)}
                         canStart={canStart}
                         repos={repos}
                         {...(targetRepoUrl ? { targetRepoUrl } : {})}

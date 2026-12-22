@@ -6,6 +6,7 @@ import { VOICE_NOTES_ORDER } from "./voice-settings.js";
 import { CONNECTED_SERVICES } from "./integrations-settings.js";
 import { DEFAULT_AGENT_COMMENT_PREFIX } from "../agent-comment-prefix.js";
 import { DEFAULT_COMPACTION_MIN_CONTEXT_TOKENS } from "../compaction-threshold.js";
+import { DEFAULT_ISSUE_CHECK_MINUTES } from "../issue-check.js";
 import type {
   AnyPayloadDeclaration,
   AnySettingDeclaration,
@@ -319,6 +320,25 @@ export const GLOBAL_SETTINGS = {
     store: { kind: "credential-store", field: "agentCommentPrefix" },
     wire: "agentCommentPrefix",
     emits: userText("The user's own words, which every agent comment already carries."),
+    propose: { kind: "yes" },
+  }),
+
+  // docs/350-issue-event-triggers req 28.
+  "integrations.issueCheckMinutes": defineSetting({
+    key: "integrations.issueCheckMinutes",
+    tab: "integrations",
+    section: "Issue rules",
+    order: 2,
+    scope: "global",
+    label: "Time between issue checks",
+    description:
+      "How often ShipIt looks for new comments on the trackers that your issue rules read. A "
+      + "comment wakes its session at the next check, so a shorter time answers sooner. It "
+      + "applies to every rule.",
+    type: numeric({ default: DEFAULT_ISSUE_CHECK_MINUTES, min: 1, max: 60, integer: true, unit: "minutes" }),
+    store: { kind: "credential-store", field: "issueCheckMinutes" },
+    wire: "issueCheckMinutes",
+    emits: plain(),
     propose: { kind: "yes" },
   }),
 

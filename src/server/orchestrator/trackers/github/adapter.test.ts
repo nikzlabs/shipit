@@ -584,6 +584,64 @@ describe("GitHubTracker writes (docs/177)", () => {
     expect(url).toContain("/repos/octocat/hello-world/issues/42/comments");
   });
 
+  it("lists the repository's new issue comments, without those on pull requests (docs/350-issue-event-triggers)", async () => {
+    const node = (id: number, page: string, issue: number) => ({
+      id,
+      body: "b",
+      html_url: `https://github.com/octocat/hello-world/${page}/${issue}#issuecomment-${id}`,
+      issue_url: `https://api.github.com/repos/octocat/hello-world/issues/${issue}`,
+      created_at: "2026-06-01T00:00:00Z",
+      updated_at: "2026-06-02T00:00:00Z",
+      user: { id: 583231, login: "OctoCat" },
+    });
+    const fetchImpl = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) =>
+      jsonResponse([node(1, "issues", 42), { ...node(2, "pull", 43), updated_at: "2026-06-03T00:00:00Z" }]),
+    );
+    const tracker = new GitHubTracker({ token: "t", repo: REPO, fetchImpl, name: "planning" });
+    const { comments, readThrough } = await tracker.listCommentsSince("2026-05-31T10:00:00.123Z");
+    expect(comments.map((c) => [c.issueId, c.identifier, c.comment.author])).toEqual([
+      ["42", "planning#42", { name: "OctoCat", id: "583231" }],
+    ]);
+    // Past the pull request comment too, or a busy repository is read from the start each time.
+    expect(readThrough).toBe("2026-06-03T00:00:00Z");
+    expect(fetchImpl.mock.calls[0][0]).toContain("/issues/comments?since=2026-05-31T10%3A00%3A00Z&sort=updated");
+  });
+
+  it("loses no comment when an edit moves an earlier one to the end between two pages", async () => {
+    const iso = (s: number) => new Date(Date.UTC(2026, 5, 1) + s * 1000).toISOString().replace(".000Z", "Z");
+    const all = Array.from({ length: 150 }, (_, i) => ({
+      id: i + 1, body: "b", created_at: iso(i), updated_at: iso(i), user: { id: 1, login: "a" },
+      html_url: `https://github.com/octocat/hello-world/issues/42#issuecomment-${i + 1}`,
+      issue_url: "https://api.github.com/repos/octocat/hello-world/issues/42",
+    }));
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+      const params = new URL(input as string).searchParams;
+      const from = Date.parse(params.get("since")!);
+      const page = Number(params.get("page"));
+      const rows = all.filter((c) => Date.parse(c.updated_at) >= from).sort((a, b) => a.updated_at.localeCompare(b.updated_at));
+      const answer = rows.slice((page - 1) * 100, page * 100).map((c) => ({ ...c }));
+      all[0].updated_at = iso(900);
+      return jsonResponse(answer);
+    });
+    const tracker = new GitHubTracker({ token: "t", repo: REPO, fetchImpl });
+    const { comments, readThrough } = await tracker.listCommentsSince(iso(0));
+    expect(new Set(comments.map((c) => c.comment.id)).size).toBe(150);
+    expect(readThrough).toBe(iso(900));
+  });
+
+  it("resolves an account to its user id, and refuses one it does not have", async () => {
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+      const url = input as string;
+      return url.endsWith("/user") ? jsonResponse({ id: 1, login: "Me" })
+      : url.endsWith("/users/alice") ? jsonResponse({ id: 2, login: "Alice" })
+      : jsonResponse({ message: "Not Found" }, 404);
+    });
+    const tracker = new GitHubTracker({ token: "t", repo: REPO, fetchImpl });
+    expect(await tracker.resolveAccount("me")).toEqual({ id: "1", name: "Me" });
+    expect(await tracker.resolveAccount("@alice")).toEqual({ id: "2", name: "Alice" });
+    await expect(tracker.resolveAccount("ghost")).rejects.toThrow(/no account "ghost"/);
+  });
+
   it("throws listComments when unconfigured", async () => {
     await expect(new GitHubTracker({ token: null, repo: null }).listComments("42")).rejects.toThrow(
       /not configured/,

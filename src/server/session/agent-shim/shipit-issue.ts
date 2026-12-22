@@ -17,6 +17,7 @@ import {
   success,
   type ShimIO,
 } from "./shim-common.js";
+import { attachNote } from "./shipit-issue-rule.js";
 import { REJECTED_HELP, formatError, type RunDeps } from "./shipit.js";
 
 interface ResolvedTarget {
@@ -29,7 +30,7 @@ interface ResolvedIssueTarget extends ResolvedTarget {
   identifier: string;
 }
 
-async function loadDestinations(deps: RunDeps): Promise<TrackerDestination[]> {
+export async function loadDestinations(deps: RunDeps): Promise<TrackerDestination[]> {
   const res = await deps.call("GET", "/agent-ops/issue/trackers", undefined, deps.env);
   if (res.status < 200 || res.status >= 300) {
     fail(deps.io, formatError(res, "Failed to read this repository's tracker declarations"), 1);
@@ -40,7 +41,7 @@ async function loadDestinations(deps: RunDeps): Promise<TrackerDestination[]> {
   return (res.body.destinations as TrackerDestination[] | undefined) ?? [];
 }
 
-function resolveIssuePointer(
+export function resolveIssuePointer(
   io: ShimIO,
   verb: string,
   pointer: string | undefined,
@@ -627,7 +628,7 @@ function reportWrite(res: { status: number; body: Record<string, unknown> }, dep
   if (incomplete) {
     deps.io.stderr(
       `shipit issue: the write above was made, but not all of it. ${incomplete}\n` +
-        "Do not repeat the whole command; retry only the missing part with `shipit issue edit`.\n",
+        "Do not repeat the whole command; retry only the missing part, with `shipit issue edit` or, for the session, `shipit issue attach`.\n",
     );
   }
   deps.io.exit(incomplete ? 1 : 0);
@@ -721,7 +722,7 @@ export async function handleIssueCreate(args: string[], deps: RunDeps): Promise<
       "--parent": "parent",
     },
     arrays: { "--label": "label", "-l": "label", ...RELATION_FLAGS },
-    booleans: { "--json": "json", "--create-missing-labels": "createMissingLabels" },
+    booleans: { "--json": "json", "--create-missing-labels": "createMissingLabels", "--attach": "attach" },
   });
   if (parsed.unsupported.length > 0) {
     fail(deps.io, `Unsupported flag for shipit issue create: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
@@ -747,6 +748,18 @@ export async function handleIssueCreate(args: string[], deps: RunDeps): Promise<
   const res = await deps.call("POST", "/agent-ops/issue/create", payload, deps.env);
   if (res.status < 200 || res.status >= 300) {
     fail(deps.io, formatError(res, "Failed to create issue"), 1);
+  }
+  if (parsed.booleans.has("attach")) {
+    const created = resolveIssuePointer(deps.io, "create", asString(res.body.url) || asString(res.body.identifier), undefined, destinations);
+    const attached = await deps.call("POST", "/agent-ops/issue/attach", { tracker, id: created.id }, deps.env);
+    if (attached.status < 200 || attached.status >= 300) {
+      // Beside a relation that also failed, not instead of it.
+      res.body.incomplete = [asString(res.body.incomplete), `This session is not attached to the issue: ${formatError(attached, "Failed to attach the issue")}`]
+        .filter(Boolean).join(" ");
+    } else {
+      res.body.attached = true;
+      res.body.summary = `${asString(res.body.summary)}, and attached this session to it${attachNote(attached.body)}`;
+    }
   }
   reportWrite(res, deps, parsed.booleans.has("json"));
 }

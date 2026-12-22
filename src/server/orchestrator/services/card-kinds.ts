@@ -1,8 +1,10 @@
 import type { DecisionCardField } from "../chat-history.js";
+import type { IssueRuleProposalStore } from "../issue-rule-proposal-store.js";
 import type { ScheduleProposalStore } from "../schedule-proposal-store.js";
 import type { ScheduleNotesRequestStore } from "../schedule-notes-request-store.js";
 import type { SettingsProposalStore } from "../settings-proposal-store.js";
 import type { CardOutcomeNotice } from "./card-outcome-notice.js";
+import { prepareIssueRuleOutcomeNotice } from "./issue-rule-outcome-notice.js";
 import { prepareScheduleOutcomeNotice } from "./schedule-outcome-notice.js";
 import { prepareScheduleNotesOutcomeNotice } from "./schedule-notes-outcome-notice.js";
 import {
@@ -23,6 +25,7 @@ export interface CardKindStores {
   settingsProposals?: SettingsProposalStore | undefined;
   scheduleProposals?: ScheduleProposalStore | undefined;
   scheduleNotesRequests?: ScheduleNotesRequestStore | undefined;
+  issueRuleProposals?: IssueRuleProposalStore | undefined;
 }
 
 const OUTCOME_NOTICES: Readonly<
@@ -42,6 +45,10 @@ const OUTCOME_NOTICES: Readonly<
   scheduleNotesAccess: (stores, sessionId) =>
     stores.scheduleNotesRequests
       ? prepareScheduleNotesOutcomeNotice({ requests: stores.scheduleNotesRequests }, sessionId)
+      : null,
+  issueRuleProposal: (stores, sessionId) =>
+    stores.issueRuleProposals
+      ? prepareIssueRuleOutcomeNotice({ proposals: stores.issueRuleProposals }, sessionId)
       : null,
 };
 

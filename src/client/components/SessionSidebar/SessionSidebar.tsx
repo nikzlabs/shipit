@@ -11,6 +11,7 @@ import { useSessionStore } from "../../stores/session-store.js";
 import { useRepoStore } from "../../stores/repo-store.js";
 import { useUiStore } from "../../stores/ui-store.js";
 import { useSettingsStore } from "../../stores/settings-store.js";
+import { openIssueRuleSettings, useIssueRuleStore } from "../../stores/issue-rule-store.js";
 import { openScheduleSettings, scheduleNeedsYou, useScheduleStore } from "../../stores/schedule-store.js";
 import { useMediaQuery } from "../../hooks/useMediaQuery.js";
 import { useAttentionSessions } from "../../hooks/useAttentionSessions.js";
@@ -121,6 +122,8 @@ export function SessionSidebar({
   const hasScheduledRuns = useMemo(() => sessions.some((s) => s.scheduleId), [sessions]);
   const schedules = useScheduleStore((s) => s.schedules);
   const failedSchedules = useMemo(() => schedules.filter(scheduleNeedsYou), [schedules]);
+  const issueRules = useIssueRuleStore((s) => s.rules);
+  const failedRuleCount = useMemo(() => issueRules.filter((r) => r.needsUserReason).length, [issueRules]);
   const hasScheduledView = hasScheduledRuns || schedules.length > 0;
   const repoGroups = useMemo(
     () => computeRepoGroups(visibleRepos, regularSessions, isDone),
@@ -156,6 +159,11 @@ export function SessionSidebar({
 
   const handleOpenSchedule = useCallback((scheduleId: string) => {
     openScheduleSettings(scheduleId);
+    if (mobile) onClose?.();
+  }, [mobile, onClose]);
+
+  const handleOpenIssueRules = useCallback(() => {
+    openIssueRuleSettings();
     if (mobile) onClose?.();
   }, [mobile, onClose]);
 
@@ -509,7 +517,7 @@ export function SessionSidebar({
             slot is free and the switch is simply first (req 15). */}
         <AttentionViewToggle
           active={attentionView}
-          count={attentionIds.size + failedSchedules.length}
+          count={attentionIds.size + failedSchedules.length + failedRuleCount}
           onToggle={toggleSidebarView}
         />
         {hasScheduledView && (
@@ -555,6 +563,8 @@ export function SessionSidebar({
             attentionIds={attentionIds}
             schedules={schedules}
             onOpenSchedule={handleOpenSchedule}
+            issueRules={issueRules}
+            onOpenIssueRules={handleOpenIssueRules}
             currentSessionId={currentSessionId}
             onResume={onResume}
             onSelectCurrent={handleSelectCurrent}

@@ -146,6 +146,16 @@ const EVERY_OPTIONAL_FIELD_MESSAGE: PersistedMessage = {
     outcomeDetail: "Applies to sessions started from now on.",
     effect: { state: "restart-dependent", detail: "Running containers are unchanged." },
   },
+  issueRuleProposal: {
+    cardId: "irp-1",
+    kind: "update",
+    repoUrl: "https://github.com/o/r",
+    values: [{ label: "Comments by", before: "me (GitHub)", after: "me (GitHub), alice (GitHub)" }],
+    phase: "refused",
+    createdAt: "2026-12-22T00:00:00.000Z",
+    resolvedAt: "2026-12-22T00:01:00.000Z",
+    outcome: "The repository is no longer added to ShipIt.",
+  },
   scheduleProposal: {
     cardId: "sch-1",
     kind: "update",

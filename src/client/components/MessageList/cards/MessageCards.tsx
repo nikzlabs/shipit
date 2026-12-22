@@ -22,6 +22,7 @@ import { SessionRenamedCard } from "../../SessionRenamedCard.js";
 import { SessionSettingsChangeCard } from "../../SessionSettingsChangeCard.js";
 import { SshHostKeyCard } from "../../SshHostKeyCard.js";
 import { SettingsProposalCard } from "../../SettingsProposalCard.js";
+import { IssueRuleProposalCard, type IssueRuleProposalAction } from "../../IssueRuleProposalCard.js";
 import { ScheduleProposalCard, type ScheduleProposalAction } from "../../ScheduleProposalCard.js";
 import { ScheduleNotesAccessCard, type ScheduleNotesAccessAction } from "../../ScheduleNotesAccessCard.js";
 import { BranchSyncedCard } from "../../BranchSyncedCard.js";
@@ -59,6 +60,7 @@ export interface MessageCardCallbacks {
   /** docs/299-agent-settings-access req 4 — the click that moves a setting. */
   onSettingsProposalDecision?: (cardId: string, action: "apply" | "dismiss") => void;
   onScheduleProposalDecision?: (cardId: string, action: ScheduleProposalAction, timeZone?: string) => Promise<void>;
+  onIssueRuleProposalDecision?: (cardId: string, action: IssueRuleProposalAction) => Promise<void>;
   onScheduleNotesAccessDecision?: (cardId: string, action: ScheduleNotesAccessAction) => Promise<void>;
 
   onStartRepoSession?: (cardId: string, options?: { trust: true }) => Promise<void>;
@@ -387,6 +389,19 @@ export function renderMessageCard(msg: ChatMessage, cb: MessageCardCallbacks): R
           <ScheduleProposalCard
             card={msg.scheduleProposal}
             {...(cb.onScheduleProposalDecision ? { onDecide: cb.onScheduleProposalDecision } : {})}
+          />
+        </div>
+      </div>
+    );
+  }
+
+  if (msg.issueRuleProposal) {
+    return (
+      <div className="flex justify-start">
+        <div className="max-w-2xl w-full">
+          <IssueRuleProposalCard
+            card={msg.issueRuleProposal}
+            {...(cb.onIssueRuleProposalDecision ? { onDecide: cb.onIssueRuleProposalDecision } : {})}
           />
         </div>
       </div>

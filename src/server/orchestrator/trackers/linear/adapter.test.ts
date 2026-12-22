@@ -591,6 +591,72 @@ describe("LinearTracker writes (docs/177)", () => {
     ]);
   });
 
+  it("lists the team's new comments with the author's id (docs/350-issue-event-triggers)", async () => {
+    let asked: Record<string, unknown> = {};
+    const fetchImpl = routerFetch([
+      {
+        match: "RecentComments",
+        data: (variables: Record<string, unknown>) => {
+          asked = variables;
+          return {
+            comments: {
+              nodes: [
+                { id: "c1", body: "Yes", createdAt: "2026-06-01T00:00:00.000Z", user: { id: "u1", displayName: "Nik" }, issue: { identifier: "SHI-4" } },
+                { id: "c2", body: "On a project", createdAt: "2026-06-01T00:00:00.000Z", user: { id: "u1", displayName: "Nik" }, issue: null },
+              ],
+            },
+          };
+        },
+      },
+    ]);
+    const tracker = new LinearTracker({ token: "t", teamKey: "shi", name: "roadmap", fetchImpl });
+    expect(await tracker.listCommentsSince("2026-05-31T00:00:00.000Z")).toEqual({
+      comments: [{
+        issueId: "SHI-4",
+        identifier: "roadmap#SHI-4",
+        comment: { id: "c1", body: "Yes", createdAt: "2026-06-01T00:00:00.000Z", author: { name: "Nik", id: "u1" } },
+      }],
+      readThrough: "2026-06-01T00:00:00.000Z",
+    });
+    expect(asked.filter).toEqual({
+      createdAt: { gte: "2026-05-31T00:00:00.000Z" },
+      issue: { team: { key: { eq: "SHI" } } },
+    });
+  });
+
+  it("reads on past the page ceiling, so a long downtime loses no comment (docs/350-issue-event-triggers req 17)", async () => {
+    const start = Date.parse("2026-06-01T00:00:00.000Z");
+    const total = 10_150;
+    const all = Array.from({ length: total }, (_, i) => ({
+      id: `c${total - i}`, body: "x", createdAt: new Date(start + (total - i) * 1000).toISOString(),
+      user: { id: "u1", displayName: "Nik" }, issue: { identifier: "SHI-4" },
+    }));
+    const fetchImpl = routerFetch([{
+      match: "RecentComments",
+      data: ({ filter, after }: { filter: { createdAt: { lte?: string } }; after: string | null }) => {
+        const { lte } = filter.createdAt;
+        const matching = lte ? all.filter((c) => c.createdAt <= lte) : all;
+        const from = Number(after ?? 0);
+        const hasNextPage = from + 100 < matching.length;
+        return { comments: { nodes: matching.slice(from, from + 100), pageInfo: { hasNextPage, endCursor: hasNextPage ? String(from + 100) : null } } };
+      },
+    }]);
+    const read = await new LinearTracker({ token: "t", teamKey: "SHI", fetchImpl }).listCommentsSince("2026-05-31T00:00:00.000Z");
+    expect(new Set(read.comments.map((c) => c.comment.id)).size).toBe(total);
+    expect(read.readThrough).toBe(all[0].createdAt);
+  });
+
+  it("resolves an account to its user id", async () => {
+    const fetchImpl = routerFetch([
+      { match: "ViewerAccount", data: { viewer: { id: "u1", displayName: "Nik" } } },
+      { match: "query Users", data: { users: { nodes: [{ id: "u2", name: "Ann Lee", displayName: "ann", email: "ann@x.y" }] } } },
+    ]);
+    const tracker = new LinearTracker({ token: "t", teamKey: "SHI", fetchImpl });
+    expect(await tracker.resolveAccount("me")).toEqual({ id: "u1", name: "Nik" });
+    expect(await tracker.resolveAccount("Ann Lee")).toEqual({ id: "u2", name: "ann" });
+    await expect(tracker.resolveAccount("bob")).rejects.toThrow(/No Linear user matches "bob"/);
+  });
+
   it("throws listComments when no token is configured", async () => {
     await expect(new LinearTracker({ token: null, teamKey: "SHI" }).listComments("SHI-1")).rejects.toThrow(
       /not configured/,

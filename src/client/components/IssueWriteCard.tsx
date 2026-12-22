@@ -4,6 +4,8 @@ import {
   ChatCircleIcon,
   CheckCircleIcon,
   FlagIcon,
+  LinkBreakIcon,
+  LinkIcon,
   PencilSimpleIcon,
   PlusCircleIcon,
   TagIcon,
@@ -37,6 +39,8 @@ const VERB_LABEL: Record<IssueWriteVerb, string> = {
   create: "Created",
   label: "Created label",
   "label-edit": "Edited label",
+  attach: "Attached this session to",
+  detach: "Detached this session from",
 };
 
 function VerbIcon({ verb }: { verb: IssueWriteVerb }) {
@@ -58,6 +62,10 @@ function VerbIcon({ verb }: { verb: IssueWriteVerb }) {
       return <TagIcon size={size} weight="fill" />;
     case "label-edit":
       return <TagIcon size={size} />;
+    case "attach":
+      return <LinkIcon size={size} />;
+    case "detach":
+      return <LinkBreakIcon size={size} />;
   }
 }
 

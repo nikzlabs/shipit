@@ -29,6 +29,7 @@ import type { AgentId, IssueRef } from "../shared/types.js";
 import type { BillingMode } from "../shared/catalogue/index.js";
 import { getErrorMessage } from "./validation.js";
 import { markIssueStartedFromSeed } from "./issue-lifecycle.js";
+import { attachSeededIssue } from "./services/issue-sessions.js";
 import { toListRow } from "./sessions.js";
 import { dismissNonTurnFailure } from "./services/non-turn-work.js";
 
@@ -585,6 +586,7 @@ export async function registerSessionCrudRoutes(
             chatHistoryManager: deps.chatHistoryManager,
             runnerRegistry: deps.runnerRegistry,
           };
+          if (deps.issueTriggers) attachSeededIssue(deps.issueTriggers.links, result.sessionId, issueRef);
           void markIssueStartedFromSeed(lifecycleDeps, result.sessionId, issueRef).catch(
             (err: unknown) => {
               console.warn("[api-routes-session] seed 'started' failed:", err);

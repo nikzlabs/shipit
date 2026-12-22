@@ -1254,6 +1254,75 @@ const MIGRATIONS: Migration[] = [
   (db) => {
     addSessionColumnIfMissing(db, "agent_code_mode", "INTEGER");
   },
+  // docs/350-issue-event-triggers — the session attached to each issue, the rules on issue
+  // comments with their proposal card, and what each rule has seen.
+  (db) => {
+    const columns = db.prepare("PRAGMA table_info(messages)").all() as { name: string }[];
+    if (!columns.some((c) => c.name === "issue_rule_proposal")) {
+      db.exec("ALTER TABLE messages ADD COLUMN issue_rule_proposal TEXT");
+    }
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS issue_sessions (
+        tracker_key TEXT NOT NULL,
+        issue_id    TEXT NOT NULL,
+        session_id  TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        identifier  TEXT NOT NULL,
+        title       TEXT NOT NULL,
+        attached_at TEXT NOT NULL,
+        PRIMARY KEY (tracker_key, issue_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_issue_sessions_session ON issue_sessions(session_id);
+      CREATE TABLE IF NOT EXISTS issue_rules (
+        repo_url   TEXT PRIMARY KEY,
+        trackers   TEXT NOT NULL,
+        accounts   TEXT NOT NULL,
+        enabled    INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS issue_rule_proposals (
+        card_id         TEXT PRIMARY KEY,
+        session_id      TEXT NOT NULL,
+        repo_url        TEXT NOT NULL,
+        base_updated_at TEXT,
+        proposal        TEXT NOT NULL,
+        phase           TEXT NOT NULL,
+        created_at      TEXT NOT NULL,
+        resolved_at     TEXT,
+        agent_notified  INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX IF NOT EXISTS idx_issue_rule_proposals_session ON issue_rule_proposals(session_id);
+      CREATE TABLE IF NOT EXISTS issue_rule_comments (
+        repo_url    TEXT NOT NULL REFERENCES issue_rules(repo_url) ON DELETE CASCADE,
+        tracker_key TEXT NOT NULL,
+        comment_id  TEXT NOT NULL,
+        issue_id    TEXT NOT NULL,
+        identifier  TEXT NOT NULL,
+        author      TEXT NOT NULL,
+        author_id   TEXT NOT NULL,
+        body        TEXT,
+        created_at  TEXT NOT NULL,
+        seen_at     TEXT NOT NULL,
+        state       TEXT NOT NULL,
+        session_id  TEXT,
+        handled_at  TEXT,
+        PRIMARY KEY (repo_url, tracker_key, comment_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_issue_rule_comments_state ON issue_rule_comments(state, tracker_key);
+      CREATE TABLE IF NOT EXISTS issue_tracker_checks (
+        tracker_key TEXT PRIMARY KEY,
+        cursor      TEXT,
+        checked_at  TEXT NOT NULL,
+        failures    INTEGER NOT NULL DEFAULT 0,
+        error       TEXT
+      );
+      CREATE TABLE IF NOT EXISTS agent_issue_comments (
+        tracker_key TEXT NOT NULL,
+        comment_id  TEXT NOT NULL,
+        PRIMARY KEY (tracker_key, comment_id)
+      );
+    `);
+  },
 ];
 
 /** Guard tests that rewind user_version and replay later migrations. */
@@ -1289,6 +1358,8 @@ export const SCHEDULE_RUN_TIME_ZONE_MIGRATION = 110;
 export const SELF_MERGE_WATCH_MIGRATION = 111;
 
 export const AT_API_RATES_MIGRATION = 114;
+
+export const ISSUE_RULES_MIGRATION = 123;
 
 export class DatabaseManager {
   readonly db: DatabaseInstance;
@@ -1338,6 +1409,10 @@ export class DatabaseManager {
       this.db.prepare("DELETE FROM agent_merge_claims").run();
       this.db.prepare("DELETE FROM schedule_runs").run();
       this.db.prepare("DELETE FROM schedules").run();
+      this.db.prepare("DELETE FROM issue_rules").run();
+      this.db.prepare("DELETE FROM issue_rule_proposals").run();
+      this.db.prepare("DELETE FROM issue_tracker_checks").run();
+      this.db.prepare("DELETE FROM agent_issue_comments").run();
     })();
   }
 

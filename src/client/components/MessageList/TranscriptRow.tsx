@@ -179,6 +179,7 @@ function TranscriptRowInner({
     onEgressDecision: handlers.onEgressDecision,
     onSettingsProposalDecision: handlers.onSettingsProposalDecision,
     onScheduleProposalDecision: handlers.onScheduleProposalDecision,
+    onIssueRuleProposalDecision: handlers.onIssueRuleProposalDecision,
     onScheduleNotesAccessDecision: handlers.onScheduleNotesAccessDecision,
     onResolvePermission: handlers.onResolvePermission,
     onUndoIssueWrite: handlers.onUndoIssueWrite,

@@ -405,6 +405,23 @@ export function registerAgentOpsRoutes(
     async (request, reply) => relay("POST", "/issue/assign", request.body ?? {}, reply),
   );
 
+  app.post<{ Body: { tracker?: string; id?: string; takeOver?: boolean } }>(
+    "/agent-ops/issue/attach",
+    async (request, reply) => relay("POST", "/issue/attach", request.body ?? {}, reply),
+  );
+
+  app.post<{ Body: { tracker?: string; id?: string } }>(
+    "/agent-ops/issue/detach",
+    async (request, reply) => relay("POST", "/issue/detach", request.body ?? {}, reply),
+  );
+
+  app.get("/agent-ops/issue/rule", async (_request, reply) => relay("GET", "/issue/rule", undefined, reply));
+
+  app.post<{ Body: { trackers?: string[]; accounts?: string[]; enabled?: boolean } }>(
+    "/agent-ops/issue/rule/propose",
+    async (request, reply) => relay("POST", "/issue/rule/propose", request.body ?? {}, reply),
+  );
+
   app.get(
     "/agent-ops/source/status",
     async (_request, reply) => relay("GET", "/source/status", undefined, reply),

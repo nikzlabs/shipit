@@ -19,7 +19,8 @@ shouldn't be interrupted by rebase, fix ci, and any other automatic turns".
    exceptions: an idle compaction ([docs/333](../333-idle-compaction/requirements.md)
    req 12) runs while the agent waits, and does not count as the user's
    response; and the short turn that tells the agent about messages from other
-   sessions ([docs/328](../328-session-message-inbox/requirements.md) req 3)
+   sessions ([docs/328](../328-session-message-inbox/requirements.md) req 3), or about a
+   comment on an issue ([docs/350](../350-issue-event-triggers/requirements.md) req 15),
    runs while the agent waits, does not count as the user's response, and keeps
    the other automatic turns held.
 3. The user responds by starting any turn in the session: an answer on the card,
@@ -59,6 +60,9 @@ None.
   is useless, because the prompt cache is cold by then. The user chose to let
   it run as an exception. Recorded in req 2; docs/333-idle-compaction req 12
   carries it.
+- 2026-12-22 — A comment on an issue the session is attached to passes the hold as a
+  message from another session does. The user accepted this for
+  docs/350-issue-event-triggers req 15. Recorded in req 2.
 - 2026-11-02 — While a question waits, should messages from other sessions
   (a child's report, a parent's message, a child PR notice) wait for the
   user's reply, or reach the agent? The user saw that child messages no longer
