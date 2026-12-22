@@ -3,7 +3,10 @@ import vm from "node:vm";
 import { createHash } from "node:crypto";
 import { AGENT_INTERFACE_SDK_MARKER } from "../shared/agent-interface-sdk/bootstrap.js";
 import { EMBED_RESOLVER_MARKER, buildEmbedResolverScript } from "../shared/preview-embed/bootstrap.js";
-import { allowPreviewBootstrapInCsp, buildUpstreamHeaders, injectPreviewBootstrap, withOriginIsolation } from "./preview-proxy.js";
+import {
+  allowPreviewBootstrapInCsp, buildUpstreamHeaders, injectPreviewBootstrap, mayCarryRelayPassword, withOriginIsolation,
+} from "./preview-proxy.js";
+import { WEBRTC_RELAY_MARKER, WEBRTC_RELAY_SOURCE } from "../shared/preview-webrtc/bootstrap.js";
 
 describe("buildUpstreamHeaders", () => {
   it("rewrites Host to loopback for the upstream", () => {
@@ -805,6 +808,46 @@ describe("injected preview script — home navigation", () => {
       oldURL: "https://preview.localhost:3001/#/orders",
       newURL: ROOT,
     }]);
+  });
+});
+
+describe("the relay in a preview page", () => {
+  const relay = { port: 4125, hosts: [], username: "s", credential: "secret" };
+  const id = "11111111-1111-4111-8111-111111111111";
+  const policy = { extraOrigins: [{ host: "shipit.example.com", protocol: "https:" }] } as unknown as
+    Parameters<typeof mayCarryRelayPassword>[1];
+
+  it("is added only when it is given, and once", () => {
+    const page = "<html><head></head></html>";
+    expect(injectPreviewBootstrap(page, {})).not.toContain(WEBRTC_RELAY_MARKER);
+    const once = injectPreviewBootstrap(page, {}, relay);
+    expect(once).toContain(`${WEBRTC_RELAY_MARKER}="`);
+    expect(injectPreviewBootstrap(once, {}, relay).split(`${WEBRTC_RELAY_MARKER}="`)).toHaveLength(2);
+  });
+
+  it("may run under the page's own content security policy", () => {
+    const hash = createHash("sha256").update(WEBRTC_RELAY_SOURCE).digest("base64");
+    expect(allowPreviewBootstrapInCsp("script-src 'self'")).toContain(`'sha256-${hash}'`);
+  });
+
+  it.each(["localhost:4123", "100-64-0-7.sslip.io:4123", "machine.tail1234.ts.net", "shipit.example.com"])(
+    "is given to a page under ShipIt's own name %s", (name) => {
+      expect(mayCarryRelayPassword({ host: `${id}--3000.${name}` }, policy)).toBe(true);
+    },
+  );
+
+  // The proxy answers to any name, so a website could point one of its own at ShipIt.
+  it.each(["evil.example", "evil.example:4123", "shipit.example.com.evil.example", "evil.localhost.example"])(
+    "is not given to a page under another website's name %s", (name) => {
+      expect(mayCarryRelayPassword({ host: `${id}--3000.${name}` }, policy)).toBe(false);
+    },
+  );
+
+  it("is not given to a cross-origin read, or to a request that names no host", () => {
+    const host = `${id}--3000.localhost:4123`;
+    expect(mayCarryRelayPassword({ host, origin: "https://evil.example" }, policy)).toBe(false);
+    expect(mayCarryRelayPassword({ host, origin: "null" }, policy)).toBe(false);
+    expect(mayCarryRelayPassword({}, policy)).toBe(false);
   });
 });
 

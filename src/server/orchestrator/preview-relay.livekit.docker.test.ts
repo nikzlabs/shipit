@@ -67,8 +67,6 @@ const APP = (tokens: string[]): string => `<!doctype html><html><head><script sr
       const video = track.attach();
       video.muted = true;
       document.body.append(video);
-      const count = () => { result.frames++; video.requestVideoFrameCallback(count); };
-      video.requestVideoFrameCallback(count);
     });
     await receiver.connect(url, ${JSON.stringify(tokens[0])});
     await sender.connect(url, ${JSON.stringify(tokens[1])});
@@ -83,6 +81,7 @@ const APP = (tokens: string[]): string => `<!doctype html><html><head><script sr
       for (const pc of connections) {
         const stats = await pc.getStats();
         for (const pair of stats.values()) {
+          if (pair.type === "inbound-rtp" && pair.kind === "video") result.frames = pair.framesDecoded;
           if (pair.type !== "candidate-pair" || !pair.nominated || pair.state !== "succeeded") continue;
           const local = stats.get(pair.localCandidateId);
           used.add(local.candidateType + "/" + local.relayProtocol);
@@ -95,8 +94,9 @@ const APP = (tokens: string[]): string => `<!doctype html><html><head><script sr
 
 describe.skipIf(!IMAGE || !PEER || !MODULES || !LIVEKIT)("LiveKit in a preview", () => {
   const hostAddress = Object.values(os.networkInterfaces()).flat()
-    .find((a) => a && a.family === "IPv4" && !a.internal && !a.address.startsWith("172."))?.address ?? "";
+    .find((a) => a?.family === "IPv4" && !a.internal && !a.address.startsWith("172."))?.address ?? "";
   let marked = true;
+  let ready = false;
   let relay: PreviewRelay;
   let browser: Browser;
   let app: http.Server;
@@ -140,7 +140,7 @@ describe.skipIf(!IMAGE || !PEER || !MODULES || !LIVEKIT)("LiveKit in a preview",
 
     const services = {
       webrtcServices: () => (marked ? ["livekit"] : []),
-      noteForService: () => undefined,
+      noteForService: (_name: string, text: string) => { ready = text.includes("is ready"); },
       getServices: () => [],
       resolvePreviewTarget: (port: number) => (port === 7880
         ? { containerIp: forwarder, port }
@@ -161,9 +161,7 @@ describe.skipIf(!IMAGE || !PEER || !MODULES || !LIVEKIT)("LiveKit in a preview",
     } as unknown as Parameters<typeof registerPreviewProxy>[1]);
     await shipit.listen({ port: 0, host: "0.0.0.0" });
     shipitPort = (shipit.server.address() as AddressInfo).port;
-    await vi.waitFor(async () => {
-      expect(await docker("ps", "--filter", `name=shipit-preview-relay-${STACK}`, "--format", "{{.Status}}")).toMatch(/^Up/);
-    }, { timeout: 60_000 });
+    await vi.waitFor(() => { expect(ready).toBe(true); }, { timeout: 60_000 });
 
     const { chromium } = createRequire(path.join(MODULES!, "x.js"))("playwright-core") as {
       chromium: { launch(options: object): Promise<Browser> };
@@ -183,7 +181,8 @@ describe.skipIf(!IMAGE || !PEER || !MODULES || !LIVEKIT)("LiveKit in a preview",
   const open = async (host: string): Promise<{ page: Page; read: () => Promise<Result> }> => {
     const page = await browser.newPage();
     page.on("console", (message) => console.log(`[page] ${message.text()}`));
-    await page.goto(`http://${SESSION}--3000.${host}:${shipitPort}/`);
+    // Chrome ends a load when the machine gets a network interface, as it does for a new container.
+    await vi.waitFor(async () => page.goto(`http://${SESSION}--3000.${host}:${shipitPort}/`), { timeout: 20_000, interval: 1_000 });
     return { page, read: () => page.evaluate<Result>("window.result") };
   };
 

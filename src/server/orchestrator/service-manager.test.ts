@@ -2664,6 +2664,21 @@ describe("ServiceManager install-running retry gate", () => {
     });
   }
 
+  it("names the marked WebRTC services, and puts a note into a service's log", async () => {
+    const dir = setup();
+    writeCompose(dir, "services:\n  web:\n    image: node:20\n    ports: ['5173:5173']\n    x-shipit-webrtc: true\n  db:\n    image: postgres:16\n");
+    const { mgr, setPsResponse } = makeManager(dir);
+    setPsResponse(runningPs());
+    await mgr.start();
+
+    expect(mgr.webrtcServices()).toEqual(["web"]);
+    mgr.noteForService("web", "Live video works.");
+    mgr.noteForService("unknown", "nothing");
+    expect(mgr.getLogBuffer("web")).toContain("[shipit] Live video works.\n");
+
+    await mgr.stop();
+  });
+
   it("retries while install is running instead of marking error", async () => {
     const dir = setup();
     writeCompose(dir, "services:\n  web:\n    image: node:20\n    ports: ['5173:5173']\n    x-shipit-depends-on-install: false\n");

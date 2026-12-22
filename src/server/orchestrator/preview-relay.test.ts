@@ -1,0 +1,412 @@
+import { Duplex, PassThrough } from "node:stream";
+import type Docker from "dockerode";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { clearUntrustedContainerNetworks, isUntrustedContainerIp } from "./api-container-guard.js";
+import { composeProjectName } from "./compose-stack-reaper.js";
+import { PreviewRelay, previewRelayPort, publishedAddresses, type PreviewRelayDeps } from "./preview-relay.js";
+import { withoutPreviewRelay } from "./preview-relay-hooks.js";
+
+const A = "aaaaaaaa-0000-4000-8000-000000000001";
+const B = "bbbbbbbb-0000-4000-8000-000000000002";
+const RELAY = "shipit-preview-relay-test";
+
+function notFound(): Error {
+  return Object.assign(new Error("no such object"), { statusCode: 404 });
+}
+
+interface FakeNetwork { id: string; internal: boolean; noHostAddress: boolean; prefix: string; next: number; members: Map<string, string> }
+
+/** The parts of Docker the relay uses, and the order it uses them in. */
+class FakeDocker {
+  readonly log: string[] = [];
+  readonly networks = new Map<string, FakeNetwork>();
+  services: { id: string; session: string; service: string }[] = [];
+  relayRunning = false;
+  relayStream: Duplex | undefined;
+  relayOptions: Docker.ContainerCreateOptions | undefined;
+  firewallExit = 0;
+  startError: Error | undefined;
+  ports: unknown = { "4123/tcp": [{ HostIp: "127.0.0.1", HostPort: "4123" }] };
+  private count = 0;
+
+  addNetwork(name: string, prefix: string, overrides: Partial<FakeNetwork> = {}): FakeNetwork {
+    const network = { id: `net-${++this.count}`, internal: true, noHostAddress: true, prefix, next: 1, members: new Map(), ...overrides };
+    this.networks.set(name, network);
+    return network;
+  }
+
+  join(name: string, id: string): void {
+    const network = this.find(name)!;
+    network.members.set(id, `${network.prefix}.${++network.next}`);
+  }
+
+  addService(session: string, service: string): string {
+    const id = `c-${service}-${++this.count}`;
+    this.services.push({ id, session, service });
+    this.join(`shipit-session-${session}`, id);
+    return this.find(`shipit-session-${session}`)!.members.get(id)!;
+  }
+
+  removeService(session: string, service: string): void {
+    for (const s of this.services.filter((x) => x.session === session && x.service === service)) {
+      this.find(`shipit-session-${session}`)?.members.delete(s.id);
+    }
+    this.services = this.services.filter((s) => s.session !== session || s.service !== service);
+  }
+
+  private find(ref: string): FakeNetwork | undefined {
+    return this.networks.get(ref) ?? [...this.networks.values()].find((n) => n.id === ref);
+  }
+
+  private nameOf(ref: string): string {
+    return [...this.networks].find(([name, n]) => name === ref || n.id === ref)?.[0] ?? ref;
+  }
+
+  readonly client = {
+    modem: {
+      dial: (_options: unknown, done: (err: Error | null, stream: Duplex) => void) => {
+        this.relayStream = new Duplex({
+          read: () => undefined,
+          write: (chunk: Buffer, _encoding, next) => {
+            const { rev, sessions } = JSON.parse(chunk.toString()) as { rev: number; sessions: { id: string; servers: string[] }[] };
+            this.log.push(`list ${sessions.map((s) => `${s.id[0]}:${s.servers.join(",")}`).join(" ") || "-"}`);
+            this.relayStream!.push(`applied ${rev}\n`);
+            next();
+          },
+        });
+        done(null, this.relayStream);
+      },
+      demuxStream: (stream: Duplex, out: PassThrough) => { stream.on("data", (chunk: Buffer) => out.write(chunk)); },
+    },
+    listContainers: async ({ filters }: { filters: { label: string[] } }) => this.services
+      .filter((s) => filters.label.includes(`shipit-parent-session=${s.session}`)
+        && filters.label.includes(`com.docker.compose.project=${composeProjectName(s.session)}`))
+      .map((s) => ({ Id: s.id, Labels: { "shipit-service-name": s.service } })),
+    createNetwork: async ({ Name }: { Name: string }) => {
+      this.log.push("create network");
+      this.addNetwork(Name, "10.9.9", { internal: false });
+    },
+    getNetwork: (ref: string) => ({
+      inspect: async () => {
+        const network = this.find(ref);
+        if (!network) throw notFound();
+        return {
+          Id: network.id, Internal: network.internal, EnableIPv6: false,
+          Options: network.noHostAddress ? { "com.docker.network.bridge.inhibit_ipv4": "true" } : {},
+          IPAM: { Config: [{ Subnet: `${network.prefix}.0/24` }] },
+          Containers: Object.fromEntries([...network.members].map(([id, ip]) => [id, { IPv4Address: `${ip}/24` }])),
+        };
+      },
+      connect: async ({ Container }: { Container: string }) => {
+        if (!this.find(ref)) throw notFound();
+        this.log.push(`join ${this.nameOf(ref).replace("shipit-session-", "")[0]}`);
+        this.join(ref, Container);
+      },
+      disconnect: async ({ Container }: { Container: string }) => {
+        if (!this.find(ref)) throw notFound();
+        this.log.push(`leave ${this.nameOf(ref).replace("shipit-session-", "")[0]}`);
+        this.find(ref)!.members.delete(Container);
+      },
+      remove: async () => {
+        if (!this.networks.delete(this.nameOf(ref))) throw notFound();
+      },
+    }),
+    createContainer: async (options: Docker.ContainerCreateOptions) => {
+      if (options.name === RELAY) {
+        this.relayOptions = options;
+        return this.client.getContainer("relay-id");
+      }
+      const env = Object.fromEntries((options.Env ?? []).map((e) => [e.slice(0, e.indexOf("=")), e.slice(e.indexOf("=") + 1)]));
+      this.log.push(`firewall ${env.RELAY_SESSIONS || "-"}`);
+      return {
+        start: async () => undefined,
+        wait: async () => ({ StatusCode: this.firewallExit }),
+        logs: async () => Buffer.from("no iptables"),
+        remove: async () => undefined,
+      };
+    },
+    getContainer: (ref: string) => ({
+      id: ref,
+      start: async () => {
+        if (this.startError) throw this.startError;
+        this.log.push("start relay");
+        this.relayRunning = true;
+        this.join(RELAY, "relay-id");
+      },
+      inspect: async () => (ref === "relay-id"
+        ? { NetworkSettings: { Networks: { [RELAY]: { IPAddress: this.find(RELAY)!.members.get("relay-id") } } } }
+        : { Id: "shipit-id", NetworkSettings: { Ports: this.ports } }),
+      remove: async () => {
+        if (!this.relayRunning) throw notFound();
+        this.log.push("remove relay");
+        this.relayRunning = false;
+        for (const network of this.networks.values()) network.members.delete("relay-id");
+      },
+    }),
+  };
+}
+
+describe("PreviewRelay", () => {
+  let docker: FakeDocker;
+  let relay: PreviewRelay | undefined;
+  let marks: Record<string, string[]>;
+  let notes: string[];
+
+  beforeEach(() => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    docker = new FakeDocker();
+    for (const [id, prefix] of [[A, "10.1.1"], [B, "10.1.2"]] as const) {
+      docker.addNetwork(`shipit-session-${id}`, prefix);
+      docker.join(`shipit-session-${id}`, "shipit-id");
+    }
+    marks = { [A]: [], [B]: [] };
+    notes = [];
+  });
+
+  afterEach(async () => {
+    await relay?.stop();
+    relay = undefined;
+    clearUntrustedContainerNetworks();
+    vi.restoreAllMocks();
+  });
+
+  async function start(overrides: Partial<PreviewRelayDeps> = {}): Promise<PreviewRelay> {
+    relay = new PreviewRelay({
+      docker: docker.client as unknown as Docker,
+      serviceManagers: new Map([A, B].map((id) => [id, {
+        webrtcServices: () => marks[id]!,
+        noteForService: (name: string, text: string) => { notes.push(`${name}: ${text}`); },
+      }])),
+      password: (id) => `password-${id}`,
+      tailnetHost: async () => undefined,
+      image: "sidecar",
+      port: 4125,
+      stackName: "test",
+      firewallAvailable: () => true,
+      selfId: () => "self",
+      coalesceMs: 0,
+      retryMinMs: 20,
+      ...overrides,
+    });
+    await relay.start();
+    return relay;
+  }
+
+  /** The steps since the last call, once they stop. */
+  async function steps(): Promise<string[]> {
+    let seen = -1;
+    while (seen !== docker.log.length) {
+      seen = docker.log.length;
+      await new Promise((resolve) => { setTimeout(resolve, 15); });
+    }
+    return docker.log.splice(0);
+  }
+
+  it("asks Docker for nothing while no project has the mark", async () => {
+    docker.addService(A, "livekit");
+    const r = await start();
+    r.request();
+    expect(await steps()).toEqual([]);
+    expect(r.forPage(A)).toBeUndefined();
+  });
+
+  it("closes everything before it joins a session network, and opens it before it listens", async () => {
+    const server = docker.addService(A, "livekit");
+    docker.addService(A, "database");
+    marks[A] = ["livekit"];
+    await start();
+    expect(await steps()).toEqual([
+      "create network", "start relay", "firewall -", "join a",
+      `firewall 10.1.1.5|10.1.1.2|${server}`, `list a:${server}`,
+    ]);
+    expect(notes).toEqual(["livekit: Live video: the relay is ready on port 4125 (UDP and TCP)."]);
+  });
+
+  it("has no rights, no mounts, no password in its settings, and no label that gives it to a session", async () => {
+    docker.addService(A, "livekit");
+    marks[A] = ["livekit"];
+    await start();
+    await steps();
+    const options = docker.relayOptions!;
+    expect(options.User).toBe("913:913");
+    expect(options.HostConfig).toMatchObject({
+      CapDrop: ["ALL"], SecurityOpt: ["no-new-privileges"], ReadonlyRootfs: true, RestartPolicy: { Name: "no" },
+      PortBindings: {
+        "4125/tcp": [{ HostIp: "127.0.0.1", HostPort: "4125" }], "4125/udp": [{ HostIp: "127.0.0.1", HostPort: "4125" }],
+      },
+    });
+    expect(options.HostConfig?.Binds).toBeUndefined();
+    expect(options.Labels).toEqual({ "shipit-stack": "test", "shipit-egress-preview-relay": "true" });
+    expect(JSON.stringify(options)).not.toContain("password-");
+  });
+
+  it("takes a lost server off the list before the rules, and leaves a session that has none", async () => {
+    docker.addService(A, "livekit");
+    const other = docker.addService(B, "sfu");
+    marks[A] = ["livekit"];
+    marks[B] = ["sfu"];
+    const r = await start();
+    await steps();
+    docker.removeService(A, "livekit");
+    r.request();
+    const after = await steps();
+    expect(after).toEqual([`list b:${other}`, expect.stringMatching(/^firewall 10\.1\.2\.\d+\|/), "leave a"]);
+  });
+
+  it("follows a server to its new address without leaving the network", async () => {
+    docker.addService(A, "livekit");
+    marks[A] = ["livekit"];
+    const r = await start();
+    await steps();
+    docker.removeService(A, "livekit");
+    const moved = docker.addService(A, "livekit");
+    r.request();
+    expect(await steps()).toEqual([`list a:${moved}`, `firewall 10.1.1.4|10.1.1.2|${moved}`]);
+  });
+
+  // Docker reuses the interface's name and the range, so no rule of the old network may be left.
+  it("removes a replaced network's rules before it joins the new one", async () => {
+    docker.addService(A, "livekit");
+    marks[A] = ["livekit"];
+    const r = await start();
+    await steps();
+    docker.networks.delete(`shipit-session-${A}`);
+    docker.services = [];
+    docker.addNetwork(`shipit-session-${A}`, "10.1.1");
+    docker.join(`shipit-session-${A}`, "shipit-id");
+    docker.addService(A, "livekit");
+    r.request();
+    const after = await steps();
+    expect(after.slice(0, 3)).toEqual(["list -", "firewall -", "join a"]);
+    expect(after.at(-1)).toMatch(/^firewall 10\.1\.1/);
+  });
+
+  it.each([
+    ["has a way out", { internal: false }],
+    ["gives the machine an address", { noHostAddress: false }],
+  ])("does not join a session network that %s", async (_name, overrides) => {
+    docker.addNetwork(`shipit-session-${A}`, "10.1.1", overrides);
+    docker.join(`shipit-session-${A}`, "shipit-id");
+    docker.addService(A, "livekit");
+    marks[A] = ["livekit"];
+    await start();
+    expect(await steps()).toEqual([]);
+  });
+
+  it("waits for ShipIt to join a session network first, because its address must be refused there", async () => {
+    docker.networks.get(`shipit-session-${A}`)!.members.clear();
+    docker.addService(A, "livekit");
+    marks[A] = ["livekit"];
+    const r = await start();
+    expect(await steps()).toEqual([]);
+    docker.join(`shipit-session-${A}`, "shipit-id");
+    r.request();
+    expect(await steps()).toContain("join a");
+  });
+
+  it("is refused at ShipIt's own API on each of its addresses, for as long as it exists", async () => {
+    docker.addService(A, "livekit");
+    marks[A] = ["livekit"];
+    const r = await start();
+    await steps();
+    const address = docker.networks.get(`shipit-session-${A}`)!.members.get("relay-id")!;
+    expect(isUntrustedContainerIp(address)).toBe(true);
+    expect(isUntrustedContainerIp("10.9.9.2")).toBe(true);
+    expect(isUntrustedContainerIp("10.1.1.2")).toBe(false);
+    marks[A] = [];
+    r.request();
+    expect(await steps()).toEqual(["remove relay"]);
+    expect(isUntrustedContainerIp(address)).toBe(false);
+    expect(isUntrustedContainerIp("10.9.9.2")).toBe(false);
+  });
+
+  it("removes the relay when the firewall cannot be installed, says so, and tries again", async () => {
+    docker.addService(A, "livekit");
+    marks[A] = ["livekit"];
+    docker.firewallExit = 1;
+    await start();
+    await vi.waitFor(() => { expect(docker.log).toContain("remove relay"); });
+    expect(docker.log.filter((s) => s.startsWith("list"))).toEqual([]);
+    expect(notes[0]).toContain("livekit: Live video does not work: the relay could not start");
+    docker.firewallExit = 0;
+    await vi.waitFor(() => { expect(notes.at(-1)).toContain("the relay is ready"); });
+  });
+
+  it("names the port and the setting when another program has the port", async () => {
+    docker.addService(A, "livekit");
+    marks[A] = ["livekit"];
+    docker.startError = new Error("Bind for 127.0.0.1:4125 failed: port is already allocated");
+    await start();
+    await vi.waitFor(() => { expect(notes[0]).toMatch(/port 4125 .* in use .*SHIPIT_PREVIEW_RELAY_PORT/); });
+  });
+
+  it("is built again when it ends, and when ShipIt's own addresses change", async () => {
+    docker.addService(A, "livekit");
+    marks[A] = ["livekit"];
+    const forwarder: { host?: string } = {};
+    const r = await start({ tailnetHost: async () => forwarder.host });
+    await steps();
+    docker.relayStream!.destroy();
+    await vi.waitFor(() => { expect(docker.log.filter((s) => s === "start relay")).toHaveLength(1); });
+    await steps();
+    forwarder.host = "100-64-0-7.sslip.io:4123";
+    r.request();
+    expect(await steps()).toContain("start relay");
+    expect(docker.relayOptions!.HostConfig!.PortBindings).toMatchObject({
+      "4125/udp": [{ HostIp: "100.64.0.7", HostPort: "4125" }, { HostIp: "127.0.0.1", HostPort: "4125" }],
+    });
+    expect(r.forPage(A)).toEqual({
+      port: 4125, hosts: ["100-64-0-7.sslip.io"], username: A, credential: `password-${A}`,
+    });
+  });
+
+  it("stays off a network while other code holds it, and comes back", async () => {
+    docker.addService(A, "livekit");
+    docker.addService(B, "sfu");
+    marks[A] = ["livekit"];
+    marks[B] = ["sfu"];
+    const r = await start();
+    await steps();
+    await withoutPreviewRelay(A, async () => {
+      r.request();
+      await steps();
+      expect(docker.networks.get(`shipit-session-${A}`)!.members.has("relay-id")).toBe(false);
+      expect(docker.networks.get(`shipit-session-${B}`)!.members.has("relay-id")).toBe(true);
+    });
+    expect(await steps()).toContain("join a");
+  });
+
+  it.each([
+    ["no image", { image: undefined }, "no egress sidecar image"],
+    ["no firewall", { firewallAvailable: () => false }, "cannot run ShipIt's firewall"],
+    ["no usable port", { port: null }, "SHIPIT_PREVIEW_RELAY_PORT must be"],
+  ])("does not run with %s, and says why", async (_name, overrides, reason) => {
+    docker.addService(A, "livekit");
+    marks[A] = ["livekit"];
+    const r = await start(overrides);
+    await vi.waitFor(() => { expect(notes[0]).toContain(reason); });
+    expect(docker.log).toEqual([]);
+    expect(r.forPage(A)).toBeUndefined();
+  });
+});
+
+describe("the relay's addresses", () => {
+  const inspect = (...ips: string[]): unknown => ({
+    NetworkSettings: { Ports: { "4123/tcp": ips.map((HostIp) => ({ HostIp })), "5173/tcp": null } },
+  });
+
+  it("are the ones ShipIt is published on", () => {
+    expect(publishedAddresses(inspect("127.0.0.1", "100.64.0.7", "127.0.0.1"))).toEqual(["100.64.0.7", "127.0.0.1"]);
+    expect(publishedAddresses(inspect("0.0.0.0", "::"))).toEqual(["0.0.0.0"]);
+    expect(publishedAddresses(inspect("::1"))).toEqual([]);
+    expect(publishedAddresses({})).toEqual([]);
+  });
+
+  it("use one port, which the installation can change", () => {
+    expect(previewRelayPort({})).toBe(4125);
+    expect(previewRelayPort({ SHIPIT_PREVIEW_RELAY_PORT: " 5000 " })).toBe(5000);
+    for (const bad of ["80", "49152", "x", "5000.5"]) {
+      expect(previewRelayPort({ SHIPIT_PREVIEW_RELAY_PORT: bad })).toBeNull();
+    }
+  });
+});
