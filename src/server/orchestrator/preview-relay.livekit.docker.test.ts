@@ -1,12 +1,12 @@
 /**
- * The user's case, whole (docs/352-preview-webrtc): a stock LiveKit server on a session network, a
- * page through the real preview proxy, and Chrome, which has no other way to the server than the
- * relay. Runs in the CI job that builds the sidecar image; see preview-relay.docker.test.ts.
+ * The user's case, whole (docs/352-preview-webrtc): a stock LiveKit server that ShipIt's own code
+ * starts as an isolated session's Compose service, a page through the real preview proxy, and
+ * Chrome, which has no other way to the server than the relay. Runs in the CI job that builds the sidecar image; see preview-relay.docker.test.ts.
  * PREVIEW_RELAY_BROWSER_MODULES holds livekit-client and playwright-core.
  */
 import { execFile } from "node:child_process";
 import { createHmac } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { createRequire } from "node:module";
 import type { AddressInfo } from "node:net";
@@ -16,7 +16,13 @@ import { promisify } from "node:util";
 import Docker from "dockerode";
 import Fastify, { type FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { stringify } from "yaml";
+import { listProjectContainers } from "./compose-container-listing.js";
+import { escapeDollars, generateComposeOverride } from "./compose-generator.js";
+import { ensureNetnsHolders, takeServiceNamespaces } from "./compose-netns-holder.js";
+import { containComposeServices } from "./compose-service-egress.js";
 import { composeProjectName } from "./compose-stack-reaper.js";
+import { cleanupSessionDockerResources } from "./container-lifecycle.js";
 import { registerPreviewProxy } from "./preview-proxy.js";
 import { PreviewRelay, removePreviewRelay } from "./preview-relay.js";
 
@@ -92,6 +98,41 @@ const APP = (tokens: string[]): string => `<!doctype html><html><head><script sr
   })().catch((err) => { result.error = String(err); });
 </script></body></html>`;
 
+/** As ServiceManager does it: the service's network first, then Compose. Returns its address. */
+async function startLivekit(): Promise<string> {
+  const engine = new Docker();
+  const services: Record<string, Record<string, unknown>> = {
+    livekit: {
+      image: LIVEKIT,
+      environment: {
+        LIVEKIT_KEYS: `${KEY}: ${SECRET}`,
+        LIVEKIT_CONFIG: "port: 7880\nrtc:\n  use_external_ip: true\n  port_range_start: 50000\n  port_range_end: 50100\n",
+        LIVEKIT_RTC_USE_EXTERNAL_IP: "false",
+      },
+    },
+  };
+  const { holders } = await ensureNetnsHolders({
+    docker: engine, sessionId: SESSION, sidecarImage: IMAGE!, specs: takeServiceNamespaces(new Map(Object.entries(services))),
+    dnsEnabled: false, proxyEnabled: false, labels: {},
+  });
+  await containComposeServices({
+    docker: engine, sessionId: SESSION, sidecarImage: IMAGE!, config: { contained: false, extraHosts: [] },
+    policy: "open", serviceNames: ["livekit"], dnsEnabled: false, proxyEnabled: false,
+  });
+  const dir = mkdtempSync(path.join(os.tmpdir(), "livekittest-"));
+  const [base, override] = [path.join(dir, "snapshot.yml"), path.join(dir, "override.yml")];
+  writeFileSync(base, stringify(escapeDollars({ services })));
+  writeFileSync(override, generateComposeOverride([{ name: "livekit" }], {
+    sessionId: SESSION, composeConfig: { file: "docker-compose.yml", dockerSocket: false }, isolateNetwork: true, netnsHolders: holders,
+  }));
+  const project = composeProjectName(SESSION);
+  await docker("compose", "-p", project, "-f", base, "-f", override, "up", "-d");
+  const row = (await listProjectContainers(engine, project)()).find((c) => c.service === "livekit");
+  const address = row?.networks?.[NETWORK];
+  if (!address) throw new Error("the LiveKit service has no address");
+  return address;
+}
+
 describe.skipIf(!IMAGE || !PEER || !MODULES || !LIVEKIT)("LiveKit in a preview", () => {
   const hostAddress = Object.values(os.networkInterfaces()).flat()
     .find((a) => a?.family === "IPv4" && !a.internal && !a.address.startsWith("172."))?.address ?? "";
@@ -106,22 +147,16 @@ describe.skipIf(!IMAGE || !PEER || !MODULES || !LIVEKIT)("LiveKit in a preview",
 
   const cleanUp = async (): Promise<void> => {
     await removePreviewRelay(new Docker(), STACK).catch(() => undefined);
-    for (const name of ["livekittest-shipit", "livekittest-server"]) await docker("rm", "-f", name).catch(() => "");
+    await docker("rm", "-f", "livekittest-shipit").catch(() => "");
+    await cleanupSessionDockerResources(new Docker(), SESSION);
     for (const name of [NETWORK, "livekittest-own"]) await docker("network", "rm", name).catch(() => "");
   };
 
   beforeAll(async () => {
     await cleanUp();
     await docker("network", "create", "livekittest-own");
-    await docker("network", "create", "--internal", "-o", "com.docker.network.bridge.inhibit_ipv4=true", NETWORK);
-    await docker("run", "-d", "--name", "livekittest-server", "--network", NETWORK,
-      "--label", `shipit-parent-session=${SESSION}`, "--label", "shipit-service-name=livekit",
-      "--label", `com.docker.compose.project=${composeProjectName(SESSION)}`,
-      "-e", `LIVEKIT_KEYS=${KEY}: ${SECRET}`,
-      "-e", "LIVEKIT_CONFIG=port: 7880\nrtc:\n  use_external_ip: true\n  port_range_start: 50000\n  port_range_end: 50100\n",
-      "-e", "LIVEKIT_RTC_USE_EXTERNAL_IP=false", LIVEKIT!);
+    const server = await startLivekit();
     // Stands in for ShipIt, which is on every session network; the test's proxy goes through it.
-    const server = await docker("inspect", "livekittest-server", "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}");
     await docker("create", "--name", "livekittest-shipit", "--network", "livekittest-own",
       "-p", `${hostAddress}:4924:4123`, "-p", "127.0.0.1:4924:4123",
       "-v", `${PEER}:/peer:ro`, "--entrypoint", "/peer", IMAGE!, "forward", "7880", `${server}:7880`);

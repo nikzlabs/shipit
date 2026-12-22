@@ -18,6 +18,7 @@ import { AgentPermissions } from "../../AgentPermissions.js";
 import { DockerSocketPermission } from "../../DockerSocketPermission.js";
 import { KeybindingSettings } from "../../KeybindingSettings.js";
 import { McpServerSettings } from "../../McpServerSettings.js";
+import { PreviewMediaPermissions } from "../../PreviewMediaPermissions.js";
 import { RepoColorPicker } from "../../RepoColorPicker.js";
 import { SecretsTab } from "../../SecretsTab.js";
 import { SshHostsSettings } from "../../SshHostsSettings.js";
@@ -62,6 +63,7 @@ export const SETTING_COMPONENTS: Readonly<Record<string, SettingComponent>> = {
   // setting alone and cannot hold a repository's value (`setting-values.ts`).
   "agent-merge": AgentPermissions,
   "docker-socket": DockerSocketPermission,
+  "preview-media": PreviewMediaPermissions,
   "repo-color": RepoColorPicker,
   "project-secrets": SecretsTab,
 };

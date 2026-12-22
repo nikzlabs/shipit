@@ -139,10 +139,13 @@ describe("prepareProxyContainerStart", () => {
     expect(events).toEqual([]);
   });
 
-  it("reports no containment for a container with no network", async () => {
+  it.each([
+    ["no network", "none"],
+    ["the namespace of its Compose holder", "container:holder-1"],
+  ])("reports no containment for a container with %s", async (_what, mode) => {
     const events: string[] = [];
     const fake = fakeDocker(events);
-    fake.inspectInfo.HostConfig.NetworkMode = "none";
+    fake.inspectInfo.HostConfig.NetworkMode = mode;
     fake.attached.clear();
     fake.attached.add("none");
 

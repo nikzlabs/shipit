@@ -92,6 +92,89 @@ describe("containComposeServices", () => {
     }));
   });
 
+  function onHolder(events: string[], { frozen = false, unpausable = false } = {}) {
+    const { docker, container } = fakeDocker(events);
+    const exec = vi.fn(async () => {
+      events.push("listening?");
+      return {
+        start: async () => ({ on: (event: string, done: () => void) => { if (event === "end") setImmediate(done); }, resume: () => undefined }),
+        inspect: async () => ({ ExitCode: 0 }),
+      };
+    });
+    Object.assign(container, { exec });
+    const service = {
+      pause: vi.fn(async () => { events.push("pause service"); }),
+      unpause: vi.fn(async () => { events.push("unpause service"); }),
+      stop: vi.fn(async () => { events.push("stop service"); }),
+      inspect: vi.fn(async () => ({ State: { Running: true, Paused: frozen } })),
+    };
+    if (frozen) service.unpause.mockRejectedValue(new Error("cannot thaw"));
+    if (unpausable) service.pause.mockRejectedValue(new Error("cannot freeze"));
+    vi.mocked(docker.getContainer).mockImplementation((id) => (id === "service-1" ? service : container) as never);
+    vi.mocked(docker.listContainers).mockResolvedValue([
+      { Id: "holder-1", State: "running", Labels: { "shipit-egress-netns-holder": "web", "shipit-parent-session": "session-1" } },
+      {
+        Id: "service-1", State: "running", HostConfig: { NetworkMode: "container:holder-1" },
+        Labels: { "shipit-service-name": "web", "shipit-parent-session": "session-1" },
+      },
+    ] as never);
+    return () => containComposeServices({
+      docker,
+      sessionId: "session-1",
+      sidecarImage: "egress:test",
+      config: { contained: true, extraHosts: [] },
+      serviceNames: ["web"],
+      dnsEnabled: true,
+      proxyEnabled: true,
+    });
+  }
+
+  it("contains a service's holder, and freezes the service on it until its resolver answers", async () => {
+    const events: string[] = [];
+    await onHolder(events)();
+    expect(installFirewall).toHaveBeenCalledTimes(1);
+    expect(installFirewall).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      agentContainerId: "holder-1", inputs: { hosts: [], cidrs: [] },
+    }));
+    expect(events).toEqual(["pause service", "pause", "connect", "unpause", "listening?", "unpause service"]);
+  });
+
+  it("fails when the service on a holder stays frozen, and stops it", async () => {
+    const events: string[] = [];
+    await expect(onHolder(events, { frozen: true })()).rejects.toThrow("egress containment failed for 1 Compose service");
+    expect(events.at(-1)).toBe("stop service");
+  });
+
+  it("does not replace the rules under a service that it could not freeze", async () => {
+    const events: string[] = [];
+    await expect(onHolder(events, { unpausable: true })()).rejects.toThrow("egress containment failed for 1 Compose service");
+    expect(installFirewall).not.toHaveBeenCalled();
+    expect(launchResolver).not.toHaveBeenCalled();
+  });
+
+  it("stops the service on a holder whose containment failed", async () => {
+    const events: string[] = [];
+    installFirewall.mockRejectedValueOnce(new Error("iptables failed"));
+    await expect(onHolder(events)()).rejects.toThrow("egress containment failed for 1 Compose service");
+    expect(events.slice(-2)).toEqual(["unpause service", "stop service"]);
+    expect(events).toContain("stop");
+  });
+
+  it("fails when an old sidecar cannot be removed, because it would keep the old allowlist", async () => {
+    const { docker, container } = fakeDocker([]);
+    vi.mocked(docker.listContainers).mockResolvedValue([
+      { Id: "service-1", State: "running", Labels: { "shipit-service-name": "web" } },
+      { Id: "old-proxy", State: "running", Labels: { "shipit-egress-service-sidecar": "true", "shipit-egress-parent": "service-1" } },
+    ] as never);
+    const sidecar = { remove: vi.fn(async () => { throw Object.assign(new Error("driver failed"), { statusCode: 500 }); }) };
+    vi.mocked(docker.getContainer).mockImplementation((id) => (id === "old-proxy" ? sidecar : container) as never);
+    await expect(containComposeServices({
+      docker, sessionId: "session-1", sidecarImage: "egress:test", config: { contained: true, extraHosts: [] },
+      serviceNames: ["web"], dnsEnabled: true, proxyEnabled: true, refresh: true,
+    })).rejects.toThrow("egress containment failed for 1 Compose service");
+    expect(launchProxy).not.toHaveBeenCalled();
+  });
+
   it("removes the paused service when containment setup fails", async () => {
     const events: string[] = [];
     const { docker, container } = fakeDocker(events);

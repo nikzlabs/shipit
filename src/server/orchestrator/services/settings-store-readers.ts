@@ -20,7 +20,7 @@ import { listCredentialRoutes } from "./credential-routes.js";
 import { listMcpServers } from "./mcp.js";
 import { listMcpOAuthProviders, listServerSignIns } from "./mcp-oauth.js";
 import { grantedSshHosts } from "./ssh.js";
-import type { SettingsReadDeps } from "./settings-read-deps.js";
+import type { RepoSettingFields, SettingsReadDeps } from "./settings-read-deps.js";
 
 /**
  * Where a setting a panel of its own owns actually lives, read back
@@ -625,7 +625,7 @@ function projectValue(
 
 function repoField(
   ctx: StoreReadContext,
-  field: (repo: { allowAgentMerge?: boolean; allowDockerSocket?: boolean; colorIndex?: number }) => unknown,
+  field: (repo: RepoSettingFields) => unknown,
 ): StoredRead {
   return projectValue(ctx, (repoUrl) => {
     const store = ctx.deps.repoStore;
@@ -835,6 +835,9 @@ export const BESPOKE_READERS: Record<BespokeSettingKey, StoreReader> = {
   // Project Settings.
   "project.allowAgentMerge": (ctx) => repoField(ctx, (repo) => repo.allowAgentMerge ?? false),
   "project.allowDockerSocket": (ctx) => repoField(ctx, (repo) => repo.allowDockerSocket ?? false),
+  "project.previewCamera": (ctx) => repoField(ctx, (repo) => repo.allowPreviewCamera ?? false),
+  "project.previewMicrophone": (ctx) => repoField(ctx, (repo) => repo.allowPreviewMicrophone ?? false),
+  "project.previewScreenCapture": (ctx) => repoField(ctx, (repo) => repo.allowPreviewScreenCapture ?? false),
   "project.colorIndex": (ctx) => repoField(ctx, (repo) => repo.colorIndex ?? null),
   "project.secrets": (ctx, cache) =>
     projectValue(ctx, () =>

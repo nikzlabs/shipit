@@ -4,7 +4,7 @@ import { ContainerSessionRunner, PLACEHOLDER_WORKER_URL } from "./container-sess
 import { SessionRunner } from "./session-runner.js";
 import { createDepCacheDirHelper } from "./session-dir-factory.js";
 import { ChatHistoryManager } from "./chat-history.js";
-import { emitChatCard } from "./chat-card-persistence.js";
+import { emitChatCard, emitNoticeInTurn, recordedCardsFromRows } from "./chat-card-persistence.js";
 import { SessionManager } from "./sessions.js";
 import { requeueUndeliveredSteers } from "./ws-handlers/agent-message-builder.js";
 import { createTestDatabaseManager } from "./integration_tests/test-helpers.js";
@@ -231,7 +231,7 @@ describe("createRunnerRegistry — a runner with a new container keeps the old t
       githubAuthManager: { authenticated: false } as never,
       agentFactory: undefined,
       chatHistoryManager: {
-        finalizeInheritedInProgress, hasInheritedInProgress: () => false, finalizeInProgress: () => {},
+        finalizeInheritedInProgress, finalizeInProgress: () => {},
       } as never,
       autoPushScheduler: {
         schedule: () => {}, cancel: () => {}, cancelAll: () => {}, pending: () => false,
@@ -301,22 +301,12 @@ describe("createRunnerRegistry — a turn abandoned by its worker denies its per
     const { runner, sseBroadcast } = makeRegistry({ updatePermissionCard, finalizeInProgress, hasInProgress: () => true });
     runner.awaitingPermissionIds.add("perm_1");
 
-    runner.emit("turn_abandoned");
+    runner.emit("turn_abandoning");
 
     expect(updatePermissionCard).toHaveBeenCalledWith("s1", "perm_1", { phase: "denied" });
     expect(finalizeInProgress).toHaveBeenCalledWith("s1");
     expect(sseBroadcast).toHaveBeenCalledWith("session_attention", { sessionId: "s1", awaitingPermission: false });
     expect(runner.awaitingPermissionIds.size).toBe(0);
-    runner.dispose({ force: true });
-  });
-
-  it("leaves an abandoned turn with no card to its existing handling", () => {
-    const finalizeInProgress = vi.fn();
-    const { runner } = makeRegistry({ updatePermissionCard: vi.fn(), finalizeInProgress });
-
-    runner.emit("turn_abandoned");
-
-    expect(finalizeInProgress).not.toHaveBeenCalled();
     runner.dispose({ force: true });
   });
 
@@ -328,7 +318,7 @@ describe("createRunnerRegistry — a turn abandoned by its worker denies its per
     runner.awaitingPermissionIds.add("perm_1");
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
 
-    expect(() => runner.emit("turn_abandoned")).not.toThrow();
+    expect(() => runner.emit("turn_abandoning")).not.toThrow();
     logged.mockRestore();
     runner.dispose({ force: true });
   });
@@ -401,29 +391,49 @@ describe("createRunnerRegistry — a forced disposal keeps the turn it cuts off"
     expect(rows[2]!.permissionPrompt?.phase).toBe("denied");
   });
 
-  // An adopted turn starts with its saved cards; the rest arrives with the replay.
-  it.each([
-    ["nothing", []],
-    ["a tool call without its result", [{ text: "before", toolUse: [{ type: "tool_use", id: "t1", name: "Bash", input: {} }] }]],
-  ])("keeps the rows an earlier process saved when the runner has replayed %s", (_label, replayed) => {
-    const earlier = new ChatHistoryManager(db);
-    earlier.replaceInProgress("s1", [
-      {
-        role: "assistant", text: "before", inProgress: true,
-        toolUse: [{ type: "tool_use", id: "t1", name: "Bash", input: {} }],
-        toolResults: [{ toolUseId: "t1", content: "the result" }],
-      },
-      { role: "user", text: "a steer", inProgress: true },
-    ]);
+  it("keeps the rows an earlier process saved when the turn started before the worker was read", () => {
+    new ChatHistoryManager(db).replaceInProgress("s1", [{ role: "assistant", text: "before", inProgress: true }]);
     const runner = containerRunner();
     runner.running = true;
-    runner.chatMessageGroups = replayed as never;
 
     runner.dispose({ force: true });
 
-    const rows = rowsAfterNextTurn();
-    expect(rows.map((m) => m.text)).toEqual(["question", "before", "a steer"]);
-    expect(rows[1]!.toolResults).toHaveLength(1);
+    expect(rowsAfterNextTurn().map((m) => m.text)).toEqual(["question", "before"]);
+  });
+
+  it.each([
+    ["the text it holds", [{ text: "so far", toolUse: [] }], ["question", "so far"]],
+    ["an earlier process's rows when it holds nothing", [], ["question", "before"]],
+  ])("keeps %s of a turn that the worker abandoned", (_label, groups, expected) => {
+    if (groups.length === 0) {
+      new ChatHistoryManager(db).replaceInProgress("s1", [{ role: "assistant", text: "before", inProgress: true }]);
+    }
+    const runner = containerRunner();
+    runner.running = true;
+    runner.chatMessageGroups = groups;
+
+    runner.emit("turn_abandoning");
+
+    expect(rowsAfterNextTurn().map((m) => m.text)).toEqual(expected);
+    runner.dispose({ force: true });
+  });
+
+  it("saves a card and a message that came before the replay did, behind the saved rows", () => {
+    new ChatHistoryManager(db).replaceInProgress("s1", [
+      { role: "assistant", text: "before", inProgress: true },
+      { role: "assistant", text: "a notice", notice: true, inProgress: true },
+    ]);
+    const runner = containerRunner();
+    runner.running = true;
+    runner.unreplayedRows = history.loadInProgress("s1");
+    runner.recordedCards = recordedCardsFromRows(runner.unreplayedRows);
+    runner.steeredMessages = [{ text: "a steer", afterGroupIndex: 0 } as never];
+    emitNoticeInTurn(runner, "s1", "a later notice", history);
+    expect(history.load("s1").map((m) => m.text)).toEqual(["question", "before", "a notice", "a steer", "a later notice"]);
+
+    runner.dispose({ force: true });
+
+    expect(rowsAfterNextTurn().map((m) => m.text)).toEqual(["question", "before", "a notice", "a steer", "a later notice"]);
   });
 
   it("saves a steer the agent never read once, and leaves none for a late error to queue", () => {
@@ -436,7 +446,6 @@ describe("createRunnerRegistry — a forced disposal keeps the turn it cuts off"
 
     expect(requeueUndeliveredSteers(runner, () => {})).toBe(0);
     expect(rowsAfterNextTurn().map((m) => m.text)).toEqual(["question", "read", "unread"]);
-    expect(runner.steeredMessages.map((s) => s.text)).toEqual(["read"]);
   });
 
   it("does not repeat a finished turn that the idle runner still holds", () => {

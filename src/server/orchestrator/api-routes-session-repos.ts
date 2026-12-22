@@ -1,5 +1,6 @@
 import { mkdir, rm, stat } from "node:fs/promises";
 import type { FastifyInstance } from "fastify";
+import { PREVIEW_MEDIA, type PreviewMediaGrants } from "../shared/preview-media.js";
 import type { ApiDeps } from "./api-routes.js";
 
 import {
@@ -193,26 +194,41 @@ export async function registerSessionReposRoutes(
 
   app.patch<{
     Params: { url: string };
-    Body: { hidden?: boolean; colorIndex?: number; allowAgentMerge?: boolean; allowDockerSocket?: boolean };
+    Body: {
+      hidden?: boolean; colorIndex?: number; allowAgentMerge?: boolean; allowDockerSocket?: boolean;
+    } & PreviewMediaGrants;
   }>(
     "/api/repos/:url",
     async (request, reply) => {
       try {
-        const url = decodeURIComponent(request.params.url);
+        const url = request.params.url;
         const hidden = request.body?.hidden;
         const colorIndex = request.body?.colorIndex;
         // Keep this route browser-only so agents cannot grant themselves merge
-        // permission or the Docker socket (docs/318-compose-remaining-escapes req 8).
+        // permission, the Docker socket (docs/318-compose-remaining-escapes req 8), or
+        // the user's camera (docs/351-preview-browser-permissions req 2).
         const allowAgentMerge = request.body?.allowAgentMerge;
         const allowDockerSocket = request.body?.allowDockerSocket;
+        const previewMedia: PreviewMediaGrants = {};
+        for (const { field } of PREVIEW_MEDIA) {
+          const allow: unknown = request.body?.[field];
+          if (allow === undefined) continue;
+          if (typeof allow !== "boolean") {
+            reply.code(400).send({ error: `'${field}' must be a boolean` });
+            return;
+          }
+          previewMedia[field] = allow;
+        }
         if (
           hidden === undefined && colorIndex === undefined
           && allowAgentMerge === undefined && allowDockerSocket === undefined
+          && Object.keys(previewMedia).length === 0
         ) {
           reply.code(400).send({
             error:
-              "Request body must include a boolean 'hidden', a numeric 'colorIndex', a boolean 'allowAgentMerge', "
-              + "or a boolean 'allowDockerSocket'",
+              `Request body must include a numeric 'colorIndex' or one of the booleans ${
+                ["hidden", "allowAgentMerge", "allowDockerSocket", ...PREVIEW_MEDIA.map((m) => m.field)]
+                  .map((name) => `'${name}'`).join(", ")}`,
           });
           return;
         }
@@ -241,7 +257,9 @@ export async function registerSessionReposRoutes(
         // Revoking agent merging also cancels the merge requests claimed under
         // it, and that cancellation is part of the write rather than of this
         // route (docs/299 → Apply goes through a shared layer).
-        const written = await applyRepoSettings(deps, url, { hidden, colorIndex, allowAgentMerge, allowDockerSocket });
+        const written = await applyRepoSettings(deps, url, {
+          hidden, colorIndex, allowAgentMerge, allowDockerSocket, ...previewMedia,
+        });
         if (written.notFound) {
           reply.code(404).send({ error: "Repository not found" });
           return;
@@ -268,7 +286,7 @@ export async function registerSessionReposRoutes(
     "/api/repos/:url",
     async (request, reply) => {
       try {
-        const url = decodeURIComponent(request.params.url);
+        const url = request.params.url;
         const repo = deps.repoStore.get(url);
         if (repo?.warmSessionId) {
           // Warm previews may have no runner; stop their manager before destroying containers.
@@ -311,7 +329,7 @@ export async function registerSessionReposRoutes(
   app.post<{ Params: { url: string }; Body: { tabId?: unknown } | undefined }>(
     "/api/repos/:url/claim-session",
     async (request, reply) => {
-      const url = decodeURIComponent(request.params.url);
+      const url = request.params.url;
       const tabId = request.body?.tabId;
       // Not `request.raw.destroyed`: that turns true once the body is read, while the client still waits.
       let clientGone = false;

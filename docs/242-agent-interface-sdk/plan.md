@@ -18,9 +18,9 @@ documented in `src/server/shipit-docs/agent-interface-sdk.md`.
 
 ## Preview-path defects found in production
 
-The Preview surface shipped broken while every test passed, for two reasons that the
-unit tests structurally could not see. Both are fixed; the notes below are what makes
-the fixes non-obvious.
+The Preview surface shipped broken while every test passed, for reasons that the unit
+tests structurally could not see. All are fixed; the notes below are what makes the
+fixes non-obvious.
 
 **The serialized bootstrap referenced a helper it could not carry.**
 `AGENT_INTERFACE_SDK_SOURCE` is built with `Function.prototype.toString()`, which
@@ -49,7 +49,15 @@ targeted at. Messages claiming a different origin afterwards are dropped. This i
 security relaxation: on a page that had not navigated, the referrer *was* the embedder's
 URL, so the old check accepted exactly the same window.
 
-The general lesson is in the shape of the gap, not the two bugs: the Preview path is a
+**The request id came from `crypto.randomUUID()`.** Browsers offer it only in secure
+contexts, so on a plain-http address that is not localhost (the default Tailscale setup)
+the handshake succeeded and every `sendMessage()` then rejected. The id is not a
+secret; it only must not repeat, also across a reload, since a late answer reaches the new
+document in the same frame. It is now built from `crypto.getRandomValues()`, which exists
+in both contexts. The serialized function cannot import `src/client/utils/random-id.ts`.
+Anything added to an injected script must also exist outside a secure context.
+
+The general lesson is in the shape of the gap, not the individual bugs: the Preview path is a
 proxy-injected, transpiler-dependent script running cross-origin in a pooled iframe, and
 none of those four properties exist in a unit test. `test-preview/` (the `sdk-test`
 Compose service) is the fixture that does have them — a page reporting live

@@ -1,6 +1,6 @@
 import http from "node:http";
 import { createHash } from "node:crypto";
-import type { Duplex } from "node:stream";
+import { pipeline, type Duplex } from "node:stream";
 import type { FastifyInstance } from "fastify";
 import type { SessionContainerManager } from "./session-container.js";
 import type { ServiceManager } from "./service-manager.js";
@@ -155,7 +155,19 @@ const HMR_WS_PATCH = `<script>(function(){` +
       `window.addEventListener(t,mark,true)});` +
     `window.addEventListener("blur",function(){g=0});` +
     `window.addEventListener("focus",function(){if(Date.now()-g<500)return;` +
-      `try{window.parent.postMessage({source:"shipit-preview",type:"focus_taken"},"*")}catch(e7){}})` +
+      `try{window.parent.postMessage({source:"shipit-preview",type:"focus_taken"},"*")}catch(e7){}});` +
+    // Say what the page asks for, so ShipIt can ask the user; the call itself runs unchanged.
+    // Read data properties only: running the page's getters here would change what the call sees.
+    `try{var md=window.MediaDevices&&window.MediaDevices.prototype;` +
+      `var tell=function(n,kinds){var o=md[n];if(typeof o!=="function")return;` +
+        `md[n]=function(c){try{var k=kinds(c);if(k.length)window.parent.postMessage(` +
+          `{source:"shipit-preview",type:"media_request",kinds:k},"*")}catch(e8){}` +
+          `return o.apply(this,arguments)}};` +
+      `var has=function(c,n){var d=c&&Object.getOwnPropertyDescriptor(c,n);return !!(d&&d.value)};` +
+      `if(md){tell("getUserMedia",function(c){var k=[];if(has(c,"video"))k.push("camera");` +
+        `if(has(c,"audio"))k.push("microphone");return k});` +
+        `tell("getDisplayMedia",function(){return ["screenCapture"]})}` +
+    `}catch(e9){}` +
   `}` +
   `})()</script>`;
 
@@ -258,6 +270,20 @@ interface PreviewErrorReporter {
   success(sessionId: string, port: number): void;
 }
 
+function limitConnectTime(proxyReq: http.ClientRequest, limitMs: number): void {
+  proxyReq.on("socket", (socket) => {
+    if (!socket.connecting) return;
+    const timer = setTimeout(() => {
+      socket.destroy(Object.assign(new Error("connect timeout"), { code: "ETIMEDOUT" }));
+    }, limitMs);
+    timer.unref?.();
+    const clear = () => clearTimeout(timer);
+    socket.once("connect", clear);
+    socket.once("close", clear);
+    socket.once("error", clear);
+  });
+}
+
 /** Leave the response untouched on connect failure so the caller can retry. */
 function proxyHttpAttempt(
   containerIp: string,
@@ -327,17 +353,7 @@ function proxyHttpAttempt(
     },
   );
 
-  proxyReq.on("socket", (socket) => {
-    if (!socket.connecting) return;
-    const timer = setTimeout(() => {
-      socket.destroy(Object.assign(new Error("connect timeout"), { code: "ETIMEDOUT" }));
-    }, PREVIEW_CONNECT_TIMEOUT_MS);
-    timer.unref?.();
-    const clear = () => clearTimeout(timer);
-    socket.once("connect", clear);
-    socket.once("close", clear);
-    socket.once("error", clear);
-  });
+  limitConnectTime(proxyReq, PREVIEW_CONNECT_TIMEOUT_MS);
 
   proxyReq.on("error", (err: NodeJS.ErrnoException) => {
     if (rawRes.headersSent) {
@@ -357,6 +373,11 @@ const PREVIEW_CONNECT_RETRY_MS = 1_000;
 
 // Bound dropped SYNs, not slow responses from a dev server compiling a route.
 const PREVIEW_CONNECT_TIMEOUT_MS = 3_000;
+
+// Chrome opens WebSockets to one address one at a time, so an unanswered upgrade
+// blocks every other one. Keep this above a dev server's busiest moment: Vite's
+// client stops trying when a page's first handshakes fail.
+const PREVIEW_UPGRADE_ANSWER_TIMEOUT_MS = 10_000;
 
 const PREVIEW_CONNECT_RETRY_STEP_MS = 250;
 
@@ -454,12 +475,36 @@ export function buildConnectingPage(port: number, lastError: string): string {
 `;
 }
 
+interface UpgradeLimits {
+  connectMs: number;
+  /** From the request to the end of the handshake, refusal body included. */
+  answerMs: number;
+}
+
+const UPGRADE_LIMITS: UpgradeLimits = {
+  connectMs: PREVIEW_CONNECT_TIMEOUT_MS,
+  answerMs: PREVIEW_UPGRADE_ANSWER_TIMEOUT_MS,
+};
+
+function responseHead(res: http.IncomingMessage, skip?: ReadonlySet<string>): string {
+  let head = `HTTP/1.1 ${res.statusCode} ${res.statusMessage}\r\n`;
+  const raw = res.rawHeaders;
+  for (let i = 0; i < raw.length; i += 2) {
+    if (!skip?.has(raw[i].toLowerCase())) head += `${raw[i]}: ${raw[i + 1]}\r\n`;
+  }
+  return head;
+}
+
+// Node has already decoded the body's framing, and the socket ends after it.
+const REFUSAL_SKIPPED_HEADERS = new Set(["connection", "keep-alive", "transfer-encoding"]);
+
 function proxyWebSocket(
   containerIp: string,
   targetPort: number,
   targetPath: string,
   headers: http.IncomingHttpHeaders,
   socket: Duplex,
+  limits: UpgradeLimits,
   onError?: (message: string) => void,
   onSuccess?: () => void,
 ): void {
@@ -471,16 +516,37 @@ function proxyWebSocket(
     headers: buildUpstreamHeaders(headers, targetPort),
   });
 
+  limitConnectTime(proxyReq, limits.connectMs);
+
+  let settled = false;
+  const end = () => {
+    settled = true;
+    clearTimeout(answerTimer);
+    proxyReq.destroy();
+    socket.destroy();
+  };
+  const fail = (message: string) => {
+    if (!settled) onError?.(message);
+    end();
+  };
+  const answerTimer = setTimeout(() => fail("no answer to the upgrade"), limits.answerMs);
+  answerTimer.unref?.();
+
+  // The HTTP server hands the socket over with no listeners: without these, a
+  // browser that leaves is not noticed, and one that resets throws.
+  socket.on("error", end);
+  socket.on("end", end);
+  socket.on("close", end);
+
   proxyReq.on("upgrade", (proxyRes, proxySocket, proxyHead) => {
+    settled = true;
+    clearTimeout(answerTimer);
+    socket.off("error", end);
+    socket.off("end", end);
+    socket.off("close", end);
     if (onSuccess) onSuccess();
     // Preserve the handshake's accept header and negotiated subprotocols.
-    let head = `HTTP/1.1 ${proxyRes.statusCode} ${proxyRes.statusMessage}\r\n`;
-    const raw = proxyRes.rawHeaders;
-    for (let i = 0; i < raw.length; i += 2) {
-      head += `${raw[i]}: ${raw[i + 1]}\r\n`;
-    }
-    head += "\r\n";
-    socket.write(head);
+    socket.write(`${responseHead(proxyRes)}\r\n`, "latin1");
     if (proxyHead.length > 0) socket.write(proxyHead);
     proxySocket.pipe(socket);
     socket.pipe(proxySocket);
@@ -491,11 +557,15 @@ function proxyWebSocket(
     socket.on("close", () => proxySocket.destroy());
   });
 
-  proxyReq.on("error", (err) => {
-    const msg = err instanceof Error ? err.message : String(err);
-    if (onError) onError(msg);
-    socket.destroy();
+  proxyReq.on("response", (proxyRes) => {
+    settled = true;
+    // A refusal is a failed upgrade, even though the service answered.
+    onError?.(`upgrade refused: ${proxyRes.statusCode} ${proxyRes.statusMessage}`);
+    socket.write(`${responseHead(proxyRes, REFUSAL_SKIPPED_HEADERS)}Connection: close\r\n\r\n`, "latin1");
+    pipeline(proxyRes, socket, end);
   });
+
+  proxyReq.on("error", (err) => fail(err.message));
 
   proxyReq.end();
 }
@@ -560,6 +630,7 @@ export function registerPreviewProxy(
     serviceManagers: Map<string, ServiceManager>;
     runnerRegistry?: SessionRunnerRegistry;
     connectRetryMs?: number;
+    upgradeLimits?: UpgradeLimits;
     broadcastLog?: (sessionId: string, source: LogSource, text: string) => void;
     webrtcRelay?: { forPage(sessionId: string): WebrtcRelayForPage | undefined };
   },
@@ -727,6 +798,7 @@ export function registerPreviewProxy(
           req.url || "/",
           req.headers,
           socket,
+          opts.upgradeLimits ?? UPGRADE_LIMITS,
           (msg) => reportError(sessionId, originPort, msg, true),
           () => reportError.success(sessionId, originPort),
         );

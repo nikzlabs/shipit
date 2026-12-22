@@ -194,8 +194,9 @@ subdomain".
 ## What this does not change
 
 - Subdomain routing is still the only preview mode (docs/175).
-- The HMR WebSocket leg is not retried. Dev servers reconnect their own HMR
-  socket (Vite pings every 30 s), and a raw byte pipe has no safe replay point.
+- The HMR WebSocket leg is not retried. A dev server's client reconnects a socket
+  that was open before, and a raw byte pipe has no safe replay point. How a
+  handshake ends is in `docs/009-preview-system` → *WebSocket upgrades*.
 - Local (non-container) previews. `computePreviewUrl` still has a
   `http://localhost:<port>` branch that the proxy never sees, and the deleted
   poll did have a `no-cors` pre-flight for it — but that branch is unreachable:

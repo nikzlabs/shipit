@@ -20,7 +20,8 @@ interface FakeNetwork { relayLabel?: boolean; id: string; internal: boolean; noH
 class FakeDocker {
   readonly log: string[] = [];
   readonly networks = new Map<string, FakeNetwork>();
-  services: { id: string; session: string; service: string; oneOff?: boolean }[] = [];
+  /** `holds` is a namespace holder's service; `on` is the container whose network the service uses. */
+  services: { id: string; session: string; service?: string; oneOff?: boolean; holds?: string; on?: string }[] = [];
   image = 1;
   removalFails = false;
   disconnectFails = false;
@@ -53,6 +54,17 @@ class FakeDocker {
     this.services.push({ id, session, service, oneOff });
     this.join(`shipit-session-${session}`, id);
     return this.find(`shipit-session-${session}`)!.members.get(id)!;
+  }
+
+  addHolder(session: string, holds: string | undefined): { id: string; address: string } {
+    const id = `c-holder-${++this.count}`;
+    this.services.push({ id, session, ...(holds ? { holds } : {}) });
+    this.join(`shipit-session-${session}`, id);
+    return { id, address: this.find(`shipit-session-${session}`)!.members.get(id)! };
+  }
+
+  addServiceOn(session: string, service: string, on: string): void {
+    this.services.push({ id: `c-${service}-${++this.count}`, session, service, on });
   }
 
   removeService(session: string, service: string): void {
@@ -98,9 +110,14 @@ class FakeDocker {
       : this.services
       .filter((s) => filters.label.includes(`shipit-parent-session=${s.session}`)
         && filters.label.includes(`com.docker.compose.project=${composeProjectName(s.session)}`))
-      .map((s) => ({ Id: s.id, Labels: {
-        "shipit-service-name": s.service, "com.docker.compose.oneoff": s.oneOff ? "True" : "False",
-      } }))),
+      .map((s) => ({
+        Id: s.id,
+        HostConfig: { NetworkMode: s.on ? `container:${s.on}` : `shipit-session-${s.session}` },
+        Labels: {
+          ...(s.service ? { "shipit-service-name": s.service, "com.docker.compose.oneoff": s.oneOff ? "True" : "False" } : {}),
+          ...(s.holds ? { "shipit-egress-netns-holder": s.holds } : {}),
+        },
+      }))),
     createNetwork: async ({ Name }: { Name: string }) => {
       this.log.push("create network");
       this.addNetwork(Name, "10.9.9", { internal: false, relayLabel: true });
@@ -284,6 +301,39 @@ describe("PreviewRelay", () => {
   it("does not take a one-off container of the marked service for the media server", async () => {
     docker.addService(A, "livekit", true);
     marks[A] = ["livekit"];
+    await start();
+    expect(await steps()).toEqual([]);
+  });
+
+  it("opens a namespace holder's address only while the marked service runs on it, and follows a new holder", async () => {
+    const first = docker.addHolder(A, "livekit");
+    docker.addServiceOn(A, "livekit", first.id);
+    const other = docker.addService(B, "sfu");
+    marks[A] = ["livekit"];
+    marks[B] = ["sfu"];
+    const r = await start();
+    expect(await steps()).toContain(`list a:${first.address} b:${other}`);
+
+    // The replaced holder stays until its service has stopped.
+    const second = docker.addHolder(A, "livekit");
+    r.request();
+    expect(await steps()).toEqual([]);
+    docker.removeService(A, "livekit");
+    docker.addServiceOn(A, "livekit", second.id);
+    r.request();
+    expect(await steps()).toContain(`list a:${second.address} b:${other}`);
+
+    docker.removeService(A, "livekit");
+    r.request();
+    const stopped = await steps();
+    expect(stopped).toContain(`list b:${other}`);
+    expect(stopped).toContain("leave a");
+  });
+
+  it("does not open the network of another service, or of a container that is no holder, for the marked one", async () => {
+    marks[A] = ["livekit", "sfu"];
+    docker.addServiceOn(A, "livekit", docker.addHolder(A, "database").id);
+    docker.addServiceOn(A, "sfu", docker.addHolder(A, undefined).id);
     await start();
     expect(await steps()).toEqual([]);
   });

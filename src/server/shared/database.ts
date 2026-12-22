@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import Database from "better-sqlite3";
 import type BetterSqlite3 from "better-sqlite3";
+import { PREVIEW_MEDIA } from "./preview-media.js";
 
 export type DatabaseInstance = BetterSqlite3.Database;
 
@@ -1442,6 +1443,15 @@ const MIGRATIONS: Migration[] = [
         p.base_updated_at ? (ids.get(p.repo_url) ?? null) : null,
         p.card_id,
       );
+    }
+  },
+
+  // docs/351-preview-browser-permissions req 2 — no backfill: nobody has agreed yet.
+  (db) => {
+    const columns = db.prepare("PRAGMA table_info(repos)").all() as { name: string }[];
+    for (const { column } of PREVIEW_MEDIA) {
+      if (columns.some((c) => c.name === column)) continue;
+      db.exec(`ALTER TABLE repos ADD COLUMN ${column} INTEGER NOT NULL DEFAULT 0`);
     }
   },
 ];

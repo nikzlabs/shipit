@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 import Docker from "dockerode";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { isUntrustedContainerIp } from "./api-container-guard.js";
+import { ensureNetnsHolders, retireHolder } from "./compose-netns-holder.js";
 import { composeProjectName } from "./compose-stack-reaper.js";
 import { PreviewRelay, removePreviewRelay } from "./preview-relay.js";
 import { withoutPreviewRelay } from "./preview-relay-hooks.js";
@@ -44,6 +45,27 @@ async function startService(id: string, service: string, ip?: string): Promise<v
   await docker("run", "-d", "--name", name, "--network", network(id), ...(ip ? ["--ip", ip] : []),
     "--label", `shipit-parent-session=${id}`, "--label", `shipit-service-name=${service}`,
     "--label", `com.docker.compose.project=${composeProjectName(id)}`,
+    "-e", `PEER_NAME=${service}`, "-v", `${PEER}:/peer:ro`, "--entrypoint", "/peer", IMAGE!, "echo", String(MEDIA));
+}
+
+/** ShipIt's own holder for a service (docs/263-compose-service-egress); another host name makes a new one. */
+async function ensureHolder(id: string, service: string, hostname: string): Promise<{ id: string; replaced: string[] }> {
+  const { holders, replaced } = await ensureNetnsHolders({
+    docker: new Docker(), sessionId: id, sidecarImage: IMAGE!, dnsEnabled: false, proxyEnabled: false, labels: {},
+    specs: [{ service, aliases: [service], hostname, extraHosts: [], dns: [], dnsSearch: [], dnsOptions: [], sysctls: {} }],
+  });
+  const holder = holders.get(service)!;
+  containers.add(holder);
+  return { id: holder, replaced };
+}
+
+/** `labelled`: the service itself, or some other program in its network. */
+async function startOn(holder: string, id: string, service: string, labelled = true): Promise<void> {
+  const name = `relaytest-${service}`;
+  containers.add(name);
+  await docker("run", "-d", "--name", name, "--network", `container:${holder}`,
+    ...(labelled ? ["--label", `shipit-parent-session=${id}`, "--label", `shipit-service-name=${service}`,
+      "--label", `com.docker.compose.project=${composeProjectName(id)}`] : []),
     "-e", `PEER_NAME=${service}`, "-v", `${PEER}:/peer:ro`, "--entrypoint", "/peer", IMAGE!, "echo", String(MEDIA));
 }
 
@@ -165,6 +187,34 @@ describe.skipIf(!IMAGE || !PEER)("PreviewRelay on real Docker networks", () => {
     expect(await addressOf("relaytest-media-a", network(A))).not.toBe(old);
     expect(await through("udp", A, old)).toMatch(/^silent/);
   }, 120_000);
+
+  it("reaches a server through its namespace holder, only while the server runs on it", async () => {
+    marks.set(A, ["media-a", "held-a"]);
+    const first = await ensureHolder(A, "held-a", "one");
+    const old = await addressOf(first.id, network(A));
+    const answers = async (address: string, name: string): Promise<void> => {
+      relay.request();
+      await vi.waitFor(async () => { expect(await through("udp", A, address)).toBe(`answered ${name}:probe`); }, { timeout: 30_000, interval: 300 });
+    };
+    await startOn(first.id, A, "held-a");
+    await answers(old, "held-a");
+
+    // The holder keeps its address, and something else answers there.
+    await docker("rm", "-f", "relaytest-held-a");
+    await startOn(first.id, A, "other-a", false);
+    relay.request();
+    await vi.waitFor(async () => { expect(await through("udp", A, old)).toMatch(/^silent/); }, { timeout: 30_000, interval: 300 });
+
+    const second = await ensureHolder(A, "held-a", "two");
+    expect(second.replaced).toEqual([first.id]);
+    await startOn(second.id, A, "held-a");
+    await answers(await addressOf(second.id, network(A)), "held-a");
+    expect(await through("udp", A, old)).toMatch(/^silent/);
+
+    for (const name of ["relaytest-held-a", "relaytest-other-a"]) await docker("rm", "-f", name);
+    for (const { id } of [first, second]) await retireHolder(new Docker(), A, id);
+    marks.set(A, ["media-a"]);
+  }, 180_000);
 
   it("leaves a network that ShipIt removes, and joins the one that replaces it", async () => {
     const before = await addressOf(RELAY, network(B));

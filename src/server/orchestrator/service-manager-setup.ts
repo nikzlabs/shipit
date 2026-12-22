@@ -632,6 +632,13 @@ export function buildServiceManager(args: {
     prepareContainedStartFn: containerManager?.isNetworkIsolated(sessionId)
       ? async (serviceNames: string[]) => containerManager.prepareComposeServiceStart(sessionId, serviceNames)
       : undefined,
+    ...(containerManager
+      ? {
+          ensureNamespacesFn: (specs, serviceNames) =>
+            containerManager.ensureServiceNamespaces(sessionId, specs, serviceNames),
+          releaseNamespacesFn: () => containerManager.releaseServiceNamespaces(sessionId),
+        }
+      : {}),
     // API trust must track new containers even when egress is unrestricted.
     ...(containerManager
       ? { onTopologyChange: () => containerManager.beginContainerTopologyChange() }

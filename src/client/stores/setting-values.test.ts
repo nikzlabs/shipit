@@ -182,6 +182,9 @@ describe("the record covers the settings the converted tabs generate", () => {
       "project.allowAgentMerge",
       "project.allowDockerSocket",
       "project.secrets",
+      "project.previewCamera",
+      "project.previewMicrophone",
+      "project.previewScreenCapture",
       "project.colorIndex",
       "keyboard.keybindings",
       "voice.inputEnabled",
@@ -216,6 +219,9 @@ describe("the record covers the settings the converted tabs generate", () => {
       "project.allowAgentMerge",
       "project.allowDockerSocket",
       "project.secrets",
+      "project.previewCamera",
+      "project.previewMicrophone",
+      "project.previewScreenCapture",
       "project.colorIndex",
     ]);
     const held = Object.keys(initialSettingValues());

@@ -861,9 +861,8 @@ given the Docker socket is the exception (see "What not to do" above). A host
 that cannot run the egress sidecar cannot apply this block, so ShipIt listens
 only on loopback there (`/shipit-docs/environment.md`, Network).
 
-In a contained session, ShipIt starts services on an internal-only session
-network, installs the standard egress allowlist in each service network
-namespace, and then gives the service its controlled internet route. An
+In a contained session, ShipIt makes each service's network namespace first,
+installs the standard egress allowlist in it, and only then starts the service. An
 unlisted destination is blocked from a service in the same way that it is
 blocked from the agent container, and so is an allowlisted host whose address
 is on a private network.
@@ -915,9 +914,12 @@ network, replacing the networks the file declares. Services still reach each
 other by service name there. The other contained-only rules above (the numeric
 `user:`, lifecycle hooks, `dns:`, `extends`) do not apply to Open sessions.
 
-In both cases a service first starts on an internal network with no route out.
-ShipIt pauses it, installs its network rules, and then resumes it. Do not make
-the entrypoint depend on network access before setup completes. Put dependency
-installation in `agent.install` or bake it into the image. This start requires
-Docker Engine 28 or newer (API 1.48) so ShipIt can select the controlled egress
-bridge as the default route.
+In both cases a service has its network from its first instruction, so its
+entrypoint may download or connect at once. Still put dependency installation in
+`agent.install` or bake it into the image: it is faster there. The exception is a
+service with `scale` or `deploy.replicas` above 1. Each of its containers starts
+with no route and no DNS for about two seconds, until ShipIt has installed its
+rules; let such an entrypoint retry. ShipIt runs one more small container for each
+service, which holds its network; `shipit service list` does not show it. This
+start requires Docker Engine 28 or newer (API 1.48) so ShipIt can select the
+controlled egress bridge as the default route.

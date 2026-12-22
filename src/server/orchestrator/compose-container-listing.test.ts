@@ -54,6 +54,35 @@ describe("mapEngineContainer", () => {
   });
 });
 
+describe("a service on a namespace holder", () => {
+  const holder = row({
+    Id: "holder-1",
+    Labels: { "com.docker.compose.project": "shipit-abc123", "shipit-egress-netns-holder": "web" },
+  });
+  const service = row({
+    HostConfig: { NetworkMode: "container:holder-1" },
+    NetworkSettings: { Networks: {} },
+  } as Partial<Docker.ContainerInfo>);
+  const docker = { listContainers: async () => [service, holder] } as unknown as Docker;
+
+  it("has the holder's address, and the holder is no row of its own", async () => {
+    const expected = [expect.objectContaining({ ref: "c1", networks: { "shipit-session-s1": "172.20.0.4" } })];
+    expect(await listProjectContainers(docker, "shipit-abc123")()).toEqual(expected);
+    expect((await listAllComposeProjects(docker)).get("shipit-abc123")).toEqual(expected);
+  });
+
+  it.each([
+    ["is gone", [service], "exited"],
+    ["stopped", [service, { ...holder, State: "exited" }], "exited"],
+    ["lost the session network", [service, { ...holder, NetworkSettings: { Networks: { "shipit-egress-s1": { IPAddress: "172.21.0.2" } } } }], "exited"],
+    ["is paused for a rule refresh", [service, { ...holder, State: "paused" }], "running"],
+  ])("reads as %3$s when its holder %1$s", async (_what, list, state) => {
+    const [mapped] = await listProjectContainers({ listContainers: async () => list } as unknown as Docker, "shipit-abc123")();
+    expect(mapped.state).toBe(state);
+    expect(mapped.exitCode).toBe(state === "exited" ? 1 : undefined);
+  });
+});
+
 describe("listProjectContainers", () => {
   it("asks only for the one project's containers, stopped ones included", async () => {
     const listContainers = vi.fn(async () => [row()]);

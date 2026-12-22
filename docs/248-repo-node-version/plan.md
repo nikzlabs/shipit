@@ -68,6 +68,40 @@ install, not after it) `/mcp/install` and `/mcp/test`. `/node-runtime` deliberat
 does *not* await — it reports `pending` — so a diagnostics panel can't hang on a
 download.
 
+**Early downloads are retried until the container's network is up.** The worker
+boots before the orchestrator has installed the container's firewall, resolver
+and proxy (`container-lifecycle.ts`), so in a contained session the first lookup
+fails with `EAI_AGAIN` although `nodejs.org` is allowed
+([nikzlabs/shipit#3471](https://github.com/nikzlabs/shipit/issues/3471)). So, when
+no cached version matches, the worker first probes `nodejs.org` every 500 ms, with
+a 3.5 s limit for each probe, and downloads once the host answers. A version list or
+a download that then fails with a connection-level error goes through the same
+wait and is repeated. The probe is what keeps a connection that hangs from holding
+a waiting request; its price is that a network on which `nodejs.org` never answers
+within 3.5 s keeps the image's Node. A host that answers gets the download's own
+time limits, so a request still waits for a slow download. Two bounds apply:
+
+- while no request waits for the pin, up to 60 s after boot;
+- once a request waits (`whenNodeRuntimeReady`), 6 s more. The orchestrator sends
+  requests after the egress setup and the health check, so the first one normally
+  shows that the setup is done. The grace covers the sidecars, whose `start()`
+  returns before they listen. With one last probe, a network that stays down
+  releases the request before the 10 s limit of `/terminal/start`.
+
+The exception to that order is an orchestrator that stops between a container's
+start and its egress setup: its successor adopts the worker as running and repairs
+the firewall in the background. If that ends after the grace, or leaves the
+resolver or proxy missing, the pin fails until the next container start.
+
+An HTTP error, an unknown host, a checksum mismatch or a certificate error is
+final. `getaddrinfo` gives `EAI_AGAIN` for a host that is not on the allowlist too,
+so the probe follows that code with one direct DNS query: a `REFUSED` answer comes
+from a resolver that runs, ends the retries, and is named in the reason.
+
+A readiness signal from the orchestrator was rejected. It would still need
+retries for the sidecar gap, a lost signal would need its own timeout, and a
+worker image and an orchestrator of different versions would have to agree on it.
+
 **`.tar.gz`, not `.tar.xz`.** ~20 MB larger, once per version per host, in
 exchange for depending only on `gzip` rather than `xz-utils` being present in
 whatever base image the worker is on.
@@ -211,7 +245,7 @@ ShipIt could not run this session on the Node version the repository asks for.
 
   running:  Node 24.15.0
   repo pin: 22 (.nvmrc)
-  reason:   could not provision Node for `22`: getaddrinfo EAI_AGAIN nodejs.org
+  reason:   could not provision Node for `22`: fetch failed: getaddrinfo EAI_AGAIN nodejs.org
 
 Take this into account before trusting anything version-sensitive: …
 </system>
@@ -282,7 +316,8 @@ so this section exists to make the discrepancy legible even on the happy path.
   excluded ecosystem pin files.
 - `session/node-runtime.test.ts` — the outcome table with network and tar
   injected: no-pin, provisioned (the reported repro), satisfied, warm cache,
-  unsupported, below-floor, failed download, offline, unsatisfiable; the
+  unsupported, below-floor, failed download, offline, unsatisfiable; a network
+  that comes up late, one that never does, and the failures that are not retried; the
   login-shell handoff (published, retracted when the pin goes away, retracted
   when it can't be honored); the Compose cross-check; and that a plain directory
   is not mistaken for the shared cache mount.

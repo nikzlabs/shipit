@@ -44,7 +44,7 @@ import {
   type ComposeHelperConfig,
   type ServiceSetupDeps,
 } from "./service-manager-setup.js";
-import { emitNoticeInTurn, finalizeCutOffTurnRows, markTurnRowsFinalized } from "./chat-card-persistence.js";
+import { closeTurnRows, emitNoticeInTurn, finalizeCutOffTurnRows, finalizeTurnRows } from "./chat-card-persistence.js";
 import { clearActivationState } from "./services/plugin-activation.js";
 import { buildAgentRunParams } from "./session-agent-run-params.js";
 import { applyModelRetirement } from "./model-retirement.js";
@@ -224,6 +224,9 @@ export function createRunnerRegistry(
     scheduledRuns,
   } = registryDeps;
 
+  // The last one per session. Weak: a runner that nothing else holds has no save left to make.
+  const disposedRunners = new Map<string, WeakRef<SessionRunnerInterface>>();
+
   return new SessionRunnerRegistry({
     ...(effectiveRunnerFactory ? { runnerFactory: effectiveRunnerFactory } : {}),
     depCacheDirResolver: (sessionId: string) => {
@@ -286,37 +289,36 @@ export function createRunnerRegistry(
       if (reconcileAgentMergeClaimsFor) {
         runner.on("work_released", () => reconcileAgentMergeClaimsFor(runner.sessionId));
       }
-      // The worker reports no agent, so nothing can answer a request the lost one raised.
-      // A throw here would stop verifyRunningState before it releases the queue.
-      runner.on("turn_abandoned", () => {
-        if (runner.awaitingPermissionIds.size === 0) return;
+      // The turn ends with no event of its agent's: nothing else saves its last output or makes its
+      // rows final, which the next turn's replaceInProgress would delete, and nothing can answer a
+      // request it raised. A throw here would stop the disposal, or the release of the queue.
+      const keepCutOffTurn = (): void => {
         try {
-          denyAbandonedPermissionCards(runner, runner.sessionId, { chatHistoryManager, sseBroadcast });
-          // Nothing else finalizes an abandoned turn, and the next turn's replaceInProgress
-          // would delete the denied card with the rest of its rows. Not a rebuild: the denial
-          // patched only the database row, so the runner's copy is still pending.
-          chatHistoryManager.finalizeInProgress(runner.sessionId);
-          markTurnRowsFinalized(runner);
-        } catch (err) {
-          console.error(`[permission] denying abandoned cards for ${runner.sessionId} failed:`, err);
-        }
-      });
-      runner.on("disposing", () => {
-        try {
-          if (chatHistoryManager.hasInheritedInProgress(runner.sessionId)) {
-            // The runner may have replayed only a part of the turn that an earlier process saved.
-            chatHistoryManager.finalizeInProgress(runner.sessionId);
-            markTurnRowsFinalized(runner);
-          } else {
-            finalizeCutOffTurnRows(chatHistoryManager, runner, runner.sessionId);
-            // Saved above; a late error would queue the unread ones and save them again.
-            runner.steeredMessages = runner.steeredMessages.filter((s) => s.delivered);
-          }
+          finalizeCutOffTurnRows(chatHistoryManager, runner, runner.sessionId);
           denyAbandonedPermissionCards(runner, runner.sessionId, { chatHistoryManager, sseBroadcast });
         } catch (err) {
           console.error(`[runner] keeping ${runner.sessionId}'s cut-off turn failed:`, err);
         }
+      };
+      runner.on("turn_abandoning", keepCutOffTurn);
+      runner.on("disposing", () => {
+        keepCutOffTurn();
+        closeTurnRows(runner);
       });
+      // A killed local agent can exit after its replacement's turn began, and its last save would
+      // replace that turn's rows. So the old turn is closed here, before the new one can start.
+      const previous = disposedRunners.get(runner.sessionId)?.deref();
+      disposedRunners.delete(runner.sessionId);
+      if (previous) {
+        try {
+          finalizeTurnRows(chatHistoryManager, previous, runner.sessionId, { skipEmpty: true });
+        } catch (err) {
+          console.error(`[runner] closing ${runner.sessionId}'s cut-off turn failed:`, err);
+        } finally {
+          closeTurnRows(previous);
+        }
+      }
+      runner.on("disposed", () => { disposedRunners.set(runner.sessionId, new WeakRef(runner)); });
       wireResetEligibleOnFileChange(
         {
           getSession: (id) => sessionManager.get(id),

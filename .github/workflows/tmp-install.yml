@@ -1,0 +1,50 @@
+name: Temporary install check
+on:
+  pull_request:
+    branches: [main]
+concurrency:
+  group: tmp-install-${{ github.head_ref }}
+  cancel-in-progress: true
+jobs:
+  install:
+    name: Temporary install check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/cache@v5
+        id: node-modules-cache
+        with:
+          path: node_modules
+          key: node-modules-ubuntu24-node24-${{ hashFiles('package-lock.json') }}
+      - if: steps.node-modules-cache.outputs.cache-hit != 'true'
+        run: npm ci
+      - name: Build
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+          # The worker without the browser and Android tools: nothing here uses them.
+          python3 - <<'E'
+          import re
+          p='docker/Dockerfile.session-worker.prod'; s=open(p).read()
+          for start in ['RUN mkdir -p /opt/playwright-browsers','RUN apt-get update && apt-get install -y openjdk','RUN mkdir -p "${ANDROID_SDK_ROOT}','RUN yes | sdkmanager','RUN curl -fsSL --retry 3 --retry-all-errors -o /tmp/gradle.zip']:
+              i=s.index(start); j=i
+              while True:
+                  k=s.index('\n',j)
+                  if s[k-1]!='\\': break
+                  j=k+1
+              s=s[:i]+s[k+1:]
+          open(p,'w').write(s)
+          E
+          export SHIPIT_HARNESSES=claude
+          docker compose -f docker/local/prod/compose.yml build session-worker shipit egress-sidecar compose-helper > /tmp/build.log 2>&1 || { tail -60 /tmp/build.log; exit 1; }
+          docker compose -f docker/local/prod/compose.yml up -d --no-build shipit
+      - name: Check
+        env:
+          PREVIEW_RELAY_BROWSER_MODULES: ${{ runner.temp }}/browser/node_modules
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browser" --ignore-scripts --no-audit --no-fund livekit-client@2.26.3 playwright-core@1.66.0 > /dev/null
+          node scripts/tmp-install-check.mjs

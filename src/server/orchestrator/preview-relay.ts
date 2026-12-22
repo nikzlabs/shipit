@@ -10,8 +10,10 @@ import type Docker from "dockerode";
 import type { WebrtcRelayForPage } from "../shared/preview-webrtc/bootstrap.js";
 import { getErrorMessage } from "../shared/utils.js";
 import { registerUntrustedContainerNetwork, unregisterUntrustedContainerNetwork } from "./api-container-guard.js";
+import { COMPOSE_NETNS_HOLDER_LABEL } from "./compose-netns-holder.js";
 import { COMPOSE_PROJECT_LABEL, composeProjectName } from "./compose-stack-reaper.js";
 import { isValidIp } from "./egress-firewall.js";
+import { netnsParentId } from "./egress-orphan-reaper.js";
 import { localBlockActive } from "./local-block.js";
 import { attachStdio } from "./plugin-cli-run.js";
 import { isRelayNetworkHeld, registerPreviewRelay } from "./preview-relay-hooks.js";
@@ -386,7 +388,7 @@ export class PreviewRelay {
     selfId: string,
   ): Promise<SessionNetwork | undefined> {
     const networkName = `shipit-session-${sessionId}`;
-    // Listed first: a server that leaves in between is missing from the network's members.
+    // Listed first: an address that goes in between is missing from the network's members.
     const containers = await within(this.deps.docker.listContainers({
       filters: {
         label: [`${PARENT_SESSION_LABEL}=${sessionId}`, `${COMPOSE_PROJECT_LABEL}=${composeProjectName(sessionId)}`],
@@ -413,10 +415,18 @@ export class PreviewRelay {
     // Without it the relay's rule against ShipIt's own address could not be written.
     const shipitAddress = addressOf(selfId);
     if (!shipitAddress) return undefined;
+    const holders = new Map(containers.map((c) => [c.Id, c.Labels?.[COMPOSE_NETNS_HOLDER_LABEL]]));
+    // In an isolated session the address is that of the service's namespace holder
+    // (docs/263-compose-service-egress), which stays when the service stops.
+    const networkOwner = (c: Docker.ContainerInfo): string | undefined => {
+      const parent = netnsParentId(c.HostConfig?.NetworkMode);
+      if (!parent) return c.Id;
+      return holders.get(parent) === c.Labels?.[SERVICE_NAME_LABEL] ? parent : undefined;
+    };
     const servers = containers
       // `docker compose run` gives a helper container its service's labels.
       .filter((c) => services.has(c.Labels?.[SERVICE_NAME_LABEL] ?? "") && c.Labels?.[ONE_OFF_LABEL] !== "True")
-      .map((c) => addressOf(c.Id))
+      .map((c) => addressOf(networkOwner(c)))
       .filter((a): a is string => a !== undefined)
       .sort();
     if (servers.length === 0) return undefined;

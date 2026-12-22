@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { EventEmitter } from "node:events";
 import { SessionWorker } from "../../session/session-worker.js";
 import { ContainerSessionRunner, PLACEHOLDER_WORKER_URL } from "../container-session-runner.js";
@@ -6,9 +6,13 @@ import { SessionManager } from "../sessions.js";
 import { ChatHistoryManager } from "../chat-history.js";
 import { UsageManager } from "../usage.js";
 import { DatabaseManager } from "../../shared/database.js";
+import { resetRunnerTurnState } from "../session-runner.js";
 import type { SessionRunnerRegistry, SystemTurnDeps } from "../session-runner.js";
 import type { SessionContainerManager } from "../session-container.js";
 import { reattachInFlightTurns } from "../restart-turn-reattach.js";
+import { emitNoticeInTurn } from "../chat-card-persistence.js";
+import { recordSteeredMessage } from "../ws-handlers/agent-message-builder.js";
+import { handleContainerExited } from "../startup-tasks.js";
 import { testDispatch } from "./dispatch-test-helpers.js";
 import type {
   AgentProcess,
@@ -302,6 +306,200 @@ describe("Integration: adopting a turn that outlived the orchestrator (docs/240)
     expect(rows.indexOf("set-before-restart")).toBeLessThan(rows.findIndex((r) => r.includes("DONE_TEXT")));
   });
 
+  function toolCall(id: string, text: string): void {
+    lastAgent.emit("event", { type: "agent_assistant", content: [
+      { type: "text", text }, { type: "tool_use", id, name: "Bash", input: { command: "ls" } },
+    ] });
+    lastAgent.emit("event", { type: "agent_tool_result", content: [{ type: "tool_result", tool_use_id: id, content: "ok" }] });
+  }
+
+  function saveToolCall(id: string, text: string): void {
+    earlierProcess.append(SESSION_ID, {
+      role: "assistant", text, inProgress: true,
+      toolUse: [{ type: "tool_use", id, name: "Bash", input: { command: "ls" } }],
+      toolResults: [{ toolUseId: id, content: "ok" }],
+    });
+  }
+
+  const rowTexts = () => chatHistoryManager.load(SESSION_ID).map((m) => m.text);
+
+  it("never saves less than the earlier process did while the replay arrives", async () => {
+    await startPreRestartTurn();
+    toolCall("t1", "");
+    toolCall("t2", "STEP_TWO");
+    toolCall("t3", "STEP_THREE");
+    earlierProcess.append(SESSION_ID, { role: "user", text: "refactor the parser" });
+    saveToolCall("t1", "MIDTURN_TEXT");
+    saveToolCall("t2", "STEP_TWO");
+    saveToolCall("t3", "STEP_THREE");
+    const saved: string[][] = [];
+    const replace = chatHistoryManager.replaceInProgress.bind(chatHistoryManager);
+    chatHistoryManager.replaceInProgress = (id, rows) => { replace(id, rows); saved.push(rowTexts()); };
+
+    const runner = makeRunner();
+    await runner.resumeInFlightTurn();
+    await waitFor(() => runner.accumulatedText.includes("STEP_THREE"), 3000, "replay");
+    toolCall("t4", "AFTER_REPLAY");
+    await waitFor(() => rowTexts().includes("AFTER_REPLAY"), 3000, "row after the replay");
+
+    for (const texts of saved) expect(texts).toContain("STEP_THREE");
+    // Once for the whole replay, once for the tool result after it.
+    expect(saved).toHaveLength(2);
+    expect(rowTexts()).toEqual(["refactor the parser", "MIDTURN_TEXT", "STEP_TWO", "STEP_THREE", "AFTER_REPLAY"]);
+  });
+
+  it("saves the replayed turn at once, with what came during the hold behind it", async () => {
+    await startPreRestartTurn();
+    toolCall("t1", "");
+    toolCall("t2", "DURING_THE_RESTART");
+    seedPreCrashHistory();
+    const runner = makeRunner();
+    await (runner as unknown as { reconcileWorkerTurnBeforeFirstConnect(): Promise<unknown> }).reconcileWorkerTurnBeforeFirstConnect();
+    recordSteeredMessage(runner, "STEER_IN_HOLD", { assembledPrompt: "STEER_IN_HOLD" });
+    emitNoticeInTurn(runner, SESSION_ID, "NOTICE_IN_HOLD", chatHistoryManager);
+    expect(rowTexts()).toEqual(["refactor the parser", "MIDTURN_TEXT", "STEER_IN_HOLD", "NOTICE_IN_HOLD"]);
+
+    const { sse } = runner as unknown as { sse: { connect(): Promise<void> } };
+    void sse.connect();
+    await waitFor(() => rowTexts().includes("DURING_THE_RESTART"), 3000, "replayed turn saved");
+
+    expect(rowTexts()).toEqual([
+      "refactor the parser", "MIDTURN_TEXT", "DURING_THE_RESTART", "STEER_IN_HOLD", "NOTICE_IN_HOLD",
+    ]);
+  });
+
+  it("does not hand the rest of a replay to the next turn", async () => {
+    await startPreRestartTurn(undefined, "guarded");
+    const requestId = await openWorkerPermissionRequest();
+    seedPreCrashHistory();
+    savePendingCard(requestId, true);
+    const runner = makeRunner();
+    const inner = runner as unknown as {
+      reconcileWorkerTurnBeforeFirstConnect(): Promise<unknown>;
+      sse: { connect(): Promise<void> };
+    };
+    await inner.reconcileWorkerTurnBeforeFirstConnect();
+    // The adopted turn ends without an event, and the next one starts before the stream is back.
+    chatHistoryManager.finalizeInProgress(SESSION_ID);
+    resetRunnerTurnState(runner);
+
+    void inner.sse.connect();
+    toolCall("t9", "NEXT_TURN");
+    await waitFor(() => rowTexts().includes("NEXT_TURN"), 3000, "next turn's row");
+
+    expect(chatHistoryManager.load(SESSION_ID).filter((m) => m.permissionPrompt?.requestId === requestId)).toHaveLength(1);
+    expect(rowTexts().filter((t) => t === "MIDTURN_TEXT")).toHaveLength(1);
+  });
+
+  it("keeps the saved rows when the stream stops in the middle of the replay", async () => {
+    await startPreRestartTurn();
+    toolCall("t1", "");
+    toolCall("t2", "STEP_TWO");
+    earlierProcess.append(SESSION_ID, { role: "user", text: "refactor the parser" });
+    saveToolCall("t1", "MIDTURN_TEXT");
+    saveToolCall("t2", "STEP_TWO");
+    const runner = makeRunner();
+    const inner = runner as unknown as { receiveSSEEvent(event: { seq?: number }): void };
+    const receive = inner.receiveSSEEvent.bind(runner);
+    let received = 0;
+    inner.receiveSSEEvent = (event) => { if (++received <= 4) receive(event); };
+    await runner.resumeInFlightTurn();
+    await waitFor(() => received > 4, 3000, "part of the replay");
+
+    handleContainerExited(
+      SESSION_ID, 137, undefined,
+      { get: () => runner } as unknown as SessionRunnerRegistry,
+      undefined, chatHistoryManager, () => {},
+    );
+
+    const rows = chatHistoryManager.load(SESSION_ID);
+    expect(rows.slice(0, 3).map((m) => m.text)).toEqual(["refactor the parser", "MIDTURN_TEXT", "STEP_TWO"]);
+    expect(rows[2]!.toolResults).toHaveLength(1);
+  });
+
+  it("keeps the saved rows when the container dies before the replay", async () => {
+    await startPreRestartTurn(undefined, "guarded");
+    const requestId = await openWorkerPermissionRequest();
+    seedPreCrashHistory();
+    savePendingCard(requestId, true);
+    const runner = makeRunner();
+    // Adopts the turn; the stream that replays it is not open yet.
+    await (runner as unknown as { reconcileWorkerTurnBeforeFirstConnect(): Promise<unknown> }).reconcileWorkerTurnBeforeFirstConnect();
+    expect(runner.running).toBe(true);
+    runner.awaitingPermissionIds.add(requestId);
+
+    handleContainerExited(
+      SESSION_ID, 137, undefined,
+      { get: () => runner } as unknown as SessionRunnerRegistry,
+      undefined, chatHistoryManager, () => {},
+    );
+
+    expect(rowTexts().slice(0, 3)).toEqual(["refactor the parser", "MIDTURN_TEXT", ""]);
+    expect(cardPhase(requestId)).toBe("denied");
+    expect(chatHistoryManager.load(SESSION_ID).some((m) => m.inProgress)).toBe(false);
+  });
+
+  it("keeps a message the user sent into the turn before the restart, where it was", async () => {
+    await startPreRestartTurn();
+    toolCall("t1", "");
+    seedPreCrashHistory();
+    earlierProcess.append(SESSION_ID, { role: "user", text: "MY_STEER", clientRequestId: "req-1", inProgress: true });
+
+    const runner = makeRunner();
+    await runner.resumeInFlightTurn();
+    await waitFor(() => runner.accumulatedText.includes("MIDTURN_TEXT"), 3000, "replay");
+    toolCall("t2", "AFTER_REPLAY");
+    lastAgent.emit("event", { type: "agent_result", status: "success", sessionId: "cli-session-1" });
+    await waitFor(() => !runner.running, 3000, "turn finished");
+
+    expect(rowTexts()).toEqual(["refactor the parser", "MIDTURN_TEXT", "MY_STEER", "AFTER_REPLAY"]);
+    expect(runner.queueLength).toBe(0);
+    expect(allAgents).toHaveLength(1);
+  });
+
+  it("leaves a saved approval alone when the replay asks for it again", async () => {
+    await startPreRestartTurn(undefined, "guarded");
+    const requestId = await openWorkerPermissionRequest();
+    toolCall("t1", "LAST_REPLAYED");
+    seedPreCrashHistory();
+    earlierProcess.append(SESSION_ID, {
+      role: "assistant", text: "", inProgress: true,
+      permissionPrompt: { requestId, phase: "approved", toolName: "Bash", createdAt: new Date().toISOString() },
+    });
+
+    const runner = makeRunner();
+    await runner.resumeInFlightTurn();
+    await waitFor(() => runner.accumulatedText.includes("LAST_REPLAYED"), 3000, "replay");
+
+    expect(cardPhase(requestId)).toBe("approved");
+    expect(runner.awaitingPermissionIds.has(requestId)).toBe(false);
+  });
+
+  it("does not repeat a saved card that the replay holds too", async () => {
+    await startPreRestartTurn(undefined, "guarded");
+    lastAgent.emit("event", { type: "agent_compacted", trigger: "auto", preTokens: 900, postTokens: 100 });
+    const requestId = await openWorkerPermissionRequest();
+    toolCall("t1", "LAST_REPLAYED");
+    seedPreCrashHistory();
+    earlierProcess.append(SESSION_ID, {
+      role: "assistant", text: "", inProgress: true,
+      compaction: { id: "compaction-saved", createdAt: new Date().toISOString(), trigger: "auto", preTokens: 900, postTokens: 100 },
+    });
+    savePendingCard(requestId, true);
+
+    const runner = makeRunner();
+    await runner.resumeInFlightTurn();
+    await waitFor(() => runner.accumulatedText.includes("LAST_REPLAYED"), 3000, "replay");
+    lastAgent.emit("event", { type: "agent_compacted", trigger: "auto", preTokens: 900, postTokens: 100 });
+    toolCall("t2", "AFTER_REPLAY");
+    await waitFor(() => rowTexts().includes("AFTER_REPLAY"), 3000, "row after the replay");
+
+    const rows = chatHistoryManager.load(SESSION_ID);
+    expect(rows.filter((m) => m.permissionPrompt?.requestId === requestId)).toHaveLength(1);
+    const compactions = rows.filter((m) => m.compaction).map((m) => m.compaction!.id);
+    expect(compactions).toEqual(["compaction-saved", expect.not.stringContaining("saved")]);
+  });
+
   it("runs the post-turn commit + push flow off the replayed agent_result", async () => {
     await startPreRestartTurn();
     seedPreCrashHistory();
@@ -457,6 +655,38 @@ describe("Integration: adopting a turn that outlived the orchestrator (docs/240)
     const history = chatHistoryManager.load(SESSION_ID);
     expect(history.map((m) => m.text ?? "").join("\n").split("MIDTURN_TEXT")).toHaveLength(2);
     expect(history.some((m) => m.inProgress)).toBe(false);
+  });
+
+  it("starts no agent when the runner is disposed during the install wait", async () => {
+    const runner = makeRunner();
+    let installed = (): void => {};
+    const waiting = new Promise<void>((resolve) => {
+      vi.spyOn(runner as unknown as { _waitForInstallBeforeAgent(): Promise<void> }, "_waitForInstallBeforeAgent")
+        .mockImplementation(() => { resolve(); return new Promise<void>((r) => { installed = r; }); });
+    });
+    runner.dispatch(testDispatch({ text: "do work" }));
+    await waiting;
+    runner.dispose({ force: true });
+
+    installed();
+    await new Promise((r) => setTimeout(r, 200));
+
+    expect(allAgents).toHaveLength(0);
+    expect(chatHistoryManager.load(SESSION_ID).some((m) => m.isError)).toBe(false);
+    expect(sessionManager.get(SESSION_ID)?.lastTurnErrored ?? false).toBe(false);
+  });
+
+  it("does not kill its replacement's agent when it is disposed between two start attempts", async () => {
+    await startPreRestartTurn("replacement-token");
+    const runner = makeRunner();
+    const started = (runner as unknown as { postAgentStart(body: unknown): Promise<void> })
+      .postAgentStart({ agentId: "claude", params: { prompt: "old prompt", cwd: "/workspace" } });
+    await new Promise((r) => setTimeout(r, 50));
+    runner.dispose({ force: true });
+
+    await expect(started).rejects.toThrow("stopped before the agent started");
+    expect(allAgents).toHaveLength(1);
+    expect(lastAgent.killed).toBe(false);
   });
 
   it("does not adopt a turn a live runner already owns (no double-wiring)", async () => {

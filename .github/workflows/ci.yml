@@ -54,7 +54,7 @@ jobs:
             echo "code=false" >> "$GITHUB_OUTPUT"
           fi
           # Include UID sources because the image contract reads them below.
-          if printf '%s\n' "$changed" | grep -qE '^(docker/Dockerfile\.egress-sidecar|src/server/orchestrator/egress-dns\.ts|src/server/orchestrator/egress-proxy-install\.ts|src/server/orchestrator/(preview-(relay[a-z.-]*|proxy)|api-container-guard|session-network-release)\.ts|src/server/shared/preview-webrtc/bootstrap\.ts|\.github/workflows/ci\.yml)$|^docker/egress-sidecar/'; then
+          if printf '%s\n' "$changed" | grep -qE '^(docker/Dockerfile\.egress-sidecar|src/server/orchestrator/egress-dns\.ts|src/server/orchestrator/egress-proxy-install\.ts|src/server/orchestrator/compose-(generator|netns-holder|service-egress)\.ts|scripts/verify-compose-start-network\.ts|src/server/orchestrator/(preview-(relay[a-z.-]*|proxy)|api-container-guard|session-network-release)\.ts|src/server/shared/preview-webrtc/bootstrap\.ts|\.github/workflows/ci\.yml)$|^docker/egress-sidecar/'; then
             echo "egress=true" >> "$GITHUB_OUTPUT"
           else
             echo "egress=false" >> "$GITHUB_OUTPUT"
@@ -333,7 +333,8 @@ jobs:
           PREVIEW_RELAY_BROWSER_MODULES: ${{ runner.temp }}/browser/node_modules
         run: |
           npm install --prefix "$RUNNER_TEMP/browser" --ignore-scripts --no-audit --no-fund livekit-client@2.26.3 playwright-core@1.66.0
-          npx vitest run src/server/orchestrator/preview-relay.livekit.docker.test.ts      # docs/319: the local block, installed in a real namespace, refuses what it must.
+          npx vitest run src/server/orchestrator/preview-relay.livekit.docker.test.ts
+      # docs/319: the local block, installed in a real namespace, refuses what it must.
       - name: Verify the local block in a real network namespace
         run: |
           set -euo pipefail
@@ -412,6 +413,11 @@ jobs:
           docker rm -f shipit-ci-agent shipit-ci-service >/dev/null
           docker network rm shipit-ci-session shipit-ci-agent-net >/dev/null
           echo "stale host drop: ok"
+      # docs/263-compose-service-egress req 2, with the real daemon and Compose.
+      - name: Verify a Compose service has its network from its first instruction
+        env:
+          SESSION_EGRESS_SIDECAR_IMAGE: shipit-egress-sidecar:ci
+        run: npx tsx scripts/verify-compose-start-network.ts
 
   # Runs on every change: the pin it exists to catch is one that no PR touches.
   image-vulns:

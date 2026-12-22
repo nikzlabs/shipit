@@ -201,6 +201,43 @@ Your own equivalent is not this control: to check a layout at a phone width
 yourself, resize your browser (`browser_resize`) and take a snapshot. Do that
 after any responsive change rather than asking the user to go and look.
 
+## VR, camera, microphone and other browser features
+
+A preview is a frame inside ShipIt, and a browser gives a frame less than a tab.
+What an app can use in the pane:
+
+| Feature | In the pane |
+|---|---|
+| VR and AR (WebXR), fullscreen, sound that starts by itself, copying to the clipboard | Always |
+| Camera, microphone, screen capture | After the user agrees, once per repository and separately for each |
+| Anything else a browser withholds from frames — reading the clipboard, geolocation, USB, Bluetooth | Never. **Open in a new tab** is the way |
+
+"Always" means as much as in a tab: the browser's own rules still apply, such as
+no sound before the user has clicked somewhere.
+
+When an app tries to use one of the middle three without consent, a bar above the
+page names what it wants and the repository, with **Allow** and **Not now**.
+It asks for one at a time, so an app that wants the camera and the microphone asks
+twice. Allow reloads the preview, on the path it was on, and the user then repeats
+what they did in the app. Not now is quiet about that one until the page loads again. The app
+itself usually sees `NotAllowedError`.
+
+The switches are in **Project Settings → Preview**, where the user also takes a
+permission away; that ends a recording that is running and reloads the
+repository's previews, a hidden one when the user returns to it. Only the user can agree. Read the state with `shipit settings get
+project.previewCamera` (`project.previewMicrophone`,
+`project.previewScreenCapture`), and propose one with `shipit settings propose`
+when an app needs it.
+
+**"The switch is on and it still fails"** — look at the address ShipIt is open on.
+Browsers offer the camera, microphone, screen capture, VR and the clipboard only
+over **https** or on **localhost**. On plain http, which the usual Tailscale
+address is, `navigator.mediaDevices` and `navigator.xr` do not exist, no bar
+appears, and a new tab does not help either. On https, the browser's own
+permission for ShipIt's address is the next thing to check. The bar also does not appear for speech
+recognition or for a service embedded in another service's page; the switch works
+there, and an embed also needs `allow="camera"` on its own `<iframe>`.
+
 ## The Services drawer
 
 Along the bottom of the Preview tab, when the project declares at least one

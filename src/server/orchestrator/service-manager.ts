@@ -58,6 +58,12 @@ import {
 } from "./session-state-dir.js";
 import { COMPOSE_HELPER_IMAGE_ENV, ComposeHelperError, ConfinedCompose, type ConfinedComposeApi } from "./compose-helper.js";
 import { ComposeStartRecord } from "./compose-start-record.js";
+import {
+  startClosure,
+  takeServiceNamespaces,
+  type ServiceNamespaceLease,
+  type ServiceNamespaceSpec,
+} from "./compose-netns-holder.js";
 import { composeProjectName } from "./compose-stack-reaper.js";
 import { stackLabelFilters } from "./stack-label.js";
 import {
@@ -272,6 +278,15 @@ export interface ServiceManagerOptions {
   /** Use the containment sidecar's loopback DNS upstream. */
   containServiceDns?: boolean;
   containServiceProxy?: boolean;
+  /**
+   * Contained network namespaces, by service, made before `up` so that a service has its network
+   * from its first instruction (docs/263-compose-service-egress req 2). Used while `containServicesFn` is set.
+   */
+  ensureNamespacesFn?: (
+    specs: readonly ServiceNamespaceSpec[],
+    serviceNames: string[],
+  ) => Promise<ServiceNamespaceLease>;
+  releaseNamespacesFn?: () => Promise<void>;
   prepareContainedStartFn?: (serviceNames: string[]) => Promise<void>;
   ensureSessionNetworkModeFn?: (internal: boolean) => Promise<void>;
   secretsLoader?: () => Promise<Record<string, string>>;
@@ -360,6 +375,8 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
   private containServiceProxy: boolean;
   private readonly ensureSessionNetworkModeFn?: (internal: boolean) => Promise<void>;
   private prepareContainedStartFn?: (serviceNames: string[]) => Promise<void>;
+  private readonly ensureNamespacesFn?: ServiceManagerOptions["ensureNamespacesFn"];
+  private readonly releaseNamespacesFn?: () => Promise<void>;
   private readonly serviceEnvDir: string;
   private readonly stateDir: string;
   private readonly composeStateDir: string;
@@ -470,6 +487,8 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     this.containServiceProxy = opts.containServiceProxy ?? false;
     this.ensureSessionNetworkModeFn = opts.ensureSessionNetworkModeFn;
     this.prepareContainedStartFn = opts.prepareContainedStartFn;
+    this.ensureNamespacesFn = opts.ensureNamespacesFn;
+    this.releaseNamespacesFn = opts.releaseNamespacesFn;
     this.serviceEnvDir = opts.serviceEnvDir;
     this.secretsInternalDir = opts.dockerSecretsConfig?.internalDir;
     this.persistDevicePath = opts.persistDevicePath ?? ((hostPath) => Promise.resolve(hostPath));
@@ -1455,6 +1474,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
   }
 
   private async down(opts: { removeVolumes?: boolean }, compose = this.compose): Promise<void> {
+    await this.releaseNamespaces();
     await compose.downModelFree({ removeVolumes: opts.removeVolumes ?? false });
     // `down` exits 0 and leaves a network that has an endpoint Compose does not own, and the
     // orchestrator's is one.
@@ -1662,11 +1682,14 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     try {
       this.removeLegacyOverride();
       if (this.noProjectCompose || projectNames.length === 0) {
-        await this.writeStartOverride(files.overrideFile, admitted.map(toComposeService), []);
+        const plugins = admitted.map(toComposeService);
+        const namespaces = takeServiceNamespaces(this.startedDefinitions(names, {}, plugins));
         return {
           id: files.id,
           stops,
           model: { overrideFile: files.overrideFile },
+          namespaces,
+          writeOverride: (holders) => this.writeStartOverride(files.overrideFile, plugins, [], holders),
           snapshotServices: [],
           ...(this.noProjectCompose ? { projectServiceNames: [] } : {}),
           ...this.serviceEnvMount(),
@@ -1733,6 +1756,10 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
       ]));
       const buildModel = serializeComposeModel(composeBuildModel(rewrite.model, rewrite.projectFiles, stubs));
       await this.copyProjectFiles(rewrite);
+      const plugins = admitted.map(toComposeService);
+      const namespaces = takeServiceNamespaces(this.startedDefinitions(
+        names, rewrite.model.services as Record<string, Record<string, unknown>>, plugins, check.trustedOpsProxies,
+      ), rawServices(resolved.projectFile));
       writeRootOnlyFile(files.snapshotFile, serializeComposeModel(rewrite.model));
 
       if (JSON.stringify(projectServices) !== this._syncedProjectServices) {
@@ -1752,15 +1779,13 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
           ...(mounts ? { workspaceMounts: mounts } : {}),
         };
       });
-      await this.writeStartOverride(
-        files.overrideFile,
-        [...overrideServices, ...admitted.map(toComposeService)],
-        rewrite.builtServices,
-      );
       return {
         id: files.id,
         stops,
         model: { snapshotFile: files.snapshotFile, overrideFile: files.overrideFile },
+        namespaces,
+        writeOverride: (holders) =>
+          this.writeStartOverride(files.overrideFile, [...overrideServices, ...plugins], rewrite.builtServices, holders),
         ...(rewrite.builtServices.length > 0
           ? { build: { model: buildModel, services: rewrite.builtServices } }
           : {}),
@@ -1778,9 +1803,40 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     file: string,
     services: ComposeService[],
     builtServices: readonly string[],
+    netnsHolders?: ReadonlyMap<string, string>,
   ): Promise<void> {
     const options = this.buildOverrideOptions(await this.workspaceDevice(), builtServices);
-    writeRootOnlyFile(file, generateComposeOverride(services, options));
+    writeRootOnlyFile(file, generateComposeOverride(services, { ...options, ...(netnsHolders ? { netnsHolders } : {}) }));
+  }
+
+  /** The definitions this `up` can start; the plugins' become private copies. Empty when services need no holder. */
+  private startedDefinitions(
+    names: string[],
+    project: Record<string, Record<string, unknown>>,
+    plugins: ComposeService[],
+    exclude: ReadonlySet<string> = new Set(),
+  ): Map<string, Record<string, unknown>> {
+    if (!this.containServicesFn || !this.ensureNamespacesFn) return new Map();
+    const all = new Map(Object.entries(project));
+    for (const svc of plugins) {
+      svc.pluginDefinition = structuredClone(svc.pluginDefinition ?? {});
+      all.set(svc.name, svc.pluginDefinition);
+    }
+    const started = startClosure(names, all);
+    return new Map([...all].filter(([name]) => started.has(name) && !exclude.has(name)));
+  }
+
+  private async ensureNamespaces(specs: readonly ServiceNamespaceSpec[]): Promise<ServiceNamespaceLease | undefined> {
+    if (!this.containServicesFn || !this.ensureNamespacesFn) return undefined;
+    return this.ensureNamespacesFn(specs, [...this.services.keys()]);
+  }
+
+  private async releaseNamespaces(): Promise<void> {
+    try {
+      await this.releaseNamespacesFn?.();
+    } catch (err) {
+      console.warn(`[compose:${this.sessionId}] could not remove the services' network namespaces:`, (err as Error).message);
+    }
   }
 
   private serviceEnvMount(): { serviceEnvDir?: string } {
@@ -1924,6 +1980,22 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
   private async buildAndUp(start: PreparedStart, names: string[]): Promise<void> {
     const sink = this.composeLogSink(names);
     await this.compose.build(start.build, sink);
+    if (start.stops !== this._stops) throw new StartOvertakenByStop();
+    // After the build: one that fails must leave the running services as they are.
+    const namespaces = await this.ensureNamespaces(start.namespaces);
+    try {
+      await start.writeOverride(namespaces?.holders);
+      await this.upTracked(start, names, sink);
+    } finally {
+      await namespaces?.settle().catch((err: unknown) => {
+        console.warn(`[compose:${this.sessionId}] could not remove unused network namespaces:`, (err as Error).message);
+      });
+      // A stop during this start kept the network, because these namespaces were still on it.
+      if (namespaces && this._disposed) this.networkReleaseFn?.();
+    }
+  }
+
+  private async upTracked(start: PreparedStart, names: string[], sink: ComposeOutputSink): Promise<void> {
     // A build can outlast a stop, and an `up` after the stop's `down` makes a stack that nothing
     // owns. No await from here to the `up`: a stop finds it in `upsRunning`, or this finds the stop.
     if (start.stops !== this._stops) throw new StartOvertakenByStop();
@@ -2419,6 +2491,9 @@ interface PreparedStart {
   /** The count of `stop()` calls when the start began. */
   stops: number;
   model: ComposeStartModel;
+  namespaces: readonly ServiceNamespaceSpec[];
+  /** Writes `model.overrideFile`, which names the namespaces' holders. */
+  writeOverride: (holders?: ReadonlyMap<string, string>) => Promise<void>;
   build?: ComposeBuild;
   /** The services the snapshot holds: the named project services and their dependencies. */
   snapshotServices: string[];
@@ -2456,6 +2531,12 @@ function projectFileError(err: unknown): unknown {
     return new ComposeValidationError(err.message, "malformed");
   }
   return err;
+}
+
+/** The services as the project file has them, once `parseComposeContent` accepted it. */
+function rawServices(projectFile: Buffer): unknown[] {
+  const doc: unknown = parseYaml(projectFile.toString("utf-8"), { merge: true });
+  return isMapping(doc) && isMapping(doc.services) ? Object.values(doc.services) : [];
 }
 
 function parseResolvedModel(stdout: string): Record<string, unknown> {

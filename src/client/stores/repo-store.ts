@@ -1,5 +1,6 @@
 import { create, type StoreApi } from "zustand";
 import type { RepoInfo } from "../../server/shared/types.js";
+import type { PreviewMediaGrants } from "../../server/shared/preview-media.js";
 import { allSessionSettingWritesSettled } from "../utils/session-setting-writes.js";
 import { randomId } from "../utils/random-id.js";
 import { getSavedActiveRepo, saveActiveRepo, getSavedCollapsedRepos, saveCollapsedRepos, getSavedCollapsedParents, saveCollapsedParents, getSavedCollapsedResolved, saveCollapsedResolved, getSavedExpandedResolvedChildren, saveExpandedResolvedChildren, getSavedOpsCollapsed, saveOpsCollapsed, getSavedSandboxCollapsed, saveSandboxCollapsed, getSavedHiddenReposCollapsed, saveHiddenReposCollapsed } from "../utils/local-storage.js";
@@ -12,6 +13,13 @@ const pendingStatusUpdates = new Map<string, "cloning" | "ready">();
 interface RepoState {
   repos: RepoInfo[];
   activeRepoUrl: string | undefined;
+  /** Goes up with every list from the server, so an older HTTP answer can give way to it. */
+  repoListVersion: number;
+  /**
+   * The latest known repository of a session, "" for none. A session is in no list
+   * before its first message, and can leave every list while its preview is kept.
+   */
+  sessionRepoUrls: Record<string, string>;
   addRepoDialogOpen: boolean;
   newRepoDialogOpen: boolean;
   collapsedRepos: Set<string>;
@@ -58,6 +66,12 @@ interface RepoState {
 
   setRepoAllowDockerSocket: (url: string, allow: boolean) => Promise<boolean>;
 
+  /**
+   * Shows a value only once the server has stored it. Undoing a value set early
+   * could give back a permission that another tab took away.
+   */
+  setRepoPreviewMedia: (url: string, grants: PreviewMediaGrants) => Promise<boolean>;
+
   setRepoColorIndex: (url: string, colorIndex: number) => Promise<boolean>;
 
   reorderRepos: (urls: string[]) => Promise<boolean>;
@@ -87,11 +101,13 @@ async function setRepoGrant(
     }));
   const revert = () => apply(previous);
   const reconcile = async () => {
+    const version = get().repoListVersion;
     try {
       const res = await fetch("/api/repos", { headers: { Accept: "application/json" } });
       if (!res.ok) return false;
       const data = await res.json() as { repos?: RepoInfo[] };
       if (!data.repos) return false;
+      if (get().repoListVersion !== version) return true;
       get().setRepos(data.repos);
       return true;
     } catch {
@@ -120,6 +136,8 @@ async function setRepoGrant(
 export const useRepoStore = create<RepoState>((set, get) => ({
   repos: [],
   activeRepoUrl: getSavedActiveRepo(),
+  repoListVersion: 0,
+  sessionRepoUrls: {},
   addRepoDialogOpen: false,
   newRepoDialogOpen: false,
   collapsedRepos: getSavedCollapsedRepos(),
@@ -138,7 +156,7 @@ export const useRepoStore = create<RepoState>((set, get) => ({
       ? activeRepoUrl
       : repos[0]?.url;
     if (nextActive !== activeRepoUrl) saveActiveRepo(nextActive);
-    set({ repos, activeRepoUrl: nextActive });
+    set((state) => ({ repos, activeRepoUrl: nextActive, repoListVersion: state.repoListVersion + 1 }));
   },
 
   setActiveRepoUrl: (url) => {
@@ -226,9 +244,10 @@ export const useRepoStore = create<RepoState>((set, get) => ({
       return { hiddenReposCollapsed: next };
     }),
 
-  reset: () => set({ repos: [], activeRepoUrl: undefined, addRepoDialogOpen: false, newRepoDialogOpen: false }),
+  reset: () => set({ repos: [], activeRepoUrl: undefined, sessionRepoUrls: {}, addRepoDialogOpen: false, newRepoDialogOpen: false }),
 
   addRepo: async (url) => {
+    const version = get().repoListVersion;
     try {
       const res = await fetch("/api/repos", {
         method: "POST",
@@ -252,9 +271,9 @@ export const useRepoStore = create<RepoState>((set, get) => ({
           const existing = state.repos.findIndex((r) => r.url === repo.url);
           if (existing >= 0) {
 
-            const merged = state.repos[existing].status === "ready" && repo.status === "cloning"
-              ? { ...repo, status: "ready" as const }
-              : repo;
+            const row = state.repos[existing];
+            const status = row.status === "ready" && repo.status === "cloning" ? "ready" as const : repo.status;
+            const merged = { ...(state.repoListVersion === version ? repo : row), status };
             const updated = [...state.repos];
             updated[existing] = merged;
             return { repos: updated };
@@ -287,6 +306,13 @@ export const useRepoStore = create<RepoState>((set, get) => ({
       if (!seen.has(r.url)) reordered.push(r);
     }
     set({ repos: reordered });
+    // Only the order: the rows can have changed meanwhile, permissions included.
+    const restoreOrder = () => {
+      const rank = new Map(prevRepos.map((r, i) => [r.url, i]));
+      set((state) => ({
+        repos: [...state.repos].sort((a, b) => (rank.get(a.url) ?? Infinity) - (rank.get(b.url) ?? Infinity)),
+      }));
+    };
 
     try {
       const res = await fetch("/api/repos/order", {
@@ -299,13 +325,13 @@ export const useRepoStore = create<RepoState>((set, get) => ({
       });
       if (!res.ok) {
 
-        set({ repos: prevRepos });
+        restoreOrder();
         return false;
       }
       return true;
     } catch (err) {
       console.error("[repo-store] reorderRepos failed:", err);
-      set({ repos: prevRepos });
+      restoreOrder();
       return false;
     }
   },
@@ -354,6 +380,27 @@ export const useRepoStore = create<RepoState>((set, get) => ({
 
   setRepoAllowDockerSocket: (url, allow) => setRepoGrant(set, get, "allowDockerSocket", url, allow),
 
+  setRepoPreviewMedia: async (url, grants) => {
+    const version = get().repoListVersion;
+    try {
+      const res = await fetch(`/api/repos/${encodeURIComponent(url)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify(grants),
+      });
+      if (!res.ok) return false;
+      // Do not wait for `repo_list`: a withdrawal must work while the event stream
+      // is down. A grant gives way to a list that arrived since, which is newer.
+      const current = get().repoListVersion === version;
+      const stored = Object.fromEntries(Object.entries(grants).filter(([, allow]) => current || !allow));
+      set((state) => ({ repos: state.repos.map((r) => (r.url === url ? { ...r, ...stored } : r)) }));
+      return true;
+    } catch (err) {
+      console.error("[repo-store] setRepoPreviewMedia failed:", err);
+      return false;
+    }
+  },
+
   setRepoColorIndex: async (url, colorIndex) => {
     const previous = get().repos.find((r) => r.url === url)?.colorIndex;
     const apply = (idx: number | undefined) =>
@@ -392,6 +439,7 @@ export const useRepoStore = create<RepoState>((set, get) => ({
   },
 
   trustRepo: async (url) => {
+    const version = get().repoListVersion;
     try {
       const res = await fetch("/api/repos/trust", {
         method: "POST",
@@ -404,7 +452,7 @@ export const useRepoStore = create<RepoState>((set, get) => ({
       const body = await res.json() as { repo?: RepoInfo | null };
       set((state) => ({
         repos: state.repos.map((r) => r.url === url
-          ? { ...r, ...(body.repo ?? {}), trusted: true }
+          ? { ...r, ...(state.repoListVersion === version ? body.repo ?? {} : {}), trusted: true }
           : r),
       }));
       return true;
@@ -432,6 +480,7 @@ export const useRepoStore = create<RepoState>((set, get) => ({
         return null;
       }
       const data = await res.json() as { sessionId: string; sessionDir: string; fetchDurationMs?: number };
+      set((state) => ({ sessionRepoUrls: { ...state.sessionRepoUrls, [data.sessionId]: url } }));
 
       usePreviewStore.getState().setStartupStep({
         stepId: "fetch",

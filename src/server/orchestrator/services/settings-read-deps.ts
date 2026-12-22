@@ -1,10 +1,17 @@
 import type { AgentRegistry } from "../../shared/agent-registry.js";
+import type { PreviewMediaGrants } from "../../shared/preview-media.js";
 import type { EgressEnforcementStatus, SettingsProposalTarget } from "../../shared/types.js";
 import type { SettingsProposalRow } from "../settings-proposal-store.js";
 import type { CredentialStore } from "../credential-store.js";
 import type { EgressAllowlistStore } from "../egress-allowlist-store.js";
 import type { ProviderAccountManager } from "../provider-account-manager.js";
 import type { SessionManager } from "../sessions.js";
+
+export type RepoSettingFields = PreviewMediaGrants & {
+  allowAgentMerge?: boolean;
+  allowDockerSocket?: boolean;
+  colorIndex?: number;
+};
 
 /**
  * What the agent's settings read needs to reach every store a setting lives in
@@ -23,7 +30,7 @@ export interface SettingsReadDeps {
   egressAllowlistStore?: EgressAllowlistStore | undefined;
   /** Per-repository settings; the repository is the session's own binding. */
   repoStore?: {
-    get(url: string): { allowAgentMerge?: boolean; allowDockerSocket?: boolean; colorIndex?: number } | undefined;
+    get(url: string): RepoSettingFields | undefined;
   } | undefined;
   secretStore?: {
     loadSecretNames(repoUrl: string): string[];

@@ -20,6 +20,7 @@ export const SETTING_TAB_LABELS: Record<SettingTab, string> = {
   advanced: "Advanced",
   "project-deployments": "Deployments",
   "project-secrets": "Secrets",
+  "project-preview": "Preview",
   "project-appearance": "Appearance",
 };
 

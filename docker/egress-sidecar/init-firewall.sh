@@ -135,7 +135,8 @@ fi
 # SHIPIT-LOCAL drops the host and gateways first, then accepts what this
 # container needs on ShipIt's networks; allow-subnet.sh inserts later drops at
 # its top and appends accepts.
-default_gw="$(ip route 2>/dev/null | awk '/^default/ {print $3; exit}')"
+# awk reads to the end: leaving early can kill `ip` with SIGPIPE, which pipefail makes fatal here.
+default_gw="$(ip route 2>/dev/null | awk '/^default/ && !gw {gw = $3} END {print gw}')"
 
 new_chain() { "$1" -N "$2" 2>/dev/null || "$1" -F "$2"; }
 

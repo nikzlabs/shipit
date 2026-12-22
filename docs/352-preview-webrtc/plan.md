@@ -93,6 +93,10 @@ video waits for the next start of ShipIt:
   firewall is closed there in both directions. The refusal ends when Docker confirms that the relay no longer has
   the address. Without that, the guard would take
   an address it does not know for the user's browser, and the firewall would be the only wall in front of ShipIt.
+- **The address of a marked service** is that of its network namespace holder, as an isolated session starts each
+  service on one (docs/263-compose-service-egress). ShipIt opens it only while the marked service itself runs on
+  the holder, because a holder stays, address included, when its service stops. A service without a holder, for
+  example one with several replicas, has its own addresses.
 - **When a marked service stops or moves,** its address leaves the list and the firewall, and the session's
   connections are closed. Docker can give the address to another container before that. For that moment, a page
   of the same session and that other container of the session could exchange UDP through the relay. Neither
@@ -288,8 +292,8 @@ no help from the relay, and neither does a client that is not a web page.
 | Test | What it shows |
 |---|---|
 | `preview-relay/docker_test.go` | A session's password reaches its own marked server, and not its other services, the other session, ShipIt, the host or the internet. The firewall holds alone (from inside the relay's container), and so does the socket's tie between sessions (with a wrong list and no firewall). The program's own check is tested alone in `relay_test.go`. Session containers cannot reach the relay. An address, a range or ShipIt's own address that changes hands is not reachable. 1000 idle connections do not stop the service |
-| `preview-relay.docker.test.ts` | The life cycle: nothing without a mark; two sessions; a server that moves; a network that is replaced; a relay that dies; a ShipIt that restarts; a port that is taken; nothing left at the end |
-| `preview-relay.livekit.docker.test.ts` | LiveKit 1.14.0 and its web client in Chrome, through the real preview proxy: video and data over UDP, on localhost, and over TCP where the browser may not use UDP. Without the mark there is no connection |
+| `preview-relay.docker.test.ts` | The life cycle: nothing without a mark; two sessions; a server that moves; a server on a namespace holder, which stops and gets a new holder; a network that is replaced; a relay that dies; a ShipIt that restarts; a port that is taken; nothing left at the end |
+| `preview-relay.livekit.docker.test.ts` | LiveKit 1.14.0, started by ShipIt's own code on a namespace holder with Compose, and its web client in Chrome, through the real preview proxy: video and data over UDP, on localhost, and over TCP where the browser may not use UDP. Without the mark there is no connection |
 
 **By hand on 2026-12-22,** with throwaway builds outside Docker:
 

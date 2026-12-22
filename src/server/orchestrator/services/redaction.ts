@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import type { AgentId } from "../../shared/types.js";
+import { CODEX_ONE_SHOT_ARGS } from "../agents/codex/one-shot-args.js";
 import {
   KEY_PATTERNS,
   REDACTION_PLACEHOLDER,
@@ -216,8 +217,7 @@ export async function redact(
 function cliInvocation(agentId: AgentId, prompt: string): [string, string[]] {
   switch (agentId) {
     case "codex":
-      // The working directory is /tmp, outside a trusted repository.
-      return ["codex", ["exec", "--skip-git-repo-check", "--ephemeral", prompt]];
+      return ["codex", ["exec", ...CODEX_ONE_SHOT_ARGS, prompt]];
     case "claude":
     default:
       return ["claude", ["-p", prompt, "--output-format", "text", "--no-session-persistence"]];

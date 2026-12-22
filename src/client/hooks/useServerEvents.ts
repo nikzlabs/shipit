@@ -17,6 +17,7 @@ import type { AgentId, SessionListRow, RepoInfo, PrStatusSummary, DockerMemorySt
 import type { ReviewerSlotView, RoleView } from "../../server/shared/types/agent-types.js";
 import type { EligibleModelOption, GoalActionModes } from "../agent-types.js";
 import { getLoadedClientBuildId, shouldReloadForServerBuild } from "../utils/client-build.js";
+import { reloadForUpdate } from "../utils/reload-for-update.js";
 import {
   getParkedHarness,
   getSavedModelId,
@@ -756,7 +757,7 @@ export function useServerEvents(): void {
       const loadedClientBuildId = getLoadedClientBuildId();
       if (shouldReloadForServerBuild(loadedClientBuildId, data.buildId) && !reloadingForClientUpdate) {
         reloadingForClientUpdate = true;
-        window.location.reload();
+        void reloadForUpdate();
         return;
       }
       useUiStore.getState().setProcessStartedAt(data.processStartedAt);

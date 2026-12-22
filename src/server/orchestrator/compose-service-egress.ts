@@ -15,11 +15,14 @@ import {
   launchEgressResolver,
   EGRESS_RESOLVER_LABEL,
 } from "./egress-dns-install.js";
-import { avoidsClientPorts, EGRESS_RESOLVER_UID } from "./egress-dns.js";
+import { avoidsClientPorts, EGRESS_RESOLVER_LISTEN, EGRESS_RESOLVER_UID } from "./egress-dns.js";
+import { netnsParentId } from "./egress-orphan-reaper.js";
+import { COMPOSE_NETNS_HOLDER_LABEL, waitForHolderListeners } from "./compose-netns-holder.js";
 import {
   buildProxyAllowed,
   launchEgressProxy,
   EGRESS_PROXY_LABEL,
+  EGRESS_PROXY_LISTEN,
   EGRESS_PROXY_PORT,
   EGRESS_PROXY_UID,
 } from "./egress-proxy-install.js";
@@ -121,6 +124,20 @@ async function containerWasSuperseded(
   }
 }
 
+function statusCodeOf(error: unknown): number {
+  return error && typeof error === "object" && "statusCode" in error ? Number(error.statusCode) : 0;
+}
+
+/** Null when the container is gone; throws when Docker cannot say. */
+async function stateOf(container: Docker.Container): Promise<{ Running: boolean; Paused: boolean } | null> {
+  try {
+    return (await container.inspect()).State;
+  } catch (error) {
+    if (statusCodeOf(error) === 404) return null;
+    throw error;
+  }
+}
+
 async function reapServiceSidecars(
   opts: ContainComposeServicesOptions,
   containerId: string,
@@ -141,6 +158,13 @@ async function reapServiceSidecars(
   }
 }
 
+/** The service whose namespace this container owns; a service on a holder owns none. */
+function namespaceService(entry: Docker.ContainerInfo): string | undefined {
+  const holderOf = entry.Labels?.[COMPOSE_NETNS_HOLDER_LABEL];
+  if (holderOf) return holderOf;
+  return netnsParentId(entry.HostConfig?.NetworkMode) ? undefined : entry.Labels?.["shipit-service-name"];
+}
+
 export async function containComposeServices(opts: ContainComposeServicesOptions): Promise<void> {
   const policy = opts.policy ?? (opts.config.contained ? "contained" : "open");
   const contained = policy === "contained";
@@ -149,7 +173,7 @@ export async function containComposeServices(opts: ContainComposeServicesOptions
   const parentLabel = `shipit-parent-session=${opts.sessionId}`;
   const containers = await opts.docker.listContainers({ all: true, filters: { label: [parentLabel] } });
   const allServiceContainers = containers.filter((entry) =>
-    (entry.State === "running" || entry.State === "paused") && Boolean(entry.Labels?.["shipit-service-name"])
+    (entry.State === "running" || entry.State === "paused") && Boolean(namespaceService(entry))
       && !entry.Labels?.[EGRESS_RESOLVER_LABEL] && !entry.Labels?.[EGRESS_PROXY_LABEL]
   );
   const serviceContainers = allServiceContainers.filter((entry) =>
@@ -216,13 +240,14 @@ export async function containComposeServices(opts: ContainComposeServicesOptions
   ];
   const inputs = contained ? await buildTierAEgressInputs() : NO_TIER_A_INPUTS;
   const discoveredServiceNames = serviceContainers
-    .map((entry) => entry.Labels?.["shipit-service-name"])
+    .map(namespaceService)
     .filter((name): name is string => Boolean(name));
   const serviceNames = [...new Set([...opts.serviceNames, ...discoveredServiceNames])];
   const trustedInternalDomains = [opts.orchestratorHost ?? os.hostname()];
   const policyHash = createHash("sha256").update(JSON.stringify({
     policy,
-    serviceNames: [...serviceNames].sort(),
+    // Not the names: one service less must not replace the resolver of the others.
+    unqualifiedInternalNames: serviceNames.length > 0,
     trustedInternalDomains: [...trustedInternalDomains].sort(),
     extraHosts: [...opts.config.extraHosts].sort(),
     base: opts.config.base,
@@ -232,7 +257,7 @@ export async function containComposeServices(opts: ContainComposeServicesOptions
   })).digest("hex").slice(0, 16);
 
   const failures: Error[] = [];
-  for (const info of serviceContainers) {
+  const contain = async (info: Docker.ContainerInfo): Promise<void> => {
     const container = opts.docker.getContainer(info.Id);
     const stateKey = containmentStateKey(opts.sessionId, info.Id);
     const sidecarLabels = {
@@ -241,6 +266,22 @@ export async function containComposeServices(opts: ContainComposeServicesOptions
       [COMPOSE_EGRESS_SIDECAR_LABEL]: "true",
       [COMPOSE_EGRESS_POLICY_LABEL]: policyHash,
     };
+    // The process that uses a holder's namespace is in the service's container, not in the holder.
+    const members = containers
+      .filter((entry) => (entry.State === "running" || entry.State === "paused") && Boolean(entry.Labels?.["shipit-service-name"])
+        && netnsParentId(entry.HostConfig?.NetworkMode) === info.Id)
+      .map((entry) => opts.docker.getContainer(entry.Id));
+    const resumeMembers = async (): Promise<void> => {
+      for (const member of [...members]) {
+        try {
+          await member.unpause();
+        } catch (error) {
+          // One that stopped meanwhile needs nothing; one still frozen must fail the pass, so the next retries.
+          if ((await stateOf(member))?.Paused) throw error;
+        }
+        members.splice(members.indexOf(member), 1);
+      }
+    };
     let paused = false;
     try {
       const inspected = await container.inspect();
@@ -248,7 +289,7 @@ export async function containComposeServices(opts: ContainComposeServicesOptions
         // Recover an interrupted setup without deleting anonymous volumes.
         await container.unpause();
         await container.stop({ t: 0 });
-        throw new Error(`service ${info.Labels?.["shipit-service-name"] ?? info.Id} was left paused during egress setup`);
+        throw new Error(`service ${namespaceService(info) ?? info.Id} was left paused during egress setup`);
       }
       const startedAt = inspected.State?.StartedAt ?? "";
       const serviceStartedAt = Math.floor(Date.parse(startedAt) / 1000);
@@ -263,10 +304,23 @@ export async function containComposeServices(opts: ContainComposeServicesOptions
         || currentSidecars.some((entry) => Boolean(entry.Labels?.[EGRESS_RESOLVER_LABEL]));
       const hasCurrentProxy = !proxyEnabled
         || currentSidecars.some((entry) => Boolean(entry.Labels?.[EGRESS_PROXY_LABEL]));
-      const hasCurrentFirewall = containedServiceState.get(stateKey) === `${startedAt}:${policyHash}`;
+      // A holder is kept from start to start, so it can have lost its route since.
+      const hasCurrentRoute = !info.Labels?.[COMPOSE_NETNS_HOLDER_LABEL]
+        || Boolean(info.NetworkSettings?.Networks?.[egressNetworkName(opts.sessionId)]);
+      const hasCurrentFirewall = hasCurrentRoute
+        && containedServiceState.get(stateKey) === `${startedAt}:${policyHash}`;
       if (!opts.refresh && Number.isFinite(serviceStartedAt) && hasCurrentFirewall
         && hasCurrentResolver && hasCurrentProxy) {
-        continue;
+        return;
+      }
+      for (const member of members) {
+        try {
+          await member.pause();
+        } catch (error) {
+          // Stopped meanwhile, or left paused by an interrupted pass. One that runs on would lose its resolver.
+          const state = await stateOf(member);
+          if (state?.Running && !state.Paused) throw error;
+        }
       }
       await container.pause();
       paused = true;
@@ -274,7 +328,12 @@ export async function containComposeServices(opts: ContainComposeServicesOptions
         entry.Labels?.[COMPOSE_EGRESS_SIDECAR_LABEL]
           && entry.Labels?.["shipit-egress-parent"] === info.Id
       )) {
-        try { await opts.docker.getContainer(sidecar.Id).remove({ force: true }); } catch { /* already gone */ }
+        try {
+          await opts.docker.getContainer(sidecar.Id).remove({ force: true });
+        } catch (error) {
+          // One that stays would keep its port, and with it the old allowlist.
+          if (![404, 409].includes(statusCodeOf(error))) throw error;
+        }
       }
       try {
         await network.connect({
@@ -291,7 +350,8 @@ export async function containComposeServices(opts: ContainComposeServicesOptions
       await installEgressFirewall(opts.docker, {
         agentContainerId: info.Id,
         sidecarImage: opts.sidecarImage,
-        inputs,
+        // Nothing answers a lookup here before the resolver, which admits each name as it is asked for.
+        inputs: dnsEnabled ? { ...inputs, hosts: [] } : inputs,
         policy,
         hostAddresses: opts.hostAddresses,
         resolverUid: dnsEnabled ? EGRESS_RESOLVER_UID : undefined,
@@ -338,13 +398,20 @@ export async function containComposeServices(opts: ContainComposeServicesOptions
       }
       await container.unpause();
       paused = false;
+      if (info.Labels?.[COMPOSE_NETNS_HOLDER_LABEL]) {
+        await waitForHolderListeners(opts.docker, info.Id, [
+          ...(dnsEnabled ? [`${EGRESS_RESOLVER_LISTEN}:53`] : []),
+          ...(proxyEnabled ? [EGRESS_PROXY_LISTEN] : []),
+        ]);
+      }
+      await resumeMembers();
       containedServiceState.set(stateKey, `${startedAt}:${policyHash}`);
     } catch (error) {
       // A concurrent replacement has its own containment pass; clean up only this old container.
       if (await containerWasSuperseded(opts, info.Id)) {
         containedServiceState.delete(stateKey);
         await reapServiceSidecars(opts, info.Id);
-        continue;
+        return;
       }
       // Detach the internet route before unpausing to stop the failed workload.
       let routeDetached: boolean;
@@ -371,14 +438,22 @@ export async function containComposeServices(opts: ContainComposeServicesOptions
           }
         }
       }
+      const cutOff = [...members];
+      try { await resumeMembers(); } catch { /* stopped below */ }
+      for (const member of cutOff) {
+        try { await member.stop({ t: 0 }); } catch { /* it stopped meanwhile */ }
+      }
       containedServiceState.delete(stateKey);
       failures.push(error instanceof Error ? error : new Error(String(error)));
     } finally {
       if (paused) {
         try { await container.remove({ force: true }); } catch { /* fail closed */ }
       }
+      try { await resumeMembers(); } catch { /* the pass has already failed */ }
     }
-  }
+  };
+  // Together: no service of a start begins before all its namespaces are ready.
+  await Promise.all(serviceContainers.map(contain));
   if (failures.length > 0) {
     throw new AggregateError(failures, `egress containment failed for ${failures.length} Compose service(s)`);
   }

@@ -233,7 +233,7 @@ describe("the settings registry", () => {
     const tabs: SettingTab[] = [
       "services", "roles", "schedules", "integrations", "git", "instructions", "skills", "keyboard",
       "voice", "network", "advanced",
-      "project-deployments", "project-secrets", "project-appearance",
+      "project-deployments", "project-secrets", "project-preview", "project-appearance",
     ];
 
     expect([...tabs].filter((tab) => !covered.has(tab))).toEqual([]);

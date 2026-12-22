@@ -38,9 +38,10 @@ Three layers, none of which add a cache:
    (Vite's content-hashed `assets/*`) keeps the prior `max-age=0,
    must-revalidate` always-revalidate behavior. No new caching is introduced.
 
-3. **Existing build-id reload** (`useServerEvents` + `client-build.ts`,
-   unchanged). When the orchestrator advertises a new `buildId` over SSE, the
-   open client calls `window.location.reload()`. Because the shell is
+3. **Existing build-id reload** (`useServerEvents` + `client-build.ts`). When
+   the orchestrator advertises a new `buildId` over SSE, the open client calls
+   `reloadForUpdate()` (`docs/113-zero-downtime-updates`, *Staying on http*).
+   Because the shell is
    `no-store` and the worker caches nothing, that reload always fetches the new
    hashed bundle. The worker is registered with `updateViaCache: "none"` and an
    explicit `registration.update()` on load so the worker script itself is also

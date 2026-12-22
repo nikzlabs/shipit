@@ -225,11 +225,41 @@ also covers what a framed document must do when its address moves. The same
 address as an `<a href>` opens that service's Preview instead; see
 `chat-links.md` → "Pointers inside a service page".
 
+## Browser permissions in the pane
+
+The preview is a cross-origin frame, so ShipIt decides which browser features
+reach it. WebXR, fullscreen, autoplay and `clipboard-write` always do. The camera,
+microphone and screen capture do only after the **user** agrees for the
+repository: ShipIt asks above the page when the app calls `getUserMedia` or
+`getDisplayMedia`, and the switches are in Project Settings → Preview. Until then
+the call is refused, usually with `NotAllowedError` — that is not a bug in the
+app. ShipIt asks for one permission at a time, and after **Allow** the page is
+loaded again, so the app must ask again; start the request from a button rather
+than once at load.
+
+You cannot grant one. Read it with `shipit settings get project.previewCamera`
+(`project.previewMicrophone`, `project.previewScreenCapture`) and propose it with
+`shipit settings propose`. Everything else a browser withholds from frames, such
+as geolocation and reading the clipboard, stays unavailable in the pane; the
+preview's own tab has it.
+
+- **Only over https or on localhost.** On plain http, such as the usual Tailscale
+  address, `navigator.mediaDevices`, `navigator.xr` and `navigator.clipboard` are
+  `undefined` whatever the user agreed to. Check that before you debug the app.
+- **An embedded service** needs the feature passed on by the page around it:
+  `<iframe src="shipit-preview://call/" allow="camera; microphone">`.
+
 ## Hot Module Replacement (HMR)
 
 ShipIt patches dev-server WebSocket URLs so HMR works through the reverse
 proxy. No configuration needed — Vite, Next.js, and other frameworks work
 out of the box.
+
+The same holds for your app's own WebSockets. When a service refuses an upgrade,
+the browser gets the service's own status. When a service does not answer an
+upgrade within 10 seconds, the proxy ends the socket. An open socket has no limit.
+A WebSocket that always fails after 10 seconds usually has a path that no server
+handles: Vite, for example, leaves an upgrade on an unknown path unanswered.
 
 ## Renderer isolation — `Origin-Agent-Cluster` is ShipIt's to set
 
