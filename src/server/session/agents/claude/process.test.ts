@@ -714,6 +714,15 @@ describe("ClaudeProcess", () => {
       }
     });
 
+    it("sets CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG so a failed-over turn can resume, in both spawn modes", () => {
+      const envOf = (i: number) => (mockChildSpawn.mock.calls[i][2] as { env: Record<string, string> }).env;
+      mockChildSpawn.mockImplementation(() => createMockChildProcess() as any);
+      new ClaudeProcess().run({ prompt: "test" });
+      new StreamingClaudeProcess().run({ prompt: "test" });
+      expect(envOf(0).CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG).toBe("1");
+      expect(envOf(1).CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG).toBe("1");
+    });
+
     it("sets CLAUDE_CODE_AUTO_COMPACT_WINDOW from the setting, in both spawn modes", () => {
       const envOf = (i: number) => (mockChildSpawn.mock.calls[i][2] as { env: Record<string, string> }).env;
       const prev = process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW;

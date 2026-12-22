@@ -1804,6 +1804,9 @@ describe("ClaudeAdapter", () => {
       expect(runGoalControl).toHaveBeenCalledWith(
         expect.objectContaining({ threadId: "thread-1", command: { action: "get" }, cwd: "/session-dir" }),
       );
+      expect(runGoalControl).toHaveBeenCalledWith(
+        expect.objectContaining({ env: expect.objectContaining({ CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: "1" }) }),
+      );
     });
 
     // A turn the CLI starts itself reaches neither run() nor sendUserMessage(), so

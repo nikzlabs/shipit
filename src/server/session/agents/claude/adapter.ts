@@ -6,6 +6,7 @@ import {
   StreamingClaudeProcess,
   frameUserMessage,
   scrubEnvAuthForScopedHome,
+  allowAccountSwitch,
 } from "./process.js";
 import type {
   ClaudeEvent,
@@ -579,6 +580,7 @@ export class ClaudeAdapter
       HOME: resolveAgentHome(scopedHome),
     };
     scrubEnvAuthForScopedHome(env, scopedHome);
+    allowAccountSwitch(env);
     return await this.runGoalControl({
       threadId,
       command,

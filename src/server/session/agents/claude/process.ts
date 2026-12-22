@@ -22,6 +22,12 @@ function applyAutoCompactWindow(env: Record<string, string>, window: number | un
   if (window !== undefined) env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = String(window);
 }
 
+// Claude 2.1.341+ stops `-p` before resuming another account's session; account failover
+// resumes the turn's session on another account by design.
+export function allowAccountSwitch(env: Record<string, string>): void {
+  env.CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG = "1";
+}
+
 // Environment credentials override disk login; unscoped routes still need them.
 export function scrubEnvAuthForScopedHome(env: Record<string, string>, scopedHome: string | undefined): void {
   if (!scopedHome) return;
@@ -298,6 +304,7 @@ export class ClaudeProcess extends EventEmitter {
     }
     applyAutoMemory(spawnEnv, opts.autoMemory);
     applyAutoCompactWindow(spawnEnv, opts.autoCompactWindow);
+    allowAccountSwitch(spawnEnv);
 
     try {
       this.proc = spawn("claude", args, {
@@ -566,6 +573,7 @@ export class StreamingClaudeProcess extends EventEmitter {
     }
     applyAutoMemory(spawnEnv, opts.autoMemory);
     applyAutoCompactWindow(spawnEnv, opts.autoCompactWindow);
+    allowAccountSwitch(spawnEnv);
 
     console.log("[streaming-claude] spawning:", "claude", args.slice(0, 8).join(" "), "| cwd:", cwd);
 
