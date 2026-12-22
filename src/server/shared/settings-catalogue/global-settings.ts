@@ -315,7 +315,7 @@ export const GLOBAL_SETTINGS = {
       + "when a pull request merges get it too. It is used exactly as typed, spaces and line "
       + "breaks included. Leave it empty for no prefix. Comments you write in the Issues panel "
       + "never get one.",
-    type: text({ maxLength: 500, noun: "Agent comment prefix", default: DEFAULT_AGENT_COMMENT_PREFIX }),
+    type: text({ maxLength: 500, default: DEFAULT_AGENT_COMMENT_PREFIX }),
     store: { kind: "credential-store", field: "agentCommentPrefix" },
     wire: "agentCommentPrefix",
     emits: userText("The user's own words, which every agent comment already carries."),

@@ -322,11 +322,11 @@ and an empty value means no prefix.
   that text is left alone, so it never appears twice.
 - **Open with a plain sentence.** The prefix is on the same line, so a heading, a
   list or a code fence on the first line does not render as one.
-- **When you look for a person's answer in a thread, a comment that starts with
-  the prefix is an agent's.** One without it is not proof of a person: older
-  comments, other tools and installs with another prefix have none. The author
-  name does not settle it, because an agent's comment carries the name of the
-  person it was posted for.
+- **When you look for a person's answer in a thread, do not take a comment that
+  starts with the prefix as one.** A comment without it is not proof of a person
+  either: older comments, other tools, and installs with another or an empty
+  prefix do not have it. The author name does not settle it, because an agent's
+  comment carries the name of a person's account (see *Attribution*).
 
 What the user writes in the Issues panel gets no prefix. Issue bodies, status,
 label and assignee changes get none either, because they are not comments.
@@ -357,10 +357,11 @@ global to the backend, so the reference is what names the destination (as every
 other operation does) and what scopes the id; ShipIt checks that the comment
 really is on that issue and refuses otherwise.
 
-**You can only edit comments ShipIt itself wrote.** A comment authored by anyone
-else is refused, not rewritten — editing a human's words is never the right move,
-and neither GitHub nor Linear would stop you, so ShipIt does. If you need to
-correct someone else's comment, post a new one.
+**Only edit comments an agent wrote.** ShipIt refuses a comment from another
+account, but it cannot tell your comment from one the user typed under the same
+account: the user's own comment has no prefix, and an edit would replace their
+words with yours and mark them as an agent's. Editing a human's words is never
+the right move. To correct someone else's comment, post a new one.
 
 Undo restores the previous body exactly. `--body-file -` reads the new body from
 stdin, same as `comment`.
@@ -526,8 +527,8 @@ provenance card and the resolved-by comment.
   `shipit issue delete`. Use `shipit issue status <reference> completed` to mark
   work done, or `... canceled` to drop it.
 - **Delete a comment, or edit someone else's.** There is no
-  `shipit issue comment delete`, and `comment edit` only reaches comments ShipIt
-  itself wrote. Correct your own comment by rewriting it; correct anyone else's
+  `shipit issue comment delete`, and `comment edit` only reaches comments from
+  the account ShipIt writes with. Correct your own comment by rewriting it; correct anyone else's
   by posting a new one.
 - **Reach a tracker the repository doesn't declare.** The declarations plus this
   session's own repository are the whole reachable set; an address outside it

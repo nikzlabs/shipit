@@ -33,7 +33,7 @@ setting is read at each write.
 - **A body that already starts with the prefix is left alone.** Agents that follow the older
   convention type `Agent: ` themselves, and an agent that edits a comment sends back text it read
   with the prefix in it.
-- **The provenance card shows the text as posted**, with the prefix.
+- **The provenance card's preview includes the prefix.**
 - **The retry window compares what the agent sent**, before the prefix, so a changed setting does
   not turn a retry into a second comment.
 

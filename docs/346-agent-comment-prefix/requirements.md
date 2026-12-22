@@ -18,8 +18,8 @@ answer can read an agent's text as their decision.
 2. This holds on Linear and on GitHub.
 3. The prefix is a ShipIt setting. Its default is `Agent: `, with the space at the end, and
    ShipIt puts the stored text in front of the comment exactly as it was typed.
-4. The author of the comment stays the person it was posted for. ShipIt does not write under a
-   separate app or bot identity.
+4. The author of the comment stays the person whose GitHub or Linear account ShipIt writes with.
+   ShipIt does not write under a separate app or bot identity.
 5. A comment that a person writes in the Issues panel gets no prefix.
 6. The comments that ShipIt posts on an issue when a pull request merges get the prefix too.
 

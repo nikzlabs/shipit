@@ -260,7 +260,7 @@ export function SettingsProposalCard({ card, onDecide }: SettingsProposalCardPro
         <span>
           <strong className={tone}>{headline}</strong>{" "}
           <span className="text-(--color-text-tertiary)" aria-hidden>·</span>{" "}
-          {card.outcome ?? standardClause(card)}
+          <span className="break-words whitespace-pre-wrap">{card.outcome ?? standardClause(card)}</span>
         </span>
         {details.map((detail) => (
           <span key={detail} className="block w-full pl-6 text-xs text-(--color-text-tertiary)">
@@ -308,14 +308,14 @@ export function SettingsProposalCard({ card, onDecide }: SettingsProposalCardPro
               <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
                 <span
                   data-testid="settings-proposal-from"
-                  className="rounded bg-(--color-bg-tertiary) px-1.5 py-0.5 font-mono text-(--color-text-secondary) line-through decoration-(--color-text-tertiary)"
+                  className="rounded bg-(--color-bg-tertiary) px-1.5 py-0.5 font-mono break-all whitespace-pre-wrap text-(--color-text-secondary) line-through decoration-(--color-text-tertiary)"
                 >
                   {card.from}
                 </span>
                 <span className="text-(--color-text-tertiary)" aria-hidden>→</span>
                 <span
                   data-testid="settings-proposal-to"
-                  className="rounded bg-(--color-success-subtle) px-1.5 py-0.5 font-mono font-semibold text-(--color-success)"
+                  className="rounded bg-(--color-success-subtle) px-1.5 py-0.5 font-mono font-semibold break-all whitespace-pre-wrap text-(--color-success)"
                 >
                   {card.to}
                 </span>
