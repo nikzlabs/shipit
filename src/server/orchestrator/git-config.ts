@@ -121,9 +121,13 @@ export function disableGitOptionalLocks(): void {
 // A tree under these roots that is not a repository must fail git, not resolve to a
 // checkout enclosing the root: the dogfood state directory sits inside one.
 export function confineGitDiscovery(roots: string[]): void {
-  const inherited = (process.env.GIT_CEILING_DIRECTORIES ?? "").split(path.delimiter).filter(Boolean);
+  const inherited = process.env.GIT_CEILING_DIRECTORIES?.split(path.delimiter) ?? [];
+  // A ceiling does not apply to git started in that very directory, so the parent is one too.
+  const ceilings = new Set(roots.flatMap((root) => [path.resolve(root), path.dirname(path.resolve(root))]));
+  // Ours go first: an empty inherited entry changes how git reads the entries after it.
   process.env.GIT_CEILING_DIRECTORIES = [
-    ...new Set([...inherited, ...roots.map((root) => path.resolve(root))]),
+    ...[...ceilings].filter((dir) => !inherited.includes(dir)),
+    ...inherited,
   ].join(path.delimiter);
 }
 

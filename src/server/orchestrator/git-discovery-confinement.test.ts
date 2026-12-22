@@ -83,7 +83,7 @@ it("buildApp confines git to the state directory and the sessions root", async (
     serveStatic: false,
   });
   try {
-    expect(process.env.GIT_CEILING_DIRECTORIES?.split(path.delimiter)).toEqual([stateDir, sessionsRoot]);
+    expect(process.env.GIT_CEILING_DIRECTORIES?.split(path.delimiter)).toEqual([stateDir, outer, sessionsRoot]);
   } finally {
     await app.close();
     databaseManager.close();
@@ -130,8 +130,11 @@ describe("confineGitDiscovery", () => {
     expect(outerState()).toEqual(before);
   });
 
-  it("covers raw git spawns", async () => {
-    const result = await runGit(["rev-parse", "HEAD"], emptyCache, 10_000);
+  it.each([
+    ["an empty cache", () => emptyCache],
+    ["the state directory itself", () => stateDir],
+  ])("covers a raw git spawn in %s", async (_name, dir) => {
+    const result = await runGit(["rev-parse", "HEAD"], dir(), 10_000);
     expect(result.code).not.toBe(0);
     expect(result.stderr).toMatch(/not a git repository/);
   });
@@ -147,12 +150,10 @@ describe("confineGitDiscovery", () => {
     expect(result.stdout.trim()).toBe(fs.realpathSync(workspace));
   });
 
-  it("keeps ceilings that were already set, once each", () => {
-    process.env.GIT_CEILING_DIRECTORIES = "/already/set";
+  it("keeps an inherited list as it was, after its own entries, and does not repeat them", () => {
+    process.env.GIT_CEILING_DIRECTORIES = ":/already/set";
     confineGitDiscovery([stateDir]);
-    confineGitDiscovery([stateDir, sessionsRoot]);
-    expect(process.env.GIT_CEILING_DIRECTORIES?.split(path.delimiter)).toEqual([
-      "/already/set", stateDir, sessionsRoot,
-    ]);
+    confineGitDiscovery([stateDir]);
+    expect(process.env.GIT_CEILING_DIRECTORIES).toBe(`${stateDir}:${outer}::/already/set`);
   });
 });
