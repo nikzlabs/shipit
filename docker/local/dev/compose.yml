@@ -45,6 +45,8 @@ services:
       - SHIPIT_ORCHESTRATOR_FALLBACK_HOSTS=shipit
       - SESSION_EGRESS_SIDECAR_IMAGE=shipit-egress-sidecar:dev
       - SESSION_COMPOSE_HELPER_IMAGE=shipit-compose-helper:dev
+      # Beside a production install on the same machine, which uses 4125.
+      - SHIPIT_PREVIEW_RELAY_PORT=${SHIPIT_PREVIEW_RELAY_PORT:-4126}
       - SESSION_EGRESS_ENFORCE=${SESSION_EGRESS_ENFORCE:-}
       - SESSION_SECCOMP=${SESSION_SECCOMP:-}
       - SESSION_SECCOMP_PROFILE=${SESSION_SECCOMP_PROFILE:-}

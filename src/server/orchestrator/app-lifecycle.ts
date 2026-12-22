@@ -1,3 +1,4 @@
+import { removePreviewRelay } from "./preview-relay.js";
 import { initLocalBlock, assertLoopbackOnlyWithoutBlock } from "./local-block.js";
 import type { LoginIntegrationId } from "../shared/catalogue/types.js";
 import type { AgentMergeClaimStore } from "./agent-merge-claims.js";
@@ -228,6 +229,11 @@ export async function setupContainerManager(
       // survivor is a leak. Including it here both spared it the orphan sweep and re-adopted
       // it, which made a container that nothing else reclaims outlive every deploy.
       const activeIds = new Set(sessionManager.unarchivedIds());
+      try {
+        await removePreviewRelay(containerManager.getDockerClient(), process.env.DOCKER_STACK);
+      } catch (err) {
+        console.warn("[server] Could not remove the preview relay of an earlier run:", err);
+      }
       const orphans = await containerManager.cleanupOrphans(activeIds);
       if (orphans > 0) console.log(`[server] Cleaned up ${orphans} orphan container(s)`);
       const composeOrphans = await cleanupOrphanComposeResources(

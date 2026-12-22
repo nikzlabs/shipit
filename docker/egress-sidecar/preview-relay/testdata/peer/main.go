@@ -2,6 +2,7 @@
 //
 //	peer echo PORT...            answer on UDP and TCP with "NAME:" and the bytes received
 //	peer probe NET ADDR:PORT [SOURCE]   print "answered ..." or "silent ..."
+//	peer turn NET RELAY USER PASSWORD ADDR:PORT   the same, through the relay
 package main
 
 import (
@@ -9,6 +10,9 @@ import (
 	"net"
 	"os"
 	"time"
+
+	"github.com/pion/logging"
+	"github.com/pion/turn/v5"
 )
 
 func main() {
@@ -27,6 +31,8 @@ func main() {
 		select {}
 	case "probe":
 		probe(os.Args[2], os.Args[3], os.Args[4:])
+	case "turn":
+		throughRelay(os.Args[2], os.Args[3], os.Args[4], os.Args[5], os.Args[6])
 	}
 }
 
@@ -58,6 +64,44 @@ func serveTCP(l net.Listener, name string) {
 		_, _ = c.Write([]byte(name + ":tcp"))
 		_ = c.Close()
 	}
+}
+
+func throughRelay(network, relay, user, password, target string) {
+	var conn net.PacketConn
+	if network == "tcp" {
+		c, err := net.DialTimeout("tcp4", relay, 2*time.Second)
+		if err != nil {
+			fmt.Println("silent", err)
+			return
+		}
+		conn = turn.NewSTUNConn(c)
+	} else {
+		c, err := net.ListenPacket("udp4", ":0")
+		check(err)
+		conn = c
+	}
+	client, err := turn.NewClient(&turn.ClientConfig{
+		STUNServerAddr: relay, TURNServerAddr: relay, Conn: conn, RTO: 300 * time.Millisecond,
+		Username: user, Password: password, LoggerFactory: logging.NewDefaultLoggerFactory(),
+	})
+	check(err)
+	check(client.Listen())
+	relayed, err := client.Allocate()
+	if err != nil {
+		fmt.Println("refused", err)
+		return
+	}
+	addr, err := net.ResolveUDPAddr("udp4", target)
+	check(err)
+	_, _ = relayed.WriteTo([]byte("probe"), addr)
+	_ = relayed.SetReadDeadline(time.Now().Add(1500 * time.Millisecond))
+	b := make([]byte, 2048)
+	n, _, err := relayed.ReadFrom(b)
+	if err != nil {
+		fmt.Println("silent", err)
+		return
+	}
+	fmt.Println("answered", string(b[:n]))
 }
 
 func probe(network, target string, source []string) {

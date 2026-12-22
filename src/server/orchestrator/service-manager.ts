@@ -106,6 +106,7 @@ export interface ManagedService {
   origin?: ComposeServiceOrigin;
   /** Defaults to true for auto-preview services. */
   dependsOnInstall: boolean;
+  webrtc?: boolean;
   stopGracePeriodMs?: number;
   containerIp?: string;
   /** Direct agent URL; a starting container can have an address before it is ready. */
@@ -583,6 +584,17 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     this.poller.applyServiceExit(serviceName, info);
   }
 
+  /** The services the project marks as its WebRTC media servers (docs/352-preview-webrtc). */
+  webrtcServices(): string[] {
+    if (this._disposed) return [];
+    return [...this.services.values()].filter((svc) => svc.webrtc).map((svc) => svc.name);
+  }
+
+  /** A line of ShipIt's own in a service's log. */
+  noteForService(name: string, text: string): void {
+    if (!this._disposed && this.services.has(name)) this.bufferServiceLog(name, `[shipit] ${text}\n`);
+  }
+
   /** The agent's attachment to the session network, after a network event touched it. */
   async healNetwork(): Promise<void> {
     if (this._disposed || !this.networkHealFn) return;
@@ -1036,6 +1048,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
         preview,
         status: "stopped",
         dependsOnInstall: svc.dependsOnInstall ?? (preview === "auto"),
+        ...(svc.webrtc ? { webrtc: true } : {}),
         ...(svc.stopGracePeriodMs !== undefined ? { stopGracePeriodMs: svc.stopGracePeriodMs } : {}),
       });
     }

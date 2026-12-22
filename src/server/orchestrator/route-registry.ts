@@ -232,7 +232,7 @@ export async function registerRoutes(
     createSessionDir, warmSessionForRepo, waitForWarmSession,
     clientDir, logStore, buildId, version,
   } = rt;
-  const { kickDiskEscalation } = monitors;
+  const { kickDiskEscalation, previewRelay } = monitors;
   const {
     agentMergeClaims, agentMergeExecutor, claimSessionService, scheduleStore, scheduleRunner, scheduleProposals,
     scheduleNotes, scheduleNotesRequests, sessionInbox, sessionInboxStore, issueTriggers,
@@ -378,7 +378,10 @@ export async function registerRoutes(
   }
 
   if (containerManager) {
-    registerPreviewProxy(app, { containerManager, serviceManagers, runnerRegistry, broadcastLog });
+    registerPreviewProxy(app, {
+      containerManager, serviceManagers, runnerRegistry, broadcastLog,
+      ...(previewRelay ? { webrtcRelay: previewRelay } : {}),
+    });
     // Exempt preview hosts from the API origin guard only when this proxy exists.
     markPreviewProxyRegistered(app);
   }

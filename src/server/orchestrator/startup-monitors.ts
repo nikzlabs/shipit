@@ -9,7 +9,10 @@ import {
   registerShutdownHook,
 } from "./app-lifecycle.js";
 import { resolveAgentDockerLimits } from "./session-container.js";
+import { PreviewRelay, previewRelayPort } from "./preview-relay.js";
+import { PreviewRelayCredentials } from "./preview-relay-credentials.js";
 import { ServiceEventRouter } from "./service-event-router.js";
+import { readTailnetPreviewHost } from "./services/misc.js";
 import { sweepRetainedSessionData } from "./data-retention-sweep.js";
 import { isRestoreInFlight } from "./services/session.js";
 import { runDiskJanitor, runSteadyStateReclaim, pruneSessionVolumes, escalateDiskTiers, statfsFreeBytes, statfsTotalBytes, resolveDiskWatermarks, COLD_ARTIFACT_RETENTION_DAYS } from "./disk-janitor.js";
@@ -34,6 +37,7 @@ import { seedAndBuildAgentListPayload } from "./services/settings.js";
 
 export interface StartupMonitors {
   kickDiskEscalation: (excludeSessionId?: string) => void;
+  previewRelay?: PreviewRelay;
 }
 
 export async function startStartupMonitors(
@@ -53,6 +57,8 @@ export async function startStartupMonitors(
     cleanupContainer, version, agentRegistry, providerAccountManager, scheduleRunner, issueWatcher,
     idleCompaction,
   } = rt;
+
+  let previewRelay: PreviewRelay | undefined;
 
   // docs/324-scheduled-sessions — a pass now, which also finishes what a restart cut off,
   // then every 30 seconds. Tests drive their passes themselves.
@@ -418,6 +424,27 @@ export async function startStartupMonitors(
     });
     serviceEventRouter.start();
     app.addHook("onClose", async () => serviceEventRouter.stop());
+
+    if (!isTestMode) {
+      const credentials = new PreviewRelayCredentials(credentialsDir);
+      const relay = new PreviewRelay({
+        docker: containerManager.dockerClient,
+        serviceManagers,
+        password: (sessionId) => credentials.password(sessionId),
+        tailnetHost: readTailnetPreviewHost,
+        image: process.env.SESSION_EGRESS_SIDECAR_IMAGE,
+        port: previewRelayPort(),
+        ...(process.env.DOCKER_STACK ? { stackName: process.env.DOCKER_STACK } : {}),
+      });
+      previewRelay = relay;
+      const changed = (): void => relay.request();
+      containerManager.on("service_exited", changed);
+      containerManager.on("compose_project_changed", changed);
+      containerManager.on("session_network_changed", changed);
+      containerManager.on("health_monitor_resumed", changed);
+      app.addHook("onClose", async () => relay.stop());
+      void relay.start();
+    }
   }
 
   app.addHook("onClose", async () => {
@@ -447,5 +474,5 @@ export async function startStartupMonitors(
     dockerProxyServer, containerManager, databaseManager, serviceManagers,
   });
 
-  return { kickDiskEscalation };
+  return { kickDiskEscalation, ...(previewRelay ? { previewRelay } : {}) };
 }

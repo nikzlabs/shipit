@@ -77,6 +77,7 @@ import {
 import { reloadEgressSidecars, staleEgressSidecars } from "./egress-reload.js";
 import { listEgressAllowedHosts } from "./egress-policy.js";
 import type { PluginEgressPolicy } from "./plugin-egress.js";
+import { withoutPreviewRelay } from "./preview-relay-hooks.js";
 import { STACK_LABEL } from "./stack-label.js";
 import { EGRESS_DEFAULT_ALLOWLIST, type ResolvedEgressConfig } from "./egress-allowlist.js";
 import type { SessionGpu } from "./session-gpu.js";
@@ -652,6 +653,10 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
   }
 
   async resetSessionNetwork(sessionId: string): Promise<void> {
+    await withoutPreviewRelay(sessionId, async () => this.removeSessionNetwork(sessionId));
+  }
+
+  private async removeSessionNetwork(sessionId: string): Promise<void> {
     const network = this.docker.getNetwork(`shipit-session-${sessionId}`);
     let info: Docker.NetworkInspectInfo;
     try { info = await network.inspect(); } catch { return; }

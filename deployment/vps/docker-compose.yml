@@ -63,6 +63,7 @@ services:
       - SESSION_DATA_RETENTION_LARGE_MB=${SESSION_DATA_RETENTION_LARGE_MB:-}
       # Containment fails closed unless the operator explicitly opts out.
       - SESSION_EGRESS_SIDECAR_IMAGE=shipit-egress-sidecar:prod
+      - SHIPIT_PREVIEW_RELAY_PORT=${SHIPIT_PREVIEW_RELAY_PORT:-}
       - SESSION_EGRESS_ENFORCE=${SESSION_EGRESS_ENFORCE:-}
       - SESSION_COMPOSE_HELPER_IMAGE=shipit-compose-helper:prod
     networks:

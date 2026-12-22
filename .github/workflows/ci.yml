@@ -54,7 +54,7 @@ jobs:
             echo "code=false" >> "$GITHUB_OUTPUT"
           fi
           # Include UID sources because the image contract reads them below.
-          if printf '%s\n' "$changed" | grep -qE '^(docker/Dockerfile\.egress-sidecar|src/server/orchestrator/egress-dns\.ts|src/server/orchestrator/egress-proxy-install\.ts|\.github/workflows/ci\.yml)$|^docker/egress-sidecar/'; then
+          if printf '%s\n' "$changed" | grep -qE '^(docker/Dockerfile\.egress-sidecar|src/server/orchestrator/egress-dns\.ts|src/server/orchestrator/egress-proxy-install\.ts|src/server/orchestrator/preview-relay[a-z-]*(\.docker\.test)?\.ts|\.github/workflows/ci\.yml)$|^docker/egress-sidecar/'; then
             echo "egress=true" >> "$GITHUB_OUTPUT"
           else
             echo "egress=false" >> "$GITHUB_OUTPUT"
@@ -308,6 +308,23 @@ jobs:
           go vet -tags docker ./...
           go test -count=1 ./...
           go test -count=1 -tags docker -run Docker -v ./...
+          CGO_ENABLED=0 go build -o "$RUNNER_TEMP/peer" ./testdata/peer
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/cache@v5
+        id: node-modules-cache
+        with:
+          path: node_modules
+          key: node-modules-ubuntu24-node24-${{ hashFiles('package-lock.json') }}
+      - if: steps.node-modules-cache.outputs.cache-hit != 'true'
+        run: npm ci
+      - name: Test the preview relay's life cycle on real Docker networks
+        env:
+          PREVIEW_RELAY_IMAGE: shipit-egress-sidecar:ci
+          PREVIEW_RELAY_PEER: ${{ runner.temp }}/peer
+        run: npx vitest run src/server/orchestrator/preview-relay.docker.test.ts
       # docs/319: the local block, installed in a real namespace, refuses what it must.
       - name: Verify the local block in a real network namespace
         run: |

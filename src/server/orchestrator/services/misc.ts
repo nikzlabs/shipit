@@ -27,7 +27,7 @@ export function getUsageStats(usageManager: UsageManager) {
 }
 
 // Read per request so a changed tailnet address does not require an orchestrator restart.
-async function readTailnetPreviewHost(): Promise<string | undefined> {
+export async function readTailnetPreviewHost(): Promise<string | undefined> {
   const file =
     process.env.SHIPIT_TAILNET_PREVIEW_HOST_FILE ?? "/opt/shipit/.tailnet-preview-host";
   try {

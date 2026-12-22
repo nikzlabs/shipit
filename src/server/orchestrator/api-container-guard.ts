@@ -76,6 +76,11 @@ export function registerUntrustedContainerNetwork(cidr: string): boolean {
   return true;
 }
 
+/** For a range whose containers are gone: Docker can give it to a network the browser arrives through. */
+export function unregisterUntrustedContainerNetwork(cidr: string): void {
+  untrustedCidrs.delete(cidr);
+}
+
 export function clearUntrustedContainerNetworks(): void {
   untrustedCidrs.clear();
 }

@@ -84,7 +84,13 @@ func name(s string) string { return "shipit-relaytest-" + s }
 func (w *world) network(n string, options ...string) {
 	w.t.Helper()
 	docker(w.t, append(append([]string{"network", "create"}, options...), name(n))...)
-	w.t.Cleanup(func() { _ = exec.Command("docker", "network", "rm", name(n)).Run() })
+	w.t.Cleanup(func() {
+		// A network created after these two still holds them here.
+		for _, c := range []string{"relay", "orchestrator"} {
+			_ = exec.Command("docker", "network", "disconnect", "-f", name(n), name(c)).Run()
+		}
+		_ = exec.Command("docker", "network", "rm", name(n)).Run()
+	})
 }
 
 func (w *world) container(n, network, address string) {
