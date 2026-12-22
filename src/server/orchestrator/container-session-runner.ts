@@ -5,7 +5,7 @@ import type { WsServerMessage, WsQueueRow, ClaudeContentBlockToolUse, SkillInfo,
 import type { PresentStateEntry } from "../shared/types/ws-server-messages.js";
 import type { AgentGoalCommand, AgentGoalCommandResult, WorkerAgentGoalBody, WorkerResidentSpawn } from "../shared/types/agent-types.js";
 import type { PresentStore } from "./present-store.js";
-import { emitChatCard, savedBeforeReplay, type InProgressPersister } from "./chat-card-persistence.js";
+import { countRestored, emitChatCard, persistTurnInProgress, savedBeforeReplay, type InProgressPersister } from "./chat-card-persistence.js";
 import type { PersistedMessage } from "./chat-history.js";
 import type { SessionRunnerInterface, SessionRunnerEvents, QueuedMessage, SystemTurnDeps, AnswerHoldStore, ChatMessageGroup, SteeredMessage, RecordedChatCard, DispatchAdmission } from "./session-runner.js";
 import type { SessionHold } from "./session-hold.js";
@@ -788,7 +788,6 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
     spawnIdentity?: string,
   ): Promise<void> {
     await this._workerReady;
-    if (this._workerUnavailableReason === null) this.assertNotDisposed();
     this.assertWorkerReachable("/agent/start");
 
     await this.fastForwardStaleWorkerEventsBeforeFreshStart();
@@ -1913,11 +1912,35 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
     }
     if (event.seq <= this._replayEndSeq) this._replay.push(event);
     if (event.seq < this._replayEndSeq) return;
+    this.handleReplay(this.unreplayedRows);
+    if (event.seq > this._replayEndSeq) this.handleSSEEvent(event);
+  }
+
+  private handleReplay(savedRows: PersistedMessage[]): void {
     const replay = this._replay;
     this._replay = [];
-    for (const replayed of replay) this.handleSSEEvent(replayed);
+    const epoch = this.turnEpoch;
+    const held = countRestored(savedRows);
+    const steersBefore = this.steeredMessages.length;
+    const cardsBefore = this.recordedCards.length;
+    for (const event of replay) this.handleSSEEvent(event);
     this.unreplayedRows = undefined;
-    if (event.seq > this._replayEndSeq) this.handleSSEEvent(event);
+    // A wake in the replay began another turn, or the turn ended in it.
+    if (this.turnEpoch !== epoch || !this._isRunning) return;
+    // What came during the hold found no groups to stand behind; all of these were before it.
+    const groups = this.chatMessageGroups.filter((g) => g.text || g.toolUse.length > 0).length;
+    this.steeredMessages = this.steeredMessages.map((s, i) =>
+      i >= held.steers && i < steersBefore ? { ...s, afterGroupIndex: groups } : s);
+    this.recordedCards = this.recordedCards.map((c, i) =>
+      i >= held.cards && i < cardsBefore ? { ...c, afterGroupIndex: groups } : c);
+    try {
+      const history = this._systemTurnDeps?.listenerDeps.chatHistoryManager;
+      if (!history) return;
+      persistTurnInProgress(history, this, this.sessionId);
+      this.lastPersistedBufferIndex = this.getTurnEventBuffer().length;
+    } catch (err) {
+      console.error(`[container-runner:${this.sessionId}] saving the replayed turn failed:`, err);
+    }
   }
 
   private handleSSEEvent(event: SSEEvent): void {

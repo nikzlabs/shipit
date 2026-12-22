@@ -9,6 +9,8 @@ import { DatabaseManager } from "../../shared/database.js";
 import type { SessionRunnerRegistry, SystemTurnDeps } from "../session-runner.js";
 import type { SessionContainerManager } from "../session-container.js";
 import { reattachInFlightTurns } from "../restart-turn-reattach.js";
+import { emitNoticeInTurn } from "../chat-card-persistence.js";
+import { recordSteeredMessage } from "../ws-handlers/agent-message-builder.js";
 import { handleContainerExited } from "../startup-tasks.js";
 import { testDispatch } from "./dispatch-test-helpers.js";
 import type {
@@ -341,6 +343,26 @@ describe("Integration: adopting a turn that outlived the orchestrator (docs/240)
 
     for (const texts of saved) expect(texts).toContain("STEP_THREE");
     expect(rowTexts()).toEqual(["refactor the parser", "MIDTURN_TEXT", "STEP_TWO", "STEP_THREE", "AFTER_REPLAY"]);
+  });
+
+  it("saves the replayed turn at once, with what came during the hold behind it", async () => {
+    await startPreRestartTurn();
+    toolCall("t1", "");
+    toolCall("t2", "DURING_THE_RESTART");
+    seedPreCrashHistory();
+    const runner = makeRunner();
+    await (runner as unknown as { reconcileWorkerTurnBeforeFirstConnect(): Promise<unknown> }).reconcileWorkerTurnBeforeFirstConnect();
+    recordSteeredMessage(runner, "STEER_IN_HOLD", { assembledPrompt: "STEER_IN_HOLD" });
+    emitNoticeInTurn(runner, SESSION_ID, "NOTICE_IN_HOLD", chatHistoryManager);
+    expect(rowTexts()).toEqual(["refactor the parser", "MIDTURN_TEXT", "STEER_IN_HOLD", "NOTICE_IN_HOLD"]);
+
+    const { sse } = runner as unknown as { sse: { connect(): Promise<void> } };
+    void sse.connect();
+    await waitFor(() => rowTexts().includes("DURING_THE_RESTART"), 3000, "replayed turn saved");
+
+    expect(rowTexts()).toEqual([
+      "refactor the parser", "MIDTURN_TEXT", "DURING_THE_RESTART", "STEER_IN_HOLD", "NOTICE_IN_HOLD",
+    ]);
   });
 
   it("keeps the saved rows when the stream stops in the middle of the replay", async () => {

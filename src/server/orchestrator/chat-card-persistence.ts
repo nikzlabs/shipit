@@ -97,6 +97,14 @@ function isAgentRow(row: PersistedMessage): boolean {
   return !row.notice && !row.isError && (!!row.text || (row.toolUse?.length ?? 0) > 0);
 }
 
+/** How many of an adopted turn's first steers and cards came from its saved rows. */
+export function countRestored(savedRows: PersistedMessage[]): { steers: number; cards: number } {
+  return {
+    steers: savedRows.filter((row) => row.role === "user").length,
+    cards: savedRows.filter((row) => row.role === "assistant" && !isAgentRow(row)).length,
+  };
+}
+
 /**
  * Until an adopted turn is replayed, its saved rows stand for it: they stay, with their cards as the
  * runner has them now, and what came since follows.
@@ -104,14 +112,14 @@ function isAgentRow(row: PersistedMessage): boolean {
 function turnMessages(runner: TurnRows, opts: { inProgress: boolean }): PersistedMessage[] {
   const { chatMessageGroups, steeredMessages, recordedCards, unreplayedRows } = runner;
   if (!unreplayedRows) return buildTurnMessages(chatMessageGroups, steeredMessages, recordedCards, opts);
-  let restored = 0;
-  const restoredSteers = unreplayedRows.filter((row) => row.role === "user").length;
+  const restored = countRestored(unreplayedRows);
+  let cards = 0;
   const saved = unreplayedRows.map((row) => {
-    const card = row.role === "assistant" && !isAgentRow(row) ? recordedCards[restored++]?.message : undefined;
+    const card = row.role === "assistant" && !isAgentRow(row) ? recordedCards[cards++]?.message : undefined;
     const { inProgress: _inProgress, ...message } = card ?? row;
     return opts.inProgress ? { ...message, inProgress: true as const } : message;
   });
-  return [...saved, ...buildTurnMessages([], steeredMessages.slice(restoredSteers), recordedCards.slice(restored), opts)];
+  return [...saved, ...buildTurnMessages([], steeredMessages.slice(restored.steers), recordedCards.slice(restored.cards), opts)];
 }
 
 const replayedCards = new WeakSet<PersistedMessage>();
