@@ -5273,6 +5273,42 @@ describe("ServiceManager service-lifecycle resilience (docs/121)", () => {
     expect(mgr.getService("web")?.status).toBe("stopped");
   });
 
+  it("follows a start from before a Compose file change when its dependency is stopped", async () => {
+    const dir = setup();
+    writeCompose(dir, WEB_AND_DEPENDENT);
+    let finishUp: (() => void) | undefined;
+    const { mgr, stopCalls } = makeManager(dir, {
+      up: () => new Promise<void>((resolve) => { finishUp = resolve; }),
+    });
+
+    await mgr.start();
+    const starting = mgr.startService("api");
+    await vi.waitFor(() => expect(finishUp).toBeDefined());
+    await mgr.reconcile();
+    await mgr.stopService("web");
+    const stopsBefore = stopCalls.length;
+    finishUp?.();
+    await starting;
+
+    await vi.waitFor(() => expect(stopCalls.slice(stopsBefore)).toEqual(["web"]));
+    expect(mgr.getService("web")?.status).toBe("stopped");
+  });
+
+  it("removes nothing when an edit leaves a service entry that is not a mapping", async () => {
+    const dir = setup();
+    writeCompose(dir, MANUAL_COMPOSE);
+    const { mgr } = makeManager(dir);
+    await mgr.start();
+
+    const { compose } = mgr as unknown as { compose: { removeOrphanContainers(keep: ReadonlySet<string>): Promise<string[]> } };
+    const removeOrphans = vi.spyOn(compose, "removeOrphanContainers");
+    writeCompose(dir, "services:\n  web: node:20\n");
+
+    await expect(mgr.reconcile()).rejects.toThrow("not a mapping");
+    expect(removeOrphans).not.toHaveBeenCalled();
+    expect(mgr.projectComposeFailure?.kind).toBe("malformed");
+  });
+
   it("removes a service that left the Compose file when nothing else has to start", async () => {
     const dir = setup();
     const web = "  web:\n    image: node:20\n    ports: ['5173:5173']\n    x-shipit-depends-on-install: false\n";

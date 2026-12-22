@@ -31,7 +31,9 @@ Read in the code on `main`, in moby v28.5.2 and in Compose v5.5.1.
 - **Reading is open.** The Docker proxy forwards `GET /images/*` unchecked, which
   includes the list of all images and the export of one.
 - **The build cache is shared.** A cache folder that a Dockerfile names
-  (`RUN --mount=type=cache,id=…`) is one folder for all sessions.
+  (`RUN --mount=type=cache,id=…`) is one folder for all sessions. The result of
+  an ordinary step is reused by any build whose step has the same inputs, and the
+  value of a build secret is not an input.
 - **Nothing removes tagged images.** `deployment/vps/deploy.sh` prunes untagged
   ones only.
 
@@ -42,7 +44,7 @@ Goal: requirements 1 to 4. The measure is the gaps that stay open.
 | Option | Gaps that stay open | Cost |
 |---|---|---|
 | **A. Refuse every name that another session could use** | None for names; reading needs its own check | Breaks requirement 4: a Compose file is the same in every session, so no name in it can belong to one |
-| **B. Private names behind the project's names** *(recommended)* | The build cache, for an attack on purpose | Name translation in the Compose model and in the Docker proxy, and an ownership check on reads |
+| **B. Private names behind the project's names** *(recommended)* | The stored results of build steps, and cache folders for an attack on purpose | Name translation in the Compose model and in the Docker proxy, and an ownership check on reads |
 | **C. Run services by the registry's digest** | Names that sessions build themselves; every `FROM`; Docker access | A registry request for each new name |
 | **D. B, and a builder per session** | None known | B, and one more privileged container and a cache for each session that builds. Such a builder does not see the daemon's images, so each result is copied into the daemon |
 | **E. A Docker daemon per session** | None | Every session stores its own copy of every image. Previews, network rules, service status and cleanup all work against one daemon today and would have to follow |
@@ -55,8 +57,8 @@ from a registry (with the containerd image store, Docker reports a repository
 digest for local builds too, `daemon/containerd/image_inspect.go`).
 
 **Recommendation: B.** It is the smallest option that meets requirements 1 to 4
-for everything a project does in good faith. Compared with D it leaves the build
-cache; D can follow with docs/291-contained-builds and reuses all of B.
+for image names, which is where a session gets a wrong image today. Compared with D
+it leaves the build cache, so it needs the exception in Q1; D can follow with docs/291-contained-builds and reuses all of B.
 
 ## Shape of option B
 
@@ -72,7 +74,8 @@ image, in a Dockerfile either, because it does not know the token.
 - When a Dockerfile starts from an image that another service builds, that service
   becomes an additional build context (`service:`), which also makes Compose build
   it first. ShipIt adds none for a name that already has a context, that is a stage
-  of the Dockerfile, or that the service itself builds.
+  of the Dockerfile, or that the service itself builds. An image that the session
+  built by hand becomes a `docker-image://` context with its private name.
 - Each build gets its session's cache namespace
   (`BUILDKIT_CACHE_MOUNT_NS`), which separates the cache folders. A Dockerfile
   that brings its own frontend (`# syntax=`) can ignore it; that is the gap in the

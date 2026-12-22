@@ -1395,7 +1395,6 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     // Old starts must not exempt same-named services in the new definition indefinitely.
     this.upInFlight.clear();
     this.upLastOutputAt.clear();
-    this.upSettled.clear();
 
     this.services.clear();
     this.logBuffers.clear();

@@ -26,16 +26,20 @@ user made earlier; each names its source.
 4. A project keeps its Compose file: the image names it uses today still work in
    each session. Source: docs/318-compose-remaining-escapes requirement 6, which
    keeps ordinary stacks working unchanged.
-5. A Compose service that the user gives the Docker socket is outside
-   requirements 1 and 2. Source: docs/319-api-reach-through-host requirement 9.
+5. Two kinds of access stay outside requirements 1 and 2, as the user decided for
+   each: a Compose service that the user gives the Docker socket
+   (docs/319-api-reach-through-host requirement 9), and the read-only Docker access
+   of an ops session (docs/318-compose-remaining-escapes requirement 8).
 
 ## Open questions
 
 - **Q1. Which isolation level?** Both options below keep the containers in the
   Docker daemon ShipIt uses today.
   - *Private names:* ShipIt gives each session its own images behind the names a
-    project uses. One builder stays shared, so a session that attacks on purpose
-    may still reach another one through the build cache.
+    project uses. One builder stays shared, and with it the stored results of build
+    steps: a step with the same inputs reuses the result of another session's
+    build. The value of a build secret is not one of those inputs. This is an
+    exception to requirements 1 and 2 until builds are separate.
   - *Private names and a builder per session:* the build cache is separate too.
     Each session that builds needs one more privileged container and its own
     cache on the disk, and a session's first build starts with an empty cache.
@@ -45,8 +49,8 @@ user made earlier; each names its source.
   names stay useful with it.
 - **Q2. With Docker access, must `docker build` on top of an image that the
   session built itself work in the first version?** The example is
-  `docker build -t base .` and then a Dockerfile with `FROM base`. Compose builds
-  are not affected.
+  `docker build -t base .` and then a second `docker build` with `FROM base`. A
+  `build:` in the Compose file can use `base` in both cases.
   - *Not yet:* the build is refused with a message that says what to do instead,
     which is one Dockerfile with two stages.
   - *Yes:* ShipIt also has to change the Dockerfile inside each upload.
