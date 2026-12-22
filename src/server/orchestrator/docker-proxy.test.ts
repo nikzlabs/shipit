@@ -1466,6 +1466,111 @@ describe("Docker API proxy", () => {
   });
 
   describe("image endpoints", () => {
+    describe("ShipIt's own image names (docs/318-compose-remaining-escapes)", () => {
+      let forwarded: string[];
+
+      beforeEach(() => {
+        vi.stubEnv("SESSION_WORKER_IMAGE", "shipit-session-worker:prod");
+        vi.stubEnv("SESSION_WORKER_DOCKER_IMAGE", "shipit-docker-worker:prod");
+        vi.stubEnv("SESSION_EGRESS_SIDECAR_IMAGE", "shipit-egress-sidecar:prod");
+        vi.stubEnv("SESSION_COMPOSE_HELPER_IMAGE", "shipit-compose-helper:prod");
+        forwarded = [];
+        daemon.onServe = (_method, url) => { forwarded.push(url); };
+      });
+
+      afterEach(() => { vi.unstubAllEnvs(); });
+
+      it.each([
+        "/build?t=shipit-session-worker:prod",
+        "/build?t=shipit-docker-worker:prod",
+        "/build?t=shipit-egress-sidecar:prod",
+        "/build?t=shipit-compose-helper:prod",
+        "/build?t=shipit-shipit",
+        "/build?t=shipit-egress-sidecar:another-tag",
+        "/build?t=docker.io/library/shipit-egress-sidecar:prod",
+        "/build?t=index.docker.io%2Fshipit-egress-sidecar%3Aprod",
+        "/build?t=app&t=shipit-egress-sidecar:prod",
+        "/build?t=&%74=shipit-egress-sidecar:prod",
+        "/images/create?fromSrc=-&repo=shipit-egress-sidecar&tag=prod",
+        "/images/create?fromSrc=-&repo=app&repo=shipit-egress-sidecar",
+        "/images/create?fromImage=shipit-egress-sidecar&tag=prod",
+        "/images/create?fromImage=docker.io/library/shipit-egress-sidecar:",
+      ])("refuses %s", async (path) => {
+        const res = await makeRequest(proxyUrl, "POST", `/v1.41${path}`);
+        expect(res.status).toBe(403);
+        expect((res.body as any).message).toContain("is reserved for one of ShipIt's own images");
+        expect(forwarded).toEqual([]);
+      });
+
+      it("refuses a name given through BuildKit's exporter attributes", async () => {
+        const outputs = encodeURIComponent(JSON.stringify([{ Type: "moby", Attrs: { name: "shipit-egress-sidecar:prod" } }]));
+        const res = await makeRequest(proxyUrl, "POST", `/v1.41/build?version=2&outputs=${outputs}`);
+        expect(res.status).toBe(403);
+        expect((res.body as any).message).toContain('"outputs" is not allowed');
+        expect(forwarded).toEqual([]);
+      });
+
+      it.each([
+        "application/x-www-form-urlencoded",
+        "multipart/form-data; boundary=xyz",
+        // The bytes of U+0085, which Go trims off and JavaScript does not.
+        "\u00c2\u0085application/x-www-form-urlencoded",
+        // The bytes of U+0130, which Go lowercases to "i".
+        "appl\u00c4\u00b0cation/x-www-form-urlencoded",
+      ])("refuses %j, whose body could override the checked query", async (type) => {
+        for (const path of ["/v1.41/images/create?fromSrc=-&repo=app", "/v1.41/build?t=app"]) {
+          const res = await makeRequest(proxyUrl, "POST", path, undefined, undefined, { "content-type": type });
+          expect(res.status, path).toBe(403);
+        }
+        expect(forwarded).toEqual([]);
+      });
+
+      it.each([
+        ["/images/load", "loads an archive that carries its own names"],
+        ["/images/app/tag?repo=shipit-egress-sidecar&tag=prod", "tags an image"],
+        ["/commit?container=c&repo=shipit-egress-sidecar", "commits a container"],
+        ["/session", "opens a BuildKit session"],
+        ["/grpc", "opens BuildKit's own API"],
+      ])("does not forward POST %s, which %s", async (path) => {
+        const res = await makeRequest(proxyUrl, "POST", `/v1.41${path}`);
+        expect(res.status).toBe(403);
+        expect(forwarded).toEqual([]);
+      });
+
+      it("forwards the parameters it read, not a separator an older Docker splits at", async () => {
+        const res = await makeRequest(proxyUrl, "POST", "/v1.41/build?t=app;t=shipit-egress-sidecar:prod");
+        expect(res.status).toBe(200);
+        expect(forwarded).toEqual(["/v1.41/build?t=app%3Bt%3Dshipit-egress-sidecar%3Aprod"]);
+      });
+
+      it("forwards an import the same way", async () => {
+        const res = await makeRequest(proxyUrl, "POST", "/v1.41/images/create?fromSrc=-;repo=shipit-egress-sidecar&repo=app");
+        expect(res.status).toBe(200);
+        expect(forwarded).toEqual(["/v1.41/images/create?fromSrc=-%3Brepo%3Dshipit-egress-sidecar&repo=app"]);
+      });
+
+      it("keeps a second question mark in the name of the first parameter, as Docker does", async () => {
+        const res = await makeRequest(proxyUrl, "POST", "/v1.41/build??nocache=1&t=app");
+        expect(res.status).toBe(200);
+        expect(forwarded).toEqual(["/v1.41/build?%3Fnocache=1&t=app"]);
+      });
+
+      it("forwards every parameter of an ordinary build, import and pull with its value", async () => {
+        const buildargs = JSON.stringify({ GREETING: "a+b & c=d%", NAME: "é" });
+        const query = new URLSearchParams([["t", "app:1"], ["t", "ghcr.io/me/shipit-egress-sidecar"], ["buildargs", buildargs], ["outputs", "[]"]]);
+        for (const path of [
+          `/v1.41/build?${query.toString()}`,
+          "/v1.41/images/create?fromSrc=-&repo=shipit-egress-sidecar-fork&tag=prod",
+          "/v1.41/images/create?fromImage=alpine&tag=latest",
+        ]) {
+          const res = await makeRequest(proxyUrl, "POST", path);
+          expect(res.status, path).toBe(200);
+          const sent = new URL(forwarded.at(-1) ?? "", "http://docker");
+          expect([...sent.searchParams]).toEqual([...new URL(path, "http://docker").searchParams]);
+        }
+      });
+    });
+
     it("allows GET /images/json", async () => {
       const res = await makeRequest(proxyUrl, "GET", "/v1.41/images/json");
       expect(res.status).toBe(200);

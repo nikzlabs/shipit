@@ -15,6 +15,7 @@ import { findAmbiguousFieldCasing } from "./docker-proxy-field-casing.js";
 import { egressNetworkAttachRefusal } from "./docker-proxy-egress.js";
 import { SESSION_CPU_SHARES } from "./container-config-builder.js";
 import { localBlockActive } from "./local-block.js";
+import { findReservedImage, shipitImages } from "./reserved-images.js";
 
 const BUILTIN_NETWORK_MODES = new Set(["", "default", "bridge", "host", "none"]);
 
@@ -125,33 +126,73 @@ export async function verifyContainerMountPaths(
   return { hasHostBind: pinned.hasHostBind };
 }
 
+/**
+ * Go's FormValue lets form body values override the checked query. Go also trims and lowercases
+ * Unicode that Node hands us as single bytes, so only an ASCII type reads the same on both sides.
+ */
+function contentTypeRefusal(contentType: string | undefined, instead: string): string | undefined {
+  if (contentType === undefined) return undefined;
+  if (/[^\t\x20-\x7e]/.test(contentType)) return "A Content-Type with non-ASCII characters is not allowed";
+  const mediaType = contentType.split(";", 1)[0].trim().toLowerCase();
+  return mediaType === "application/x-www-form-urlencoded" || mediaType === "multipart/form-data"
+    ? `Content-Type "${mediaType}" is not allowed ${instead}`
+    : undefined;
+}
+
+/** `url` is rebuilt from the parameters read here, so Docker reads the same ones (Go before 1.17 also splits at `;`). */
+function readQuery(url: string): { query: URLSearchParams; url: string } {
+  const queryStart = url.indexOf("?");
+  if (queryStart === -1) return { query: new URLSearchParams(), url };
+  const query = new URLSearchParams(url.slice(queryStart));
+  return { query, url: `${url.slice(0, queryStart)}?${query.toString()}` };
+}
+
+function reservedImageRefusal(refs: string[]): string | undefined {
+  const reserved = findReservedImage(refs, shipitImages());
+  return reserved === undefined
+    ? undefined
+    : `Image "${reserved}" is reserved for one of ShipIt's own images. Use another image name`;
+}
+
+/** A pull or an import: both move the tag they name. */
+export function sanitizeImageCreate(url: string, contentType: string | undefined): { error?: string; url: string } {
+  const refusal = contentTypeRefusal(contentType, "here (send the parameters in the URL)");
+  if (refusal) return { error: refusal, url };
+  const { query, url: checkedUrl } = readQuery(url);
+  const error = reservedImageRefusal([...query.getAll("fromImage"), ...query.getAll("repo")]);
+  return { ...(error ? { error } : {}), url: checkedUrl };
+}
+
+/** Forward the returned `url`, not the one received. */
 export async function sanitizeBuildRequest(
   url: string,
   contentType: string | undefined,
   session: SessionInfo,
   socketPath: string,
-): Promise<{ error?: string }> {
-  // Go's FormValue lets form body values override the query's checked networkmode.
-  const mediaType = contentType?.split(";", 1)[0].trim().toLowerCase();
-  if (mediaType === "application/x-www-form-urlencoded" || mediaType === "multipart/form-data") {
-    return { error: `Content-Type "${mediaType}" is not allowed for a build (send the context as a tar)` };
-  }
+): Promise<{ error?: string; url: string }> {
+  const refusal = contentTypeRefusal(contentType, "for a build (send the context as a tar)");
+  if (refusal) return { error: refusal, url };
 
-  const queryStart = url.indexOf("?");
-  if (queryStart === -1) return {};
-  const networkMode = new URLSearchParams(url.slice(queryStart + 1)).get("networkmode") ?? undefined;
+  const { query, url: checkedUrl } = readQuery(url);
+  const reserved = reservedImageRefusal(query.getAll("t"));
+  if (reserved) return { error: reserved, url };
+  // BuildKit's exporter attributes can name the image too.
+  if (query.getAll("outputs").some((value) => !["", "[]", "null"].includes(value.trim()))) {
+    return { error: 'The build parameter "outputs" is not allowed. Name the image with a tag (`-t`) instead', url };
+  }
+  const networkMode = query.get("networkmode") ?? undefined;
 
   if (networkMode === "host" || networkMode?.startsWith("container:")) {
-    return { error: "NetworkMode host/container is not allowed" };
+    return { error: "NetworkMode host/container is not allowed", url };
   }
 
   if (networkMode && isNamedNetwork(networkMode)) {
     if (!(await networkBelongsToSession(socketPath, networkMode, session.sessionId))) {
-      return { error: `Network "${networkMode}" does not belong to this session` };
+      return { error: `Network "${networkMode}" does not belong to this session`, url };
     }
   }
 
-  return {};
+  return { url: checkedUrl };
 }
 
 /**
