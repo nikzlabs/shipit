@@ -103,19 +103,18 @@ Zen authenticates and then answers `AI_APICallError: Insufficient balance`.
       package refuses; an unknown `--variant` is ignored by the CLI, so a user
       who picks `none` gets the provider's default effort instead of a turn
       that cannot start
-- [ ] **Not fixed — no schema for it.** `glm-5.3` on Go refuses `none`
+- [ ] **Not fixed.** `glm-5.3` on Go refuses `none`
       upstream ("[1210] This model always engages in thinking and cannot be
       disabled; please use low, high, or max"). Today that only breaks the
       CLI's own title call, but a user who picks effort `none` for it would
-      lose the turn. `ModelDef` has no per-model reasoning field, so carrying
-      this needs a catalogue schema change
-- [ ] **Not fixed — wider than this feature.** A turn the service refuses
-      leaves an EMPTY assistant bubble: "Insufficient balance" reached the
+      lose the turn. `ModelDef` has a per-model field for this since then,
+      `reasoningEfforts`; the row does not set it yet
+- [x] **Fixed later, in 6cee70c91 (planning#438).** A turn the service refused
+      left an EMPTY assistant bubble: "Insufficient balance" reached the
       adapter and became an `agent_result` with `status: "error"`, and the
-      transcript still shows no error text, no card, and a credential that
-      still reads `ready` in Settings. Measured on both Zen routes. Worth
-      checking against the other harnesses before deciding where the text is
-      being dropped
+      transcript showed no error text and no card. Measured on both Zen routes. A turn that
+      ends in an error result with error text and no content now gets an error row. Not checked since:
+      the refused credential still read `ready` in Settings
 
 ## One key, no choice (req 7) — the follow-up this PR was scoped out of
 
