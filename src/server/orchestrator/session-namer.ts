@@ -16,6 +16,7 @@ import {
 } from "../shared/spawn-routing.js";
 import { disjointCodexTokens } from "../shared/codex-token-usage.js";
 import { ensureCodexHomeInitialized } from "./agents/codex/home-init.js";
+import { CODEX_ONE_SHOT_ARGS } from "./agents/codex/one-shot-args.js";
 import { opencode2ModelArg, opencodeModelArg, opencodeProviderConfig, isOpenCodeAccountRouting, opencodeAccountConfig, prepareOpenCodeAccountEnv } from "../shared/opencode-spawn-shaping.js";
 import { openCode2CredentialImport, readOpenCodeAccount } from "../shared/opencode-account.js";
 import { parseOpencodeLine, OpencodeTurnAccumulator } from "../shared/opencode-stream.js";
@@ -150,9 +151,10 @@ async function callAgentCli(prompt: string, target: SessionNamingTarget): Promis
       // JSON output includes usage and cost.
       const args = ["-p", prompt, "--output-format", "json", "--no-session-persistence"];
       if (model) args.push("--model", claudeCliModelId(model));
+      const opts: CliOptions = { failureFrom: claudeFailure };
       const raw = target.inCredentialCopy
-        ? await target.inCredentialCopy((home) => callCli("claude", args, { ...target, credentialRoot: home }))
-        : await callCli("claude", args, target);
+        ? await target.inCredentialCopy((home) => callCli("claude", args, { ...target, credentialRoot: home }, undefined, opts))
+        : await callCli("claude", args, target, undefined, opts);
       if (raw.text === null) return raw;
       const parsed = parseClaudeJson(raw.text);
       if (!parsed.usage) return { ...raw, text: parsed.text };
@@ -162,12 +164,12 @@ async function callAgentCli(prompt: string, target: SessionNamingTarget): Promis
     case "codex": {
       // Serialize first-run initialization with turns using the same home.
       await ensureCodexHomeInitialized(path.join(namingHome(target), ".codex"));
-      // Naming runs from /tmp, outside a trusted repository. Without --ephemeral each run
-      // leaves a rollout in the account home, which every new session copies (planning#698).
-      const args = ["exec", "--json", "--skip-git-repo-check", "--ephemeral", ...codexProviderArgs(serviceRouting)];
+      const args = ["exec", "--json", ...CODEX_ONE_SHOT_ARGS, ...codexProviderArgs(serviceRouting)];
       if (model) args.push("--model", model);
       args.push(prompt);
-      const raw = await callCli("codex", args, target);
+      const raw = await callCli("codex", args, target, undefined, {
+        failureFrom: (stdout) => parseCodexJsonl(stdout).failure,
+      });
       if (raw.text === null) return raw;
       const parsed = parseCodexJsonl(raw.text);
       const failure = parsed.failure ? { failure: parsed.failure } : {};
@@ -228,7 +230,7 @@ async function callAgentCli(prompt: string, target: SessionNamingTarget): Promis
           extraEnv.XDG_CONFIG_HOME = path.join(dataHome, "config");
           extraEnv.XDG_CACHE_HOME = path.join(dataHome, "cache");
         }
-        const raw = await callCli("opencode", args, isolatedTarget, extraEnv);
+        const raw = await callCli("opencode", args, isolatedTarget, extraEnv, { failureFrom: opencodeFailure });
         if (raw.text === null) return raw;
         const parsed = parseOpencodeJsonl(raw.text);
         if (!parsed.usage) return { ...raw, text: parsed.text };
@@ -287,7 +289,7 @@ async function callAgentCli(prompt: string, target: SessionNamingTarget): Promis
             if (imported.text === null) return { text: null, failure: "ChatGPT credentials could not be delivered to OpenCode 2." };
           }
         }
-        const raw = await callCli("opencode2", args, account ? isolated : target, extraEnv, { killTree: true });
+        const raw = await callCli("opencode2", args, account ? isolated : target, extraEnv, { killTree: true, failureFrom: opencodeFailure });
         if (raw.text === null) return raw;
         const parsed = parseOpencodeJsonl(raw.text);
         if (!parsed.usage) return { ...raw, text: parsed.text };
@@ -446,6 +448,15 @@ function parseOpencodeJsonl(stdout: string): { text: string | null; usage?: Sess
   };
 }
 
+function opencodeFailure(stdout: string): string | undefined {
+  const acc = new OpencodeTurnAccumulator();
+  for (const line of stdout.split("\n")) {
+    const event = parseOpencodeLine(line);
+    if (event) acc.observe(event);
+  }
+  return acc.errorMessage;
+}
+
 function parseClaudeJson(stdout: string): { text: string | null; usage?: SessionNameUsage } {
   try {
     const parsed = JSON.parse(stdout) as {
@@ -484,6 +495,11 @@ function parseClaudeJson(stdout: string): { text: string | null; usage?: Session
   } catch {
     return { text: stdout };
   }
+}
+
+function claudeFailure(stdout: string): string | undefined {
+  const { text } = parseClaudeJson(stdout);
+  return text && text !== stdout ? text : undefined;
 }
 
 // Codex input includes cached tokens, and output includes reasoning tokens.
@@ -560,6 +576,8 @@ interface CliOptions {
   quiet?: boolean;
   /** The CLI starts a child server; a timeout must stop the whole tree (docs/289). */
   killTree?: boolean;
+  /** Reads the reason for a failed run from stdout, for a CLI that reports it there and not on stderr. */
+  failureFrom?: (stdout: string) => string | undefined;
 }
 
 const CLI_TIMEOUT_MS = 15_000;
@@ -572,6 +590,7 @@ function callCli(
   opts: CliOptions = {},
 ): Promise<CliRun> {
   const { harnessId, serviceRouting, credentialSecret, credentialRoot } = target;
+  const timedOut = `${binary} timed out after ${String(CLI_TIMEOUT_MS / 1000)}s.`;
   return new Promise((resolve) => {
     let settled = false;
     const startedAt = Date.now();
@@ -628,7 +647,11 @@ function callCli(
               error.message,
               stderrTail ? `stderr=${stderrTail}` : "",
             );
-            finish({ text: null, failure: stderrTail || error.message });
+            // A buffer overflow also sets `killed`, but with a string code.
+            const failure = error.killed && typeof error.code !== "string"
+              ? timedOut
+              : opts.failureFrom?.(typeof stdout === "string" ? stdout : "");
+            finish({ text: null, failure: failure || stderrTail || error.message });
             return;
           }
           finish({
@@ -643,7 +666,7 @@ function callCli(
       if (opts.killTree) {
         treeTimer = setTimeout(() => {
           killProcessTree(child, "SIGTERM", { label: `${harnessId}-naming` });
-          finish({ text: null, failure: `${binary} timed out after ${String(CLI_TIMEOUT_MS / 1000)}s.` });
+          finish({ text: null, failure: timedOut });
         }, CLI_TIMEOUT_MS);
       }
 

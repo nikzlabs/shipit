@@ -685,6 +685,61 @@ describe("generateSessionName", () => {
     expect(result.name).toEqual({ slug: "bare", title: "Bare" });
   });
 
+  describe("the reason for a failed run", () => {
+    const mockFailure = (error: Partial<Error & { killed: boolean; code: number | string | null }>, stdout: string, stderr: string): string[] => {
+      const seenArgs: string[] = [];
+      vi.doMock("node:child_process", () => ({
+        execFile: (
+          _file: string,
+          args: string[],
+          _opts: unknown,
+          cb: (err: Error | null, stdout: string, stderr: string) => void,
+        ) => {
+          seenArgs.push(...args);
+          setImmediate(() => cb(Object.assign(new Error("Command failed: the whole prompt"), error), stdout, stderr));
+          return { on: () => {}, stdin: { end: () => {} } } as unknown;
+        },
+      }));
+      vi.doMock("./agents/codex/home-init.js", () => ({ ensureCodexHomeInitialized: () => Promise.resolve() }));
+      return seenArgs;
+    };
+
+    afterEach(() => {
+      vi.doUnmock("./agents/codex/home-init.js");
+    });
+
+    it.each([
+      ["codex", '{"type":"turn.started"}\n{"type":"turn.failed","error":{"message":"You’ve hit your usage limit."}}', "You’ve hit your usage limit."],
+      ["claude", '{"type":"result","is_error":true,"result":"Not logged in · Please run /login"}', "Not logged in · Please run /login"],
+      ["opencode", '{"type":"error","error":{"name":"APIError","data":{"message":"Bad key"}}}', "Bad key"],
+      ["opencode2", '{"type":"error","error":{"type":"provider.auth","message":"Bad key","status":401}}', "Bad key"],
+    ] as const)("%s: is read from stdout before stderr", async (harnessId, stdout, reason) => {
+      mockFailure({ code: 1 }, stdout, "WARNING: unrelated advice");
+      const mod = await import("./session-namer.js");
+      expect((await mod.generateSessionName("hi", { harnessId })).failure).toBe(reason);
+    });
+
+    it.each(["codex", "claude"] as const)("%s: falls back to stderr when stdout carries no reason", async (harnessId) => {
+      mockFailure({ code: 1 }, "", "error loading config.toml");
+      const mod = await import("./session-namer.js");
+      expect((await mod.generateSessionName("hi", { harnessId })).failure).toBe("error loading config.toml");
+    });
+
+    it("says the run timed out instead of quoting what the CLI printed before the kill", async () => {
+      mockFailure({ killed: true, code: null }, '{"type":"turn.started"}', "WARNING: unrelated advice");
+      const mod = await import("./session-namer.js");
+      expect((await mod.generateSessionName("hi", { harnessId: "codex" })).failure).toBe("codex timed out after 15s.");
+    });
+
+    it("starts Codex without the account's connectors, plugins or approval prompts", async () => {
+      const args = mockFailure({ code: 1 }, "", "x");
+      const mod = await import("./session-namer.js");
+      await mod.generateSessionName("hi", { harnessId: "codex" });
+      expect(args).toEqual(expect.arrayContaining(["features.apps=false", "features.plugins=false", 'approval_policy="never"']));
+      expect(args.join(" ")).not.toMatch(/danger|bypass/);
+    });
+  });
+
   // Fixtures follow codex-cli 0.146.0 output captured with a local Responses recorder.
   describe("codex exec --json telemetry", () => {
     const mockCodex = (stdout: string): void => {
