@@ -60,7 +60,7 @@ const api = async (method, route, body) => {
   const res = await fetch(BASE + route, { method, headers: body ? { "content-type": "application/json" } : {}, ...(body ? { body: JSON.stringify(body) } : {}) });
   const text = await res.text();
   let json; try { json = JSON.parse(text); } catch { json = text.slice(0, 300); }
-  if (!res.ok) console.log("API", method, route, res.status, JSON.stringify(json));
+  if (!res.ok && !/services$/.test(route)) console.log("API", method, route, res.status, JSON.stringify(json));
   return json;
 };
 const until = async (what, fn, ms = 180000) => {
@@ -77,7 +77,12 @@ try {
   await api("POST", "/api/repos", { url });
   await until("repo ready", async () => (await api("GET", "/api/repos")).repos?.some((r) => r.status === "ready"));
   await api("POST", "/api/repos/trust", { url });
-  const { sessionId, workspaceDir } = await api("POST", "/api/repos/" + encodeURIComponent(url) + "/claim-session", {});
+  const claimed = await api("POST", "/api/repos/" + encodeURIComponent(url) + "/claim-session", {});
+  // A fork is a session in use; ShipIt drops an unused one when it restarts.
+  const fork = await api("POST", "/api/sessions/" + claimed.sessionId + "/fork", { branchName: "live-video" });
+  console.log("fork", JSON.stringify(fork).slice(0, 500));
+  const sessionId = fork.sessionId ?? fork.session?.id ?? fork.id;
+  const workspaceDir = claimed.workspaceDir.replace(claimed.sessionId, sessionId);
   console.log("session", sessionId, workspaceDir);
   const put = (name, text) => execFileSync("docker", ["exec", "-i", "shipit-prod-shipit-1", "sh", "-c", 'cat > "$1" && chown "$(stat -c %u:%g "$(dirname "$1")")" "$1"', "x", workspaceDir + "/" + name], { input: text });
   put("server.js", 'require("http").createServer((q,s)=>{const f=q.url==="/livekit.js"?"livekit.js":"index.html";s.writeHead(200,{"content-type":f.endsWith("js")?"text/javascript":"text/html"});s.end(require("fs").readFileSync(f))}).listen(3000,"0.0.0.0")');
@@ -102,8 +107,7 @@ try {
       LIVEKIT_KEYS: "devkey: a-secret-of-at-least-32-characters"
       LIVEKIT_RTC_USE_EXTERNAL_IP: "false"
 `);
-  put("shipit.yaml", "compose: docker-compose.yml\n");
-  connect(sessionId);
+  put("shipit.yaml", "compose: docker-compose.yml\n");  connect(sessionId);
   const running = async () => { const s = (await api("GET", "/api/sessions/" + sessionId + "/services")); const list = s.services ?? s; return Array.isArray(list) && list.length === 2 && list.every((x) => x.status === "running") && list; };
   await until("services run", running, 300000);
   await until("the relay runs", async () => relays().includes("Up"), 60000);

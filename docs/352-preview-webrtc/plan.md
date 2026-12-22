@@ -68,7 +68,7 @@ so an installation builds and updates no further image. Beside the library, it d
   session's browser out; a stranger who opens new ones fast enough could. A session can hold 500 relay addresses; a page with LiveKit uses a few.
 
 ShipIt creates the container (`preview-relay.ts`), from the image that had the sidecar's name when ShipIt
-started:
+started. If that image is removed, live video waits for the next start of ShipIt:
 
 - **Networks:** one network of its own, for the published port, and the network of each running session
   that has a marked service. A session network is joined only after ShipIt has inspected it: `internal: true`,
@@ -98,7 +98,7 @@ started:
   and removes the relay when it starts itself, so the rule for its own address is always right.
 - **Code that removes a session network** first takes the relay off it (`withoutPreviewRelay` in
   `preview-relay-hooks.ts`); otherwise the network would stay, with a piece of Docker's address pool. A relay
-  that has not left after 15 seconds is ended.
+  that has not left after 12 seconds is ended.
 - **Hardening:** no capabilities, no new privileges, not root, read-only, no mounts, no Docker socket, no
   `shipit-parent-session` label (so an agent with Docker access cannot manage it), the installation's
   `shipit-stack` label, no packet forwarding between its networks, and memory and process limits. Docker never

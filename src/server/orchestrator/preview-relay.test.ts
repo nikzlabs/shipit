@@ -434,6 +434,24 @@ describe("PreviewRelay", () => {
     });
   });
 
+  it("waits before it builds a new one also when the relay ends during a pass", async () => {
+    docker.addService(A, "livekit");
+    marks[A] = ["livekit"];
+    const r = await start({ retryMinMs: 300 });
+    await steps();
+    docker.addService(B, "sfu");
+    marks[B] = ["sfu"];
+    let open = (): void => undefined;
+    docker.firewallGate = new Promise((resolve) => { open = resolve; });
+    r.request();
+    await vi.waitFor(() => { expect(docker.log.at(-1)).toMatch(/^firewall/); });
+    docker.relayStream!.destroy();
+    docker.firewallGate = undefined;
+    open();
+    expect(await steps()).not.toContain("start relay");
+    await vi.waitFor(() => { expect(docker.log).toContain("start relay"); });
+  });
+
   it("stays off a network while other code holds it, and comes back", async () => {
     docker.addService(A, "livekit");
     docker.addService(B, "sfu");
@@ -463,11 +481,11 @@ describe("PreviewRelay", () => {
       docker.firewallGate = new Promise((resolve) => { open = resolve; });
       const work = vi.fn(async () => undefined);
       const held = withoutPreviewRelay(A, work);
-      await vi.advanceTimersByTimeAsync(14_000);
+      await vi.advanceTimersByTimeAsync(11_000);
       expect(work).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(2_000);
       await held;
-      expect(docker.relayStream!.destroyed).toBe(true);
+      expect(docker.relayRunning).toBe(false);
       expect(work).toHaveBeenCalledOnce();
       docker.firewallGate = undefined;
       open();

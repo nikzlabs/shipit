@@ -34,8 +34,9 @@ const RETRY_MAX_MS = 5 * 60_000;
 /** Lost events, and a tailnet address that changed: neither announces itself. */
 const BACKSTOP_MS = 5 * 60_000;
 const ANSWER_TIMEOUT_MS = 15_000;
-/** Shorter than the time the hook gives it (preview-relay-hooks.ts). */
-const LEAVE_TIMEOUT_MS = 15_000;
+/** Together shorter than the time the hook gives the relay (preview-relay-hooks.ts). */
+const LEAVE_TIMEOUT_MS = 12_000;
+const END_TIMEOUT_MS = 6_000;
 const HELPER_TIMEOUT_MS = 60_000;
 /** A Docker that never answers must not hold every later pass. */
 const DOCKER_TIMEOUT_MS = 30_000;
@@ -133,7 +134,7 @@ export class PreviewRelay {
   private relay: RunningRelay | null = null;
   /** True until Docker has confirmed that no relay is left, also one of an earlier ShipIt. */
   private mayExist = true;
-  /** By id: a name can be given to another image while ShipIt runs. */
+  /** By id, once: a name can be given to another image while ShipIt runs, and the first one be removed. */
   private imageId: string | undefined;
   /** Refused at ShipIt's API until the relay's container is gone. */
   private readonly refused = new Set<string>();
@@ -171,7 +172,9 @@ export class PreviewRelay {
     try {
       await within(this.settle(), LEAVE_TIMEOUT_MS, "leaving a session network");
     } catch (err) {
-      this.relay?.stdin.destroy();
+      const relay = this.relay;
+      relay?.stdin.destroy();
+      if (relay) await within(this.deps.docker.getContainer(relay.id).remove({ force: true }), END_TIMEOUT_MS, "ending the relay");
       throw err;
     }
   }
@@ -244,9 +247,15 @@ export class PreviewRelay {
         while (this.again) {
           this.again = false;
           await this.pass();
+          if (this.again && Date.now() < this.failedUntil) break;
         }
       } finally {
         this.running = null;
+        // After a failure the rest waits, as `request` does.
+        if (this.again) {
+          this.again = false;
+          this.request();
+        }
       }
     })();
     await this.running;
@@ -270,8 +279,6 @@ export class PreviewRelay {
       if (this.relay && Date.now() - this.relay.startedAt > STABLE_MS) this.failures = 0;
       this.note(served.map((s) => s.sessionId), `Live video: the relay is ready on port ${this.deps.port} (UDP and TCP).`);
     } catch (err) {
-      // The id names nothing after an image cleanup; the name is trusted again, as at the start.
-      if (statusCode(err) === 404 && /no such image/i.test(getErrorMessage(err))) this.imageId = undefined;
       // Closed is the safe state: a half-built relay is removed and built again.
       try {
         await this.tearDown();
