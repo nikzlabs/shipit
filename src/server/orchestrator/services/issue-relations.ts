@@ -61,6 +61,12 @@ function isWritable(type: TrackerRelation["type"]): type is IssueRelationType {
   return type === "blocks" || type === "blocked_by" || type === "related";
 }
 
+// Linear can store an address in its normalized form, such as a trailing slash after the host.
+function sameUrl(a: string, b: string): boolean {
+  const normalize = (url: string): string => (URL.canParse(url) ? new URL(url).href : url);
+  return normalize(a) === normalize(b);
+}
+
 function flagFor(type: IssueRelationType): string {
   return `--remove-${type.replace("_", "-")}`;
 }
@@ -177,7 +183,7 @@ export async function planLinkChanges(
     const api = tracker.links;
     let held = issueId === null ? [] : await fromTracker(() => api.list(issueId));
     for (const request of links) {
-      const same = held.find((l) => l.url === request.url);
+      const same = held.find((l) => sameUrl(l.url, request.url));
       if (request.op === "remove") {
         if (!same) {
           throw new ServiceError(404, `The issue has no web link ${request.url}. \`shipit issue view\` lists the ones it has.`);
@@ -230,15 +236,15 @@ export async function applyLinkChanges(
         source ??= await requireEndpoint(tracker, issueId);
         const { target } = change;
         if (change.op === "add") {
-          const relationId = await tracker.addRelation(change.type, source, target);
-          changes.push({ kind: "relation", op: "add", type: change.type, source, target, ...(relationId ? { relationId } : {}) });
+          await tracker.addRelation(change.type, source, target);
+          changes.push({ kind: "relation", op: "add", type: change.type, source, target });
         } else {
           await tracker.removeRelation(change.relation, source);
           changes.push({ kind: "relation", op: "remove", type: change.relation.type, source, target });
         }
       } else if (change.op === "add") {
         const link = await tracker.links!.add(issueId, change);
-        changes.push({ kind: "link", op: "add", linkId: link.id, url: change.url, title: change.title });
+        changes.push({ kind: "link", op: "add", linkId: link.id, url: link.url, title: change.title });
       } else {
         await tracker.links!.remove(change.link.id);
         changes.push({ kind: "link", op: "remove", linkId: change.link.id, url: change.link.url, title: change.link.title });
@@ -293,8 +299,7 @@ export async function undoLinkChanges(
       );
       const same = pair.find((r) => r.type === change.type);
       if (change.op === "add") {
-        const ours = same && (!change.relationId || same.relationId === change.relationId);
-        if (ours) await tracker.removeRelation(same, change.source);
+        if (same) await tracker.removeRelation(same, change.source);
       } else if (!same) {
         if (tracker.oneRelationPerPair && pair.length > 0) {
           throw new ServiceError(
@@ -308,16 +313,18 @@ export async function undoLinkChanges(
       continue;
     }
     if (!tracker.links) continue;
-    const attached = await tracker.links.list(issueId);
-    if (change.op === "add") {
-      if (attached.some((l) => l.id === change.linkId)) await tracker.links.remove(change.linkId);
-      continue;
-    }
-    const now = attached.find((l) => l.url === change.url);
-    if (!now) await tracker.links.add(issueId, { url: change.url, title: change.title });
-    else if (now.title !== change.title) {
+    const now = (await tracker.links.list(issueId)).find((l) => l.id === change.linkId || sameUrl(l.url, change.url));
+    // Undo of a later removal attaches the link under a new id, so the title counts as well.
+    if (now && now.id !== change.linkId && now.title !== change.title) {
+      // An earlier try of this undo may already have put the card's own old link back.
+      const restored = changes!.some(
+        (c) => c.kind === "link" && c.op === "remove" && sameUrl(c.url, now.url) && c.title === now.title,
+      );
+      if (restored) continue;
       throw new ServiceError(409, `${change.url} was attached again with another title. Remove that link first, then undo again.`);
     }
+    if (change.op === "add" && now) await tracker.links.remove(now.id);
+    if (change.op === "remove" && !now) await tracker.links.add(issueId, { url: change.url, title: change.title });
   }
 }
 

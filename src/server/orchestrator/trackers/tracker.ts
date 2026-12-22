@@ -103,8 +103,7 @@ export interface Tracker {
   listRelations(issue: IssueEndpoint): Promise<TrackerRelation[]>;
 
   // Callers check what the pair already holds; adapters write unconditionally.
-  // Resolves to the relation's own id where the tracker has one.
-  addRelation(type: IssueRelationType, source: IssueEndpoint, target: IssueEndpoint): Promise<string | undefined>;
+  addRelation(type: IssueRelationType, source: IssueEndpoint, target: IssueEndpoint): Promise<void>;
 
   removeRelation(relation: TrackerRelation, source: IssueEndpoint): Promise<void>;
 

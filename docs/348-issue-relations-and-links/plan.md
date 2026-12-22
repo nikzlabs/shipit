@@ -52,9 +52,9 @@ declaration is removed. When the name of the other issue's tracker now points
 somewhere else, Undo fails, as docs/248-declared-issue-trackers req 11 requires for
 the edited issue. It reverses the changes last to first and reads the current state
 before each step, so a retry repeats no finished relation or link step. On Linear it
-refuses to replace a relation made after the write, and it removes an added relation
-only by the id that the write created. GitHub has no such id, so there the pair and
-type decide. An edit restores title, labels and the like last: restoring them first
+refuses to replace a different relation made after the write. The pair and the type
+identify a relation, not Linear's own id: undoing a later removal creates the
+relation again under a new id, and undoing the older card must still find it. An edit restores title, labels and the like last: restoring them first
 would let a retry overwrite a newer value. Undo of a `create` removes its
 relations before it cancels the issue, because they also show on the other issue
 (req 6).
@@ -71,7 +71,9 @@ repository (req 9). A repository declared only under `plugins.repos` is a feedba
 channel, so it counts as undeclared here, also when `view` decides whether to show a
 title. GitHub redirects a transferred issue, so the adapter compares the repository
 in the answer with the one that was named and refuses a mismatch. A renamed
-repository is refused in the same way until its declaration is updated.
+repository is refused in the same way until its declaration is updated. Before each
+relation write, the GitHub adapter also compares the issue's database id, because
+Undo can run after another repository took over the name.
 
 ## Known limit
 

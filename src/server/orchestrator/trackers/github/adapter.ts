@@ -412,15 +412,24 @@ export class GitHubTracker implements Tracker {
     ).flat();
   }
 
-  async addRelation(type: IssueRelationType, source: IssueEndpoint, target: IssueEndpoint): Promise<undefined> {
+  async addRelation(type: IssueRelationType, source: IssueEndpoint, target: IssueEndpoint): Promise<void> {
     const { at, path, other } = relationAddress(type, source, target);
+    await this.requireSameIssue(at);
     await this.forKey(at.key).api<unknown>("POST", path, { issue_id: Number(other.nativeId) });
-    return undefined;
   }
 
   async removeRelation(relation: TrackerRelation, source: IssueEndpoint): Promise<void> {
     const { at, path, other } = relationAddress(relation.type, source, relation.issue);
+    await this.requireSameIssue(at);
     await this.forKey(at.key).api<unknown>("DELETE", `${path}/${other.nativeId}`);
+  }
+
+  // Undo can run much later, when another repository may hold this name and number.
+  private async requireSameIssue(issue: IssueEndpoint): Promise<void> {
+    const now = await this.forKey(issue.key).getEndpoint(issue.issueId);
+    if (now?.nativeId !== issue.nativeId) {
+      throw new Error(`${issue.key}#${issue.issueId} is no longer the issue this relation was made for.`);
+    }
   }
 
   // A relation can live in the other issue's repository, and errors must name that one.

@@ -557,11 +557,11 @@ export class LinearTracker implements Tracker {
     ];
   }
 
-  async addRelation(type: IssueRelationType, source: IssueEndpoint, target: IssueEndpoint): Promise<string | undefined> {
+  async addRelation(type: IssueRelationType, source: IssueEndpoint, target: IssueEndpoint): Promise<void> {
     const [from, to] = type === "blocked_by" ? [target, source] : [source, target];
-    const data = await this.gql<{ issueRelationCreate: { success: boolean; issueRelation?: { id: string } | null } }>(
+    const data = await this.gql<{ issueRelationCreate: { success: boolean } }>(
       `mutation RelationCreate($input: IssueRelationCreateInput!) {
-        issueRelationCreate(input: $input) { success issueRelation { id } }
+        issueRelationCreate(input: $input) { success }
       }`,
       {
         input: {
@@ -572,7 +572,6 @@ export class LinearTracker implements Tracker {
       },
     );
     if (!data.issueRelationCreate.success) throw new Error("Linear rejected the relation");
-    return data.issueRelationCreate.issueRelation?.id;
   }
 
   async removeRelation(relation: TrackerRelation): Promise<void> {

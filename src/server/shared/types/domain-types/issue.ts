@@ -71,7 +71,7 @@ export interface IssueEndpoint {
 
 /** One applied change, in the order it was made. */
 export type IssueLinkChange =
-  | { kind: "relation"; op: "add" | "remove"; type: IssueRelationType; source: IssueEndpoint; target: IssueEndpoint; relationId?: string }
+  | { kind: "relation"; op: "add" | "remove"; type: IssueRelationType; source: IssueEndpoint; target: IssueEndpoint }
   | { kind: "link"; op: "add" | "remove"; linkId: string; url: string; title: string };
 
 export interface TrackerComment {

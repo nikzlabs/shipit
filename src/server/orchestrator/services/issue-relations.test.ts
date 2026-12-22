@@ -43,6 +43,7 @@ class FakeLinear {
   links: { id: string; issue: string; url: string; title: string }[] = [];
   mutations: string[] = [];
   failOn: string | null = null;
+  storedUrl = (url: string): string => url;
   private next = 1;
 
   private issue(key: string) {
@@ -87,14 +88,14 @@ class FakeLinear {
     }
     if (mutation === "RelationCreate") {
       this.relate(v.input.type, v.input.issueId.replace("uuid-", ""), v.input.relatedIssueId.replace("uuid-", ""));
-      return json({ data: { issueRelationCreate: { success: true, issueRelation: { id: this.relations.at(-1)!.id } } } });
+      return json({ data: { issueRelationCreate: { success: true } } });
     }
     if (mutation === "RelationDelete") {
       this.relations = this.relations.filter((r) => r.id !== v.id);
       return json({ data: { issueRelationDelete: { success: true } } });
     }
     if (mutation === "LinkUrl") {
-      const link = { id: `link-${this.next++}`, issue: key, url: v.url, title: v.title };
+      const link = { id: `link-${this.next++}`, issue: key, url: this.storedUrl(v.url), title: v.title };
       this.links.push(link);
       return json({ data: { attachmentLinkURL: { success: true, attachment: link } } });
     }
@@ -189,12 +190,21 @@ describe("issue relations on Linear", () => {
     expect(linear.pairs()).toEqual(["SHI-1 related SHI-2"]);
   });
 
-  it("Undo leaves an identical relation that someone made again later", async () => {
+  it("undoing two cards in a row, newest first, leaves nothing behind", async () => {
     const linear = new FakeLinear();
-    const outcome = await edit(linear, [add("blocks", "linear:SHI", "SHI-2")]);
-    linear.relate("blocks", "SHI-1", "SHI-2");
-    await undo(outcome, linear.fetch);
+    const doc: LinkRequest = { op: "add", url: "https://x.test/d", title: "Doc" };
+    const added = await edit(linear, [add("blocks", "linear:SHI", "SHI-2")], [doc]);
+    const swapped = await edit(
+      linear,
+      [remove("blocks", "linear:SHI", "SHI-2"), add("related", "linear:SHI", "SHI-2")],
+      [{ op: "remove", url: doc.url }],
+    );
+    await undo(swapped, linear.fetch);
     expect(linear.pairs()).toEqual(["SHI-1 blocks SHI-2"]);
+    expect(linear.links).toHaveLength(1);
+    await undo(added, linear.fetch);
+    expect(linear.pairs()).toEqual([]);
+    expect(linear.links).toEqual([]);
   });
 
   it("a failed Undo has not touched the title, so a retry cannot overwrite a newer one", async () => {
@@ -301,12 +311,39 @@ describe("web links", () => {
     expect(linear.links).toMatchObject([{ url: "https://x.test/d", title: "Doc" }]);
   });
 
-  it("Undo of an added link leaves a link that someone attached again later", async () => {
+  it("Undo of an added link refuses to remove a link that someone attached again with another title", async () => {
     const linear = new FakeLinear();
     const added = await edit(linear, [], [doc]);
     linear.links = [{ id: "theirs", issue: "SHI-1", url: "https://x.test/d", title: "Theirs" }];
-    await undo(added, linear.fetch);
+    await expect(undo(added, linear.fetch)).rejects.toMatchObject({ statusCode: 409 });
     expect(linear.links).toHaveLength(1);
+  });
+
+  it("a retried Undo of a retitle finishes, although the first try already put the old link back", async () => {
+    const linear = new FakeLinear();
+    await edit(linear, [], [doc]);
+    const retitled = await edit(
+      linear,
+      [add("blocks", "linear:SHI", "SHI-2")],
+      [{ op: "remove", url: doc.url }, { ...doc, title: "New" }],
+    );
+    linear.failOn = "RelationDelete";
+    await expect(undo(retitled, linear.fetch)).rejects.toThrow("Linear is down");
+    expect(linear.links).toMatchObject([{ title: "Doc" }]);
+    linear.failOn = null;
+    await undo(retitled, linear.fetch);
+    expect(linear.links).toMatchObject([{ title: "Doc" }]);
+    expect(linear.pairs()).toEqual([]);
+  });
+
+  it("finds a link again when Linear stores its address in another form", async () => {
+    const linear = new FakeLinear();
+    linear.storedUrl = (url) => new URL(url).href;
+    const bare: LinkRequest = { op: "add", url: "https://x.test", title: "Doc" };
+    const added = await edit(linear, [], [bare]);
+    await expect(edit(linear, [], [bare])).rejects.toMatchObject({ statusCode: 409 });
+    await undo(added, linear.fetch);
+    expect(linear.links).toEqual([]);
   });
 
   it("refuses to retitle silently, and does not print the stored links as its own words", async () => {
@@ -384,6 +421,36 @@ describe("issue relations on GitHub", () => {
     await undo(outcome, gh.fetch, "github:octocat/planning");
     expect(gh.blockedBy).toEqual([]);
     expect(gh.related).toEqual([]);
+  });
+
+  it("Undo does not write to another issue that took over the name and number", async () => {
+    const gh = new FakeGitHub();
+    gh.blockedBy = [["octocat/app#7", "octocat/planning#1"]];
+    const outcome = await updateIssueForTracker(store(), "github:octocat/planning", "1", {}, gh.fetch, CTX, {
+      linkRequests: { relations: [remove("blocks", "github", "7")] },
+    });
+    gh.writes = [];
+    const replaced = (async (url: string, init?: RequestInit) =>
+      url.endsWith("octocat/app/issues/7")
+        ? json({ id: 4007, number: 7, title: "Other", html_url: "https://github.com/octocat/app/issues/7", state: "open" })
+        : gh.fetch(url, init)) as unknown as typeof fetch;
+    await expect(undo(outcome, replaced, "github:octocat/planning")).rejects.toThrow("no longer the issue");
+    expect(gh.writes).toEqual([]);
+    await undo(outcome, gh.fetch, "github:octocat/planning");
+    expect(gh.blockedBy).toEqual([["octocat/app#7", "octocat/planning#1"]]);
+  });
+
+  it("Undo does not delete the same relation from an issue that took over the name and number", async () => {
+    const gh = new FakeGitHub();
+    const outcome = await updateIssueForTracker(store(), "github:octocat/planning", "1", {}, gh.fetch, CTX, {
+      linkRequests: { relations: [add("blocked_by", "github", "7")] },
+    });
+    const replaced = (async (url: string, init?: RequestInit) =>
+      url.endsWith("octocat/planning/issues/1")
+        ? json({ id: 4001, number: 1, title: "Other", html_url: "https://github.com/octocat/planning/issues/1", state: "open" })
+        : gh.fetch(url, init)) as unknown as typeof fetch;
+    await expect(undo(outcome, replaced, "github:octocat/planning")).rejects.toThrow("no longer the issue");
+    expect(gh.blockedBy).toHaveLength(1);
   });
 
   it("refuses an issue that was transferred to another repository", async () => {
