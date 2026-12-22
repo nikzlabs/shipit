@@ -5213,12 +5213,14 @@ describe("ServiceManager service-lifecycle resilience (docs/121)", () => {
     expect(upCalls.length).toBe(ups + 1);
   });
 
-  it("treats a stopped service as running again once another start brings it up as a dependency", async () => {
+  const WEB_AND_DEPENDENT = [
+    "services:", "  web:", "    image: node:20", "    x-shipit-preview: manual",
+    "  api:", "    image: node:20", "    x-shipit-preview: manual", "    depends_on: [web]", "",
+  ].join("\n");
+
+  it("treats a stopped service as started once another start brings it up as a dependency", async () => {
     const dir = setup();
-    writeCompose(dir, [
-      "services:", "  web:", "    image: node:20", "    x-shipit-preview: manual",
-      "  api:", "    image: node:20", "    x-shipit-preview: manual", "    depends_on: [web]", "",
-    ].join("\n"));
+    writeCompose(dir, WEB_AND_DEPENDENT);
     const { mgr, poll, setPsResponse } = makeManager(dir);
 
     await mgr.start();
@@ -5232,21 +5234,42 @@ describe("ServiceManager service-lifecycle resilience (docs/121)", () => {
     expect(mgr.getService("web")).toMatchObject({ status: "error" });
   });
 
-  it("keeps a stop of a dependency that lands while the start that needs it still builds", async () => {
+  it("keeps the stop of a dependency when the start that needs it fails", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
     const dir = setup();
-    writeCompose(dir, [
-      "services:", "  web:", "    image: node:20", "    x-shipit-preview: manual",
-      "  api:", "    image: node:20", "    x-shipit-preview: manual", "    depends_on: [web]", "",
-    ].join("\n"));
-    const { mgr, poll, setPsResponse } = makeManager(dir);
+    writeCompose(dir, WEB_AND_DEPENDENT);
+    const { mgr, poll, setPsResponse } = makeManager(dir, { up: () => Promise.reject(new Error("pull failed")) });
+
+    await mgr.start();
+    await mgr.stopService("web");
+    setPsResponse(exitedPs(143));
+    await expect(mgr.startService("api")).rejects.toThrow("pull failed");
+
+    await poll();
+    expect(mgr.getService("web")?.status).toBe("stopped");
+  });
+
+  it.each([
+    ["resolves", false],
+    ["runs its up", true],
+  ])("stops a dependency again that was stopped while the start that needs it %s", async (_when, duringUp) => {
+    const dir = setup();
+    writeCompose(dir, WEB_AND_DEPENDENT);
+    let finishUp: (() => void) | undefined;
+    const { mgr, stopCalls } = makeManager(dir, {
+      up: () => new Promise<void>((resolve) => { finishUp = resolve; }),
+    });
 
     await mgr.start();
     const starting = mgr.startService("api");
+    if (duringUp) await vi.waitFor(() => expect(finishUp).toBeDefined());
     await mgr.stopService("web");
+    await vi.waitFor(() => expect(finishUp).toBeDefined());
+    const stopsBefore = stopCalls.length;
+    finishUp?.();
     await starting;
 
-    setPsResponse(exitedPs(143));
-    await poll();
+    await vi.waitFor(() => expect(stopCalls.slice(stopsBefore)).toEqual(["web"]));
     expect(mgr.getService("web")?.status).toBe("stopped");
   });
 

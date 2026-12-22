@@ -286,8 +286,9 @@ from the PR #2121 review.)
   next explicit instruction. A `reconcile()` is not one: after an edit of the
   Compose file, or a new agent container on the same stack, a stopped service
   stays stopped, an automatic one too. A service that left the file is forgotten.
-  An `up` that starts the service as a dependency of another also ends the stop,
-  because Compose brings it up whatever ShipIt remembers.
+  An `up` of a service that depends on it also ends the stop, once the service is
+  seen running (`revivable`): Compose starts dependencies whatever ShipIt
+  remembers. A Stop during that `up` holds, as for the named service.
 
 Waiting for the `up` *before* stopping was rejected: it would leave the user
 unable to stop a service whose `up` is hung (gap H's failure), and would make

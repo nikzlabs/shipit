@@ -223,7 +223,8 @@ What is on it, and when:
 
 - **Start** on a service that is stopped or crashed; **Stop** on one that is
   running or starting; **Restart** on one that is running. A stopped service stays
-  stopped when the Compose file changes, until someone starts it.
+  stopped when the Compose file changes, until someone starts it or a service that
+  depends on it starts.
 - **Logs** — a live log view. With one service the log is in the card itself;
   with several, the terminal icon on a row drills into that service, which
   replaces the header's bulk controls until you come back out.
