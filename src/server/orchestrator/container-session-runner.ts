@@ -2325,6 +2325,7 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
       console.log(`[container-runner:${this.sessionId}] dispose() skipped — the worker's status is not read yet`);
       return;
     }
+    if (opts?.force && !opts.preserveAgent) this.emit("disposing");
     this._disposed = true;
     this._postTurnHold.reset();
     this._turnCommitHold.reset();

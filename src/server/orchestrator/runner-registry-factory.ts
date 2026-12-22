@@ -44,7 +44,7 @@ import {
   type ComposeHelperConfig,
   type ServiceSetupDeps,
 } from "./service-manager-setup.js";
-import { emitNoticeInTurn, markTurnRowsFinalized } from "./chat-card-persistence.js";
+import { emitNoticeInTurn, finalizeCutOffTurnRows, markTurnRowsFinalized } from "./chat-card-persistence.js";
 import { clearActivationState } from "./services/plugin-activation.js";
 import { buildAgentRunParams } from "./session-agent-run-params.js";
 import { applyModelRetirement } from "./model-retirement.js";
@@ -299,6 +299,14 @@ export function createRunnerRegistry(
           markTurnRowsFinalized(runner);
         } catch (err) {
           console.error(`[permission] denying abandoned cards for ${runner.sessionId} failed:`, err);
+        }
+      });
+      runner.on("disposing", () => {
+        try {
+          finalizeCutOffTurnRows(chatHistoryManager, runner, runner.sessionId);
+          denyAbandonedPermissionCards(runner, runner.sessionId, { chatHistoryManager, sseBroadcast });
+        } catch (err) {
+          console.error(`[runner] keeping ${runner.sessionId}'s cut-off turn failed:`, err);
         }
       });
       wireResetEligibleOnFileChange(

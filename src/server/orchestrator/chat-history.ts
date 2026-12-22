@@ -1280,6 +1280,10 @@ export class ChatHistoryManager {
     this.stmtFinalizeInProgress.run(sessionId);
   }
 
+  hasInheritedInProgress(sessionId: string): boolean {
+    return !this.inProgressWrittenHere.has(sessionId) && this.hasInProgress(sessionId);
+  }
+
   /** Preserve consult rows so their results can arrive after the turn aborts. */
   clearInProgress(sessionId: string): void {
     this.db.transaction(() => {

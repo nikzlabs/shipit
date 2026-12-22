@@ -16,7 +16,7 @@ import type { SessionOomCircuitBreaker } from "./oom-circuit-breaker.js";
 import { createSessionLoopDetector } from "./loop-detector.js";
 import { isShipItOwnSession } from "./shipit-own-sessions.js";
 import { agentLogAppend } from "./log-emit.js";
-import { persistTurnInProgress, markTurnRowsFinalized, emitNoticePostTurn } from "./chat-card-persistence.js";
+import { finalizeCutOffTurnRows, emitNoticePostTurn } from "./chat-card-persistence.js";
 import { deleteSession } from "./services/session.js";
 import { refreshExpiredMcpOAuthTokens } from "./services/mcp-oauth.js";
 import { getErrorMessage } from "./validation.js";
@@ -409,14 +409,7 @@ export function preservePartialTurnOnWorkerLoss(
   notice: string,
 ): void {
   try {
-    if (runner.running) {
-      // Include steered messages and cards; idle accumulators may duplicate a completed turn.
-      persistTurnInProgress(chatHistoryManager, runner, sessionId);
-    }
-    // A reattached idle runner may still have in-progress rows left in the database.
-    chatHistoryManager.finalizeInProgress(sessionId);
-    // A late error from the lost worker's agent must not rebuild these rows (planning#645).
-    markTurnRowsFinalized(runner);
+    finalizeCutOffTurnRows(chatHistoryManager, runner, sessionId);
     emitNoticePostTurn(
       (m) => runner.emitMessage(m),
       chatHistoryManager,

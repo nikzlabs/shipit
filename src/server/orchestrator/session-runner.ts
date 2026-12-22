@@ -703,6 +703,11 @@ export function isAgentWorking(
 export interface SessionRunnerEvents {
   message: [WsServerMessage];
   idle: [];
+  /**
+   * A container runner's forced disposal is about to stop listening to its agent, so no exit
+   * will end the turn. Not sent with `preserveAgent`; a local agent's exit still arrives.
+   */
+  disposing: [];
   disposed: [];
   /** Worker reconciliation found the turn gone without a terminal agent event. */
   turn_abandoned: [];
