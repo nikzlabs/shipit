@@ -310,7 +310,7 @@ export function createRunnerRegistry(
           } else {
             finalizeCutOffTurnRows(chatHistoryManager, runner, runner.sessionId);
             // Saved above; a late error would queue the unread ones and save them again.
-            runner.steeredMessages = [];
+            runner.steeredMessages = runner.steeredMessages.filter((s) => s.delivered);
           }
           denyAbandonedPermissionCards(runner, runner.sessionId, { chatHistoryManager, sseBroadcast });
         } catch (err) {

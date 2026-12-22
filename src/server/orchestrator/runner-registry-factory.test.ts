@@ -429,12 +429,14 @@ describe("createRunnerRegistry — a forced disposal keeps the turn it cuts off"
   it("saves a steer the agent never read once, and leaves none for a late error to queue", () => {
     const runner = containerRunner();
     runner.running = true;
-    runner.steeredMessages = [{ text: "and this", assembledPrompt: "and this", afterGroupIndex: 0 } as never];
+    const steer = { assembledPrompt: "x", afterGroupIndex: 0 };
+    runner.steeredMessages = [{ ...steer, text: "read", delivered: true }, { ...steer, text: "unread" }] as never;
 
     runner.dispose({ force: true });
 
     expect(requeueUndeliveredSteers(runner, () => {})).toBe(0);
-    expect(rowsAfterNextTurn().map((m) => m.text)).toEqual(["question", "and this"]);
+    expect(rowsAfterNextTurn().map((m) => m.text)).toEqual(["question", "read", "unread"]);
+    expect(runner.steeredMessages.map((s) => s.text)).toEqual(["read"]);
   });
 
   it("does not repeat a finished turn that the idle runner still holds", () => {
