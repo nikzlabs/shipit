@@ -820,6 +820,7 @@ export async function registerGitHubRoutes(
         return await commentOnPullRequest(git, deps.githubAuthManager, request.body?.body ?? "", {
           number: num,
           remoteUrl,
+          agentPrefix: deps.credentialStore.getAgentCommentPrefix(),
         });
       } catch (err) {
         if (err instanceof ServiceError) {

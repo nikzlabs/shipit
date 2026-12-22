@@ -1,10 +1,10 @@
 ---
 issue: nikzlabs/shipit#3459
-title: Prefix on agent issue comments — plan
+title: Prefix on agent comments — plan
 description: Where the prefix is added, which writes stay without it, and the short text row the setting needed.
 ---
 
-# 346 — Prefix on agent issue comments: plan
+# 346 — Prefix on agent comments: plan
 
 Implements [requirements.md](requirements.md).
 
@@ -41,7 +41,24 @@ The prefix sits on the comment's first line, because it is used as typed. A comm
 a heading, a list or a code fence therefore loses that formatting on its first line. The agent docs
 say to open with a sentence; a prefix that ends in a line break avoids it.
 
-`gh pr comment` is a different path and does not add the prefix.
+## Pull request comments (req 7, 8)
+
+Both kinds of comment end in `commentOnPullRequest` in `services/github.ts`, so the route decides:
+
+| Comment | Route | Prefix |
+|---|---|---|
+| `gh pr comment` | `POST /api/sessions/:id/pr/:number/comment` | yes: it passes `agentPrefix` |
+| The user's comment in the pull request panel | `POST /api/sessions/:id/pr/comments` | no |
+
+An agent in a session container cannot use the second route to skip the prefix: it is not
+`containerAccessible`. The panel's thread replies and review submissions are not either, and `gh`
+has no command for them. Local mode (the dogfood instance) has no session containers, so that guard
+does not apply there.
+
+A command to a bot, such as `@dependabot rebase`, no longer starts the comment. Whether a bot still
+accepts it is up to that bot, and Dependabot's documentation does not say. There is no exception
+for such comments, because a comment that starts with `@` can equally be addressed to a person. The
+agent docs say to put the command on a line of its own and check that the bot reacted.
 
 ## The short text row
 
@@ -56,5 +73,6 @@ value an agent proposed, and the next save would store the changed text.
 - `src/server/shared/agent-comment-prefix.ts`
 - `src/server/shared/settings-catalogue/global-settings.ts`
 - `src/server/orchestrator/services/issues.ts`
+- `src/server/orchestrator/services/github.ts`, `src/server/orchestrator/api-routes-github.ts`
 - `src/client/components/Settings/declared-controls.tsx`
 - `src/client/stores/setting-values.ts`

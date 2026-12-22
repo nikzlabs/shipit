@@ -1,10 +1,10 @@
 ---
 issue: nikzlabs/shipit#3459
-title: Prefix on agent issue comments
-description: Issue comments that agents write start with a text prefix, so nobody takes them for a person's own words.
+title: Prefix on agent comments
+description: Comments that agents write on issues and pull requests start with a text prefix, so nobody takes them for a person's own words.
 ---
 
-# 346 — Prefix on agent issue comments
+# 346 — Prefix on agent comments
 
 Source: the user's issue nikzlabs/shipit#3459, and the user's answers of 2026-12-22 in the
 session that triaged it.
@@ -22,6 +22,9 @@ answer can read an agent's text as their decision.
    ShipIt does not write under a separate app or bot identity.
 5. A comment that a person writes in the Issues panel gets no prefix.
 6. The comments that ShipIt posts on an issue when a pull request merges get the prefix too.
+7. A comment that an agent posts on a pull request with `gh pr comment` starts with the same
+   prefix, from the same setting.
+8. A comment that a person writes in the pull request panel gets no prefix.
 
 ## Open questions
 
@@ -38,3 +41,6 @@ answer can read an agent's text as their decision.
 - 2026-12-22 — The issue also asked to mark status, label and assignee changes and to link the
   session. The user was told that those have no comment text and stay unmarked, and still chose
   the prefix. They are not part of this feature.
+- 2026-12-22 — Should comments that agents post with `gh pr comment` start with the prefix too?
+  The agent offered this, with the person's own comments in the pull request panel left unmarked,
+  and the user approved it as a pull request of its own. (req 7, 8)

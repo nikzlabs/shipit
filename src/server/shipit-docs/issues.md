@@ -343,6 +343,7 @@ and an empty value means no prefix.
   prefix do not have it. The author name does not settle it, because an agent's
   comment carries the name of a person's account (see *Attribution*).
 
+`gh pr comment` gets the same prefix ([github.md](github.md#comments-start-with-a-prefix--do-not-type-it-yourself)).
 What the user writes in the Issues panel gets no prefix. Issue bodies, status,
 label and assignee changes get none either, because they are not comments.
 
