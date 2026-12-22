@@ -51,8 +51,9 @@ URL, so the old check accepted exactly the same window.
 
 **The request id came from `crypto.randomUUID()`.** Browsers offer it only in secure
 contexts, so on a plain-http address that is not localhost (the default Tailscale setup)
-the handshake succeeded and every `sendMessage()` then rejected. The id only has to be
-unique within one page, so it is now built from `crypto.getRandomValues()`, which exists
+the handshake succeeded and every `sendMessage()` then rejected. The id is not a
+secret; it only must not repeat, also across a reload, since a late answer reaches the new
+document in the same frame. It is now built from `crypto.getRandomValues()`, which exists
 in both contexts. The serialized function cannot import `src/client/utils/random-id.ts`.
 Anything added to an injected script must also exist outside a secure context.
 
