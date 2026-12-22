@@ -10,7 +10,7 @@ WebRTC is the browser function for live video, live audio and direct data channe
 media over a connection of its own, beside the page's normal web traffic, and that connection
 cannot reach a session's services today.
 
-Requirements 1 to 4 come from the feature request nikzlabs/shipit#3478, and 5 to 9 from the user's
+Requirements 1 to 4 come from the feature request nikzlabs/shipit#3478, and 5 to 10 from the user's
 answers of 2026-12-22 (see "Resolved questions"). On 2026-12-22 the user
 decided to have the requirements and the security design written first, and to decide after that
 whether it is built. The request's proposed mechanism (one relay for the installation, with
@@ -33,20 +33,11 @@ relay is a helper server that passes media on; its *peers* are the addresses it 
    it needs WebRTC.
 9. The media server is a service in the project's Compose file. A media server that the agent starts in
    its own container is not covered.
+10. One relay process, separate from ShipIt's main process, serves all sessions on one new port.
 
 The camera, the microphone and similar permissions of the preview pane are not part of this feature
 (nikzlabs/shipit#3480). Https previews on a Tailscale install are not part of it either
 (nikzlabs/shipit#3479).
-
-## Open questions
-
-- **Is this built?** The design is in [plan.md](plan.md). Nothing is built.
-- **One new port with a separate process: is that the shape to build?** The user asked: "Can we add a
-  single new port with a separate process?" It can be done, and media over UDP needs a new port in any case.
-  - *Yes (recommended):* one process serves all sessions. If an attacker takes it over, they reach the
-    media servers of all running sessions that use it, and nothing else.
-  - *One port per session instead:* a taken-over process reaches one session. Every installation must then
-    open a range of ports.
 
 ## Resolved questions
 
@@ -61,3 +52,7 @@ The camera, the microphone and similar permissions of the preview pane are not p
   project indicates that they need WebRTC." Requirement 8 was added.
 - 2026-12-22 — Is it enough that the media server is a Compose service? The user: yes. Requirement 9 was
   added.
+- 2026-12-22 — One new port with a separate process that serves all sessions, or one port per session? The
+  user asked for the first ("Can we add a single new port with a separate process?") and confirmed it: one
+  shared relay process is right. Requirement 10 was added.
+- 2026-12-22 — Is this built? The user: yes.

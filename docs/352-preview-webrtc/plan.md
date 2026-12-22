@@ -13,8 +13,7 @@ Implements [requirements.md](requirements.md), cited as (req N). **Nothing here 
 - A project marks its media server in the Compose file. Without a mark, nothing in this design runs
   (req 8).
 - ShipIt then runs **one relay** for the installation, in a container of its own, with **one new port**
-  for UDP and TCP (req 6). This is the shape that the user asked about; it is still an open question in the
-  requirements. A relay (a TURN server) is a standard helper that passes WebRTC media on.
+  for UDP and TCP (req 6, 10). A relay (a TURN server) is a standard helper that passes WebRTC media on.
 - Each session has its own password. It opens only the **marked media servers of that session**, and
   nothing else (req 3, 4).
 - The script that ShipIt already puts into preview pages tells the browser about the relay. The app's code
