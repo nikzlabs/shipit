@@ -333,7 +333,8 @@ export async function containComposeServices(opts: ContainComposeServicesOptions
       await installEgressFirewall(opts.docker, {
         agentContainerId: info.Id,
         sidecarImage: opts.sidecarImage,
-        inputs,
+        // Nothing answers a lookup here before the resolver, which admits each name as it is asked for.
+        inputs: dnsEnabled ? { ...inputs, hosts: [] } : inputs,
         policy,
         hostAddresses: opts.hostAddresses,
         resolverUid: dnsEnabled ? EGRESS_RESOLVER_UID : undefined,

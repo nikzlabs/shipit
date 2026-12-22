@@ -132,7 +132,9 @@ describe("containComposeServices", () => {
     const events: string[] = [];
     await onHolder(events)();
     expect(installFirewall).toHaveBeenCalledTimes(1);
-    expect(installFirewall).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ agentContainerId: "holder-1" }));
+    expect(installFirewall).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      agentContainerId: "holder-1", inputs: { hosts: [], cidrs: [] },
+    }));
     expect(events).toEqual(["pause service", "pause", "connect", "unpause", "listening?", "unpause service"]);
   });
 
