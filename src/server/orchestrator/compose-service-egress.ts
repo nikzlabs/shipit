@@ -232,7 +232,8 @@ export async function containComposeServices(opts: ContainComposeServicesOptions
   const trustedInternalDomains = [opts.orchestratorHost ?? os.hostname()];
   const policyHash = createHash("sha256").update(JSON.stringify({
     policy,
-    serviceNames: [...serviceNames].sort(),
+    // Not the names: one service less must not replace the resolver of the others.
+    unqualifiedInternalNames: serviceNames.length > 0,
     trustedInternalDomains: [...trustedInternalDomains].sort(),
     extraHosts: [...opts.config.extraHosts].sort(),
     base: opts.config.base,
@@ -250,6 +251,16 @@ export async function containComposeServices(opts: ContainComposeServicesOptions
       "shipit-egress-parent": info.Id,
       [COMPOSE_EGRESS_SIDECAR_LABEL]: "true",
       [COMPOSE_EGRESS_POLICY_LABEL]: policyHash,
+    };
+    // The process that uses a holder's namespace is in the service's container, not in the holder.
+    const members = containers
+      .filter((entry) => (entry.State === "running" || entry.State === "paused") && Boolean(entry.Labels?.["shipit-service-name"])
+        && netnsParentId(entry.HostConfig?.NetworkMode) === info.Id)
+      .map((entry) => opts.docker.getContainer(entry.Id));
+    const resumeMembers = async (): Promise<void> => {
+      for (const member of members.splice(0)) {
+        try { await member.unpause(); } catch { /* it stopped meanwhile */ }
+      }
     };
     let paused = false;
     try {
@@ -277,6 +288,9 @@ export async function containComposeServices(opts: ContainComposeServicesOptions
       if (!opts.refresh && Number.isFinite(serviceStartedAt) && hasCurrentFirewall
         && hasCurrentResolver && hasCurrentProxy) {
         return;
+      }
+      for (const member of members) {
+        try { await member.pause(); } catch { /* it stopped meanwhile */ }
       }
       await container.pause();
       paused = true;
@@ -354,6 +368,7 @@ export async function containComposeServices(opts: ContainComposeServicesOptions
           ...(proxyEnabled ? [EGRESS_PROXY_LISTEN] : []),
         ]);
       }
+      await resumeMembers();
       containedServiceState.set(stateKey, `${startedAt}:${policyHash}`);
     } catch (error) {
       // A concurrent replacement has its own containment pass; clean up only this old container.
@@ -387,12 +402,18 @@ export async function containComposeServices(opts: ContainComposeServicesOptions
           }
         }
       }
+      const cutOff = [...members];
+      await resumeMembers();
+      for (const member of cutOff) {
+        try { await member.stop({ t: 0 }); } catch { /* it stopped meanwhile */ }
+      }
       containedServiceState.delete(stateKey);
       failures.push(error instanceof Error ? error : new Error(String(error)));
     } finally {
       if (paused) {
         try { await container.remove({ force: true }); } catch { /* fail closed */ }
       }
+      await resumeMembers();
     }
   };
   // Together: no service of a start begins before all its namespaces are ready.

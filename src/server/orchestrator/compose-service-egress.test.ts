@@ -92,8 +92,7 @@ describe("containComposeServices", () => {
     }));
   });
 
-  it("contains a service's holder and leaves the service on it alone", async () => {
-    const events: string[] = [];
+  function onHolder(events: string[]) {
     const { docker, container } = fakeDocker(events);
     const exec = vi.fn(async () => {
       events.push("listening?");
@@ -103,6 +102,12 @@ describe("containComposeServices", () => {
       };
     });
     Object.assign(container, { exec });
+    const service = {
+      pause: vi.fn(async () => { events.push("pause service"); }),
+      unpause: vi.fn(async () => { events.push("unpause service"); }),
+      stop: vi.fn(async () => { events.push("stop service"); }),
+    };
+    vi.mocked(docker.getContainer).mockImplementation((id) => (id === "service-1" ? service : container) as never);
     vi.mocked(docker.listContainers).mockResolvedValue([
       { Id: "holder-1", State: "running", Labels: { "shipit-egress-netns-holder": "web", "shipit-parent-session": "session-1" } },
       {
@@ -110,8 +115,7 @@ describe("containComposeServices", () => {
         Labels: { "shipit-service-name": "web", "shipit-parent-session": "session-1" },
       },
     ] as never);
-
-    await containComposeServices({
+    return () => containComposeServices({
       docker,
       sessionId: "session-1",
       sidecarImage: "egress:test",
@@ -120,11 +124,22 @@ describe("containComposeServices", () => {
       dnsEnabled: true,
       proxyEnabled: true,
     });
+  }
 
+  it("contains a service's holder, and freezes the service on it until its resolver answers", async () => {
+    const events: string[] = [];
+    await onHolder(events)();
     expect(installFirewall).toHaveBeenCalledTimes(1);
     expect(installFirewall).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ agentContainerId: "holder-1" }));
-    // Last: a service that joins now finds a resolver that answers.
-    expect(events.at(-1)).toBe("listening?");
+    expect(events).toEqual(["pause service", "pause", "connect", "unpause", "listening?", "unpause service"]);
+  });
+
+  it("stops the service on a holder whose containment failed", async () => {
+    const events: string[] = [];
+    installFirewall.mockRejectedValueOnce(new Error("iptables failed"));
+    await expect(onHolder(events)()).rejects.toThrow("egress containment failed for 1 Compose service");
+    expect(events.slice(-2)).toEqual(["unpause service", "stop service"]);
+    expect(events).toContain("stop");
   });
 
   it("removes the paused service when containment setup fails", async () => {

@@ -59,7 +59,8 @@ function runsOneContainer(svc: Definition): boolean {
 }
 
 function linkTargets(svc: Definition): { service: string; alias: string }[] {
-  return strings(svc.links).map((link) => {
+  // An interpolated link is in the resolved definition of its service.
+  return strings(svc.links).filter((link) => !link.includes("$")).map((link) => {
     const [service, alias] = link.split(":", 2);
     return { service, alias: alias || service };
   });
@@ -73,10 +74,10 @@ function linkTargets(svc: Definition): { service: string; alias: string }[] {
  */
 export function takeServiceNamespaces(
   definitions: ReadonlyMap<string, Definition>,
-  linking: Iterable<unknown> = [...definitions.values()],
+  linking: Iterable<unknown> = [],
 ): ServiceNamespaceSpec[] {
   const specs = new Map<string, ServiceNamespaceSpec>();
-  const links = [...linking].filter(isMapping).flatMap(linkTargets);
+  const links = [...linking, ...definitions.values()].filter(isMapping).flatMap(linkTargets);
   for (const [service, svc] of definitions) {
     if (svc.network_mode !== undefined && svc.network_mode !== null) continue;
     if (!runsOneContainer(svc)) continue;
@@ -228,6 +229,10 @@ async function removeHolders(docker: Docker, ids: string[]): Promise<void> {
   await reapParentlessEgressSidecars(docker, { parentIds: ids });
 }
 
+function listSessionContainers(docker: Docker, sessionId: string): Promise<Docker.ContainerInfo[]> {
+  return docker.listContainers({ all: true, filters: { label: [`shipit-parent-session=${sessionId}`] } });
+}
+
 function listHolders(docker: Docker, sessionId: string): Promise<Docker.ContainerInfo[]> {
   return docker.listContainers({
     all: true,
@@ -238,9 +243,11 @@ function listHolders(docker: Docker, sessionId: string): Promise<Docker.Containe
 /**
  * A running holder for each spec, on the session network only; the caller contains them before any
  * service joins. A kept holder keeps its id, so Compose does not recreate the service on it. A
- * replaced one stays until `pruneNetnsHolders`: its service still runs, and the start can fail.
+ * replaced one stays, for `retireNetnsHolders`: its service still runs, and the start can fail.
  */
-export async function ensureNetnsHolders(opts: EnsureNetnsHoldersOptions): Promise<Map<string, string>> {
+export async function ensureNetnsHolders(
+  opts: EnsureNetnsHoldersOptions,
+): Promise<{ holders: Map<string, string>; replaced: string[] }> {
   const network = `shipit-session-${opts.sessionId}`;
   await ensureSessionNetwork(opts, network);
   const existing = await listHolders(opts.docker, opts.sessionId);
@@ -256,27 +263,60 @@ export async function ensureNetnsHolders(opts: EnsureNetnsHoldersOptions): Promi
   // Settled first: a holder still being made after a throw would outlive the caller's cleanup.
   const failed = made.find((result) => result.status === "rejected");
   if (failed) throw failed.reason;
-  return new Map(made.flatMap((result) => (result.status === "fulfilled" ? [result.value] : [])));
+  const holders = new Map(made.flatMap((result) => (result.status === "fulfilled" ? [result.value] : [])));
+  const replaced = existing
+    .filter((entry) => {
+      const holder = holders.get(entry.Labels?.[COMPOSE_NETNS_HOLDER_LABEL] ?? "");
+      return holder !== undefined && holder !== entry.Id;
+    })
+    .map((entry) => entry.Id);
+  return { holders, replaced };
+}
+
+function servicesOn(entries: Docker.ContainerInfo[], holderId: string): Docker.ContainerInfo[] {
+  // The sidecars of a holder join it too.
+  return entries.filter((entry) =>
+    entry.Labels?.["shipit-service-name"] && netnsParentId(entry.HostConfig?.NetworkMode) === holderId);
+}
+
+/**
+ * Removes each replaced holder when the last service on it stops, which Compose does before it
+ * starts the replacement: until then both answer to the service's name, and a dependent that gets
+ * the old address is refused. `signal` ends the wait when the start has settled.
+ */
+export async function retireNetnsHolders(
+  docker: Docker,
+  sessionId: string,
+  replaced: readonly string[],
+  signal: AbortSignal,
+): Promise<void> {
+  if (replaced.length === 0) return;
+  const entries = await listSessionContainers(docker, sessionId);
+  await Promise.all(replaced.map(async (id) => {
+    const running = servicesOn(entries, id).filter((entry) => entry.State === "running" || entry.State === "paused");
+    await Promise.all(running.map((entry) =>
+      docker.getContainer(entry.Id).wait({ condition: "not-running", abortSignal: signal })));
+    if (!signal.aborted) await removeHolders(docker, [id]);
+  }));
 }
 
 /** Removes each holder that no service container joins, in any state, and that is not in `keep`. */
 export async function pruneNetnsHolders(docker: Docker, sessionId: string, keep: ReadonlySet<string>): Promise<void> {
-  const entries = await docker.listContainers({
-    all: true,
-    filters: { label: [`shipit-parent-session=${sessionId}`] },
-  });
-  // The sidecars of a holder join it too.
-  const joined = new Set(entries
-    .filter((entry) => entry.Labels?.["shipit-service-name"])
-    .map((entry) => netnsParentId(entry.HostConfig?.NetworkMode)));
+  const entries = await listSessionContainers(docker, sessionId);
   await removeHolders(docker, entries
-    .filter((entry) => entry.Labels?.[COMPOSE_NETNS_HOLDER_LABEL] && !joined.has(entry.Id) && !keep.has(entry.Id))
+    .filter((entry) => entry.Labels?.[COMPOSE_NETNS_HOLDER_LABEL]
+      && servicesOn(entries, entry.Id).length === 0 && !keep.has(entry.Id))
     .map((entry) => entry.Id));
 }
 
 /** Before Compose's `down`, which keeps a network that still has a holder on it. */
-export async function releaseNetnsHolders(docker: Docker, sessionId: string): Promise<void> {
-  await removeHolders(docker, (await listHolders(docker, sessionId)).map((entry) => entry.Id));
+export async function releaseNetnsHolders(
+  docker: Docker,
+  sessionId: string,
+  keep: ReadonlySet<string> = new Set(),
+): Promise<void> {
+  const holders = await listHolders(docker, sessionId);
+  await removeHolders(docker, holders.map((entry) => entry.Id).filter((id) => !keep.has(id)));
 }
 
 /** A sidecar's start returns before it listens, and the service's first instruction can be a lookup. */

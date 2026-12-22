@@ -1959,6 +1959,8 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
       await namespaces?.settle().catch((err: unknown) => {
         console.warn(`[compose:${this.sessionId}] could not remove unused network namespaces:`, (err as Error).message);
       });
+      // A stop during this start kept the network, because these namespaces were still on it.
+      if (namespaces && this._disposed) this.networkReleaseFn?.();
     }
   }
 

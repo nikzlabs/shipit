@@ -74,6 +74,7 @@ describe("a service on a namespace holder", () => {
   it.each([
     ["is gone", [service], "exited"],
     ["stopped", [service, { ...holder, State: "exited" }], "exited"],
+    ["lost the session network", [service, { ...holder, NetworkSettings: { Networks: { "shipit-egress-s1": { IPAddress: "172.21.0.2" } } } }], "exited"],
     ["is paused for a rule refresh", [service, { ...holder, State: "paused" }], "running"],
   ])("reads as %3$s when its holder %1$s", async (_what, list, state) => {
     const [mapped] = await listProjectContainers({ listContainers: async () => list } as unknown as Docker, "shipit-abc123")();

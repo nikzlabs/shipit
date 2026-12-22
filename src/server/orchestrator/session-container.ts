@@ -25,6 +25,7 @@ import {
   ensureNetnsHolders,
   pruneNetnsHolders,
   releaseNetnsHolders,
+  retireNetnsHolders,
   type ServiceNamespaceLease,
   type ServiceNamespaceSpec,
 } from "./compose-netns-holder.js";
@@ -726,7 +727,7 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
       this.composeNamespaceLeases.set(sessionId, leases);
       const endTopologyChange = this.beginContainerTopologyChange();
       try {
-        const holders = await ensureNetnsHolders({
+        const { holders, replaced } = await ensureNetnsHolders({
           docker: this.docker,
           sessionId,
           sidecarImage,
@@ -736,13 +737,22 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
           labels: this.baseLabels(),
         });
         await this.containComposeServices(sessionId, serviceNames);
+        const leased = this.leasedNamespaces(sessionId);
         leases.add(holders);
+        const settled = new AbortController();
+        void retireNetnsHolders(this.docker, sessionId, replaced.filter((id) => !leased.has(id)), settled.signal)
+          .catch((err: unknown) => {
+            if (!settled.signal.aborted) console.warn(`[compose:${sessionId}] could not remove a replaced namespace:`, err);
+          });
         return {
           holders,
-          settle: () => this.queueNamespaceRun(sessionId, async () => {
-            leases.delete(holders);
-            await this.pruneServiceNamespaces(sessionId);
-          }),
+          settle: () => {
+            settled.abort();
+            return this.queueNamespaceRun(sessionId, async () => {
+              leases.delete(holders);
+              await this.pruneServiceNamespaces(sessionId);
+            });
+          },
         };
       } catch (error) {
         await this.pruneServiceNamespaces(sessionId).catch((err: unknown) => {
@@ -756,13 +766,19 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
   }
 
   async releaseServiceNamespaces(sessionId: string): Promise<void> {
-    await this.queueNamespaceRun(sessionId, () => releaseNetnsHolders(this.docker, sessionId));
+    // A stop that outlasts its wait must not take the namespaces of the start that followed it.
+    await this.queueNamespaceRun(sessionId, () =>
+      releaseNetnsHolders(this.docker, sessionId, this.leasedNamespaces(sessionId)));
+  }
+
+  private leasedNamespaces(sessionId: string): Set<string> {
+    return new Set([...(this.composeNamespaceLeases.get(sessionId) ?? [])].flatMap((holders) => [...holders.values()]));
   }
 
   private async pruneServiceNamespaces(sessionId: string): Promise<void> {
-    const leased = [...(this.composeNamespaceLeases.get(sessionId) ?? [])].flatMap((holders) => [...holders.values()]);
-    if (leased.length === 0) this.composeNamespaceLeases.delete(sessionId);
-    await pruneNetnsHolders(this.docker, sessionId, new Set(leased));
+    const leases = this.composeNamespaceLeases.get(sessionId);
+    if (leases?.size === 0) this.composeNamespaceLeases.delete(sessionId);
+    await pruneNetnsHolders(this.docker, sessionId, this.leasedNamespaces(sessionId));
   }
 
   private async queueNamespaceRun<T>(sessionId: string, work: () => Promise<T>): Promise<T> {

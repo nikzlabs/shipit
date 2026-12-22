@@ -5,6 +5,7 @@ import {
   ensureNetnsHolders,
   pruneNetnsHolders,
   releaseNetnsHolders,
+  retireNetnsHolders,
   startClosure,
   takeServiceNamespaces,
   waitForHolderListeners,
@@ -58,6 +59,14 @@ describe("takeServiceNamespaces", () => {
   it("reads links from the whole project, so a holder does not depend on what else starts", () => {
     const [db] = takeServiceNamespaces(new Map([["db", {}]]), [{ links: ["db:database"] }, null]);
     expect(db.aliases).toEqual(["database", "db"]);
+  });
+
+  it("takes an interpolated link from its resolved definition", () => {
+    const specs = takeServiceNamespaces(
+      new Map<string, Record<string, unknown>>([["db", {}], ["app", { links: ["db:database"] }]]),
+      [{ links: ["db:$DB_ALIAS"] }],
+    );
+    expect(specs.find((spec) => spec.service === "db")?.aliases).toEqual(["database", "db"]);
   });
 
   it.each([
@@ -139,7 +148,7 @@ function ensure(docker: Docker, services: Record<string, Record<string, unknown>
 describe("ensureNetnsHolders", () => {
   it("starts a holder without capabilities on the internal session network only", async () => {
     const { docker, networks, requests } = fakeDocker();
-    expect([...await ensure(docker, { web: {} })]).toEqual([["web", "holder-1"]]);
+    expect([...(await ensure(docker, { web: {} })).holders]).toEqual([["web", "holder-1"]]);
     expect(networks).toEqual([expect.objectContaining({
       Name: NETWORK, Internal: true, Options: { "com.docker.network.bridge.inhibit_ipv4": "true" },
     })]);
@@ -167,8 +176,10 @@ describe("ensureNetnsHolders", () => {
 
   it("keeps a running holder, so Compose does not recreate the service on it", async () => {
     const { docker, removed, requests } = fakeDocker();
-    const first = await ensure(docker, { web: {}, db: {} });
-    expect([...await ensure(docker, { db: {}, web: {} })].sort()).toEqual([...first].sort());
+    const { holders: first } = await ensure(docker, { web: {}, db: {} });
+    const again = await ensure(docker, { db: {}, web: {} });
+    expect([...again.holders].sort()).toEqual([...first].sort());
+    expect(again.replaced).toEqual([]);
     expect(requests).toHaveLength(2);
     expect(removed).toEqual([]);
   });
@@ -182,7 +193,9 @@ describe("ensureNetnsHolders", () => {
     const { docker, containers, removed } = fakeDocker();
     await ensure(docker, { web: {} });
     change(containers.get("holder-1")!);
-    expect((await ensure(docker, { web: svc })).get("web")).toBe("holder-2");
+    const { holders, replaced } = await ensure(docker, { web: svc });
+    expect(holders.get("web")).toBe("holder-2");
+    expect(replaced).toEqual(["holder-1"]);
     expect(removed).toEqual([]);
   });
 
@@ -195,9 +208,56 @@ describe("ensureNetnsHolders", () => {
   });
 });
 
+describe("retireNetnsHolders", () => {
+  async function withService(state: string) {
+    const fake = fakeDocker();
+    await ensure(fake.docker, { db: {} });
+    fake.containers.set("db-1", {
+      Id: "db-1", State: state, Labels: { "shipit-service-name": "db" },
+      HostConfig: { NetworkMode: "container:holder-1" }, NetworkSettings: { Networks: {} },
+    });
+    let stop!: () => void;
+    const stopped = new Promise<void>((resolve) => { stop = resolve; });
+    const getContainer = fake.docker.getContainer.bind(fake.docker);
+    fake.docker.getContainer = ((id: string) => Object.assign(getContainer(id), {
+      wait: ({ abortSignal }: { abortSignal: AbortSignal }) => Promise.race([
+        stopped,
+        new Promise((_resolve, reject) => { abortSignal.addEventListener("abort", () => reject(new Error("aborted"))); }),
+      ]),
+    })) as never;
+    return { ...fake, stop };
+  }
+
+  it("removes a replaced holder as soon as its service stops, so its name has one address", async () => {
+    const { docker, removed, stop } = await withService("running");
+    const retired = retireNetnsHolders(docker, SESSION, ["holder-1"], new AbortController().signal);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(removed).toEqual([]);
+    stop();
+    await retired;
+    expect(removed).toEqual(["holder-1"]);
+  });
+
+  it("removes one whose service is already stopped at once", async () => {
+    const { docker, removed } = await withService("exited");
+    await retireNetnsHolders(docker, SESSION, ["holder-1"], new AbortController().signal);
+    expect(removed).toEqual(["holder-1"]);
+  });
+
+  it("leaves it to a service that still runs when the start failed", async () => {
+    const { docker, removed } = await withService("running");
+    const start = new AbortController();
+    const retired = retireNetnsHolders(docker, SESSION, ["holder-1"], start.signal);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    start.abort();
+    await expect(retired).rejects.toThrow("aborted");
+    expect(removed).toEqual([]);
+  });
+});
+
 it("pruneNetnsHolders keeps a holder that a stopped service or a start in progress uses", async () => {
   const { docker, containers, removed } = fakeDocker();
-  const holders = await ensure(docker, { web: {}, starting: {}, gone: {} });
+  const { holders } = await ensure(docker, { web: {}, starting: {}, gone: {} });
   const add = (id: string, labels: Record<string, string>, holder: string) => containers.set(id, {
     Id: id, State: "exited", Labels: labels, HostConfig: { NetworkMode: `container:${holder}` }, NetworkSettings: { Networks: {} },
   });
@@ -207,11 +267,13 @@ it("pruneNetnsHolders keeps a holder that a stopped service or a start in progre
   expect(removed).toEqual([holders.get("gone")]);
 });
 
-it("releaseNetnsHolders removes the session's holders", async () => {
+it("releaseNetnsHolders removes the session's holders, except those a later start needs", async () => {
   const { docker, removed } = fakeDocker();
-  await ensure(docker, { web: {}, db: {} });
+  const { holders } = await ensure(docker, { web: {}, db: {} });
+  await releaseNetnsHolders(docker, SESSION, new Set([holders.get("db")!]));
+  expect(removed).toEqual([holders.get("web")]);
   await releaseNetnsHolders(docker, SESSION);
-  expect(removed.sort()).toEqual(["holder-1", "holder-2"]);
+  expect(removed).toHaveLength(2);
 });
 
 describe("waitForHolderListeners", () => {

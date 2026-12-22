@@ -10,8 +10,8 @@ Implements [requirements.md](./requirements.md).
 
 Compose runtime services use a dedicated, trusted network-namespace holder for
 each service. ShipIt starts the holder on the internal session network, attaches
-its private egress bridge, installs the Tier A/B/C controls, opens only the
-session subnet, and waits until the resolver and the proxy listen. The Compose
+its private egress bridge, installs the Tier A/B/C controls, opens only this
+session's own two subnets, and waits until the resolver and the proxy listen. The Compose
 service then starts with `network_mode: container:<holder>`, so its original image
 entrypoint and command have allowlisted access from their first instruction
 (req 2).
@@ -50,10 +50,15 @@ healthy.
   aliases of the target, and drops `networks` and `expose`.
 - **Identity.** A holder that still runs with the same configuration is kept. Its id
   is in the override, so a kept holder keeps the service container, and a new one
-  makes Compose recreate it. The old holder stays until `up` has settled, because its
-  service still runs and the start can fail. Then ShipIt removes each holder that no
-  service container joins and no other start in progress uses. While both exist, the
-  service's name resolves to both.
+  makes Compose recreate it. The old holder stays while its service runs, because the
+  start can fail. When Compose stops that service, before it starts the replacement,
+  `retireNetnsHolders` removes the old holder: both answer to the service's name, and a
+  dependent that got the old address would be refused. After `up`, ShipIt removes each
+  holder that no service container joins and no other start in progress uses.
+- **Refresh.** A change of the allowlist replaces the resolver and the proxy of each
+  running holder. ShipIt pauses the services on a holder meanwhile, so they see a
+  delay and not a DNS failure. A service that Compose starts in that same second is
+  not covered.
 - **A holder that dies** takes the service's network with it, and only a new start
   helps. The listing therefore reports such a service as exited, with an error.
 - **Addresses.** The service container has no address. The listing

@@ -24,7 +24,9 @@ export function mapEngineContainer(
   const holder = holderId ? holders.get(holderId) : undefined;
   const nets = (holder ?? ci).NetworkSettings?.Networks ?? {};
   // Its process can outlive the holder, with no network that anything can repair: only a new start helps.
-  const cutOff = holderId !== null && ci.State === "running" && !["running", "paused"].includes(holder?.State ?? "");
+  const connected = ["running", "paused"].includes(holder?.State ?? "")
+    && Object.keys(nets).some((name) => name.startsWith("shipit-session-"));
+  const cutOff = holderId !== null && ci.State === "running" && !connected;
   const networks: Record<string, string | undefined> = {};
   for (const [name, settings] of Object.entries(nets)) networks[name] = settings?.IPAddress;
   return {

@@ -4,11 +4,12 @@
  *
  *   SESSION_EGRESS_SIDECAR_IMAGE=shipit-egress-sidecar:ci npx tsx scripts/verify-compose-start-network.ts
  */
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import Docker from "dockerode";
 import { stringify } from "yaml";
 import { generateComposeOverride } from "../src/server/orchestrator/compose-generator.js";
@@ -17,6 +18,7 @@ import {
   ensureNetnsHolders,
   pruneNetnsHolders,
   releaseNetnsHolders,
+  retireNetnsHolders,
   takeServiceNamespaces,
 } from "../src/server/orchestrator/compose-netns-holder.js";
 import { containComposeServices } from "../src/server/orchestrator/compose-service-egress.js";
@@ -59,6 +61,12 @@ async function verify(policy: EgressPolicy): Promise<void> {
     first: { ...curl(ALLOWED_URL), depends_on: { db: { condition: "service_healthy" } } },
     peer: { ...curl("http://db:3000/passwd"), depends_on: { db: { condition: "service_healthy" } } },
     blocked: curl(BLOCKED_URL),
+    // Looks a name up without a pause, so any moment without its resolver leaves a line in its log.
+    steady: {
+      image: sidecarImage,
+      user: "1000:1000",
+      entrypoint: ["sh", "-c", "while :; do getent ahosts api.github.com >/dev/null || echo LOOKUP-FAILED; sleep 0.05; done"],
+    },
     // Two containers cannot share a namespace, so these are contained after they start.
     replicas: { ...curl(ALLOWED_URL), deploy: { replicas: 2 } },
   };
@@ -69,18 +77,19 @@ async function verify(policy: EgressPolicy): Promise<void> {
   const overrideFile = path.join(dir, "override.yml");
   fs.writeFileSync(baseFile, stringify({ services }));
 
+  const contain = (refresh = false) => containComposeServices({
+    docker,
+    sessionId,
+    sidecarImage: sidecarImage!,
+    config: { contained, extraHosts: [] },
+    policy,
+    serviceNames: names,
+    dnsEnabled: contained,
+    proxyEnabled: contained,
+    refresh,
+  });
   const start = async (): Promise<ReadonlyMap<string, string>> => {
-    const contain = () => containComposeServices({
-      docker,
-      sessionId,
-      sidecarImage: sidecarImage!,
-      config: { contained, extraHosts: [] },
-      policy,
-      serviceNames: names,
-      dnsEnabled: contained,
-      proxyEnabled: contained,
-    });
-    const holders = await ensureNetnsHolders({
+    const { holders, replaced } = await ensureNetnsHolders({
       docker, sessionId, sidecarImage: sidecarImage!, specs, dnsEnabled: contained, proxyEnabled: contained, labels: {},
     });
     await contain();
@@ -91,7 +100,12 @@ async function verify(policy: EgressPolicy): Promise<void> {
       isolateNetwork: true,
       netnsHolders: holders,
     }));
-    execFileSync("docker", ["compose", "-p", project, "-f", baseFile, "-f", overrideFile, "up", "-d", ...names], { stdio: "inherit" });
+    const settled = new AbortController();
+    const retired = retireNetnsHolders(docker, sessionId, replaced, settled.signal);
+    // Not the synchronous form: the retirement runs beside `up`.
+    await promisify(execFile)("docker", ["compose", "-p", project, "-f", baseFile, "-f", overrideFile, "up", "-d", ...names]);
+    await retired;
+    settled.abort();
     await pruneNetnsHolders(docker, sessionId, new Set());
     await contain();
     return holders;
@@ -141,6 +155,12 @@ async function verify(policy: EgressPolicy): Promise<void> {
     const holderIds = (await docker.listContainers({ filters: { label: [`shipit-parent-session=${sessionId}`, "shipit-egress-netns-holder"] } }))
       .map((entry) => entry.Id);
     check(!holderIds.includes(holders.get("db")!) && holderIds.length === holders.size, "the old holder is gone");
+
+    await contain(true);
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+    const steady = (await listProjectContainers(docker, project)()).find((row) => row.service === "steady");
+    const steadyLog = (await docker.getContainer(steady!.ref).logs({ stdout: true, stderr: true })).toString("utf-8");
+    check(steady?.state === "running" && !steadyLog.includes("LOOKUP-FAILED"), "a running service loses no lookup, not even while its rules are replaced");
 
     await releaseNetnsHolders(docker, sessionId);
     execFileSync("docker", ["compose", "-p", project, "down", "--remove-orphans"], { stdio: "inherit", cwd: fs.mkdtempSync(path.join(dir, "empty-")) });
