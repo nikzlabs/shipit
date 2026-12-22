@@ -38,7 +38,7 @@ interface Page {
   on(event: "console", listener: (message: { text(): string }) => void): void;
   close(): Promise<void>;
 }
-interface Browser { newPage(): Promise<Page>; close(): Promise<void> }
+interface Browser { newPage(): Promise<Page>; version(): string; close(): Promise<void> }
 
 async function docker(...args: string[]): Promise<string> {
   return (await run("docker", args)).stdout.trim();
@@ -98,6 +98,7 @@ describe.skipIf(!IMAGE || !PEER || !MODULES || !LIVEKIT)("LiveKit in a preview",
   let marked = true;
   let ready = false;
   let relay: PreviewRelay;
+  let launch: (...flags: string[]) => Promise<Browser>;
   let browser: Browser;
   let app: http.Server;
   let shipit: FastifyInstance;
@@ -166,7 +167,11 @@ describe.skipIf(!IMAGE || !PEER || !MODULES || !LIVEKIT)("LiveKit in a preview",
     const { chromium } = createRequire(path.join(MODULES!, "x.js"))("playwright-core") as {
       chromium: { launch(options: object): Promise<Browser> };
     };
-    browser = await chromium.launch({ channel: "chrome", args: ["--autoplay-policy=no-user-gesture-required"] });
+    launch = async (...flags) => chromium.launch({
+      channel: "chrome", args: ["--autoplay-policy=no-user-gesture-required", ...flags],
+    });
+    browser = await launch();
+    console.log(`Chrome ${browser.version()}`);
   }, 180_000);
 
   afterAll(async () => {
@@ -178,29 +183,44 @@ describe.skipIf(!IMAGE || !PEER || !MODULES || !LIVEKIT)("LiveKit in a preview",
   }, 120_000);
 
   interface Result { data: string; frames: number; relay: string[]; error?: string }
-  const open = async (host: string): Promise<{ page: Page; read: () => Promise<Result> }> => {
-    const page = await browser.newPage();
+  const open = async (host: string, from = browser): Promise<{ page: Page; read: () => Promise<Result> }> => {
+    const page = await from.newPage();
     page.on("console", (message) => console.log(`[page] ${message.text()}`));
     // Chrome ends a load when the machine gets a network interface, as it does for a new container.
     await vi.waitFor(async () => page.goto(`http://${SESSION}--3000.${host}:${shipitPort}/`), { timeout: 20_000, interval: 1_000 });
     return { page, read: () => page.evaluate<Result>("window.result") };
   };
 
+  const expectMedia = async (read: () => Promise<Result>, used: RegExp): Promise<void> => {
+    await vi.waitFor(async () => {
+      const result = await read();
+      expect(result.error).toBeUndefined();
+      expect(result.data).toBe("hello");
+      expect(result.frames).toBeGreaterThan(20);
+      expect(result.relay.join()).toMatch(used);
+    }, { timeout: 60_000, interval: 500 });
+  };
+
   it.each([
-    ["UDP, at an address of this machine", () => `${hostAddress.replaceAll(".", "-")}.sslip.io`, "relay/udp"],
-    ["TCP, on localhost", () => "localhost", "relay/tcp"],
-  ])("sends video and data over %s", async (_name, host, used) => {
+    ["at an address of this machine, over UDP", () => `${hostAddress.replaceAll(".", "-")}.sslip.io`, /^relay\/udp$/],
+    ["on localhost, over what the browser takes", () => "localhost", /^relay\/(udp|tcp)$/],
+  ])("sends video and data %s", async (_name, host, used) => {
     const { page, read } = await open(host());
     try {
-      await vi.waitFor(async () => {
-        const result = await read();
-        expect(result.error).toBeUndefined();
-        expect(result.data).toBe("hello");
-        expect(result.frames).toBeGreaterThan(20);
-        expect(result.relay).toEqual([used]);
-      }, { timeout: 60_000, interval: 500 });
+      await expectMedia(read, used);
     } finally {
       await page.close();
+    }
+  }, 90_000);
+
+  it("sends video and data over TCP where the browser may not use UDP", async () => {
+    const policy = "disable_non_proxied_udp";
+    const strict = await launch(`--webrtc-ip-handling-policy=${policy}`, `--force-webrtc-ip-handling-policy=${policy}`);
+    try {
+      const { read } = await open("localhost", strict);
+      await expectMedia(read, /^relay\/tcp$/);
+    } finally {
+      await strict.close();
     }
   }, 90_000);
 
