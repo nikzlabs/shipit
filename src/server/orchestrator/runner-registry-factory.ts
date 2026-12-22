@@ -309,6 +309,8 @@ export function createRunnerRegistry(
             markTurnRowsFinalized(runner);
           } else {
             finalizeCutOffTurnRows(chatHistoryManager, runner, runner.sessionId);
+            // Saved above; a late error would queue the unread ones and save them again.
+            runner.steeredMessages = [];
           }
           denyAbandonedPermissionCards(runner, runner.sessionId, { chatHistoryManager, sseBroadcast });
         } catch (err) {

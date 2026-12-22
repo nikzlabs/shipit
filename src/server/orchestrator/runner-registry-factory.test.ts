@@ -6,6 +6,7 @@ import { createDepCacheDirHelper } from "./session-dir-factory.js";
 import { ChatHistoryManager } from "./chat-history.js";
 import { emitChatCard } from "./chat-card-persistence.js";
 import { SessionManager } from "./sessions.js";
+import { requeueUndeliveredSteers } from "./ws-handlers/agent-message-builder.js";
 import { createTestDatabaseManager } from "./integration_tests/test-helpers.js";
 import type { DatabaseManager } from "../shared/database.js";
 
@@ -423,6 +424,17 @@ describe("createRunnerRegistry — a forced disposal keeps the turn it cuts off"
     const rows = rowsAfterNextTurn();
     expect(rows.map((m) => m.text)).toEqual(["question", "before", "a steer"]);
     expect(rows[1]!.toolResults).toHaveLength(1);
+  });
+
+  it("saves a steer the agent never read once, and leaves none for a late error to queue", () => {
+    const runner = containerRunner();
+    runner.running = true;
+    runner.steeredMessages = [{ text: "and this", assembledPrompt: "and this", afterGroupIndex: 0 } as never];
+
+    runner.dispose({ force: true });
+
+    expect(requeueUndeliveredSteers(runner, () => {})).toBe(0);
+    expect(rowsAfterNextTurn().map((m) => m.text)).toEqual(["question", "and this"]);
   });
 
   it("does not repeat a finished turn that the idle runner still holds", () => {
