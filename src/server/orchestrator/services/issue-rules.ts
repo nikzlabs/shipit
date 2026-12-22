@@ -1,12 +1,17 @@
 import { randomUUID } from "node:crypto";
 import type {
   IssueRule,
+  IssueRuleEvent,
+  IssueRuleFilters,
   IssueRuleProposalCard,
+  IssueRuleStart,
   IssueRuleTracker,
   IssueRuleView,
   ScheduleProposalValue,
+  SessionInfo,
   TrackerId,
 } from "../../shared/types.js";
+import { describeIssueEvent, describeIssueFilters, sameIssueEvent } from "../../shared/issue-rule-describe.js";
 import { isPluginFeedbackDestination, type TrackerDestination } from "../../shared/declared-tracker.js";
 import { resolveDestinationByName } from "../../shared/issue-ref-resolution.js";
 import { githubTrackerId, parseOwnerRepo, trackerKeyOf } from "../../shared/tracker-id.js";
@@ -26,10 +31,13 @@ import {
   type DecisionCardKind,
   type DecisionCardPersister,
 } from "./card-claim.js";
+import { parseIssueRuleProposal, type ProposedIssueRule } from "./issue-rule-yaml.js";
+import { inheritedSelection, paramNames, paramValues, withParams } from "./schedule-proposal.js";
+import { readScheduleSpec, type ScheduleSpecDeps } from "./schedules.js";
 import { ServiceError } from "./types.js";
 
 /** docs/350-issue-event-triggers → The rule: the agent proposes it, and it exists once the user confirms. */
-export interface IssueRuleDeps {
+export interface IssueRuleDeps extends ScheduleSpecDeps {
   rules: IssueRuleStore;
   proposals: IssueRuleProposalStore;
   chatHistoryManager: DecisionCardPersister;
@@ -43,6 +51,12 @@ export interface IssueRuleDeps {
 }
 
 const RECENT_SHOWN = 5;
+const MAX_NAME_CHARS = 120;
+/** Less than a first prompt may have: ShipIt adds what happened, comments included. */
+const MAX_RULE_PROMPT_CHARS = 20_000;
+/** Req 34. */
+const DEFAULT_MAX_WORKING = 3;
+const MAX_WORKING_LIMIT = 50;
 
 export const ISSUE_RULE_PROPOSAL_CARD: DecisionCardKind<"issueRuleProposal"> = {
   field: "issueRuleProposal",
@@ -81,10 +95,10 @@ function neededBy(deps: Pick<IssueRuleDeps, "rules" | "hasRepo">, rule: IssueRul
     const error = deps.rules.check(trackerKeyOf(tracker.id) ?? "")?.error;
     if (error) return `Could not read ${trackerText(tracker)}: ${error}`;
   }
-  return undefined;
+  return rule.problem;
 }
 
-export function viewIssueRule(deps: Pick<IssueRuleDeps, "rules" | "hasRepo">, rule: IssueRule): IssueRuleView {
+function viewIssueRule(deps: Pick<IssueRuleDeps, "rules" | "hasRepo">, rule: IssueRule): IssueRuleView {
   const needsUserReason = neededBy(deps, rule);
   const lastCheckedAt = rule.trackers
     .flatMap((t) => deps.rules.check(trackerKeyOf(t.id) ?? "")?.checkedAt ?? [])
@@ -94,12 +108,13 @@ export function viewIssueRule(deps: Pick<IssueRuleDeps, "rules" | "hasRepo">, ru
     ...rule,
     ...(needsUserReason ? { needsUserReason } : {}),
     ...(lastCheckedAt ? { lastCheckedAt } : {}),
-    recent: deps.rules.recent(rule.repoUrl, RECENT_SHOWN),
+    waiting: rule.start ? deps.rules.waitingIssues(rule.id) : 0,
+    recent: deps.rules.recent(rule.id, RECENT_SHOWN),
   };
 }
 
-export function listIssueRules(deps: Pick<IssueRuleDeps, "rules" | "hasRepo">): IssueRuleView[] {
-  return deps.rules.list().map((rule) => viewIssueRule(deps, rule));
+export function listIssueRules(deps: Pick<IssueRuleDeps, "rules" | "hasRepo">, repoUrl?: string): IssueRuleView[] {
+  return deps.rules.list(repoUrl).map((rule) => viewIssueRule(deps, rule));
 }
 
 /** What a rule may read: declared trackers and the repository's own issues, once each, by name where there is one. */
@@ -166,69 +181,160 @@ async function pickAccounts(
   return accounts.filter((a, i) => accounts.findIndex((b) => b.kind === a.kind && b.id === a.id) === i);
 }
 
-export interface IssueRuleInput {
-  trackers?: string[];
-  accounts?: string[];
-  enabled?: boolean;
-}
+const startText = (start: IssueRuleStart | undefined): string =>
+  start ? "Wakes the session attached to the issue, or starts one when there is none" : "Wakes the session attached to the issue";
 
-export function readIssueRuleInput(body: unknown): IssueRuleInput {
-  const { trackers, accounts, enabled } = (body ?? {}) as Record<string, unknown>;
-  const list = (value: unknown, what: string): string[] | undefined => {
-    if (value === undefined) return undefined;
-    if (!Array.isArray(value) || value.length === 0 || !value.every((v) => typeof v === "string" && v.trim())) {
-      refuse(`${what} must be a list of names.`);
-    }
-    return (value as string[]).map((v) => v.trim());
+/** The labels and statuses as the trackers write them; one that no tracker has could never match. */
+async function resolveNames(
+  deps: IssueRuleDeps,
+  trackers: readonly ProposedTracker[],
+  { event, filters }: { event: IssueRuleEvent; filters: IssueRuleFilters },
+): Promise<{ event: IssueRuleEvent; filters: IssueRuleFilters }> {
+  const read = async (what: "label" | "status"): Promise<string[]> => {
+    const lists = await Promise.all(trackers.map(async (t) => {
+      const tracker = deps.trackerFor(t.id);
+      if (!tracker?.isConfigured()) {
+        throw new ServiceError(409, `${KIND_LABEL[kindOf(t)]} is not connected. Connect it in Settings → Integrations.`);
+      }
+      try {
+        return (await (what === "label" ? tracker.listLabels() : tracker.listStatuses())).map((entry) => entry.name);
+      } catch (err) {
+        throw new ServiceError(502, `Could not read ${trackerText(t)}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }));
+    return [...new Set(lists.flat())];
   };
-  if (enabled !== undefined && typeof enabled !== "boolean") refuse("enabled must be true or false.");
-  const input: IssueRuleInput = {};
-  const [t, a] = [list(trackers, "trackers"), list(accounts, "accounts")];
-  if (t) input.trackers = t;
-  if (a) input.accounts = a;
-  if (typeof enabled === "boolean") input.enabled = enabled;
-  return input;
+  const pick = (all: string[], wanted: string, what: string): string => {
+    const found = all.find((n) => n.toLowerCase() === wanted.toLowerCase());
+    if (found) return found;
+    const shown = all.slice(0, 40).join(", ");
+    return refuse(`${trackersText(trackers)} has no ${what} "${wanted}". There: ${shown || "none"}${all.length > 40 ? ", …" : ""}.`);
+  };
+  const labels = event.kind === "label" || filters.labels.length > 0 ? await read("label") : [];
+  const statuses = event.kind === "status" || filters.statuses.length > 0 ? await read("status") : [];
+  const named = (): IssueRuleEvent => {
+    if (event.kind === "label") return { ...event, label: pick(labels, event.label, "label") };
+    if (event.kind === "status") return { ...event, status: pick(statuses, event.status, "status") };
+    return event;
+  };
+  return {
+    event: named(),
+    filters: {
+      labels: filters.labels.map((l) => pick(labels, l, "label")),
+      statuses: filters.statuses.map((s) => pick(statuses, s, "status")),
+    },
+  };
 }
 
-function changedValues(before: IssueRule | null, after: IssueRuleProposal): ScheduleProposalValue[] {
-  const rows: [string, string | undefined, string][] = [
-    ["Trackers", before ? trackersText(before.trackers) : undefined, trackersText(after.trackers)],
-    ["Comments by", before ? accountsText(before.accounts, after.accounts) : undefined, accountsText(after.accounts, before?.accounts)],
-    ["State", before ? stateText(before.enabled) : undefined, stateText(after.enabled)],
+function buildStart(
+  deps: IssueRuleDeps,
+  session: SessionInfo,
+  repoUrl: string,
+  before: IssueRuleStart | undefined,
+  given: ProposedIssueRule["start"],
+): IssueRuleStart | undefined {
+  if (given === undefined) return before;
+  if (given === null) return undefined;
+  const prompt = given.prompt ?? before?.spec.prompt;
+  if (!prompt) refuse("A rule that starts sessions needs start.prompt, the task for each of them.");
+  if (prompt.length > MAX_RULE_PROMPT_CHARS) {
+    refuse(`The prompt is longer than ${MAX_RULE_PROMPT_CHARS.toLocaleString("en-US")} characters.`);
+  }
+  const maxWorking = given.maxWorking ?? before?.maxWorking ?? DEFAULT_MAX_WORKING;
+  if (!Number.isInteger(maxWorking) || maxWorking < 1 || maxWorking > MAX_WORKING_LIMIT) {
+    refuse(`start.maxWorking must be a whole number from 1 to ${MAX_WORKING_LIMIT}.`);
+  }
+  const spec = readScheduleSpec({
+    target: { kind: "repo", repoUrl },
+    // Req 42 — a new start takes this session's model, as a new schedule does.
+    params: withParams(before?.spec.params ?? inheritedSelection(session, given.params), given.params),
+    prompt,
+  }, deps);
+  return { spec, maxWorking };
+}
+
+type ValueRow = [label: string, before: string | undefined, after: string | undefined];
+
+function changedRows(rows: readonly ValueRow[]): ScheduleProposalValue[] {
+  return rows.flatMap(([label, was, is]) =>
+    (is === undefined || was === is ? [] : [{ label, ...(was !== undefined ? { before: was } : {}), after: is }]));
+}
+
+function changedValues(deps: IssueRuleDeps, before: IssueRule | null, after: IssueRuleProposal): ScheduleProposalValue[] {
+  const filtersText = (filters: IssueRuleFilters): string => describeIssueFilters(filters) ?? "Any";
+  const { filters } = after;
+  const filtered = before !== null || describeIssueFilters(filters) !== null;
+  return [
+    ...changedRows([
+      ["Name", before?.name, before ? after.name : undefined],
+      ["When", before ? describeIssueEvent(before.event) : undefined, describeIssueEvent(after.event)],
+      ["Only issues with", before ? filtersText(before.filters) : undefined, filtered ? filtersText(filters) : undefined],
+      ["Trackers", before ? trackersText(before.trackers) : undefined, trackersText(after.trackers)],
+      ["Accounts", before ? accountsText(before.accounts, after.accounts) : undefined, accountsText(after.accounts, before?.accounts)],
+      ["Then", before ? startText(before.start) : undefined, startText(after.start)],
+      ["Working at once", before?.start?.maxWorking.toString(), after.start?.maxWorking.toString()],
+    ]),
+    ...(after.start ? paramValues(before?.start?.spec.params, after.start.spec.params, paramNames(deps)) : []),
+    ...changedRows([["State", before ? stateText(before.enabled) : undefined, stateText(after.enabled)]]),
   ];
-  return rows
-    .filter(([, was, is]) => was !== is)
-    .map(([label, was, is]) => ({ label, ...(was !== undefined ? { before: was } : {}), after: is }));
 }
 
-/** A repository has one rule, so a proposal for one that exists changes it and keeps what it does not name. */
+/** Without `id` a new rule; with it a change to that rule, which keeps what the YAML does not name. */
 export async function proposeIssueRule(
   deps: IssueRuleDeps,
   sessionId: string,
-  input: IssueRuleInput,
+  input: { id?: string | undefined; text: string },
 ): Promise<IssueRuleProposalCard> {
-  const repoUrl = deps.sessionManager.get(sessionId)?.remoteUrl;
-  if (!repoUrl || !deps.hasRepo(repoUrl)) {
+  const session = deps.sessionManager.get(sessionId);
+  const repoUrl = session?.remoteUrl;
+  if (!session || !repoUrl || !deps.hasRepo(repoUrl)) {
     refuse("A rule belongs to a repository, and this session is not in one that is added to ShipIt.");
   }
-  const current = deps.rules.get(repoUrl);
-  const trackers = current && !input.trackers
+  const given = parseIssueRuleProposal(input.text);
+  const current = input.id ? deps.rules.get(input.id) : null;
+  if (input.id && current?.repoUrl !== repoUrl) {
+    throw new ServiceError(404, `This repository has no issue rule with the id ${JSON.stringify(input.id)}. \`shipit issue rule\` shows the ids.`);
+  }
+  const [name, event] = [given.name ?? current?.name, given.event ?? current?.event];
+  if (!name || !event) refuse("A new rule needs name and event. To change an existing rule, pass --id.");
+  if (name.length > MAX_NAME_CHARS) refuse(`The name must have at most ${MAX_NAME_CHARS} characters.`);
+  const trackers = current && !given.trackers
     ? current.trackers.map(({ since: _since, ...t }) => t)
-    : pickTrackers(deps.destinationsFor(sessionId), input.trackers);
+    : pickTrackers(deps.destinationsFor(sessionId), given.trackers);
   const kinds = new Set(trackers.map(kindOf));
-  const accounts = current && !input.accounts
+  const accounts = current && !given.accounts
     ? current.accounts.filter((a) => kinds.has(a.kind)).map(({ since: _since, ...a }) => a)
-    : await pickAccounts(deps, trackers, input.accounts ?? ["me"]);
+    : await pickAccounts(deps, trackers, given.accounts ?? ["me"]);
   for (const kind of kinds) {
     if (accounts.some((a) => a.kind === kind)) continue;
     refuse(
       `This rule would read ${KIND_LABEL[kind]} and list no ${KIND_LABEL[kind]} account, so nothing there could trigger it. `
-        + `Name every account the rule should have with --account, ${kind}:me among them.`,
+        + `Name every account the rule should have under accounts, ${kind}:me among them.`,
     );
   }
-  const proposal: IssueRuleProposal = { trackers, accounts, enabled: input.enabled ?? current?.enabled ?? true };
-  const values = changedValues(current, proposal);
-  if (values.length === 0) refuse("This proposal changes nothing: the repository's rule already has these values.");
+  const wanted = {
+    event,
+    filters: {
+      labels: given.filters?.labels ?? current?.filters.labels ?? [],
+      statuses: given.filters?.statuses ?? current?.filters.statuses ?? [],
+    },
+  };
+  const named = !current || given.event || given.filters || given.trackers ? await resolveNames(deps, trackers, wanted) : wanted;
+  const start = buildStart(deps, session, repoUrl, current?.start, given.start);
+  const proposal: IssueRuleProposal = {
+    name,
+    ...named,
+    ...(start ? { start } : {}),
+    trackers,
+    accounts,
+    enabled: given.enabled ?? current?.enabled ?? true,
+  };
+  const values = changedValues(deps, current, proposal);
+  const [promptBefore, promptAfter] = [current?.start?.spec.prompt, start?.spec.prompt];
+  const prompt = promptAfter && promptAfter !== promptBefore
+    ? { ...(promptBefore ? { before: promptBefore } : {}), after: promptAfter }
+    : undefined;
+  if (values.length === 0 && !prompt) refuse("This proposal changes nothing: the rule already has these values.");
 
   const runner = await deps.runnerFor(sessionId);
   if (!runner) throw new ServiceError(409, "This session is not running, so a card cannot be posted to it.");
@@ -236,7 +342,10 @@ export async function proposeIssueRule(
     cardId: `irp-${randomUUID()}`,
     kind: current ? "update" : "create",
     repoUrl,
+    name: current?.name ?? name,
+    ...(start ? { starts: true } : {}),
     values,
+    ...(prompt ? { prompt } : {}),
     phase: "pending",
     createdAt: new Date().toISOString(),
   };
@@ -244,7 +353,7 @@ export async function proposeIssueRule(
     cardId: card.cardId,
     sessionId,
     repoUrl,
-    ...(current ? { baseUpdatedAt: current.updatedAt } : {}),
+    ...(current ? { ruleId: current.id, baseUpdatedAt: current.updatedAt } : {}),
     proposal,
     phase: "pending",
     createdAt: card.createdAt,
@@ -260,9 +369,9 @@ export async function proposeIssueRule(
 }
 
 /** Req 16 — what the rule did not have before, or did not follow while paused, counts from now. */
-function withSince(before: IssueRule | null, proposal: IssueRuleProposal): Pick<IssueRule, "trackers" | "accounts"> {
+function withSince(before: IssueRule | null, proposal: Pick<IssueRuleProposal, "event" | "trackers" | "accounts">): Pick<IssueRule, "trackers" | "accounts"> {
   const now = new Date().toISOString();
-  const was = before?.enabled ? before : null;
+  const was = before?.enabled && sameIssueEvent(before.event, proposal.event) ? before : null;
   return {
     trackers: proposal.trackers.map((t) => ({
       ...t,
@@ -299,7 +408,7 @@ export function confirmIssueRuleProposal(deps: IssueRuleDeps, sessionId: string,
   if (record.phase !== "pending") return unchanged(deps, sessionId, cardId);
   const { repoUrl, proposal } = record;
   if (!deps.hasRepo(repoUrl)) return end(deps, sessionId, cardId, "refused", "The repository is no longer added to ShipIt.");
-  const current = deps.rules.get(repoUrl);
+  const current = record.ruleId ? deps.rules.get(record.ruleId) : null;
   if (current?.updatedAt !== record.baseUpdatedAt) return end(deps, sessionId, cardId, "stale");
   const card = claimDecisionCardWith(
     ISSUE_RULE_PROPOSAL_CARD,
@@ -309,11 +418,9 @@ export function confirmIssueRuleProposal(deps: IssueRuleDeps, sessionId: string,
     "pending",
     { phase: "confirmed", resolvedAt: new Date().toISOString() },
     () => {
-      deps.rules.save({ repoUrl, enabled: proposal.enabled, ...withSince(current, proposal) });
-      deps.rules.dropPending(
-        repoUrl,
-        proposal.enabled ? proposal.trackers.flatMap((t) => trackerKeyOf(t.id) ?? []) : [],
-      );
+      const ruleId = deps.rules.save({ ...proposal, repoUrl, ...withSince(current, proposal) }, current?.id);
+      const follows = proposal.enabled && (!current || sameIssueEvent(current.event, proposal.event));
+      deps.rules.dropPending(ruleId, follows ? proposal.trackers.flatMap((t) => trackerKeyOf(t.id) ?? []) : []);
       return {};
     },
   );
@@ -328,26 +435,25 @@ export function cancelIssueRuleProposal(deps: IssueRuleDeps, sessionId: string, 
 }
 
 function requireRule(deps: Pick<IssueRuleDeps, "rules">, body: unknown): IssueRule {
-  const repoUrl = (body as { repoUrl?: unknown } | null | undefined)?.repoUrl;
-  if (typeof repoUrl !== "string") refuse("repoUrl is required");
-  const rule = deps.rules.get(repoUrl);
-  if (!rule) throw new ServiceError(404, "This repository has no issue rule.");
+  const id = (body as { ruleId?: unknown } | null | undefined)?.ruleId;
+  if (typeof id !== "string") refuse("ruleId is required");
+  const rule = deps.rules.get(id);
+  if (!rule) throw new ServiceError(404, "This issue rule no longer exists.");
   return rule;
 }
 
 export function setIssueRulePaused(deps: Pick<IssueRuleDeps, "rules" | "hasRepo">, body: unknown, paused: boolean): IssueRuleView[] {
   const rule = requireRule(deps, body);
   if (rule.enabled === paused) {
-    const enabled = !paused;
-    deps.rules.save({ repoUrl: rule.repoUrl, enabled, ...withSince(rule, { ...rule, enabled }) });
-    if (paused) deps.rules.dropPending(rule.repoUrl);
+    deps.rules.save({ ...rule, enabled: !paused, ...withSince(rule, rule) }, rule.id);
+    if (paused) deps.rules.dropPending(rule.id);
     deps.rules.announce();
   }
   return listIssueRules(deps);
 }
 
 export function deleteIssueRule(deps: Pick<IssueRuleDeps, "rules" | "hasRepo">, body: unknown): IssueRuleView[] {
-  deps.rules.delete(requireRule(deps, body).repoUrl);
+  deps.rules.delete(requireRule(deps, body).id);
   deps.rules.announce();
   return listIssueRules(deps);
 }

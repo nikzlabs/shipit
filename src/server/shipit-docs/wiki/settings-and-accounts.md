@@ -62,7 +62,7 @@ not "Services" — that is only its internal id.
 | **Model providers** | Credentials — the subscriptions and API keys ShipIt bills models to. Also the installed-harness read-out, and the background-work model |
 | **Roles** | Named roles the user creates, and the two reviewer candidate slots |
 | **Schedules** | Sessions ShipIt starts by itself at set times: each schedule, its runs, and Run now, Pause, Edit and Delete — see [sessions.md](sessions.md#scheduled-sessions). Schedules are not settings: you propose one with `shipit schedule propose` |
-| **Integrations** | GitHub, Linear, the prefix on comments agents write on issues and pull requests ([issues-and-docs.md](issues-and-docs.md#reading-and-changing-one-issue)), SSH hosts, MCP servers, and the issue rules that let a comment wake a session ([issues-and-docs.md](issues-and-docs.md#a-comment-that-wakes-a-session)) |
+| **Integrations** | GitHub, Linear, the prefix on comments agents write on issues and pull requests ([issues-and-docs.md](issues-and-docs.md#reading-and-changing-one-issue)), SSH hosts, MCP servers, and the issue rules that wake or start a session ([issues-and-docs.md](issues-and-docs.md#issue-rules)) |
 | **Git** | The name and email on ShipIt's automatic commits |
 | **Instructions** | Custom instructions sent with every message, a separate set for Ops sessions, and a switch for ShipIt's own built-in agent context |
 | **Skills** | Browse the skill catalogue and install one into a repository |

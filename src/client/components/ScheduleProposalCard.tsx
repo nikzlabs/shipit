@@ -102,7 +102,7 @@ function ValueRow({ value }: { value: ScheduleProposalValue }) {
   );
 }
 
-function PromptText({ label, text, struck }: { label: string; text: string; struck?: boolean }) {
+export function PromptText({ label, text, struck }: { label: string; text: string; struck?: boolean }) {
   return (
     <div className="mt-2">
       <div className="text-[11px] text-(--color-text-tertiary)">{label}</div>

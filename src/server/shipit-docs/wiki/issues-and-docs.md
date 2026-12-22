@@ -209,7 +209,7 @@ When that first message is sent, five things follow:
    if the issue is visibly still in its old state, setting it is repair, not
    duplication.
 3. **The session is attached to the issue**, also when another session was. See
-   [A comment that wakes a session](#a-comment-that-wakes-a-session).
+   [Issue rules](#issue-rules).
 4. **ShipIt shows on the tracker who has the issue.** It assigns the issue to
    the user if nobody has it, and comments on it with the session's branch and
    repository. Each write posts a card with **Undo**; a notice in the
@@ -242,32 +242,45 @@ The assignment, the question before a start, the comment and the offer to give
 back are one setting, on by default: Settings → Advanced, under **Automation**,
 **Assign the issue when a session starts from it**.
 
-## A comment that wakes a session
+## Issue rules
 
-The user can answer an agent's question in the tracker, away from ShipIt, and the
-session continues by itself. Two things make that work:
+What happens on an issue in the tracker can wake a session, or start one, away from ShipIt.
+The user answers an agent's question on an issue, and the session continues by itself. Or
+they put a label on an issue, and a session starts to work on it.
 
-- **A session is attached to the issue.** Starting a session from an issue attaches it.
-  Otherwise you attach your own session (`shipit issue attach`), which leaves a card with
-  **Undo** in the chat. An issue has one attached session at most; a session can have
-  several issues. The issue's row in the list shows its session, and the open issue
-  shows it with a link and a **Detach** button.
-- **The repository has an issue rule.** It says which trackers ShipIt reads and whose
-  comments count, starting with the user's own account. You propose it
-  (`shipit issue rule propose`), and the user confirms it on a card.
+- **A rule says what ShipIt waits for:** a new comment, a label added or removed, or a new
+  status. It also names the trackers, the accounts that count (the user's own at first), and
+  filters on the issue's label and status. A repository can have several rules.
+- **What the rule does:** it wakes the session attached to the issue. A rule that starts
+  sessions starts one when the issue has none, with the rule's own prompt, model and
+  permission mode, and the issue is taken as when the user presses **Start session**, except that
+  nobody is asked first when somebody else has it. At most 3 sessions of a rule work at the same time unless the rule says
+  another number; the other issues wait.
+- **You propose a rule** (`shipit issue rule propose`), and the user confirms it on a card.
+- **An issue has one attached session at most;** a session can have several issues. Starting
+  a session from an issue attaches it. Otherwise you attach your own session
+  (`shipit issue attach`), which leaves a card with **Undo** in the chat. The issue's row in
+  the list shows its session, and the open issue shows it with a link and a **Detach** button.
+
+A session that a rule started is in the normal session list. A line at the top of its chat
+names the rule and opens the rules.
 
 **Settings → Integrations → Issue rules** lists the rules, each with what it did last,
 **Pause** and **Delete**, and the **Time between issue checks** (5 minutes by default, 1 to
 60). There is no "New" button: a rule is made and changed by asking you. When ShipIt cannot
-read a tracker, the rule shows the reason and appears in the sidebar's "needs you" view.
+read a tracker or start a session, the rule shows the reason and appears in the sidebar's
+"needs you" view; ShipIt tries again by itself.
 
 What to say when they ask why nothing happened:
 
-- The session answers at the next check, not at once: the tracker does not call ShipIt.
-- Only the listed accounts count, and comments that agents wrote do not. Neither do edits,
-  comments on a pull request, and status or label changes.
-- An issue with no attached session starts nothing. Archiving a session detaches it, and
-  a merged pull request does not. The rule's list in Settings shows such a comment.
+- ShipIt acts at the next check, not at once: the tracker does not call it. After that, the
+  issue must have had nothing new for a minute.
+- Only the listed accounts count. What agents wrote or changed does not, and neither do
+  changes by the tracker's own automation, an issue that a merged pull request closed, edited
+  comments, and pull requests.
+- An issue with no attached session starts nothing unless the rule starts sessions. Archiving
+  a session detaches it; a merged pull request does not. The rule's list in Settings shows it.
+- The rule's sessions are all at work. Settings says how many issues wait.
 
 ## Closing an issue by merging the pull request
 
@@ -430,7 +443,7 @@ turn on the open file with no comments needed.
 | Connects Linear or GitHub in Settings → Integrations | Declare the tracker in `shipit.yaml` so its tab appears |
 | Sets status, priority, labels; posts a comment in the panel | Create, assign, edit, nest, and everything else — `shipit issue` |
 | Presses Start session on an issue, then edits and sends the prompt | The work; ShipIt assigns the issue, comments on it and tries to move it to *started*, so check rather than repeat it |
-| Confirms the issue rule on its card; pauses or deletes it in Settings → Integrations | Propose the rule, and attach your session to an issue you need an answer on |
+| Confirms an issue rule on its card; pauses or deletes it in Settings → Integrations | Propose the rule, and attach your session to an issue you need an answer on |
 | Merges the pull request | Put `Closes <pointer>` in its body so the merge completes the issue |
 | Comments on a selection in a doc and presses Send | Answer every comment, including the orphaned ones |
 | Ticks nothing by hand in a checklist | Mark `[x]` as you finish, so the plan folds into Done |

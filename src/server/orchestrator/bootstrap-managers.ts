@@ -73,7 +73,9 @@ import { ScheduleNotesRequestStore } from "./schedule-notes-request-store.js";
 import { SessionInboxStore } from "./session-inbox-store.js";
 import { SessionInbox } from "./services/session-inbox.js";
 import { ScheduleProposalStore } from "./schedule-proposal-store.js";
-import { IssueCommentWatcher } from "./issue-comment-watcher.js";
+import { markIssueStartedFromSeed } from "./issue-lifecycle.js";
+import { IssueRuleStarter } from "./issue-rule-starter.js";
+import { IssueWatcher } from "./issue-watcher.js";
 import { IssueRuleProposalStore } from "./issue-rule-proposal-store.js";
 import { IssueRuleStore } from "./issue-rule-store.js";
 import { IssueSessionStore } from "./issue-session-store.js";
@@ -380,6 +382,7 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
   const mergeWatchManagerRef: { ref: MergeWatchManager | null } = { ref: null };
   // Set before the restart reattach below, which rebinds a scheduled run's first turn.
   const scheduleRunnerRef: { ref: ScheduleRunner | null } = { ref: null };
+  const issueRuleStarterRef: { ref: IssueRuleStarter | null } = { ref: null };
 
   const claudeOAuthRefresherRef: { ref: ClaudeOAuthRefresher | null } = { ref: null };
   const codexOAuthRefresherRef: { ref: CodexOAuthRefresher | null } = { ref: null };
@@ -802,7 +805,10 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
     getReleaseStatusPoller: () => releaseStatusPollerRef.ref ?? undefined,
     rebindDelivery: (deliveryId: string) =>
       mergeWatchManagerRef.ref?.rebindDelivery(deliveryId) ?? scheduleRunnerRef.ref?.rebindDelivery(deliveryId),
-    onTurnEnd: (end: TurnEnd) => scheduleRunnerRef.ref?.noteTurnEnd(end),
+    onTurnEnd: (end: TurnEnd) => {
+      scheduleRunnerRef.ref?.noteTurnEnd(end);
+      issueRuleStarterRef.ref?.noteTurnEnd(end);
+    },
     onRunnerSettled: (sessionId: string) => scheduleRunnerRef.ref?.decideRunFinished(sessionId),
     getAutoConflictResolveManager: () => prStatusPollerRef.ref?.autoConflictResolveManager,
     isAgentMergeInFlight: (sessionId: string) => agentMergeClaims.isMergeInFlight(sessionId),
@@ -895,17 +901,6 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
     probeLiveWork: (sessionId) => workerHasLiveWork(containerManager, sessionId),
   });
   sessionInboxRef.ref = sessionInbox;
-  const issueCommentWatcher = new IssueCommentWatcher({
-    rules: issueTriggers.rules,
-    links: issueTriggers.links,
-    inbox: sessionInbox,
-    getSession: (sessionId) => sessionManager.get(sessionId),
-    hasRepo,
-    trackerFor: (id) =>
-      buildTrackerRegistry(credentialStore, deps.trackerFetchImpl, { token: githubAuthManager.getToken(), repo: null }).getRecorded(id),
-    checkMinutes: () => credentialStore.getIssueCheckMinutes(),
-    agentPrefix: () => credentialStore.getAgentCommentPrefix(),
-  });
   agentMergeClaims.setAgentInbox(sessionInbox);
 
   const mergeWatchManager = new MergeWatchManager({
@@ -1199,8 +1194,8 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
     previewState: (sessionId: string) => warmPreviewState(serviceManagers.get(sessionId)),
   });
 
-  // docs/324-scheduled-sessions — runs start through the same headless start as Quick Capture.
-  const scheduledRunStart = headlessSessionDeps({
+  // Scheduled runs and issue rules start sessions through the same headless start as Quick Capture.
+  const headlessStart = headlessSessionDeps({
     sessionManager,
     runnerRegistry,
     claimService: claimSessionService,
@@ -1240,8 +1235,8 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
     credentialStore,
     runtimeMode,
     sseBroadcast,
-    startSession: (opts) => createHeadlessSession(scheduledRunStart, opts),
-    redispatch: (sessionId, opts) => redispatchHeadlessPrompt(scheduledRunStart, sessionId, opts),
+    startSession: (opts) => createHeadlessSession(headlessStart, opts),
+    redispatch: (sessionId, opts) => redispatchHeadlessPrompt(headlessStart, sessionId, opts),
     unprobedSessions: unprobedAfterRestart,
     liveWorkSessions: liveWorkAfterRestart,
     probeLiveWork: (sessionId) => workerHasLiveWork(containerManager, sessionId),
@@ -1267,6 +1262,41 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
   });
   scheduleRunnerRef.ref = scheduleRunner;
   prStatusPoller.setPrStateListener((sessionId) => scheduleRunner.decideRunFinished(sessionId));
+
+  const issueRuleStarter = new IssueRuleStarter({
+    rules: issueTriggers.rules,
+    links: issueTriggers.links,
+    sessionManager,
+    runnerRegistry,
+    chatHistoryManager,
+    repoStore,
+    credentialStore,
+    startSession: (opts) => createHeadlessSession(headlessStart, opts),
+    redispatch: (sessionId, opts) => redispatchHeadlessPrompt(headlessStart, sessionId, opts),
+    isBusy: (sessionId) => scheduleRunner.sessionBusy(sessionId),
+    markIssueStarted: (sessionId, issue) => markIssueStartedFromSeed({
+      credentialStore,
+      ...(deps.trackerFetchImpl ? { trackerFetchImpl: deps.trackerFetchImpl } : {}),
+      githubAuthManager,
+      sessionManager,
+      chatHistoryManager,
+      runnerRegistry,
+      issueTriggers,
+    }, sessionId, issue, { onlyUnstarted: true }),
+  });
+  issueRuleStarterRef.ref = issueRuleStarter;
+  const issueWatcher = new IssueWatcher({
+    rules: issueTriggers.rules,
+    links: issueTriggers.links,
+    inbox: sessionInbox,
+    starter: issueRuleStarter,
+    getSession: (sessionId) => sessionManager.get(sessionId),
+    hasRepo,
+    trackerFor: (id) =>
+      buildTrackerRegistry(credentialStore, deps.trackerFetchImpl, { token: githubAuthManager.getToken(), repo: null }).getRecorded(id),
+    checkMinutes: () => credentialStore.getIssueCheckMinutes(),
+    agentPrefix: () => credentialStore.getAgentCommentPrefix(),
+  });
 
   // Finish consult cards before adopted turns replace their in-progress history rows.
   reconcileOrphanedConsultCards(chatHistoryManager);
@@ -1397,7 +1427,7 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
     scheduleNotes,
     scheduleNotesRequests,
     issueTriggers,
-    issueCommentWatcher,
+    issueWatcher,
   };
 }
 

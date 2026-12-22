@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -443,6 +443,29 @@ describe("an issue taken by a session (docs/349-start-session-assigns-issue)", (
       expect(result.message).toContain("Todo");
       expect(tracker.linear).toMatchObject({ assignee: null, state: "Todo" });
       expect(tracker.linear.comments).toHaveLength(2);
+    });
+
+    it("leaves an issue done that was closed meanwhile, when nobody asked for the start (docs/350-issue-event-triggers req 48)", async () => {
+      tracker.linear.state = "Done";
+      await markIssueStartedFromSeed(deps, "s1", LINEAR_REF, { onlyUnstarted: true });
+      expect(tracker.linear.state).toBe("Done");
+      tracker.linear.state = "Todo";
+      await markIssueStartedFromSeed(deps, "s1", LINEAR_REF, { onlyUnstarted: true });
+      expect(tracker.linear.state).toBe("In Progress");
+      tracker.linear.state = "Done";
+      await markIssueStartedFromSeed(deps, "s1", LINEAR_REF);
+      expect(tracker.linear.state).toBe("In Progress");
+    });
+
+    it("records the status it sets back, so that it starts no issue rule (docs/350-issue-event-triggers req 36)", async () => {
+      const addAgentChanges = vi.fn((_key: string, _issueId: string, _changes: unknown) => {});
+      deps.issueTriggers = { rules: { addAgentChanges, addAgentComment: vi.fn() } } as unknown as typeof deps.issueTriggers;
+      await markIssueStartedFromSeed(deps, "s1", LINEAR_REF);
+      await giveBackSessionIssue(deps, "s1");
+      expect(addAgentChanges.mock.calls.map(([, issueId, changes]) => [issueId, changes])).toEqual([
+        ["SHI-12", [{ kind: "status", status: "In Progress" }]],
+        ["SHI-12", [{ kind: "status", status: "Todo" }]],
+      ]);
     });
 
     it("does not replace somebody who takes the issue between the reads", async () => {

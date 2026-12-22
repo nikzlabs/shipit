@@ -14,7 +14,7 @@ interface AttentionSessionListProps {
   /** Every schedule: one whose start failed is a row of its own (docs/324-scheduled-sessions req 31). */
   schedules: ScheduleView[];
   onOpenSchedule: (scheduleId: string) => void;
-  /** One that cannot read its tracker is a row of its own (docs/350-issue-event-triggers req 19). */
+  /** One that cannot read its tracker or start a session is a row of its own (docs/350-issue-event-triggers req 19). */
   issueRules: IssueRuleView[];
   onOpenIssueRules: () => void;
   currentSessionId: string | undefined;
@@ -31,7 +31,7 @@ type AttentionRow =
 
 /** Schedule ids and session ids share the order list, so a schedule's key says what it is. */
 const scheduleKey = (scheduleId: string) => `schedule:${scheduleId}`;
-const ruleKey = (repoUrl: string) => `rule:${repoUrl}`;
+const ruleKey = (ruleId: string) => `rule:${ruleId}`;
 
 /**
  * docs/260 — the sidebar's second view: one flat list of the sessions that need
@@ -90,7 +90,7 @@ export function AttentionSessionList({
     () => new Set([
       ...attentionIds,
       ...schedules.filter(scheduleNeedsYou).map((s) => scheduleKey(s.id)),
-      ...issueRules.filter((r) => r.needsUserReason).map((r) => ruleKey(r.repoUrl)),
+      ...issueRules.filter((r) => r.needsUserReason).map((r) => ruleKey(r.id)),
     ]),
     [attentionIds, schedules, issueRules],
   );
@@ -99,7 +99,7 @@ export function AttentionSessionList({
     const createdAt = new Map([
       ...sessions.map((s) => [s.id, s.createdAt ?? ""] as const),
       ...schedules.map((s) => [scheduleKey(s.id), s.createdAt] as const),
-      ...issueRules.map((r) => [ruleKey(r.repoUrl), r.createdAt] as const),
+      ...issueRules.map((r) => [ruleKey(r.id), r.createdAt] as const),
     ]);
 
     arrived.sort((a, b) => (createdAt.get(b) ?? "").localeCompare(createdAt.get(a) ?? ""));
@@ -114,7 +114,7 @@ export function AttentionSessionList({
         return [key, { kind: "schedule", key, schedule }] as const;
       }),
       ...issueRules.map((rule) => {
-        const key = ruleKey(rule.repoUrl);
+        const key = ruleKey(rule.id);
         return [key, { kind: "rule", key, rule }] as const;
       }),
     ]);
@@ -160,7 +160,7 @@ export function AttentionSessionList({
           ) : (
             <SettingsAttentionItem
               icon={BellRingingIcon}
-              name={parseRepoName(row.rule.repoUrl)}
+              name={row.rule.name}
               tag="issue rule"
               reason={row.rule.needsUserReason}
               title={row.rule.needsUserReason}
@@ -175,7 +175,7 @@ export function AttentionSessionList({
 }
 
 /**
- * A schedule whose start failed, or an issue rule that cannot read its tracker, in the shape of a `SessionItem` row: the same two lines, the
+ * A schedule or an issue rule that needs the user, in the shape of a `SessionItem` row: the same two lines, the
  * marker while it needs the user. The second line keeps its tag after the reason clears, so a
  * settled row keeps its height and no row below it moves (req 7).
  */

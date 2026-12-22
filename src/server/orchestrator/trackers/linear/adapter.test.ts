@@ -646,6 +646,64 @@ describe("LinearTracker writes (docs/177)", () => {
     expect(read.readThrough).toBe(all[0].createdAt);
   });
 
+  describe("label and status changes (docs/350-issue-event-triggers reqs 35-38)", () => {
+    const T = (minute: number) => `2026-06-01T10:${String(minute).padStart(2, "0")}:00.000Z`;
+    const me = { id: "u1", displayName: "Nik" };
+    const entry = (id: string, minute: number, over: Record<string, unknown>) => ({
+      id, createdAt: T(minute), updatedAt: T(minute), actor: me, botActor: null, ...over,
+    });
+    const changed = (over: Record<string, unknown>) => ({
+      id: "uuid-4", identifier: "SHI-4", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: T(9), creator: { id: "u2", displayName: "Ann" },
+      state: { name: "Doing" }, labels: { nodes: [] }, history: { nodes: [] }, ...over,
+    });
+    const read = async (issue: unknown, more: unknown[] = [], since = T(2)) => {
+      const fetchImpl = routerFetch([
+        { match: "RecentChanges", data: { issues: { nodes: [issue] } } },
+        { match: "IssueHistory", data: { issue: { history: { nodes: more } } } },
+      ]);
+      return new LinearTracker({ token: "t", teamKey: "SHI", fetchImpl }).listChangesSince(since, { labels: true, statuses: true });
+    };
+
+    it("lists them with who made them, and names nobody for an automation", async () => {
+      const { changes, readThrough } = await read(changed({ history: { nodes: [
+        entry("h3", 8, { fromState: { name: "Todo" }, toState: { name: "Doing" }, botActor: { type: "github" } }),
+        entry("h2", 7, { addedLabels: [{ name: "agent" }, { name: "bug" }], removedLabels: [{ name: "idea" }] }),
+        entry("h1", 1, { addedLabels: [{ name: "old" }] }),
+      ] } }));
+      expect(changes.map((c) => [c.id, c.issueId, c.event, c.actor?.name])).toEqual([
+        ["h3:Doing", "SHI-4", { kind: "status", status: "Doing" }, undefined],
+        ["h2:added:agent", "SHI-4", { kind: "label", label: "agent", change: "added" }, "Nik"],
+        ["h2:added:bug", "SHI-4", { kind: "label", label: "bug", change: "added" }, "Nik"],
+        ["h2:removed:idea", "SHI-4", { kind: "label", label: "idea", change: "removed" }, "Nik"],
+      ]);
+      expect(readThrough).toBe(T(9));
+    });
+
+    it("works out the labels and the status that a new issue was created with (req 38)", async () => {
+      const { changes } = await read(changed({
+        createdAt: T(3),
+        labels: { nodes: [{ name: "agent" }, { name: "bug" }] },
+        history: { nodes: [
+          entry("h2", 8, { fromState: { name: "Todo" }, toState: { name: "Doing" } }),
+          entry("h1", 7, { addedLabels: [{ name: "bug" }], removedLabels: [{ name: "idea" }] }),
+        ] },
+      }));
+      expect(changes.filter((c) => c.id.startsWith("created")).map((c) => [c.event, c.actor?.name])).toEqual([
+        [{ kind: "label", label: "agent", change: "added" }, "Ann"],
+        [{ kind: "label", label: "idea", change: "added" }, "Ann"],
+        [{ kind: "status", status: "Todo" }, "Ann"],
+      ]);
+    });
+
+    it("reads the rest of a long history", async () => {
+      const { changes } = await read(
+        changed({ history: { nodes: [entry("h2", 8, { addedLabels: [{ name: "b" }] })], pageInfo: { hasNextPage: true, endCursor: "c" } } }),
+        [entry("h1", 7, { addedLabels: [{ name: "a" }] })],
+      );
+      expect(changes.map((c) => c.id)).toEqual(["h2:added:b", "h1:added:a"]);
+    });
+  });
+
   it("resolves an account to its user id", async () => {
     const fetchImpl = routerFetch([
       { match: "ViewerAccount", data: { viewer: { id: "u1", displayName: "Nik" } } },

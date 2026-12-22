@@ -5,7 +5,7 @@ import type { IssueWriteCard } from "../../shared/types.js";
 import { resolveRunner } from "./resolve-runner.js";
 import { persistCardTransition } from "../chat-card-persistence.js";
 import { undoIssueWrite } from "../services/issues.js";
-import { undoSessionLink } from "../services/issue-sessions.js";
+import { noteUndoneWrite, undoSessionLink } from "../services/issue-sessions.js";
 import { dropIssueClaims } from "../issue-lifecycle.js";
 import { resolveGitHubTrackerContext } from "../api-routes-issues.js";
 
@@ -63,6 +63,7 @@ export async function handleUndoIssueWrite(
       undoSessionLink({ links: ctx.issueTriggers.links, sessionManager: ctx.sessionManager }, sessionId, card, github);
     } else {
       await undoIssueWrite(ctx.credentialStore, card, ctx.trackerFetchImpl, github);
+      noteUndoneWrite(ctx.issueTriggers, card, github);
     }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);

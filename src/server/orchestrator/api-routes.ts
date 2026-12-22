@@ -317,6 +317,7 @@ export async function registerApiRoutes(
       chatHistoryManager: deps.chatHistoryManager,
       sessionManager,
       credentialStore,
+      repoStore: deps.repoStore,
       trackerFetchImpl,
       getRunnerRegistry: () => runnerRegistry,
       hasRepo: (repoUrl) => deps.repoStore.get(repoUrl) !== undefined,

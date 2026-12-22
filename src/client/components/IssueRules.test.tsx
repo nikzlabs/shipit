@@ -1,15 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { IssueRuleProposalCard as CardData, IssueRuleView, IssueSessionLink } from "../../server/shared/types.js";
+import type { IssueRuleProposalCard as CardData, IssueRuleView, IssueSessionLink, SessionListRow } from "../../server/shared/types.js";
 import { changeIssueRule, linkOfIssue, useIssueRuleStore } from "../stores/issue-rule-store.js";
+import { IssueRuleBanner } from "./IssueRuleBanner.js";
 import { IssueRuleProposalCard } from "./IssueRuleProposalCard.js";
 import { IssueRulesSettings } from "./Settings/IssueRulesSettings.js";
 import { IssueSessionLine } from "./IssueSessionLine.js";
 
 const REPO = "https://github.com/o/app";
 const RULE: IssueRuleView = {
+  id: "r1",
   repoUrl: REPO,
+  name: "Comments",
+  event: { kind: "comment" },
+  filters: { labels: [], statuses: [] },
+  waiting: 0,
   trackers: [{ id: "github:o/plan", key: "o/plan", name: "planning", since: "x" }],
   accounts: [{ kind: "github", id: "1", name: "me", since: "x" }],
   enabled: true,
@@ -48,15 +54,15 @@ describe("IssueRulesSettings", () => {
         ...RULE,
         needsUserReason: "Could not read planning (o/plan): GitHub returned 404",
         recent: [
-          { identifier: "planning#42", authors: ["me"], comments: 2, outcome: "delivered", sessionId: "s1", sessionTitle: "Pick a database", at: "2026-12-22T10:00:00.000Z" },
-          { identifier: "planning#9", authors: ["me"], comments: 1, outcome: "no_session", at: "2026-12-22T09:00:00.000Z" },
+          { identifier: "planning#42", authors: ["me"], comments: 2, changes: [], outcome: "delivered", sessionId: "s1", sessionTitle: "Pick a database", at: "2026-12-22T10:00:00.000Z" },
+          { identifier: "planning#9", authors: ["me"], comments: 1, changes: [], outcome: "no_session", at: "2026-12-22T09:00:00.000Z" },
         ],
       }],
     });
     render(<IssueRulesSettings onOpenSession={onOpenSession} />);
-    const text = screen.getByTestId("issue-rule-o/app").textContent;
-    expect(text).toContain("Reads planning");
-    expect(text).toContain("Comments by me (GitHub)");
+    const text = screen.getByTestId("issue-rule-r1").textContent;
+    expect(text).toContain("o/app · reads planning");
+    expect(text).toContain("A new comment by me (GitHub)");
     expect(screen.getByTestId("issue-rule-problem").textContent).toContain("GitHub returned 404");
     const [sent, unsent] = screen.getAllByTestId("issue-rule-activity");
     expect(sent.textContent).toContain("2 comments by me");
@@ -74,11 +80,46 @@ describe("IssueRulesSettings", () => {
     expect(await screen.findByText("Paused")).toBeTruthy();
 
     answer = { rules: [] };
-    await userEvent.click(screen.getByRole("button", { name: "Delete the rule of o/app" }));
+    await userEvent.click(screen.getByRole("button", { name: "Delete the rule Comments" }));
     expect(fetchMock).toHaveBeenCalledTimes(1);
     await userEvent.click(screen.getByRole("button", { name: "Delete rule" }));
     expect(fetchMock.mock.calls[1][0]).toBe("/api/issue-rules/delete");
     expect(await screen.findByTestId("issue-rules-empty")).toBeTruthy();
+  });
+});
+
+describe("a rule that starts sessions", () => {
+  const STARTS: IssueRuleView = {
+    ...RULE,
+    event: { kind: "label", label: "agent", change: "added" },
+    filters: { labels: [], statuses: ["Open"] },
+    start: { maxWorking: 3, spec: { target: { kind: "repo", repoUrl: REPO }, params: { permissionMode: "auto" }, prompt: "Fix it." } },
+    waiting: 2,
+    recent: [{
+      identifier: "planning#42", authors: ["me"], comments: 0, changes: [{ kind: "label", label: "agent", change: "added" }],
+      outcome: "started", sessionId: "s1", sessionTitle: "planning#42: Bug", at: "2026-12-22T10:00:00.000Z",
+    }],
+  };
+
+  it("shows when it starts one, the prompt, what waits and what it started", () => {
+    useIssueRuleStore.setState({ rules: [STARTS] });
+    render(<IssueRulesSettings />);
+    const text = screen.getByTestId("issue-rule-r1").textContent;
+    expect(text).toContain("Label “agent” added by me (GitHub), on an issue with status “Open”");
+    expect(text).toContain("At most 3 at work at once");
+    expect(text).toContain("Fix it.");
+    expect(screen.getByTestId("issue-rule-waiting").textContent).toBe("2 issues wait for a session to start.");
+    expect(screen.getByTestId("issue-rule-activity").textContent).toContain("Label “agent” added by me· started planning#42: Bug");
+  });
+
+  it("is named in the session it started, also after it is deleted (req 43)", () => {
+    const session = { id: "s1", title: "x", createdAt: "x", lastUsedAt: "x", issueRuleId: "r1" } as SessionListRow;
+    useIssueRuleStore.setState({ rules: [STARTS] });
+    const { rerender } = render(<IssueRuleBanner session={session} />);
+    expect(screen.getByTestId("issue-rule-banner").textContent).toContain("Started by issue rule Comments");
+    act(() => useIssueRuleStore.setState({ rules: [] }));
+    rerender(<IssueRuleBanner session={session} />);
+    expect(screen.getByTestId("issue-rule-banner").textContent).toBe("Started by an issue rule that was deleted");
   });
 });
 
@@ -101,7 +142,7 @@ describe("an answer that a full read overtook", () => {
     fetchMock.mockImplementation((url: string) => url.endsWith("/pause")
       ? new Promise<Response>((resolve) => { answerPause = resolve; })
       : Promise.resolve(new Response(JSON.stringify(url.includes("sessions") ? { links: [] } : { rules: [RULE] }), { status: 200 })));
-    const pausing = changeIssueRule("pause", REPO);
+    const pausing = changeIssueRule("pause", "r1");
     await useIssueRuleStore.getState().load();
     answerPause(new Response(JSON.stringify({ rules: [{ ...RULE, enabled: false }] }), { status: 200 }));
     await pausing;

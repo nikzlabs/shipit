@@ -10,7 +10,7 @@ import {
   commentOnIssueForTracker,
   type IssueWriteOutcome,
 } from "./services/issues.js";
-import { noteAgentComment, type IssueTriggers } from "./services/issue-sessions.js";
+import { noteAgentWrite, type IssueTriggers } from "./services/issue-sessions.js";
 import { assignIssueIfFree, giveBackIssue, isIssueClaimOpen, sessionsArchivedWith } from "./services/issue-claim.js";
 import { ServiceError } from "./services/types.js";
 import { buildSystemNotice, emitChatCard } from "./chat-card-persistence.js";
@@ -52,7 +52,7 @@ function surfaceWriteCard(
   outcome: IssueWriteOutcome,
   cardId?: string,
 ): void {
-  noteAgentComment(deps.issueTriggers, trackerId, outcome.undo, githubContext(deps, sessionId));
+  noteAgentWrite(deps.issueTriggers, trackerId, outcome, githubContext(deps, sessionId));
   // Archival suppresses the card, not the completed tracker write.
   const session = deps.sessionManager.get(sessionId);
   if (!session || session.archived || session.userArchived) return;
@@ -115,8 +115,9 @@ export function markIssueStartedFromSeed(
   deps: IssueLifecycleDeps,
   sessionId: string,
   issueRef: IssueRef,
+  opts: { onlyUnstarted?: boolean } = {},
 ): Promise<void> {
-  const run = takeIssue(deps, sessionId, issueRef).finally(() => {
+  const run = takeIssue(deps, sessionId, issueRef, opts).finally(() => {
     if (pendingStarts.get(sessionId) === run) pendingStarts.delete(sessionId);
   });
   pendingStarts.set(sessionId, run);
@@ -149,7 +150,12 @@ function within<T>(ms: number, work: Promise<T>, onTimeout: () => T): Promise<T>
   return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
 }
 
-async function takeIssue(deps: IssueLifecycleDeps, sessionId: string, issueRef: IssueRef): Promise<void> {
+async function takeIssue(
+  deps: IssueLifecycleDeps,
+  sessionId: string,
+  issueRef: IssueRef,
+  opts: { onlyUnstarted?: boolean },
+): Promise<void> {
   const parsed = parseIssueRef(issueRef.url ?? issueRef.identifier);
   if (!parsed.issueId) return;
   const { trackerId, github } = seedDestination(deps, sessionId, issueRef, parsed);
@@ -206,6 +212,7 @@ async function takeIssue(deps: IssueLifecycleDeps, sessionId: string, issueRef: 
       "started",
       deps.trackerFetchImpl,
       github,
+      opts,
     );
     const status = outcome.content?.status;
     if (!status || status.from !== status.to) {
@@ -362,7 +369,7 @@ async function giveBack(deps: IssueLifecycleDeps, sessionId: string): Promise<{ 
     deps.credentialStore,
     claim,
     `The ShipIt session${describeSessionPlace(deps, sessionId)} stopped before the work was done.`,
-    (commentId) => noteAgentComment(deps.issueTriggers, claim.tracker, { kind: "comment", commentId }, github),
+    (written) => noteAgentWrite(deps.issueTriggers, claim.tracker, written, github),
     deps.trackerFetchImpl,
     github,
     () => !isArchived(deps, sessionId),
@@ -502,7 +509,7 @@ export async function applyMergedPrIssueRefs(
         deps.trackerFetchImpl,
         github,
       );
-      noteAgentComment(deps.issueTriggers, ref.tracker, outcome.undo, github);
+      noteAgentWrite(deps.issueTriggers, ref.tracker, outcome, github);
     });
   }
 

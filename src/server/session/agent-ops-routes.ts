@@ -417,7 +417,7 @@ export function registerAgentOpsRoutes(
 
   app.get("/agent-ops/issue/rule", async (_request, reply) => relay("GET", "/issue/rule", undefined, reply));
 
-  app.post<{ Body: { trackers?: string[]; accounts?: string[]; enabled?: boolean } }>(
+  app.post<{ Body: { id?: string; text?: string } }>(
     "/agent-ops/issue/rule/propose",
     async (request, reply) => relay("POST", "/issue/rule/propose", request.body ?? {}, reply),
   );

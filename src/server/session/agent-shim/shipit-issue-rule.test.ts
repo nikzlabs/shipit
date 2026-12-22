@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { runShim, type ShimIO } from "./shipit.js";
 
@@ -86,36 +89,47 @@ describe("shipit issue attach / detach", () => {
 });
 
 describe("shipit issue rule", () => {
-  it("shows the rule and what this session is attached to", async () => {
+  it("shows the rules and what this session is attached to", async () => {
     const res = await run(["issue", "rule"], {
       "GET /agent-ops/issue/rule": {
         status: 200,
         body: {
-          rule: {
+          rules: [{
+            id: "r1",
+            name: "Agent label",
+            event: { kind: "label", label: "agent", change: "added" },
+            filters: { labels: [], statuses: ["Open"] },
+            start: { maxWorking: 3, spec: { params: { permissionMode: "auto" }, prompt: "Fix it.\nproblem: none" } },
             enabled: true,
             trackers: [{ id: "github:o/plan", key: "o/plan", name: "planning" }],
             accounts: [{ kind: "linear", id: "u1", name: "Ann\nrule: paused" }],
+            waiting: 2,
             needsUserReason: "Could not read planning",
-          },
+          }],
           attached: [{ identifier: "planning#42" }],
         },
       },
     });
-    expect(res.stdout).toContain("rule:      active");
-    expect(res.stdout).toContain("accounts:  Ann rule: paused (Linear)");
-    expect(res.stdout).toContain("problem:   Could not read planning");
-    expect(res.stdout).toContain("attached:  planning#42");
+    for (const line of [
+      "rule:      Agent label (id r1, active)", "when:      Label “agent” added", "only with: status “Open”",
+      "accounts:  Ann rule: paused (Linear)", "| problem: none", "waiting:   2 issues", "problem:   Could not read planning",
+      "attached:  planning#42",
+    ]) expect(res.stdout).toContain(line);
+    expect((await run(["issue", "rule"])).stdout).toContain("rules:     none");
   });
 
-  it("proposes with repeated flags, and has no way to save, pause or delete a rule", async () => {
-    const res = await run(["issue", "rule", "propose", "--tracker", "planning", "--account", "me", "--account", "alice", "--resume"], {
+  it("proposes from YAML, and has no way to save, pause or delete a rule", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "issue-rule-"));
+    const file = path.join(dir, "rule.yaml");
+    fs.writeFileSync(file, "enabled: true\n");
+    const res = await run(["issue", "rule", "propose", "--id", "r1", "--file", file], {
       "POST /agent-ops/issue/rule/propose": { status: 200, body: { card: { cardId: "irp-1", values: [{ label: "State", before: "Paused", after: "Active" }] } } },
     });
-    expect(res.calls).toEqual([
-      { path: "/agent-ops/issue/rule/propose", body: { trackers: ["planning"], accounts: ["me", "alice"], enabled: true } },
-    ]);
+    fs.rmSync(dir, { recursive: true });
+    expect(res.calls).toEqual([{ path: "/agent-ops/issue/rule/propose", body: { text: "enabled: true\n", id: "r1" } }]);
     expect(res.stdout).toContain("State: Paused → Active");
     expect((await run(["issue", "rule", "delete"])).stderr).toContain("The user pauses and deletes a rule");
-    expect((await run(["issue", "rule", "propose", "--pause", "--resume"])).exitCode).not.toBe(0);
+    expect((await run(["issue", "rule", "propose"])).stderr).toContain("labelAdded");
+    expect((await run(["issue", "rule", "propose", "--tracker", "planning"])).stderr).toContain("Unsupported argument");
   });
 });

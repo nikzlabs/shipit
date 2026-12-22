@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { stringify } from "yaml";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "../index.js";
 import { SessionManager } from "../sessions.js";
@@ -133,8 +134,10 @@ describe("Integration: issue event triggers", () => {
   const attach = (id: string, over: object = {}) =>
     post(`/api/sessions/${id}/issue/attach`, { tracker: "github", id: "7", ...over });
   const links = async () => ((await get("/api/issue-sessions")).json<{ links: IssueSessionLink[] }>()).links;
-  const propose = (payload: object = {}) =>
-    post(`/api/sessions/${a}/issue/rule/propose`, payload);
+  const NEW_RULE = { name: "Comments", event: "comment" };
+  const propose = (yaml: object = NEW_RULE, id?: string) =>
+    post(`/api/sessions/${a}/issue/rule/propose`, { text: stringify(yaml), ...(id ? { id } : {}) });
+  const listRules = async () => (await get("/api/issue-rules")).json<{ rules: IssueRuleView[] }>().rules;
   const confirm = (cardId: string) =>
     post(`/api/sessions/${a}/issue-rule-proposals/${cardId}/confirm`);
 
@@ -142,8 +145,10 @@ describe("Integration: issue event triggers", () => {
     expect((await attach(a)).body.watched).toBe(false);
     const { body: { card } } = await propose();
     expect(card.values).toEqual([
+      { label: "When", after: "A new comment" },
       { label: "Trackers", after: "octocat/hello-world" },
-      { label: "Comments by", after: "Octocat (GitHub)" },
+      { label: "Accounts", after: "Octocat (GitHub)" },
+      { label: "Then", after: "Wakes the session attached to the issue" },
       { label: "State", after: "Active" },
     ]);
     expect((await get("/api/issue-rules")).json()).toEqual({ rules: [] });
@@ -158,7 +163,7 @@ describe("Integration: issue event triggers", () => {
       { id: 902, issue: 7, login: "octocat", body: "On the PR.", at: new Date(later).toISOString(), pull: true },
     );
     vi.useFakeTimers({ toFake: ["Date"], now: later + 120_000 });
-    await app.issueCommentWatcher.runPass();
+    await app.issueWatcher.runPass();
     vi.useRealTimers();
 
     const text = JSON.stringify((await post(`/api/sessions/${a}/inbox/read`, { all: true })).body);
@@ -166,8 +171,7 @@ describe("Integration: issue event triggers", () => {
     expect(text).not.toContain("SQLite or Postgres?");
     expect(text).not.toContain("Delete it all.");
     expect(text).not.toContain("On the PR.");
-    const { rules } = (await get("/api/issue-rules")).json<{ rules: IssueRuleView[] }>();
-    expect(rules[0].recent).toEqual([expect.objectContaining({ outcome: "delivered", comments: 1, sessionId: a })]);
+    expect((await listRules())[0].recent).toEqual([expect.objectContaining({ outcome: "delivered", comments: 1, sessionId: a })]);
   });
 
   it("gives an issue one session, and moves it only with takeOver; Undo gives it back (req 11, 23, 24)", async () => {
@@ -216,20 +220,22 @@ describe("Integration: issue event triggers", () => {
 
   it("changes, pauses and deletes the rule, and refuses a card that the rule has overtaken", async () => {
     await confirm((await propose()).body.card.cardId);
-    expect((await propose()).status).toBe(400);
-    expect((await propose({ accounts: ["ghost"] })).body.error).toContain("no account");
-    const stale = await propose({ accounts: ["me", "alice"] });
+    const [{ id }] = await listRules();
+    expect((await propose({ name: "Comments" }, id)).status).toBe(400);
+    expect((await propose({ accounts: ["ghost"] }, id)).body.error).toContain("no account");
+    expect((await post(`/api/sessions/${a}/issue/rule/propose`, { accounts: ["me"] })).body.error).toContain("shipit session restart");
+    const stale = await propose({ accounts: ["me", "alice"] }, id);
     expect(stale.body.card.values).toEqual([
-      { label: "Comments by", before: "Octocat (GitHub)", after: "Octocat (GitHub), alice (GitHub)" },
+      { label: "Accounts", before: "Octocat (GitHub)", after: "Octocat (GitHub), alice (GitHub)" },
     ]);
     // What was there keeps its start; only the added account counts from now.
-    await post("/api/issue-rules/pause", { repoUrl: REPO });
+    await post("/api/issue-rules/pause", { ruleId: id });
     expect((await confirm(stale.body.card.cardId)).body.card.phase).toBe("stale");
-    const before = ((await get("/api/issue-rules")).json<{ rules: IssueRuleView[] }>()).rules[0];
+    const [before] = await listRules();
     expect(before.enabled).toBe(false);
-    const { body } = await post("/api/issue-rules/resume", { repoUrl: REPO });
+    const { body } = await post("/api/issue-rules/resume", { ruleId: id });
     expect(body.rules[0].enabled).toBe(true);
     expect(body.rules[0].trackers[0].since > before.trackers[0].since).toBe(true);
-    expect((await post("/api/issue-rules/delete", { repoUrl: REPO })).body.rules).toEqual([]);
+    expect((await post("/api/issue-rules/delete", { ruleId: id })).body.rules).toEqual([]);
   });
 });

@@ -196,8 +196,13 @@ describe("AttentionSessionList schedule rows (docs/324-scheduled-sessions reqs 1
 });
 
 describe("AttentionSessionList: issue rules (docs/350-issue-event-triggers req 19)", () => {
-  const rule = (repoUrl: string, needsUserReason?: string): IssueRuleView => ({
-    repoUrl,
+  const rule = (name: string, needsUserReason?: string): IssueRuleView => ({
+    id: name,
+    name,
+    repoUrl: "https://github.com/o/app",
+    event: { kind: "comment" },
+    filters: { labels: [], statuses: [] },
+    waiting: 0,
     trackers: [],
     accounts: [],
     enabled: true,
@@ -212,7 +217,7 @@ describe("AttentionSessionList: issue rules (docs/350-issue-event-triggers req 1
     render(
       <AttentionSessionList
         {...props([], [])}
-        issueRules={[rule("https://github.com/o/broken", "GitHub is not connected."), rule("https://github.com/o/calm")]}
+        issueRules={[rule("broken", "GitHub is not connected."), rule("calm")]}
         onOpenIssueRules={onOpenIssueRules}
       />,
     );

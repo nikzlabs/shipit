@@ -154,6 +154,8 @@ export interface SessionInfo {
    */
   scheduleId?: string;
   scheduleRunId?: string;
+  /** docs/350-issue-event-triggers — the rule that started this session; kept after the rule is deleted. */
+  issueRuleId?: string;
   /**
    * The zone the run's title names its time in, copied from the run row when the session is
    * linked to it, so the banner keeps it after the schedule and its run rows are deleted.

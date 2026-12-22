@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import Database from "better-sqlite3";
 import type BetterSqlite3 from "better-sqlite3";
 
@@ -1339,6 +1340,110 @@ const MIGRATIONS: Migration[] = [
   (db) => {
     addSessionColumnIfMissing(db, "issue_claim");
   },
+  // docs/350-issue-event-triggers reqs 29-48 — several rules for a repository, on more than comments,
+  // and the sessions that a rule starts.
+  (db) => {
+    addSessionColumnIfMissing(db, "issue_rule_id");
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS issue_rule_starts (
+        session_id  TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+        rule_id     TEXT NOT NULL,
+        delivery_id TEXT NOT NULL,
+        prompt      TEXT NOT NULL,
+        params      TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS agent_issue_changes (
+        tracker_key TEXT NOT NULL,
+        issue_id    TEXT NOT NULL,
+        change      TEXT NOT NULL,
+        at          TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_agent_issue_changes ON agent_issue_changes(tracker_key, issue_id);
+    `);
+    const columnsOf = (table: string) =>
+      (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
+    if (!columnsOf("issue_tracker_checks").includes("change_cursor")) {
+      db.exec("ALTER TABLE issue_tracker_checks ADD COLUMN change_cursor TEXT");
+    }
+    if (columnsOf("issue_rules").includes("id")) return;
+
+    const rules = db.prepare("SELECT * FROM issue_rules").all() as Record<string, string | number>[];
+    const comments = db.prepare("SELECT * FROM issue_rule_comments").all() as Record<string, string | null>[];
+    const proposals = db.prepare("SELECT card_id, repo_url, base_updated_at, proposal FROM issue_rule_proposals")
+      .all() as { card_id: string; repo_url: string; base_updated_at: string | null; proposal: string }[];
+    db.exec(`
+      DROP TABLE issue_rule_comments;
+      DROP TABLE issue_rules;
+      CREATE TABLE issue_rules (
+        id            TEXT PRIMARY KEY,
+        repo_url      TEXT NOT NULL,
+        name          TEXT NOT NULL,
+        event         TEXT NOT NULL,
+        filters       TEXT NOT NULL,
+        start         TEXT,
+        trackers      TEXT NOT NULL,
+        accounts      TEXT NOT NULL,
+        enabled       INTEGER NOT NULL DEFAULT 1,
+        problem TEXT,
+        created_at    TEXT NOT NULL,
+        updated_at    TEXT NOT NULL
+      );
+      CREATE INDEX idx_issue_rules_repo ON issue_rules(repo_url);
+      CREATE TABLE issue_rule_events (
+        rule_id     TEXT NOT NULL REFERENCES issue_rules(id) ON DELETE CASCADE,
+        tracker_key TEXT NOT NULL,
+        event_id    TEXT NOT NULL,
+        issue_id    TEXT NOT NULL,
+        identifier  TEXT NOT NULL,
+        event       TEXT NOT NULL,
+        author      TEXT NOT NULL,
+        author_id   TEXT NOT NULL,
+        body        TEXT,
+        created_at  TEXT NOT NULL,
+        seen_at     TEXT NOT NULL,
+        state       TEXT NOT NULL,
+        session_id  TEXT,
+        handled_at  TEXT,
+        PRIMARY KEY (rule_id, tracker_key, event_id)
+      );
+      CREATE INDEX idx_issue_rule_events_state ON issue_rule_events(state, tracker_key);
+    `);
+    if (!columnsOf("issue_rule_proposals").includes("rule_id")) {
+      db.exec("ALTER TABLE issue_rule_proposals ADD COLUMN rule_id TEXT");
+    }
+
+    const commentRule = { name: "Comments", event: { kind: "comment" }, filters: { labels: [], statuses: [] } };
+    const ids = new Map<string, string>();
+    for (const rule of rules) {
+      const id = randomUUID();
+      ids.set(rule.repo_url as string, id);
+      db.prepare(
+        `INSERT INTO issue_rules (id, repo_url, name, event, filters, trackers, accounts, enabled, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        id, rule.repo_url, commentRule.name, JSON.stringify(commentRule.event), JSON.stringify(commentRule.filters),
+        rule.trackers, rule.accounts, rule.enabled, rule.created_at, rule.updated_at,
+      );
+    }
+    const addEvent = db.prepare(
+      `INSERT INTO issue_rule_events (rule_id, tracker_key, event_id, issue_id, identifier, event, author, author_id, body,
+         created_at, seen_at, state, session_id, handled_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    for (const c of comments) {
+      addEvent.run(
+        ids.get(c.repo_url!), c.tracker_key, c.comment_id, c.issue_id, c.identifier, JSON.stringify(commentRule.event),
+        c.author, c.author_id, c.body, c.created_at, c.seen_at, c.state, c.session_id, c.handled_at,
+      );
+    }
+    for (const p of proposals) {
+      db.prepare("UPDATE issue_rule_proposals SET proposal = ?, rule_id = ? WHERE card_id = ?").run(
+        JSON.stringify({ ...commentRule, ...(JSON.parse(p.proposal) as object) }),
+        p.base_updated_at ? (ids.get(p.repo_url) ?? null) : null,
+        p.card_id,
+      );
+    }
+  },
 ];
 
 /** Guard tests that rewind user_version and replay later migrations. */
@@ -1378,6 +1483,8 @@ export const AT_API_RATES_MIGRATION = 114;
 export const ISSUE_RULES_MIGRATION = 123;
 
 export const OLD_QUESTIONS_MIGRATION = 124;
+
+export const ISSUE_RULE_EVENTS_MIGRATION = 126;
 
 export class DatabaseManager {
   readonly db: DatabaseInstance;
@@ -1431,6 +1538,7 @@ export class DatabaseManager {
       this.db.prepare("DELETE FROM issue_rule_proposals").run();
       this.db.prepare("DELETE FROM issue_tracker_checks").run();
       this.db.prepare("DELETE FROM agent_issue_comments").run();
+      this.db.prepare("DELETE FROM agent_issue_changes").run();
     })();
   }
 

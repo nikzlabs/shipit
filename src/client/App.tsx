@@ -127,6 +127,7 @@ const DiffPanel = lazy(() => {
 });
 import { PrLifecycleCard } from "./components/PrLifecycleCard.js";
 import { SandboxBanner } from "./components/SandboxBanner.js";
+import { IssueRuleBanner } from "./components/IssueRuleBanner.js";
 import { ScheduledRunBanner, useAnyListSessionRow } from "./components/ScheduledRunBanner.js";
 import { NewSessionRepoBar } from "./components/NewSessionRepoBar.js";
 import { PrDetailPanel } from "./components/PrDetailPanel.js";
@@ -1610,6 +1611,7 @@ export default function App() {
         ) : (
           <>
             {bannerSession?.scheduleId && <ScheduledRunBanner session={bannerSession} />}
+            {bannerSession?.issueRuleId && <IssueRuleBanner session={bannerSession} />}
             <PrLifecycleCard
               sessionId={wsSessionId}
               onOpenDetails={() => {

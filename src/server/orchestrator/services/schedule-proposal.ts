@@ -101,7 +101,7 @@ function refuse(message: string): never {
 
 const same = (a: unknown, b: unknown) => isDeepStrictEqual(a, b);
 
-function paramNames(deps: ScheduleSpecDeps): StartParamNames {
+export function paramNames(deps: ScheduleSpecDeps): StartParamNames {
   return { sshHostLabel: (id) => deps.credentialStore.listSshHosts().find((host) => host.id === id)?.label };
 }
 
@@ -114,7 +114,7 @@ function describeParam(key: keyof SessionStartParams, value: unknown, names: Sta
 const stateOf = (enabled: boolean) => (enabled ? "Active" : "Paused");
 
 /** Null means "not set": the key is dropped, on a new schedule as on a change. */
-function withParams(base: SessionStartParams, given: Record<string, unknown> | undefined): Record<string, unknown> {
+export function withParams(base: SessionStartParams, given: Record<string, unknown> | undefined): Record<string, unknown> {
   const unknown = Object.keys(given ?? {}).find((key) => !(PARAM_KEYS as string[]).includes(key));
   if (unknown !== undefined) refuse(`Unknown session-start parameter "${unknown}".`);
   return Object.fromEntries(Object.entries({ ...base, ...given }).filter(([, value]) => value !== null));
@@ -142,7 +142,7 @@ function targetValues(before: SessionStartTarget | undefined, after: SessionStar
   return values;
 }
 
-function paramValues(
+export function paramValues(
   before: SessionStartParams | undefined,
   after: SessionStartParams,
   names: StartParamNames,
@@ -197,7 +197,7 @@ function currentSelection(harness: AgentId, session: SessionInfo): Selection {
  * and reasoning for every key the YAML leaves out (`null` counts as given). What would not run
  * together with the YAML's own values is left out rather than refused.
  */
-function inheritedSelection(session: SessionInfo, given: Record<string, unknown> = {}): SessionStartParams {
+export function inheritedSelection(session: SessionInfo, given: Record<string, unknown> = {}): SessionStartParams {
   const harness = session.agentId;
   const named = (key: keyof SessionStartParams) => key in given;
   // A role replaces the whole selection; another harness has its own models and levels.

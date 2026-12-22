@@ -7,9 +7,7 @@ import {
   deleteIssueRule,
   listIssueRules,
   proposeIssueRule,
-  readIssueRuleInput,
   setIssueRulePaused,
-  viewIssueRule,
   type IssueRuleDeps,
 } from "./services/issue-rules.js";
 import {
@@ -27,7 +25,7 @@ export interface IssueRuleRouteDeps extends IssueRuleDeps, Omit<IssueSessionDeps
 }
 
 /**
- * docs/350-issue-event-triggers. An agent attaches and detaches its own session, reads the rule and
+ * docs/350-issue-event-triggers. An agent attaches and detaches its own session, reads the rules and
  * posts a proposal. Every other route has no `containerAccessible`, so no agent can confirm its own
  * proposal, or pause, resume or delete a rule.
  */
@@ -91,17 +89,23 @@ export function registerIssueRuleRoutes(app: FastifyInstance, deps: IssueRuleRou
     (request, reply) => answer(reply, "read the issue rule", () => {
       const session = deps.sessionManager.get(request.params.id);
       if (!session) throw new ServiceError(404, "Session not found");
-      const rule = session.remoteUrl ? deps.rules.get(session.remoteUrl) : null;
-      return { rule: rule ? viewIssueRule(deps, rule) : null, attached: deps.links.listForSession(session.id) };
+      return {
+        rules: session.remoteUrl ? listIssueRules(deps, session.remoteUrl) : [],
+        attached: deps.links.listForSession(session.id),
+      };
     }),
   );
 
   app.post<{ Params: { id: string }; Body: unknown }>(
     "/api/sessions/:id/issue/rule/propose",
     { config: { containerAccessible: true } },
-    (request, reply) => answer(reply, "propose the issue rule", async () => ({
-      card: await proposeIssueRule(deps, request.params.id, readIssueRuleInput(request.body)),
-    })),
+    (request, reply) => answer(reply, "propose the issue rule", async () => {
+      const { id, text } = (request.body ?? {}) as Record<string, unknown>;
+      if (typeof text !== "string") {
+        throw new ServiceError(400, "The rule comes as YAML now, and this container is older than that. Run `shipit session restart`, then propose it again.");
+      }
+      return { card: await proposeIssueRule(deps, request.params.id, { text, ...(typeof id === "string" ? { id } : {}) }) };
+    }),
   );
 
   app.post<{ Params: { id: string; cardId: string } }>(
