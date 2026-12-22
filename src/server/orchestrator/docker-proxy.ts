@@ -74,7 +74,6 @@ export {
   sanitizeBuildRequest,
   sanitizeContainerCreate,
   sanitizeExecCreate,
-  sanitizeImageCreate,
   pinMountPaths,
   verifyContainerMountPaths,
 } from "./docker-proxy-sanitize.js";

@@ -126,11 +126,16 @@ export async function verifyContainerMountPaths(
   return { hasHostBind: pinned.hasHostBind };
 }
 
-// Go's FormValue lets form body values override the checked query.
-function formBodyType(contentType: string | undefined): string | undefined {
-  const mediaType = contentType?.split(";", 1)[0].trim().toLowerCase();
+/**
+ * Go's FormValue lets form body values override the checked query. Go also trims and lowercases
+ * Unicode that Node hands us as single bytes, so only an ASCII type reads the same on both sides.
+ */
+function contentTypeRefusal(contentType: string | undefined, instead: string): string | undefined {
+  if (contentType === undefined) return undefined;
+  if (/[^\t\x20-\x7e]/.test(contentType)) return "A Content-Type with non-ASCII characters is not allowed";
+  const mediaType = contentType.split(";", 1)[0].trim().toLowerCase();
   return mediaType === "application/x-www-form-urlencoded" || mediaType === "multipart/form-data"
-    ? mediaType
+    ? `Content-Type "${mediaType}" is not allowed ${instead}`
     : undefined;
 }
 
@@ -151,8 +156,8 @@ function reservedImageRefusal(refs: string[]): string | undefined {
 
 /** A pull or an import: both move the tag they name. */
 export function sanitizeImageCreate(url: string, contentType: string | undefined): { error?: string; url: string } {
-  const form = formBodyType(contentType);
-  if (form) return { error: `Content-Type "${form}" is not allowed here (send the parameters in the URL)`, url };
+  const refusal = contentTypeRefusal(contentType, "here (send the parameters in the URL)");
+  if (refusal) return { error: refusal, url };
   const { query, url: checkedUrl } = readQuery(url);
   const error = reservedImageRefusal([...query.getAll("fromImage"), ...query.getAll("repo")]);
   return { ...(error ? { error } : {}), url: checkedUrl };
@@ -165,10 +170,8 @@ export async function sanitizeBuildRequest(
   session: SessionInfo,
   socketPath: string,
 ): Promise<{ error?: string; url: string }> {
-  const form = formBodyType(contentType);
-  if (form) {
-    return { error: `Content-Type "${form}" is not allowed for a build (send the context as a tar)`, url };
-  }
+  const refusal = contentTypeRefusal(contentType, "for a build (send the context as a tar)");
+  if (refusal) return { error: refusal, url };
 
   const { query, url: checkedUrl } = readQuery(url);
   const reserved = reservedImageRefusal(query.getAll("t"));

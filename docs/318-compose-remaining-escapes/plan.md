@@ -364,9 +364,9 @@ do:
   the egress sidecar (`SESSION_EGRESS_SIDECAR_IMAGE`) — and for the
   orchestrator's own image, which a restart without a rebuild
   (`deployment/vps/restart.sh`) starts by name with the Docker socket. Compose
-  names that image itself, so the orchestrator reads the name from its own
-  container at startup (`reserveOrchestratorImage`). `reserved-images.ts` holds
-  the list, and `validateReservedImageUse` refuses all five repositories, with
+  names that image itself, and two deployments can share a Docker daemon, so the
+  names of every shipped deployment are reserved. `reserved-images.ts` holds the
+  list, and `validateReservedImageUse` refuses all of these repositories, with
   any tag. The Docker proxy of a session with Docker access refuses the same
   names in every request that can move a tag: `t` of a build, and `repo` and
   `fromImage` of `/images/create` (`docker-proxy-sanitize.ts`). It refuses a

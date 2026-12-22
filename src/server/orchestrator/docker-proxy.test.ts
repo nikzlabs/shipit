@@ -1471,10 +1471,9 @@ describe("Docker API proxy", () => {
 
       beforeEach(() => {
         vi.stubEnv("SESSION_WORKER_IMAGE", "shipit-session-worker:prod");
-        vi.stubEnv("SESSION_WORKER_DOCKER_IMAGE", "shipit-session-worker:docker");
+        vi.stubEnv("SESSION_WORKER_DOCKER_IMAGE", "shipit-docker-worker:prod");
         vi.stubEnv("SESSION_EGRESS_SIDECAR_IMAGE", "shipit-egress-sidecar:prod");
         vi.stubEnv("SESSION_COMPOSE_HELPER_IMAGE", "shipit-compose-helper:prod");
-        vi.stubEnv("SHIPIT_ORCHESTRATOR_IMAGE", "shipit-shipit");
         forwarded = [];
         daemon.onServe = (_method, url) => { forwarded.push(url); };
       });
@@ -1483,7 +1482,7 @@ describe("Docker API proxy", () => {
 
       it.each([
         "/build?t=shipit-session-worker:prod",
-        "/build?t=shipit-session-worker:docker",
+        "/build?t=shipit-docker-worker:prod",
         "/build?t=shipit-egress-sidecar:prod",
         "/build?t=shipit-compose-helper:prod",
         "/build?t=shipit-shipit",
@@ -1511,15 +1510,20 @@ describe("Docker API proxy", () => {
         expect(forwarded).toEqual([]);
       });
 
-      it.each(["application/x-www-form-urlencoded", "multipart/form-data; boundary=xyz"])(
-        "refuses an import whose %s body could override the checked repository", async (type) => {
-          const res = await makeRequest(
-            proxyUrl, "POST", "/v1.41/images/create?fromSrc=-&repo=app", undefined, undefined, { "content-type": type },
-          );
-          expect(res.status).toBe(403);
-          expect(forwarded).toEqual([]);
-        },
-      );
+      it.each([
+        "application/x-www-form-urlencoded",
+        "multipart/form-data; boundary=xyz",
+        // The bytes of U+0085, which Go trims off and JavaScript does not.
+        "\u00c2\u0085application/x-www-form-urlencoded",
+        // The bytes of U+0130, which Go lowercases to "i".
+        "appl\u00c4\u00b0cation/x-www-form-urlencoded",
+      ])("refuses %j, whose body could override the checked query", async (type) => {
+        for (const path of ["/v1.41/images/create?fromSrc=-&repo=app", "/v1.41/build?t=app"]) {
+          const res = await makeRequest(proxyUrl, "POST", path, undefined, undefined, { "content-type": type });
+          expect(res.status, path).toBe(403);
+        }
+        expect(forwarded).toEqual([]);
+      });
 
       it.each([
         ["/images/load", "loads an archive that carries its own names"],

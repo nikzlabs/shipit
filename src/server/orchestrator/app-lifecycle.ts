@@ -21,7 +21,6 @@ import type { SessionRunnerFactory, SessionRunnerRegistry } from "./session-runn
 import { cleanupOrphanComposeResources } from "./container-discovery.js";
 import { warnIfAddressPoolIsSmall } from "./docker-address-pool.js";
 import { COMPOSE_HELPER_IMAGE_ENV, pinComposeHelperImage } from "./compose-helper.js";
-import { reserveOrchestratorImage } from "./reserved-images.js";
 import { preservePartialTurnOnWorkerLoss } from "./startup-tasks.js";
 import { workerGet } from "./worker-http.js";
 import { schedulingHealth, type SchedulingHealth } from "./scheduling-health.js";
@@ -187,7 +186,6 @@ export async function setupContainerManager(
     const dockerAvailable = await containerManager.isAvailable();
     if (dockerAvailable) {
       await containerManager.ensureNetwork();
-      await reserveOrchestratorImage(containerManager.getDockerClient());
       // docs/319: decide once whether session containers get the local block,
       // and refuse a non-loopback binding where they cannot.
       await initLocalBlock(containerManager.getDockerClient());

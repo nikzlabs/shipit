@@ -1,29 +1,28 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type Docker from "dockerode";
+import fs from "node:fs";
+import { describe, expect, it } from "vitest";
+import { parse as parseYaml } from "yaml";
 
-import { ORCHESTRATOR_IMAGE_ENV, reserveOrchestratorImage, shipitImages } from "./reserved-images.js";
+import { findReservedImage, shipitImages } from "./reserved-images.js";
 
-function dockerWhoseContainerRuns(image: string): Pick<Docker, "getContainer"> {
-  return { getContainer: () => ({ inspect: async () => ({ Config: { Image: image } }) }) } as unknown as Docker;
-}
+const REPO_ROOT = new URL("../../../", import.meta.url);
 
-describe("reserveOrchestratorImage", () => {
-  beforeEach(() => { vi.stubEnv(ORCHESTRATOR_IMAGE_ENV, undefined); });
-  afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
+describe("shipitImages", () => {
+  it.each(["deployment/vps/docker-compose.yml", "docker/local/prod/compose.yml", "docker/local/dev/compose.yml"])(
+    "reserves every image %s builds, the orchestrator's included", (file) => {
+      const stack = parseYaml(fs.readFileSync(new URL(file, REPO_ROOT), "utf-8")) as {
+        name: string;
+        services: Record<string, { image?: string; build?: unknown; environment?: string[] }>;
+      };
+      const settings = (stack.services.shipit.environment ?? []).map((entry) => entry.split("=", 2));
+      const reserved = shipitImages(Object.fromEntries(settings) as NodeJS.ProcessEnv);
 
-  it("reserves the name the orchestrator's own container was started from", async () => {
-    await reserveOrchestratorImage(dockerWhoseContainerRuns("shipit-shipit"), async () => "self");
-    expect(shipitImages()).toContain("shipit-shipit");
-  });
-
-  it("reserves nothing for a container started by image id, which no tag can move", async () => {
-    await reserveOrchestratorImage(dockerWhoseContainerRuns("sha256:abc"), async () => "self");
-    expect(process.env[ORCHESTRATOR_IMAGE_ENV]).toBeUndefined();
-  });
-
-  it("says so, and does not stop the startup, when it cannot read its own container", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    await reserveOrchestratorImage(dockerWhoseContainerRuns("shipit-shipit"), async () => { throw new Error("no file"); });
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("own image name"), "no file");
-  });
+      const built = Object.entries(stack.services).filter(([, svc]) => svc.build);
+      expect(built.map(([name]) => name)).toContain("shipit");
+      for (const [name, svc] of built) {
+        // Compose's own name for an image that the file does not name.
+        const image = svc.image ?? `${stack.name}-${name}`;
+        expect(findReservedImage([image], reserved), image).toBe(image);
+      }
+    },
+  );
 });
