@@ -246,7 +246,10 @@ failed write is in neither map once it settles, so a later retry writes. The two
 requests share the error because the tracker can have accepted a write that
 reported a failure, and an automatic second attempt could then post twice. An edit
 of relations or links is never reused after it finishes, but it is shared while it
-runs, so its key includes the relations and links. Regression coverage:
+runs, so its key includes the relations and links. The join happens before the
+session's runner is looked up, because after an orchestrator restart that lookup
+can take seconds and two requests could otherwise miss each other. Regression
+coverage:
 `integration_tests/agent-issue-write-idempotency.test.ts`.
 
 ### Brokering path (same shape as docs/175 reads)

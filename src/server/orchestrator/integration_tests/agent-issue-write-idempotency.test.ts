@@ -43,6 +43,7 @@ describe("Integration: issue write idempotency (planning#114)", () => {
   let postedBodies: (string | undefined)[];
   let trackerHold: Promise<void> | undefined;
   let failNextCommentPost: boolean;
+  let admittedWrites: number;
 
   beforeEach(async () => {
     dbManager = createTestDatabaseManager();
@@ -58,6 +59,7 @@ describe("Integration: issue write idempotency (planning#114)", () => {
     postedBodies = [];
     trackerHold = undefined;
     failNextCommentPost = false;
+    admittedWrites = 0;
 
     const trackerFetch = vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
       if (/\/issues\/\d+\/comments$/.test(url) && init?.method === "POST") {
@@ -136,6 +138,9 @@ describe("Integration: issue write idempotency (planning#114)", () => {
       trackerFetchImpl: trackerFetch as unknown as typeof fetch,
     });
 
+    app.addHook("preHandler", async (request) => {
+      if (request.url.includes("/issue/")) admittedWrites += 1;
+    });
     const address = await app.listen({ port: 0, host: "127.0.0.1" });
     port = Number(/:(\d+)$/.exec(address)?.[1] ?? 0);
 
@@ -210,12 +215,13 @@ describe("Integration: issue write idempotency (planning#114)", () => {
     client.close();
   });
 
-  /** Sends both requests while the tracker holds its answer, so that the second arrives during the first. */
   async function sendOverlapping<T>(first: () => Promise<T>, second: () => Promise<T>): Promise<T[]> {
     let release = () => {};
     trackerHold = new Promise((resolve) => { release = resolve; });
+    const admittedBefore = admittedWrites;
     const both = Promise.all([first(), second()]);
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await vi.waitFor(() => expect(admittedWrites).toBe(admittedBefore + 2));
+    await new Promise((resolve) => setImmediate(resolve));
     release();
     return both;
   }
@@ -247,15 +253,54 @@ describe("Integration: issue write idempotency (planning#114)", () => {
     failNextCommentPost = true;
     const [first, second] = await sendOverlapping(postComment, postComment);
 
-    expect(first.statusCode).toBeGreaterThanOrEqual(400);
-    expect(second.statusCode).toBe(first.statusCode);
-    expect(second.json()).toEqual(first.json());
+    for (const res of [first, second]) {
+      expect(res.statusCode).toBe(502);
+      expect((res.json() as { error: string }).error).toContain("tracker is down");
+    }
     expect(commentPostCount).toBe(1);
     expect(await writeCardsInHistory()).toHaveLength(0);
 
     expect((await postComment()).statusCode).toBe(200);
     expect(commentPostCount).toBe(2);
     expect(await writeCardsInHistory()).toHaveLength(1);
+    client.close();
+  });
+
+  it("an identical write shares the first one while the session is still being looked up", async () => {
+    const client = await TestClient.connect(port, sessionId);
+    await client.receive();
+    let finishSecondLookup = () => {};
+    const secondLookup = new Promise<boolean>((resolve) => { finishSecondLookup = () => resolve(false); });
+    const lookUp = vi.fn(() => secondLookup).mockResolvedValueOnce(false);
+    const runner = app.runnerRegistry.get(sessionId)!;
+    Object.defineProperty(runner, "waitingForWorkerStatus", { value: true, configurable: true });
+    Object.defineProperty(runner, "resumeInFlightTurn", { value: lookUp, configurable: true });
+
+    failNextCommentPost = true;
+    const [first, second] = await sendOverlapping(async () => {
+      const failed = await postComment();
+      finishSecondLookup();
+      return failed;
+    }, postComment);
+
+    expect([first.statusCode, second.statusCode]).toEqual([502, 502]);
+    expect(commentPostCount).toBe(1);
+    client.close();
+  });
+
+  it("unassigning and assigning a user named null are different writes", async () => {
+    const client = await TestClient.connect(port, sessionId);
+    await client.receive();
+    const assign = (assignee: string | null) =>
+      app.inject({
+        method: "POST",
+        url: `/api/sessions/${sessionId}/issue/assign`,
+        payload: { tracker: "github", id: "42", assignee },
+      });
+
+    expect((await assign(null)).statusCode).toBe(200);
+    expect((await assign("null")).statusCode).toBe(200);
+    expect(await writeCardsInHistory()).toHaveLength(2);
     client.close();
   });
 
