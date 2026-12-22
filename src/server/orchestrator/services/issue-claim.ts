@@ -121,6 +121,7 @@ export async function giveBackIssue(
   credentialStore: CredentialStore,
   claim: SessionIssueClaim,
   comment: string,
+  onCommented: (commentId: string) => void,
   fetchImpl?: FetchImpl,
   github?: GitHubTrackerContext,
   stillWanted: () => boolean = () => true,
@@ -148,10 +149,11 @@ export async function giveBackIssue(
     }
   }
   try {
-    await tracker.addComment(
+    const { id } = await tracker.addComment(
       claim.issueId,
       withAgentCommentPrefix(credentialStore.getAgentCommentPrefix(), comment),
     );
+    onCommented(id);
   } catch (err) {
     parts.push(`The comment on it failed: ${getErrorMessage(err)}`);
   }

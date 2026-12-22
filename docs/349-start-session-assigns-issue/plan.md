@@ -71,6 +71,14 @@ and nobody else is assigned, then comments. If the removal fails, nothing change
 stays open with the reason. A later failure is part of the message. All this runs before
 the archive, so the notice still lands in the session's transcript.
 
+"Assign" is the tracker's assignee; "attach" is the link of docs/350-issue-event-triggers.
+The two do not depend on each other: archiving releases the link in
+`SessionManager.archive`, whatever the answer about the assignment was. A session that is
+only attached to the issue does not suppress the offer, because a session that
+coordinates others can be attached to issues that it does not work on. The start and the
+give-back record their comments with `noteAgentComment`, so that they wake no session;
+`IssueLifecycleDeps.issueTriggers` is not optional, so that no caller can leave it out.
+
 Not covered: removing a repository archives its sessions without the question, and a
 GitHub issue that was closed as not planned comes back closed as completed.
 

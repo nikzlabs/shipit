@@ -31,7 +31,8 @@ export interface IssueLifecycleDeps {
   sessionManager: SessionManager;
   chatHistoryManager: ChatHistoryManager;
   runnerRegistry: SessionRunnerRegistry;
-  issueTriggers?: IssueTriggers | undefined;
+  /** Not optional: without it, ShipIt's own comment can wake a session (docs/350-issue-event-triggers req 7). */
+  issueTriggers: IssueTriggers | undefined;
 }
 
 export interface MergedPrInfo {
@@ -356,12 +357,14 @@ async function giveBack(deps: IssueLifecycleDeps, sessionId: string): Promise<{ 
   if (!claim) throw new ServiceError(404, "This session has no issue to give back");
   // Older sessions' claims end too; one that a session makes while this runs is new and stays.
   const ending = deps.sessionManager.listIssueClaims().filter((c) => isSameIssue(c.claim, claim));
+  const github = githubContext(deps, sessionId);
   const message = await giveBackIssue(
     deps.credentialStore,
     claim,
     `The ShipIt session${describeSessionPlace(deps, sessionId)} stopped before the work was done.`,
+    (commentId) => noteAgentComment(deps.issueTriggers, claim.tracker, { kind: "comment", commentId }, github),
     deps.trackerFetchImpl,
-    githubContext(deps, sessionId),
+    github,
     () => !isArchived(deps, sessionId),
   );
   for (const c of ending) deps.sessionManager.setIssueClaim(c.sessionId, null);

@@ -87,6 +87,7 @@ function makeHarness(initialState: "open" | "closed" = "open", archived = false,
     runnerRegistry: {
       get: () => ({ emitMessage: (m: WsServerMessage) => emitted.push(m) }),
     } as unknown as SessionRunnerRegistry,
+    issueTriggers: undefined,
   };
   return { deps, calls, appended, emitted };
 }

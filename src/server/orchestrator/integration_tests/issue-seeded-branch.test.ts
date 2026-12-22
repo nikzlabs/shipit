@@ -210,6 +210,45 @@ describe("Integration: issue-seeded session branch + started (planning#322)", ()
     client.close();
   });
 
+  // docs/350-issue-event-triggers req 7: without a prefix, the record is the only sign that ShipIt wrote them.
+  it("records its own comments, so that they wake no session", async () => {
+    credentialStore.setDeclaredSetting("integrations.agentCommentPrefix", "");
+    const recorded = () =>
+      (dbManager.db.prepare("SELECT tracker_key, comment_id FROM agent_issue_comments ORDER BY comment_id").all() as
+        { tracker_key: string; comment_id: string }[]).map((r) => `${r.tracker_key} ${r.comment_id}`);
+    const client = await TestClient.connect(port, sessionId);
+    await client.receive();
+    client.send({ type: "send_message", text: seededPrompt, sessionId, issueRef: ISSUE_REF });
+    await waitFor(() => recorded().length > 0, "start comment record");
+    expect(comments[0]).toMatch(/^Started a ShipIt session/);
+
+    await app.inject({ method: "POST", url: `/api/sessions/${sessionId}/give-back-issue` });
+    expect(comments[1]).toMatch(/^The ShipIt session/);
+    expect(recorded()).toEqual(["github:octocat/hello-world 1", "github:octocat/hello-world 2"]);
+    client.close();
+  });
+
+  it("gives the issue back after its attachment moved, and leaves that attachment alone", async () => {
+    const attached = () =>
+      (dbManager.db.prepare("SELECT session_id FROM issue_sessions").all() as { session_id: string }[])
+        .map((r) => r.session_id);
+    const client = await TestClient.connect(port, sessionId);
+    await client.receive();
+    client.send({ type: "send_message", text: seededPrompt, sessionId, issueRef: ISSUE_REF });
+    await waitFor(() => comments.length > 0, "session comment");
+    expect(attached()).toEqual([sessionId]);
+
+    const other = (await createTestSession(sessionManager, tmpDir)).sessionId;
+    dbManager.db.prepare("UPDATE issue_sessions SET session_id = ?").run(other);
+    await app.inject({ method: "POST", url: `/api/sessions/${sessionId}/give-back-issue` });
+    expect(assignees).toEqual([]);
+    sessionManager.archive(sessionId);
+    expect(attached()).toEqual([other]);
+    sessionManager.archive(other);
+    expect(attached()).toEqual([]);
+    client.close();
+  });
+
   it("names the other assignee before a start, unless the setting is off", async () => {
     assignees = ["ana"];
     const url = `/api/issue/other-assignees?tracker=github&id=42&sessionId=${sessionId}`;

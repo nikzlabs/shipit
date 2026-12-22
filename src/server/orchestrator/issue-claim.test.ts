@@ -160,6 +160,7 @@ describe("an issue taken by a session (docs/349-start-session-assigns-issue)", (
       sessionManager: sessions,
       chatHistoryManager: history,
       runnerRegistry: { get: () => undefined } as unknown as SessionRunnerRegistry,
+      issueTriggers: undefined,
     };
     addSession("s1");
   });

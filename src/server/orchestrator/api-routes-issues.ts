@@ -308,6 +308,7 @@ export async function registerIssueRoutes(
     sessionManager,
     chatHistoryManager: deps.chatHistoryManager,
     runnerRegistry: deps.runnerRegistry,
+    issueTriggers: deps.issueTriggers,
   };
 
   app.get<{ Params: { id: string } }>("/api/sessions/:id/issue-claims", async (request, reply) => {

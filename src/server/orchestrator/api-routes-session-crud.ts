@@ -585,6 +585,7 @@ export async function registerSessionCrudRoutes(
             sessionManager,
             chatHistoryManager: deps.chatHistoryManager,
             runnerRegistry: deps.runnerRegistry,
+            issueTriggers: deps.issueTriggers,
           };
           if (deps.issueTriggers) attachSeededIssue(deps.issueTriggers.links, result.sessionId, issueRef);
           void markIssueStartedFromSeed(lifecycleDeps, result.sessionId, issueRef).catch(
