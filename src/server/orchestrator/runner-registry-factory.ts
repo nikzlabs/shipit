@@ -44,7 +44,7 @@ import {
   type ComposeHelperConfig,
   type ServiceSetupDeps,
 } from "./service-manager-setup.js";
-import { emitNoticeInTurn, markTurnRowsFinalized } from "./chat-card-persistence.js";
+import { emitNoticeInTurn, finalizeCutOffTurnRows, markTurnRowsFinalized } from "./chat-card-persistence.js";
 import { clearActivationState } from "./services/plugin-activation.js";
 import { buildAgentRunParams } from "./session-agent-run-params.js";
 import { applyModelRetirement } from "./model-retirement.js";
@@ -299,6 +299,22 @@ export function createRunnerRegistry(
           markTurnRowsFinalized(runner);
         } catch (err) {
           console.error(`[permission] denying abandoned cards for ${runner.sessionId} failed:`, err);
+        }
+      });
+      runner.on("disposing", () => {
+        try {
+          if (chatHistoryManager.hasInheritedInProgress(runner.sessionId)) {
+            // The runner may have replayed only a part of the turn that an earlier process saved.
+            chatHistoryManager.finalizeInProgress(runner.sessionId);
+            markTurnRowsFinalized(runner);
+          } else {
+            finalizeCutOffTurnRows(chatHistoryManager, runner, runner.sessionId);
+            // Saved above; a late error would queue the unread ones and save them again.
+            runner.steeredMessages = runner.steeredMessages.filter((s) => s.delivered);
+          }
+          denyAbandonedPermissionCards(runner, runner.sessionId, { chatHistoryManager, sseBroadcast });
+        } catch (err) {
+          console.error(`[runner] keeping ${runner.sessionId}'s cut-off turn failed:`, err);
         }
       });
       wireResetEligibleOnFileChange(

@@ -347,6 +347,8 @@ export async function handleRewindAtGap(ctx: RewindCtx, msg: WsRewindAtGap): Pro
       );
       const truncatedMessages = withoutAgentMessageIds(allMessages.slice(0, gapPosition));
       ctx.chatHistoryManager.saveMessages(result.session.id, truncatedMessages);
+      // A turn that runs in the parent is not one of the fork's, whose own first turn would delete its rows.
+      ctx.chatHistoryManager.finalizeInProgress(result.session.id);
       await copyUploadsForFork(truncatedMessages, path.join(path.dirname(sessionDir), "uploads"), path.join(ctx.sessionsRoot, result.session.id, "uploads"));
       const replay = buildConversationReplay(truncatedMessages, replayOptsFor(path.join(ctx.sessionsRoot, result.session.id), containerized));
       if (replay) ctx.sessionManager.setConversationReplay(result.session.id, replay);

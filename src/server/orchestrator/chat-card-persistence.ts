@@ -124,6 +124,20 @@ export function finalizeTurnRows(
   if (runner) markTurnRowsFinalized(runner);
 }
 
+/** For a turn that ends with its runner. The next turn's `replaceInProgress` deletes rows still in progress. */
+export function finalizeCutOffTurnRows(
+  chatHistoryManager: Parameters<typeof finalizeTurnRows>[0],
+  runner: TurnRows & { running: boolean },
+  sessionId: string,
+): void {
+  // Idle accumulators may duplicate a completed turn.
+  if (runner.running) persistTurnInProgress(chatHistoryManager, runner, sessionId);
+  // A reattached idle runner may still have in-progress rows left in the database.
+  chatHistoryManager.finalizeInProgress(sessionId);
+  // A late event from the ended agent must not rebuild these rows (planning#645).
+  markTurnRowsFinalized(runner);
+}
+
 export function persistTurnInProgress(
   chatHistoryManager: Pick<InProgressPersister, "replaceInProgress">,
   runner: TurnRowsLatch & {

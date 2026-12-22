@@ -1,8 +1,14 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { assertSessionCanDispatch, createRunnerRegistry } from "./runner-registry-factory.js";
 import { ContainerSessionRunner, PLACEHOLDER_WORKER_URL } from "./container-session-runner.js";
 import { SessionRunner } from "./session-runner.js";
 import { createDepCacheDirHelper } from "./session-dir-factory.js";
+import { ChatHistoryManager } from "./chat-history.js";
+import { emitChatCard } from "./chat-card-persistence.js";
+import { SessionManager } from "./sessions.js";
+import { requeueUndeliveredSteers } from "./ws-handlers/agent-message-builder.js";
+import { createTestDatabaseManager } from "./integration_tests/test-helpers.js";
+import type { DatabaseManager } from "../shared/database.js";
 
 describe("assertSessionCanDispatch", () => {
   it.each(["ops", "sandbox"] as const)(
@@ -224,7 +230,9 @@ describe("createRunnerRegistry — a runner with a new container keeps the old t
       createGitManager: (() => ({})) as never,
       githubAuthManager: { authenticated: false } as never,
       agentFactory: undefined,
-      chatHistoryManager: { finalizeInheritedInProgress } as never,
+      chatHistoryManager: {
+        finalizeInheritedInProgress, hasInheritedInProgress: () => false, finalizeInProgress: () => {},
+      } as never,
       autoPushScheduler: {
         schedule: () => {}, cancel: () => {}, cancelAll: () => {}, pending: () => false,
       },
@@ -323,5 +331,131 @@ describe("createRunnerRegistry — a turn abandoned by its worker denies its per
     expect(() => runner.emit("turn_abandoned")).not.toThrow();
     logged.mockRestore();
     runner.dispose({ force: true });
+  });
+});
+
+describe("createRunnerRegistry — a forced disposal keeps the turn it cuts off", () => {
+  let db: DatabaseManager;
+  let history: ChatHistoryManager;
+
+  beforeEach(() => {
+    db = createTestDatabaseManager();
+    new SessionManager(db).track("s1", "Session", "/tmp/s1");
+    history = new ChatHistoryManager(db);
+    history.append("s1", { role: "user", text: "question" });
+  });
+  afterEach(() => { db.close(); });
+
+  function containerRunner() {
+    const registry = createRunnerRegistry({
+      effectiveRunnerFactory: (o) => new ContainerSessionRunner({
+        sessionId: o.sessionId, sessionDir: o.sessionDir, defaultAgentId: o.defaultAgentId, workerUrl: "http://127.0.0.1:1",
+      }),
+      sessionManager: { get: () => undefined, getPrStatus: () => undefined } as never,
+      repoStore: { isTrusted: () => true } as never,
+      createGitManager: (() => ({})) as never,
+      githubAuthManager: { authenticated: false } as never,
+      agentFactory: undefined,
+      chatHistoryManager: history,
+      autoPushScheduler: {
+        schedule: () => {}, cancel: () => {}, cancelAll: () => {}, pending: () => false,
+      },
+      sseBroadcast: () => {},
+      enforceIdleContainerLimit: () => {},
+      getDepCacheDir: () => "",
+      serviceManagers: new Map(),
+      composeStopPromises: new Map(),
+      composeWarnings: new Map(),
+      composeNotConfigured: new Set(),
+      containerManager: null,
+      serviceEnvDir: "/tmp/service-env",
+      runtimeMode: "local",
+      broadcastLog: () => {},
+      usageManager: {} as never,
+    });
+    return registry.getOrCreate("s1", "/tmp/s1", "claude");
+  }
+
+  const rowsAfterNextTurn = () => {
+    history.replaceInProgress("s1", []);
+    return history.load("s1");
+  };
+
+  it("saves the turn's unsaved text and denies its waiting card", () => {
+    const runner = containerRunner();
+    runner.running = true;
+    runner.chatMessageGroups = [{ text: "answer so far", toolUse: [] }];
+    emitChatCard(
+      runner,
+      { type: "permission_resolved", sessionId: "s1", requestId: "perm_1", phase: "denied" },
+      { role: "assistant", text: "", permissionPrompt: { requestId: "perm_1", phase: "pending" } as never },
+      { chatHistoryManager: history, sessionId: "s1" },
+    );
+    runner.awaitingPermissionIds.add("perm_1");
+    runner.chatMessageGroups = [...runner.chatMessageGroups, { text: "last words", toolUse: [] }];
+
+    runner.dispose({ force: true });
+
+    const rows = rowsAfterNextTurn();
+    expect(rows.map((m) => m.text)).toEqual(["question", "answer so far", "", "last words"]);
+    expect(rows[2]!.permissionPrompt?.phase).toBe("denied");
+  });
+
+  // An adopted turn starts with its saved cards; the rest arrives with the replay.
+  it.each([
+    ["nothing", []],
+    ["a tool call without its result", [{ text: "before", toolUse: [{ type: "tool_use", id: "t1", name: "Bash", input: {} }] }]],
+  ])("keeps the rows an earlier process saved when the runner has replayed %s", (_label, replayed) => {
+    const earlier = new ChatHistoryManager(db);
+    earlier.replaceInProgress("s1", [
+      {
+        role: "assistant", text: "before", inProgress: true,
+        toolUse: [{ type: "tool_use", id: "t1", name: "Bash", input: {} }],
+        toolResults: [{ toolUseId: "t1", content: "the result" }],
+      },
+      { role: "user", text: "a steer", inProgress: true },
+    ]);
+    const runner = containerRunner();
+    runner.running = true;
+    runner.chatMessageGroups = replayed as never;
+
+    runner.dispose({ force: true });
+
+    const rows = rowsAfterNextTurn();
+    expect(rows.map((m) => m.text)).toEqual(["question", "before", "a steer"]);
+    expect(rows[1]!.toolResults).toHaveLength(1);
+  });
+
+  it("saves a steer the agent never read once, and leaves none for a late error to queue", () => {
+    const runner = containerRunner();
+    runner.running = true;
+    const steer = { assembledPrompt: "x", afterGroupIndex: 0 };
+    runner.steeredMessages = [{ ...steer, text: "read", delivered: true }, { ...steer, text: "unread" }] as never;
+
+    runner.dispose({ force: true });
+
+    expect(requeueUndeliveredSteers(runner, () => {})).toBe(0);
+    expect(rowsAfterNextTurn().map((m) => m.text)).toEqual(["question", "read", "unread"]);
+    expect(runner.steeredMessages.map((s) => s.text)).toEqual(["read"]);
+  });
+
+  it("does not repeat a finished turn that the idle runner still holds", () => {
+    history.append("s1", { role: "assistant", text: "finished" });
+    const runner = containerRunner();
+    runner.chatMessageGroups = [{ text: "finished", toolUse: [] }];
+
+    runner.dispose({ force: true });
+
+    expect(rowsAfterNextTurn().map((m) => m.text)).toEqual(["question", "finished"]);
+  });
+
+  it("leaves the rows in progress when a restart keeps the agent, so the next process adopts them", () => {
+    history.append("s1", { role: "assistant", text: "still running", inProgress: true });
+    const runner = containerRunner();
+    runner.running = true;
+
+    runner.dispose({ force: true, preserveAgent: true });
+
+    expect(history.hasInProgress("s1")).toBe(true);
   });
 });
