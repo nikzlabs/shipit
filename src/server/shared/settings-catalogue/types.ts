@@ -25,6 +25,7 @@ export type SettingTab =
   | "advanced"
   | "project-deployments"
   | "project-secrets"
+  | "project-preview"
   | "project-appearance";
 
 /**

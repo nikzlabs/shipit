@@ -148,7 +148,19 @@ const HMR_WS_PATCH = `<script>(function(){` +
       `window.addEventListener(t,mark,true)});` +
     `window.addEventListener("blur",function(){g=0});` +
     `window.addEventListener("focus",function(){if(Date.now()-g<500)return;` +
-      `try{window.parent.postMessage({source:"shipit-preview",type:"focus_taken"},"*")}catch(e7){}})` +
+      `try{window.parent.postMessage({source:"shipit-preview",type:"focus_taken"},"*")}catch(e7){}});` +
+    // Say what the page asks for, so ShipIt can ask the user; the call itself runs unchanged.
+    // Read data properties only: running the page's getters here would change what the call sees.
+    `try{var md=window.MediaDevices&&window.MediaDevices.prototype;` +
+      `var tell=function(n,kinds){var o=md[n];if(typeof o!=="function")return;` +
+        `md[n]=function(c){try{var k=kinds(c);if(k.length)window.parent.postMessage(` +
+          `{source:"shipit-preview",type:"media_request",kinds:k},"*")}catch(e8){}` +
+          `return o.apply(this,arguments)}};` +
+      `var has=function(c,n){var d=c&&Object.getOwnPropertyDescriptor(c,n);return !!(d&&d.value)};` +
+      `if(md){tell("getUserMedia",function(c){var k=[];if(has(c,"video"))k.push("camera");` +
+        `if(has(c,"audio"))k.push("microphone");return k});` +
+        `tell("getDisplayMedia",function(){return ["screenCapture"]})}` +
+    `}catch(e9){}` +
   `}` +
   `})()</script>`;
 

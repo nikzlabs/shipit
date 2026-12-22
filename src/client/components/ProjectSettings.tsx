@@ -8,13 +8,14 @@ import { parseRepoLabel } from "../utils/repo-label.js";
 const mobileTabClass = "max-md:w-auto max-md:whitespace-nowrap max-md:rounded-md max-md:px-3 max-md:py-1.5 max-md:text-xs";
 
 /** Every tab this dialog renders, in order. */
-const PROJECT_SETTINGS_TABS = ["secrets", "deployments", "appearance"] as const;
+const PROJECT_SETTINGS_TABS = ["secrets", "deployments", "preview", "appearance"] as const;
 
 type Tab = (typeof PROJECT_SETTINGS_TABS)[number];
 
 const TAB_LABEL: Record<Tab, string> = {
   secrets: "Secrets",
   deployments: "Deployments",
+  preview: "Preview",
   appearance: "Appearance",
 };
 
@@ -145,6 +146,23 @@ export function ProjectSettings({
           <TabsContent value="secrets">
             <div className="px-5 py-4 flex flex-col gap-4 overflow-y-auto h-full">
               <DeclaredSettings tab="project-secrets" />
+            </div>
+          </TabsContent>
+
+          <TabsContent value="preview">
+            <div className="px-5 py-4 flex flex-col gap-4 overflow-y-auto h-full" data-testid="preview-settings-tab">
+              <DeclaredSettings
+                tab="project-preview"
+                notes={{
+                  "Browser permissions": (
+                    <p className="text-xs text-(--color-text-secondary)">
+                      Apps in the preview pane can always use VR, fullscreen, sound and copying to the
+                      clipboard. The permissions below are off until you agree. Browsers offer these, and VR
+                      and copying, only when ShipIt is open over https or on localhost.
+                    </p>
+                  ),
+                }}
+              />
             </div>
           </TabsContent>
 

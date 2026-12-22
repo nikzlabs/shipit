@@ -43,7 +43,7 @@ both: `/shipit-docs/settings.md`.
 | Dialog | Opened from | Covers |
 |---|---|---|
 | **Settings** | The gear button in the app header, top right | The whole install — eleven tabs, below |
-| **Project Settings** | A repository group's menu in the sidebar | One repository — Secrets, Deployments, Appearance |
+| **Project Settings** | A repository group's menu in the sidebar | One repository — Secrets, Deployments, Preview, Appearance |
 
 `shipit settings list` reads both. When the user says "settings" they may mean
 either, so check the tab a key belongs to before naming a panel.

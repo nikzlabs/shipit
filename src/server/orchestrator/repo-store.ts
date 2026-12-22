@@ -1,6 +1,7 @@
 import type { RepoInfo } from "../shared/types.js";
 import type { DatabaseManager } from "../shared/database.js";
 import { isValidRepoColorIndex, pickRepoColorIndex } from "../shared/repo-colors.js";
+import { PREVIEW_MEDIA, type PreviewMediaField } from "../shared/preview-media.js";
 import { canonicalRepoKey, hasUrlCredentials, repoId, stripRemoteUrlCredentials } from "./git-utils.js";
 
 interface RepoRow {
@@ -13,6 +14,9 @@ interface RepoRow {
   hidden: number;
   allow_agent_merge: number;
   allow_docker_socket: number;
+  allow_preview_camera: number;
+  allow_preview_microphone: number;
+  allow_preview_screen_capture: number;
   default_branch: string | null;
   color_index: number | null;
 }
@@ -41,6 +45,7 @@ export class RepoStore {
     info.hidden = row.hidden === 1;
     info.allowAgentMerge = row.allow_agent_merge === 1;
     info.allowDockerSocket = row.allow_docker_socket === 1;
+    for (const { field, column } of PREVIEW_MEDIA) info[field] = row[column] === 1;
     if (row.default_branch) info.defaultBranch = row.default_branch;
     if (isValidRepoColorIndex(row.color_index)) info.colorIndex = row.color_index;
     return info;
@@ -226,6 +231,14 @@ export class RepoStore {
     });
     tx();
     return "ok";
+  }
+
+  // This row only: canonicalRepoKey can join two repositories of a case-sensitive
+  // server, and the browser reads the grant from the exact URL.
+  setPreviewMedia(url: string, field: PreviewMediaField, allow: boolean): "ok" | "not-found" {
+    const { column } = PREVIEW_MEDIA.find((m) => m.field === field)!;
+    const result = this.db.prepare(`UPDATE repos SET ${column} = ? WHERE url = ?`).run(allow ? 1 : 0, this.key(url));
+    return result.changes > 0 ? "ok" : "not-found";
   }
 
   setHidden(url: string, hidden: boolean): boolean {

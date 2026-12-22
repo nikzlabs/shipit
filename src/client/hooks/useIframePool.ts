@@ -31,7 +31,8 @@ export interface IframeSlot {
    * reloads it on recovery. Lives on the slot so a dropped slot takes it along.
    */
   outage?: boolean;
-}
+  /** The frame's `allow` attribute; `useSlotPermissions` drops the slot when it changes. */
+  allow: string;}
 
 export interface IframePool {
 
@@ -65,7 +66,7 @@ export interface IframePool {
  * viewers and agent turns, not by a mounted iframe — and reliably destroyed
  * exactly the preview the user came back to.)
  *
- * There are exactly two documented exceptions, and both are cases where the
+ * There are exactly three documented exceptions, and all are cases where the
  * retained document is already forfeit rather than judgements about when a
  * preview is "worth" keeping.
  *
@@ -87,8 +88,12 @@ export interface IframePool {
  *    preview is still live is never touched. The active session is skipped as
  *    well, so this can never drop the iframe the user is looking at.
  *
- * Both drops go through {@link IframePool.dropSlot}, which is also what LRU
- * eviction uses, so there is one removal routine and two narrow exceptions —
+ * 3. **docs/351-preview-browser-permissions** — `useSlotPermissions` drops a
+ *    slot, the visible one included, whose browser permissions changed. A
+ *    browser applies them only when a frame loads.
+ *
+ * Every drop goes through {@link IframePool.dropSlot}, which is also what LRU
+ * eviction uses, so there is one removal routine and three narrow exceptions —
  * not a second eviction policy. No other caller: for every other purpose a
  * dropped slot is the destroyed preview the paragraph above forbids. In
  * particular, note what the reverted prune got wrong — it fired on PR merge,

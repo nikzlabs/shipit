@@ -571,11 +571,13 @@ export async function loadSessionHistory(sessionId: string): Promise<void> {
 }
 
 export async function loadBootstrapData(): Promise<void> {
+  const { repoListVersion } = useRepoStore.getState();
   const res = await fetch("/api/bootstrap");
   if (!res.ok) throw new Error(`Bootstrap failed: ${res.status}`);
   const data = await res.json() as BootstrapResponse;
   useSessionStore.getState().setSessions(data.sessions);
-  if (data.repos) useRepoStore.getState().setRepos(data.repos);
+  // A `repo_list` event that arrived meanwhile is newer, permissions included.
+  if (data.repos && useRepoStore.getState().repoListVersion === repoListVersion) useRepoStore.getState().setRepos(data.repos);
   // docs/318 — before the agent list, whose store update re-renders the pickers.
   adoptModelList(data.modelList);
   useUiStore.getState().setAgentList(data.agents);

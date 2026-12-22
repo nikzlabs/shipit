@@ -1,16 +1,13 @@
 
 
 export function parseRepoLabel(remoteUrl: string): string {
-
-  const httpsMatch = /github\.com\/([^/]+\/[^/.]+)/.exec(remoteUrl);
-  if (httpsMatch) return httpsMatch[1];
-
-  const sshMatch = /github\.com:([^/]+\/[^/.]+)/.exec(remoteUrl);
-  if (sshMatch) return sshMatch[1];
+  // A GitHub repository name can hold dots; only a final `.git` is not part of it.
+  const githubMatch = /^(?:[a-z+]+:\/\/)?(?:[^@/]+@)?github\.com(?::\d+\/|[/:])([^/]+\/[^/?#]+)/i.exec(remoteUrl);
+  if (githubMatch) return githubMatch[1].replace(/\.git$/, "");
   // Generic: strip protocol and .git suffix
   try {
     const u = new URL(remoteUrl);
-    return (u.hostname + u.pathname).replace(/\.git$/, "");
+    return (u.host + u.pathname).replace(/\.git$/, "");
   } catch {
     return remoteUrl.replace(/\.git$/, "");
   }

@@ -113,7 +113,7 @@ repository is on the list, not for ever.
 
 The **Project Settings** dialog is reached from the **repository group's
 overflow menu in the sidebar** (the `⋯` on the group header, beside *View All
-Sessions*). It has three tabs.
+Sessions*). It has four tabs.
 
 **Secrets** — the values this repository's services need. Its own section below.
 
@@ -142,6 +142,13 @@ Sessions*). It has three tabs.
   is the narrow exception, not a habit. What ShipIt does on its side is push
   after every turn and render the resulting deploy status on the pull-request
   card.
+
+**Preview** — three switches, all off until the user agrees: whether apps from this
+repository may use the **camera**, the **microphone** and **screen capture** in
+the preview pane. ShipIt also asks in the pane when an app tries, so most users
+never open this tab to agree, only to take a permission away. Same rule as the
+agent permissions: you cannot set one, you can propose it.
+[previews.md](previews.md) has the rest.
 
 **Appearance** — the repository's **sidebar colour**: the coloured edge marking
 its group. Sixteen to choose from, assigned automatically and kept distinct

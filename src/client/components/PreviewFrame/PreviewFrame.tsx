@@ -12,6 +12,7 @@ import { useUiStore } from "../../stores/ui-store.js";
 import { resolvePreviewHost, suggestWildcardHost } from "../../utils/preview-host.js";
 import { StartupSteps } from "../StartupSteps.js";
 import { useIframePool } from "../../hooks/useIframePool.js";
+import { useSlotPermissions } from "../../hooks/useSlotPermissions.js";
 import { useReleaseStoppedPreviews } from "../../hooks/usePreviewsStopped.js";
 import { usePreviewSlot, buildSubdomainUrl } from "../../hooks/usePreviewSlot.js";
 import { useDeviceFrame } from "./DeviceFrame.js";
@@ -22,6 +23,9 @@ import { PreviewErrors } from "./PreviewErrors.js";
 import { ComposeErrorBanner } from "./ComposeErrorBanner.js";
 import { PreviewSetupInvite } from "./PreviewSetupInvite.js";
 import { SecretsMissingBanner } from "./SecretsMissingBanner.js";
+import { MediaRequestBar } from "./MediaRequestBar.js";
+import { PREVIEW_MEDIA, type PreviewMediaKind } from "../../../server/shared/preview-media.js";
+import { useRepoStore } from "../../stores/repo-store.js";
 import { handleAgentInterfaceRequest } from "../../agent-interface-sdk/handle-request.js";
 import { openShipitLinkHref } from "../../utils/open-shipit-link.js";
 import type { AgentInterfaceProvenance } from "../../../server/shared/agent-interface-sdk/protocol.js";
@@ -50,6 +54,15 @@ function previewOrigin(url: string): string | null {
   } catch {
     return null;
   }
+}
+
+function frameKey(slotKey: string, slot: { generation?: number }): string {
+  return `${slotKey}#${slot.generation ?? 0}`;
+}
+
+interface MediaRequest {
+  asked: PreviewMediaKind[];
+  declined: PreviewMediaKind[];
 }
 
 interface PreviewFrameProps {
@@ -123,6 +136,11 @@ export function PreviewFrame({
   const [errorPanelOpen, setErrorPanelOpen] = useState(false);
   const [portSelectorOpen, setPortSelectorOpen] = useState(false);
   const [maximized, setMaximized] = useState(false);
+
+  // A fullscreen preview covers the pane. The question waits, so that its click
+  // delay starts when the user can see it.
+  const [fullscreen, setFullscreen] = useState(false);
+  useEventListener(document, "fullscreenchange", () => setFullscreen(!!document.fullscreenElement));
 
   // An Escape that a menu or dialog already handled closes only that layer.
   // Keys typed inside the iframe go to the previewed page, never to this window.
@@ -209,6 +227,8 @@ export function PreviewFrame({
    */
   const serviceDown = waitingForService && (!!activeServiceState || !!activeSlot?.outage);
 
+  const { activeRepoUrl, activeAllow } = useSlotPermissions({ slots, sessionId, dropSlot });
+
   usePreviewSlot({
     activeSlotKey,
     activePort,
@@ -223,7 +243,17 @@ export function PreviewFrame({
     dropSlot,
     activeService,
     waitingForService,
+    allow: activeAllow,
   });
+
+  // Per frame (see `frameKey`), what its page has asked for since it loaded.
+  const [mediaRequests, setMediaRequests] = useState<ReadonlyMap<string, MediaRequest>>(new Map());
+  const activeRepo = useRepoStore((s) => s.repos.find((r) => r.url === activeRepoUrl));
+  // A replaced frame reuses its slot key, and its page has asked for nothing yet.
+  const activeFrameKey = activeSlotKey && activeSlot ? frameKey(activeSlotKey, activeSlot) : null;
+  const mediaRequest = activeFrameKey ? mediaRequests.get(activeFrameKey) : undefined;
+  const pendingMedia = PREVIEW_MEDIA.find(({ kind, field }) =>
+    mediaRequest?.asked.includes(kind) && !mediaRequest.declined.includes(kind) && activeRepo?.[field] !== true)?.kind;
 
   const activeSlotUrl = activeSlot?.url ?? null;
   const activePath = activeSlotKey ? slotPaths[activeSlotKey] ?? null : null;
@@ -380,6 +410,21 @@ export function PreviewFrame({
       if (isFromVisibleActiveSlot(event)) openShipitLinkHref(href);
       return;
     }
+    if (data.type === "media_request" && event.source) {
+      const key = slotKeyForWindow(event.source);
+      const slot = key ? slots.get(key) : undefined;
+      if (!key || !slot || event.origin !== previewOrigin(slot.url)) return;
+      const raw = (data as { kinds?: unknown }).kinds;
+      const kinds = PREVIEW_MEDIA.map((m) => m.kind).filter((k) => Array.isArray(raw) && raw.includes(k));
+      setMediaRequests((prev) => {
+        const frame = frameKey(key, slot);
+        const known = prev.get(frame) ?? { asked: [], declined: [] };
+        const added = kinds.filter((k) => !known.asked.includes(k));
+        if (added.length === 0) return prev;
+        return new Map(prev).set(frame, { ...known, asked: [...known.asked, ...added] });
+      });
+      return;
+    }
     if (data.type === "ready" && event.source) {
       const result = replyToVisibilityReady(event.source, event.origin);
       if (result === "unmatched") {
@@ -413,6 +458,12 @@ export function PreviewFrame({
       if (el?.contentWindow && el.contentWindow === event.source) {
         loadedSlotsRef.current.add(authKey(key));
         reloadableWindowsRef.current.set(key, el.contentWindow);
+        setMediaRequests((prev) => {
+          if (!prev.has(authKey(key))) return prev;
+          const next = new Map(prev);
+          next.delete(authKey(key));
+          return next;
+        });
 
         // all, so the slot must not stay settled or the overlay would come back
 
@@ -804,6 +855,19 @@ export function PreviewFrame({
           least one declared secret is `required: true` and has no value. */}
       <SecretsMissingBanner />
 
+      {activeFrameKey && !hideIframe && !fullscreen && pendingMedia && (
+        <MediaRequestBar
+          key={`${activeFrameKey} ${pendingMedia} ${activeRepo?.url ?? ""}`}
+          kind={pendingMedia}
+          repoUrl={activeRepo?.url}
+          onDismiss={() => setMediaRequests((prev) => {
+            const current = prev.get(activeFrameKey);
+            if (!current) return prev;
+            return new Map(prev).set(activeFrameKey, { ...current, declined: [...current.declined, pendingMedia] });
+          })}
+        />
+      )}
+
       {/* Main content area — iframe pool, one per (session, port) */}
       <div
         ref={deviceContainerRef}
@@ -851,6 +915,7 @@ export function PreviewFrame({
               }}
               src={slot.url}
               title={isActive ? "Live Preview" : "Background Preview"}
+              allow={slot.allow}
               style={deviceFrameStyle}
               className={
                 useDeviceFrameStyle

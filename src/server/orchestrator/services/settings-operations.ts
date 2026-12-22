@@ -24,6 +24,7 @@ import type {
   ApplyOutcome,
   Rendered,
 } from "../../shared/settings-catalogue/index.js";
+import type { PreviewMediaField } from "../../shared/preview-media.js";
 import { RESERVED_ROLE_NAME } from "../../shared/types/agent-types.js";
 import type { AgentRole, AgentId, RolePinnedParams } from "../../shared/types/agent-types.js";
 import type {
@@ -1581,6 +1582,9 @@ const OPERATIONS: Record<string, SettingsOperation> = {
   // the card, and re-verified before the write.
   "project.allowAgentMerge::set": repoOperation("allowAgentMerge"),
   "project.allowDockerSocket::set": repoOperation("allowDockerSocket"),
+  "project.previewCamera::set": repoOperation("allowPreviewCamera"),
+  "project.previewMicrophone::set": repoOperation("allowPreviewMicrophone"),
+  "project.previewScreenCapture::set": repoOperation("allowPreviewScreenCapture"),
   "project.colorIndex::set": repoOperation("colorIndex"),
 };
 
@@ -1628,7 +1632,9 @@ function removableRefusal(deps: SettingsOperationDeps, host: string): Rendered |
       + "cannot take it off.");
 }
 
-function repoOperation(field: "allowAgentMerge" | "allowDockerSocket" | "colorIndex"): SettingsOperation {
+function repoOperation(
+  field: "allowAgentMerge" | "allowDockerSocket" | "colorIndex" | PreviewMediaField,
+): SettingsOperation {
   return {
     domains: (target) => [repositoryDomain(target.repoUrl ?? "")],
     preflight: (deps, target) => {
@@ -1652,11 +1658,7 @@ function repoOperation(field: "allowAgentMerge" | "allowDockerSocket" | "colorIn
           ...(deps.agentMergeClaims ? { agentMergeClaims: deps.agentMergeClaims } : {}),
         },
         target.repoUrl ?? "",
-        field === "colorIndex"
-          ? { colorIndex: value as number }
-          : field === "allowAgentMerge"
-            ? { allowAgentMerge: value === true }
-            : { allowDockerSocket: value === true },
+        field === "colorIndex" ? { colorIndex: value as number } : { [field]: value === true },
       );
       if (notFound) throw new ServiceError(400, "ShipIt has no record of this session's repository any more.");
       return outcome;

@@ -10,6 +10,23 @@ describe("parseRepoLabel", () => {
     expect(parseRepoLabel("git@github.com:anthropics/shipit.git")).toBe("anthropics/shipit");
   });
 
+  it("keeps the dots of a repository name", () => {
+    expect(parseRepoLabel("https://github.com/acme/demo.tools.git")).toBe("acme/demo.tools");
+    expect(parseRepoLabel("https://github.com/acme/demo.tools")).toBe("acme/demo.tools");
+    expect(parseRepoLabel("git@github.com:acme/site.github.io.git")).toBe("acme/site.github.io");
+  });
+
+  it("leaves out the port of a GitHub address", () => {
+    expect(parseRepoLabel("https://github.com:443/acme/one.git")).toBe("acme/one");
+    expect(parseRepoLabel("ssh://git@github.com:22/acme/one.git")).toBe("acme/one");
+  });
+
+  it("does not take a mirror, or another port, for the repository it looks like", () => {
+    expect(parseRepoLabel("https://git.internal/mirrors/github.com/acme/demo.git"))
+      .toBe("git.internal/mirrors/github.com/acme/demo");
+    expect(parseRepoLabel("https://git.internal:8443/acme/demo.git")).toBe("git.internal:8443/acme/demo");
+  });
+
   it("handles generic HTTPS URLs", () => {
     expect(parseRepoLabel("https://example.com/path/repo")).toBe("example.com/path/repo");
   });

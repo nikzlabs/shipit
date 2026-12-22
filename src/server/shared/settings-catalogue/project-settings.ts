@@ -146,6 +146,65 @@ export const PROJECT_SETTINGS = {
     propose: { kind: "no", reason: "secret" },
   }),
 
+  "project.previewCamera": defineSetting({
+    key: "project.previewCamera",
+    tab: "project-preview",
+    section: "Browser permissions",
+    component: "preview-media",
+    scope: "project",
+    address: REPOSITORY_ADDRESS,
+    label: "Let previews use the camera",
+    description:
+      "An app from this repository can use the camera in the preview pane, in every session. Your browser "
+      + "may not ask you again. Changing this reloads this repository's open previews.",
+    type: bool({ default: false }),
+    // Browser-only like agent merging: the code in the preview may ask, and only
+    // the user can grant it (docs/351-preview-browser-permissions req 2).
+    store: { kind: "bespoke", ownedBy: "the repositories store (PATCH /api/repos/:url `allowPreviewCamera`)" },
+    emits: plain(),
+    propose: { kind: "yes" },
+  }),
+
+  "project.previewMicrophone": defineSetting({
+    key: "project.previewMicrophone",
+    tab: "project-preview",
+    section: "Browser permissions",
+    component: "preview-media",
+    scope: "project",
+    address: REPOSITORY_ADDRESS,
+    label: "Let previews use the microphone",
+    description:
+      "An app from this repository can use the microphone in the preview pane, in every session. Once "
+      + "you have used voice input in ShipIt, your browser may not ask you again. Changing this reloads "
+      + "this repository's open previews.",
+    type: bool({ default: false }),
+    // Browser-only like agent merging: the code in the preview may ask, and only
+    // the user can grant it (docs/351-preview-browser-permissions req 2).
+    store: { kind: "bespoke", ownedBy: "the repositories store (PATCH /api/repos/:url `allowPreviewMicrophone`)" },
+    emits: plain(),
+    propose: { kind: "yes" },
+  }),
+
+  "project.previewScreenCapture": defineSetting({
+    key: "project.previewScreenCapture",
+    tab: "project-preview",
+    section: "Browser permissions",
+    component: "preview-media",
+    scope: "project",
+    address: REPOSITORY_ADDRESS,
+    label: "Let previews capture the screen",
+    description:
+      "An app from this repository can ask to record the screen in the preview pane, in every session. "
+      + "Your browser lets you pick what is shared each time. Changing this reloads this repository's "
+      + "open previews.",
+    type: bool({ default: false }),
+    // Browser-only like agent merging: the code in the preview may ask, and only
+    // the user can grant it (docs/351-preview-browser-permissions req 2).
+    store: { kind: "bespoke", ownedBy: "the repositories store (PATCH /api/repos/:url `allowPreviewScreenCapture`)" },
+    emits: plain(),
+    propose: { kind: "yes" },
+  }),
+
   "project.colorIndex": defineSetting({
     key: "project.colorIndex",
     tab: "project-appearance",
