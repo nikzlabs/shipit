@@ -550,7 +550,9 @@ reason) and exits non-zero — `shipit service logs <name>` has the output.
 There is no `shipit service create`, `delete`, `build`, `exec`, `up`, or `down`.
 To add, change, or remove a service, **edit `docker-compose.yml`** — ShipIt
 reconciles the running stack against the file. `start`/`stop`/`restart` operate
-on services that already exist there.
+on services that already exist there. An edit does not start a service that was
+stopped by hand, an `auto` one included, unless a service that starts depends on
+it: `start` it when you want it back.
 
 ### Raw HTTP
 

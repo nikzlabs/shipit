@@ -281,9 +281,13 @@ from the PR #2121 review.)
   the signal, so the container exits 143/137 — read at face value, the next poll
   walked a service the user had just stopped to `error`, and a `preview: auto`
   one into a retry that brought it back.
-- Any deliberate start — `startService`, `restartService`, `start()`, the install
-  gate's release — clears the flag, so it only ever suppresses the window between
-  a stop and the next explicit instruction.
+- A deliberate start — `startService`, `restartService`, a cold `start()` —
+  clears the flag, so it only ever suppresses the window between a stop and the
+  next explicit instruction. A `reconcile()` is not one: after an edit of the
+  Compose file, or a new agent container on the same stack, a stopped service
+  stays stopped, an automatic one too. A service that left the file is forgotten.
+  An `up` that starts the service as a dependency of another also ends the stop,
+  because Compose brings it up whatever ShipIt remembers.
 
 Waiting for the `up` *before* stopping was rejected: it would leave the user
 unable to stop a service whose `up` is hung (gap H's failure), and would make
