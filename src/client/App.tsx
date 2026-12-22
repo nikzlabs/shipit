@@ -25,6 +25,7 @@ import { useAttentionNotifications } from "./hooks/useAttentionNotifications.js"
 import { useTheme } from "./hooks/useTheme.js";
 import { useKeybinding } from "./keybindings/use-keybinding.js";
 import { useAutoFix } from "./hooks/useAutoFix.js";
+import { useContextWindowModelInfo } from "./hooks/useContextWindowModelInfo.js";
 import { useAppBootstrap } from "./hooks/useAppBootstrap.js";
 import { usePreviewLinkIntent } from "./hooks/usePreviewLinkIntent.js";
 import { useComposerNetworkMode } from "./hooks/useSessionNetworkMode.js";
@@ -351,7 +352,7 @@ export default function App() {
   const showUsageModal = useUiStore((s) => s.showUsageModal);
   const currentSessionUsage = useUiStore((s) => s.currentSessionUsage);
   const allUsageStats = useUiStore((s) => s.allUsageStats);
-  const modelInfo = useUiStore((s) => s.modelInfo);
+  const modelInfo = useContextWindowModelInfo((currentSession ?? fallbackSessionRow)?.agentId);
   const contextTokens = useUiStore((s) => s.contextTokens);
   const settingsOpen = useUiStore((s) => s.settingsOpen);
   const sandboxDialogOpen = useUiStore((s) => s.sandboxDialogOpen);

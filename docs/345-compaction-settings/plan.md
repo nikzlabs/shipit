@@ -53,11 +53,29 @@ resumes the same conversation.
 It covers a session's own turns. One-shot runs (`shipit agent run`, a session's
 background work) do not carry it: they do not live long enough to compact.
 
+## The size the UI measures against (req 3)
+
+The context dial and the usage view's "Context usage" both take their total from one
+`modelInfo`, which `App` reads through `useContextWindowModelInfo`. For a harness with an
+auto-compact window setting it cuts the reported model window to that setting. A smaller
+model window stays, because Claude Code uses the smaller of the two. With no value set the
+model window stays too: it is what Claude Code 2.1.339's `/context` shows then (1M on
+Opus 5.6, and 750K with the variable at 750,000).
+
+The cut is made in the browser, over whatever window is stored, so one place covers every
+source of it (turn start and turn end from the server, the model list on a history load)
+and a changed setting shows at once. The harness is the open session's own; the globally
+selected one can differ, because Quick Capture changes it. Which setting belongs to which
+harness is in `shared/auto-compact-window.ts`, read by the browser and by
+`autoCompactWindowFor`.
+
 ## Key files
 
 - `src/server/shared/settings-catalogue/global-settings.ts`
 - `src/server/shared/compaction-threshold.ts`
 - `src/server/orchestrator/claude-compact-window.ts`
+- `src/server/shared/auto-compact-window.ts`
+- `src/client/hooks/useContextWindowModelInfo.ts`
 - `src/server/session/agents/claude/process.ts`
 - `src/client/components/Settings/declared-controls.tsx` — the generated number row,
   the first setting kind `number` with no component of its own. It saves on its own
