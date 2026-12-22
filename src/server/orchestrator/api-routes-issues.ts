@@ -714,7 +714,7 @@ export async function registerIssueRoutes(
             return { error };
           }
           const result = record(runner, written);
-          if (reuseFinished) recentWrites.set(dedupKey, { at: now, result });
+          if (reuseFinished) recentWrites.set(dedupKey, { at: Date.now(), result });
           return { result };
         } finally {
           writesInFlight.delete(dedupKey);

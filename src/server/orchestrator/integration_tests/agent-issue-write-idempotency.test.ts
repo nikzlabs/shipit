@@ -284,7 +284,31 @@ describe("Integration: issue write idempotency (planning#114)", () => {
     }, postComment);
 
     expect([first.statusCode, second.statusCode]).toEqual([502, 502]);
+    expect(lookUp).toHaveBeenCalledTimes(1);
     expect(commentPostCount).toBe(1);
+    client.close();
+  });
+
+  it("counts the retry window from when a slow write finished", async () => {
+    const client = await TestClient.connect(port, sessionId);
+    await client.receive();
+    const realNow = Date.now.bind(Date);
+    let minutesLater = 0;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => realNow() + minutesLater * 60_000);
+    try {
+      let release = () => {};
+      trackerHold = new Promise((resolve) => { release = resolve; });
+      const slow = postComment();
+      await vi.waitFor(() => expect(commentPostCount).toBe(1));
+      minutesLater = 9;
+      release();
+      expect((await slow).statusCode).toBe(200);
+      minutesLater = 18;
+      expect((await postComment()).statusCode).toBe(200);
+      expect(commentPostCount).toBe(1);
+    } finally {
+      clock.mockRestore();
+    }
     client.close();
   });
 
@@ -346,8 +370,9 @@ describe("Integration: issue write idempotency (planning#114)", () => {
     expect(second.json()).toEqual(first.json());
     expect(blockers).toEqual([7]);
 
-    await editRelation("remove");
-    await sendOverlapping(() => editRelation("add", "7"), () => editRelation("add", "8"));
+    expect((await editRelation("remove")).statusCode).toBe(200);
+    const different = await sendOverlapping(() => editRelation("add", "7"), () => editRelation("add", "8"));
+    expect(different.map((res) => res.statusCode)).toEqual([200, 200]);
     expect([...blockers].sort()).toEqual([7, 8]);
     client.close();
   });
