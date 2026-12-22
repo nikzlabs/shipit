@@ -161,6 +161,36 @@ The "reloadable" bit is keyed by slot *and* stored as the reporting
 `contentWindow`, so a remounted iframe (new element, script not yet run) doesn't
 inherit the previous element's confirmation.
 
+## WebSocket upgrades
+
+Chrome opens WebSockets to one IP address and port one at a time, and every
+preview shares that address with ShipIt's own UI. One handshake without an answer
+therefore holds back every new WebSocket to that address in the browser profile
+(nikzlabs/shipit#3473). So `proxyWebSocket` ends every handshake:
+
+| What happens before the upgrade | What the browser gets |
+|---|---|
+| The service answers with anything but an upgrade | That status, headers and body, then the socket ends |
+| The service does not connect in 3 s (`PREVIEW_CONNECT_TIMEOUT_MS`) | The socket ends |
+| The handshake, a refusal's body included, is not over in 10 s (`PREVIEW_UPGRADE_ANSWER_TIMEOUT_MS`) | The socket ends |
+| The browser closes or resets its socket | The upstream request is dropped |
+
+No limit applies to a socket that is open.
+
+**Why 10 s.** The limit is what one silent service costs every other WebSocket to
+that address, so it must be short. Vite is such a service: it never answers an
+upgrade whose path or protocol is not its own. But the limit must not cut a busy
+dev server, because Vite's client gives up when a page's *first* handshake and its
+one fallback fail: it polls for a restart only after a socket has been open. A
+cold Vite serving ShipIt's own client answered in about 10 ms. The 3 s connect
+limit can be shorter because the kernel accepts a connection even while the
+server process is busy.
+
+**A refusal is reported as a failure**, in the same Logs line as an upstream that
+is down. Reporting it as a success would clear the failure streak that HTTP and
+WebSocket share, and hide a dead hot-reload socket further (planning#489). A
+browser that leaves is not reported.
+
 ## Error capture & auto-debug
 
 ### Error capture flow
@@ -428,7 +458,7 @@ per service rather than per teardown.
 
 ## Key files
 
-- `src/server/orchestrator/preview-proxy.ts` — `withOriginIsolation`, applied at every preview response path
+- `src/server/orchestrator/preview-proxy.ts` — `withOriginIsolation`, applied at every preview response path; `proxyWebSocket`
 - `src/client/hooks/useIframePool.ts` — LRU slot retention; background iframes stay mounted; `dropSessionSlots`
 - `src/client/hooks/usePreviewsStopped.ts` — the `session_previews_stopped` channel and the active-session guard
 - `src/server/orchestrator/bootstrap-managers.ts` — `announcePreviewsStopped`, wired to the two teardowns that stop previews
