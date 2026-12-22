@@ -293,9 +293,12 @@ wait started as a background command is no better: the session is not idle while
 it runs, and a merge you requested with `gh pr merge --auto` happens only while
 the session is idle, so the wait holds back the merge it waits for.
 
-Arm an async watch and **end your turn** instead. ShipIt tells this session when
-the PR merges: with a *new* turn for its own PR, and with a notice in its inbox
-for a child's PR.
+**End your turn** instead. If planned work (the next PR of a chain) must wait
+for the merge of this session's own PR, first arm an async watch with
+`--self`. Without such work, do not arm it: the merge would wake a finished
+session for a turn with nothing to do. For a child's PR, arm the watch when you
+need to know its outcome. ShipIt tells this session when the PR merges: with a
+*new* turn for its own PR, and with a notice in its inbox for a child's PR.
 
 ```sh
 shipit session notify-on-merge --self
@@ -530,10 +533,11 @@ what restarted CI.
   after the list of them last changed). When it finishes, its completion
   normally starts a new turn, and the merge waits for that turn too: a
   background `sleep 1200` to "check later" delays the merge by twenty minutes.
-  Arm the request, run `shipit session notify-on-merge --self`, and end the
-  turn. A background command that was already running when you armed — a dev
-  server you started — holds the merge the same way; the answer to `--auto`
-  names it. Stop it if it is not necessary.
+  Arm the request and end the turn; run `shipit session notify-on-merge --self`
+  before that only if planned work must wait for the merge. A background command
+  that was already running when you armed — a dev server you started — holds the
+  merge the same way; the answer to `--auto` names it. Stop it if it is not
+  necessary.
 - **A request that waits on a session that is not idle says so.** After two
   minutes of that with no turn running, or ten minutes of a turn that still
   runs, the transcript gets one notice for the request, naming what holds it.
@@ -584,7 +588,7 @@ change straight away. Read its answer:
 A merge ShipIt performs for `gh pr merge --auto` does **not** move the branch:
 the session stays merged, and the branch moves to the latest base when the next
 turn starts — the same reset as after any merge, with the same setting and
-safety checks. If you have more work after the merge, run
+safety checks. If planned work must wait for the merge, run
 `shipit session notify-on-merge --self` and end the turn; the merge-wake turn
 begins with `shipit branch reset-to-base`, which moves the branch if the next
 turn's own reset has not already. In a **Sandbox** session the merge does not

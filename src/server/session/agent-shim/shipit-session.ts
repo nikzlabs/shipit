@@ -987,7 +987,7 @@ export async function handleSessionNotifyOnMerge(args: string[], deps: RunDeps):
 
   const id = parsed.positional[0];
   if (!id) {
-    fail(deps.io, "shipit session notify-on-merge: child session id is required (or use --self).");
+    fail(deps.io, "shipit session notify-on-merge: child session id is required (--self watches this session's own PR).");
   }
 
   const res = await deps.call(
@@ -1042,7 +1042,7 @@ async function armSelfMergeWatch(json: boolean, deps: RunDeps): Promise<void> {
     `notify-on-merge: ${replaced ? "re-armed" : "armed"} (self)\n`
     + `watching:        PR #${prNumber ?? "?"}\n`
     + "on merge:        this session is woken with a turn. Run `shipit branch reset-to-base` first,\n"
-    + "                 then continue; re-arm after opening the next PR if more work remains.",
+    + "                 then continue; re-arm after opening the next PR only if more work must wait for it.",
   );
 }
 

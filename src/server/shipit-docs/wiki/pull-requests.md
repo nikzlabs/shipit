@@ -281,10 +281,10 @@ never merge. The mechanics are in `/shipit-docs/github.md`.
 **Marking a draft ready for review, and reopening a closed pull request, are
 yours and have no control in the UI**: `gh pr ready` and `gh pr reopen <n>`.
 
-Never sit in a loop waiting for a merge. `shipit session notify-on-merge --self`
-arms a watch and ends the turn; ShipIt wakes the session with a new turn when
-the pull request lands, and the armed watch appears in the transcript as a card
-the user can cancel.
+Never sit in a loop waiting for a merge; end the turn. Only when planned work
+must wait for the merge, run `shipit session notify-on-merge --self` first:
+ShipIt wakes the session with a new turn when the pull request lands, and the
+armed watch appears in the transcript as a card the user can cancel.
 
 A wait also holds back the merge it waits for. In a repo-bound session, ShipIt
 performs a merge you requested with `--auto` only while the session is idle: no
