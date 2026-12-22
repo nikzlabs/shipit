@@ -231,6 +231,12 @@ ShipIt patches dev-server WebSocket URLs so HMR works through the reverse
 proxy. No configuration needed — Vite, Next.js, and other frameworks work
 out of the box.
 
+The same holds for your app's own WebSockets. When a service refuses an upgrade,
+the browser gets the service's own status. When a service does not answer an
+upgrade within 10 seconds, the proxy ends the socket. An open socket has no limit.
+A WebSocket that always fails after 10 seconds usually has a path that no server
+handles: Vite, for example, leaves an upgrade on an unknown path unanswered.
+
 ## Renderer isolation — `Origin-Agent-Cluster` is ShipIt's to set
 
 Every preview response carries **`Origin-Agent-Cluster: ?1`**, replacing
