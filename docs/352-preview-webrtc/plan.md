@@ -294,7 +294,7 @@ no help from the relay, and neither does a client that is not a web page.
 |---|---|
 | `preview-relay/docker_test.go` | A session's password reaches its own marked server, and not its other services, the other session, ShipIt, the host or the internet. The firewall holds alone (from inside the relay's container), and so does the socket's tie between sessions (with a wrong list and no firewall). The program's own check is tested alone in `relay_test.go`. Session containers cannot reach the relay. An address, a range or ShipIt's own address that changes hands is not reachable. 1000 idle connections do not stop the service |
 | `preview-relay.docker.test.ts` | The life cycle: nothing without a mark; two sessions; a server that moves; a server on a namespace holder, which stops and gets a new holder; a network that is replaced; a relay that dies; a ShipIt that restarts; a port that is taken; nothing left at the end |
-| `preview-relay.livekit.docker.test.ts` | LiveKit 1.14.0, started by ShipIt's own code on a namespace holder with Compose, and its web client in Chrome, through the real preview proxy: video and data over UDP, on localhost, and over TCP where the browser may not use UDP. Without the mark there is no connection. The test blocks the direct way that a browser on the Docker machine itself has to a service, over the service's outgoing network |
+| `preview-relay.livekit.docker.test.ts` | LiveKit 1.14.0, started by ShipIt's own code on a namespace holder with Compose, and its web client in Chrome, through the real preview proxy: video and data over UDP, on localhost, and over TCP where the browser may not use UDP. Without the mark there is no connection. The test closes the service's outgoing network, because that can also give a direct connection, for example to a browser on the Docker machine itself |
 
 **By hand on 2026-12-22,** with throwaway builds outside Docker:
 
@@ -306,9 +306,11 @@ no help from the relay, and neither does a client that is not a web page.
 | Tying a socket to an interface without special rights | Works on kernel 6.8; the kernel must be 5.7 or later |
 | Memory of the relay | About 12 MB |
 
-**A whole installation,** once on 2026-12-22, on a Linux CI machine: the local install built from this branch, a
-session with a LiveKit service in its Compose file, and Chrome on `localhost`. Video and data ran, also after a
-restart of ShipIt. When the mark was removed, the relay and its port were gone. The session worker was built
+**A whole installation,** by hand on 2026-12-22, on a Linux CI machine: the local install built from this branch,
+with the namespace holders of docs/263-compose-service-egress, a session with a LiveKit service in its Compose
+file, and Chrome on `localhost` with no direct way to the service. Video and data ran through the relay: at first,
+after a stop and a start of the service, on a new holder, and after a restart of ShipIt. The relay and its port
+were gone while the marked service was stopped, and when the mark was removed. The session worker was built
 without its browsers and Android tools.
 
 **Not checked:**

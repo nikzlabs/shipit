@@ -134,12 +134,12 @@ async function startLivekit(): Promise<string> {
 }
 
 /**
- * A browser on the Docker machine itself reaches the service over its outgoing network, and one on
- * another computer does not. Without this the relay would not be what the tests show.
+ * The service's outgoing network can also give a direct connection: from this machine, or through
+ * the internet and back. Without this the relay would not be what the tests show.
  */
 async function blockDirectWay(add: boolean): Promise<void> {
   const subnet = await docker("network", "inspect", `shipit-egress-${SESSION}`, "--format", "{{(index .IPAM.Config 0).Subnet}}");
-  for (const rule of [["OUTPUT", "-d", subnet], ["INPUT", "-s", subnet]]) {
+  for (const rule of [["OUTPUT", "-d", subnet], ["INPUT", "-s", subnet], ["FORWARD", "-s", subnet]]) {
     await run("sudo", ["-n", "iptables", add ? "-I" : "-D", ...rule, "-j", "DROP"]);
   }
 }
