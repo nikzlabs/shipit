@@ -88,7 +88,7 @@ describe("useAttentionSessions", () => {
     expect([...result.current]).toEqual(["asking", "out-of-quota"]);
   });
 
-  it("docs/322: includes an ordinary session with an open question while its checks run, until the PR resolves it", () => {
+  it("docs/322: includes an ordinary session with an open question while its checks run and after its PR merges", () => {
     const checks = { state: "pending" as const, total: 1, passed: 0, failed: 0, pending: 1 };
     const pending: PrCardState = { cardId: "c1", phase: "open", checks };
     usePrStore.setState({
@@ -104,6 +104,6 @@ describe("useAttentionSessions", () => {
 
     const { result } = renderHook(() => useAttentionSessions(sessions));
 
-    expect([...result.current]).toEqual(["asking", "reopened"]);
+    expect([...result.current]).toEqual(["asking", "merged", "reopened"]);
   });
 });

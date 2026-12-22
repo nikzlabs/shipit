@@ -112,8 +112,9 @@ offers **Restore** instead of all of it.
 
 Almost always the sidebar cap, and almost never a deletion. **Only the five
 most recently resolved sessions per repository stay in the list.** A session is
-"resolved" once its pull request has merged or closed; older resolved ones drop
-out to stop finished work burying live work.
+"resolved" once its pull request has merged or closed and no question of its
+agent waits for an answer; older resolved ones drop out to stop finished work
+burying live work.
 
 Several things exempt a session from that cap: a **pin**, a **Keep preview
 running** reservation, a workspace ShipIt could not commit to (which needs the
@@ -237,9 +238,10 @@ automatic fix, which waits for the answer. Two cases that look like attention an
 are not:
 
 - **A merged or closed pull request raises nothing.** The work is done; the
-  session goes quiet, also when its last turn ended on a question. Two questions
-  are still flagged: one asked in a turn that started after the merge, and one of
-  a scheduled run, which is not finished until the user answers or stops it.
+  session goes quiet. The exception is a question nobody answered: the session
+  stays active and flagged until the user answers. **Mute** silences the flag, and
+  archiving takes the session off the list. A scheduled run the user stopped is
+  quiet too.
 - **A permission prompt counts as the agent still working**, so the session is
   not "waiting on the user" in this sense and cannot be muted. It is still
   visibly blocked, and answering it is what unblocks it.
@@ -279,10 +281,10 @@ pinning does not.
 hides because of the resolved-session cap, is *done*. About 10 minutes after
 it became done, ShipIt stops its agent container and its whole Compose stack,
 whatever the memory budget says — also while the user has it open. A pin,
-**Keep preview running**, a broken workspace, an agent working in it (a turn or
-background work) or a spawned session that is not done makes a session not
-done. A merged session moves under **Recently resolved** at once, also when the
-user has it open; when the merge happens during one of its turns, it moves there
+**Keep preview running**, a broken workspace, a question that waits for the
+user's answer, an agent working in it (a turn or background work) or a spawned
+session that is not done makes a session not done. Any other merged session moves
+under **Recently resolved** at once, also when the user has it open; when the merge happens during one of its turns, it moves there
 when the agent stops working. A message sent after the merge makes it active
 again, and the next message restarts it.
 
@@ -356,7 +358,8 @@ it ends, ShipIt deletes the files. That includes what a service writes through a
 - A **finished** session that the user did not archive has the same period: one
   whose pull request merged or closed, and that was not used since. Its period
   starts at the merge or close, or at the last time it was used or opened. A
-  pinned session is not finished, so a pin keeps its files.
+  pinned session is not finished, so a pin keeps its files; nor is one whose
+  agent waits for the user's answer to a question.
 - An archived **sandbox** session that has no remote also loses its checkout
   when the period ends, because nothing else holds that work. Restore gives it
   an empty workspace.
@@ -435,7 +438,7 @@ Those commands reach a session's **own children**, and reporting reaches its
 turn in an unrelated one. So a sibling cannot be reached at all, and neither can
 a session that handed an agent a prompt without spawning it. A session's own
 child is unreachable as well once it is resolved — its pull request merged or
-closed after its last turn — so a child with more work after its first merge is
+closed after its last turn, and no question of its waits for an answer — so a child with more work after its first merge is
 reached the same way as below.
 
 For that case the agent posts a **"Message for another session"** card naming

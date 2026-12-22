@@ -206,6 +206,8 @@ Grouping in the sidebar:
 > `isRecentlyMerged` → `isRecentlyResolved`, and the demoted group is relabeled
 > **"Recently resolved"** (it holds both merged and closed sessions; the PR
 > card's badge — purple "merged" vs red "closed" — carries the distinction).
+> What counts as resolved today, with its exceptions, is in
+> docs/316-done-sessions-return-memory.
 > The per-repo top-N view cap ranks the combined resolved set by resolve time.
 >
 > `closed_at` is stamped by the PR poller (`pr-status-poller.ts` →

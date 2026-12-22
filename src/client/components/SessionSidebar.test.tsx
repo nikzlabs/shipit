@@ -546,6 +546,22 @@ describe("SessionSidebar", () => {
       expect(header.compareDocumentPosition(merged) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     });
 
+    it("docs/316 req 12: keeps a merged session with an open question above 'Recently resolved', marked, while the question is open", () => {
+      const merged = { remoteUrl: repoA.url, createdAt: "2024-01-01T00:00:00.000Z", lastUsedAt: "2024-01-01T00:00:00.000Z", mergedAt: "2024-01-01T00:00:00.000Z" };
+      const other = baseSession({ id: "s-merged", title: "Merged work", ...merged });
+      const asking = baseSession({ id: "s-asking", title: "Asking work", ...merged, awaitingAnswer: true });
+      const { rerender } = render(<SessionSidebar {...defaultProps} sessions={[other, asking]} />);
+
+      const isBelowHeader = () => !!(screen.getByText("Recently resolved").compareDocumentPosition(screen.getByText("Asking work"))
+        & Node.DOCUMENT_POSITION_FOLLOWING);
+      expect(isBelowHeader()).toBe(false);
+      expect(screen.getByTitle("Waiting for your answer")).toBeTruthy();
+
+      rerender(<SessionSidebar {...defaultProps} sessions={[other, { ...asking, awaitingAnswer: false }]} />);
+      expect(isBelowHeader()).toBe(true);
+      expect(screen.queryByTitle("Waiting for your answer")).toBeNull();
+    });
+
     it("sinks a closed-without-merge session under 'Recently resolved', same as a merge", () => {
       const sessions = [
         baseSession({

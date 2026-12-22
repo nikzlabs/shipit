@@ -7,7 +7,7 @@ import {
   MAX_MERGED_SESSIONS_PER_REPO,
   toListRow,
 } from "./sessions.js";
-import { doneSessionTest, isTerminalPrResolved } from "../shared/session-resolution.js";
+import { doneSessionTest, isTerminalPrResolved, isWorkResolved } from "../shared/session-resolution.js";
 import type { SessionInfo } from "../shared/types.js";
 import { ChatHistoryManager } from "./chat-history.js";
 import { UsageManager } from "./usage.js";
@@ -38,6 +38,16 @@ describe("SessionManager", () => {
       mergedEarlier(mgr);
       mgr.touchUnlessResolved("sess-1");
       expect(isTerminalPrResolved(mgr.get("sess-1")!)).toBe(true);
+    });
+
+    it("does not reopen it either when a question waits, so the answer lets it rest (req 12)", () => {
+      const mgr = new SessionManager(dbManager);
+      mergedEarlier(mgr);
+      mgr.setAwaitingAnswer("sess-1", true);
+      mgr.touchUnlessResolved("sess-1");
+      expect(isWorkResolved(mgr.get("sess-1")!)).toBe(false);
+      mgr.setAwaitingAnswer("sess-1", false);
+      expect(isWorkResolved(mgr.get("sess-1")!)).toBe(true);
     });
 
     it("still records use of a session that is not resolved", () => {
@@ -1090,6 +1100,7 @@ describe("SessionManager", () => {
         { ...merged("pinned", "2024-01-01 08:00:00"), pinnedAt: "2024-01-02 00:00:00" },
         { ...merged("blocked", "2024-01-01 07:00:00"), workspaceBlock: "conflict" },
         { ...merged("reserved", "2024-01-01 06:00:00"), keepPreviewRunning: true },
+        { ...merged("asking", "2024-01-06 09:00:00"), awaitingAnswer: true },
         closed("closed", "2024-01-01 05:00:00"),
         merged("reused", "2024-01-01 04:00:00", "2024-01-03 00:00:00"),
       ];

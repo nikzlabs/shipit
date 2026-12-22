@@ -36,7 +36,8 @@ export interface AttentionInputs {
   autoResolvePaused?: boolean;
   /**
    * The session's PR has reached a terminal state — merged or
-   * closed-without-merge — and hasn't been reopened (worked in) since. This is
+   * closed-without-merge — it hasn't been reopened (worked in) since, and no
+   * question waits for the user. This is
    * the SAME signal that demotes the row into the sidebar's "Recently resolved"
    * group (`isWorkResolved`, which for a scheduled run is its finish). It
    * is passed in — rather than re-derived from the pr-store `status.prState` —

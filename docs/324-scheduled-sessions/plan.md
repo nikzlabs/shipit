@@ -458,8 +458,9 @@ reservation, and has no unfinished descendant (`isOwnWorkFinished`,
 asks for the same UI — with `isRunFinished` in place of the PR test:
 
 - `isWorkResolved(session)` is the stored `isRunFinished` decision
-  (`runFinishedAt` set) for a run and `isTerminalPrResolved` for any other
-  session; `workResolvedAt` is `runFinishedAt` or `resolvedAt`. The client
+  (`runFinishedAt` set) for a run, and for any other session
+  `isTerminalPrResolved` with no open question
+  (docs/316-done-sessions-return-memory req 12); `workResolvedAt` is `runFinishedAt` or `resolvedAt`. The client
   cannot work out `isRunFinished` itself, so the stored decision is what the
   sidebar reads.
 - `isOwnWorkFinished` uses `isWorkResolved`, so `doneSessionTest` — Recently
