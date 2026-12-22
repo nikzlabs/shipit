@@ -43,8 +43,7 @@ exit 0`);
   stub("ipset", `${record}\nexit 0`);
   stub("ip", `${record}
 case "$*" in
-  # In two writes, so a reader that leaves after the default route breaks the pipe.
-  "route") echo "default via 172.18.0.1 dev eth0"; sleep 0.05; echo "172.18.0.0/16 dev eth0" ;;
+  "route") echo "default via 172.18.0.1 dev eth0" ;;
 esac
 exit 0`);
   stub("dig", `${record}

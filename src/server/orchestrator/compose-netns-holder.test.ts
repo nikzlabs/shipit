@@ -264,7 +264,7 @@ describe("retireNetnsHolders", () => {
 });
 
 it("pruneNetnsHolders keeps a holder that a stopped service or a start in progress uses", async () => {
-  const { docker, containers, removed } = fakeDocker();
+  const { docker, containers, removed, signals } = fakeDocker();
   const { holders } = await ensure(docker, { web: {}, starting: {}, gone: {} });
   const add = (id: string, labels: Record<string, string>, holder: string) => containers.set(id, {
     Id: id, State: "exited", Labels: labels, HostConfig: { NetworkMode: `container:${holder}` }, NetworkSettings: { Networks: {} },
@@ -273,6 +273,8 @@ it("pruneNetnsHolders keeps a holder that a stopped service or a start in progre
   add("resolver", { "shipit-egress-resolver": SESSION }, holders.get("gone")!);
   await pruneNetnsHolders(docker, SESSION, new Set([holders.get("starting")!]));
   expect(removed).toEqual([holders.get("gone")]);
+  // A peer can have cached its address while both existed.
+  expect(signals).toEqual(["resolver SIGHUP"]);
 });
 
 it("releaseNetnsHolders removes the session's holders, except those a later start needs", async () => {

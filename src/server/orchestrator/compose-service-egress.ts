@@ -124,11 +124,13 @@ async function containerWasSuperseded(
   }
 }
 
-async function isPaused(container: Docker.Container): Promise<boolean> {
+/** Null when the container is gone; throws when Docker cannot say. */
+async function stateOf(container: Docker.Container): Promise<{ Running: boolean; Paused: boolean } | null> {
   try {
-    return (await container.inspect()).State.Paused;
-  } catch {
-    return false;
+    return (await container.inspect()).State;
+  } catch (error) {
+    if (error && typeof error === "object" && "statusCode" in error && error.statusCode === 404) return null;
+    throw error;
   }
 }
 
@@ -271,7 +273,7 @@ export async function containComposeServices(opts: ContainComposeServicesOptions
           await member.unpause();
         } catch (error) {
           // One that stopped meanwhile needs nothing; one still frozen must fail the pass, so the next retries.
-          if (await isPaused(member)) throw error;
+          if ((await stateOf(member))?.Paused) throw error;
         }
         members.splice(members.indexOf(member), 1);
       }
@@ -308,7 +310,13 @@ export async function containComposeServices(opts: ContainComposeServicesOptions
         return;
       }
       for (const member of members) {
-        try { await member.pause(); } catch { /* it stopped meanwhile */ }
+        try {
+          await member.pause();
+        } catch (error) {
+          // Stopped meanwhile, or left paused by an interrupted pass. One that runs on would lose its resolver.
+          const state = await stateOf(member);
+          if (state?.Running && !state.Paused) throw error;
+        }
       }
       await container.pause();
       paused = true;

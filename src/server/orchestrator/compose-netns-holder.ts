@@ -304,11 +304,12 @@ export async function retireNetnsHolders(
 }
 
 /**
- * Removes the holder and makes the session's resolvers forget its address: they outlive the start,
+ * Removes holders and makes the session's resolvers forget their addresses: they outlive the start,
  * and Docker's DNS lets them keep an answer for 10 minutes. dnsmasq clears its cache on SIGHUP.
  */
-export async function retireHolder(docker: Docker, sessionId: string, id: string): Promise<void> {
-  await removeHolders(docker, [id]);
+async function removeHoldersAndForget(docker: Docker, sessionId: string, ids: string[]): Promise<void> {
+  if (ids.length === 0) return;
+  await removeHolders(docker, ids);
   const resolvers = await docker.listContainers({ filters: { label: [`${EGRESS_RESOLVER_LABEL}=${sessionId}`] } });
   await Promise.all(resolvers.map(async (entry) => {
     try {
@@ -317,10 +318,14 @@ export async function retireHolder(docker: Docker, sessionId: string, id: string
   }));
 }
 
+export async function retireHolder(docker: Docker, sessionId: string, id: string): Promise<void> {
+  await removeHoldersAndForget(docker, sessionId, [id]);
+}
+
 /** Removes each holder that no service container joins, in any state, and that is not in `keep`. */
 export async function pruneNetnsHolders(docker: Docker, sessionId: string, keep: ReadonlySet<string>): Promise<void> {
   const entries = await listSessionContainers(docker, sessionId);
-  await removeHolders(docker, entries
+  await removeHoldersAndForget(docker, sessionId, entries
     .filter((entry) => entry.Labels?.[COMPOSE_NETNS_HOLDER_LABEL]
       && servicesOn(entries, entry.Id).length === 0 && !keep.has(entry.Id))
     .map((entry) => entry.Id));

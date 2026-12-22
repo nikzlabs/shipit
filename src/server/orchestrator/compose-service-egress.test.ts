@@ -92,7 +92,7 @@ describe("containComposeServices", () => {
     }));
   });
 
-  function onHolder(events: string[], frozen = false) {
+  function onHolder(events: string[], { frozen = false, unpausable = false } = {}) {
     const { docker, container } = fakeDocker(events);
     const exec = vi.fn(async () => {
       events.push("listening?");
@@ -106,9 +106,10 @@ describe("containComposeServices", () => {
       pause: vi.fn(async () => { events.push("pause service"); }),
       unpause: vi.fn(async () => { events.push("unpause service"); }),
       stop: vi.fn(async () => { events.push("stop service"); }),
-      inspect: vi.fn(async () => ({ State: { Paused: frozen } })),
+      inspect: vi.fn(async () => ({ State: { Running: true, Paused: frozen } })),
     };
     if (frozen) service.unpause.mockRejectedValue(new Error("cannot thaw"));
+    if (unpausable) service.pause.mockRejectedValue(new Error("cannot freeze"));
     vi.mocked(docker.getContainer).mockImplementation((id) => (id === "service-1" ? service : container) as never);
     vi.mocked(docker.listContainers).mockResolvedValue([
       { Id: "holder-1", State: "running", Labels: { "shipit-egress-netns-holder": "web", "shipit-parent-session": "session-1" } },
@@ -140,8 +141,15 @@ describe("containComposeServices", () => {
 
   it("fails when the service on a holder stays frozen, and stops it", async () => {
     const events: string[] = [];
-    await expect(onHolder(events, true)()).rejects.toThrow("egress containment failed for 1 Compose service");
+    await expect(onHolder(events, { frozen: true })()).rejects.toThrow("egress containment failed for 1 Compose service");
     expect(events.at(-1)).toBe("stop service");
+  });
+
+  it("does not replace the rules under a service that it could not freeze", async () => {
+    const events: string[] = [];
+    await expect(onHolder(events, { unpausable: true })()).rejects.toThrow("egress containment failed for 1 Compose service");
+    expect(installFirewall).not.toHaveBeenCalled();
+    expect(launchResolver).not.toHaveBeenCalled();
   });
 
   it("stops the service on a holder whose containment failed", async () => {
