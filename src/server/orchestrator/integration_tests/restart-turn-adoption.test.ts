@@ -598,6 +598,8 @@ describe("Integration: adopting a turn that outlived the orchestrator (docs/240)
     await new Promise((r) => setTimeout(r, 200));
 
     expect(allAgents).toHaveLength(0);
+    expect(chatHistoryManager.load(SESSION_ID).some((m) => m.isError)).toBe(false);
+    expect(sessionManager.get(SESSION_ID)?.lastTurnErrored ?? false).toBe(false);
   });
 
   it("does not kill its replacement's agent when it is disposed between two start attempts", async () => {

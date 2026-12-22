@@ -97,34 +97,38 @@ function isAgentRow(row: PersistedMessage): boolean {
   return !row.notice && !row.isError && (!!row.text || (row.toolUse?.length ?? 0) > 0);
 }
 
+/** Not by length: after a wake that was heard but not saved, the rows are an earlier turn's. */
 function holdsAllOf(replayed: PersistedMessage, saved: PersistedMessage): boolean {
-  return replayed.text.length >= saved.text.length
-    && (replayed.toolUse?.length ?? 0) >= (saved.toolUse?.length ?? 0)
-    && (replayed.toolResults?.length ?? 0) >= (saved.toolResults?.length ?? 0)
+  const results = new Set(replayed.toolResults?.map((result) => JSON.stringify(result)));
+  const calls = new Set(replayed.toolUse?.map((call) => call.id));
+  return replayed.text.startsWith(saved.text)
+    && (saved.toolUse ?? []).every((call) => calls.has(call.id))
+    // A background agent's report replaces the result of its launch, which the replay brings first.
+    && (saved.toolResults ?? []).every((result) => results.has(JSON.stringify(result)))
     && (replayed.subagentEvents?.length ?? 0) >= (saved.subagentEvents?.length ?? 0);
 }
 
 /**
- * Until an adopted turn's replay has caught up, a saved row stays unless its replayed one holds as
- * much; cards are as the runner has them now, and what came since follows. A replay that is past
- * the last saved agent row holds all of them.
+ * Until an adopted turn's replay has caught up, a saved row stays unless its replayed one holds all
+ * of it; cards are as the runner has them now, and what came since follows.
  */
 function turnMessages(runner: TurnRows, opts: { inProgress: boolean }): PersistedMessage[] {
   const { chatMessageGroups, steeredMessages, recordedCards, unreplayedRows } = runner;
+  const rebuilt = (): PersistedMessage[] => buildTurnMessages(chatMessageGroups, steeredMessages, recordedCards, opts);
+  if (!unreplayedRows) return rebuilt();
   const replayed = buildTurnMessages(chatMessageGroups, [], [], opts);
-  const savedAgentRows = unreplayedRows?.filter((row) => row.role === "assistant" && isAgentRow(row)).length ?? 0;
-  if (!unreplayedRows || replayed.length > savedAgentRows) {
-    return buildTurnMessages(chatMessageGroups, steeredMessages, recordedCards, opts);
+  const savedAgentRows = unreplayedRows.filter((row) => row.role === "assistant" && isAgentRow(row));
+  if (replayed.length >= savedAgentRows.length && savedAgentRows.every((row, i) => holdsAllOf(replayed[i], row))) {
+    return rebuilt();
   }
   let agentRows = 0;
   let restored = 0;
   const restoredSteers = unreplayedRows.filter((row) => row.role === "user").length;
   const saved = unreplayedRows.map((row) => {
-    if (row.role === "assistant" && isAgentRow(row)) {
-      const replay = replayed[agentRows++];
-      if (replay && holdsAllOf(replay, row)) return replay;
-    }
-    const card = row.role === "assistant" && !isAgentRow(row) ? recordedCards[restored++]?.message : undefined;
+    const isAgent = row.role === "assistant" && isAgentRow(row);
+    const replay = isAgent ? replayed[agentRows++] : undefined;
+    if (replay && holdsAllOf(replay, row)) return replay;
+    const card = row.role === "assistant" && !isAgent ? recordedCards[restored++]?.message : undefined;
     const { inProgress: _inProgress, ...message } = card ?? row;
     return opts.inProgress ? { ...message, inProgress: true as const } : message;
   });

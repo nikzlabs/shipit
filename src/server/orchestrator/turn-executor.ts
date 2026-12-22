@@ -2089,7 +2089,8 @@ export async function executeAgentTurn(
     const stoppedDuringSetup = (): boolean => {
       if (!runner || !(consumeSetupStop(runner) || runner.disposed)) return false;
       runner.wasInterrupted = true;
-      if (input.reuseExistingAgent) agent.kill();
+      // A disposed runner no longer hears its process, which a shutdown may have left alive on purpose.
+      if (input.reuseExistingAgent && !runner.disposed) agent.kill();
       else agent.emit("done", 0);
       return true;
     };

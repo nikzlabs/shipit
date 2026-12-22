@@ -5,7 +5,7 @@ import type { WsServerMessage, WsQueueRow, ClaudeContentBlockToolUse, SkillInfo,
 import type { PresentStateEntry } from "../shared/types/ws-server-messages.js";
 import type { AgentGoalCommand, AgentGoalCommandResult, WorkerAgentGoalBody, WorkerResidentSpawn } from "../shared/types/agent-types.js";
 import type { PresentStore } from "./present-store.js";
-import { emitChatCard, type InProgressPersister } from "./chat-card-persistence.js";
+import { emitChatCard, savedBeforeReplay, type InProgressPersister } from "./chat-card-persistence.js";
 import type { PersistedMessage } from "./chat-history.js";
 import type { SessionRunnerInterface, SessionRunnerEvents, QueuedMessage, SystemTurnDeps, AnswerHoldStore, ChatMessageGroup, SteeredMessage, RecordedChatCard, DispatchAdmission } from "./session-runner.js";
 import type { SessionHold } from "./session-hold.js";
@@ -17,7 +17,7 @@ import type { PreparedDispatch } from "./prepared-dispatch.js";
 import type { TurnHandle } from "./turn-settlement.js";
 import type { SSEEvent } from "./sse-client.js";
 import { workerPost, workerGet, workerInstall, workerPushAgentSecrets, workerPostMessage, PLACEHOLDER_WORKER_URL, WorkerUnavailableError } from "./worker-http.js";
-import { ProxyAgentProcess } from "./proxy-agent-process.js";
+import { AgentStartCancelledError, ProxyAgentProcess } from "./proxy-agent-process.js";
 import type { ProxyAgentRunner, WorkerTurnIdentity } from "./proxy-agent-process.js";
 import { adoptInFlightTurn, type InFlightTurnInfo } from "./turn-adoption.js";
 import { reconcilePermissionCards } from "./permission-cards.js";
@@ -879,7 +879,9 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
   }
 
   private assertNotDisposed(): void {
-    if (this._disposed) throw new Error("The session was stopped before the agent started.");
+    if (!this._disposed) return;
+    this._wasInterrupted = true;
+    throw new AgentStartCancelledError("The session was stopped before the agent started.");
   }
 
   private async fastForwardStaleWorkerEventsBeforeFreshStart(): Promise<void> {
@@ -2081,7 +2083,8 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
               ...(entry.inline ? { inline: true } : {}),
             });
             // Re-presenting updates the artifact; emit its transcript card only once.
-            if (inlineCardIsNew && this._chatHistoryManager) {
+            const saved = savedBeforeReplay(this, (m) => m.presentInline?.presentId === entry.presentId);
+            if (inlineCardIsNew && !saved && this._chatHistoryManager) {
               const card = {
                 presentId: entry.presentId,
                 filePath: entry.filePath,

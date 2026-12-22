@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { EventEmitter } from "node:events";
 import { SessionRunner } from "../session-runner.js";
 import type { SystemTurnDeps } from "../session-runner.js";
+import { executeAgentTurn } from "../turn-executor.js";
 import { ChatHistoryManager } from "../chat-history.js";
 import { closeTurnRows, finalizeTurnRows } from "../chat-card-persistence.js";
 import { SessionManager } from "../sessions.js";
@@ -138,6 +139,30 @@ describe("a disposed runner starts no further attempt of its turn", () => {
 
     expect(agents[0]?.run).not.toHaveBeenCalled();
     expect(outcomes).toHaveLength(1);
+  });
+
+  it("without a kill for a resident process that a shutdown keeps alive", async () => {
+    const agent = await startTurn();
+    agent.emit("event", { type: "agent_result", status: "success", sessionId: "cli-1" });
+    await settle();
+    let ready = (): void => {};
+    deps.prepareAgentEnv = () => new Promise((resolve) => { ready = () => resolve({ turnRoute: { kind: "account", id: "acct-a" } }); });
+    void executeAgentTurn(runner, deps, agent as never, {
+      agentId: "claude", sessionId: "s1", prompt: "next", userText: "next", emitUserEcho: false,
+      persistUserMessage: () => {}, isNewSession: false, fallbackTitle: "t", turnStartHeadHash: null,
+      drainNext: async () => {}, emit: () => {}, useStreaming: true, reuseExistingAgent: true,
+      onTurnComplete: (o) => outcomes.push(o),
+    });
+    await settle();
+    runner.dispose({ force: true });
+    agent.kill.mockClear();
+
+    ready();
+    await settle();
+
+    expect(agent.kill).not.toHaveBeenCalled();
+    expect(agent.sendUserMessage).not.toHaveBeenCalled();
+    expect(outcomes).toHaveLength(2);
   });
 
   it("when the disposal comes before the turn is prepared", async () => {

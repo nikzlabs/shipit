@@ -153,12 +153,13 @@ turn too, so an early one would replace the saved rows with the first few events
 a turn that ended then would keep only those. So the runner keeps the saved rows
 (`unreplayedRows`) until it has handled the last event the worker had when it
 reported the turn (`latestSseSeq`): until then every save writes them back, each one
-until its replayed row holds as much, with what came since behind them
+until its replayed row holds all of it, with what came since behind them
 (`turnMessages` in `chat-card-persistence.ts`).
 
 Cards and the messages the user sent into the turn are not rebuilt from the replay but
 restored from the rows (`recordedCardsFromRows`, `steersFromRows`). The replay does hold
-the events behind three of them: a permission request, a compaction and a voice note.
+the events behind some of them: a permission request, a compaction, a voice note and an
+inline presentation.
 Their listeners skip an event whose card is already saved (`savedBeforeReplay`).
 
 ### 5. A turn that ended during the restart keeps its saved rows

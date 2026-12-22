@@ -325,6 +325,7 @@ describe("createRunnerRegistry — a turn abandoned by its worker denies its per
 });
 
 describe("createRunnerRegistry — a forced disposal keeps the turn it cuts off", () => {
+  const bg = { type: "tool_use" as const, id: "bg", name: "Agent", input: {} };
   let db: DatabaseManager;
   let history: ChatHistoryManager;
 
@@ -446,6 +447,26 @@ describe("createRunnerRegistry — a forced disposal keeps the turn it cuts off"
     const rows = rowsAfterNextTurn();
     expect(rows.map((m) => m.text)).toEqual(["question", "step", "a longer text"]);
     expect(rows[1]!.toolResults).toHaveLength(1);
+  });
+
+  it.each([
+    ["the saved rows are those of an earlier turn", { text: "old" }, { text: "a new and longer answer" }],
+    [
+      "a report has replaced the launch result that the replay brings",
+      { text: "", toolUse: [bg], toolResults: [{ toolUseId: "bg", content: "report" }] },
+      { text: "", toolUse: [bg], toolResults: [{ toolUseId: "bg", content: "launched in the background" }] },
+    ],
+  ])("keeps a saved row when %s", (_label, saved, replayed) => {
+    new ChatHistoryManager(db).replaceInProgress("s1", [{ role: "assistant", ...saved, inProgress: true }]);
+    const before = history.load("s1").at(-1)!;
+    const runner = containerRunner();
+    runner.running = true;
+    runner.unreplayedRows = history.loadInProgress("s1");
+    runner.chatMessageGroups = [{ toolUse: [], ...replayed }];
+
+    runner.dispose({ force: true });
+
+    expect(rowsAfterNextTurn().at(-1)).toMatchObject({ text: before.text, ...("toolResults" in saved ? { toolResults: saved.toolResults } : {}) });
   });
 
   it("saves what the replay brought beyond the saved rows", () => {

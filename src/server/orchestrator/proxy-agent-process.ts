@@ -18,6 +18,9 @@ function describeWorkerError(err: unknown, op: "start" | "stdin" | "interrupt"):
   return err instanceof Error ? err : new Error(String(err));
 }
 
+/** The session was stopped before its agent started: the turn ends as stopped, not as failed. */
+export class AgentStartCancelledError extends Error {}
+
 /** What the worker keeps for a turn and reports back to a restarted orchestrator. */
 export interface WorkerTurnIdentity {
   deliveryId?: string;
@@ -107,7 +110,8 @@ export class ProxyAgentProcess extends EventEmitter<{
     // Tracked before the catch, so a caller awaiting it sees the rejection.
     this.lastSubmission = started;
     started.catch((err: unknown) => {
-      this.emit("error", describeWorkerError(err, "start"));
+      if (err instanceof AgentStartCancelledError) this.emit("done", 0);
+      else this.emit("error", describeWorkerError(err, "start"));
     });
   }
 
