@@ -68,7 +68,7 @@ describe("Integration: Docs", () => {
     const { docs } = res.json() as { docs: DocEntry[] };
     expect(docs).toHaveLength(1);
     expect(docs[0]).toMatchObject({ path: "README.md", title: "README" });
-    expect(docs[0].issue).toBeUndefined();
+    expect(docs[0].issues).toBeUndefined();
   });
 
   it("returns the issue pointer from frontmatter", async () => {
@@ -82,10 +82,10 @@ describe("Integration: Docs", () => {
     const res = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/docs` });
     expect(res.statusCode).toBe(200);
     const { docs } = res.json() as { docs: DocEntry[] };
-    const tracked = docs.find((d) => d.issue !== undefined);
+    const tracked = docs.find((d) => d.issues !== undefined);
     expect(tracked).toMatchObject({
       path: "docs/001-my-feature/plan.md",
-      issue: "https://linear.app/example/issue/TRACKER-28/decouple",
+      issues: ["https://linear.app/example/issue/TRACKER-28/decouple"],
       title: "My Feature",
     });
   });

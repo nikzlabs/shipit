@@ -1,12 +1,16 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 
+import { parseIssuePointers } from "../shared/doc-issue-pointers.js";
 import { compareDocsByRecency } from "../shared/doc-sort.js";
 import { openWithinRoot } from "./session-file-open.js";
 import { isWorkspaceSkipDir } from "../shared/fs-constants.js";
 import type { DocEntry } from "../shared/types.js";
 
 const FRONTMATTER_RE = /^---\s*\n([\s\S]*?)\n---/;
+
+// Frontmatter that does not close within this window is not read at all.
+const FRONTMATTER_READ_BYTES = 8192;
 
 function extractFrontmatter(content: string): string | undefined {
   return FRONTMATTER_RE.exec(content)?.[1];
@@ -15,19 +19,14 @@ function extractFrontmatter(content: string): string | undefined {
 function parseFrontmatterFields(
   content: string,
 ): {
-  issue?: string;
+  issues?: string[];
   title?: string;
   description?: string;
 } {
   const fm = extractFrontmatter(content);
   if (!fm) return {};
 
-  let issue: string | undefined;
-  const issueMatch = /^issue:\s*(.+)$/m.exec(fm);
-  if (issueMatch) {
-    const raw = issueMatch[1].trim();
-    if (raw.length > 0) issue = raw;
-  }
+  const issues = parseIssuePointers(fm);
 
   let title: string | undefined;
   const titleMatch = /^title:\s*(.+)$/m.exec(fm);
@@ -42,7 +41,7 @@ function parseFrontmatterFields(
     if (raw.length > 0) description = raw;
   }
 
-  return { issue, title, description };
+  return { issues: issues.length > 0 ? issues : undefined, title, description };
 }
 
 const GENERIC_FILENAMES = new Set(["plan", "checklist", "readme", "index"]);
@@ -85,7 +84,7 @@ async function readMarkdownEntry(
   relativePath: string,
   basename: string,
 ): Promise<DocEntry> {
-  let issue: string | undefined;
+  let issues: string[] | undefined;
   let title: string | undefined;
   let description: string | undefined;
   let modifiedAt: string | undefined;
@@ -102,12 +101,12 @@ async function readMarkdownEntry(
         if (isChecklist) {
           content = (await handle.readFile()).toString("utf-8");
         } else {
-          const buf = Buffer.alloc(1024);
-          const { bytesRead } = await handle.read(buf, 0, 1024, 0);
+          const buf = Buffer.alloc(FRONTMATTER_READ_BYTES);
+          const { bytesRead } = await handle.read(buf, 0, FRONTMATTER_READ_BYTES, 0);
           content = buf.toString("utf-8", 0, bytesRead);
         }
         const fields = parseFrontmatterFields(content);
-        issue = fields.issue;
+        issues = fields.issues;
         title = fields.title;
         description = fields.description;
         if (isChecklist) {
@@ -125,7 +124,7 @@ async function readMarkdownEntry(
 
   return {
     path: relativePath,
-    issue,
+    issues,
     title: title ?? titleFromPath(relativePath),
     description,
     modifiedAt,

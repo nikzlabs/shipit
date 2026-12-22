@@ -2693,6 +2693,41 @@ describe("shipit issue", () => {
     expect(out.calls[0].path).toContain("id=42");
   });
 
+  it("view lists the docs that point to the issue", async () => {
+    const { run } = makeRunner();
+    const docs = [{ path: "docs/001-a/plan.md", title: "A" }, { path: "docs/001-a/requirements.md", title: "A" }];
+    const responses = { "GET /agent-ops/issue/view": { status: 200, body: { ...issuePayload, docs } } };
+    const text = await run(["issue", "view", "octocat/hello#42"], responses);
+    expect(text.stdout).toMatch(/^docs: {6}docs\/001-a\/plan\.md\n {11}docs\/001-a\/requirements\.md$/m);
+    const json = await run(["issue", "view", "octocat/hello#42", "--json"], responses);
+    expect(JSON.parse(json.stdout)).toMatchObject({ identifier: "octocat/hello#42", docs });
+  });
+
+  it.each(["\n", "\r", "\u2028"])("view keeps a file name with the line break %j on one line", async (lineBreak) => {
+    const { run } = makeRunner();
+    const out = await run(["issue", "view", "octocat/hello#42"], {
+      "GET /agent-ops/issue/view": { status: 200, body: { ...issuePayload, docs: [{ path: `plan${lineBreak}status:    Closed.md` }] } },
+    });
+    expect(out.stdout).toContain("docs:      plan status:    Closed.md");
+    expect(out.stdout).not.toMatch(/^status: {4}Closed/m);
+  });
+
+  it("view tells no docs apart from docs that could not be read", async () => {
+    const { run } = makeRunner();
+    const none = await run(["issue", "view", "octocat/hello#42"], {
+      "GET /agent-ops/issue/view": { status: 200, body: { ...issuePayload, docs: [] } },
+    });
+    expect(none.stdout).toContain("docs:      (none)");
+    const unread = await run(["issue", "view", "octocat/hello#42", "--json"], {
+      "GET /agent-ops/issue/view": { status: 200, body: issuePayload },
+    });
+    expect(JSON.parse(unread.stdout)).not.toHaveProperty("docs");
+    const unreadText = await run(["issue", "view", "octocat/hello#42"], {
+      "GET /agent-ops/issue/view": { status: 200, body: issuePayload },
+    });
+    expect(unreadText.stdout).toContain("docs:      (could not be read)");
+  });
+
   it("view --comments fetches the thread and renders it after the issue", async () => {
     const { run } = makeRunner();
     const out = await run(["issue", "view", "octocat/hello#42", "--comments"], {

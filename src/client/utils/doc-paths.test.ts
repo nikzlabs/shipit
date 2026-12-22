@@ -120,7 +120,7 @@ describe("isTrackedIn", () => {
     { path: "docs/095-foo/plan.md", title: "Plan" },
     { path: "docs/095-foo/checklist.md", title: "Checklist" },
     { path: "docs/095-foo/notes.md", title: "Notes" },
-    { path: "docs/100-issue/spec.md", title: "Spec", issue: "octo/repo#1" },
+    { path: "docs/100-issue/spec.md", title: "Spec", issues: ["octo/repo#1"] },
     { path: "docs/orphan/notes.md", title: "Notes" },
   ];
 
@@ -134,7 +134,7 @@ describe("isTrackedIn", () => {
 
   it("treats a doc with an issue pointer as tracked", () => {
     expect(
-      isTrackedIn(buildDocIndex(entries), { path: "docs/100-issue/spec.md", issue: "octo/repo#1" }),
+      isTrackedIn(buildDocIndex(entries), { path: "docs/100-issue/spec.md", issues: ["octo/repo#1"] }),
     ).toBe(true);
   });
 
@@ -175,7 +175,7 @@ describe("hasTrackedSiblingIn", () => {
 
   it("does not treat root-level files as siblings", () => {
     const rootEntries: DocEntry[] = [
-      { path: "a.md", title: "A", issue: "octo/repo#1" },
+      { path: "a.md", title: "A", issues: ["octo/repo#1"] },
       { path: "README.md", title: "Root readme" },
     ];
     expect(hasTrackedSiblingIn(buildDocIndex(rootEntries), "README.md")).toBe(false);

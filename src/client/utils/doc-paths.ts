@@ -88,11 +88,11 @@ export function buildDocIndex(entries: DocEntry[]): DocIndex {
 
 export function isTrackedIn(
   index: DocIndex,
-  entry: Pick<DocEntry, "path" | "issue">,
+  entry: Pick<DocEntry, "path" | "issues">,
 ): boolean {
   if (isPlanPath(entry.path)) return true;
   if (isChecklistPath(entry.path)) return true;
-  if (entry.issue !== undefined) return true;
+  if (entry.issues !== undefined) return true;
   const dir = dirOf(entry.path);
   if (dir === "") return false;
 

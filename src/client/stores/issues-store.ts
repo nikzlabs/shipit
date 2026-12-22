@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type {
+  DocEntry,
   GetIssueResult,
   IssueLabel,
   IssuePriorityLevel,
@@ -166,6 +167,9 @@ interface IssuesState {
   detailLoading: boolean;
   detailError: string | null;
 
+  /** The active session's docs that point to the open issue; null until they are read. */
+  docs: DocEntry[] | null;
+
   comments: TrackerComment[] | null;
   commentsLoading: boolean;
   commentsError: string | null;
@@ -206,6 +210,8 @@ interface IssuesState {
    * repository that genuinely declares nothing answers once and never loops.
    */
   warmTrackers: () => Promise<void>;
+  /** An open issue survives a session change; its docs come from the session's own files. */
+  reloadForSession: () => Promise<void>;
   fetchIssues: (trackerId?: TrackerId) => Promise<void>;
 
   fetchLabels: (trackerId?: TrackerId) => Promise<void>;
@@ -271,6 +277,7 @@ function closedDetail() {
     detail: null,
     detailLoading: false,
     detailError: null,
+    docs: null,
     comments: null,
     commentsLoading: false,
     commentsError: null,
@@ -329,6 +336,10 @@ const WARM_RETRY_DELAYS_MS = [500, 1000, 2000, 4000, 8000, 15000, 30000];
 
 let warmGeneration = 0;
 
+// Only the newest read may land: an id can repeat in another repository, and an issue can be reopened.
+let detailRequest = 0;
+let commentsRequest = 0;
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -346,6 +357,9 @@ async function retryUntilReadable(get: () => IssuesState, generation: number): P
     if (useSessionStore.getState().sessionId !== startedFor) return;
     changed = await get().fetchTrackers();
     if (!get().declarationsPending) break;
+  }
+  if (!get().declarationsPending && get().selected && get().docs === null) {
+    void get().fetchDetail();
   }
   if (changed && useUiStore.getState().rightTab === "issues") {
     await get().fetchIssues();
@@ -375,6 +389,7 @@ export const useIssuesStore = create<IssuesState>((set, get) => ({
   detail: null,
   detailLoading: false,
   detailError: null,
+  docs: null,
   comments: null,
   commentsLoading: false,
   commentsError: null,
@@ -462,6 +477,12 @@ export const useIssuesStore = create<IssuesState>((set, get) => ({
     if (get().declarationsPending) void retryUntilReadable(get, generation);
   },
 
+  reloadForSession: async () => {
+    set({ docs: null });
+    await get().warmTrackers();
+    if (get().selected) await get().fetchDetail();
+  },
+
   fetchIssues: async (trackerId) => {
     const id = trackerId ?? get().activeTracker;
     set({ loading: true, error: null });
@@ -538,6 +559,8 @@ export const useIssuesStore = create<IssuesState>((set, get) => ({
       detailError: null,
       detailLoading: true,
 
+      docs: null,
+
       comments: null,
       commentsError: null,
       commentsLoading: true,
@@ -550,6 +573,8 @@ export const useIssuesStore = create<IssuesState>((set, get) => ({
   fetchDetail: async () => {
     const sel = get().selected;
     if (!sel) return;
+    const request = ++detailRequest;
+    const requestedFor = useSessionStore.getState().sessionId;
     set({ detailLoading: true, detailError: null });
     try {
       const params = sessionIdParam();
@@ -559,16 +584,20 @@ export const useIssuesStore = create<IssuesState>((set, get) => ({
       );
       const body = (await res.json().catch(() => ({}))) as Partial<GetIssueResult> & { error?: string };
 
-      const current = get().selected;
-      if (current?.id !== sel.id || current?.tracker !== sel.tracker) return;
+      if (request !== detailRequest || !get().selected) return;
       if (!res.ok || !body.issue) {
         set({ detailLoading: false, detailError: body.error ?? `Failed to load issue (${res.status})` });
         return;
       }
-      set({ detailLoading: false, detail: body.issue, detailError: null });
+      const sameSession = useSessionStore.getState().sessionId === requestedFor;
+      set({
+        detailLoading: false,
+        detail: body.issue,
+        detailError: null,
+        ...(sameSession ? { docs: body.docs ?? null } : {}),
+      });
     } catch (err) {
-      const current = get().selected;
-      if (current?.id !== sel.id || current?.tracker !== sel.tracker) return;
+      if (request !== detailRequest || !get().selected) return;
       set({ detailLoading: false, detailError: err instanceof Error ? err.message : String(err) });
     }
   },
@@ -576,6 +605,7 @@ export const useIssuesStore = create<IssuesState>((set, get) => ({
   fetchComments: async () => {
     const sel = get().selected;
     if (!sel) return;
+    const request = ++commentsRequest;
     set({ commentsLoading: true, commentsError: null });
     try {
       const params = sessionIdParam();
@@ -585,16 +615,14 @@ export const useIssuesStore = create<IssuesState>((set, get) => ({
       );
       const body = (await res.json().catch(() => ({}))) as Partial<ListIssueCommentsResult> & { error?: string };
 
-      const current = get().selected;
-      if (current?.id !== sel.id || current?.tracker !== sel.tracker) return;
+      if (request !== commentsRequest || !get().selected) return;
       if (!res.ok) {
         set({ commentsLoading: false, commentsError: body.error ?? `Failed to load comments (${res.status})` });
         return;
       }
       set({ commentsLoading: false, comments: body.comments ?? [], commentsError: null });
     } catch (err) {
-      const current = get().selected;
-      if (current?.id !== sel.id || current?.tracker !== sel.tracker) return;
+      if (request !== commentsRequest || !get().selected) return;
       set({ commentsLoading: false, commentsError: err instanceof Error ? err.message : String(err) });
     }
   },
@@ -631,6 +659,8 @@ export const useIssuesStore = create<IssuesState>((set, get) => ({
       const current = get().selected;
       if (current?.id === sel.id && current?.tracker === sel.tracker) {
         set((state) => ({ comments: [...(state.comments ?? []), comment] }));
+        // A read that started before the write would land without it, so replace it.
+        if (get().commentsLoading) void get().fetchComments();
       }
       return null;
     } catch (err) {
@@ -719,6 +749,8 @@ async function applyIssueMutation(
         detail: state.detail?.id === updated.id ? updated : state.detail,
       };
     });
+    // A read that started before the write would land with the old values, so replace it.
+    if (useIssuesStore.getState().detailLoading) void useIssuesStore.getState().fetchDetail();
     return null;
   } catch (err) {
     return err instanceof Error ? err.message : String(err);

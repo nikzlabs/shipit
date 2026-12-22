@@ -3,7 +3,8 @@ export type RuntimeMode = "containerized" | "local";
 
 export interface DocEntry {
   path: string;
-  issue?: string;
+  /** The `issue:` pointers as written; absent when the doc has none. */
+  issues?: string[];
   title: string;
   description?: string;
   /** Display only: checkout rewrites mtimes, so this cannot identify session changes. */

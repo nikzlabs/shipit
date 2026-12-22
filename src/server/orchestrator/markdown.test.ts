@@ -130,7 +130,7 @@ describe("findMarkdownFiles", () => {
     expect(docs).toHaveLength(1);
     expect(docs[0]).toMatchObject({
       path: "feature.md",
-      issue: "https://linear.app/example/issue/TRACKER-28/decouple",
+      issues: ["https://linear.app/example/issue/TRACKER-28/decouple"],
       title: "Feature",
     });
   });
@@ -142,7 +142,7 @@ describe("findMarkdownFiles", () => {
     expect(docs).toHaveLength(1);
     expect(docs[0]).toMatchObject({
       path: "README.md",
-      issue: undefined,
+      issues: undefined,
       title: "README",
     });
   });
@@ -243,7 +243,7 @@ describe("findMarkdownFiles", () => {
         `---\nissue: ${url}\n---\n# Feature`,
       );
       const docs = await findMarkdownFiles(tmpDir);
-      expect(docs[0].issue).toBe(url);
+      expect(docs[0].issues).toEqual([url]);
     });
 
     it("parses a GitHub owner/repo#N pointer", async () => {
@@ -252,7 +252,7 @@ describe("findMarkdownFiles", () => {
         "---\nissue: octocat/hello-world#42\n---\n# Feature",
       );
       const docs = await findMarkdownFiles(tmpDir);
-      expect(docs[0].issue).toBe("octocat/hello-world#42");
+      expect(docs[0].issues).toEqual(["octocat/hello-world#42"]);
     });
 
     it("trims surrounding whitespace from the pointer", async () => {
@@ -261,19 +261,34 @@ describe("findMarkdownFiles", () => {
         "---\nissue:    octocat/hello-world#7   \n---",
       );
       const docs = await findMarkdownFiles(tmpDir);
-      expect(docs[0].issue).toBe("octocat/hello-world#7");
+      expect(docs[0].issues).toEqual(["octocat/hello-world#7"]);
     });
 
     it("leaves issue undefined when absent", async () => {
       fs.writeFileSync(path.join(tmpDir, "feature.md"), "---\ntitle: Foo\n---\n# Feature");
       const docs = await findMarkdownFiles(tmpDir);
-      expect(docs[0].issue).toBeUndefined();
+      expect(docs[0].issues).toBeUndefined();
     });
 
     it("leaves issue undefined when the value is empty", async () => {
       fs.writeFileSync(path.join(tmpDir, "feature.md"), "---\nissue:   \n---\n# Feature");
       const docs = await findMarkdownFiles(tmpDir);
-      expect(docs[0].issue).toBeUndefined();
+      expect(docs[0].issues).toBeUndefined();
+    });
+
+    it("reads a list of pointers", async () => {
+      fs.writeFileSync(path.join(tmpDir, "feature.md"), "---\nissue:\n  - planning#1\n  - planning#2\n---\n# Feature");
+      const docs = await findMarkdownFiles(tmpDir);
+      expect(docs[0].issues).toEqual(["planning#1", "planning#2"]);
+    });
+
+    it("reads the pointer when the frontmatter is longer than 1024 bytes", async () => {
+      fs.writeFileSync(
+        path.join(tmpDir, "feature.md"),
+        `---\nissue: planning#1\ndescription: ${"x".repeat(2000)}\n---\n# Feature`,
+      );
+      const docs = await findMarkdownFiles(tmpDir);
+      expect(docs[0].issues).toEqual(["planning#1"]);
     });
 
     it("reads issue from a checklist.md (full-read path)", async () => {
@@ -283,7 +298,7 @@ describe("findMarkdownFiles", () => {
         "---\nissue: octocat/hello-world#9\n---\n- [ ] one",
       );
       const docs = await findMarkdownFiles(tmpDir);
-      expect(docs[0].issue).toBe("octocat/hello-world#9");
+      expect(docs[0].issues).toEqual(["octocat/hello-world#9"]);
     });
 
     it("ignores unrecognized frontmatter fields, parsing only the known ones", async () => {
@@ -293,7 +308,7 @@ describe("findMarkdownFiles", () => {
       );
       const docs = await findMarkdownFiles(tmpDir);
       const doc = docs[0] as unknown as Record<string, unknown>;
-      expect(doc.issue).toBe("octocat/hello-world#9");
+      expect(doc.issues).toEqual(["octocat/hello-world#9"]);
       expect(doc.whatever).toBeUndefined();
     });
   });

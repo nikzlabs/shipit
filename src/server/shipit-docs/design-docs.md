@@ -46,7 +46,7 @@ Description of the feature...
 
 ### The `issue:` pointer
 
-`issue:` points at the work item that tracks this doc. It is resolved against the trackers this repository declares in its `shipit.yaml` — there is no separate `tracker:` field.
+`issue:` points at the work item that tracks this doc, or at several of them. The link works in both directions: the issue lists the doc, in the Issues panel and in `shipit issue view`. The pointer is resolved against the trackers this repository declares in its `shipit.yaml` — there is no separate `tracker:` field.
 
 | Form | Example |
 |------|---------|
@@ -54,6 +54,14 @@ Description of the feature...
 | The backend's own address | `octocat/hello-world#42`, a GitHub issue URL, a full Linear issue URL |
 
 Write the **name form**: it keeps working when the declaration is re-pointed at a different repository or team, and it is the form ShipIt itself emits. A backend address also resolves, as long as it identifies a tracker this repository declares; one that identifies none stays a legible badge rather than a chip that opens nothing. A Linear **URL** should have no title slug. A doc with **no** `issue:` is pure reference: it still shows up, just without a jump-to-issue chip.
+
+A doc that serves several issues names them in a list. It is then shown on each of them:
+
+```yaml
+issue: [planning#42, planning#57]
+```
+
+The block form (`- planning#42` on its own line) works too.
 
 ### `title` and `description`
 

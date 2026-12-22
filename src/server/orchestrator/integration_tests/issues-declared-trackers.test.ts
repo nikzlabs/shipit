@@ -17,7 +17,7 @@ import {
 import { GitHubAuthManager } from "../github-auth.js";
 import { CredentialStore } from "../credential-store.js";
 import { initGlobalGitConfig } from "../git-config.js";
-import type { TrackerInfo, TrackerIssue } from "../../shared/types.js";
+import type { GetIssueResult, TrackerInfo, TrackerIssue } from "../../shared/types.js";
 import { expectInvalidShipitConfig } from "../../shared/shipit-config-test-guard.js";
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -319,6 +319,58 @@ describe("Integration: declared issue trackers (docs/248)", () => {
     expect(issue.title).toBe("Code repo issue");
     expect(issue.identifier).toBe("code-owner/app#42");
     expect(requestedUrls.some((u) => u.includes("/repos/planning-owner/"))).toBe(false);
+  });
+
+  describe("docs that point to the issue (docs/347)", () => {
+    const writeDoc = (name: string, issue: string) =>
+      fs.writeFileSync(path.join(workspaceDir, name), `---\nissue: ${issue}\n---\n# Doc\n`);
+    const docsOf = (res: { json: () => unknown }) =>
+      (res.json() as GetIssueResult).docs?.map((d) => d.path);
+    const planningIssue = "tracker=github%3Aplanning-owner%2Fplanning&id=42";
+
+    beforeEach(() => {
+      writeConfig(DECLARE_PLANNING);
+      writeDoc("by-name.md", "planning#42");
+      writeDoc("by-repo.md", "Planning-Owner/planning#42");
+      writeDoc("by-url.md", "https://github.com/planning-owner/planning/issues/42");
+      writeDoc("in-a-list.md", "[planning#7, planning#42, code-owner/app#42]");
+      writeDoc("other-number.md", "planning#4");
+      writeDoc("code-repo.md", "code-owner/app#42");
+      writeDoc("undeclared.md", "someone/else#42");
+    });
+
+    it("matches every written form of the issue, for the panel and for the agent", async () => {
+      const expected = ["by-name.md", "by-repo.md", "by-url.md", "in-a-list.md"];
+      const panel = await app.inject({ method: "GET", url: `/api/issue?${planningIssue}&sessionId=sess` });
+      expect(docsOf(panel)).toEqual(expected);
+      const agent = await app.inject({ method: "GET", url: `/api/sessions/sess/issue/view?${planningIssue}` });
+      expect(docsOf(agent)).toEqual(expected);
+    });
+
+    it("keeps the same number in the code repository apart", async () => {
+      const res = await app.inject({ method: "GET", url: "/api/issue?tracker=github&id=42&sessionId=sess" });
+      expect(docsOf(res)).toEqual(["code-repo.md", "in-a-list.md"]);
+    });
+
+    it("matches a repository that declares itself, through its unnamed tracker", async () => {
+      writeConfig("issues:\n  trackers:\n    - kind: github\n      repo: code-owner/app\n      name: app\n");
+      writeDoc("self.md", "app#42");
+      const res = await app.inject({ method: "GET", url: "/api/issue?tracker=github&id=42&sessionId=sess" });
+      expect(docsOf(res)).toEqual(["code-repo.md", "in-a-list.md", "self.md"]);
+    });
+
+    it("answers with an empty list when no doc points to the issue", async () => {
+      for (const f of fs.readdirSync(workspaceDir)) if (f.endsWith(".md")) fs.rmSync(path.join(workspaceDir, f));
+      const res = await app.inject({ method: "GET", url: `/api/issue?${planningIssue}&sessionId=sess` });
+      expect(docsOf(res)).toEqual([]);
+    });
+
+    it("leaves the docs out while the session's files are not on disk", async () => {
+      sessionManager.setDiskTier("sess", "evicted");
+      const res = await app.inject({ method: "GET", url: `/api/issue?tracker=github&id=42&sessionId=sess` });
+      expect(res.statusCode).toBe(200);
+      expect(docsOf(res)).toBeUndefined();
+    });
   });
 
   it("lists each destination independently", async () => {

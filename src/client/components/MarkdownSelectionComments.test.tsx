@@ -145,6 +145,14 @@ issue: https://linear.app/example/issue/TRACKER-28/decouple
       expect(closePreview).toHaveBeenCalled();
     });
 
+    it("shows one chip per issue when the frontmatter lists several", () => {
+      const content = "---\nissue:\n  - roadmap#TRACKER-1\n  - roadmap#TRACKER-2\n---\n\n# Title\n";
+      useIssuesStore.setState({ trackers: [DECLARED_LINEAR] });
+      render(<MarkdownSelectionComments {...makeProps({ content })} />);
+      expect(screen.getByText("roadmap#TRACKER-1").closest("button")).not.toBeNull();
+      expect(screen.getByText("roadmap#TRACKER-2").closest("button")).not.toBeNull();
+    });
+
     it("keeps the external-link escape hatch for an unknown-shape pointer", () => {
       const content = `---
 issue: https://example.com/tickets/42

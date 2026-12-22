@@ -1,3 +1,5 @@
+import { parseIssuePointers } from "../../server/shared/doc-issue-pointers.js";
+
 const FRONTMATTER_RE = /^---\s*\n([\s\S]*?)\n---\s*\n?/;
 
 export interface ParsedFrontmatter {
@@ -6,7 +8,7 @@ export interface ParsedFrontmatter {
 
   hasFrontmatter: boolean;
 
-  issue?: string;
+  issues: string[];
   description?: string;
 
   extras: { key: string; value: string }[];
@@ -22,13 +24,12 @@ export interface ParsedFrontmatter {
 export function parseFrontmatter(content: string): ParsedFrontmatter {
   const match = FRONTMATTER_RE.exec(content);
   if (!match) {
-    return { body: content, hasFrontmatter: false, extras: [] };
+    return { body: content, hasFrontmatter: false, issues: [], extras: [] };
   }
 
   const block = match[1];
   const body = content.slice(match[0].length);
 
-  let issue: string | undefined;
   let description: string | undefined;
   const extras: { key: string; value: string }[] = [];
 
@@ -39,16 +40,14 @@ export function parseFrontmatter(content: string): ParsedFrontmatter {
     const value = fieldMatch[2].trim();
     if (!value) continue;
 
-    if (key === "issue") {
-      issue = value;
-    } else if (key === "description") {
+    if (key === "description") {
       description = value;
-    } else if (key === "title") {
-      // The heading already displays the title.
+    } else if (key === "title" || key === "issue") {
+      // The heading displays the title; parseIssuePointers reads the issues.
     } else {
       extras.push({ key, value });
     }
   }
 
-  return { body, hasFrontmatter: true, issue, description, extras };
+  return { body, hasFrontmatter: true, issues: parseIssuePointers(block), description, extras };
 }

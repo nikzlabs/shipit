@@ -130,6 +130,13 @@ and — importantly for writes — the issue's **available statuses** (the valid
 targets for `shipit issue status`). `--json` emits the raw object. The output
 shape is identical across trackers.
 
+`view` also prints a `docs:` line: the paths of the docs in this session's
+workspace whose `issue:` line points to the issue (in `--json`, a `docs` array of
+objects with `path` and `title`). **Read those docs before you design or build
+anything for the issue.** `(none)` means that no doc in the workspace points to it; a
+doc that exists only on another branch is not found. `(could not be read)`, or no
+`docs` key in `--json`, means that ShipIt could not look.
+
 `list --json` is **lean by default**: each row omits the issue **body**
 (`description`) — a list is a "which issue do I pick?" scan that needs only
 identifier/title/status/priority/assignee, and shipping every body burns tokens

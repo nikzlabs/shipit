@@ -131,9 +131,17 @@ function DocBadges({
   return (
     <>
       {checklist && <ChecklistProgressBadge progress={checklist} />}
-      {!compact && doc.issue && <IssueChip issue={doc.issue} onOpenIssue={onOpenIssue} />}
+      {!compact && doc.issues?.map((issue) => (
+        <IssueChip key={issue} issue={issue} onOpenIssue={onOpenIssue} />
+      ))}
     </>
   );
+}
+
+/** Several issue chips wrap, so the title keeps half of the row. */
+function badgesClass(doc: DocEntry): string {
+  const wrap = (doc.issues?.length ?? 0) > 1 ? " flex-wrap justify-end max-w-1/2" : "";
+  return `flex items-center gap-2 shrink-0${wrap}`;
 }
 
 function pathContext(docPath: string): string | null {
@@ -355,7 +363,7 @@ export function DocsViewer({ files: allFiles, onFileClick, onRefresh, onOpenIssu
                   className="flex items-center justify-between w-full text-left px-3 py-2 hover:bg-(--color-bg-hover) transition-colors gap-2 group/row"
                 >
                   <DocRowText doc={doc} onClick={() => onFileClick(doc.path)} />
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className={badgesClass(doc)}>
                     <Badge variant="info" className={DOC_BADGE_CLASS}>Modified</Badge>
                     <DocBadges doc={doc} onOpenIssue={onOpenIssue} />
                   </div>
@@ -404,7 +412,7 @@ export function DocsViewer({ files: allFiles, onFileClick, onRefresh, onOpenIssu
                   className="flex items-center justify-between w-full text-left px-3 py-2 hover:bg-(--color-bg-hover) transition-colors gap-2 group/row"
                 >
                   <DocRowText doc={doc} onClick={() => onFileClick(doc.path)} />
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className={badgesClass(doc)}>
                     <DocBadges doc={doc} onOpenIssue={onOpenIssue} />
                   </div>
                 </div>
