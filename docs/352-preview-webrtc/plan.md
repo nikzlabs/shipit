@@ -301,9 +301,13 @@ no help from the relay, and neither does a client that is not a web page.
 | Tying a socket to an interface without special rights | Works on kernel 6.8; the kernel must be 5.7 or later |
 | Memory of the relay | About 12 MB |
 
+**A whole installation,** once on 2026-12-22, on a Linux CI machine: the local install built from this branch, a
+session with a LiveKit service in its Compose file, and Chrome on `localhost`. Video and data ran, also after a
+restart of ShipIt. When the mark was removed, the relay and its port were gone. The session worker was built
+without its browsers and Android tools.
+
 **Not checked:**
 
-- A whole installation: ShipIt itself in its container, with a session made in the app.
 - A tailnet, Cloudflare, macOS and WSL2, and a browser on another computer.
 - UDP in Firefox. Safari at all; there is a bug report about relay addresses with `?transport=tcp` in its
   preview version.

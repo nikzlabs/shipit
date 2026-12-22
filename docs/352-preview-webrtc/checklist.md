@@ -7,4 +7,4 @@
 - [x] Script in the preview page
 - [x] LiveKit in Chrome, over UDP and TCP
 - [x] Agent docs, wiki, security model, deployment README
-- [ ] Review
+- [x] Review

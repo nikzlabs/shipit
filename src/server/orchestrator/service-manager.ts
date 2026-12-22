@@ -1619,12 +1619,15 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
   private parseProjectCompose(raw: Buffer, opts: ComposeParseOptions): ComposeService[] {
     const parsed = this.checked(() => parseComposeContent(raw, opts));
     this._projectComposeFailure = null;
+    this.setWebrtcMarks(parsed);
     return parsed;
   }
 
   // List readers need the reason too; throwing only informs the initiating caller.
   private recordComposeFailure(err: unknown): unknown {
     this._projectComposeFailure = classifyComposeFailure(err);
+    // The file that cannot be read may be the one that takes the mark away.
+    this.setWebrtcMarks([]);
     return err;
   }
 
@@ -1641,7 +1644,6 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     projectServices: ComposeService[],
     plugins: readonly PluginComposeService[],
   ): Promise<void> {
-    this.setWebrtcMarks(projectServices);
     await this.secrets.sync(projectServices, plugins);
     this._syncedProjectServices = JSON.stringify(projectServices);
   }

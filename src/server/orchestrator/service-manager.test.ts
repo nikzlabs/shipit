@@ -2703,6 +2703,16 @@ describe("ServiceManager install-running retry gate", () => {
     expect(mgr.webrtcServices()).toEqual([]);
     expect(changed).toHaveBeenCalledOnce();
 
+    // No mark holds while the file cannot be read, and it comes back with the same file.
+    compose("    x-shipit-webrtc: true\n");
+    await mgr.refreshSecretsStatus();
+    writeCompose(dir, "services: [");
+    await mgr.refreshSecretsStatus();
+    expect(mgr.webrtcServices()).toEqual([]);
+    compose("    x-shipit-webrtc: true\n");
+    await mgr.refreshSecretsStatus();
+    expect(mgr.webrtcServices()).toEqual(["web"]);
+
     unregister();
     await mgr.stop();
   });
