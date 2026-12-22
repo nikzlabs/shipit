@@ -56,18 +56,17 @@ export interface AttentionInputs {
   workspaceBlockKind: WorkspaceBlockKind | undefined;
   /** docs/324-scheduled-sessions — from {@link runAttentionReason}; null for any other session. */
   runReason: string | null;
-  /** A run waits for the user's answer; false for any other session. */
-  runAwaitingAnswer: boolean;
+  /** docs/322 — the last turn ended on a question or a plan to approve, and automatic turns wait for the reply. */
+  awaitingAnswer: boolean;
 }
 
 /**
  * docs/324-scheduled-sessions reqs 21, 31 — what a scheduled run left for the
- * user. The PR silences below assume the PR is all a session has open; for a
- * run, these are open as well, so they come first.
+ * user, besides a question. The PR silences below assume the PR is all a session
+ * has open; for a run, these are open as well, so they come first.
  */
 export function runAttentionReason(session: SessionListRow, statusCardOn: boolean): string | null {
   if (!session.scheduleId) return null;
-  if (session.awaitingAnswer) return "Waiting for your answer";
   if (session.lastTurnOutcome === "quota-refused") return "Run stopped: out of quota";
   if (session.lastTurnOutcome === "errored") return "Run stopped on an error";
   const steps = statusCardOn ? session.manualStepCount ?? 0 : 0;
@@ -81,7 +80,7 @@ export function rowAttentionInputs(
   statusCardOn: boolean,
 ): Pick<
   AttentionInputs,
-  "resolved" | "muted" | "workspaceBlockKind" | "runReason" | "runAwaitingAnswer" | "autoFixPaused" | "autoResolvePaused"
+  "resolved" | "muted" | "workspaceBlockKind" | "runReason" | "awaitingAnswer" | "autoFixPaused" | "autoResolvePaused"
 > {
   return {
     autoFixPaused: !!session.autoFixCiPaused,
@@ -90,7 +89,7 @@ export function rowAttentionInputs(
     muted: !!session.mutedAt,
     workspaceBlockKind: session.workspaceBlock,
     runReason: runAttentionReason(session, statusCardOn),
-    runAwaitingAnswer: !!session.scheduleId && !!session.awaitingAnswer,
+    awaitingAnswer: !!session.awaitingAnswer,
   };
 }
 
@@ -122,7 +121,7 @@ export function computeAttentionReason({
   muted,
   workspaceBlockKind,
   runReason,
-  runAwaitingAnswer,
+  awaitingAnswer,
 }: AttentionInputs): string | null {
 
   // count, and the notification watcher all go quiet together precisely because
@@ -148,12 +147,15 @@ export function computeAttentionReason({
   if (workspaceBlockKind) return WORKSPACE_BLOCK_REASON[workspaceBlockKind];
 
   if (isAgentRunning) return null;
-  // docs/324-scheduled-sessions req 21 — a run's question waits for the user whatever
-  // background work is left; the scheduler does not count that run as going either (req 23).
-  if (hasBackgroundTasks && !runAwaitingAnswer) return null;
 
   // resolve signal, so a row in "Recently resolved" never wears the bar.
   if (resolved) return null;
+
+  // Before every rule that waits for other work to end: none of that work answers the question,
+  // and docs/322 holds the automatic turns it would start.
+  if (awaitingAnswer) return "Waiting for your answer";
+
+  if (hasBackgroundTasks) return null;
 
   if (runReason) return runReason;
 

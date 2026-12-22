@@ -478,7 +478,7 @@ describe("SessionRunner", () => {
     runner.dispose({ force: true });
   });
 
-  it("docs/322: automatic work is not steered into a turn that is ending on a question", () => {
+  it("docs/322: nothing is steered into a turn that is ending on a question; the user's reply is the next turn", () => {
     const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
     runner.setSystemTurnDeps(steerDeps({ liveSteering: true }));
     const sent: string[] = [];
@@ -497,7 +497,8 @@ describe("SessionRunner", () => {
     expect(runner.queueLength).toBe(1);
 
     runner.dispatch(testDispatch({ text: "typed by the user" }));
-    expect(sent).toEqual(["typed by the user"]);
+    expect(sent).toEqual([]);
+    expect(runner.queueLength).toBe(2);
 
     runner.dispose({ force: true });
   });

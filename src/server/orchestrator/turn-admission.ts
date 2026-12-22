@@ -1,4 +1,4 @@
-import type { SessionRunnerInterface, SystemTurnDeps } from "./session-runner.js";
+import type { AnswerHoldStore, SessionRunnerInterface, SystemTurnDeps } from "./session-runner.js";
 import { isCompactCommand } from "../shared/compact-command.js";
 
 export const ANSWER_HOLD_REASON = "the agent is waiting for the user's answer";
@@ -30,21 +30,25 @@ export function readAnswerHold(
 }
 
 /**
+ * Writes the question's mark and sends a change to the browser, whose list row carries it.
  * Never throws: its callers sit where a throw would abandon a turn's start or its commit.
  * Returns whether the mark changed.
  */
-export function writeAnswerHold(
-  deps: Pick<SystemTurnDeps, "answerHold">,
+export function publishAnswerHold(
+  store: AnswerHoldStore | undefined,
+  lists: Pick<SystemTurnDeps["listenerDeps"], "sessionManager" | "sseBroadcast">,
   sessionId: string,
   awaiting: boolean,
 ): boolean {
-  if (!deps.answerHold) return false;
+  if (!store) return false;
+  let changed = false;
   try {
-    return deps.answerHold.setAwaitingAnswer(sessionId, awaiting);
+    changed = store.setAwaitingAnswer(sessionId, awaiting);
+    if (changed) lists.sseBroadcast("session_list", { sessions: lists.sessionManager.list() });
   } catch (err) {
     console.error(`[admission] writing the answer hold for ${sessionId} failed:`, err);
-    return false;
   }
+  return changed;
 }
 
 /** docs/322 — why an automatic turn cannot start now, or null. Read by dispatch and by the drain. */

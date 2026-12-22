@@ -230,11 +230,16 @@ conversation, so the agent still has it after its process restarts.
 ## Attention, and turning it off
 
 A session needs attention when it has **stopped** and wants something: an answer
-to a question, a failing check, a workspace it cannot commit to. Two cases that
-look like attention and are not:
+to a question, a failing check, a workspace it cannot commit to. A question, or
+a plan waiting for approval, is flagged as soon as the agent stops, whatever else
+is still going: running checks, armed auto-merge, background tasks, or an
+automatic fix, which waits for the answer. Two cases that look like attention and
+are not:
 
 - **A merged or closed pull request raises nothing.** The work is done; the
-  session goes quiet.
+  session goes quiet, also when its last turn ended on a question. Two questions
+  are still flagged: one asked in a turn that started after the merge, and one of
+  a scheduled run, which is not finished until the user answers or stops it.
 - **A permission prompt counts as the agent still working**, so the session is
   not "waiting on the user" in this sense and cannot be muted. It is still
   visibly blocked, and answering it is what unblocks it.

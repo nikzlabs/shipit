@@ -14,6 +14,7 @@ import {
   StubAuthManager,
   FakeClaudeProcess,
   waitForClaude,
+  waitFor,
   createTestCredentialStore,
   createTestDatabaseManager,
 } from "./test-helpers.js";
@@ -674,6 +675,31 @@ describe("Integration: live steering (docs/140)", () => {
 
     expect(claude.stdinData).toContain("Steer me");
     expect(claude.permissionModeCalls).toEqual([]);
+
+    client.close();
+  });
+
+  it("queues a reply typed while the turn that asked winds down, and runs it as the next turn (docs/322 req 3)", async () => {
+    const client = await TestClient.connect(port);
+    await client.receive();
+
+    client.send({ type: "send_message", text: "Plan it" });
+    const claude = await waitForClaude(() => lastClaude);
+    claude.initSession("plan-reply-session");
+    claude.streamingInterrupt = true;
+    claude.emit("event", {
+      type: "assistant",
+      message: { content: [{ type: "tool_use", id: "plan-1", name: "ExitPlanMode", input: { plan: "Step 1" } }] },
+    });
+    await waitFor(() => claude.interrupted, "the plan interrupted the turn");
+
+    client.send({ type: "send_message", text: "Go ahead" });
+    await drainUntil(client, (m) => m.type === "message_queued");
+    expect(claude.stdinData).not.toContain("Go ahead");
+
+    claude.emit("event", { type: "result", subtype: "success", session_id: "plan-reply-session" });
+    await waitFor(() => claude.stdinData.includes("Go ahead"), "the reply ran as the next turn");
+    expect(new SessionManager(dbManager).isAwaitingAnswer(client.sessionId)).toBe(false);
 
     client.close();
   });

@@ -2,10 +2,12 @@ import { afterEach, describe, expect, it } from "vitest";
 import { renderHook } from "@testing-library/react";
 import { useAttentionSessions } from "./useAttentionSessions.js";
 import { useSessionStore } from "../stores/session-store.js";
+import { usePrStore, type PrCardState } from "../stores/pr-store.js";
 import type { SessionInfo } from "../../server/shared/types.js";
 
 afterEach(() => {
   useSessionStore.setState({ activeRunnerSessions: new Set<string>() });
+  usePrStore.setState({ cardBySession: {} });
 });
 
 const session = (overrides: Partial<SessionInfo> & { id: string }): SessionInfo => ({
@@ -84,5 +86,24 @@ describe("useAttentionSessions", () => {
     const { result } = renderHook(() => useAttentionSessions(sessions));
 
     expect([...result.current]).toEqual(["asking", "out-of-quota"]);
+  });
+
+  it("docs/322: includes an ordinary session with an open question while its checks run, until the PR resolves it", () => {
+    const checks = { state: "pending" as const, total: 1, passed: 0, failed: 0, pending: 1 };
+    const pending: PrCardState = { cardId: "c1", phase: "open", checks };
+    usePrStore.setState({
+      cardBySession: { asking: pending, working: pending, reopened: { cardId: "c2", phase: "merged" }, idle: { cardId: "c3", phase: "merged" } },
+    });
+    const sessions = [
+      session({ id: "asking", awaitingAnswer: true }),
+      session({ id: "working" }),
+      session({ id: "merged", awaitingAnswer: true, mergedAt: "2024-01-02T00:00:00.000Z" }),
+      session({ id: "reopened", awaitingAnswer: true, mergedAt: "2024-01-02T00:00:00.000Z", lastUsedAt: "2024-01-03" }),
+      session({ id: "idle", mergedAt: "2024-01-02T00:00:00.000Z", lastUsedAt: "2024-01-03" }),
+    ];
+
+    const { result } = renderHook(() => useAttentionSessions(sessions));
+
+    expect([...result.current]).toEqual(["asking", "reopened"]);
   });
 });

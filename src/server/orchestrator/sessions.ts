@@ -484,9 +484,9 @@ export class SessionManager {
       info.prNumber = row.pr_number;
       info.prRepoId = row.pr_repo_id;
     }
+    if (row.awaiting_answer) info.awaitingAnswer = true;
     if (row.schedule_id) {
       info.scheduleId = row.schedule_id;
-      if (row.awaiting_answer) info.awaitingAnswer = true;
       const steps = row.session_status ? parseSessionStatus(row.session_status)?.needsYou?.length ?? 0 : 0;
       if (steps > 0) info.manualStepCount = steps;
     }

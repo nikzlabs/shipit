@@ -448,7 +448,29 @@ describe("Integration: a question holds automatic turns (docs/322)", () => {
     client.close();
   });
 
-  it("docs/324-scheduled-sessions req 21: lists a run's question before the turn reads as finished", async () => {
+  const isFinished = (sessionId: string) => (e: SseEvent) =>
+    e.event === "session_agent_finished" && (e.data as { sessionId: string }).sessionId === sessionId;
+
+  function listedMarks(events: SseEvent[], sessionId: string): (boolean | undefined)[] {
+    return events
+      .filter((e) => e.event === "session_list")
+      .flatMap((e) => (e.data as { sessions: SessionInfo[] }).sessions.filter((s) => s.id === sessionId))
+      .map((s) => s.awaitingAnswer);
+  }
+
+  function proposePlan(agent: FakeClaudeProcess): void {
+    agent.emit("event", {
+      type: "assistant",
+      message: { content: [{ type: "tool_use", id: "plan-1", name: "ExitPlanMode", input: { plan: "Use Redis" } }] },
+    });
+  }
+
+  it.each([
+    { name: "a run's question", run: true, ask: askQuestion, reply: { type: "answer_question", toolUseId: "ask-1", answers: { "0": "Redis" } } as const },
+    { name: "an ordinary session's question", run: false, ask: askQuestion, reply: { type: "answer_question", toolUseId: "ask-1", answers: { "0": "Redis" } } as const },
+    { name: "a question the user answers by typing", run: false, ask: askQuestion, reply: { type: "send_message", text: "Use Redis" } as const },
+    { name: "a plan that waits for approval", run: false, ask: proposePlan, reply: { type: "send_message", text: "Go ahead" } as const },
+  ])("lists $name before the turn reads as finished, and unlists it when the user replies", async ({ run, ask, reply }) => {
     const sse = await recordSse(port);
     const client = await TestClient.connect(port);
     await client.receive();
@@ -457,20 +479,29 @@ describe("Integration: a question holds automatic turns (docs/322)", () => {
       client.send({ type: "send_message", text: "Which backend should I use?" });
       const asker = await waitForClaude(() => lastClaude);
       await waitFor(() => sessionManager.get(client.sessionId) !== undefined, "session row");
-      sessionManager.setScheduleRun(client.sessionId, "sched-1", "run-1");
+      if (run) sessionManager.setScheduleRun(client.sessionId, "sched-1", "run-1");
       asker.initSession("question-turn");
       asker.streamingInterrupt = true;
-      askQuestion(asker);
-      await waitFor(() => asker.interrupted, "the question interrupted the turn");
+      ask(asker);
+      await waitFor(() => runnerFor(client.sessionId).awaitingUserAnswer, "the turn asked the user");
       asker.finish("question-turn");
 
-      const isFinished = (e: SseEvent) =>
-        e.event === "session_agent_finished" && (e.data as { sessionId: string }).sessionId === client.sessionId;
-      await waitFor(() => sse.events.some(isFinished), "the turn read as finished");
-      const listsBefore = sse.events.slice(0, sse.events.findIndex(isFinished))
-        .filter((e) => e.event === "session_list")
-        .map((e) => (e.data as { sessions: SessionInfo[] }).sessions.find((s) => s.id === client.sessionId));
-      expect(listsBefore.at(-1)?.awaitingAnswer).toBe(true);
+      await waitFor(() => sse.events.some(isFinished(client.sessionId)), "the turn read as finished");
+      const finishedAt = sse.events.findIndex(isFinished(client.sessionId));
+      expect(listedMarks(sse.events.slice(0, finishedAt), client.sessionId).at(-1)).toBe(true);
+
+      const beforeReply = sse.events.length;
+      client.send(reply);
+      const answerTurn = await waitForClaude(() => lastClaude, asker);
+      const sinceReply = () => sse.events.slice(beforeReply);
+      await waitFor(() => sinceReply().some((e) => e.event === "session_agent_started"), "the reply's turn started");
+      const startedAt = sinceReply().findIndex((e) => e.event === "session_agent_started");
+      const marks = listedMarks(sinceReply().slice(0, startedAt), client.sessionId);
+      expect(marks.length).toBeGreaterThan(0);
+      expect(marks.at(-1)).toBeUndefined();
+      answerTurn.finish("answer-turn");
+      await waitFor(() => !runnerFor(client.sessionId).running, "answer turn settled");
+      expect(listedMarks(sse.events, client.sessionId).at(-1)).toBeUndefined();
     } finally {
       sse.close();
       stop();

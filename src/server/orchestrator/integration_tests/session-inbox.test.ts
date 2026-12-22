@@ -8,6 +8,7 @@ import { GitManager } from "../../shared/git.js";
 import { SessionManager } from "../sessions.js";
 import type { AuthManager } from "../agents/claude/auth-manager.js";
 import type { DatabaseManager } from "../../shared/database.js";
+import type { CredentialStore } from "../credential-store.js";
 import { buildInboxNotice, INBOX_QUESTION_TURN_TEXT, INBOX_TURN_TEXT } from "../services/session-inbox-notice.js";
 import { clearSessionReportRateLimits } from "../services/session-report.js";
 import {
@@ -17,7 +18,12 @@ import {
   createTestCredentialStore,
   createTestDatabaseManager,
   createTestSession,
+  recordSse,
+  waitFor,
 } from "./test-helpers.js";
+import { testDispatch } from "./dispatch-test-helpers.js";
+import type { SessionRunnerRegistry } from "../session-runner.js";
+import type { SessionInfo } from "../../shared/types.js";
 
 /**
  * docs/328-session-message-inbox, through the app: the report route, the turn that
@@ -33,6 +39,7 @@ describe("Integration: session message inbox", () => {
   let parentId: string;
   let childId: string;
   let agents: FakeClaudeProcess[];
+  let credentialStore: CredentialStore;
 
   beforeEach(async () => {
     clearSessionReportRateLimits();
@@ -40,6 +47,7 @@ describe("Integration: session message inbox", () => {
     dbManager = createTestDatabaseManager();
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "session-inbox-"));
     sessionManager = new SessionManager(dbManager);
+    credentialStore = createTestCredentialStore(tmpDir);
 
     app = await buildApp({
       createGitManager: (dir: string) => new GitManager(dir),
@@ -50,7 +58,7 @@ describe("Integration: session message inbox", () => {
         agents.push(agent);
         return agent as unknown as never;
       },
-      credentialStore: createTestCredentialStore(tmpDir),
+      credentialStore,
       databaseManager: dbManager,
       workspaceDir: tmpDir,
       serveStatic: false,
@@ -180,6 +188,91 @@ describe("Integration: session message inbox", () => {
       .messages.filter((m) => m.role === "user");
     expect(users.find((m) => m.text.endsWith(INBOX_QUESTION_TURN_TEXT))?.whileAnswerWaits).toBe(true);
     expect(users.find((m) => m.text === "Use SQLite.")?.whileAnswerWaits).toBeUndefined();
+  });
+
+  it("an answer steered into the inbox turn ends the wait, and the held turn runs next (docs/322 req 3, 4)", async () => {
+    credentialStore.setLiveSteering(true);
+    sessionManager.setAwaitingAnswer(parentId, true);
+    const sse = await recordSse(port);
+    const client = await TestClient.connect(port, parentId);
+    await client.receive();
+    try {
+      await report("Found while you were waiting.");
+      const inboxTurn = await agentRun(0);
+      inboxTurn.initSession("agent-sid");
+      const runner = (app as unknown as { runnerRegistry: SessionRunnerRegistry }).runnerRegistry.get(parentId)!;
+      runner.dispatch(testDispatch({ text: "[ci-fix] CI failed", automatic: true }), { whenBusy: "queue" });
+      expect(sessionManager.heldTurns(parentId)).toHaveLength(1);
+
+      client.send({ type: "answer_question", toolUseId: "ask-1", answers: { "0": "Redis" } });
+      await waitFor(() => inboxTurn.stdinData.includes("Redis"), "the answer reached the running turn");
+      inboxTurn.emit("event", { type: "agent_user_replay", text: "Redis" });
+
+      const ran = () => agents.some((a) => a.lastPrompt.includes("[ci-fix]") || a.stdinData.some((d) => d.includes("[ci-fix]")));
+      expect(ran()).toBe(false);
+      const seen = sse.events.length;
+      await finish(inboxTurn);
+      expect(sessionManager.isAwaitingAnswer(parentId)).toBe(false);
+
+      await waitFor(ran, "the held turn ran");
+      const after = () => sse.events.slice(seen);
+      await waitFor(() => after().some((e) => e.event === "session_agent_started"), "the held turn started");
+      // The list drops the mark at the settlement, not only when the next turn lists again.
+      const marks = after().slice(0, after().findIndex((e) => e.event === "session_agent_started"))
+        .filter((e) => e.event === "session_list")
+        .flatMap((e) => (e.data as { sessions: SessionInfo[] }).sessions.filter((s) => s.id === parentId))
+        .map((s) => s.awaitingAnswer);
+      expect(marks.length).toBeGreaterThan(0);
+      expect(marks.at(-1)).toBeUndefined();
+      expect(sessionManager.heldTurns(parentId)).toEqual([]);
+    } finally {
+      sse.close();
+      client.close();
+    }
+  });
+
+  it.each([
+    { end: "asks a new question", asks: true, read: true, waits: true },
+    { end: "is stopped by the user", asks: false, read: true, waits: false },
+    { end: "is stopped before the agent read the answer", asks: false, read: false, waits: true },
+  ])("an answered inbox turn that $end starts no held turn (docs/322 req 3, 4)", async ({ end, asks, read, waits }) => {
+    credentialStore.setLiveSteering(true);
+    sessionManager.setAwaitingAnswer(parentId, true);
+    const client = await TestClient.connect(port, parentId);
+    await client.receive();
+    try {
+      await report("Found while you were waiting.");
+      const inboxTurn = await agentRun(0);
+      inboxTurn.initSession("agent-sid");
+      inboxTurn.streamingInterrupt = true;
+      const runner = (app as unknown as { runnerRegistry: SessionRunnerRegistry }).runnerRegistry.get(parentId)!;
+      runner.dispatch(testDispatch({ text: "[ci-fix] CI failed", automatic: true }), { whenBusy: "queue" });
+      client.send({ type: "answer_question", toolUseId: "ask-1", answers: { "0": "Redis" } });
+      await waitFor(() => inboxTurn.stdinData.includes("Redis"), "the answer reached the running turn");
+      if (read) inboxTurn.emit("event", { type: "agent_user_replay", text: "Redis" });
+      if (asks) {
+        inboxTurn.emit("event", {
+          type: "assistant",
+          message: { content: [{ type: "tool_use", id: "ask-2", name: "AskUserQuestion", input: { questions: [{
+            question: "Which port?", header: "Port", options: [{ label: "6379", description: "Default" }], multiSelect: false,
+          }] } }] },
+        });
+      } else {
+        client.send({ type: "interrupt_agent" });
+      }
+      await waitFor(() => inboxTurn.interrupted || inboxTurn.killed, end);
+      if (read) await finish(inboxTurn);
+      else inboxTurn.emit("done", 143);
+      await waitFor(() => !runner.running, "the inbox turn settled");
+      await new Promise((r) => setTimeout(r, 150));
+
+      expect(sessionManager.isAwaitingAnswer(parentId)).toBe(waits);
+      expect(sessionManager.heldTurns(parentId)).toHaveLength(1);
+      expect(agents.filter((a) => a.runCalled)).toHaveLength(1);
+      expect(inboxTurn.stdinData).toEqual(["Redis"]);
+    } finally {
+      client.close();
+    }
   });
 
   it("404s a read for a session that does not exist", async () => {

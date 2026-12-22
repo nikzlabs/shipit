@@ -470,9 +470,11 @@ asks for the same UI — with `isRunFinished` in place of the PR test:
 
 **"Needs you" (reqs 21, 31).** `computeAttentionReason` (`useAttentionInfo.ts`)
 stays silent for a merged or closed PR, pending checks and armed auto-merge,
-even when the session is not resolved. For a run, a waiting question, an error,
-or a manual step is reported first, before those silences, so a run whose PR
-merged but whose question is open still shows. The attention call sites
+even when the session is not resolved. For a run, an error, an exhausted quota or
+a manual step is reported first, before those silences. A waiting question is
+reported before them for every session, not only a run
+(docs/082-session-status-indicators), so a run whose PR merged but whose question
+is open still shows. The attention call sites
 (`SessionItem.tsx`, `useAttentionSessions.ts`, `useAttentionNotifications.ts`)
 pass `isWorkResolved` instead of `isTerminalPrResolved`.
 

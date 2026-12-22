@@ -1966,13 +1966,18 @@ describe("docs/324-scheduled-sessions — a run's session fields", () => {
     expect(mgr.list()[0]).not.toHaveProperty("manualStepCount");
   });
 
-  it("leave both off a session that is not a run (docs/322 keeps the mark ShipIt's own)", () => {
+  it("list the question of a session that is not a run, but not its manual steps", () => {
     const mgr = new SessionManager(dbManager);
     mgr.track("plain");
-    mgr.setAwaitingAnswer("plain", true);
     mgr.setSessionStatus("plain", card(["Rotate the token"]));
-    expect(mgr.get("plain")).not.toHaveProperty("awaitingAnswer");
-    expect(mgr.get("plain")).not.toHaveProperty("manualStepCount");
+    expect(mgr.list()[0]).not.toHaveProperty("awaitingAnswer");
+
+    mgr.setAwaitingAnswer("plain", true);
+    expect(mgr.list()[0]).toMatchObject({ awaitingAnswer: true });
+    expect(mgr.list()[0]).not.toHaveProperty("manualStepCount");
+
+    mgr.setAwaitingAnswer("plain", false);
+    expect(mgr.list()[0]).not.toHaveProperty("awaitingAnswer");
   });
 
   it("report whether the question mark changed, so a change can be published", () => {

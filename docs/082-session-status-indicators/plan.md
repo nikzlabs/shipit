@@ -39,6 +39,7 @@ A session is in the "needs attention" state when **any** of the following are tr
 
 | # | Condition | Why it needs attention |
 |---|-----------|----------------------|
+| 0 | **The agent asked a question, or a plan waits for approval** (`SessionInfo.awaitingAnswer`), and the agent is idle | Only the user can answer, and ShipIt holds its automatic turns until they do (docs/322-question-holds-automatic-turns) |
 | 1 | **CI failed** and agent is idle and **no auto-fix is in flight or queued** | CI broke; no automated recovery owns the next move — user must investigate |
 | 2 | **Auto-fix exhausted** (3 attempts, still failing) | Automated recovery gave up — user must intervene manually |
 | 3 | **PR has merge conflicts** (`mergeable === "conflicting"`, PR still open) and **no auto-resolve is in flight or queued** | PR can't merge and no automation owns the resolution — user must resolve |
@@ -58,9 +59,11 @@ The governing rule for attention (and therefore for notifications — they share
 
 Caveat — **timing window**: the client derives attention the instant the agent stops, but the PR poller can lag ~15s before `autoFix`/`autoResolve`/conflict state materializes. The `null → reason` transition guard in `useAttentionNotifications` absorbs most of this (a CI failure first appears as `pending` → `null`). A short post-transition debounce could close the residual stale-success window if it proves noticeable.
 
-**Conditions that do NOT trigger attention:**
+**An open question comes first.** It outranks every rule above and below that waits for something else — background tasks, pending CI, armed auto-merge, and auto-fix or auto-resolve with a path forward — because none of those answers it, and docs/322 holds auto-fix and auto-resolve until the user replies. It stays below mute, a permission prompt, a workspace block and a running agent. On a merged or closed PR it is reported while the session is still active (a turn ran after the merge), and goes silent once the session is resolved, so no row under "Recently resolved" wears the marker. The server sends the mark on the session row, and broadcasts the list each time it changes; when a turn ends normally, the mark is listed before `session_agent_finished`.
 
-- Agent is running — already shown by the green pulsing dot; the session is making progress
+**Conditions that do NOT trigger attention** (unless a question is open):
+
+- Agent is running — already shown by the green pulsing dot; the session is making progress. An open question does not change this one
 - CI is pending — checks are still running; nothing to act on yet
 - PR is merged — that's a success state, not an attention state
 - PR is open with passing CI — everything is fine
@@ -71,6 +74,7 @@ When hovering over a session that has the attention border, a tooltip explains w
 
 | Condition | Tooltip text |
 |-----------|-------------|
+| Open question, or a plan waiting for approval | "Waiting for your answer" |
 | CI failed (no auto-fix in flight) | "CI checks failed" |
 | Auto-fix exhausted | "CI fix failed after 3 attempts" |
 | Merge conflicts (no auto-resolve in flight) | "PR has merge conflicts" |
@@ -113,6 +117,7 @@ The badge is independent of CI/PR state by design: the preference is session-lev
 All data needed for the attention border is already available client-side:
 
 ```
+SessionStore.sessions[].awaitingAnswer → open question
 PrStore.cardBySession[id]         → checks, autoFix, autoMerge, phase
 PrStore.statusBySession[id]       → mergeable, prState
 SessionStore.activeRunnerSessions → agent running

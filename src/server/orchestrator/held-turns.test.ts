@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { SessionManager } from "./sessions.js";
-import { restoreHeldTurns } from "./held-turns.js";
+import { requeueHeldTurns, restoreHeldTurns } from "./held-turns.js";
 import { createTestDatabaseManager } from "./integration_tests/test-helpers.js";
 import type { DatabaseManager } from "../shared/database.js";
 import type { QueuedMessage } from "./session-runner.js";
@@ -49,5 +49,20 @@ describe("restoreHeldTurns (docs/322-question-holds-automatic-turns req 8)", () 
     expect(restoreHeldTurns(runner)).toBe(1);
     expect(restoreHeldTurns(runner)).toBe(0);
     expect(runner.messageQueue.map((m) => m.text)).toEqual(["typed by the user", "[ci-fix] CI failed"]);
+  });
+
+  it("does not throw when a viewer cannot take the queue: turn settlement calls it before the commit", () => {
+    dbManager = createTestDatabaseManager();
+    const store = new SessionManager(dbManager);
+    store.track("s1", "Parent");
+    store.holdTurn("s1", { text: "[ci-fix] CI failed", execution: "dispatched", automatic: true });
+    const runner = {
+      ...runnerOver(store),
+      emitMessage: () => { throw new Error("viewer gone"); },
+      getQueueSnapshot: () => [],
+    };
+
+    expect(() => requeueHeldTurns(runner)).not.toThrow();
+    expect(runner.messageQueue).toHaveLength(1);
   });
 });

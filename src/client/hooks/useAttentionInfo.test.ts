@@ -17,7 +17,7 @@ function inputs(overrides: Partial<AttentionInputs> = {}): AttentionInputs {
     muted: false,
     workspaceBlockKind: undefined,
     runReason: null,
-    runAwaitingAnswer: false,
+    awaitingAnswer: false,
     ...overrides,
   };
 }
@@ -393,33 +393,61 @@ describe("computeAttentionReason", () => {
     });
   });
 
-  describe("scheduled run (docs/324-scheduled-sessions reqs 21, 31)", () => {
-    const PENDING = { state: "pending" as const, total: 1, passed: 0, failed: 0, pending: 1 };
+  const PENDING = { state: "pending" as const, total: 1, passed: 0, failed: 0, pending: 1 };
+
+  describe("open question (docs/322)", () => {
     const question = "Waiting for your answer";
 
-    it("reports a run's question before the PR's silences", () => {
-      expect(computeAttentionReason(inputs({ runReason: question, status: status({ prState: "merged" }) }))).toBe(question);
-      expect(computeAttentionReason(inputs({ runReason: question, card: card({ phase: "closed" }) }))).toBe(question);
-      expect(computeAttentionReason(inputs({ runReason: question, card: card({ checks: PENDING }) }))).toBe(question);
+    it.each<[string, Partial<AttentionInputs>]>([
+      ["checks are pending", { card: card({ checks: PENDING }) }],
+      ["auto-merge is armed", { card: card({ autoMerge: { enabled: true, mergeMethod: "squash" } }) }],
+      ["background tasks run", { hasBackgroundTasks: true }],
+      ["CI failed with auto-fix on", {
+        autoFixEnabled: true,
+        card: card({ checks: FAILURE, autoFix: { status: "deferred", attemptCount: 0, maxAttempts: 3 } }),
+      }],
+      ["CI failed with auto-fix off", { card: card({ checks: FAILURE }) }],
+      ["the PR conflicts with auto-resolve on", {
+        autoResolveEnabled: true,
+        status: status({ mergeable: "conflicting" }),
+        card: card({ autoResolve: { status: "deferred", attemptCount: 0, maxAttempts: 3 } }),
+      }],
+      ["the PR is merged but the session is not resolved", { status: status({ prState: "merged" }) }],
+      ["the PR is closed but the session is not resolved", { card: card({ phase: "closed" }) }],
+      ["a run also has another reason", { runReason: "Run stopped on an error" }],
+    ])("is reported while %s", (_state, over) => {
+      expect(computeAttentionReason(inputs({ ...over, awaitingAnswer: true }))).toBe(question);
+    });
+
+    it("stays below mute, a permission prompt, a workspace block, a working agent and a resolved session", () => {
+      const asking = { awaitingAnswer: true, hasBackgroundTasks: true };
+      expect(computeAttentionReason(inputs({ ...asking, muted: true }))).toBeNull();
+      expect(computeAttentionReason(inputs({ ...asking, awaitingPermission: true }))).toBe("Needs your approval to continue");
+      expect(computeAttentionReason(inputs({ ...asking, workspaceBlockKind: "conflict" })))
+        .toBe("Workspace has an unresolved merge or rebase");
+      expect(computeAttentionReason(inputs({ ...asking, isAgentRunning: true }))).toBeNull();
+      expect(computeAttentionReason(inputs({ ...asking, resolved: true }))).toBeNull();
+    });
+  });
+
+  describe("scheduled run (docs/324-scheduled-sessions reqs 21, 31)", () => {
+    const stopped = "Run stopped on an error";
+
+    it("reports what a run left before the PR's silences", () => {
+      expect(computeAttentionReason(inputs({ runReason: stopped, status: status({ prState: "merged" }) }))).toBe(stopped);
+      expect(computeAttentionReason(inputs({ runReason: stopped, card: card({ phase: "closed" }) }))).toBe(stopped);
+      expect(computeAttentionReason(inputs({ runReason: stopped, card: card({ checks: PENDING }) }))).toBe(stopped);
       expect(computeAttentionReason(inputs({
-        runReason: question,
+        runReason: stopped,
         card: card({ autoMerge: { enabled: true, mergeMethod: "squash" } }),
-      }))).toBe(question);
+      }))).toBe(stopped);
     });
 
-    it("stays silent while the run works, and once it is finished", () => {
-      expect(computeAttentionReason(inputs({ runReason: question, isAgentRunning: true }))).toBeNull();
-      expect(computeAttentionReason(inputs({ runReason: question, resolved: true }))).toBeNull();
-      expect(computeAttentionReason(inputs({ runReason: question, muted: true }))).toBeNull();
-    });
-
-    it("reports a run's question while background work goes on, which the scheduler does not count as going (req 23)", () => {
-      const waiting = { runReason: question, runAwaitingAnswer: true, hasBackgroundTasks: true };
-      expect(computeAttentionReason(inputs(waiting))).toBe(question);
-      expect(computeAttentionReason(inputs({ ...waiting, resolved: true }))).toBeNull();
-      expect(computeAttentionReason(inputs({ ...waiting, isAgentRunning: true }))).toBeNull();
-      // Any other reason a run has still waits for the background work, as the scheduler does.
-      expect(computeAttentionReason(inputs({ runReason: "Run stopped on an error", hasBackgroundTasks: true }))).toBeNull();
+    it("stays silent while the run or its background work goes on, and once it is finished", () => {
+      expect(computeAttentionReason(inputs({ runReason: stopped, isAgentRunning: true }))).toBeNull();
+      expect(computeAttentionReason(inputs({ runReason: stopped, hasBackgroundTasks: true }))).toBeNull();
+      expect(computeAttentionReason(inputs({ runReason: stopped, resolved: true }))).toBeNull();
+      expect(computeAttentionReason(inputs({ runReason: stopped, muted: true }))).toBeNull();
     });
   });
 });
@@ -430,12 +458,11 @@ describe("runAttentionReason", () => {
   });
 
   it("is null for a session that is not a run", () => {
-    expect(runAttentionReason(row({ scheduleId: undefined, awaitingAnswer: true, lastTurnOutcome: "errored" }), true))
+    expect(runAttentionReason(row({ scheduleId: undefined, manualStepCount: 1, lastTurnOutcome: "errored" }), true))
       .toBeNull();
   });
 
-  it("names a question, an error, an exhausted quota and a manual step", () => {
-    expect(runAttentionReason(row({ awaitingAnswer: true }), true)).toBe("Waiting for your answer");
+  it("names an error, an exhausted quota and a manual step", () => {
     expect(runAttentionReason(row({ lastTurnOutcome: "errored" }), true)).toBe("Run stopped on an error");
     expect(runAttentionReason(row({ lastTurnOutcome: "quota-refused" }), true)).toBe("Run stopped: out of quota");
     expect(runAttentionReason(row({ manualStepCount: 1 }), true)).toBe("A manual step needs you");
@@ -447,9 +474,10 @@ describe("runAttentionReason", () => {
     expect(runAttentionReason(row({ manualStepCount: 2 }), false)).toBeNull();
   });
 
-  it("marks a run's question for the background-work rule, and only a run's", () => {
-    expect(rowAttentionInputs(row({ awaitingAnswer: true }), false).runAwaitingAnswer).toBe(true);
-    expect(rowAttentionInputs(row({ scheduleId: undefined, awaitingAnswer: true }), false).runAwaitingAnswer).toBe(false);
+  it("carries an open question for a run and for any other session", () => {
+    expect(rowAttentionInputs(row({ awaitingAnswer: true }), false).awaitingAnswer).toBe(true);
+    expect(rowAttentionInputs(row({ scheduleId: undefined, awaitingAnswer: true }), false).awaitingAnswer).toBe(true);
+    expect(rowAttentionInputs(row(), false).awaitingAnswer).toBe(false);
   });
 
   it("carries the session's own auto-fix and auto-resolve pauses", () => {
