@@ -65,7 +65,11 @@ async function verify(policy: EgressPolicy): Promise<void> {
     steady: {
       image: sidecarImage,
       user: "1000:1000",
-      entrypoint: ["sh", "-c", "while :; do getent ahosts api.github.com >/dev/null || echo LOOKUP-FAILED; sleep 0.05; done"],
+      entrypoint: ["sh", "-c", `while :; do
+        read began _ < /proc/uptime
+        getent ahosts api.github.com >/dev/null || { read ended _ < /proc/uptime; echo "LOOKUP-FAILED $began $ended"; }
+        sleep 0.05
+      done`],
     },
     // Two containers cannot share a namespace, so these are contained after they start.
     replicas: { ...curl(ALLOWED_URL), deploy: { replicas: 2 } },
@@ -157,11 +161,26 @@ async function verify(policy: EgressPolicy): Promise<void> {
       .map((entry) => entry.Id);
     check(!holderIds.includes(holders.get("db")!) && holderIds.length === holders.size, "the old holder is gone");
 
+    const steady = docker.getContainer((await listProjectContainers(docker, project)()).find((row) => row.service === "steady")!.ref);
+    const uptime = () => Number(fs.readFileSync("/proc/uptime", "utf-8").split(" ")[0]);
+    let refreshing = true;
+    const frozen: number[] = [];
+    const watch = (async () => {
+      while (refreshing) {
+        if ((await steady.inspect()).State.Paused) frozen.push(uptime());
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    })();
     await contain(true);
-    await new Promise((resolve) => setTimeout(resolve, 2_000));
-    const steady = (await listProjectContainers(docker, project)()).find((row) => row.service === "steady");
-    const steadyLog = (await docker.getContainer(steady!.ref).logs({ stdout: true, stderr: true })).toString("utf-8");
-    check(steady?.state === "running" && !steadyLog.includes("LOOKUP-FAILED"), "a running service loses no lookup, not even while its rules are replaced");
+    refreshing = false;
+    await watch;
+    await new Promise((resolve) => setTimeout(resolve, 6_000));
+    const failures = [...(await steady.logs({ stdout: true, stderr: true })).toString("utf-8").matchAll(/LOOKUP-FAILED (\S+) (\S+)/g)]
+      .map((match) => ({ began: Number(match[1]), ended: Number(match[2]) }));
+    console.log(`frozen ${frozen[0]} to ${frozen.at(-1)}; failed lookups: ${JSON.stringify(failures)}`);
+    check(frozen.length > 0, "a running service is frozen while its rules are replaced");
+    // One that was already waiting for its answer when the freeze came can time out.
+    check(failures.every(({ began, ended }) => began <= frozen[0] && ended >= frozen[0]), "and loses no lookup that it makes before or after");
 
     await releaseNetnsHolders(docker, sessionId);
     execFileSync("docker", ["compose", "-p", project, "down", "--remove-orphans"], { stdio: "inherit", cwd: fs.mkdtempSync(path.join(dir, "empty-")) });
