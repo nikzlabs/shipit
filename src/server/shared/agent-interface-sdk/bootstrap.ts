@@ -102,7 +102,11 @@ function installShipItPageSdk(): void {
           throw new Error("ShipIt agent messages cannot exceed 50000 characters");
         }
         await ready;
-        const requestId = crypto.randomUUID();
+        // Not crypto.randomUUID(): browsers omit it on plain-http pages off localhost.
+        const requestId = Array.from(
+          crypto.getRandomValues(new Uint8Array(16)),
+          (byte) => byte.toString(16).padStart(2, "0"),
+        ).join("");
         return await new Promise<{ status: "submitted" }>((resolve, reject) => {
           const timeout = window.setTimeout(() => {
             pending.delete(requestId);
