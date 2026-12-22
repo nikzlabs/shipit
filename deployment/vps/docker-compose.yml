@@ -12,6 +12,8 @@ services:
         SHIPIT_HARNESSES: ${SHIPIT_HARNESSES:-}
     # Literal, so sessions can be kept from building it: src/server/orchestrator/reserved-images.ts.
     image: shipit-shipit
+    # Built here only: no registry has it, and a stranger could publish one under this name.
+    pull_policy: never
     restart: unless-stopped
     # The orchestrator is PID 1 in this container, and Node reaps only the children it spawned
     # itself — an adopted orphan (a git whose parent exited first) zombies for the process's life.

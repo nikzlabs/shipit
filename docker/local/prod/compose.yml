@@ -14,6 +14,8 @@ services:
         SHIPIT_BUILD_ID: ${SHIPIT_BUILD_ID:-}
     # Literal, so sessions can be kept from building it: src/server/orchestrator/reserved-images.ts.
     image: shipit-prod-shipit
+    # Built here only: no registry has it, and a stranger could publish one under this name.
+    pull_policy: never
     # The orchestrator is PID 1 in this container, and Node reaps only the children it spawned
     # itself — an adopted orphan (a git whose parent exited first) zombies for the process's life.
     # docker-init reaps them; session containers do the same (planning#613).

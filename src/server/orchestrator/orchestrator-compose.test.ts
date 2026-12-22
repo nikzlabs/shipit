@@ -101,9 +101,12 @@ describe("an update starts the orchestrator with every image it built", () => {
 // A session could otherwise build an image under the name and have ShipIt start it (docs/318).
 describe("every image a deployment builds has a name that sessions cannot use", () => {
   it.each(orchestratorServices())("$file", ({ file }) => {
-    const { services } = parseYaml(fs.readFileSync(path.join(REPO_ROOT, file), "utf-8")) as {
-      services: Record<string, { build?: unknown; image?: string; environment?: string[] }>;
+    const { name: project, services } = parseYaml(fs.readFileSync(path.join(REPO_ROOT, file), "utf-8")) as {
+      name: string;
+      services: Record<string, { build?: unknown; image?: string; pull_policy?: string; environment?: string[] }>;
     };
+    // One name per deployment, and never pulled when it is missing.
+    expect(services.shipit).toMatchObject({ image: `${project}-shipit`, pull_policy: "never" });
     const settings = (services.shipit.environment ?? []).map((entry) => entry.split("=", 2));
     const reserved = shipitImages(Object.fromEntries(settings) as NodeJS.ProcessEnv);
     for (const [name, service] of Object.entries(services)) {

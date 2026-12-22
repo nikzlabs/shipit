@@ -1543,6 +1543,12 @@ describe("Docker API proxy", () => {
         expect(forwarded).toEqual(["/v1.41/build?t=app%3Bt%3Dshipit-egress-sidecar%3Aprod"]);
       });
 
+      it("forwards an import the same way", async () => {
+        const res = await makeRequest(proxyUrl, "POST", "/v1.41/images/create?fromSrc=-;repo=shipit-egress-sidecar&repo=app");
+        expect(res.status).toBe(200);
+        expect(forwarded).toEqual(["/v1.41/images/create?fromSrc=-%3Brepo%3Dshipit-egress-sidecar&repo=app"]);
+      });
+
       it("keeps a second question mark in the name of the first parameter, as Docker does", async () => {
         const res = await makeRequest(proxyUrl, "POST", "/v1.41/build??nocache=1&t=app");
         expect(res.status).toBe(200);
