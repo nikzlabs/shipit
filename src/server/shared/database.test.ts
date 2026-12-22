@@ -17,6 +17,7 @@ import {
   SCHEDULE_RUN_TIME_ZONE_MIGRATION,
   SELF_MERGE_WATCH_MIGRATION,
   AT_API_RATES_MIGRATION,
+  OLD_QUESTIONS_MIGRATION,
   DatabaseManager,
 } from "./database.js";
 import { REPO_COLOR_ASSIGNMENT_ORDER } from "./repo-colors.js";
@@ -1586,5 +1587,44 @@ describe("docs/350-issue-event-triggers — issue rules and attached sessions (r
     expect(replayed.db.prepare("SELECT repo_url FROM issue_rules").all()).toEqual([{ repo_url: "r" }]);
     expect(replayed.db.prepare("SELECT issue_rule_proposal FROM messages").all()).toEqual([]);
     replayed.close();
+  });
+});
+
+describe("docs/316-done-sessions-return-memory req 12 — old questions on resolved sessions (real migration)", () => {
+  let dir: string;
+  let file: string;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "shipit-migration-"));
+    file = join(dir, "test.db");
+  });
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("clears the question only of an ordinary session its PR resolved, and keeps its held turns", () => {
+    const m = new DatabaseManager(file);
+    m.db.exec(`
+      INSERT INTO sessions (id, title, created_at, last_used_at, merged_at, closed_at, schedule_id, awaiting_answer) VALUES
+        ('merged', 'S', 'x', '2026-12-20T10:00:00.500Z', '2026-12-20T10:00:00.500Z', NULL, NULL, 1),
+        ('merged-old-format', 'S', 'x', '2026-12-20T09:00:00.000Z', '2026-12-20 10:00:00', NULL, NULL, 1),
+        ('closed', 'S', 'x', '2026-12-20T09:00:00.000Z', NULL, '2026-12-20T10:00:00.000Z', NULL, 1),
+        ('unreadable-time', 'S', 'x', 'x', '2026-12-20T10:00:00.000Z', NULL, NULL, 1),
+        ('reopened', 'S', 'x', '2026-12-20T10:00:00.501Z', '2026-12-20T10:00:00.500Z', NULL, NULL, 1),
+        ('reopened-old-format', 'S', 'x', '2026-12-20 11:00:00', '2026-12-20T10:00:00.000Z', NULL, NULL, 1),
+        ('open', 'S', 'x', '2026-12-20T09:00:00.000Z', NULL, NULL, NULL, 1),
+        ('scheduled', 'S', 'x', '2026-12-20T09:00:00.000Z', '2026-12-20T10:00:00.000Z', NULL, 'sch', 1);
+      INSERT INTO held_turns (session_id, delivery_id, entry, created_at) VALUES ('merged', 'w:1', '{"text":"Resume","execution":"dispatched"}', 'x');
+    `);
+    m.db.pragma(`user_version = ${OLD_QUESTIONS_MIGRATION}`);
+    m.close();
+
+    const migrated = new DatabaseManager(file);
+    expect(migrated.db.prepare("SELECT id FROM sessions WHERE awaiting_answer = 1 ORDER BY id").pluck().all())
+      .toEqual(["open", "reopened", "reopened-old-format", "scheduled"]);
+    expect(migrated.db.prepare("SELECT session_id, delivery_id, entry FROM held_turns").all())
+      .toEqual([{ session_id: "merged", delivery_id: "w:1", entry: '{"text":"Resume","execution":"dispatched"}' }]);
+    migrated.close();
   });
 });
