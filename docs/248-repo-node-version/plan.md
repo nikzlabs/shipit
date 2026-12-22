@@ -72,21 +72,31 @@ download.
 boots before the orchestrator has installed the container's firewall, resolver
 and proxy (`container-lifecycle.ts`), so in a contained session the first lookup
 fails with `EAI_AGAIN` although `nodejs.org` is allowed
-([nikzlabs/shipit#3471](https://github.com/nikzlabs/shipit/issues/3471)). The
-version list and the download are each retried every 500 ms, under two bounds:
+([nikzlabs/shipit#3471](https://github.com/nikzlabs/shipit/issues/3471)). So, when
+no cached version matches, the worker first probes `nodejs.org` every 500 ms, with
+a 3.5 s limit for each probe, and downloads once the host answers. A version list or
+a download that then fails with a connection-level error goes through the same
+wait and is repeated. The probe is what keeps a connection that hangs from holding
+a waiting request; its price is that a network on which `nodejs.org` never answers
+within 3.5 s keeps the image's Node. A host that answers gets the download's own
+time limits, so a request still waits for a slow download. Two bounds apply:
 
 - while no request waits for the pin, up to 60 s after boot;
-- once a request waits (`whenNodeRuntimeReady`), 8 s more. The orchestrator sends
-  requests only after the egress setup and the health check, so the first one
+- once a request waits (`whenNodeRuntimeReady`), 6 s more. The orchestrator sends
+  requests after the egress setup and the health check, so the first one normally
   shows that the setup is done. The grace covers the sidecars, whose `start()`
-  returns before they listen. An attempt that already runs can end after the
-  grace: a host that drops packets holds its connect for up to 10 s.
+  returns before they listen. With one last probe, a network that stays down
+  releases the request before the 10 s limit of `/terminal/start`.
 
-Only connection-level error codes are retried. An HTTP error, an unknown host, a
-checksum mismatch or a certificate error is final. `getaddrinfo` gives
-`EAI_AGAIN` for a host that is not on the allowlist too, so that code is followed
-by one direct DNS query: a `REFUSED` answer comes from a resolver that runs, ends
-the retries, and is named in the reason.
+The exception to that order is an orchestrator that stops between a container's
+start and its egress setup: its successor adopts the worker as running and repairs
+the firewall in the background. If that ends after the grace, or leaves the
+resolver or proxy missing, the pin fails until the next container start.
+
+An HTTP error, an unknown host, a checksum mismatch or a certificate error is
+final. `getaddrinfo` gives `EAI_AGAIN` for a host that is not on the allowlist too,
+so the probe follows that code with one direct DNS query: a `REFUSED` answer comes
+from a resolver that runs, ends the retries, and is named in the reason.
 
 A readiness signal from the orchestrator was rejected. It would still need
 retries for the sidecar gap, a lost signal would need its own timeout, and a
