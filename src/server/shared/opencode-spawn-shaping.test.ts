@@ -318,7 +318,7 @@ describe("OpenCode 2 on a Claude account (docs/340)", () => {
       OPENCODE_CLAUDE_PATH: "/tmp/other-claude",
     };
     prepareOpenCodeClaudeEnv(env);
-    expect(env).toEqual({ PATH: "/usr/bin" });
+    expect(env).toEqual({ PATH: "/usr/bin", CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: "1" });
   });
 
   it("requires a provisioned Claude login under the home", () => {

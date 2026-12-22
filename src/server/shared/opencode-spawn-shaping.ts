@@ -152,6 +152,8 @@ export function prepareOpenCodeClaudeEnv(env: Record<string, string>): void {
     // eslint-disable-next-line @typescript-eslint/no-dynamic-delete -- fixed provider-auth denylist.
     delete env[name];
   }
+  // The provider's `claude` resumes the turn's session, which account failover moves (as process.ts).
+  env.CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG = "1";
 }
 
 const ACCOUNT_MODE = { serviceId: "openai", billingMode: "sub" } as const satisfies Pick<
