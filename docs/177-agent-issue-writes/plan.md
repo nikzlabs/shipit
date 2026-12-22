@@ -237,7 +237,16 @@ short-circuits: no second tracker write, no second card; the original result
 (including its `cardId`) is returned so the shim still sees `ok: true`. The window
 slides on each hit so a sustained retry storm is fully absorbed, while a
 genuinely distinct write (different content, or the same content after the window
-quiesces) still gets its own write + card. Regression coverage:
+quiesces) still gets its own write + card.
+
+`recentWrites` holds finished writes only. A second identical request that arrives
+while the first is still running joins it through `writesInFlight` and gets the
+same result, or the same error (`writeOnce`, shared with `handleLabelWrite`). A
+failed write is in neither map once it settles, so a later retry writes. The two
+requests share the error because the tracker can have accepted a write that
+reported a failure, and an automatic second attempt could then post twice. An edit
+of relations or links is never reused after it finishes, but it is shared while it
+runs, so its key includes the relations and links. Regression coverage:
 `integration_tests/agent-issue-write-idempotency.test.ts`.
 
 ### Brokering path (same shape as docs/175 reads)

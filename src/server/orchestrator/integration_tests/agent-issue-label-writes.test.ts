@@ -42,6 +42,7 @@ describe("Integration: issue label writes (planning#232 create, planning#88 edit
   let repoLabels: { name: string; color?: string; description?: string }[];
   let labelPostCount: number;
   let labelPatchCount: number;
+  let labelPostDelayMs: number;
 
   beforeEach(async () => {
     dbManager = createTestDatabaseManager();
@@ -53,6 +54,7 @@ describe("Integration: issue label writes (planning#232 create, planning#88 edit
     repoLabels = [{ name: "security", color: "ededed" }];
     labelPostCount = 0;
     labelPatchCount = 0;
+    labelPostDelayMs = 0;
 
     const trackerFetch = vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
       const method = init?.method ?? "GET";
@@ -61,6 +63,7 @@ describe("Integration: issue label writes (planning#232 create, planning#88 edit
         const body = JSON.parse(init?.body ?? "{}") as { name: string; color?: string };
         const created = { name: body.name, color: body.color ?? "ededed" };
         repoLabels.push(created);
+        if (labelPostDelayMs) await new Promise((resolve) => setTimeout(resolve, labelPostDelayMs));
         return jsonResponse(created, 201);
       }
       if (url.includes("/labels/") && method === "PATCH") {
@@ -180,6 +183,26 @@ describe("Integration: issue label writes (planning#232 create, planning#88 edit
       undoState: "available",
     });
 
+    client.close();
+  });
+
+  it("an identical label create sent while the first is still being written shares its result", async () => {
+    const client = await TestClient.connect(port, sessionId);
+    await client.receive();
+    labelPostDelayMs = 200;
+    const post = () =>
+      app.inject({
+        method: "POST",
+        url: `/api/sessions/${sessionId}/issue/label/create`,
+        payload: { tracker: DECLARED_TRACKER, name: "t3code" },
+      });
+
+    const [first, second] = await Promise.all([post(), post()]);
+
+    expect([first.statusCode, second.statusCode]).toEqual([200, 200]);
+    expect(second.json()).toEqual(first.json());
+    expect(labelPostCount).toBe(1);
+    expect(await writeCardsInHistory()).toHaveLength(1);
     client.close();
   });
 

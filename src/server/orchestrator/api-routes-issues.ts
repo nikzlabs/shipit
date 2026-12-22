@@ -668,10 +668,46 @@ export async function registerIssueRoutes(
     result: unknown;
   }
   const recentWrites = new Map<string, WriteDedupEntry>();
+  const writesInFlight = new Map<string, Promise<unknown>>();
 
   function pruneWrites(now: number): void {
     for (const [key, entry] of recentWrites) {
       if (now - entry.at > WRITE_DEDUP_WINDOW_MS) recentWrites.delete(key);
+    }
+  }
+
+  /** An identical write that arrives while the first one runs gets the first one's result or error. */
+  async function writeOnce(
+    dedupKey: string,
+    { reuseFinished }: { reuseFinished: boolean },
+    reply: FastifyReply,
+    fallback: string,
+    write: () => Promise<unknown>,
+  ): Promise<unknown> {
+    const now = Date.now();
+    pruneWrites(now);
+    const cached = reuseFinished ? recentWrites.get(dedupKey) : undefined;
+    if (cached) {
+      cached.at = now;
+      return cached.result;
+    }
+    let running = writesInFlight.get(dedupKey);
+    if (!running) {
+      running = (async () => {
+        try {
+          const result = await write();
+          if (reuseFinished) recentWrites.set(dedupKey, { at: now, result });
+          return result;
+        } finally {
+          writesInFlight.delete(dedupKey);
+        }
+      })();
+      writesInFlight.set(dedupKey, running);
+    }
+    try {
+      return await running;
+    } catch (err) {
+      sendServiceError(reply, err, fallback);
     }
   }
 
@@ -732,33 +768,19 @@ export async function registerIssueRoutes(
       reply.code(409).send({ error: "Session is not active — open it to record the write." });
       return;
     }
-    const now = Date.now();
-    pruneWrites(now);
     const dedupKey = `${sessionId}::${trackerId}::${dedup.verb}::${dedup.target}::${createHash("sha256")
       .update(dedup.content)
       .digest("hex")}`;
-    const cached = recentWrites.get(dedupKey);
-    if (cached && now - cached.at <= WRITE_DEDUP_WINDOW_MS) {
-      cached.at = now;
-      return cached.result;
-    }
-    const github = resolveGitHubContext(sessionId);
-    let write: LabelWrite;
-    try {
-      write = await run(github);
-    } catch (err) {
-      sendServiceError(reply, err, fallback);
-      return;
-    }
-    const card = emitLabelCard(runner, sessionId, trackerId, verb, write, trackerName);
-    const result = {
-      ok: true,
-      cardId: card.cardId,
-      summary: write.summary,
-      label: write.label,
-    };
-    recentWrites.set(dedupKey, { at: now, result });
-    return result;
+    return writeOnce(dedupKey, { reuseFinished: true }, reply, fallback, async () => {
+      const write = await run(resolveGitHubContext(sessionId));
+      const card = emitLabelCard(runner, sessionId, trackerId, verb, write, trackerName);
+      return {
+        ok: true,
+        cardId: card.cardId,
+        summary: write.summary,
+        label: write.label,
+      };
+    });
   }
 
   async function handleWrite(
@@ -781,72 +803,58 @@ export async function registerIssueRoutes(
       reply.code(409).send({ error: "Session is not active — open it to record the write." });
       return;
     }
-    const now = Date.now();
-    pruneWrites(now);
     const dedupKey = `${sessionId}::${trackerId}::${dedup.verb}::${issueId}::${createHash("sha256")
       .update(dedup.content)
       .digest("hex")}`;
-    const cached = dedup.skip ? undefined : recentWrites.get(dedupKey);
-    if (cached && now - cached.at <= WRITE_DEDUP_WINDOW_MS) {
-      cached.at = now;
-      return cached.result;
-    }
-    const github = resolveGitHubContext(sessionId);
-    let outcome: IssueWriteOutcome;
-    try {
-      outcome = await run(github);
-    } catch (err) {
-      sendServiceError(reply, err, fallback);
-      return;
-    }
-    noteAgentComment(deps.issueTriggers, trackerId, outcome.undo, github);
-    for (const creation of outcome.labelCreations ?? []) {
-      emitLabelCard(runner, sessionId, trackerId, "label", creation, trackerName);
-    }
-    const card: IssueWriteCard = {
-      cardId: `issue-write-${randomUUID()}`,
-      tracker: trackerId as TrackerId,
-      ...(trackerName ? { trackerName } : {}),
-      issueId: issueId || outcome.issue.id,
-      identifier: outcome.issue.identifier,
-      title: outcome.issue.title,
-      ...(outcome.issue.url ? { url: outcome.issue.url } : {}),
-      verb: outcome.verb,
-      summary: outcome.summary,
-      ...(outcome.content ? { content: outcome.content } : {}),
-      attribution: isGitHubTracker(trackerId) ? "user" : "workspace",
-      undo: outcome.undo,
-      undoState: "available",
-      createdAt: new Date().toISOString(),
-    };
-    emitChatCard(
-      runner,
-      { type: "issue_write_card", sessionId, card },
-      { role: "assistant", text: "", issueWrite: card },
-      { chatHistoryManager: deps.chatHistoryManager, sessionId },
-    );
-    const result = {
-      ok: true,
-      cardId: card.cardId,
-      summary: card.summary,
-      identifier: card.identifier,
-      ...(card.url ? { url: card.url } : {}),
-      labels: (outcome.issue.labels ?? []).map((l) => l.name),
-      priority: outcome.issue.priority.label,
-      ...(outcome.incomplete ? { incomplete: outcome.incomplete } : {}),
-      ...(outcome.issue.parentIdentifier ? { parent: outcome.issue.parentIdentifier } : {}),
-      ...(outcome.labelCreations && outcome.labelCreations.length > 0
-        ? { createdLabels: outcome.labelCreations.map((c) => c.label.name) }
-        : {}),
-    };
-    if (dedup.skip) {
-      // This edit can outdate an earlier cached one, for example a title it changed as well.
-      const sameIssue = `${sessionId}::${trackerId}::${dedup.verb}::${issueId}::`;
-      for (const key of recentWrites.keys()) if (key.startsWith(sameIssue)) recentWrites.delete(key);
-    } else {
-      recentWrites.set(dedupKey, { at: now, result });
-    }
-    return result;
+    return writeOnce(dedupKey, { reuseFinished: !dedup.skip }, reply, fallback, async () => {
+      const outcome = await run(resolveGitHubContext(sessionId));
+      for (const creation of outcome.labelCreations ?? []) {
+        emitLabelCard(runner, sessionId, trackerId, "label", creation, trackerName);
+      }
+      noteAgentComment(deps.issueTriggers, trackerId, outcome.undo, resolveGitHubContext(sessionId));
+      const card: IssueWriteCard = {
+        cardId: `issue-write-${randomUUID()}`,
+        tracker: trackerId as TrackerId,
+        ...(trackerName ? { trackerName } : {}),
+        issueId: issueId || outcome.issue.id,
+        identifier: outcome.issue.identifier,
+        title: outcome.issue.title,
+        ...(outcome.issue.url ? { url: outcome.issue.url } : {}),
+        verb: outcome.verb,
+        summary: outcome.summary,
+        ...(outcome.content ? { content: outcome.content } : {}),
+        attribution: isGitHubTracker(trackerId) ? "user" : "workspace",
+        undo: outcome.undo,
+        undoState: "available",
+        createdAt: new Date().toISOString(),
+      };
+      emitChatCard(
+        runner,
+        { type: "issue_write_card", sessionId, card },
+        { role: "assistant", text: "", issueWrite: card },
+        { chatHistoryManager: deps.chatHistoryManager, sessionId },
+      );
+      const result = {
+        ok: true,
+        cardId: card.cardId,
+        summary: card.summary,
+        identifier: card.identifier,
+        ...(card.url ? { url: card.url } : {}),
+        labels: (outcome.issue.labels ?? []).map((l) => l.name),
+        priority: outcome.issue.priority.label,
+        ...(outcome.incomplete ? { incomplete: outcome.incomplete } : {}),
+        ...(outcome.issue.parentIdentifier ? { parent: outcome.issue.parentIdentifier } : {}),
+        ...(outcome.labelCreations && outcome.labelCreations.length > 0
+          ? { createdLabels: outcome.labelCreations.map((c) => c.label.name) }
+          : {}),
+      };
+      if (dedup.skip) {
+        // This edit can outdate an earlier cached one, for example a title it changed as well.
+        const sameIssue = `${sessionId}::${trackerId}::${dedup.verb}::${issueId}::`;
+        for (const key of recentWrites.keys()) if (key.startsWith(sameIssue)) recentWrites.delete(key);
+      }
+      return result;
+    });
   }
 
   app.post<{
@@ -1019,7 +1027,7 @@ export async function registerIssueRoutes(
       };
       const dedup = {
         verb: "edit",
-        content: JSON.stringify({ ...patch, createMissingLabels: createMissingLabels === true }),
+        content: JSON.stringify({ ...patch, createMissingLabels: createMissingLabels === true, ...(hasLinks ? { linkRequests } : {}) }),
         // A cached answer would hide an add after a remove.
         skip: hasLinks,
       };
