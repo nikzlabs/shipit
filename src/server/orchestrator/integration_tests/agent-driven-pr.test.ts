@@ -955,10 +955,16 @@ describe("repo-aware PR brokering (docs/211)", () => {
         url: "https://github.com/test-user/test-repo/pull/7", number: 7, base: "main", title: "Feature",
       });
       const post = async (route: string, body: string) => {
+        githubAuth.lastIssueComment = null;
         const res = await app.inject({ method: "POST", url: `/api/sessions/${sessionId}/pr/${route}`, payload: { body } });
         expect(res.statusCode).toBe(200);
         return githubAuth.lastIssueComment;
       };
+      const empty = await app.inject({
+        method: "POST", url: `/api/sessions/${sessionId}/pr/7/comment`, payload: { body: "  " },
+      });
+      expect(empty.statusCode).toBe(400);
+
       const setPrefix = (agentCommentPrefix: string) =>
         app.inject({ method: "PUT", url: "/api/settings", payload: { agentCommentPrefix } });
 
@@ -972,11 +978,6 @@ describe("repo-aware PR brokering (docs/211)", () => {
 
       await setPrefix("");
       expect(await post("7/comment", "Fixed")).toEqual({ pullNumber: 7, body: "Fixed" });
-
-      const empty = await app.inject({
-        method: "POST", url: `/api/sessions/${sessionId}/pr/7/comment`, payload: { body: "  " },
-      });
-      expect(empty.statusCode).toBe(400);
     },
   );
 

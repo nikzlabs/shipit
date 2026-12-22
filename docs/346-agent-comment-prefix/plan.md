@@ -50,8 +50,10 @@ Both kinds of comment end in `commentOnPullRequest` in `services/github.ts`, so 
 | `gh pr comment` | `POST /api/sessions/:id/pr/:number/comment` | yes: it passes `agentPrefix` |
 | The user's comment in the pull request panel | `POST /api/sessions/:id/pr/comments` | no |
 
-An agent cannot use the second route to skip the prefix: it is not `containerAccessible`. The
-panel's thread replies and review submissions are not either, and `gh` has no command for them.
+An agent in a session container cannot use the second route to skip the prefix: it is not
+`containerAccessible`. The panel's thread replies and review submissions are not either, and `gh`
+has no command for them. Local mode (the dogfood instance) has no session containers, so that guard
+does not apply there.
 
 A command to a bot, such as `@dependabot rebase`, no longer starts the comment. Whether a bot still
 accepts it is up to that bot, and Dependabot's documentation does not say. There is no exception
