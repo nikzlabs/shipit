@@ -97,25 +97,38 @@ function isAgentRow(row: PersistedMessage): boolean {
   return !row.notice && !row.isError && (!!row.text || (row.toolUse?.length ?? 0) > 0);
 }
 
+function holdsAllOf(replayed: PersistedMessage, saved: PersistedMessage): boolean {
+  return replayed.text.length >= saved.text.length
+    && (replayed.toolUse?.length ?? 0) >= (saved.toolUse?.length ?? 0)
+    && (replayed.toolResults?.length ?? 0) >= (saved.toolResults?.length ?? 0)
+    && (replayed.subagentEvents?.length ?? 0) >= (saved.subagentEvents?.length ?? 0);
+}
+
 /**
- * Until an adopted turn's replay has caught up, its saved rows are the fuller copy: they stay, with
- * their cards as the runner has them now, and what came since follows them. A replay that is past
- * the last saved agent row is the fuller copy itself.
+ * Until an adopted turn's replay has caught up, a saved row stays unless its replayed one holds as
+ * much; cards are as the runner has them now, and what came since follows. A replay that is past
+ * the last saved agent row holds all of them.
  */
 function turnMessages(runner: TurnRows, opts: { inProgress: boolean }): PersistedMessage[] {
   const { chatMessageGroups, steeredMessages, recordedCards, unreplayedRows } = runner;
-  const replayed = chatMessageGroups.filter((group) => group.text || group.toolUse.length > 0).length;
-  const savedGroups = unreplayedRows?.filter((row) => row.role === "assistant" && isAgentRow(row)).length ?? 0;
-  if (!unreplayedRows || replayed > savedGroups) {
+  const replayed = buildTurnMessages(chatMessageGroups, [], [], opts);
+  const savedAgentRows = unreplayedRows?.filter((row) => row.role === "assistant" && isAgentRow(row)).length ?? 0;
+  if (!unreplayedRows || replayed.length > savedAgentRows) {
     return buildTurnMessages(chatMessageGroups, steeredMessages, recordedCards, opts);
   }
+  let agentRows = 0;
   let restored = 0;
+  const restoredSteers = unreplayedRows.filter((row) => row.role === "user").length;
   const saved = unreplayedRows.map((row) => {
+    if (row.role === "assistant" && isAgentRow(row)) {
+      const replay = replayed[agentRows++];
+      if (replay && holdsAllOf(replay, row)) return replay;
+    }
     const card = row.role === "assistant" && !isAgentRow(row) ? recordedCards[restored++]?.message : undefined;
     const { inProgress: _inProgress, ...message } = card ?? row;
     return opts.inProgress ? { ...message, inProgress: true as const } : message;
   });
-  return [...saved, ...buildTurnMessages([], steeredMessages, recordedCards.slice(restored), opts)];
+  return [...saved, ...buildTurnMessages([], steeredMessages.slice(restoredSteers), recordedCards.slice(restored), opts)];
 }
 
 const replayedCards = new WeakSet<PersistedMessage>();
@@ -124,10 +137,13 @@ const replayedCards = new WeakSet<PersistedMessage>();
  * The worker replays events whose card an earlier process saved; the saved card stays the one.
  * A saved card answers for one event, so an equal later one still gets its own.
  */
-export function savedBeforeReplay(runner: Pick<TurnRows, "unreplayedRows">, matches: (m: PersistedMessage) => boolean): boolean {
+export function savedBeforeReplay(
+  runner: Pick<TurnRows, "unreplayedRows">,
+  matches: (m: PersistedMessage) => boolean,
+): PersistedMessage | undefined {
   const saved = runner.unreplayedRows?.find((row) => matches(row) && !replayedCards.has(row));
   if (saved) replayedCards.add(saved);
-  return saved !== undefined;
+  return saved;
 }
 
 export function turnRowsFinalized(runner: TurnRowsLatch): boolean {
@@ -193,7 +209,7 @@ export function persistTurnInProgress(
  * The cards, notices and error rows among a turn's saved in-progress rows, anchored as
  * `buildTurnMessages` wrote them. A turn adopted after a restart rebuilds its agent rows
  * from the worker's replay, which holds none of these, so its next row rebuild would
- * delete them. Steers are left out: one restored without its delivery ack is re-queued.
+ * delete them.
  */
 export function recordedCardsFromRows(rows: PersistedMessage[]): RecordedChatCard[] {
   const cards: RecordedChatCard[] = [];
@@ -208,6 +224,25 @@ export function recordedCardsFromRows(rows: PersistedMessage[]): RecordedChatCar
     cards.push({ afterGroupIndex: groups, message });
   }
   return cards;
+}
+
+/**
+ * The messages the user sent into the turn, likewise. Without the prompt as sent, which no row
+ * holds, a missing read receipt does not put one back in the queue: the agent process that got
+ * it is still the same one.
+ */
+export function steersFromRows(rows: PersistedMessage[]): SteeredMessage[] {
+  const steers: SteeredMessage[] = [];
+  let groups = 0;
+  for (const row of rows) {
+    if (row.role === "assistant" && isAgentRow(row)) groups++;
+    if (row.role !== "user") continue;
+    const { text, agentInterface, messageOrigin, files, uploadPaths, clientRequestId } = row;
+    // A stored image always has its data; only the projection for the browser leaves it out.
+    const images = row.images?.flatMap(({ data, mediaType }) => (data === undefined ? [] : [{ data, mediaType }]));
+    steers.push({ afterGroupIndex: groups, text, agentInterface, messageOrigin, images, files, uploadPaths, clientRequestId });
+  }
+  return steers;
 }
 
 export function recordChatCard(

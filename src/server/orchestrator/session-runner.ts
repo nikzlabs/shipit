@@ -710,6 +710,8 @@ export interface SessionRunnerEvents {
    */
   disposing: [];
   disposed: [];
+  /** As `turn_abandoned`, while the runner still holds the turn: a queued one can start before that. */
+  turn_abandoning: [];
   /** Worker reconciliation found the turn gone without a terminal agent event. */
   turn_abandoned: [];
   /** Per-turn signal: each dispatch latches it before queue drain can replace runner state. */

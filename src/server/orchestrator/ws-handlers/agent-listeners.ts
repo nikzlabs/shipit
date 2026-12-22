@@ -479,7 +479,10 @@ export function wireAgentListeners(
           ...(event.agentId ? { agentId: event.agentId } : {}),
           createdAt,
         };
-        if (!savedBeforeReplay(runner, (m) => m.permissionPrompt?.requestId === card.requestId)) {
+        const saved = savedBeforeReplay(runner, (m) => m.permissionPrompt?.requestId === card.requestId);
+        // Answered before the restart: nothing waits on it any more.
+        if (saved && saved.permissionPrompt?.phase !== "pending") return;
+        if (!saved) {
           emitChatCard(
             runner,
             {

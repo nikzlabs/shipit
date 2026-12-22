@@ -152,10 +152,12 @@ That holds only once the replay is complete. Every replayed tool result saves th
 turn too, so an early one would replace the saved rows with the first few events, and
 a turn that ended then would keep only those. So the runner keeps the saved rows
 (`unreplayedRows`) until it has handled the last event the worker had when it
-reported the turn (`latestSseSeq`): until then every save writes them back, with
-what came since behind them (`turnMessages` in `chat-card-persistence.ts`).
+reported the turn (`latestSseSeq`): until then every save writes them back, each one
+until its replayed row holds as much, with what came since behind them
+(`turnMessages` in `chat-card-persistence.ts`).
 
-Cards are not rebuilt from the replay but restored from the rows. The replay does hold
+Cards and the messages the user sent into the turn are not rebuilt from the replay but
+restored from the rows (`recordedCardsFromRows`, `steersFromRows`). The replay does hold
 the events behind three of them: a permission request, a compaction and a voice note.
 Their listeners skip an event whose card is already saved (`savedBeforeReplay`).
 
@@ -210,6 +212,9 @@ A local agent's exit still arrives after the kill and saves the turn, with the o
 that was in the pipe. If the session gets a new runner first, the registry closes the
 old turn before that runner can start one, because a later save would replace the new
 turn's rows.
+
+A turn that the worker no longer knows (`verifyRunningState`) ends without an event too;
+its rows are saved and finalized the same way, on `turn_abandoning`.
 
 A disposed runner starts nothing more: no attempt after a sign-in renewal or a spent
 account, no turn the CLI wakes for, and no prompt whose setup was still running.

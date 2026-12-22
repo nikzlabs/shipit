@@ -301,7 +301,7 @@ describe("createRunnerRegistry — a turn abandoned by its worker denies its per
     const { runner, sseBroadcast } = makeRegistry({ updatePermissionCard, finalizeInProgress, hasInProgress: () => true });
     runner.awaitingPermissionIds.add("perm_1");
 
-    runner.emit("turn_abandoned");
+    runner.emit("turn_abandoning");
 
     expect(updatePermissionCard).toHaveBeenCalledWith("s1", "perm_1", { phase: "denied" });
     expect(finalizeInProgress).toHaveBeenCalledWith("s1");
@@ -318,7 +318,7 @@ describe("createRunnerRegistry — a turn abandoned by its worker denies its per
     runner.awaitingPermissionIds.add("perm_1");
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
 
-    expect(() => runner.emit("turn_abandoned")).not.toThrow();
+    expect(() => runner.emit("turn_abandoning")).not.toThrow();
     logged.mockRestore();
     runner.dispose({ force: true });
   });
@@ -427,6 +427,27 @@ describe("createRunnerRegistry — a forced disposal keeps the turn it cuts off"
     expect(rowsAfterNextTurn().map((m) => m.text)).toEqual(["question", "before"]);
   });
 
+  it("saves what the replay added to the last saved row, and keeps a row that it holds less of", () => {
+    const toolUse = [{ type: "tool_use" as const, id: "t1", name: "Bash", input: {} }];
+    new ChatHistoryManager(db).replaceInProgress("s1", [
+      { role: "assistant", text: "step", toolUse, inProgress: true },
+      { role: "assistant", text: "a longer text", inProgress: true },
+    ]);
+    const runner = containerRunner();
+    runner.running = true;
+    runner.unreplayedRows = history.loadInProgress("s1");
+    runner.chatMessageGroups = [
+      { text: "step", toolUse, toolResults: [{ toolUseId: "t1", content: "the result" }] },
+      { text: "a lon", toolUse: [] },
+    ];
+
+    runner.dispose({ force: true });
+
+    const rows = rowsAfterNextTurn();
+    expect(rows.map((m) => m.text)).toEqual(["question", "step", "a longer text"]);
+    expect(rows[1]!.toolResults).toHaveLength(1);
+  });
+
   it("saves what the replay brought beyond the saved rows", () => {
     new ChatHistoryManager(db).replaceInProgress("s1", [{ role: "assistant", text: "before", inProgress: true }]);
     const runner = containerRunner();
@@ -447,9 +468,10 @@ describe("createRunnerRegistry — a forced disposal keeps the turn it cuts off"
       new ChatHistoryManager(db).replaceInProgress("s1", [{ role: "assistant", text: "before", inProgress: true }]);
     }
     const runner = containerRunner();
+    runner.running = true;
     runner.chatMessageGroups = groups;
 
-    runner.emit("turn_abandoned");
+    runner.emit("turn_abandoning");
 
     expect(rowsAfterNextTurn().map((m) => m.text)).toEqual(expected);
     runner.dispose({ force: true });

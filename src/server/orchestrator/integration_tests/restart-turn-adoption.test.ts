@@ -365,6 +365,42 @@ describe("Integration: adopting a turn that outlived the orchestrator (docs/240)
     expect(chatHistoryManager.load(SESSION_ID).some((m) => m.inProgress)).toBe(false);
   });
 
+  it("keeps a message the user sent into the turn before the restart, where it was", async () => {
+    await startPreRestartTurn();
+    toolCall("t1", "");
+    seedPreCrashHistory();
+    earlierProcess.append(SESSION_ID, { role: "user", text: "MY_STEER", clientRequestId: "req-1", inProgress: true });
+
+    const runner = makeRunner();
+    await runner.resumeInFlightTurn();
+    await waitFor(() => runner.accumulatedText.includes("MIDTURN_TEXT"), 3000, "replay");
+    toolCall("t2", "AFTER_REPLAY");
+    lastAgent.emit("event", { type: "agent_result", status: "success", sessionId: "cli-session-1" });
+    await waitFor(() => !runner.running, 3000, "turn finished");
+
+    expect(rowTexts()).toEqual(["refactor the parser", "MIDTURN_TEXT", "MY_STEER", "AFTER_REPLAY"]);
+    expect(runner.queueLength).toBe(0);
+    expect(allAgents).toHaveLength(1);
+  });
+
+  it("leaves a saved approval alone when the replay asks for it again", async () => {
+    await startPreRestartTurn(undefined, "guarded");
+    const requestId = await openWorkerPermissionRequest();
+    toolCall("t1", "LAST_REPLAYED");
+    seedPreCrashHistory();
+    earlierProcess.append(SESSION_ID, {
+      role: "assistant", text: "", inProgress: true,
+      permissionPrompt: { requestId, phase: "approved", toolName: "Bash", createdAt: new Date().toISOString() },
+    });
+
+    const runner = makeRunner();
+    await runner.resumeInFlightTurn();
+    await waitFor(() => runner.accumulatedText.includes("LAST_REPLAYED"), 3000, "replay");
+
+    expect(cardPhase(requestId)).toBe("approved");
+    expect(runner.awaitingPermissionIds.has(requestId)).toBe(false);
+  });
+
   it("does not repeat a saved card that the replay holds too", async () => {
     await startPreRestartTurn(undefined, "guarded");
     lastAgent.emit("event", { type: "agent_compacted", trigger: "auto", preTokens: 900, postTokens: 100 });
@@ -562,6 +598,19 @@ describe("Integration: adopting a turn that outlived the orchestrator (docs/240)
     await new Promise((r) => setTimeout(r, 200));
 
     expect(allAgents).toHaveLength(0);
+  });
+
+  it("does not kill its replacement's agent when it is disposed between two start attempts", async () => {
+    await startPreRestartTurn("replacement-token");
+    const runner = makeRunner();
+    const started = (runner as unknown as { postAgentStart(body: unknown): Promise<void> })
+      .postAgentStart({ agentId: "claude", params: { prompt: "old prompt", cwd: "/workspace" } });
+    await new Promise((r) => setTimeout(r, 50));
+    runner.dispose({ force: true });
+
+    await expect(started).rejects.toThrow("stopped before the agent started");
+    expect(allAgents).toHaveLength(1);
+    expect(lastAgent.killed).toBe(false);
   });
 
   it("does not adopt a turn a live runner already owns (no double-wiring)", async () => {

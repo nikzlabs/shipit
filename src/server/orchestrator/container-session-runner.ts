@@ -800,8 +800,6 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
     void this.ensureWorkerResourcesStarted();
 
     await this._waitForInstallBeforeAgent();
-    // Disposal ends that wait too, and has already told the worker to kill its agent.
-    if (this._disposed) return;
 
     const body: WorkerAgentStartBody = {
       agentId,
@@ -842,14 +840,19 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
   }
 
   private async postAgentStart(body: WorkerAgentStartBody): Promise<void> {
-    try {
+    // Every wait here can outlive the runner; its replacement uses the same worker.
+    const start = async (): Promise<void> => {
+      this.assertNotDisposed();
       await workerPost(this.workerUrl, "/agent/start", body, { timeoutMs: 0 });
+    };
+    try {
+      await start();
     } catch (err) {
       // Completion can arrive before the worker clears its slot. Retry before clearing it.
       if (err instanceof Error && err.message === "Agent already running") {
         await new Promise((r) => setTimeout(r, 150));
         try {
-          await workerPost(this.workerUrl, "/agent/start", body, { timeoutMs: 0 });
+          await start();
         } catch (retryErr) {
           if (retryErr instanceof Error && retryErr.message === "Agent already running") {
             // Target the resident so a delayed kill cannot hit its replacement.
@@ -858,12 +861,13 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
               const status = await workerGet(this.workerUrl, "/agent/status", { timeoutMs: 3000 }) as WorkerAgentStatus;
               staleResidentToken = status.runToken;
             } catch { /* fall back to the untargeted clear */ }
+            this.assertNotDisposed();
             await workerPost(
               this.workerUrl,
               "/agent/kill",
               staleResidentToken !== undefined ? { runToken: staleResidentToken } : undefined,
             ).catch(() => { /* may already be gone */ });
-            await workerPost(this.workerUrl, "/agent/start", body, { timeoutMs: 0 });
+            await start();
           } else {
             throw retryErr;
           }
@@ -872,6 +876,10 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
         throw err;
       }
     }
+  }
+
+  private assertNotDisposed(): void {
+    if (this._disposed) throw new Error("The session was stopped before the agent started.");
   }
 
   private async fastForwardStaleWorkerEventsBeforeFreshStart(): Promise<void> {
@@ -2305,6 +2313,7 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
       return false;
     }
     console.warn(`[container-runner:${this.sessionId}] Detected stuck running=true (worker reports no agent). Resetting.`);
+    this.emit("turn_abandoning");
     this._isRunning = false;
     this.clearResidentProcessState();
     this.emitMessage({
