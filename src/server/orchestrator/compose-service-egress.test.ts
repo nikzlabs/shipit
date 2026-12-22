@@ -92,6 +92,41 @@ describe("containComposeServices", () => {
     }));
   });
 
+  it("contains a service's holder and leaves the service on it alone", async () => {
+    const events: string[] = [];
+    const { docker, container } = fakeDocker(events);
+    const exec = vi.fn(async () => {
+      events.push("listening?");
+      return {
+        start: async () => ({ on: (event: string, done: () => void) => { if (event === "end") setImmediate(done); }, resume: () => undefined }),
+        inspect: async () => ({ ExitCode: 0 }),
+      };
+    });
+    Object.assign(container, { exec });
+    vi.mocked(docker.listContainers).mockResolvedValue([
+      { Id: "holder-1", State: "running", Labels: { "shipit-egress-netns-holder": "web", "shipit-parent-session": "session-1" } },
+      {
+        Id: "service-1", State: "running", HostConfig: { NetworkMode: "container:holder-1" },
+        Labels: { "shipit-service-name": "web", "shipit-parent-session": "session-1" },
+      },
+    ] as never);
+
+    await containComposeServices({
+      docker,
+      sessionId: "session-1",
+      sidecarImage: "egress:test",
+      config: { contained: true, extraHosts: [] },
+      serviceNames: ["web"],
+      dnsEnabled: true,
+      proxyEnabled: true,
+    });
+
+    expect(installFirewall).toHaveBeenCalledTimes(1);
+    expect(installFirewall).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ agentContainerId: "holder-1" }));
+    // Last: a service that joins now finds a resolver that answers.
+    expect(events.at(-1)).toBe("listening?");
+  });
+
   it("removes the paused service when containment setup fails", async () => {
     const events: string[] = [];
     const { docker, container } = fakeDocker(events);

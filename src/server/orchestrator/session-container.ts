@@ -20,7 +20,8 @@ import {
   containerAddresses,
   type DiscoveryDeps,
 } from "./container-discovery.js";
-import { reapSessionEgressSidecars } from "./egress-orphan-reaper.js";
+import { netnsParentId, reapSessionEgressSidecars } from "./egress-orphan-reaper.js";
+import { ensureNetnsHolders, releaseNetnsHolders, type ServiceNamespaceSpec } from "./compose-netns-holder.js";
 import {
   startHealthMonitor,
   stopHealthMonitor,
@@ -316,6 +317,7 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
     (await (await import("node:fs/promises")).readFile("/etc/hostname", "utf-8")).trim();
   private containers = new Map<string, SessionContainer>();
   private composeEgressRuns = new Map<string, Promise<void>>();
+  private composeNamespaceRuns = new Map<string, Promise<unknown>>();
   private composeServiceNames = new Map<string, string[]>();
   private containerOriginSessions = new Map<string, string>();
   private containerOriginRefresh?: Promise<void>;
@@ -685,6 +687,7 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
     for (const entry of containers) {
       const serviceName = entry.Labels?.["shipit-service-name"];
       if (!serviceName || entry.State === "running" || entry.State === "paused") continue;
+      if (netnsParentId(entry.HostConfig?.NetworkMode)) continue;
       invalidateComposeServiceContainment(sessionId, entry.Id);
       try {
         await network.disconnect({ Container: entry.Id, Force: true });
@@ -694,6 +697,52 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
         if (code !== 404 && !/not connected|no such network|not found/i.test(message)) throw error;
       }
     }
+  }
+
+  /**
+   * Contained namespaces for services that have not started yet, by service (docs/263-compose-service-egress).
+   * Throws, and so stops the start, when one cannot be contained.
+   */
+  async ensureServiceNamespaces(
+    sessionId: string,
+    specs: readonly ServiceNamespaceSpec[],
+    serviceNames: string[],
+  ): Promise<ReadonlyMap<string, string>> {
+    const prior = this.composeNamespaceRuns.get(sessionId) ?? Promise.resolve();
+    const run = (async () => {
+      try { await prior; } catch { /* a failed predecessor must not poison the queue */ }
+      const sidecarImage = process.env.SESSION_EGRESS_SIDECAR_IMAGE;
+      if (!sidecarImage) {
+        throw new Error("Compose egress containment is on but SESSION_EGRESS_SIDECAR_IMAGE is not set");
+      }
+      const endTopologyChange = this.beginContainerTopologyChange();
+      let holders: Map<string, string>;
+      try {
+        holders = await ensureNetnsHolders({
+          docker: this.docker,
+          sessionId,
+          sidecarImage,
+          specs,
+          dnsEnabled: this.isEgressDnsContained(sessionId),
+          proxyEnabled: this.isEgressProxyContained(sessionId),
+          labels: this.baseLabels(),
+        });
+      } finally {
+        endTopologyChange();
+      }
+      await this.containComposeServices(sessionId, serviceNames);
+      return holders;
+    })();
+    this.composeNamespaceRuns.set(sessionId, run);
+    try {
+      return await run;
+    } finally {
+      if (this.composeNamespaceRuns.get(sessionId) === run) this.composeNamespaceRuns.delete(sessionId);
+    }
+  }
+
+  async releaseServiceNamespaces(sessionId: string): Promise<void> {
+    await releaseNetnsHolders(this.docker, sessionId);
   }
 
   async containComposeServices(sessionId: string, serviceNames: string[], refresh = false): Promise<void> {

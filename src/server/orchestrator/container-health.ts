@@ -7,6 +7,7 @@ import type {
 import { CONTAINER_SESSION_ID_LABEL } from "./session-container.js";
 import { reapParentlessEgressSidecars, reapSessionEgressSidecars } from "./egress-orphan-reaper.js";
 import { COMPOSE_EGRESS_SIDECAR_LABEL } from "./compose-service-egress.js";
+import { COMPOSE_NETNS_HOLDER_LABEL } from "./compose-netns-holder.js";
 import { EGRESS_RESOLVER_LABEL } from "./egress-dns-install.js";
 import { EGRESS_PROXY_LABEL } from "./egress-proxy-install.js";
 
@@ -197,6 +198,7 @@ export async function startHealthMonitor(
           // Parent labels include infrastructure: sidecar replacement is not a user-service crash.
           const egressSidecar = Boolean(
             attrs[COMPOSE_EGRESS_SIDECAR_LABEL]
+              || attrs[COMPOSE_NETNS_HOLDER_LABEL]
               || attrs[EGRESS_RESOLVER_LABEL]
               || attrs[EGRESS_PROXY_LABEL],
           );

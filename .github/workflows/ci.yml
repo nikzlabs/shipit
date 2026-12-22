@@ -54,7 +54,7 @@ jobs:
             echo "code=false" >> "$GITHUB_OUTPUT"
           fi
           # Include UID sources because the image contract reads them below.
-          if printf '%s\n' "$changed" | grep -qE '^(docker/Dockerfile\.egress-sidecar|src/server/orchestrator/egress-dns\.ts|src/server/orchestrator/egress-proxy-install\.ts|\.github/workflows/ci\.yml)$|^docker/egress-sidecar/'; then
+          if printf '%s\n' "$changed" | grep -qE '^(docker/Dockerfile\.egress-sidecar|src/server/orchestrator/egress-dns\.ts|src/server/orchestrator/egress-proxy-install\.ts|src/server/orchestrator/compose-(generator|netns-holder|service-egress)\.ts|scripts/verify-compose-start-network\.ts|\.github/workflows/ci\.yml)$|^docker/egress-sidecar/'; then
             echo "egress=true" >> "$GITHUB_OUTPUT"
           else
             echo "egress=false" >> "$GITHUB_OUTPUT"
@@ -378,6 +378,22 @@ jobs:
           docker rm -f shipit-ci-agent shipit-ci-service >/dev/null
           docker network rm shipit-ci-session shipit-ci-agent-net >/dev/null
           echo "stale host drop: ok"
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/cache@v5
+        id: node-modules-cache
+        with:
+          path: node_modules
+          key: node-modules-ubuntu24-node24-${{ hashFiles('package-lock.json') }}
+      - if: steps.node-modules-cache.outputs.cache-hit != 'true'
+        run: npm ci
+      # docs/263-compose-service-egress req 2, with the real daemon and Compose.
+      - name: Verify a Compose service has its network from its first instruction
+        env:
+          SESSION_EGRESS_SIDECAR_IMAGE: shipit-egress-sidecar:ci
+        run: npx tsx scripts/verify-compose-start-network.ts
 
   # Runs on every change: the pin it exists to catch is one that no PR touches.
   image-vulns:

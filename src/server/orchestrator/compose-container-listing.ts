@@ -2,6 +2,8 @@ import type Docker from "dockerode";
 
 import type { PollerContainer, PollerInspection } from "./service-poller.js";
 import { COMPOSE_PROJECT_LABEL } from "./compose-stack-reaper.js";
+import { COMPOSE_NETNS_HOLDER_LABEL } from "./compose-netns-holder.js";
+import { netnsParentId } from "./egress-orphan-reaper.js";
 
 const COMPOSE_SERVICE_LABEL = "com.docker.compose.service";
 const COMPOSE_ONEOFF_LABEL = "com.docker.compose.oneoff";
@@ -12,9 +14,14 @@ const COMPOSE_ONEOFF_LABEL = "com.docker.compose.oneoff";
  * labels and the per-network address, so a running container needs no inspect at all; it carries
  * no exit code, so an exited one still does.
  */
-export function mapEngineContainer(ci: Docker.ContainerInfo): PollerContainer {
+export function mapEngineContainer(
+  ci: Docker.ContainerInfo,
+  holders: ReadonlyMap<string, Docker.ContainerInfo> = new Map(),
+): PollerContainer {
   const labels = ci.Labels ?? {};
-  const nets = ci.NetworkSettings?.Networks ?? {};
+  // A service on a namespace holder has no address of its own (docs/263-compose-service-egress).
+  const owner = holders.get(netnsParentId(ci.HostConfig?.NetworkMode) ?? "") ?? ci;
+  const nets = owner.NetworkSettings?.Networks ?? {};
   const networks: Record<string, string | undefined> = {};
   for (const [name, settings] of Object.entries(nets)) networks[name] = settings?.IPAddress;
   return {
@@ -24,6 +31,12 @@ export function mapEngineContainer(ci: Docker.ContainerInfo): PollerContainer {
     oneOff: labels[COMPOSE_ONEOFF_LABEL] === "True",
     networks,
   };
+}
+
+function mapServiceContainers(list: Docker.ContainerInfo[]): { ci: Docker.ContainerInfo; row: PollerContainer }[] {
+  const isHolder = (ci: Docker.ContainerInfo): boolean => Boolean(ci.Labels?.[COMPOSE_NETNS_HOLDER_LABEL]);
+  const holders = new Map(list.filter(isHolder).map((ci) => [ci.Id, ci]));
+  return list.filter((ci) => !isHolder(ci)).map((ci) => ({ ci, row: mapEngineContainer(ci, holders) }));
 }
 
 export function containerProject(ci: Docker.ContainerInfo): string | undefined {
@@ -44,7 +57,7 @@ export function listProjectContainers(
 ): () => Promise<PollerContainer[]> {
   return async () => {
     const list = await listByLabels(docker, [`${COMPOSE_PROJECT_LABEL}=${project}`, ...stackFilters]);
-    return list.map(mapEngineContainer);
+    return mapServiceContainers(list).map(({ row }) => row);
   };
 }
 
@@ -55,12 +68,12 @@ export async function listAllComposeProjects(
 ): Promise<Map<string, PollerContainer[]>> {
   const list = await listByLabels(docker, [COMPOSE_PROJECT_LABEL, ...stackFilters]);
   const byProject = new Map<string, PollerContainer[]>();
-  for (const ci of list) {
+  for (const { ci, row } of mapServiceContainers(list)) {
     const project = containerProject(ci);
     if (!project) continue;
     const rows = byProject.get(project);
-    if (rows) rows.push(mapEngineContainer(ci));
-    else byProject.set(project, [mapEngineContainer(ci)]);
+    if (rows) rows.push(row);
+    else byProject.set(project, [row]);
   }
   return byProject;
 }
