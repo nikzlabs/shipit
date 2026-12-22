@@ -13,6 +13,7 @@ import { SESSION_CPU_SHARES } from "./container-config-builder.js";
 import { stackLabel } from "./stack-label.js";
 import { composeProjectName } from "./compose-stack-reaper.js";
 import { gpuRequestRefusal } from "./session-gpu.js";
+import { findReservedImage, imageRepository } from "./reserved-images.js";
 
 export interface ComposeServiceOrigin {
   kind: "plugin";
@@ -407,7 +408,7 @@ export interface ResolvedModelContext extends ComposeParseOptions {
   /** Compose names a declared volume, network, secret, or config `<project>_<key>`. */
   project: string;
   workspaceDir: string;
-  /** The images ShipIt runs by name (`SESSION_*_IMAGE`), which no project image may name. */
+  /** The images ShipIt runs by name (`shipitImages`), which no project image may name. */
   reservedImages?: readonly string[];
 }
 
@@ -863,15 +864,6 @@ function namesOpsProxyImage(ref: unknown): boolean {
   return imageRepository(ref) === OPS_PROXY_REPOSITORY;
 }
 
-/** The repository an image reference names, without tag, digest, or Docker Hub's implied prefixes. */
-function imageRepository(ref: string): string {
-  const withoutDigest = ref.trim().toLowerCase().split("@", 1)[0];
-  const tagAt = withoutDigest.indexOf(":", withoutDigest.lastIndexOf("/") + 1);
-  const repository = tagAt === -1 ? withoutDigest : withoutDigest.slice(0, tagAt);
-  const hubPath = repository.replace(/^(docker\.io|index\.docker\.io|registry-1\.docker\.io)\//, "");
-  return /^library\/[^/]+$/.test(hubPath) ? hubPath.slice("library/".length) : hubPath;
-}
-
 // Compose hands `image` and `build.tags` to Buildx Bake, which expands `${…}` and `%{…}` in them
 // after this check, so the name-based rules below hold only for a literal reference.
 const LITERAL_IMAGE_REFERENCE = /^[A-Za-z0-9._\-/:@[\]]+$/;
@@ -1208,13 +1200,11 @@ function validateSocketJoins(services: [string, Record<string, unknown>][]): voi
 }
 
 // A build tagged with one of these names moves the tag ShipIt starts that image from: the session
-// worker of every new session, its egress sidecar, or the Compose helper, which runs `up` as root
-// with the Docker socket (docs/318-compose-remaining-escapes).
+// worker of every new session, its egress sidecar, or the Compose helper and the orchestrator, which
+// run as root with the Docker socket (docs/318-compose-remaining-escapes).
 function validateReservedImageUse(services: [string, Record<string, unknown>][], reservedImages: readonly string[]): void {
-  const reserved = new Set(reservedImages.map(imageRepository));
   for (const [name, svc] of services) {
-    const named = [svc.image, ...buildTags(svc.build)]
-      .find((ref) => typeof ref === "string" && reserved.has(imageRepository(ref)));
+    const named = findReservedImage([svc.image, ...buildTags(svc.build)], reservedImages);
     if (named === undefined) continue;
     throw new ComposeValidationError(
       `Service \`${name}\`: image \`${showValue(named)}\` is reserved for one of ShipIt's own images. Use another image name.`,

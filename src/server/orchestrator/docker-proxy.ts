@@ -27,6 +27,7 @@ import {
   sanitizeBuildRequest,
   sanitizeContainerCreate,
   sanitizeExecCreate,
+  sanitizeImageCreate,
   verifyContainerMountPaths,
 } from "./docker-proxy-sanitize.js";
 import { findAmbiguousFieldCasing } from "./docker-proxy-field-casing.js";
@@ -73,6 +74,7 @@ export {
   sanitizeBuildRequest,
   sanitizeContainerCreate,
   sanitizeExecCreate,
+  sanitizeImageCreate,
   pinMountPaths,
   verifyContainerMountPaths,
 } from "./docker-proxy-sanitize.js";
@@ -628,7 +630,11 @@ function buildRoutes(getDocker: () => Docker): Route[] {
   });
 
   route("POST", /^(?:\/v[\d.]+)?\/images\/create(\?.*)?$/, async (ctx) => {
-    void pipeToDocker(ctx.socketPath, ctx.req, ctx.res);
+    const result = sanitizeImageCreate(ctx.req.url ?? "", ctx.req.headers["content-type"]);
+    if (result.error) {
+      forbidden(ctx.res, result.error); return;
+    }
+    void pipeToDocker(ctx.socketPath, ctx.req, ctx.res, result.url);
   });
 
   route("DELETE", /^(?:\/v[\d.]+)?\/images\/([^/]+)(\?.*)?$/, async (ctx) => {
@@ -645,7 +651,7 @@ function buildRoutes(getDocker: () => Docker): Route[] {
     if (result.error) {
       forbidden(ctx.res, result.error); return;
     }
-    void pipeToDocker(ctx.socketPath, ctx.req, ctx.res);
+    void pipeToDocker(ctx.socketPath, ctx.req, ctx.res, result.url);
   });
 
   route("GET", /^\/_ping$/, async (ctx) => {

@@ -24,6 +24,7 @@ import {
 } from "./service-manager.js";
 import { DEFAULT_STOP_GRACE_PERIOD_MS, type DockerSocketGrant } from "./compose-generator.js";
 import { COMPOSE_HELPER_IMAGE_ENV, ComposeHelperError } from "./compose-helper.js";
+import { ORCHESTRATOR_IMAGE_ENV } from "./reserved-images.js";
 import { OPS_TEMPLATE } from "./templates-ops.js";
 import { SESSION_WORKSPACE_SUBDIR, SESSION_STATE_SUBDIR } from "./session-state-dir.js";
 import { serializeStackOp } from "./stack-op-queue.js";
@@ -1606,6 +1607,7 @@ describe("ServiceManager lifecycle (mocked docker)", () => {
       ["SESSION_WORKER_DOCKER_IMAGE", "test-worker-docker:prod"],
       ["SESSION_EGRESS_SIDECAR_IMAGE", "test-sidecar:prod"],
       [COMPOSE_HELPER_IMAGE_ENV, "test-helper:prod"],
+      [ORCHESTRATOR_IMAGE_ENV, "test-shipit"],
     ];
     it.each(IMAGE_SETTINGS)("refuses a build that would tag the image %s names", async (env, image) => {
       for (const [key] of IMAGE_SETTINGS) vi.stubEnv(key, "");

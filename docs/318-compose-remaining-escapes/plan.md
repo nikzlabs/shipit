@@ -361,10 +361,20 @@ do:
   would move the tag to an image the project wrote. The same holds for every
   image ShipIt starts by name — the session worker (`SESSION_WORKER_IMAGE`,
   `SESSION_WORKER_DOCKER_IMAGE`), which every new session container runs, and
-  the egress sidecar (`SESSION_EGRESS_SIDECAR_IMAGE`) — so
-  `validateReservedImageUse` refuses all four repositories, with any tag. The
-  orchestrator's own image is not on the list: no setting names it, and ShipIt
-  never starts it. Compose hands both fields to Buildx Bake,
+  the egress sidecar (`SESSION_EGRESS_SIDECAR_IMAGE`) — and for the
+  orchestrator's own image, which a restart without a rebuild
+  (`deployment/vps/restart.sh`) starts by name with the Docker socket. Compose
+  names that image itself, so the orchestrator reads the name from its own
+  container at startup (`reserveOrchestratorImage`). `reserved-images.ts` holds
+  the list, and `validateReservedImageUse` refuses all five repositories, with
+  any tag. The Docker proxy of a session with Docker access refuses the same
+  names in every request that can move a tag: `t` of a build, and `repo` and
+  `fromImage` of `/images/create` (`docker-proxy-sanitize.ts`). It refuses a
+  build's `outputs` parameter as a whole, because BuildKit's exporter attributes
+  can name the image too (moby v28.5.2, `builder/builder-next/builder.go`), and
+  it forwards the query rebuilt from what it read. It has no route for the
+  other ways to name an image: load, tag, commit, and BuildKit's `/session` and
+  `/grpc`. Compose hands both fields to Buildx Bake,
   which expands `${…}` and `%{…}` in them after ShipIt's check, so every
   `image:` and build tag must also be a literal reference
   (`validateLiteralImageNames`); that also keeps the ops-proxy rule's

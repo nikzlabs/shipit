@@ -62,6 +62,10 @@ A sandbox grants up to three independent capabilities:
   casing but the canonical one (`"privileged"` for `Privileged`) with *Ambiguous
   field casing* — the Docker CLI, Compose and the SDKs always spell them
   canonically, so that 403 means a hand-written API call, not a broken tool.
+  A build, import or pull that names one of ShipIt's own images (such as
+  `shipit-session-worker` or `shipit-egress-sidecar`, with any tag) is refused
+  too, because the image store is shared: use another image name. So is a
+  build's `outputs` parameter; name the image with `-t`.
   Containers you start belong to this session, so, like this one, they cannot
   reach this machine, private networks or the tailnet, in either Network mode.
   For the same reason the proxy refuses a restart policy (a restart Docker does
