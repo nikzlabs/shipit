@@ -874,7 +874,7 @@ describe("issue write services (docs/177)", () => {
     expect(out.verb).toBe("comment");
     expect(out.summary).toContain("octocat/hello-world#42");
     expect(out.undo).toEqual({ kind: "comment", commentId: "9001" });
-    expect(out.content).toEqual({ comment: "noted" });
+    expect(out.content).toEqual({ comment: "Agent: noted" });
   });
 
   it("comment: clips a long body to a single-line preview (docs/189)", async () => {
@@ -914,7 +914,70 @@ describe("issue write services (docs/177)", () => {
     expect(out.verb).toBe("comment-edit");
     expect(out.summary).toContain("octocat/hello-world#42");
     expect(out.undo).toEqual({ kind: "comment-edit", commentId: "9001", previousBody: "old text" });
-    expect(out.content).toEqual({ comment: "corrected" });
+    expect(out.content).toEqual({ comment: "Agent: corrected" });
+  });
+
+  describe("agent comment prefix (docs/346)", () => {
+    const sentBodies = (fetchImpl: ReturnType<typeof ghFetch>) =>
+      fetchImpl.mock.calls
+        .filter(([u, i]) => (i?.method === "POST" || i?.method === "PATCH") && (u as string).includes("/comments"))
+        .map(([, i]) => (JSON.parse(i?.body as string) as { body: string }).body);
+
+    it("marks a new comment and an edited one on GitHub", async () => {
+      const fetchImpl = ghFetchWithComment();
+      await commentOnIssueForTracker(store, "github", "42", "noted", fetchImpl, GH);
+      await editCommentForTracker(store, "github", "42", "9001", "corrected", fetchImpl, GH);
+      expect(sentBodies(fetchImpl)).toEqual(["Agent: noted", "Agent: corrected"]);
+    });
+
+    it("marks a comment on Linear", async () => {
+      store.setLinearToken("lin_x");
+      const base = linearFetch([]);
+      const sent: unknown[] = [];
+      const fetchImpl = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+        const { query, variables } = JSON.parse(init?.body as string) as {
+          query: string; variables: { body?: string };
+        };
+        if (query.includes("commentCreate")) {
+          sent.push(variables.body);
+          return jsonResponse({ data: { commentCreate: { success: true, comment: { id: "c1", url: "http://c", body: variables.body } } } });
+        }
+        if (query.includes("IssueStates") || query.includes("IssueId") || query.includes("TeamByKey")) {
+          return base(url, init);
+        }
+        return jsonResponse({
+          data: {
+            issue: {
+              id: "uuid-1", identifier: "SHI-9", title: "Doc", url: "https://linear.app/x/SHI-9", priority: 0,
+              state: { name: "Todo", type: "unstarted" }, assignee: null, team: { key: "SHI", states: { nodes: [] } },
+            },
+          },
+        });
+      });
+      await commentOnIssueForTracker(store, LINEAR_TRACKER, "uuid-1", "noted", fetchImpl, LINEAR_CTX);
+      expect(sent).toEqual(["Agent: noted"]);
+    });
+
+    it("does not repeat a prefix the agent typed itself", async () => {
+      const fetchImpl = ghFetch();
+      await commentOnIssueForTracker(store, "github", "42", "Agent: noted", fetchImpl, GH);
+      expect(sentBodies(fetchImpl)).toEqual(["Agent: noted"]);
+    });
+
+    it("uses the stored text verbatim, and adds nothing when it is empty", async () => {
+      const fetchImpl = ghFetch();
+      store.setDeclaredSetting("integrations.agentCommentPrefix", " 🤖 bot:\n\n");
+      await commentOnIssueForTracker(store, "github", "42", "noted", fetchImpl, GH);
+      store.setDeclaredSetting("integrations.agentCommentPrefix", "");
+      await commentOnIssueForTracker(store, "github", "42", "noted", fetchImpl, GH);
+      expect(sentBodies(fetchImpl)).toEqual([" 🤖 bot:\n\nnoted", "noted"]);
+    });
+
+    it("leaves the user's own comment alone", async () => {
+      const fetchImpl = ghFetch();
+      await addIssueCommentForTracker(store, "github", "42", "my decision", fetchImpl, GH);
+      expect(sentBodies(fetchImpl)).toEqual(["my decision"]);
+    });
   });
 
   it("comment edit: undo restores the previous body", async () => {

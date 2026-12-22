@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { DeclaredSettings, controlFor } from "./DeclaredSettings.js";
-import { CONTROLS } from "./declared-controls.js";
+import { CONTROLS, controlOf } from "./declared-controls.js";
 import { resetDeclaredSaves } from "./declared-setting.js";
 import { useSettingsStore } from "../../stores/settings-store.js";
 import { useRepoStore } from "../../stores/repo-store.js";
@@ -352,6 +352,54 @@ describe("a number row", () => {
   });
 });
 
+/** docs/346-agent-comment-prefix req 3 — a short text row keeps and stores exactly what was typed. */
+describe("a short text row", () => {
+  const PREFIX = "integrations.agentCommentPrefix";
+  const { label } = findSetting(PREFIX)!;
+  const box = () => screen.getByRole("textbox", { name: label });
+  const save = () => screen.getByRole("button", { name: `Save ${label}` });
+  const sent = () => fetchMock.mock.calls
+    .filter(([, init]) => (init as { method?: string } | undefined)?.method === "PUT")
+    .map(([, init]) => JSON.parse((init as { body: string }).body) as unknown);
+
+  it("starts from the default, with its trailing space", () => {
+    render(<DeclaredSettings tab="integrations" />);
+    expect(box()).toHaveValue("Agent: ");
+    expect(save()).toBeDisabled();
+  });
+
+  it("stores spaces and line breaks as typed, and an empty box as empty", async () => {
+    render(<DeclaredSettings tab="integrations" />);
+    fireEvent.change(box(), { target: { value: "  Bot:\n\n" } });
+    await userEvent.click(save());
+    expect(settingValue(PREFIX)).toBe("  Bot:\n\n");
+    fireEvent.change(box(), { target: { value: "" } });
+    await userEvent.click(save());
+    expect(sent()).toEqual([{ agentCommentPrefix: "  Bot:\n\n" }, { agentCommentPrefix: "" }]);
+  });
+
+  it("keeps the line breaks of a value stored elsewhere", () => {
+    useSettingsStore.getState().setSettingValue(PREFIX, "Bot:\n\n");
+    render(<DeclaredSettings tab="integrations" />);
+    expect(box()).toHaveValue("Bot:\n\n");
+  });
+
+  it("reports a change made elsewhere, but not its own save", async () => {
+    let land: (value: unknown) => void = () => {};
+    render(<DeclaredSettings tab="integrations" />);
+    fireEvent.change(box(), { target: { value: "Bot: " } });
+    fetchMock.mockReturnValueOnce(new Promise((resolve) => { land = resolve; }));
+    await userEvent.click(save());
+    expect(screen.queryByTestId(`setting-changed-elsewhere-${PREFIX}`)).toBeNull();
+    await act(async () => { land({ ok: true }); await Promise.resolve(); });
+
+    fireEvent.change(box(), { target: { value: "Mine: " } });
+    act(() => { useSettingsStore.getState().setSettingValue(PREFIX, "Theirs: "); });
+    expect(screen.getByTestId(`setting-changed-elsewhere-${PREFIX}`)).toBeInTheDocument();
+    expect(box()).toHaveValue("Mine: ");
+  });
+});
+
 /**
  * The Save a draft-holding row needs is the RENDERER's, and no tab file places
  * one (req 1). Rendering the block ALONE is what says so: there is no tab file
@@ -365,7 +413,7 @@ describe("a number row", () => {
 describe("the Save a tab's drafts need", () => {
   const commit = () => screen.queryByRole("button", { name: "Save" });
   const OWN_ROWS = GENERATED_SETTINGS.filter(
-    (d) => d.component === undefined && CONTROLS[d.type.kind]?.commitsOnButton === true,
+    (d) => d.component === undefined && controlOf(d)?.commitsOnButton === true,
   );
 
   it.each([...new Set(OWN_ROWS.map((d) => d.tab))])("is placed on the %s tab", (tab) => {

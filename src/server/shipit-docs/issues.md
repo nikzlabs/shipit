@@ -310,6 +310,29 @@ read covers it, `shipit settings list` reports a credential as *configured* or
 *not configured*, which is enough to tell the user whether they are connecting
 it or re-connecting it (`/shipit-docs/settings.md`).
 
+### Comments start with a prefix — do not type it yourself
+
+ShipIt puts the user's **agent comment prefix** in front of every comment you
+write with `comment` or `comment edit`, on GitHub and Linear, and in front of
+the comments it posts when a pull request merges. It is `Agent: ` by default;
+`shipit settings get integrations.agentCommentPrefix` prints the current text,
+and an empty value means no prefix.
+
+- **Write the comment without it.** A comment that already starts with exactly
+  that text is left alone, so it never appears twice.
+- **Open with a plain sentence.** The prefix is on the same line, so a heading, a
+  list or a code fence on the first line does not render as one.
+- **When you look for a person's answer in a thread, a comment that starts with
+  the prefix is an agent's.** One without it is not proof of a person: older
+  comments, other tools and installs with another prefix have none. The author
+  name does not settle it, because an agent's comment carries the name of the
+  person it was posted for.
+
+What the user writes in the Issues panel gets no prefix. Issue bodies, status,
+label and assignee changes get none either, because they are not comments.
+
+### What a write leaves behind
+
 Writes happen **immediately**. ShipIt then posts an inline **provenance card**
 in the chat recording what changed, with an **Undo** button the user can press
 (undo is a reverse write — delete the comment, restore the prior comment body /
@@ -519,4 +542,6 @@ GitHub writes use the user's own GitHub token, so they are genuinely the user's
 action. Linear writes use a single deployment-wide token, so on Linear they are
 attributed to that token's owner (the workspace), not the individual user — the
 provenance card says so. Keep that in mind if a user asks "who will this look
-like it came from."
+like it came from." In both trackers the name on a comment is a person's; what
+says that an agent wrote it is the prefix
+([above](#comments-start-with-a-prefix--do-not-type-it-yourself)).

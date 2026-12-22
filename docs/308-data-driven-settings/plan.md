@@ -223,7 +223,7 @@ forces a migration.
 |---|---|
 | `bool` | toggle |
 | `enumOf` | a card per option when every option declares a **description**, otherwise a select — the declaration decides, with no new field (slice 4). A card exists to carry an option's sentence; the release channel is the only set that has one |
-| `text` | textarea when the store is `system-prompt-file`; a `text` row over any other store has no control yet, so it is **not generated at all** (slice 3) |
+| `text` | textarea when the store is `system-prompt-file`; a one-line box with its own Save when it is the `credential-store` (docs/346-agent-comment-prefix); over any other store it has no control, so it is **not generated at all** (slice 3) |
 | `gitIdentity` | the name-and-email pair |
 | a declaration naming a `component` | that component, rendered **once** however many declarations name it |
 

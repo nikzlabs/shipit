@@ -3,6 +3,8 @@ import { DEFAULT_VOICE_DELIVERY_MODE } from "../types/voice-note-types.js";
 import { bool, enumOf, gitIdentity, modelSelection, numeric, text } from "./value-types.js";
 import { defineSetting, isPayloadDeclaration, plain, userText } from "./types.js";
 import { VOICE_NOTES_ORDER } from "./voice-settings.js";
+import { CONNECTED_SERVICES } from "./integrations-settings.js";
+import { DEFAULT_AGENT_COMMENT_PREFIX } from "../agent-comment-prefix.js";
 import { DEFAULT_COMPACTION_MIN_CONTEXT_TOKENS } from "../compaction-threshold.js";
 import type {
   AnyPayloadDeclaration,
@@ -295,6 +297,28 @@ export const GLOBAL_SETTINGS = {
     store: { kind: "credential-store", field: "autoCreatePr" },
     wire: "autoCreatePr",
     emits: plain(),
+    propose: { kind: "yes" },
+  }),
+
+  // docs/346-agent-comment-prefix req 3.
+  "integrations.agentCommentPrefix": defineSetting({
+    key: "integrations.agentCommentPrefix",
+    tab: "integrations",
+    section: CONNECTED_SERVICES,
+    // Below GitHub and Linear, whose comments it is about.
+    order: 1,
+    scope: "global",
+    label: "Agent comment prefix",
+    description:
+      "ShipIt puts this text at the start of every issue comment an agent writes, on GitHub and "
+      + "Linear, so nobody takes it for a comment you wrote yourself. The comments ShipIt posts "
+      + "when a pull request merges get it too. It is used exactly as typed, spaces and line "
+      + "breaks included. Leave it empty for no prefix. Comments you write in the Issues panel "
+      + "never get one.",
+    type: text({ maxLength: 500, noun: "Agent comment prefix", default: DEFAULT_AGENT_COMMENT_PREFIX }),
+    store: { kind: "credential-store", field: "agentCommentPrefix" },
+    wire: "agentCommentPrefix",
+    emits: userText("The user's own words, which every agent comment already carries."),
     propose: { kind: "yes" },
   }),
 

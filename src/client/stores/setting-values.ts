@@ -52,19 +52,18 @@ const GENERATED_KINDS: ReadonlySet<SettingValueKind> = new Set<SettingValueKind>
   "bool", "enum", "gitIdentity", "number",
 ]);
 
+const TEXT_STORES: ReadonlySet<string> = new Set(["system-prompt-file", "credential-store"]);
+
 /**
  * Whether the renderer has a control for this declaration.
  *
- * **The textarea rule is a gate, not just a branch** (plan.md → The renderer).
- * `text`'s control is a textarea, and the `system-prompt-file` store is what
- * says a value is prose rather than a line — which is why the design rejected a
- * `presentation: "multiline"` field. The consequence is that a `text` row over
- * any other store has no control yet, so it is not a generated row at all; a
- * one-line input arrives with the first setting that needs one, rather than as
- * a branch nothing runs.
+ * **For `text` the store decides** (plan.md → The renderer): the prompt files
+ * hold prose and get a large textarea, the credential store holds a short value
+ * and gets a one-line box, and text over any other store has no control, so it
+ * is not a generated row.
  */
 function hasControl(declaration: AnySettingDeclaration): boolean {
-  if (declaration.type.kind === "text") return declaration.store.kind === "system-prompt-file";
+  if (declaration.type.kind === "text") return TEXT_STORES.has(declaration.store.kind);
   return GENERATED_KINDS.has(declaration.type.kind);
 }
 
