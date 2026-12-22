@@ -43,8 +43,8 @@ export async function armSelfMergeWatch(
     throw new ServiceError(
       400,
       "No open pull request for this session's branch, so there is no merge to wait for. "
-        + "Open a PR first (gh pr create), then arm the watch. If your PR has already merged, "
-        + "just continue the work in this turn.",
+        + "Open a PR first (gh pr create), then arm the watch if planned work must wait for its "
+        + "merge. If your PR has already merged, just continue the work in this turn.",
     );
   }
 

@@ -415,8 +415,9 @@ export async function agentMergePullRequest(
       + "running, no message is queued, and ShipIt has no work of its own in progress on the "
       + "branch. So end this turn. Do not wait for the merge in it, and do not start a background "
       + "command (a `sleep`, a poll) to check on it: each one keeps the session busy and holds "
-      + "the merge back until it ends. `shipit session notify-on-merge --self` starts a new turn "
-      + "when the pull request merges.",
+      + "the merge back until it ends. Only if planned work must wait for the merge, run "
+      + "`shipit session notify-on-merge --self` first: it starts a new turn when the pull "
+      + "request merges.",
     ];
     const work = opts.backgroundWork?.() ?? [];
     if (work.length > 0) {
