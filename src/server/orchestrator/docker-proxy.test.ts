@@ -1543,6 +1543,12 @@ describe("Docker API proxy", () => {
         expect(forwarded).toEqual(["/v1.41/build?t=app%3Bt%3Dshipit-egress-sidecar%3Aprod"]);
       });
 
+      it("keeps a second question mark in the name of the first parameter, as Docker does", async () => {
+        const res = await makeRequest(proxyUrl, "POST", "/v1.41/build??nocache=1&t=app");
+        expect(res.status).toBe(200);
+        expect(forwarded).toEqual(["/v1.41/build?%3Fnocache=1&t=app"]);
+      });
+
       it("forwards every parameter of an ordinary build, import and pull with its value", async () => {
         const buildargs = JSON.stringify({ GREETING: "a+b & c=d%", NAME: "é" });
         const query = new URLSearchParams([["t", "app:1"], ["t", "ghcr.io/me/shipit-egress-sidecar"], ["buildargs", buildargs], ["outputs", "[]"]]);

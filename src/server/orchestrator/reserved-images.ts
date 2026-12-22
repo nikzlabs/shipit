@@ -1,8 +1,8 @@
 import { COMPOSE_HELPER_IMAGE_ENV } from "./compose-helper.js";
 
 /**
- * The names Compose gives the orchestrator's image in each shipped deployment. All of them, because
- * two deployments can share a Docker daemon.
+ * The orchestrator's `image:` in each shipped deployment. All of them, because two deployments can
+ * share a Docker daemon.
  */
 const ORCHESTRATOR_IMAGES = ["shipit-shipit", "shipit-prod-shipit", "shipit-dev-shipit"] as const;
 

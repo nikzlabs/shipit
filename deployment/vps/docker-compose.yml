@@ -10,6 +10,8 @@ services:
       args:
         # Must match the session-worker build argument below.
         SHIPIT_HARNESSES: ${SHIPIT_HARNESSES:-}
+    # Literal, so sessions can be kept from building it: src/server/orchestrator/reserved-images.ts.
+    image: shipit-shipit
     restart: unless-stopped
     # The orchestrator is PID 1 in this container, and Node reaps only the children it spawned
     # itself — an adopted orphan (a git whose parent exited first) zombies for the process's life.

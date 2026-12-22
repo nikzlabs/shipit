@@ -5,6 +5,8 @@ services:
     build:
       context: ../../..
       dockerfile: docker/Dockerfile.dev
+    # Literal, so sessions can be kept from building it: src/server/orchestrator/reserved-images.ts.
+    image: shipit-dev-shipit
     # PID 1 here is the entrypoint's `exec npm run dev`, which reaps adopted orphans no better than
     # node does — a git whose parent exited first zombies for the container's life. docker-init
     # reaps them; session containers do the same (planning#613).

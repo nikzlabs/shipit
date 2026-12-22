@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import { parse as parseYaml } from "yaml";
 
+import { findReservedImage, shipitImages } from "./reserved-images.js";
 import { CONTAINER_BUILD_ID_LABEL } from "./session-container.js";
 
 const REPO_ROOT = fileURLToPath(new URL("../../../", import.meta.url));
@@ -94,6 +95,23 @@ describe("an update starts the orchestrator with every image it built", () => {
       .filter((line) => /docker compose\b.*\sup\s/.test(line));
     expect(upLines.length, `${script} has no start line`).toBeGreaterThan(0);
     for (const line of upLines) expect(line).toMatch(/\s--force-recreate\s/);
+  });
+});
+
+// A session could otherwise build an image under the name and have ShipIt start it (docs/318).
+describe("every image a deployment builds has a name that sessions cannot use", () => {
+  it.each(orchestratorServices())("$file", ({ file }) => {
+    const { services } = parseYaml(fs.readFileSync(path.join(REPO_ROOT, file), "utf-8")) as {
+      services: Record<string, { build?: unknown; image?: string; environment?: string[] }>;
+    };
+    const settings = (services.shipit.environment ?? []).map((entry) => entry.split("=", 2));
+    const reserved = shipitImages(Object.fromEntries(settings) as NodeJS.ProcessEnv);
+    for (const [name, service] of Object.entries(services)) {
+      if (!service.build) continue;
+      // Without an `image:`, the name depends on COMPOSE_PROJECT_NAME and COMPOSE_COMPATIBILITY.
+      expect(service.image, `${name} names its image`).toBeDefined();
+      expect(findReservedImage([service.image], reserved), `${name} is reserved`).toBe(service.image);
+    }
   });
 });
 

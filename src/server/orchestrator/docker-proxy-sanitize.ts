@@ -143,7 +143,7 @@ function contentTypeRefusal(contentType: string | undefined, instead: string): s
 function readQuery(url: string): { query: URLSearchParams; url: string } {
   const queryStart = url.indexOf("?");
   if (queryStart === -1) return { query: new URLSearchParams(), url };
-  const query = new URLSearchParams(url.slice(queryStart + 1));
+  const query = new URLSearchParams(url.slice(queryStart));
   return { query, url: `${url.slice(0, queryStart)}?${query.toString()}` };
 }
 
