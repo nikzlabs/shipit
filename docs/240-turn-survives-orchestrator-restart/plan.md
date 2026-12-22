@@ -150,11 +150,11 @@ the same one that already protects an interrupted turn.
 
 That holds only once the replay is complete. Every replayed tool result saves the
 turn too, so an early one would replace the saved rows with the first few events, and
-a turn that ended then would keep only those. So the runner keeps the saved rows
-(`unreplayedRows`) until it has handled the last event the worker had when it
-reported the turn (`latestSseSeq`): until then every save writes them back, each one
-until its replayed row holds all of it, with what came since behind them
-(`turnMessages` in `chat-card-persistence.ts`).
+a turn that ended then would keep only those. So the runner holds the replayed events
+back until the last one the worker had when it reported the turn (`latestSseSeq`), and
+then handles them in one go (`receiveSSEEvent`). Until then the saved rows stand for
+the turn (`unreplayedRows`): every save writes them back, with what came since behind
+them (`turnMessages` in `chat-card-persistence.ts`).
 
 Cards and the messages the user sent into the turn are not rebuilt from the replay but
 restored from the rows (`recordedCardsFromRows`, `steersFromRows`). The replay does hold

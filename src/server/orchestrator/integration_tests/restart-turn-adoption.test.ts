@@ -343,6 +343,32 @@ describe("Integration: adopting a turn that outlived the orchestrator (docs/240)
     expect(rowTexts()).toEqual(["refactor the parser", "MIDTURN_TEXT", "STEP_TWO", "STEP_THREE", "AFTER_REPLAY"]);
   });
 
+  it("keeps the saved rows when the stream stops in the middle of the replay", async () => {
+    await startPreRestartTurn();
+    toolCall("t1", "");
+    toolCall("t2", "STEP_TWO");
+    earlierProcess.append(SESSION_ID, { role: "user", text: "refactor the parser" });
+    saveToolCall("t1", "MIDTURN_TEXT");
+    saveToolCall("t2", "STEP_TWO");
+    const runner = makeRunner();
+    const inner = runner as unknown as { receiveSSEEvent(event: { seq?: number }): void };
+    const receive = inner.receiveSSEEvent.bind(runner);
+    let received = 0;
+    inner.receiveSSEEvent = (event) => { if (++received <= 4) receive(event); };
+    await runner.resumeInFlightTurn();
+    await waitFor(() => received > 4, 3000, "part of the replay");
+
+    handleContainerExited(
+      SESSION_ID, 137, undefined,
+      { get: () => runner } as unknown as SessionRunnerRegistry,
+      undefined, chatHistoryManager, () => {},
+    );
+
+    const rows = chatHistoryManager.load(SESSION_ID);
+    expect(rows.slice(0, 3).map((m) => m.text)).toEqual(["refactor the parser", "MIDTURN_TEXT", "STEP_TWO"]);
+    expect(rows[2]!.toolResults).toHaveLength(1);
+  });
+
   it("keeps the saved rows when the container dies before the replay", async () => {
     await startPreRestartTurn(undefined, "guarded");
     const requestId = await openWorkerPermissionRequest();

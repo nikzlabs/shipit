@@ -480,6 +480,8 @@ export function wireAgentListeners(
           createdAt,
         };
         const saved = savedBeforeReplay(runner, (m) => m.permissionPrompt?.requestId === card.requestId);
+        // Its alert went out before the restart too.
+        if (saved) savedBeforeReplay(runner, (m) => m.voiceNote?.kind === "permission" && m.voiceNote.headline === derivePermissionHeadline(card.toolName));
         // Answered before the restart: nothing waits on it any more.
         if (saved && saved.permissionPrompt?.phase !== "pending") return;
         if (!saved) {
@@ -508,7 +510,7 @@ export function wireAgentListeners(
           awaitingPermission: true,
         });
         // One alert per wait, as the sidebar's: subagents can open several cards at once.
-        if (startsWait) {
+        if (startsWait && !saved) {
           deps.deliverVoiceNote?.({ summary: derivePermissionHeadline(event.toolName) }, runner, "permission");
         }
         // The main agent is blocked inside any other gated call, and reads no line until it returns.

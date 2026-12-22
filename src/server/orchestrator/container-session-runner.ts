@@ -116,8 +116,9 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
   private _wasInterrupted = false;
   turnEpoch = 0;
   unreplayedRows: PersistedMessage[] | undefined;
-  // The worker's last event when it reported the adopted turn.
+  // The worker's last event when it reported the adopted turn, and the events up to it so far.
   private _replayEndSeq = 0;
+  private _replay: SSEEvent[] = [];
   private _lastTurnErrored = false;
   private _guardedUnavailable = false;
   readonly awaitingPermissionIds = new Set<string>();
@@ -231,12 +232,7 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
       logLabel: `container-runner:${this.sessionId}`,
       getWorkerUrl: () => this.workerUrl,
       workerReady: () => this._workerReady,
-      onEvent: (event) => {
-        const seq = event.seq ?? 0;
-        if (seq > this._replayEndSeq) this.unreplayedRows = undefined;
-        this.handleSSEEvent(event);
-        if (seq >= this._replayEndSeq) this.unreplayedRows = undefined;
-      },
+      onEvent: (event) => this.receiveSSEEvent(event),
       onOpen: (isReconnect) => this.onSseOpen(isReconnect),
       onDisconnect: (attempt) => this.onSseDisconnect(attempt),
       isDisposed: () => this._disposed,
@@ -792,6 +788,7 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
     spawnIdentity?: string,
   ): Promise<void> {
     await this._workerReady;
+    if (this._workerUnavailableReason === null) this.assertNotDisposed();
     this.assertWorkerReachable("/agent/start");
 
     await this.fastForwardStaleWorkerEventsBeforeFreshStart();
@@ -991,13 +988,15 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
     return adopted;
   }
 
-  // The replay's first save would otherwise replace the turn's saved rows with its first events.
+  // The replay is handled in one go: its first save would otherwise replace the turn's saved rows
+  // with its first events, and a turn that ended then would keep only those.
   private keepSavedRowsUntilReplayed(replayEndSeq: number): void {
     try {
       const rows = this._systemTurnDeps?.listenerDeps.chatHistoryManager.loadInProgress(this.sessionId) ?? [];
       if (rows.length === 0) return;
       this.unreplayedRows = rows;
       this._replayEndSeq = replayEndSeq;
+      this._replay = [];
     } catch (err) {
       console.error(`[container-runner:${this.sessionId}] reading the adopted turn's saved rows failed:`, err);
     }
@@ -1907,6 +1906,20 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
     }
   }
 
+  private receiveSSEEvent(event: SSEEvent): void {
+    if (!this.unreplayedRows || event.seq === undefined) {
+      this.handleSSEEvent(event);
+      return;
+    }
+    if (event.seq <= this._replayEndSeq) this._replay.push(event);
+    if (event.seq < this._replayEndSeq) return;
+    const replay = this._replay;
+    this._replay = [];
+    for (const replayed of replay) this.handleSSEEvent(replayed);
+    this.unreplayedRows = undefined;
+    if (event.seq > this._replayEndSeq) this.handleSSEEvent(event);
+  }
+
   private handleSSEEvent(event: SSEEvent): void {
     try {
       const data = JSON.parse(event.data) as Record<string, unknown>;
@@ -2083,8 +2096,10 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
               ...(entry.inline ? { inline: true } : {}),
             });
             // Re-presenting updates the artifact; emit its transcript card only once.
-            const saved = savedBeforeReplay(this, (m) => m.presentInline?.presentId === entry.presentId);
-            if (inlineCardIsNew && !saved && this._chatHistoryManager) {
+            if (
+              inlineCardIsNew && this._chatHistoryManager
+              && !savedBeforeReplay(this, (m) => m.presentInline?.presentId === entry.presentId)
+            ) {
               const card = {
                 presentId: entry.presentId,
                 filePath: entry.filePath,
