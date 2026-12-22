@@ -29,7 +29,8 @@
  */
 
 import type { MouseEvent } from "react";
-import { CaretDownIcon, CircleNotchIcon, RocketLaunchIcon } from "@phosphor-icons/react";
+import { CaretDownIcon, RocketLaunchIcon } from "@phosphor-icons/react";
+import { Spinner } from "./Spinner.js";
 import { Button, type ButtonProps } from "./ui/button.js";
 import {
   DropdownMenu,
@@ -86,7 +87,7 @@ export function StartSessionButton({
       className={cn("group/ss", showPicker ? "flex-1 rounded-r-none" : className)}
     >
       {busy ? (
-        <CircleNotchIcon size={16} className="animate-spin" />
+        <Spinner size={16} />
       ) : (
         <RocketLaunchIcon
           size={16}

@@ -30,6 +30,15 @@ describe("StartSessionButton", () => {
     expect(onClick).not.toHaveBeenCalled();
   });
 
+  it("cannot be pressed again while busy", () => {
+    const onClick = vi.fn();
+    render(<StartSessionButton busy onClick={onClick} />);
+    const btn = screen.getByRole("button", { name: /start session/i });
+    expect(btn).toHaveAttribute("aria-busy", "true");
+    fireEvent.click(btn);
+    expect(onClick).not.toHaveBeenCalled();
+  });
+
   it("defaults to the calm cta tint but renders solid primary when asked", () => {
     const { rerender } = render(<StartSessionButton onClick={vi.fn()} />);
     // Default: the subtle accent-tint cta used down the Issues list.
