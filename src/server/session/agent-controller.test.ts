@@ -95,6 +95,7 @@ describe("AgentController — Node pin notice on the first turn", () => {
       cacheDir,
       deps: {
         currentVersion: () => "v24.15.0",
+        probeDistHost: async () => ({ state: "reachable" }),
         listRemoteVersions: async () => {
           throw new Error("getaddrinfo EAI_AGAIN nodejs.org");
         },
@@ -111,7 +112,11 @@ describe("AgentController — Node pin notice on the first turn", () => {
     startNodeRuntimeProvisioning({
       workspaceDir: workspace,
       cacheDir,
-      deps: { currentVersion: () => "v24.15.0", listRemoteVersions: () => runtimeGate },
+      deps: {
+        currentVersion: () => "v24.15.0",
+        probeDistHost: async () => ({ state: "reachable" }),
+        listRemoteVersions: () => runtimeGate,
+      },
     });
 
     const start = app.inject({
@@ -153,7 +158,11 @@ describe("AgentController — Node pin notice on the first turn", () => {
     startNodeRuntimeProvisioning({
       workspaceDir: workspace,
       cacheDir,
-      deps: { currentVersion: () => "v24.15.0", listRemoteVersions: () => runtimeGate },
+      deps: {
+        currentVersion: () => "v24.15.0",
+        probeDistHost: async () => ({ state: "reachable" }),
+        listRemoteVersions: () => runtimeGate,
+      },
     });
     const shortApp = Fastify({ logger: false });
     new AgentController({
@@ -267,6 +276,7 @@ describe("AgentController — Node pin notice on the first turn", () => {
       cacheDir,
       deps: {
         currentVersion: () => "v24.15.0",
+        probeDistHost: async () => ({ state: "reachable" }),
         listRemoteVersions: async () => [{ major: 22, minor: 20, patch: 1 }],
         install: async (v, dir) => {
           const bin = path.join(dir, `node-v${v.major}.${v.minor}.${v.patch}-linux-x64`, "bin");

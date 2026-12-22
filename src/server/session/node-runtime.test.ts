@@ -1,5 +1,8 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
+import http from "node:http";
+import { Resolver } from "node:dns/promises";
+import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -12,9 +15,12 @@ import {
   isMountPoint,
   listCachedVersions,
   prefixPromptWithNotice,
+  probeDistHost,
   provisionNodeRuntime,
   resetNodeRuntimeForTests,
   resolveNodeCacheDir,
+  startNodeRuntimeProvisioning,
+  whenNodeRuntimeReady,
   type ProvisionDeps,
 } from "./node-runtime.js";
 import { parseVersion, type NodeVersion } from "../shared/node-pin.js";
@@ -44,6 +50,7 @@ describe("node-runtime provisioning", () => {
   function deps(overrides: Partial<ProvisionDeps> = {}): Partial<ProvisionDeps> {
     return {
       currentVersion: () => "v24.15.0",
+      probeDistHost: async () => ({ state: "reachable" }),
       listRemoteVersions: async () => [v("18.20.4"), v("20.19.0"), v("22.9.0"), v("22.20.1"), v("24.15.0")],
       install: async (version, dir) => {
         installed.push(`${version.major}.${version.minor}.${version.patch}`);
@@ -205,6 +212,236 @@ describe("node-runtime provisioning", () => {
   });
 });
 
+describe("a network that is not ready at worker boot", () => {
+  let workspace: string;
+  let cacheDir: string;
+  let originalPath: string | undefined;
+  let attempts: number;
+
+  function fetchFailed(code: string, message = `${code} nodejs.org`): Error {
+    return new TypeError("fetch failed", { cause: Object.assign(new Error(message), { code }) });
+  }
+
+  function stubDistFetch(respond: typeof fetch): void {
+    vi.spyOn(globalThis, "fetch").mockImplementation(respond);
+  }
+
+  function stubResolver(code: string): void {
+    vi.spyOn(Resolver.prototype, "resolve4").mockRejectedValue(Object.assign(new Error(code), { code }));
+  }
+
+  const productionProbe: Partial<ProvisionDeps> = { probeDistHost };
+
+  function start(overrides: Partial<ProvisionDeps>): void {
+    startNodeRuntimeProvisioning({
+      workspaceDir: workspace,
+      cacheDir,
+      deps: {
+        currentVersion: () => "v24.15.0",
+        probeDistHost: async () => ({ state: "reachable" }),
+        listRemoteVersions: async () => [v("22.20.1")],
+        install: async (version, dir) => seedCached(dir, `${version.major}.${version.minor}.${version.patch}`),
+        ...overrides,
+      },
+    });
+  }
+
+  function listFails(error: Error): Partial<ProvisionDeps> {
+    return {
+      listRemoteVersions: async () => {
+        attempts++;
+        throw error;
+      },
+    };
+  }
+
+  beforeEach(() => {
+    workspace = fs.mkdtempSync(path.join(os.tmpdir(), "node-rt-net-"));
+    cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "node-rt-netc-"));
+    fs.writeFileSync(path.join(workspace, ".nvmrc"), "22");
+    originalPath = process.env.PATH;
+    attempts = 0;
+    resetNodeRuntimeForTests();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    resetNodeRuntimeForTests();
+    process.env.PATH = originalPath;
+    for (const d of [workspace, cacheDir]) fs.rmSync(d, { recursive: true, force: true });
+  });
+
+  it("activates the pin when the network comes up after a real fetch failed", async () => {
+    let connections = 0;
+    const server = http.createServer((_req, res) => res.end("ok"));
+    server.on("connection", (socket) => {
+      if (++connections === 1) socket.destroy();
+    });
+    await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", resolve); });
+    const { port } = server.address() as AddressInfo;
+
+    start({
+      listRemoteVersions: async () => {
+        attempts++;
+        await fetch(`http://127.0.0.1:${port}/`, { headers: { connection: "close" } });
+        return [v("22.20.1")];
+      },
+    });
+    const status = await whenNodeRuntimeReady();
+    await new Promise<void>((resolve) => { server.close(() => resolve()); });
+
+    expect(attempts).toBe(2);
+    expect(status).toMatchObject({ state: "provisioned", activeVersion: "22.20.1", mismatch: false });
+  });
+
+  it("keeps probing through a slow setup while no request waits", async () => {
+    vi.useFakeTimers();
+    const readyAt = Date.now() + 30_000;
+    stubDistFetch(async () => {
+      if (Date.now() < readyAt) throw fetchFailed("EAI_AGAIN");
+      return new Response("");
+    });
+    stubResolver("ECONNREFUSED");
+    start({ ...productionProbe, listRemoteVersions: async () => { attempts++; return [v("22.20.1")]; } });
+
+    await vi.advanceTimersByTimeAsync(31_000);
+
+    expect(await whenNodeRuntimeReady()).toMatchObject({ state: "provisioned" });
+    expect(attempts).toBe(1);
+  });
+
+  it("retries a download that breaks after the version list succeeded", async () => {
+    vi.useFakeTimers();
+    start({
+      install: async (_version, dir) => {
+        if (++attempts === 1) throw fetchFailed("UND_ERR_SOCKET", "other side closed");
+        return seedCached(dir, "22.20.1");
+      },
+    });
+
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(await whenNodeRuntimeReady()).toMatchObject({ state: "provisioned" });
+    expect(attempts).toBe(2);
+  });
+
+  const abortedBy = (signal: AbortSignal | null | undefined): Promise<never> =>
+    new Promise((_resolve, reject) => {
+      signal?.addEventListener("abort", () => reject(signal.reason as Error));
+    });
+
+  it.each<[string, typeof fetch, string]>([
+    ["refuses connections", async () => { throw fetchFailed("ECONNREFUSED"); }, "fetch failed: ECONNREFUSED"],
+    ["hangs", (_url, init) => abortedBy(init?.signal), "timeout"],
+  ])("releases a waiting request within 10 s when the network %s for good", async (_name, respond, reason) => {
+    // AbortSignal.timeout does not use the faked timers.
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(new DOMException("aborted due to timeout", "TimeoutError")), ms);
+      return controller.signal;
+    });
+    vi.useFakeTimers();
+    stubDistFetch(respond);
+    start({ ...productionProbe, ...listFails(new Error("not reached")) });
+    await vi.advanceTimersByTimeAsync(20_000);
+    const requestedAt = Date.now();
+    const waitForPin = async () => ({ status: await whenNodeRuntimeReady(), heldMs: Date.now() - requestedAt });
+    const waited = waitForPin();
+
+    await vi.advanceTimersByTimeAsync(12_000);
+    const { status, heldMs } = await waited;
+
+    expect(heldMs).toBeGreaterThan(3_000);
+    expect(heldMs).toBeLessThan(10_000);
+    expect(attempts).toBe(0);
+    expect(status.state).toBe("failed");
+    expect(status.reason).toContain(reason);
+  });
+
+  it("ends a DNS query that gets no answer with the probe's limit", async () => {
+    vi.useFakeTimers();
+    const controller = new AbortController();
+    vi.spyOn(AbortSignal, "timeout").mockReturnValue(controller.signal);
+    const cancel = vi.spyOn(Resolver.prototype, "cancel").mockImplementation(() => {});
+    vi.spyOn(Resolver.prototype, "resolve4").mockImplementation(() => abortedBy(controller.signal));
+    stubDistFetch(async () => { throw fetchFailed("EAI_AGAIN"); });
+    start(productionProbe);
+    const waited = whenNodeRuntimeReady();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(cancel).not.toHaveBeenCalled();
+
+    controller.abort();
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(cancel).toHaveBeenCalled();
+    expect((await waited).state).toBe("failed");
+  });
+
+  it("gives up on its own when no request ever arrives", async () => {
+    vi.useFakeTimers();
+    let probes = 0;
+    start({
+      probeDistHost: async () => { probes++; return { state: "not-ready", error: fetchFailed("EAI_AGAIN") }; },
+    });
+    await vi.advanceTimersByTimeAsync(61_000);
+    const probesByLimit = probes;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(probes).toBe(probesByLimit);
+    expect((await whenNodeRuntimeReady()).state).toBe("failed");
+  });
+
+  it("stops at a host that the resolver refuses, and says so", async () => {
+    stubDistFetch(async () => { throw fetchFailed("EAI_AGAIN"); });
+    stubResolver("EREFUSED");
+    start({ ...productionProbe, ...listFails(new Error("not reached")) });
+    const status = await whenNodeRuntimeReady();
+    expect(attempts).toBe(0);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(status.reason).toMatch(/: the DNS resolver refuses nodejs\.org.*: fetch failed: EAI_AGAIN nodejs\.org$/);
+  });
+
+  it.each([
+    ["an unknown host", fetchFailed("ENOTFOUND")],
+    ["an HTTP error", new Error("GET https://nodejs.org/dist/index.json → 404")],
+    ["a certificate error", fetchFailed("CERT_HAS_EXPIRED")],
+  ])("does not retry %s", async (_name, error) => {
+    start(listFails(error));
+    expect((await whenNodeRuntimeReady()).state).toBe("failed");
+    expect(attempts).toBe(1);
+  });
+
+  it("needs no network for a cached version", async () => {
+    seedCached(cacheDir, "22.9.0");
+    stubDistFetch(async () => { throw fetchFailed("EAI_AGAIN"); });
+    start(productionProbe);
+    expect(await whenNodeRuntimeReady()).toMatchObject({ state: "provisioned", resolvedVersion: "22.9.0" });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("gives up on a host that answers when each download still fails", async () => {
+    vi.useFakeTimers();
+    start(listFails(fetchFailed("ECONNRESET")));
+    const waited = whenNodeRuntimeReady();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await waited).toMatchObject({ state: "failed" });
+    expect(attempts).toBeGreaterThan(5);
+  });
+
+  it("does not retry a checksum mismatch", async () => {
+    start({ install: async () => { attempts++; throw new Error("checksum mismatch for node.tar.gz"); } });
+    expect((await whenNodeRuntimeReady()).reason).toContain("checksum mismatch");
+    expect(attempts).toBe(1);
+  });
+
+  it("names the code of a cause that has no message", async () => {
+    start(listFails(new TypeError("fetch failed", {
+      cause: Object.assign(new AggregateError([], ""), { code: "ENOTFOUND" }),
+    })));
+    expect((await whenNodeRuntimeReady()).reason).toContain("fetch failed: (ENOTFOUND)");
+  });
+});
+
 describe("login-shell PATH handoff", () => {
   let workspace: string;
   let cacheDir: string;
@@ -236,6 +473,7 @@ describe("login-shell PATH handoff", () => {
       stateDir,
       deps: {
         currentVersion: () => "v24.15.0",
+        probeDistHost: async () => ({ state: "reachable" }),
         listRemoteVersions: async () => [v("22.20.1")],
         install: fakeInstall,
       },
@@ -265,6 +503,7 @@ describe("login-shell PATH handoff", () => {
       stateDir,
       deps: {
         currentVersion: () => "v24.15.0",
+        probeDistHost: async () => ({ state: "reachable" }),
         listRemoteVersions: async () => [v("18.20.4")],
         install: fakeInstall,
       },
