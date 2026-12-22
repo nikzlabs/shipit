@@ -66,15 +66,61 @@ answers (see "Resolved questions").
 28. ShipIt checks every 5 minutes unless the user sets another interval. The
     setting takes 1 to 60 minutes and applies to all rules.
 
-## Later versions
+## The rest of the request
 
-From the same request, not in the first version: status and label changes as
-events, filters on label and status, and starting a new session with a given
-prompt and the reference of the issue.
+Left out of the first version, and asked for by the user on 2026-12-22 after it
+was merged. The wording is that of nikzlabs/shipit#3458.
+
+29. A rule can also react to a status change or a label change on an issue.
+30. A rule can have filters, for example a label or a status.
+31. Instead of waking a session, a rule can start a new one with a given prompt
+    and the reference of the issue.
 
 ## Open questions
 
-- (none)
+Each has the agent's recommendation. None of it is decided.
+
+- **An issue that already has a session.** What does a rule that starts sessions
+  do then? Recommended: it wakes that session with what happened, and starts a
+  new one only for an issue with none, because an issue has at most one session
+  (req 11). The alternative is a new session every time, which takes the issue
+  over from the old one.
+- **How many rules a repository has.** It has one today. Recommended: several,
+  each with its own event, filters and prompt, for example "label `agent` added:
+  start a session" beside "comment: wake the session".
+- **How many sessions a rule may start.** One edit in the tracker can label forty
+  issues. Recommended: at most three sessions of a rule work at the same time,
+  the others wait their turn, and the number can be changed on the rule.
+- **Smaller defaults.** Recommended:
+  1. The accounts on the rule are also the ones whose status and label changes
+     count. A change by a tracker's own automation does nothing.
+  2. What an agent or ShipIt changes does not count, and neither does an issue
+     that a merged pull request closes. ShipIt cannot recognise a change by an
+     agent of another ShipIt installation, so that counts as a person's.
+  3. A label event names the label, and whether it is added or removed. A status
+     event names the new status. GitHub issues have only two: open and closed.
+  4. An issue that is created with that label or in that status counts too.
+  5. Filters are checked when ShipIt acts. An issue passes when it has one of the
+     rule's labels, if it names any, and one of its statuses, if it names any.
+  6. The quiet minute (req 8) covers all events. A label or status that was changed
+     back before the minute is over does nothing.
+  7. The new session gets the rule's prompt, the reference of the issue and what
+     happened. Text from the tracker reaches it as data. It is assigned to the issue.
+  8. It starts in the rule's repository with the model, role and permission mode on
+     the card the user confirms. As for a schedule, the card fills in the model of
+     the session that proposes the rule, unless a role or another model is named.
+  9. It is in the normal session list and shows which rule started it.
+  10. When it cannot start, the rule shows the reason and is marked as needing the
+      user, and ShipIt tries again.
+  11. A comment can start a session too, if the rule says so. This narrows req 13
+      to rules that only wake. A rule confirmed before this version still only
+      wakes.
+  12. When several rules match one issue, one session results: the oldest rule
+      starts it, and the others count as events for that session.
+  13. When a session of another repository has the issue, the rule leaves both
+      alone and its record says so (req 24).
+  14. The start sets the issue's status to started, as **Start session** does, but
+      never reopens a closed issue.
 
 ## Resolved questions
 
@@ -103,3 +149,6 @@ prompt and the reference of the issue.
   req 25 carries that.
 - 2026-12-22: *Are the smaller assignment defaults right?* The user chose "Accept
   all". Carried by reqs 22 and 26 to 28.
+- 2026-12-22: *Is the rest of the request wanted?* After the first version, the
+  user accepted the offer to continue with it "after the current PR is merged".
+  Carried by reqs 29 to 31.
