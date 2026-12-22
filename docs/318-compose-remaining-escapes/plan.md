@@ -715,7 +715,7 @@ start.
 
 A Stop must still win over a start that is resolving. `stopService` stops the
 service and then stops it again after every start it finds in `upSettled`
-(`stopAfterPendingUps`); a start that is still in the awaited resolve would not
+(`stopAfterPendingUp`); a start that is still in the awaited resolve would not
 be there yet. So the start adds its promise to `upSettled` **before** the
 resolve — `upSettled` carries no polling exemption, unlike the in-flight
 count — and, after the resolve, skips `build` and `up` if `stoppedByUser` now
