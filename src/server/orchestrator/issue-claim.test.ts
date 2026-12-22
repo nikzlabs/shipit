@@ -184,7 +184,7 @@ describe("an issue taken by a session (docs/349-start-session-assigns-issue)", (
   it("assigns a free issue and names the branch and the repository in a comment", async () => {
     await markIssueStartedFromSeed(deps, "s1", REF);
     expect(tracker.github.assignees).toEqual(["me"]);
-    expect(tracker.github.comments).toEqual([`Started a ShipIt session on branch \`branch-s1\` in ${REPO}.`]);
+    expect(tracker.github.comments).toEqual([`Agent: Started a ShipIt session on branch \`branch-s1\` in ${REPO}.`]);
     expect(verbs()).toEqual(["assignee", "comment"]);
     expect(await listOpenIssueClaims(deps, "s1")).toEqual([
       { sessionId: "s1", identifier: REF.identifier, title: REF.title },
@@ -230,7 +230,7 @@ describe("an issue taken by a session (docs/349-start-session-assigns-issue)", (
     tracker.github.assignees = ["me", "ana"];
     const result = await giveBackSessionIssue(deps, "s1");
     expect(tracker.github.assignees).toEqual(["ana"]);
-    expect(tracker.github.comments[1]).toContain("stopped before the work was done");
+    expect(tracker.github.comments[1]).toMatch(/^Agent: .*stopped before the work was done\.$/);
     expect(notices()).toEqual([result.message]);
     await expect(giveBackSessionIssue(deps, "s1")).rejects.toMatchObject({ statusCode: 404 });
   });

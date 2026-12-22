@@ -5,4 +5,4 @@
 - [x] Store the undo record and offer to give the issue back at the archive
 - [x] Setting, on by default
 - [x] Wiki, `shipit-docs/issues.md`, tests
-- [ ] Independent review
+- [x] Independent review

@@ -1,5 +1,6 @@
 import type { CredentialStore } from "../credential-store.js";
 import type { IssueAssignee, SessionInfo, SessionIssueClaim, TrackerIssue } from "../../shared/types.js";
+import { withAgentCommentPrefix } from "../../shared/agent-comment-prefix.js";
 import { buildTrackerRegistry, type FetchImpl, type GitHubTrackerContext, type Tracker } from "../trackers/index.js";
 import {
   loadIssueOr404,
@@ -147,7 +148,10 @@ export async function giveBackIssue(
     }
   }
   try {
-    await tracker.addComment(claim.issueId, comment);
+    await tracker.addComment(
+      claim.issueId,
+      withAgentCommentPrefix(credentialStore.getAgentCommentPrefix(), comment),
+    );
   } catch (err) {
     parts.push(`The comment on it failed: ${getErrorMessage(err)}`);
   }

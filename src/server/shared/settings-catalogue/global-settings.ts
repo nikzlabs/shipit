@@ -313,9 +313,9 @@ export const GLOBAL_SETTINGS = {
     description:
       "ShipIt puts this text at the start of every comment an agent writes on an issue, on GitHub "
       + "and Linear, or on a pull request, so nobody takes it for a comment you wrote yourself. The "
-      + "comments ShipIt posts on an issue when a pull request merges get it too. It is used "
-      + "exactly as typed, spaces and line breaks included. Leave it empty for no prefix. Comments "
-      + "you write in ShipIt yourself never get one.",
+      + "comments ShipIt posts on an issue when a session starts or stops and when a pull request "
+      + "merges get it too. It is used exactly as typed, spaces and line breaks included. Leave it "
+      + "empty for no prefix. Comments you write in ShipIt yourself never get one.",
     type: text({ maxLength: 500, default: DEFAULT_AGENT_COMMENT_PREFIX }),
     store: { kind: "credential-store", field: "agentCommentPrefix" },
     wire: "agentCommentPrefix",
