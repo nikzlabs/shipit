@@ -15,7 +15,7 @@ import {
   NO_TIER_A_INPUTS,
 } from "./egress-firewall-install.js";
 import { extractNetworkGateways, extractNetworkSubnets } from "./egress-firewall.js";
-import { EGRESS_PARENT_LABEL } from "./egress-orphan-reaper.js";
+import { EGRESS_PARENT_LABEL, netnsParentId } from "./egress-orphan-reaper.js";
 import { hostAddresses, localBlockActive } from "./local-block.js";
 import { PARENT_SESSION_LABEL } from "./docker-proxy-helpers.js";
 
@@ -89,7 +89,8 @@ export async function withProxyStartLock<T>(
 
 /**
  * Before Docker starts the container: a new namespace has no firewall, so the egress network must
- * not be attached when it comes up. False when the container has no network at all.
+ * not be attached when it comes up. False when the start makes no namespace to contain: no network
+ * at all, or a Compose service on its holder. The proxy refuses to create a `container:` mode itself.
  */
 export async function prepareProxyContainerStart(target: ProxyEgressTarget): Promise<boolean> {
   const { docker, containerId, sessionId } = target;
@@ -97,7 +98,7 @@ export async function prepareProxyContainerStart(target: ProxyEgressTarget): Pro
   if (info.Config?.Labels?.[PARENT_SESSION_LABEL] !== sessionId) {
     throw new ProxyEgressRefusal("Container does not belong to this session");
   }
-  if (info.HostConfig?.NetworkMode === "none") return false;
+  if (info.HostConfig?.NetworkMode === "none" || netnsParentId(info.HostConfig?.NetworkMode)) return false;
 
   const restartPolicy = info.HostConfig?.RestartPolicy?.Name;
   if (restartPolicy && restartPolicy !== "no") {

@@ -21,14 +21,17 @@ runtime egress bridge because it needs no internet route.
 
 Compose-managed services use the same effective Contained/Open policy and host
 allowlist as the agent container (docs/263). For a contained session, ShipIt
-generates the session Compose network as `internal` and points Docker DNS at
-loopback, so repository-controlled service code cannot route traffic or tunnel
-data through Docker's host-side resolver when it first starts. After `compose up`,
-ShipIt pauses each service, attaches a private per-session egress bridge, installs
-the Tier A firewall plus the enabled Tier B resolver and Tier C proxy in that
-service's network namespace, and only then resumes it. A setup failure removes
-the paused service. Every `compose up` repeats this reconciliation so replacement
-containers cannot silently return with open egress.
+makes the session Compose network `internal` and points Docker DNS at an
+unroutable address, so nothing on it can route traffic or tunnel data through
+Docker's host-side resolver. Before `compose up`, ShipIt starts one holder
+container for each service on that network, attaches a private per-session egress
+bridge, and installs the Tier A firewall plus the enabled Tier B resolver and
+Tier C proxy in the holder's network namespace. The service then starts in that
+namespace. A setup failure stops the start before any repository code runs. A
+service with several replicas is still contained after it starts: ShipIt pauses
+it, installs the same tiers in its own namespace, and resumes it. Every
+`compose up` repeats this reconciliation so replacement containers cannot
+silently return with open egress.
 
 This policy covers Compose runtime service containers. Image build steps run in
 Docker daemon-managed BuildKit containers before a service exists and remain a

@@ -80,6 +80,11 @@ export interface ComposeOverrideOptions {
   isolateNetwork?: boolean;
   containDns?: boolean;
   containProxy?: boolean;
+  /**
+   * Service to the id of the container that holds its network namespace, where every network field
+   * of the service lives instead (docs/263-compose-service-egress). ShipIt made the session network.
+   */
+  netnsHolders?: ReadonlyMap<string, string>;
   /** Built by this start's `build`; `up --no-build` must not pull over them. */
   builtServices?: readonly string[];
   dockerSecrets?: {
@@ -2116,6 +2121,7 @@ export function generateComposeOverride(
     const applyServiceContainment = Boolean(opts.containEgress && !svc.trustedOpsProxy);
     // A restart runs the service in a new namespace, without its firewall.
     const noRestart = isolate && !svc.trustedOpsProxy;
+    const holder = opts.netnsHolders?.get(svc.name);
     const mode = resolvePreviewMode(svc);
     const labels: Record<string, string> = {
       "shipit-parent-session": opts.sessionId,
@@ -2136,14 +2142,16 @@ export function generateComposeOverride(
       // A service container is a sibling on the host, not inside the worker's cgroup, so without
       // this it keeps the default weight and outranks the session it belongs to (docs/229).
       cpu_shares: SESSION_CPU_SHARES,
-      // A second bridge would permit egress before containment is installed.
-      networks: isolate ? "__RESET_NETWORKS__" : ["shipit-session"],
+      ...(holder
+        ? { network_mode: `container:${holder}` }
+        // A second bridge would permit egress before containment is installed.
+        : { networks: isolate ? "__RESET_NETWORKS__" : ["shipit-session"] }),
       cap_drop: applyServiceContainment ? ["NET_RAW", "SETUID", "SETGID"] : ["NET_RAW"],
       // Internal networks still forward DNS; block it until the controlled resolver is ready.
-      ...(opts.containDns ? { dns: "__RESET_DNS__" } : {}),
+      ...(opts.containDns && !holder ? { dns: "__RESET_DNS__" } : {}),
       ...(noRestart ? { restart: "no" } : {}),
       ...(applyServiceContainment ? { security_opt: ["no-new-privileges"] } : {}),
-      ...(opts.containProxy && !svc.trustedOpsProxy
+      ...(opts.containProxy && !holder && !svc.trustedOpsProxy
         ? { sysctls: { "net.ipv4.conf.all.route_localnet": "1" } }
         : {}),
     };
@@ -2237,9 +2245,11 @@ export function generateComposeOverride(
     networks: {
       "shipit-session": {
         name: `shipit-session-${opts.sessionId}`,
-        ...(isolate ? { internal: true, enable_ipv6: false, driver_opts: { ...NO_HOST_ADDRESS_OPTION } } : {}),
-        // The boot sweeps select by the stack label (planning#584); Compose adds none of its own.
-        ...(opts.stackName ? { labels: stackLabel(opts.stackName) } : {}),
+        ...(opts.netnsHolders ? { external: true } : {
+          ...(isolate ? { internal: true, enable_ipv6: false, driver_opts: { ...NO_HOST_ADDRESS_OPTION } } : {}),
+          // The boot sweeps select by the stack label (planning#584); Compose adds none of its own.
+          ...(opts.stackName ? { labels: stackLabel(opts.stackName) } : {}),
+        }),
       },
     },
   };

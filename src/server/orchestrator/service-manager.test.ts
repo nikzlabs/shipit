@@ -6,6 +6,7 @@ import path from "node:path";
 import os from "node:os";
 import {
   type ServiceManager,
+  type ServiceManagerOptions,
   LOG_FOLLOWER_REARM_MS,
   MAX_LOG_FOLLOWER_REARMS,
   NETWORK_JOIN_TIMEOUT_MS,
@@ -28,6 +29,7 @@ import { SESSION_WORKSPACE_SUBDIR, SESSION_STATE_SUBDIR } from "./session-state-
 import { serializeStackOp } from "./stack-op-queue.js";
 import type { PluginCredentialDeclaration } from "../shared/plugin-credentials.js";
 import { markPreviewReachable, forgetStackUp } from "./preview-timing.js";
+import { parse as parseYaml } from "yaml";
 import { FakeConfinedCompose, recordedOverride, testServiceManager } from "./compose-test-helpers.js";
 import { joinSessionNetworkEndpoints } from "./service-manager-setup.js";
 import { releaseSessionNetworkQueued } from "./session-network-release.js";
@@ -141,6 +143,109 @@ describe("ServiceManager", () => {
     await mgr.startService("web");
     expect(events).toEqual(["prepare", "up", "contain"]);
     await mgr.stop();
+  });
+
+  describe("network namespaces made before the start (docs/263-compose-service-egress req 2)", () => {
+    const COMPOSE = [
+      "services:",
+      "  web:", "    image: node:20", "    user: \"1001:1001\"", "    hostname: web.local",
+      "    depends_on: [db]", "    x-shipit-preview: manual",
+      "  db:", "    image: postgres:18", "    user: \"1001:1001\"", "    x-shipit-preview: manual",
+      "  other:", "    image: redis:8", "    user: \"1001:1001\"", "    x-shipit-preview: manual", "",
+    ].join("\n");
+
+    function namespaceManager(dir: string, events: string[], overrides: Partial<ServiceManagerOptions> = {}) {
+      return testServiceManager({
+        sessionId: "test-session",
+        workspaceDir: dir,
+        serviceEnvDir: serviceEnvOf(dir),
+        composeConfig: { file: "docker-compose.yml", dockerSocket: false },
+        composeRunner: async (args) => {
+          for (const command of ["up", "down"]) if (args.includes(command)) events.push(command);
+        },
+        composeQuery: emptyComposeQuery,
+        pollIntervalMs: 0,
+        containServicesFn: async () => { events.push("contain"); },
+        ensureNamespacesFn: async (specs) => {
+          events.push(`namespaces:${specs.map((spec) => `${spec.service}/${spec.hostname ?? ""}`).sort().join(",")}`);
+          return {
+            holders: new Map(specs.map((spec) => [spec.service, `holder-${spec.service}`])),
+            settle: async () => { events.push("settle"); },
+          };
+        },
+        releaseNamespacesFn: async () => { events.push("release"); },
+        ...overrides,
+      });
+    }
+
+    it("makes one for the service and its dependencies before up, and puts each service in its own", async () => {
+      const dir = setup();
+      writeCompose(dir, COMPOSE);
+      const events: string[] = [];
+      const mgr = namespaceManager(dir, events);
+      await mgr.start();
+      await mgr.startService("web");
+      expect(events).toEqual(["namespaces:db/,web/web.local", "up", "settle", "contain"]);
+      const override = parseYaml(recordedOverride(dir, "web")) as {
+        services: Record<string, Record<string, unknown>>; networks: Record<string, unknown>;
+      };
+      expect(override.services.web.network_mode).toBe("container:holder-web");
+      expect(override.services.db.network_mode).toBe("container:holder-db");
+      expect(override.services.web).not.toHaveProperty("networks");
+      expect(override.networks["shipit-session"]).toEqual({ name: "shipit-session-test-session", external: true });
+      events.length = 0;
+      await mgr.stop();
+      // Compose's `down` keeps a network that a holder is still on.
+      expect(events).toEqual(["release", "down"]);
+    });
+
+    it("does not run up when a namespace could not be contained", async () => {
+      const dir = setup();
+      writeCompose(dir, COMPOSE);
+      const events: string[] = [];
+      const mgr = namespaceManager(dir, events, {
+        ensureNamespacesFn: async () => { throw new Error("egress containment failed"); },
+      });
+      await mgr.start();
+      await expect(mgr.startService("web")).rejects.toThrow("egress containment failed");
+      expect(events).toEqual([]);
+      expect(mgr.getService("web")?.status).toBe("error");
+      await mgr.stop();
+    });
+
+    it("removes the namespaces of a start that a stop overtook", async () => {
+      const dir = setup();
+      writeCompose(dir, COMPOSE);
+      const events: string[] = [];
+      let stopped: Promise<void> | undefined;
+      const mgr: ReturnType<typeof namespaceManager> = namespaceManager(dir, events, {
+        ensureNamespacesFn: async () => {
+          stopped = mgr.stop();
+          await stopped;
+          return { holders: new Map([["web", "holder-web"]]), settle: async () => { events.push("settle"); } };
+        },
+      });
+      await mgr.start();
+      await mgr.startService("web");
+      expect(events).toEqual(["release", "down", "settle"]);
+    });
+
+    it("leaves the namespaces of the running services alone when the build fails", async () => {
+      const dir = setup();
+      writeCompose(dir, COMPOSE.replace("    image: node:20\n", "    build: .\n"));
+      const events: string[] = [];
+      const mgr = namespaceManager(dir, events, {
+        confinedCompose: new FakeConfinedCompose({
+          workspaceDir: dir,
+          sessionId: "test-session",
+          buildRunner: async () => { throw new Error("build failed"); },
+        }),
+      });
+      await mgr.start();
+      await expect(mgr.startService("web")).rejects.toThrow("build failed");
+      expect(events).toEqual([]);
+      await mgr.stop();
+    });
   });
 
   describe("an open firewall policy (docs/319-api-reach-through-host)", () => {
