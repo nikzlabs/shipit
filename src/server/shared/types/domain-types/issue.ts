@@ -35,7 +35,44 @@ export interface TrackerIssue {
   assigneeId?: string;
   /** Populated by getIssue, not listIssues. */
   availableStatuses?: { name: string; type?: string; color?: string }[];
+  /** Populated only for `shipit issue view`; an absent `links` means the tracker has none. */
+  relations?: IssueRelation[];
+  links?: IssueWebLink[];
+  relationsError?: string;
 }
+
+export type IssueRelationType = "blocks" | "blocked_by" | "related";
+
+/** A relation as the viewed issue sees it: this issue `type` the named one. */
+export interface IssueRelation {
+  type: IssueRelationType;
+  identifier: string;
+  status?: { name: string; type?: string };
+  /** False when the repository does not declare the other issue's tracker; title and url are then absent. */
+  declared: boolean;
+  title?: string;
+  url?: string;
+}
+
+export interface IssueWebLink {
+  url: string;
+  title: string;
+}
+
+/** Everything needed to address an issue without its declaration, so undo keeps working. */
+export interface IssueEndpoint {
+  /** GitHub owner/repo or Linear team key. */
+  key: string;
+  issueId: string;
+  /** GitHub's database id or Linear's UUID. */
+  nativeId: string;
+  identifier: string;
+}
+
+/** One applied change, in the order it was made. */
+export type IssueLinkChange =
+  | { kind: "relation"; op: "add" | "remove"; type: IssueRelationType; source: IssueEndpoint; target: IssueEndpoint }
+  | { kind: "link"; op: "add" | "remove"; linkId: string; url: string; title: string };
 
 export interface TrackerComment {
   id: string;
@@ -77,11 +114,12 @@ export type IssueWriteUndo =
       previousLabels?: string[];
       previousPriority?: string;
       previousParentId?: string | null;
+      linkChanges?: IssueLinkChange[];
     }
   | { kind: "status"; previousStatus: string }
   | { kind: "assignee"; previousAssigneeId: string | null }
   // Creation undo cancels the issue rather than deleting it.
-  | { kind: "create" }
+  | { kind: "create"; linkChanges?: IssueLinkChange[] }
   // Delete only while unused.
   | { kind: "label"; labelId: string; labelName: string }
   | {

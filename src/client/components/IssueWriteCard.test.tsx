@@ -55,6 +55,15 @@ describe("IssueWriteCard (docs/189)", () => {
     expect(screen.getByText("Confirmed on staging.")).toBeInTheDocument();
   });
 
+  it("shows the relations and links that a create or an edit made", () => {
+    for (const verb of ["create", "edit"] as const) {
+      seed({ verb, content: { attrs: "blocked by ops#OPS-3" }, undo: { kind: verb } });
+      render(<IssueWriteCard cardId={CARD_ID} />);
+      expect(screen.getByText("blocked by ops#OPS-3")).toBeInTheDocument();
+      cleanup();
+    }
+  });
+
   it("renders a comment edit with the new body and anchors to that comment (planning#88)", () => {
     const onOpen = vi.fn();
     seed({

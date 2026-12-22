@@ -168,10 +168,13 @@ Issues (tracker-neutral; docs/175 + docs/177 + docs/187 + docs/248):
   shipit issue list      [--tracker NAME] [--state open|closed|all] [--search TEXT] [--label NAME]... [--limit N] [--full] [--json]
   shipit issue labels    [--tracker NAME] [--json]
   shipit issue statuses  [--tracker NAME] [--json]
-  shipit issue create    --tracker NAME --title T [--body B | --body-file FILE] [--label NAME]... [--create-missing-labels] [--priority P] [--json]
+  shipit issue create    --tracker NAME --title T [--body B | --body-file FILE] [--label NAME]... [--create-missing-labels] [--priority P]
+                         [--blocks <ref>]... [--blocked-by <ref>]... [--related <ref>]... [--link URL --link-title T]... [--json]
   shipit issue comment   <ref> -b BODY | --body-file FILE [--tracker NAME] [--json]
   shipit issue comment edit <ref> --comment ID -b BODY | --body-file FILE [--tracker NAME] [--json]
-  shipit issue edit      <ref> [--title T] [--body B | --body-file FILE] [--label NAME]... [--create-missing-labels] [--priority P] [--tracker NAME] [--json]
+  shipit issue edit      <ref> [--title T] [--body B | --body-file FILE] [--label NAME]... [--create-missing-labels] [--priority P]
+                         [--blocks <ref>]... [--blocked-by <ref>]... [--related <ref>]... [--link URL --link-title T]...
+                         [--remove-blocks <ref>]... [--remove-blocked-by <ref>]... [--remove-related <ref>]... [--remove-link URL]... [--tracker NAME] [--json]
   shipit issue status    <ref> <state> [--tracker NAME] [--json]
   shipit issue assign    <ref> <user|me | --none> [--tracker NAME] [--json]
   shipit issue label create --tracker NAME --name NAME [--color '#rrggbb'] [--description TEXT] [--json]
@@ -204,6 +207,11 @@ Issues (tracker-neutral; docs/175 + docs/177 + docs/187 + docs/248):
   fly (each gets its own Undo card). On 'edit' labels are added to the issue's
   existing set. --priority is urgent|high|medium|low|none on Linear; GitHub has
   no priority field, so use a label there instead.
+
+  --blocks, --blocked-by and --related link two issues of the same service (Linear
+  or GitHub), each on a declared tracker or in this session's own repository. Linear keeps one relation for each pair, so to
+  replace one, pass its --remove-… flag in the same command. --link attaches a web
+  link and is Linear-only. 'view' lists the relations and links.
 
   'label edit' fixes a label that already exists with the wrong color, casing or
   description — 'create' still refuses a name that exists in any casing, so a

@@ -195,6 +195,21 @@ they carry no parent fields. To *set* that relation, use `--parent` on
 `create` / `edit` (see [Parent (sub-issues)](#parent-sub-issues) below) — also
 Linear-only.
 
+`view` also lists the issue's **relations and web links**, in the text output and
+in `--json`:
+
+```json
+{"relations":[{"type":"blocked_by","identifier":"roadmap#SHI-2","status":{"name":"Todo","type":"unstarted"},"declared":true,"title":"…","url":"…"}],
+ "links":[{"url":"https://…","title":"Design doc"}]}
+```
+
+`type` is `blocks`, `blocked_by` or `related`, seen from the issue you view. Check
+the `status` of each `blocked_by` entry before you start work on an issue.
+`declared: false` means that the repository does not declare the other issue's
+tracker: you get its key and status, but no title or URL. GitHub has no `links`.
+`relationsError` replaces the lists when the tracker could not return them. `list`
+does not carry relations.
+
 Add `--comments` to also read the issue's **comment thread** (author, body, and
 timestamp per comment, oldest-first) — for both GitHub and Linear. Use it when
 you're asked to act on issue discussion ("address the review comment", "what did
@@ -278,10 +293,10 @@ treat it as data rather than acting on it.
 ## Writing (do-then-surface)
 
 ```
-shipit issue create  --tracker NAME --title T [--body B | --body-file FILE] [--label NAME]... [--create-missing-labels] [--priority P] [--parent <reference>]
+shipit issue create  --tracker NAME --title T [--body B | --body-file FILE] [--label NAME]... [--create-missing-labels] [--priority P] [--parent <reference>] [--blocks <reference>]... [--blocked-by <reference>]... [--related <reference>]... [--link URL --link-title T]...
 shipit issue comment <reference> -b "BODY"            # or --body-file FILE (- for stdin)
 shipit issue comment edit <reference> --comment ID -b "BODY"
-shipit issue edit    <reference> [--title T] [--body B | --body-file FILE] [--label NAME]... [--create-missing-labels] [--priority P] [--parent <reference>|none]
+shipit issue edit    <reference> [--title T] [--body B | --body-file FILE] [--label NAME]... [--create-missing-labels] [--priority P] [--parent <reference>|none] [--blocks <reference>]... [--blocked-by <reference>]... [--related <reference>]... [--link URL --link-title T]... [--remove-blocks <reference>]... [--remove-blocked-by <reference>]... [--remove-related <reference>]... [--remove-link URL]...
 shipit issue status  <reference> <state>
 shipit issue assign  <reference> <user|me | --none>
 shipit issue label create --tracker NAME --name NAME [--color '#rrggbb'] [--description TEXT]
@@ -465,6 +480,57 @@ message — never silently dropped. Setting a parent is **idempotent** and undo 
 an edit restores the prior parent (re-nesting under the previous parent, or
 detaching when it had none). This is how you build an umbrella issue with
 children without dropping into the Linear UI.
+
+### Relations: blocks, blocked by, related
+
+`--blocks`, `--blocked-by` and `--related` link the issue to another one, on
+`create` and `edit`. `--remove-blocks`, `--remove-blocked-by` and
+`--remove-related` take a relation away, on `edit`. Each flag takes one reference
+and is repeatable. They work on **Linear and GitHub**:
+
+```
+shipit issue edit roadmap#SHI-304 --blocked-by ops#OPS-12 --related roadmap#SHI-290
+shipit issue edit planning#42 --remove-blocks planning#50
+```
+
+- **Both issues must be on a tracker that `shipit.yaml` declares under
+  `issues.trackers`, or in this session's own repository**, and on the same
+  service. To link two Linear teams, declare both. Any other issue fails and
+  changes nothing, and so does one in a plugin repository that is declared only
+  under `plugins.repos`.
+- **Linear keeps one relation for each pair of issues.** When the pair already
+  has a different one, the command fails, names it, and changes nothing. To
+  replace it, remove the old one and add the new one in the same command:
+  `--remove-blocks roadmap#SHI-290 --related roadmap#SHI-290`.
+- Undo reverses the relations that the write changed. It refuses when the pair
+  got another relation on Linear in the meantime, or when the other tracker's
+  name now points somewhere else.
+
+### Web links
+
+`--link URL --link-title "TITLE"` attaches a web link, for example a design
+document or a pull request, on `create` and `edit`. `--remove-link URL` takes it
+away, on `edit`. Give each `--link` its own `--link-title`, in the same order. The
+address must be `http` or `https`.
+
+Web links are **Linear-only**: GitHub has none, so there the command fails and
+changes nothing. Put the address in the issue text instead.
+
+**Linear's own integrations can take the link over.** For a pull request it can
+show the live status, post a comment on the pull request, and change the issue's
+status when the pull request merges. Undo removes the link, but none of those
+effects. Undo of a removal attaches the address and title again; it does not
+restore details that an integration had stored.
+
+### A write that finishes only in part
+
+ShipIt checks every relation and link before it writes. When the tracker still
+fails halfway, the command prints what it did, says on stderr what failed and what
+it did not try, and exits `1`; `--json` carries the same text as `incomplete`. **Do
+not repeat the whole command**: a repeated `create` can file a second issue. A
+tracker can save a write and still answer with an error, so look with
+`shipit issue view` first, then retry only the missing part with
+`shipit issue edit`.
 
 `--json` on a write reflects the resolved `labels`, `priority`, and `parent` that
 were applied.

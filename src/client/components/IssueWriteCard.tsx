@@ -92,7 +92,7 @@ export function IssueWriteCard({ cardId, onUndo, onOpen }: IssueWriteCardProps) 
         </blockquote>
       );
     }
-    if (card.verb === "edit" && (content.title || content.descriptionChanged || content.attrs)) {
+    if ((card.verb === "edit" || card.verb === "create") && (content.title || content.descriptionChanged || content.attrs)) {
       return (
         <div className="space-y-0.5">
           {content.title && (

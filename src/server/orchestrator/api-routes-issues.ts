@@ -28,6 +28,9 @@ import {
   ServiceError,
   type IssueWriteOutcome,
   type LabelWrite,
+  type LinkRequest,
+  type LinkRequests,
+  type RelationRequest,
 } from "./services/index.js";
 import type { GitHubTrackerContext } from "./trackers/index.js";
 import type { GitHubAuthManager } from "./github-auth.js";
@@ -106,6 +109,37 @@ function withRunningCommits(
     if (!generation) return repo;
     return { ...repo, ref: generation.ref, commit: generation.commit };
   });
+}
+
+/** Returns a message instead of the requests when the body is malformed. */
+function parseLinkRequests(relations: unknown, links: unknown): LinkRequests | string {
+  if ((relations !== undefined && !Array.isArray(relations)) || (links !== undefined && !Array.isArray(links))) {
+    return "relations and links must be arrays";
+  }
+  const isOp = (op: unknown): op is "add" | "remove" => op === "add" || op === "remove";
+  const parsedRelations: RelationRequest[] = [];
+  const parsedLinks: LinkRequest[] = [];
+  for (const raw of (relations ?? []) as Partial<RelationRequest>[]) {
+    const { op, type, tracker, id } = raw ?? {};
+    if (!isOp(op) || typeof tracker !== "string" || !tracker || typeof id !== "string" || !id || (type !== "blocks" && type !== "blocked_by" && type !== "related")) {
+      return "each relation needs op, type, tracker and id";
+    }
+    parsedRelations.push({ op, type, tracker, id });
+  }
+  for (const raw of (links ?? []) as { op?: unknown; url?: unknown; title?: unknown }[]) {
+    const { op, url, title } = raw ?? {};
+    if (!isOp(op) || typeof url !== "string") return "each web link needs op and url";
+    if (op === "remove") {
+      parsedLinks.push({ op, url });
+      continue;
+    }
+    if (typeof title !== "string" || !title.trim()) return "a web link needs a title";
+    if (!URL.canParse(url) || !/^https?:$/.test(new URL(url).protocol)) {
+      return `\`${url}\` is not an http or https address`;
+    }
+    parsedLinks.push({ op, url, title: title.trim() });
+  }
+  return { relations: parsedRelations, links: parsedLinks };
 }
 
 // A clone creates its directory before checkout finishes; diskTier tracks readiness.
@@ -366,6 +400,7 @@ export async function registerIssueRoutes(
           request.query.id ?? "",
           trackerFetchImpl,
           github,
+          { withLinks: true },
         );
         emitIssueReadCard(request.params.id, trackerId, result.issue);
         return result;
@@ -669,7 +704,7 @@ export async function registerIssueRoutes(
     issueId: string,
     reply: FastifyReply,
     fallback: string,
-    dedup: { verb: string; content: string },
+    dedup: { verb: string; content: string; skip?: boolean },
     run: (github: GitHubTrackerContext) => Promise<IssueWriteOutcome>,
   ): Promise<unknown> {
     const mismatch = rejectMismatchedTrackerName(sessionId, trackerId, trackerName);
@@ -687,7 +722,7 @@ export async function registerIssueRoutes(
     const dedupKey = `${sessionId}::${trackerId}::${dedup.verb}::${issueId}::${createHash("sha256")
       .update(dedup.content)
       .digest("hex")}`;
-    const cached = recentWrites.get(dedupKey);
+    const cached = dedup.skip ? undefined : recentWrites.get(dedupKey);
     if (cached && now - cached.at <= WRITE_DEDUP_WINDOW_MS) {
       cached.at = now;
       return cached.result;
@@ -733,18 +768,25 @@ export async function registerIssueRoutes(
       ...(card.url ? { url: card.url } : {}),
       labels: (outcome.issue.labels ?? []).map((l) => l.name),
       priority: outcome.issue.priority.label,
+      ...(outcome.incomplete ? { incomplete: outcome.incomplete } : {}),
       ...(outcome.issue.parentIdentifier ? { parent: outcome.issue.parentIdentifier } : {}),
       ...(outcome.labelCreations && outcome.labelCreations.length > 0
         ? { createdLabels: outcome.labelCreations.map((c) => c.label.name) }
         : {}),
     };
-    recentWrites.set(dedupKey, { at: now, result });
+    if (dedup.skip) {
+      // This edit can outdate an earlier cached one, for example a title it changed as well.
+      const sameIssue = `${sessionId}::${trackerId}::${dedup.verb}::${issueId}::`;
+      for (const key of recentWrites.keys()) if (key.startsWith(sameIssue)) recentWrites.delete(key);
+    } else {
+      recentWrites.set(dedupKey, { at: now, result });
+    }
     return result;
   }
 
   app.post<{
     Params: { sessionId: string };
-    Body: { tracker?: string; trackerName?: string; title?: string; body?: string; labels?: string[]; priority?: string; parent?: string | null; createMissingLabels?: boolean };
+    Body: { tracker?: string; trackerName?: string; title?: string; body?: string; labels?: string[]; priority?: string; parent?: string | null; createMissingLabels?: boolean; relations?: unknown; links?: unknown };
   }>(
     "/api/sessions/:sessionId/issue/create",
     { config: { containerAccessible: true } },
@@ -759,11 +801,16 @@ export async function registerIssueRoutes(
         reply.code(400).send({ error: unnamed });
         return;
       }
+      const linkRequests = parseLinkRequests(request.body?.relations, request.body?.links);
+      if (typeof linkRequests === "string") {
+        reply.code(400).send({ error: linkRequests });
+        return;
+      }
       const parentToSet = parent ?? undefined;
-      const dedup = { verb: "create", content: JSON.stringify({ title, body: body ?? "", labels: labels ?? [], priority: priority ?? null, parent: parentToSet ?? null, createMissingLabels: createMissingLabels === true }) };
+      const dedup = { verb: "create", content: JSON.stringify({ title, body: body ?? "", labels: labels ?? [], priority: priority ?? null, parent: parentToSet ?? null, createMissingLabels: createMissingLabels === true, linkRequests }) };
       return handleWrite(request.params.sessionId, tracker, trackerName, "", reply, "Failed to create issue", dedup, (github) =>
         // The name distinguishes plugin feedback from issues in the same repository.
-        createIssueForTracker(credentialStore, tracker, title, body ?? "", { labels, priority, parent: parentToSet, createMissingLabels: createMissingLabels === true, ...(trackerName ? { trackerName } : {}) }, trackerFetchImpl, github),
+        createIssueForTracker(credentialStore, tracker, title, body ?? "", { labels, priority, parent: parentToSet, linkRequests, createMissingLabels: createMissingLabels === true, ...(trackerName ? { trackerName } : {}) }, trackerFetchImpl, github),
       );
     },
   );
@@ -881,15 +928,21 @@ export async function registerIssueRoutes(
 
   app.post<{
     Params: { sessionId: string };
-    Body: { tracker?: string; trackerName?: string; id?: string; title?: string; body?: string; labels?: string[]; priority?: string; parent?: string | null; createMissingLabels?: boolean };
+    Body: { tracker?: string; trackerName?: string; id?: string; title?: string; body?: string; labels?: string[]; priority?: string; parent?: string | null; createMissingLabels?: boolean; relations?: unknown; links?: unknown };
   }>(
     "/api/sessions/:sessionId/issue/edit",
     { config: { containerAccessible: true } },
     async (request, reply) => {
       const { tracker, trackerName, id, title, body, labels, priority, parent, createMissingLabels } = request.body ?? {};
       const hasLabels = labels !== undefined && labels.length > 0;
-      if (!tracker || !id || (title === undefined && body === undefined && !hasLabels && priority === undefined && parent === undefined)) {
-        reply.code(400).send({ error: "tracker, id and at least one of title/body/label/priority/parent are required" });
+      const linkRequests = parseLinkRequests(request.body?.relations, request.body?.links);
+      if (typeof linkRequests === "string") {
+        reply.code(400).send({ error: linkRequests });
+        return;
+      }
+      const hasLinks = Boolean(linkRequests.relations?.length || linkRequests.links?.length);
+      if (!tracker || !id || (title === undefined && body === undefined && !hasLabels && priority === undefined && parent === undefined && !hasLinks)) {
+        reply.code(400).send({ error: "tracker, id and at least one of title/body/label/priority/parent/relations/links are required" });
         return;
       }
       const patch = {
@@ -899,10 +952,16 @@ export async function registerIssueRoutes(
         ...(priority !== undefined ? { priority } : {}),
         ...(parent !== undefined ? { parent } : {}),
       };
-      const dedupContent = JSON.stringify({ ...patch, createMissingLabels: createMissingLabels === true });
-      return handleWrite(request.params.sessionId, tracker, trackerName, id, reply, "Failed to edit issue", { verb: "edit", content: dedupContent }, (github) =>
+      const dedup = {
+        verb: "edit",
+        content: JSON.stringify({ ...patch, createMissingLabels: createMissingLabels === true }),
+        // A cached answer would hide an add after a remove.
+        skip: hasLinks,
+      };
+      return handleWrite(request.params.sessionId, tracker, trackerName, id, reply, "Failed to edit issue", dedup, (github) =>
         updateIssueForTracker(credentialStore, tracker, id, patch, trackerFetchImpl, github, {
           createMissingLabels: createMissingLabels === true,
+          linkRequests,
         }),
       );
     },

@@ -38,6 +38,8 @@ describe("Integration: issue write idempotency (planning#114)", () => {
   let sessionId: string;
   let commentPostCount: number;
   let commentPatchCount: number;
+  let blockers: number[];
+  let titles: string[];
   let postedBodies: (string | undefined)[];
 
   beforeEach(async () => {
@@ -49,6 +51,8 @@ describe("Integration: issue write idempotency (planning#114)", () => {
     await githubAuthManager.setToken("ghp_test_token");
     commentPostCount = 0;
     commentPatchCount = 0;
+    blockers = [];
+    titles = [];
     postedBodies = [];
 
     const trackerFetch = vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
@@ -80,7 +84,17 @@ describe("Integration: issue write idempotency (planning#114)", () => {
           user: { login: "octocat" },
         });
       }
+      if (/\/issues\/42\/(dependencies|relates_to)/.test(url)) {
+        if (init?.method === "POST") blockers.push((JSON.parse(init.body ?? "{}") as { issue_id: number }).issue_id);
+        if (init?.method === "DELETE") blockers = blockers.filter((id) => !url.endsWith(`/${id}`));
+        const listed = url.includes("/blocked_by?") ? blockers : [];
+        return jsonResponse(listed.map((id) => ({ id, number: id, title: "Blocker", html_url: "https://github.com/octocat/hello-world/issues/7", state: "open" })));
+      }
+      if (url.endsWith("/issues/7")) {
+        return jsonResponse({ id: 7, number: 7, title: "Blocker", html_url: "https://github.com/octocat/hello-world/issues/7", state: "open" });
+      }
       if (/\/issues\/\d+/.test(url)) {
+        if (init?.method === "PATCH") titles.push((JSON.parse(init.body ?? "{}") as { title: string }).title);
         return jsonResponse({
           id: 1,
           number: 42,
@@ -205,6 +219,58 @@ describe("Integration: issue write idempotency (planning#114)", () => {
     expect(cards).toHaveLength(2);
     expect(cards[0].cardId).not.toBe(cards[1].cardId);
 
+    client.close();
+  });
+
+  const editRelation = (op: "add" | "remove") =>
+    app.inject({
+      method: "POST",
+      url: `/api/sessions/${sessionId}/issue/edit`,
+      payload: { tracker: "github", id: "42", relations: [{ op, type: "blocked_by", tracker: "github", id: "7" }] },
+    });
+
+  it("re-adding a relation after a removal writes again, and Undo on its card removes it (docs/348)", async () => {
+    const client = await TestClient.connect(port, sessionId);
+    await client.receive();
+
+    expect((await editRelation("add")).statusCode).toBe(200);
+    expect(blockers).toEqual([7]);
+    const repeat = await editRelation("add");
+    expect(repeat.statusCode).toBe(409);
+    expect((repeat.json() as { error: string }).error).toContain("Nothing to change");
+    expect((await editRelation("remove")).statusCode).toBe(200);
+    expect(blockers).toEqual([]);
+    const again = await editRelation("add");
+    expect(blockers).toEqual([7]);
+    expect(await writeCardsInHistory()).toHaveLength(3);
+
+    client.send({ type: "undo_issue_write", cardId: (again.json() as { cardId: string }).cardId });
+    await vi.waitFor(() => expect(blockers).toEqual([]));
+
+    client.close();
+  });
+
+  it("a relation edit that also changes the title outdates an earlier cached title edit", async () => {
+    const client = await TestClient.connect(port, sessionId);
+    await client.receive();
+    const send = (payload: Record<string, unknown>) =>
+      app.inject({ method: "POST", url: `/api/sessions/${sessionId}/issue/edit`, payload: { tracker: "github", id: "42", ...payload } });
+    await send({ title: "A" });
+    await send({ title: "B", relations: [{ op: "add", type: "blocked_by", tracker: "github", id: "7" }] });
+    await send({ title: "A" });
+    expect(titles).toEqual(["A", "B", "A"]);
+    client.close();
+  });
+
+  it("rejects a malformed relation or web link", async () => {
+    const client = await TestClient.connect(port, sessionId);
+    await client.receive();
+    const send = (payload: Record<string, unknown>) =>
+      app.inject({ method: "POST", url: `/api/sessions/${sessionId}/issue/edit`, payload: { tracker: "github", id: "42", ...payload } });
+    expect((await send({ relations: [{ op: "add", type: "duplicate", tracker: "github", id: "7" }] })).statusCode).toBe(400);
+    expect((await send({ relations: { op: "add" } })).statusCode).toBe(400);
+    expect((await send({ links: [{ op: "add", url: "javascript:alert(1)", title: "T" }] })).statusCode).toBe(400);
+    expect((await send({ links: [{ op: "add", url: "https://x.test", title: " " }] })).statusCode).toBe(400);
     client.close();
   });
 

@@ -2472,6 +2472,91 @@ describe("shipit session create --detached (docs/205)", () => {
   });
 });
 
+describe("shipit issue relations and web links", () => {
+  const EDIT = "POST /agent-ops/issue/edit";
+  const ok = { status: 200, body: { ok: true, summary: "edited relations on planning#1", url: "https://u" } };
+
+  it("sends removals and additions with their resolved trackers", async () => {
+    const { run } = makeRunner();
+    const out = await run(
+      ["issue", "edit", "planning#1", "--blocks", "octocat/hello#2", "--blocked-by", "planning#3", "--blocked-by", "planning#4",
+        "--related", "session/repo#5", "--remove-related", "planning#6",
+        "--link", "https://x.test/a?b=1,2", "--link-title", "Doc A", "--remove-link", "https://x.test/b"],
+      { [EDIT]: ok },
+    );
+    expect(out.exitCode).toBe(0);
+    expect(out.calls[0].body).toEqual({
+      tracker: "github:acme/planning",
+      trackerName: "planning",
+      id: "1",
+      relations: [
+        { op: "remove", type: "related", tracker: "github:acme/planning", id: "6" },
+        { op: "add", type: "blocks", tracker: "github:octocat/hello", id: "2" },
+        { op: "add", type: "blocked_by", tracker: "github:acme/planning", id: "3" },
+        { op: "add", type: "blocked_by", tracker: "github:acme/planning", id: "4" },
+        { op: "add", type: "related", tracker: "github", id: "5" },
+      ],
+      links: [
+        { op: "remove", url: "https://x.test/b" },
+        { op: "add", url: "https://x.test/a?b=1,2", title: "Doc A" },
+      ],
+    });
+  });
+
+  it("refuses an undeclared tracker and a link without a title, before any call", async () => {
+    const { run } = makeRunner();
+    const undeclared = await run(["issue", "edit", "planning#1", "--blocks", "OPS-3"]);
+    expect(undeclared.exitCode).toBe(2);
+    expect(undeclared.stderr).toContain("--blocks `OPS-3`");
+    expect(undeclared.stderr).toContain("issues.trackers");
+    const empty = await run(["issue", "edit", "planning#1", "--title", "T", "--blocks", ""]);
+    expect(empty.exitCode).toBe(2);
+    const untitled = await run(["issue", "create", "--tracker", "roadmap", "--title", "T", "--link", "https://x.test"]);
+    expect(untitled.exitCode).toBe(2);
+    expect(untitled.stderr).toContain("--link-title");
+    expect(untitled.calls).toEqual([]);
+  });
+
+  it("create takes the add flags but not the remove flags", async () => {
+    const { run } = makeRunner();
+    const out = await run(["issue", "create", "--tracker", "planning", "--title", "T", "--remove-blocks", "planning#2"]);
+    expect(out.exitCode).toBe(2);
+    expect(out.stderr).toContain("--remove-blocks");
+  });
+
+  it("prints a half-finished write, says what is missing, and exits 1", async () => {
+    const { run } = makeRunner();
+    const out = await run(["issue", "create", "--tracker", "planning", "--title", "T", "--blocks", "planning#2"], {
+      "POST /agent-ops/issue/create": { status: 200, body: { ok: true, summary: "created planning#9", url: "https://u", incomplete: "Not done: x." } },
+    });
+    expect(out.exitCode).toBe(1);
+    expect(out.stdout).toContain("created planning#9");
+    expect(out.stderr).toContain("Not done: x.");
+    expect(out.stderr).toContain("Do not repeat the whole command");
+  });
+
+  it("view lists relations and links as untrusted text, and passes them through in --json", async () => {
+    const { run } = makeRunner();
+    const issue = {
+      identifier: "roadmap#SHI-1",
+      title: "T",
+      relations: [
+        { type: "blocked_by", identifier: "roadmap#SHI-2", status: { name: "Todo" }, declared: true, title: "Fix it" },
+        { type: "related", identifier: "SEC-9", status: { name: "Done" }, declared: false },
+      ],
+      links: [{ url: "https://x.test/d", title: "Doc" }],
+    };
+    const responses = { "GET /agent-ops/issue/view": { status: 200, body: { issue } } };
+    const out = await run(["issue", "view", "SHI-1"], responses);
+    expect(out.stdout).toContain("blocked by roadmap#SHI-2 · Todo · Fix it");
+    expect(out.stdout).toContain("related to SEC-9 · Done · (its tracker is not declared in shipit.yaml)");
+    expect(out.stdout).toContain("web link · Doc · https://x.test/d");
+    expect(out.stdout.split(UNTRUSTED_OPEN_MARKER)).toHaveLength(3);
+    const asJson = await run(["issue", "view", "SHI-1", "--json"], responses);
+    expect(JSON.parse(asJson.stdout)).toMatchObject({ relations: issue.relations, links: issue.links });
+  });
+});
+
 describe("shipit issue", () => {
   const issuePayload = {
     tracker: { id: "github", label: "GitHub", configured: true },

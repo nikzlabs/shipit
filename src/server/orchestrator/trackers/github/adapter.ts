@@ -4,10 +4,13 @@ import type {
   TrackerIssue,
   TrackerComment,
   IssueLabel,
+  IssueEndpoint,
+  IssueRelationType,
   IssuePriority,
   IssuePriorityLevel,
 } from "../../../shared/types.js";
 import { githubHeaders, parseGitHubError } from "../../github-api.js";
+import { parseOwnerRepo } from "../../../shared/tracker-id.js";
 import { formatIssueReference } from "../../../shared/issue-ref.js";
 import { parseRetryAfterSeconds, secondsUntilEpoch, waitPhrase } from "../throttle.js";
 import {
@@ -21,6 +24,7 @@ import {
   type ListIssuesOptions,
   type SetAssigneeOptions,
   type Tracker,
+  type TrackerRelation,
 } from "../tracker.js";
 
 const GITHUB_PAGE_SIZE = 100;
@@ -97,6 +101,7 @@ interface GitHubIssueNode {
   assignee?: { login?: string | null; avatar_url?: string | null } | null;
   created_at?: string | null;
   pull_request?: unknown;
+  repository_url?: string | null;
 }
 
 interface GitHubCommentNode {
@@ -171,6 +176,43 @@ function toTrackerIssue(
       : {}),
     ...(assigneeName ? { assigneeId: assigneeName } : {}),
   };
+}
+
+// Never guessed: a wrong repository would show an undeclared issue's title, or misdirect a write.
+function repoKeyOf(node: GitHubIssueNode): string {
+  const key =
+    /\/repos\/([^/]+\/[^/]+)$/.exec(node.repository_url ?? "")?.[1] ??
+    /^https:\/\/github\.com\/([^/]+\/[^/]+)\/issues\/\d+$/.exec(node.html_url)?.[1];
+  if (!key) throw new Error(`GitHub did not say which repository issue #${node.number} belongs to.`);
+  return key;
+}
+
+function toTrackerRelation(node: GitHubIssueNode, type: IssueRelationType): TrackerRelation {
+  const key = repoKeyOf(node);
+  const isClosed = node.state === "closed";
+  return {
+    type,
+    issue: {
+      key,
+      issueId: String(node.number),
+      nativeId: String(node.id),
+      identifier: `${key}#${node.number}`,
+    },
+    title: node.title,
+    url: node.html_url,
+    status: isClosed ? { name: "Closed", type: "completed" } : { name: "Open", type: "started" },
+  };
+}
+
+// GitHub writes a dependency only from the blocked side, so "blocks" is stored on the target.
+function relationAddress(
+  type: TrackerRelation["type"],
+  source: IssueEndpoint,
+  target: IssueEndpoint,
+): { at: IssueEndpoint; path: string; other: IssueEndpoint } {
+  const [at, other] = type === "blocks" ? [target, source] : [source, target];
+  const list = type === "related" ? "relates_to" : "dependencies/blocked_by";
+  return { at, path: `issues/${at.issueId}/${list}`, other };
 }
 
 export function resolveGitHubState(status: string): { state: "open" | "closed"; state_reason?: "completed" | "not_planned" } {
@@ -252,6 +294,7 @@ function longestWait(a: number | null, b: number | null): { retryAfterSeconds?: 
 export class GitHubTracker implements Tracker {
   readonly id: TrackerId;
   readonly label: string;
+  readonly oneRelationPerPair = false;
 
   private token: string | null;
   private repo: GitHubRepoRef | null;
@@ -311,12 +354,18 @@ export class GitHubTracker implements Tracker {
     if (!this.token || !this.repo) {
       throw new Error("GitHub is not configured (missing token or repo binding)");
     }
-    const ref = this.repo;
+    const node = await this.fetchIssueNode(id);
+    if (!node) return null;
+    return { ...toTrackerIssue(node, this.repo, this.formatRef), availableStatuses: GITHUB_AVAILABLE_STATUSES };
+  }
+
+  private async fetchIssueNode(id: string): Promise<GitHubIssueNode | null> {
+    const ref = this.requireRepo();
     let res: Response;
     try {
       res = await this.fetchImpl(
         `https://api.github.com/repos/${ref.owner}/${ref.repo}/issues/${encodeURIComponent(id)}`,
-        { headers: githubHeaders(this.token) },
+        { headers: githubHeaders(this.token!) },
       );
     } catch (err) {
       throw new Error(`GitHub request failed: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
@@ -324,8 +373,68 @@ export class GitHubTracker implements Tracker {
     if (res.status === 404) return null;
     await this.assertOk(res);
     const node = (await res.json()) as GitHubIssueNode;
-    if (node.pull_request) return null;
-    return { ...toTrackerIssue(node, ref, this.formatRef), availableStatuses: GITHUB_AVAILABLE_STATUSES };
+    return node.pull_request ? null : node;
+  }
+
+  async getEndpoint(id: string): Promise<IssueEndpoint | null> {
+    const ref = this.requireRepo();
+    const node = await this.fetchIssueNode(id);
+    if (!node) return null;
+    const key = `${ref.owner}/${ref.repo}`;
+    // GitHub redirects a transferred issue, whose ids then belong to a repository nobody named.
+    const actual = repoKeyOf(node);
+    if (actual.toLowerCase() !== key.toLowerCase()) {
+      throw new Error(
+        `${key}#${id} is now ${actual}#${node.number}. ShipIt does not act on a destination other than the one named.`,
+      );
+    }
+    return {
+      key,
+      issueId: String(node.number),
+      nativeId: String(node.id),
+      identifier: this.formatRef(String(node.number)),
+    };
+  }
+
+  async listRelations(issue: IssueEndpoint): Promise<TrackerRelation[]> {
+    const tracker = this.forKey(issue.key);
+    const read = async (path: string, type: IssueRelationType): Promise<TrackerRelation[]> => {
+      const pages = await tracker.fetchPages(`issues/${issue.issueId}/${path}`, PAGED_READ_CEILING);
+      const nodes = requireWholeRead(pages, `The relation list of ${issue.identifier}`) as GitHubIssueNode[];
+      return nodes.map((node) => toTrackerRelation(node, type));
+    };
+    return (
+      await Promise.all([
+        read("dependencies/blocked_by", "blocked_by"),
+        read("dependencies/blocking", "blocks"),
+        read("relates_to", "related"),
+      ])
+    ).flat();
+  }
+
+  async addRelation(type: IssueRelationType, source: IssueEndpoint, target: IssueEndpoint): Promise<void> {
+    const { at, path, other } = relationAddress(type, source, target);
+    await this.requireSameIssue(at);
+    await this.forKey(at.key).api<unknown>("POST", path, { issue_id: Number(other.nativeId) });
+  }
+
+  async removeRelation(relation: TrackerRelation, source: IssueEndpoint): Promise<void> {
+    const { at, path, other } = relationAddress(relation.type, source, relation.issue);
+    await this.requireSameIssue(at);
+    await this.forKey(at.key).api<unknown>("DELETE", `${path}/${other.nativeId}`);
+  }
+
+  // Undo can run much later, when another repository may hold this name and number.
+  private async requireSameIssue(issue: IssueEndpoint): Promise<void> {
+    const now = await this.forKey(issue.key).getEndpoint(issue.issueId);
+    if (now?.nativeId !== issue.nativeId) {
+      throw new Error(`${issue.key}#${issue.issueId} is no longer the issue this relation was made for.`);
+    }
+  }
+
+  // A relation can live in the other issue's repository, and errors must name that one.
+  private forKey(key: string): GitHubTracker {
+    return new GitHubTracker({ token: this.token, repo: parseOwnerRepo(key), fetchImpl: this.fetchImpl });
   }
 
   async listStatuses(): Promise<{ name: string; type?: string; color?: string }[]> {
