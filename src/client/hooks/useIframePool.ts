@@ -32,10 +32,7 @@ export interface IframeSlot {
    */
   outage?: boolean;
   /** The frame's `allow` attribute; `useSlotPermissions` drops the slot when it changes. */
-  allow: string;
-  /** The repository of the slot's session when the slot was made. */
-  repoUrl?: string | undefined;
-}
+  allow: string;}
 
 export interface IframePool {
 

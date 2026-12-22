@@ -306,6 +306,13 @@ describe("RepoStore", () => {
       expect(store.get(other)?.allowPreviewCamera).toBe(true);
       expect(store.setPreviewMedia("https://github.com/never/added", "allowPreviewCamera", true)).toBe("not-found");
     });
+
+    it("keeps two repositories of a case-sensitive server apart", () => {
+      store.add("git@git.internal:org/demo.git");
+      store.add("git@git.internal:org/Demo.git");
+      store.setPreviewMedia("git@git.internal:org/demo.git", "allowPreviewCamera", true);
+      expect(store.get("git@git.internal:org/Demo.git")?.allowPreviewCamera).toBe(false);
+    });
   });
 
   describe("trust (docs/178)", () => {

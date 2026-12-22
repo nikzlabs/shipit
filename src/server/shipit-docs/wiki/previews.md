@@ -185,15 +185,19 @@ What an app can use in the pane:
 | Camera, microphone, screen capture | After the user agrees, once per repository and separately for each |
 | Anything else a browser withholds from frames — reading the clipboard, geolocation, USB, Bluetooth | Never. **Open in a new tab** is the way |
 
+"Always" means as much as in a tab: the browser's own rules still apply, such as
+no sound before the user has clicked somewhere.
+
 When an app tries to use one of the middle three without consent, a bar above the
 page names what it wants and the repository, with **Allow** and **Not now**.
-Allow reloads the preview, on the path it was on, and the user then repeats what
-they did in the app. Not now is quiet until the page loads again. The app itself
-only sees `NotAllowedError`.
+It asks for one at a time, so an app that wants the camera and the microphone asks
+twice. Allow reloads the preview, on the path it was on, and the user then repeats
+what they did in the app. Not now is quiet about that one until the page loads again. The app
+itself usually sees `NotAllowedError`.
 
 The switches are in **Project Settings → Preview**, where the user also takes a
-permission away; that reloads the repository's open previews and ends a recording
-that is running. Only the user can agree. Read the state with `shipit settings get
+permission away; that ends a recording that is running and reloads the
+repository's previews, a hidden one when the user returns to it. Only the user can agree. Read the state with `shipit settings get
 project.previewCamera` (`project.previewMicrophone`,
 `project.previewScreenCapture`), and propose one with `shipit settings propose`
 when an app needs it.

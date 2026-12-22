@@ -63,7 +63,7 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.unstubAllGlobals();
-  useRepoStore.setState({ repos: [] });
+  useRepoStore.setState({ repos: [], sessionRepoUrls: {} });
   useSessionStore.setState({ sessions: [], allSessions: [] });
 });
 
@@ -147,21 +147,42 @@ describe("the preview frame's permissions", () => {
     expect(live().getAttribute("allow")).toBe(BASE);
   });
 
-  it("uses the new-session page's repository until the session is in a list", () => {
-    setRepos(repo(REPO_A, { allowPreviewCamera: true }));
-    const { rerender } = render(
-      <PreviewFrame preview={preview} sessionId="draft" newSessionRepoUrl={REPO_A} {...props} />,
-    );
+  it("uses the repository a new session was claimed for until a list has the session", () => {
+    setRepos(repo(REPO_A, { allowPreviewCamera: true }), repo(REPO_B));
+    useRepoStore.setState({ sessionRepoUrls: { draft: REPO_A } });
+    render(<PreviewFrame preview={preview} sessionId="draft" {...props} />);
     const before = live();
     expect(before.getAttribute("allow")).toContain("camera");
 
-    rerender(<PreviewFrame preview={preview} sessionId="draft" {...props} />);
+    act(() => useSessionStore.setState({ sessions: [{ id: "draft", remoteUrl: REPO_A }] } as never));
     expect(live()).toBe(before);
+  });
+
+  it("remembers a repository that changed without changing what is allowed", () => {
+    const mic = { allowPreviewMicrophone: true };
+    setRepos(repo(REPO_A, mic), repo(REPO_B, mic));
+    useRepoStore.setState({ sessionRepoUrls: { sa: REPO_A } });
+    const { rerender } = render(<PreviewFrame preview={preview} sessionId="sa" {...props} />);
+    const before = live();
+    act(() => useSessionStore.setState({ sessions: [{ id: "sa", remoteUrl: REPO_B }] } as never));
+    act(() => useSessionStore.setState({ sessions: [] }));
+    expect(live()).toBe(before);
+
+    setRepos(repo(REPO_A, mic), repo(REPO_B));
+    expect(live().getAttribute("allow")).toBe(BASE);
+
+    rerender(<PreviewFrame preview={{ ...preview, port: 5174, url: "http://localhost:5174" }} sessionId="sa" {...props} />);
+    expect(live().src).toContain("5174");
+    expect(live().getAttribute("allow")).toBe(BASE);
   });
 });
 
 describe("the question in the pane", () => {
   const bar = () => screen.queryByTestId("media-request-bar");
+  const patches = (): unknown[] => fetchMock.mock.calls
+    .map(([, init]) => init as RequestInit | undefined)
+    .filter((init) => init?.method === "PATCH")
+    .map((init) => JSON.parse(init!.body as string));
   const later = () => vi.setSystemTime(Date.now() + ALLOW_CLICK_DELAY_MS);
 
   beforeEach(() => {
@@ -171,9 +192,34 @@ describe("the question in the pane", () => {
 
   it("names what the app wants and the repository", () => {
     expect(bar()).toBeNull();
-    askFor("camera", "microphone");
-    expect(bar()).toHaveTextContent("This app wants to use the camera and the microphone.");
+    askFor("camera");
+    expect(bar()).toHaveTextContent("This app wants to use the camera.");
     expect(bar()).toHaveTextContent("acme/a");
+  });
+
+  it("asks for one at a time when the app wants two", async () => {
+    askFor("camera", "microphone");
+    expect(bar()).toHaveTextContent("This app wants to use the camera.");
+    fireEvent.click(screen.getByText("Not now"));
+    expect(bar()).toHaveTextContent("This app wants to use the microphone.");
+    later();
+    await act(async () => { fireEvent.click(screen.getByText("Allow")); });
+    expect(patches()).toEqual([{ allowPreviewMicrophone: true }]);
+  });
+
+  it("drops the question with the frame that asked it", () => {
+    askFor("camera");
+    setRepos(repo(REPO_A, { allowPreviewMicrophone: true }));
+    expect(bar()).toBeNull();
+  });
+
+  it("starts the click delay when Allow appears on a question that had none", async () => {
+    setRepos();
+    askFor("camera");
+    later();
+    setRepos(repo(REPO_A));
+    await act(async () => { fireEvent.click(screen.getByText("Allow")); });
+    expect(patches()).toEqual([]);
   });
 
   it("saves exactly what it named, and gives the new frame that", async () => {
@@ -195,8 +241,7 @@ describe("the question in the pane", () => {
     later();
     askFor("camera");
     await click();
-    expect(useRepoStore.getState().repos[0].allowPreviewMicrophone).toBeUndefined();
-    expect(useRepoStore.getState().repos[0].allowPreviewCamera).toBeUndefined();
+    expect(patches()).toEqual([]);
   });
 
   it("stays quiet after Not now, until the page loads again or wants something else", () => {
@@ -212,6 +257,20 @@ describe("the question in the pane", () => {
     expect(bar()).toBeNull();
     askFor("camera");
     expect(bar()).toHaveTextContent("the camera");
+  });
+
+  it("waits while a fullscreen preview covers the pane", async () => {
+    const setFullscreen = (el: Element | null) => act(() => {
+      Object.defineProperty(document, "fullscreenElement", { configurable: true, value: el });
+      document.dispatchEvent(new Event("fullscreenchange"));
+    });
+    setFullscreen(live());
+    askFor("camera");
+    later();
+    expect(bar()).toBeNull();
+    setFullscreen(null);
+    await act(async () => { fireEvent.click(screen.getByText("Allow")); });
+    expect(patches()).toEqual([]);
   });
 
   it("does not ask for what the user already agreed to", () => {

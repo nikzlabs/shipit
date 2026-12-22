@@ -38,4 +38,11 @@ describe("PreviewMediaPermissions", () => {
     await userEvent.click(screen.getByTestId("preview-media-microphone-toggle"));
     expect(setGrants).toHaveBeenCalledWith(URL, { allowPreviewMicrophone: false });
   });
+
+  it("says so when the change was not saved", async () => {
+    useRepoStore.setState({ repos: [repo(URL)], setRepoPreviewMedia: vi.fn(async () => false) });
+    render(<PreviewMediaPermissions />);
+    await userEvent.click(screen.getByTestId("preview-media-camera-toggle"));
+    expect(useUiStore.getState().toast?.message).toContain("Could not save");
+  });
 });

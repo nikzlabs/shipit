@@ -201,7 +201,7 @@ export async function registerSessionReposRoutes(
     "/api/repos/:url",
     async (request, reply) => {
       try {
-        const url = decodeURIComponent(request.params.url);
+        const url = request.params.url;
         const hidden = request.body?.hidden;
         const colorIndex = request.body?.colorIndex;
         // Keep this route browser-only so agents cannot grant themselves merge
@@ -286,7 +286,7 @@ export async function registerSessionReposRoutes(
     "/api/repos/:url",
     async (request, reply) => {
       try {
-        const url = decodeURIComponent(request.params.url);
+        const url = request.params.url;
         const repo = deps.repoStore.get(url);
         if (repo?.warmSessionId) {
           // Warm previews may have no runner; stop their manager before destroying containers.
@@ -329,7 +329,7 @@ export async function registerSessionReposRoutes(
   app.post<{ Params: { url: string }; Body: { tabId?: unknown } | undefined }>(
     "/api/repos/:url/claim-session",
     async (request, reply) => {
-      const url = decodeURIComponent(request.params.url);
+      const url = request.params.url;
       const tabId = request.body?.tabId;
       // Not `request.raw.destroyed`: that turns true once the body is read, while the client still waits.
       let clientGone = false;

@@ -17,28 +17,26 @@ import { previewAllowAttribute } from "../utils/preview-permissions.js";
  */
 export function useSlotPermissions({
   slots,
-  activeSlotKey,
   sessionId,
-  newSessionRepoUrl,
   dropSlot,
 }: {
   slots: Map<string, IframeSlot>;
-  activeSlotKey: string | null;
   sessionId: string | undefined;
-  newSessionRepoUrl: string | undefined;
   dropSlot: (key: string) => void;
 }): { activeRepoUrl: string | undefined; activeAllow: string } {
   const repos = useRepoStore((s) => s.repos);
+  const known = useRepoStore((s) => s.sessionRepoUrls);
   const sessions = useSessionStore((s) => s.sessions);
-  const allSessions = useSessionStore((s) => s.allSessions);
-  const activeRow = useAnyListSessionRow(sessionId);
+  const activeRow = useAnyListSessionRow(sessionId && known[sessionId] !== undefined ? undefined : sessionId);
 
-  // A session can leave every list while its frame is kept, so the repository
-  // recorded on the slot stands in for a missing row. A session with no message
-  // yet is in no list at all; the new-session page knows its repository.
-  const activeRepoUrl = activeRow
-    ? activeRow.remoteUrl || undefined
-    : (activeSlotKey ? slots.get(activeSlotKey)?.repoUrl : undefined) ?? newSessionRepoUrl;
+  // The live session list first: `known` holds what it said last, and any other
+  // list can be older than that.
+  const repoUrlOf = useCallback((id: string | undefined): string | undefined => {
+    if (!id) return undefined;
+    return sessions.find((s) => s.id === id)?.remoteUrl
+      ?? known[id]
+      ?? (activeRow?.id === id ? activeRow.remoteUrl : undefined);
+  }, [sessions, known, activeRow]);
 
   const allowFor = useCallback(
     (repoUrl: string | undefined) => previewAllowAttribute(repos.find((r) => r.url === repoUrl)),
@@ -47,15 +45,18 @@ export function useSlotPermissions({
 
   // eslint-disable-next-line no-restricted-syntax -- a frame takes a changed permission only when it is replaced
   useEffect(() => {
+    const seen: Record<string, string> = {};
     for (const [key, slot] of slots) {
       const id = key.slice(0, key.indexOf(":"));
-      const row = sessions.find((s) => s.id === id) ?? allSessions.find((s) => s.id === id);
-      const repoUrl = key === activeSlotKey
-        ? activeRepoUrl
-        : row ? row.remoteUrl || undefined : slot.repoUrl;
+      const repoUrl = repoUrlOf(id);
+      if (repoUrl !== undefined && known[id] !== repoUrl) seen[id] = repoUrl;
       if (slot.allow !== allowFor(repoUrl)) dropSlot(key);
     }
-  }, [slots, sessions, allSessions, activeSlotKey, activeRepoUrl, allowFor, dropSlot]);
+    if (Object.keys(seen).length > 0) {
+      useRepoStore.setState((s) => ({ sessionRepoUrls: { ...s.sessionRepoUrls, ...seen } }));
+    }
+  }, [slots, known, repoUrlOf, allowFor, dropSlot]);
 
+  const activeRepoUrl = repoUrlOf(sessionId);
   return { activeRepoUrl, activeAllow: allowFor(activeRepoUrl) };
 }

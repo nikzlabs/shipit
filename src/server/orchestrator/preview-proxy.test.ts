@@ -623,6 +623,15 @@ describe("injected preview script — camera, microphone and screen capture", ()
     expect(asked(posted)).toEqual([["microphone"]]);
   });
 
+  it("does not run the page's own getters", () => {
+    const devices = media();
+    const { posted } = runInjectedScript(undefined, undefined, devices);
+    const video = vi.fn(() => true);
+    devices.prototype.getUserMedia(Object.defineProperty({}, "video", { get: video }));
+    expect(video).not.toHaveBeenCalled();
+    expect(asked(posted)).toEqual([]);
+  });
+
   it("does nothing on plain http, where the page has no MediaDevices", () => {
     expect(asked(runInjectedScript().posted)).toEqual([]);
   });

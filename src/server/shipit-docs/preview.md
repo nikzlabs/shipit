@@ -232,9 +232,10 @@ reach it. WebXR, fullscreen, autoplay and `clipboard-write` always do. The camer
 microphone and screen capture do only after the **user** agrees for the
 repository: ShipIt asks above the page when the app calls `getUserMedia` or
 `getDisplayMedia`, and the switches are in Project Settings → Preview. Until then
-the call rejects with `NotAllowedError` — that is not a bug in the app. After
-**Allow** the page is loaded again, so the app must ask again; start the request
-from a button rather than once at load.
+the call is refused, usually with `NotAllowedError` — that is not a bug in the
+app. ShipIt asks for one permission at a time, and after **Allow** the page is
+loaded again, so the app must ask again; start the request from a button rather
+than once at load.
 
 You cannot grant one. Read it with `shipit settings get project.previewCamera`
 (`project.previewMicrophone`, `project.previewScreenCapture`) and propose it with

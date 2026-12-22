@@ -56,6 +56,10 @@ function previewOrigin(url: string): string | null {
   }
 }
 
+function frameKey(slotKey: string, slot: { generation?: number }): string {
+  return `${slotKey}#${slot.generation ?? 0}`;
+}
+
 interface MediaRequest {
   asked: PreviewMediaKind[];
   declined: PreviewMediaKind[];
@@ -65,9 +69,6 @@ interface PreviewFrameProps {
   preview: PreviewStatus | null;
 
   sessionId?: string;
-
-  /** The repository of the new-session page, whose session is in no list yet. */
-  newSessionRepoUrl?: string;
 
   detectedPorts: number[];
 
@@ -114,7 +115,6 @@ interface PreviewFrameProps {
 export function PreviewFrame({
   preview,
   sessionId,
-  newSessionRepoUrl,
   detectedPorts,
   selectedPort,
   onSelectPort,
@@ -136,6 +136,11 @@ export function PreviewFrame({
   const [errorPanelOpen, setErrorPanelOpen] = useState(false);
   const [portSelectorOpen, setPortSelectorOpen] = useState(false);
   const [maximized, setMaximized] = useState(false);
+
+  // A fullscreen preview covers the pane. The question waits, so that its click
+  // delay starts when the user can see it.
+  const [fullscreen, setFullscreen] = useState(false);
+  useEventListener(document, "fullscreenchange", () => setFullscreen(!!document.fullscreenElement));
 
   // An Escape that a menu or dialog already handled closes only that layer.
   // Keys typed inside the iframe go to the previewed page, never to this window.
@@ -222,9 +227,7 @@ export function PreviewFrame({
    */
   const serviceDown = waitingForService && (!!activeServiceState || !!activeSlot?.outage);
 
-  const { activeRepoUrl, activeAllow } = useSlotPermissions({
-    slots, activeSlotKey, sessionId, newSessionRepoUrl, dropSlot,
-  });
+  const { activeRepoUrl, activeAllow } = useSlotPermissions({ slots, sessionId, dropSlot });
 
   usePreviewSlot({
     activeSlotKey,
@@ -241,17 +244,16 @@ export function PreviewFrame({
     activeService,
     waitingForService,
     allow: activeAllow,
-    repoUrl: activeRepoUrl,
   });
 
-  // Per slot, what its page has asked for since it loaded.
+  // Per frame (see `frameKey`), what its page has asked for since it loaded.
   const [mediaRequests, setMediaRequests] = useState<ReadonlyMap<string, MediaRequest>>(new Map());
   const activeRepo = useRepoStore((s) => s.repos.find((r) => r.url === activeRepoUrl));
-  const mediaRequest = activeSlotKey ? mediaRequests.get(activeSlotKey) : undefined;
-  const pendingMedia = PREVIEW_MEDIA
-    .filter(({ kind, field }) =>
-      mediaRequest?.asked.includes(kind) && !mediaRequest.declined.includes(kind) && activeRepo?.[field] !== true)
-    .map(({ kind }) => kind);
+  // A replaced frame reuses its slot key, and its page has asked for nothing yet.
+  const activeFrameKey = activeSlotKey && activeSlot ? frameKey(activeSlotKey, activeSlot) : null;
+  const mediaRequest = activeFrameKey ? mediaRequests.get(activeFrameKey) : undefined;
+  const pendingMedia = PREVIEW_MEDIA.find(({ kind, field }) =>
+    mediaRequest?.asked.includes(kind) && !mediaRequest.declined.includes(kind) && activeRepo?.[field] !== true)?.kind;
 
   const activeSlotUrl = activeSlot?.url ?? null;
   const activePath = activeSlotKey ? slotPaths[activeSlotKey] ?? null : null;
@@ -415,10 +417,11 @@ export function PreviewFrame({
       const raw = (data as { kinds?: unknown }).kinds;
       const kinds = PREVIEW_MEDIA.map((m) => m.kind).filter((k) => Array.isArray(raw) && raw.includes(k));
       setMediaRequests((prev) => {
-        const known = prev.get(key) ?? { asked: [], declined: [] };
+        const frame = frameKey(key, slot);
+        const known = prev.get(frame) ?? { asked: [], declined: [] };
         const added = kinds.filter((k) => !known.asked.includes(k));
         if (added.length === 0) return prev;
-        return new Map(prev).set(key, { ...known, asked: [...known.asked, ...added] });
+        return new Map(prev).set(frame, { ...known, asked: [...known.asked, ...added] });
       });
       return;
     }
@@ -456,9 +459,9 @@ export function PreviewFrame({
         loadedSlotsRef.current.add(authKey(key));
         reloadableWindowsRef.current.set(key, el.contentWindow);
         setMediaRequests((prev) => {
-          if (!prev.has(key)) return prev;
+          if (!prev.has(authKey(key))) return prev;
           const next = new Map(prev);
-          next.delete(key);
+          next.delete(authKey(key));
           return next;
         });
 
@@ -852,15 +855,15 @@ export function PreviewFrame({
           least one declared secret is `required: true` and has no value. */}
       <SecretsMissingBanner />
 
-      {activeSlotKey && !hideIframe && pendingMedia.length > 0 && (
+      {activeFrameKey && !hideIframe && !fullscreen && pendingMedia && (
         <MediaRequestBar
-          key={`${activeSlotKey} ${pendingMedia.join(" ")}`}
-          kinds={pendingMedia}
-          repoUrl={activeRepoUrl}
+          key={`${activeFrameKey} ${pendingMedia} ${activeRepo?.url ?? ""}`}
+          kind={pendingMedia}
+          repoUrl={activeRepo?.url}
           onDismiss={() => setMediaRequests((prev) => {
-            const current = prev.get(activeSlotKey);
+            const current = prev.get(activeFrameKey);
             if (!current) return prev;
-            return new Map(prev).set(activeSlotKey, { ...current, declined: current.asked });
+            return new Map(prev).set(activeFrameKey, { ...current, declined: [...current.declined, pendingMedia] });
           })}
         />
       )}

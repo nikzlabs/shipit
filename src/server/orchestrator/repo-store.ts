@@ -233,19 +233,12 @@ export class RepoStore {
     return "ok";
   }
 
-  // Keyed like trust: a camera is not a GitHub capability.
+  // This row only: canonicalRepoKey can join two repositories of a case-sensitive
+  // server, and the browser reads the grant from the exact URL.
   setPreviewMedia(url: string, field: PreviewMediaField, allow: boolean): "ok" | "not-found" {
-    const key = canonicalRepoKey(url);
-    const column = PREVIEW_MEDIA.find((m) => m.field === field)!.column;
-    const rows = this.db.prepare("SELECT url FROM repos").all() as Pick<RepoRow, "url">[];
-    const matches = rows.filter((r) => canonicalRepoKey(r.url) === key);
-    if (matches.length === 0) return "not-found";
-    const update = this.db.prepare(`UPDATE repos SET ${column} = ? WHERE url = ?`);
-    const tx = this.db.transaction(() => {
-      for (const r of matches) update.run(allow ? 1 : 0, r.url);
-    });
-    tx();
-    return "ok";
+    const { column } = PREVIEW_MEDIA.find((m) => m.field === field)!;
+    const result = this.db.prepare(`UPDATE repos SET ${column} = ? WHERE url = ?`).run(allow ? 1 : 0, this.key(url));
+    return result.changes > 0 ? "ok" : "not-found";
   }
 
   setHidden(url: string, hidden: boolean): boolean {

@@ -1414,7 +1414,6 @@ export default function App() {
               paneVisible={previewOnScreen}
               preview={effectivePreviewStatus}
               sessionId={sessionId}
-              newSessionRepoUrl={newSessionRepoUrl}
               detectedPorts={detectedPorts}
               selectedPort={selectedPort}
               onSelectPort={(p) =>

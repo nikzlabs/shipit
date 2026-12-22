@@ -482,6 +482,17 @@ describe("PATCH /api/repos/:url (preview permissions, docs/351-preview-browser-p
     expect(repoStore.get(url)?.allowPreviewCamera).toBe(false);
   });
 
+  it("finds a repository whose URL has an encoded character", async () => {
+    const encoded = "https://git.example.com/team/My%20Project.git";
+    repoStore.add(encoded);
+    repoStore.setPreviewMedia(encoded, "allowPreviewCamera", true);
+    const res = await app.inject({
+      method: "PATCH", url: `/api/repos/${encodeURIComponent(encoded)}`, payload: { allowPreviewCamera: false },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(repoStore.get(encoded)?.allowPreviewCamera).toBe(false);
+  });
+
   it("404s for a repository ShipIt does not hold", async () => {
     expect((await patch({ allowPreviewCamera: true })).statusCode).toBe(404);
   });
