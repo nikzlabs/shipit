@@ -87,7 +87,7 @@ import { formatSecretScanNotice } from "./services/secret-scan-notice.js";
 import { formatUnreadableWorkspaceNotice } from "./services/unreadable-workspace-notice.js";
 import { formatCommitHookNotice } from "./services/commit-hook-notice.js";
 import { sessionAutoCommitAllowed } from "./services/auto-commit-gate.js";
-import { emitChatCard, emitNoticeInTurn, emitNoticePostTurn, finalizeTurnRows, recordedCardsFromRows } from "./chat-card-persistence.js";
+import { emitChatCard, emitNoticeInTurn, emitNoticePostTurn, finalizeTurnRows, recordedCardsFromRows, steersFromRows } from "./chat-card-persistence.js";
 import { denyAbandonedPermissionCards } from "./permission-cards.js";
 import { TURN_COMPLETED, resultIsTheAgentsOwn, turnDropped, turnErrored, turnInterrupted, turnNoResult, turnQuotaRefused, type EmptyTurnReason, type NoticeDelivery, type PromptRepark, type TurnOutcome } from "./turn-settlement.js";
 import type { AgentInterfaceProvenance } from "../shared/agent-interface-sdk/protocol.js";
@@ -186,7 +186,7 @@ export interface TurnInput {
  * never reaches the agent — so a failed read leaves the prompt as it was.
  */
 // A hand-made test fake may lack the method, and a failed read must not stop the turn.
-function adoptSavedCards(
+function adoptSavedRows(
   runner: SessionRunnerInterface,
   chatHistoryManager: { loadInProgress?(sessionId: string): PersistedMessage[] },
   sessionId: string,
@@ -194,8 +194,9 @@ function adoptSavedCards(
   try {
     const rows = chatHistoryManager.loadInProgress?.(sessionId) ?? [];
     runner.recordedCards = recordedCardsFromRows(rows);
+    runner.steeredMessages = steersFromRows(rows);
   } catch (err) {
-    console.error(`[turn] reading the saved cards of the adopted turn in ${sessionId} failed:`, err);
+    console.error(`[turn] reading the saved rows of the adopted turn in ${sessionId} failed:`, err);
   }
 }
 
@@ -611,7 +612,7 @@ export async function executeAgentTurn(
     if (useStreaming && input.reuseExistingAgent !== true && input.adopt !== true) runner.clearBackgroundTasks();
     runner.isStreamingActive = useStreaming;
     resetRunnerTurnState(runner);
-    if (input.adopt) adoptSavedCards(runner, deps.listenerDeps.chatHistoryManager, sessionId);
+    if (input.adopt) adoptSavedRows(runner, deps.listenerDeps.chatHistoryManager, sessionId);
     noteCompactionTurn(runner, input.compact === true);
   }
   // Late predecessor exits must not finalize a successor's accumulator or history rows.
@@ -709,10 +710,18 @@ export async function executeAgentTurn(
       console.error("[turn] auth heal failed:", err);
       healed = false;
     }
+    if (healed && runner?.disposed) {
+      console.log(`[turn] auth healed for ${sessionId}, but its runner is gone; not re-dispatching`);
+      recordTurnEnd("errored", "The session was stopped before the turn could be tried again.");
+      await finalizeAttemptOutput();
+      await settleTurnWithoutRedispatch();
+      return true;
+    }
     if (!healed) {
       const policy = capturedRoutePolicy();
       if (
         !recoveryRetryUsed
+        && !runner?.disposed
         && !servingAdoptedTurn
         && capturedCredentialRoute?.providerRouteKind === "account"
         && !!capturedCredentialRoute.providerRouteId
@@ -796,7 +805,8 @@ export async function executeAgentTurn(
     return credentialFailurePolicyForRoute(agentId, profile.billingMode, profile.serviceId);
   };
   const quotaRetryAllowed = (): boolean =>
-    quotaRefusalCanFailOver(
+    !runner?.disposed
+    && quotaRefusalCanFailOver(
       capturedRoutePolicy(),
       deps.listenerDeps.sessionManager.get(sessionId),
       servingCliStartedTurn(),
@@ -2075,10 +2085,12 @@ export async function executeAgentTurn(
 
     // A Stop during setup was only recorded (turn-stop-request.ts); end the turn through the
     // listeners wired above instead of submitting. A killed resident sends its own done.
+    // A disposal ends it the same way: the agent would run for a session that let go of it.
     const stoppedDuringSetup = (): boolean => {
-      if (!runner || !consumeSetupStop(runner)) return false;
+      if (!runner || !(consumeSetupStop(runner) || runner.disposed)) return false;
       runner.wasInterrupted = true;
-      if (input.reuseExistingAgent) agent.kill();
+      // A disposed runner no longer hears its process, which a shutdown may have left alive on purpose.
+      if (input.reuseExistingAgent && !runner.disposed) agent.kill();
       else agent.emit("done", 0);
       return true;
     };

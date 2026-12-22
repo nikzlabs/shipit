@@ -90,14 +90,64 @@ type TurnRows = TurnRowsLatch & {
   chatMessageGroups: ChatMessageGroup[];
   steeredMessages: SteeredMessage[];
   recordedCards: RecordedChatCard[];
+  unreplayedRows?: PersistedMessage[] | undefined;
 };
 
+function isAgentRow(row: PersistedMessage): boolean {
+  return !row.notice && !row.isError && (!!row.text || (row.toolUse?.length ?? 0) > 0);
+}
+
+/** How many of an adopted turn's first steers and cards came from its saved rows. */
+export function countRestored(savedRows: PersistedMessage[]): { steers: number; cards: number } {
+  return {
+    steers: savedRows.filter((row) => row.role === "user").length,
+    cards: savedRows.filter((row) => row.role === "assistant" && !isAgentRow(row)).length,
+  };
+}
+
+/**
+ * Until an adopted turn is replayed, its saved rows stand for it: they stay, with their cards as the
+ * runner has them now, and what came since follows.
+ */
+function turnMessages(runner: TurnRows, opts: { inProgress: boolean }): PersistedMessage[] {
+  const { chatMessageGroups, steeredMessages, recordedCards, unreplayedRows } = runner;
+  if (!unreplayedRows) return buildTurnMessages(chatMessageGroups, steeredMessages, recordedCards, opts);
+  const restored = countRestored(unreplayedRows);
+  let cards = 0;
+  const saved = unreplayedRows.map((row) => {
+    const card = row.role === "assistant" && !isAgentRow(row) ? recordedCards[cards++]?.message : undefined;
+    const { inProgress: _inProgress, ...message } = card ?? row;
+    return opts.inProgress ? { ...message, inProgress: true as const } : message;
+  });
+  return [...saved, ...buildTurnMessages([], steeredMessages.slice(restored.steers), recordedCards.slice(restored.cards), opts)];
+}
+
+const replayedCards = new WeakSet<PersistedMessage>();
+
+/**
+ * The worker replays events whose card an earlier process saved; the saved card stays the one.
+ * A saved card answers for one event, so an equal later one still gets its own.
+ */
+export function savedBeforeReplay(
+  runner: Pick<TurnRows, "unreplayedRows">,
+  matches: (m: PersistedMessage) => boolean,
+): PersistedMessage | undefined {
+  const saved = runner.unreplayedRows?.find((row) => matches(row) && !replayedCards.has(row));
+  if (saved) replayedCards.add(saved);
+  return saved;
+}
+
 export function turnRowsFinalized(runner: TurnRowsLatch): boolean {
-  return runner.finalizedTurnEpoch !== undefined && runner.finalizedTurnEpoch === (runner.turnEpoch ?? 0);
+  return runner.finalizedTurnEpoch !== undefined && runner.finalizedTurnEpoch >= (runner.turnEpoch ?? 0);
 }
 
 export function markTurnRowsFinalized(runner: TurnRowsLatch): void {
   runner.finalizedTurnEpoch = runner.turnEpoch ?? 0;
+}
+
+/** For a disposed runner: whatever still runs on it, no turn of it saves rows over those of its replacement. */
+export function closeTurnRows(runner: TurnRowsLatch): void {
+  runner.finalizedTurnEpoch = Number.POSITIVE_INFINITY;
 }
 
 /**
@@ -112,12 +162,7 @@ export function finalizeTurnRows(
   opts: { skipEmpty?: boolean } = {},
 ): void {
   if (runner && turnRowsFinalized(runner)) return;
-  const messages = buildTurnMessages(
-    runner?.chatMessageGroups ?? [],
-    runner?.steeredMessages ?? [],
-    runner?.recordedCards ?? [],
-    { inProgress: false },
-  );
+  const messages = runner ? turnMessages(runner, { inProgress: false }) : [];
   if (opts.skipEmpty && messages.length === 0) return;
   chatHistoryManager.replaceInProgress(sessionId, messages);
   chatHistoryManager.finalizeInProgress(sessionId);
@@ -130,8 +175,9 @@ export function finalizeCutOffTurnRows(
   runner: TurnRows & { running: boolean },
   sessionId: string,
 ): void {
-  // Idle accumulators may duplicate a completed turn.
-  if (runner.running) persistTurnInProgress(chatHistoryManager, runner, sessionId);
+  // Idle accumulators may duplicate a completed turn. Empty ones say that the turn's worker was not
+  // read yet: saving them would delete what an earlier process saved.
+  if (runner.running && turnMessages(runner, { inProgress: true }).length > 0) persistTurnInProgress(chatHistoryManager, runner, sessionId);
   // A reattached idle runner may still have in-progress rows left in the database.
   chatHistoryManager.finalizeInProgress(sessionId);
   // A late event from the ended agent must not rebuild these rows (planning#645).
@@ -140,21 +186,11 @@ export function finalizeCutOffTurnRows(
 
 export function persistTurnInProgress(
   chatHistoryManager: Pick<InProgressPersister, "replaceInProgress">,
-  runner: TurnRowsLatch & {
-    chatMessageGroups: ChatMessageGroup[];
-    steeredMessages: SteeredMessage[];
-    recordedCards: RecordedChatCard[];
-    committedBodyIds?: CommittedBodyIds;
-  },
+  runner: TurnRows & { committedBodyIds?: CommittedBodyIds; replaying?: boolean },
   sessionId: string,
 ): void {
-  if (turnRowsFinalized(runner)) return;
-  const messages = buildTurnMessages(
-    runner.chatMessageGroups,
-    runner.steeredMessages,
-    runner.recordedCards,
-    { inProgress: true },
-  );
+  if (turnRowsFinalized(runner) || runner.replaying) return;
+  const messages = turnMessages(runner, { inProgress: true });
   chatHistoryManager.replaceInProgress(sessionId, messages);
   // Mark the written snapshot, not live groups that can keep accumulating content.
   if (runner.committedBodyIds) markMessagesCommitted(runner.committedBodyIds, messages);
@@ -164,15 +200,14 @@ export function persistTurnInProgress(
  * The cards, notices and error rows among a turn's saved in-progress rows, anchored as
  * `buildTurnMessages` wrote them. A turn adopted after a restart rebuilds its agent rows
  * from the worker's replay, which holds none of these, so its next row rebuild would
- * delete them. Steers are left out: one restored without its delivery ack is re-queued.
+ * delete them.
  */
 export function recordedCardsFromRows(rows: PersistedMessage[]): RecordedChatCard[] {
   const cards: RecordedChatCard[] = [];
   let groups = 0;
   for (const row of rows) {
     if (row.role !== "assistant") continue;
-    const agentRow = !row.notice && !row.isError && (!!row.text || (row.toolUse?.length ?? 0) > 0);
-    if (agentRow) {
+    if (isAgentRow(row)) {
       groups++;
       continue;
     }
@@ -180,6 +215,25 @@ export function recordedCardsFromRows(rows: PersistedMessage[]): RecordedChatCar
     cards.push({ afterGroupIndex: groups, message });
   }
   return cards;
+}
+
+/**
+ * The messages the user sent into the turn, likewise. Without the prompt as sent, which no row
+ * holds, a missing read receipt does not put one back in the queue: the agent process that got
+ * it is still the same one.
+ */
+export function steersFromRows(rows: PersistedMessage[]): SteeredMessage[] {
+  const steers: SteeredMessage[] = [];
+  let groups = 0;
+  for (const row of rows) {
+    if (row.role === "assistant" && isAgentRow(row)) groups++;
+    if (row.role !== "user") continue;
+    const { text, agentInterface, messageOrigin, files, uploadPaths, clientRequestId } = row;
+    // A stored image always has its data; only the projection for the browser leaves it out.
+    const images = row.images?.flatMap(({ data, mediaType }) => (data === undefined ? [] : [{ data, mediaType }]));
+    steers.push({ afterGroupIndex: groups, text, agentInterface, messageOrigin, images, files, uploadPaths, clientRequestId });
+  }
+  return steers;
 }
 
 export function recordChatCard(

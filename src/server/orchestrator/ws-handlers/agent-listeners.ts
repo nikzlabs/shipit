@@ -21,7 +21,7 @@ import {
   DEFAULT_CONTEXT_WINDOW_TOKENS,
 } from "../../shared/agent-registry.js";
 import type { VoiceNotePayload, VoiceNoteSource } from "../../shared/types/voice-note-types.js";
-import { emitChatCard, emitNoticeInTurn, finalizeTurnRows, persistTurnInProgress } from "../chat-card-persistence.js";
+import { emitChatCard, emitNoticeInTurn, finalizeTurnRows, persistTurnInProgress, savedBeforeReplay } from "../chat-card-persistence.js";
 import { denyAbandonedPermissionCards, settlePermissionCard } from "../permission-cards.js";
 import { buildUnansweredPermissionNotice, watchPermissionWait } from "../permission-wait-notice.js";
 import type { CompactionCard } from "../../shared/types.js";
@@ -225,7 +225,8 @@ export function wireAgentListeners(
   let maintenanceTurn = opts.maintenanceTurn === true;
 
   const adoptCliStartedTurn = (reason: string): void => {
-    if (!runner) return;
+    // On a disposed runner this would write over the rows of its replacement's turn.
+    if (!runner || runner.disposed) return;
     // Task notifications also arrive mid-turn; resetting then would erase its history. A claim
     // still in setup is no turn yet: the claiming turn waits for this one (planning#703). Only on
     // a resident process — no next turn takes a one-shot one.
@@ -334,7 +335,8 @@ export function wireAgentListeners(
 
     if (event.type === "agent_steer_rejected") {
       const turnSessionId = opts.capturedSessionId;
-      if (runner) {
+      // As in requeueUndeliveredSteers: a disposed runner keeps it as a row.
+      if (runner && !runner.disposed) {
         const pending = runner.steeredMessages;
         const rejectedText = event.text.trim();
         const droppedIdx = pending.findIndex((s) => !s.delivered && s.assembledPrompt?.trim() === rejectedText);
@@ -450,6 +452,9 @@ export function wireAgentListeners(
           ...(event.postTokens !== undefined ? { postTokens: event.postTokens } : {}),
           ...(event.durationMs !== undefined ? { durationMs: event.durationMs } : {}),
         };
+        const { trigger, preTokens, postTokens, durationMs } = event;
+        if (savedBeforeReplay(runner, ({ compaction: c }) => c !== undefined && c.trigger === trigger
+          && c.preTokens === preTokens && c.postTokens === postTokens && c.durationMs === durationMs)) return;
         emitChatCard(
           runner,
           { type: "compaction_card", sessionId: turnSessionId, card },
@@ -474,22 +479,29 @@ export function wireAgentListeners(
           ...(event.agentId ? { agentId: event.agentId } : {}),
           createdAt,
         };
-        emitChatCard(
-          runner,
-          {
-            type: "permission_request_card",
-            sessionId: turnSessionId,
-            requestId: event.requestId,
-            toolName: event.toolName,
-            ...(event.path ? { path: event.path } : {}),
-            ...(event.summary ? { summary: event.summary } : {}),
-            ...(event.details ? { details: event.details } : {}),
-            ...(event.agentId ? { agentId: event.agentId } : {}),
-            createdAt,
-          },
-          { role: "assistant", text: "", permissionPrompt: card },
-          { chatHistoryManager: deps.chatHistoryManager, sessionId: turnSessionId },
-        );
+        const saved = savedBeforeReplay(runner, (m) => m.permissionPrompt?.requestId === card.requestId);
+        // Its alert went out before the restart too.
+        if (saved) savedBeforeReplay(runner, (m) => m.voiceNote?.kind === "permission" && m.voiceNote.headline === derivePermissionHeadline(card.toolName));
+        // Answered before the restart: nothing waits on it any more.
+        if (saved && saved.permissionPrompt?.phase !== "pending") return;
+        if (!saved) {
+          emitChatCard(
+            runner,
+            {
+              type: "permission_request_card",
+              sessionId: turnSessionId,
+              requestId: event.requestId,
+              toolName: event.toolName,
+              ...(event.path ? { path: event.path } : {}),
+              ...(event.summary ? { summary: event.summary } : {}),
+              ...(event.details ? { details: event.details } : {}),
+              ...(event.agentId ? { agentId: event.agentId } : {}),
+              createdAt,
+            },
+            { role: "assistant", text: "", permissionPrompt: card },
+            { chatHistoryManager: deps.chatHistoryManager, sessionId: turnSessionId },
+          );
+        }
 
         const startsWait = runner.awaitingPermissionIds.size === 0;
         runner.awaitingPermissionIds.add(event.requestId);
@@ -498,7 +510,7 @@ export function wireAgentListeners(
           awaitingPermission: true,
         });
         // One alert per wait, as the sidebar's: subagents can open several cards at once.
-        if (startsWait) {
+        if (startsWait && !saved) {
           deps.deliverVoiceNote?.({ summary: derivePermissionHeadline(event.toolName) }, runner, "permission");
         }
         // The main agent is blocked inside any other gated call, and reads no line until it returns.

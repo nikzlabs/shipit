@@ -5,7 +5,8 @@ import type { WsServerMessage, WsQueueRow, ClaudeContentBlockToolUse, SkillInfo,
 import type { PresentStateEntry } from "../shared/types/ws-server-messages.js";
 import type { AgentGoalCommand, AgentGoalCommandResult, WorkerAgentGoalBody, WorkerResidentSpawn } from "../shared/types/agent-types.js";
 import type { PresentStore } from "./present-store.js";
-import { emitChatCard, type InProgressPersister } from "./chat-card-persistence.js";
+import { countRestored, emitChatCard, persistTurnInProgress, savedBeforeReplay, type InProgressPersister } from "./chat-card-persistence.js";
+import type { PersistedMessage } from "./chat-history.js";
 import type { SessionRunnerInterface, SessionRunnerEvents, QueuedMessage, SystemTurnDeps, AnswerHoldStore, ChatMessageGroup, SteeredMessage, RecordedChatCard, DispatchAdmission } from "./session-runner.js";
 import type { SessionHold } from "./session-hold.js";
 import type { SubAgentSpawnRequest, SubAgentRunResult } from "../shared/sub-agent-run.js";
@@ -16,7 +17,7 @@ import type { PreparedDispatch } from "./prepared-dispatch.js";
 import type { TurnHandle } from "./turn-settlement.js";
 import type { SSEEvent } from "./sse-client.js";
 import { workerPost, workerGet, workerInstall, workerPushAgentSecrets, workerPostMessage, PLACEHOLDER_WORKER_URL, WorkerUnavailableError } from "./worker-http.js";
-import { ProxyAgentProcess } from "./proxy-agent-process.js";
+import { AgentStartCancelledError, ProxyAgentProcess } from "./proxy-agent-process.js";
 import type { ProxyAgentRunner, WorkerTurnIdentity } from "./proxy-agent-process.js";
 import { adoptInFlightTurn, type InFlightTurnInfo } from "./turn-adoption.js";
 import { reconcilePermissionCards } from "./permission-cards.js";
@@ -114,6 +115,11 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
   private _mergeHold = false;
   private _wasInterrupted = false;
   turnEpoch = 0;
+  unreplayedRows: PersistedMessage[] | undefined;
+  replaying = false;
+  // The worker's last event when it reported the adopted turn, and the events up to it so far.
+  private _replayEndSeq = 0;
+  private _replay: SSEEvent[] = [];
   private _lastTurnErrored = false;
   private _guardedUnavailable = false;
   readonly awaitingPermissionIds = new Set<string>();
@@ -227,7 +233,7 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
       logLabel: `container-runner:${this.sessionId}`,
       getWorkerUrl: () => this.workerUrl,
       workerReady: () => this._workerReady,
-      onEvent: (event) => this.handleSSEEvent(event),
+      onEvent: (event) => this.receiveSSEEvent(event),
       onOpen: (isReconnect) => this.onSseOpen(isReconnect),
       onDisconnect: (attempt) => this.onSseDisconnect(attempt),
       isDisposed: () => this._disposed,
@@ -831,14 +837,19 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
   }
 
   private async postAgentStart(body: WorkerAgentStartBody): Promise<void> {
-    try {
+    // Every wait here can outlive the runner; its replacement uses the same worker.
+    const start = async (): Promise<void> => {
+      this.assertNotDisposed();
       await workerPost(this.workerUrl, "/agent/start", body, { timeoutMs: 0 });
+    };
+    try {
+      await start();
     } catch (err) {
       // Completion can arrive before the worker clears its slot. Retry before clearing it.
       if (err instanceof Error && err.message === "Agent already running") {
         await new Promise((r) => setTimeout(r, 150));
         try {
-          await workerPost(this.workerUrl, "/agent/start", body, { timeoutMs: 0 });
+          await start();
         } catch (retryErr) {
           if (retryErr instanceof Error && retryErr.message === "Agent already running") {
             // Target the resident so a delayed kill cannot hit its replacement.
@@ -847,12 +858,13 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
               const status = await workerGet(this.workerUrl, "/agent/status", { timeoutMs: 3000 }) as WorkerAgentStatus;
               staleResidentToken = status.runToken;
             } catch { /* fall back to the untargeted clear */ }
+            this.assertNotDisposed();
             await workerPost(
               this.workerUrl,
               "/agent/kill",
               staleResidentToken !== undefined ? { runToken: staleResidentToken } : undefined,
             ).catch(() => { /* may already be gone */ });
-            await workerPost(this.workerUrl, "/agent/start", body, { timeoutMs: 0 });
+            await start();
           } else {
             throw retryErr;
           }
@@ -861,6 +873,12 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
         throw err;
       }
     }
+  }
+
+  private assertNotDisposed(): void {
+    if (!this._disposed) return;
+    this._wasInterrupted = true;
+    throw new AgentStartCancelledError("The session was stopped before the agent started.");
   }
 
   private async fastForwardStaleWorkerEventsBeforeFreshStart(): Promise<void> {
@@ -945,6 +963,7 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
       ...(status.silentCompaction === true ? { silentCompaction: true } : {}),
     }, status.resident);
     if (!adopted) return false;
+    if (status.latestSseSeq > turnStartSeq) this.keepSavedRowsUntilReplayed(status.latestSseSeq);
     await adopted;
     return true;
   }
@@ -967,6 +986,20 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
       queueLength: this.queueLength,
     });
     return adopted;
+  }
+
+  // The replay is handled in one go: its first save would otherwise replace the turn's saved rows
+  // with its first events, and a turn that ended then would keep only those.
+  private keepSavedRowsUntilReplayed(replayEndSeq: number): void {
+    try {
+      const rows = this._systemTurnDeps?.listenerDeps.chatHistoryManager.loadInProgress(this.sessionId) ?? [];
+      if (rows.length === 0) return;
+      this.unreplayedRows = rows;
+      this._replayEndSeq = replayEndSeq;
+      this._replay = [];
+    } catch (err) {
+      console.error(`[container-runner:${this.sessionId}] reading the adopted turn's saved rows failed:`, err);
+    }
   }
 
   private finalizeInheritedRows(): void {
@@ -1873,6 +1906,51 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
     }
   }
 
+  private receiveSSEEvent(event: SSEEvent): void {
+    if (!this.unreplayedRows || event.seq === undefined) {
+      // The adopted turn ended before its replay came: the rest of it is not the next turn's.
+      const leftover = event.seq !== undefined && event.seq <= this._replayEndSeq && event.type === "agent_event";
+      if (!leftover) this.handleSSEEvent(event);
+      return;
+    }
+    if (event.seq <= this._replayEndSeq) this._replay.push(event);
+    if (event.seq < this._replayEndSeq) return;
+    this.handleReplay(this.unreplayedRows);
+    if (event.seq > this._replayEndSeq) this.handleSSEEvent(event);
+  }
+
+  private handleReplay(savedRows: PersistedMessage[]): void {
+    const replay = this._replay;
+    this._replay = [];
+    const epoch = this.turnEpoch;
+    const held = countRestored(savedRows);
+    const steersBefore = this.steeredMessages.length;
+    const cardsBefore = this.recordedCards.length;
+    // One save at the end: a save per replayed tool result would rewrite the turn each time.
+    this.replaying = true;
+    for (const event of replay) this.handleSSEEvent(event);
+    this.replaying = false;
+    this.unreplayedRows = undefined;
+    if (!this._isRunning) return;
+    // What came during the hold found no groups to stand behind; all of these were before it.
+    // Not after a wake in the replay, which began another turn.
+    if (this.turnEpoch === epoch) {
+      const groups = this.chatMessageGroups.filter((g) => g.text || g.toolUse.length > 0).length;
+      this.steeredMessages = this.steeredMessages.map((s, i) =>
+        i >= held.steers && i < steersBefore ? { ...s, afterGroupIndex: groups } : s);
+      this.recordedCards = this.recordedCards.map((c, i) =>
+        i >= held.cards && i < cardsBefore ? { ...c, afterGroupIndex: groups } : c);
+    }
+    try {
+      const history = this._systemTurnDeps?.listenerDeps.chatHistoryManager;
+      if (!history) return;
+      persistTurnInProgress(history, this, this.sessionId);
+      this.lastPersistedBufferIndex = this.getTurnEventBuffer().length;
+    } catch (err) {
+      console.error(`[container-runner:${this.sessionId}] saving the replayed turn failed:`, err);
+    }
+  }
+
   private handleSSEEvent(event: SSEEvent): void {
     try {
       const data = JSON.parse(event.data) as Record<string, unknown>;
@@ -2049,7 +2127,10 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
               ...(entry.inline ? { inline: true } : {}),
             });
             // Re-presenting updates the artifact; emit its transcript card only once.
-            if (inlineCardIsNew && this._chatHistoryManager) {
+            if (
+              inlineCardIsNew && this._chatHistoryManager
+              && !savedBeforeReplay(this, (m) => m.presentInline?.presentId === entry.presentId)
+            ) {
               const card = {
                 presentId: entry.presentId,
                 filePath: entry.filePath,
@@ -2281,6 +2362,7 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
       return false;
     }
     console.warn(`[container-runner:${this.sessionId}] Detected stuck running=true (worker reports no agent). Resetting.`);
+    this.emit("turn_abandoning");
     this._isRunning = false;
     this.clearResidentProcessState();
     this.emitMessage({

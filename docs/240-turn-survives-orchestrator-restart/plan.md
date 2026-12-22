@@ -145,9 +145,22 @@ The pre-restart orchestrator wrote the turn's partial rows as `in_progress=1`
 (that is what every tool-result boundary writes). The listener's `agent_result`
 handler calls `replaceInProgress`, which **deletes every in-progress row** before
 writing the rebuilt turn. So a replayed turn lands in history exactly once no
-matter how much of it was already persisted before the crash — no dedup logic
-needed, and the guarantee is the same one that already protects an interrupted
-turn.
+matter how much of it was already persisted before the crash, and the guarantee is
+the same one that already protects an interrupted turn.
+
+That holds only once the replay is complete. Every replayed tool result saves the
+turn too, so an early one would replace the saved rows with the first few events, and
+a turn that ended then would keep only those. So the runner holds the replayed events
+back until the last one the worker had when it reported the turn (`latestSseSeq`), and
+then handles them in one go and saves the turn once (`receiveSSEEvent`). Until then the saved rows stand for
+the turn (`unreplayedRows`): every save writes them back, with what came since behind
+them (`turnMessages` in `chat-card-persistence.ts`).
+
+Cards and the messages the user sent into the turn are not rebuilt from the replay but
+restored from the rows (`recordedCardsFromRows`, `steersFromRows`). The replay does hold
+the events behind some of them: a permission request, a compaction, a voice note and an
+inline presentation.
+Their listeners skip an event whose card is already saved (`savedBeforeReplay`).
 
 ### 5. A turn that ended during the restart keeps its saved rows
 
@@ -193,11 +206,19 @@ The same loss without a restart: a forced `dispose()` (archive, container restar
 ends a turn whose rows *this* process wrote, so none of the points above touch them.
 The container runner emits `disposing` before it drops the turn, and
 `runner-registry-factory.ts` saves and finalizes the rows (`finalizeCutOffTurnRows`).
-Rows that only an earlier process wrote are finalized as they are: an adopted turn
-may not have replayed them yet, so what it received since its adoption is not saved.
 `preserveAgent`, which orchestrator shutdown passes, sends no such event: the rows
-stay in progress for the next process to adopt. A local agent needs none of this: its
-exit still arrives after the kill and saves the turn.
+stay in progress for the next process to adopt.
+
+A local agent's exit still arrives after the kill and saves the turn, with the output
+that was in the pipe. If the session gets a new runner first, the registry closes the
+old turn before that runner can start one, because a later save would replace the new
+turn's rows.
+
+A turn that the worker no longer knows (`verifyRunningState`) ends without an event too;
+its rows are saved and finalized the same way, on `turn_abandoning`.
+
+A disposed runner starts nothing more: no attempt after a sign-in renewal or a spent
+account, no turn the CLI wakes for, and no prompt whose setup was still running.
 
 ### 6. A turn the CLI starts on its own (planning#639)
 

@@ -677,6 +677,7 @@ export function resetRunnerTurnState(runner: SessionRunnerInterface): void {
   runner.needsNewMessageGroup = true;
   runner.steeredMessages = [];
   runner.recordedCards = [];
+  runner.unreplayedRows = undefined;
   runner.statusUpdated = false;
   runner.awaitingUserAnswer = false;
   runner.wasInterrupted = false;
@@ -709,6 +710,8 @@ export interface SessionRunnerEvents {
    */
   disposing: [];
   disposed: [];
+  /** As `turn_abandoned`, while the runner still holds the turn: a queued one can start before that. */
+  turn_abandoning: [];
   /** Worker reconciliation found the turn gone without a terminal agent event. */
   turn_abandoned: [];
   /** Per-turn signal: each dispatch latches it before queue drain can replace runner state. */
@@ -739,6 +742,10 @@ export interface SessionRunnerInterface extends EventEmitter<SessionRunnerEvents
   turnEpoch: number;
   /** The turnEpoch whose rows `finalizeTurnRows` has made final (planning#645). */
   finalizedTurnEpoch?: number;
+  /** An adopted turn's rows as an earlier process saved them, until the replay has caught up. */
+  unreplayedRows?: PersistedMessage[] | undefined;
+  /** The replay is being handled; the turn is saved once, at its end. */
+  replaying?: boolean;
   guardedUnavailable: boolean;
   readonly awaitingPermissionIds: Set<string>;
   /** Decaying CLI hints, gated on resident process liveness. */
