@@ -1323,6 +1323,18 @@ const MIGRATIONS: Migration[] = [
       );
     `);
   },
+  // docs/316-done-sessions-return-memory req 12 — an open question now keeps a merged session
+  // active, so a question left open before that rule is closed once. The rows in held_turns stay:
+  // merge-watch counts a saved wake as in flight, and would send a deleted one again.
+  (db) => {
+    db.exec(`
+      UPDATE sessions SET awaiting_answer = 0
+      WHERE awaiting_answer = 1
+        AND schedule_id IS NULL
+        AND COALESCE(merged_at, closed_at) IS NOT NULL
+        AND COALESCE(julianday(last_used_at) <= julianday(COALESCE(merged_at, closed_at)), 1)
+    `);
+  },
 ];
 
 /** Guard tests that rewind user_version and replay later migrations. */
@@ -1360,6 +1372,8 @@ export const SELF_MERGE_WATCH_MIGRATION = 111;
 export const AT_API_RATES_MIGRATION = 114;
 
 export const ISSUE_RULES_MIGRATION = 123;
+
+export const OLD_QUESTIONS_MIGRATION = 124;
 
 export class DatabaseManager {
   readonly db: DatabaseInstance;

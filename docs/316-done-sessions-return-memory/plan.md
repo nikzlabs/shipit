@@ -146,6 +146,12 @@ rule, the stored finish, so a run stopped on a question stays finished.
 that started before the merge would count as use after it, and the session would
 stay active after its question closed.
 
+A question left open on a session its PR had already resolved predates this rule, so one
+migration (`OLD_QUESTIONS_MIGRATION` in `shared/database.ts`) clears the mark of those
+ordinary sessions once; they stay under **Recently resolved**. It keeps their `held_turns`
+rows (docs/322-question-holds-automatic-turns): only a turn of the user's puts those back
+into the queue, while a deleted wake would be sent again by merge-watch and start a turn.
+
 The disk ladder does not read "done". It goes by idle age and `mergedAt`, so a
 merged session with an open question still loses its dependencies and its stored
 checkout on the same schedule; opening it brings them back.
