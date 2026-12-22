@@ -46,7 +46,7 @@ Goal: requirements 1 to 4. The measure is the gaps that stay open.
 | **A. Refuse every name that another session could use** | None for names; reading needs its own check | Breaks requirement 4: a Compose file is the same in every session, so no name in it can belong to one |
 | **B. Private names behind the project's names** *(recommended)* | The stored results of build steps, and cache folders for an attack on purpose | Name translation in the Compose model and in the Docker proxy, and an ownership check on reads |
 | **C. Run services by the registry's digest** | Names that sessions build themselves; every `FROM`; Docker access | A registry request for each new name |
-| **D. B, and a builder per session** | None known | B, and one more privileged container and a cache for each session that builds. Such a builder does not see the daemon's images, so each result is copied into the daemon |
+| **D. B, and a builder per session** | None known | B, and one more privileged container and a cache for each session that builds. Such a builder does not see the daemon's images, so each result is copied into the daemon, and a base image that the session built by hand is copied out of it |
 | **E. A Docker daemon per session** | None | Every session stores its own copy of every image. Previews, network rules, service status and cleanup all work against one daemon today and would have to follow |
 
 Assumption: the disk, memory and time that D and E need are not measured.

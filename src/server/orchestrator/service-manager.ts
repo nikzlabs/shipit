@@ -1258,11 +1258,12 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
       throw err;
     }
     // Do not make Stop wait for a hung build.
-    if (pendingUps.length > 0) void this.stopAfterPendingUps(name, pendingUps);
+    // Each on its own: one that hangs must not hold back the stop after another.
+    for (const up of pendingUps) void this.stopAfterPendingUp(name, up);
   }
 
-  private async stopAfterPendingUps(name: string, pendingUps: Promise<void>[]): Promise<void> {
-    await Promise.all(pendingUps);
+  private async stopAfterPendingUp(name: string, pendingUp: Promise<void>): Promise<void> {
+    await pendingUp;
     if (this._disposed) return;
     if (!this.stoppedByUser.has(name)) return;
     try {
@@ -1461,7 +1462,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     this.networkReleaseFn?.();
   }
 
-  // Not awaited, as `stopAfterPendingUps`: a stop does not wait for an `up` that hangs.
+  // Not awaited, as `stopAfterPendingUp`: a stop does not wait for an `up` that hangs.
   private async downAfterLateUps(ups: Promise<void>[], opts: { removeVolumes?: boolean }): Promise<void> {
     await Promise.allSettled(ups);
     await serializeStackOp(this.sessionId, async () => {
@@ -1909,7 +1910,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
         register(name);
         // Stopped while this start resolved, before a Stop could find it here.
         if (this.stoppedByUser.has(name) && start.earlierStops.get(name) !== this.userStopCount(name)) {
-          void this.stopAfterPendingUps(name, [settled]);
+          void this.stopAfterPendingUp(name, settled);
         }
       }
       const live = names.filter((name) => !this.stoppedByUser.has(name));

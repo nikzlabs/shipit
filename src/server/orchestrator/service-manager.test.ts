@@ -4994,7 +4994,7 @@ describe("ServiceManager service-lifecycle resilience (docs/121)", () => {
     expect(mgr.getService("web")?.status).toBe("stopped");
   });
 
-  it("waits out every overlapping up, not just the last one", async () => {
+  it("stops again after every overlapping up, whichever ends last", async () => {
     const dir = setup();
     writeCompose(dir, MANUAL_COMPOSE);
     const events: string[] = [];
@@ -5015,13 +5015,14 @@ describe("ServiceManager service-lifecycle resilience (docs/121)", () => {
 
     await mgr.stopService("web");
 
+    // The first `up` still hangs: the second one's container must not wait for it.
     releases[1]();
     await secondUp;
+    await vi.waitFor(() => expect(events).toEqual(["stop", "up1-done", "stop"]));
     releases[0]();
     await firstUp;
 
-    await vi.waitFor(() => expect(events.filter(e => e === "stop")).toHaveLength(2));
-    expect(events).toEqual(["stop", "up1-done", "up0-done", "stop"]);
+    await vi.waitFor(() => expect(events).toEqual(["stop", "up1-done", "stop", "up0-done", "stop"]));
     expect(mgr.getService("web")?.status).toBe("stopped");
   });
 
@@ -5294,7 +5295,10 @@ describe("ServiceManager service-lifecycle resilience (docs/121)", () => {
     expect(mgr.getService("web")?.status).toBe("stopped");
   });
 
-  it("removes nothing when an edit leaves a service entry that is not a mapping", async () => {
+  it.each([
+    ["a service entry", "services:\n  web: node:20\n", "not a mapping"],
+    ["the services section", "services:\n  - web:\n      image: node:20\n", "must have a `services` section"],
+  ])("removes nothing when an edit leaves %s that is not a mapping", async (_what, content, message) => {
     const dir = setup();
     writeCompose(dir, MANUAL_COMPOSE);
     const { mgr } = makeManager(dir);
@@ -5302,9 +5306,9 @@ describe("ServiceManager service-lifecycle resilience (docs/121)", () => {
 
     const { compose } = mgr as unknown as { compose: { removeOrphanContainers(keep: ReadonlySet<string>): Promise<string[]> } };
     const removeOrphans = vi.spyOn(compose, "removeOrphanContainers");
-    writeCompose(dir, "services:\n  web: node:20\n");
+    writeCompose(dir, content);
 
-    await expect(mgr.reconcile()).rejects.toThrow("not a mapping");
+    await expect(mgr.reconcile()).rejects.toThrow(message);
     expect(removeOrphans).not.toHaveBeenCalled();
     expect(mgr.projectComposeFailure?.kind).toBe("malformed");
   });
