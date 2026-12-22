@@ -1,5 +1,5 @@
 ---
-issue: planning#431
+issue: [planning#431, planning#725]
 title: OpenCode inference — fact sheet and design assessment
 description: Verified facts about OpenCode Zen / Go (endpoints, auth, wire styles, models, billing, quota) and the proposed catalogue shape. Investigation complete — all requirements questions resolved.
 ---
