@@ -133,6 +133,28 @@ describe("FileEditModal", () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
+  it("stays open while a save runs, so that a failed save is seen", () => {
+    const onClose = vi.fn();
+    render(
+      <FileEditModal
+        filePath="src/app.ts"
+        content="new"
+        originalContent="old"
+        loading={false}
+        saving
+        error={null}
+        onChange={() => {}}
+        onSave={async () => {}}
+        onClose={onClose}
+      />,
+    );
+
+    fireEvent.click(screen.getByLabelText("Close"));
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.queryByText("Discard unsaved changes?")).not.toBeInTheDocument();
+  });
+
   it("shows save errors while keeping save retry enabled", () => {
     render(
       <FileEditModal

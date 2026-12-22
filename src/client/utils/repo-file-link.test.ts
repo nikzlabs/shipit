@@ -29,6 +29,18 @@ describe("parseRepoFileLink", () => {
     expect(parseRepoFileLink("./docs/plan.md")).toEqual({ path: "docs/plan.md" });
   });
 
+  it("decodes an encoded path, after it reads the line", () => {
+    expect(parseRepoFileLink("docs/issue-%2342.md#L7")).toEqual({ path: "docs/issue-#42.md", line: 7 });
+    expect(parseRepoFileLink("docs/my%20notes.md:3")).toEqual({ path: "docs/my notes.md", line: 3 });
+    expect(parseRepoFileLink("docs/100%.md")).toEqual({ path: "docs/100%.md" });
+    expect(parseRepoFileLink("docs/50%off%20sale.md")).toEqual({ path: "docs/50%off sale.md" });
+  });
+
+  it("drops a URL query, which is not part of the file name", () => {
+    expect(parseRepoFileLink("docs/a.md?plain=1#L7")).toEqual({ path: "docs/a.md", line: 7 });
+    expect(parseRepoFileLink("docs/why%3F.md")).toEqual({ path: "docs/why?.md" });
+  });
+
   it("returns null for http(s) URLs", () => {
     expect(parseRepoFileLink("https://example.com/foo")).toBeNull();
     expect(parseRepoFileLink("http://example.com")).toBeNull();

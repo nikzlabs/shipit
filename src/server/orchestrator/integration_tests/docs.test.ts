@@ -98,6 +98,12 @@ describe("Integration: Docs", () => {
     expect(body.content).toBe("# Hello\nWorld");
   });
 
+  it("get_doc opens a file with a # in its name", async () => {
+    fs.writeFileSync(path.join(sessionDir, "issue-#42.md"), "# 42");
+    const res = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/docs/issue-%2342.md` });
+    expect(res.json()).toMatchObject({ path: "issue-#42.md", content: "# 42" });
+  });
+
   it("get_doc rejects path traversal", async () => {
     const res = await app.inject({
       method: "GET",

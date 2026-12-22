@@ -3,10 +3,15 @@ import { isPersistPath, sessionFileUrlPath } from "./session-file-path.js";
 import { isEditableFilePath } from "./file-preview-type.js";
 
 describe("sessionFileUrlPath", () => {
-  it("leaves workspace paths as they were", () => {
+  it("leaves plain workspace paths as they were", () => {
     expect(sessionFileUrlPath("src/app.ts")).toBe("src/app.ts");
     expect(sessionFileUrlPath("persist/app.ts")).toBe("persist/app.ts");
     expect(sessionFileUrlPath("/uploads/a.png")).toBe("uploads/a.png");
+  });
+
+  it("encodes characters that end or change a URL path", () => {
+    expect(sessionFileUrlPath("docs/issue-#42.md")).toBe("docs/issue-%2342.md");
+    expect(sessionFileUrlPath("docs/why?/100%.md")).toBe("docs/why%3F/100%25.md");
   });
 
   it("keeps the leading slash of a /persist path, encoded", () => {

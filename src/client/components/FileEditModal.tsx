@@ -121,7 +121,9 @@ export function FileEditModal({
   const canSave = dirty && !loading && !saving;
 
   const requestClose = useCallback(() => {
-    if (dirty && !saving) {
+    // A closed editor cannot show that its save failed.
+    if (saving) return;
+    if (dirty) {
       setConfirmDiscard(true);
       return;
     }
@@ -173,7 +175,7 @@ export function FileEditModal({
               <Button variant="ghost" size="md" onClick={() => setConfirmDiscard(false)}>
                 Keep editing
               </Button>
-              <Button variant="destructive" size="md" onClick={onClose}>
+              <Button variant="destructive" size="md" onClick={onClose} disabled={saving}>
                 Discard
               </Button>
             </div>

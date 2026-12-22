@@ -110,7 +110,7 @@ export function FileContentView({
   if (kind === "binary") {
     return (
       <div className="h-full w-full flex items-center justify-center text-(--color-text-secondary) text-sm">
-        Binary file — cannot display.
+        {content || "Binary file — cannot display."}
       </div>
     );
   }

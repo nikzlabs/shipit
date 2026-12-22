@@ -13,7 +13,7 @@ import { useFileStore } from "../stores/file-store.js";
 import { useFileReviewControls } from "../hooks/use-file-review-controls.js";
 import { kindFromPreviewType, supportsSourceToggle } from "../utils/file-content-kind.js";
 import { isEditableFilePath, type FilePreviewType } from "../utils/file-preview-type.js";
-import { isPersistPath, sessionFileUrlPath } from "../utils/session-file-path.js";
+import { sessionFileUrlPath } from "../utils/session-file-path.js";
 import { WithTooltip } from "./ui/tooltip.js";
 import { formatBytes } from "../utils/format-bytes.js";
 
@@ -47,14 +47,6 @@ export interface FilePreviewModalProps {
   onClose: () => void;
   onSendComments?: (payload: SendCommentsPayload) => void;
   onAskAgentReview?: (filePath: string) => void;
-}
-
-// Encode path segments without hiding route separators.
-function fileDownloadHref(sessionId: string, filePath: string): string {
-  if (isPersistPath(filePath)) return `/api/sessions/${sessionId}/files/download/${sessionFileUrlPath(filePath)}`;
-  const relative = filePath.startsWith("/") ? filePath.slice(1) : filePath;
-  const encoded = relative.split("/").map(encodeURIComponent).join("/");
-  return `/api/sessions/${sessionId}/files/download/${encoded}`;
 }
 
 export function FilePreviewModal({
@@ -118,10 +110,12 @@ export function FilePreviewModal({
     <Dialog open onOpenChange={(isOpen) => { if (!isOpen) handleClose(); }}>
       <DialogContent className="w-[90vw] max-w-4xl h-[85vh] flex flex-col">
         <div className="border-b border-(--color-border-secondary) shrink-0">
-          {/* pr-14 clears the dialog's corner close button; min-h-13 (52px) centres the
-              row on that button's default 0.75rem inset so both line up */}
-          <div className="flex items-center justify-between min-h-13 px-6 py-2.5 pr-14">
-            <div className="min-w-0 flex items-baseline gap-2">
+          {/* md:pr-14 and max-md:pr-8 clear the dialog's corner close button; min-h-13 (52px)
+              and max-md:min-h-8 centre the title on that button's default 0.75rem inset.
+              On a phone the buttons get a row of their own below the title, and the top
+              padding follows the close button below the safe area. */}
+          <div className="flex items-center justify-between min-h-13 px-6 py-2.5 md:pr-14 max-md:flex-wrap max-md:gap-y-2 max-md:pt-[max(0.625rem,calc(env(safe-area-inset-top)-2px))]">
+            <div className="min-w-0 flex items-baseline gap-2 max-md:w-full max-md:min-h-8 max-md:items-center max-md:pr-8">
               <DialogTitle className="text-sm font-medium text-(--color-text-primary) truncate" title={filePath}>
                 {filePath}
               </DialogTitle>
@@ -131,13 +125,23 @@ export function FilePreviewModal({
                 </span>
               )}
             </div>
-            <div className="flex items-center gap-2 shrink-0 ml-4">
+            <div
+              className="flex items-center gap-2 md:shrink-0 md:ml-4 max-md:w-full max-md:flex-wrap empty:hidden"
+              data-testid="file-preview-actions"
+            >
               {showToggle && <SourceToggle value={viewMode} onChange={setViewMode} />}
               {review.showAskReview && (
                 <WithTooltip label={review.agentRunning ? "Wait for the current turn to finish" : "Start a chat review turn"}>
-                  <Button variant="secondary" size="md" onClick={review.handleAskReview} disabled={review.agentRunning}>
+                  <Button
+                    variant="secondary"
+                    size="md"
+                    aria-label="Ask agent to review"
+                    onClick={review.handleAskReview}
+                    disabled={review.agentRunning}
+                  >
                     <RobotIcon size={ICON_SIZE.SM} className="mr-1" />
-                    Ask agent to review
+                    <span className="max-md:hidden">Ask agent to review</span>
+                    <span className="md:hidden">Review</span>
                   </Button>
                 </WithTooltip>
               )}
@@ -158,7 +162,7 @@ export function FilePreviewModal({
               {fileOnDisk && sessionId && (
                 <WithTooltip label="Download file">
                   <a
-                    href={fileDownloadHref(sessionId, filePath)}
+                    href={`/api/sessions/${sessionId}/files/download/${sessionFileUrlPath(filePath)}`}
                     download
                     aria-label={`Download ${filePath}`}
                     className={buttonVariants({ variant: "secondary", size: "md" })}

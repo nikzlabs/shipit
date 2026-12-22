@@ -327,6 +327,22 @@ describe("FilePreviewModal", () => {
     expect(pathEl).toBeInTheDocument();
   });
 
+  it("gives the header buttons their own row on a phone, clear of the close button", () => {
+    render(
+      <FilePreviewModal
+        filePath="docs/plan.md"
+        content="# Plan"
+        fileType="markdown"
+        actions={[{ label: "Start Session", onClick: () => {}, variant: "primary" }]}
+        onClose={() => {}}
+      />,
+    );
+    const actions = screen.getByTestId("file-preview-actions");
+    expect(actions).toContainElement(screen.getByRole("button", { name: "Start Session" }));
+    expect(actions).toHaveClass("max-md:w-full");
+    expect(actions.parentElement).toHaveClass("max-md:flex-wrap");
+  });
+
   describe("Ask agent to review gating (125)", () => {
     it("shows the button when active agent has supportsReview=true", () => {
       setupSessionAndAgents("claude");

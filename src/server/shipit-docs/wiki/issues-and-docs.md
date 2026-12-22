@@ -363,7 +363,7 @@ Two things to know when you read one:
 - The same machinery covers code files, where a comment attaches to a line
   instead of a selection.
 
-An **Ask agent to review** button also sits on the viewer, where the session's
+An **Ask agent to review** button (**Review** on a phone) also sits on the viewer, where the session's
 harness supports it, and is disabled while a turn is running. It starts a review
 turn on the open file with no comments needed.
 
