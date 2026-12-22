@@ -299,6 +299,15 @@ jobs:
             -v "$PWD/docker/egress-sidecar/image-checks.sh:/image-checks.sh:ro" \
             --entrypoint sh shipit-egress-sidecar:ci \
             /image-checks.sh "$resolver_uid" "$proxy_uid"
+      # docs/352: one relay serves every session, so this is what keeps them apart.
+      - name: Test the preview relay on real Docker networks
+        working-directory: docker/egress-sidecar/preview-relay
+        env:
+          PREVIEW_RELAY_IMAGE: shipit-egress-sidecar:ci
+        run: |
+          go vet -tags docker ./...
+          go test -count=1 ./...
+          go test -count=1 -tags docker -run Docker -v ./...
       # docs/319: the local block, installed in a real namespace, refuses what it must.
       - name: Verify the local block in a real network namespace
         run: |

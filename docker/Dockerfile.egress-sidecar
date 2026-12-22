@@ -4,6 +4,13 @@ WORKDIR /src
 COPY egress-sidecar/sni-proxy/ ./
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/sni-proxy .
 
+FROM golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS relay-build
+WORKDIR /src
+COPY egress-sidecar/preview-relay/go.mod egress-sidecar/preview-relay/go.sum ./
+RUN go mod download
+COPY egress-sidecar/preview-relay/*.go ./
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/preview-relay .
+
 FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 
 RUN apk add --no-cache iptables ip6tables ipset bind-tools curl bash dnsmasq
@@ -18,8 +25,10 @@ COPY egress-sidecar/init-firewall.sh /usr/local/bin/init-firewall.sh
 COPY egress-sidecar/run-resolver.sh /usr/local/bin/run-resolver.sh
 COPY egress-sidecar/allow-subnet.sh /usr/local/bin/allow-subnet.sh
 COPY egress-sidecar/probe-firewall.sh /usr/local/bin/probe-firewall.sh
+COPY egress-sidecar/relay-firewall.sh /usr/local/bin/relay-firewall.sh
 COPY --from=proxy-build /out/sni-proxy /usr/local/bin/sni-proxy
+COPY --from=relay-build /out/preview-relay /usr/local/bin/preview-relay
 RUN chmod +x /usr/local/bin/init-firewall.sh /usr/local/bin/run-resolver.sh /usr/local/bin/allow-subnet.sh \
-  /usr/local/bin/probe-firewall.sh /usr/local/bin/sni-proxy
+  /usr/local/bin/probe-firewall.sh /usr/local/bin/relay-firewall.sh /usr/local/bin/sni-proxy /usr/local/bin/preview-relay
 
 ENTRYPOINT ["/usr/local/bin/init-firewall.sh"]
