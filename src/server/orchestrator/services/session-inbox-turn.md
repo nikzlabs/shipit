@@ -1,1 +1,1 @@
-New messages from other sessions are in this session's inbox.
+New messages are in this session's inbox, from other sessions or from an issue this session is attached to.

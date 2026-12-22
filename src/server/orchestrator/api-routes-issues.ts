@@ -33,6 +33,7 @@ import {
   type LinkRequests,
   type RelationRequest,
 } from "./services/index.js";
+import { noteAgentComment } from "./services/issue-sessions.js";
 import type { GitHubTrackerContext } from "./trackers/index.js";
 import type { GitHubAuthManager } from "./github-auth.js";
 import type { SessionManager } from "./sessions.js";
@@ -749,6 +750,7 @@ export async function registerIssueRoutes(
       sendServiceError(reply, err, fallback);
       return;
     }
+    noteAgentComment(deps.issueTriggers, trackerId, outcome.undo, github);
     for (const creation of outcome.labelCreations ?? []) {
       emitLabelCard(runner, sessionId, trackerId, "label", creation, trackerName);
     }

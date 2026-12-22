@@ -22,9 +22,11 @@ import {
   requireWholeRead,
   type IssueListing,
   type ListIssuesOptions,
+  type RecentComments,
   type SetAssigneeOptions,
   type Tracker,
   type TrackerRelation,
+  type TrackerAccount,
 } from "../tracker.js";
 
 const GITHUB_PAGE_SIZE = 100;
@@ -109,7 +111,8 @@ interface GitHubCommentNode {
   body?: string | null;
   html_url?: string | null;
   created_at?: string | null;
-  user?: { login?: string | null; avatar_url?: string | null } | null;
+  updated_at?: string | null;
+  user?: { id?: number | null; login?: string | null; avatar_url?: string | null } | null;
   issue_url?: string | null;
 }
 
@@ -126,7 +129,7 @@ function toTrackerComment(node: GitHubCommentNode): TrackerComment {
     ...(node.html_url ? { url: node.html_url } : {}),
     ...(node.created_at ? { createdAt: node.created_at } : {}),
     ...(login
-      ? { author: { name: login, ...(node.user?.avatar_url ? { avatarUrl: node.user.avatar_url } : {}) } }
+      ? { author: { name: login, ...(node.user?.id ? { id: String(node.user.id) } : {}), ...(node.user?.avatar_url ? { avatarUrl: node.user.avatar_url } : {}) } }
       : {}),
   };
 }
@@ -447,6 +450,56 @@ export class GitHubTracker implements Tracker {
     return (requireWholeRead(read, `The comment thread of #${id}`) as GitHubCommentNode[]).map(toTrackerComment);
   }
 
+  async listCommentsSince(since: string): Promise<RecentComments> {
+    // Oldest change first, each page from where the last one ended. Page numbers would skip a comment
+    // when an edit moves an earlier one to the end between two pages.
+    const found = new Map<number, GitHubCommentNode>();
+    let from = new Date(since).toISOString().replace(/\.\d+Z$/, "Z");
+    let readThrough: string | null = null;
+    while (found.size < PAGED_READ_CEILING) {
+      const page = await this.fetchPages(
+        `issues/comments?since=${encodeURIComponent(from)}&sort=updated&direction=asc`,
+        GITHUB_PAGE_SIZE,
+      );
+      const nodes = page.items as GitHubCommentNode[];
+      for (const node of nodes) found.set(node.id, node);
+      const last = nodes.at(-1)?.updated_at;
+      if (last) readThrough = last;
+      if (page.complete || !last) break;
+      // A whole page changed within one second: step past it, or this never ends.
+      from = last === from ? new Date(Date.parse(last) + 1000).toISOString().replace(/\.\d+Z$/, "Z") : last;
+    }
+    const comments = [...found.values()].flatMap((node) => {
+      const issueId = issueNumberFromUrl(node.issue_url);
+      // GitHub lists pull request comments here too; only the page address tells them apart.
+      if (!issueId || !node.created_at || !/\/issues\/\d+/.test(node.html_url ?? "")) return [];
+      return [{ issueId, identifier: this.formatRef(issueId), comment: toTrackerComment(node) }];
+    });
+    return { comments, readThrough };
+  }
+
+  async resolveAccount(handle: string): Promise<TrackerAccount> {
+    const wanted = handle.trim().replace(/^@/, "");
+    const { id, login } = wanted.toLowerCase() === "me" ? await this.fetchViewer() : await this.fetchUser(wanted);
+    // Not the login: GitHub gives a renamed account's old login to whoever asks for it.
+    return { id: String(id), name: login };
+  }
+
+  private async fetchUser(login: string): Promise<{ id: number; login: string }> {
+    if (!this.token) throw new Error("GitHub is not configured (missing token)");
+    let res: Response;
+    try {
+      res = await this.fetchImpl(`https://api.github.com/users/${encodeURIComponent(login)}`, {
+        headers: githubHeaders(this.token),
+      });
+    } catch (err) {
+      throw new Error(`GitHub request failed: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
+    }
+    if (res.status === 404) throw new TrackerResolutionError(`GitHub has no account "${login}".`, "account", []);
+    await this.assertOk(res);
+    return (await res.json()) as { id: number; login: string };
+  }
+
   async createIssue(input: {
     title: string;
     body: string;
@@ -689,6 +742,10 @@ export class GitHubTracker implements Tracker {
   }
 
   private async resolveViewerLogin(): Promise<string> {
+    return (await this.fetchViewer()).login;
+  }
+
+  private async fetchViewer(): Promise<{ id: number; login: string }> {
     if (!this.token) throw new Error("GitHub is not configured (missing token)");
     let res: Response;
     try {
@@ -697,8 +754,7 @@ export class GitHubTracker implements Tracker {
       throw new Error(`GitHub request failed: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
     }
     await this.assertOk(res);
-    const data = (await res.json()) as { login: string };
-    return data.login;
+    return (await res.json()) as { id: number; login: string };
   }
 
   private requireRepo(): GitHubRepoRef {

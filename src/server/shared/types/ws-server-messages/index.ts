@@ -132,6 +132,8 @@ import type {
   WsSettingsProposalUpdate,
   WsScheduleProposalCard,
   WsScheduleProposalUpdate,
+  WsIssueRuleProposalCard,
+  WsIssueRuleProposalUpdate,
   WsScheduleNotesAccessCard,
   WsScheduleNotesAccessUpdate,
   WsNonTurnFailureCard,
@@ -184,6 +186,8 @@ export type WsServerMessage =
   | WsSettingsProposalUpdate
   | WsScheduleProposalCard
   | WsScheduleProposalUpdate
+  | WsIssueRuleProposalCard
+  | WsIssueRuleProposalUpdate
   | WsScheduleNotesAccessCard
   | WsScheduleNotesAccessUpdate
   | WsNonTurnFailureCard

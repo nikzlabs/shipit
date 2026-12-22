@@ -192,7 +192,7 @@ from the issue, for the user to edit and send.
 - If the current session already has messages, or another repository was picked,
   ShipIt opens a fresh session first rather than appending to that conversation.
 
-When that first message is sent, three things follow:
+When that first message is sent, four things follow:
 
 1. The session's **branch and title come from the issue**, not from the usual
    naming pass.
@@ -203,8 +203,10 @@ When that first message is sent, three things follow:
    transition at all. Do not routinely repeat a transition that worked — but
    if the issue is visibly still in its old state, setting it is repair, not
    duplication.
-3. The reference travels **alongside** that first message rather than inside
-   the editable prompt, so 1 and 2 still happen even if the user rewrites the
+3. **The session is attached to the issue**, also when another session was. See
+   [A comment that wakes a session](#a-comment-that-wakes-a-session).
+4. The reference travels **alongside** that first message rather than inside
+   the editable prompt, so 1 to 3 still happen even if the user rewrites the
    prompt entirely. The pull-request card's **From session** chip is the
    exception: it is read from the message *text*, so deleting the reference
    while editing loses the chip while keeping the branch and the status.
@@ -212,6 +214,33 @@ When that first message is sent, three things follow:
 **The one case where you do mark it started yourself** is the other one: the
 user pasted a pointer into chat instead of starting from the panel. Then run
 `shipit issue status <pointer> started` when you begin.
+
+## A comment that wakes a session
+
+The user can answer an agent's question in the tracker, away from ShipIt, and the
+session continues by itself. Two things make that work:
+
+- **A session is attached to the issue.** Starting a session from an issue attaches it.
+  Otherwise you attach your own session (`shipit issue attach`), which leaves a card with
+  **Undo** in the chat. An issue has one attached session at most; a session can have
+  several issues. The issue's row in the list shows its session, and the open issue
+  shows it with a link and a **Detach** button.
+- **The repository has an issue rule.** It says which trackers ShipIt reads and whose
+  comments count, starting with the user's own account. You propose it
+  (`shipit issue rule propose`), and the user confirms it on a card.
+
+**Settings → Integrations → Issue rules** lists the rules, each with what it did last,
+**Pause** and **Delete**, and the **Time between issue checks** (5 minutes by default, 1 to
+60). There is no "New" button: a rule is made and changed by asking you. When ShipIt cannot
+read a tracker, the rule shows the reason and appears in the sidebar's "needs you" view.
+
+What to say when they ask why nothing happened:
+
+- The session answers at the next check, not at once: the tracker does not call ShipIt.
+- Only the listed accounts count, and comments that agents wrote do not. Neither do edits,
+  comments on a pull request, and status or label changes.
+- An issue with no attached session starts nothing. Archiving a session detaches it, and
+  a merged pull request does not. The rule's list in Settings shows such a comment.
 
 ## Closing an issue by merging the pull request
 
@@ -374,6 +403,7 @@ turn on the open file with no comments needed.
 | Connects Linear or GitHub in Settings → Integrations | Declare the tracker in `shipit.yaml` so its tab appears |
 | Sets status, priority, labels; posts a comment in the panel | Create, assign, edit, nest, and everything else — `shipit issue` |
 | Presses Start session on an issue, then edits and sends the prompt | The work; ShipIt tries to move the issue to *started*, so check rather than repeat it |
+| Confirms the issue rule on its card; pauses or deletes it in Settings → Integrations | Propose the rule, and attach your session to an issue you need an answer on |
 | Merges the pull request | Put `Closes <pointer>` in its body so the merge completes the issue |
 | Comments on a selection in a doc and presses Send | Answer every comment, including the orphaned ones |
 | Ticks nothing by hand in a checklist | Mark `[x]` as you finish, so the plan folds into Done |

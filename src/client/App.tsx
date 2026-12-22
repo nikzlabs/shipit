@@ -72,6 +72,7 @@ import { Settings } from "./components/Settings.js";
 import { ProjectSettings } from "./components/ProjectSettings.js";
 import type {
   ScheduleNotesAccessCard as ScheduleNotesAccessCardData,
+  IssueRuleProposalCard as IssueRuleProposalCardData,
   ScheduleProposalCard as ScheduleProposalCardData,
   TrackerId,
 } from "../server/shared/types.js";
@@ -147,6 +148,7 @@ import type {
 
 import { useSessionStore } from "./stores/session-store.js";
 import { applySessionMessageProposalUpdate } from "./hooks/message-handlers/session-message-proposal.js";
+import { applyIssueRuleProposalUpdate } from "./hooks/message-handlers/issue-rule-proposal-card.js";
 import { applyScheduleProposalUpdate } from "./hooks/message-handlers/schedule-proposal-card.js";
 import { applyScheduleNotesAccessUpdate } from "./hooks/message-handlers/schedule-notes-access-card.js";
 import { applyRepoSessionProposalUpdate } from "./hooks/message-handlers/repo-session-proposal.js";
@@ -1456,6 +1458,7 @@ export default function App() {
             onConnect={() => {
               void handleSettingsOpen("integrations");
             }}
+            onOpenSession={(sid) => handleSessionResume(sid, navigate)}
           />
         ) : rightTab === "terminal" ? (
           <TerminalPanel
@@ -1677,6 +1680,15 @@ export default function App() {
               // response itself — scoped, in case the user switched.
               if (useSessionStore.getState().sessionId !== sessionId) return;
               applyScheduleProposalUpdate(cardId, res.card);
+            }}
+            onIssueRuleProposalDecision={async (cardId, action) => {
+              if (!sessionId) return;
+              const res = await apiPost<{ card: IssueRuleProposalCardData }>(
+                `/api/sessions/${sessionId}/issue-rule-proposals/${cardId}/${action}`,
+              );
+              // As for the schedule proposal: no runner, no WS update.
+              if (useSessionStore.getState().sessionId !== sessionId) return;
+              applyIssueRuleProposalUpdate(cardId, res.card);
             }}
             onScheduleNotesAccessDecision={async (cardId, action) => {
               if (!sessionId) return;

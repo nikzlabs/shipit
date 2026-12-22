@@ -75,7 +75,7 @@ import { registerProposeRepoSessionRoutes } from "./api-routes-propose-repo-sess
 import { registerProposeSessionMessageRoutes } from "./api-routes-propose-session-message.js";
 import { registerEgressRoutes } from "./api-routes-egress.js";
 import { registerSshRoutes } from "./api-routes-ssh.js";
-import { registerIssueRoutes } from "./api-routes-issues.js";
+import { registerIssueRoutes, resolveGitHubTrackerContext } from "./api-routes-issues.js";
 import { registerPluginRepoRoutes } from "./api-routes-plugin-repos.js";
 import { registerScheduleRoutes } from "./api-routes-schedules.js";
 import { registerScheduleProposalRoutes } from "./api-routes-schedule-proposals.js";
@@ -83,6 +83,11 @@ import type { ScheduleStore } from "./schedule-store.js";
 import type { ScheduleNotes } from "./schedule-notes.js";
 import type { ScheduleNotesRequestStore } from "./schedule-notes-request-store.js";
 import { registerScheduleNotesRoutes } from "./api-routes-schedule-notes.js";
+import { registerIssueRuleRoutes } from "./api-routes-issue-rules.js";
+import type { IssueTriggers } from "./services/issue-sessions.js";
+import { listTrackerDestinations } from "./services/issues.js";
+import { buildTrackerRegistry } from "./trackers/index.js";
+import { runnerForContainerCall } from "./restart-turn-reattach.js";
 import type { ScheduleProposalStore } from "./schedule-proposal-store.js";
 import type { ScheduleRunner } from "./schedule-runner.js";
 import type { PluginRefreshResult } from "./services/plugin-refresh.js";
@@ -190,6 +195,8 @@ export interface ApiDeps {
   scheduleNotes?: ScheduleNotes;
   /** The private half of a notes access card. */
   scheduleNotesRequests?: ScheduleNotesRequestStore;
+  /** docs/350-issue-event-triggers; absent in minimal setups, which then have none of its routes. */
+  issueTriggers?: IssueTriggers;
   serviceManagers?: Map<string, ServiceManager>;
   composeStopPromises?: Map<string, Promise<void>>;
   pruneSessionVolumes?: (sessionId: string) => Promise<void>;
@@ -302,6 +309,25 @@ export async function registerApiRoutes(
   await registerEgressRoutes(app, deps);
   await registerSshRoutes(app, deps);
   await registerIssueRoutes(app, deps);
+  if (deps.issueTriggers) {
+    const { runnerRegistry, credentialStore, githubAuthManager, sessionManager, trackerFetchImpl } = deps;
+    const githubContext = (sessionId: string) => resolveGitHubTrackerContext(githubAuthManager, sessionManager, sessionId);
+    registerIssueRuleRoutes(app, {
+      ...deps.issueTriggers,
+      chatHistoryManager: deps.chatHistoryManager,
+      sessionManager,
+      credentialStore,
+      trackerFetchImpl,
+      getRunnerRegistry: () => runnerRegistry,
+      hasRepo: (repoUrl) => deps.repoStore.get(repoUrl) !== undefined,
+      githubContext,
+      destinationsFor: (sessionId) =>
+        listTrackerDestinations(credentialStore, trackerFetchImpl, githubContext(sessionId)).destinations,
+      trackerFor: (id) =>
+        buildTrackerRegistry(credentialStore, trackerFetchImpl, { token: githubAuthManager.getToken(), repo: null }).getRecorded(id),
+      runnerFor: (sessionId) => runnerForContainerCall(deps, sessionId),
+    });
+  }
   await registerPluginRepoRoutes(app, deps);
   await registerLimitsRoutes(app, deps);
   if (deps.scheduleStore && deps.scheduleRunner) {

@@ -14,6 +14,7 @@ import {
 import type { IssueStatusRef } from "./IssueFieldControls.js";
 import { buildSections, collapsePredicate, type IssueSection } from "./issues-sort.js";
 import { useIssuesStore } from "../stores/issues-store.js";
+import { linkOfIssue, useIssueRuleStore } from "../stores/issue-rule-store.js";
 import { useSessionStore } from "../stores/session-store.js";
 import { useRepoStore } from "../stores/repo-store.js";
 import type { DocEntry, IssueLabel, IssuePriorityLevel, TrackerId, TrackerIssue } from "../../server/shared/types.js";
@@ -39,11 +40,14 @@ export function IssuesPanel({
   onStartSession,
   onOpenDoc,
   onConnect,
+  onOpenSession,
 }: {
   onStartSession: (issue: TrackerIssue, tracker: TrackerId, repoUrl?: string) => void;
   onOpenDoc: (doc: DocEntry) => void;
   onConnect: () => void;
+  onOpenSession: (sessionId: string) => void;
 }) {
+  const sessionLinks = useIssueRuleStore((s) => s.links);
   const trackers = useIssuesStore((s) => s.trackers);
   const activeTracker = useIssuesStore((s) => s.activeTracker);
   const issues = useIssuesStore((s) => s.issuesByTracker[s.activeTracker] ?? EMPTY_ISSUES);
@@ -139,6 +143,8 @@ export function IssuesPanel({
         loading={detailLoading}
         error={detailError}
         info={info}
+        sessionLink={linkOfIssue(sessionLinks, trackers.find((t) => t.id === detailTracker) ?? info, detail ?? { id: selected.id, identifier: selected.identifier })}
+        onOpenSession={onOpenSession}
         canStart={Boolean(effectiveRepoUrl)}
         repos={pickerRepos}
         {...(effectiveRepoUrl ? { targetRepoUrl: effectiveRepoUrl } : {})}
@@ -198,6 +204,7 @@ export function IssuesPanel({
       info={info}
       loading={loading}
       error={error}
+      sessionLinks={sessionLinks}
       canStart={Boolean(effectiveRepoUrl)}
       repos={pickerRepos}
       {...(effectiveRepoUrl ? { targetRepoUrl: effectiveRepoUrl } : {})}

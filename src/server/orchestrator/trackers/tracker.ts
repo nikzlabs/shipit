@@ -42,6 +42,25 @@ export interface IssueListing {
   complete: boolean;
 }
 
+/** docs/350-issue-event-triggers — a read of what changed across the whole tracker. */
+export interface RecentComments {
+  comments: RecentComment[];
+  /** The tracker's clock: the newest change this read saw, also one it left out. Null when it saw none. */
+  readThrough: string | null;
+}
+
+export interface RecentComment {
+  /** The issue number on GitHub, the issue key on Linear. */
+  issueId: string;
+  identifier: string;
+  comment: TrackerComment;
+}
+
+export interface TrackerAccount {
+  id: string;
+  name: string;
+}
+
 export interface SetAssigneeOptions {
   // Undo restores the saved internal id without resolving its name again.
   raw?: boolean;
@@ -50,7 +69,7 @@ export interface SetAssigneeOptions {
 export class TrackerResolutionError extends Error {
   constructor(
     message: string,
-    readonly kind: "status" | "assignee" | "label" | "priority" | "parent",
+    readonly kind: "status" | "assignee" | "account" | "label" | "priority" | "parent",
     readonly options: string[],
   ) {
     super(message);
@@ -120,6 +139,12 @@ export interface Tracker {
   listLabels(): Promise<IssueLabel[]>;
 
   listComments(id: string): Promise<TrackerComment[]>;
+
+  // Comments on issues only, changed at or after `since`, in no given order.
+  listCommentsSince(since: string): Promise<RecentComments>;
+
+  // `me` is the owner of the connected token.
+  resolveAccount(handle: string): Promise<TrackerAccount>;
 
   createIssue(input: {
     title: string;

@@ -916,6 +916,10 @@ export class CredentialStore {
     return this.getDeclaredSetting("advanced.idleCompaction");
   }
 
+  getIssueCheckMinutes(): number {
+    return this.getDeclaredSetting("integrations.issueCheckMinutes");
+  }
+
   getCompactionMinContextTokens(): number {
     return this.getDeclaredSetting("advanced.compactionMinContextTokens");
   }

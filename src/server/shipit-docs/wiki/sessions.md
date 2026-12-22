@@ -403,7 +403,9 @@ Four things users ask about children:
   where the harness allows it, or in a short turn that ShipIt starts when the
   session is idle — and `shipit session inbox` returns every unread message in
   one call. So a parent that was busy while five reports arrived reads the
-  five together, and does not run five turns one after the other.
+  five together, and does not run five turns one after the other. A person's comment on
+  an issue the session is attached to comes the same way, but leaves no card in the chat
+  ([issues-and-docs.md](issues-and-docs.md#a-comment-that-wakes-a-session)).
 - **A parent cannot end a child.** It can wait on one, message one, and be told
   when one merges; archiving is the user's, above. A child steered by the user in
   its own chat is doing exactly that, and the parent has no way to see it.

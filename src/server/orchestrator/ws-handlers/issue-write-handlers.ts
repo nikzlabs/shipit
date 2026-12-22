@@ -5,11 +5,12 @@ import type { IssueWriteCard } from "../../shared/types.js";
 import { resolveRunner } from "./resolve-runner.js";
 import { persistCardTransition } from "../chat-card-persistence.js";
 import { undoIssueWrite } from "../services/issues.js";
+import { undoSessionLink } from "../services/issue-sessions.js";
 import { resolveGitHubTrackerContext } from "../api-routes-issues.js";
 
 type IssueWriteCtx = ConnectionCtx &
   RunnerCtx &
-  Pick<AppCtx, "sessionManager" | "githubAuthManager" | "chatHistoryManager" | "credentialStore" | "trackerFetchImpl">;
+  Pick<AppCtx, "sessionManager" | "githubAuthManager" | "chatHistoryManager" | "credentialStore" | "trackerFetchImpl" | "issueTriggers">;
 
 function persistIssueWriteTransition(
   ctx: IssueWriteCtx,
@@ -56,7 +57,12 @@ export async function handleUndoIssueWrite(
 
   const github = resolveGitHubTrackerContext(ctx.githubAuthManager, ctx.sessionManager, sessionId);
   try {
-    await undoIssueWrite(ctx.credentialStore, card, ctx.trackerFetchImpl, github);
+    if (card.undo.kind === "session-link") {
+      if (!ctx.issueTriggers) throw new Error("Issues cannot be attached to sessions here.");
+      undoSessionLink({ links: ctx.issueTriggers.links, sessionManager: ctx.sessionManager }, sessionId, card, github);
+    } else {
+      await undoIssueWrite(ctx.credentialStore, card, ctx.trackerFetchImpl, github);
+    }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     runner.emitMessage({

@@ -10,9 +10,10 @@ import { useSettingsStore } from "../stores/settings-store.js";
 import { useMcpStore } from "../stores/mcp-store.js";
 import { useEgressStore } from "../stores/egress-store.js";
 import { useScheduleStore } from "../stores/schedule-store.js";
+import { useIssueRuleStore } from "../stores/issue-rule-store.js";
 import type { ToastData } from "../components/Toast.js";
 import { fullResetAllStores } from "../stores/actions/session-actions.js";
-import type { AgentId, SessionListRow, RepoInfo, PrStatusSummary, DockerMemoryStats, HostCpuStats, SystemInfo, SubscriptionLimitsMap, PermissionMode, CredentialRoute, EgressSettings, UpdateNotice, ScheduleRun, ScheduleView } from "../../server/shared/types.js";
+import type { AgentId, SessionListRow, RepoInfo, PrStatusSummary, DockerMemoryStats, HostCpuStats, SystemInfo, SubscriptionLimitsMap, PermissionMode, CredentialRoute, EgressSettings, UpdateNotice, ScheduleRun, ScheduleView, IssueRuleView, IssueSessionLink } from "../../server/shared/types.js";
 import type { ReviewerSlotView, RoleView } from "../../server/shared/types/agent-types.js";
 import type { EligibleModelOption, GoalActionModes } from "../agent-types.js";
 import { getLoadedClientBuildId, shouldReloadForServerBuild } from "../utils/client-build.js";
@@ -816,6 +817,14 @@ export function useServerEvents(): void {
       useScheduleStore.getState().applyRun(data.run);
     });
 
+    es.addEventListener("issue_rules", (e: MessageEvent) => {
+      useIssueRuleStore.getState().setRules((JSON.parse(e.data as string) as { rules: IssueRuleView[] }).rules);
+    });
+
+    es.addEventListener("issue_sessions", (e: MessageEvent) => {
+      useIssueRuleStore.getState().setLinks((JSON.parse(e.data as string) as { links: IssueSessionLink[] }).links);
+    });
+
     es.addEventListener("full_reset_complete", () => {
       fullResetAllStores();
 
@@ -839,6 +848,7 @@ export function useServerEvents(): void {
       const schedules = useScheduleStore.getState();
       void schedules.load();
       void schedules.reloadRuns();
+      void useIssueRuleStore.getState().load();
       /*
         The recovery refetch (docs/299 → Apply goes through a shared layer). A
         broadcast does not reach a viewer that was away, and hanging the catch-up

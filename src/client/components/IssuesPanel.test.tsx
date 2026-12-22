@@ -40,7 +40,7 @@ describe("IssuesPanel", () => {
     expect(() =>
       render(
         <MemoryRouter>
-          <IssuesPanel onStartSession={() => {}} onOpenDoc={() => {}} onConnect={() => {}} />
+          <IssuesPanel onStartSession={() => {}} onOpenDoc={() => {}} onConnect={() => {}} onOpenSession={() => {}} />
         </MemoryRouter>,
       ),
     ).not.toThrow();
@@ -55,7 +55,7 @@ describe("IssuesPanel", () => {
     expect(() =>
       render(
         <MemoryRouter>
-          <IssuesPanel onStartSession={() => {}} onOpenDoc={() => {}} onConnect={() => {}} />
+          <IssuesPanel onStartSession={() => {}} onOpenDoc={() => {}} onConnect={() => {}} onOpenSession={() => {}} />
         </MemoryRouter>,
       ),
     ).not.toThrow();
@@ -75,7 +75,7 @@ describe("IssuesPanel", () => {
     expect(() =>
       render(
         <MemoryRouter>
-          <IssuesPanel onStartSession={() => {}} onOpenDoc={() => {}} onConnect={() => {}} />
+          <IssuesPanel onStartSession={() => {}} onOpenDoc={() => {}} onConnect={() => {}} onOpenSession={() => {}} />
         </MemoryRouter>,
       ),
     ).not.toThrow();
@@ -98,7 +98,7 @@ describe("IssuesPanel repo picker (docs/236)", () => {
     const onStartSession = vi.fn();
     render(
       <MemoryRouter>
-        <IssuesPanel onStartSession={onStartSession} onOpenDoc={() => {}} onConnect={() => {}} />
+        <IssuesPanel onStartSession={onStartSession} onOpenDoc={() => {}} onConnect={() => {}} onOpenSession={() => {}} />
       </MemoryRouter>,
     );
     return onStartSession;
@@ -172,7 +172,7 @@ describe("IssuesPanel repo switch (planning#327)", () => {
     });
     render(
       <MemoryRouter>
-        <IssuesPanel onStartSession={() => {}} onOpenDoc={() => {}} onConnect={() => {}} />
+        <IssuesPanel onStartSession={() => {}} onOpenDoc={() => {}} onConnect={() => {}} onOpenSession={() => {}} />
       </MemoryRouter>,
     );
     expect(screen.getByTitle("Back to issues")).toBeInTheDocument();

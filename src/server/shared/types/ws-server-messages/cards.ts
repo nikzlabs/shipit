@@ -13,6 +13,7 @@ import type {
   SessionRenamedCard,
   SessionSettingsChangeCard,
   SettingsProposalCard,
+  IssueRuleProposalCard,
   ScheduleProposalCard,
   ScheduleNotesAccessCard,
   NonTurnFailureCard,
@@ -274,6 +275,20 @@ export interface WsScheduleProposalUpdate {
   sessionId: string;
   cardId: string;
   card: ScheduleProposalCard;
+}
+
+/** docs/350-issue-event-triggers req 2 — a rule on issue comments that the user confirms. */
+export interface WsIssueRuleProposalCard {
+  type: "issue_rule_proposal_card";
+  sessionId: string;
+  card: IssueRuleProposalCard;
+}
+
+export interface WsIssueRuleProposalUpdate {
+  type: "issue_rule_proposal_update";
+  sessionId: string;
+  cardId: string;
+  card: IssueRuleProposalCard;
 }
 
 /** docs/324-scheduled-sessions reqs 28, 30 — an agent asks to read a schedule's notes. */

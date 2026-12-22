@@ -4,11 +4,13 @@ import {
   githubTrackerId,
   isGitHubTracker,
   isLinearTracker,
+  issueIdForKey,
   linearTrackerId,
   normalizeLinearTeamKey,
   parseGitHubTrackerId,
   parseLinearTrackerId,
   parseOwnerRepo,
+  trackerKeyOf,
 } from "./tracker-id.js";
 
 describe("parseOwnerRepo", () => {
@@ -105,4 +107,20 @@ describe("normalizeLinearTeamKey", () => {
       expect(normalizeLinearTeamKey(input)).toBeNull();
     },
   );
+});
+
+describe("trackerKeyOf (docs/350-issue-event-triggers)", () => {
+  it("gives one key per destination, whatever id or case names it", () => {
+    expect(trackerKeyOf("github", "Octocat/Hello")).toBe("github:octocat/hello");
+    expect(trackerKeyOf("github:Octocat/hello")).toBe("github:octocat/hello");
+    expect(trackerKeyOf("linear:shi")).toBe("linear:SHI");
+    expect(trackerKeyOf("github")).toBeNull();
+    expect(trackerKeyOf("linear")).toBeNull();
+  });
+
+  it("takes the number on GitHub and the issue key on Linear", () => {
+    expect(issueIdForKey("github:o/r", { id: "42", identifier: "planning#42" })).toBe("42");
+    expect(issueIdForKey("linear:SHI", { id: "uuid", identifier: "roadmap#SHI-4" })).toBe("SHI-4");
+    expect(issueIdForKey("linear:SHI", { id: "uuid", identifier: "shi-4" })).toBe("SHI-4");
+  });
 });

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AttentionSessionList } from "./AttentionSessionList.js";
-import type { ScheduleView, SessionInfo } from "../../../server/shared/types.js";
+import type { IssueRuleView, ScheduleView, SessionInfo } from "../../../server/shared/types.js";
 
 afterEach(cleanup);
 
@@ -25,6 +25,8 @@ const props = (sessions: SessionInfo[], attention: string[]) => ({
   attentionIds: new Set(attention),
   schedules: [],
   onOpenSchedule: vi.fn(),
+  issueRules: [],
+  onOpenIssueRules: vi.fn(),
   currentSessionId: undefined,
   onResume: vi.fn(),
 });
@@ -190,5 +192,35 @@ describe("AttentionSessionList schedule rows (docs/324-scheduled-sessions reqs 1
     rerender(<AttentionSessionList {...props([], [])} schedules={[]} />);
     expect(rowNames()).toEqual([]);
     expect(screen.getByText("Nothing needs you.")).toBeTruthy();
+  });
+});
+
+describe("AttentionSessionList: issue rules (docs/350-issue-event-triggers req 19)", () => {
+  const rule = (repoUrl: string, needsUserReason?: string): IssueRuleView => ({
+    repoUrl,
+    trackers: [],
+    accounts: [],
+    enabled: true,
+    createdAt: "2024-02-01",
+    updatedAt: "2024-02-01",
+    recent: [],
+    ...(needsUserReason ? { needsUserReason } : {}),
+  });
+
+  it("lists a rule that cannot read its tracker, and opens the rules from it", async () => {
+    const onOpenIssueRules = vi.fn();
+    render(
+      <AttentionSessionList
+        {...props([], [])}
+        issueRules={[rule("https://github.com/o/broken", "GitHub is not connected."), rule("https://github.com/o/calm")]}
+        onOpenIssueRules={onOpenIssueRules}
+      />,
+    );
+    const row = screen.getByTestId("issue-rule-attention-item");
+    expect(row.textContent).toContain("broken");
+    expect(row.textContent).toContain("GitHub is not connected.");
+    expect(screen.queryByText("calm")).toBeNull();
+    await userEvent.click(row);
+    expect(onOpenIssueRules).toHaveBeenCalled();
   });
 });

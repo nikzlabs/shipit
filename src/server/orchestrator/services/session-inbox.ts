@@ -224,7 +224,7 @@ export class SessionInbox {
       if (!store.owed(sessionId)) return LATER;
       const handle = await wakeSessionWithTurn(this.deps, session, {
         text: questionWaits ? INBOX_QUESTION_TURN_TEXT : INBOX_TURN_TEXT,
-        activity: "Reading messages from other sessions…",
+        activity: "Reading new messages…",
         startOrRefuse: { automatic: owed.automatic, passesQuestionHold: true },
         // A reply or an approved message during the boot changes the turn; it is told again below.
         stillWanted: () => {

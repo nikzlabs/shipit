@@ -52,6 +52,7 @@ Use `shipit issue` (`view`, `list`, `comment`, `edit`, `status`, `create`) for e
 - The trackers are the ones declared in `shipit.yaml`, plus this repository's own GitHub Issues. Write every reference as `name#id` (`planning#42`), in docs, PRs, comments and chat. When a reference fails, fix it or the declaration; do not retry against another tracker.
 - `shipit issue create` **always** needs `--tracker <name>`: there is no default, so that nothing is filed into a public repository by mistake.
 - When you start an issue that ShipIt did not start this session from: `shipit issue status <pointer> started`.
+- When you ask a person a question on an issue and need the answer, attach this session to it (`shipit issue attach <pointer>`, or `--attach` on `create`), so that their comment can wake you. Before you do, read /shipit-docs/issues.md → *Comments that wake a session*.
 
 ## Design docs
 

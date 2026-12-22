@@ -10,6 +10,7 @@ import {
   commentOnIssueForTracker,
   type IssueWriteOutcome,
 } from "./services/issues.js";
+import { noteAgentComment, type IssueTriggers } from "./services/issue-sessions.js";
 import { resolveGitHubTrackerContext } from "./api-routes-issues.js";
 import { buildTrackerRegistry, type GitHubTrackerContext } from "./trackers/index.js";
 import { parseIssueRef } from "../shared/issue-ref.js";
@@ -26,6 +27,7 @@ export interface IssueLifecycleDeps {
   sessionManager: SessionManager;
   chatHistoryManager: ChatHistoryManager;
   runnerRegistry: SessionRunnerRegistry;
+  issueTriggers?: IssueTriggers | undefined;
 }
 
 export interface MergedPrInfo {
@@ -46,6 +48,7 @@ function surfaceWriteCard(
   outcome: IssueWriteOutcome,
   cardId?: string,
 ): void {
+  noteAgentComment(deps.issueTriggers, trackerId, outcome.undo, githubContext(deps, sessionId));
   // Archival suppresses the card, not the completed tracker write.
   const session = deps.sessionManager.get(sessionId);
   if (!session || session.archived || session.userArchived) return;
@@ -239,14 +242,16 @@ export async function applyMergedPrIssueRefs(
     });
     // Post the comment independently, even if the status change failed.
     await runMergeEffect(deps, info.sessionId, effectKey(info.prNumber, ref.tracker, issueId, "resolved-comment"), async () => {
-      await commentOnIssueForTracker(
+      const github = githubContext(deps, info.sessionId);
+      const outcome = await commentOnIssueForTracker(
         deps.credentialStore,
         ref.tracker,
         issueId,
         resolvedBy,
         deps.trackerFetchImpl,
-        githubContext(deps, info.sessionId),
+        github,
       );
+      noteAgentComment(deps.issueTriggers, ref.tracker, outcome.undo, github);
     });
   }
 

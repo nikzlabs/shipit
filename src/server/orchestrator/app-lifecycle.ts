@@ -33,6 +33,7 @@ import type { SessionInfo } from "../shared/types.js";
 import { PrStatusPoller } from "./pr-status-poller.js";
 import type { MergeWatchManager } from "./merge-watch.js";
 import { applyMergedPrIssueRefs, type MergedPrInfo } from "./issue-lifecycle.js";
+import type { IssueTriggers } from "./services/issue-sessions.js";
 import { getErrorMessage } from "./validation.js";
 import type { LogStore } from "./log-store.js";
 import { fetchCIFailureLogs, buildCIFixPrompt, dispatchAutoFix } from "./services/github.js";
@@ -870,6 +871,7 @@ export interface PrPollerDeps {
   autoPushScheduler?: AutoPushScheduler;
   /** docs/343-agent-merge-cancel-notice — an auto-resolve rebase moves a pending merge request with it. */
   agentMergeClaims?: AgentMergeClaimStore;
+  issueTriggers?: IssueTriggers;
 }
 
 export function createPrStatusPoller(
@@ -880,7 +882,7 @@ export function createPrStatusPoller(
     runnerRegistry, defaultAgentId, createRepoGit, getBareCacheDir, pruneSessionVolumes,
     onRepoMainAdvanced, containerManager, mergeWatchManager,
     createGitManager, chatHistoryManager, usageManager, credentialStore,
-    drainQueueForSession, agentFactory, autoPushScheduler, agentMergeClaims,
+    drainQueueForSession, agentFactory, autoPushScheduler, agentMergeClaims, issueTriggers,
   } = pollerDeps;
 
   // The constructor needs a callback that later reads the constructed poller.
@@ -991,6 +993,7 @@ export function createPrStatusPoller(
                 sessionManager,
                 chatHistoryManager,
                 runnerRegistry,
+                issueTriggers,
               },
               info,
             ),

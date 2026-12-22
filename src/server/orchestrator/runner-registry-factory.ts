@@ -18,6 +18,7 @@ import type { SessionContainerManager } from "./session-container.js";
 import type { CredentialStore } from "./credential-store.js";
 import type { SecretStore } from "./secret-store.js";
 import type { SettingsProposalStore } from "./settings-proposal-store.js";
+import type { IssueTriggers } from "./services/issue-sessions.js";
 import type { ScheduleProposalStore } from "./schedule-proposal-store.js";
 import type { PrStatusPoller } from "./pr-status-poller.js";
 import type { ReleaseStatusPoller } from "./release-status-poller.js";
@@ -167,6 +168,7 @@ export interface RunnerRegistryDeps {
   /** Absent in minimal setups; without it a turn simply carries no settings notice. */
   settingsProposals?: SettingsProposalStore;
   scheduleProposals?: ScheduleProposalStore;
+  issueTriggers?: IssueTriggers;
   scheduleNotesRequests?: ScheduleNotesRequestStore;
   /** Absent in minimal setups; a turn then carries no inbox notice (docs/328-session-message-inbox). */
   sessionInboxStore?: SessionInboxStore;
@@ -215,6 +217,7 @@ export function createRunnerRegistry(
     resolvePluginServices,
     settingsProposals,
     scheduleProposals,
+    issueTriggers,
     scheduleNotesRequests,
     sessionInboxStore,
     getSessionInbox,
@@ -554,7 +557,7 @@ export function createRunnerRegistry(
         consumeBugOutcomes: (sessionId) => chatHistoryManager.consumeUnreportedBugOutcomes(sessionId),
         cardOutcomeNotices: (sessionId) =>
           prepareCardOutcomeNotices(
-            { chatHistoryManager, settingsProposals, scheduleProposals, scheduleNotesRequests },
+            { chatHistoryManager, settingsProposals, scheduleProposals, scheduleNotesRequests, issueRuleProposals: issueTriggers?.proposals },
             sessionId,
           ),
         ...(scheduledRuns

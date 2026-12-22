@@ -148,6 +148,7 @@ describe("the record covers the settings the converted tabs generate", () => {
       "advanced.codeMode.opencode",
       "integrations.autoCreatePr",
       "integrations.agentCommentPrefix",
+      "integrations.issueCheckMinutes",
       "advanced.autoFixCi",
       "advanced.sessionStatusCard",
       "advanced.autoResolveConflicts",

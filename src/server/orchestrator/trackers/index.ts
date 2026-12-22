@@ -9,6 +9,9 @@ export {
   type TrackerRelation,
   type IssueListing,
   type ListIssuesOptions,
+  type RecentComment,
+  type RecentComments,
+  type TrackerAccount,
   type SetAssigneeOptions,
 } from "./tracker.js";
 export {

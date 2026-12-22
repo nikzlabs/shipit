@@ -306,6 +306,13 @@ export class SessionManager {
     this.adoptLegacySelfMergeWatches();
   }
 
+  private archiveListener: (sessionId: string) => void = () => {};
+
+  /** docs/350-issue-event-triggers req 26 — archiving releases the issues a session is attached to. */
+  setArchiveListener(listener: (sessionId: string) => void): void {
+    this.archiveListener = listener;
+  }
+
   setAgentWorkingTest(test: (sessionId: string) => boolean): void {
     this.agentWorkingTest = test;
   }
@@ -875,6 +882,7 @@ export class SessionManager {
       "UPDATE sessions SET user_archived = 1, disk_tier = ?, pinned_at = NULL, keep_preview_running = 0, "
       + "archived_at = ?, retained_data_bytes = NULL, retained_data_measured_at = NULL WHERE id = ?",
     ).run(tier, new Date().toISOString(), id);
+    this.archiveListener(id);
     return result.changes > 0;
   }
 

@@ -49,3 +49,20 @@ export function parseLinearTrackerId(id: string): string | null {
 export function isLinearTracker(id: string): boolean {
   return id === "linear" || id.startsWith(LINEAR_TRACKER_PREFIX);
 }
+
+/**
+ * One key per destination, whatever id or letter case names it. Null for the bare "github"
+ * with no repository, because that id means a different one in each session.
+ */
+export function trackerKeyOf(id: string, ownRepo?: string | null): string | null {
+  if (id === "github") return ownRepo ? `${GITHUB_TRACKER_PREFIX}${ownRepo}`.toLowerCase() : null;
+  if (id.startsWith(GITHUB_TRACKER_PREFIX)) return id.toLowerCase();
+  const team = parseLinearTrackerId(id);
+  return team ? linearTrackerId(team) : null;
+}
+
+/** The issue id that goes with a tracker key: the number on GitHub, the issue key on Linear. */
+export function issueIdForKey(trackerKey: string, issue: { id: string; identifier: string }): string {
+  if (!trackerKey.startsWith(LINEAR_TRACKER_PREFIX)) return issue.id;
+  return (/([A-Za-z][A-Za-z0-9]*-\d+)$/.exec(issue.identifier)?.[1] ?? issue.id).toUpperCase();
+}

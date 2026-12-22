@@ -15,6 +15,7 @@ import { Avatar } from "./ui/avatar.js";
 import { Banner } from "./ui/banner.js";
 import { Button } from "./ui/button.js";
 import { StartSessionButton } from "./StartSessionButton.js";
+import { IssueSessionLine } from "./IssueSessionLine.js";
 import { MarkdownContent } from "./message-markdown.js";
 import { labelDotColor } from "./issue-label-color.js";
 import { IssueLabelsEditor } from "./IssueLabelsEditor.js";
@@ -36,6 +37,7 @@ import type {
   DocEntry,
   IssueLabel,
   IssuePriorityLevel,
+  IssueSessionLink,
   RepoInfo,
   TrackerComment,
   TrackerInfo,
@@ -49,6 +51,8 @@ export interface IssueDetailProps {
   loading: boolean;
   error: string | null;
   info?: TrackerInfo;
+  sessionLink?: IssueSessionLink | undefined;
+  onOpenSession?: (sessionId: string) => void;
   canStart: boolean;
   repos: RepoInfo[];
   targetRepoUrl?: string;
@@ -105,6 +109,8 @@ export function IssueDetail({
   loading,
   error,
   info,
+  sessionLink,
+  onOpenSession,
   canStart,
   repos,
   targetRepoUrl,
@@ -221,7 +227,7 @@ export function IssueDetail({
               {title}
             </h1>
 
-            {detail && (Boolean(detail.assignee) || canEditLabels || (detail.labels?.length ?? 0) > 0) && (
+            {detail && (Boolean(detail.assignee) || Boolean(sessionLink) || canEditLabels || (detail.labels?.length ?? 0) > 0) && (
               <div className="flex flex-col gap-2.5 pb-4 mb-4 border-b border-(--color-border-secondary)">
                 {detail.assignee && (
                   <div className="flex items-center gap-2 text-xs text-(--color-text-secondary)">
@@ -236,6 +242,7 @@ export function IssueDetail({
                     <span className="text-(--color-text-primary)">{detail.assignee.name}</span>
                   </div>
                 )}
+                {sessionLink && onOpenSession && <IssueSessionLine link={sessionLink} onOpenSession={onOpenSession} />}
                 {(canEditLabels || (detail.labels?.length ?? 0) > 0) && (
                   <div className="flex items-start gap-2">
                     <TagIcon size={ICON_SIZE.SM} className="text-(--color-text-tertiary) mt-0.5 shrink-0" />

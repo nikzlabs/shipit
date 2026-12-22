@@ -50,13 +50,15 @@ export async function startStartupMonitors(
     repoPrefetcher, claudeOAuthRefresherRef, codexOAuthRefresherRef,
     startupTimer, authManagers, dockerProxyServer, databaseManager,
     mergeWatchManager, sessionInbox, quotaContinuationManager, autoPushScheduler, agentMergeExecutor,
-    cleanupContainer, version, agentRegistry, providerAccountManager, scheduleRunner,
+    cleanupContainer, version, agentRegistry, providerAccountManager, scheduleRunner, issueCommentWatcher,
     idleCompaction,
   } = rt;
 
   // docs/324-scheduled-sessions — a pass now, which also finishes what a restart cut off,
   // then every 30 seconds. Tests drive their passes themselves.
   scheduleRunner.start({ interval: !isTestMode });
+  // docs/350-issue-event-triggers
+  if (!isTestMode) issueCommentWatcher.start();
 
   // Held for the process: the first dictation after a quiet period must not pay
   // a container start (docs/299 req 8). Creation is off the boot critical path.
@@ -422,6 +424,7 @@ export async function startStartupMonitors(
     // Stop timers before shutdown closes the database they query.
     agentMergeExecutor.stop();
     scheduleRunner.stop();
+    issueCommentWatcher.stop();
     if (memoryStatsInterval) clearInterval(memoryStatsInterval);
     if (idleEnforcementInterval) clearInterval(idleEnforcementInterval);
     if (diskEscalationInterval) clearInterval(diskEscalationInterval);

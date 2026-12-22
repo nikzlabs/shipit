@@ -132,7 +132,7 @@ export function Settings({
           </TabsContent>
 
           <TabsContent value="integrations">
-            <SettingsIntegrations />
+            <SettingsIntegrations onOpenSession={onOpenSession} />
           </TabsContent>
 
           <TabsContent value="git">

@@ -10,7 +10,7 @@ From the user's feature request nikzlabs/shipit#3458. The problem: "Agents ask
 questions as issues and carry on with their recommendation. A person answers
 later in the tracker, often away from ShipIt. Nothing happens then, until an
 agent happens to look." Requirements 1 to 8 come from that request, narrowed to
-the first version by the user's answers of 2026-12-22; 9 to 21 come from those
+the first version by the user's answers of 2026-12-22; 9 to 28 come from those
 answers (see "Resolved questions").
 
 1. The user can set up a rule for a repository that makes ShipIt react by itself
@@ -52,6 +52,20 @@ answers (see "Resolved questions").
 20. The user sets up and changes a rule by asking the agent.
 21. Settings lists the rules, with pause, delete and what each rule last did.
 
+22. A session that the user starts from an issue is assigned to that issue.
+23. An agent can assign its own session to an issue. The user sees this in the
+    chat and can undo it there.
+24. When an issue already has an assigned session, the assignment moves only on
+    the user's word: the user starts a session from the issue, or tells an agent
+    to take it over. Otherwise the agent is refused and told which session has
+    the issue.
+25. An agent can release its own session from an issue.
+26. Archiving a session releases its issues. A merged pull request does not.
+27. The Issues tab shows the session assigned to an issue, and the user can remove
+    the assignment there.
+28. ShipIt checks every 5 minutes unless the user sets another interval. The
+    setting takes 1 to 60 minutes and applies to all rules.
+
 ## Later versions
 
 From the same request, not in the first version: status and label changes as
@@ -60,19 +74,7 @@ prompt and the reference of the issue.
 
 ## Open questions
 
-- **1. How is a session assigned to an issue it was not started from?** The agent
-  assigns its own session and the user sees it; the agent proposes and the user
-  confirms; or only the user assigns.
-- **2. What happens when the issue already has a session?** It moves only on the
-  user's word; the latest assignment always wins; or the first session keeps it
-  until it is released.
-- **3. Are these smaller defaults right?**
-  - A session that the user starts from an issue is assigned to it.
-  - Archiving a session releases its issues. A merged pull request does not.
-  - The Issues tab shows the assigned session, and the user can remove the
-    assignment there.
-  - ShipIt checks every 5 minutes by default. The setting takes 1 to 60 minutes
-    and applies to all rules.
+- (none)
 
 ## Resolved questions
 
@@ -91,4 +93,13 @@ prompt and the reference of the issue.
   issue: "I want this to be more explicit for this integration, with at most 1
   session per issue. There could also be multiple issues per session, e.g. a
   coordinating session." Carried by reqs 10 to 12. Open questions 1 to 3 ask for
-  the details.
+  the details. The user answered them on the same day, below.
+- 2026-12-22: *How is a session assigned to an issue it was not started from?*
+  The user chose "Agent attaches, you see it", offered as a command the agent runs
+  for its own session, with a card with Undo in the chat. Carried by req 23.
+- 2026-12-22: *What happens when the issue already has an assigned session?* The
+  user chose "Moves on your word". Carried by req 24. The option said that a
+  coordinator "must release an issue before a session it started can take it";
+  req 25 carries that.
+- 2026-12-22: *Are the smaller assignment defaults right?* The user chose "Accept
+  all". Carried by reqs 22 and 26 to 28.

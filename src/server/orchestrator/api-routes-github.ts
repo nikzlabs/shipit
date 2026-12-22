@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import type { ApiDeps } from "./api-routes.js";
+import { noteAgentCommentUrl } from "./services/issue-sessions.js";
 import { resolveSessionDir } from "./api-routes.js";
 
 import {
@@ -817,11 +818,13 @@ export async function registerGitHubRoutes(
         if (gitBrokerDenied(session, reply)) return;
         const { gitDir, remoteUrl } = resolvePrTarget(session ?? { remoteUrl: "" }, dir, request.body ?? {});
         const git = createGitManager(gitDir);
-        return await commentOnPullRequest(git, deps.githubAuthManager, request.body?.body ?? "", {
+        const posted = await commentOnPullRequest(git, deps.githubAuthManager, request.body?.body ?? "", {
           number: num,
           remoteUrl,
           agentPrefix: deps.credentialStore.getAgentCommentPrefix(),
         });
+        noteAgentCommentUrl(deps.issueTriggers, posted.commentUrl);
+        return posted;
       } catch (err) {
         if (err instanceof ServiceError) {
           reply.code(err.statusCode).send({ error: err.message });

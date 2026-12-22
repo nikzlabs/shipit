@@ -73,6 +73,13 @@ import { ScheduleNotesRequestStore } from "./schedule-notes-request-store.js";
 import { SessionInboxStore } from "./session-inbox-store.js";
 import { SessionInbox } from "./services/session-inbox.js";
 import { ScheduleProposalStore } from "./schedule-proposal-store.js";
+import { IssueCommentWatcher } from "./issue-comment-watcher.js";
+import { IssueRuleProposalStore } from "./issue-rule-proposal-store.js";
+import { IssueRuleStore } from "./issue-rule-store.js";
+import { IssueSessionStore } from "./issue-session-store.js";
+import { listIssueRules } from "./services/issue-rules.js";
+import type { IssueTriggers } from "./services/issue-sessions.js";
+import { buildTrackerRegistry } from "./trackers/index.js";
 import type { TurnEnd } from "./turn-settlement.js";
 import { createClaimSessionService } from "./services/claim-session.js";
 import {
@@ -693,6 +700,17 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
   // Its rows reference `sessions`, so it uses the session manager's database.
   const sessionInboxStore = new SessionInboxStore(sessionManager.database);
   const sessionInboxRef: { ref: SessionInbox | null } = { ref: null };
+  // The links reference `sessions`, and a hand-over writes the inbox and the rule in one transaction.
+  const issueTriggers: IssueTriggers = {
+    links: new IssueSessionStore(sessionManager.database),
+    rules: new IssueRuleStore(sessionManager.database),
+    proposals: new IssueRuleProposalStore(sessionManager.database),
+  };
+  const hasRepo = (repoUrl: string): boolean => repoStore.get(repoUrl) !== undefined;
+  sessionManager.setArchiveListener((sessionId) => issueTriggers.links.releaseSession(sessionId));
+  issueTriggers.links.setChangeListener(() => sseBroadcast("issue_sessions", { links: issueTriggers.links.list() }));
+  issueTriggers.rules.setChangeListener(() =>
+    sseBroadcast("issue_rules", { rules: listIssueRules({ rules: issueTriggers.rules, hasRepo }) }));
 
   const quotaContinuationRef: { ref: QuotaContinuationManager | null } = { ref: null };
   const restoreWorkspace = (sessionId: string) =>
@@ -768,6 +786,7 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
     settingsProposals,
     scheduleProposals,
     scheduleNotesRequests,
+    issueTriggers,
     sessionInboxStore,
     getSessionInbox: () => sessionInboxRef.ref ?? undefined,
     scheduledRuns: { store: scheduleStore, notes: scheduleNotes },
@@ -876,6 +895,17 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
     probeLiveWork: (sessionId) => workerHasLiveWork(containerManager, sessionId),
   });
   sessionInboxRef.ref = sessionInbox;
+  const issueCommentWatcher = new IssueCommentWatcher({
+    rules: issueTriggers.rules,
+    links: issueTriggers.links,
+    inbox: sessionInbox,
+    getSession: (sessionId) => sessionManager.get(sessionId),
+    hasRepo,
+    trackerFor: (id) =>
+      buildTrackerRegistry(credentialStore, deps.trackerFetchImpl, { token: githubAuthManager.getToken(), repo: null }).getRecorded(id),
+    checkMinutes: () => credentialStore.getIssueCheckMinutes(),
+    agentPrefix: () => credentialStore.getAgentCommentPrefix(),
+  });
   agentMergeClaims.setAgentInbox(sessionInbox);
 
   const mergeWatchManager = new MergeWatchManager({
@@ -908,6 +938,7 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
     drainQueueForSession,
     autoPushScheduler,
     agentMergeClaims,
+    issueTriggers,
     ...(agentFactory ? { agentFactory } : {}),
   });
   prStatusPollerRef.ref = prStatusPoller;
@@ -1365,6 +1396,8 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
     scheduleProposals,
     scheduleNotes,
     scheduleNotesRequests,
+    issueTriggers,
+    issueCommentWatcher,
   };
 }
 
