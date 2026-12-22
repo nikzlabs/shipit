@@ -685,6 +685,115 @@ describe("generateSessionName", () => {
     expect(result.name).toEqual({ slug: "bare", title: "Bare" });
   });
 
+  describe("the reason for a failed run", () => {
+    const mockFailure = (error: Partial<Error & { killed: boolean; code: number | string | null }>, stdout: string, stderr: string): string[] => {
+      const seenArgs: string[] = [];
+      vi.doMock("node:child_process", () => ({
+        execFile: (
+          _file: string,
+          args: string[],
+          _opts: unknown,
+          cb: (err: Error | null, stdout: string, stderr: string) => void,
+        ) => {
+          seenArgs.push(...args);
+          setImmediate(() => cb(Object.assign(new Error("Command failed: the whole prompt"), error), stdout, stderr));
+          return { on: () => {}, stdin: { end: () => {} } } as unknown;
+        },
+      }));
+      vi.doMock("./agents/codex/home-init.js", () => ({ ensureCodexHomeInitialized: () => Promise.resolve() }));
+      return seenArgs;
+    };
+
+    afterEach(() => {
+      vi.doUnmock("./agents/codex/home-init.js");
+    });
+
+    it.each([
+      ["codex", '{"type":"turn.started"}\n{"type":"turn.failed","error":{"message":"You’ve hit your usage limit."}}', "You’ve hit your usage limit."],
+      ["claude", '{"type":"result","is_error":true,"result":"Not logged in · Please run /login"}', "Not logged in · Please run /login"],
+      ["opencode", '{"type":"error","error":{"name":"APIError","data":{"message":"Bad key"}}}', "Bad key"],
+      ["opencode2", '{"type":"error","error":{"type":"provider.auth","message":"Bad key","status":401}}', "Bad key"],
+    ] as const)("%s: is read from stdout before stderr", async (harnessId, stdout, reason) => {
+      mockFailure({ code: 1 }, stdout, "WARNING: unrelated advice");
+      const mod = await import("./session-namer.js");
+      expect((await mod.generateSessionName("hi", { harnessId })).failure).toBe(reason);
+    });
+
+    it.each(["codex", "claude"] as const)("%s: falls back to stderr when stdout carries no reason", async (harnessId) => {
+      mockFailure({ code: 1 }, "", "error loading config.toml");
+      const mod = await import("./session-namer.js");
+      expect((await mod.generateSessionName("hi", { harnessId })).failure).toBe("error loading config.toml");
+    });
+
+    it("says the run timed out instead of quoting what the CLI printed before the kill", async () => {
+      mockFailure({ killed: true, code: null }, '{"type":"turn.started"}', "WARNING: unrelated advice");
+      const mod = await import("./session-namer.js");
+      expect((await mod.generateSessionName("hi", { harnessId: "codex" })).failure).toBe("codex timed out after 15s.");
+    });
+
+    it("codex: reports a failed turn even after an assistant message", async () => {
+      mockFailure({ code: 1 }, [
+        '{"type":"item.completed","item":{"type":"agent_message","text":"Looking"}}',
+        '{"type":"turn.failed","error":{"message":"usage limit"}}',
+      ].join("\n"), "WARNING: unrelated advice");
+      const mod = await import("./session-namer.js");
+      expect((await mod.generateSessionName("hi", { harnessId: "codex" })).failure).toBe("usage limit");
+    });
+
+    it("reports a buffer overflow and not an item from the partial output", async () => {
+      mockFailure(
+        { killed: true, code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER", message: "stdout maxBuffer length exceeded" },
+        '{"type":"item.completed","item":{"type":"error","message":"config warning"}}',
+        "",
+      );
+      const mod = await import("./session-namer.js");
+      expect((await mod.generateSessionName("hi", { harnessId: "codex" })).failure).toBe("stdout maxBuffer length exceeded");
+    });
+
+    it("removes a credential that the provider echoes back", async () => {
+      const apiKey = `sk-ant-api03-${"a".repeat(40)}`;
+      mockFailure({ code: 1 }, JSON.stringify({ type: "result", is_error: true, result: `Refused ${apiKey} and plain-secret` }), "");
+      const mod = await import("./session-namer.js");
+      const { failure } = await mod.generateSessionName("hi", { harnessId: "claude", credentialSecret: "plain-secret" });
+      expect(failure).toContain("Refused");
+      expect(failure).not.toContain(apiKey);
+      expect(failure).not.toContain("plain-secret");
+    });
+
+    it("codex: prefers stderr to a warning item when the turn never reported a failure", async () => {
+      mockFailure({ code: 1 }, '{"type":"item.completed","item":{"type":"error","message":"Model metadata not found."}}', "Service unavailable");
+      const mod = await import("./session-namer.js");
+      expect((await mod.generateSessionName("hi", { harnessId: "codex" })).failure).toBe("Service unavailable");
+    });
+
+    it("removes a credential from stderr before it shortens the text", async () => {
+      const secretPart = "a".repeat(40);
+      mockFailure({ code: 1 }, "", `Refused sk-ant-api03-${secretPart} ${"x".repeat(155)}`);
+      const mod = await import("./session-namer.js");
+      const { failure } = await mod.generateSessionName("hi", { harnessId: "claude" });
+      expect(failure).toContain("xxx");
+      expect(failure).not.toContain("aaa");
+    });
+
+    it("survives an OpenCode error whose message is not text", async () => {
+      mockFailure({ code: 1 }, '{"type":"error","error":{"message":{"detail":"unavailable"}}}', "stderr reason");
+      const mod = await import("./session-namer.js");
+      expect((await mod.generateSessionName("hi", { harnessId: "opencode" })).failure).toBe("stderr reason");
+    });
+
+    it("starts Codex without the account's connectors, plugins or approval prompts", async () => {
+      const args = mockFailure({ code: 1 }, "", "x");
+      const mod = await import("./session-namer.js");
+      await mod.generateSessionName("hi", { harnessId: "codex" });
+      expect(args.slice(4, 12)).toEqual([
+        "--sandbox", "read-only",
+        "-c", "features.apps=false",
+        "-c", "features.plugins=false",
+        "-c", 'approval_policy="never"',
+      ]);
+    });
+  });
+
   // Fixtures follow codex-cli 0.146.0 output captured with a local Responses recorder.
   describe("codex exec --json telemetry", () => {
     const mockCodex = (stdout: string): void => {
@@ -750,6 +859,20 @@ describe("generateSessionName", () => {
       expect(result.failure).toBe("stream disconnected");
       expect(result.usage?.inputTokens).toBeUndefined();
       expect(result.usage?.costUsd).toBeUndefined();
+    });
+
+    it("reports a failed turn without its credential when the run exits cleanly", async () => {
+      const apiKey = `sk-proj-${"a".repeat(40)}`;
+      mockCodex([
+        '{"type":"item.completed","item":{"type":"agent_message","text":"Looking"}}',
+        JSON.stringify({ type: "turn.failed", error: { message: `Refused ${apiKey}` } }),
+      ].join("\n"));
+
+      const mod = await import("./session-namer.js");
+      const { failure } = await mod.generateSessionName("hi", { harnessId: "codex" });
+
+      expect(failure).toContain("Refused");
+      expect(failure).not.toContain(apiKey);
     });
 
     it("names normally when a non-fatal error item precedes a completed turn", async () => {

@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
+import { CODEX_ONE_SHOT_ARGS } from "../agents/codex/one-shot-args.js";
 import { redactStage1, redactCredentials, redact, makeCliRunner, REDACTION_PLACEHOLDER } from "./redaction.js";
 
 const execFileMock = vi.hoisted(() => vi.fn());
@@ -603,6 +604,7 @@ describe("makeCliRunner (planning#698)", () => {
     expect(file).toBe(agentId);
     expect(args).toContain(flag);
     expect(args).toContain("prompt");
+    if (agentId === "codex") expect(args).toEqual(["exec", ...CODEX_ONE_SHOT_ARGS, "prompt"]);
   });
 });
 

@@ -16,6 +16,7 @@ import {
 } from "../shared/spawn-routing.js";
 import { disjointCodexTokens } from "../shared/codex-token-usage.js";
 import { ensureCodexHomeInitialized } from "./agents/codex/home-init.js";
+import { CODEX_ONE_SHOT_ARGS } from "./agents/codex/one-shot-args.js";
 import { opencode2ModelArg, opencodeModelArg, opencodeProviderConfig, isOpenCodeAccountRouting, opencodeAccountConfig, prepareOpenCodeAccountEnv } from "../shared/opencode-spawn-shaping.js";
 import { openCode2CredentialImport, readOpenCodeAccount } from "../shared/opencode-account.js";
 import { parseOpencodeLine, OpencodeTurnAccumulator } from "../shared/opencode-stream.js";
@@ -26,6 +27,7 @@ import {
   makeAntigravitySpawnHome,
   syncAntigravityModelProvider,
 } from "../shared/antigravity-home.js";
+import { REDACTION_PLACEHOLDER, redactCredentials } from "../shared/credential-redaction.js";
 import { fillPromptTokens, loadPrompt } from "./load-prompt.js";
 
 /** Naming is one short sentence; the cheapest level every offered model accepts. */
@@ -114,6 +116,13 @@ export async function generateSessionName(
   userMessage: string,
   target: SessionNamingTarget,
 ): Promise<SessionNameResult> {
+  const result = await runNaming(userMessage, target);
+  return result.failure === undefined
+    ? result
+    : { ...result, failure: withoutCredentials(result.failure, target.credentialSecret) };
+}
+
+async function runNaming(userMessage: string, target: SessionNamingTarget): Promise<SessionNameResult> {
   const { harnessId } = target;
   // An OpenCode install's Claude-account naming runs `claude`, which it carries for the login.
   if (!isHarnessCliPresent(harnessId)) {
@@ -129,7 +138,7 @@ export async function generateSessionName(
     }
 
     const name = parseSessionName(run.text);
-    return name ? { name, ...usage } : { name: null, ...usage, failure: NO_USABLE_TITLE };
+    return name ? { name, ...usage } : { name: null, ...usage, failure: run.failure ?? NO_USABLE_TITLE };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.warn("[session-namer] Error:", message);
@@ -150,9 +159,10 @@ async function callAgentCli(prompt: string, target: SessionNamingTarget): Promis
       // JSON output includes usage and cost.
       const args = ["-p", prompt, "--output-format", "json", "--no-session-persistence"];
       if (model) args.push("--model", claudeCliModelId(model));
+      const opts: CliOptions = { failureFrom: claudeFailure };
       const raw = target.inCredentialCopy
-        ? await target.inCredentialCopy((home) => callCli("claude", args, { ...target, credentialRoot: home }))
-        : await callCli("claude", args, target);
+        ? await target.inCredentialCopy((home) => callCli("claude", args, { ...target, credentialRoot: home }, undefined, opts))
+        : await callCli("claude", args, target, undefined, opts);
       if (raw.text === null) return raw;
       const parsed = parseClaudeJson(raw.text);
       if (!parsed.usage) return { ...raw, text: parsed.text };
@@ -162,12 +172,12 @@ async function callAgentCli(prompt: string, target: SessionNamingTarget): Promis
     case "codex": {
       // Serialize first-run initialization with turns using the same home.
       await ensureCodexHomeInitialized(path.join(namingHome(target), ".codex"));
-      // Naming runs from /tmp, outside a trusted repository. Without --ephemeral each run
-      // leaves a rollout in the account home, which every new session copies (planning#698).
-      const args = ["exec", "--json", "--skip-git-repo-check", "--ephemeral", ...codexProviderArgs(serviceRouting)];
+      const args = ["exec", "--json", ...CODEX_ONE_SHOT_ARGS, ...codexProviderArgs(serviceRouting)];
       if (model) args.push("--model", model);
       args.push(prompt);
-      const raw = await callCli("codex", args, target);
+      const raw = await callCli("codex", args, target, undefined, {
+        failureFrom: (stdout) => parseCodexJsonl(stdout).turnFailure,
+      });
       if (raw.text === null) return raw;
       const parsed = parseCodexJsonl(raw.text);
       const failure = parsed.failure ? { failure: parsed.failure } : {};
@@ -228,7 +238,7 @@ async function callAgentCli(prompt: string, target: SessionNamingTarget): Promis
           extraEnv.XDG_CONFIG_HOME = path.join(dataHome, "config");
           extraEnv.XDG_CACHE_HOME = path.join(dataHome, "cache");
         }
-        const raw = await callCli("opencode", args, isolatedTarget, extraEnv);
+        const raw = await callCli("opencode", args, isolatedTarget, extraEnv, { failureFrom: opencodeFailure });
         if (raw.text === null) return raw;
         const parsed = parseOpencodeJsonl(raw.text);
         if (!parsed.usage) return { ...raw, text: parsed.text };
@@ -287,7 +297,7 @@ async function callAgentCli(prompt: string, target: SessionNamingTarget): Promis
             if (imported.text === null) return { text: null, failure: "ChatGPT credentials could not be delivered to OpenCode 2." };
           }
         }
-        const raw = await callCli("opencode2", args, account ? isolated : target, extraEnv, { killTree: true });
+        const raw = await callCli("opencode2", args, account ? isolated : target, extraEnv, { killTree: true, failureFrom: opencodeFailure });
         if (raw.text === null) return raw;
         const parsed = parseOpencodeJsonl(raw.text);
         if (!parsed.usage) return { ...raw, text: parsed.text };
@@ -425,12 +435,17 @@ function parseGrokJson(stdout: string): { text: string | null; usage?: SessionNa
   return hasTelemetry ? { text, usage } : { text };
 }
 
-function parseOpencodeJsonl(stdout: string): { text: string | null; usage?: SessionNameUsage } {
+function accumulateOpencode(stdout: string): OpencodeTurnAccumulator {
   const acc = new OpencodeTurnAccumulator();
   for (const line of stdout.split("\n")) {
     const event = parseOpencodeLine(line);
     if (event) acc.observe(event);
   }
+  return acc;
+}
+
+function parseOpencodeJsonl(stdout: string): { text: string | null; usage?: SessionNameUsage } {
+  const acc = accumulateOpencode(stdout);
   const text = acc.finalText.length > 0 ? acc.finalText : null;
   if (!acc.sawStepFinish) return { text };
   return {
@@ -444,6 +459,11 @@ function parseOpencodeJsonl(stdout: string): { text: string | null; usage?: Sess
       cacheCreateTokens: acc.cacheWrite,
     },
   };
+}
+
+function opencodeFailure(stdout: string): string | undefined {
+  const reason: unknown = accumulateOpencode(stdout).errorMessage;
+  return typeof reason === "string" ? reason : undefined;
 }
 
 function parseClaudeJson(stdout: string): { text: string | null; usage?: SessionNameUsage } {
@@ -486,16 +506,24 @@ function parseClaudeJson(stdout: string): { text: string | null; usage?: Session
   }
 }
 
+function claudeFailure(stdout: string): string | undefined {
+  const { text } = parseClaudeJson(stdout);
+  return text && text !== stdout ? text : undefined;
+}
+
 // Codex input includes cached tokens, and output includes reasoning tokens.
 // Error items can precede a successful answer; only report them when no answer arrives.
 export function parseCodexJsonl(stdout: string): {
   text: string | null;
   usage?: SessionNameUsage;
   failure?: string;
+  /** Unlike `failure`, never a warning that Codex reported as an error item. */
+  turnFailure?: string;
 } {
   const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
   let text: string | null = null;
   let errorMessage: string | undefined;
+  let turnFailure: string | undefined;
   let usage: SessionNameUsage | undefined;
 
   for (const line of stdout.split("\n")) {
@@ -536,16 +564,18 @@ export function parseCodexJsonl(stdout: string): {
     }
     if (event.type === "turn.failed") {
       const err = event.error as { message?: unknown } | undefined;
-      if (typeof err?.message === "string") errorMessage = err.message;
+      if (typeof err?.message === "string") turnFailure = err.message;
     }
   }
 
+  const failure = turnFailure ?? (text === null ? errorMessage : undefined);
   // Preserve titles in plain or mixed output when no failure was reported.
-  if (text === null && !errorMessage) return { text: stdout, ...(usage ? { usage } : {}) };
+  if (text === null && !failure) return { text: stdout, ...(usage ? { usage } : {}) };
   return {
     text,
     ...(usage ? { usage } : {}),
-    ...(text === null && errorMessage ? { failure: errorMessage } : {}),
+    ...(failure ? { failure } : {}),
+    ...(turnFailure ? { turnFailure } : {}),
   };
 }
 
@@ -560,9 +590,15 @@ interface CliOptions {
   quiet?: boolean;
   /** The CLI starts a child server; a timeout must stop the whole tree (docs/289). */
   killTree?: boolean;
+  failureFrom?: (stdout: string) => string | undefined;
 }
 
 const CLI_TIMEOUT_MS = 15_000;
+
+/** The reason is stored in the transcript, and a provider can echo the key it refused. */
+function withoutCredentials(reason: string, secret: string | undefined): string {
+  return redactCredentials(secret ? reason.replaceAll(secret, REDACTION_PLACEHOLDER) : reason).text;
+}
 
 function callCli(
   binary: string,
@@ -572,6 +608,7 @@ function callCli(
   opts: CliOptions = {},
 ): Promise<CliRun> {
   const { harnessId, serviceRouting, credentialSecret, credentialRoot } = target;
+  const timedOut = `${binary} timed out after ${String(CLI_TIMEOUT_MS / 1000)}s.`;
   return new Promise((resolve) => {
     let settled = false;
     const startedAt = Date.now();
@@ -622,13 +659,21 @@ function callCli(
               finish({ text: null, failure: `${binary} ${args.slice(0, 2).join(" ")} failed.` });
               return;
             }
-            const stderrTail = typeof stderr === "string" ? stderr.slice(-200).trim() : "";
+            const stderrTail = typeof stderr === "string"
+              ? withoutCredentials(stderr, credentialSecret).slice(-200).trim()
+              : "";
+            const failureReason = (): string => {
+              // Node's own errors, such as a buffer overflow, carry a string code; stdout is then partial.
+              if (typeof error.code === "string") return error.message;
+              if (error.killed) return timedOut;
+              return opts.failureFrom?.(typeof stdout === "string" ? stdout : "") || stderrTail || error.message;
+            };
             console.warn(
               `[session-namer] ${harnessId} CLI failed:`,
               error.message,
               stderrTail ? `stderr=${stderrTail}` : "",
             );
-            finish({ text: null, failure: stderrTail || error.message });
+            finish({ text: null, failure: failureReason() });
             return;
           }
           finish({
@@ -643,7 +688,7 @@ function callCli(
       if (opts.killTree) {
         treeTimer = setTimeout(() => {
           killProcessTree(child, "SIGTERM", { label: `${harnessId}-naming` });
-          finish({ text: null, failure: `${binary} timed out after ${String(CLI_TIMEOUT_MS / 1000)}s.` });
+          finish({ text: null, failure: timedOut });
         }, CLI_TIMEOUT_MS);
       }
 
