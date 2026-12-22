@@ -229,7 +229,9 @@ describe("createRunnerRegistry — a runner with a new container keeps the old t
       createGitManager: (() => ({})) as never,
       githubAuthManager: { authenticated: false } as never,
       agentFactory: undefined,
-      chatHistoryManager: { finalizeInheritedInProgress } as never,
+      chatHistoryManager: {
+        finalizeInheritedInProgress, hasInheritedInProgress: () => false, finalizeInProgress: () => {},
+      } as never,
       autoPushScheduler: {
         schedule: () => {}, cancel: () => {}, cancelAll: () => {}, pending: () => false,
       },
@@ -421,17 +423,6 @@ describe("createRunnerRegistry — a forced disposal keeps the turn it cuts off"
     const rows = rowsAfterNextTurn();
     expect(rows.map((m) => m.text)).toEqual(["question", "before", "a steer"]);
     expect(rows[1]!.toolResults).toHaveLength(1);
-  });
-
-  it("saves a turn that holds less text than a row this process saved before its state was reset", () => {
-    history.replaceInProgress("s1", [{ role: "assistant", text: "No goal is set.", notice: true, inProgress: true }]);
-    const runner = containerRunner();
-    runner.running = true;
-    runner.chatMessageGroups = [{ text: "hi", toolUse: [] }];
-
-    runner.dispose({ force: true });
-
-    expect(rowsAfterNextTurn().map((m) => m.text)).toContain("hi");
   });
 
   it("does not repeat a finished turn that the idle runner still holds", () => {

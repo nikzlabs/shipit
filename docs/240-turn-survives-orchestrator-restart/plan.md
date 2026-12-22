@@ -192,9 +192,9 @@ are still skipped.
 The same loss without a restart: a forced `dispose()` (archive, container restart)
 ends a turn whose rows *this* process wrote, so none of the points above touch them.
 The container runner emits `disposing` before it drops the turn, and
-`runner-registry-factory.ts` saves and finalizes the rows (`finalizeCutOffTurnRows`,
-which leaves rows that only an earlier process wrote as they are: an adopted turn
-may not have replayed them yet).
+`runner-registry-factory.ts` saves and finalizes the rows (`finalizeCutOffTurnRows`).
+Rows that only an earlier process wrote are finalized as they are: an adopted turn
+may not have replayed them yet, so what it received since its adoption is not saved.
 `preserveAgent`, which orchestrator shutdown passes, sends no such event: the rows
 stay in progress for the next process to adopt. A local agent needs none of this: its
 exit still arrives after the kill and saves the turn.

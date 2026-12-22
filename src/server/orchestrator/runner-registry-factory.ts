@@ -303,7 +303,13 @@ export function createRunnerRegistry(
       });
       runner.on("disposing", () => {
         try {
-          finalizeCutOffTurnRows(chatHistoryManager, runner, runner.sessionId);
+          if (chatHistoryManager.hasInheritedInProgress(runner.sessionId)) {
+            // The runner may have replayed only a part of the turn that an earlier process saved.
+            chatHistoryManager.finalizeInProgress(runner.sessionId);
+            markTurnRowsFinalized(runner);
+          } else {
+            finalizeCutOffTurnRows(chatHistoryManager, runner, runner.sessionId);
+          }
           denyAbandonedPermissionCards(runner, runner.sessionId, { chatHistoryManager, sseBroadcast });
         } catch (err) {
           console.error(`[runner] keeping ${runner.sessionId}'s cut-off turn failed:`, err);

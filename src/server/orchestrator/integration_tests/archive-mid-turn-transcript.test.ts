@@ -258,7 +258,8 @@ describe("Integration: a session archived mid-turn keeps that turn's transcript"
   it("keeps it when recovering a rewind archives the fork", async () => {
     const parentId = await createSession("Forked");
     chatHistoryManager.append(parentId, { role: "user", text: "keep" });
-    chatHistoryManager.append(parentId, { role: "assistant", text: "kept response" });
+    // Saved by a turn that still runs in the parent.
+    chatHistoryManager.append(parentId, { role: "assistant", text: "kept response", inProgress: true });
     const client = await connect(parentId);
     await client.receiveType("preview_status");
     client.send({ type: "rewind_at_gap", gapPosition: 2, action: "fork", sessionName: "Undo fork" });
@@ -272,6 +273,6 @@ describe("Integration: a session archived mid-turn keeps that turn's transcript"
     expect(sessionManager.get(forkId)?.archived).toBe(true);
 
     chatHistoryManager.replaceInProgress(forkId, []);
-    expect(texts(forkId).slice(-3)).toEqual(["first question", "SAVED_TEXT", "LATEST_TEXT"]);
+    expect(texts(forkId)).toEqual(["keep", "kept response", "first question", "SAVED_TEXT", "LATEST_TEXT"]);
   }, 40_000);
 });
