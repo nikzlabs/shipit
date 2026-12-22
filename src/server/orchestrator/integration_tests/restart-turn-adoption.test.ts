@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { EventEmitter } from "node:events";
 import { SessionWorker } from "../../session/session-worker.js";
 import { ContainerSessionRunner, PLACEHOLDER_WORKER_URL } from "../container-session-runner.js";
@@ -380,12 +380,14 @@ describe("Integration: adopting a turn that outlived the orchestrator (docs/240)
     const runner = makeRunner();
     await runner.resumeInFlightTurn();
     await waitFor(() => runner.accumulatedText.includes("LAST_REPLAYED"), 3000, "replay");
+    lastAgent.emit("event", { type: "agent_compacted", trigger: "auto", preTokens: 900, postTokens: 100 });
     toolCall("t2", "AFTER_REPLAY");
     await waitFor(() => rowTexts().includes("AFTER_REPLAY"), 3000, "row after the replay");
 
     const rows = chatHistoryManager.load(SESSION_ID);
     expect(rows.filter((m) => m.permissionPrompt?.requestId === requestId)).toHaveLength(1);
-    expect(rows.filter((m) => m.compaction).map((m) => m.compaction!.id)).toEqual(["compaction-saved"]);
+    const compactions = rows.filter((m) => m.compaction).map((m) => m.compaction!.id);
+    expect(compactions).toEqual(["compaction-saved", expect.not.stringContaining("saved")]);
   });
 
   it("runs the post-turn commit + push flow off the replayed agent_result", async () => {
@@ -543,6 +545,23 @@ describe("Integration: adopting a turn that outlived the orchestrator (docs/240)
     const history = chatHistoryManager.load(SESSION_ID);
     expect(history.map((m) => m.text ?? "").join("\n").split("MIDTURN_TEXT")).toHaveLength(2);
     expect(history.some((m) => m.inProgress)).toBe(false);
+  });
+
+  it("starts no agent when the runner is disposed during the install wait", async () => {
+    const runner = makeRunner();
+    let installed = (): void => {};
+    const waiting = new Promise<void>((resolve) => {
+      vi.spyOn(runner as unknown as { _waitForInstallBeforeAgent(): Promise<void> }, "_waitForInstallBeforeAgent")
+        .mockImplementation(() => { resolve(); return new Promise<void>((r) => { installed = r; }); });
+    });
+    runner.dispatch(testDispatch({ text: "do work" }));
+    await waiting;
+    runner.dispose({ force: true });
+
+    installed();
+    await new Promise((r) => setTimeout(r, 200));
+
+    expect(allAgents).toHaveLength(0);
   });
 
   it("does not adopt a turn a live runner already owns (no double-wiring)", async () => {

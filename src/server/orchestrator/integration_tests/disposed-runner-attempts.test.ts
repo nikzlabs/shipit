@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import { SessionRunner } from "../session-runner.js";
 import type { SystemTurnDeps } from "../session-runner.js";
 import { ChatHistoryManager } from "../chat-history.js";
-import { finalizeTurnRows, markTurnRowsFinalized } from "../chat-card-persistence.js";
+import { closeTurnRows, finalizeTurnRows } from "../chat-card-persistence.js";
 import { SessionManager } from "../sessions.js";
 import { UsageManager } from "../usage.js";
 import type { DatabaseManager } from "../../shared/database.js";
@@ -78,7 +78,7 @@ describe("a disposed runner starts no further attempt of its turn", () => {
   const saveNewTurn = () => {
     // As the registry does before it creates the replacement.
     finalizeTurnRows(history, runner, "s1", { skipEmpty: true });
-    markTurnRowsFinalized(runner);
+    closeTurnRows(runner);
     history.replaceInProgress("s1", [{ role: "assistant", text: "NEW_TURN", inProgress: true }]);
   };
   const expectNewTurnUntouched = () => {
@@ -140,6 +140,35 @@ describe("a disposed runner starts no further attempt of its turn", () => {
     expect(outcomes).toHaveLength(1);
   });
 
+  it("when the disposal comes before the turn is prepared", async () => {
+    let ready = (): void => {};
+    deps.preTurnReset = () => new Promise((resolve) => { ready = () => resolve({ agentPrefix: "" }); });
+    runner.setSystemTurnDeps(deps);
+    runner.dispatch(testDispatch({ text: "do work", onTurnComplete: (o) => outcomes.push(o) }));
+    await settle();
+    runner.dispose({ force: true });
+    saveNewTurn();
+
+    ready();
+    await settle();
+
+    for (const agent of agents) expect(agent.run).not.toHaveBeenCalled();
+    expectNewTurnUntouched();
+    expect(outcomes).toHaveLength(1);
+  });
+
+  it("when the killed agent exits without having done anything", async () => {
+    const agent = await startTurn();
+    runner.dispose({ force: true });
+    saveNewTurn();
+
+    agent.emit("done", 143);
+    await settle();
+
+    expect(agents).toHaveLength(1);
+    expectNewTurnUntouched();
+  });
+
   it("when the CLI wakes by itself before it dies", async () => {
     const agent = await startTurn();
     agent.emit("event", { type: "agent_assistant", content: [{ type: "text", text: "FIRST" }] });
@@ -162,6 +191,7 @@ describe("a disposed runner starts no further attempt of its turn", () => {
     runner.steeredMessages = [{ text: "UNREAD", assembledPrompt: "UNREAD", afterGroupIndex: 0 } as never];
     runner.dispose({ force: true });
 
+    agent.emit("event", { type: "agent_steer_rejected", text: "UNREAD" });
     agent.emit("done", 143);
     await settle();
 

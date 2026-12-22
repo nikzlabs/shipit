@@ -288,8 +288,7 @@ describe("handleContainerExited (container_exited breadcrumb)", () => {
       setRunning(true);
       handleContainerExited("sess-oom2", 137, undefined, registry, undefined, manager);
 
-      expect(calls.replaceInProgress).toHaveLength(1);
-      expect(calls.replaceInProgress[0]?.messages).toEqual([]);
+      expect(calls.replaceInProgress).toEqual([]);
       expect(calls.finalizeInProgress).toEqual(["sess-oom2"]);
       expect(calls.append).toHaveLength(1);
     });

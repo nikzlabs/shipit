@@ -544,6 +544,7 @@ async function runDispatchedTurnInner(
       drainNext,
       emit: (m) => runner.emitMessage(m),
       onNoResultExit: async (code, stderrDetail) => {
+        if (runner.disposed) return false;
         // Retrying partial work repeats side effects and clears the transcript before finalization.
         const producedPartialWork =
           buildTurnMessages(

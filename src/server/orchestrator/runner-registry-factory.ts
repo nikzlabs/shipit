@@ -44,7 +44,7 @@ import {
   type ComposeHelperConfig,
   type ServiceSetupDeps,
 } from "./service-manager-setup.js";
-import { emitNoticeInTurn, finalizeCutOffTurnRows, finalizeTurnRows, markTurnRowsFinalized, turnRowsFinalized } from "./chat-card-persistence.js";
+import { closeTurnRows, emitNoticeInTurn, finalizeCutOffTurnRows, finalizeTurnRows, markTurnRowsFinalized } from "./chat-card-persistence.js";
 import { clearActivationState } from "./services/plugin-activation.js";
 import { buildAgentRunParams } from "./session-agent-run-params.js";
 import { applyModelRetirement } from "./model-retirement.js";
@@ -224,8 +224,8 @@ export function createRunnerRegistry(
     scheduledRuns,
   } = registryDeps;
 
-  // Disposed with a turn whose rows are not final yet: the agent's exit makes them final.
-  const cutOffRunners = new Map<string, SessionRunnerInterface>();
+  // The last one per session. Weak: a runner that nothing else holds has no save left to make.
+  const disposedRunners = new Map<string, WeakRef<SessionRunnerInterface>>();
 
   return new SessionRunnerRegistry({
     ...(effectiveRunnerFactory ? { runnerFactory: effectiveRunnerFactory } : {}),
@@ -292,36 +292,34 @@ export function createRunnerRegistry(
       // The worker reports no agent, so nothing can answer a request the lost one raised.
       // A throw here would stop verifyRunningState before it releases the queue.
       runner.on("turn_abandoned", () => {
-        if (runner.awaitingPermissionIds.size === 0) return;
         try {
-          denyAbandonedPermissionCards(runner, runner.sessionId, { chatHistoryManager, sseBroadcast });
           // Nothing else finalizes an abandoned turn, and the next turn's replaceInProgress
-          // would delete the denied card with the rest of its rows. Not a rebuild: the denial
-          // patched only the database row, so the runner's copy is still pending.
+          // would delete its rows. An adopted turn can hold none of the rows saved for it.
+          finalizeTurnRows(chatHistoryManager, runner, runner.sessionId, { skipEmpty: true });
           chatHistoryManager.finalizeInProgress(runner.sessionId);
           markTurnRowsFinalized(runner);
+          denyAbandonedPermissionCards(runner, runner.sessionId, { chatHistoryManager, sseBroadcast });
         } catch (err) {
-          console.error(`[permission] denying abandoned cards for ${runner.sessionId} failed:`, err);
+          console.error(`[runner] keeping ${runner.sessionId}'s abandoned turn failed:`, err);
         }
       });
       // A killed local agent can exit after its replacement's turn began, and its last save would
       // replace that turn's rows. So the old turn is closed here, before the new one can start.
-      const cutOff = cutOffRunners.get(runner.sessionId);
-      cutOffRunners.delete(runner.sessionId);
-      if (cutOff) {
+      const previous = disposedRunners.get(runner.sessionId)?.deref();
+      disposedRunners.delete(runner.sessionId);
+      if (previous) {
         try {
-          finalizeTurnRows(chatHistoryManager, cutOff, runner.sessionId, { skipEmpty: true });
-          markTurnRowsFinalized(cutOff);
+          finalizeTurnRows(chatHistoryManager, previous, runner.sessionId, { skipEmpty: true });
+          closeTurnRows(previous);
         } catch (err) {
           console.error(`[runner] closing ${runner.sessionId}'s cut-off turn failed:`, err);
         }
       }
-      runner.on("disposed", () => {
-        if (runner.turnEpoch > 0 && !turnRowsFinalized(runner)) cutOffRunners.set(runner.sessionId, runner);
-      });
+      runner.on("disposed", () => { disposedRunners.set(runner.sessionId, new WeakRef(runner)); });
       runner.on("disposing", () => {
         try {
           finalizeCutOffTurnRows(chatHistoryManager, runner, runner.sessionId);
+          closeTurnRows(runner);
           denyAbandonedPermissionCards(runner, runner.sessionId, { chatHistoryManager, sseBroadcast });
         } catch (err) {
           console.error(`[runner] keeping ${runner.sessionId}'s cut-off turn failed:`, err);

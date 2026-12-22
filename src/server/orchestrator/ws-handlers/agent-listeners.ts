@@ -335,7 +335,8 @@ export function wireAgentListeners(
 
     if (event.type === "agent_steer_rejected") {
       const turnSessionId = opts.capturedSessionId;
-      if (runner) {
+      // As in requeueUndeliveredSteers: a disposed runner keeps it as a row.
+      if (runner && !runner.disposed) {
         const pending = runner.steeredMessages;
         const rejectedText = event.text.trim();
         const droppedIdx = pending.findIndex((s) => !s.delivered && s.assembledPrompt?.trim() === rejectedText);

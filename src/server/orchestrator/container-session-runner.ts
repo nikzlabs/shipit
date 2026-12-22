@@ -800,6 +800,8 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
     void this.ensureWorkerResourcesStarted();
 
     await this._waitForInstallBeforeAgent();
+    // Disposal ends that wait too, and has already told the worker to kill its agent.
+    if (this._disposed) return;
 
     const body: WorkerAgentStartBody = {
       agentId,

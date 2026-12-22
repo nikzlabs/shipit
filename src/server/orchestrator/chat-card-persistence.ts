@@ -99,11 +99,16 @@ function isAgentRow(row: PersistedMessage): boolean {
 
 /**
  * Until an adopted turn's replay has caught up, its saved rows are the fuller copy: they stay, with
- * their cards as the runner has them now, and what came since follows them.
+ * their cards as the runner has them now, and what came since follows them. A replay that is past
+ * the last saved agent row is the fuller copy itself.
  */
 function turnMessages(runner: TurnRows, opts: { inProgress: boolean }): PersistedMessage[] {
   const { chatMessageGroups, steeredMessages, recordedCards, unreplayedRows } = runner;
-  if (!unreplayedRows) return buildTurnMessages(chatMessageGroups, steeredMessages, recordedCards, opts);
+  const replayed = chatMessageGroups.filter((group) => group.text || group.toolUse.length > 0).length;
+  const savedGroups = unreplayedRows?.filter((row) => row.role === "assistant" && isAgentRow(row)).length ?? 0;
+  if (!unreplayedRows || replayed > savedGroups) {
+    return buildTurnMessages(chatMessageGroups, steeredMessages, recordedCards, opts);
+  }
   let restored = 0;
   const saved = unreplayedRows.map((row) => {
     const card = row.role === "assistant" && !isAgentRow(row) ? recordedCards[restored++]?.message : undefined;
@@ -113,17 +118,29 @@ function turnMessages(runner: TurnRows, opts: { inProgress: boolean }): Persiste
   return [...saved, ...buildTurnMessages([], steeredMessages, recordedCards.slice(restored), opts)];
 }
 
-/** The worker replays events whose card an earlier process saved; the saved card stays the one. */
+const replayedCards = new WeakSet<PersistedMessage>();
+
+/**
+ * The worker replays events whose card an earlier process saved; the saved card stays the one.
+ * A saved card answers for one event, so an equal later one still gets its own.
+ */
 export function savedBeforeReplay(runner: Pick<TurnRows, "unreplayedRows">, matches: (m: PersistedMessage) => boolean): boolean {
-  return runner.unreplayedRows?.some(matches) ?? false;
+  const saved = runner.unreplayedRows?.find((row) => matches(row) && !replayedCards.has(row));
+  if (saved) replayedCards.add(saved);
+  return saved !== undefined;
 }
 
 export function turnRowsFinalized(runner: TurnRowsLatch): boolean {
-  return runner.finalizedTurnEpoch !== undefined && runner.finalizedTurnEpoch === (runner.turnEpoch ?? 0);
+  return runner.finalizedTurnEpoch !== undefined && runner.finalizedTurnEpoch >= (runner.turnEpoch ?? 0);
 }
 
 export function markTurnRowsFinalized(runner: TurnRowsLatch): void {
   runner.finalizedTurnEpoch = runner.turnEpoch ?? 0;
+}
+
+/** For a disposed runner: whatever still runs on it, no turn of it saves rows over those of its replacement. */
+export function closeTurnRows(runner: TurnRowsLatch): void {
+  runner.finalizedTurnEpoch = Number.POSITIVE_INFINITY;
 }
 
 /**
@@ -151,8 +168,9 @@ export function finalizeCutOffTurnRows(
   runner: TurnRows & { running: boolean },
   sessionId: string,
 ): void {
-  // Idle accumulators may duplicate a completed turn.
-  if (runner.running) persistTurnInProgress(chatHistoryManager, runner, sessionId);
+  // Idle accumulators may duplicate a completed turn. Empty ones say that the turn's worker was not
+  // read yet: saving them would delete what an earlier process saved.
+  if (runner.running && turnMessages(runner, { inProgress: true }).length > 0) persistTurnInProgress(chatHistoryManager, runner, sessionId);
   // A reattached idle runner may still have in-progress rows left in the database.
   chatHistoryManager.finalizeInProgress(sessionId);
   // A late event from the ended agent must not rebuild these rows (planning#645).

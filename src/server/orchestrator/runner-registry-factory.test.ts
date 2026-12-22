@@ -310,16 +310,6 @@ describe("createRunnerRegistry — a turn abandoned by its worker denies its per
     runner.dispose({ force: true });
   });
 
-  it("leaves an abandoned turn with no card to its existing handling", () => {
-    const finalizeInProgress = vi.fn();
-    const { runner } = makeRegistry({ updatePermissionCard: vi.fn(), finalizeInProgress });
-
-    runner.emit("turn_abandoned");
-
-    expect(finalizeInProgress).not.toHaveBeenCalled();
-    runner.dispose({ force: true });
-  });
-
   it("does not throw into the runner when the card write fails", () => {
     const { runner } = makeRegistry({
       updatePermissionCard: () => { throw new Error("database is locked"); },
@@ -425,6 +415,44 @@ describe("createRunnerRegistry — a forced disposal keeps the turn it cuts off"
     const rows = rowsAfterNextTurn();
     expect(rows.map((m) => m.text)).toEqual(["question", "before", "a steer"]);
     expect(rows[1]!.toolResults).toHaveLength(1);
+  });
+
+  it("keeps the rows an earlier process saved when the turn started before the worker was read", () => {
+    new ChatHistoryManager(db).replaceInProgress("s1", [{ role: "assistant", text: "before", inProgress: true }]);
+    const runner = containerRunner();
+    runner.running = true;
+
+    runner.dispose({ force: true });
+
+    expect(rowsAfterNextTurn().map((m) => m.text)).toEqual(["question", "before"]);
+  });
+
+  it("saves what the replay brought beyond the saved rows", () => {
+    new ChatHistoryManager(db).replaceInProgress("s1", [{ role: "assistant", text: "before", inProgress: true }]);
+    const runner = containerRunner();
+    runner.running = true;
+    runner.unreplayedRows = history.loadInProgress("s1");
+    runner.chatMessageGroups = [{ text: "before", toolUse: [] }, { text: "recovered", toolUse: [] }];
+
+    runner.dispose({ force: true });
+
+    expect(rowsAfterNextTurn().map((m) => m.text)).toEqual(["question", "before", "recovered"]);
+  });
+
+  it.each([
+    ["the text it holds", [{ text: "so far", toolUse: [] }], ["question", "so far"]],
+    ["an earlier process's rows when it holds nothing", [], ["question", "before"]],
+  ])("keeps %s of a turn that the worker abandoned", (_label, groups, expected) => {
+    if (groups.length === 0) {
+      new ChatHistoryManager(db).replaceInProgress("s1", [{ role: "assistant", text: "before", inProgress: true }]);
+    }
+    const runner = containerRunner();
+    runner.chatMessageGroups = groups;
+
+    runner.emit("turn_abandoned");
+
+    expect(rowsAfterNextTurn().map((m) => m.text)).toEqual(expected);
+    runner.dispose({ force: true });
   });
 
   it("saves a card and a message that came before the replay did, behind the saved rows", () => {
