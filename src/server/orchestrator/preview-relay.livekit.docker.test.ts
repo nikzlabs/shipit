@@ -133,6 +133,17 @@ async function startLivekit(): Promise<string> {
   return address;
 }
 
+/**
+ * A browser on the Docker machine itself reaches the service over its outgoing network, and one on
+ * another computer does not. Without this the relay would not be what the tests show.
+ */
+async function blockDirectWay(add: boolean): Promise<void> {
+  const subnet = await docker("network", "inspect", `shipit-egress-${SESSION}`, "--format", "{{(index .IPAM.Config 0).Subnet}}");
+  for (const rule of [["OUTPUT", "-d", subnet], ["INPUT", "-s", subnet]]) {
+    await run("sudo", ["-n", "iptables", add ? "-I" : "-D", ...rule, "-j", "DROP"]);
+  }
+}
+
 describe.skipIf(!IMAGE || !PEER || !MODULES || !LIVEKIT)("LiveKit in a preview", () => {
   const hostAddress = Object.values(os.networkInterfaces()).flat()
     .find((a) => a?.family === "IPv4" && !a.internal && !a.address.startsWith("172."))?.address ?? "";
@@ -156,6 +167,7 @@ describe.skipIf(!IMAGE || !PEER || !MODULES || !LIVEKIT)("LiveKit in a preview",
     await cleanUp();
     await docker("network", "create", "livekittest-own");
     const server = await startLivekit();
+    await blockDirectWay(true);
     // Stands in for ShipIt, which is on every session network; the test's proxy goes through it.
     await docker("create", "--name", "livekittest-shipit", "--network", "livekittest-own",
       "-p", `${hostAddress}:4924:4123`, "-p", "127.0.0.1:4924:4123",
@@ -214,6 +226,7 @@ describe.skipIf(!IMAGE || !PEER || !MODULES || !LIVEKIT)("LiveKit in a preview",
     await relay?.stop();
     await shipit?.close();
     app?.close();
+    await blockDirectWay(false).catch(() => undefined);
     await cleanUp();
   }, 120_000);
 

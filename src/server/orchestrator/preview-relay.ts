@@ -481,10 +481,9 @@ export class PreviewRelay {
       && s.relayAddress !== undefined && relay.attached.get(s.sessionId)?.relayAddress === s.relayAddress;
     const staying = wanted.filter(isSame);
     const leaving = [...relay.attached.values()].filter((a) => !staying.some((s) => s.sessionId === a.sessionId));
-    if (leaving.length > 0) {
-      await this.apply(relay, staying);
-      for (const session of leaving) await this.leave(relay, session);
-    }
+    // What is no longer allowed closes first: a join can take long.
+    if (relay.listening) await this.apply(relay, staying);
+    for (const session of leaving) await this.leave(relay, session);
 
     const joining = wanted.filter((s) => !isSame(s));
     for (const session of joining) {

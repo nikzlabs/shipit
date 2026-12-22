@@ -330,6 +330,23 @@ describe("PreviewRelay", () => {
     expect(stopped).toContain("leave a");
   });
 
+  it("closes a lost server before it waits for another session's network", async () => {
+    const kept = docker.addService(A, "livekit");
+    docker.addService(A, "sfu");
+    marks[A] = ["livekit", "sfu"];
+    const r = await start();
+    await steps();
+    docker.removeService(A, "sfu");
+    docker.addService(B, "sfu");
+    marks[B] = ["sfu"];
+    let joined = (): void => undefined;
+    docker.joinGate = new Promise((resolve) => { joined = resolve; });
+    r.request();
+    expect(await steps()).toEqual([`list a:${kept}`, expect.stringMatching(/^firewall /)]);
+    joined();
+    expect(await steps()).toContain("join b");
+  });
+
   it("does not open the network of another service, or of a container that is no holder, for the marked one", async () => {
     marks[A] = ["livekit", "sfu"];
     docker.addServiceOn(A, "livekit", docker.addHolder(A, "database").id);

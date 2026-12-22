@@ -115,10 +115,14 @@ try {
   const { chromium } = createRequire(path.join(M, "x.js"))("playwright-core");
   const browser = await chromium.launch({ channel: "chrome", args: ["--autoplay-policy=no-user-gesture-required"] });
   const look = async (label) => {
+    // A browser on another computer has no direct way to the service; this one has.
+    const subnet = sh("network", "inspect", "shipit-egress-" + sessionId, "--format", "{{(index .IPAM.Config 0).Subnet}}");
+    for (const rule of [["OUTPUT", "-d", subnet], ["INPUT", "-s", subnet]]) execFileSync("sudo", ["-n", "iptables", "-I", ...rule, "-j", "DROP"]);
+    console.log("BLOCKED", subnet);
     const page = await browser.newPage();
     page.on("console", (m) => console.log("[page]", m.text().slice(0, 200)));
     await until("page opens, " + label, async () => { await page.goto("http://" + sessionId + "--3000.localhost:4123/"); return page.evaluate("typeof LivekitClient !== 'undefined'"); }, 90000);
-    const r = await until("video and data, " + label, async () => { const x = await page.evaluate("window.result"); return x.data === "hello" && x.frames > 20 && x.relay.length ? x : (x.error ? (console.log("page error", x.error), await page.reload(), false) : false); }, 90000);
+    const r = await until("video and data, " + label, async () => { const x = await page.evaluate("window.result"); return x.data === "hello" && x.frames > 20 && x.relay.length && x.relay.every((r) => r.startsWith("relay/")) ? x : (x.error ? (console.log("page error", x.error), await page.reload(), false) : false); }, 90000);
     console.log("RESULT", label, JSON.stringify(r));
     return page;
   };
