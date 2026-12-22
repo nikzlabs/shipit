@@ -690,7 +690,7 @@ export async function registerIssueRoutes(
       fallback: string;
     },
     run: (github: GitHubTrackerContext) => Promise<T>,
-    record: (runner: ActiveRunner, written: T) => unknown,
+    record: (runner: ActiveRunner, written: T, github: GitHubTrackerContext) => unknown,
   ): Promise<unknown> {
     const now = Date.now();
     pruneWrites(now);
@@ -707,13 +707,14 @@ export async function registerIssueRoutes(
           if (!runner) {
             return { error: new ServiceError(409, "Session is not active — open it to record the write.") };
           }
+          const github = resolveGitHubContext(sessionId);
           let written: T;
           try {
-            written = await run(resolveGitHubContext(sessionId));
+            written = await run(github);
           } catch (error) {
             return { error };
           }
-          const result = record(runner, written);
+          const result = record(runner, written, github);
           if (reuseFinished) recentWrites.set(dedupKey, { at: Date.now(), result });
           return { result };
         } finally {
@@ -814,11 +815,11 @@ export async function registerIssueRoutes(
     const dedupKey = `${sessionId}::${trackerId}::${dedup.verb}::${issueId}::${createHash("sha256")
       .update(dedup.content)
       .digest("hex")}`;
-    return writeOnce({ sessionId, dedupKey, reuseFinished: !dedup.skip, reply, fallback }, run, (runner, outcome) => {
+    return writeOnce({ sessionId, dedupKey, reuseFinished: !dedup.skip, reply, fallback }, run, (runner, outcome, github) => {
       for (const creation of outcome.labelCreations ?? []) {
         emitLabelCard(runner, sessionId, trackerId, "label", creation, trackerName);
       }
-      noteAgentComment(deps.issueTriggers, trackerId, outcome.undo, resolveGitHubContext(sessionId));
+      noteAgentComment(deps.issueTriggers, trackerId, outcome.undo, github);
       const card: IssueWriteCard = {
         cardId: `issue-write-${randomUUID()}`,
         tracker: trackerId as TrackerId,
