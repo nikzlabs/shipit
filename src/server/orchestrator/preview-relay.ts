@@ -98,6 +98,8 @@ interface RunningRelay {
   list: string;
   /** The networks ShipIt attached it to, by session. */
   attached: Map<string, SessionNetwork>;
+  /** The servers of the last list, by session. */
+  open: Map<string, string[]>;
 }
 
 /** By id: a name can be given to another image while ShipIt runs. */
@@ -481,11 +483,15 @@ export class PreviewRelay {
       && s.relayAddress !== undefined && relay.attached.get(s.sessionId)?.relayAddress === s.relayAddress;
     const staying = wanted.filter(isSame);
     const leaving = [...relay.attached.values()].filter((a) => !staying.some((s) => s.sessionId === a.sessionId));
-    // What is no longer allowed closes first: a join can take long.
-    if (relay.listening) await this.apply(relay, staying);
+    const joining = wanted.filter((s) => !isSame(s));
+    // Only closes: a join can take long, and what is new waits for the second reading.
+    if (relay.listening && leaving.length + joining.length > 0) {
+      const stillOpen = (s: SessionNetwork): string[] =>
+        s.servers.filter((server) => relay.open.get(s.sessionId)?.includes(server));
+      await this.apply(relay, staying.map((s) => ({ ...s, servers: stillOpen(s) })).filter((s) => s.servers.length > 0));
+    }
     for (const session of leaving) await this.leave(relay, session);
 
-    const joining = wanted.filter((s) => !isSame(s));
     for (const session of joining) {
       if (!isRelayNetworkHeld(session.sessionId)) await this.join(relay, session);
     }
@@ -593,7 +599,7 @@ export class PreviewRelay {
     const stdin = await within(attachStdio(docker, container.id), DOCKER_TIMEOUT_MS, "attaching to the relay");
     const relay: RunningRelay = {
       id: container.id, startedAt: Date.now(), publishedAddress: "", bindings: bindings.join(" "), stdin,
-      ended: false, listening: false, revision: 0, answers: new Map(), firewall: "", list: "", attached: new Map(),
+      ended: false, listening: false, revision: 0, answers: new Map(), firewall: "", list: "", attached: new Map(), open: new Map(),
     };
     this.follow(relay);
     try {
@@ -677,6 +683,7 @@ export class PreviewRelay {
       relay.answers.delete(revision);
     }
     relay.list = entries;
+    relay.open = new Map(sessions.map((s) => [s.sessionId, s.servers]));
   }
 
   private async applyFirewall(relay: RunningRelay, sessions: SessionNetwork[]): Promise<void> {

@@ -276,7 +276,7 @@ describe.skipIf(!IMAGE || !PEER || !MODULES || !LIVEKIT)("LiveKit in a preview",
     marked = false;
     const { page, read } = await open("localhost");
     try {
-      await vi.waitFor(async () => { expect((await read()).error).toBeTruthy(); }, { timeout: 60_000, interval: 500 });
+      await vi.waitFor(async () => { expect((await read()).error).toContain("could not establish pc connection"); }, { timeout: 60_000, interval: 500 });
       expect((await read()).frames).toBe(0);
     } finally {
       await page.close();

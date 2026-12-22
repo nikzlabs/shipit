@@ -337,14 +337,18 @@ describe("PreviewRelay", () => {
     const r = await start();
     await steps();
     docker.removeService(A, "sfu");
+    const added = docker.addService(A, "sfu");
     docker.addService(B, "sfu");
     marks[B] = ["sfu"];
     let joined = (): void => undefined;
     docker.joinGate = new Promise((resolve) => { joined = resolve; });
     r.request();
     expect(await steps()).toEqual([`list a:${kept}`, expect.stringMatching(/^firewall /)]);
+    marks[A] = ["livekit"];
     joined();
-    expect(await steps()).toContain("join b");
+    const after = await steps();
+    expect(after).toContain("join b");
+    expect(after.join()).not.toContain(added);
   });
 
   it("does not open the network of another service, or of a container that is no holder, for the marked one", async () => {
