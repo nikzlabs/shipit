@@ -150,6 +150,95 @@ describe("issues-store comments (docs/189 follow-up)", () => {
     vi.restoreAllMocks();
   });
 
+  describe("docs that point to the open issue (docs/347)", () => {
+    const doc = (session: string) => ({ path: `docs/${session}.md`, title: session, issues: ["SHI-1"] });
+
+    function serveDocsPerSession(): void {
+      globalThis.fetch = vi.fn(async (input: string) => {
+        const url = new URL(input, "http://localhost");
+        const session = url.searchParams.get("sessionId") ?? "none";
+        const body = url.pathname === "/api/trackers"
+          ? { trackers: [{ id: "linear", kind: "linear", label: "Linear", configured: true }] }
+          : { issue: makeIssue(), docs: [doc(session)], comments: [] };
+        return new Response(JSON.stringify(body), { status: 200 });
+      }) as unknown as typeof fetch;
+    }
+
+    afterEach(() => useSessionStore.setState({ sessionId: undefined }));
+
+    it("follow the active session, and are not kept from the previous one", async () => {
+      serveDocsPerSession();
+      useSessionStore.setState({ sessionId: "sess-a" });
+      await useIssuesStore.getState().openIssue({ tracker: "linear", identifier: "SHI-1" });
+      expect(useIssuesStore.getState().docs).toEqual([doc("sess-a")]);
+
+      useSessionStore.setState({ sessionId: "sess-b" });
+      const reload = useIssuesStore.getState().reloadForSession();
+      expect(useIssuesStore.getState().docs).toBeNull();
+      await reload;
+      expect(useIssuesStore.getState().docs).toEqual([doc("sess-b")]);
+    });
+
+    it("ignore an answer that was asked for another session", async () => {
+      serveDocsPerSession();
+      useSessionStore.setState({ sessionId: "sess-a" });
+      const opening = useIssuesStore.getState().openIssue({ tracker: "linear", identifier: "SHI-1" });
+      useSessionStore.setState({ sessionId: "sess-b" });
+      await opening;
+      expect(useIssuesStore.getState().docs).toBeNull();
+      expect(useIssuesStore.getState().detail).not.toBeNull();
+    });
+
+    it("keep the newest answer when an older request ends last", async () => {
+      const answers: ((title: string) => void)[] = [];
+      globalThis.fetch = vi.fn((input: string) => {
+        if (input.startsWith("/api/issue/comments")) {
+          return Promise.resolve(new Response(JSON.stringify({ comments: [] }), { status: 200 }));
+        }
+        return new Promise<Response>((resolve) => {
+          answers.push((title) => resolve(new Response(JSON.stringify({ issue: makeIssue({ title }), docs: [doc(title)] }), { status: 200 })));
+        });
+      }) as unknown as typeof fetch;
+      const first = useIssuesStore.getState().openIssue({ tracker: "github", id: "1", identifier: "owner/first#1" });
+      const second = useIssuesStore.getState().openIssue({ tracker: "github", id: "1", identifier: "owner/second#1" });
+      answers[1]("second");
+      await second;
+      answers[0]("first");
+      await first;
+      expect(useIssuesStore.getState().detail?.title).toBe("second");
+      expect(useIssuesStore.getState().docs).toEqual([doc("second")]);
+    });
+
+    it("a status change is not undone by a read that started before it", async () => {
+      const reads: (() => void)[] = [];
+      let status = "Open";
+      globalThis.fetch = vi.fn((input: string) => {
+        const reply = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+        if (input.startsWith("/api/issue/comments")) return Promise.resolve(reply({ comments: [] }));
+        if (input === "/api/issue/status") {
+          status = "Closed";
+          return Promise.resolve(reply({ issue: makeIssue({ status: { name: status } }) }));
+        }
+        const body = { issue: makeIssue({ status: { name: status } }), docs: [doc("a")] };
+        return new Promise<Response>((resolve) => reads.push(() => resolve(reply(body))));
+      }) as unknown as typeof fetch;
+      const opening = useIssuesStore.getState().openIssue({ tracker: "linear", identifier: "SHI-1", seed: makeIssue() });
+      await useIssuesStore.getState().setIssueStatus("linear", makeIssue(), "completed");
+      expect(reads).toHaveLength(2);
+      reads[1]();
+      reads[0]();
+      await opening;
+      await vi.waitFor(() => expect(useIssuesStore.getState().docs).toEqual([doc("a")]));
+      expect(useIssuesStore.getState().detail?.status?.name).toBe("Closed");
+    });
+
+    it("are empty when the server could not read them", async () => {
+      globalThis.fetch = vi.fn(async () => new Response(JSON.stringify({ issue: makeIssue() }), { status: 200 })) as typeof fetch;
+      await useIssuesStore.getState().openIssue({ tracker: "linear", identifier: "SHI-1" });
+      expect(useIssuesStore.getState().docs).toBeNull();
+    });
+  });
+
   it("openIssue fetches the comment thread alongside the detail", async () => {
     globalThis.fetch = routeFetch();
     await useIssuesStore.getState().openIssue({ tracker: "linear", identifier: "SHI-1", seed: makeIssue() });

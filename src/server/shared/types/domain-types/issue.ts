@@ -1,3 +1,5 @@
+import type { DocEntry } from "./misc.js";
+
 // Use tracker-id.ts helpers to preserve destinations. Bare linear is legacy and fails closed.
 export type TrackerId = "linear" | "github" | `github:${string}` | `linear:${string}`;
 
@@ -192,6 +194,8 @@ export interface ListLabelsResult {
 export interface GetIssueResult {
   tracker: TrackerInfo;
   issue: TrackerIssue;
+  /** The session's docs that point to this issue; absent when they could not be read. */
+  docs?: DocEntry[];
 }
 
 export interface ListIssueCommentsResult {

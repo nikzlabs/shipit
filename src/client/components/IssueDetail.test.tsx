@@ -3,7 +3,7 @@ import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/re
 import userEvent from "@testing-library/user-event";
 import { IssueDetail } from "./IssueDetail.js";
 import type { IssueSelection } from "../stores/issues-store.js";
-import type { RepoInfo, TrackerComment, TrackerInfo, TrackerIssue } from "../../server/shared/types.js";
+import type { DocEntry, RepoInfo, TrackerComment, TrackerInfo, TrackerIssue } from "../../server/shared/types.js";
 
 const SELECTION: IssueSelection = {
   tracker: "linear",
@@ -39,6 +39,8 @@ function baseProps() {
     info: INFO,
     canStart: true,
     repos: [] as RepoInfo[],
+    docs: null as DocEntry[] | null,
+    onOpenDoc: vi.fn(),
     comments: [] as TrackerComment[] | null,
     commentsLoading: false,
     commentsError: null as string | null,
@@ -132,6 +134,24 @@ describe("IssueDetail (docs/189)", () => {
   it("renders an empty-description placeholder", () => {
     render(<IssueDetail {...baseProps()} detail={makeIssue({ description: undefined })} />);
     expect(screen.getByText("No description.")).toBeInTheDocument();
+  });
+});
+
+describe("IssueDetail design docs (docs/347)", () => {
+  const plan: DocEntry = { path: "docs/001-auth/plan.md", title: "Auth", issues: ["SHI-1"] };
+  const requirements: DocEntry = { path: "docs/001-auth/requirements.md", title: "Requirements", issues: ["SHI-1"] };
+
+  it("lists the docs and opens the one that is clicked", () => {
+    const props = { ...baseProps(), docs: [plan, requirements] };
+    render(<IssueDetail {...props} />);
+    expect(screen.getByRole("heading", { name: /Design docs/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByText("docs/001-auth/requirements.md"));
+    expect(props.onOpenDoc).toHaveBeenCalledExactlyOnceWith(requirements);
+  });
+
+  it.each([["none point to the issue", []], ["they are not read yet", null]])("shows no section when %s", (_name, docs) => {
+    render(<IssueDetail {...baseProps()} docs={docs} />);
+    expect(screen.queryByRole("heading", { name: /Design docs/ })).not.toBeInTheDocument();
   });
 });
 

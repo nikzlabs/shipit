@@ -372,3 +372,96 @@ describe("file-store /persist files", () => {
     ]);
   });
 });
+
+describe("file-store answers that arrive late", () => {
+  const realFetch = globalThis.fetch;
+  let answers: Map<string, (body: unknown) => void>;
+
+  beforeEach(() => {
+    useFileStore.getState().reset();
+    useSessionStore.setState({ sessionId: SESSION_ID });
+    answers = new Map();
+    globalThis.fetch = vi.fn((url: string) => new Promise<Response>((resolve) => {
+      answers.set(url, (body) => resolve(new Response(JSON.stringify(body), { status: 200 })));
+    })) as unknown as typeof fetch;
+  });
+
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  it("keep the doc that was opened last, also across a session change", async () => {
+    const first = useFileStore.getState().openPreview("session-1", "docs/plan.md");
+    useFileStore.getState().reset();
+    const second = useFileStore.getState().openPreview("session-2", "docs/plan.md");
+    answers.get("/api/sessions/session-2/docs/docs/plan.md")!({ content: "second" });
+    await second;
+    answers.get("/api/sessions/session-1/docs/docs/plan.md")!({ content: "first" });
+    await first;
+    expect(useFileStore.getState().previewContent).toBe("second");
+  });
+
+  it("do not fill a preview that was closed, or one shown with its own content", async () => {
+    const closed = useFileStore.getState().openPreview(SESSION_ID, "a.ts");
+    useFileStore.getState().closePreview();
+    answers.get(`/api/sessions/${SESSION_ID}/files/a.ts`)!({ content: "late" });
+    await closed;
+    expect(useFileStore.getState().previewContent).toBeNull();
+
+    const replaced = useFileStore.getState().openPreview(SESSION_ID, "b.ts");
+    useFileStore.getState().openPreviewWithContent("c.md", "own content", "markdown");
+    answers.get(`/api/sessions/${SESSION_ID}/files/b.ts`)!({ content: "late" });
+    await replaced;
+    expect(useFileStore.getState().previewContent).toBe("own content");
+  });
+
+  it("do not put one file's text into the editor of another file", async () => {
+    const first = useFileStore.getState().openEditor(SESSION_ID, "a.ts");
+    const second = useFileStore.getState().openEditor(SESSION_ID, "b.ts");
+    answers.get(`/api/sessions/${SESSION_ID}/files/b.ts`)!({ content: "b" });
+    await second;
+    answers.get(`/api/sessions/${SESSION_ID}/files/a.ts`)!({ content: "a" });
+    await first;
+    expect(useFileStore.getState()).toMatchObject({ editFile: "b.ts", editContent: "b", editOriginalContent: "b" });
+  });
+
+  it("drop the docs list and the skills of a session the user has left", async () => {
+    const docs = useFileStore.getState().fetchDocs(SESSION_ID);
+    const skills = useFileStore.getState().fetchSkills(SESSION_ID);
+    useSessionStore.setState({ sessionId: "session-2" });
+    answers.get(`/api/sessions/${SESSION_ID}/docs`)!({ docs: [{ path: "a.md", title: "A" }] });
+    answers.get(`/api/sessions/${SESSION_ID}/skills`)!({ skills: [{ name: "a" }] });
+    await Promise.all([docs, skills]);
+    expect(useFileStore.getState().docFiles).toEqual([]);
+    expect(useFileStore.getState().skills).toEqual([]);
+  });
+
+  it("keep the newest docs list when the user comes back to a session", async () => {
+    const resolvers: ((body: unknown) => void)[] = [];
+    globalThis.fetch = vi.fn(() => new Promise<Response>((resolve) => {
+      resolvers.push((body) => resolve(new Response(JSON.stringify(body), { status: 200 })));
+    })) as unknown as typeof fetch;
+    const older = useFileStore.getState().fetchDocs(SESSION_ID);
+    const newer = useFileStore.getState().fetchDocs(SESSION_ID);
+    resolvers[1]({ docs: [{ path: "new.md", title: "New" }] });
+    await newer;
+    resolvers[0]({ docs: [{ path: "old.md", title: "Old" }] });
+    await older;
+    expect(useFileStore.getState().docFiles.map((d) => d.path)).toEqual(["new.md"]);
+  });
+
+  it("say that a file could not be read, instead of loading without end", async () => {
+    globalThis.fetch = vi.fn(async () => new Response("{}", { status: 404 })) as unknown as typeof fetch;
+    await useFileStore.getState().openPreview(SESSION_ID, "missing.ts");
+    expect(useFileStore.getState()).toMatchObject({ previewContent: "Failed to load file.", previewLoading: false });
+  });
+
+  it("saves a file with a # in its name under its full name", async () => {
+    const opening = useFileStore.getState().openEditor(SESSION_ID, "docs/issue-#42.md");
+    const url = `/api/sessions/${SESSION_ID}/files/docs/issue-%2342.md`;
+    answers.get(url)!({ content: "x" });
+    await opening;
+    void useFileStore.getState().saveEditor(SESSION_ID).catch(() => {});
+    expect(globalThis.fetch).toHaveBeenLastCalledWith(url, expect.objectContaining({ method: "PUT" }));
+  });
+});

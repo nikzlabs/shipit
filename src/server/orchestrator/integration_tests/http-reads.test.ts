@@ -266,10 +266,10 @@ describe("Integration: Phase 1 GET endpoints", () => {
     const res = await app.inject({ method: "GET", url: "/api/sessions/s-feat2/docs" });
     expect(res.statusCode).toBe(200);
     const body = res.json();
-    const tracked = body.docs.find((d: any) => d.issue !== undefined);
+    const tracked = body.docs.find((d: any) => d.issues !== undefined);
     expect(tracked).toBeDefined();
     expect(tracked.path).toBe("docs/001-test-feature/plan.md");
-    expect(tracked.issue).toBe("https://linear.app/example/issue/TRACKER-28/decouple");
+    expect(tracked.issues).toEqual(["https://linear.app/example/issue/TRACKER-28/decouple"]);
   });
 
   it("GET /api/github/repos returns empty array for short query", async () => {

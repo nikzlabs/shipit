@@ -55,17 +55,23 @@ function IssueChip({ issueRef, resolved }: { issueRef: ParsedIssueRef; resolved:
 }
 
 export function FrontmatterHeader({ fm }: { fm: ParsedFrontmatter }) {
-  const issueRef = fm.issue ? parseIssueRef(fm.issue) : null;
-  const resolution = fm.issue ? resolveUiIssueRef(fm.issue) : null;
-  const resolved = resolution?.ok ? resolution.ref : null;
-  const hasContent = !!issueRef || !!fm.description || fm.extras.length > 0;
+  const hasContent = fm.issues.length > 0 || !!fm.description || fm.extras.length > 0;
   if (!hasContent) return null;
 
   return (
     <div className="mb-4 pb-4 border-b border-(--color-border-secondary) space-y-2">
-      {issueRef && (
+      {fm.issues.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
-          <IssueChip issueRef={issueRef} resolved={resolved} />
+          {fm.issues.map((pointer) => {
+            const resolution = resolveUiIssueRef(pointer);
+            return (
+              <IssueChip
+                key={pointer}
+                issueRef={parseIssueRef(pointer)}
+                resolved={resolution.ok ? resolution.ref : null}
+              />
+            );
+          })}
         </div>
       )}
       {fm.description && (

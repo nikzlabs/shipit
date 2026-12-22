@@ -100,6 +100,13 @@ interface FileState {
 
 let uploadIdCounter = 0;
 
+// Only the newest request of each kind may land. In the editor, a late answer would be
+// saved as one file's text under another file's name.
+let previewRequest = 0;
+let editRequest = 0;
+let docsRequest = 0;
+let skillsRequest = 0;
+
 const initialState = {
   tree: [] as FileTreeNode[],
   persistTree: [] as FileTreeNode[],
@@ -388,7 +395,6 @@ export const useFileStore = create<FileState>((set, get) => ({
           .map((f) => {
 
             const isImage = IMAGE_EXTS.test(f.name);
-            const urlPath = f.path.startsWith("/") ? f.path.slice(1) : f.path;
             return {
               id: `hydrated-${++uploadIdCounter}`,
               name: f.name,
@@ -397,7 +403,7 @@ export const useFileStore = create<FileState>((set, get) => ({
               path: f.path,
               progress: 100,
               pending: draftSet.has(f.path),
-              previewUrl: isImage ? `/api/sessions/${sessionId}/files/${urlPath}?raw=true` : undefined,
+              previewUrl: isImage ? `/api/sessions/${sessionId}/files/${sessionFileUrlPath(f.path)}?raw=true` : undefined,
             };
           });
         return { sessionUploads: [...pendingInMemory, ...hydrated] };
@@ -409,6 +415,8 @@ export const useFileStore = create<FileState>((set, get) => ({
 
   openPreview: async (sessionId, filePath, opts) => {
     const detectedType = detectFilePreviewType(filePath);
+    const request = ++previewRequest;
+    const isStale = () => request !== previewRequest || get().previewFile === null;
     set({
       previewFile: filePath,
       previewContent: null,
@@ -428,12 +436,14 @@ export const useFileStore = create<FileState>((set, get) => ({
         const res = await fetch(`/api/sessions/${sessionId}/docs/${urlPath}`);
         if (!res.ok) throw new Error(`Failed to fetch doc: ${res.status}`);
         const { content } = await res.json() as { content: string };
+        if (isStale()) return;
         set({
           previewContent: content,
           previewSize: new TextEncoder().encode(content).byteLength,
           previewLoading: false,
         });
       } catch {
+        if (isStale()) return;
         set({ previewContent: "_Failed to load document._", previewLoading: false });
       }
     } else {
@@ -442,6 +452,7 @@ export const useFileStore = create<FileState>((set, get) => ({
         const res = await fetch(`/api/sessions/${sessionId}/files/${urlPath}`);
         if (!res.ok) throw new Error(`Failed to fetch file: ${res.status}`);
         const data = await res.json() as { content: string | null; size?: number; isBinary?: boolean; isImage?: boolean };
+        if (isStale()) return;
         const previewSize = data.size ?? null;
         if (data.isImage) {
           set({ previewContent: data.content, previewSize, previewType: "image", previewLoading: false });
@@ -451,12 +462,14 @@ export const useFileStore = create<FileState>((set, get) => ({
           set({ previewContent: data.content, previewSize, previewLoading: false });
         }
       } catch {
-        set({ previewContent: null, previewType: "binary", previewLoading: false });
+        if (isStale()) return;
+        set({ previewContent: "Failed to load file.", previewType: "binary", previewLoading: false });
       }
     }
   },
 
   openPreviewWithContent: (filePath, content, type, actions) => {
+    previewRequest++;
     set({
       previewFile: filePath,
       previewContent: content,
@@ -484,6 +497,8 @@ export const useFileStore = create<FileState>((set, get) => ({
 
   openEditor: async (sessionId, filePath) => {
     const detectedType = detectFilePreviewType(filePath);
+    const request = ++editRequest;
+    const isStale = () => request !== editRequest || get().editFile === null;
     set({
       previewFile: null,
       previewContent: null,
@@ -502,7 +517,7 @@ export const useFileStore = create<FileState>((set, get) => ({
       editError: null,
     });
 
-    const urlPath = filePath.startsWith("/") ? filePath.slice(1) : filePath;
+    const urlPath = sessionFileUrlPath(filePath);
     try {
       const res = await fetch(`/api/sessions/${sessionId}/files/${urlPath}`);
       const data = await res.json().catch(() => null) as { content?: string | null; isBinary?: boolean; isImage?: boolean; error?: string } | null;
@@ -512,6 +527,7 @@ export const useFileStore = create<FileState>((set, get) => ({
       if (!data || typeof data.content !== "string" || data.isBinary || data.isImage) {
         throw new Error("This file cannot be edited as text.");
       }
+      if (isStale()) return;
       set({
         editContent: data.content,
         editOriginalContent: data.content,
@@ -520,6 +536,7 @@ export const useFileStore = create<FileState>((set, get) => ({
         editError: null,
       });
     } catch (err) {
+      if (isStale()) return;
       set({
         editLoading: false,
         editError: err instanceof Error ? err.message : "Failed to load file",
@@ -544,8 +561,10 @@ export const useFileStore = create<FileState>((set, get) => ({
   saveEditor: async (sessionId) => {
     const { editFile, editContent } = get();
     if (!editFile) return;
+    const request = editRequest;
+    const isStale = () => request !== editRequest || get().editFile === null;
     set({ editSaving: true, editError: null });
-    const urlPath = editFile.startsWith("/") ? editFile.slice(1) : editFile;
+    const urlPath = sessionFileUrlPath(editFile);
     try {
       const res = await fetch(`/api/sessions/${sessionId}/files/${urlPath}`, {
         method: "PUT",
@@ -556,17 +575,21 @@ export const useFileStore = create<FileState>((set, get) => ({
       if (!res.ok) {
         throw new Error(errorMessageFromResponse(res.status, "Failed to save file", data));
       }
-      set({
-        editOriginalContent: editContent,
-        editSaving: false,
-        editError: null,
-      });
+      if (!isStale()) {
+        set({
+          editOriginalContent: editContent,
+          editSaving: false,
+          editError: null,
+        });
+      }
       await get().fetchTree(sessionId).catch(() => {});
     } catch (err) {
-      set({
-        editSaving: false,
-        editError: err instanceof Error ? err.message : "Failed to save file",
-      });
+      if (!isStale()) {
+        set({
+          editSaving: false,
+          editError: err instanceof Error ? err.message : "Failed to save file",
+        });
+      }
       throw err;
     }
   },
@@ -583,7 +606,7 @@ export const useFileStore = create<FileState>((set, get) => ({
 
   fetchFile: async (sessionId, filePath) => {
     set({ viewingFile: filePath, viewingFileContent: null, viewingFileBinary: false });
-    const res = await fetch(`/api/sessions/${sessionId}/files/${filePath}`);
+    const res = await fetch(`/api/sessions/${sessionId}/files/${sessionFileUrlPath(filePath)}`);
     if (!res.ok) {
       throw new Error(`Failed to fetch file: ${res.status}`);
     }
@@ -592,7 +615,7 @@ export const useFileStore = create<FileState>((set, get) => ({
   },
 
   fetchFileWithTree: async (sessionId, filePath) => {
-    const res = await fetch(`/api/sessions/${sessionId}/files/${filePath}?tree=true`);
+    const res = await fetch(`/api/sessions/${sessionId}/files/${sessionFileUrlPath(filePath)}?tree=true`);
     if (!res.ok) {
       throw new Error(`Failed to fetch file with tree: ${res.status}`);
     }
@@ -601,7 +624,7 @@ export const useFileStore = create<FileState>((set, get) => ({
   },
 
   refreshFileContent: async (sessionId, filePath) => {
-    const res = await fetch(`/api/sessions/${sessionId}/files/${filePath}`);
+    const res = await fetch(`/api/sessions/${sessionId}/files/${sessionFileUrlPath(filePath)}`);
     if (!res.ok) {
       throw new Error(`Failed to refresh file content: ${res.status}`);
     }
@@ -610,17 +633,19 @@ export const useFileStore = create<FileState>((set, get) => ({
   },
 
   fetchDocs: async (sessionId) => {
+    const request = ++docsRequest;
     const res = await fetch(`/api/sessions/${sessionId}/docs`);
     if (!res.ok) {
       throw new Error(`Failed to fetch docs: ${res.status}`);
     }
     const { docs } = await res.json() as { docs: DocEntry[] };
+    if (request !== docsRequest || useSessionStore.getState().sessionId !== sessionId) return;
     set({ docFiles: docs });
   },
 
   fetchDoc: async (sessionId, filePath) => {
     set({ selectedDoc: filePath, docContent: null });
-    const res = await fetch(`/api/sessions/${sessionId}/docs/${filePath}`);
+    const res = await fetch(`/api/sessions/${sessionId}/docs/${sessionFileUrlPath(filePath)}`);
     if (!res.ok) {
       throw new Error(`Failed to fetch doc: ${res.status}`);
     }
@@ -629,12 +654,14 @@ export const useFileStore = create<FileState>((set, get) => ({
   },
 
   fetchSkills: async (sessionId, agentId) => {
+    const request = ++skillsRequest;
     const query = agentId ? `?agent=${encodeURIComponent(agentId)}` : "";
     const res = await fetch(`/api/sessions/${sessionId}/skills${query}`);
     if (!res.ok) {
       throw new Error(`Failed to fetch skills: ${res.status}`);
     }
     const { skills } = await res.json() as { skills: SkillInfo[] };
+    if (request !== skillsRequest || useSessionStore.getState().sessionId !== sessionId) return;
     set({ skills });
   },
 }));

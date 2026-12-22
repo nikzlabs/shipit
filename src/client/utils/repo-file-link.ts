@@ -52,6 +52,17 @@ const LINE_SUFFIX = /:(\d+)(?::\d+)?$/;
 
 const HASH_LINE = /^L?(\d+)$/;
 
+// An href is URL-encoded, and react-markdown encodes one that is not; a file path is plain.
+function decodeHref(path: string): string {
+  return path.replace(/(?:%[0-9a-f]{2})+/gi, (encoded) => {
+    try {
+      return decodeURIComponent(encoded);
+    } catch {
+      return encoded;
+    }
+  });
+}
+
 export function parseRepoFileLink(href: string | undefined | null): RepoFileLink | null {
   if (!href) return null;
 
@@ -70,6 +81,7 @@ export function parseRepoFileLink(href: string | undefined | null): RepoFileLink
     if (m) line = Number.parseInt(m[1], 10);
     path = path.slice(0, hashIdx);
   }
+  path = path.split("?")[0];
 
   // Trailing :line (and optional :col). Note `filename.ext:12` is intentionally
 
@@ -79,7 +91,7 @@ export function parseRepoFileLink(href: string | undefined | null): RepoFileLink
     path = path.slice(0, lineMatch.index);
   }
 
-  path = path.replace(/^\.\//, "");
+  path = decodeHref(path.replace(/^\.\//, ""));
 
   if (!path) return null;
 

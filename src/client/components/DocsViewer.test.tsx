@@ -96,7 +96,7 @@ describe("DocsViewer", () => {
     it("links out to the tracker for a known issue pointer when no inline handler is wired", () => {
       const props = defaultProps();
       props.files = [
-        makeDoc({ path: "docs/001-auth/plan.md", title: "Auth", issue: LINEAR_URL }),
+        makeDoc({ path: "docs/001-auth/plan.md", title: "Auth", issues: [LINEAR_URL] }),
       ];
       render(<DocsViewer {...props} />);
       const chip = screen.getByText("roadmap#TRACKER-28");
@@ -111,7 +111,7 @@ describe("DocsViewer", () => {
       const onOpenIssue = vi.fn();
       const props = { ...defaultProps(), onOpenIssue };
       props.files = [
-        makeDoc({ path: "docs/001-auth/plan.md", title: "Auth", issue: LINEAR_URL }),
+        makeDoc({ path: "docs/001-auth/plan.md", title: "Auth", issues: [LINEAR_URL] }),
       ];
       render(<DocsViewer {...props} />);
       const chip = screen.getByText("roadmap#TRACKER-28");
@@ -131,7 +131,7 @@ describe("DocsViewer", () => {
       const onOpenIssue = vi.fn();
       const props = { ...defaultProps(), onOpenIssue };
       props.files = [
-        makeDoc({ path: "docs/001-auth/plan.md", title: "Auth", issue: LINEAR_URL }),
+        makeDoc({ path: "docs/001-auth/plan.md", title: "Auth", issues: [LINEAR_URL] }),
       ];
       render(<DocsViewer {...props} />);
       fireEvent.click(screen.getByText("roadmap#TRACKER-28").closest("button")!);
@@ -144,7 +144,7 @@ describe("DocsViewer", () => {
       const props = { ...defaultProps(), onOpenIssue };
       const RAW_URL = "https://example.com/tracker/42";
       props.files = [
-        makeDoc({ path: "docs/001-auth/plan.md", title: "Auth", issue: RAW_URL }),
+        makeDoc({ path: "docs/001-auth/plan.md", title: "Auth", issues: [RAW_URL] }),
       ];
       render(<DocsViewer {...props} />);
       const chip = screen.getByText(RAW_URL);
@@ -153,10 +153,20 @@ describe("DocsViewer", () => {
       expect(onOpenIssue).not.toHaveBeenCalled();
     });
 
+    it("shows one chip per issue when the doc names several", () => {
+      const onOpenIssue = vi.fn();
+      const props = { ...defaultProps(), onOpenIssue };
+      props.files = [makeDoc({ issues: ["roadmap#TRACKER-1", "roadmap#TRACKER-2"] })];
+      render(<DocsViewer {...props} />);
+      expect(screen.getByText("roadmap#TRACKER-1")).toBeInTheDocument();
+      fireEvent.click(screen.getByText("roadmap#TRACKER-2"));
+      expect(onOpenIssue).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "TRACKER-2" }));
+    });
+
     it("treats a non-plan doc with an issue pointer as tracked", () => {
       const props = defaultProps();
       props.files = [
-        makeDoc({ path: "docs/001/spec.md", title: "Spec", issue: "octo/repo#7" }),
+        makeDoc({ path: "docs/001/spec.md", title: "Spec", issues: ["octo/repo#7"] }),
         makeDoc({ path: "README.md", title: "README" }),
       ];
       render(<DocsViewer {...props} />);
@@ -407,7 +417,7 @@ describe("DocsViewer", () => {
         makeDoc({
           path: "docs/124-feature/plan.md",
           title: "Feature",
-          issue: LINEAR_URL,
+          issues: [LINEAR_URL],
           changedInSession: true,
         }),
         makeDoc({

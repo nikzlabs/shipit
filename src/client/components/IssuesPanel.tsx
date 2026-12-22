@@ -16,7 +16,7 @@ import { buildSections, collapsePredicate, type IssueSection } from "./issues-so
 import { useIssuesStore } from "../stores/issues-store.js";
 import { useSessionStore } from "../stores/session-store.js";
 import { useRepoStore } from "../stores/repo-store.js";
-import type { IssueLabel, IssuePriorityLevel, TrackerId, TrackerIssue } from "../../server/shared/types.js";
+import type { DocEntry, IssueLabel, IssuePriorityLevel, TrackerId, TrackerIssue } from "../../server/shared/types.js";
 
 // Zustand selectors require stable empty references to avoid React error #185.
 const EMPTY_ISSUES: TrackerIssue[] = [];
@@ -37,9 +37,11 @@ const ZERO_PRIORITY_COUNTS: Record<IssuePriorityLevel, number> = {
 
 export function IssuesPanel({
   onStartSession,
+  onOpenDoc,
   onConnect,
 }: {
   onStartSession: (issue: TrackerIssue, tracker: TrackerId, repoUrl?: string) => void;
+  onOpenDoc: (doc: DocEntry) => void;
   onConnect: () => void;
 }) {
   const trackers = useIssuesStore((s) => s.trackers);
@@ -63,6 +65,7 @@ export function IssuesPanel({
   const detail = useIssuesStore((s) => s.detail);
   const detailLoading = useIssuesStore((s) => s.detailLoading);
   const detailError = useIssuesStore((s) => s.detailError);
+  const docs = useIssuesStore((s) => s.docs);
   const comments = useIssuesStore((s) => s.comments);
   const commentsLoading = useIssuesStore((s) => s.commentsLoading);
   const commentsError = useIssuesStore((s) => s.commentsError);
@@ -139,6 +142,8 @@ export function IssuesPanel({
         canStart={Boolean(effectiveRepoUrl)}
         repos={pickerRepos}
         {...(effectiveRepoUrl ? { targetRepoUrl: effectiveRepoUrl } : {})}
+        docs={docs}
+        onOpenDoc={onOpenDoc}
         comments={comments}
         commentsLoading={commentsLoading}
         commentsError={commentsError}

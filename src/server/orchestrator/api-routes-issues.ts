@@ -25,6 +25,7 @@ import {
   getLinearTeams,
   disconnectLinear,
   listTrackerDestinations,
+  findDocsForIssue,
   ServiceError,
   type IssueWriteOutcome,
   type LabelWrite,
@@ -35,7 +36,7 @@ import {
 import type { GitHubTrackerContext } from "./trackers/index.js";
 import type { GitHubAuthManager } from "./github-auth.js";
 import type { SessionManager } from "./sessions.js";
-import type { TrackerId, TrackerIssue, IssueWriteCard, IssueRefCard } from "../shared/types.js";
+import type { DocEntry, TrackerId, TrackerIssue, IssueWriteCard, IssueRefCard } from "../shared/types.js";
 import { parseGitHubRemote } from "./git-utils.js";
 import { resolveShipitConfig, type DeclaredTracker } from "../shared/shipit-config.js";
 import { pluginFeedbackRepos, type PluginFeedbackRepo } from "../shared/plugin-feedback.js";
@@ -164,6 +165,18 @@ export async function registerIssueRoutes(
   const resolveGitHubContext = (sessionId?: string): GitHubTrackerContext =>
     resolveGitHubTrackerContext(githubAuthManager, sessionManager, sessionId);
 
+  async function docsForIssue(
+    sessionId: string | undefined,
+    issue: TrackerIssue,
+    github: GitHubTrackerContext,
+  ): Promise<{ docs?: DocEntry[] }> {
+    const workspaceDir = sessionId ? sessionManager.get(sessionId)?.workspaceDir : undefined;
+    if (!workspaceDir || areDeclarationsPending(sessionManager, sessionId)) return {};
+    const { destinations } = listTrackerDestinations(credentialStore, trackerFetchImpl, github);
+    const docs = await findDocsForIssue(workspaceDir, issue.identifier, destinations);
+    return docs ? { docs } : {};
+  }
+
   function emitIssueReadCard(sessionId: string, trackerId: string, issue: TrackerIssue): void {
     const runner = deps.runnerRegistry.get(sessionId);
     if (!runner) return;
@@ -246,13 +259,14 @@ export async function registerIssueRoutes(
       const trackerId = request.query.tracker ?? "github";
       const github = resolveGitHubContext(request.query.sessionId);
       try {
-        return await getIssueForTracker(
+        const result = await getIssueForTracker(
           credentialStore,
           trackerId,
           request.query.id ?? "",
           trackerFetchImpl,
           github,
         );
+        return { ...result, ...(await docsForIssue(request.query.sessionId, result.issue, github)) };
       } catch (err) {
         if (err instanceof ServiceError) {
           reply.code(err.statusCode).send({ error: err.message });
@@ -403,7 +417,7 @@ export async function registerIssueRoutes(
           { withLinks: true },
         );
         emitIssueReadCard(request.params.id, trackerId, result.issue);
-        return result;
+        return { ...result, ...(await docsForIssue(request.params.id, result.issue, github)) };
       } catch (err) {
         if (err instanceof ServiceError) {
           reply.code(err.statusCode).send({ error: err.message });

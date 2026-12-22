@@ -5,6 +5,7 @@ import {
   ArrowSquareOutIcon,
   CaretLeftIcon,
   ChatCircleIcon,
+  FileTextIcon,
   TagIcon,
   UserIcon,
   WarningCircleIcon,
@@ -32,6 +33,7 @@ import { formatRelativeDate } from "../utils/dates.js";
 import type { IssueSelection } from "../stores/issues-store.js";
 import { isGitHubTracker } from "../../server/shared/tracker-id.js";
 import type {
+  DocEntry,
   IssueLabel,
   IssuePriorityLevel,
   RepoInfo,
@@ -50,6 +52,8 @@ export interface IssueDetailProps {
   canStart: boolean;
   repos: RepoInfo[];
   targetRepoUrl?: string;
+  docs: DocEntry[] | null;
+  onOpenDoc: (doc: DocEntry) => void;
   comments: TrackerComment[] | null;
   commentsLoading: boolean;
   commentsError: string | null;
@@ -104,6 +108,8 @@ export function IssueDetail({
   canStart,
   repos,
   targetRepoUrl,
+  docs,
+  onOpenDoc,
   comments,
   commentsLoading,
   commentsError,
@@ -279,6 +285,8 @@ export function IssueDetail({
               </div>
             )}
 
+            {docs && docs.length > 0 && <IssueDocs docs={docs} onOpenDoc={onOpenDoc} />}
+
             {detail?.description?.trim() ? (
               <MarkdownContent text={detail.description} />
             ) : (
@@ -312,6 +320,33 @@ export function IssueDetail({
         </div>
       )}
     </div>
+  );
+}
+
+function IssueDocs({ docs, onOpenDoc }: { docs: DocEntry[]; onOpenDoc: (doc: DocEntry) => void }) {
+  return (
+    <section className="pb-4 mb-4 border-b border-(--color-border-secondary)">
+      <h3 className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-(--color-text-tertiary)">
+        <FileTextIcon size={ICON_SIZE.SM} />
+        Design docs
+        <span>· {docs.length}</span>
+      </h3>
+      <ul>
+        {docs.map((doc) => (
+          <li key={doc.path}>
+            <button
+              type="button"
+              onClick={() => onOpenDoc(doc)}
+              title={`Open ${doc.path}`}
+              className="-mx-2 w-[calc(100%+1rem)] rounded-md px-2 py-1 text-left cursor-pointer hover:bg-(--color-bg-hover) transition-colors"
+            >
+              <span className="block truncate text-sm text-(--color-text-primary)">{doc.title}</span>
+              <span className="block truncate text-[11px] text-(--color-text-tertiary)">{doc.path}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

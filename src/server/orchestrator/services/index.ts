@@ -23,6 +23,7 @@ export * from "./settings-derivation.js";
 export * from "./settings-read.js";
 export * from "./credential-routes.js";
 export * from "./issues.js";
+export * from "./issue-docs.js";
 export type { LinkRequest, LinkRequests, RelationRequest } from "./issue-relations.js";
 export * from "./mcp.js";
 export * from "./mcp-oauth.js";

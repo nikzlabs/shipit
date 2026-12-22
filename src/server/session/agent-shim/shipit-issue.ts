@@ -320,13 +320,14 @@ export async function handleIssueView(args: string[], deps: RunDeps): Promise<vo
     comments = (cres.body.comments as Record<string, unknown>[] | undefined) ?? [];
   }
 
+  const docs = res.body.docs as Record<string, unknown>[] | undefined;
   if (parsed.booleans.has("json")) {
-    const payload = comments ? { ...issue, comments } : issue;
+    const payload = { ...issue, ...(docs ? { docs } : {}), ...(comments ? { comments } : {}) };
     deps.io.stdout(`${JSON.stringify(payload)}\n`);
     deps.io.exit(0);
     return;
   }
-  let text = renderIssue(issue, tracker);
+  let text = renderIssue(issue, tracker, docs);
   if (comments) text += `\n\n${renderComments(comments, tracker, asString(issue.identifier))}`;
   success(deps.io, text);
 }
@@ -515,7 +516,19 @@ const MAX_ISSUE_FREETEXT_CHARS = 24_000;
 const MAX_ISSUE_COMMENTS_CHARS = 24_000;
 
 
-function renderIssue(issue: Record<string, unknown>, tracker: string): string {
+function renderDocs(docs: Record<string, unknown>[] | undefined): string {
+  if (!docs) return "docs:      (could not be read)";
+  if (docs.length === 0) return "docs:      (none)";
+  // A line break in a file name must not start a line that looks like metadata.
+  const paths = docs.map((d) => asString(d.path).replace(/[^\S ]+/g, " "));
+  return `docs:      ${paths.join("\n           ")}`;
+}
+
+function renderIssue(
+  issue: Record<string, unknown>,
+  tracker: string,
+  docs: Record<string, unknown>[] | undefined,
+): string {
   const status = issue.status as Record<string, unknown> | undefined;
   const assignee = issue.assignee as Record<string, unknown> | undefined;
   const identifier = asString(issue.identifier);
@@ -530,6 +543,7 @@ function renderIssue(issue: Record<string, unknown>, tracker: string): string {
   if (available && available.length > 0) {
     meta.push(`statuses:  ${available.map((s) => s.name).filter(Boolean).join(", ")}`);
   }
+  meta.push(renderDocs(docs));
   // Titles are untrusted user text, so include them in the envelope.
   const title = asString(issue.title);
   const description = asString(issue.description);

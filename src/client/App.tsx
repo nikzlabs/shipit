@@ -874,7 +874,7 @@ export default function App() {
   // eslint-disable-next-line no-restricted-syntax -- external system sync: warm tracker config for inline issue-link interception
   useEffect(() => {
     void (async () => {
-      await useIssuesStore.getState().warmTrackers();
+      await useIssuesStore.getState().reloadForSession();
       if (useUiStore.getState().rightTab === "issues") {
         await useIssuesStore.getState().fetchIssues();
       }
@@ -1019,7 +1019,7 @@ export default function App() {
     const sid = useSessionStore.getState().sessionId;
     if (!sid) return;
     const isWorkDoc =
-      !!doc && (isPlanPath(doc.path) || doc.issue !== undefined);
+      !!doc && (isPlanPath(doc.path) || doc.issues !== undefined);
     const actions = isWorkDoc
       ? [
           {
@@ -1032,6 +1032,15 @@ export default function App() {
     void useFileStore.getState().openPreview(sid, filePath, { actions });
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `handleDocStartSession` is declared below and used only in the deferred onClick; naming it here would read the const before its initializer (TDZ)
   }, []);
+
+  const handleOpenIssueDoc = useCallback((doc: DocEntry) => {
+    handleOpenDoc(doc.path, doc);
+    // The viewer's sibling tabs come from the Docs list, which loads with its own tab.
+    const sid = useSessionStore.getState().sessionId;
+    if (sid && useFileStore.getState().docFiles.length === 0) {
+      void useFileStore.getState().fetchDocs(sid).catch(() => {});
+    }
+  }, [handleOpenDoc]);
 
   const handleOpenFilePreview = useCallback((filePath: string) => {
     const sid = useSessionStore.getState().sessionId;
@@ -1443,6 +1452,7 @@ export default function App() {
         ) : rightTab === "issues" ? (
           <IssuesPanel
             onStartSession={handleIssueStartSession}
+            onOpenDoc={handleOpenIssueDoc}
             onConnect={() => {
               void handleSettingsOpen("integrations");
             }}

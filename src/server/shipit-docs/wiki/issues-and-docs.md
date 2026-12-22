@@ -118,6 +118,11 @@ Clicking a row opens it in place: status, priority, title, assignee, labels,
 the description, and the comment thread, with a box to add a comment. The
 whole thread loads, not only its first page.
 
+When a doc in the session's files points to the issue on its `issue:` line, a
+**Design docs** section above the description lists it, and a click opens the doc.
+Without such a doc there is no section. A doc that exists only on another branch is
+not listed.
+
 **What the user changes here**, directly:
 
 - **Status** — from the pill at the top of the open issue, or from the status
@@ -253,7 +258,7 @@ The user never has to leave to read an issue that was mentioned:
 - A **tracker issue URL**, or the `owner/repo#N` short form written as a link,
   opens in the panel too when that tracker is reachable here; when it is not, it
   stays an ordinary external link rather than a dead end.
-- A doc's **`issue:` frontmatter** becomes a chip, on its row in the Docs list
+- A doc's **`issue:` frontmatter** becomes a chip, one for each issue it names, on its row in the Docs list
   and at the top of the open document — though a row in the collapsed **Done**
   group shows its progress badge only, not the chip. A pointer naming no
   reachable tracker degrades to an external link when it carries a URL, and to
@@ -312,7 +317,7 @@ and a single **Refresh** button.
 ### Opening one
 
 A document opens in a viewer dialog over the app, rendered rather than raw. At
-the top, a header built from its frontmatter — the issue chip, the one-line
+the top, a header built from its frontmatter — the issue chips, the one-line
 description, and any other frontmatter keys. When its folder holds two or more
 markdown files, tabs across the top switch between them, `Plan` first and
 `Checklist` second.
@@ -358,7 +363,7 @@ Two things to know when you read one:
 - The same machinery covers code files, where a comment attaches to a line
   instead of a selection.
 
-An **Ask agent to review** button also sits on the viewer, where the session's
+An **Ask agent to review** button (**Review** on a phone) also sits on the viewer, where the session's
 harness supports it, and is disabled while a turn is running. It starts a review
 turn on the open file with no comments needed.
 
