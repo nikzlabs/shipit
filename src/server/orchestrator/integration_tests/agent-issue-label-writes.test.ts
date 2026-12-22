@@ -42,6 +42,8 @@ describe("Integration: issue label writes (planning#232 create, planning#88 edit
   let repoLabels: { name: string; color?: string; description?: string }[];
   let labelPostCount: number;
   let labelPatchCount: number;
+  let labelPostHold: Promise<void> | undefined;
+  let admittedWrites: number;
 
   beforeEach(async () => {
     dbManager = createTestDatabaseManager();
@@ -53,6 +55,8 @@ describe("Integration: issue label writes (planning#232 create, planning#88 edit
     repoLabels = [{ name: "security", color: "ededed" }];
     labelPostCount = 0;
     labelPatchCount = 0;
+    labelPostHold = undefined;
+    admittedWrites = 0;
 
     const trackerFetch = vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
       const method = init?.method ?? "GET";
@@ -61,6 +65,7 @@ describe("Integration: issue label writes (planning#232 create, planning#88 edit
         const body = JSON.parse(init?.body ?? "{}") as { name: string; color?: string };
         const created = { name: body.name, color: body.color ?? "ededed" };
         repoLabels.push(created);
+        await labelPostHold;
         return jsonResponse(created, 201);
       }
       if (url.includes("/labels/") && method === "PATCH") {
@@ -118,6 +123,9 @@ describe("Integration: issue label writes (planning#232 create, planning#88 edit
       trackerFetchImpl: trackerFetch as unknown as typeof fetch,
     });
 
+    app.addHook("preHandler", async (request) => {
+      if (request.url.includes("/issue/")) admittedWrites += 1;
+    });
     const address = await app.listen({ port: 0, host: "127.0.0.1" });
     port = Number(/:(\d+)$/.exec(address)?.[1] ?? 0);
 
@@ -180,6 +188,47 @@ describe("Integration: issue label writes (planning#232 create, planning#88 edit
       undoState: "available",
     });
 
+    client.close();
+  });
+
+  it("an identical label create sent while the first is still being written shares its result", async () => {
+    const client = await TestClient.connect(port, sessionId);
+    await client.receive();
+    let release = () => {};
+    labelPostHold = new Promise((resolve) => { release = resolve; });
+    const post = () =>
+      app.inject({
+        method: "POST",
+        url: `/api/sessions/${sessionId}/issue/label/create`,
+        payload: { tracker: DECLARED_TRACKER, name: "t3code" },
+      });
+
+    const both = Promise.all([post(), post()]);
+    await vi.waitFor(() => expect(admittedWrites).toBe(2));
+    await new Promise((resolve) => setImmediate(resolve));
+    release();
+    const [first, second] = await both;
+
+    expect([first.statusCode, second.statusCode]).toEqual([200, 200]);
+    expect(second.json()).toEqual(first.json());
+    expect(labelPostCount).toBe(1);
+    expect(await writeCardsInHistory()).toHaveLength(1);
+    client.close();
+  });
+
+  it("the same issue created through another tracker name is a different write", async () => {
+    const client = await TestClient.connect(port, sessionId);
+    await client.receive();
+    const create = (trackerName?: string) =>
+      app.inject({
+        method: "POST",
+        url: `/api/sessions/${sessionId}/issue/create`,
+        payload: { tracker: DECLARED_TRACKER, title: "Same title", ...(trackerName ? { trackerName } : {}) },
+      });
+
+    expect((await create()).statusCode).toBe(200);
+    expect((await create("planning")).statusCode).toBe(200);
+    expect(await writeCardsInHistory()).toHaveLength(2);
     client.close();
   });
 

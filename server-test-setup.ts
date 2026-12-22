@@ -49,6 +49,8 @@ if (process.env.GIT_ALLOW_PROTOCOL === undefined) {
 if (process.env.GIT_TERMINAL_PROMPT === undefined) {
   process.env.GIT_TERMINAL_PROMPT = "0";
 }
+// As in production (git-config.ts): a test that polls `git status` can make the commit it waits for fail.
+process.env.GIT_OPTIONAL_LOCKS = "0";
 
 // Strip before imports and each test: API tests also write credentials into process.env.
 function stripCredentialEnv(): void {

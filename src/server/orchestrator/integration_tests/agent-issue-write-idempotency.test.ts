@@ -41,6 +41,9 @@ describe("Integration: issue write idempotency (planning#114)", () => {
   let blockers: number[];
   let titles: string[];
   let postedBodies: (string | undefined)[];
+  let trackerHold: Promise<void> | undefined;
+  let failNextCommentPost: boolean;
+  let admittedWrites: number;
 
   beforeEach(async () => {
     dbManager = createTestDatabaseManager();
@@ -54,16 +57,24 @@ describe("Integration: issue write idempotency (planning#114)", () => {
     blockers = [];
     titles = [];
     postedBodies = [];
+    trackerHold = undefined;
+    failNextCommentPost = false;
+    admittedWrites = 0;
 
     const trackerFetch = vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
       if (/\/issues\/\d+\/comments$/.test(url) && init?.method === "POST") {
         commentPostCount += 1;
         const body = init.body ? (JSON.parse(init.body) as { body?: string }).body : "";
         postedBodies.push(body);
+        const id = 9000 + commentPostCount;
+        const fail = failNextCommentPost;
+        failNextCommentPost = false;
+        await trackerHold;
+        if (fail) return jsonResponse({ message: "tracker is down" }, 500);
         return jsonResponse(
           {
-            id: 9000 + commentPostCount,
-            html_url: `https://github.com/octocat/hello-world/issues/42#issuecomment-${9000 + commentPostCount}`,
+            id,
+            html_url: `https://github.com/octocat/hello-world/issues/42#issuecomment-${id}`,
             body,
           },
           201,
@@ -85,13 +96,18 @@ describe("Integration: issue write idempotency (planning#114)", () => {
         });
       }
       if (/\/issues\/42\/(dependencies|relates_to)/.test(url)) {
-        if (init?.method === "POST") blockers.push((JSON.parse(init.body ?? "{}") as { issue_id: number }).issue_id);
+        if (init?.method === "POST") {
+          blockers.push((JSON.parse(init.body ?? "{}") as { issue_id: number }).issue_id);
+          await trackerHold;
+        }
         if (init?.method === "DELETE") blockers = blockers.filter((id) => !url.endsWith(`/${id}`));
         const listed = url.includes("/blocked_by?") ? blockers : [];
         return jsonResponse(listed.map((id) => ({ id, number: id, title: "Blocker", html_url: "https://github.com/octocat/hello-world/issues/7", state: "open" })));
       }
-      if (url.endsWith("/issues/7")) {
-        return jsonResponse({ id: 7, number: 7, title: "Blocker", html_url: "https://github.com/octocat/hello-world/issues/7", state: "open" });
+      const blocker = /\/issues\/([78])$/.exec(url);
+      if (blocker) {
+        const id = Number(blocker[1]);
+        return jsonResponse({ id, number: id, title: "Blocker", html_url: `https://github.com/octocat/hello-world/issues/${id}`, state: "open" });
       }
       if (/\/issues\/\d+/.test(url)) {
         if (init?.method === "PATCH") titles.push((JSON.parse(init.body ?? "{}") as { title: string }).title);
@@ -122,6 +138,9 @@ describe("Integration: issue write idempotency (planning#114)", () => {
       trackerFetchImpl: trackerFetch as unknown as typeof fetch,
     });
 
+    app.addHook("preHandler", async (request) => {
+      if (request.url.includes("/issue/")) admittedWrites += 1;
+    });
     const address = await app.listen({ port: 0, host: "127.0.0.1" });
     port = Number(/:(\d+)$/.exec(address)?.[1] ?? 0);
 
@@ -196,6 +215,119 @@ describe("Integration: issue write idempotency (planning#114)", () => {
     client.close();
   });
 
+  async function sendOverlapping<T>(first: () => Promise<T>, second: () => Promise<T>): Promise<T[]> {
+    let release = () => {};
+    trackerHold = new Promise((resolve) => { release = resolve; });
+    const admittedBefore = admittedWrites;
+    const both = Promise.all([first(), second()]);
+    await vi.waitFor(() => expect(admittedWrites).toBe(admittedBefore + 2));
+    await new Promise((resolve) => setImmediate(resolve));
+    release();
+    return both;
+  }
+
+  const postComment = () =>
+    app.inject({
+      method: "POST",
+      url: `/api/sessions/${sessionId}/issue/comment`,
+      payload: { tracker: "github", id: "42", body: "looks good" },
+    });
+
+  it("an identical comment sent while the first is still being written shares its result", async () => {
+    const client = await TestClient.connect(port, sessionId);
+    await client.receive();
+
+    const [first, second] = await sendOverlapping(postComment, postComment);
+
+    expect([first.statusCode, second.statusCode]).toEqual([200, 200]);
+    expect(second.json()).toEqual(first.json());
+    expect(commentPostCount).toBe(1);
+    expect(await writeCardsInHistory()).toHaveLength(1);
+    client.close();
+  });
+
+  it("overlapping identical comments share a failure, which is not kept, so a retry writes", async () => {
+    const client = await TestClient.connect(port, sessionId);
+    await client.receive();
+
+    failNextCommentPost = true;
+    const [first, second] = await sendOverlapping(postComment, postComment);
+
+    for (const res of [first, second]) {
+      expect(res.statusCode).toBe(502);
+      expect((res.json() as { error: string }).error).toContain("tracker is down");
+    }
+    expect(commentPostCount).toBe(1);
+    expect(await writeCardsInHistory()).toHaveLength(0);
+
+    expect((await postComment()).statusCode).toBe(200);
+    expect(commentPostCount).toBe(2);
+    expect(await writeCardsInHistory()).toHaveLength(1);
+    client.close();
+  });
+
+  it("an identical write shares the first one while the session is still being looked up", async () => {
+    const client = await TestClient.connect(port, sessionId);
+    await client.receive();
+    let finishSecondLookup = () => {};
+    const secondLookup = new Promise<boolean>((resolve) => { finishSecondLookup = () => resolve(false); });
+    const lookUp = vi.fn(() => secondLookup).mockResolvedValueOnce(false);
+    const runner = app.runnerRegistry.get(sessionId)!;
+    Object.defineProperty(runner, "waitingForWorkerStatus", { value: true, configurable: true });
+    Object.defineProperty(runner, "resumeInFlightTurn", { value: lookUp, configurable: true });
+
+    failNextCommentPost = true;
+    const [first, second] = await sendOverlapping(async () => {
+      const failed = await postComment();
+      finishSecondLookup();
+      return failed;
+    }, postComment);
+
+    expect([first.statusCode, second.statusCode]).toEqual([502, 502]);
+    expect(lookUp).toHaveBeenCalledTimes(1);
+    expect(commentPostCount).toBe(1);
+    client.close();
+  });
+
+  it("counts the retry window from when a slow write finished", async () => {
+    const client = await TestClient.connect(port, sessionId);
+    await client.receive();
+    const realNow = Date.now.bind(Date);
+    let minutesLater = 0;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => realNow() + minutesLater * 60_000);
+    try {
+      let release = () => {};
+      trackerHold = new Promise((resolve) => { release = resolve; });
+      const slow = postComment();
+      await vi.waitFor(() => expect(commentPostCount).toBe(1));
+      minutesLater = 9;
+      release();
+      expect((await slow).statusCode).toBe(200);
+      minutesLater = 18;
+      expect((await postComment()).statusCode).toBe(200);
+      expect(commentPostCount).toBe(1);
+    } finally {
+      clock.mockRestore();
+    }
+    client.close();
+  });
+
+  it("unassigning and assigning a user named null are different writes", async () => {
+    const client = await TestClient.connect(port, sessionId);
+    await client.receive();
+    const assign = (assignee: string | null) =>
+      app.inject({
+        method: "POST",
+        url: `/api/sessions/${sessionId}/issue/assign`,
+        payload: { tracker: "github", id: "42", assignee },
+      });
+
+    expect((await assign(null)).statusCode).toBe(200);
+    expect((await assign("null")).statusCode).toBe(200);
+    expect(await writeCardsInHistory()).toHaveLength(2);
+    client.close();
+  });
+
   it("a genuinely distinct comment still gets its own write + card", async () => {
     const client = await TestClient.connect(port, sessionId);
     await client.receive();
@@ -222,12 +354,28 @@ describe("Integration: issue write idempotency (planning#114)", () => {
     client.close();
   });
 
-  const editRelation = (op: "add" | "remove") =>
+  const editRelation = (op: "add" | "remove", blockerId = "7") =>
     app.inject({
       method: "POST",
       url: `/api/sessions/${sessionId}/issue/edit`,
-      payload: { tracker: "github", id: "42", relations: [{ op, type: "blocked_by", tracker: "github", id: "7" }] },
+      payload: { tracker: "github", id: "42", relations: [{ op, type: "blocked_by", tracker: "github", id: blockerId }] },
     });
+
+  it("overlapping relation edits share a write only when they name the same relation", async () => {
+    const client = await TestClient.connect(port, sessionId);
+    await client.receive();
+
+    const [first, second] = await sendOverlapping(() => editRelation("add"), () => editRelation("add"));
+    expect([first.statusCode, second.statusCode]).toEqual([200, 200]);
+    expect(second.json()).toEqual(first.json());
+    expect(blockers).toEqual([7]);
+
+    expect((await editRelation("remove")).statusCode).toBe(200);
+    const different = await sendOverlapping(() => editRelation("add", "7"), () => editRelation("add", "8"));
+    expect(different.map((res) => res.statusCode)).toEqual([200, 200]);
+    expect([...blockers].sort()).toEqual([7, 8]);
+    client.close();
+  });
 
   it("re-adding a relation after a removal writes again, and Undo on its card removes it (docs/348)", async () => {
     const client = await TestClient.connect(port, sessionId);
