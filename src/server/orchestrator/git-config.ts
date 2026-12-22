@@ -118,6 +118,15 @@ export function disableGitOptionalLocks(): void {
   process.env.GIT_OPTIONAL_LOCKS = "0";
 }
 
+// A tree under these roots that is not a repository must fail git, not resolve to a
+// checkout enclosing the root: the dogfood state directory sits inside one.
+export function confineGitDiscovery(roots: string[]): void {
+  const inherited = (process.env.GIT_CEILING_DIRECTORIES ?? "").split(path.delimiter).filter(Boolean);
+  process.env.GIT_CEILING_DIRECTORIES = [
+    ...new Set([...inherited, ...roots.map((root) => path.resolve(root))]),
+  ].join(path.delimiter);
+}
+
 // Stderr classifiers require English. Called separately when GIT_CONFIG_GLOBAL bypasses init.
 export function pinGitMessageLocale(): void {
   const previous = process.env.LC_ALL;

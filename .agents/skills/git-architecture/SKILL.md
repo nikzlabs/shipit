@@ -57,6 +57,10 @@ Two rules when you touch any of this:
 
 **Debugging:** a root process getting `EACCES`/`EPERM` is not impossible — read it as *"the process dropped uid (docs/266) and the tree is not uniformly owned"* before anything else.
 
+### Git never looks above ShipIt's own directories
+
+Git started in a directory that is not a repository looks for one in the parent directories. The dogfood instance keeps its state directory and its sessions inside a checkout, so an empty cache directory or a session workspace without `.git` used to resolve to that checkout, and ShipIt rewrote its `origin` or committed to it. `confineGitDiscovery` (`orchestrator/git-config.ts`), called at boot, puts the state directory and the sessions root into `GIT_CEILING_DIRECTORIES`, so those calls fail with `not a git repository`. A git call in a directory outside both roots is not covered.
+
 ## Session Types and Git Setup
 
 ### Standalone Session
