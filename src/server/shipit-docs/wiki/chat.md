@@ -329,7 +329,9 @@ and no search.
 
 **The context dial.** The ring in the composer row — present once ShipIt knows
 the session's model, so not on a session that has never run a turn — shows how
-full the model's context window is. It goes yellow, orange and red as the window
+full the model's context window is. In a Claude Code session where the user has
+set *Claude Code auto-compact window*, that size counts as full instead, unless
+the model's window is smaller. It goes yellow, orange and red as the window
 fills. Opening it gives the per-turn breakdown, the largest turns, token and
 cache totals, and a row that opens the full usage view.
 
@@ -346,7 +348,7 @@ ways it happens:
 
 - The user types **`/compact`**, optionally with instructions after it —
   `/compact keep the API decisions, drop the debugging`. The dial's popover
-  suggests it once the ring is orange or red. Note that supporting compaction
+  has a **Compact** button that sends it. Note that supporting compaction
   and honouring those extra instructions are two different things — some
   harnesses take only the instruction to compact and summarise on their own
   terms, so do not promise that a phrasing will be obeyed.

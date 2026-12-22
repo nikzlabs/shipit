@@ -1,19 +1,14 @@
 import type { AgentId } from "../shared/types.js";
+import { autoCompactWindowSettingFor } from "../shared/auto-compact-window.js";
 import type { CredentialStore } from "./credential-store.js";
-
-// Only harnesses whose auto-compact window ShipIt can set.
-const AUTO_COMPACT_WINDOW_SETTINGS = {
-  claude: "advanced.claudeAutoCompactWindow",
-} as const;
 
 /** docs/345-compaction-settings req 2 — undefined leaves the CLI's own window. */
 export function autoCompactWindowFor(
   agentId: AgentId,
   store: Pick<CredentialStore, "getDeclaredSetting"> | undefined,
 ): number | undefined {
-  if (!store || !Object.hasOwn(AUTO_COMPACT_WINDOW_SETTINGS, agentId)) return undefined;
-  const key = AUTO_COMPACT_WINDOW_SETTINGS[agentId as keyof typeof AUTO_COMPACT_WINDOW_SETTINGS];
-  return store.getDeclaredSetting(key) ?? undefined;
+  const key = autoCompactWindowSettingFor(agentId);
+  return key ? store?.getDeclaredSetting(key) ?? undefined : undefined;
 }
 
 // A resident process holds the window it was spawned with, so a change must retire it.
