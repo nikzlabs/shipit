@@ -102,7 +102,7 @@ it — one of which a real setting later did need:**
 |---|---|
 | Conditional visibility | Requirement 4 removed it. Two rows are conditional today (P13) |
 | `order` | ~~Declaration order is the order. No setting needs a rank independent of it, and requirement 11 accepts what that produces~~ — **taken 2026-09-18**, after what that produced put three rows at the top of tabs they cannot lead. A declaration moves only inside its own file, and every payload scalar is in `GLOBAL_SETTINGS`, the registry's first source (plan.md → Placement) |
-| `presentation: "multiline"` | Its only consumers are the two instruction boxes, and both are the only `system-prompt-file` settings. That store *is* the signal — and in slice 3 it became the **gate**: a `text` row over any other store has no control yet, so it is not generated at all |
+| `presentation: "multiline"` | Its only consumers are the two instruction boxes, and both are the only `system-prompt-file` settings. That store *is* the signal — and in slice 3 it became the **gate**: a `text` row over the `credential-store` gets a one-line box instead (docs/346-agent-comment-prefix), and one over any other store has no control, so it is not generated at all |
 | An enum option source | Its only generated consumers were the TTS provider, voice and speed, which depend on each other and share one component. The other dynamic enums are already inside custom editors |
 | A numeric display unit | Its only consumer is the memory budget, which stores MB, shows GB, has an explicit Save and a saved state — a component, not a field on the type |
 

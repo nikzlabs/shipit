@@ -310,6 +310,29 @@ read covers it, `shipit settings list` reports a credential as *configured* or
 *not configured*, which is enough to tell the user whether they are connecting
 it or re-connecting it (`/shipit-docs/settings.md`).
 
+### Comments start with a prefix — do not type it yourself
+
+ShipIt puts the user's **agent comment prefix** in front of every comment you
+write with `comment` or `comment edit`, on GitHub and Linear, and in front of
+the comments it posts when a pull request merges. It is `Agent: ` by default;
+`shipit settings get integrations.agentCommentPrefix` prints the current text,
+and an empty value means no prefix.
+
+- **Write the comment without it.** A comment that already starts with exactly
+  that text is left alone, so it never appears twice.
+- **Open with a plain sentence.** The prefix is on the same line, so a heading, a
+  list or a code fence on the first line does not render as one.
+- **When you look for a person's answer in a thread, do not take a comment that
+  starts with the prefix as one.** A comment without it is not proof of a person
+  either: older comments, other tools, and installs with another or an empty
+  prefix do not have it. The author name does not settle it, because an agent's
+  comment carries the name of a person's account (see *Attribution*).
+
+What the user writes in the Issues panel gets no prefix. Issue bodies, status,
+label and assignee changes get none either, because they are not comments.
+
+### What a write leaves behind
+
 Writes happen **immediately**. ShipIt then posts an inline **provenance card**
 in the chat recording what changed, with an **Undo** button the user can press
 (undo is a reverse write — delete the comment, restore the prior comment body /
@@ -334,10 +357,11 @@ global to the backend, so the reference is what names the destination (as every
 other operation does) and what scopes the id; ShipIt checks that the comment
 really is on that issue and refuses otherwise.
 
-**You can only edit comments ShipIt itself wrote.** A comment authored by anyone
-else is refused, not rewritten — editing a human's words is never the right move,
-and neither GitHub nor Linear would stop you, so ShipIt does. If you need to
-correct someone else's comment, post a new one.
+**Only edit comments an agent wrote.** ShipIt refuses a comment from another
+account, but it cannot tell your comment from one the user typed under the same
+account: the user's own comment has no prefix, and an edit would replace their
+words with yours and mark them as an agent's. Editing a human's words is never
+the right move. To correct someone else's comment, post a new one.
 
 Undo restores the previous body exactly. `--body-file -` reads the new body from
 stdin, same as `comment`.
@@ -503,8 +527,8 @@ provenance card and the resolved-by comment.
   `shipit issue delete`. Use `shipit issue status <reference> completed` to mark
   work done, or `... canceled` to drop it.
 - **Delete a comment, or edit someone else's.** There is no
-  `shipit issue comment delete`, and `comment edit` only reaches comments ShipIt
-  itself wrote. Correct your own comment by rewriting it; correct anyone else's
+  `shipit issue comment delete`, and `comment edit` only reaches comments from
+  the account ShipIt writes with. Correct your own comment by rewriting it; correct anyone else's
   by posting a new one.
 - **Reach a tracker the repository doesn't declare.** The declarations plus this
   session's own repository are the whole reachable set; an address outside it
@@ -519,4 +543,6 @@ GitHub writes use the user's own GitHub token, so they are genuinely the user's
 action. Linear writes use a single deployment-wide token, so on Linear they are
 attributed to that token's owner (the workspace), not the individual user — the
 provenance card says so. Keep that in mind if a user asks "who will this look
-like it came from."
+like it came from." In both trackers the name on a comment is a person's; what
+says that an agent wrote it is the prefix
+([above](#comments-start-with-a-prefix--do-not-type-it-yourself)).

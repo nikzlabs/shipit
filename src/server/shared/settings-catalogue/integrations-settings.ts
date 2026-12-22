@@ -45,7 +45,7 @@ const MCP_ADDRESS = itemAddress("an MCP server name");
 const SSH_HOST_ADDRESS = itemAddress("an SSH destination name");
 
 /** The tab's first section: the credentials ShipIt brokers on the user's behalf. */
-const CONNECTED_SERVICES = "Connected services";
+export const CONNECTED_SERVICES = "Connected services";
 
 export const INTEGRATIONS_SETTINGS = {
   /**

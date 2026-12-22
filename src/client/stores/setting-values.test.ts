@@ -147,6 +147,7 @@ describe("the record covers the settings the converted tabs generate", () => {
       "advanced.codeMode.codex",
       "advanced.codeMode.opencode",
       "integrations.autoCreatePr",
+      "integrations.agentCommentPrefix",
       "advanced.autoFixCi",
       "advanced.sessionStatusCard",
       "advanced.autoResolveConflicts",
@@ -393,28 +394,23 @@ describe("a browser value the store cannot spell", () => {
 });
 
 /*
-  The textarea rule as a GATE (plan.md → The renderer). `text`'s control is a
-  textarea and the `system-prompt-file` store is what says a value is prose —
-  which is why the design rejected a `presentation: "multiline"` field. So a
-  `text` row over another store has no control yet and must not be generated,
-  and this is written against the rule rather than against today's catalogue:
-  the first such declaration is a slice away, and by then a row that renders and
-  cannot be shown would already have shipped.
+  The store decides whether text has a control (plan.md → The renderer). A row
+  over a store without one must not be generated, and no declaration has that
+  shape today, so the fixture is written against the rule.
 */
-describe("a text value whose store is not the prompt files", () => {
-  const credentialText = {
-    ...declarationOf("instructions.userInstructions"),
-    key: "instructions.somethingTyped",
-    store: { kind: "credential-store", field: "somethingTyped" },
-  } as AnySettingDeclaration;
-
-  it("is not a generated row, because the control table has no input", () => {
-    expect(credentialText.type.kind).toBe("text");
-    expect(isGeneratedRow(credentialText)).toBe(false);
+describe("which text values are generated rows", () => {
+  it("leaves out text over a store that has no control", () => {
+    const browserText = {
+      ...declarationOf("instructions.userInstructions"),
+      key: "instructions.somethingTyped",
+      store: { kind: "browser", localStorageKey: "shipit-something-typed" },
+    } as AnySettingDeclaration;
+    expect(isGeneratedRow(browserText)).toBe(false);
   });
 
-  it("is a generated row when the store is the one whose values are prose", () => {
+  it("takes in the prompt files and the credential store", () => {
     expect(isGeneratedRow(declarationOf("instructions.userInstructions"))).toBe(true);
+    expect(isGeneratedRow(declarationOf("integrations.agentCommentPrefix"))).toBe(true);
   });
 });
 

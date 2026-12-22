@@ -218,10 +218,11 @@ describe("the settings registry", () => {
   // The rank is what a row states when its file's position cannot state it, so
   // a tab where nothing states one must read exactly as the catalogue does.
   it("leaves a tab whose rows state no rank in declaration order", () => {
-    const declared = ALL_SETTINGS.filter((d) => d.tab === "integrations");
+    const declared = ALL_SETTINGS.filter((d) => d.tab === "network");
 
+    expect(declared.length).toBeGreaterThan(1);
     expect(declared.every((d) => d.order === undefined)).toBe(true);
-    expect(placedOnTab("integrations")).toEqual(declared);
+    expect(placedOnTab("network")).toEqual(declared);
   });
 
   it("covers every tab of both dialogs, as a declaration or as a reasoned exclusion", () => {

@@ -38,6 +38,7 @@ describe("Integration: issue write idempotency (planning#114)", () => {
   let sessionId: string;
   let commentPostCount: number;
   let commentPatchCount: number;
+  let postedBodies: (string | undefined)[];
 
   beforeEach(async () => {
     dbManager = createTestDatabaseManager();
@@ -48,11 +49,13 @@ describe("Integration: issue write idempotency (planning#114)", () => {
     await githubAuthManager.setToken("ghp_test_token");
     commentPostCount = 0;
     commentPatchCount = 0;
+    postedBodies = [];
 
     const trackerFetch = vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
       if (/\/issues\/\d+\/comments$/.test(url) && init?.method === "POST") {
         commentPostCount += 1;
         const body = init.body ? (JSON.parse(init.body) as { body?: string }).body : "";
+        postedBodies.push(body);
         return jsonResponse(
           {
             id: 9000 + commentPostCount,
@@ -128,6 +131,26 @@ describe("Integration: issue write idempotency (planning#114)", () => {
       .map((m) => m.issueWrite)
       .filter((c): c is { cardId: string } => Boolean(c));
   }
+
+  it("marks an agent's comment with the saved prefix, and a changed prefix does not repeat a retry (docs/346)", async () => {
+    const client = await TestClient.connect(port, sessionId);
+    await client.receive();
+    const post = (body: string) =>
+      app.inject({
+        method: "POST",
+        url: `/api/sessions/${sessionId}/issue/comment`,
+        payload: { tracker: "github", id: "42", body },
+      });
+
+    await post("looks good");
+    const saved = await app.inject({ method: "PUT", url: "/api/settings", payload: { agentCommentPrefix: " Bot:\n" } });
+    expect(saved.json()).toMatchObject({ agentCommentPrefix: " Bot:\n" });
+    await post("looks good");
+    await post("one more thing");
+
+    expect(postedBodies).toEqual(["Agent: looks good", " Bot:\none more thing"]);
+    client.close();
+  });
 
   it("a replayed identical comment writes the tracker once and emits one card", async () => {
     const client = await TestClient.connect(port, sessionId);

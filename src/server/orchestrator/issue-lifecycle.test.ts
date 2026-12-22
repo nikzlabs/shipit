@@ -223,8 +223,8 @@ issues:
     const commentBodies = calls
       .filter((c) => c.method === "POST" && c.url.includes("/comments"))
       .map((c) => (c.body as { body: string }).body);
-    expect(commentBodies.filter((b) => b.startsWith("Resolved by ShipIt on merge of PR #7"))).toHaveLength(1);
-    expect(commentBodies.filter((b) => b.startsWith("Referenced by merged PR #7"))).toHaveLength(1);
+    expect(commentBodies.filter((b) => b.startsWith("Agent: Resolved by ShipIt on merge of PR #7"))).toHaveLength(1);
+    expect(commentBodies.filter((b) => b.startsWith("Agent: Referenced by merged PR #7"))).toHaveLength(1);
     expect(commentBodies).toHaveLength(2);
 
     expect(calls.filter((c) => c.method === "PATCH")).toHaveLength(1);

@@ -139,7 +139,7 @@ it is `shipit issue` — `create` and the `label` verbs always name a tracker
 with `--tracker <name>`, so a forgotten flag can never file into the wrong
 place.
 
-Three things worth stating when they come up:
+Four things worth stating when they come up:
 
 - **Your writes leave a card in the chat; theirs do not.** Everything you do
   through `shipit issue` posts an inline provenance card recording the change,
@@ -153,6 +153,11 @@ Three things worth stating when they come up:
 - **On GitHub the write is genuinely the user's** — it goes out under their
   own GitHub token. On Linear it goes out under one deployment-wide token, so
   it is attributed to that token's owner. The card says which.
+- **Your comments are marked as an agent's; theirs are not.** Because both carry
+  a person's name, ShipIt puts a prefix in front of every comment you write and
+  in front of the ones it posts on a merge — `Agent: ` unless the user changed it
+  in **Settings → Integrations → Agent comment prefix**, where an empty box means
+  no prefix. Comments that were posted before a change keep the text they had.
 
 The header carries an **Open in …** link, named after the tracker's
 declaration like the tab is, and present only when the issue has a URL. That is

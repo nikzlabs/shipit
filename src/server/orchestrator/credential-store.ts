@@ -920,6 +920,10 @@ export class CredentialStore {
     return this.getDeclaredSetting("advanced.compactionMinContextTokens");
   }
 
+  getAgentCommentPrefix(): string {
+    return this.getDeclaredSetting("integrations.agentCommentPrefix");
+  }
+
   getRetryTransientProviderErrors(): boolean {
     return this.getDeclaredSetting("advanced.retryTransientProviderErrors");
   }
