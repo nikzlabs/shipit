@@ -59,7 +59,9 @@ healthy.
   dependent that got the old address would be refused. It also clears the cache of the
   session's resolvers (SIGHUP to dnsmasq), which outlive the start and would answer
   with the old address for Docker's 10 minutes. After `up`, ShipIt removes each
-  holder that no service container joins and no other start in progress uses.
+  holder that no service container joins and no other start in progress uses. So when a
+  dependency of a running start is edited and started again, its name has two addresses
+  until the first start ends.
 - **Refresh.** A change of the allowlist replaces the resolver and the proxy of each
   running holder. ShipIt pauses the services on a holder meanwhile, so they see a
   delay and not a DNS failure. A service that Compose starts in that same second is

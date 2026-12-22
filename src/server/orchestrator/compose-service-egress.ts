@@ -124,12 +124,16 @@ async function containerWasSuperseded(
   }
 }
 
+function statusCodeOf(error: unknown): number {
+  return error && typeof error === "object" && "statusCode" in error ? Number(error.statusCode) : 0;
+}
+
 /** Null when the container is gone; throws when Docker cannot say. */
 async function stateOf(container: Docker.Container): Promise<{ Running: boolean; Paused: boolean } | null> {
   try {
     return (await container.inspect()).State;
   } catch (error) {
-    if (error && typeof error === "object" && "statusCode" in error && error.statusCode === 404) return null;
+    if (statusCodeOf(error) === 404) return null;
     throw error;
   }
 }
@@ -324,7 +328,12 @@ export async function containComposeServices(opts: ContainComposeServicesOptions
         entry.Labels?.[COMPOSE_EGRESS_SIDECAR_LABEL]
           && entry.Labels?.["shipit-egress-parent"] === info.Id
       )) {
-        try { await opts.docker.getContainer(sidecar.Id).remove({ force: true }); } catch { /* already gone */ }
+        try {
+          await opts.docker.getContainer(sidecar.Id).remove({ force: true });
+        } catch (error) {
+          // One that stays would keep its port, and with it the old allowlist.
+          if (![404, 409].includes(statusCodeOf(error))) throw error;
+        }
       }
       try {
         await network.connect({

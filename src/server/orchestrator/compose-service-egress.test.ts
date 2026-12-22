@@ -160,6 +160,21 @@ describe("containComposeServices", () => {
     expect(events).toContain("stop");
   });
 
+  it("fails when an old sidecar cannot be removed, because it would keep the old allowlist", async () => {
+    const { docker, container } = fakeDocker([]);
+    vi.mocked(docker.listContainers).mockResolvedValue([
+      { Id: "service-1", State: "running", Labels: { "shipit-service-name": "web" } },
+      { Id: "old-proxy", State: "running", Labels: { "shipit-egress-service-sidecar": "true", "shipit-egress-parent": "service-1" } },
+    ] as never);
+    const sidecar = { remove: vi.fn(async () => { throw Object.assign(new Error("driver failed"), { statusCode: 500 }); }) };
+    vi.mocked(docker.getContainer).mockImplementation((id) => (id === "old-proxy" ? sidecar : container) as never);
+    await expect(containComposeServices({
+      docker, sessionId: "session-1", sidecarImage: "egress:test", config: { contained: true, extraHosts: [] },
+      serviceNames: ["web"], dnsEnabled: true, proxyEnabled: true, refresh: true,
+    })).rejects.toThrow("egress containment failed for 1 Compose service");
+    expect(launchProxy).not.toHaveBeenCalled();
+  });
+
   it("removes the paused service when containment setup fails", async () => {
     const events: string[] = [];
     const { docker, container } = fakeDocker(events);
