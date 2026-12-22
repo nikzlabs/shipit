@@ -12,7 +12,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import Docker from "dockerode";
 import { stringify } from "yaml";
-import { generateComposeOverride } from "../src/server/orchestrator/compose-generator.js";
+import { escapeDollars, generateComposeOverride } from "../src/server/orchestrator/compose-generator.js";
 import { listProjectContainers } from "../src/server/orchestrator/compose-container-listing.js";
 import {
   ensureNetnsHolders,
@@ -79,7 +79,7 @@ async function verify(policy: EgressPolicy): Promise<void> {
   let specs = takeServiceNamespaces(new Map(Object.entries(services)));
   const baseFile = path.join(dir, "snapshot.yml");
   const overrideFile = path.join(dir, "override.yml");
-  fs.writeFileSync(baseFile, stringify({ services }));
+  fs.writeFileSync(baseFile, stringify(escapeDollars({ services })));
 
   const contain = (refresh = false) => containComposeServices({
     docker,
@@ -186,6 +186,10 @@ async function verify(policy: EgressPolicy): Promise<void> {
     execFileSync("docker", ["compose", "-p", project, "down", "--remove-orphans"], { stdio: "inherit", cwd: fs.mkdtempSync(path.join(dir, "empty-")) });
     const networks = await docker.listNetworks({ filters: { name: [`shipit-session-${sessionId}`] } });
     check(networks.length === 0, "down removes the session network");
+  } catch (error) {
+    // The cleanup check below can fail too, and would hide this one.
+    console.error(error);
+    throw error;
   } finally {
     await cleanupSessionDockerResources(docker, sessionId);
     const left = await docker.listContainers({ all: true, filters: { label: [`shipit-parent-session=${sessionId}`] } });
