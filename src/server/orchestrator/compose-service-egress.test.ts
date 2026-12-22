@@ -92,7 +92,7 @@ describe("containComposeServices", () => {
     }));
   });
 
-  function onHolder(events: string[]) {
+  function onHolder(events: string[], frozen = false) {
     const { docker, container } = fakeDocker(events);
     const exec = vi.fn(async () => {
       events.push("listening?");
@@ -106,7 +106,9 @@ describe("containComposeServices", () => {
       pause: vi.fn(async () => { events.push("pause service"); }),
       unpause: vi.fn(async () => { events.push("unpause service"); }),
       stop: vi.fn(async () => { events.push("stop service"); }),
+      inspect: vi.fn(async () => ({ State: { Paused: frozen } })),
     };
+    if (frozen) service.unpause.mockRejectedValue(new Error("cannot thaw"));
     vi.mocked(docker.getContainer).mockImplementation((id) => (id === "service-1" ? service : container) as never);
     vi.mocked(docker.listContainers).mockResolvedValue([
       { Id: "holder-1", State: "running", Labels: { "shipit-egress-netns-holder": "web", "shipit-parent-session": "session-1" } },
@@ -132,6 +134,12 @@ describe("containComposeServices", () => {
     expect(installFirewall).toHaveBeenCalledTimes(1);
     expect(installFirewall).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ agentContainerId: "holder-1" }));
     expect(events).toEqual(["pause service", "pause", "connect", "unpause", "listening?", "unpause service"]);
+  });
+
+  it("fails when the service on a holder stays frozen, and stops it", async () => {
+    const events: string[] = [];
+    await expect(onHolder(events, true)()).rejects.toThrow("egress containment failed for 1 Compose service");
+    expect(events.at(-1)).toBe("stop service");
   });
 
   it("stops the service on a holder whose containment failed", async () => {

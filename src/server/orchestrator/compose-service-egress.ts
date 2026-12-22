@@ -124,6 +124,14 @@ async function containerWasSuperseded(
   }
 }
 
+async function isPaused(container: Docker.Container): Promise<boolean> {
+  try {
+    return (await container.inspect()).State.Paused;
+  } catch {
+    return false;
+  }
+}
+
 async function reapServiceSidecars(
   opts: ContainComposeServicesOptions,
   containerId: string,
@@ -258,8 +266,14 @@ export async function containComposeServices(opts: ContainComposeServicesOptions
         && netnsParentId(entry.HostConfig?.NetworkMode) === info.Id)
       .map((entry) => opts.docker.getContainer(entry.Id));
     const resumeMembers = async (): Promise<void> => {
-      for (const member of members.splice(0)) {
-        try { await member.unpause(); } catch { /* it stopped meanwhile */ }
+      for (const member of [...members]) {
+        try {
+          await member.unpause();
+        } catch (error) {
+          // One that stopped meanwhile needs nothing; one still frozen must fail the pass, so the next retries.
+          if (await isPaused(member)) throw error;
+        }
+        members.splice(members.indexOf(member), 1);
       }
     };
     let paused = false;
@@ -284,7 +298,11 @@ export async function containComposeServices(opts: ContainComposeServicesOptions
         || currentSidecars.some((entry) => Boolean(entry.Labels?.[EGRESS_RESOLVER_LABEL]));
       const hasCurrentProxy = !proxyEnabled
         || currentSidecars.some((entry) => Boolean(entry.Labels?.[EGRESS_PROXY_LABEL]));
-      const hasCurrentFirewall = containedServiceState.get(stateKey) === `${startedAt}:${policyHash}`;
+      // A holder is kept from start to start, so it can have lost its route since.
+      const hasCurrentRoute = !info.Labels?.[COMPOSE_NETNS_HOLDER_LABEL]
+        || Boolean(info.NetworkSettings?.Networks?.[egressNetworkName(opts.sessionId)]);
+      const hasCurrentFirewall = hasCurrentRoute
+        && containedServiceState.get(stateKey) === `${startedAt}:${policyHash}`;
       if (!opts.refresh && Number.isFinite(serviceStartedAt) && hasCurrentFirewall
         && hasCurrentResolver && hasCurrentProxy) {
         return;
@@ -403,7 +421,7 @@ export async function containComposeServices(opts: ContainComposeServicesOptions
         }
       }
       const cutOff = [...members];
-      await resumeMembers();
+      try { await resumeMembers(); } catch { /* stopped below */ }
       for (const member of cutOff) {
         try { await member.stop({ t: 0 }); } catch { /* it stopped meanwhile */ }
       }
@@ -413,7 +431,7 @@ export async function containComposeServices(opts: ContainComposeServicesOptions
       if (paused) {
         try { await container.remove({ force: true }); } catch { /* fail closed */ }
       }
-      await resumeMembers();
+      try { await resumeMembers(); } catch { /* the pass has already failed */ }
     }
   };
   // Together: no service of a start begins before all its namespaces are ready.

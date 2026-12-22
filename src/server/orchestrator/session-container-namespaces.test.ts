@@ -18,7 +18,10 @@ const SESSION = "0123456789abcdef";
 function fakeDocker() {
   const containers = new Map<string, Record<string, unknown>>();
   let created = 0;
+  let stopOld!: () => void;
+  const stopped = new Promise<void>((resolve) => { stopOld = resolve; });
   return {
+    stopOld,
     containers,
     docker: {
       getNetwork: () => ({ inspect: async () => ({}) }),
@@ -32,6 +35,7 @@ function fakeDocker() {
         return { id, start: async () => undefined };
       },
       getContainer: (id: string) => ({
+        wait: async () => { await stopped; },
         remove: async () => { containers.delete(id); },
         inspect: async () => { throw Object.assign(new Error("gone"), { statusCode: 404 }); },
       }),
@@ -52,14 +56,14 @@ describe("ensureServiceNamespaces", () => {
   });
 
   function setup() {
-    const { docker, containers } = fakeDocker();
+    const { docker, containers, stopOld } = fakeDocker();
     const manager = new SessionContainerManager({
       docker: docker as never, imageName: "worker:test", networkName: "shipit-test", skipHealthCheck: true,
       resolveEgressConfig: () => ({ contained: true, extraHosts: [] }),
     });
     const ensure = (svc: Record<string, unknown>) =>
       manager.ensureServiceNamespaces(SESSION, takeServiceNamespaces(new Map([["db", svc]])), ["db"]);
-    return { containers, ensure };
+    return { containers, ensure, stopOld };
   }
 
   it("keeps the namespace of one start while another settles", async () => {
@@ -72,6 +76,22 @@ describe("ensureServiceNamespaces", () => {
     expect([...containers.keys()]).toEqual(["holder-1"]);
     await first.settle();
     expect(containers.size).toBe(0);
+  });
+
+  it("does not retire a namespace that a later start took while its old service stopped", async () => {
+    const { containers, ensure, stopOld } = setup();
+    const first = await ensure({});
+    const old = first.holders.get("db")!;
+    containers.set("db-1", {
+      Id: "db-1", State: "running", Labels: { "shipit-service-name": "db" }, HostConfig: { NetworkMode: `container:${old}` },
+    });
+    await first.settle();
+    await ensure({ hostname: "changed" });
+    const later = await ensure({});
+    expect(later.holders.get("db")).toBe(old);
+    stopOld();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(containers.has(old)).toBe(true);
   });
 
   it("removes what it made when a namespace cannot be contained", async () => {

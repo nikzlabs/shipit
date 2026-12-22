@@ -25,6 +25,7 @@ import {
   ensureNetnsHolders,
   pruneNetnsHolders,
   releaseNetnsHolders,
+  retireHolder,
   retireNetnsHolders,
   type ServiceNamespaceLease,
   type ServiceNamespaceSpec,
@@ -737,10 +738,12 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
           labels: this.baseLabels(),
         });
         await this.containComposeServices(sessionId, serviceNames);
-        const leased = this.leasedNamespaces(sessionId);
         leases.add(holders);
         const settled = new AbortController();
-        void retireNetnsHolders(this.docker, sessionId, replaced.filter((id) => !leased.has(id)), settled.signal)
+        const retire = (id: string) => this.queueNamespaceRun(sessionId, async () => {
+          if (!this.leasedNamespaces(sessionId).has(id)) await retireHolder(this.docker, sessionId, id);
+        });
+        void retireNetnsHolders(this.docker, sessionId, replaced, settled.signal, retire)
           .catch((err: unknown) => {
             if (!settled.signal.aborted) console.warn(`[compose:${sessionId}] could not remove a replaced namespace:`, err);
           });

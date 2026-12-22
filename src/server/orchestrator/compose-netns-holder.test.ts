@@ -101,6 +101,7 @@ interface FakeContainer {
 function fakeDocker(opts: { network?: boolean; startFails?: string } = {}) {
   const containers = new Map<string, FakeContainer>();
   const removed: string[] = [];
+  const signals: string[] = [];
   const networks: Docker.NetworkCreateOptions[] = [];
   const requests: Docker.ContainerCreateOptions[] = [];
   let created = 0;
@@ -112,7 +113,8 @@ function fakeDocker(opts: { network?: boolean; startFails?: string } = {}) {
       },
     }),
     createNetwork: async (request: Docker.NetworkCreateOptions) => { networks.push(request); },
-    listContainers: async () => [...containers.values()],
+    listContainers: async ({ filters }: { filters: { label: string[] } }) => [...containers.values()].filter((entry) =>
+      !filters.label[0].startsWith("shipit-egress-resolver") || "shipit-egress-resolver" in entry.Labels),
     createContainer: async (request: Docker.ContainerCreateOptions) => {
       requests.push(request);
       const id = `holder-${++created}`;
@@ -132,10 +134,11 @@ function fakeDocker(opts: { network?: boolean; startFails?: string } = {}) {
     },
     getContainer: (id: string) => ({
       remove: async () => { removed.push(id); containers.delete(id); },
+      kill: async ({ signal }: { signal: string }) => { signals.push(`${id} ${signal}`); },
       inspect: async () => { throw Object.assign(new Error("gone"), { statusCode: 404 }); },
     }),
   };
-  return { docker: docker as unknown as Docker, containers, removed, networks, requests };
+  return { docker: docker as unknown as Docker, containers, removed, signals, networks, requests };
 }
 
 function ensure(docker: Docker, services: Record<string, Record<string, unknown>>, policy: Partial<{ dns: boolean; proxy: boolean }> = {}) {
@@ -229,13 +232,18 @@ describe("retireNetnsHolders", () => {
   }
 
   it("removes a replaced holder as soon as its service stops, so its name has one address", async () => {
-    const { docker, removed, stop } = await withService("running");
+    const { docker, containers, removed, signals, stop } = await withService("running");
+    containers.set("resolver", {
+      Id: "resolver", State: "running", Labels: { "shipit-egress-resolver": SESSION }, NetworkSettings: { Networks: {} },
+    });
     const retired = retireNetnsHolders(docker, SESSION, ["holder-1"], new AbortController().signal);
     await new Promise((resolve) => setTimeout(resolve, 5));
     expect(removed).toEqual([]);
     stop();
     await retired;
     expect(removed).toEqual(["holder-1"]);
+    // The resolvers would answer with the old address from their cache.
+    expect(signals).toEqual(["resolver SIGHUP"]);
   });
 
   it("removes one whose service is already stopped at once", async () => {

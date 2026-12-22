@@ -47,13 +47,18 @@ healthy.
 - **Fields.** Docker refuses most network fields beside a container network mode.
   `takeServiceNamespaces` moves `hostname`, `domainname`, `extra_hosts`, `dns`,
   `dns_search`, `dns_opt` and the `net.*` sysctls to the holder, turns `links` into
-  aliases of the target, and drops `networks` and `expose`.
+  aliases of the target, and drops `networks` and `expose`. A link alias then holds
+  for the whole session, not only for the service that declares it. An interpolated
+  one is known only when that service is part of the start, so a start of its target
+  alone gives the target a new holder without it.
 - **Identity.** A holder that still runs with the same configuration is kept. Its id
   is in the override, so a kept holder keeps the service container, and a new one
   makes Compose recreate it. The old holder stays while its service runs, because the
   start can fail. When Compose stops that service, before it starts the replacement,
   `retireNetnsHolders` removes the old holder: both answer to the service's name, and a
-  dependent that got the old address would be refused. After `up`, ShipIt removes each
+  dependent that got the old address would be refused. It also clears the cache of the
+  session's resolvers (SIGHUP to dnsmasq), which outlive the start and would answer
+  with the old address for Docker's 10 minutes. After `up`, ShipIt removes each
   holder that no service container joins and no other start in progress uses.
 - **Refresh.** A change of the allowlist replaces the resolver and the proxy of each
   running holder. ShipIt pauses the services on a holder meanwhile, so they see a

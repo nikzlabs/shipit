@@ -151,7 +151,8 @@ async function verify(policy: EgressPolicy): Promise<void> {
     check(changed.get("db") !== holders.get("db") && changed.get("peer") === holders.get("peer"), "a changed service gets a new holder");
     const moved = (await listProjectContainers(docker, project)()).find((row) => row.service === "db");
     check(moved?.state === "running" && moved.ref !== db!.ref, "and Compose recreates the service on it");
-    check((await finished("peer")).code === 0, "which others still reach by name");
+    const again2 = await finished("peer");
+    check(again2.code === 0, `which others reach by name at once: ${again2.output}`);
     const holderIds = (await docker.listContainers({ filters: { label: [`shipit-parent-session=${sessionId}`, "shipit-egress-netns-holder"] } }))
       .map((entry) => entry.Id);
     check(!holderIds.includes(holders.get("db")!) && holderIds.length === holders.size, "the old holder is gone");

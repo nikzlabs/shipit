@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type Docker from "dockerode";
 import { COMPOSE_PROJECT_LABEL, composeProjectName } from "./compose-stack-reaper.js";
 import { NO_HOST_ADDRESS_OPTION } from "./egress-firewall.js";
+import { EGRESS_RESOLVER_LABEL } from "./egress-dns-install.js";
 import { netnsParentId, reapParentlessEgressSidecars } from "./egress-orphan-reaper.js";
 
 /**
@@ -282,13 +283,15 @@ function servicesOn(entries: Docker.ContainerInfo[], holderId: string): Docker.C
 /**
  * Removes each replaced holder when the last service on it stops, which Compose does before it
  * starts the replacement: until then both answer to the service's name, and a dependent that gets
- * the old address is refused. `signal` ends the wait when the start has settled.
+ * the old address is refused. `signal` ends the wait when the start has settled. `retire` runs long
+ * after the call, when another start can have taken the holder.
  */
 export async function retireNetnsHolders(
   docker: Docker,
   sessionId: string,
   replaced: readonly string[],
   signal: AbortSignal,
+  retire: (id: string) => Promise<void> = (id) => retireHolder(docker, sessionId, id),
 ): Promise<void> {
   if (replaced.length === 0) return;
   const entries = await listSessionContainers(docker, sessionId);
@@ -296,7 +299,21 @@ export async function retireNetnsHolders(
     const running = servicesOn(entries, id).filter((entry) => entry.State === "running" || entry.State === "paused");
     await Promise.all(running.map((entry) =>
       docker.getContainer(entry.Id).wait({ condition: "not-running", abortSignal: signal })));
-    if (!signal.aborted) await removeHolders(docker, [id]);
+    if (!signal.aborted) await retire(id);
+  }));
+}
+
+/**
+ * Removes the holder and makes the session's resolvers forget its address: they outlive the start,
+ * and Docker's DNS lets them keep an answer for 10 minutes. dnsmasq clears its cache on SIGHUP.
+ */
+export async function retireHolder(docker: Docker, sessionId: string, id: string): Promise<void> {
+  await removeHolders(docker, [id]);
+  const resolvers = await docker.listContainers({ filters: { label: [`${EGRESS_RESOLVER_LABEL}=${sessionId}`] } });
+  await Promise.all(resolvers.map(async (entry) => {
+    try {
+      await docker.getContainer(entry.Id).kill({ signal: "SIGHUP" });
+    } catch { /* it stopped meanwhile */ }
   }));
 }
 
