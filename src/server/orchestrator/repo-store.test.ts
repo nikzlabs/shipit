@@ -282,6 +282,32 @@ describe("RepoStore", () => {
     });
   });
 
+  describe("preview permissions (docs/351-preview-browser-permissions)", () => {
+    const URL = "https://github.com/owner/repo.git";
+
+    it("starts with none, and gives each one on its own", () => {
+      expect(store.add(URL)).toMatchObject({
+        allowPreviewCamera: false, allowPreviewMicrophone: false, allowPreviewScreenCapture: false,
+      });
+      expect(store.setPreviewMedia(URL, "allowPreviewMicrophone", true)).toBe("ok");
+      expect(store.get(URL)).toMatchObject({
+        allowPreviewCamera: false, allowPreviewMicrophone: true, allowPreviewScreenCapture: false,
+      });
+      store.setPreviewMedia(URL, "allowPreviewMicrophone", false);
+      expect(store.get(URL)?.allowPreviewMicrophone).toBe(false);
+    });
+
+    it("is per repository, and writes nothing for one ShipIt does not hold", () => {
+      const other = "https://gitlab.com/other/thing.git";
+      store.add(URL);
+      store.add(other);
+      store.setPreviewMedia(other, "allowPreviewCamera", true);
+      expect(store.get(URL)?.allowPreviewCamera).toBe(false);
+      expect(store.get(other)?.allowPreviewCamera).toBe(true);
+      expect(store.setPreviewMedia("https://github.com/never/added", "allowPreviewCamera", true)).toBe("not-found");
+    });
+  });
+
   describe("trust (docs/178)", () => {
     const URL = "https://github.com/owner/repo.git";
 

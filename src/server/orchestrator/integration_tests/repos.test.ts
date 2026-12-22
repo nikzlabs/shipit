@@ -460,6 +460,33 @@ describe("PATCH /api/repos/:url (agent-merge grant, docs/287)", () => {
   });
 });
 
+describe("PATCH /api/repos/:url (preview permissions, docs/351-preview-browser-permissions)", () => {
+  const url = "https://github.com/owner/repo.git";
+  const patch = (payload: object) =>
+    app.inject({ method: "PATCH", url: `/api/repos/${encodeURIComponent(url)}`, payload });
+
+  it("gives several at once, and takes one away", async () => {
+    repoStore.add(url);
+    const on = await patch({ allowPreviewCamera: true, allowPreviewMicrophone: true });
+    expect(on.json().repo).toMatchObject({
+      allowPreviewCamera: true, allowPreviewMicrophone: true, allowPreviewScreenCapture: false,
+    });
+    await patch({ allowPreviewCamera: false });
+    expect(repoStore.get(url)).toMatchObject({ allowPreviewCamera: false, allowPreviewMicrophone: true });
+  });
+
+  it("rejects a non-boolean, and writes nothing from that request", async () => {
+    repoStore.add(url);
+    const res = await patch({ allowPreviewCamera: true, allowPreviewScreenCapture: "yes" });
+    expect(res.statusCode).toBe(400);
+    expect(repoStore.get(url)?.allowPreviewCamera).toBe(false);
+  });
+
+  it("404s for a repository ShipIt does not hold", async () => {
+    expect((await patch({ allowPreviewCamera: true })).statusCode).toBe(404);
+  });
+});
+
 describe("PATCH /api/repos/:url (Docker socket grant, docs/318-compose-remaining-escapes req 8)", () => {
   const url = "https://github.com/owner/repo.git";
 

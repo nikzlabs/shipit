@@ -408,6 +408,10 @@ export interface RepoInfo {
   allowAgentMerge?: boolean;
   /** Browser-only grant of the Docker socket to Compose services (docs/318 req 8). */
   allowDockerSocket?: boolean;
+  /** Browser-only grants to pages in the preview pane (docs/351-preview-browser-permissions). */
+  allowPreviewCamera?: boolean;
+  allowPreviewMicrophone?: boolean;
+  allowPreviewScreenCapture?: boolean;
   hidden?: boolean;
   defaultBranch?: string;
   colorIndex?: number;

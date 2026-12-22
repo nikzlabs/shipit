@@ -129,6 +129,9 @@ export interface UsePreviewSlotParams {
    * promoted afterwards, never reloaded.
    */
   waitingForService: boolean;
+  /** The `allow` value and repository a new slot is made with (`useSlotPermissions`). */
+  allow: string;
+  repoUrl: string | undefined;
 }
 
 /**
@@ -161,6 +164,8 @@ export function usePreviewSlot(params: UsePreviewSlotParams): void {
     dropSlot,
     activeService,
     waitingForService,
+    allow,
+    repoUrl,
   } = params;
 
   // eslint-disable-next-line no-restricted-syntax -- external system sync: the iframe pool is DOM-backed state outside React's tree, and the slot must exist before the iframe it owns is rendered
@@ -196,10 +201,10 @@ export function usePreviewSlot(params: UsePreviewSlotParams): void {
     if (result) {
       createdSlotsRef.current.add(key);
 
-      setSlot(key, { url: result.url, containerMode: result.containerMode, service: activeService });
+      setSlot(key, { url: result.url, containerMode: result.containerMode, service: activeService, allow, repoUrl });
       promoteSlot(key);
     }
-  }, [activeSlotKey, activePort, sessionId, preview?.running, preview?.url, apiHost, apiProtocol, promoteSlot, setSlot, getSlot, dropSlot, activeService, waitingForService, preview, createdSlotsRef]);
+  }, [activeSlotKey, activePort, sessionId, preview?.running, preview?.url, apiHost, apiProtocol, promoteSlot, setSlot, getSlot, dropSlot, activeService, waitingForService, preview, createdSlotsRef, allow, repoUrl]);
 }
 
 export { buildSubdomainUrl, computePreviewUrl };

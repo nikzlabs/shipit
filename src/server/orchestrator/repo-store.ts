@@ -1,6 +1,7 @@
 import type { RepoInfo } from "../shared/types.js";
 import type { DatabaseManager } from "../shared/database.js";
 import { isValidRepoColorIndex, pickRepoColorIndex } from "../shared/repo-colors.js";
+import { PREVIEW_MEDIA, type PreviewMediaField } from "../shared/preview-media.js";
 import { canonicalRepoKey, hasUrlCredentials, repoId, stripRemoteUrlCredentials } from "./git-utils.js";
 
 interface RepoRow {
@@ -13,6 +14,9 @@ interface RepoRow {
   hidden: number;
   allow_agent_merge: number;
   allow_docker_socket: number;
+  allow_preview_camera: number;
+  allow_preview_microphone: number;
+  allow_preview_screen_capture: number;
   default_branch: string | null;
   color_index: number | null;
 }
@@ -41,6 +45,7 @@ export class RepoStore {
     info.hidden = row.hidden === 1;
     info.allowAgentMerge = row.allow_agent_merge === 1;
     info.allowDockerSocket = row.allow_docker_socket === 1;
+    for (const { field, column } of PREVIEW_MEDIA) info[field] = row[column] === 1;
     if (row.default_branch) info.defaultBranch = row.default_branch;
     if (isValidRepoColorIndex(row.color_index)) info.colorIndex = row.color_index;
     return info;
@@ -223,6 +228,21 @@ export class RepoStore {
     const update = this.db.prepare("UPDATE repos SET allow_docker_socket = ? WHERE url = ?");
     const tx = this.db.transaction(() => {
       for (const r of matches) update.run(val, r.url);
+    });
+    tx();
+    return "ok";
+  }
+
+  // Keyed like trust: a camera is not a GitHub capability.
+  setPreviewMedia(url: string, field: PreviewMediaField, allow: boolean): "ok" | "not-found" {
+    const key = canonicalRepoKey(url);
+    const column = PREVIEW_MEDIA.find((m) => m.field === field)!.column;
+    const rows = this.db.prepare("SELECT url FROM repos").all() as Pick<RepoRow, "url">[];
+    const matches = rows.filter((r) => canonicalRepoKey(r.url) === key);
+    if (matches.length === 0) return "not-found";
+    const update = this.db.prepare(`UPDATE repos SET ${column} = ? WHERE url = ?`);
+    const tx = this.db.transaction(() => {
+      for (const r of matches) update.run(allow ? 1 : 0, r.url);
     });
     tx();
     return "ok";

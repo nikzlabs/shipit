@@ -112,6 +112,7 @@ is. Nobody says "rewind" or "Tailscale" until after they have learned to.
 | "can it merge the PR by itself" | [repos-and-sandboxes.md](repos-and-sandboxes.md) — Project Settings, Deployments; [pull-requests.md](pull-requests.md) for what it then does |
 | "get this project out of my list", "delete this repo", "if I remove the repo do I lose my code" | [repos-and-sandboxes.md](repos-and-sandboxes.md) — hiding and removing |
 | "put my projects in my own order" | [repos-and-sandboxes.md](repos-and-sandboxes.md) — ordering |
+| "my app can't use the camera / microphone in the preview", "VR doesn't start in the preview" | [previews.md](previews.md) — browser features |
 | "make this project a different colour", "I can't tell my projects apart" | [repos-and-sandboxes.md](repos-and-sandboxes.md) — Appearance |
 | "I just want to try something", "give me a blank workspace", "no repo" | [repos-and-sandboxes.md](repos-and-sandboxes.md) — sandbox sessions |
 | "why can't it use docker here", "it can't clone my private repo in this one" | [repos-and-sandboxes.md](repos-and-sandboxes.md) — sandbox capability switches |

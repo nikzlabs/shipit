@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import vm from "node:vm";
 import { createHash } from "node:crypto";
 import { AGENT_INTERFACE_SDK_MARKER } from "../shared/agent-interface-sdk/bootstrap.js";
@@ -153,6 +153,7 @@ function runInjectedScript(
     currentEntry?: { index: number; key: string };
     traverseTo?: (key: string) => unknown;
   },
+  MediaDevices?: { prototype: Record<string, (c?: unknown) => unknown> },
 ) {
   const posted: PostedMessage[] = [];
   const listeners = new Map<string, ((e?: unknown) => void)[]>();
@@ -186,6 +187,7 @@ function runInjectedScript(
     navigation,
     parent,
     History: { prototype: historyProto },
+    MediaDevices,
     addEventListener: (type: string, fn: (e?: unknown) => void) => {
       const existing = listeners.get(type) ?? [];
       listeners.set(type, [...existing, fn]);
@@ -591,6 +593,38 @@ describe("injected preview script — focus taken by page script", () => {
     fire(listeners, "blur");
     fire(listeners, "focus");
     expect(focusTaken(posted)).toHaveLength(1);
+  });
+});
+
+describe("injected preview script — camera, microphone and screen capture", () => {
+  const media = () => ({ prototype: {
+    getUserMedia: vi.fn((_c?: unknown) => "stream" as unknown),
+    getDisplayMedia: vi.fn((_c?: unknown) => "screen" as unknown),
+  } });
+  const asked = (posted: PostedMessage[]) =>
+    posted.filter((m) => m.type === "media_request").map((m) => (m as { kinds?: string[] }).kinds);
+
+  it("says what the page asks for and passes the call through", () => {
+    const devices = media();
+    const original = devices.prototype.getUserMedia;
+    const { posted } = runInjectedScript(undefined, undefined, devices);
+    const constraints = { audio: true, video: { width: 640 } };
+    expect(devices.prototype.getUserMedia(constraints)).toBe("stream");
+    expect(original).toHaveBeenCalledWith(constraints);
+    expect(devices.prototype.getDisplayMedia()).toBe("screen");
+    expect(asked(posted)).toEqual([["camera", "microphone"], ["screenCapture"]]);
+  });
+
+  it("names only the kind the call wants, and nothing for a call that wants none", () => {
+    const devices = media();
+    const { posted } = runInjectedScript(undefined, undefined, devices);
+    devices.prototype.getUserMedia({ audio: true, video: false });
+    devices.prototype.getUserMedia();
+    expect(asked(posted)).toEqual([["microphone"]]);
+  });
+
+  it("does nothing on plain http, where the page has no MediaDevices", () => {
+    expect(asked(runInjectedScript().posted)).toEqual([]);
   });
 });
 

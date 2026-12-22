@@ -1,5 +1,6 @@
 import { create, type StoreApi } from "zustand";
 import type { RepoInfo } from "../../server/shared/types.js";
+import type { PreviewMediaGrants } from "../../server/shared/preview-media.js";
 import { allSessionSettingWritesSettled } from "../utils/session-setting-writes.js";
 import { randomId } from "../utils/random-id.js";
 import { getSavedActiveRepo, saveActiveRepo, getSavedCollapsedRepos, saveCollapsedRepos, getSavedCollapsedParents, saveCollapsedParents, getSavedCollapsedResolved, saveCollapsedResolved, getSavedExpandedResolvedChildren, saveExpandedResolvedChildren, getSavedOpsCollapsed, saveOpsCollapsed, getSavedSandboxCollapsed, saveSandboxCollapsed, getSavedHiddenReposCollapsed, saveHiddenReposCollapsed } from "../utils/local-storage.js";
@@ -58,6 +59,8 @@ interface RepoState {
 
   setRepoAllowDockerSocket: (url: string, allow: boolean) => Promise<boolean>;
 
+  setRepoPreviewMedia: (url: string, grants: PreviewMediaGrants) => Promise<boolean>;
+
   setRepoColorIndex: (url: string, colorIndex: number) => Promise<boolean>;
 
   reorderRepos: (urls: string[]) => Promise<boolean>;
@@ -66,6 +69,8 @@ interface RepoState {
   claimSession: (url: string, signal?: AbortSignal) => Promise<{ sessionId: string; sessionDir: string } | null>;
 }
 
+type RepoGrants = PreviewMediaGrants & { allowAgentMerge?: boolean; allowDockerSocket?: boolean };
+
 /**
  * docs/287 — a **rejected** request is a definitive answer, so the optimistic
  * write is undone. A **thrown** fetch is not: it may have been committed and
@@ -73,17 +78,18 @@ interface RepoState {
  * user a permission is withheld when it is granted. So it re-reads, and reverts
  * only if that fails too.
  */
-async function setRepoGrant(
+async function setRepoGrants(
   set: StoreApi<RepoState>["setState"],
   get: StoreApi<RepoState>["getState"],
-  field: "allowAgentMerge" | "allowDockerSocket",
   url: string,
-  allow: boolean,
+  grants: RepoGrants,
 ): Promise<boolean> {
-  const previous = get().repos.find((r) => r.url === url)?.[field] ?? false;
-  const apply = (a: boolean) =>
+  const before = get().repos.find((r) => r.url === url);
+  const fields = Object.keys(grants) as (keyof RepoGrants)[];
+  const previous: RepoGrants = Object.fromEntries(fields.map((f) => [f, before?.[f] ?? false]));
+  const apply = (values: RepoGrants) =>
     set((state) => ({
-      repos: state.repos.map((r) => (r.url === url ? { ...r, [field]: a } : r)),
+      repos: state.repos.map((r) => (r.url === url ? { ...r, ...values } : r)),
     }));
   const revert = () => apply(previous);
   const reconcile = async () => {
@@ -98,12 +104,12 @@ async function setRepoGrant(
       return false;
     }
   };
-  apply(allow);
+  apply(grants);
   try {
     const res = await fetch(`/api/repos/${encodeURIComponent(url)}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ [field]: allow }),
+      body: JSON.stringify(grants),
     });
     if (!res.ok) {
       revert();
@@ -111,7 +117,7 @@ async function setRepoGrant(
     }
     return true;
   } catch (err) {
-    console.error(`[repo-store] setting ${field} failed:`, err);
+    console.error(`[repo-store] setting ${fields.join(", ")} failed:`, err);
     if (!await reconcile()) revert();
     return false;
   }
@@ -350,9 +356,11 @@ export const useRepoStore = create<RepoState>((set, get) => ({
     }
   },
 
-  setRepoAllowAgentMerge: (url, allow) => setRepoGrant(set, get, "allowAgentMerge", url, allow),
+  setRepoAllowAgentMerge: (url, allow) => setRepoGrants(set, get, url, { allowAgentMerge: allow }),
 
-  setRepoAllowDockerSocket: (url, allow) => setRepoGrant(set, get, "allowDockerSocket", url, allow),
+  setRepoAllowDockerSocket: (url, allow) => setRepoGrants(set, get, url, { allowDockerSocket: allow }),
+
+  setRepoPreviewMedia: (url, grants) => setRepoGrants(set, get, url, grants),
 
   setRepoColorIndex: async (url, colorIndex) => {
     const previous = get().repos.find((r) => r.url === url)?.colorIndex;

@@ -1,5 +1,6 @@
 import type { AgentId, CredentialRoute, RepoInfo, WsServerMessage } from "../../shared/types.js";
 import type { McpServerConfig } from "../../shared/types/mcp-types.js";
+import { PREVIEW_MEDIA, type PreviewMediaGrants } from "../../shared/preview-media.js";
 import {
   APPLIED,
   applyFailed,
@@ -608,7 +609,7 @@ export interface RepoSettingsApplyDeps extends SettingsBroadcastDeps {
   agentMergeClaims?: AgentMergeClaimStore | undefined;
 }
 
-export interface RepoSettingsPatch {
+export interface RepoSettingsPatch extends PreviewMediaGrants {
   hidden?: boolean | undefined;
   colorIndex?: number | undefined;
   allowAgentMerge?: boolean | undefined;
@@ -707,6 +708,15 @@ export async function applyRepoSettings(
         }
         outcomes.push(APPLIED);
         keys.push("project.allowDockerSocket");
+      }
+      for (const { field, settingKey } of PREVIEW_MEDIA) {
+        const allow = patch[field];
+        if (allow === undefined) continue;
+        if (deps.repoStore.setPreviewMedia(url, field, allow) === "not-found") {
+          return { repo: null, outcome: combineOutcomes(outcomes), notFound: true };
+        }
+        outcomes.push(APPLIED);
+        keys.push(settingKey);
       }
     } catch (err) {
       console.error(`[settings-apply] writing repository settings for ${url} failed:`, err);

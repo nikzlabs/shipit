@@ -10,6 +10,7 @@ const slot = (overrides: Partial<IframeSlot> = {}): IframeSlot => ({
   url: "http://session-a--3000.localhost:3001/",
   containerMode: true,
   generation: 0,
+  allow: "",
   ...overrides,
 });
 
