@@ -945,6 +945,41 @@ describe("repo-aware PR brokering (docs/211)", () => {
     },
   );
 
+  it(
+    "marks an agent's PR comment with the saved prefix and leaves the user's own unmarked (docs/346)",
+    { timeout: 15_000 },
+    async () => {
+      await githubAuth.setToken("test-token");
+      const { sessionId } = await setupPrimedSession();
+      githubAuth.setPrData({
+        url: "https://github.com/test-user/test-repo/pull/7", number: 7, base: "main", title: "Feature",
+      });
+      const post = async (route: string, body: string) => {
+        const res = await app.inject({ method: "POST", url: `/api/sessions/${sessionId}/pr/${route}`, payload: { body } });
+        expect(res.statusCode).toBe(200);
+        return githubAuth.lastIssueComment;
+      };
+      const setPrefix = (agentCommentPrefix: string) =>
+        app.inject({ method: "PUT", url: "/api/settings", payload: { agentCommentPrefix } });
+
+      expect(await post("7/comment", "Fixed")).toEqual({ pullNumber: 7, body: "Agent: Fixed" });
+      expect(await post("7/comment", "Agent: Fixed")).toEqual({ pullNumber: 7, body: "Agent: Fixed" });
+      expect(await post("comments", "Looks good")).toEqual({ pullNumber: 7, body: "Looks good" });
+
+      await setPrefix("  Bot:\n");
+      expect(await post("7/comment", "Fixed")).toEqual({ pullNumber: 7, body: "  Bot:\nFixed" });
+      expect(await post("7/comment", "  Bot:\nFixed")).toEqual({ pullNumber: 7, body: "  Bot:\nFixed" });
+
+      await setPrefix("");
+      expect(await post("7/comment", "Fixed")).toEqual({ pullNumber: 7, body: "Fixed" });
+
+      const empty = await app.inject({
+        method: "POST", url: `/api/sessions/${sessionId}/pr/7/comment`, payload: { body: "  " },
+      });
+      expect(empty.statusCode).toBe(400);
+    },
+  );
+
   const REPO = "https://github.com/test-user/test-repo.git";
 
   it(

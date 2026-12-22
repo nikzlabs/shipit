@@ -15,6 +15,7 @@ import { findSharedBranchRefusal } from "./push-target-guard.js";
 import { rankRepoSearchResults } from "./repo-search-ranking.js";
 import { ServiceError } from "./types.js";
 import { validateNonEmptyString } from "./validation.js";
+import { withAgentCommentPrefix } from "../../shared/agent-comment-prefix.js";
 import { getErrorMessage } from "../validation.js";
 import type { GitHubStatus } from "./types.js";
 import { logMergePerformed } from "./merge-attribution.js";
@@ -1085,9 +1086,13 @@ export async function commentOnPullRequest(
   git: GitManager,
   githubAuthManager: GitHubAuthManager,
   body: string,
-  options: { number?: number; remoteUrl?: string } = {},
+  options: { number?: number; remoteUrl?: string; agentPrefix?: string } = {},
 ): Promise<{ number: number; commentUrl: string }> {
-  const trimmed = validateNonEmptyString(body, "Comment body").trim();
+  const given = validateNonEmptyString(body, "Comment body");
+  // Not trimmed with a prefix: a prefix that starts with a space, typed by the agent, must still match.
+  const text = options.agentPrefix === undefined
+    ? given.trim()
+    : withAgentCommentPrefix(options.agentPrefix, given);
 
   const resolved = await resolveSessionPr(git, githubAuthManager, options.remoteUrl);
   let prNumber = options.number;
@@ -1097,7 +1102,7 @@ export async function commentOnPullRequest(
   }
 
   const result = await githubAuthManager.addPullRequestComment(
-    resolved.owner, resolved.repo, prNumber, trimmed,
+    resolved.owner, resolved.repo, prNumber, text,
   );
   if (!result.success || !result.url) {
     throw new ServiceError(500, result.message ?? "Failed to add comment");
