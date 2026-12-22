@@ -4,6 +4,8 @@ import type {
   TrackerIssue,
   TrackerComment,
   IssueLabel,
+  IssueEndpoint,
+  IssueRelationType,
   IssuePriority,
   IssuePriorityLevel,
 } from "../../../shared/types.js";
@@ -21,6 +23,9 @@ import {
   type ListIssuesOptions,
   type SetAssigneeOptions,
   type Tracker,
+  type TrackerLink,
+  type TrackerLinks,
+  type TrackerRelation,
 } from "../tracker.js";
 
 const LINEAR_STATE_TYPES = new Set([
@@ -129,6 +134,51 @@ function toTrackerIssue(node: LinearIssueNode, formatRef: (key: string) => strin
       : {}),
     ...(node.assignee?.id ? { assigneeId: node.assignee.id } : {}),
     ...(states && states.length > 0 ? { availableStatuses: states } : {}),
+  };
+}
+
+interface LinearRelatedIssueNode {
+  id: string;
+  identifier: string;
+  title: string;
+  url: string;
+  state?: { name: string; type?: string | null } | null;
+  team?: { key?: string | null } | null;
+}
+
+interface LinearRelationNode {
+  id: string;
+  type: string;
+  other: LinearRelatedIssueNode;
+}
+
+const RELATED_ISSUE_FIELDS = "id identifier title url state { name type } team { key }";
+
+// Linear stores "A blocks B" once, on A; B reads it back as an inverse relation.
+function toTrackerRelation(node: LinearRelationNode, inverse: boolean): TrackerRelation {
+  const { other } = node;
+  const type =
+    node.type === "blocks"
+      ? inverse
+        ? "blocked_by"
+        : "blocks"
+      : node.type === "related" || node.type === "duplicate"
+        ? node.type
+        : "similar";
+  return {
+    type,
+    relationId: node.id,
+    issue: {
+      key: other.team?.key ?? other.identifier.replace(/-\d+$/, ""),
+      issueId: other.identifier,
+      nativeId: other.id,
+      identifier: other.identifier,
+    },
+    title: other.title,
+    url: stripLinearUrlSlug(other.url),
+    ...(other.state
+      ? { status: { name: other.state.name, ...(other.state.type ? { type: other.state.type } : {}) } }
+      : {}),
   };
 }
 
@@ -301,6 +351,12 @@ export async function listLinearTeams(
 export class LinearTracker implements Tracker {
   readonly id: TrackerId;
   readonly label: string;
+  readonly oneRelationPerPair = true;
+  readonly links: TrackerLinks = {
+    list: (issueId) => this.listLinks(issueId),
+    add: (issueId, link) => this.addLink(issueId, link),
+    remove: (linkId) => this.removeLink(linkId),
+  };
 
   private token: string | null;
   private teamKey: string | null;
@@ -456,6 +512,121 @@ export class LinearTracker implements Tracker {
       return data.issue.comments;
     }, PAGED_READ_CEILING);
     return requireWholeRead(read, `The comment thread of ${id}`).map(toTrackerComment);
+  }
+
+  async getEndpoint(id: string): Promise<IssueEndpoint | null> {
+    const data = await this.gql<{
+      issue: { id: string; identifier: string; team?: { key?: string | null } | null } | null;
+    }>(`query IssueEndpoint($id: String!) { issue(id: $id) { id identifier team { key } } }`, { id });
+    if (!data.issue) return null;
+    const key = data.issue.team?.key ?? null;
+    this.assertOwnTeam(id, key);
+    return {
+      key: key ?? "",
+      issueId: data.issue.identifier,
+      nativeId: data.issue.id,
+      identifier: this.formatRef(data.issue.identifier),
+    };
+  }
+
+  async listRelations(issue: IssueEndpoint): Promise<TrackerRelation[]> {
+    const read = async (field: "relations" | "inverseRelations", other: "relatedIssue" | "issue") => {
+      const pages = await collectLinearPages<LinearRelationNode>(async (after) => {
+        const data = await this.gql<{ issue: { connection: LinearConnection<LinearRelationNode> } | null }>(
+          `query Issue_${field}($id: String!, $after: String) {
+            issue(id: $id) {
+              connection: ${field}(first: 100, after: $after) {
+                nodes { id type other: ${other} { ${RELATED_ISSUE_FIELDS} } }
+                ${PAGE_INFO}
+              }
+            }
+          }`,
+          { id: issue.nativeId, after },
+        );
+        return data.issue?.connection ?? null;
+      }, PAGED_READ_CEILING);
+      return requireWholeRead(pages, `The relation list of ${issue.identifier}`);
+    };
+    const [own, inverse] = await Promise.all([
+      read("relations", "relatedIssue"),
+      read("inverseRelations", "issue"),
+    ]);
+    return [
+      ...own.map((node) => toTrackerRelation(node, false)),
+      ...inverse.map((node) => toTrackerRelation(node, true)),
+    ];
+  }
+
+  async addRelation(type: IssueRelationType, source: IssueEndpoint, target: IssueEndpoint): Promise<string | undefined> {
+    const [from, to] = type === "blocked_by" ? [target, source] : [source, target];
+    const data = await this.gql<{ issueRelationCreate: { success: boolean; issueRelation?: { id: string } | null } }>(
+      `mutation RelationCreate($input: IssueRelationCreateInput!) {
+        issueRelationCreate(input: $input) { success issueRelation { id } }
+      }`,
+      {
+        input: {
+          issueId: from.nativeId,
+          relatedIssueId: to.nativeId,
+          type: type === "related" ? "related" : "blocks",
+        },
+      },
+    );
+    if (!data.issueRelationCreate.success) throw new Error("Linear rejected the relation");
+    return data.issueRelationCreate.issueRelation?.id;
+  }
+
+  async removeRelation(relation: TrackerRelation): Promise<void> {
+    if (!relation.relationId) throw new Error("This Linear relation has no id");
+    const data = await this.gql<{ issueRelationDelete: { success: boolean } }>(
+      `mutation RelationDelete($id: String!) { issueRelationDelete(id: $id) { success } }`,
+      { id: relation.relationId },
+    );
+    if (!data.issueRelationDelete.success) throw new Error("Linear rejected the relation delete");
+  }
+
+  private async listLinks(id: string): Promise<TrackerLink[]> {
+    const read = await collectLinearPages<TrackerLink>(async (after) => {
+      const data = await this.gql<{
+        issue: { team?: { key?: string | null } | null; attachments: LinearConnection<TrackerLink> } | null;
+      }>(
+        `query IssueLinks($id: String!, $after: String) {
+          issue(id: $id) {
+            team { key }
+            attachments(first: 100, after: $after) { nodes { id url title } ${PAGE_INFO} }
+          }
+        }`,
+        { id, after },
+      );
+      if (!data.issue) return null;
+      this.assertOwnTeam(id, data.issue.team?.key ?? null);
+      return data.issue.attachments;
+    }, PAGED_READ_CEILING);
+    return requireWholeRead(read, `The link list of ${id}`);
+  }
+
+  // attachmentLinkURL, not attachmentCreate: the user chose to let Linear's integrations enrich a link.
+  private async addLink(id: string, link: { url: string; title: string }): Promise<TrackerLink> {
+    const issueId = await this.resolveUuid(id);
+    const data = await this.gql<{ attachmentLinkURL: { success: boolean; attachment: TrackerLink | null } }>(
+      `mutation LinkUrl($issueId: String!, $url: String!, $title: String!) {
+        attachmentLinkURL(issueId: $issueId, url: $url, title: $title) {
+          success
+          attachment { id url title }
+        }
+      }`,
+      { issueId, url: link.url, title: link.title },
+    );
+    const attachment = data.attachmentLinkURL.attachment;
+    if (!data.attachmentLinkURL.success || !attachment) throw new Error("Linear rejected the web link");
+    return attachment;
+  }
+
+  private async removeLink(linkId: string): Promise<void> {
+    const data = await this.gql<{ attachmentDelete: { success: boolean } }>(
+      `mutation LinkDelete($id: String!) { attachmentDelete(id: $id) { success } }`,
+      { id: linkId },
+    );
+    if (!data.attachmentDelete.success) throw new Error("Linear rejected the web link delete");
   }
 
   // Labels are workspace-wide, so a large workspace holds more than one page.

@@ -4,6 +4,8 @@ import type {
   TrackerIssue,
   TrackerComment,
   IssueLabel,
+  IssueEndpoint,
+  IssueRelationType,
 } from "../../shared/types.js";
 
 export interface ListIssuesOptions {
@@ -63,9 +65,48 @@ export class TrackerPermissionError extends Error {
   }
 }
 
+export interface TrackerRelation {
+  /** Linear also reports `duplicate` and `similar`, which ShipIt reads but never writes. */
+  type: IssueRelationType | "duplicate" | "similar";
+  /** Linear's relation UUID; GitHub addresses a relation by its two issues. */
+  relationId?: string;
+  issue: IssueEndpoint;
+  title: string;
+  url: string;
+  status?: { name: string; type?: string };
+}
+
+export interface TrackerLink {
+  id: string;
+  url: string;
+  title: string;
+}
+
+export interface TrackerLinks {
+  list(issueId: string): Promise<TrackerLink[]>;
+  add(issueId: string, link: { url: string; title: string }): Promise<TrackerLink>;
+  remove(linkId: string): Promise<void>;
+}
+
 export interface Tracker {
   readonly id: TrackerId;
   readonly label: string;
+
+  // True when a pair of issues holds one relation at most, so adding a second replaces the first.
+  readonly oneRelationPerPair: boolean;
+
+  // Absent on a tracker that has no web links on an issue.
+  readonly links?: TrackerLinks;
+
+  getEndpoint(id: string): Promise<IssueEndpoint | null>;
+
+  listRelations(issue: IssueEndpoint): Promise<TrackerRelation[]>;
+
+  // Callers check what the pair already holds; adapters write unconditionally.
+  // Resolves to the relation's own id where the tracker has one.
+  addRelation(type: IssueRelationType, source: IssueEndpoint, target: IssueEndpoint): Promise<string | undefined>;
+
+  removeRelation(relation: TrackerRelation, source: IssueEndpoint): Promise<void>;
 
   isConfigured(): boolean;
 

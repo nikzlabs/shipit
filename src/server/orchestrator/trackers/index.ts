@@ -5,6 +5,8 @@ export {
   SEARCH_READ_CEILING,
   LIST_READ_DEADLINE_MS,
   type Tracker,
+  type TrackerLink,
+  type TrackerRelation,
   type IssueListing,
   type ListIssuesOptions,
   type SetAssigneeOptions,

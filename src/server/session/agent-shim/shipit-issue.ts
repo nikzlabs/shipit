@@ -231,6 +231,54 @@ function validateParent(
   return resolution.ref.issueId;
 }
 
+const RELATION_FLAGS = {
+  "--blocks": "add:blocks",
+  "--blocked-by": "add:blocked_by",
+  "--related": "add:related",
+  "--link": "link",
+  "--link-title": "linkTitle",
+};
+
+const REMOVE_RELATION_FLAGS = {
+  "--remove-blocks": "remove:blocks",
+  "--remove-blocked-by": "remove:blocked_by",
+  "--remove-related": "remove:related",
+  "--remove-link": "removeLink",
+};
+
+function readRelationFlags(
+  io: ShimIO,
+  verb: string,
+  arrays: Record<string, string[]>,
+  destinations: TrackerDestination[],
+): Record<string, unknown> {
+  const flags = Object.entries({ ...REMOVE_RELATION_FLAGS, ...RELATION_FLAGS }).filter(([, key]) => key.includes(":"));
+  const relations = flags.flatMap(([flag, key]) =>
+    [...new Set(arrays[key])].map((pointer) => {
+      const [op, type] = key.split(":");
+      const resolution = resolveIssueRef(pointer, destinations);
+      if (!resolution.ok) {
+        const fix = resolution.reason === "undeclared" ? " To link it, declare its tracker under `issues.trackers` first." : "";
+        fail(io, `shipit issue ${verb}: ${flag} ${resolution.message}${fix}`);
+      }
+      return { op, type, tracker: resolution.ref.tracker, id: resolution.ref.issueId };
+    }),
+  );
+  const urls = arrays.link ?? [];
+  const titles = arrays.linkTitle ?? [];
+  if (urls.length !== titles.length) {
+    fail(io, `shipit issue ${verb}: every --link URL needs its own --link-title "TITLE" (got ${urls.length} and ${titles.length}).`);
+  }
+  const links = [
+    ...(arrays.removeLink ?? []).map((url) => ({ op: "remove", url })),
+    ...urls.map((url, i) => ({ op: "add", url, title: titles[i] })),
+  ];
+  return {
+    ...(relations.length > 0 ? { relations } : {}),
+    ...(links.length > 0 ? { links } : {}),
+  };
+}
+
 export async function handleIssueView(args: string[], deps: RunDeps): Promise<void> {
   const parsed = parseFlags(args, {
     values: { "--tracker": "tracker" },
@@ -493,7 +541,40 @@ function renderIssue(issue: Record<string, unknown>, tracker: string): string {
     provenance: provenanceLabel(tracker, identifier),
     truncated,
   });
-  return [meta.join("\n"), "", envelope].join("\n");
+  return [meta.join("\n"), "", envelope, ...renderLinks(issue, tracker, identifier)].join("\n");
+}
+
+const RELATION_LABEL: Record<string, string> = {
+  blocks: "blocks",
+  blocked_by: "blocked by",
+  related: "related to",
+};
+
+function renderLinks(issue: Record<string, unknown>, tracker: string, identifier: string): string[] {
+  const error = asString(issue.relationsError);
+  if (error) return ["", `relations: could not be read — ${error}`];
+  if (!Array.isArray(issue.relations)) return [];
+  const lines = (issue.relations as Record<string, unknown>[]).map((r) => {
+    const status = asString((r.status as Record<string, unknown> | undefined)?.name);
+    const title = r.declared === false ? "(its tracker is not declared in shipit.yaml)" : asString(r.title);
+    return [`${RELATION_LABEL[asString(r.type)] ?? asString(r.type)} ${asString(r.identifier)}`, status, title]
+      .filter(Boolean)
+      .join(" · ");
+  });
+  for (const link of (issue.links as Record<string, unknown>[] | undefined) ?? []) {
+    lines.push(`web link · ${asString(link.title)} · ${asString(link.url)}`);
+  }
+  if (lines.length === 0) return ["", "relations: (none)"];
+  const { text: capped, truncated } = capText(lines.join("\n"), MAX_ISSUE_FREETEXT_CHARS);
+  return [
+    "",
+    wrapUntrustedContent({
+      source: "issue",
+      content: capped,
+      provenance: `${provenanceLabel(tracker, identifier)} relations and web links`,
+      truncated,
+    }),
+  ];
 }
 
 function renderComments(
@@ -525,14 +606,17 @@ function priorityLabel(issue: Record<string, unknown>): string {
 }
 
 function reportWrite(res: { status: number; body: Record<string, unknown> }, deps: RunDeps, json: boolean): void {
-  if (json) {
-    deps.io.stdout(`${JSON.stringify(res.body)}\n`);
-    deps.io.exit(0);
-    return;
-  }
+  const incomplete = asString(res.body.incomplete);
   const lines = [`done:       ${asString(res.body.summary) || "ok"}`];
   if (res.body.url) lines.push(`url:        ${asString(res.body.url)}`);
-  success(deps.io, lines.join("\n"));
+  deps.io.stdout(json ? `${JSON.stringify(res.body)}\n` : `${lines.join("\n")}\n`);
+  if (incomplete) {
+    deps.io.stderr(
+      `shipit issue: the write above was made, but not all of it. ${incomplete}\n` +
+        "Do not repeat the whole command; retry only the missing part with `shipit issue edit`.\n",
+    );
+  }
+  deps.io.exit(incomplete ? 1 : 0);
 }
 
 const LABEL_COLOR_RE = /^#?[0-9a-fA-F]{6}$/;
@@ -622,7 +706,7 @@ export async function handleIssueCreate(args: string[], deps: RunDeps): Promise<
       "--priority": "priority",
       "--parent": "parent",
     },
-    arrays: { "--label": "label", "-l": "label" },
+    arrays: { "--label": "label", "-l": "label", ...RELATION_FLAGS },
     booleans: { "--json": "json", "--create-missing-labels": "createMissingLabels" },
   });
   if (parsed.unsupported.length > 0) {
@@ -644,6 +728,7 @@ export async function handleIssueCreate(args: string[], deps: RunDeps): Promise<
   if (labels.length > 0) payload.labels = labels;
   if (priority !== undefined) payload.priority = priority;
   if (parent) payload.parent = parent;
+  Object.assign(payload, readRelationFlags(deps.io, "create", parsed.arrays, destinations));
   if (parsed.booleans.has("createMissingLabels")) payload.createMissingLabels = true;
   const res = await deps.call("POST", "/agent-ops/issue/create", payload, deps.env);
   if (res.status < 200 || res.status >= 300) {
@@ -747,7 +832,7 @@ export async function handleIssueEdit(args: string[], deps: RunDeps): Promise<vo
       "--priority": "priority",
       "--parent": "parent",
     },
-    arrays: { "--label": "label", "-l": "label" },
+    arrays: { "--label": "label", "-l": "label", ...RELATION_FLAGS, ...REMOVE_RELATION_FLAGS },
     booleans: { "--json": "json", "--create-missing-labels": "createMissingLabels" },
   });
   if (parsed.unsupported.length > 0) {
@@ -766,8 +851,10 @@ export async function handleIssueEdit(args: string[], deps: RunDeps): Promise<vo
   const labels = normalizeLabels(parsed.arrays.label);
   const priority = validatePriority(deps.io, "edit", parsed.values.priority, tracker);
   const parent = validateParent(deps.io, "edit", parsed.values.parent, tracker, destinations);
-  if (title === undefined && body === undefined && labels.length === 0 && priority === undefined && parent === undefined) {
-    fail(deps.io, "shipit issue edit: at least one of --title, --body/--body-file, --label, --priority, or --parent is required.");
+  const relationPayload = readRelationFlags(deps.io, "edit", parsed.arrays, destinations);
+  const noFields = title === undefined && body === undefined && labels.length === 0 && priority === undefined && parent === undefined;
+  if (noFields && Object.keys(relationPayload).length === 0) {
+    fail(deps.io, "shipit issue edit: at least one of --title, --body/--body-file, --label, --priority, --parent, a relation flag (--blocks, --blocked-by, --related, --remove-…), --link, or --remove-link is required.");
   }
   const payload: Record<string, unknown> = { tracker, id };
   if (trackerName) payload.trackerName = trackerName;
@@ -776,6 +863,7 @@ export async function handleIssueEdit(args: string[], deps: RunDeps): Promise<vo
   if (labels.length > 0) payload.labels = labels;
   if (priority !== undefined) payload.priority = priority;
   if (parent !== undefined) payload.parent = parent;
+  Object.assign(payload, relationPayload);
   if (parsed.booleans.has("createMissingLabels")) payload.createMissingLabels = true;
   const res = await deps.call("POST", "/agent-ops/issue/edit", payload, deps.env);
   if (res.status < 200 || res.status >= 300) {

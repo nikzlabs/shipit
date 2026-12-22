@@ -35,6 +35,15 @@ import {
   type PluginFeedbackRepo,
 } from "../../shared/plugin-feedback.js";
 import { ServiceError } from "./types.js";
+import {
+  applyLinkChanges,
+  describeLinkChanges,
+  hasLinkRequests,
+  planLinkChanges,
+  readLinks,
+  undoLinkChanges,
+  type LinkRequests,
+} from "./issue-relations.js";
 
 // Linear can assign a non-terminal type to its Duplicate state, so match the name.
 export function isDuplicateStatus(name?: string): boolean {
@@ -211,6 +220,7 @@ export async function getIssueForTracker(
   id: string,
   fetchImpl?: FetchImpl,
   github?: GitHubTrackerContext,
+  opts: { withLinks?: boolean } = {},
 ): Promise<{ tracker: TrackerInfo; issue: TrackerIssue }> {
   if (!id.trim()) {
     throw new ServiceError(400, "An issue id is required");
@@ -232,6 +242,7 @@ export async function getIssueForTracker(
   if (!issue) {
     throw new ServiceError(404, `Issue not found: ${id}`);
   }
+  if (opts.withLinks) issue = { ...issue, ...(await readLinks(registry, tracker, id)) };
   return { tracker: tracker.info(), issue };
 }
 
@@ -347,6 +358,8 @@ export interface IssueWriteOutcome {
   content?: IssueWriteContent;
   /** Each implicitly created label gets its own provenance card and undo. */
   labelCreations?: LabelCreation[];
+  /** What this write did not finish, after part of it was already made. */
+  incomplete?: string;
 }
 
 export interface LabelCreation {
@@ -376,6 +389,7 @@ function clipComment(body: string): string {
 }
 
 function toResolutionServiceError(err: unknown, opts?: { labelHint?: boolean }): never {
+  if (err instanceof ServiceError) throw err;
   if (err instanceof TrackerPermissionError) {
     throw new ServiceError(403, err.message);
   }
@@ -605,6 +619,7 @@ export async function createIssueForTracker(
     parent?: string;
     createMissingLabels?: boolean;
     trackerName?: string;
+    linkRequests?: LinkRequests;
   } = {},
   fetchImpl?: FetchImpl,
   github?: GitHubTrackerContext,
@@ -613,6 +628,7 @@ export async function createIssueForTracker(
   const tracker = resolveConfiguredTrackerIn(registry, trackerId);
   const feedbackRepo = pluginFeedbackTarget(registry, trackerId, opts.trackerName, github);
   const finalBody = feedbackRepo ? withPluginFeedbackContext(body, feedbackRepo) : body;
+  const linkPlan = await planLinkChanges(registry, tracker, null, opts.linkRequests ?? {});
   // Create missing labels only on explicit opt-in; a typo must not create one.
   const labelCreations =
     opts.createMissingLabels && opts.labels && opts.labels.length > 0
@@ -630,11 +646,15 @@ export async function createIssueForTracker(
   } catch (err) {
     toResolutionServiceError(err, { labelHint: true });
   }
+  const applied = await applyLinkChanges(tracker, issue!.id, linkPlan);
+  const linkText = describeLinkChanges(applied.changes);
   return {
     issue: issue!,
     verb: "create",
-    summary: `created ${issue!.identifier}${describeAttrs(issue!)}`,
-    undo: { kind: "create" },
+    summary: `created ${issue!.identifier}${describeAttrs(issue!)}${linkText ? ` — ${linkText}` : ""}`,
+    undo: { kind: "create", ...(applied.changes.length > 0 ? { linkChanges: applied.changes } : {}) },
+    ...(linkText ? { content: { attrs: linkText } } : {}),
+    ...(applied.incomplete ? { incomplete: applied.incomplete } : {}),
     ...(labelCreations.length > 0 ? { labelCreations } : {}),
   };
 }
@@ -699,9 +719,15 @@ export async function updateIssueForTracker(
   patch: { title?: string; description?: string; labels?: string[]; priority?: string; parent?: string | null },
   fetchImpl?: FetchImpl,
   github?: GitHubTrackerContext,
-  opts: { createMissingLabels?: boolean } = {},
+  opts: { createMissingLabels?: boolean; linkRequests?: LinkRequests } = {},
 ): Promise<IssueWriteOutcome> {
-  const tracker = resolveConfiguredTracker(credentialStore, trackerId, fetchImpl, github);
+  const registry = buildTrackerRegistry(credentialStore, fetchImpl, github);
+  const tracker = resolveConfiguredTrackerIn(registry, trackerId);
+  const linkPlan = await planLinkChanges(registry, tracker, id, opts.linkRequests ?? {});
+  const hasPatch = Object.values(patch).some((v) => v !== undefined);
+  if (!hasPatch && hasLinkRequests(opts.linkRequests) && linkPlan.changes.length === 0) {
+    throw new ServiceError(409, `Nothing to change: ${linkPlan.unchanged.join("; ")}.`);
+  }
   const labelCreations =
     opts.createMissingLabels && patch.labels && patch.labels.length > 0
       ? await createMissingLabels(tracker, patch.labels)
@@ -712,17 +738,23 @@ export async function updateIssueForTracker(
     patch.labels !== undefined
       ? [...priorLabelNames, ...patch.labels.filter((l) => !priorLabelNames.includes(l))]
       : undefined;
-  let updated: TrackerIssue;
+  let updated: TrackerIssue = prior;
   try {
-    updated = await tracker.updateIssue(id, {
-      ...(patch.title !== undefined ? { title: patch.title } : {}),
-      ...(patch.description !== undefined ? { description: patch.description } : {}),
-      ...(mergedLabels !== undefined ? { labels: mergedLabels } : {}),
-      ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
-      ...(patch.parent !== undefined ? { parent: patch.parent } : {}),
-    });
+    if (hasPatch) {
+      updated = await tracker.updateIssue(id, {
+        ...(patch.title !== undefined ? { title: patch.title } : {}),
+        ...(patch.description !== undefined ? { description: patch.description } : {}),
+        ...(mergedLabels !== undefined ? { labels: mergedLabels } : {}),
+        ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
+        ...(patch.parent !== undefined ? { parent: patch.parent } : {}),
+      });
+    }
   } catch (err) {
     toResolutionServiceError(err, { labelHint: true });
+  }
+  const applied = await applyLinkChanges(tracker, id, linkPlan);
+  if (!hasPatch && applied.incomplete && applied.changes.length === 0) {
+    throw new ServiceError(502, applied.incomplete);
   }
   const undo: IssueWriteUndo = {
     kind: "edit",
@@ -731,6 +763,7 @@ export async function updateIssueForTracker(
     ...(patch.labels !== undefined ? { previousLabels: priorLabelNames } : {}),
     ...(patch.priority !== undefined ? { previousPriority: prior.priority.level } : {}),
     ...(patch.parent !== undefined ? { previousParentId: prior.parentId ?? null } : {}),
+    ...(applied.changes.length > 0 ? { linkChanges: applied.changes } : {}),
   };
   const changed = [
     patch.title !== undefined ? "title" : null,
@@ -738,26 +771,31 @@ export async function updateIssueForTracker(
     patch.labels !== undefined ? "labels" : null,
     patch.priority !== undefined ? "priority" : null,
     patch.parent !== undefined ? "parent" : null,
+    applied.changes.some((c) => c.kind === "relation") ? "relations" : null,
+    applied.changes.some((c) => c.kind === "link") ? "links" : null,
   ]
     .filter(Boolean)
     .join(" & ");
   const attrParts: string[] = [];
-  if (patch.priority !== undefined) attrParts.push(`priority → ${updated!.priority.label}`);
+  if (patch.priority !== undefined) attrParts.push(`priority → ${updated.priority.label}`);
   if (patch.labels !== undefined) {
-    attrParts.push(`labels: ${(updated!.labels ?? []).map((l) => l.name).join(", ") || "none"}`);
+    attrParts.push(`labels: ${(updated.labels ?? []).map((l) => l.name).join(", ") || "none"}`);
   }
-  if (patch.parent !== undefined) attrParts.push(`parent → ${updated!.parentIdentifier ?? "none"}`);
+  if (patch.parent !== undefined) attrParts.push(`parent → ${updated.parentIdentifier ?? "none"}`);
+  const linkText = describeLinkChanges(applied.changes);
+  if (linkText) attrParts.push(linkText);
   const content: IssueWriteContent = {
     ...(patch.title !== undefined ? { title: { before: prior.title, after: patch.title } } : {}),
     ...(patch.description !== undefined ? { descriptionChanged: true } : {}),
     ...(attrParts.length > 0 ? { attrs: attrParts.join(" · ") } : {}),
   };
   return {
-    issue: updated!,
+    issue: updated,
     verb: "edit",
-    summary: `edited ${changed || "issue"} on ${updated!.identifier}${describeAttrs(updated!)}`,
+    summary: `edited ${changed || "issue"} on ${updated.identifier}${describeAttrs(updated)}${linkText ? ` — ${linkText}` : ""}`,
     undo,
     content,
+    ...(applied.incomplete ? { incomplete: applied.incomplete } : {}),
     ...(labelCreations.length > 0 ? { labelCreations } : {}),
   };
 }
@@ -855,15 +893,19 @@ export async function undoIssueWrite(
       case "comment-edit":
         await tracker.updateComment(card.issueId, card.undo.commentId, card.undo.previousBody);
         return;
-      case "edit":
-        await tracker.updateIssue(card.issueId, {
+      case "edit": {
+        const restore = {
           ...(card.undo.previousTitle !== undefined ? { title: card.undo.previousTitle } : {}),
           ...(card.undo.previousDescription !== undefined ? { description: card.undo.previousDescription } : {}),
           ...(card.undo.previousLabels !== undefined ? { labels: card.undo.previousLabels } : {}),
           ...(card.undo.previousPriority !== undefined ? { priority: card.undo.previousPriority } : {}),
           ...(card.undo.previousParentId !== undefined ? { parent: card.undo.previousParentId } : {}),
-        });
+        };
+        // Fields last: a retry repeats no finished relation step, but it would overwrite a newer title.
+        await undoLinkChanges(registry, tracker, card.issueId, card.undo.linkChanges);
+        if (Object.keys(restore).length > 0) await tracker.updateIssue(card.issueId, restore);
         return;
+      }
       case "status":
         await tracker.setStatus(card.issueId, card.undo.previousStatus);
         return;
@@ -871,6 +913,8 @@ export async function undoIssueWrite(
         await tracker.setAssignee(card.issueId, card.undo.previousAssigneeId, { raw: true });
         return;
       case "create":
+        // A relation also shows on the other issue, so canceling this one is not enough.
+        await undoLinkChanges(registry, tracker, card.issueId, card.undo.linkChanges);
         // Some Linear teams have no canceled state; close the created issue instead.
         try {
           await tracker.setStatus(card.issueId, "canceled");

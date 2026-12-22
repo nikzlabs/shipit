@@ -134,7 +134,10 @@ whole thread loads, not only its first page.
 
 **Everything else is yours**, and there is no button for it in the panel:
 creating an issue, assigning it, editing its title or body, nesting it under a
-parent, creating or editing labels, and correcting a comment you wrote. All of
+parent, linking it to another issue ("blocks", "blocked by", "related"),
+attaching a web link (Linear only), creating or editing labels, and correcting a
+comment you wrote. The panel does not show relations or web links either; read
+them with `shipit issue view` when the user asks. All of
 it is `shipit issue` — `create` and the `label` verbs always name a tracker
 with `--tracker <name>`, so a forgotten flag can never file into the wrong
 place.
@@ -146,10 +149,12 @@ Three things worth stating when they come up:
   with an **Undo** button the user can press. A change they make in the panel is
   their own act in front of them, so it posts nothing.
 - **Undo is a reverse write, not a delete.** It restores the previous comment
-  body, title, status, assignee, labels or priority. Undoing a *created* issue
+  body, title, status, assignee, labels, priority, relations or web links. Undoing a *created* issue
   **cancels or closes** it rather than erasing it, and undoing a created label
   deletes it only while no issue carries it. Say that when a user asks whether
-  pressing Undo removes the trace.
+  pressing Undo removes the trace. Undoing a web link on Linear removes the link,
+  but not what Linear's own integration did with it, such as a comment on the
+  pull request or a changed status.
 - **On GitHub the write is genuinely the user's** — it goes out under their
   own GitHub token. On Linear it goes out under one deployment-wide token, so
   it is attributed to that token's owner. The card says which.
