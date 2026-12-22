@@ -6,6 +6,7 @@ import { SessionManager } from "../sessions.js";
 import { ChatHistoryManager } from "../chat-history.js";
 import { UsageManager } from "../usage.js";
 import { DatabaseManager } from "../../shared/database.js";
+import { resetRunnerTurnState } from "../session-runner.js";
 import type { SessionRunnerRegistry, SystemTurnDeps } from "../session-runner.js";
 import type { SessionContainerManager } from "../session-container.js";
 import { reattachInFlightTurns } from "../restart-turn-reattach.js";
@@ -342,6 +343,8 @@ describe("Integration: adopting a turn that outlived the orchestrator (docs/240)
     await waitFor(() => rowTexts().includes("AFTER_REPLAY"), 3000, "row after the replay");
 
     for (const texts of saved) expect(texts).toContain("STEP_THREE");
+    // Once for the whole replay, once for the tool result after it.
+    expect(saved).toHaveLength(2);
     expect(rowTexts()).toEqual(["refactor the parser", "MIDTURN_TEXT", "STEP_TWO", "STEP_THREE", "AFTER_REPLAY"]);
   });
 
@@ -363,6 +366,29 @@ describe("Integration: adopting a turn that outlived the orchestrator (docs/240)
     expect(rowTexts()).toEqual([
       "refactor the parser", "MIDTURN_TEXT", "DURING_THE_RESTART", "STEER_IN_HOLD", "NOTICE_IN_HOLD",
     ]);
+  });
+
+  it("does not hand the rest of a replay to the next turn", async () => {
+    await startPreRestartTurn(undefined, "guarded");
+    const requestId = await openWorkerPermissionRequest();
+    seedPreCrashHistory();
+    savePendingCard(requestId, true);
+    const runner = makeRunner();
+    const inner = runner as unknown as {
+      reconcileWorkerTurnBeforeFirstConnect(): Promise<unknown>;
+      sse: { connect(): Promise<void> };
+    };
+    await inner.reconcileWorkerTurnBeforeFirstConnect();
+    // The adopted turn ends without an event, and the next one starts before the stream is back.
+    chatHistoryManager.finalizeInProgress(SESSION_ID);
+    resetRunnerTurnState(runner);
+
+    void inner.sse.connect();
+    toolCall("t9", "NEXT_TURN");
+    await waitFor(() => rowTexts().includes("NEXT_TURN"), 3000, "next turn's row");
+
+    expect(chatHistoryManager.load(SESSION_ID).filter((m) => m.permissionPrompt?.requestId === requestId)).toHaveLength(1);
+    expect(rowTexts().filter((t) => t === "MIDTURN_TEXT")).toHaveLength(1);
   });
 
   it("keeps the saved rows when the stream stops in the middle of the replay", async () => {

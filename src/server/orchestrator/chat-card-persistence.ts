@@ -186,10 +186,10 @@ export function finalizeCutOffTurnRows(
 
 export function persistTurnInProgress(
   chatHistoryManager: Pick<InProgressPersister, "replaceInProgress">,
-  runner: TurnRows & { committedBodyIds?: CommittedBodyIds },
+  runner: TurnRows & { committedBodyIds?: CommittedBodyIds; replaying?: boolean },
   sessionId: string,
 ): void {
-  if (turnRowsFinalized(runner)) return;
+  if (turnRowsFinalized(runner) || runner.replaying) return;
   const messages = turnMessages(runner, { inProgress: true });
   chatHistoryManager.replaceInProgress(sessionId, messages);
   // Mark the written snapshot, not live groups that can keep accumulating content.

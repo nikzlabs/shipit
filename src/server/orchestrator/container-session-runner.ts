@@ -116,6 +116,7 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
   private _wasInterrupted = false;
   turnEpoch = 0;
   unreplayedRows: PersistedMessage[] | undefined;
+  replaying = false;
   // The worker's last event when it reported the adopted turn, and the events up to it so far.
   private _replayEndSeq = 0;
   private _replay: SSEEvent[] = [];
@@ -1907,7 +1908,9 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
 
   private receiveSSEEvent(event: SSEEvent): void {
     if (!this.unreplayedRows || event.seq === undefined) {
-      this.handleSSEEvent(event);
+      // The adopted turn ended before its replay came: the rest of it is not the next turn's.
+      const leftover = event.seq !== undefined && event.seq <= this._replayEndSeq && event.type === "agent_event";
+      if (!leftover) this.handleSSEEvent(event);
       return;
     }
     if (event.seq <= this._replayEndSeq) this._replay.push(event);
@@ -1923,16 +1926,21 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
     const held = countRestored(savedRows);
     const steersBefore = this.steeredMessages.length;
     const cardsBefore = this.recordedCards.length;
+    // One save at the end: a save per replayed tool result would rewrite the turn each time.
+    this.replaying = true;
     for (const event of replay) this.handleSSEEvent(event);
+    this.replaying = false;
     this.unreplayedRows = undefined;
-    // A wake in the replay began another turn, or the turn ended in it.
-    if (this.turnEpoch !== epoch || !this._isRunning) return;
+    if (!this._isRunning) return;
     // What came during the hold found no groups to stand behind; all of these were before it.
-    const groups = this.chatMessageGroups.filter((g) => g.text || g.toolUse.length > 0).length;
-    this.steeredMessages = this.steeredMessages.map((s, i) =>
-      i >= held.steers && i < steersBefore ? { ...s, afterGroupIndex: groups } : s);
-    this.recordedCards = this.recordedCards.map((c, i) =>
-      i >= held.cards && i < cardsBefore ? { ...c, afterGroupIndex: groups } : c);
+    // Not after a wake in the replay, which began another turn.
+    if (this.turnEpoch === epoch) {
+      const groups = this.chatMessageGroups.filter((g) => g.text || g.toolUse.length > 0).length;
+      this.steeredMessages = this.steeredMessages.map((s, i) =>
+        i >= held.steers && i < steersBefore ? { ...s, afterGroupIndex: groups } : s);
+      this.recordedCards = this.recordedCards.map((c, i) =>
+        i >= held.cards && i < cardsBefore ? { ...c, afterGroupIndex: groups } : c);
+    }
     try {
       const history = this._systemTurnDeps?.listenerDeps.chatHistoryManager;
       if (!history) return;

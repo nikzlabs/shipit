@@ -744,6 +744,8 @@ export interface SessionRunnerInterface extends EventEmitter<SessionRunnerEvents
   finalizedTurnEpoch?: number;
   /** An adopted turn's rows as an earlier process saved them, until the replay has caught up. */
   unreplayedRows?: PersistedMessage[] | undefined;
+  /** The replay is being handled; the turn is saved once, at its end. */
+  replaying?: boolean;
   guardedUnavailable: boolean;
   readonly awaitingPermissionIds: Set<string>;
   /** Decaying CLI hints, gated on resident process liveness. */

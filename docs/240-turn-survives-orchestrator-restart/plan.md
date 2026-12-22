@@ -152,7 +152,7 @@ That holds only once the replay is complete. Every replayed tool result saves th
 turn too, so an early one would replace the saved rows with the first few events, and
 a turn that ended then would keep only those. So the runner holds the replayed events
 back until the last one the worker had when it reported the turn (`latestSseSeq`), and
-then handles them in one go (`receiveSSEEvent`). Until then the saved rows stand for
+then handles them in one go and saves the turn once (`receiveSSEEvent`). Until then the saved rows stand for
 the turn (`unreplayedRows`): every save writes them back, with what came since behind
 them (`turnMessages` in `chat-card-persistence.ts`).
 
