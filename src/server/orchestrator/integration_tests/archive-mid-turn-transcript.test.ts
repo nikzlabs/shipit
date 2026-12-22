@@ -239,6 +239,39 @@ describe("Integration: a session archived mid-turn keeps that turn's transcript"
     expect(texts(sessionId)).toContain("SAVED_TEXT LATEST_TEXT");
   }, 40_000);
 
+  it("keeps both turns in local mode when the killed agent exits after the next turn started", async () => {
+    await app.close();
+    const locals: FakeClaudeProcess[] = [];
+    await startApp({ agentFactory: () => {
+      const agent = new FakeClaudeProcess();
+      locals.push(agent);
+      return agent as never;
+    } });
+    const say = (agent: FakeClaudeProcess, text: string, toolId: string): void => {
+      agent.emit("event", { type: "agent_init", sessionId: `cli-${toolId}`, model: "test" });
+      agent.emit("event", { type: "agent_assistant", content: [
+        { type: "text", text }, { type: "tool_use", id: toolId, name: "Bash", input: { command: "ls" } },
+      ] });
+      agent.emit("event", { type: "agent_tool_result", content: [{ type: "tool_result", tool_use_id: toolId, content: "ok" }] });
+    };
+    const sessionId = await createSession("Local");
+    (await connect(sessionId)).send({ type: "send_message", text: "first question" });
+    await waitFor(() => locals[0]?.runCalled ?? false, 5000, "first turn");
+    say(locals[0]!, "FIRST_ANSWER", "t1");
+    await app.inject({ method: "DELETE", url: `/api/sessions/${sessionId}` });
+    await app.inject({ method: "POST", url: `/api/sessions/${sessionId}/unarchive` });
+    (await connect(sessionId)).send({ type: "send_message", text: "second question" });
+    await waitFor(() => locals[1]?.runCalled ?? false, 5000, "second turn");
+    say(locals[1]!, "SECOND_ANSWER", "t2");
+
+    locals[0]!.emit("done", 143);
+    await new Promise((r) => setTimeout(r, 300));
+
+    expect(texts(sessionId).filter((t) => !t.startsWith("Error:"))).toEqual([
+      "first question", "FIRST_ANSWER", "second question", "SECOND_ANSWER",
+    ]);
+  }, 40_000);
+
   it("keeps it when removing the repository archives the session", async () => {
     const sessionId = await createSession("Repo session");
     const url = "https://github.com/test-user/archive-mid-turn.git";

@@ -168,6 +168,8 @@ export function requeueUndeliveredSteers(
   runner: SessionRunnerInterface,
   emit: (msg: WsServerMessage) => void,
 ): number {
+  // A disposed runner has no queue to run them from, so they stay rows of the turn.
+  if (runner.disposed) return 0;
   const steers = runner.steeredMessages;
   const persistableGroups = runner.chatMessageGroups.filter((g) => g.text || g.toolUse.length > 0).length;
   const isUndelivered = (s: SteeredMessage): boolean =>

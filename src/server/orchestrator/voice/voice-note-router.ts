@@ -1,6 +1,6 @@
 import type { CredentialStore } from "../credential-store.js";
 import type { SessionRunnerInterface } from "../session-runner.js";
-import { emitChatCard, type InProgressPersister } from "../chat-card-persistence.js";
+import { emitChatCard, savedBeforeReplay, type InProgressPersister } from "../chat-card-persistence.js";
 import type {
   VoiceNotePayload,
   VoiceNoteSource,
@@ -112,6 +112,9 @@ export async function routeVoiceNote(
         context: payload.context ?? null,
       }))!.id
     : (deps.idFactory ?? defaultId)();
+  if (savedBeforeReplay(runner, ({ voiceNote: v }) => v?.headline === payload.summary && v.kind === source)) {
+    return { id, native: false, webhook: false, duplicate: true };
+  }
   const nowIso = (deps.now ?? (() => new Date().toISOString()))();
 
   const mode = credentialStore.getVoiceDeliveryMode();

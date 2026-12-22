@@ -21,7 +21,7 @@ import {
   DEFAULT_CONTEXT_WINDOW_TOKENS,
 } from "../../shared/agent-registry.js";
 import type { VoiceNotePayload, VoiceNoteSource } from "../../shared/types/voice-note-types.js";
-import { emitChatCard, emitNoticeInTurn, finalizeTurnRows, persistTurnInProgress } from "../chat-card-persistence.js";
+import { emitChatCard, emitNoticeInTurn, finalizeTurnRows, persistTurnInProgress, savedBeforeReplay } from "../chat-card-persistence.js";
 import { denyAbandonedPermissionCards, settlePermissionCard } from "../permission-cards.js";
 import { buildUnansweredPermissionNotice, watchPermissionWait } from "../permission-wait-notice.js";
 import type { CompactionCard } from "../../shared/types.js";
@@ -225,7 +225,8 @@ export function wireAgentListeners(
   let maintenanceTurn = opts.maintenanceTurn === true;
 
   const adoptCliStartedTurn = (reason: string): void => {
-    if (!runner) return;
+    // On a disposed runner this would write over the rows of its replacement's turn.
+    if (!runner || runner.disposed) return;
     // Task notifications also arrive mid-turn; resetting then would erase its history. A claim
     // still in setup is no turn yet: the claiming turn waits for this one (planning#703). Only on
     // a resident process — no next turn takes a one-shot one.
@@ -450,6 +451,9 @@ export function wireAgentListeners(
           ...(event.postTokens !== undefined ? { postTokens: event.postTokens } : {}),
           ...(event.durationMs !== undefined ? { durationMs: event.durationMs } : {}),
         };
+        const { trigger, preTokens, postTokens, durationMs } = event;
+        if (savedBeforeReplay(runner, ({ compaction: c }) => c !== undefined && c.trigger === trigger
+          && c.preTokens === preTokens && c.postTokens === postTokens && c.durationMs === durationMs)) return;
         emitChatCard(
           runner,
           { type: "compaction_card", sessionId: turnSessionId, card },
@@ -474,22 +478,24 @@ export function wireAgentListeners(
           ...(event.agentId ? { agentId: event.agentId } : {}),
           createdAt,
         };
-        emitChatCard(
-          runner,
-          {
-            type: "permission_request_card",
-            sessionId: turnSessionId,
-            requestId: event.requestId,
-            toolName: event.toolName,
-            ...(event.path ? { path: event.path } : {}),
-            ...(event.summary ? { summary: event.summary } : {}),
-            ...(event.details ? { details: event.details } : {}),
-            ...(event.agentId ? { agentId: event.agentId } : {}),
-            createdAt,
-          },
-          { role: "assistant", text: "", permissionPrompt: card },
-          { chatHistoryManager: deps.chatHistoryManager, sessionId: turnSessionId },
-        );
+        if (!savedBeforeReplay(runner, (m) => m.permissionPrompt?.requestId === card.requestId)) {
+          emitChatCard(
+            runner,
+            {
+              type: "permission_request_card",
+              sessionId: turnSessionId,
+              requestId: event.requestId,
+              toolName: event.toolName,
+              ...(event.path ? { path: event.path } : {}),
+              ...(event.summary ? { summary: event.summary } : {}),
+              ...(event.details ? { details: event.details } : {}),
+              ...(event.agentId ? { agentId: event.agentId } : {}),
+              createdAt,
+            },
+            { role: "assistant", text: "", permissionPrompt: card },
+            { chatHistoryManager: deps.chatHistoryManager, sessionId: turnSessionId },
+          );
+        }
 
         const startsWait = runner.awaitingPermissionIds.size === 0;
         runner.awaitingPermissionIds.add(event.requestId);

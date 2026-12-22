@@ -90,7 +90,33 @@ type TurnRows = TurnRowsLatch & {
   chatMessageGroups: ChatMessageGroup[];
   steeredMessages: SteeredMessage[];
   recordedCards: RecordedChatCard[];
+  unreplayedRows?: PersistedMessage[] | undefined;
 };
+
+function isAgentRow(row: PersistedMessage): boolean {
+  return !row.notice && !row.isError && (!!row.text || (row.toolUse?.length ?? 0) > 0);
+}
+
+/**
+ * Until an adopted turn's replay has caught up, its saved rows are the fuller copy: they stay, with
+ * their cards as the runner has them now, and what came since follows them.
+ */
+function turnMessages(runner: TurnRows, opts: { inProgress: boolean }): PersistedMessage[] {
+  const { chatMessageGroups, steeredMessages, recordedCards, unreplayedRows } = runner;
+  if (!unreplayedRows) return buildTurnMessages(chatMessageGroups, steeredMessages, recordedCards, opts);
+  let restored = 0;
+  const saved = unreplayedRows.map((row) => {
+    const card = row.role === "assistant" && !isAgentRow(row) ? recordedCards[restored++]?.message : undefined;
+    const { inProgress: _inProgress, ...message } = card ?? row;
+    return opts.inProgress ? { ...message, inProgress: true as const } : message;
+  });
+  return [...saved, ...buildTurnMessages([], steeredMessages, recordedCards.slice(restored), opts)];
+}
+
+/** The worker replays events whose card an earlier process saved; the saved card stays the one. */
+export function savedBeforeReplay(runner: Pick<TurnRows, "unreplayedRows">, matches: (m: PersistedMessage) => boolean): boolean {
+  return runner.unreplayedRows?.some(matches) ?? false;
+}
 
 export function turnRowsFinalized(runner: TurnRowsLatch): boolean {
   return runner.finalizedTurnEpoch !== undefined && runner.finalizedTurnEpoch === (runner.turnEpoch ?? 0);
@@ -112,12 +138,7 @@ export function finalizeTurnRows(
   opts: { skipEmpty?: boolean } = {},
 ): void {
   if (runner && turnRowsFinalized(runner)) return;
-  const messages = buildTurnMessages(
-    runner?.chatMessageGroups ?? [],
-    runner?.steeredMessages ?? [],
-    runner?.recordedCards ?? [],
-    { inProgress: false },
-  );
+  const messages = runner ? turnMessages(runner, { inProgress: false }) : [];
   if (opts.skipEmpty && messages.length === 0) return;
   chatHistoryManager.replaceInProgress(sessionId, messages);
   chatHistoryManager.finalizeInProgress(sessionId);
@@ -140,21 +161,11 @@ export function finalizeCutOffTurnRows(
 
 export function persistTurnInProgress(
   chatHistoryManager: Pick<InProgressPersister, "replaceInProgress">,
-  runner: TurnRowsLatch & {
-    chatMessageGroups: ChatMessageGroup[];
-    steeredMessages: SteeredMessage[];
-    recordedCards: RecordedChatCard[];
-    committedBodyIds?: CommittedBodyIds;
-  },
+  runner: TurnRows & { committedBodyIds?: CommittedBodyIds },
   sessionId: string,
 ): void {
   if (turnRowsFinalized(runner)) return;
-  const messages = buildTurnMessages(
-    runner.chatMessageGroups,
-    runner.steeredMessages,
-    runner.recordedCards,
-    { inProgress: true },
-  );
+  const messages = turnMessages(runner, { inProgress: true });
   chatHistoryManager.replaceInProgress(sessionId, messages);
   // Mark the written snapshot, not live groups that can keep accumulating content.
   if (runner.committedBodyIds) markMessagesCommitted(runner.committedBodyIds, messages);
@@ -171,8 +182,7 @@ export function recordedCardsFromRows(rows: PersistedMessage[]): RecordedChatCar
   let groups = 0;
   for (const row of rows) {
     if (row.role !== "assistant") continue;
-    const agentRow = !row.notice && !row.isError && (!!row.text || (row.toolUse?.length ?? 0) > 0);
-    if (agentRow) {
+    if (isAgentRow(row)) {
       groups++;
       continue;
     }

@@ -6,6 +6,7 @@ import type { PresentStateEntry } from "../shared/types/ws-server-messages.js";
 import type { AgentGoalCommand, AgentGoalCommandResult, WorkerAgentGoalBody, WorkerResidentSpawn } from "../shared/types/agent-types.js";
 import type { PresentStore } from "./present-store.js";
 import { emitChatCard, type InProgressPersister } from "./chat-card-persistence.js";
+import type { PersistedMessage } from "./chat-history.js";
 import type { SessionRunnerInterface, SessionRunnerEvents, QueuedMessage, SystemTurnDeps, AnswerHoldStore, ChatMessageGroup, SteeredMessage, RecordedChatCard, DispatchAdmission } from "./session-runner.js";
 import type { SessionHold } from "./session-hold.js";
 import type { SubAgentSpawnRequest, SubAgentRunResult } from "../shared/sub-agent-run.js";
@@ -114,6 +115,9 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
   private _mergeHold = false;
   private _wasInterrupted = false;
   turnEpoch = 0;
+  unreplayedRows: PersistedMessage[] | undefined;
+  // The worker's last event when it reported the adopted turn.
+  private _replayEndSeq = 0;
   private _lastTurnErrored = false;
   private _guardedUnavailable = false;
   readonly awaitingPermissionIds = new Set<string>();
@@ -227,7 +231,12 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
       logLabel: `container-runner:${this.sessionId}`,
       getWorkerUrl: () => this.workerUrl,
       workerReady: () => this._workerReady,
-      onEvent: (event) => this.handleSSEEvent(event),
+      onEvent: (event) => {
+        const seq = event.seq ?? 0;
+        if (seq > this._replayEndSeq) this.unreplayedRows = undefined;
+        this.handleSSEEvent(event);
+        if (seq >= this._replayEndSeq) this.unreplayedRows = undefined;
+      },
       onOpen: (isReconnect) => this.onSseOpen(isReconnect),
       onDisconnect: (attempt) => this.onSseDisconnect(attempt),
       isDisposed: () => this._disposed,
@@ -945,6 +954,7 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
       ...(status.silentCompaction === true ? { silentCompaction: true } : {}),
     }, status.resident);
     if (!adopted) return false;
+    if (status.latestSseSeq > turnStartSeq) this.keepSavedRowsUntilReplayed(status.latestSseSeq);
     await adopted;
     return true;
   }
@@ -967,6 +977,18 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
       queueLength: this.queueLength,
     });
     return adopted;
+  }
+
+  // The replay's first save would otherwise replace the turn's saved rows with its first events.
+  private keepSavedRowsUntilReplayed(replayEndSeq: number): void {
+    try {
+      const rows = this._systemTurnDeps?.listenerDeps.chatHistoryManager.loadInProgress(this.sessionId) ?? [];
+      if (rows.length === 0) return;
+      this.unreplayedRows = rows;
+      this._replayEndSeq = replayEndSeq;
+    } catch (err) {
+      console.error(`[container-runner:${this.sessionId}] reading the adopted turn's saved rows failed:`, err);
+    }
   }
 
   private finalizeInheritedRows(): void {

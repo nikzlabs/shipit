@@ -44,7 +44,7 @@ import {
   type ComposeHelperConfig,
   type ServiceSetupDeps,
 } from "./service-manager-setup.js";
-import { emitNoticeInTurn, finalizeCutOffTurnRows, markTurnRowsFinalized } from "./chat-card-persistence.js";
+import { emitNoticeInTurn, finalizeCutOffTurnRows, finalizeTurnRows, markTurnRowsFinalized, turnRowsFinalized } from "./chat-card-persistence.js";
 import { clearActivationState } from "./services/plugin-activation.js";
 import { buildAgentRunParams } from "./session-agent-run-params.js";
 import { applyModelRetirement } from "./model-retirement.js";
@@ -224,6 +224,9 @@ export function createRunnerRegistry(
     scheduledRuns,
   } = registryDeps;
 
+  // Disposed with a turn whose rows are not final yet: the agent's exit makes them final.
+  const cutOffRunners = new Map<string, SessionRunnerInterface>();
+
   return new SessionRunnerRegistry({
     ...(effectiveRunnerFactory ? { runnerFactory: effectiveRunnerFactory } : {}),
     depCacheDirResolver: (sessionId: string) => {
@@ -301,17 +304,24 @@ export function createRunnerRegistry(
           console.error(`[permission] denying abandoned cards for ${runner.sessionId} failed:`, err);
         }
       });
+      // A killed local agent can exit after its replacement's turn began, and its last save would
+      // replace that turn's rows. So the old turn is closed here, before the new one can start.
+      const cutOff = cutOffRunners.get(runner.sessionId);
+      cutOffRunners.delete(runner.sessionId);
+      if (cutOff) {
+        try {
+          finalizeTurnRows(chatHistoryManager, cutOff, runner.sessionId, { skipEmpty: true });
+          markTurnRowsFinalized(cutOff);
+        } catch (err) {
+          console.error(`[runner] closing ${runner.sessionId}'s cut-off turn failed:`, err);
+        }
+      }
+      runner.on("disposed", () => {
+        if (runner.turnEpoch > 0 && !turnRowsFinalized(runner)) cutOffRunners.set(runner.sessionId, runner);
+      });
       runner.on("disposing", () => {
         try {
-          if (chatHistoryManager.hasInheritedInProgress(runner.sessionId)) {
-            // The runner may have replayed only a part of the turn that an earlier process saved.
-            chatHistoryManager.finalizeInProgress(runner.sessionId);
-            markTurnRowsFinalized(runner);
-          } else {
-            finalizeCutOffTurnRows(chatHistoryManager, runner, runner.sessionId);
-            // Saved above; a late error would queue the unread ones and save them again.
-            runner.steeredMessages = runner.steeredMessages.filter((s) => s.delivered);
-          }
+          finalizeCutOffTurnRows(chatHistoryManager, runner, runner.sessionId);
           denyAbandonedPermissionCards(runner, runner.sessionId, { chatHistoryManager, sseBroadcast });
         } catch (err) {
           console.error(`[runner] keeping ${runner.sessionId}'s cut-off turn failed:`, err);

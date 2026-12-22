@@ -677,6 +677,7 @@ export function resetRunnerTurnState(runner: SessionRunnerInterface): void {
   runner.needsNewMessageGroup = true;
   runner.steeredMessages = [];
   runner.recordedCards = [];
+  runner.unreplayedRows = undefined;
   runner.statusUpdated = false;
   runner.awaitingUserAnswer = false;
   runner.wasInterrupted = false;
@@ -739,6 +740,8 @@ export interface SessionRunnerInterface extends EventEmitter<SessionRunnerEvents
   turnEpoch: number;
   /** The turnEpoch whose rows `finalizeTurnRows` has made final (planning#645). */
   finalizedTurnEpoch?: number;
+  /** An adopted turn's rows as an earlier process saved them, until the replay has caught up. */
+  unreplayedRows?: PersistedMessage[] | undefined;
   guardedUnavailable: boolean;
   readonly awaitingPermissionIds: Set<string>;
   /** Decaying CLI hints, gated on resident process liveness. */

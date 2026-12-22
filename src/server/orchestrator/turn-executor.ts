@@ -709,10 +709,18 @@ export async function executeAgentTurn(
       console.error("[turn] auth heal failed:", err);
       healed = false;
     }
+    if (healed && runner?.disposed) {
+      console.log(`[turn] auth healed for ${sessionId}, but its runner is gone; not re-dispatching`);
+      recordTurnEnd("errored", "The session was stopped before the turn could be tried again.");
+      await finalizeAttemptOutput();
+      await settleTurnWithoutRedispatch();
+      return true;
+    }
     if (!healed) {
       const policy = capturedRoutePolicy();
       if (
         !recoveryRetryUsed
+        && !runner?.disposed
         && !servingAdoptedTurn
         && capturedCredentialRoute?.providerRouteKind === "account"
         && !!capturedCredentialRoute.providerRouteId
@@ -796,7 +804,8 @@ export async function executeAgentTurn(
     return credentialFailurePolicyForRoute(agentId, profile.billingMode, profile.serviceId);
   };
   const quotaRetryAllowed = (): boolean =>
-    quotaRefusalCanFailOver(
+    !runner?.disposed
+    && quotaRefusalCanFailOver(
       capturedRoutePolicy(),
       deps.listenerDeps.sessionManager.get(sessionId),
       servingCliStartedTurn(),
@@ -2075,8 +2084,9 @@ export async function executeAgentTurn(
 
     // A Stop during setup was only recorded (turn-stop-request.ts); end the turn through the
     // listeners wired above instead of submitting. A killed resident sends its own done.
+    // A disposal ends it the same way: the agent would run for a session that let go of it.
     const stoppedDuringSetup = (): boolean => {
-      if (!runner || !consumeSetupStop(runner)) return false;
+      if (!runner || !(consumeSetupStop(runner) || runner.disposed)) return false;
       runner.wasInterrupted = true;
       if (input.reuseExistingAgent) agent.kill();
       else agent.emit("done", 0);

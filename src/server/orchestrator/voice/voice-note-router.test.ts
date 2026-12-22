@@ -74,6 +74,23 @@ describe("routeVoiceNote", () => {
     });
   });
 
+  it("does not deliver a note again that a restart's replay repeats", async () => {
+    const { runner, emitted } = fakeRunner();
+    runner.unreplayedRows = [{
+      role: "assistant", text: "",
+      voiceNote: { id: "voice-saved", headline: base().summary, kind: "authored", createdAt: fixedNow() },
+    }];
+    const res = await route(base(), {
+      runner,
+      sessionId: "s1",
+      credentialStore: fakeCredentialStore({ mode: "both", webhook: { url: "https://example.com", token: "t" } }),
+      source: "authored",
+    });
+    expect(res).toMatchObject({ native: false, webhook: false, duplicate: true });
+    expect(emitted).toEqual([]);
+    expect(hasAuthoredVoiceNoteThisTurn(runner)).toBe(true);
+  });
+
   it("records the native card on the runner, anchored after the current groups, so it survives a reload", async () => {
     const { runner } = fakeRunner([
       { text: "working…", toolUse: [] },
