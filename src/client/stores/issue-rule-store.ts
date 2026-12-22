@@ -4,7 +4,7 @@ import { issueIdForKey, trackerKeyOf } from "../../server/shared/tracker-id.js";
 import { useUiStore } from "./ui-store.js";
 
 /**
- * docs/350-issue-event-triggers — the rules on issue comments and the session attached to each issue.
+ * docs/350-issue-event-triggers — the issue rules and the session attached to each issue.
  * The `issue_rules` and `issue_sessions` browser events carry the whole list each time.
  */
 interface IssueRuleState {
@@ -73,9 +73,9 @@ export function linkOfIssue(
   return links.find((l) => l.trackerKey === key && l.issueId === issueId);
 }
 
-export async function changeIssueRule(action: "pause" | "resume" | "delete", repoUrl: string): Promise<void> {
+export async function changeIssueRule(action: "pause" | "resume" | "delete", ruleId: string): Promise<void> {
   const at = rulesVersion;
-  const { rules } = await request<{ rules: IssueRuleView[] }>(`/api/issue-rules/${action}`, { repoUrl });
+  const { rules } = await request<{ rules: IssueRuleView[] }>(`/api/issue-rules/${action}`, { ruleId });
   // The change's own event, or a newer one, can overtake this answer.
   if (at === rulesVersion) useIssueRuleStore.getState().setRules(rules);
 }

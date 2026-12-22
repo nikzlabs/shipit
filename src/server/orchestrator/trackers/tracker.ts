@@ -6,6 +6,7 @@ import type {
   IssueLabel,
   IssueEndpoint,
   IssueRelationType,
+  IssueRuleEvent,
 } from "../../shared/types.js";
 
 export interface ListIssuesOptions {
@@ -54,6 +55,23 @@ export interface RecentComment {
   issueId: string;
   identifier: string;
   comment: TrackerComment;
+}
+
+/** docs/350-issue-event-triggers req 37 — a label or status change, or the label and status an issue was created with. */
+export interface RecentChange {
+  /** Stays the same on every read, so a second sight is no new event. */
+  id: string;
+  issueId: string;
+  identifier: string;
+  event: Exclude<IssueRuleEvent, { kind: "comment" }>;
+  /** Null for a tracker's own automation, and for the closing of an issue by a merged pull request (reqs 35, 36). */
+  actor: TrackerAccount | null;
+  createdAt: string;
+}
+
+export interface RecentChanges {
+  changes: RecentChange[];
+  readThrough: string | null;
 }
 
 export interface TrackerAccount {
@@ -142,6 +160,9 @@ export interface Tracker {
 
   // Comments on issues only, changed at or after `since`, in no given order.
   listCommentsSince(since: string): Promise<RecentComments>;
+
+  // Changes on issues only, made at or after `since`, in no given order.
+  listChangesSince(since: string, want: { labels: boolean; statuses: boolean }): Promise<RecentChanges>;
 
   // `me` is the owner of the connected token.
   resolveAccount(handle: string): Promise<TrackerAccount>;

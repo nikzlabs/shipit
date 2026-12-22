@@ -21,6 +21,8 @@ import {
   requireWholeRead,
   type IssueListing,
   type ListIssuesOptions,
+  type RecentChange,
+  type RecentChanges,
   type RecentComments,
   type SetAssigneeOptions,
   type Tracker,
@@ -324,6 +326,46 @@ interface LinearConnection<T> {
 }
 
 const PAGE_INFO = "pageInfo { hasNextPage endCursor }";
+
+interface LinearActorNode {
+  id: string;
+  name?: string | null;
+  displayName?: string | null;
+}
+
+interface LinearHistoryNode {
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+  actor?: LinearActorNode | null;
+  /** Set when an integration or an automation made the change. */
+  botActor?: { type: string } | null;
+  fromState?: { name: string } | null;
+  toState?: { name: string } | null;
+  addedLabels?: { name: string }[] | null;
+  removedLabels?: { name: string }[] | null;
+}
+
+interface LinearChangedIssueNode {
+  id: string;
+  identifier: string;
+  createdAt: string;
+  updatedAt: string;
+  creator?: LinearActorNode | null;
+  state?: { name: string } | null;
+  labels?: { nodes: { name: string }[] } | null;
+  history: LinearConnection<LinearHistoryNode>;
+}
+
+const HISTORY_FIELDS = `
+  id createdAt updatedAt
+  actor { id name displayName }
+  botActor { type }
+  fromState { name }
+  toState { name }
+  addedLabels { name }
+  removedLabels { name }
+`;
 
 async function collectLinearPages<T>(
   fetchPage: (after: string | null) => Promise<LinearConnection<T> | null>,
@@ -683,6 +725,90 @@ export class LinearTracker implements Tracker {
       ),
       readThrough: nodes.map((node) => node.createdAt ?? "").sort().at(-1) || null,
     };
+  }
+
+  async listChangesSince(since: string, want: { labels: boolean; statuses: boolean }): Promise<RecentChanges> {
+    if (!this.token || !this.teamKey) {
+      throw new Error("Linear is not configured (missing token or declared team)");
+    }
+    await this.resolveTeamId();
+    const from = Date.parse(since);
+    const { items: issues } = await collectLinearPages<LinearChangedIssueNode>(async (after) => {
+      const data = await this.gql<{ issues: LinearConnection<LinearChangedIssueNode> }>(
+        `query RecentChanges($filter: IssueFilter!, $after: String) {
+          issues(first: 25, after: $after, filter: $filter) {
+            nodes {
+              id identifier createdAt updatedAt
+              creator { id name displayName }
+              state { name }
+              labels { nodes { name } }
+              history(first: 20) { nodes { ${HISTORY_FIELDS} } ${PAGE_INFO} }
+            }
+            ${PAGE_INFO}
+          }
+        }`,
+        { filter: { updatedAt: { gte: since }, team: { key: { eq: this.teamKey } } }, after },
+      );
+      return data.issues;
+    }, Infinity);
+
+    const changes: RecentChange[] = [];
+    for (const issue of issues) {
+      const history = await this.historyBackTo(issue, from);
+      const add = (id: string, event: RecentChange["event"], user: LinearActorNode | null | undefined, createdAt: string): void => {
+        if (!(event.kind === "label" ? want.labels : want.statuses)) return;
+        changes.push({
+          id,
+          issueId: issue.identifier.toUpperCase(),
+          identifier: this.formatRef(issue.identifier),
+          event,
+          actor: user ? { id: user.id, name: user.displayName ?? user.name ?? user.id } : null,
+          createdAt,
+        });
+      };
+      for (const entry of history) {
+        const actor = entry.botActor ? null : entry.actor;
+        for (const [change, labels] of [["added", entry.addedLabels], ["removed", entry.removedLabels]] as const) {
+          // Linear adds what follows shortly to the entry it already has, so the id names the change too.
+          for (const { name } of labels ?? []) {
+            add(`${entry.id}:${change}:${name}`, { kind: "label", label: name, change }, actor, entry.createdAt);
+          }
+        }
+        if (entry.toState) add(`${entry.id}:${entry.toState.name}`, { kind: "status", status: entry.toState.name }, actor, entry.createdAt);
+      }
+      if (Date.parse(issue.createdAt) < from) continue;
+      // The label and status it was created with: those it has now, less what its history changed since.
+      const added = new Set(history.flatMap((entry) => (entry.addedLabels ?? []).map((l) => l.name)));
+      const original = new Set([
+        ...(issue.labels?.nodes ?? []).map((l) => l.name),
+        ...history.flatMap((entry) => (entry.removedLabels ?? []).map((l) => l.name)),
+      ].filter((name) => !added.has(name)));
+      for (const name of original) {
+        add(`created:${issue.id}:${name}`, { kind: "label", label: name, change: "added" }, issue.creator, issue.createdAt);
+      }
+      const oldestMove = history.filter((entry) => entry.fromState).at(-1);
+      const status = oldestMove?.fromState?.name ?? issue.state?.name;
+      if (status) add(`created:${issue.id}`, { kind: "status", status }, issue.creator, issue.createdAt);
+    }
+    return { changes, readThrough: issues.map((i) => i.updatedAt).sort().at(-1) ?? null };
+  }
+
+  /** Newest first. */
+  private async historyBackTo(issue: LinearChangedIssueNode, from: number): Promise<LinearHistoryNode[]> {
+    const nodes = [...issue.history.nodes];
+    let page: LinearConnection<LinearHistoryNode> = issue.history;
+    while (page.pageInfo?.hasNextPage && page.pageInfo.endCursor && Date.parse(page.nodes.at(-1)?.createdAt ?? "") >= from) {
+      const data: { issue: { history: LinearConnection<LinearHistoryNode> } | null } = await this.gql(
+        `query IssueHistory($id: String!, $after: String) {
+          issue(id: $id) { history(first: 100, after: $after) { nodes { ${HISTORY_FIELDS} } ${PAGE_INFO} } }
+        }`,
+        { id: issue.id, after: page.pageInfo.endCursor },
+      );
+      if (!data.issue) break;
+      page = data.issue.history;
+      nodes.push(...page.nodes);
+    }
+    return nodes.filter((entry) => Date.parse(entry.updatedAt) >= from);
   }
 
   async resolveAccount(handle: string): Promise<TrackerAccount> {

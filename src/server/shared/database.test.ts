@@ -9,6 +9,7 @@ import {
   CODEX_ROLLUP_REPAIR_MIGRATION,
   INSTALL_LEVEL_USAGE_MIGRATION,
   ISSUE_RULES_MIGRATION,
+  ISSUE_RULE_EVENTS_MIGRATION,
   STALE_PERMISSION_CARD_MIGRATION,
   DATA_RETENTION_MIGRATION,
   SCHEDULES_MIGRATION,
@@ -1564,29 +1565,64 @@ describe("docs/350-issue-event-triggers — issue rules and attached sessions (r
   });
 
   const TABLES = [
-    "agent_issue_comments", "issue_rule_comments", "issue_rule_proposals", "issue_rules", "issue_sessions", "issue_tracker_checks",
+    "agent_issue_changes", "agent_issue_comments", "issue_rule_events", "issue_rule_proposals", "issue_rule_starts",
+    "issue_rules", "issue_sessions", "issue_tracker_checks",
   ];
   const tables = (m: DatabaseManager) =>
     (m.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE '%issue%'").all() as { name: string }[])
       .map((t) => t.name).sort();
+  const dropAll = (m: DatabaseManager) => {
+    for (const table of ["issue_rule_events", ...TABLES.filter((t) => t !== "issue_rule_events")]) m.db.exec(`DROP TABLE ${table}`);
+    m.db.exec("ALTER TABLE messages DROP COLUMN issue_rule_proposal");
+    m.db.exec("ALTER TABLE sessions DROP COLUMN issue_rule_id");
+  };
 
   it("adds the tables and the card column to an older database, and replays over them", () => {
     const m = new DatabaseManager(file);
-    for (const table of ["issue_rule_comments", ...TABLES.filter((t) => t !== "issue_rule_comments")]) m.db.exec(`DROP TABLE ${table}`);
-    m.db.exec("ALTER TABLE messages DROP COLUMN issue_rule_proposal");
+    dropAll(m);
     m.db.pragma(`user_version = ${ISSUE_RULES_MIGRATION}`);
     m.close();
 
     const migrated = new DatabaseManager(file);
     expect(tables(migrated)).toEqual(TABLES);
-    migrated.db.exec("INSERT INTO issue_rules (repo_url, trackers, accounts, created_at, updated_at) VALUES ('r', '[]', '[]', 'x', 'x')");
-    migrated.db.pragma(`user_version = ${ISSUE_RULES_MIGRATION}`);
+    migrated.db.exec(`INSERT INTO issue_rules (id, repo_url, name, event, filters, trackers, accounts, created_at, updated_at)
+      VALUES ('r1', 'r', 'n', '{}', '{}', '[]', '[]', 'x', 'x')`);
+    migrated.db.pragma(`user_version = ${ISSUE_RULE_EVENTS_MIGRATION}`);
     migrated.close();
 
     const replayed = new DatabaseManager(file);
-    expect(replayed.db.prepare("SELECT repo_url FROM issue_rules").all()).toEqual([{ repo_url: "r" }]);
+    expect(replayed.db.prepare("SELECT id FROM issue_rules").all()).toEqual([{ id: "r1" }]);
     expect(replayed.db.prepare("SELECT issue_rule_proposal FROM messages").all()).toEqual([]);
     replayed.close();
+  });
+
+  it("keeps the one rule of a repository, what it saw, and its open card (docs/350-issue-event-triggers req 45)", () => {
+    const m = new DatabaseManager(file);
+    dropAll(m);
+    m.db.exec(`
+      CREATE TABLE issue_rules (repo_url TEXT PRIMARY KEY, trackers TEXT, accounts TEXT, enabled INTEGER, created_at TEXT, updated_at TEXT);
+      CREATE TABLE issue_rule_comments (
+        repo_url TEXT REFERENCES issue_rules(repo_url) ON DELETE CASCADE, tracker_key TEXT, comment_id TEXT, issue_id TEXT,
+        identifier TEXT, author TEXT, author_id TEXT, body TEXT, created_at TEXT, seen_at TEXT, state TEXT, session_id TEXT, handled_at TEXT);
+      CREATE TABLE issue_rule_proposals (card_id TEXT PRIMARY KEY, session_id TEXT, repo_url TEXT, base_updated_at TEXT, proposal TEXT,
+        phase TEXT, created_at TEXT, resolved_at TEXT, agent_notified INTEGER DEFAULT 0);
+      INSERT INTO issue_rules VALUES ('r', '[]', '[]', 0, 'c', 'u');
+      INSERT INTO issue_rule_comments VALUES ('r', 'github:o/p', '9', '7', 'p#7', 'me', '1', 'text', 'x', 'x', 'pending', NULL, NULL);
+      INSERT INTO issue_rule_proposals (card_id, session_id, repo_url, base_updated_at, proposal, phase, created_at)
+        VALUES ('card', 's', 'r', 'u', '{"trackers":[],"accounts":[],"enabled":true}', 'pending', 'x');
+    `);
+    m.db.pragma(`user_version = ${ISSUE_RULES_MIGRATION}`);
+    m.close();
+
+    const migrated = new DatabaseManager(file);
+    const rule = migrated.db.prepare("SELECT * FROM issue_rules").get() as Record<string, unknown>;
+    expect(rule).toMatchObject({ repo_url: "r", event: '{"kind":"comment"}', start: null, enabled: 0, created_at: "c", updated_at: "u" });
+    expect(migrated.db.prepare("SELECT rule_id, event_id, body, state FROM issue_rule_events").all())
+      .toEqual([{ rule_id: rule.id, event_id: "9", body: "text", state: "pending" }]);
+    const card = migrated.db.prepare("SELECT rule_id, proposal FROM issue_rule_proposals").get() as { rule_id: string; proposal: string };
+    expect(card.rule_id).toBe(rule.id);
+    expect(JSON.parse(card.proposal)).toMatchObject({ name: "Comments", event: { kind: "comment" }, enabled: true });
+    migrated.close();
   });
 });
 

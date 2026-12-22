@@ -10,6 +10,8 @@ export {
   type IssueListing,
   type ListIssuesOptions,
   type RecentComment,
+  type RecentChange,
+  type RecentChanges,
   type RecentComments,
   type TrackerAccount,
   type SetAssigneeOptions,

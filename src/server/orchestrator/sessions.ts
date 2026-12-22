@@ -96,6 +96,7 @@ interface SessionRow {
   awaiting_answer: number;
   schedule_id: string | null;
   schedule_run_id: string | null;
+  issue_rule_id: string | null;
   run_time_zone: string | null;
   run_finished_at: string | null;
   run_stopped_at: string | null;
@@ -507,6 +508,7 @@ export class SessionManager {
       if (steps > 0) info.manualStepCount = steps;
     }
     if (row.schedule_run_id) info.scheduleRunId = row.schedule_run_id;
+    if (row.issue_rule_id) info.issueRuleId = row.issue_rule_id;
     if (row.run_time_zone) info.runTimeZone = row.run_time_zone;
     if (row.run_finished_at) info.runFinishedAt = row.run_finished_at;
     if (row.run_stopped_at) info.runStoppedAt = row.run_stopped_at;
@@ -1230,6 +1232,17 @@ export class SessionManager {
   setScheduleRun(id: string, scheduleId: string, scheduleRunId: string, runTimeZone?: string): void {
     this.db.prepare("UPDATE sessions SET schedule_id = ?, schedule_run_id = ?, run_time_zone = ? WHERE id = ?")
       .run(scheduleId, scheduleRunId, runTimeZone ?? null, id);
+  }
+
+  /** docs/350-issue-event-triggers req 43 — stamped with the first dispatch. */
+  setIssueRule(id: string, issueRuleId: string): void {
+    this.db.prepare("UPDATE sessions SET issue_rule_id = ? WHERE id = ?").run(issueRuleId, id);
+  }
+
+  sessionIdsOfIssueRule(issueRuleId: string): string[] {
+    const rows = this.db.prepare("SELECT id FROM sessions WHERE issue_rule_id = ? AND user_archived = 0")
+      .all(issueRuleId) as { id: string }[];
+    return rows.map((r) => r.id);
   }
 
   /** The session a schedule run started, if it got that far. */

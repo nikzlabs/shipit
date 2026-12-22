@@ -22,6 +22,8 @@ import {
   requireWholeRead,
   type IssueListing,
   type ListIssuesOptions,
+  type RecentChange,
+  type RecentChanges,
   type RecentComments,
   type SetAssigneeOptions,
   type Tracker,
@@ -115,6 +117,40 @@ interface GitHubCommentNode {
   updated_at?: string | null;
   user?: { id?: number | null; login?: string | null; avatar_url?: string | null } | null;
   issue_url?: string | null;
+}
+
+interface GitHubIssueEventNode {
+  id: number;
+  event: string;
+  created_at: string;
+  actor?: { id?: number | null; login?: string | null } | null;
+  label?: { name?: string | null } | null;
+  issue?: { number: number; pull_request?: unknown } | null;
+}
+
+interface GitHubNewIssueNode {
+  number: number;
+  created_at: string;
+  user?: { id?: number | null; login?: string | null } | null;
+  pull_request?: unknown;
+}
+
+const toActor = (user?: { id?: number | null; login?: string | null } | null): TrackerAccount | null =>
+  user?.id ? { id: String(user.id), name: user.login ?? String(user.id) } : null;
+
+function toRecentEvent(node: GitHubIssueEventNode): RecentChange["event"] | null {
+  switch (node.event) {
+    case "labeled":
+      return node.label?.name ? { kind: "label", label: node.label.name, change: "added" } : null;
+    case "unlabeled":
+      return node.label?.name ? { kind: "label", label: node.label.name, change: "removed" } : null;
+    case "closed":
+      return { kind: "status", status: "Closed" };
+    case "reopened":
+      return { kind: "status", status: "Open" };
+    default:
+      return null;
+  }
 }
 
 function issueNumberFromUrl(issueUrl?: string | null): string | null {
@@ -481,6 +517,88 @@ export class GitHubTracker implements Tracker {
     return { comments, readThrough };
   }
 
+  async listChangesSince(since: string, want: { labels: boolean; statuses: boolean }): Promise<RecentChanges> {
+    const events = (await this.fetchBackTo<GitHubIssueEventNode>("issues/events", since))
+      .flatMap((node) => {
+        const event = toRecentEvent(node);
+        const wanted = event && (event.kind === "label" ? want.labels : want.statuses);
+        return wanted && node.issue && !node.issue.pull_request ? [{ node, event, issue: node.issue.number }] : [];
+      });
+    // GitHub reports the labels of a new issue as events, but not that it is open.
+    const created = want.statuses
+      ? (await this.fetchBackTo<GitHubNewIssueNode>("issues?state=all&sort=created&direction=desc", since))
+          .filter((node) => !node.pull_request)
+      : [];
+    const closed = events.filter(({ node }) => node.event === "closed");
+    const byMerge = closed.length > 0 ? await this.closedByMerge([...new Set(closed.map((e) => e.issue))]) : new Set<string>();
+
+    const changes = [
+      ...events.map(({ node, event, issue }): RecentChange => ({
+        id: `event:${node.id}`,
+        issueId: String(issue),
+        identifier: this.formatRef(String(issue)),
+        event,
+        actor: node.event === "closed" && byMerge.has(`${issue} ${node.created_at}`) ? null : toActor(node.actor),
+        createdAt: node.created_at,
+      })),
+      ...created.map((node): RecentChange => ({
+        id: `created:${node.number}`,
+        issueId: String(node.number),
+        identifier: this.formatRef(String(node.number)),
+        event: { kind: "status", status: "Open" },
+        actor: toActor(node.user),
+        createdAt: node.created_at,
+      })),
+    ];
+    return { changes, readThrough: changes.map((c) => c.createdAt).sort().at(-1) ?? null };
+  }
+
+  /** A list that GitHub gives newest first and cannot filter by time. */
+  private async fetchBackTo<T extends { created_at: string }>(path: string, since: string): Promise<T[]> {
+    const from = Date.parse(since);
+    const { items } = await this.fetchPages(path, Infinity, Infinity, (nodes) =>
+      Date.parse((nodes.at(-1) as T).created_at) < from);
+    return (items as T[]).filter((node) => Date.parse(node.created_at) >= from);
+  }
+
+  /** Which closings a pull request or a commit made, as "number time". Only GraphQL tells. */
+  private async closedByMerge(issues: readonly number[]): Promise<Set<string>> {
+    const ref = this.requireRepo();
+    const found = new Set<string>();
+    for (let i = 0; i < issues.length; i += 50) {
+      const fields = issues.slice(i, i + 50).map((n) =>
+        `i${n}: issue(number: ${n}) { timelineItems(last: 20, itemTypes: [CLOSED_EVENT]) { nodes { ... on ClosedEvent { createdAt closer { __typename } } } } }`);
+      const data = await this.graphql<Record<string, { timelineItems: { nodes: { createdAt: string; closer: { __typename: string } | null }[] } } | null>>(
+        `query ClosedBy($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${fields.join(" ")} } }`,
+        { owner: ref.owner, name: ref.repo },
+      );
+      for (const [alias, issue] of Object.entries(data)) {
+        for (const { createdAt, closer } of issue?.timelineItems.nodes ?? []) {
+          if (closer?.__typename === "PullRequest" || closer?.__typename === "Commit") found.add(`${alias.slice(1)} ${createdAt}`);
+        }
+      }
+    }
+    return found;
+  }
+
+  /** The `repository` field of the answer. An issue that is gone is an error beside the others' data. */
+  private async graphql<T>(query: string, variables: Record<string, unknown>): Promise<T> {
+    let res: Response;
+    try {
+      res = await this.fetchImpl("https://api.github.com/graphql", {
+        method: "POST",
+        headers: { ...githubHeaders(this.token!), "Content-Type": "application/json" },
+        body: JSON.stringify({ query, variables }),
+      });
+    } catch (err) {
+      throw new Error(`GitHub request failed: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
+    }
+    await this.assertOk(res);
+    const answer = (await res.json()) as { data?: { repository?: T | null } | null; errors?: { message?: string }[] };
+    if (!answer.data?.repository) throw new Error(`GitHub: ${answer.errors?.[0]?.message ?? "the query returned nothing"}`);
+    return answer.data.repository;
+  }
+
   async resolveAccount(handle: string): Promise<TrackerAccount> {
     const wanted = handle.trim().replace(/^@/, "");
     const { id, login } = wanted.toLowerCase() === "me" ? await this.fetchViewer() : await this.fetchUser(wanted);
@@ -823,6 +941,7 @@ export class GitHubTracker implements Tracker {
     path: string,
     maxItems: number,
     deadline = Infinity,
+    enough: (nodes: unknown[]) => boolean = () => false,
   ): Promise<{ items: unknown[]; complete: boolean }> {
     const ref = this.requireRepo();
     const sep = path.includes("?") ? "&" : "?";
@@ -842,7 +961,7 @@ export class GitHubTracker implements Tracker {
       items.push(...nodes);
       const link = res.headers.get("link");
       const lastPage = nodes.length < GITHUB_PAGE_SIZE || (link !== null && !link.includes('rel="next"'));
-      if (lastPage) return { items, complete: true };
+      if (lastPage || enough(nodes)) return { items, complete: true };
       if (items.length >= maxItems || Date.now() >= deadline) return { items, complete: false };
     }
   }

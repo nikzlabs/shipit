@@ -13,3 +13,15 @@
 - [x] The agent comment prefix (docs/346-agent-comment-prefix) as the second sign of an agent's comment
 - [x] Checked in the running app: the cards, Confirm, the Issues tab, Detach, "needs you", Settings
 - [x] Independent review against every requirement
+
+## Labels, statuses and starting sessions
+
+- [x] Several rules per repository, with event, filters and start; migration of the one rule there was
+- [x] `listChangesSince` for GitHub and Linear
+- [x] Agents' own label and status changes
+- [x] `IssueWatcher`: filters, changes that no longer hold, one action for all rules on an issue
+- [x] `IssueRuleStarter`: the gate, the number at work, failures, restart
+- [x] `shipit issue rule propose` from YAML; the card, Settings, the session's banner
+- [x] shipit-docs, wiki
+- [x] Checked in the running app: the card, Confirm, the session's banner, Settings
+- [x] Independent review against every requirement

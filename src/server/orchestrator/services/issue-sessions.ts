@@ -1,14 +1,14 @@
 import { randomUUID } from "node:crypto";
-import type { IssueRef, IssueSessionLink, IssueWriteCard, IssueWriteUndo, TrackerId } from "../../shared/types.js";
+import type { IssueRef, IssueRuleEvent, IssueSessionLink, IssueWriteCard, TrackerId } from "../../shared/types.js";
 import { issueIdForKey, isGitHubTracker, parseGitHubTrackerId, trackerKeyOf } from "../../shared/tracker-id.js";
 import { parseIssueRef } from "../../shared/issue-ref.js";
 import type { FetchImpl, GitHubTrackerContext } from "../trackers/index.js";
 import type { CredentialStore } from "../credential-store.js";
 import type { IssueRuleProposalStore } from "../issue-rule-proposal-store.js";
-import type { IssueRuleStore } from "../issue-rule-store.js";
+import type { AgentChange, IssueRuleStore } from "../issue-rule-store.js";
 import type { IssueSessionStore } from "../issue-session-store.js";
 import type { SessionManager } from "../sessions.js";
-import { getIssueForTracker, listTrackerDestinations } from "./issues.js";
+import { getIssueForTracker, listTrackerDestinations, type IssueWriteOutcome } from "./issues.js";
 import { ServiceError } from "./types.js";
 
 /** docs/350-issue-event-triggers → The session attached to an issue. */
@@ -18,17 +18,59 @@ export interface IssueTriggers {
   proposals: IssueRuleProposalStore;
 }
 
-/** Req 7 — ShipIt's own record of the comments that agents wrote through it. */
-export function noteAgentComment(
+/** The labels and the status that this write set or removed, as the tracker will report them. */
+function changesOf({ issue, undo }: Pick<IssueWriteOutcome, "issue" | "undo">): IssueRuleEvent[] {
+  const labels = (issue.labels ?? []).map((l) => l.name);
+  const status: IssueRuleEvent[] = issue.status ? [{ kind: "status", status: issue.status.name }] : [];
+  const label = (change: "added" | "removed") => (name: string): IssueRuleEvent => ({ kind: "label", label: name, change });
+  switch (undo.kind) {
+    case "create":
+      return [...status, ...labels.map(label("added"))];
+    case "status":
+      return status;
+    case "edit": {
+      const before = undo.previousLabels ?? labels;
+      return [
+        ...labels.filter((l) => !before.includes(l)).map(label("added")),
+        ...before.filter((l) => !labels.includes(l)).map(label("removed")),
+      ];
+    }
+    default:
+      return [];
+  }
+}
+
+/** Reqs 7, 36 — ShipIt's own record of what agents, and ShipIt itself, wrote to an issue. */
+export function noteAgentWrite(
   triggers: Pick<IssueTriggers, "rules"> | undefined,
   trackerId: string,
-  undo: IssueWriteUndo,
+  outcome: Pick<IssueWriteOutcome, "issue" | "undo">,
   github: Pick<GitHubTrackerContext, "repo">,
 ): void {
-  // An edit too: the text is the agent's, also on a comment the user had written.
-  if (!triggers || (undo.kind !== "comment" && undo.kind !== "comment-edit")) return;
   const trackerKey = trackerKeyOf(trackerId, ownRepoSlug(github));
-  if (trackerKey) triggers.rules.addAgentComment(trackerKey, undo.commentId);
+  if (!triggers || !trackerKey) return;
+  const { undo } = outcome;
+  // An edit too: the text is the agent's, also on a comment the user had written.
+  if (undo.kind === "comment" || undo.kind === "comment-edit") triggers.rules.addAgentComment(trackerKey, undo.commentId);
+  const changes = changesOf(outcome);
+  if (changes.length > 0) triggers.rules.addAgentChanges(trackerKey, issueIdForKey(trackerKey, outcome.issue), changes);
+}
+
+/** The user presses Undo, but what it reverses is the agent's. */
+export function noteUndoneWrite(
+  triggers: Pick<IssueTriggers, "rules"> | undefined,
+  card: Pick<IssueWriteCard, "tracker" | "issueId" | "identifier" | "undo">,
+  github: Pick<GitHubTrackerContext, "repo">,
+): void {
+  const { undo } = card;
+  const changes: AgentChange[] = undo.kind === "status"
+    ? [{ kind: "status", status: undo.previousStatus }]
+    : undo.kind === "create" ? [{ kind: "status" }]
+    : undo.kind === "edit" && undo.previousLabels ? [{ kind: "label" }] : [];
+  const trackerKey = trackerKeyOf(card.tracker, ownRepoSlug(github));
+  if (trackerKey && changes.length > 0) {
+    triggers?.rules.addAgentChanges(trackerKey, issueIdForKey(trackerKey, { id: card.issueId, identifier: card.identifier }), changes);
+  }
 }
 
 /** The same for `gh pr comment`: GitHub also accepts an issue's number there. */
@@ -39,7 +81,7 @@ export function noteAgentCommentUrl(triggers: Pick<IssueTriggers, "rules"> | und
 
 export interface IssueSessionDeps {
   links: IssueSessionStore;
-  rules: Pick<IssueRuleStore, "get">;
+  rules: Pick<IssueRuleStore, "list">;
   sessionManager: Pick<SessionManager, "get">;
   credentialStore: CredentialStore;
   trackerFetchImpl?: FetchImpl | undefined;
@@ -54,7 +96,7 @@ export interface IssueSessionChange {
   card?: IssueWriteCard;
   identifier: string;
   summary: string;
-  /** Whether a rule of this repository reads the issue's tracker, so that a comment can wake the session. */
+  /** Whether a rule of this repository waits for comments on the issue's tracker, so that one can wake the session. */
   watched: boolean;
 }
 
@@ -85,8 +127,8 @@ function linkCard(
 
 function isWatched(deps: IssueSessionDeps, sessionId: string, trackerKey: string): boolean {
   const repoUrl = deps.sessionManager.get(sessionId)?.remoteUrl;
-  const rule = repoUrl ? deps.rules.get(repoUrl) : null;
-  return !!rule?.enabled && rule.trackers.some((t) => trackerKeyOf(t.id) === trackerKey);
+  return !!repoUrl && deps.rules.list(repoUrl).some((rule) =>
+    rule.enabled && rule.event.kind === "comment" && rule.trackers.some((t) => trackerKeyOf(t.id) === trackerKey));
 }
 
 /** Req 24 — an agent moves an issue from another session only with `takeOver`, which the user must have asked for. */

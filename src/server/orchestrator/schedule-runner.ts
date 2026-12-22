@@ -90,7 +90,7 @@ function runTitle(schedule: Schedule, run: ScheduleRun): string {
 }
 
 /** A first turn that failed this way never got to the run's work (req 18). */
-function firstTurnFailure(end: TurnEnd): string | null {
+export function firstTurnFailure(end: TurnEnd): string | null {
   if (end.outcome === "quota-refused") {
     return `The agent's account is out of quota${end.detail ? `: ${end.detail}` : "."}`;
   }
@@ -236,7 +236,7 @@ export class ScheduleRunner implements ScheduleQueue {
    * that does not follow the worker's work. The restart's sets never empty, so its worker is
    * asked each time rather than the set trusted for good.
    */
-  private async sessionBusy(sessionId: string): Promise<boolean> {
+  async sessionBusy(sessionId: string): Promise<boolean> {
     const { runnerRegistry, unprobedSessions, liveWorkSessions, probeLiveWork } = this.deps;
     if (runnerRegistry.get(sessionId)?.agentBusy) return true;
     if (!unprobedSessions?.has(sessionId) && !liveWorkSessions?.has(sessionId)) return false;

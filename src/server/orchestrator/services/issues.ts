@@ -803,6 +803,7 @@ export async function updateIssueForTracker(
   };
 }
 
+/** With `onlyUnstarted`, an issue that is started or done by now is not written to, and the outcome says no change. */
 export async function setIssueStatusForTracker(
   credentialStore: CredentialStore,
   trackerId: string,
@@ -810,12 +811,14 @@ export async function setIssueStatusForTracker(
   status: string,
   fetchImpl?: FetchImpl,
   github?: GitHubTrackerContext,
+  opts: { onlyUnstarted?: boolean } = {},
 ): Promise<IssueWriteOutcome> {
   const tracker = resolveConfiguredTracker(credentialStore, trackerId, fetchImpl, github);
   const prior = await loadIssueOr404(tracker, id);
+  const kept = opts.onlyUnstarted && ["started", "completed", "canceled"].includes(prior.status?.type ?? "");
   let updated: TrackerIssue;
   try {
-    updated = await tracker.setStatus(id, status);
+    updated = kept ? prior : await tracker.setStatus(id, status);
   } catch (err) {
     toResolutionServiceError(err);
   }

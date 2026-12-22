@@ -629,6 +629,76 @@ describe("GitHubTracker writes (docs/177)", () => {
     expect(readThrough).toBe(iso(900));
   });
 
+  describe("label and status changes (docs/350-issue-event-triggers reqs 35-38)", () => {
+    const at = (minute: number) => `2026-06-01T10:${String(minute).padStart(2, "0")}:00Z`;
+    const event = (id: number, kind: string, minute: number, over: Record<string, unknown> = {}) => ({
+      id, event: kind, created_at: at(minute), actor: { id: 1, login: "Me" }, issue: { number: 42 }, ...over,
+    });
+    const changesFetch = (events: unknown[], created: unknown[] = [], closers: Record<string, unknown> = {}) =>
+      vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+        const url = input as string;
+        if (url.endsWith("/graphql")) return jsonResponse({ data: { repository: closers }, errors: [{ message: "one issue is gone" }] });
+        return jsonResponse(url.includes("/issues/events") ? events : created);
+      });
+    const both = { labels: true, statuses: true };
+
+    it("lists them with who made them, on issues only", async () => {
+      const tracker = new GitHubTracker({
+        token: "t", repo: REPO, name: "planning",
+        fetchImpl: changesFetch(
+          [
+            event(6, "closed", 9), event(5, "unlabeled", 8, { label: { name: "bug" } }), event(4, "assigned", 7),
+            event(3, "labeled", 6, { label: { name: "agent" }, issue: { number: 43, pull_request: {} } }),
+            event(2, "labeled", 5, { label: { name: "agent" } }), event(1, "labeled", 1, { label: { name: "old" } }),
+          ],
+          [
+            { number: 44, created_at: at(7), user: { id: 2, login: "Ann" } },
+            { number: 45, created_at: at(6), user: { id: 2, login: "Ann" }, pull_request: {} },
+            { number: 40, created_at: at(0), user: { id: 2, login: "Ann" } },
+          ],
+        ),
+      });
+      const { changes, readThrough } = await tracker.listChangesSince(at(2), both);
+      expect(changes.map((c) => [c.id, c.identifier, c.event, c.actor?.name])).toEqual([
+        ["event:6", "planning#42", { kind: "status", status: "Closed" }, "Me"],
+        ["event:5", "planning#42", { kind: "label", label: "bug", change: "removed" }, "Me"],
+        ["event:2", "planning#42", { kind: "label", label: "agent", change: "added" }, "Me"],
+        ["created:44", "planning#44", { kind: "status", status: "Open" }, "Ann"],
+      ]);
+      expect(readThrough).toBe(at(9));
+    });
+
+    it("names nobody for a closing that a merged pull request made", async () => {
+      const fetchImpl = changesFetch([event(2, "closed", 9), event(1, "closed", 5)], [], {
+        i42: { timelineItems: { nodes: [
+          { createdAt: at(5), closer: { __typename: "PullRequest" } }, { createdAt: at(9), closer: null },
+        ] } },
+        i7: null,
+      });
+      const { changes } = await new GitHubTracker({ token: "t", repo: REPO, fetchImpl }).listChangesSince(at(2), both);
+      expect(changes.map((c) => [c.id, c.actor?.name])).toEqual([["event:2", "Me"], ["event:1", undefined]]);
+    });
+
+    it("asks for no new issues and no closings when no rule waits for a status", async () => {
+      const fetchImpl = changesFetch([event(2, "closed", 9)]);
+      const { changes } = await new GitHubTracker({ token: "t", repo: REPO, fetchImpl }).listChangesSince(at(2), { labels: true, statuses: false });
+      expect(changes).toEqual([]);
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+    });
+
+    it("reads back page by page to the last read, and no further", async () => {
+      const row = (i: number) => ({ ...event(1000 - i, "labeled", 0, { label: { name: "a" } }), created_at: new Date(Date.parse(at(30)) - i * 1000).toISOString() });
+      const fetchImpl = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+        const page = Number(new URL(input as string).searchParams.get("page"));
+        return jsonResponse(Array.from({ length: 100 }, (_, i) => row((page - 1) * 100 + i)));
+      });
+      const { changes } = await new GitHubTracker({ token: "t", repo: REPO, fetchImpl })
+        .listChangesSince(new Date(Date.parse(at(30)) - 149_000).toISOString(), { labels: true, statuses: false });
+      expect(changes).toHaveLength(150);
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+    });
+  });
+
   it("resolves an account to its user id, and refuses one it does not have", async () => {
     const fetchImpl = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
       const url = input as string;

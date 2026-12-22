@@ -183,7 +183,7 @@ Issues (tracker-neutral; docs/175 + docs/177 + docs/187 + docs/248):
   shipit issue attach    <ref> [--take-over] [--tracker NAME] [--json]
   shipit issue detach    <ref> [--tracker NAME] [--json]
   shipit issue rule      [--json]
-  shipit issue rule propose [--tracker NAME]... [--account NAME]... [--pause | --resume] [--json]
+  shipit issue rule propose [--id ID] --file FILE [--json]
 
   'attach' makes this session the one that a comment on the issue wakes. Do it
   (or pass --attach on 'create') when you ask a question on an issue and need the

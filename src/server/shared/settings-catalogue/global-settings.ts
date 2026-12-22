@@ -332,9 +332,9 @@ export const GLOBAL_SETTINGS = {
     scope: "global",
     label: "Time between issue checks",
     description:
-      "How often ShipIt looks for new comments on the trackers that your issue rules read. A "
-      + "comment wakes its session at the next check, so a shorter time answers sooner. It "
-      + "applies to every rule.",
+      "How often ShipIt looks for new comments, labels and statuses on the trackers that your issue "
+      + "rules read. A rule acts at the next check, so a shorter time answers sooner. It applies to "
+      + "every rule.",
     type: numeric({ default: DEFAULT_ISSUE_CHECK_MINUTES, min: 1, max: 60, integer: true, unit: "minutes" }),
     store: { kind: "credential-store", field: "issueCheckMinutes" },
     wire: "issueCheckMinutes",
