@@ -731,12 +731,66 @@ describe("generateSessionName", () => {
       expect((await mod.generateSessionName("hi", { harnessId: "codex" })).failure).toBe("codex timed out after 15s.");
     });
 
+    it("codex: reports a failed turn even after an assistant message", async () => {
+      mockFailure({ code: 1 }, [
+        '{"type":"item.completed","item":{"type":"agent_message","text":"Looking"}}',
+        '{"type":"turn.failed","error":{"message":"usage limit"}}',
+      ].join("\n"), "WARNING: unrelated advice");
+      const mod = await import("./session-namer.js");
+      expect((await mod.generateSessionName("hi", { harnessId: "codex" })).failure).toBe("usage limit");
+    });
+
+    it("reports a buffer overflow and not an item from the partial output", async () => {
+      mockFailure(
+        { killed: true, code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER", message: "stdout maxBuffer length exceeded" },
+        '{"type":"item.completed","item":{"type":"error","message":"config warning"}}',
+        "",
+      );
+      const mod = await import("./session-namer.js");
+      expect((await mod.generateSessionName("hi", { harnessId: "codex" })).failure).toBe("stdout maxBuffer length exceeded");
+    });
+
+    it("removes a credential that the provider echoes back", async () => {
+      const apiKey = `sk-ant-api03-${"a".repeat(40)}`;
+      mockFailure({ code: 1 }, JSON.stringify({ type: "result", is_error: true, result: `Refused ${apiKey} and plain-secret` }), "");
+      const mod = await import("./session-namer.js");
+      const { failure } = await mod.generateSessionName("hi", { harnessId: "claude", credentialSecret: "plain-secret" });
+      expect(failure).toContain("Refused");
+      expect(failure).not.toContain(apiKey);
+      expect(failure).not.toContain("plain-secret");
+    });
+
+    it("codex: prefers stderr to a warning item when the turn never reported a failure", async () => {
+      mockFailure({ code: 1 }, '{"type":"item.completed","item":{"type":"error","message":"Model metadata not found."}}', "Service unavailable");
+      const mod = await import("./session-namer.js");
+      expect((await mod.generateSessionName("hi", { harnessId: "codex" })).failure).toBe("Service unavailable");
+    });
+
+    it("removes a credential from stderr before it shortens the text", async () => {
+      const secretPart = "a".repeat(40);
+      mockFailure({ code: 1 }, "", `Refused sk-ant-api03-${secretPart} ${"x".repeat(155)}`);
+      const mod = await import("./session-namer.js");
+      const { failure } = await mod.generateSessionName("hi", { harnessId: "claude" });
+      expect(failure).toContain("xxx");
+      expect(failure).not.toContain("aaa");
+    });
+
+    it("survives an OpenCode error whose message is not text", async () => {
+      mockFailure({ code: 1 }, '{"type":"error","error":{"message":{"detail":"unavailable"}}}', "stderr reason");
+      const mod = await import("./session-namer.js");
+      expect((await mod.generateSessionName("hi", { harnessId: "opencode" })).failure).toBe("stderr reason");
+    });
+
     it("starts Codex without the account's connectors, plugins or approval prompts", async () => {
       const args = mockFailure({ code: 1 }, "", "x");
       const mod = await import("./session-namer.js");
       await mod.generateSessionName("hi", { harnessId: "codex" });
-      expect(args).toEqual(expect.arrayContaining(["features.apps=false", "features.plugins=false", 'approval_policy="never"']));
-      expect(args.join(" ")).not.toMatch(/danger|bypass/);
+      expect(args.slice(4, 12)).toEqual([
+        "--sandbox", "read-only",
+        "-c", "features.apps=false",
+        "-c", "features.plugins=false",
+        "-c", 'approval_policy="never"',
+      ]);
     });
   });
 
@@ -805,6 +859,20 @@ describe("generateSessionName", () => {
       expect(result.failure).toBe("stream disconnected");
       expect(result.usage?.inputTokens).toBeUndefined();
       expect(result.usage?.costUsd).toBeUndefined();
+    });
+
+    it("reports a failed turn without its credential when the run exits cleanly", async () => {
+      const apiKey = `sk-proj-${"a".repeat(40)}`;
+      mockCodex([
+        '{"type":"item.completed","item":{"type":"agent_message","text":"Looking"}}',
+        JSON.stringify({ type: "turn.failed", error: { message: `Refused ${apiKey}` } }),
+      ].join("\n"));
+
+      const mod = await import("./session-namer.js");
+      const { failure } = await mod.generateSessionName("hi", { harnessId: "codex" });
+
+      expect(failure).toContain("Refused");
+      expect(failure).not.toContain(apiKey);
     });
 
     it("names normally when a non-fatal error item precedes a completed turn", async () => {
