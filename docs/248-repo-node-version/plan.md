@@ -68,6 +68,30 @@ install, not after it) `/mcp/install` and `/mcp/test`. `/node-runtime` deliberat
 does *not* await — it reports `pending` — so a diagnostics panel can't hang on a
 download.
 
+**Early downloads are retried until the container's network is up.** The worker
+boots before the orchestrator has installed the container's firewall, resolver
+and proxy (`container-lifecycle.ts`), so in a contained session the first lookup
+fails with `EAI_AGAIN` although `nodejs.org` is allowed
+([nikzlabs/shipit#3471](https://github.com/nikzlabs/shipit/issues/3471)). The
+version list and the download are each retried every 500 ms, under two bounds:
+
+- while no request waits for the pin, up to 60 s after boot;
+- once a request waits (`whenNodeRuntimeReady`), 8 s more. The orchestrator sends
+  requests only after the egress setup and the health check, so the first one
+  shows that the setup is done. The grace covers the sidecars, whose `start()`
+  returns before they listen. An attempt that already runs can end after the
+  grace: a host that drops packets holds its connect for up to 10 s.
+
+Only connection-level error codes are retried. An HTTP error, an unknown host, a
+checksum mismatch or a certificate error is final. `getaddrinfo` gives
+`EAI_AGAIN` for a host that is not on the allowlist too, so that code is followed
+by one direct DNS query: a `REFUSED` answer comes from a resolver that runs, ends
+the retries, and is named in the reason.
+
+A readiness signal from the orchestrator was rejected. It would still need
+retries for the sidecar gap, a lost signal would need its own timeout, and a
+worker image and an orchestrator of different versions would have to agree on it.
+
 **`.tar.gz`, not `.tar.xz`.** ~20 MB larger, once per version per host, in
 exchange for depending only on `gzip` rather than `xz-utils` being present in
 whatever base image the worker is on.
@@ -211,7 +235,7 @@ ShipIt could not run this session on the Node version the repository asks for.
 
   running:  Node 24.15.0
   repo pin: 22 (.nvmrc)
-  reason:   could not provision Node for `22`: getaddrinfo EAI_AGAIN nodejs.org
+  reason:   could not provision Node for `22`: fetch failed: getaddrinfo EAI_AGAIN nodejs.org
 
 Take this into account before trusting anything version-sensitive: …
 </system>
@@ -282,7 +306,8 @@ so this section exists to make the discrepancy legible even on the happy path.
   excluded ecosystem pin files.
 - `session/node-runtime.test.ts` — the outcome table with network and tar
   injected: no-pin, provisioned (the reported repro), satisfied, warm cache,
-  unsupported, below-floor, failed download, offline, unsatisfiable; the
+  unsupported, below-floor, failed download, offline, unsatisfiable; a network
+  that comes up late, one that never does, and the failures that are not retried; the
   login-shell handoff (published, retracted when the pin goes away, retracted
   when it can't be honored); the Compose cross-check; and that a plain directory
   is not mistaken for the shared cache mount.

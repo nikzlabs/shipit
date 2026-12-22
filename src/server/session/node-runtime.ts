@@ -5,6 +5,7 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
+import { Resolver } from "node:dns/promises";
 import { spawn } from "node:child_process";
 import {
   formatVersion,
@@ -29,7 +30,27 @@ export const MIN_ACTIVATABLE_MAJOR = 20;
 const PROVISION_TIMEOUT_MS = 180_000;
 const METADATA_TIMEOUT_MS = 20_000;
 
-const DIST_BASE_URL = "https://nodejs.org/dist";
+const DIST_HOST = "nodejs.org";
+const DIST_BASE_URL = `https://${DIST_HOST}/dist`;
+
+// The worker boots before the orchestrator has installed this container's firewall, resolver and
+// proxy, so the first downloads can fail although the host is allowed (#3471).
+const NETWORK_SETUP_LIMIT_MS = 60_000;
+// Requests arrive only after that setup. This leaves the resolver and proxy time to listen, and
+// stays below the 10 s limit of the orchestrator's /terminal/start request.
+const NETWORK_GRACE_AFTER_REQUEST_MS = 8_000;
+const NETWORK_RETRY_DELAY_MS = 500;
+
+const NETWORK_NOT_READY_CODES = new Set([
+  "EAI_AGAIN",
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "ETIMEDOUT",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_SOCKET",
+]);
 
 export type { ComposeNodeConflict, NodeRuntimeState, NodeRuntimeStatus };
 
@@ -44,6 +65,7 @@ export interface ProvisionDeps {
   listRemoteVersions: () => Promise<NodeVersion[]>;
   install: (version: NodeVersion, cacheDir: string) => Promise<string>;
   currentVersion: () => string;
+  isDistHostRefused: () => Promise<boolean>;
 }
 
 export function distArch(arch: string = process.arch): string | null {
@@ -127,6 +149,56 @@ async function fetchRemoteVersions(arch: string): Promise<NodeVersion[]> {
     out.push(version);
   }
   return out;
+}
+
+// getaddrinfo reports EAI_AGAIN both for a resolver that is not up yet and for one that refuses the
+// host. Only the second answers a direct query with REFUSED.
+async function isDistHostRefused(): Promise<boolean> {
+  try {
+    await new Resolver({ timeout: 1_000, tries: 1 }).resolve4(DIST_HOST);
+    return false;
+  } catch (err) {
+    return errorCode(err) === "EREFUSED";
+  }
+}
+
+function errorCode(err: unknown): string | undefined {
+  const code = (err as { code?: unknown } | null | undefined)?.code;
+  return typeof code === "string" ? code : undefined;
+}
+
+// fetch hides the network reason in `cause`; an AggregateError there has a code but no message.
+function describeError(err: unknown): string {
+  const message = getErrorMessage(err);
+  const code = errorCode(err);
+  const own = code && !message.includes(code) ? `${message} (${code})`.trim() : message;
+  return err instanceof Error && err.cause !== undefined ? `${own}: ${describeError(err.cause)}` : own;
+}
+
+async function retryUntilNetworkReady<T>(
+  step: () => Promise<T>,
+  startedAt: number,
+  isHostRefused: () => Promise<boolean>,
+): Promise<T> {
+  for (;;) {
+    try {
+      return await step();
+    } catch (err) {
+      const code = errorCode(err instanceof Error ? err.cause : undefined);
+      if (!code || !NETWORK_NOT_READY_CODES.has(code)) throw err;
+      if (code === "EAI_AGAIN" && await isHostRefused()) {
+        throw new Error(
+          `the DNS resolver refuses ${DIST_HOST}, which may be missing from this session's network allowlist`,
+          { cause: err },
+        );
+      }
+      const deadline = firstRequestAt === null
+        ? startedAt + NETWORK_SETUP_LIMIT_MS
+        : firstRequestAt + NETWORK_GRACE_AFTER_REQUEST_MS;
+      if (Date.now() + NETWORK_RETRY_DELAY_MS > deadline) throw err;
+      await new Promise((resolve) => setTimeout(resolve, NETWORK_RETRY_DELAY_MS));
+    }
+  }
 }
 
 async function fetchJson(url: string): Promise<unknown> {
@@ -259,6 +331,7 @@ const DEFAULT_DEPS: ProvisionDeps = {
   },
   install: installVersion,
   currentVersion: () => process.version,
+  isDistHostRefused,
 };
 
 export async function provisionNodeRuntime(opts: ProvisionOptions): Promise<NodeRuntimeStatus> {
@@ -319,9 +392,13 @@ async function resolveAndActivate(opts: ProvisionOptions): Promise<NodeRuntimeSt
     };
   }
 
+  const startedAt = Date.now();
+  const withRetry = <T>(step: () => Promise<T>): Promise<T> =>
+    retryUntilNetworkReady(step, startedAt, deps.isDistHostRefused);
+
   try {
     let target = pickBest(listCachedVersions(opts.cacheDir, arch), pin.spec);
-    target ??= pickBest(await deps.listRemoteVersions(), pin.spec);
+    target ??= pickBest(await withRetry(deps.listRemoteVersions), pin.spec);
 
     if (!target) {
       return {
@@ -342,7 +419,8 @@ async function resolveAndActivate(opts: ProvisionOptions): Promise<NodeRuntimeSt
       };
     }
 
-    const installDir = await deps.install(target, opts.cacheDir);
+    const version = target;
+    const installDir = await withRetry(() => deps.install(version, opts.cacheDir));
     activateNodeDir(path.join(installDir, "bin"), target, opts.stateDir);
 
     return {
@@ -355,7 +433,7 @@ async function resolveAndActivate(opts: ProvisionOptions): Promise<NodeRuntimeSt
     return {
       ...withPin,
       state: "failed",
-      reason: `could not provision Node for \`${pin.raw}\`: ${getErrorMessage(err)}`,
+      reason: `could not provision Node for \`${pin.raw}\`: ${describeError(err)}`,
       mismatch: true,
     };
   }
@@ -424,6 +502,7 @@ export function prefixPromptWithNotice(prompt: string, notice: string): string {
 
 let inFlight: Promise<NodeRuntimeStatus> | null = null;
 let current: NodeRuntimeStatus | null = null;
+let firstRequestAt: number | null = null;
 
 // Start before listen(), but do not await here: downloads must not delay worker readiness.
 export function startNodeRuntimeProvisioning(opts: ProvisionOptions): void {
@@ -455,6 +534,7 @@ export function startNodeRuntimeProvisioning(opts: ProvisionOptions): void {
 export async function whenNodeRuntimeReady(): Promise<NodeRuntimeStatus> {
   if (current) return current;
   if (!inFlight) return unstartedStatus();
+  firstRequestAt ??= Date.now();
   return inFlight;
 }
 
@@ -481,5 +561,6 @@ function unstartedStatus(): NodeRuntimeStatus {
 export function resetNodeRuntimeForTests(): void {
   inFlight = null;
   current = null;
+  firstRequestAt = null;
   delete process.env.SHIPIT_PINNED_NODE;
 }

@@ -1,5 +1,7 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -15,6 +17,8 @@ import {
   provisionNodeRuntime,
   resetNodeRuntimeForTests,
   resolveNodeCacheDir,
+  startNodeRuntimeProvisioning,
+  whenNodeRuntimeReady,
   type ProvisionDeps,
 } from "./node-runtime.js";
 import { parseVersion, type NodeVersion } from "../shared/node-pin.js";
@@ -202,6 +206,164 @@ describe("node-runtime provisioning", () => {
 
     expect(status.state).toBe("failed");
     expect(status.reason).toContain("no released Node version");
+  });
+});
+
+describe("a network that is not ready at worker boot", () => {
+  let workspace: string;
+  let cacheDir: string;
+  let originalPath: string | undefined;
+  let attempts: number;
+
+  function fetchFailed(code: string, message = `${code} nodejs.org`): Error {
+    return new TypeError("fetch failed", { cause: Object.assign(new Error(message), { code }) });
+  }
+
+  function start(overrides: Partial<ProvisionDeps>): void {
+    startNodeRuntimeProvisioning({
+      workspaceDir: workspace,
+      cacheDir,
+      deps: {
+        currentVersion: () => "v24.15.0",
+        listRemoteVersions: async () => [v("22.20.1")],
+        install: async (version, dir) => seedCached(dir, `${version.major}.${version.minor}.${version.patch}`),
+        isDistHostRefused: async () => false,
+        ...overrides,
+      },
+    });
+  }
+
+  function listFails(error: Error): Partial<ProvisionDeps> {
+    return {
+      listRemoteVersions: async () => {
+        attempts++;
+        throw error;
+      },
+    };
+  }
+
+  beforeEach(() => {
+    workspace = fs.mkdtempSync(path.join(os.tmpdir(), "node-rt-net-"));
+    cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "node-rt-netc-"));
+    fs.writeFileSync(path.join(workspace, ".nvmrc"), "22");
+    originalPath = process.env.PATH;
+    attempts = 0;
+    resetNodeRuntimeForTests();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    resetNodeRuntimeForTests();
+    process.env.PATH = originalPath;
+    for (const d of [workspace, cacheDir]) fs.rmSync(d, { recursive: true, force: true });
+  });
+
+  it("activates the pin when the network comes up after the first real fetch fails", async () => {
+    const server = http.createServer((_req, res) => res.end("ok"));
+    const listen = (port: number) =>
+      new Promise<void>((resolve) => { server.listen(port, "127.0.0.1", resolve); });
+    const close = () => new Promise<void>((resolve) => { server.close(() => resolve()); });
+    await listen(0);
+    const { port } = server.address() as AddressInfo;
+    await close();
+
+    start({
+      listRemoteVersions: async () => {
+        attempts++;
+        try {
+          await fetch(`http://127.0.0.1:${port}/`, { headers: { connection: "close" } });
+        } catch (err) {
+          await listen(port);
+          throw err;
+        }
+        return [v("22.20.1")];
+      },
+    });
+    const status = await whenNodeRuntimeReady();
+    await close();
+
+    expect(attempts).toBe(2);
+    expect(status).toMatchObject({ state: "provisioned", activeVersion: "22.20.1", mismatch: false });
+  });
+
+  it("keeps trying through a slow setup while no request waits", async () => {
+    vi.useFakeTimers();
+    const readyAt = Date.now() + 30_000;
+    const late = async (): Promise<void> => {
+      if (Date.now() < readyAt) throw fetchFailed("EAI_AGAIN");
+    };
+    start({ listRemoteVersions: async () => { await late(); return [v("22.20.1")]; } });
+
+    await vi.advanceTimersByTimeAsync(31_000);
+
+    expect(await whenNodeRuntimeReady()).toMatchObject({ state: "provisioned" });
+  });
+
+  it("retries a download that breaks after the version list succeeded", async () => {
+    vi.useFakeTimers();
+    start({
+      install: async (_version, dir) => {
+        if (++attempts === 1) throw new TypeError("terminated", { cause: Object.assign(new Error("other side closed"), { code: "UND_ERR_SOCKET" }) });
+        return seedCached(dir, "22.20.1");
+      },
+    });
+
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(await whenNodeRuntimeReady()).toMatchObject({ state: "provisioned" });
+    expect(attempts).toBe(2);
+  });
+
+  it("releases a waiting request within the grace period when the network never comes up", async () => {
+    vi.useFakeTimers();
+    start(listFails(fetchFailed("EAI_AGAIN", "getaddrinfo EAI_AGAIN nodejs.org")));
+    await vi.advanceTimersByTimeAsync(20_000);
+    const requestedAt = Date.now();
+    const waitForPin = async () => ({ status: await whenNodeRuntimeReady(), heldMs: Date.now() - requestedAt });
+    const waited = waitForPin();
+
+    await vi.advanceTimersByTimeAsync(10_000);
+    const { status, heldMs } = await waited;
+
+    expect(heldMs).toBeGreaterThan(5_000);
+    expect(heldMs).toBeLessThanOrEqual(8_000);
+    expect(status.state).toBe("failed");
+    expect(status.reason).toContain("fetch failed: getaddrinfo EAI_AGAIN nodejs.org");
+  });
+
+  it("gives up on its own when no request ever arrives", async () => {
+    vi.useFakeTimers();
+    start(listFails(fetchFailed("EAI_AGAIN")));
+    await vi.advanceTimersByTimeAsync(61_000);
+    const triedByLimit = attempts;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(attempts).toBe(triedByLimit);
+    expect((await whenNodeRuntimeReady()).state).toBe("failed");
+  });
+
+  it("does not retry a host that the resolver refuses, and says so", async () => {
+    start({ ...listFails(fetchFailed("EAI_AGAIN")), isDistHostRefused: async () => true });
+    const status = await whenNodeRuntimeReady();
+    expect(attempts).toBe(1);
+    expect(status.reason).toMatch(/: the DNS resolver refuses nodejs\.org.*: fetch failed: EAI_AGAIN nodejs\.org$/);
+  });
+
+  it.each([
+    ["an unknown host", fetchFailed("ENOTFOUND")],
+    ["an HTTP error", new Error("GET https://nodejs.org/dist/index.json → 404")],
+    ["a checksum mismatch", new Error("checksum mismatch for node.tar.gz")],
+    ["a certificate error", fetchFailed("CERT_HAS_EXPIRED")],
+  ])("does not retry %s", async (_name, error) => {
+    start(listFails(error));
+    expect((await whenNodeRuntimeReady()).state).toBe("failed");
+    expect(attempts).toBe(1);
+  });
+
+  it("names the code of a cause that has no message", async () => {
+    start(listFails(new TypeError("fetch failed", {
+      cause: Object.assign(new AggregateError([], ""), { code: "ENOTFOUND" }),
+    })));
+    expect((await whenNodeRuntimeReady()).reason).toContain("fetch failed: (ENOTFOUND)");
   });
 });
 
