@@ -228,7 +228,7 @@ means that it was not tested; see [What was checked](#what-was-checked).
 | ShipIt opened through | Receives video, data channel | Sends camera and microphone |
 |---|---|---|
 | `localhost` | yes. The browser chooses: Chrome in CI took UDP, an older Chromium only TCP | yes, once the pane permits it (nikzlabs/shipit#3480) |
-| Tailscale, default address (`http`) | expected, UDP or TCP | **no**: browsers offer them only on https or localhost |
+| Tailscale over `http`: the `sslip.io` address or the MagicDNS name | video: yes, checked at the MagicDNS name; the preview's own address is the same for both. Data channel: expected | **no**: browsers offer them only on https or localhost |
 | Tailscale with an own https domain | expected, if the domain leads to the machine itself | expected, once the pane permits it |
 | Cloudflare, device on the installation's tailnet | expected, over the tailnet | expected, once the pane permits it |
 | SSH tunnel | expected over TCP, if the tunnel also forwards the relay's port under the same number | expected, once the pane permits it |
@@ -313,9 +313,13 @@ after a stop and a start of the service, on a new holder, and after a restart of
 were gone while the marked service was stopped, and when the mark was removed. The session worker was built
 without its browsers and Android tools.
 
+**On a tailnet,** by the user on 2026-12-23, after the merge: a LiveKit preview, opened from another device, played
+video. ShipIt was open at its MagicDNS name; the preview itself has the `sslip.io` address then too
+(docs/216-tailnet-magicdns-preview-host). Not recorded: how the connection ran (UDP, TCP, through the relay or not).
+
 **Not checked:**
 
-- A tailnet, Cloudflare, macOS and WSL2, and a browser on another computer.
+- Cloudflare, macOS and WSL2.
 - UDP in Firefox. Safari at all; there is a bug report about relay addresses with `?transport=tcp` in its
   preview version.
 - Behaviour on a connection that loses packets.
