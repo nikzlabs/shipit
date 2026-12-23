@@ -5,13 +5,16 @@ export interface DockerfileImages {
   bases: ImageRef[];
   /** The `# syntax=` image, which reads the Dockerfile. */
   syntax?: ImageRef;
+  /** In lower case, as the builder compares them. */
+  stages: ReadonlySet<string>;
+  /** Whether `bases` misses one whose name ShipIt could not work out, such as one with a platform argument. */
+  incomplete: boolean;
 }
 
 const HEREDOC = /<<(-?)(["']?)([A-Za-z_][A-Za-z0-9_]*)\2/g;
 
 /**
- * The images a Dockerfile names. A name ShipIt cannot work out (one built from a platform argument)
- * is left out: this selects what to look up, and is not a boundary.
+ * The images a Dockerfile names. It selects what to look up, and is not a boundary.
  */
 export function dockerfileImages(text: string, buildArgs: Readonly<Record<string, string>> = {}): DockerfileImages {
   const lines = (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text).split(/\r?\n/);
@@ -20,6 +23,7 @@ export function dockerfileImages(text: string, buildArgs: Readonly<Record<string
   const stages = new Set<string>();
   const bases = new Map<string, ImageRef>();
   let stageCount = 0;
+  let incomplete = false;
 
   const add = (raw: string | undefined): void => {
     if (!raw || raw.toLowerCase() === "scratch" || stages.has(raw.toLowerCase())) return;
@@ -43,7 +47,9 @@ export function dockerfileImages(text: string, buildArgs: Readonly<Record<string
         break;
       case "FROM": {
         const words = body.split(/\s+/).filter((word) => word && !word.startsWith("--"));
-        add(expand(words[0]?.replace(/^(["'])(.*)\1$/, "$2") ?? "", args));
+        const base = expand(words[0]?.replace(/^(["'])(.*)\1$/, "$2") ?? "", args);
+        if (base === undefined) incomplete = true;
+        add(base);
         if (words[1]?.toUpperCase() === "AS" && words[2]) stages.add(words[2].toLowerCase());
         stages.add(String(stageCount));
         stageCount++;
@@ -61,7 +67,7 @@ export function dockerfileImages(text: string, buildArgs: Readonly<Record<string
     }
   }
   const syntax = parseImageRef(buildArgs.BUILDKIT_SYNTAX ?? directives.syntax ?? "");
-  return { bases: [...bases.values()], ...(syntax ? { syntax } : {}) };
+  return { bases: [...bases.values()], stages, incomplete, ...(syntax ? { syntax } : {}) };
 }
 
 function readDirectives(lines: readonly string[]): { directives: Record<string, string>; rest: readonly string[] } {
@@ -83,7 +89,7 @@ function* instructions(lines: readonly string[], escape: string): Generator<stri
     if (/^\s*(#|$)/.test(line)) continue;
     const trimmed = line.trimEnd();
     if (trimmed.endsWith(escape)) {
-      current += `${trimmed.slice(0, -1)} `;
+      current += trimmed.slice(0, -1);
       continue;
     }
     current = (current + line).trim();

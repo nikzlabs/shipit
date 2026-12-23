@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import fs from "node:fs";
@@ -125,6 +126,13 @@ describe("the image requests of a session with Docker access (docs/352-session-i
         const res = await ask("POST", "/containers/create", { Image });
         expect([res.status, res.json.message]).toEqual([404, `No such image: ${Image}`]);
       }
+      expect(seen).toEqual([]);
+    });
+
+    it("refuses another spelling of the field, which Docker would read instead", async () => {
+      const res = await ask("POST", "/containers/create", { Image: "web:1", image: FakeImageStore.id("b's web") });
+      expect(res.status).toBe(403);
+      expect(res.json.message).toContain("Ambiguous field casing");
       expect(seen).toEqual([]);
     });
 
@@ -292,6 +300,52 @@ describe("the image requests of a session with Docker access (docs/352-session-i
         expect((await ask("POST", "/build?dockerfile=docker/Dev.Dockerfile", context)).status).toBe(200);
       },
     );
+
+    it("fails the build when the check itself fails, with all of the upload read", async () => {
+      images.hasPrivate = async () => { await new Promise((resolve) => setTimeout(resolve, 20)); throw new Error("no daemon"); };
+      const noise = crypto.randomBytes(900_000).toString("base64");
+      const context = await tar({ Dockerfile: "FROM base", "big.bin": noise });
+      for (const upload of [context, gzipSync(context)]) {
+        const res = await ask("POST", "/build?t=web", upload);
+        expect([res.status, res.json.message]).toEqual([500, "ShipIt could not check the build: no daemon"]);
+      }
+      expect(seen.every((request) => !request.complete)).toBe(true);
+    });
+
+    it("recognizes a compressed upload whose first bytes come one by one", async () => {
+      store.set(own("base:latest"), "a's base");
+      const context = gzipSync(await tar({ Dockerfile: "FROM base" }));
+      const res = await new Promise<number>((resolve, reject) => {
+        const req = http.request(
+          { host: "127.0.0.1", port: (proxy.address() as AddressInfo).port, method: "POST", path: "/build?t=web" },
+          (answered) => { answered.resume(); resolve(answered.statusCode!); },
+        );
+        req.on("error", reject);
+        void (async () => {
+          for (const part of [context.subarray(0, 1), context.subarray(1, 3), context.subarray(3)]) {
+            req.write(part);
+            await new Promise((next) => setTimeout(next, 10));
+          }
+          req.end();
+        })();
+      });
+      expect(res).toBe(403);
+    });
+
+    it("lets an answer stand that Docker gave before the check was done", async () => {
+      store.set(own("base:latest"), "a's base");
+      const check = images.hasPrivate.bind(images);
+      images.hasPrivate = async (...args) => { await new Promise((resolve) => setTimeout(resolve, 80)); return check(...args); };
+      daemon.removeAllListeners("request");
+      daemon.on("request", (req, res) => {
+        req.resume();
+        res.writeHead(400);
+        res.write("first\n");
+        setTimeout(() => res.end("second\n"), 150);
+      });
+      const res = await ask("POST", "/build?t=web", await tar({ "big.bin": "x".repeat(400_000), Dockerfile: "FROM base" }));
+      expect([res.status, res.raw.toString()]).toEqual([400, "first\nsecond\n"]);
+    });
 
     it("passes on a context it cannot read", async () => {
       for (const context of [Buffer.from("not a tar at all, but long enough to be looked at".repeat(40)), Buffer.from("BZh9junk"), Buffer.alloc(0)]) {

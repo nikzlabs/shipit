@@ -22,7 +22,7 @@ describe("parseImageRef", () => {
     expect(familiarName(ref)).toBe(familiar);
   });
 
-  it.each(["", "Node", "a".repeat(64), `${"a".repeat(64)}:tag`, "node:", "node:a b", "node@sha256:abc", "a//b", "-a", "[::1]:5000/web"])(
+  it.each(["", "Node", "a".repeat(64), `${"a".repeat(64)}:tag`, DIGEST, "node:", "node:a b", "node@sha256:abc", "a//b", "-a", "[::1]:5000/web"])(
     "does not take %j for a name", (raw) => { expect(parseImageRef(raw)).toBeUndefined(); },
   );
 

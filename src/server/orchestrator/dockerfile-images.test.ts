@@ -23,7 +23,9 @@ describe("dockerfileImages", () => {
     expect(bases(text, { TAG: "22", OTHER: "busybox" })).toEqual(["node:22", "busybox:22"]);
   });
 
-  it("leaves out a name it cannot work out", () => {
+  it("leaves out a name it cannot work out, and says so", () => {
+    expect(dockerfileImages("FROM --platform=$BUILDPLATFORM node").incomplete).toBe(false);
+    expect(dockerfileImages("FROM app-$TARGETARCH").incomplete).toBe(true);
     expect(bases(`FROM --platform=$BUILDPLATFORM app-$TARGETARCH\nFROM \${A#x}\nFROM node`)).toEqual(["node:latest"]);
   });
 
@@ -47,6 +49,10 @@ describe("dockerfileImages", () => {
       "FROM build",
       "FROM last",
     ].join("\r\n"))).toEqual(["node:latest", "last:latest"]);
+  });
+
+  it("joins a continued line as the builder does", () => {
+    expect(bases("FROM node:2\\\n4-slim")).toEqual(["node:24-slim"]);
   });
 
   it("reads the escape and syntax directives", () => {

@@ -1476,7 +1476,7 @@ describe("escalateDiskTiers", () => {
     expect(sm.get("lru-new")?.diskTier).toBe("hot");
   });
 
-  it("disk pressure removes an evicted session's images before it reads the free space again", async () => {
+  it("removes images before it reads the free space, first and after each eviction", async () => {
     setup();
     const sm = new SessionManager(dbManager!);
     for (const [id, hours] of [["lru-old", 3], ["lru-new", 1]] as const) {
@@ -1485,6 +1485,7 @@ describe("escalateDiskTiers", () => {
       insertSession({ id, lastUsedAt: hoursAgo(hours), diskTier: "light", workspaceDir: ws, remoteUrl: `${ws}-remote.git` });
     }
     let free = 100;
+    const prunes: unknown[] = [];
     const { registry } = fakeRegistry();
     const result = await escalateDiskTiers({
       ...baseDeps(sm, registry),
@@ -1493,11 +1494,12 @@ describe("escalateDiskTiers", () => {
       diskFreeHigh: 5000,
       getFreeDiskBytes: () => Promise.resolve(free),
       pruneImages: () => {
-        expect(sm.get("lru-old")?.diskTier).toBe("evicted");
-        free = 9999;
+        prunes.push(sm.get("lru-old")?.diskTier);
+        if (prunes.length === 2) free = 9999;
         return Promise.resolve();
       },
     });
+    expect(prunes).toEqual(["light", "evicted"]);
     expect(result.toEvicted).toBe(1);
     expect(sm.get("lru-new")?.diskTier).toBe("light");
   });

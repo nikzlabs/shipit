@@ -58,9 +58,12 @@ checks and before `build` and `up`.
   `docker-image://` with the private name. A service that builds under the name of its
   own base image starts from the public one, so a second build does not stack on the first.
 - `dockerfile-images.ts` reads the image names out of the Dockerfile. It selects what to
-  look up and is not a boundary: a name it cannot work out (one from `TARGETARCH`, say)
-  still finds only a public image, but one from before the update is then not replaced.
-  For a remote build context, whose Dockerfile ShipIt cannot see, `build.pull` is set.
+  look up and is not a boundary. When a name cannot be worked out (one from `TARGETARCH`,
+  say), or the build context is remote, `build.pull` is set, so the builder asks the
+  registry. A build that also uses a private image cannot do that, because no registry has
+  it; then a base image that was replaced before the update stays.
+- BuildKit takes a build context for a stage of the same name and skips the stage's
+  instructions, so `FROM base AS base` on an image the session built is refused.
 - Each build gets `BUILDKIT_CACHE_MOUNT_NS` with the session's token, which separates the
   folders of `RUN --mount=type=cache`.
 - `ServiceManager.buildAndUp` first pulls the public images it needs
@@ -91,8 +94,8 @@ checks and before `build` and `up`.
 ## Removal
 
 `SessionImages.sweep` removes the images of sessions that are archived, evicted or gone.
-It runs in the disk pass (at startup, at each session activation, hourly), after the
-checkouts are evicted, and under disk pressure after each eviction. An image that a
+It runs in the disk pass (at startup, at each session activation, hourly): after the
+evictions by age and before the free space is read, then after each eviction for space. An image that a
 container still uses goes in a later pass.
 
 ## What stays open
@@ -100,6 +103,11 @@ container still uses goes in a later pass.
 - **The stored results of build steps** (req 6). A step with the same inputs reuses the
   result of another session's build, and the value of a build secret is not an input.
   docs/291-contained-builds separates them.
+- **A Dockerfile that the agent changes while its own start downloads images** can name a
+  base image that ShipIt did not look at. It finds a public image, at worst one from before
+  the update.
+- **Downloads are shared.** Every session can use an image that ShipIt or a session with
+  Docker access pulled with a login, as before.
 - A service with the Docker socket, and an ops session's read-only access (req 5).
 
 ## Options that were compared

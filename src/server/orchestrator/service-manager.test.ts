@@ -191,7 +191,7 @@ describe("ServiceManager", () => {
       expect(built.services.app.image).toBe(own);
       const snapshot = parseYaml(recordedSnapshot(dir, "app")) as typeof built;
       expect(snapshot.services.app.image).toBe(own);
-      expect(snapshot.services.db.image).toBe("postgres:18");
+      expect(snapshot.services.db.image).toBe("docker.io/library/postgres:18");
 
       await mgr.startService("app");
       expect(events.slice(4)).toEqual(["build", "up"]);

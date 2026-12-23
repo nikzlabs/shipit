@@ -68,7 +68,7 @@ A sandbox grants up to three independent capabilities:
   build's `outputs` parameter; name the image with `-t`.
   **Images are the session's own too.** Build, tag at build time, run, list and save under
   any name you like: ShipIt stores each image you build or import under a private name, and
-  you see only your own images and the ones you pulled. Two differences from plain Docker:
+  you see only your own images and public ones that this ShipIt downloaded. Two differences from plain Docker:
   `docker build` always asks the registry for its base images, and it is refused when a
   Dockerfile starts `FROM` an image you built yourself. Put both builds in one Dockerfile
   with two stages (`FROM node:24 AS base`, then `FROM base`), or build it with a `build:` in

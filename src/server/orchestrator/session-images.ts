@@ -98,7 +98,8 @@ export class SessionImages {
       const info = await this.docker.getImage(ref).inspect();
       return { id: info.Id, tags: info.RepoTags ?? [] };
     } catch (err) {
-      if ((err as { statusCode?: number }).statusCode === 404) return undefined;
+      // 400: a name that is too long with the private prefix, so nothing is stored under it.
+      if ([400, 404].includes((err as { statusCode?: number }).statusCode ?? 0)) return undefined;
       throw err;
     }
   }
@@ -169,11 +170,11 @@ export class SessionImages {
     const image = await this.inspect(name);
     if (!image || this.pulledImages()[name] === image.id) return;
     const next = { ...this.pulledImages(), [name]: image.id };
-    this.pulled = next;
     const file = path.join(this.dir, PULLED_FILENAME);
     const tmp = `${file}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(next), { mode: 0o600 });
     fs.renameSync(tmp, file);
+    this.pulled = next;
   }
 
   private pulledImages(): Record<string, string> {
@@ -181,8 +182,10 @@ export class SessionImages {
     try {
       const parsed = JSON.parse(fs.readFileSync(path.join(this.dir, PULLED_FILENAME), "utf-8")) as unknown;
       this.pulled = parsed && typeof parsed === "object" ? parsed as Record<string, string> : {};
-    } catch {
-      // Nothing recorded: every image is downloaded once more.
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+        console.warn("[session-images] the record of downloaded images cannot be read, so each is downloaded once more:", err);
+      }
       this.pulled = {};
     }
     return this.pulled;
@@ -190,7 +193,8 @@ export class SessionImages {
 
   /** Takes the session's own image out of the way of the public one it named. */
   async removePrivate(sessionId: string, ref: ImageRef): Promise<void> {
-    if (ref.digest === undefined) await this.remove(this.privateName(sessionId, ref));
+    // Forced: a container that uses the image keeps it, without the name.
+    if (ref.digest === undefined) await this.remove(this.privateName(sessionId, ref), true);
   }
 
   /**
@@ -214,9 +218,9 @@ export class SessionImages {
     return removed;
   }
 
-  private async remove(ref: string): Promise<boolean> {
+  private async remove(ref: string, force = false): Promise<boolean> {
     try {
-      await this.docker.getImage(ref).remove();
+      await this.docker.getImage(ref).remove({ force });
       return true;
     } catch (err) {
       const { statusCode } = err as { statusCode?: number };

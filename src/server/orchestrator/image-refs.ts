@@ -15,6 +15,8 @@ const DIGEST = /^sha256:[a-f0-9]{64}$/;
 /** Undefined for a reference Docker reads as an image id, or refuses. */
 export function parseImageRef(ref: string): ImageRef | undefined {
   const text = ref.trim();
+  // Docker reads the digest alone as an image id, not as a name and a tag.
+  if (DIGEST.test(text)) return undefined;
   const at = text.indexOf("@");
   const digest = at === -1 ? undefined : text.slice(at + 1);
   if (digest !== undefined && !DIGEST.test(digest)) return undefined;

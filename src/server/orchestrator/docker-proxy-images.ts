@@ -79,7 +79,7 @@ async function listImages(ctx: RequestContext, version: string, query: URLSearch
   const { reference, ...rest } = filters;
   const patterns = [...filterValues(reference), ...query.getAll("filter")].map(referencePattern);
   const forward = new URLSearchParams();
-  for (const key of ["all", "digests", "shared-size"]) if (query.has(key)) forward.set(key, query.get(key) ?? "");
+  for (const key of ["all", "digests"]) if (query.has(key)) forward.set(key, query.get(key) ?? "");
   if (Object.keys(rest).length > 0) forward.set("filters", JSON.stringify(rest));
 
   const result = await forwardToDocker(ctx.socketPath, "GET", `${version}/images/json?${forward.toString()}`, {});
@@ -117,7 +117,10 @@ async function readImage(
   const { images, session: { sessionId } } = ctx;
   const ref = await images.resolve(sessionId, name);
   if (ref === undefined) { noSuchImage(ctx.res, name); return; }
-  const result = await forwardToDocker(ctx.socketPath, "GET", `${version}/images/${ref}/${action}?${query.toString()}`, {});
+  // Not `manifests`, whose answer names the containers of every session.
+  const platform = query.get("platform");
+  const suffix = platform ? `?${new URLSearchParams({ platform }).toString()}` : "";
+  const result = await forwardToDocker(ctx.socketPath, "GET", `${version}/images/${ref}/${action}${suffix}`, {});
   if (result.statusCode !== 200) {
     ctx.res.writeHead(result.statusCode, { "content-type": "application/json" });
     ctx.res.end(images.withSessionNames(sessionId, result.body.toString()));
@@ -148,6 +151,8 @@ async function exportImages(ctx: RequestContext, version: string, names: readonl
     forward.append("names", ref);
   }
   for (const platform of query.getAll("platform")) forward.append("platform", platform);
+  // The client can have left during the lookups.
+  if (ctx.res.destroyed) return;
 
   const pack = tarPack();
   const unpack = tarExtract();
@@ -340,6 +345,8 @@ async function forwardBuild(
   const dockerReq = http.request({ socketPath, path: url, method: "POST", headers });
   const answered = new Promise<void>((resolve) => {
     dockerReq.on("response", (dockerRes) => {
+      // Docker can answer before it has the whole upload; that answer stands.
+      upload.ended = true;
       const responseHeaders = { ...dockerRes.headers };
       delete responseHeaders["content-length"];
       res.writeHead(dockerRes.statusCode ?? 500, responseHeaders);
@@ -355,8 +362,11 @@ async function forwardBuild(
   });
 
   const scan = query.get("remote") ? undefined : new BuildContextScan(query.get("dockerfile") || "Dockerfile", async (text) => {
-    upload.refusal ??= await refuse(text);
-    if (upload.refusal !== undefined) { upload.ended = true; dockerReq.destroy(); }
+    const refusal = await refuse(text);
+    if (refusal === undefined || upload.ended) return;
+    upload.refusal = refusal;
+    upload.ended = true;
+    dockerReq.destroy();
   });
   // With a declared length Docker has the whole upload at its last byte, so the last chunk waits too.
   let held: Buffer | undefined;
@@ -368,8 +378,9 @@ async function forwardBuild(
       await scan?.write(chunk);
     }
     await scan?.end();
-  } catch {
+  } catch (err) {
     dockerReq.destroy();
+    if (!res.headersSent && !res.destroyed) respond(res, 500, { message: `ShipIt could not check the build: ${(err as Error).message}` });
     return;
   }
   if (upload.refusal !== undefined) { forbidden(res, upload.refusal); return; }
@@ -390,16 +401,19 @@ async function written(stream: Writable, chunk: Buffer): Promise<void> {
   });
 }
 
-/** Finds the Dockerfile in an uploaded build context; gives up on one it cannot read. */
+/** Finds the Dockerfile in an uploaded build context; gives up on an archive it cannot read. */
 class BuildContextScan {
-  private input: Writable | null | undefined;
+  private input: Writable | undefined;
+  private start: Buffer | undefined = Buffer.alloc(0);
   private readonly unpack = tarExtract();
   private readonly finished: Promise<void>;
   private stop!: () => void;
+  private stopped = false;
+  private failure: Error | undefined;
 
   constructor(dockerfile: string, onDockerfile: (text: string) => Promise<void>) {
     const wanted = entryPath(dockerfile);
-    this.finished = new Promise((resolve) => { this.stop = resolve; });
+    this.finished = new Promise((resolve) => { this.stop = () => { this.stopped = true; resolve(); }; });
     this.unpack.on("entry", (header, stream, next) => {
       const read = entryPath(header.name) === wanted && (header.size ?? 0) <= MAX_NAMED_FILE_BYTES;
       const chunks: Buffer[] = [];
@@ -410,7 +424,8 @@ class BuildContextScan {
             if (read) await onDockerfile(Buffer.concat(chunks).toString("utf-8"));
             next();
           } catch (err) {
-            next(err);
+            this.failure = err instanceof Error ? err : new Error(String(err));
+            this.giveUp();
           }
         })();
       });
@@ -420,14 +435,26 @@ class BuildContextScan {
   }
 
   async write(chunk: Buffer): Promise<void> {
-    if (this.input === undefined) this.input = this.open(chunk);
-    if (this.input) await written(this.input, chunk);
+    if (this.stopped) return;
+    let data = chunk;
+    if (this.start) {
+      this.start = Buffer.concat([this.start, chunk]);
+      // Enough to tell a compressed archive.
+      if (this.start.length < 4) return;
+      data = this.start;
+      this.start = undefined;
+      this.input = this.open(data);
+    }
+    if (this.input) await Promise.race([written(this.input, data), this.finished]);
   }
 
+  /** Rejects when the check itself failed. */
   async end(): Promise<void> {
-    if (!this.input) return;
-    this.input.end();
-    await this.finished;
+    if (this.input && !this.stopped) {
+      this.input.end();
+      await this.finished;
+    }
+    if (this.failure) throw this.failure;
   }
 
   private open(first: Buffer): Writable {
@@ -440,8 +467,10 @@ class BuildContextScan {
   }
 
   private giveUp(): void {
-    this.input = null;
+    if (this.stopped) return;
     this.stop();
+    this.input?.destroy();
+    this.unpack.destroy();
   }
 }
 

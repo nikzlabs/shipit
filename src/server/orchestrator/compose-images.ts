@@ -70,8 +70,8 @@ export async function isolateSessionImages(
       svc.pull_policy = "never";
       continue;
     }
-    // Docker reads a short name of hexadecimal digits as the id of any image too.
-    if (typeof svc.image === "string" && /^[a-f0-9]+$/.test(svc.image)) svc.image = canonicalName(ref);
+    // In full, because Docker reads a short name of hexadecimal digits as the id of any image too.
+    svc.image = canonicalName(ref);
     if (!started) continue;
     uses.push({
       ref,
@@ -112,17 +112,28 @@ export async function isolateSessionImages(
       // ShipIt cannot see the base images, so the builder asks their registries.
       build.pull = true;
     } else {
-      const { bases, syntax } = dockerfileImages(dockerfile, buildArgs(build.args));
+      const { bases, stages, incomplete, syntax } = dockerfileImages(dockerfile, buildArgs(build.args));
       for (const ref of bases) {
-        if (named.has(buildContextName(ref))) continue;
+        const key = buildContextName(ref);
+        if (named.has(key)) continue;
         const from = await source(ref);
-        if (from !== undefined) contexts[buildContextName(ref)] = from;
+        if (from === undefined) continue;
+        // The builder would take the context for the stage of that name, and skip its instructions.
+        if (stages.has(key)) {
+          throw new ComposeValidationError(
+            `Service \`${name}\`: its Dockerfile gives a stage the name \`${key}\`, which is also an image that this session builds. `
+            + "Rename the stage (`FROM … AS <name>`).",
+          );
+        }
+        contexts[key] = from;
       }
+      // A registry cannot answer for a private name, so a build that uses one keeps the default.
+      if (incomplete && !Object.values(contexts).some((value) => value.startsWith("docker-image://"))) build.pull = true;
       if (syntax) uses.push({ ref: syntax, whenAbsent: false });
     }
     if (Object.keys(contexts).length > 0) build.additional_contexts = contexts;
     if (Array.isArray(build.cache_from)) {
-      build.cache_from = await Promise.all(build.cache_from.map((entry) => cacheSource(entry, own, isOwnImage, uses, ctx)));
+      build.cache_from = await Promise.all(build.cache_from.map((entry) => cacheSource(entry, isOwnImage, uses, ctx)));
     }
   }
   return uses;
@@ -130,7 +141,6 @@ export async function isolateSessionImages(
 
 async function cacheSource(
   entry: unknown,
-  own: ReadonlySet<string>,
   isOwnImage: (ref: ImageRef) => Promise<boolean>,
   uses: PublicImageUse[],
   ctx: SessionImageContext,
@@ -141,7 +151,7 @@ async function cacheSource(
   const raw = typed ? typed[2] : entry;
   const ref = parseImageRef(raw);
   if (!ref) return entry;
-  if (own.has(canonicalName(ref)) || await isOwnImage(ref)) {
+  if (await isOwnImage(ref)) {
     return entry.replace(raw, () => ctx.images.privateName(ctx.sessionId, ref));
   }
   uses.push({ ref, whenAbsent: false });

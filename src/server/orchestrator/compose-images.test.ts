@@ -42,7 +42,7 @@ describe("isolateSessionImages", () => {
     expect(services.app.build.tags).toEqual([own("node:24-slim"), own("ghcr.io/me/app:1")]);
     expect(services.worker).toEqual({ image: own("myapp:dev"), pull_policy: "never" });
     expect(services.unnamed.image).toBe(own("shipit-s1-unnamed"));
-    expect(services.db.image).toBe("postgres:17");
+    expect(services.db.image).toBe("docker.io/library/postgres:17");
     expect(uses.find((use) => use.ref.path === "library/postgres")).toMatchObject({ platform: "linux/amd64", whenAbsent: true });
     expect(uses.find((use) => use.ref.path === "library/redis")).toMatchObject({ whenAbsent: false });
   });
@@ -85,10 +85,24 @@ describe("isolateSessionImages", () => {
   });
 
   it("lets the builder ask the registry when it cannot read the Dockerfile", async () => {
-    const services: Services = { app: { build: { context: "https://github.com/a/b.git" } }, inline: { build: { context: "/w", dockerfile_inline: "FROM scratch" } } };
+    store.set(own("hand:1"), "x");
+    const services: Services = {
+      app: { build: { context: "https://github.com/a/b.git" } },
+      inline: { build: { context: "/w", dockerfile_inline: "FROM scratch" } },
+      unknown: { build: { context: "/w", dockerfile_inline: "FROM app-$TARGETARCH" } },
+      mixed: { build: { context: "/w", dockerfile_inline: "FROM app-$TARGETARCH\nCOPY --from=hand:1 / /" } },
+    };
     await isolate(services);
-    expect(services.app.build.pull).toBe(true);
-    expect(services.inline.build.pull).toBeUndefined();
+    expect(Object.fromEntries(Object.entries(services).map(([name, svc]) => [name, svc.build.pull]))).toEqual({
+      app: true, inline: undefined, unknown: true, mixed: undefined,
+    });
+  });
+
+  it("refuses a stage with the name of an image the session built, which the builder would skip", async () => {
+    store.set(own("base"), "x");
+    const build = (dockerfile_inline: string) => isolate({ app: { build: { context: "/w", dockerfile_inline } } });
+    await expect(build("FROM base AS Base\nRUN x")).rejects.toThrow(/gives a stage the name `base`/);
+    await expect(build("FROM base AS other\nRUN x")).resolves.toEqual([]);
   });
 
   it("maps a cache source like any other image", async () => {
@@ -116,7 +130,8 @@ describe("isolateSessionImages", () => {
   });
 
   it.each([
-    ["an image id", { image: `sha256:${"a".repeat(64)}`.replace("sha256:", "") }, /is not an image name/],
+    ["an image id", { image: "a".repeat(64) }, /is not an image name/],
+    ["an image id with its algorithm", { image: `sha256:${"a".repeat(64)}` }, /is not an image name/],
     ["another session's name", { image: "shipit-images.invalid/x/y/web:1" }, /uses internally/],
     ["a build that starts from one", { build: { context: "/w", dockerfile_inline: "FROM shipit-images.invalid/x/y/web:1" } }, /uses internally/],
     ["a build named by digest", { image: `web@sha256:${"a".repeat(64)}`, build: { context: "/w" } }, /names a digest/],

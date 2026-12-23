@@ -265,10 +265,6 @@ export async function startStartupMonitors(
           },
           excludeSessionId,
         );
-        // Also what an archive left, and an image that a container still used at the last pass.
-        await pruneImages().catch((err: unknown) => {
-          console.warn("[disk-janitor] session image sweep failed:", err);
-        });
         await runSteadyStateReclaim({
           stateDir,
           repoStore,

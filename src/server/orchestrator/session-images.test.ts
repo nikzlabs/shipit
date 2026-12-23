@@ -99,6 +99,14 @@ describe("SessionImages", () => {
       expect(pull).toHaveBeenCalledTimes(1);
     });
 
+    it("does not trust an image whose record cannot be written", async () => {
+      fs.mkdirSync(path.join(dir, ".pulled-images.json"));
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      await expect(images.ensurePublic(ref("node:24"), pull, { whenAbsent: true })).rejects.toThrow();
+      expect(await images.resolve("a", "node:24")).toBeUndefined();
+      vi.restoreAllMocks();
+    });
+
     it("fails when the download fails, and does not trust the old image", async () => {
       store.set("node:24", "old");
       const failing = vi.fn(() => Promise.reject(new Error("no registry")));

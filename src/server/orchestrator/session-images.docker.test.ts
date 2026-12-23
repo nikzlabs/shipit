@@ -25,16 +25,16 @@ const run = promisify(execFile);
 const HELPER = process.env.SESSION_IMAGES_HELPER_IMAGE;
 const PUBLIC = "busybox:1.37";
 const OLD_PUBLIC = "busybox:1.36";
-const root = fs.mkdtempSync(path.join(os.tmpdir(), "session-images-docker-"));
+const root = HELPER ? fs.mkdtempSync(path.join(os.tmpdir(), "session-images-docker-")) : "";
 const docker = new Docker();
 
 async function cli(args: string[], env: NodeJS.ProcessEnv = {}, cwd = root): Promise<string> {
   try {
-    const { stdout } = await run("docker", args, { cwd, env: { ...process.env, ...env }, maxBuffer: 64 * 1024 * 1024 });
+    const { stdout } = await run("docker", args, { cwd, env: { ...process.env, ...env }, maxBuffer: 64 * 1024 * 1024, timeout: 120_000 });
     return stdout.trim();
   } catch (err) {
-    const { stdout, stderr } = err as { stdout: string; stderr: string };
-    throw new Error(`docker ${args.join(" ")} failed:\n${stdout}\n${stderr}`, { cause: err });
+    const { stdout, stderr, killed } = err as { stdout: string; stderr: string; killed?: boolean };
+    throw new Error(`docker ${args.join(" ")} ${killed ? "did not end" : "failed"}: ${stderr.trim()} ${stdout.trim()}`, { cause: err });
   }
 }
 
@@ -79,7 +79,8 @@ class Session {
       try {
         await mgr.startService(name);
       } catch (err) {
-        throw new Error(`${name} did not start:\n${this.log.join("")}`, { cause: err });
+        console.error(this.log.join(""));
+        throw new Error(`${name} did not start: ${(err as Error).message}`, { cause: err });
       }
     }
   }
