@@ -1,7 +1,9 @@
 /**
  * Image isolation on a real Docker daemon (docs/352-session-image-isolation): two sessions with
  * ShipIt's own Compose start path, and the real Docker CLI behind the Docker proxy. Runs in CI;
- * elsewhere it needs SESSION_IMAGES_HELPER_IMAGE (docker/Dockerfile.compose-helper) and a network.
+ * elsewhere it needs SESSION_IMAGES_HELPER_IMAGE (docker/Dockerfile.compose-helper),
+ * SESSION_EGRESS_SIDECAR_IMAGE (docker/Dockerfile.egress-sidecar), SESSION_DOCKER_CLI (the CLI of
+ * docker/Dockerfile.session-worker.docker) and a network.
  */
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -16,21 +18,27 @@ import { stringify } from "yaml";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { setComposeHelperImage } from "./compose-helper.js";
 import { composeProjectName } from "./compose-stack-reaper.js";
-import { createDockerProxy } from "./docker-proxy.js";
+import { createDockerProxy, PARENT_SESSION_LABEL } from "./docker-proxy.js";
+import { NO_HOST_ADDRESS_OPTION } from "./egress-firewall.js";
 import { parseImageRef } from "./image-refs.js";
+import { _setLocalBlockForTest, initLocalBlock } from "./local-block.js";
 import { ServiceManager } from "./service-manager.js";
 import { SessionImages } from "./session-images.js";
 
 const run = promisify(execFile);
 const HELPER = process.env.SESSION_IMAGES_HELPER_IMAGE;
+const SESSION_CLI = process.env.SESSION_DOCKER_CLI ?? "docker";
 const PUBLIC = "busybox:1.37";
 const OLD_PUBLIC = "busybox:1.36";
 const root = HELPER ? fs.mkdtempSync(path.join(os.tmpdir(), "session-images-docker-")) : "";
 const docker = new Docker();
 
-async function cli(args: string[], env: NodeJS.ProcessEnv = {}, cwd = root): Promise<string> {
+async function cli(args: string[], env: NodeJS.ProcessEnv = {}, cwd = root, bin = "docker", input = ""): Promise<string> {
   try {
-    const { stdout } = await run("docker", args, { cwd, env: { ...process.env, ...env }, maxBuffer: 64 * 1024 * 1024, timeout: 120_000, killSignal: "SIGKILL" });
+    const command = run(bin, args, { cwd, env: { ...process.env, ...env }, maxBuffer: 64 * 1024 * 1024, timeout: 120_000, killSignal: "SIGKILL" });
+    command.child.stdin?.on("error", () => { /* the command ended before it read its input */ });
+    command.child.stdin?.end(input);
+    const { stdout } = await command;
     return stdout.trim();
   } catch (err) {
     const { stdout, stderr, killed } = err as { stdout: string; stderr: string; killed?: boolean };
@@ -199,11 +207,13 @@ describe.skipIf(!HELPER)("session images on a real Docker daemon", () => {
       requests.length = 0;
     });
 
-    async function dockerFor(session: Session): Promise<(...args: string[]) => Promise<string>> {
+    /** The environment of a session whose `DOCKER_HOST` is a proxy of its own. */
+    async function proxyFor(session: Session, sessionNetworkName?: string): Promise<NodeJS.ProcessEnv> {
       const proxy = createDockerProxy({
-        getSessionByContainerIp: () => ({ sessionId: session.id, hostWorkspaceDir: session.dir, dockerAccess: true }), images,
+        getSessionByContainerIp: () => ({ sessionId: session.id, hostWorkspaceDir: session.dir, dockerAccess: true, sessionNetworkName }), images,
       });
       proxies.push(proxy);
+      proxy.on("upgrade", (req) => requests.push({ request: `${req.method} ${req.url}`.slice(0, 200), answer: "an upgrade" }));
       proxy.on("request", (req, res) => {
         const entry = { request: `${req.method} ${req.url}`.slice(0, 200), answer: "none" };
         requests.push(entry);
@@ -211,18 +221,16 @@ describe.skipIf(!HELPER)("session images on a real Docker daemon", () => {
       });
       await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
       // The session image's CLI has no buildx, so it uses the classic builder.
-      const env = { DOCKER_HOST: `tcp://127.0.0.1:${(proxy.address() as AddressInfo).port}`, DOCKER_BUILDKIT: "0" };
-      return (...args) => cli(args, env, session.dir);
+      return { DOCKER_HOST: `tcp://127.0.0.1:${(proxy.address() as AddressInfo).port}`, DOCKER_BUILDKIT: "0" };
     }
 
-    /** `docker run`; detached, because the proxy cannot attach to a container. */
-    async function output(inSession: (...args: string[]) => Promise<string>, image: string, ...command: string[]): Promise<string> {
-      const id = await inSession("run", "-d", "--network", "none", image, ...command);
-      await inSession("wait", id);
-      const printed = await inSession("logs", id);
-      await inSession("rm", id);
-      return printed;
+    async function dockerFor(session: Session): Promise<(...args: string[]) => Promise<string>> {
+      const env = await proxyFor(session);
+      return (...args) => cli(args, env, session.dir, SESSION_CLI);
     }
+
+    const output = (inSession: (...args: string[]) => Promise<string>, image: string, ...command: string[]): Promise<string> =>
+      inSession("run", "--rm", "--network", "none", image, ...command);
 
     afterAll(async () => {
       for (const proxy of proxies) await new Promise((resolve) => { proxy.closeAllConnections(); proxy.close(resolve); });
@@ -261,6 +269,57 @@ describe.skipIf(!HELPER)("session images on a real Docker daemon", () => {
 
       // The CLI downloads by itself an image the session does not have yet.
       expect(await output(inB, PUBLIC, "md5sum", "/bin/busybox")).toBe(genuine);
+    });
+
+    describe("docker run and docker exec, with the firewall that sessions have", () => {
+      let session: Session;
+      let network: string;
+      let env: NodeJS.ProcessEnv;
+
+      beforeAll(async () => {
+        session = open();
+        network = `shipit-session-${session.id.slice(0, 12)}`;
+        expect(await initLocalBlock(docker)).toBe(true);
+        // As `ensureDockerAccessNetwork` makes it.
+        await docker.createNetwork({
+          Name: network, Driver: "bridge", Internal: true, EnableIPv6: false, Options: { ...NO_HOST_ADDRESS_OPTION }, Labels: { [PARENT_SESSION_LABEL]: session.id },
+        });
+        env = await proxyFor(session, network);
+      });
+
+      afterAll(async () => {
+        _setLocalBlockForTest(false);
+        const left = await cli(["ps", "-aq", "--filter", `label=${PARENT_SESSION_LABEL}=${session.id}`]);
+        if (left) await cli(["rm", "-f", ...left.split("\n")]);
+        for (const name of [network, `shipit-egress-${session.id}`]) await cli(["network", "rm", "-f", name]);
+      });
+
+      it.each([["the session's CLI", SESSION_CLI], ["the CLI of this machine", "docker"]])("work with %s", async (_which, bin) => {
+        const inSession = (args: string[], input?: string): Promise<string> => cli(args, env, session.dir, bin, input);
+        console.log(await inSession(["version", "--format", "CLI {{.Client.Version}}"]));
+        expect(await inSession(["run", "--rm", PUBLIC, "echo", "printed"])).toBe("printed");
+        await expect(inSession(["run", "--rm", PUBLIC, "sh", "-c", "echo broken >&2; exit 3"]))
+          .rejects.toMatchObject({ message: expect.stringContaining("broken"), cause: { code: 3 } });
+        expect(await inSession(["run", "-i", "--rm", PUBLIC, "sh", "-c", "cat; sleep 1; echo after"], "typed\n")).toBe("typed\nafter");
+
+        const id = await inSession(["run", "-d", PUBLIC, "sleep", "300"]);
+        const networks = JSON.parse(await cli(["inspect", id, "--format", "{{json .NetworkSettings.Networks}}"])) as object;
+        expect(Object.keys(networks).sort()).toEqual([`shipit-egress-${session.id}`, network]);
+        expect(await inSession(["exec", id, "echo", "printed"])).toBe("printed");
+        expect(await inSession(["exec", "-i", id, "sh", "-c", "cat; sleep 1; echo after"], "typed\n")).toBe("typed\nafter");
+        await expect(inSession(["exec", id, "sh", "-c", "exit 4"])).rejects.toMatchObject({ cause: { code: 4 } });
+        await inSession(["exec", "-d", id, "touch", "/detached"]);
+        await inSession(["exec", id, "sh", "-c", "until [ -e /detached ]; do sleep 0.1; done"]);
+        await inSession(["rm", "-f", id]);
+      });
+
+      it("give a terminal the size of the client's", async () => {
+        const inTerminal = (command: string): Promise<string> =>
+          cli(["-qec", `stty rows 41 cols 101; ${SESSION_CLI} ${command}`, "/dev/null"], env, session.dir, "script");
+        expect(await inTerminal(`run --rm -it ${PUBLIC} sh -c 'sleep 2; stty size'`)).toBe("41 101");
+        const id = await cli(["run", "-d", PUBLIC, "sleep", "300"], env, session.dir, SESSION_CLI);
+        expect(await inTerminal(`exec -it ${id} sh -c 'sleep 2; stty size'`)).toBe("41 101");
+      });
     });
 
     it("refuses to build on an image the session built, and allows it in a Compose file", async () => {

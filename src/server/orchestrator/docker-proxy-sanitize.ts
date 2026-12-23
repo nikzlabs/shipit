@@ -302,6 +302,8 @@ export async function sanitizeContainerCreate(
   const endpointsConfig = networkingConfig?.EndpointsConfig as Record<string, unknown> | undefined;
   if (endpointsConfig) {
     for (const netName of Object.keys(endpointsConfig)) {
+      // The CLI's own entry for a run without --network; it follows the network mode below.
+      if (netName === "default" && (!networkMode || networkMode === "default")) continue;
       if (!isNamedNetwork(netName)) {
         return { error: `Network "${netName}" is not allowed via NetworkingConfig` };
       }
@@ -440,6 +442,10 @@ export async function sanitizeContainerCreate(
   if (session.sessionNetworkName) {
     if (!hostConfig.NetworkMode || hostConfig.NetworkMode === "default" || hostConfig.NetworkMode === "bridge") {
       hostConfig.NetworkMode = session.sessionNetworkName;
+      if (endpointsConfig && "default" in endpointsConfig) {
+        endpointsConfig[session.sessionNetworkName] = endpointsConfig.default;
+        delete endpointsConfig.default;
+      }
     }
   }
 

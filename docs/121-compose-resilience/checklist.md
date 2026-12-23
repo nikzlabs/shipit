@@ -14,3 +14,5 @@
       the originally-sketched shape: the unbounded SSE reconnect turned out to be
       a symptom, so no retry cap and no `worker_unreachable` message were built —
       the reconciler learned that a container-map entry is not proof of life.
+- [x] J — a service started past the gate of a failed install is reported as it
+      is, not as `starting` forever (req 2, req 3)

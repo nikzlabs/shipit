@@ -61,7 +61,7 @@ jobs:
           else
             echo "egress=false" >> "$GITHUB_OUTPUT"
           fi
-          if printf '%s\n' "$changed" | grep -qE '^(docker/Dockerfile\.compose-helper|package-lock\.json|src/server/orchestrator/(session-images[a-z.]*|compose-(images|helper|generator)|dockerfile-images|image-refs|docker-proxy[a-z-]*|service-manager)\.ts|\.github/workflows/ci\.yml)$'; then
+          if printf '%s\n' "$changed" | grep -qE '^(docker/Dockerfile\.(compose-helper|session-worker\.docker)|package-lock\.json|src/server/orchestrator/(session-images[a-z.]*|compose-(images|helper|generator)|dockerfile-images|image-refs|docker-proxy[a-z-]*|service-manager)\.ts|\.github/workflows/ci\.yml)$'; then
             echo "session-images=true" >> "$GITHUB_OUTPUT"
           else
             echo "session-images=false" >> "$GITHUB_OUTPUT"
@@ -436,6 +436,13 @@ jobs:
       - uses: actions/checkout@v5
       - name: Build the Compose helper image
         run: docker build -f docker/Dockerfile.compose-helper -t shipit-compose-helper:ci docker/
+      - name: Build the sidecar image
+        run: docker build -f docker/Dockerfile.egress-sidecar -t shipit-egress-sidecar:ci docker/
+      - name: Get the Docker CLI that sessions have
+        run: |
+          set -euo pipefail
+          url="https://download.docker.com/linux/static/stable/x86_64/$(grep -oE 'docker-[0-9.]+\.tgz' docker/Dockerfile.session-worker.docker)"
+          curl -fsSL "$url" | tar xz --strip-components=1 -C "$RUNNER_TEMP" docker/docker
       - uses: actions/setup-node@v5
         with:
           node-version: 24
@@ -450,6 +457,8 @@ jobs:
       - name: Keep sessions' images apart
         env:
           SESSION_IMAGES_HELPER_IMAGE: shipit-compose-helper:ci
+          SESSION_EGRESS_SIDECAR_IMAGE: shipit-egress-sidecar:ci
+          SESSION_DOCKER_CLI: ${{ runner.temp }}/docker
         # As root, as ShipIt runs: its helper container reads files that only their owner can.
         run: sudo -E env "PATH=$PATH" npx vitest run src/server/orchestrator/session-images.docker.test.ts --reporter=default --disable-console-intercept
 

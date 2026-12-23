@@ -421,6 +421,9 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
   // Polling and exit handling defer to the gate for these services.
   private gatedServices = new Set<string>();
 
+  // Held services that an `up` started anyway: a failed install does not take them back.
+  private startedPastGate = new Set<string>();
+
   private postGateServices = new Set<string>();
 
   // Count overlapping starts so one completion cannot remove another's poll exemption.
@@ -751,6 +754,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
 
     if (!wasRunning && running) {
       this._installFailed = false;
+      this.startedPastGate.clear();
       this.holdGatedServicesForReinstall();
       return true;
     }
@@ -1129,6 +1133,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     for (const name of this.stoppedByUser) {
       if (!opts.reconcile || !this.services.has(name)) this.stoppedByUser.delete(name);
     }
+    if (!opts.reconcile) this.startedPastGate.clear();
     // Not left to the `up`: a reconcile can have nothing to start, or only plugin services.
     if (opts.reconcile) await this.removeOrphans(this.services.keys());
     const autoServices = [...this.services.values()].filter(s => s.preview === "auto");
@@ -1142,7 +1147,8 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     const gateOpen = !this._installRunning && !this._installFailed;
     const startNow: ManagedService[] = [];
     for (const svc of autoServices) {
-      if (svc.dependsOnInstall && !gateOpen) {
+      const pastGate = this._installFailed && this.startedPastGate.has(svc.name);
+      if (svc.dependsOnInstall && !gateOpen && !pastGate) {
         if (this._installFailed && !this.stoppedByUser.has(svc.name)) {
           this.updateServiceStatus(svc.name, "error", INSTALL_FAILED_GATE_MESSAGE);
         }
@@ -2113,6 +2119,11 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     );
     for (const name of startClosure(names, start.definitions)) {
       if (start.earlierStops.get(name) === this.userStopCount(name)) this.revivable.add(name);
+      if (this.gatedServices.has(name)) {
+        this.startedPastGate.add(name);
+        // Nothing opens this gate again, so the poller must own the status from here.
+        if (this._installFailed) this.gatedServices.delete(name);
+      }
     }
     const up = this.upPastContainment(start, names, sink);
     this.upsRunning.add(up);
@@ -2380,6 +2391,9 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
   }
 
   private latchGatedServicesToError(): void {
+    let released = false;
+    for (const name of this.startedPastGate) released = this.gatedServices.delete(name) || released;
+    if (released) this.poller.requestFollowUp(0);
     if (this.gatedServices.size === 0) return;
     console.log(
       `[compose:${this.sessionId}] install failed — ${this.gatedServices.size} gated service(s) not started`,

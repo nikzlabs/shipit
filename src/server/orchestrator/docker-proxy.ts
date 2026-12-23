@@ -9,6 +9,7 @@ import {
   parseJsonObjectBody,
   forwardToDocker,
   pipeToDocker,
+  upgradeToDocker,
   ownershipLabels,
   PARENT_SESSION_LABEL,
   MAX_BODY_SIZE,
@@ -166,6 +167,15 @@ async function startContained(
   });
 }
 
+/** Attach and exec carry the container's streams, over an upgraded connection when the client asks. */
+async function streamToDocker(ctx: RequestContext): Promise<void> {
+  if (ctx.upgradeHead) await upgradeToDocker(ctx.socketPath, ctx.req, ctx.res, ctx.upgradeHead);
+  else void pipeToDocker(ctx.socketPath, ctx.req, ctx.res);
+}
+
+const ATTACH = /^(?:\/v[\d.]+)?\/containers\/([a-zA-Z0-9][a-zA-Z0-9_.-]*)\/attach(\?.*)?$/;
+const EXEC_START = /^(?:\/v[\d.]+)?\/exec\/([a-zA-Z0-9][a-zA-Z0-9_.-]*)\/start(\?.*)?$/;
+
 function buildRoutes(getDocker: () => Docker): Route[] {
   const routes: Route[] = [];
 
@@ -253,6 +263,7 @@ function buildRoutes(getDocker: () => Docker): Route[] {
     { method: "POST", suffix: "/kill" },
     { method: "DELETE", suffix: "" },
     { method: "POST", suffix: "/wait" },
+    { method: "POST", suffix: "/resize" },
   ];
 
   for (const op of containerLabelOps) {
@@ -307,12 +318,12 @@ function buildRoutes(getDocker: () => Docker): Route[] {
     void pipeToDocker(ctx.socketPath, ctx.req, ctx.res);
   });
 
-  route("POST", /^(?:\/v[\d.]+)?\/containers\/([a-zA-Z0-9][a-zA-Z0-9_.-]*)\/attach(\?.*)?$/, async (ctx, match) => {
+  route("POST", ATTACH, async (ctx, match) => {
     const containerId = match[1];
     if (!(await containerBelongsToSession(ctx.socketPath, containerId, ctx.session.sessionId))) {
       forbidden(ctx.res, "Container does not belong to this session"); return;
     }
-    void pipeToDocker(ctx.socketPath, ctx.req, ctx.res);
+    await streamToDocker(ctx);
   });
 
   route("POST", /^(?:\/v[\d.]+)?\/containers\/([a-zA-Z0-9][a-zA-Z0-9_.-]*)\/exec(\?.*)?$/, async (ctx, match) => {
@@ -349,23 +360,25 @@ function buildRoutes(getDocker: () => Docker): Route[] {
     }
   });
 
-  route("POST", /^(?:\/v[\d.]+)?\/exec\/([a-zA-Z0-9][a-zA-Z0-9_.-]*)\/start(\?.*)?$/, async (ctx, match) => {
+  route("POST", EXEC_START, async (ctx, match) => {
     const execId = match[1];
     const containerId = await getExecParentContainerId(ctx.socketPath, execId);
     if (!containerId || !(await containerBelongsToSession(ctx.socketPath, containerId, ctx.session.sessionId))) {
       forbidden(ctx.res, "Exec instance does not belong to this session"); return;
     }
-    void pipeToDocker(ctx.socketPath, ctx.req, ctx.res);
+    await streamToDocker(ctx);
   });
 
-  route("GET", /^(?:\/v[\d.]+)?\/exec\/([a-zA-Z0-9][a-zA-Z0-9_.-]*)\/json(\?.*)?$/, async (ctx, match) => {
-    const execId = match[1];
-    const containerId = await getExecParentContainerId(ctx.socketPath, execId);
-    if (!containerId || !(await containerBelongsToSession(ctx.socketPath, containerId, ctx.session.sessionId))) {
-      forbidden(ctx.res, "Exec instance does not belong to this session"); return;
-    }
-    void pipeToDocker(ctx.socketPath, ctx.req, ctx.res);
-  });
+  for (const [method, suffix] of [["GET", "json"], ["POST", "resize"]]) {
+    route(method, new RegExp(`^(?:/v[\\d.]+)?/exec/(${CONTAINER_NAME_RE})/${suffix}(\\?.*)?$`), async (ctx, match) => {
+      const execId = match[1];
+      const containerId = await getExecParentContainerId(ctx.socketPath, execId);
+      if (!containerId || !(await containerBelongsToSession(ctx.socketPath, containerId, ctx.session.sessionId))) {
+        forbidden(ctx.res, "Exec instance does not belong to this session"); return;
+      }
+      void pipeToDocker(ctx.socketPath, ctx.req, ctx.res);
+    });
+  }
 
   route("POST", /^(?:\/v[\d.]+)?\/containers\/([a-zA-Z0-9][a-zA-Z0-9_.-]*)\/rename(\?.*)?$/, async (ctx) => {
     forbidden(ctx.res, "Container rename is not supported through the Docker proxy");
@@ -682,7 +695,7 @@ export function createDockerProxy(deps: DockerProxyDeps): http.Server {
   let docker: Docker | undefined;
   const routes = buildRoutes(() => (docker ??= createDockerClient({ socketPath })));
 
-  const server = http.createServer(async (req, res) => {
+  const handle = async (req: http.IncomingMessage, res: http.ServerResponse, upgradeHead?: Buffer): Promise<void> => {
     try {
       const remoteIp = req.socket.remoteAddress;
       if (!remoteIp) {
@@ -721,6 +734,7 @@ export function createDockerProxy(deps: DockerProxyDeps): http.Server {
         images: deps.images,
         ...(deps.onTopologyChange ? { beginTopologyChange: deps.onTopologyChange } : {}),
         ...(deps.stackName ? { stackName: deps.stackName } : {}),
+        ...(upgradeHead ? { upgradeHead } : {}),
       };
 
       for (const route of routes) {
@@ -738,8 +752,21 @@ export function createDockerProxy(deps: DockerProxyDeps): http.Server {
         respond(res, 500, { message: `Proxy error: ${(err as Error).message}` });
       }
     }
-  });
+  };
 
+  const server = http.createServer({
+    // Any other request that offers an upgrade is answered as the plain request it also is.
+    shouldUpgradeCallback: (req) => ATTACH.test(req.url ?? "") || EXEC_START.test(req.url ?? ""),
+  }, (req, res) => handle(req, res));
+  server.on("upgrade", (req, _socket, head) => {
+    const { socket } = req;
+    socket.on("error", () => { /* its close follows */ });
+    const res = new http.ServerResponse(req);
+    res.shouldKeepAlive = false;
+    res.assignSocket(socket);
+    res.on("finish", () => { socket.end(); socket.resume(); });
+    void handle(req, res, head);
+  });
   return server;
 }
 

@@ -294,6 +294,20 @@ Waiting for the `up` *before* stopping was rejected: it would leave the user
 unable to stop a service whose `up` is hung (gap H's failure), and would make
 Stop appear to do nothing for the length of an image build.
 
+### J — A service started past a failed install stayed `starting` (fixed)
+
+A failed `agent.install` holds its dependent services at the install gate, and the
+poller and both watchdogs leave a held service alone. An explicit start ran the
+container, but nothing took the service out of the gate, so it read `starting` for
+good (req 2). A held service that another service's `up` brought up as a
+dependency kept its install error while it ran (req 3).
+
+The gate now gives up a service at the `up` that starts it, named or as a
+dependency, once the install has failed. `startedPastGate` remembers it: a
+reconcile starts it with the others, and a service started *during* an install
+that then fails is not reported as never started. The next install clears the
+list, so it holds the service and restarts it as before.
+
 ## Known limitations of the D/F/H/I work
 
 Both came out of the cross-backend review and are accepted rather than fixed —
@@ -318,7 +332,7 @@ each would cost more mechanism than the requirement it serves.
 
 ## Sequence
 
-D, F, H and I have shipped. E has shipped too; it was independent of the compose
+D, F, H, I and J have shipped. E has shipped too; it was independent of the compose
 stack, living in the runner's SSE channel and the container map rather than in
 `service-manager.ts`.
 
@@ -339,7 +353,8 @@ stack, living in the runner's SSE channel and the container map rather than in
 - `src/server/orchestrator/service-manager.ts` — `ensureLogFollower` + the
   follower's `close` handler (gap F); `UP_SILENCE_TIMEOUT_MS` /
   `UP_STALLED_MESSAGE` and the bounded exemption in `onStartingWatchdogFired`
-  (gap H); `stoppedByUser` / `upSettled` and `stopService` (gap I).
+  (gap H); `stoppedByUser` / `upSettled` and `stopService` (gap I);
+  `startedPastGate` (gap J).
 - `src/server/orchestrator/compose-cli.ts` — `ComposeOutputSink`, the output
   stream gap H's silence bound reads (gap G).
 - `src/server/orchestrator/app-lifecycle.ts` — missing-container
