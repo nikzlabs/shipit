@@ -277,6 +277,44 @@ it genuinely doesn't depend on install output. Editing `shipit.yaml` or a
 lockfile re-runs install and briefly restarts gated services against the
 fresh dependency tree. The `x-` prefix means Docker Compose ignores it.
 
+## `x-shipit-webrtc`
+
+Marks the project's **WebRTC media server** (LiveKit, for example), so that live
+video, live audio and data channels work in the preview, also when the user's
+browser is on another computer:
+
+```yaml
+services:
+  livekit:
+    image: livekit/livekit-server
+    ports: ["7880:7880"]
+    x-shipit-webrtc: true
+    environment:
+      LIVEKIT_KEYS: "devkey: a-secret-of-at-least-32-characters"
+      LIVEKIT_RTC_USE_EXTERNAL_IP: "false"
+```
+
+ShipIt then runs a relay (a TURN server) and tells the preview page's
+`RTCPeerConnection` about it. The app's code and the media server need no TURN
+setting, and need not name ShipIt.
+
+- **Put the mark on the media server only.** It names the service that the browser
+  may exchange UDP with, on any port of it. A database or the web app does not
+  need it.
+- **The media server must be a Compose service.** One that you start in your own
+  container is not reachable this way. Neither is a direct connection between two
+  browsers without a media server.
+- **Switch off the media server's lookup of its public address.** It has none in a
+  session, and LiveKit does not start while it looks for one. The variable above
+  does that for LiveKit and overrides `use_external_ip: true` in its settings file.
+- **Signalling is ordinary preview traffic.** The page reaches the media server's
+  WebSocket at its preview origin: replace the port in the page's own host name
+  (`{session}--3000.<host>` → `{session}--7880.<host>`).
+- **When there is no picture,** read `shipit service logs <media service>`: lines
+  that start with `[shipit] Live video` say whether the relay runs, and why not.
+- **A page over plain http cannot use the camera or the microphone,** except on
+  localhost. Browsers decide that. Receiving and data channels work.
+
 ## `x-shipit-secrets`
 
 Declare which env vars (API keys, connection strings, tokens) each service

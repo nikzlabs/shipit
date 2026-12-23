@@ -54,7 +54,7 @@ jobs:
             echo "code=false" >> "$GITHUB_OUTPUT"
           fi
           # Include UID sources because the image contract reads them below.
-          if printf '%s\n' "$changed" | grep -qE '^(docker/Dockerfile\.egress-sidecar|src/server/orchestrator/egress-dns\.ts|src/server/orchestrator/egress-proxy-install\.ts|src/server/orchestrator/compose-(generator|netns-holder|service-egress)\.ts|scripts/verify-compose-start-network\.ts|\.github/workflows/ci\.yml)$|^docker/egress-sidecar/'; then
+          if printf '%s\n' "$changed" | grep -qE '^(docker/Dockerfile\.egress-sidecar|src/server/orchestrator/egress-dns\.ts|src/server/orchestrator/egress-proxy-install\.ts|src/server/orchestrator/compose-(generator|netns-holder|service-egress)\.ts|scripts/verify-compose-start-network\.ts|src/server/orchestrator/(preview-(relay[a-z.-]*|proxy)|api-container-guard|session-network-release)\.ts|src/server/shared/preview-webrtc/bootstrap\.ts|\.github/workflows/ci\.yml)$|^docker/egress-sidecar/'; then
             echo "egress=true" >> "$GITHUB_OUTPUT"
           else
             echo "egress=false" >> "$GITHUB_OUTPUT"
@@ -299,6 +299,41 @@ jobs:
             -v "$PWD/docker/egress-sidecar/image-checks.sh:/image-checks.sh:ro" \
             --entrypoint sh shipit-egress-sidecar:ci \
             /image-checks.sh "$resolver_uid" "$proxy_uid"
+      # docs/352: one relay serves every session, so this is what keeps them apart.
+      - name: Test the preview relay on real Docker networks
+        working-directory: docker/egress-sidecar/preview-relay
+        env:
+          PREVIEW_RELAY_IMAGE: shipit-egress-sidecar:ci
+        run: |
+          go vet -tags docker ./...
+          go test -count=1 ./...
+          go test -count=1 -tags docker -run Docker -v ./...
+          CGO_ENABLED=0 go build -o "$RUNNER_TEMP/peer" ./testdata/peer
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/cache@v5
+        id: node-modules-cache
+        with:
+          path: node_modules
+          key: node-modules-ubuntu24-node24-${{ hashFiles('package-lock.json') }}
+      - if: steps.node-modules-cache.outputs.cache-hit != 'true'
+        run: npm ci
+      - name: Test the preview relay's life cycle on real Docker networks
+        env:
+          PREVIEW_RELAY_IMAGE: shipit-egress-sidecar:ci
+          PREVIEW_RELAY_PEER: ${{ runner.temp }}/peer
+        run: npx vitest run src/server/orchestrator/preview-relay.docker.test.ts
+      - name: Test LiveKit through the preview relay in Chrome
+        env:
+          PREVIEW_RELAY_IMAGE: shipit-egress-sidecar:ci
+          PREVIEW_RELAY_PEER: ${{ runner.temp }}/peer
+          PREVIEW_RELAY_LIVEKIT_IMAGE: livekit/livekit-server:v1.14.0
+          PREVIEW_RELAY_BROWSER_MODULES: ${{ runner.temp }}/browser/node_modules
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browser" --ignore-scripts --no-audit --no-fund livekit-client@2.26.3 playwright-core@1.66.0
+          npx vitest run src/server/orchestrator/preview-relay.livekit.docker.test.ts
       # docs/319: the local block, installed in a real namespace, refuses what it must.
       - name: Verify the local block in a real network namespace
         run: |
@@ -378,17 +413,6 @@ jobs:
           docker rm -f shipit-ci-agent shipit-ci-service >/dev/null
           docker network rm shipit-ci-session shipit-ci-agent-net >/dev/null
           echo "stale host drop: ok"
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: npm
-      - uses: actions/cache@v5
-        id: node-modules-cache
-        with:
-          path: node_modules
-          key: node-modules-ubuntu24-node24-${{ hashFiles('package-lock.json') }}
-      - if: steps.node-modules-cache.outputs.cache-hit != 'true'
-        run: npm ci
       # docs/263-compose-service-egress req 2, with the real daemon and Compose.
       - name: Verify a Compose service has its network from its first instruction
         env:

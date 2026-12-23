@@ -1,5 +1,6 @@
 import os from "node:os";
 import { getMessage } from "./disk-utils.js";
+import { withoutPreviewRelay } from "./preview-relay-hooks.js";
 import { serializeStackOp } from "./stack-op-queue.js";
 
 interface Bounded {
@@ -53,6 +54,18 @@ export async function releaseSessionNetwork(
   docker: SessionNetworkDocker,
   network: string,
   opts: { orchestratorId?: string; names?: string[] } = {},
+): Promise<SessionNetworkRelease> {
+  const sessionId = [network, ...(opts.names ?? [])]
+    .map((name) => /^shipit-session-(.+)$/.exec(name)?.[1])
+    .find((id) => id !== undefined);
+  const release = async (): Promise<SessionNetworkRelease> => releaseUnusedNetwork(docker, network, opts);
+  return sessionId ? withoutPreviewRelay(sessionId, release) : release();
+}
+
+async function releaseUnusedNetwork(
+  docker: SessionNetworkDocker,
+  network: string,
+  opts: { orchestratorId?: string; names?: string[] },
 ): Promise<SessionNetworkRelease> {
   const self = opts.orchestratorId ?? os.hostname();
   const selfIsId = CONTAINER_ID_HOSTNAME.test(self);

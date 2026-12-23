@@ -219,6 +219,13 @@ Two practical notes that come up constantly:
   not start with one. And if the address is one the internet reaches, anyone —
   including a session that goes out to the internet and comes back — has the
   user's access; ShipIt cannot keep a session away from its own API then.
+- **A second port can be in use: 4125, UDP and TCP.** ShipIt opens it on the same
+  addresses as itself (on a server with Tailscale, also on the tailnet address),
+  and only while a session runs whose project marks a WebRTC media server
+  ([previews.md](previews.md)). It passes media to that server and nothing else.
+  A tailnet whose access rules name single ports must allow it.
+  `SHIPIT_PREVIEW_RELAY_PORT` in the install's environment file changes it, from
+  1024 to 49151; it applies at the next start.
 
 ## Stopping and removing
 

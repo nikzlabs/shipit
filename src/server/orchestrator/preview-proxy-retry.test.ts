@@ -19,7 +19,9 @@ afterEach(async () => {
   while (teardown.length) await teardown.pop()!();
 });
 
-async function startProxy(opts: { connectRetryMs?: number } = {}): Promise<string> {
+async function startProxy(
+  opts: { connectRetryMs?: number; webrtcRelay?: Parameters<typeof registerPreviewProxy>[1]["webrtcRelay"] } = {},
+): Promise<string> {
   const app: FastifyInstance = Fastify();
   registerPreviewProxy(app, {
     containerManager: {
@@ -27,6 +29,7 @@ async function startProxy(opts: { connectRetryMs?: number } = {}): Promise<strin
     } as unknown as SessionContainerManager,
     serviceManagers: new Map<string, ServiceManager>(),
     ...(opts.connectRetryMs !== undefined ? { connectRetryMs: opts.connectRetryMs } : {}),
+    ...(opts.webrtcRelay ? { webrtcRelay: opts.webrtcRelay } : {}),
   });
   await app.listen({ port: 0, host: "127.0.0.1" });
   teardown.push(async () => { await app.close(); });
@@ -67,12 +70,14 @@ interface PreviewResponse {
 function previewRequest(
   base: string,
   port: number,
-  opts: { method?: string; accept?: string; body?: string } = {},
+  opts: { method?: string; accept?: string; body?: string; origin?: string; name?: string; etag?: string } = {},
 ): Promise<PreviewResponse> {
   const url = new URL(base);
   const headers: http.OutgoingHttpHeaders = {
-    host: `${SESSION}--${port}.localhost`,
+    host: `${SESSION}--${port}.${opts.name ?? "localhost"}`,
     accept: opts.accept ?? "text/html",
+    ...(opts.origin ? { origin: opts.origin } : {}),
+    ...(opts.etag ? { "if-none-match": opts.etag } : {}),
   };
   if (opts.body !== undefined) headers["content-length"] = Buffer.byteLength(opts.body);
   return new Promise((resolve, reject) => {
@@ -213,6 +218,57 @@ describe("preview proxy — renderer isolation", () => {
     const res = await previewRequest(base, port);
 
     expect(res.headers["origin-agent-cluster"]).toBe("?1");
+  });
+});
+
+describe("preview proxy — WebRTC relay", () => {
+  const webrtcRelay = {
+    forPage: (id: string) => (id === SESSION
+      ? { port: 4125, hosts: [], username: id, credential: "relay-password" }
+      : undefined),
+  };
+  const page = "<html><head></head><body>up</body></html>";
+
+  it("gives the password to the page the user opens, and to no other website", async () => {
+    const port = await reservePort();
+    const base = await startProxy({ webrtcRelay });
+    await startUpstream(port, page, "text/html", { vary: "Accept" });
+
+    const own = await previewRequest(base, port);
+    expect(own.body).toContain("relay-password");
+    expect(own.headers.vary).toBe("Accept, Origin");
+    expect(own.headers["cache-control"]).toBe("no-store");
+
+    for (const opts of [{ origin: "https://evil.example" }, { name: "evil.example" }]) {
+      const foreign = await previewRequest(base, port, opts);
+      expect(foreign.status).toBe(200);
+      expect(foreign.body).not.toContain("relay-password");
+      expect(foreign.headers.vary).toBe("Accept, Origin");
+    }
+  });
+
+  it("asks the app for the whole page, not whether an older one is still valid", async () => {
+    const port = await reservePort();
+    const seen: http.IncomingHttpHeaders[] = [];
+    const server = http.createServer((req, res) => {
+      seen.push(req.headers);
+      res.writeHead(200, { "Content-Type": "text/html" }).end(page);
+    });
+    await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
+    teardown.push(() => new Promise<void>((resolve) => { server.close(() => resolve()); }));
+
+    await previewRequest(await startProxy({ webrtcRelay }), port, { etag: "old" });
+    await previewRequest(await startProxy(), port, { etag: "old" });
+    expect(seen.map((h) => h["if-none-match"])).toEqual([undefined, "old"]);
+  });
+
+  it("leaves the pages of a project without the mark as they were", async () => {
+    const port = await reservePort();
+    const base = await startProxy({ webrtcRelay: { forPage: () => undefined } });
+    await startUpstream(port, page);
+    const res = await previewRequest(base, port);
+    expect(res.body).not.toContain("data-shipit-webrtc=");
+    expect(res.headers.vary).toBeUndefined();
   });
 });
 

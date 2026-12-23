@@ -23,6 +23,7 @@ import { clearActivationState } from "./services/plugin-activation.js";
 import { collectPluginCredentialDeclarations } from "./plugin-credentials.js";
 import type { PluginComposeService } from "./plugin-compose.js";
 import { serializeStackOp } from "./stack-op-queue.js";
+import { notePreviewRelayChange } from "./preview-relay-hooks.js";
 import { releaseSessionNetworkQueued } from "./session-network-release.js";
 import { dockerDesktopCheck, workspaceVolumeDaemonPath } from "./compose-persist.js";
 import type { DockerSocketGrant } from "./compose-generator.js";
@@ -536,6 +537,7 @@ export async function joinSessionNetworkEndpoints(
       }
     })(),
   ]);
+  notePreviewRelayChange();
   if (agentJoin.status === "rejected") {
     const reason: unknown = agentJoin.reason;
     if (notCreatedYet(reason)) return;

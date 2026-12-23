@@ -48,6 +48,7 @@ services:
       - SHIPIT_DEPLOYMENT=local
       - SESSION_EGRESS_SIDECAR_IMAGE=shipit-egress-sidecar:prod
       - SESSION_COMPOSE_HELPER_IMAGE=shipit-compose-helper:prod
+      - SHIPIT_PREVIEW_RELAY_PORT=${SHIPIT_PREVIEW_RELAY_PORT:-}
       - SESSION_EGRESS_ENFORCE=${SESSION_EGRESS_ENFORCE:-}
       - SHIPIT_ALLOWED_ORIGINS=${SHIPIT_ALLOWED_ORIGINS:-}
     networks:

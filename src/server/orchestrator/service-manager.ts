@@ -75,6 +75,7 @@ import {
 import type { PluginCredentialDeclaration } from "../shared/plugin-credentials.js";
 import type { EgressPolicy } from "./egress-firewall-install.js";
 import { ServicePoller, type PollerContainer } from "./service-poller.js";
+import { notePreviewRelayChange } from "./preview-relay-hooks.js";
 import {
   connectContainerViaApi,
   inspectContainerViaApi,
@@ -347,6 +348,9 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
   private pluginServices: PluginComposeService[] = [];
   // The project parse the service-env files were last written for.
   private _syncedProjectServices: string | null = null;
+  /** Kept apart from `services`, which a reconcile empties while the stack runs on. */
+  private webrtcMarks: string[] = [];
+  private readonly pendingNotes = new Map<string, string>();
   // Preserve start()'s admission decision for every later start.
   private _overrideAdmittedPlugins: PluginComposeService[] = [];
   private pendingPortRefusals: { service: string; message: string }[] = [];
@@ -601,6 +605,26 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
   applyServiceExit(serviceName: string, info: { exitCode: number; oomKilled?: boolean }): void {
     if (this._disposed) return;
     this.poller.applyServiceExit(serviceName, info);
+  }
+
+  /** The services the project marks as its WebRTC media servers (docs/352-preview-webrtc). */
+  webrtcServices(): string[] {
+    return this._disposed ? [] : this.webrtcMarks;
+  }
+
+  // At once: what loses the mark must not wait for the rest of a start, which can fail.
+  private setWebrtcMarks(services: readonly ComposeService[]): void {
+    const marks = services.filter((svc) => svc.webrtc).map((svc) => svc.name);
+    if (marks.join("\n") === this.webrtcMarks.join("\n")) return;
+    this.webrtcMarks = marks;
+    notePreviewRelayChange();
+  }
+
+  /** A line of ShipIt's own in a service's log, once its follower has decided what to replay. */
+  noteForService(name: string, text: string): void {
+    if (this._disposed) return;
+    if (this.logProcesses.has(name)) this.appendShipitLog(name, text);
+    else this.pendingNotes.set(name, text);
   }
 
   /** The agent's attachment to the session network, after a network event touched it. */
@@ -1035,6 +1059,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
 
     if (this.noProjectCompose) this._projectComposeFailure = null;
 
+    if (this.noProjectCompose) this.setWebrtcMarks([]);
     if (this.noProjectCompose && this.pluginServices.length === 0) {
       console.log(`[compose:${this.sessionId}] no project compose file and no plugin services — nothing to start`);
       this._startupComplete = true;
@@ -1327,6 +1352,9 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     });
 
     this.logProcesses.set(name, proc);
+    const note = this.pendingNotes.get(name);
+    this.pendingNotes.delete(name);
+    if (note) this.appendShipitLog(name, note);
 
     return () => {
       killChild(proc);
@@ -1612,12 +1640,15 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
   private parseProjectCompose(raw: Buffer, opts: ComposeParseOptions): ComposeService[] {
     const parsed = this.checked(() => parseComposeContent(raw, opts));
     this._projectComposeFailure = null;
+    this.setWebrtcMarks(parsed);
     return parsed;
   }
 
   // List readers need the reason too; throwing only informs the initiating caller.
   private recordComposeFailure(err: unknown): unknown {
     this._projectComposeFailure = classifyComposeFailure(err);
+    // The file that cannot be read may be the one that takes the mark away.
+    this.setWebrtcMarks([]);
     return err;
   }
 

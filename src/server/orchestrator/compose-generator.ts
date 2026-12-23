@@ -32,6 +32,8 @@ export interface ComposeService {
   ports?: string[];
   shipitPreview?: "auto" | "manual";
   dependsOnInstall?: boolean;
+  /** The project's WebRTC media server: the preview relay may send to it (docs/352-preview-webrtc). */
+  webrtc?: boolean;
   profiles?: string[];
   stopGracePeriodMs?: number;
   volumes?: unknown[];
@@ -357,6 +359,11 @@ export function parseComposeContent(content: string | Buffer, opts: ComposeParse
       dependsOnInstall = effectivePreview === "auto";
     }
 
+    const webrtc = svc["x-shipit-webrtc"];
+    if (webrtc !== undefined && typeof webrtc !== "boolean") {
+      throw new ComposeValidationError(`Service \`${name}\`: \`x-shipit-webrtc\` must be \`true\` or \`false\`.`);
+    }
+
     const profiles = Array.isArray(svc.profiles)
       ? svc.profiles.map((p: unknown) => String(p))
       : undefined;
@@ -377,6 +384,7 @@ export function parseComposeContent(content: string | Buffer, opts: ComposeParse
       ports,
       shipitPreview,
       dependsOnInstall,
+      ...(webrtc ? { webrtc } : {}),
       profiles,
       stopGracePeriodMs,
       volumes,

@@ -68,12 +68,20 @@ export function orchestratorOwnAddresses(): string[] {
   return out;
 }
 
-const untrustedCidrs = new Set<string>();
+/** Who refuses each range. Docker reuses ranges, so two owners can name the same one for a moment. */
+const untrustedCidrs = new Map<string, Set<string>>();
 
-export function registerUntrustedContainerNetwork(cidr: string): boolean {
+export function registerUntrustedContainerNetwork(cidr: string, owner = "permanent"): boolean {
   if (!parseCidr(cidr)) return false;
-  untrustedCidrs.add(cidr);
+  untrustedCidrs.set(cidr, (untrustedCidrs.get(cidr) ?? new Set()).add(owner));
   return true;
+}
+
+/** For a range whose containers are gone: Docker can give it to a network the browser arrives through. */
+export function unregisterUntrustedContainerNetwork(cidr: string, owner: string): void {
+  const owners = untrustedCidrs.get(cidr);
+  owners?.delete(owner);
+  if (owners?.size === 0) untrustedCidrs.delete(cidr);
 }
 
 export function clearUntrustedContainerNetworks(): void {
@@ -83,7 +91,7 @@ export function clearUntrustedContainerNetworks(): void {
 export function isUntrustedContainerIp(ip: string): boolean {
   const addr = ipv4ToInt(ip);
   if (addr === null) return false;
-  for (const cidr of untrustedCidrs) {
+  for (const cidr of untrustedCidrs.keys()) {
     const parsed = parseCidr(cidr);
     if (parsed && (addr & parsed.mask) === (parsed.base & parsed.mask)) return true;
   }

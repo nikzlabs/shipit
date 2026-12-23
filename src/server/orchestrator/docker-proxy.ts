@@ -17,6 +17,7 @@ import {
 } from "./docker-proxy-helpers.js";
 import type { DockerProxyDeps, Route, RequestContext } from "./docker-proxy-helpers.js";
 import {
+  RESERVED_EGRESS_LABEL_PREFIX,
   containerBelongsToSession,
   networkBelongsToSession,
   sessionOwnedNetwork,
@@ -376,6 +377,12 @@ function buildRoutes(getDocker: () => Docker): Route[] {
       // ShipIt finds its own networks by name, so a session must not take one first.
       if (typeof body.Name === "string" && body.Name.trim().toLowerCase().startsWith("shipit-")) {
         forbidden(ctx.res, `Network name "${body.Name}" is reserved for ShipIt's own networks`); return;
+      }
+      // ShipIt finds the preview relay's network by its label (docs/352-preview-webrtc).
+      const reservedLabel = Object.keys((body.Labels ?? {}) as Record<string, string>)
+        .find((key) => key.startsWith(RESERVED_EGRESS_LABEL_PREFIX));
+      if (reservedLabel) {
+        forbidden(ctx.res, `Label "${reservedLabel}" uses ShipIt's reserved egress namespace`); return;
       }
       if (localBlockActive()) {
         if (typeof body.Name === "string" && isEgressNetworkName(body.Name)) {

@@ -1,4 +1,5 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
+import { registerPreviewRelay } from "./preview-relay-hooks.js";
 import type { ChildProcess } from "node:child_process";
 import type * as childProcessModule from "node:child_process";
 import fs from "node:fs";
@@ -2768,6 +2769,78 @@ describe("ServiceManager install-running retry gate", () => {
       Service: "web", ID: "abc", State: "running", ExitCode: 0,
     });
   }
+
+  it("names the marked WebRTC services, and puts a note into a service's log", async () => {
+    const dir = setup();
+    writeCompose(dir, "services:\n  web:\n    image: node:20\n    ports: ['5173:5173']\n    x-shipit-webrtc: true\n  db:\n    image: postgres:16\n");
+    const { mgr, setPsResponse } = makeManager(dir);
+    setPsResponse(runningPs());
+    await mgr.start();
+
+    expect(mgr.webrtcServices()).toEqual(["web"]);
+    // Before the follower starts, a line in the durable log would suppress the container's first output.
+    const db = "db";
+    mgr.streamLogs(db)();
+    mgr.noteForService(db, "Live video works.");
+    expect(mgr.getLogBuffer(db)).toBe("");
+    const stopFollowing = mgr.streamLogs(db);
+    expect(mgr.getLogBuffer(db)).toBe("[shipit] Live video works.\n");
+    stopFollowing();
+
+    await mgr.stop();
+    expect(mgr.webrtcServices()).toEqual([]);
+  });
+
+  it("follows the mark also when only the secrets are read again", async () => {
+    const dir = setup();
+    const compose = (mark: string): void => {
+      writeCompose(dir, `services:\n  web:\n    image: node:20\n    ports: ['5173:5173']\n${mark}`);
+    };
+    compose("    x-shipit-webrtc: true\n");
+    const { mgr, setPsResponse } = makeManager(dir);
+    setPsResponse(runningPs());
+    await mgr.start();
+    const changed = vi.fn();
+    const unregister = registerPreviewRelay(async () => undefined, changed);
+
+    compose("");
+    await mgr.refreshSecretsStatus();
+    expect(mgr.webrtcServices()).toEqual([]);
+    expect(changed).toHaveBeenCalledOnce();
+
+    // No mark holds while the file cannot be read, and it comes back with the same file.
+    compose("    x-shipit-webrtc: true\n");
+    await mgr.refreshSecretsStatus();
+    writeCompose(dir, "services: [");
+    await mgr.refreshSecretsStatus();
+    expect(mgr.webrtcServices()).toEqual([]);
+    compose("    x-shipit-webrtc: true\n");
+    await mgr.refreshSecretsStatus();
+    expect(mgr.webrtcServices()).toEqual(["web"]);
+
+    unregister();
+    await mgr.stop();
+  });
+
+  it("keeps the WebRTC mark while a reconcile reads the file, and drops it when the file does", async () => {
+    const dir = setup();
+    const compose = (mark: string): void => {
+      writeCompose(dir, `services:\n  web:\n    image: node:20\n    ports: ['5173:5173']\n${mark}`);
+    };
+    compose("    x-shipit-webrtc: true\n");
+    const { mgr, setPsResponse } = makeManager(dir);
+    setPsResponse(runningPs());
+    await mgr.start();
+
+    compose("");
+    const reconciled = mgr.reconcile();
+    expect(mgr.getServices()).toEqual([]);
+    expect(mgr.webrtcServices()).toEqual(["web"]);
+    await reconciled;
+    expect(mgr.webrtcServices()).toEqual([]);
+
+    await mgr.stop();
+  });
 
   it("retries while install is running instead of marking error", async () => {
     const dir = setup();

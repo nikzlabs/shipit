@@ -229,6 +229,21 @@ services:
     expect(services[0].dependsOnInstall).toBe(true);
   });
 
+  it("reads x-shipit-webrtc, and refuses a value that is neither true nor false", () => {
+    const dir = setup();
+    const compose = (value: string): string => writeCompose(dir, `
+services:
+  livekit:
+    image: livekit/livekit-server
+    x-shipit-webrtc: ${value}
+  web:
+    image: node:20
+`);
+    expect(parseComposeFile(compose("true"), { dockerSocket: false }).map((s) => s.webrtc)).toEqual([true, undefined]);
+    expect(parseComposeFile(compose("false"), { dockerSocket: false })[0].webrtc).toBeUndefined();
+    expect(() => parseComposeFile(compose("udp"), { dockerSocket: false })).toThrow(/x-shipit-webrtc/);
+  });
+
   it("extracts user-defined profiles", () => {
     const dir = setup();
     const p = writeCompose(dir, `

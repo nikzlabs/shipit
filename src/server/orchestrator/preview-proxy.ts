@@ -14,7 +14,14 @@ import {
   EMBED_RESOLVER_SOURCE,
   buildEmbedResolverScript,
 } from "../shared/preview-embed/bootstrap.js";
+import {
+  WEBRTC_RELAY_MARKER,
+  WEBRTC_RELAY_SOURCE,
+  buildWebrtcRelayScript,
+  type WebrtcRelayForPage,
+} from "../shared/preview-webrtc/bootstrap.js";
 import type { LogSource } from "../shared/types.js";
+import { isTrustedRequestHost, readOriginPolicyFromEnv, type OriginPolicy } from "./api-origin-guard.js";
 import { appendAgentLog } from "./log-emit.js";
 import { markPreviewReachable } from "./preview-timing.js";
 
@@ -173,6 +180,7 @@ const HMR_WS_PATCH = `<script>(function(){` +
 export function injectPreviewBootstrap(
   html: string,
   servicePorts?: Record<string, number>,
+  webrtc?: WebrtcRelayForPage,
 ): string {
   let scripts = html.includes(AGENT_INTERFACE_SDK_MARKER)
     ? HMR_WS_PATCH
@@ -180,6 +188,7 @@ export function injectPreviewBootstrap(
   if (servicePorts && Object.keys(servicePorts).length > 0 && !html.includes(EMBED_RESOLVER_MARKER)) {
     scripts += buildEmbedResolverScript(servicePorts);
   }
+  if (webrtc && !html.includes(WEBRTC_RELAY_MARKER)) scripts += buildWebrtcRelayScript(webrtc);
   const headIdx = html.search(/<head[^>]*>/i);
   if (headIdx === -1) return scripts + html;
   const insertAt = html.indexOf(">", headIdx) + 1;
@@ -190,31 +199,51 @@ function scriptBody(script: string): string {
   return script.replace(/^<script[^>]*>/, "").replace(/<\/script>$/, "");
 }
 
-// The embed resolver's map rides as an attribute, so its BODY is constant and
-// hashes once here — see `buildEmbedResolverScript`.
+// The embed resolver's map and the relay's values ride as attributes, so each BODY is
+// constant and hashes once here — see `buildEmbedResolverScript`.
 const INJECTED_SCRIPT_HASHES = [
   scriptBody(HMR_WS_PATCH),
   scriptBody(AGENT_INTERFACE_SDK_SCRIPT),
   EMBED_RESOLVER_SOURCE,
-].map((body) => `'sha256-${createHash("sha256").update(body).digest("base64")}'`);
+].map(scriptHash);
+const WEBRTC_RELAY_HASH = scriptHash(WEBRTC_RELAY_SOURCE);
 
-export function allowPreviewBootstrapInCsp(csp: string): string {
+function scriptHash(body: string): string {
+  return `'sha256-${createHash("sha256").update(body).digest("base64")}'`;
+}
+
+export function allowPreviewBootstrapInCsp(csp: string, opts: { webrtc?: boolean } = {}): string {
+  const hashes = opts.webrtc ? [...INJECTED_SCRIPT_HASHES, WEBRTC_RELAY_HASH] : INJECTED_SCRIPT_HASHES;
   return csp.split(",").map((policy) => {
     const directives = policy.split(";").map((part) => part.trim()).filter(Boolean);
     const find = (name: string) => directives.findIndex((part) => part.split(/\s+/)[0].toLowerCase() === name);
     const allow = (index: number) => {
       const tokens = directives[index].split(/\s+/).filter((token) => token !== "'none'");
-      for (const hash of INJECTED_SCRIPT_HASHES) if (!tokens.includes(hash)) tokens.push(hash);
+      for (const hash of hashes) if (!tokens.includes(hash)) tokens.push(hash);
       directives[index] = tokens.join(" ");
     };
     const scriptSrc = find("script-src");
-    if (scriptSrc === -1) directives.push(`script-src ${INJECTED_SCRIPT_HASHES.join(" ")}`);
+    if (scriptSrc === -1) directives.push(`script-src ${hashes.join(" ")}`);
     else allow(scriptSrc);
     // An explicit script-src-elem, not script-src, governs inline <script> elements.
     const scriptSrcElem = find("script-src-elem");
     if (scriptSrcElem !== -1) allow(scriptSrcElem);
     return directives.join("; ");
   }).join(", ");
+}
+
+/**
+ * Whether a page may carry the session's relay password (docs/352-preview-webrtc). The proxy
+ * answers to any name, so another website could point one of its own here and read the page as
+ * its own; and a dev server can let every origin read its pages. A document the user opens
+ * sends no Origin. Without the preview label a registered name can be left with one word
+ * (`<label>.com`), which the API guard takes for a local name.
+ */
+export function mayCarryRelayPassword(headers: http.IncomingHttpHeaders, policy: OriginPolicy): boolean {
+  const ownName = headers.host?.replace(/^[^.]*\./, "").toLowerCase();
+  if (headers.origin !== undefined || !ownName) return false;
+  const name = ownName.replace(/:\d+$/, "").replace(/\.$/, "");
+  return (name === "localhost" || name.includes(".")) && isTrustedRequestHost(ownName, policy);
 }
 
 /** Loopback Host passes dev-server checks; forwarded headers retain the public URL. */
@@ -266,12 +295,18 @@ function proxyHttpAttempt(
   rawRes: http.ServerResponse,
   hasBody: boolean,
   servicePorts: Record<string, number>,
+  webrtc: { relay?: WebrtcRelayForPage } | undefined,
   onUnreachable: (err: NodeJS.ErrnoException) => void,
   onSuccess?: () => void,
 ): http.ClientRequest {
   // Bootstrap injection needs uncompressed HTML.
   const fwdHeaders = buildUpstreamHeaders(headers, targetPort);
   delete fwdHeaders["accept-encoding"];
+  if (webrtc && wantsHtmlDocument(method, headers)) {
+    // The app would answer "not modified" for a page whose relay values have changed.
+    delete fwdHeaders["if-none-match"];
+    delete fwdHeaders["if-modified-since"];
+  }
 
   const proxyReq = http.request(
     {
@@ -290,13 +325,19 @@ function proxyHttpAttempt(
         const chunks: Buffer[] = [];
         proxyRes.on("data", (chunk: Buffer) => chunks.push(chunk));
         proxyRes.on("end", () => {
-          const html = injectPreviewBootstrap(Buffer.concat(chunks).toString("utf-8"), servicePorts);
+          const html = injectPreviewBootstrap(Buffer.concat(chunks).toString("utf-8"), servicePorts, webrtc?.relay);
           const outHeaders = { ...proxyRes.headers };
+          if (webrtc) {
+            outHeaders.vary = [outHeaders.vary, "Origin"].filter(Boolean).join(", ");
+            // No cache may give the page with the password to a request that may not have it.
+            if (webrtc.relay) outHeaders["cache-control"] = "no-store";
+          }
           const csp = outHeaders["content-security-policy"];
+          const allowed = { webrtc: webrtc?.relay !== undefined };
           if (typeof csp === "string") {
-            outHeaders["content-security-policy"] = allowPreviewBootstrapInCsp(csp);
+            outHeaders["content-security-policy"] = allowPreviewBootstrapInCsp(csp, allowed);
           } else if (Array.isArray(csp)) {
-            outHeaders["content-security-policy"] = csp.map(allowPreviewBootstrapInCsp);
+            outHeaders["content-security-policy"] = csp.map((policy) => allowPreviewBootstrapInCsp(policy, allowed));
           }
           delete outHeaders["content-length"];
           delete outHeaders["content-encoding"];
@@ -591,9 +632,11 @@ export function registerPreviewProxy(
     connectRetryMs?: number;
     upgradeLimits?: UpgradeLimits;
     broadcastLog?: (sessionId: string, source: LogSource, text: string) => void;
+    webrtcRelay?: { forPage(sessionId: string): WebrtcRelayForPage | undefined };
   },
 ): void {
   const { containerManager, serviceManagers, runnerRegistry } = opts;
+  const originPolicy = readOriginPolicyFromEnv();
   const connectRetryMs = opts.connectRetryMs ?? PREVIEW_CONNECT_RETRY_MS;
 
   const reportError = createPreviewErrorReporter(runnerRegistry, {
@@ -612,6 +655,15 @@ export function registerPreviewProxy(
       if (typeof svc.port === "number") ports[svc.name] = svc.port;
     }
     return ports;
+  }
+
+  function webrtcFor(
+    sessionId: string,
+    headers: http.IncomingHttpHeaders,
+  ): { relay?: WebrtcRelayForPage } | undefined {
+    const relay = opts.webrtcRelay?.forPage(sessionId);
+    if (!relay) return undefined;
+    return mayCarryRelayPassword(headers, originPolicy) ? { relay } : {};
   }
 
   function resolveTarget(sessionId: string, port: number): { ip: string; port: number } | null {
@@ -661,6 +713,7 @@ export function registerPreviewProxy(
         rawRes,
         !canRetry,
         servicePortsFor(sessionId),
+        webrtcFor(sessionId, headers),
         (err) => giveUpOrRetry(err.message, CONNECT_ERROR_CODES.has(err.code ?? "")),
         () => reportError.success(sessionId, originPort),
       );
