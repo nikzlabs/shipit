@@ -187,7 +187,7 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
   });
   clearUnrecordedRepoAddresses(sessionManager);
 
-  const { containerManager, dockerProxyServer } = await setupContainerManager({
+  const { containerManager, dockerProxyServer, sessionImages } = await setupContainerManager({
     deps, isTestMode, credentialsDir, stateDir, sessionManager, runtimeMode, resolveEgressConfig,
     gpuAccess: () => credentialStore.getDeclaredSetting("advanced.sessionGpu"),
   });
@@ -797,6 +797,7 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
     ...(dockerSecretsConfig ? { dockerSecretsConfig } : {}),
     serviceEnvDir,
     composeHelperConfig,
+    ...(sessionImages ? { sessionImages } : {}),
     ...(credentialsDir ? { credentialsDir } : {}),
     ...(providerAccountManager ? { providerAccountManager } : {}),
     readSystemPrompt: readSystemPromptApp,
@@ -1137,6 +1138,7 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
         repoStore, sessionManager, serviceManagers, composeStopPromises,
         containerManager, secretStore, credentialStore, serviceEnvDir, composeHelperConfig, logStore,
         ...(dockerSecretsConfig ? { dockerSecretsConfig } : {}),
+        ...(sessionImages ? { sessionImages } : {}),
         isSessionActive: (sessionId: string) => !!registryHolder.ref?.get(sessionId),
       })
     : undefined;
@@ -1373,7 +1375,7 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
     secretStore, reviewStore, egressAllowlistStore, presentStore,
     generateText: effectiveGenerateText,
     isTestMode, runtimeMode,
-    containerManager, dockerProxyServer, dockerForStats,
+    containerManager, dockerProxyServer, sessionImages, dockerForStats,
     getBareCacheDir, getDepCacheDir,
     marketplaceStore,
     sseClients, sseBroadcast,

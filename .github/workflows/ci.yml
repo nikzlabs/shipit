@@ -21,6 +21,7 @@ jobs:
     outputs:
       code: ${{ steps.filter.outputs.code }}
       egress: ${{ steps.filter.outputs.egress }}
+      session-images: ${{ steps.filter.outputs.session-images }}
       claude-probe: ${{ steps.filter.outputs.claude-probe }}
       codex-probe: ${{ steps.filter.outputs.codex-probe }}
       opencode2-probe: ${{ steps.filter.outputs.opencode2-probe }}
@@ -37,6 +38,7 @@ jobs:
             echo "Not a pull request — running the full gates."
             echo "code=true" >> "$GITHUB_OUTPUT"
             echo "egress=true" >> "$GITHUB_OUTPUT"
+            echo "session-images=true" >> "$GITHUB_OUTPUT"
             echo "claude-probe=true" >> "$GITHUB_OUTPUT"
             echo "codex-probe=true" >> "$GITHUB_OUTPUT"
             echo "opencode2-probe=true" >> "$GITHUB_OUTPUT"
@@ -58,6 +60,11 @@ jobs:
             echo "egress=true" >> "$GITHUB_OUTPUT"
           else
             echo "egress=false" >> "$GITHUB_OUTPUT"
+          fi
+          if printf '%s\n' "$changed" | grep -qE '^(docker/Dockerfile\.compose-helper|package-lock\.json|src/server/orchestrator/(session-images[a-z.]*|compose-(images|helper|generator)|dockerfile-images|image-refs|docker-proxy[a-z-]*|service-manager)\.ts|\.github/workflows/ci\.yml)$'; then
+            echo "session-images=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "session-images=false" >> "$GITHUB_OUTPUT"
           fi
           # The pinned CLIs, and what the probe reads: its command lines come from the refresher.
           if printf '%s\n' "$changed" | grep -qE '^(docker/agent-cli/(package\.json|package-lock\.json|install-agent-clis\.sh)|scripts/probe-claude-refresh\.mjs|src/server/orchestrator/agents/claude/oauth-refresher\.ts|\.github/workflows/ci\.yml)$'; then
@@ -418,6 +425,32 @@ jobs:
         env:
           SESSION_EGRESS_SIDECAR_IMAGE: shipit-egress-sidecar:ci
         run: npx tsx scripts/verify-compose-start-network.ts
+
+  # docs/352-session-image-isolation, with the real daemon, Compose and Docker CLI.
+  session-images:
+    name: Session Images on Docker
+    needs: changes
+    if: needs.changes.outputs.session-images == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build the Compose helper image
+        run: docker build -f docker/Dockerfile.compose-helper -t shipit-compose-helper:ci docker/
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/cache@v5
+        id: node-modules-cache
+        with:
+          path: node_modules
+          key: node-modules-ubuntu24-node24-${{ hashFiles('package-lock.json') }}
+      - if: steps.node-modules-cache.outputs.cache-hit != 'true'
+        run: npm ci
+      - name: Keep sessions' images apart
+        env:
+          SESSION_IMAGES_HELPER_IMAGE: shipit-compose-helper:ci
+        run: npx vitest run src/server/orchestrator/session-images.docker.test.ts
 
   # Runs on every change: the pin it exists to catch is one that no PR touches.
   image-vulns:

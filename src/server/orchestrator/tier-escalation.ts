@@ -37,6 +37,8 @@ export interface TierEscalationDeps {
   diskFreeLow?: number;
   diskFreeHigh?: number;
   getFreeDiskBytes?: () => Promise<number | null>;
+  /** Removes the stored images of evicted sessions (docs/352-session-image-isolation req 8). */
+  pruneImages?: () => Promise<unknown>;
   now?: () => number;
   // Pace age-based cleanup only; disk pressure requires immediate reclamation.
   paceMs?: number;
@@ -443,8 +445,11 @@ async function applyDiskPressure(
     if (!canAutoDescend(s, deps.runnerRegistry)) continue;
     try {
       const outcome = await reclaimToEvicted(s, deps);
-      if (outcome === "evicted") result.toEvicted += 1;
-      else if (outcome === "blocked-by-push") result.evictBlockedByPush += 1;
+      if (outcome === "evicted") {
+        result.toEvicted += 1;
+        // Before the free space is read again, or more sessions than needed are evicted.
+        await deps.pruneImages?.();
+      } else if (outcome === "blocked-by-push") result.evictBlockedByPush += 1;
       else if (outcome === "blocked-by-dirty") result.evictBlockedByDirty += 1;
     } catch (err) {
       console.warn(`[disk-janitor] pressure evict failed for ${s.id}:`, getMessage(err));

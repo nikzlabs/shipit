@@ -410,7 +410,7 @@ interface RunOptions {
   signal?: AbortSignal;
 }
 
-type HelperCommand = "config" | "read" | "build" | "up";
+type HelperCommand = "config" | "read" | "pull" | "build" | "up";
 
 interface HelperSpec extends RunOptions {
   command: HelperCommand;
@@ -428,7 +428,7 @@ interface HelperSpec extends RunOptions {
 
 export type ConfinedComposeApi = Pick<
   ConfinedCompose,
-  "config" | "readProjectFile" | "readWorkspaceFile" | "build" | "up"
+  "config" | "readProjectFile" | "readWorkspaceFile" | "pull" | "build" | "up"
 >;
 
 export class ConfinedCompose {
@@ -575,6 +575,31 @@ export class ConfinedCompose {
     }
   }
 
+  /** `docker pull`: the daemon downloads, with ShipIt's registry login as for `up`. It sees no session file. */
+  async pull(opts: RunOptions & { ref: string; platform?: string; onOutput?: ComposeOutputSink }): Promise<void> {
+    const loginDir = this.stagedLoginDir("pull");
+    const result = await this.runHelper({
+      ...opts,
+      command: "pull",
+      user: "0:0",
+      workdir: "/",
+      mounts: [...(loginDir ? [await this.shipitMount(loginDir)] : []), this.socketMount()],
+      env: { ...this.socketEnv(), HOME: "/tmp", DOCKER_CONFIG: loginDir ?? "/tmp/.docker" },
+      cmd: ["docker", "pull", ...(opts.platform ? ["--platform", opts.platform] : []), "--", opts.ref],
+    });
+    if (result.code !== 0) throw this.failure("pull", `Downloading the image ${opts.ref}`, result, {});
+  }
+
+  private stagedLoginDir(command: HelperCommand): string | null {
+    if (!this.registryLoginDir) return null;
+    try {
+      return stageRegistryLogin(this.registryLoginDir, this.dockerClientConfigFile) ? this.registryLoginDir : null;
+    } catch (err) {
+      console.warn(`[compose:${this.sessionId}] could not copy the registry login for \`${command}\`:`, message(err));
+      return null;
+    }
+  }
+
   /**
    * `docker compose up -d --no-build` from ShipIt's own files; it sees no workspace, so it runs as
    * root to read the root-only override, service-env files, and registry login. Each mounted
@@ -594,14 +619,7 @@ export class ConfinedCompose {
         throw new ComposeHelperError(`${file} is not in ${this.composeStateDir}, the only directory \`up\` sees.`, "failed");
       }
     }
-    let loginDir: string | null = null;
-    if (this.registryLoginDir) {
-      try {
-        if (stageRegistryLogin(this.registryLoginDir, this.dockerClientConfigFile)) loginDir = this.registryLoginDir;
-      } catch (err) {
-        console.warn(`[compose:${this.sessionId}] could not copy the registry login for \`up\`:`, message(err));
-      }
-    }
+    const loginDir = this.stagedLoginDir("up");
     let mounts: string[];
     try {
       mounts = [

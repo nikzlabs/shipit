@@ -259,6 +259,7 @@ export class FakeConfinedCompose implements ConfinedComposeApi {
   readonly configs: { services: string[]; stdin?: string }[] = [];
   readonly reads: string[] = [];
   readonly builds: { services: string[]; buildModel: string }[] = [];
+  readonly pulls: { ref: string; platform?: string }[] = [];
   readonly ups: { services: string[]; snapshotFile?: string; overrideFile: string; serviceEnvDir?: string }[] = [];
   /** Replaces the next `config` run's output, or fails it. */
   nextConfig: string | Error | null = null;
@@ -295,6 +296,11 @@ export class FakeConfinedCompose implements ConfinedComposeApi {
     } catch (err) {
       return Promise.reject(err instanceof Error ? err : new Error(String(err)));
     }
+  }
+
+  pull(req: { ref: string; platform?: string }): Promise<void> {
+    this.pulls.push({ ref: req.ref, ...(req.platform ? { platform: req.platform } : {}) });
+    return Promise.resolve();
   }
 
   async build(req: { buildModel: string; services: readonly string[]; onOutput?: ComposeOutputSink }): Promise<void> {

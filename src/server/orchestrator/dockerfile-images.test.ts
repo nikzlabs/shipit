@@ -1,0 +1,58 @@
+import { describe, expect, it } from "vitest";
+import { dockerfileImages } from "./dockerfile-images.js";
+import { familiarName } from "./image-refs.js";
+
+const bases = (text: string, args?: Record<string, string>): string[] => dockerfileImages(text, args).bases.map(familiarName);
+
+describe("dockerfileImages", () => {
+  it("finds each image that a stage, a copy and a mount take from", () => {
+    expect(bases([
+      "FROM --platform=linux/amd64 node:24 AS Build",
+      "RUN --mount=type=bind,from=tools:1,target=/t --mount=type=cache,target=/c make",
+      "FROM build AS test",
+      "FROM scratch",
+      "COPY --chown=1:1 --from=build /a /a",
+      "COPY --from=0 /b /b",
+      "COPY --from=nginx:alpine /etc/nginx /etc/nginx",
+    ].join("\n"))).toEqual(["node:24", "tools:1", "nginx:alpine"]);
+  });
+
+  it("fills in the arguments before the first stage, and lets a build argument decide", () => {
+    const text = ["ARG BASE=node TAG=24", "ARG OTHER", 'ARG FULL="$BASE:$TAG"', "FROM $FULL", "ARG TAG=99", `FROM \${OTHER:-alpine}:\${TAG}`].join("\n");
+    expect(bases(text)).toEqual(["node:24", "alpine:24"]);
+    expect(bases(text, { TAG: "22", OTHER: "busybox" })).toEqual(["node:22", "busybox:22"]);
+  });
+
+  it("leaves out a name it cannot work out", () => {
+    expect(bases(`FROM --platform=$BUILDPLATFORM app-$TARGETARCH\nFROM \${A#x}\nFROM node`)).toEqual(["node:latest"]);
+  });
+
+  it("does not read a command, a comment or a here-document as an instruction", () => {
+    expect(bases([
+      "# escape=\\",
+      "# FROM commented",
+      "FROM node \\",
+      "  # inside",
+      "  AS build",
+      "RUN echo --mount=from=no \\",
+      "  FROM no",
+      "RUN <<EOF",
+      "FROM no",
+      "EOF",
+      "COPY <<-ONE <<TWO /x/",
+      "\tFROM no",
+      "\tONE",
+      "FROM no",
+      "TWO",
+      "FROM build",
+      "FROM last",
+    ].join("\r\n"))).toEqual(["node:latest", "last:latest"]);
+  });
+
+  it("reads the escape and syntax directives", () => {
+    const { bases: found, syntax } = dockerfileImages("# syntax=docker/dockerfile:1\n# escape=`\nFROM node `\n AS a\nFROM a");
+    expect(found.map(familiarName)).toEqual(["node:latest"]);
+    expect(familiarName(syntax!)).toBe("docker/dockerfile:1");
+    expect(dockerfileImages("FROM a\n# syntax=late").syntax).toBeUndefined();
+  });
+});

@@ -829,6 +829,25 @@ form), must be inside the workspace; ShipIt refuses any other. For
 `/persist`, mount the `persist` volume. A named volume a service mounts must
 be declared in the top-level `volumes:` (`persist` and `persist/<sub>` need no
 declaration), and a mount may be a bind, a volume, or `tmpfs`.
+### Image names are the session's own
+
+Every session on this ShipIt shares one Docker image store, so ShipIt stores each image
+that a session builds under a private name (docs/352). Write the names as usual:
+
+- `image: myapp:dev` with `build:` gives this session its own `myapp:dev`. Other
+  services of the file that name it get that one, and so does a `FROM myapp:dev` in
+  another service's Dockerfile, which also builds it first. No other session can use,
+  replace or see it.
+- An image without `build:` comes from its registry, unless this session built one of that
+  name. An image that is only on the Docker host, and in no registry, is not used: the start
+  fails with *Downloading the image … failed*. The first use of an image after ShipIt
+  updated to this can download it once more.
+- `image:` takes a name, not an image id.
+- Folders of `RUN --mount=type=cache` belong to the session. The stored results of build
+  steps are still shared between sessions, so never print or write a secret in a build step.
+- The images go when ShipIt reclaims the checkout or the session is archived. The next start
+  builds them again; one that you built with `docker build` is gone.
+
 A build does not get the orchestrator's registry login: use a public base
 image, or publish the image and name it in `image:`. A build failure that
 shows a DNS or connection error is a network problem, not a missing login.

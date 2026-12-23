@@ -374,7 +374,8 @@ do:
   can name the image too (moby v28.5.2, `builder/builder-next/builder.go`), and
   it forwards the query rebuilt from what it read. It has no route for the
   other ways to name an image: load, tag, commit, and BuildKit's `/session` and
-  `/grpc`. A classic build can still pull a base image under a reserved name,
+  `/grpc`. Since docs/352-session-image-isolation every other name a session
+  builds or imports is private to it, so these names are the ones it cannot use at all. A classic build can still pull a base image under a reserved name,
   which moves the tag to what that name's own registry holds; the session does
   not choose that content. Compose hands both fields to Buildx Bake,
   which expands `${…}` and `%{…}` in them after ShipIt's check, so every

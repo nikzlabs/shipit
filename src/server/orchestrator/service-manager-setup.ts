@@ -10,6 +10,7 @@ import type { SecretStore } from "./secret-store.js";
 import type { CredentialStore } from "./credential-store.js";
 import type { LogSource, SessionInfo } from "../shared/types.js";
 import type { LogStore } from "./log-store.js";
+import type { SessionImages } from "./session-images.js";
 import { resolveShipitConfig, type ShipitConfig } from "../shared/shipit-config.js";
 import { resolveDepsHashInputs } from "../shared/deps-hash.js";
 import { evaluateContentKeyReport, type ContentKeyConfig } from "./install-content-key.js";
@@ -431,6 +432,7 @@ export type ServiceManagerBuildDeps = Pick<
   | "dockerSecretsConfig"
   | "serviceEnvDir"
   | "composeHelperConfig"
+  | "sessionImages"
   | "logStore"
 > & Partial<Pick<ServiceSetupDeps, "serviceManagers">>;
 
@@ -601,6 +603,7 @@ export function buildServiceManager(args: {
     ...(dockerSecretsConfig ? { dockerSecretsConfig } : {}),
     serviceEnvDir,
     confinedCompose: helper.confined,
+    ...(deps.sessionImages ? { sessionImages: deps.sessionImages } : {}),
     ...(logStore ? { logStore } : {}),
     networkJoinFn: containerManager
       ? (networkName: string, opts: { networkExpected: boolean }) =>
@@ -711,6 +714,7 @@ export interface ServiceSetupDeps {
   dockerSecretsConfig?: { internalDir: string; hostDir?: string; entrypointSourcePath: string };
   serviceEnvDir: string;
   composeHelperConfig?: ComposeHelperConfig;
+  sessionImages?: SessionImages;
   logStore?: LogStore;
   activatePluginRepos?: (
     sessionId: string,

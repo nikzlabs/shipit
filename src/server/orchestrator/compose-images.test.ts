@@ -1,0 +1,126 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { isolateSessionImages, type PublicImageUse } from "./compose-images.js";
+import { canonicalName, parseImageRef } from "./image-refs.js";
+import { FakeImageStore, testSessionImages } from "./image-test-helpers.js";
+import type { SessionImages } from "./session-images.js";
+
+type Services = Record<string, Record<string, any>>;
+
+describe("isolateSessionImages", () => {
+  let store: FakeImageStore;
+  let images: SessionImages;
+  let files: Record<string, string>;
+  const own = (name: string): string => images.privateName("s1", parseImageRef(name)!);
+
+  beforeEach(() => {
+    store = new FakeImageStore();
+    images = testSessionImages(store);
+    files = {};
+  });
+
+  function isolate(services: Services, plugins: Parameters<typeof isolateSessionImages>[1] = []): Promise<PublicImageUse[]> {
+    return isolateSessionImages(services, plugins, {
+      sessionId: "s1",
+      project: "shipit-s1",
+      images,
+      readFile: (file) => (file in files ? Promise.resolve(Buffer.from(files[file])) : Promise.reject(new Error("ENOENT"))),
+    });
+  }
+  const names = (uses: PublicImageUse[]): string[] => uses.map((use) => canonicalName(use.ref).replace("docker.io/library/", ""));
+
+  it("stores what the project builds under the session's own names, wherever the start uses it", async () => {
+    files["/w/Dockerfile"] = "FROM node:24-slim";
+    const services: Services = {
+      app: { image: "myapp:dev", build: { context: "/w", tags: ["node:24-slim", "ghcr.io/me/app:1"] } },
+      worker: { image: "docker.io/library/myapp:dev", pull_policy: "always" },
+      unnamed: { build: { context: "/w" } },
+      db: { image: "postgres:17", platform: "linux/amd64" },
+      cached: { image: "redis", pull_policy: "never" },
+    };
+    const uses = await isolate(services);
+    expect(services.app.image).toBe(own("myapp:dev"));
+    expect(services.app.build.tags).toEqual([own("node:24-slim"), own("ghcr.io/me/app:1")]);
+    expect(services.worker).toEqual({ image: own("myapp:dev"), pull_policy: "never" });
+    expect(services.unnamed.image).toBe(own("shipit-s1-unnamed"));
+    expect(services.db.image).toBe("postgres:17");
+    expect(uses.find((use) => use.ref.path === "library/postgres")).toMatchObject({ platform: "linux/amd64", whenAbsent: true });
+    expect(uses.find((use) => use.ref.path === "library/redis")).toMatchObject({ whenAbsent: false });
+  });
+
+  it("finds an image an earlier start or the agent built", async () => {
+    store.set(own("tool:1"), "x");
+    const services: Services = { tool: { image: "tool:1" } };
+    expect(await isolate(services)).toEqual([]);
+    expect(services.tool.image).toBe(own("tool:1"));
+  });
+
+  it("starts a build from the session's own image, and asks for the public ones", async () => {
+    store.set(own("hand-made:1"), "x");
+    files["/w/base.Dockerfile"] = "FROM alpine";
+    files["/w/Dockerfile"] = "# syntax=docker/dockerfile:1\nFROM base:dev\nCOPY --from=hand-made:1 / /\nCOPY --from=nginx / /\nCOPY --from=given / /";
+    const services: Services = {
+      base: { image: "base:dev", build: { context: "/w", dockerfile: "base.Dockerfile" } },
+      app: { build: { context: "/w", args: { A: "1" }, additional_contexts: { given: "/w/given", extra: "docker-image://hand-made:1", pub: "docker-image://busybox" } } },
+    };
+    const uses = await isolate(services);
+    expect(services.app.build.additional_contexts).toEqual({
+      given: "/w/given",
+      extra: `docker-image://${own("hand-made:1")}`,
+      pub: "docker-image://busybox",
+      "base:dev": "service:base",
+      "hand-made:1": `docker-image://${own("hand-made:1")}`,
+    });
+    expect(services.app.build.args).toEqual({ A: "1", BUILDKIT_CACHE_MOUNT_NS: images.token("s1") });
+    expect(services.base.build.args).toEqual({ BUILDKIT_CACHE_MOUNT_NS: images.token("s1") });
+    expect(names(uses).sort()).toEqual(["alpine:latest", "busybox:latest", "docker.io/docker/dockerfile:1", "nginx:latest"]);
+    expect(uses.every((use) => !use.whenAbsent)).toBe(true);
+  });
+
+  it("starts a service that builds under its base image's name from the public image", async () => {
+    store.set(own("node:24-slim"), "the last build");
+    files["/w/Dockerfile"] = "FROM node:24-slim";
+    const services: Services = { app: { image: "node:24-slim", build: { context: "/w" } } };
+    expect(names(await isolate(services))).toEqual(["node:24-slim"]);
+    expect(services.app.build.additional_contexts).toBeUndefined();
+  });
+
+  it("lets the builder ask the registry when it cannot read the Dockerfile", async () => {
+    const services: Services = { app: { build: { context: "https://github.com/a/b.git" } }, inline: { build: { context: "/w", dockerfile_inline: "FROM scratch" } } };
+    await isolate(services);
+    expect(services.app.build.pull).toBe(true);
+    expect(services.inline.build.pull).toBeUndefined();
+  });
+
+  it("maps a cache source like any other image", async () => {
+    store.set(own("cache:1"), "x");
+    const services: Services = { app: { image: "app:1", build: { context: "/w", dockerfile_inline: "FROM scratch", cache_from: ["app:1", "type=registry,ref=cache:1", "type=local,src=x", "ghcr.io/a/b:c"] } } };
+    expect(names(await isolate(services))).toEqual(["ghcr.io/a/b:c"]);
+    expect(services.app.build.cache_from).toEqual([own("app:1"), `type=registry,ref=${own("cache:1")}`, "type=local,src=x", "ghcr.io/a/b:c"]);
+  });
+
+  it("covers plugin services, and downloads only for one that starts", async () => {
+    const plugins = [
+      { name: "a", definition: { image: "app:1" } as Record<string, unknown>, started: false },
+      { name: "b", definition: { image: "b:1" } as Record<string, unknown>, started: true },
+      { name: "c", definition: { image: "c:1" } as Record<string, unknown>, started: false },
+    ];
+    const uses = await isolate({ app: { image: "app:1", build: { context: "/w", dockerfile_inline: "FROM scratch" } } }, plugins);
+    expect(plugins[0].definition).toEqual({ image: own("app:1"), pull_policy: "never" });
+    expect(names(uses)).toEqual(["b:1"]);
+  });
+
+  it("writes a hexadecimal name in full, which Docker would also read as an id", async () => {
+    const services: Services = { app: { image: "ab12" } };
+    await isolate(services);
+    expect(services.app.image).toBe("docker.io/library/ab12:latest");
+  });
+
+  it.each([
+    ["an image id", { image: `sha256:${"a".repeat(64)}`.replace("sha256:", "") }, /is not an image name/],
+    ["another session's name", { image: "shipit-images.invalid/x/y/web:1" }, /uses internally/],
+    ["a build that starts from one", { build: { context: "/w", dockerfile_inline: "FROM shipit-images.invalid/x/y/web:1" } }, /uses internally/],
+    ["a build named by digest", { image: `web@sha256:${"a".repeat(64)}`, build: { context: "/w" } }, /names a digest/],
+  ])("refuses %s", async (_what, svc, message) => {
+    await expect(isolate({ app: svc })).rejects.toThrow(message);
+  });
+});

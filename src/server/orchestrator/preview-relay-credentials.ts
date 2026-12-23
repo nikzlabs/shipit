@@ -20,7 +20,8 @@ export class PreviewRelayCredentials {
   }
 }
 
-function loadOrCreateKey(file: string): Buffer {
+/** A random key kept in `file`, made at the first call. */
+export function loadOrCreateKey(file: string): Buffer {
   const existing = readKey(file);
   if (existing) return existing;
   const key = crypto.randomBytes(KEY_BYTES);
