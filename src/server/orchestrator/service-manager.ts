@@ -238,6 +238,8 @@ export interface ServiceManagerOptions {
   composeQuery?: ComposeQuery;
   /** Opens a topology-change bracket and returns its closing callback. */
   onTopologyChange?: () => () => void;
+  /** See `ComposeCliOptions.releaseAgentAddress`. */
+  releaseAgentAddress?: (networkName: string) => () => void;
   /**
    * A periodic per-session poll, which production does not use: service state is driven by Docker
    * events and a host-wide backstop instead (docs/332). Default 0, meaning no timer.
@@ -467,6 +469,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
       ...(opts.composeRunner ? { composeRunner: opts.composeRunner } : {}),
       ...(opts.composeQuery ? { composeQuery: opts.composeQuery } : {}),
       ...(opts.onTopologyChange ? { onTopologyChange: opts.onTopologyChange } : {}),
+      ...(opts.releaseAgentAddress ? { releaseAgentAddress: opts.releaseAgentAddress } : {}),
       rejoinSessionNetwork: () => this.joinSessionNetwork(),
     });
     this.workspaceVolume = opts.workspaceVolume;
@@ -534,7 +537,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
               stackFilters,
             ),
             inspectContainer: inspectContainerViaApi(opts.docker),
-            repairNetwork: connectContainerViaApi(opts.docker),
+            repairNetwork: connectContainerViaApi(opts.docker, opts.onTopologyChange),
           }
         : {}),
       isGated: (name) => this.gatedServices.has(name),
@@ -2011,12 +2014,28 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     try {
       await start.writeOverride(namespaces?.holders);
       await this.upTracked(start, names, sink);
+    } catch (err) {
+      // It can have started some services, and no caller runs its pass after a failure.
+      if (start.stops === this._stops) {
+        await this.containAfterFailedUp();
+        // A stop during that owns the status, which the caller would set to "error".
+        if (start.stops !== this._stops) throw new StartOvertakenByStop();
+      }
+      throw err;
     } finally {
       await namespaces?.settle().catch((err: unknown) => {
         console.warn(`[compose:${this.sessionId}] could not remove unused network namespaces:`, (err as Error).message);
       });
       // A stop during this start kept the network, because these namespaces were still on it.
       if (namespaces && this._disposed) this.networkReleaseFn?.();
+    }
+  }
+
+  private async containAfterFailedUp(): Promise<void> {
+    try {
+      await this.containServicesFn?.([...this.services.keys()]);
+    } catch (err) {
+      console.warn(`[compose:${this.sessionId}] containment after a failed up:`, (err as Error).message);
     }
   }
 

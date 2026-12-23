@@ -20,7 +20,8 @@ import {
   containerAddresses,
   type DiscoveryDeps,
 } from "./container-discovery.js";
-import { netnsParentId, reapSessionEgressSidecars } from "./egress-orphan-reaper.js";
+import { AgentAddressReleases } from "./agent-address-release.js";
+import { reapSessionEgressSidecars } from "./egress-orphan-reaper.js";
 import {
   ensureNetnsHolders,
   pruneNetnsHolders,
@@ -67,7 +68,7 @@ import type { EgressContainment } from "./service-manager.js";
 import { extractNetworkGateways, extractNetworkSubnets } from "./egress-firewall.js";
 import {
   containComposeServices as applyComposeServiceEgress,
-  invalidateComposeServiceContainment,
+  detachStoppedServices,
   hasComposeResolverOnClientPorts,
 } from "./compose-service-egress.js";
 import { egressDnsEnabled, orchestratorCallbackHost, sessionInternalNames } from "./egress-dns-install.js";
@@ -220,8 +221,8 @@ export interface SessionContainer {
   appliedSshTargets?: string[];
   /** The policy this container's firewall was installed with; absent means none or unknown. */
   firewallPolicy?: EgressPolicy;
-  /** The agent's addresses other than `containerIp` (planning#506). */
-  otherAddresses?: string[];
+  /** The agent's addresses other than `containerIp`, each with its network's name (planning#506). */
+  otherAddresses?: Map<string, string>;
   joinedSessionNetworks?: Set<string>;
 }
 
@@ -330,12 +331,20 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
   /** The namespaces of starts whose `up` has not settled. */
   private composeNamespaceLeases = new Map<string, Set<ReadonlyMap<string, string>>>();
   private composeServiceNames = new Map<string, string[]>();
+  private readonly addressReleases = new AgentAddressReleases();
   private containerOriginSessions = new Map<string, string>();
   private containerOriginRefresh?: Promise<void>;
   private containerOriginRefreshedAt = 0;
+  /** `performance.now()` at the start of the last listing that succeeded. */
+  private containerOriginListedFrom = -Infinity;
   private containerOriginRefreshBackoffUntil = 0;
   private containerOriginRefreshFailed = false;
-  private sessionNetworkRanges = new Map<string, { subnet: string; gateway?: string }[]>();
+  /** By session, then by network name. `read` orders the inspections, which can end in any order. */
+  private sessionNetworkRanges = new Map<string, Map<string, {
+    read: number;
+    ranges: { subnet: string; gateway?: string }[];
+  }>>();
+  private sessionNetworkRangeReads = 0;
   private sessionNetworkRangeRefresh?: Promise<void>;
   private sessionNetworkRangeRefreshBackoffUntil = 0;
   private originIndexTimer?: NodeJS.Timeout;
@@ -398,6 +407,9 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
     this.resolveEgressConfig = opts.resolveEgressConfig;
     this.gpuAccess = opts.gpuAccess;
     if (opts.readOwnContainerId) this.readOwnContainerId = opts.readOwnContainerId;
+    // Starts and exits during the gap are lost; a listing shows both.
+    this.on("health_monitor_resumed", () => { void this.listAfterEventGap(); });
+    this.on("service_exited", (sessionId, { containerId }) => { void this.detachExitedService(sessionId, containerId); });
   }
 
   /** An unclaimed standby that asked for the GPU under the other switch value; a new session must not take it. */
@@ -671,13 +683,24 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
     const network = this.docker.getNetwork(`shipit-session-${sessionId}`);
     let info: Docker.NetworkInspectInfo;
     try { info = await network.inspect(); } catch { return; }
-    for (const containerId of Object.keys(info.Containers ?? {})) {
-      try { await network.disconnect({ Container: containerId, Force: true }); } catch { /* already detached */ }
+    const endRelease = this.releaseAgentAddress(sessionId, `shipit-session-${sessionId}`);
+    try {
+      for (const containerId of Object.keys(info.Containers ?? {})) {
+        try { await network.disconnect({ Container: containerId, Force: true }); } catch { /* already detached */ }
+      }
+      try { await network.remove(); } catch (error) {
+        const code = error && typeof error === "object" && "statusCode" in error ? Number(error.statusCode) : 0;
+        if (code !== 404) throw error;
+      }
+    } finally {
+      endRelease();
     }
-    try { await network.remove(); } catch (error) {
-      const code = error && typeof error === "object" && "statusCode" in error ? Number(error.statusCode) : 0;
-      if (code !== 404) throw error;
-    }
+  }
+
+  /** Call before the agent leaves this network, and the returned function after it. */
+  releaseAgentAddress(sessionId: string, networkName: string): () => void {
+    const sc = this.containers.get(sessionId);
+    return sc ? this.addressReleases.release(sc, networkName) : () => {};
   }
 
   async ensureSessionNetworkMode(sessionId: string, internal: boolean): Promise<void> {
@@ -693,23 +716,18 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
     if (!this.isNetworkIsolated(sessionId)) return;
     // Learn subnets before services can send requests to the API guard.
     await this.recordSessionNetworkRanges(sessionId);
-    const containers = await this.docker.listContainers({
-      all: true,
-      filters: { label: [`shipit-parent-session=${sessionId}`] },
-    });
-    const network = this.docker.getNetwork(`shipit-egress-${sessionId}`);
-    for (const entry of containers) {
-      const serviceName = entry.Labels?.["shipit-service-name"];
-      if (!serviceName || entry.State === "running" || entry.State === "paused") continue;
-      if (netnsParentId(entry.HostConfig?.NetworkMode)) continue;
-      invalidateComposeServiceContainment(sessionId, entry.Id);
-      try {
-        await network.disconnect({ Container: entry.Id, Force: true });
-      } catch (error) {
-        const code = error && typeof error === "object" && "statusCode" in error ? Number(error.statusCode) : 0;
-        const message = error instanceof Error ? error.message : String(error);
-        if (code !== 404 && !/not connected|no such network|not found/i.test(message)) throw error;
-      }
+    // Queued: another start can run one of these again, and its pass must come after this.
+    await this.queueComposeEgressRun(sessionId, () => detachStoppedServices(this.docker, sessionId));
+  }
+
+  /** So that an `up` already in progress cannot start the container again with a route and no firewall. */
+  private async detachExitedService(sessionId: string, containerId: string): Promise<void> {
+    if (!containerId || !this.isNetworkIsolated(sessionId)) return;
+    try {
+      // Queued: a pass that contains a new run of this container must come after this.
+      await this.queueComposeEgressRun(sessionId, () => detachStoppedServices(this.docker, sessionId, containerId));
+    } catch (err) {
+      console.warn(`[egress:${sessionId}] could not take the route from the ended service ${containerId.slice(0, 12)}:`, err);
     }
   }
 
@@ -742,6 +760,8 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
           labels: this.baseLabels(),
         });
         await this.containComposeServices(sessionId, serviceNames);
+        // A first start makes the networks above, and the services can call ShipIt from `up` on.
+        await this.recordSessionNetworkRanges(sessionId);
         leases.add(holders);
         const settled = new AbortController();
         const retire = (id: string) => this.queueNamespaceRun(sessionId, async () => {
@@ -829,9 +849,7 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
         "Compose egress containment is on but SESSION_EGRESS_SIDECAR_IMAGE is not set",
       );
     }
-    const prior = this.composeEgressRuns.get(sessionId) ?? Promise.resolve();
-    const run = (async () => {
-      try { await prior; } catch { /* a failed predecessor must not poison the queue */ }
+    await this.queueComposeEgressRun(sessionId, async () => {
       await applyComposeServiceEgress({
         docker: this.docker,
         sessionId,
@@ -847,6 +865,14 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
         orchestratorHost: orchestratorCallbackHost(),
         refresh,
       });
+    });
+  }
+
+  private async queueComposeEgressRun(sessionId: string, work: () => Promise<void>): Promise<void> {
+    const prior = this.composeEgressRuns.get(sessionId) ?? Promise.resolve();
+    const run = (async () => {
+      try { await prior; } catch { /* a failed predecessor must not poison the queue */ }
+      await work();
     })();
     this.composeEgressRuns.set(sessionId, run);
     try {
@@ -1036,6 +1062,7 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
       hostAddresses: () => this.hostAddresses(),
       orchestratorTcp: () => this.orchestratorTcp(),
       connectSessionNetwork: (sessionId: string, networkName: string) => this.connectToNetwork(sessionId, networkName),
+      releaseAgentAddresses: (sc) => this.addressReleases.release(sc),
       kernelRuntime: kernelRuntime(),
       seccompSecurityOpt: resolveSeccompSecurityOpt(),
       readonlyRootfs: readonlyRootfsEnabled(),
@@ -1054,6 +1081,7 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
       networkName: this.networkName,
       workerPort: this.workerPort,
       labelFilters: () => this.labelFilters(),
+      releaseAgentAddresses: (sc) => this.addressReleases.release(sc),
     };
   }
 
@@ -1065,6 +1093,7 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
       emitter: this,
       labelFilters: () => this.labelFilters(),
       onLabelledContainerStarted: () => this.noteContainerTopologyChanged(),
+      releaseAgentAddresses: (sc) => this.addressReleases.release(sc),
     };
   }
 
@@ -1104,17 +1133,23 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
     const sc = this.containers.get(sessionId);
     if (!sc?.id) throw new Error(`No container found for session ${sessionId}`);
 
-    const network = this.docker.getNetwork(networkName);
+    // The agent can send from the new address before it is recorded.
+    const endTopologyChange = this.beginContainerTopologyChange();
     try {
-      await network.connect({ Container: sc.id });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (!msg.includes("already exists")) throw err;
-    }
+      const network = this.docker.getNetwork(networkName);
+      try {
+        await network.connect({ Container: sc.id });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!msg.includes("already exists")) throw err;
+      }
 
-    // Firewall rebuilds flush OUTPUT; retain attachments so their rules can be restored.
-    (sc.joinedSessionNetworks ??= new Set()).add(networkName);
-    await this.recordAgentAddresses(sc);
+      // Firewall rebuilds flush OUTPUT; retain attachments so their rules can be restored.
+      (sc.joinedSessionNetworks ??= new Set()).add(networkName);
+      await this.recordAgentAddresses(sc);
+    } finally {
+      endTopologyChange();
+    }
 
     await this.allowEgressToSessionNetwork(sc.id, sessionId, networkName);
   }
@@ -1122,8 +1157,11 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
   // The guard must resolve the agent's second address as the agent (planning#506).
   private async recordAgentAddresses(sc: SessionContainer): Promise<void> {
     try {
-      const info = await this.docker.getContainer(sc.id).inspect();
-      sc.otherAddresses = containerAddresses(info.NetworkSettings?.Networks, sc.containerIp);
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const record = this.addressReleases.observe(sc);
+        const info = await this.docker.getContainer(sc.id).inspect();
+        if (record(info.NetworkSettings?.Networks)) return;
+      }
     } catch { /* the origin index refresh records them too */ }
   }
 
@@ -1147,10 +1185,13 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
       `[network:${sessionId}] agent container not attached to live network ${networkName} ` +
         "(likely a proxy/network recreate) — reconnecting",
     );
+    const endRelease = this.releaseAgentAddress(sessionId, networkName);
     try {
       await this.docker.getNetwork(networkName).disconnect({ Container: sc.id, Force: true });
     } catch {
       // No stale endpoint to clear.
+    } finally {
+      endRelease();
     }
     try {
       await this.connectToNetwork(sessionId, networkName);
@@ -1256,9 +1297,11 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
   /** replacementFollows keeps viewers from discarding previews during a rebuild. */
   async destroy(sessionId: string, opts: { replacementFollows?: boolean } = {}): Promise<void> {
     this.lastCreateErrors.delete(sessionId);
-    // Docker reuses subnets; remove ranges only when the session's networks are removed.
-    this.sessionNetworkRanges.delete(sessionId);
-    return this.serializeTeardown(sessionId, () => destroyContainer(this.lifecycleDeps(), sessionId, opts));
+    return this.serializeTeardown(sessionId, async () => {
+      await destroyContainer(this.lifecycleDeps(), sessionId, opts);
+      // Docker reuses subnets, so a range must not outlive its network.
+      await this.recordSessionNetworkRanges(sessionId);
+    });
   }
 
   async destroyAgentContainer(sessionId: string): Promise<void> {
@@ -1357,6 +1400,8 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
   async getSessionByAnyContainerIp(ip: string): Promise<{ sessionId: string; uncertain?: true } | undefined> {
     const agent = this.getSessionByContainerIp(ip);
     if (agent) return { sessionId: agent.sessionId };
+    const former = this.addressReleases.formerHolder(ip);
+    const inRangeOf = this.sessionOfNetworkRange(ip);
     const arrivedAt = Date.now();
     // Read before the loop starts a snapshot of its own.
     const joinsOlderRefresh = this.containerOriginRefresh !== undefined;
@@ -1364,9 +1409,9 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
 
     // A fresh miss is trustworthy only outside session subnets and topology changes.
     const known = this.containerOriginSessions.get(ip);
-    if (arrivedAt - this.containerOriginRefreshedAt <= ORIGIN_INDEX_FRESH_MS) {
+    if (!former && arrivedAt - this.containerOriginRefreshedAt <= ORIGIN_INDEX_FRESH_MS) {
       if (known && !this.containerOriginRefreshFailed) return { sessionId: known };
-      if (!known && !this.isLikelySessionContainerIp(ip)) return undefined;
+      if (!known && !inRangeOf) return undefined;
     }
 
     const deadline = arrivedAt + ORIGIN_LOOKUP_DEADLINE_MS;
@@ -1376,9 +1421,18 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
       timedOut = !(await this.awaitOriginIndexRefresh(deadline));
     }
     const listed = this.containerOriginSessions.get(ip);
-    if (!timedOut && !this.containerOriginRefreshFailed) return listed ? { sessionId: listed } : undefined;
-    const last = listed ?? known;
+    const confirmed = !timedOut && !this.containerOriginRefreshFailed;
+    // The former agent can have sent this before the address went to the one listed now.
+    const ambiguous = former?.leaving && listed !== former.sessionId;
+    if (confirmed && listed && !ambiguous) return { sessionId: listed };
+    // A container can end after it sent the request, and its network can go too: it is still not the browser.
+    const last = (confirmed ? undefined : listed ?? known)
+      ?? (former?.recent ? former.sessionId : this.addressReleases.formerHolder(ip)?.sessionId)
+      ?? inRangeOf ?? this.sessionOfNetworkRange(ip);
+    // The range can be left from a network that is gone, and refuse the browser: check it for the next request.
+    if (confirmed && inRangeOf) void this.recordSessionNetworkRanges(inRangeOf);
     if (last) return { sessionId: last, uncertain: true };
+    if (confirmed) return undefined;
     // The API guard uses known session ranges when this lookup fails.
     void this.refreshSessionNetworkRanges();
     throw new Error("container-origin index is unavailable");
@@ -1404,6 +1458,9 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
     if (!this.containerOriginRefresh) {
       const generation = this.containerTopologyGeneration;
       const bracketedAtStart = this.containerTopologyMutations > 0;
+      const beganAt = performance.now();
+      const observed = new Map([...this.containers.values()].map((sc) =>
+        [sc, { id: sc.id, record: this.addressReleases.observe(sc) }]));
       this.containerOriginRefresh = (async () => {
         try {
           const [entries, agents] = await Promise.race([
@@ -1420,18 +1477,24 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
           for (const entry of entries) {
             const sessionId = entry.Labels?.["shipit-parent-session"];
             if (!sessionId) continue;
-            for (const addr of containerAddresses(entry.NetworkSettings?.Networks)) next.set(addr, sessionId);
+            for (const addr of containerAddresses(entry.NetworkSettings?.Networks).keys()) next.set(addr, sessionId);
           }
           // An agent address not yet recorded as the agent is still a session container, never the user.
           for (const entry of agents) {
-            const sessionId = entry.Labels?.[CONTAINER_SESSION_ID_LABEL];
+            // A repository can put an agent's label on its own service, which has the parent label too.
+            const sessionId = entry.Labels?.["shipit-parent-session"] ?? entry.Labels?.[CONTAINER_SESSION_ID_LABEL];
             if (!sessionId) continue;
-            const addresses = containerAddresses(entry.NetworkSettings?.Networks);
-            for (const addr of addresses) if (!next.has(addr)) next.set(addr, sessionId);
+            const networks = entry.NetworkSettings?.Networks;
+            for (const addr of containerAddresses(networks).keys()) if (!next.has(addr)) next.set(addr, sessionId);
             const sc = this.containers.get(sessionId);
-            if (sc?.id === entry.Id) sc.otherAddresses = addresses.filter((a) => a !== sc.containerIp);
+            if (sc?.id === entry.Id) observed.get(sc)?.record(networks);
           }
+          // Docker lists every running container: one that it omits ended, and ShipIt missed the event.
+          const running = new Set(agents.map((entry) => entry.Id));
+          for (const { id, record } of observed.values()) if (id && !running.has(id)) record(null);
           this.containerOriginSessions = next;
+          this.addressReleases.forgetBefore(beganAt);
+          this.containerOriginListedFrom = beganAt;
           // Keep known addresses, but withhold cached absence if topology changed during the query.
           const authoritative = !bracketedAtStart
             && this.containerTopologyMutations === 0
@@ -1504,7 +1567,7 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
     this.sessionNetworkRangeRefresh ??= (async () => {
         try {
           await Promise.race([
-            Promise.all([...this.containers.keys()].map(
+            Promise.all([...new Set([...this.containers.keys(), ...this.sessionNetworkRanges.keys()])].map(
               async (sessionId) => this.recordSessionNetworkRanges(sessionId),
             )),
             new Promise<never>((_, reject) => {
@@ -1524,33 +1587,42 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
   }
 
   private async recordSessionNetworkRanges(sessionId: string): Promise<void> {
-    // Docker methods can throw before returning promises, so allSettled still needs a catch.
-    let ranges: { subnet: string; gateway?: string }[] = [];
-    try {
-      // Docker-access bridges use the short ID; Compose and egress networks use the full ID.
-      const inspected = await Promise.allSettled([
-        this.docker.getNetwork(`shipit-session-${sessionId}`).inspect(),
-        this.docker.getNetwork(`shipit-egress-${sessionId}`).inspect(),
-        this.docker.getNetwork(`shipit-session-${sessionId.slice(0, 12)}`).inspect(),
-      ]);
-      ranges = inspected.flatMap((result) => result.status === "fulfilled"
-        ? (result.value.IPAM?.Config ?? [])
+    const read = ++this.sessionNetworkRangeReads;
+    // Docker-access bridges use the short ID; Compose and egress networks use the full ID.
+    await Promise.all([
+      `shipit-session-${sessionId}`, `shipit-egress-${sessionId}`, `shipit-session-${sessionId.slice(0, 12)}`,
+    ].map(async (name) => {
+      const newerKnown = () => (this.sessionNetworkRanges.get(sessionId)?.get(name)?.read ?? 0) > read;
+      try {
+        const info = await this.docker.getNetwork(name).inspect();
+        if (newerKnown()) return;
+        const ranges = (info.IPAM?.Config ?? [])
           .filter((entry): entry is { Subnet: string; Gateway?: string } => Boolean(entry.Subnet))
-          .map((entry) => ({ subnet: entry.Subnet, ...(entry.Gateway ? { gateway: entry.Gateway } : {}) }))
-        : []);
-    } catch { /* containment later verifies the network and fails closed */ }
-    // Preserve known ranges through Docker outages so the guard still rejects container origins.
-    if (ranges.length > 0) this.sessionNetworkRanges.set(sessionId, ranges);
+          .map((entry) => ({ subnet: entry.Subnet, ...(entry.Gateway ? { gateway: entry.Gateway } : {}) }));
+        const known = this.sessionNetworkRanges.get(sessionId) ?? new Map<string, { read: number; ranges: typeof ranges }>();
+        this.sessionNetworkRanges.set(sessionId, known.set(name, { read, ranges }));
+      } catch (error) {
+        // Through a Docker outage the guard must still know the range.
+        if ((error as { statusCode?: number } | undefined)?.statusCode !== 404 || newerKnown()) return;
+        const known = this.sessionNetworkRanges.get(sessionId);
+        known?.delete(name);
+        if (known?.size === 0) this.sessionNetworkRanges.delete(sessionId);
+      }
+    }));
   }
 
   isLikelySessionContainerIp(ip: string): boolean {
-    for (const ranges of this.sessionNetworkRanges.values()) {
-      for (const range of ranges) {
+    return this.sessionOfNetworkRange(ip) !== undefined;
+  }
+
+  private sessionOfNetworkRange(ip: string): string | undefined {
+    for (const [sessionId, networks] of this.sessionNetworkRanges) {
+      for (const range of [...networks.values()].flatMap(({ ranges }) => ranges)) {
         if (range.gateway === ip) continue;
-        if (ipInSubnet(ip, range.subnet)) return true;
+        if (ipInSubnet(ip, range.subnet)) return sessionId;
       }
     }
-    return false;
+    return undefined;
   }
 
   async createStandby(config: ContainerConfig, opts?: CreateContainerOpts): Promise<SessionContainer> {
@@ -1624,6 +1696,7 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
       );
       return false;
     }
+    this.addressReleases.release(sc)();
     // Reap before forgetting the entry; later teardown cannot find these sidecars.
     await reapSessionEgressSidecars(this.docker, sessionId, sc.id);
     // A replacement can be created while that await runs, so the check above is
@@ -1636,7 +1709,21 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
   }
 
   async startHealthMonitor(): Promise<void> {
-    return startHealthMonitor(this.healthDeps(), this.healthMonitorState);
+    await startHealthMonitor(this.healthDeps(), this.healthMonitorState);
+    // An adopted agent can have ended before the event stream was open.
+    void this.listAfterEventGap();
+  }
+
+  /** Until one listing that began after the gap succeeds: an agent that ended in it has no other sign. */
+  private async listAfterEventGap(): Promise<void> {
+    const gapEndedAt = performance.now();
+    this.noteContainerTopologyChanged();
+    while (!this._disposed && this.containerOriginListedFrom < gapEndedAt) {
+      await this.refreshContainerOriginIndex();
+      if (this.containerOriginRefreshFailed) {
+        await new Promise<void>((resolve) => { setTimeout(resolve, 1_000).unref(); });
+      }
+    }
   }
 
   stopHealthMonitor(): void {

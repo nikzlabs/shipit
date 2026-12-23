@@ -175,7 +175,7 @@ own "did I join a snapshot that predates me?" test is a flag read before the loo
 
 The ordering is the point. `docker compose up` and `POST /containers/{id}/start` both
 return with the container **already running**, so anything announced afterwards has
-already lost the race to that container's own entrypoint. Three callers open brackets:
+already lost the race to that container's own entrypoint. These callers open brackets:
 
 - **`ComposeCli`** — around `up` / `upService`, **retry included**. The bracket sits on
   `upWithConflictRecovery` rather than on the single `run` beneath it because the first
@@ -205,6 +205,8 @@ already lost the race to that container's own entrypoint. Three callers open bra
 - **`containComposeServices`** — it attaches an already-running service to
   `shipit-egress-<id>`, giving that service a second address and making it the preferred
   route. It runs *after* the Compose command's own bracket has closed, so it needs its own.
+- **`connectToNetwork` and the service poller's repair** — each gives a container that already runs
+  (the agent, or a service that lost its network) an address that nothing has recorded yet.
 
 `SessionContainerManager.create` is deliberately **not** bracketed. A create runs for
 seconds to minutes and a bracket suspends the fast path for its whole duration, so it would
@@ -214,9 +216,10 @@ network namespace, so they add no address of their own.
 
 A miss returned by the **Docker path** (rather than by a warm snapshot) is absence even
 mid-bracket, and that is a different claim from the fast path's: the snapshot answering it
-began *after* the request arrived, and a container has to be running to have sent the
-packet that produced the request. The bracket's job is to force that path, not to poison
-its result.
+began *after* the request arrived. The bracket's job is to force that path, not to poison
+its result. It has one exception: a container can send a request and end before that snapshot.
+So a miss inside a session's network range, or at an address an agent gave up (section 3), is
+`uncertain`, never absence.
 
 ### 2. A miss inside a session subnet is not absence
 
@@ -238,6 +241,41 @@ is what finally gives the guard's `catch` branch something to be closed on; befo
 ranges were refreshed only by the failure they were supposed to answer, so in production
 they were almost always empty.
 
+A range must not outlive its network, because Docker reuses subnets and the browser can arrive
+through a later network with the same one. So a range goes when Docker answers "not found" for its
+network: at the end of a session's teardown, and on each background refresh. Any other failure
+keeps it. A caller that is refused only for its range makes ShipIt read that session's ranges again, so
+a range that outlives its network for a moment refuses the browser once, not until the next refresh. The first start of a session makes its networks itself, so `ensureServiceNamespaces` reads
+the ranges again before `up`.
+
+### 3. An agent loses an address before Docker takes it
+
+An agent's address gives its own-session API routes and, with Docker access, the Docker proxy, and
+`getSessionByContainerIp` answers from memory. Docker can give an address to another session's
+container as soon as the first one has left it. So the agent must lose the address first.
+`AgentAddressReleases` (`agent-address-release.ts`) is the one place that takes it away. A release
+starts before the Docker call and ends after it:
+
+- **At the start** the address leaves the container's record. Teardown, a failed create and the exit
+  of an agent release all its addresses. Removing or leaving a network releases only the address on
+  that network, because an agent with Docker access has another one on the short-id network and must
+  keep its API routes there. `otherAddresses` therefore holds each address with its network's name.
+- **A late answer cannot put it back.** A listing or an inspection of the agent is recorded only when
+  no release is open, and no release or newer answer has been recorded since it was asked for. This
+  count is per agent: the general topology generation would also drop answers during unrelated
+  Compose starts. An address that an accepted answer no longer shows counts as given up, too.
+- **After it**, a lookup of that address never uses the cached index. A new listing names its present
+  holder, or the caller is `uncertain`. A request that arrives during the release is `uncertain` also
+  when the listing names another session, because the leaving agent can have sent it. All this ends
+  when a listing that began 30 s or more after the release has completed. Until then a container that is not ShipIt's, and gets this address on the
+  orchestrator network, is refused too, for example a reverse proxy that starts there at that moment.
+
+An agent's requests from its own address do not wait for Docker. The gap that stays: when an agent
+container ends by itself, its address is free before ShipIt knows it, and counts as that agent's until
+then. Docker's event normally tells ShipIt at once. When the event is lost, the next listing does,
+because it omits the container; whenever the event stream opens, ShipIt lists until one listing that
+began after it succeeds.
+
 ### The backstop, and what is honestly not covered
 
 The Docker event stream (`container-health.ts`) reports a **labelled container start** —
@@ -252,7 +290,7 @@ records, so `JSON.parse(chunk)` threw and swallowed the whole batch — crash ev
 The handler now splits on newlines.)
 
 One thing this does **not** cover, stated so it is not mistaken for covered. A hung
-`docker compose` leaks its bracket for as long as it hangs. That costs latency, and while Docker
+`docker compose`, network connect or agent inspection leaks its bracket for as long as it hangs. That costs latency, and while Docker
 takes longer than the lookup's deadline, a session's own service is refused its preview — the bracket has no deadline on purpose, because an auto-close would reopen exactly
 the window it exists to close.
 
@@ -270,7 +308,9 @@ subnet ranges recognise, which is exactly why keeping those ranges warm matters.
 have given it to another session's container since. The lookup then marks its answer `uncertain`
 instead of throwing, because a throw would let an address outside the known ranges count as the
 browser. The guard refuses such a caller every preview, its own included, and the API. The egress
-decision query stays open to it, because the sidecar's token proves the session by itself.
+decision query stays open to it, because the sidecar's token proves the session by itself. The token
+must be for the session of that last listing, so a sidecar on an address that has changed session is
+refused until Docker answers.
 
 ## Keeping the boundary from eroding (durability)
 

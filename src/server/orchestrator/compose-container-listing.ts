@@ -100,10 +100,17 @@ export function inspectContainerViaApi(
   };
 }
 
+/** `onTopologyChange`: the container runs, so it can call ShipIt from its new address at once. */
 export function connectContainerViaApi(
   docker: Docker,
+  onTopologyChange?: () => () => void,
 ): (networkName: string, ref: string) => Promise<void> {
   return async (networkName, ref) => {
-    await docker.getNetwork(networkName).connect({ Container: ref });
+    const endTopologyChange = onTopologyChange?.();
+    try {
+      await docker.getNetwork(networkName).connect({ Container: ref });
+    } finally {
+      endTopologyChange?.();
+    }
   };
 }

@@ -39,6 +39,8 @@ export interface ComposeCliOptions {
    * Owned here rather than by each caller: `refreshSecrets` reaches `up` without ever joining.
    */
   rejoinSessionNetwork?: () => Promise<void>;
+  /** Called before the agent is taken off the network; the returned function ends it. */
+  releaseAgentAddress?: (networkName: string) => () => void;
   /** `<sessionDir>/state/compose`; defaults from `workspaceDir`. */
   composeStateDir?: string;
 }
@@ -437,23 +439,27 @@ export class ComposeCli {
     // the removal, and covering that here is far less machinery than serialising with the poller.
     let severed = false;
     for (let pass = 0; pass < 2; pass++) {
-      let disconnected = 0;
-      for (const endpoint of [`agent-${this.sessionId.slice(0, 12)}`, os.hostname()]) {
-        try {
-          await this.query(["network", "disconnect", "-f", network, endpoint], this.workspaceDir);
-          disconnected++;
-          severed = true;
-        } catch {
-          // Not attached, or already gone.
-        }
-      }
-      // Nothing of ours holds it, so the retry would fail identically.
-      if (disconnected === 0) break;
+      // Per pass: the heal records the agent's address again when it re-attaches it.
+      const endRelease = this.opts.releaseAgentAddress?.(network);
       try {
+        let disconnected = 0;
+        for (const endpoint of [`agent-${this.sessionId.slice(0, 12)}`, os.hostname()]) {
+          try {
+            await this.query(["network", "disconnect", "-f", network, endpoint], this.workspaceDir);
+            disconnected++;
+            severed = true;
+          } catch {
+            // Not attached, or already gone.
+          }
+        }
+        // Nothing of ours holds it, so the retry would fail identically.
+        if (disconnected === 0) break;
         await this.query(["network", "rm", network], this.workspaceDir);
         return true;
       } catch {
         // Either a re-attach raced us, or an endpoint we do not own still holds it.
+      } finally {
+        endRelease?.();
       }
     }
     // Put back what we took before the caller reports the original failure — the alternative

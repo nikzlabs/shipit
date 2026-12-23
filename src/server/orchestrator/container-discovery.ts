@@ -25,6 +25,8 @@ export interface DiscoveryDeps {
   networkName: string;
   workerPort: number;
   labelFilters: () => string[];
+  /** `AgentAddressReleases.release`: call before the container gives its addresses up. */
+  releaseAgentAddresses?: (sc: SessionContainer) => () => void;
 }
 
 /**
@@ -278,6 +280,8 @@ export async function reapStandbyContainers(
       if (ci.Labels?.[CONTAINER_STANDBY_LABEL] !== "true") continue;
       const sessionId = ci.Labels?.[CONTAINER_SESSION_ID_LABEL];
       if (sessionId && activeSessionIds.has(sessionId)) continue;
+      const sc = sessionId ? deps.containers.get(sessionId) : undefined;
+      const endRelease = sc && deps.releaseAgentAddresses?.(sc);
       try {
         const container = deps.docker.getContainer(ci.Id);
         if (ci.State === "running") await container.stop({ t: 5 });
@@ -286,6 +290,7 @@ export async function reapStandbyContainers(
       } catch {
         // Continue clearing local tracking if Docker teardown fails.
       }
+      endRelease?.();
       if (sessionId) {
         deps.containers.delete(sessionId);
         deps.standbySessionIds.delete(sessionId);
@@ -393,27 +398,27 @@ export function getSessionByContainerIp(
   ip: string,
 ): SessionContainer | undefined {
   for (const sc of containers.values()) {
-    if (sc.containerIp === ip || sc.otherAddresses?.includes(ip)) return sc;
+    if (sc.containerIp === ip || sc.otherAddresses?.has(ip)) return sc;
   }
   return undefined;
 }
 
 /**
- * Every address a container holds, IPv4 and IPv6, except `primary`. An agent's
+ * Every address a container holds, IPv4 and IPv6, except `primary`, with its network's name. An agent's
  * second address must resolve as that agent, or the guard reads it as the user
  * (planning#506, docs/319 req 1).
  */
 export function containerAddresses(
   networks: Record<string, { IPAddress?: string; GlobalIPv6Address?: string }> | undefined,
   primary?: string,
-): string[] {
-  const out = new Set<string>();
-  for (const network of Object.values(networks ?? {})) {
+): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const [name, network] of Object.entries(networks ?? {})) {
     for (const addr of [network.IPAddress, network.GlobalIPv6Address]) {
-      if (addr && addr !== primary) out.add(addr);
+      if (addr && addr !== primary) out.set(addr, name);
     }
   }
-  return [...out];
+  return out;
 }
 
 /** An adopted agent's session networks, so a firewall reinstall reopens them. */
