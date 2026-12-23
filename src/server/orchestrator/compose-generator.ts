@@ -304,8 +304,8 @@ export function parseComposeContent(content: string | Buffer, opts: ComposeParse
   validateTopLevelFilePaths("Secret", doc.secrets);
   validateTopLevelFilePaths("Config", doc.configs);
 
-  const services = doc.services as Record<string, Record<string, unknown>> | undefined;
-  if (!services || typeof services !== "object") {
+  const { services } = doc;
+  if (!isMapping(services)) {
     throw new ComposeValidationError("Compose file must have a `services` section", "malformed");
   }
 
@@ -313,7 +313,10 @@ export function parseComposeContent(content: string | Buffer, opts: ComposeParse
   const result: ComposeService[] = [];
 
   for (const [name, svc] of Object.entries(services)) {
-    if (typeof svc !== "object" || svc === null) continue;
+    // Not skipped: a reconcile removes the container of a service that is missing here.
+    if (!isMapping(svc)) {
+      throw new ComposeValidationError(`Service \`${name}\`: its definition is not a mapping.`, "malformed");
+    }
 
     if (containEgress && svc.extends !== undefined) {
       throw new ComposeValidationError(`Service \`${name}\`: \`extends\` is not supported for contained services.`);

@@ -5067,7 +5067,7 @@ describe("ServiceManager service-lifecycle resilience (docs/121)", () => {
     expect(mgr.getService("web")?.status).toBe("stopped");
   });
 
-  it("waits out every overlapping up, not just the last one", async () => {
+  it("stops again after every overlapping up, whichever ends last", async () => {
     const dir = setup();
     writeCompose(dir, MANUAL_COMPOSE);
     const events: string[] = [];
@@ -5088,13 +5088,14 @@ describe("ServiceManager service-lifecycle resilience (docs/121)", () => {
 
     await mgr.stopService("web");
 
+    // The first `up` still hangs: the second one's container must not wait for it.
     releases[1]();
     await secondUp;
+    await vi.waitFor(() => expect(events).toEqual(["stop", "up1-done", "stop"]));
     releases[0]();
     await firstUp;
 
-    await vi.waitFor(() => expect(events.filter(e => e === "stop")).toHaveLength(2));
-    expect(events).toEqual(["stop", "up1-done", "up0-done", "stop"]);
+    await vi.waitFor(() => expect(events).toEqual(["stop", "up1-done", "stop", "up0-done", "stop"]));
     expect(mgr.getService("web")?.status).toBe("stopped");
   });
 
@@ -5141,6 +5142,24 @@ describe("ServiceManager service-lifecycle resilience (docs/121)", () => {
     const upsBefore = upCalls.length;
 
     mgr.setInstallRunning(false);
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(upCalls.length).toBe(upsBefore);
+    expect(mgr.getService("web")?.status).toBe("stopped");
+  });
+
+  it("leaves a service the user stopped out of a re-install", async () => {
+    const dir = setup();
+    writeCompose(dir, "services:\n  web:\n    image: node:20\n    ports: ['5173:5173']\n");
+    const { mgr, upCalls } = makeManager(dir);
+
+    await mgr.start();
+    await mgr.stopService("web");
+    const upsBefore = upCalls.length;
+
+    mgr.setInstallRunning(true);
+    expect(mgr.getService("web")?.status).toBe("stopped");
+    mgr.setInstallRunning(false, { failed: true });
     await new Promise((r) => setTimeout(r, 10));
 
     expect(upCalls.length).toBe(upsBefore);
@@ -5206,6 +5225,242 @@ describe("ServiceManager service-lifecycle resilience (docs/121)", () => {
     await vi.advanceTimersByTimeAsync(30_000);
     expect(upCalls.length).toBe(upsAtStop);
     expect(mgr.getService("web")?.status).toBe("stopped");
+  });
+
+  it("keeps a stopped manual service stopped after its Compose file changes", async () => {
+    const dir = setup();
+    writeCompose(dir, MANUAL_COMPOSE);
+    const { mgr, poll, setPsResponse } = makeManager(dir);
+
+    await mgr.start();
+    setPsResponse(runningPs);
+    await mgr.startService("web");
+    await mgr.stopService("web");
+    setPsResponse(exitedPs(143));
+
+    await mgr.reconcile();
+    expect(mgr.getService("web")).toMatchObject({ status: "stopped" });
+    expect(mgr.getService("web")?.error).toBeUndefined();
+
+    await poll();
+    expect(mgr.getService("web")?.status).toBe("stopped");
+  });
+
+  it("does not start an automatic service the user stopped when the Compose file changes, until it is started", async () => {
+    const dir = setup();
+    const compose = "services:\n  web:\n    image: node:20\n    ports: ['5173:5173']\n    x-shipit-depends-on-install: false\n";
+    writeCompose(dir, compose);
+    const { mgr, upCalls, setPsResponse } = makeManager(dir);
+
+    await mgr.start();
+    await mgr.stopService("web");
+    setPsResponse(exitedPs(143));
+    const upsAtStop = upCalls.length;
+
+    await mgr.reconcile();
+    expect(upCalls.length).toBe(upsAtStop);
+    expect(mgr.getService("web")?.status).toBe("stopped");
+
+    setPsResponse(runningPs);
+    await mgr.startService("web");
+    expect(mgr.getService("web")?.status).toBe("running");
+    await mgr.reconcile();
+    expect(upCalls.length).toBe(upsAtStop + 2);
+    expect(mgr.getService("web")?.status).toBe("running");
+  });
+
+  it("forgets the stop of a service that left the Compose file", async () => {
+    const dir = setup();
+    const auto = (name: string): string =>
+      `services:\n  ${name}:\n    image: node:20\n    ports: ['5173:5173']\n    x-shipit-depends-on-install: false\n`;
+    writeCompose(dir, auto("web"));
+    const { mgr, upCalls } = makeManager(dir);
+
+    await mgr.start();
+    await mgr.stopService("web");
+    writeCompose(dir, auto("other"));
+    await mgr.reconcile();
+    const ups = upCalls.length;
+    writeCompose(dir, auto("web"));
+    await mgr.reconcile();
+
+    expect(upCalls.length).toBe(ups + 1);
+  });
+
+  const WEB_AND_DEPENDENT = [
+    "services:", "  web:", "    image: node:20", "    x-shipit-preview: manual",
+    "  api:", "    image: node:20", "    x-shipit-preview: manual", "    depends_on: [web]", "",
+  ].join("\n");
+
+  it("treats a stopped service as started once another start brings it up as a dependency", async () => {
+    const dir = setup();
+    writeCompose(dir, WEB_AND_DEPENDENT);
+    const { mgr, poll, setPsResponse } = makeManager(dir);
+
+    await mgr.start();
+    await mgr.stopService("web");
+    setPsResponse(runningPs);
+    await mgr.startService("api");
+    expect(mgr.getService("web")?.status).toBe("running");
+
+    setPsResponse(exitedPs(1));
+    await poll();
+    expect(mgr.getService("web")).toMatchObject({ status: "error" });
+  });
+
+  it("keeps the stop of a dependency when the start that needs it fails", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const dir = setup();
+    writeCompose(dir, WEB_AND_DEPENDENT);
+    const { mgr, poll, setPsResponse } = makeManager(dir, { up: () => Promise.reject(new Error("pull failed")) });
+
+    await mgr.start();
+    await mgr.stopService("web");
+    setPsResponse(exitedPs(143));
+    await expect(mgr.startService("api")).rejects.toThrow("pull failed");
+
+    await poll();
+    expect(mgr.getService("web")?.status).toBe("stopped");
+  });
+
+  it.each([
+    ["resolves", false],
+    ["runs its up", true],
+  ])("stops a dependency again that was stopped while the start that needs it %s", async (_when, duringUp) => {
+    const dir = setup();
+    writeCompose(dir, WEB_AND_DEPENDENT);
+    let finishUp: (() => void) | undefined;
+    const { mgr, stopCalls } = makeManager(dir, {
+      up: () => new Promise<void>((resolve) => { finishUp = resolve; }),
+    });
+
+    await mgr.start();
+    const starting = mgr.startService("api");
+    if (duringUp) await vi.waitFor(() => expect(finishUp).toBeDefined());
+    await mgr.stopService("web");
+    await vi.waitFor(() => expect(finishUp).toBeDefined());
+    const stopsBefore = stopCalls.length;
+    finishUp?.();
+    await starting;
+
+    await vi.waitFor(() => expect(stopCalls.slice(stopsBefore)).toEqual(["web"]));
+    expect(mgr.getService("web")?.status).toBe("stopped");
+  });
+
+  it("follows a start from before a Compose file change when its dependency is stopped", async () => {
+    const dir = setup();
+    writeCompose(dir, WEB_AND_DEPENDENT);
+    let finishUp: (() => void) | undefined;
+    const { mgr, stopCalls } = makeManager(dir, {
+      up: () => new Promise<void>((resolve) => { finishUp = resolve; }),
+    });
+
+    await mgr.start();
+    const starting = mgr.startService("api");
+    await vi.waitFor(() => expect(finishUp).toBeDefined());
+    await mgr.reconcile();
+    await mgr.stopService("web");
+    const stopsBefore = stopCalls.length;
+    finishUp?.();
+    await starting;
+
+    await vi.waitFor(() => expect(stopCalls.slice(stopsBefore)).toEqual(["web"]));
+    expect(mgr.getService("web")?.status).toBe("stopped");
+  });
+
+  it.each([
+    ["a service entry", "services:\n  web: node:20\n", "not a mapping"],
+    ["the services section", "services:\n  - web:\n      image: node:20\n", "must have a `services` section"],
+  ])("removes nothing when an edit leaves %s that is not a mapping", async (_what, content, message) => {
+    const dir = setup();
+    writeCompose(dir, MANUAL_COMPOSE);
+    const { mgr } = makeManager(dir);
+    await mgr.start();
+
+    const { compose } = mgr as unknown as { compose: { removeOrphanContainers(keep: ReadonlySet<string>): Promise<string[]> } };
+    const removeOrphans = vi.spyOn(compose, "removeOrphanContainers");
+    writeCompose(dir, content);
+
+    await expect(mgr.reconcile()).rejects.toThrow(message);
+    expect(removeOrphans).not.toHaveBeenCalled();
+    expect(mgr.projectComposeFailure?.kind).toBe("malformed");
+  });
+
+  it("removes a service that left the Compose file when nothing else has to start", async () => {
+    const dir = setup();
+    const web = "  web:\n    image: node:20\n    ports: ['5173:5173']\n    x-shipit-depends-on-install: false\n";
+    writeCompose(dir, `services:\n${web}  api:\n    image: node:20\n    ports: ['3000:3000']\n    x-shipit-depends-on-install: false\n`);
+    const { mgr } = makeManager(dir);
+    await mgr.start();
+    await mgr.stopService("web");
+
+    const { compose } = mgr as unknown as { compose: { removeOrphanContainers(keep: ReadonlySet<string>): Promise<string[]> } };
+    const removeOrphans = vi.spyOn(compose, "removeOrphanContainers");
+    writeCompose(dir, `services:\n${web}`);
+    await mgr.reconcile();
+
+    expect(removeOrphans).toHaveBeenCalledWith(new Set(["web"]));
+  });
+
+  it("starts a stopped service with the install gate once the user starts it during a re-install", async () => {
+    const dir = setup();
+    writeCompose(dir, "services:\n  web:\n    image: node:20\n    ports: ['5173:5173']\n");
+    const { mgr, upCalls } = makeManager(dir);
+
+    await mgr.start();
+    await mgr.stopService("web");
+    mgr.setInstallRunning(true);
+    await mgr.startService("web");
+    const ups = upCalls.length;
+    mgr.setInstallRunning(false);
+
+    await vi.waitFor(() => expect(upCalls.length).toBe(ups + 1));
+  });
+
+  it("does not turn a service stopped at the install gate into an error when the install fails", async () => {
+    const dir = setup();
+    writeCompose(dir, "services:\n  web:\n    image: node:20\n    ports: ['5173:5173']\n");
+    const { mgr } = makeManager(dir);
+
+    mgr.setInstallRunning(true);
+    await mgr.start();
+    await mgr.stopService("web");
+    mgr.setInstallRunning(false, { failed: true });
+
+    expect(mgr.getService("web")?.status).toBe("stopped");
+    await mgr.reconcile();
+    expect(mgr.getService("web")?.status).toBe("stopped");
+  });
+
+  it("forgets every stop when the project has no Compose file any more", async () => {
+    const dir = setup();
+    writeCompose(dir, "services:\n  web:\n    image: node:20\n    ports: ['5173:5173']\n    x-shipit-depends-on-install: false\n");
+    const { mgr, upCalls } = makeManager(dir);
+    const config = { file: "docker-compose.yml", dockerSocket: false };
+
+    await mgr.start();
+    await mgr.stopService("web");
+    mgr.updateComposeConfig(config, { noProjectCompose: true });
+    await mgr.reconcile();
+    const ups = upCalls.length;
+    mgr.updateComposeConfig(config);
+    await mgr.reconcile();
+
+    expect(upCalls.length).toBe(ups + 1);
+  });
+
+  it("starts everything again after the whole stack was stopped", async () => {
+    const dir = setup();
+    writeCompose(dir, "services:\n  web:\n    image: node:20\n    ports: ['5173:5173']\n    x-shipit-depends-on-install: false\n");
+    const { mgr, upCalls } = makeManager(dir);
+
+    await mgr.start();
+    await mgr.stopService("web");
+    await mgr.stop();
+    const ups = upCalls.length;
+    await mgr.start();
+
+    expect(upCalls.length).toBe(ups + 1);
   });
 
   it("treats a later start as the newest instruction", async () => {

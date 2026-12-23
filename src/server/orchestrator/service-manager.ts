@@ -425,6 +425,8 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
   private upSettled = new Map<string, Set<Promise<void>>>();
 
   private stoppedByUser = new Set<string>();
+  // Stopped services that a later `up` can bring back as a dependency: seen running, they are not stopped any more.
+  private revivable = new Set<string>();
   private userStopCounts = new Map<string, number>();
 
   private readonly startingWatchdogs = new Map<string, ReturnType<typeof setTimeout>>();
@@ -550,6 +552,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
       onRunning: (name) => {
         // Check every poll: the old follower can exit after the running transition.
         this.ensureLogFollower(name);
+        if (this.revivable.delete(name)) this.stoppedByUser.delete(name);
         this.retry.clearRetryState(name);
         // Require stable uptime before retiring recovery budgets, so flapping still reaches a cap.
         if (this.postGateServices.has(name)) {
@@ -836,7 +839,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     return this._projectComposeFailure;
   }
 
-  /** Counts Stop requests for a service; unlike `stoppedByUser`, a reconcile does not clear it. */
+  /** Counts Stop requests for a service; unlike `stoppedByUser`, no start clears it. */
   userStopCount(name: string): number {
     return this.userStopCounts.get(name) ?? 0;
   }
@@ -1043,7 +1046,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     this.bufferServiceLog(service, line);
   }
 
-  async start(opts: { sweepStaleContainers?: boolean } = {}): Promise<void> {
+  async start(opts: { sweepStaleContainers?: boolean; reconcile?: boolean } = {}): Promise<void> {
     this._disposed = false;
     const stops = this._stops;
     // Invalidate old gate releases before an await lets one act on partially rebuilt state.
@@ -1062,6 +1065,8 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     if (this.noProjectCompose) this.setWebrtcMarks([]);
     if (this.noProjectCompose && this.pluginServices.length === 0) {
       console.log(`[compose:${this.sessionId}] no project compose file and no plugin services — nothing to start`);
+      this.stoppedByUser.clear();
+      if (opts.reconcile) await this.removeOrphans([]);
       this._startupComplete = true;
       return;
     }
@@ -1112,26 +1117,28 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     await this.syncSecrets(parsedServices, admittedPlugins);
     this._overrideAdmittedPlugins = admittedPlugins;
 
+    for (const name of this.stoppedByUser) {
+      if (!opts.reconcile || !this.services.has(name)) this.stoppedByUser.delete(name);
+    }
+    // Not left to the `up`: a reconcile can have nothing to start, or only plugin services.
+    if (opts.reconcile) await this.removeOrphans(this.services.keys());
     const autoServices = [...this.services.values()].filter(s => s.preview === "auto");
     for (const svc of autoServices) {
-      this.updateServiceStatus(svc.name, "starting");
+      if (!this.stoppedByUser.has(svc.name)) this.updateServiceStatus(svc.name, "starting");
     }
 
     this.gatedServices.clear();
     this.postGateServices.clear();
-    this.stoppedByUser.clear();
     this._gatedTeardown = null;
     const gateOpen = !this._installRunning && !this._installFailed;
     const startNow: ManagedService[] = [];
     for (const svc of autoServices) {
       if (svc.dependsOnInstall && !gateOpen) {
-        if (this._installFailed) {
+        if (this._installFailed && !this.stoppedByUser.has(svc.name)) {
           this.updateServiceStatus(svc.name, "error", INSTALL_FAILED_GATE_MESSAGE);
-          this.gatedServices.add(svc.name);
-        } else {
-          this.gatedServices.add(svc.name);
         }
-      } else {
+        this.gatedServices.add(svc.name);
+      } else if (!this.stoppedByUser.has(svc.name)) {
         startNow.push(svc);
       }
     }
@@ -1151,7 +1158,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
           await this.buildAndUp(start, names);
           markStackUp(this.sessionId, startNow.filter((svc) => names.includes(svc.name)));
           await this.containServicesFn?.([...this.services.keys()]);
-        }, { removeOrphans: true, stops });
+        }, { removeOrphans: !opts.reconcile, stops });
       }
       // Also for a start that runs no `up`: every service at the install gate, or none automatic.
       if (stops !== this._stops) {
@@ -1263,6 +1270,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     if (!svc) throw unknownServiceError(name, this._projectComposeFailure);
 
     this.stoppedByUser.add(name);
+    this.revivable.delete(name);
     this.userStopCounts.set(name, this.userStopCount(name) + 1);
     this.retry.clearRetryState(name);
     // Capture before awaiting stop; a start that settles during it removes its own entry.
@@ -1275,11 +1283,12 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
       throw err;
     }
     // Do not make Stop wait for a hung build.
-    if (pendingUps.length > 0) void this.stopAfterPendingUps(name, pendingUps);
+    // Each on its own: one that hangs must not hold back the stop after another.
+    for (const up of pendingUps) void this.stopAfterPendingUp(name, up);
   }
 
-  private async stopAfterPendingUps(name: string, pendingUps: Promise<void>[]): Promise<void> {
-    await Promise.all(pendingUps);
+  private async stopAfterPendingUp(name: string, pendingUp: Promise<void>): Promise<void> {
+    await pendingUp;
     if (this._disposed) return;
     if (!this.stoppedByUser.has(name)) return;
     try {
@@ -1415,7 +1424,6 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     // Old starts must not exempt same-named services in the new definition indefinitely.
     this.upInFlight.clear();
     this.upLastOutputAt.clear();
-    this.upSettled.clear();
 
     this.services.clear();
     this.logBuffers.clear();
@@ -1423,7 +1431,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     this._startupComplete = false;
     this.startError = null;
     // Preserve projectComposeFailure until a new parse answers; start can fail before parsing.
-    await this.start({ sweepStaleContainers: false });
+    await this.start({ sweepStaleContainers: false, reconcile: true });
   }
 
   /** removeVolumes also deletes isolated secret files; use it only for permanent teardown. */
@@ -1482,7 +1490,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     this.networkReleaseFn?.();
   }
 
-  // Not awaited, as `stopAfterPendingUps`: a stop does not wait for an `up` that hangs.
+  // Not awaited, as `stopAfterPendingUp`: a stop does not wait for an `up` that hangs.
   private async downAfterLateUps(ups: Promise<void>[], opts: { removeVolumes?: boolean }): Promise<void> {
     await Promise.allSettled(ups);
     await serializeStackOp(this.sessionId, async () => {
@@ -1680,6 +1688,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     const pluginNames = new Set(admitted.map((svc) => svc.name));
     const projectNames = names.filter((name) => !pluginNames.has(name));
     const files = this.startRecord.allocate();
+    const earlierStops = new Map([...this.stoppedByUser].map((name) => [name, this.userStopCount(name)]));
     try {
       this.removeLegacyOverride();
       if (this.noProjectCompose || projectNames.length === 0) {
@@ -1688,6 +1697,8 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
         return {
           id: files.id,
           stops,
+          earlierStops,
+          definitions: allDefinitions({}, plugins),
           model: { overrideFile: files.overrideFile },
           namespaces,
           writeOverride: (holders) => this.writeStartOverride(files.overrideFile, plugins, [], holders),
@@ -1783,6 +1794,8 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
       return {
         id: files.id,
         stops,
+        earlierStops,
+        definitions: allDefinitions(rewrite.model.services as Record<string, Record<string, unknown>>, plugins),
         model: { snapshotFile: files.snapshotFile, overrideFile: files.overrideFile },
         namespaces,
         writeOverride: (holders) =>
@@ -1818,11 +1831,8 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     exclude: ReadonlySet<string> = new Set(),
   ): Map<string, Record<string, unknown>> {
     if (!this.containServicesFn || !this.ensureNamespacesFn) return new Map();
-    const all = new Map(Object.entries(project));
-    for (const svc of plugins) {
-      svc.pluginDefinition = structuredClone(svc.pluginDefinition ?? {});
-      all.set(svc.name, svc.pluginDefinition);
-    }
+    for (const svc of plugins) svc.pluginDefinition = structuredClone(svc.pluginDefinition ?? {});
+    const all = allDefinitions(project, plugins);
     const started = startClosure(names, all);
     return new Map([...all].filter(([name]) => started.has(name) && !exclude.has(name)));
   }
@@ -1914,15 +1924,26 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
   ): Promise<boolean> {
     let settle!: () => void;
     const settled = new Promise<void>((resolve) => { settle = resolve; });
-    for (const name of names) {
+    const registered = new Set<string>();
+    const register = (name: string): void => {
+      registered.add(name);
       const pending = this.upSettled.get(name) ?? new Set<Promise<void>>();
       pending.add(settled);
       this.upSettled.set(name, pending);
-    }
+    };
+    for (const name of names) register(name);
     let counted: string[] = [];
     let start: PreparedStart | null = null;
     try {
       start = await this.prepareStart(names, opts.stops);
+      for (const name of startClosure(names, start.definitions)) {
+        if (registered.has(name)) continue;
+        register(name);
+        // Stopped while this start resolved, before a Stop could find it here.
+        if (this.stoppedByUser.has(name) && start.earlierStops.get(name) !== this.userStopCount(name)) {
+          void this.stopAfterPendingUp(name, settled);
+        }
+      }
       const live = names.filter((name) => !this.stoppedByUser.has(name));
       if (live.length === 0) {
         console.log(`[compose:${this.sessionId}] ${names.join(", ")} stopped while the start resolved — not starting`);
@@ -1936,12 +1957,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
       }
       counted = live;
       if (opts.removeOrphans && start.projectServiceNames) {
-        const keep = new Set([...start.projectServiceNames, ...this._overrideAdmittedPlugins.map((svc) => svc.name)]);
-        try {
-          await this.compose.removeOrphanContainers(keep);
-        } catch (err) {
-          console.warn(`[compose:${this.sessionId}] orphan removal failed:`, (err as Error).message);
-        }
+        await this.removeOrphans([...start.projectServiceNames, ...this._overrideAdmittedPlugins.map((svc) => svc.name)]);
       }
       await fn(start, live);
       return true;
@@ -1958,7 +1974,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
           this.upLastOutputAt.delete(name);
         }
       }
-      for (const name of names) {
+      for (const name of registered) {
         const pending = this.upSettled.get(name);
         if (!pending) continue;
         pending.delete(settled);
@@ -1975,6 +1991,14 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
           this.armStartingWatchdog(name);
         }
       }
+    }
+  }
+
+  private async removeOrphans(keep: Iterable<string>): Promise<void> {
+    try {
+      await this.compose.removeOrphanContainers(new Set(keep));
+    } catch (err) {
+      console.warn(`[compose:${this.sessionId}] orphan removal failed:`, (err as Error).message);
     }
   }
 
@@ -2005,6 +2029,9 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
       [...new Set([...start.snapshotServices, ...names])],
       { id: start.id, snapshot: start.model.snapshotFile !== undefined },
     );
+    for (const name of startClosure(names, start.definitions)) {
+      if (start.earlierStops.get(name) === this.userStopCount(name)) this.revivable.add(name);
+    }
     const up = this.upPastContainment(start, names, sink);
     this.upsRunning.add(up);
     try {
@@ -2277,7 +2304,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     );
     this.reportGateHeld("install-failed", this.gatedServices.size);
     for (const name of this.gatedServices) {
-      this.updateServiceStatus(name, "error", INSTALL_FAILED_GATE_MESSAGE);
+      if (!this.stoppedByUser.has(name)) this.updateServiceStatus(name, "error", INSTALL_FAILED_GATE_MESSAGE);
     }
   }
 
@@ -2303,7 +2330,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
       `[compose:${this.sessionId}] install re-running — holding ${gated.length} gated service(s): ${gated.map(s => s.name).join(", ")}`,
     );
     for (const svc of gated) {
-      this.updateServiceStatus(svc.name, "starting");
+      if (!this.stoppedByUser.has(svc.name)) this.updateServiceStatus(svc.name, "starting");
       this.postGateServices.delete(svc.name);
       this.retry.clearPostGateState(svc.name);
       this.retry.cancelPostGateStableTimer(svc.name);
@@ -2491,6 +2518,10 @@ interface PreparedStart {
   id: string;
   /** The count of `stop()` calls when the start began. */
   stops: number;
+  /** The services the user had stopped when the start began, with their `userStopCount`. */
+  earlierStops: ReadonlyMap<string, number>;
+  /** Every service this start knows, for what its `up` starts as a dependency. */
+  definitions: ReadonlyMap<string, Record<string, unknown>>;
   model: ComposeStartModel;
   namespaces: readonly ServiceNamespaceSpec[];
   /** Writes `model.overrideFile`, which names the namespaces' holders. */
@@ -2501,6 +2532,16 @@ interface PreparedStart {
   /** Every service of the project file, for orphan removal; absent when this start did not read it. */
   projectServiceNames?: string[];
   serviceEnvDir?: string;
+}
+
+function allDefinitions(
+  project: Record<string, Record<string, unknown>>,
+  plugins: readonly ComposeService[],
+): Map<string, Record<string, unknown>> {
+  return new Map([
+    ...Object.entries(project),
+    ...plugins.map((svc): [string, Record<string, unknown>] => [svc.name, svc.pluginDefinition ?? {}]),
+  ]);
 }
 
 function isMapping(value: unknown): value is Record<string, unknown> {
