@@ -3807,6 +3807,16 @@ describe("ServiceManager install gate (x-shipit-depends-on-install)", () => {
       await vi.waitFor(() => expect(mgr.getService("web")?.status).toBe("running"));
     });
 
+    it("reports a restart whose stop hangs", async () => {
+      const { mgr } = await failedInstall();
+      const internals = mgr as unknown as { stopContainer: () => Promise<void>; onStartingWatchdogFired: (name: string) => void };
+      vi.spyOn(internals, "stopContainer").mockReturnValue(new Promise(() => { /* never */ }));
+      void mgr.restartService("web");
+      expect(mgr.getService("web")?.status).toBe("starting");
+      internals.onStartingWatchdogFired("web");
+      expect(mgr.getService("web")).toMatchObject({ status: "error", error: STARTING_TIMEOUT_MESSAGE });
+    });
+
     it("drops a retry that was still waiting when the next install began", async () => {
       const { mgr, upCalls, setPsResponse } = await failedInstall();
       const poller = (mgr as unknown as { poller: { applyServiceExit: (name: string, info: object) => void } }).poller;

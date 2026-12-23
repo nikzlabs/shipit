@@ -47,7 +47,7 @@ describe("attach and exec through the Docker proxy", () => {
         const text = first.toString();
         const line = text.split("\r\n", 1)[0];
         requests.push(line);
-        if (/\/attach|\/start/.test(line)) {
+        if (/\/(?:attach|start|wait)/.test(line)) {
           const peer = new Peer(socket);
           peer.received = text;
           streams.push(peer);
@@ -62,7 +62,7 @@ describe("attach and exec through the Docker proxy", () => {
         const json = JSON.stringify(
           line.includes("/exec/") ? { ContainerID: line.includes("other-exec") ? "foreign" : "mine" }
             : line.startsWith("POST") ? { Id: "created" }
-              : { Config: { Labels: { [PARENT_SESSION_LABEL]: owners[/containers\/(\w+)/.exec(line)?.[1] ?? ""] } } },
+              : { HostConfig: {}, Config: { Labels: { [PARENT_SESSION_LABEL]: owners[/containers\/(\w+)/.exec(line)?.[1] ?? ""] } } },
         );
         socket.end(`HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${json.length}\r\nConnection: close\r\n\r\n${json}`);
       });
@@ -141,6 +141,34 @@ describe("attach and exec through the Docker proxy", () => {
     client.socket.end(input);
     await vi.waitFor(() => expect(streams[0].ended).toBe(true));
     expect(split(streams[0].received).body.length).toBe(execBody.length + input.length);
+  });
+
+  it("runs an exec whose input ended with the request", async () => {
+    const client = connect();
+    client.socket.end(`${request("/exec/my-exec/start", execHeaders, execBody)}input`);
+    await vi.waitFor(() => expect(streams[0]?.ended).toBe(true));
+    expect(split(streams[0].received).body).toBe(`${execBody}input`);
+    streams[0].socket.end("printed");
+    await vi.waitFor(() => expect(client.received).toBe(`${UPGRADED}printed`));
+  });
+
+  it("closes without waiting for what lasts as long as a container, but waits for a start", async () => {
+    const attached = connect(attach("mine"));
+    await vi.waitFor(() => expect(attached.received).toBe(UPGRADED));
+    answer = "";
+    const waiting = connect("POST /containers/mine/wait HTTP/1.1\r\nHost: docker\r\nContent-Length: 0\r\n\r\n");
+    const starting = connect("POST /containers/mine/start HTTP/1.1\r\nHost: docker\r\nContent-Length: 0\r\n\r\n");
+    await vi.waitFor(() => expect(streams).toHaveLength(3));
+    const closed = vi.fn();
+    proxy.close(closed);
+    await vi.waitFor(() => expect(attached.ended && waiting.ended).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(closed).not.toHaveBeenCalled();
+    const start = streams.find((peer) => peer.received.includes("/start"))!;
+    start.socket.end("HTTP/1.1 204 No Content\r\n\r\n");
+    await vi.waitFor(() => expect(starting.received).toMatch(/^HTTP\/1\.1 204 /));
+    starting.socket.end();
+    await vi.waitFor(() => expect(closed).toHaveBeenCalled());
   });
 
   it("drops an attach that comes before the answer to an earlier request", async () => {

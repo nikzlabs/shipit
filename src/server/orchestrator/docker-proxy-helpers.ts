@@ -63,15 +63,7 @@ export interface RequestContext {
   beginTopologyChange?: () => () => void;
   stackName?: string;
   /** Set when the client asks to turn the connection into the container's streams (attach, exec). */
-  upgrade?: ConnectionUpgrade;
-}
-
-/** As Node's `upgrade` event gives them. */
-export interface ConnectionUpgrade {
-  /** The connection. While Node 26 still reads the request's body from it, a wrapper that holds back what follows. */
-  stream: Duplex;
-  /** What the HTTP parser read past the request. */
-  head: Buffer;
+  upgrade?: Duplex;
 }
 
 export function respond(res: http.ServerResponse, status: number, body: unknown): void {
@@ -222,13 +214,12 @@ export function pipeToDocker(
  * Exactly the body, so that nothing after it is taken for part of it. Node 24 leaves the body of an
  * upgrade request in front of the connection's data; Node 26 parses it.
  */
-async function readUpgradeBody(req: http.IncomingMessage, { stream, head }: ConnectionUpgrade): Promise<Buffer> {
+async function readUpgradeBody(req: http.IncomingMessage, stream: Duplex): Promise<Buffer> {
   if (req.headers["transfer-encoding"] !== undefined) throw new Error("An upgrade request needs a Content-Length");
   const length = Number(req.headers["content-length"] ?? 0);
   if (length > MAX_BODY_SIZE) throw new Error("Request body too large");
   const parts = [await readBody(req, MAX_BODY_SIZE)];
   let missing = length - parts[0].length;
-  if (head.length > 0) stream.unshift(head);
   while (missing > 0) {
     const part = stream.read(Math.min(missing, stream.readableLength || missing)) as Buffer | null;
     if (part) {
@@ -254,12 +245,11 @@ export async function upgradeToDocker(
   socketPath: string,
   req: http.IncomingMessage,
   res: http.ServerResponse,
-  upgrade: ConnectionUpgrade,
+  stream: Duplex,
 ): Promise<void> {
-  const { stream } = upgrade;
   let body: Buffer;
   try {
-    body = await readUpgradeBody(req, upgrade);
+    body = await readUpgradeBody(req, stream);
   } catch (err) {
     badRequest(res, (err as Error).message);
     return;

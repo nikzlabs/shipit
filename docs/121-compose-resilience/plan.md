@@ -302,13 +302,14 @@ container, but nothing took the service out of the gate, so it read `starting` f
 good (req 2). A held service that another service's `up` brought up as a
 dependency kept its install error while it ran (req 3).
 
-The gate now gives up a service at the `up` that starts it, named or as a
-dependency, once the install has failed. `startedPastGate` remembers it: a
+Once the install has failed, the gate now gives up a service when the user starts
+or restarts it, and at the `up` that brings it up as a dependency. `startedPastGate` remembers it: a
 reconcile starts it with the others, and a service started *during* an install
 that then fails is not reported as never started. The next install holds
 and restarts the service as before; the list then keeps only a start still in
-flight, whose container can appear after the teardown. A pending automatic retry is
-dropped when the gate takes a service, so only an explicit start passes it.
+flight, whose container can appear after the teardown. An automatic
+retry that still waits is dropped when the gate takes a service. One that is
+already preparing its `up` goes on, and its service is reported as it is.
 
 ## Known limitations of the D/F/H/I work
 

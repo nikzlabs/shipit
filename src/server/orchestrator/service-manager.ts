@@ -1080,6 +1080,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     if (this.noProjectCompose && this.pluginServices.length === 0) {
       console.log(`[compose:${this.sessionId}] no project compose file and no plugin services — nothing to start`);
       this.stoppedByUser.clear();
+      this.startedPastGate.clear();
       if (opts.reconcile) await this.removeOrphans([]);
       this._startupComplete = true;
       return;
@@ -1230,6 +1231,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
 
     this.retry.resetOomBudget(name);
     this.stoppedByUser.delete(name);
+    this.passGate(name);
     this.updateServiceStatus(name, "starting");
     const stops = this._stops;
     try {
@@ -1259,6 +1261,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
 
     this.retry.resetOomBudget(name);
     this.stoppedByUser.delete(name);
+    this.passGate(name);
     this.updateServiceStatus(name, "starting");
     const stops = this._stops;
     try {
@@ -2122,11 +2125,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     );
     for (const name of startClosure(names, start.definitions)) {
       if (start.earlierStops.get(name) === this.userStopCount(name)) this.revivable.add(name);
-      if (this.gatedServices.has(name)) {
-        this.startedPastGate.add(name);
-        // Nothing opens this gate again, so the poller must own the status from here.
-        if (this._installFailed) this.gatedServices.delete(name);
-      }
+      this.passGate(name);
     }
     const up = this.upPastContainment(start, names, sink);
     this.upsRunning.add(up);
@@ -2391,6 +2390,13 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
         this.updateServiceStatus(name, "error", msg);
       }
     }
+  }
+
+  private passGate(name: string): void {
+    if (!this.gatedServices.has(name)) return;
+    this.startedPastGate.add(name);
+    // Nothing opens a failed install's gate, so the poller and the watchdogs take the status over.
+    if (this._installFailed) this.gatedServices.delete(name);
   }
 
   private latchGatedServicesToError(): void {

@@ -1,4 +1,5 @@
 import http from "node:http";
+import type { Duplex } from "node:stream";
 import type Docker from "dockerode";
 
 import {
@@ -16,7 +17,7 @@ import {
   DOCKER_SOCKET,
   CONTAINER_NAME_RE,
 } from "./docker-proxy-helpers.js";
-import type { ConnectionUpgrade, DockerProxyDeps, Route, RequestContext } from "./docker-proxy-helpers.js";
+import type { DockerProxyDeps, Route, RequestContext } from "./docker-proxy-helpers.js";
 import {
   RESERVED_EGRESS_LABEL_PREFIX,
   containerBelongsToSession,
@@ -175,6 +176,10 @@ async function streamToDocker(ctx: RequestContext): Promise<void> {
 
 const ATTACH = /^(?:\/v[\d.]+)?\/containers\/([a-zA-Z0-9][a-zA-Z0-9_.-]*)\/attach(\?.*)?$/;
 const EXEC_START = /^(?:\/v[\d.]+)?\/exec\/([a-zA-Z0-9][a-zA-Z0-9_.-]*)\/start(\?.*)?$/;
+const EXEC_JSON = /^(?:\/v[\d.]+)?\/exec\/([a-zA-Z0-9][a-zA-Z0-9_.-]*)\/json(\?.*)?$/;
+const EXEC_RESIZE = /^(?:\/v[\d.]+)?\/exec\/([a-zA-Z0-9][a-zA-Z0-9_.-]*)\/resize(\?.*)?$/;
+/** Requests that can last as long as their container. */
+const LASTING = /\/containers\/[^/]+\/(?:attach|logs|wait)(?:\?|$)|\/exec\/[^/]+\/start(?:\?|$)/;
 
 function buildRoutes(getDocker: () => Docker): Route[] {
   const routes: Route[] = [];
@@ -360,23 +365,14 @@ function buildRoutes(getDocker: () => Docker): Route[] {
     }
   });
 
-  route("POST", EXEC_START, async (ctx, match) => {
-    const execId = match[1];
-    const containerId = await getExecParentContainerId(ctx.socketPath, execId);
-    if (!containerId || !(await containerBelongsToSession(ctx.socketPath, containerId, ctx.session.sessionId))) {
-      forbidden(ctx.res, "Exec instance does not belong to this session"); return;
-    }
-    await streamToDocker(ctx);
-  });
-
-  for (const [method, suffix] of [["GET", "json"], ["POST", "resize"]]) {
-    route(method, new RegExp(`^(?:/v[\\d.]+)?/exec/(${CONTAINER_NAME_RE})/${suffix}(\\?.*)?$`), async (ctx, match) => {
+  for (const [method, pattern] of [["POST", EXEC_START], ["GET", EXEC_JSON], ["POST", EXEC_RESIZE]] as const) {
+    route(method, pattern, async (ctx, match) => {
       const execId = match[1];
       const containerId = await getExecParentContainerId(ctx.socketPath, execId);
       if (!containerId || !(await containerBelongsToSession(ctx.socketPath, containerId, ctx.session.sessionId))) {
         forbidden(ctx.res, "Exec instance does not belong to this session"); return;
       }
-      void pipeToDocker(ctx.socketPath, ctx.req, ctx.res);
+      await streamToDocker(ctx);
     });
   }
 
@@ -695,7 +691,9 @@ export function createDockerProxy(deps: DockerProxyDeps): http.Server {
   let docker: Docker | undefined;
   const routes = buildRoutes(() => (docker ??= createDockerClient({ socketPath })));
 
-  const handle = async (req: http.IncomingMessage, res: http.ServerResponse, upgrade?: ConnectionUpgrade): Promise<void> => {
+  const lasting = new Set<Duplex>();
+
+  const handle = async (req: http.IncomingMessage, res: http.ServerResponse, upgrade?: Duplex): Promise<void> => {
     try {
       const remoteIp = req.socket.remoteAddress;
       if (!remoteIp) {
@@ -714,6 +712,10 @@ export function createDockerProxy(deps: DockerProxyDeps): http.Server {
 
       const url = req.url ?? "/";
       const method = (req.method ?? "GET").toUpperCase();
+      if (LASTING.test(url)) {
+        lasting.add(req.socket);
+        (upgrade ?? res).once("close", () => lasting.delete(req.socket));
+      }
 
       // Below 1.24 the daemon reads a full HostConfig from a container *start*, which no route
       // here checks. A stock daemon refuses those versions itself; this does not depend on that.
@@ -770,8 +772,17 @@ export function createDockerProxy(deps: DockerProxyDeps): http.Server {
       return;
     }
     res.on("finish", () => { stream.end(); stream.resume(); });
-    void handle(req, res, { stream, head });
+    // Kept from here on, as the client can close its side before the checks are done.
+    stream.pause();
+    if (head.length > 0) stream.unshift(head);
+    void handle(req, res, stream);
   });
+  // A close waits for every request, and ShipIt's shutdown waits for the close.
+  const close = server.close.bind(server);
+  server.close = (callback) => {
+    for (const socket of lasting) socket.destroy();
+    return close(callback);
+  };
   return server;
 }
 
