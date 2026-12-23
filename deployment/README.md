@@ -227,8 +227,8 @@ you use one.)
 Set `SHIPIT_ALLOWED_ORIGINS` (comma-separated) in two cases:
 
 - **You point your own domain at ShipIt.** A registrable name proves nothing about who owns it,
-  so it has to be declared. The VPS scripts do this for you from the domain you gave `setup.sh`
-  or `cloudflare.sh` — including on installs that already exist, since `deploy.sh` re-derives it
+  so it has to be declared. The VPS scripts do this for you from the domain you gave `setup.sh`,
+  `cloudflare.sh` or `tailnet-https.sh` — including on installs that already exist, since `deploy.sh` re-derives it
   on every update. A hand-rolled reverse proxy (Caddy, nginx, Traefik) or a domain pointed at a
   local/tailnet install needs the line. If you miss it, ShipIt logs
   `[origin-guard] refused an API request whose Host is "…"` and every API call answers 403 with
@@ -533,17 +533,79 @@ Requirements and caveats:
 - **The capability is gated per-tailnet at Tailscale's control plane** and is still rolling out. If saving the policy is rejected with `tailnet is not permitted to use the "dns-subdomain-resolve" node attribute`, your tailnet doesn't have it enabled yet — request access from Tailscale (support / feature preview). The sslip.io URL keeps working in the meantime.
 - **HTTP only** — there is no wildcard TLS cert for `*.ts.net` ([tailscale/tailscale#7081](https://github.com/tailscale/tailscale/issues/7081)). This is safe because tailnet traffic is already WireGuard-encrypted end to end.
 
-#### Optional — an owned wildcard domain (real HTTPS)
-
-For HTTPS instead of HTTP, point a wildcard DNS record you control (`*.shipit-tail.example.com`) at the node's Tailscale IP and open ShipIt through that hostname — real wildcard TLS via DNS-01, at the cost of owning a domain and a DNS provider.
-
-A domain you own is the one hostname shape ShipIt cannot prove is its own, so **declare it**: put `SHIPIT_ALLOWED_ORIGINS=https://shipit-tail.example.com` in `/etc/shipit/shipit.env` and re-run `deploy.sh`. Without it the app loads and every API call answers 403 (see *Network exposure* above). The sslip.io and MagicDNS URLs need nothing.
-
 For unattended setup, provide an auth key:
 
 ```bash
 SHIPIT_TAILSCALE_AUTHKEY=tskey-auth-... bash /opt/shipit/deployment/vps/tailscale.sh
 ```
+
+### Https over Tailscale
+
+Browsers offer the camera, the microphone, WebXR, WebCodecs, service workers and the clipboard only on
+`https` or `localhost`. `tailnet-https.sh` gives a server an `https` address that covers ShipIt and its
+previews. The `http` address stays. It works for servers; a local install is opened on `localhost`, where
+browsers already offer these functions.
+
+You need one shared name for all your servers, and each server gets a part of it. Take a part of a domain you
+own, for example `ship.example.com`; a server is then `alice.ship.example.com`. The rest of the domain stays where
+it is. [deSEC](https://desec.io), a free DNS service, takes over that part, so that each server can change its
+own name only. A new deSEC account holds one such name, which is enough for all servers.
+
+deSEC also has free names, such as `yourteam.dedyn.io`. It gives out no new ones since 2026-09-21, until further
+notice. A name that you already have works in the same way.
+
+**By hand, once:** create the account at desec.io. There, create a token that may manage tokens and create
+domains. This is the *full token*: it can change everything in the account, so keep it in a password manager.
+
+**On each server,** after `tailscale.sh`:
+
+```bash
+bash /opt/shipit/deployment/vps/tailnet-https.sh
+```
+
+The very first run, for the first server, only prints the `NS` records that hand `ship.example.com` to deSEC. Add
+them where the domain's DNS is now, then run the script again.
+
+It asks for the server's name and for a token, gets a certificate from Let's Encrypt, restarts ShipIt, and
+prints the address. The certificate renews by itself, and ShipIt warns in its top bar if that fails.
+
+- **With the full token,** the script makes a token that can change only this server's name, stores that one and
+  forgets the full one.
+- **For a teammate's server,** make them a limited token on any server of yours, and send it to them over a
+  private channel. They enter it instead of the full one:
+  ```bash
+  bash /opt/shipit/deployment/vps/tailnet-https.sh token bob.ship.example.com
+  ```
+- **When the name already points to another server,** the script says so and changes nothing, unless you confirm
+  that this server replaces it.
+- **When port 443 is taken,** pick another; it becomes part of the address:
+  `SHIPIT_HTTPS_PORT=8443 bash /opt/shipit/deployment/vps/tailnet-https.sh`
+- **Without a terminal,** set `SHIPIT_HTTPS_NAME` and `SHIPIT_DESEC_TOKEN`; `SHIPIT_HTTPS_REPLACE=1` confirms a
+  replacement.
+
+The name and the server's Tailscale address are public in DNS, and the name is in the public certificate logs. Only
+devices on your tailnet can open it.
+
+**A device says that it cannot find the server.** Its DNS server probably hides names that point to private
+addresses, as some routers and company networks do; the sslip.io address fails there too. In Tailscale's admin
+console under DNS, add a public nameserver, for example 1.1.1.1, and restrict it to your shared name. Devices
+that use Tailscale's DNS then find it everywhere. After a server's Tailscale address changed, a device can also
+need 15 minutes to find the new one.
+
+**To see what the service does:** `journalctl -u shipit-tailnet-https -f`
+
+**To remove it:**
+
+```bash
+systemctl disable --now shipit-tailnet-https
+rm -rf /etc/systemd/system/shipit-tailnet-https.service /etc/shipit/tailnet-https /opt/shipit/.tailnet-https-status.json
+bash /opt/shipit/deployment/vps/restart.sh
+```
+
+Then delete the server's token and records at desec.io. A web server of your own in front of ShipIt works as
+well; declare its name in `SHIPIT_ALLOWED_ORIGINS` (see *Network exposure* above).
+
+Design: [`docs/353-tailnet-https-previews`](../docs/353-tailnet-https-previews/plan.md).
 
 ## Troubleshooting
 

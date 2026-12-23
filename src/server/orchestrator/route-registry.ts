@@ -64,6 +64,7 @@ import { userRestartPending } from "./services/agent-restart-request.js";
 import { buildComposeAttachReplay } from "./compose-attach-replay.js";
 import { startSseKeepalive, startWebSocketKeepalive } from "./keepalive.js";
 import { currentUpdateNotice, versionAnchor } from "./services/update-notice.js";
+import { readHttpsNotice } from "./services/tailnet-https-notice.js";
 import { applyRoleToSession, resolveUserRole } from "./services/session-role.js";
 import { ServiceError } from "./services/types.js";
 import { returnedMessages } from "./queue-return.js";
@@ -156,6 +157,11 @@ export function registerSseEndpoint(app: FastifyInstance, rt: OrchestratorRuntim
     client.write(`event: update_notice\ndata: ${
       JSON.stringify(currentUpdateNotice(credentialStore, versionAnchor(version)))
     }\n\n`);
+
+    void (async () => {
+      const notice = await readHttpsNotice();
+      if (!client.closed) client.write(`event: https_notice\ndata: ${JSON.stringify(notice)}\n\n`);
+    })();
 
     if (dockerForStats) {
       void (async () => {

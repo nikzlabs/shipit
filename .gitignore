@@ -15,6 +15,7 @@ dist/
 
 .shipit.env
 .shipit-tailnet.compose.yml
+.tailnet-https-status.json
 
 .playwright-mcp/
 

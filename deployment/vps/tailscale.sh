@@ -60,6 +60,7 @@ if ! docker run --rm --network none --cap-add NET_ADMIN \
     systemctl disable --now shipit-tailscale-preview.service 2>/dev/null || true
     echo "       The tailnet forwarder installed earlier has been stopped and disabled." >&2
   fi
+  systemctl disable --now shipit-tailnet-https.service >/dev/null 2>&1 || true
   exit 1
 fi
 
@@ -324,7 +325,8 @@ echo "      Traffic still rides the encrypted tailnet."
 if [ "$ACCESS_URL" != "$SSLIP_URL" ]; then
   echo "    - If that name does not resolve on a device, use ${SSLIP_URL}"
 fi
-echo "    - Owned domains, HTTPS, and dropping sslip.io: deployment/README.md"
+echo "    - For https, previews included, with one domain for all your servers:"
+echo "        bash /opt/shipit/deployment/vps/tailnet-https.sh"
 echo ""
 echo "${C_BANNER}=======================================================================${C_RESET}"
 echo "${C_BANNER}  Open ShipIt at   ${C_PASTE}${ACCESS_URL}${C_RESET}"

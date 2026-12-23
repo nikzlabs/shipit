@@ -27,6 +27,7 @@ import { serializeStackOp } from "./stack-op-queue.js";
 import { startWarmTierSweep } from "./warm-tier-sweep.js";
 import { sweepWorkspaceBlocksAtStartup } from "./services/workspace-block.js";
 import { stopWarmPreview } from "./warm-preview.js";
+import { HTTPS_NOTICE_TICK_MS, readHttpsNotice } from "./services/tailnet-https-notice.js";
 import { runUpdateCheckIfDue, versionAnchor, UPDATE_CHECK_TICK_MS } from "./services/update-notice.js";
 import type { UpdateNotice } from "../shared/types.js";
 import { startEventLoopLagMonitor } from "./event-loop-lag.js";
@@ -342,6 +343,13 @@ export async function startStartupMonitors(
   if (updateCheckInterval?.unref) updateCheckInterval.unref();
   if (!isTestMode) void runUpdateCheckIfDue(updateNoticeDeps);
 
+  const httpsNoticeInterval = isTestMode
+    ? null
+    : setInterval(() => {
+        void (async () => sseBroadcast("https_notice", await readHttpsNotice()))();
+      }, HTTPS_NOTICE_TICK_MS);
+  if (httpsNoticeInterval?.unref) httpsNoticeInterval.unref();
+
   // docs/318 — the published model list: at startup and hourly.
   const modelListDeps = {
     stateDir,
@@ -466,6 +474,7 @@ export async function startStartupMonitors(
     if (diskEscalationInterval) clearInterval(diskEscalationInterval);
     if (warmSweepInterval) clearInterval(warmSweepInterval);
     if (updateCheckInterval) clearInterval(updateCheckInterval);
+    if (httpsNoticeInterval) clearInterval(httpsNoticeInterval);
     if (modelListInterval) clearInterval(modelListInterval);
     if (hostCpuInterval) clearInterval(hostCpuInterval);
     stopEventLoopLagMonitor?.();

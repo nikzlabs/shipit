@@ -80,6 +80,16 @@ export interface UpdateNotice {
   dismissed: boolean;
 }
 
+/** Https over Tailscale needs the user (docs/353-tailnet-https-previews). */
+export type HttpsNotice = {
+  name: string;
+  /** What failed on the server, in its words; can be empty. */
+  reason: string;
+} & (
+  | { problem: "access" }
+  | { problem: "certificate"; endsAt: string }
+);
+
 /** Persisted form. Discarded whole once `anchor` stops matching the running build. */
 export interface UpdateNoticeRecord {
   /** The running build the rest of this record describes. */

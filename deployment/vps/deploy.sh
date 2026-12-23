@@ -22,13 +22,9 @@ fi
 # shellcheck source=../lib/sync-systemd-units.sh
 . "$SHIPIT_DIR/deployment/lib/sync-systemd-units.sh"
 
-# Derive the public origin for the DNS-rebinding guard; explicit settings win.
-if [ -z "${SHIPIT_ALLOWED_ORIGINS:-}" ] && [ -f /etc/shipit/setup.conf ]; then
-  SHIPIT_SETUP_DOMAIN="$(sed -n 's/^DOMAIN="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' /etc/shipit/setup.conf | tail -n1)"
-  if [ -n "$SHIPIT_SETUP_DOMAIN" ]; then
-    export SHIPIT_ALLOWED_ORIGINS="https://$SHIPIT_SETUP_DOMAIN"
-  fi
-fi
+# shellcheck source=../lib/allowed-origins.sh
+. "$SHIPIT_DIR/deployment/lib/allowed-origins.sh"
+shipit_export_allowed_origins
 
 # Do not kill session containers or prune networks here. Startup reconciliation
 # preserves active work and removes only resources that no live session owns.
@@ -82,19 +78,29 @@ shipit_docker_build_with_retry docker compose -f "$COMPOSE_FILE" build "${DOCKER
 # Recreate even an unchanged orchestrator: it pins the other images only at start.
 docker compose -f "$COMPOSE_FILE" up -d --no-build --force-recreate shipit
 
-# docs/319 req 6: a forwarder installed before this host lost the egress sidecar
-# would keep a non-loopback entrance open, so stop it.
-if [ -f /etc/systemd/system/shipit-tailscale-preview.service ] \
-  && ! docker run --rm --network none --cap-add NET_ADMIN \
-    --entrypoint /usr/local/bin/probe-firewall.sh shipit-egress-sidecar:prod >/dev/null 2>&1; then
-  echo "WARNING: this host cannot run the egress sidecar, so ShipIt stays on loopback only." >&2
-  echo "         Stopping the Tailscale forwarder; tailscale.sh reinstalls it on a host that can." >&2
-  systemctl disable --now shipit-tailscale-preview.service 2>/dev/null || true
-fi
-
-# Mark the new image live before slow cleanup can be interrupted.
+# Mark the new image live before a slow step can be interrupted.
 if [ -n "${SHIPIT_RESTART_MARKER:-}" ]; then
   echo "$SHIPIT_BUILD_ID" > "$SHIPIT_RESTART_MARKER" 2>/dev/null || true
+fi
+
+# docs/319 req 6: a forwarder installed before this host lost the egress sidecar
+# would keep a non-loopback entrance open, so stop it.
+HTTPS_UNIT_FILE=/etc/systemd/system/shipit-tailnet-https.service
+if [ -f /etc/systemd/system/shipit-tailscale-preview.service ] || [ -f "$HTTPS_UNIT_FILE" ]; then
+  if ! docker run --rm --network none --cap-add NET_ADMIN \
+    --entrypoint /usr/local/bin/probe-firewall.sh shipit-egress-sidecar:prod >/dev/null 2>&1; then
+    echo "WARNING: this host cannot run the egress sidecar, so ShipIt stays on loopback only." >&2
+    echo "         Stopping Tailscale access; tailscale.sh and tailnet-https.sh add it on a host that can." >&2
+    systemctl disable --now shipit-tailscale-preview.service 2>/dev/null || true
+    systemctl disable --now shipit-tailnet-https.service 2>/dev/null || true
+  elif [ -f "$HTTPS_UNIT_FILE" ]; then
+    # The service runs a script of this checkout; only a restart loads the updated one.
+    if ! { cp "$SHIPIT_DIR/deployment/vps/shipit-tailnet-https.service" "$HTTPS_UNIT_FILE.new" \
+      && mv -f "$HTTPS_UNIT_FILE.new" "$HTTPS_UNIT_FILE" \
+      && systemctl daemon-reload && systemctl try-restart shipit-tailnet-https.service; }; then
+      echo "WARNING: could not update https over Tailscale. See: systemctl status shipit-tailnet-https" >&2
+    fi
+  fi
 fi
 
 # Install units only after their matching image is live.

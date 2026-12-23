@@ -58,9 +58,13 @@ const HMR_WS_PATCH = `<script>(function(){` +
   `var O=WebSocket;` +
   `window.WebSocket=function(u,p){` +
     `try{var a=new URL(u);` +
-    `if((a.hostname==="localhost"||a.hostname==="127.0.0.1")&&a.port!==location.port){` +
-      `a.hostname=location.hostname;a.port=location.port;u=a.toString()` +
-    `}}catch(e){}` +
+    `var own=(a.hostname==="localhost"||a.hostname==="127.0.0.1")&&a.host!==location.host;` +
+    `if(own){a.hostname=location.hostname;a.port=location.port}` +
+    // An https page may not open an insecure socket, and only ShipIt made this page an https one.
+    `if(location.protocol==="https:"&&a.host===location.host&&/^(ws|http):$/.test(a.protocol)){` +
+      `a.protocol="wss:";own=true}` +
+    `if(own)u=a.toString()` +
+    `}catch(e){}` +
     `return new O(u,p)};` +
   `window.WebSocket.prototype=O.prototype;` +
   `window.WebSocket.CONNECTING=0;window.WebSocket.OPEN=1;` +
