@@ -31,7 +31,9 @@ import { serializeStackOp } from "./stack-op-queue.js";
 import type { PluginCredentialDeclaration } from "../shared/plugin-credentials.js";
 import { markPreviewReachable, forgetStackUp } from "./preview-timing.js";
 import { parse as parseYaml } from "yaml";
-import { FakeConfinedCompose, recordedOverride, testServiceManager } from "./compose-test-helpers.js";
+import { FakeConfinedCompose, recordedOverride, recordedSnapshot, testServiceManager } from "./compose-test-helpers.js";
+import { parseImageRef } from "./image-refs.js";
+import { FakeImageStore, testSessionImages } from "./image-test-helpers.js";
 import { joinSessionNetworkEndpoints } from "./service-manager-setup.js";
 import { releaseSessionNetworkQueued } from "./session-network-release.js";
 import { fakeNetworkDocker } from "./session-network-test-helpers.js";
@@ -144,6 +146,90 @@ describe("ServiceManager", () => {
     await mgr.startService("web");
     expect(events).toEqual(["prepare", "up", "contain"]);
     await mgr.stop();
+  });
+
+  describe("the session's own images (docs/352-session-image-isolation)", () => {
+    const COMPOSE = [
+      "services:",
+      "  app:", "    image: myapp:dev", "    build: .", "    depends_on: [db]", "    x-shipit-preview: manual",
+      "  worker:", "    image: myapp:dev", "    x-shipit-preview: manual",
+      "  db:", "    image: postgres:18", "    x-shipit-preview: manual", "",
+    ].join("\n");
+
+    function imageManager(dir: string, overrides: Partial<ServiceManagerOptions> = {}) {
+      const events: string[] = [];
+      const store = new FakeImageStore();
+      const images = testSessionImages(store);
+      const fakeConfined = new FakeConfinedCompose({
+        workspaceDir: dir,
+        sessionId: "test-session",
+        runner: async () => { events.push("up"); },
+        buildRunner: async () => { events.push("build"); },
+      });
+      fakeConfined.pull = async ({ ref }) => { events.push(`pull ${ref}`); store.set(ref, "registry"); };
+      const mgr = testServiceManager({
+        sessionId: "test-session", workspaceDir: dir, serviceEnvDir: serviceEnvOf(dir),
+        composeConfig: { file: "docker-compose.yml", dockerSocket: false },
+        composeQuery: emptyComposeQuery, pollIntervalMs: 0,
+        fakeConfined, sessionImages: images, ...overrides,
+      });
+      return { mgr, events, store, images, fakeConfined, own: images.privateName("test-session", parseImageRef("myapp:dev")!) };
+    }
+
+    it("downloads the public images, then builds and starts under the session's own name", async () => {
+      const dir = setup();
+      writeCompose(dir, COMPOSE);
+      fs.writeFileSync(path.join(dir, "Dockerfile"), "FROM node:24\n");
+      const { mgr, events, store, fakeConfined, own } = imageManager(dir);
+      // The builder downloads an absent base image itself; one from before the update is replaced here.
+      store.set("node:24", "replaced by another session");
+      await mgr.start();
+      await mgr.startService("app");
+      expect(events.slice(0, 2).sort()).toEqual(["pull docker.io/library/node:24", "pull docker.io/library/postgres:18"]);
+      expect(events.slice(2)).toEqual(["build", "up"]);
+      const built = parseYaml(fakeConfined.builds[0].buildModel) as { services: Record<string, { image: string }> };
+      expect(built.services.app.image).toBe(own);
+      const snapshot = parseYaml(recordedSnapshot(dir, "app")) as typeof built;
+      expect(snapshot.services.app.image).toBe(own);
+      expect(snapshot.services.db.image).toBe("docker.io/library/postgres:18");
+
+      await mgr.startService("app");
+      expect(events.slice(4)).toEqual(["build", "up"]);
+
+      store.set(own, "built");
+      await mgr.startService("worker");
+      expect(events.slice(6)).toEqual(["up"]);
+      expect(parseYaml(recordedSnapshot(dir, "worker"))).toMatchObject({ services: { worker: { image: own, pull_policy: "never" } } });
+      await mgr.stop();
+    });
+
+    it("starts nothing when an image cannot be downloaded", async () => {
+      const dir = setup();
+      writeCompose(dir, COMPOSE);
+      const { mgr, events, fakeConfined } = imageManager(dir);
+      fakeConfined.pull = () => Promise.reject(new Error("Downloading the image postgres:18 failed"));
+      await mgr.start();
+      await expect(mgr.startService("db")).rejects.toThrow("Downloading the image postgres:18 failed");
+      expect(events).toEqual([]);
+      expect(mgr.getService("db")?.status).toBe("error");
+      await mgr.stop();
+    });
+
+    it("shows the project's names in the log and in an error", async () => {
+      const dir = setup();
+      writeCompose(dir, "services:\n  app:\n    image: myapp:dev\n    build: {context: ., dockerfile_inline: FROM scratch}\n    x-shipit-preview: manual\n");
+      const { mgr, fakeConfined, own } = imageManager(dir);
+      const lines: string[] = [];
+      mgr.on("service_log", (_name, text) => lines.push(text));
+      fakeConfined.build = ({ onOutput }) => {
+        onOutput?.(`naming to ${own}\n`);
+        return Promise.reject(new Error(`failed to build ${own}`));
+      };
+      await mgr.start();
+      await expect(mgr.startService("app")).rejects.toThrow("failed to build myapp:dev");
+      expect(lines.join("")).toContain("naming to myapp:dev");
+      await mgr.stop();
+    });
   });
 
   it("contains what a failed up has started, and reports the failure of the up", async () => {

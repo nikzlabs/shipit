@@ -1476,6 +1476,34 @@ describe("escalateDiskTiers", () => {
     expect(sm.get("lru-new")?.diskTier).toBe("hot");
   });
 
+  it("removes images before it reads the free space, first and after each eviction", async () => {
+    setup();
+    const sm = new SessionManager(dbManager!);
+    for (const [id, hours] of [["lru-old", 3], ["lru-new", 1]] as const) {
+      const ws = path.join(tmpDir, id);
+      await initRepo(ws);
+      insertSession({ id, lastUsedAt: hoursAgo(hours), diskTier: "light", workspaceDir: ws, remoteUrl: `${ws}-remote.git` });
+    }
+    let free = 100;
+    const prunes: unknown[] = [];
+    const { registry } = fakeRegistry();
+    const result = await escalateDiskTiers({
+      ...baseDeps(sm, registry),
+      createGitManager: (dir) => new GitManager(dir),
+      diskFreeLow: 1000,
+      diskFreeHigh: 5000,
+      getFreeDiskBytes: () => Promise.resolve(free),
+      pruneImages: () => {
+        prunes.push(sm.get("lru-old")?.diskTier);
+        if (prunes.length === 2) free = 9999;
+        return Promise.resolve();
+      },
+    });
+    expect(prunes).toEqual(["light", "evicted"]);
+    expect(result.toEvicted).toBe(1);
+    expect(sm.get("lru-new")?.diskTier).toBe("light");
+  });
+
   it("disk-pressure no-ops when free space is above the low-water mark", async () => {
     setup();
     const sm = new SessionManager(dbManager!);

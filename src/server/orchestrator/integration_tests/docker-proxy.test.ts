@@ -6,6 +6,7 @@ import path from "node:path";
 import os from "node:os";
 import { createDockerProxy, PARENT_SESSION_LABEL } from "../docker-proxy.js";
 import type { DockerProxyDeps } from "../docker-proxy.js";
+import { addPulled, FakeImageStore, testSessionImages } from "../image-test-helpers.js";
 
 function createMockDaemon() {
   const containers = new Map<string, { labels: Record<string, string>; running: boolean; hostConfig: Record<string, unknown> }>();
@@ -255,6 +256,9 @@ describe("Docker proxy integration", () => {
     daemon = createMockDaemon();
     await new Promise<void>((r) => daemon.server.listen(daemon.socketPath, r));
 
+    const store = new FakeImageStore();
+    const images = testSessionImages(store);
+    await addPulled(store, images, "alpine");
     const deps: DockerProxyDeps = {
       getSessionByContainerIp: (ip) => {
         if (ip === "127.0.0.1") {
@@ -268,6 +272,7 @@ describe("Docker proxy integration", () => {
         return undefined;
       },
       socketPath: daemon.socketPath,
+      images,
     };
 
     proxy = createDockerProxy(deps);

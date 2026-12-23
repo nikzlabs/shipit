@@ -25,12 +25,11 @@ import {
   getExecParentContainerId,
 } from "./docker-proxy-auth.js";
 import {
-  sanitizeBuildRequest,
   sanitizeContainerCreate,
   sanitizeExecCreate,
-  sanitizeImageCreate,
   verifyContainerMountPaths,
 } from "./docker-proxy-sanitize.js";
+import { containerImage, handleBuild, handleImageCreate, handleImageRead } from "./docker-proxy-images.js";
 import { findAmbiguousFieldCasing } from "./docker-proxy-field-casing.js";
 import {
   ProxyEgressRefusal,
@@ -183,6 +182,11 @@ function buildRoutes(getDocker: () => Docker): Route[] {
       if (result.error) {
         forbidden(ctx.res, result.error); return;
       }
+      if (body.Image !== undefined && body.Image !== "") {
+        const image = await containerImage(ctx, body.Image);
+        if (image === undefined) return;
+        body.Image = image;
+      }
       body.Labels = { ...(body.Labels as Record<string, string>), ...ownershipLabels(ctx) };
 
       const sanitizedBody = Buffer.from(JSON.stringify(body));
@@ -219,7 +223,8 @@ function buildRoutes(getDocker: () => Docker): Route[] {
       return labels?.[PARENT_SESSION_LABEL] === ctx.session.sessionId;
     });
 
-    respond(ctx.res, 200, filtered);
+    ctx.res.writeHead(200, { "content-type": "application/json" });
+    ctx.res.end(ctx.images.withSessionNames(ctx.session.sessionId, JSON.stringify(filtered)));
   });
 
   // Hold API trust refresh across starts. Creates have no IP; removals leave safe stale denials.
@@ -273,6 +278,12 @@ function buildRoutes(getDocker: () => Docker): Route[] {
           );
           return;
         }
+      }
+      if (op.method === "GET") {
+        const { statusCode, body } = await forwardToDocker(ctx.socketPath, "GET", ctx.req.url!, ctx.req.headers);
+        ctx.res.writeHead(statusCode, { "content-type": "application/json" });
+        ctx.res.end(ctx.images.withSessionNames(ctx.session.sessionId, body.toString()));
+        return;
       }
       const endTopologyChange = op.topologyChanging ? ctx.beginTopologyChange?.() : undefined;
       try {
@@ -632,15 +643,11 @@ function buildRoutes(getDocker: () => Docker): Route[] {
   });
 
   route("GET", /^(?:\/v[\d.]+)?\/images\/.*$/, async (ctx) => {
-    void pipeToDocker(ctx.socketPath, ctx.req, ctx.res);
+    await handleImageRead(ctx);
   });
 
   route("POST", /^(?:\/v[\d.]+)?\/images\/create(\?.*)?$/, async (ctx) => {
-    const result = sanitizeImageCreate(ctx.req.url ?? "", ctx.req.headers["content-type"]);
-    if (result.error) {
-      forbidden(ctx.res, result.error); return;
-    }
-    void pipeToDocker(ctx.socketPath, ctx.req, ctx.res, result.url);
+    await handleImageCreate(ctx);
   });
 
   route("DELETE", /^(?:\/v[\d.]+)?\/images\/([^/]+)(\?.*)?$/, async (ctx) => {
@@ -648,16 +655,7 @@ function buildRoutes(getDocker: () => Docker): Route[] {
   });
 
   route("POST", /^(?:\/v[\d.]+)?\/build(\?.*)?$/, async (ctx) => {
-    const result = await sanitizeBuildRequest(
-      ctx.req.url ?? "",
-      ctx.req.headers["content-type"],
-      ctx.session,
-      ctx.socketPath,
-    );
-    if (result.error) {
-      forbidden(ctx.res, result.error); return;
-    }
-    void pipeToDocker(ctx.socketPath, ctx.req, ctx.res, result.url);
+    await handleBuild(ctx);
   });
 
   route("GET", /^\/_ping$/, async (ctx) => {
@@ -720,6 +718,7 @@ export function createDockerProxy(deps: DockerProxyDeps): http.Server {
 
       const ctx: RequestContext = {
         req, res, session, socketPath,
+        images: deps.images,
         ...(deps.onTopologyChange ? { beginTopologyChange: deps.onTopologyChange } : {}),
         ...(deps.stackName ? { stackName: deps.stackName } : {}),
       };

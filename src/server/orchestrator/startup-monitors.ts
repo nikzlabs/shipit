@@ -49,7 +49,7 @@ export async function startStartupMonitors(
     containerManager, runnerRegistry, broadcastLog, sessionManager,
     credentialStore,
     isTestMode, stateDir, repoStore, credentialsDir, githubAuthManager,
-    createRepoGit, getBareCacheDir, serviceManagers, composeStopPromises, createGitManager,
+    createRepoGit, getBareCacheDir, serviceManagers, sessionImages, composeStopPromises, createGitManager,
     loopDetector, oomBreaker, chatHistoryManager,
     repoPrefetcher, claudeOAuthRefresherRef, codexOAuthRefresherRef,
     startupTimer, authManagers, dockerProxyServer, databaseManager,
@@ -224,6 +224,13 @@ export async function startStartupMonitors(
   let escalationInFlight = false;
   const notifiedEvictBlocked = new Set<string>();
   const evictStuckLog = new Map<string, string>();
+  const pruneImages = async (): Promise<void> => {
+    const removed = await sessionImages?.sweep(() => sessionManager.allIds(), (id) => {
+      const session = sessionManager.get(id);
+      return session !== undefined && !session.userArchived && session.diskTier !== "evicted";
+    });
+    if (removed) console.log(`[disk-janitor] removed ${removed} image(s) of archived or evicted sessions`);
+  };
   const kickDiskEscalation = (excludeSessionId?: string): void => {
     if (isTestMode || !containerManager) return;
     if (escalationInFlight) return;
@@ -254,6 +261,7 @@ export async function startStartupMonitors(
             diskFreeLow,
             diskFreeHigh,
             getFreeDiskBytes: () => statfsFreeBytes(stateDir),
+            pruneImages,
           },
           excludeSessionId,
         );

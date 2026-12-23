@@ -29,6 +29,7 @@ import { isOverlayEnabled } from "./overlay-session.js";
 import { newOverlayClaimToken, releaseOverlayBaseClaims } from "./overlay-base-claims.js";
 import type { SessionOomCircuitBreaker } from "./oom-circuit-breaker.js";
 import { createDockerProxy, resolveOwnContainerIp } from "./docker-proxy.js";
+import { SessionImages } from "./session-images.js";
 import type { SessionInfo as DockerProxySessionInfo } from "./docker-proxy.js";
 import type { SessionInfo } from "../shared/types.js";
 import { PrStatusPoller } from "./pr-status-poller.js";
@@ -143,6 +144,8 @@ export interface ContainerSetupDeps {
 export interface ContainerSetupResult {
   containerManager: SessionContainerManager | null;
   dockerProxyServer: HttpServer | null;
+  /** The one instance for this Docker daemon: it caches its record of downloaded images. */
+  sessionImages?: SessionImages;
 }
 
 /**
@@ -161,7 +164,7 @@ export function assertWorkspaceVolumeConfigured(env: NodeJS.ProcessEnv = process
 export async function setupContainerManager(
   setupDeps: ContainerSetupDeps,
 ): Promise<ContainerSetupResult> {
-  const { deps, isTestMode, credentialsDir: _credentialsDir, sessionManager, runtimeMode } = setupDeps;
+  const { deps, isTestMode, credentialsDir, sessionManager, runtimeMode } = setupDeps;
 
   if (runtimeMode === "local") {
     console.log("[server] Runtime mode: local — skipping Docker container setup");
@@ -286,7 +289,10 @@ export async function setupContainerManager(
   }
 
   let dockerProxyServer: HttpServer | null = null;
-  if (containerManager && !isTestMode) {
+  const sessionImages = containerManager && !isTestMode
+    ? new SessionImages({ docker: containerManager.getDockerClient(), dir: credentialsDir })
+    : undefined;
+  if (containerManager && sessionImages) {
     try {
       const proxyAdvertiseIp = await resolveOwnContainerIp(process.env.DOCKER_NETWORK);
       const proxy = createDockerProxy({
@@ -302,6 +308,7 @@ export async function setupContainerManager(
             ...(sc.gpu ? { gpu: sc.gpu } : {}),
           };
         },
+        images: sessionImages,
         onTopologyChange: () => containerManager.beginContainerTopologyChange(),
         stackName: process.env.DOCKER_STACK,
       });
@@ -329,7 +336,7 @@ export async function setupContainerManager(
     });
   }
 
-  return { containerManager, dockerProxyServer };
+  return { containerManager, dockerProxyServer, ...(sessionImages ? { sessionImages } : {}) };
 }
 
 export interface RunnerFactoryDeps {

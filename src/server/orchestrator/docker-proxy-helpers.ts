@@ -1,5 +1,7 @@
 import http from "node:http";
+import type { Transform } from "node:stream";
 import { stackLabel } from "./stack-label.js";
+import type { SessionImages } from "./session-images.js";
 import type { SessionGpu } from "./session-gpu.js";
 
 export interface SessionInfo {
@@ -20,6 +22,8 @@ export interface SessionInfo {
 
 export interface DockerProxyDeps {
   getSessionByContainerIp: (ip: string) => SessionInfo | undefined;
+  /** Keeps each session to its own images and those from a registry. */
+  images: SessionImages;
   /** Docker daemon socket path. Defaults to /var/run/docker.sock. */
   socketPath?: string;
   /** Suspend cached API trust checks across container starts; return the release callback. */
@@ -53,6 +57,7 @@ export interface RequestContext {
   res: http.ServerResponse;
   session: SessionInfo;
   socketPath: string;
+  images: SessionImages;
   /** Open only after reading and authorizing a start request, to limit caller-controlled holds. */
   beginTopologyChange?: () => () => void;
   stackName?: string;
@@ -155,6 +160,7 @@ export function pipeToDocker(
   req: http.IncomingMessage,
   res: http.ServerResponse,
   overridePath?: string,
+  transformResponse?: Transform,
 ): Promise<void> {
   const reqHeaders: Record<string, string | string[] | undefined> = { ...req.headers };
   delete reqHeaders.host;
@@ -168,11 +174,15 @@ export function pipeToDocker(
   };
 
   const dockerReq = http.request(opts, (dockerRes) => {
-    res.writeHead(dockerRes.statusCode ?? 500, dockerRes.headers);
+    const headers = { ...dockerRes.headers };
+    if (transformResponse) delete headers["content-length"];
+    res.writeHead(dockerRes.statusCode ?? 500, headers);
+    // `docker run` starts the container only once its wait request is answered, which ends with the container.
+    res.flushHeaders();
     dockerRes.on("error", () => {
       res.destroy();
     });
-    dockerRes.pipe(res);
+    (transformResponse ? dockerRes.pipe(transformResponse) : dockerRes).pipe(res);
   });
 
   dockerReq.on("error", (err) => {

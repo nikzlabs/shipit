@@ -69,6 +69,8 @@ const GUARDED_FIELDS: readonly string[] = [
   // a restart policy on a host-bound container.
   "RestartPolicy",
   "VolumeDriver",
+  // docker-proxy.ts containers/create: the image the session was cleared for.
+  "Image",
   // POST /volumes/create.
   "Driver",
   "DriverOpts",

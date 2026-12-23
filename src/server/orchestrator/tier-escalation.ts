@@ -37,6 +37,8 @@ export interface TierEscalationDeps {
   diskFreeLow?: number;
   diskFreeHigh?: number;
   getFreeDiskBytes?: () => Promise<number | null>;
+  /** Removes the stored images of archived and evicted sessions (docs/352-session-image-isolation req 8). */
+  pruneImages?: () => Promise<unknown>;
   now?: () => number;
   // Pace age-based cleanup only; disk pressure requires immediate reclamation.
   paceMs?: number;
@@ -379,6 +381,8 @@ export async function escalateDiskTiers(
     }
   }
 
+  // Before the free space is read, or more sessions than needed are evicted.
+  await pruneImages(deps);
   await applyDiskPressure(deps, now, excludeSessionId, result);
 
   const stuck = deps.evictStuckLog;
@@ -399,6 +403,14 @@ export async function escalateDiskTiers(
     );
   }
   return result;
+}
+
+async function pruneImages(deps: TierEscalationDeps): Promise<void> {
+  try {
+    await deps.pruneImages?.();
+  } catch (err) {
+    console.warn("[disk-janitor] session image sweep failed:", getMessage(err));
+  }
 }
 
 async function applyDiskPressure(
@@ -443,8 +455,10 @@ async function applyDiskPressure(
     if (!canAutoDescend(s, deps.runnerRegistry)) continue;
     try {
       const outcome = await reclaimToEvicted(s, deps);
-      if (outcome === "evicted") result.toEvicted += 1;
-      else if (outcome === "blocked-by-push") result.evictBlockedByPush += 1;
+      if (outcome === "evicted") {
+        result.toEvicted += 1;
+        await pruneImages(deps);
+      } else if (outcome === "blocked-by-push") result.evictBlockedByPush += 1;
       else if (outcome === "blocked-by-dirty") result.evictBlockedByDirty += 1;
     } catch (err) {
       console.warn(`[disk-janitor] pressure evict failed for ${s.id}:`, getMessage(err));

@@ -28,6 +28,7 @@ import type { ContainerSessionRunner } from "./container-session-runner.js";
 import type { DepDirPublishOutcome } from "./overlay-publish.js";
 import type { RuntimeMode } from "./app-di.js";
 import type { LogStore } from "./log-store.js";
+import type { SessionImages } from "./session-images.js";
 import type { UsageManager } from "./usage.js";
 import type { PrepareRunParamsFn } from "./agent-run-params-prep.js";
 import type { SystemPromptScope } from "./global-system-prompt.js";
@@ -112,6 +113,7 @@ export interface RunnerRegistryDeps {
   /** Orchestrator-private directory outside the agent's workspace mount. */
   serviceEnvDir: string;
   composeHelperConfig?: ComposeHelperConfig;
+  sessionImages?: SessionImages;
   logStore?: LogStore;
   runtimeMode: RuntimeMode;
   broadcastLog: (sessionId: string, source: LogSource, text: string) => void;
@@ -197,7 +199,7 @@ export function createRunnerRegistry(
     githubAuthManager, agentFactory, chatHistoryManager,
     autoPushScheduler, sseBroadcast, enforceIdleContainerLimit,
     getDepCacheDir, serviceManagers, composeStopPromises, composeWarnings, composeNotConfigured, containerManager,
-    credentialStore, secretStore, dockerSecretsConfig, serviceEnvDir, composeHelperConfig, logStore, runtimeMode, broadcastLog,
+    credentialStore, secretStore, dockerSecretsConfig, serviceEnvDir, composeHelperConfig, sessionImages, logStore, runtimeMode, broadcastLog,
     credentialsDir, providerAccountManager, readSystemPrompt, generateText, getPrStatusPoller, getReleaseStatusPoller, rebindDelivery,
     onTurnEnd,
     onRunnerSettled,
@@ -672,6 +674,7 @@ export function createRunnerRegistry(
           dockerSecretsConfig,
           serviceEnvDir,
           ...(composeHelperConfig ? { composeHelperConfig } : {}),
+          ...(sessionImages ? { sessionImages } : {}),
           logStore,
           broadcastLog,
           credentialStore,

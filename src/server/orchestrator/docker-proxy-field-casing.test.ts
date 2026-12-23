@@ -97,7 +97,7 @@ describe("findAmbiguousFieldCasing", () => {
   });
 
   it("ignores fields no check reads", () => {
-    expect(findAmbiguousFieldCasing({ image: "alpine", cmd: ["ls"], entrypoint: [] })).toBeUndefined();
+    expect(findAmbiguousFieldCasing({ user: "1000", cmd: ["ls"], entrypoint: [] })).toBeUndefined();
   });
 
   it("handles a body that is not an object", () => {

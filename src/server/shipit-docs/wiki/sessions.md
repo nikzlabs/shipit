@@ -301,6 +301,9 @@ descends a disk ladder. This happens even when memory is plentiful.
    cleared to save disk — reinstalled when you open it"*. Opening the session
    reinstalls them.
 4. **The workspace is stored**, and restored from the shared cache on next open.
+   The Docker images the session built go too: its services build again at the
+   next start. This is also what clears the images of a session that is only
+   done, never archived. A session whose workspace is kept keeps its images.
 
 The exemption here is a **pin**. Pinning sticks a session to the top of its
 repository's group *and* keeps it: it is never silently dropped from the list,
@@ -326,7 +329,8 @@ It does not come back either. Long-running work belongs in
 ## Archiving
 
 Archiving is the tidy end of a session's life, not a delete. It stops the
-session's container, removes its named volumes, and reclaims its checkout — and
+session's container, removes its named volumes and the Docker images it built,
+and reclaims its checkout — and
 it takes the session's **children** with it, since archiving a parent is one
 user action. (Ops sessions are the exception: their children are independent
 fixes and stay alive.)

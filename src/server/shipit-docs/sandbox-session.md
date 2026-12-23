@@ -66,6 +66,13 @@ A sandbox grants up to three independent capabilities:
   `shipit-session-worker` or `shipit-egress-sidecar`, with any tag) is refused
   too, because the image store is shared: use another image name. So is a
   build's `outputs` parameter; name the image with `-t`.
+  **Images are the session's own too.** Build, tag at build time, run, list and save under
+  any name you like: ShipIt stores each image you build or import under a private name, and
+  you see only your own images and public ones that this ShipIt downloaded. Two differences from plain Docker:
+  `docker build` always asks the registry for its base images, and it is refused when a
+  Dockerfile starts `FROM` an image you built yourself. Put both builds in one Dockerfile
+  with two stages (`FROM node:24 AS base`, then `FROM base`), or build it with a `build:` in
+  the project's own ShipIt Compose file. The images are removed when the session is archived.
   Containers you start belong to this session, so, like this one, they cannot
   reach this machine, private networks or the tailnet, in either Network mode.
   For the same reason the proxy refuses a restart policy (a restart Docker does

@@ -30,6 +30,8 @@ import type { SessionContainerManager } from "./session-container.js";
 import { resolveShipitConfig } from "../shared/shipit-config.js";
 import { expectInvalidShipitConfig } from "../shared/shipit-config-test-guard.js";
 import type * as ComposeHelperModule from "./compose-helper.js";
+import { SessionImages } from "./session-images.js";
+import { FakeImageStore, testSessionImages } from "./image-test-helpers.js";
 
 // Reads come from the test's own workspace; any other confined run fails as it would without Docker.
 vi.mock("./compose-helper.js", async (importOriginal) => {
@@ -1154,6 +1156,19 @@ describe("the confined Compose runner a session gets (docs/318)", () => {
     expect((await access.readProjectFile("docker-compose.yml")).toString()).toContain("web");
     expect(access.opsSession).toBe(true);
     expect(access.dockerSocketGrant()).toBe("no_repository");
+  });
+});
+
+describe("buildServiceManager image wiring (docs/352-session-image-isolation)", () => {
+  it("downloads through the installation's one image store", async () => {
+    const clone = path.join(tmpDir, "session", "workspace");
+    fs.mkdirSync(clone, { recursive: true });
+    fs.writeFileSync(path.join(clone, "shipit.yaml"), "compose: docker-compose.yml\n");
+    const mgr = buildServiceManager({
+      sessionId: "s1", workspaceDir: clone, session: undefined, shipitConfig: resolveShipitConfig(clone),
+      deps: { ...makeDeps(undefined), sessionImages: testSessionImages(new FakeImageStore()) },
+    });
+    expect((mgr as unknown as { sessionImages?: unknown }).sessionImages).toBeInstanceOf(SessionImages);
   });
 });
 

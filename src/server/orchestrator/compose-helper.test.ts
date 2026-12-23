@@ -80,11 +80,12 @@ afterEach(() => {
 });
 
 describe("ConfinedCompose — every run is a confined throwaway container", () => {
-  it.each(["config", "read", "build", "up"] as const)("%s: --rm, no network, read-only root, no new privileges, labelled", async (command) => {
+  it.each(["config", "read", "pull", "build", "up"] as const)("%s: --rm, no network, read-only root, no new privileges, labelled", async (command) => {
     const { calls, run } = recorder({ stdout: framed("services: {}\n", "") });
     const c = confined(run);
     if (command === "config") await c.config({ projectFile: "docker-compose.yml", services: [] });
     if (command === "read") await c.readWorkspaceFile("docker-compose.yml");
+    if (command === "pull") await c.pull({ ref: "node:24" });
     if (command === "build") await c.build({ buildModel: "services: {}", services: [] });
     if (command === "up") await c.up({ overrideFile: `${COMPOSE_DIR}/override.yml`, services: [] });
 
@@ -509,6 +510,26 @@ describe("ConfinedCompose.up", () => {
     expect(flag(args, "--mount")).toContain(`type=bind,src=/host${loginDir},dst=${staged},readonly`);
     expect(envOf(args).DOCKER_CONFIG).toBe(staged);
     expect(fs.readFileSync(path.join(staged, "config.json"), "utf-8")).toContain("ghcr.io");
+  });
+
+  it("downloads an image with the same login, and sees no file of the session", async () => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "compose-helper-"));
+    const source = path.join(tmp, "config.json");
+    fs.writeFileSync(source, "{}");
+    const staged = path.join(tmp, "login");
+    const { calls, run } = recorder();
+    const c = confined(run, { registryLoginDir: staged, dockerClientConfigFile: source, daemonPath: async (p) => `/host${p}` });
+    await c.pull({ ref: "docker.io/library/node:24", platform: "linux/arm64" });
+    const { args } = calls[0]!;
+    expect(flag(args, "--mount")).toEqual([
+      `type=bind,src=/host${staged},dst=${staged},readonly`,
+      "type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock",
+    ]);
+    expect(envOf(args).DOCKER_CONFIG).toBe(staged);
+    expect(args.slice(-6)).toEqual(["docker", "pull", "--platform", "linux/arm64", "--", "docker.io/library/node:24"]);
+
+    const failing = recorder({ code: 1, stderr: "manifest unknown" });
+    await expect(confined(failing.run).pull({ ref: "x:1" })).rejects.toThrow("Downloading the image x:1 failed (exit 1): manifest unknown");
   });
 
   it("refuses a model file outside the compose state directory", async () => {

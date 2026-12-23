@@ -58,6 +58,8 @@ import {
 } from "./session-state-dir.js";
 import { ComposeHelperError, ConfinedCompose, type ConfinedComposeApi } from "./compose-helper.js";
 import { shipitImages } from "./reserved-images.js";
+import { isolateSessionImages, type PublicImageUse } from "./compose-images.js";
+import type { SessionImages } from "./session-images.js";
 import { ComposeStartRecord } from "./compose-start-record.js";
 import {
   startClosure,
@@ -307,6 +309,8 @@ export interface ServiceManagerOptions {
    * (docs/318-compose-remaining-escapes, Mechanism 1).
    */
   confinedCompose?: ConfinedComposeApi;
+  /** Keeps this session's images apart from other sessions' (docs/352-session-image-isolation). */
+  sessionImages?: SessionImages;
 }
 
 export interface ServiceManagerEvents {
@@ -386,6 +390,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
   private readonly secretsInternalDir?: string;
   private readonly persistDevicePath: (hostPath: string) => Promise<string>;
   private readonly confined: ConfinedComposeApi;
+  private readonly sessionImages?: SessionImages;
   private readonly startRecord: ComposeStartRecord;
   private legacyOverrideRemoved = false;
 
@@ -460,6 +465,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
       daemonPath: (p) => Promise.resolve(p),
       ...(opts.stackName ? { stackName: opts.stackName } : {}),
     });
+    this.sessionImages = opts.sessionImages;
     this.startRecord = new ComposeStartRecord(this.composeStateDir);
     this.compose = new ComposeCli({
       sessionId: opts.sessionId,
@@ -1696,11 +1702,13 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
       this.removeLegacyOverride();
       if (this.noProjectCompose || projectNames.length === 0) {
         const plugins = admitted.map(toComposeService);
+        const publicImages = await this.isolateImages(names, {}, plugins);
         const namespaces = takeServiceNamespaces(this.startedDefinitions(names, {}, plugins));
         return {
           id: files.id,
           stops,
           earlierStops,
+          publicImages,
           definitions: allDefinitions({}, plugins),
           model: { overrideFile: files.overrideFile },
           namespaces,
@@ -1769,11 +1777,18 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
         name,
         `${name} asks for a GPU. ShipIt started it without one, because ${noGpuWhy(gpu)}.`,
       ]));
+      const plugins = admitted.map(toComposeService);
+      const rewritten = rewrite.model.services as Record<string, Record<string, unknown>>;
+      const publicImages = await this.isolateImages(
+        names,
+        // The override runs the pinned image, by digest, for the ops template's proxy.
+        Object.fromEntries(Object.entries(rewritten).filter(([name]) => !check.trustedOpsProxies.has(name))),
+        plugins,
+      );
       const buildModel = serializeComposeModel(composeBuildModel(rewrite.model, rewrite.projectFiles, stubs));
       await this.copyProjectFiles(rewrite);
-      const plugins = admitted.map(toComposeService);
       const namespaces = takeServiceNamespaces(this.startedDefinitions(
-        names, rewrite.model.services as Record<string, Record<string, unknown>>, plugins, check.trustedOpsProxies,
+        names, rewritten, plugins, check.trustedOpsProxies,
       ), rawServices(resolved.projectFile));
       writeRootOnlyFile(files.snapshotFile, serializeComposeModel(rewrite.model));
 
@@ -1798,7 +1813,8 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
         id: files.id,
         stops,
         earlierStops,
-        definitions: allDefinitions(rewrite.model.services as Record<string, Record<string, unknown>>, plugins),
+        publicImages,
+        definitions: allDefinitions(rewritten, plugins),
         model: { snapshotFile: files.snapshotFile, overrideFile: files.overrideFile },
         namespaces,
         writeOverride: (holders) =>
@@ -1814,6 +1830,46 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
       this.startRecord.discard(files.id);
       throw err;
     }
+  }
+
+  private async isolateImages(
+    names: string[],
+    services: Record<string, Record<string, unknown>>,
+    plugins: ComposeService[],
+  ): Promise<PublicImageUse[]> {
+    const images = this.sessionImages;
+    if (!images) return [];
+    for (const svc of plugins) svc.pluginDefinition = { ...svc.pluginDefinition };
+    const started = startClosure(names, allDefinitions(services, plugins));
+    const reads = new Map<string, Promise<Buffer>>();
+    try {
+      return await isolateSessionImages(
+        services,
+        plugins.map((svc) => ({ name: svc.name, definition: svc.pluginDefinition ?? {}, started: started.has(svc.name) })),
+        {
+          sessionId: this.sessionId,
+          project: composeProjectName(this.sessionId),
+          images,
+          readFile: (file) => {
+            const read = reads.get(file) ?? this.confined.readWorkspaceFile(file);
+            reads.set(file, read);
+            return read;
+          },
+        },
+      );
+    } catch (err) {
+      throw err instanceof ComposeValidationError ? this.recordComposeFailure(err) : err;
+    }
+  }
+
+  private async downloadPublicImages(uses: readonly PublicImageUse[], onOutput: ComposeOutputSink): Promise<void> {
+    const images = this.sessionImages;
+    if (!images) return;
+    await Promise.all(uses.map((use) => images.ensurePublic(
+      use.ref,
+      (ref, platform) => this.confined.pull({ ref, ...(platform ? { platform } : {}), onOutput }),
+      { ...(use.platform ? { platform: use.platform } : {}), whenAbsent: use.whenAbsent, ...(use.always ? { always: true } : {}) },
+    )));
   }
 
   private async writeStartOverride(
@@ -1965,7 +2021,12 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
       await fn(start, live);
       return true;
     } catch (err) {
-      if (!(err instanceof StartOvertakenByStop)) throw err;
+      if (!(err instanceof StartOvertakenByStop)) {
+        if (this.sessionImages && err instanceof Error) {
+          err.message = this.sessionImages.withSessionNames(this.sessionId, err.message);
+        }
+        throw err;
+      }
       console.log(`[compose:${this.sessionId}] the stack stopped while ${names.join(", ")} was starting — not starting`);
       return false;
     } finally {
@@ -2007,6 +2068,8 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
 
   private async buildAndUp(start: PreparedStart, names: string[]): Promise<void> {
     const sink = this.composeLogSink(names);
+    await this.downloadPublicImages(start.publicImages, sink);
+    if (start.stops !== this._stops) throw new StartOvertakenByStop();
     await this.compose.build(start.build, sink);
     if (start.stops !== this._stops) throw new StartOvertakenByStop();
     // After the build: one that fails must leave the running services as they are.
@@ -2124,7 +2187,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     let pending = "";
     const emit = (line: string): void => {
       if (!line.trim()) return;
-      const text = `${COMPOSE_LOG_PREFIX}${line}\n`;
+      const text = `${COMPOSE_LOG_PREFIX}${this.sessionImages?.withSessionNames(this.sessionId, line) ?? line}\n`;
       for (const name of names) this.bufferServiceLog(name, text);
     };
     const sink: ComposeOutputSink = (chunk: string) => {
@@ -2542,6 +2605,7 @@ interface PreparedStart {
   /** Every service this start knows, for what its `up` starts as a dependency. */
   definitions: ReadonlyMap<string, Record<string, unknown>>;
   model: ComposeStartModel;
+  publicImages: readonly PublicImageUse[];
   namespaces: readonly ServiceNamespaceSpec[];
   /** Writes `model.overrideFile`, which names the namespaces' holders. */
   writeOverride: (holders?: ReadonlyMap<string, string>) => Promise<void>;

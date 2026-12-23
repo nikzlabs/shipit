@@ -30,50 +30,37 @@ user made earlier; each names its source.
    each: a Compose service that the user gives the Docker socket
    (docs/319-api-reach-through-host requirement 9), and the read-only Docker access
    of an ops session (docs/318-compose-remaining-escapes requirement 8).
+6. The stored results of build steps stay shared between sessions: a step with the
+   same inputs can reuse the result of another session's build. This is an exception
+   to requirements 1 and 2 until each session has its own builder.
+7. In the first version, a session with Docker access cannot run `docker build` on
+   top of an image that the session built itself. ShipIt refuses it with a message
+   that says to use one Dockerfile with two stages. A `build:` in a Compose file can
+   use such an image.
+8. ShipIt removes the images that a session built when it deletes the session's
+   checkout, or when the user archives the session if that comes first. A session
+   that is only done, never archived, thus loses its images about 2 days after its
+   last use when its pull request merged. A restored session builds its services
+   again; an image that was built or imported by hand is gone.
+9. A public image that is in the store at the update is not trusted: ShipIt
+   downloads it once more before a session uses it.
 
 ## Open questions
 
-- **Q1. Which isolation level?** Both options below keep the containers in the
-  Docker daemon ShipIt uses today.
-  - *Private names:* ShipIt gives each session its own images behind the names a
-    project uses. One builder stays shared, and with it the stored results of build
-    steps: a step with the same inputs reuses the result of another session's
-    build. The value of a build secret is not one of those inputs. This is an
-    exception to requirements 1 and 2 until builds are separate.
-  - *Private names and a builder per session:* the build cache is separate too.
-    Each session that builds needs one more privileged container and its own
-    cache on the disk, and a session's first build starts with an empty cache.
-
-  *Recommendation:* private names now. A builder per session belongs to
-  docs/291-contained-builds, which needs a builder of its own anyway, and private
-  names stay useful with it.
-- **Q2. With Docker access, must `docker build` on top of an image that the
-  session built itself work in the first version?** The example is
-  `docker build -t base .` and then a second `docker build` with `FROM base`. A
-  `build:` in the Compose file can use `base` in both cases.
-  - *Not yet:* the build is refused with a message that says what to do instead,
-    which is one Dockerfile with two stages.
-  - *Yes:* ShipIt also has to change the Dockerfile inside each upload.
-
-  Both read the Dockerfile in the upload, so that a private `base` is never looked
-  up in a public registry by mistake. *Recommendation:* not yet.
-- **Q3. When are a session's images removed?** Today nothing removes a tagged
-  image that a session built. With images per session there are more of them,
-  although equal layers are stored once.
-  - *When the session is archived:* a restored session builds its services again.
-    An image that the agent built or imported by hand is gone for good.
-  - *Never:* as today, and the disk fills up over time.
-
-  *Recommendation:* when the session is archived.
-- **Q4. What happens to the images that are in the store at the update?** ShipIt
-  cannot tell which of them a session built.
-  - *Do not trust them:* a service pulls its image once more, and builds pull their
-    base images once more. That costs the download and needs the registry.
-  - *Trust them:* no download, but a name that was replaced before the update stays
-    replaced.
-
-  *Recommendation:* do not trust them.
+None.
 
 ## Resolved questions
 
-None yet.
+- 2026-12-23 — Q1, which isolation level? Private names only, one shared builder.
+  A builder per session costs one more privileged container and its own cache for
+  each session that builds. (Requirement 6)
+- 2026-12-23 — Q2, must `docker build` on top of an image the session built itself
+  work in the first version? No, refuse it with a clear message; supporting it means
+  that ShipIt changes the Dockerfile inside each upload. (Requirement 7)
+- 2026-12-23 — Q3, when are a session's images removed? Together with its checkout,
+  or at archive if that comes first. The first recommendation was archive only; the
+  user pointed out that most sessions are never archived, only done after the pull
+  request merged, so their images would stay for ever. (Requirement 8)
+- 2026-12-23 — Q4, are the images trusted that are in the store at the update? No,
+  each is downloaded once more, which costs the download and needs the registry.
+  (Requirement 9)

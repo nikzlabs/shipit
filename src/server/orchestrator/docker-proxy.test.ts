@@ -19,9 +19,14 @@ vi.mock("./docker-proxy-egress.js", async (load) => ({
 
 import { createDockerProxy, PARENT_SESSION_LABEL } from "./docker-proxy.js";
 import type { SessionInfo, DockerProxyDeps } from "./docker-proxy.js";
+import { addPulled, FakeImageStore, testSessionImages } from "./image-test-helpers.js";
 import { ProxyEgressRefusal } from "./docker-proxy-egress.js";
 import { SESSION_CPU_SHARES } from "./container-config-builder.js";
 import { _setLocalBlockForTest } from "./local-block.js";
+
+/** A forwarded value with the session's private image names cut to "own:". */
+const ownNames = (value: string): string => value.replace(/shipit-images\.invalid\/\w+\/\w+\//g, "own:");
+const plain = (url: string): string => ownNames(decodeURIComponent(url));
 
 interface MockDaemon {
   server: http.Server;
@@ -384,9 +389,13 @@ describe("Docker API proxy", () => {
 
     openBrackets = 0;
     bracketOpensSeen = 0;
+    const store = new FakeImageStore();
+    const images = testSessionImages(store);
+    await addPulled(store, images, "alpine");
     const deps: DockerProxyDeps = {
       getSessionByContainerIp: (ip) => sessionMap.get(ip),
       socketPath: daemon.socketPath,
+      images,
       stackName: "shipit-a",
       onTopologyChange: () => {
         openBrackets++;
@@ -1545,35 +1554,47 @@ describe("Docker API proxy", () => {
       });
 
       it("forwards the parameters it read, not a separator an older Docker splits at", async () => {
-        const res = await makeRequest(proxyUrl, "POST", "/v1.41/build?t=app;t=shipit-egress-sidecar:prod");
+        const res = await makeRequest(proxyUrl, "POST", "/v1.41/build?t=app&target=x;t=shipit-egress-sidecar:prod");
         expect(res.status).toBe(200);
-        expect(forwarded).toEqual(["/v1.41/build?t=app%3Bt%3Dshipit-egress-sidecar%3Aprod"]);
+        expect(forwarded.map(plain)).toEqual(["/v1.41/build?target=x;t=shipit-egress-sidecar:prod&t=own:docker.io/library/app:latest&pull=1"]);
+        expect(forwarded[0]).toContain("target=x%3Bt%3D");
       });
 
       it("forwards an import the same way", async () => {
         const res = await makeRequest(proxyUrl, "POST", "/v1.41/images/create?fromSrc=-;repo=shipit-egress-sidecar&repo=app");
         expect(res.status).toBe(200);
-        expect(forwarded).toEqual(["/v1.41/images/create?fromSrc=-%3Brepo%3Dshipit-egress-sidecar&repo=app"]);
+        expect(forwarded.map(plain)).toEqual([
+          "/v1.41/images/create?fromSrc=-;repo=shipit-egress-sidecar&repo=own:docker.io/library/app&tag=latest",
+        ]);
+        expect(forwarded[0]).toContain("fromSrc=-%3Brepo%3D");
       });
 
       it("keeps a second question mark in the name of the first parameter, as Docker does", async () => {
         const res = await makeRequest(proxyUrl, "POST", "/v1.41/build??nocache=1&t=app");
         expect(res.status).toBe(200);
-        expect(forwarded).toEqual(["/v1.41/build?%3Fnocache=1&t=app"]);
+        expect(forwarded.map(plain)).toEqual(["/v1.41/build??nocache=1&t=own:docker.io/library/app:latest&pull=1"]);
+        expect(forwarded[0]).toContain("?%3Fnocache=1");
       });
 
       it("forwards every parameter of an ordinary build, import and pull with its value", async () => {
         const buildargs = JSON.stringify({ GREETING: "a+b & c=d%", NAME: "é" });
         const query = new URLSearchParams([["t", "app:1"], ["t", "ghcr.io/me/shipit-egress-sidecar"], ["buildargs", buildargs], ["outputs", "[]"]]);
-        for (const path of [
-          `/v1.41/build?${query.toString()}`,
-          "/v1.41/images/create?fromSrc=-&repo=shipit-egress-sidecar-fork&tag=prod",
-          "/v1.41/images/create?fromImage=alpine&tag=latest",
-        ]) {
+        for (const [path, expected] of [
+          [`/v1.41/build?${query.toString()}`, [
+            ["buildargs", buildargs], ["outputs", "[]"],
+            ["t", "own:docker.io/library/app:1"], ["t", "own:ghcr.io/me/shipit-egress-sidecar:latest"], ["pull", "1"],
+          ]],
+          ["/v1.41/images/create?fromSrc=-&repo=shipit-egress-sidecar-fork&tag=prod", [
+            ["fromSrc", "-"], ["repo", "own:docker.io/library/shipit-egress-sidecar-fork"], ["tag", "prod"],
+          ]],
+          ["/v1.41/images/create?fromImage=alpine&tag=latest&platform=linux/arm64", [
+            ["fromImage", "docker.io/library/alpine"], ["tag", "latest"], ["platform", "linux/arm64"],
+          ]],
+        ] as [string, string[][]][]) {
           const res = await makeRequest(proxyUrl, "POST", path);
           expect(res.status, path).toBe(200);
           const sent = new URL(forwarded.at(-1) ?? "", "http://docker");
-          expect([...sent.searchParams]).toEqual([...new URL(path, "http://docker").searchParams]);
+          expect([...sent.searchParams].map(([key, value]) => [key, ownNames(value)])).toEqual(expected);
         }
       });
     });
