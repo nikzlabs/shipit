@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import type Docker from "dockerode";
 
 import {
+  connectContainerViaApi,
   mapEngineContainer,
   listProjectContainers,
   listAllComposeProjects,
@@ -120,6 +121,28 @@ describe("listAllComposeProjects", () => {
     } as unknown as Docker;
 
     expect((await listAllComposeProjects(docker)).size).toBe(0);
+  });
+});
+
+describe("connectContainerViaApi", () => {
+  it.each([undefined, new Error("daemon busy")])("tells the caller check before the running container gets an address (failure: %s)", async (failure) => {
+    const steps: string[] = [];
+    const docker = {
+      getNetwork: () => ({
+        connect: async () => {
+          steps.push("connect");
+          if (failure) throw failure;
+        },
+      }),
+    } as unknown as Docker;
+    const connect = connectContainerViaApi(docker, () => {
+      steps.push("begin");
+      return () => { steps.push("end"); };
+    });
+
+    try { await connect("shipit-session-s1", "c1"); } catch (err) { expect(err).toBe(failure); }
+
+    expect(steps).toEqual(["begin", "connect", "end"]);
   });
 });
 

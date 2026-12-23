@@ -141,6 +141,8 @@ export interface LifecycleDeps {
   /** What an agent may use on the orchestrator network, which every session's agent shares. */
   orchestratorTcp?: () => Promise<LocalTcpAccept[]>;
   connectSessionNetwork?: (sessionId: string, networkName: string) => Promise<void>;
+  /** `AgentAddressReleases.release`: call before the container gives its addresses up. */
+  releaseAgentAddresses?: (sc: SessionContainer) => () => void;
   kernelRuntime?: string;
   seccompSecurityOpt?: string;
   readonlyRootfs?: boolean;
@@ -924,6 +926,8 @@ export async function createContainer(
     sc.containerIp = networkInfo.IPAddress;
     sc.workerUrl = `http://${sc.containerIp}:${deps.workerPort}`;
     setWorkerAuthToken(sc.workerUrl, sc.workerToken);
+    // A teardown that released this container's addresses did not know this one yet.
+    abortIfTornDown("after reading its address");
 
     const egressCfg = deps.resolveEgressConfig?.(config.sessionId) ?? { contained: true, extraHosts: [] };
     sc.egressContainedAtStart = egressCfg.contained;
@@ -1044,10 +1048,11 @@ export async function createContainer(
     // A replacement may already own the session's resources and reused IP. Remove only our container in that case.
     const existing = deps.containers.get(config.sessionId);
     const supersededByNewer = existing !== undefined && existing !== sc;
+    const endRelease = deps.releaseAgentAddresses?.(sc);
     if (existing === sc) {
       deps.containers.delete(config.sessionId);
     }
-    if (!supersededByNewer) clearWorkerAuthToken(sc.workerUrl);
+    if (!supersededByNewer) clearWorkerAuthToken(sc.workerUrl, sc.workerToken);
     signalEgressFirewallReady();
     if (sc.id) {
       try {
@@ -1072,6 +1077,7 @@ export async function createContainer(
         // Container reference invalid
       }
     }
+    endRelease?.();
     // Remove all requested volume names after the container, including plain volumes Docker substituted.
     if (unpublishedId) {
       try { await deps.docker.getContainer(unpublishedId).remove({ force: true }); } catch { /* may already be gone */ }
@@ -1242,7 +1248,8 @@ export async function destroyContainer(
   if (!sc) return;
 
   sc.status = "stopping";
-  clearWorkerAuthToken(sc.workerUrl);
+  const endRelease = deps.releaseAgentAddresses?.(sc);
+  clearWorkerAuthToken(sc.workerUrl, sc.workerToken);
   clearEgressDecisionTokens(sessionId);
 
   if (!sc.id) {
@@ -1266,12 +1273,16 @@ export async function destroyContainer(
       // Container may already be gone
     }
   }
+  // Not after the children: another session's container can have the address by now.
+  endRelease?.();
 
   if (!opts.preserveChildResources) {
     await cleanupSessionDockerResources(deps.docker, sessionId);
   }
 
   if (sc.id) {
+    // Again: when the stop failed, the container has kept its addresses until now.
+    const endRemoval = deps.releaseAgentAddresses?.(sc);
     try {
       const container = deps.docker.getContainer(sc.id);
       try {
@@ -1282,6 +1293,7 @@ export async function destroyContainer(
     } catch {
       // Container may already be gone
     }
+    endRemoval?.();
   }
 
   if (sc.overlayVolumeNames) {

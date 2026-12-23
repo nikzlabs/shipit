@@ -641,7 +641,10 @@ export function buildServiceManager(args: {
       : {}),
     // API trust must track new containers even when egress is unrestricted.
     ...(containerManager
-      ? { onTopologyChange: () => containerManager.beginContainerTopologyChange() }
+      ? {
+          onTopologyChange: () => containerManager.beginContainerTopologyChange(),
+          releaseAgentAddress: (networkName: string) => containerManager.releaseAgentAddress(sessionId, networkName),
+        }
       : {}),
   });
 }

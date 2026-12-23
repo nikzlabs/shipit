@@ -531,6 +531,69 @@ describe("containComposeServices", () => {
     });
   });
 
+  describe("a replica that ends around the pass before `up`", () => {
+    const replica = (id: string, state: string, more: object = {}) =>
+      ({ Id: id, State: state, Labels: { "shipit-service-name": "web", "shipit-parent-session": "session-1" }, ...more });
+    const pass = (docker: Docker) => containComposeServices({
+      docker,
+      sessionId: "session-1",
+      sidecarImage: "egress:test",
+      config: { contained: true, extraHosts: [] },
+      serviceNames: ["web"],
+      dnsEnabled: false,
+      proxyEnabled: false,
+    });
+
+    it("loses its route when it ended before the pass listed it", async () => {
+      const { docker, network } = fakeDocker([]);
+      vi.mocked(docker.listContainers).mockResolvedValue([
+        replica("replica-1", "exited"),
+        replica("on-holder", "exited", { HostConfig: { NetworkMode: "container:holder-1" } }),
+      ] as never);
+
+      await pass(docker);
+
+      expect(network.disconnect.mock.calls).toEqual([[{ Container: "replica-1", Force: true }]]);
+    });
+
+    it("loses its route when it ended during the pass, and the running one keeps its own", async () => {
+      const events: string[] = [];
+      const { docker, network } = fakeDocker(events);
+      const before = [replica("replica-1", "running"), replica("replica-2", "running")];
+      vi.mocked(docker.listContainers).mockResolvedValue(before as never);
+      installFirewall.mockImplementation(async () => {
+        vi.mocked(docker.listContainers).mockResolvedValue([before[0], replica("replica-2", "exited")] as never);
+      });
+
+      await pass(docker);
+      installFirewall.mockImplementation(async () => undefined);
+
+      expect(network.disconnect.mock.calls).toEqual([[{ Container: "replica-2", Force: true }]]);
+    });
+
+    it("loses its route also when another replica could not be contained", async () => {
+      const { docker, network } = fakeDocker([]);
+      vi.mocked(docker.listContainers).mockResolvedValue([replica("replica-1", "running"), replica("replica-2", "exited")] as never);
+      installFirewall.mockRejectedValueOnce(new Error("iptables failed"));
+
+      await expect(pass(docker)).rejects.toThrow("egress containment failed for 1 Compose service");
+      expect(network.disconnect).toHaveBeenCalledWith({ Container: "replica-2", Force: true });
+    });
+
+    it.each([
+      ["was never attached", Object.assign(new Error("container is not connected to network"), { statusCode: 403 }), true],
+      ["is being removed", Object.assign(new Error("Container x is marked for removal and cannot be connected or disconnected"), { statusCode: 403 }), true],
+      ["cannot be detached", Object.assign(new Error("daemon busy: driver plugin not found"), { statusCode: 500 }), false],
+    ])("lets the start go on only when it cannot keep a route: it %s", async (_why, failure, goesOn) => {
+      const { docker, network } = fakeDocker([]);
+      vi.mocked(docker.listContainers).mockResolvedValue([replica("replica-1", "exited")] as never);
+      network.disconnect.mockRejectedValue(failure);
+
+      if (goesOn) await pass(docker);
+      else await expect(pass(docker)).rejects.toThrow("daemon busy");
+    });
+  });
+
   it("rejects Docker engines without gateway-priority support", async () => {
     const events: string[] = [];
     const { docker } = fakeDocker(events);

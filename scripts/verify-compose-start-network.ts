@@ -141,6 +141,23 @@ async function verify(policy: EgressPolicy): Promise<void> {
     console.log(`control, contained after its start: exit ${late.code}: ${late.output}`);
     check(late.code !== 0, "the control has no network at its first instruction, so this check can fail");
 
+    // As one that ended before a pass could contain it, and Compose can start it again.
+    const [ended] = await docker.listContainers({
+      all: true,
+      filters: { status: ["exited"], label: [`com.docker.compose.project=${project}`, "com.docker.compose.service=replicas"] },
+    });
+    const replica = docker.getContainer(ended.Id);
+    const egressName = `shipit-egress-${sessionId}`;
+    const attached = async () => egressName in (await replica.inspect()).NetworkSettings.Networks;
+    if (!(await attached())) await docker.getNetwork(egressName).connect({ Container: ended.Id });
+    check(await attached(), "Docker keeps the route of a stopped replica");
+    await contain();
+    check(!(await attached()), "the pass before a start takes it away");
+    await replica.start();
+    const { StatusCode: code } = await replica.wait() as { StatusCode: number };
+    check(!(await attached()), "and the replica starts again off the egress network");
+    check(code !== 0, "so its first instruction reaches no allowed host");
+
     const db = (await listProjectContainers(docker, project)()).find((row) => row.service === "db");
     check(Boolean(db?.networks?.[`shipit-session-${sessionId}`]), "the preview address of a service comes from its holder");
     const hostname = execFileSync("docker", ["exec", db!.ref, "hostname"]).toString().trim();

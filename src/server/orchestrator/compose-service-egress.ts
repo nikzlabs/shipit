@@ -36,9 +36,30 @@ function containmentStateKey(sessionId: string, containerId: string): string {
   return `${sessionId}:${containerId}`;
 }
 
-/** A stopped container gets a new netns on start even when its id is stable. */
-export function invalidateComposeServiceContainment(sessionId: string, containerId: string): void {
-  containedServiceState.delete(containmentStateKey(sessionId, containerId));
+/**
+ * Takes each service container that does not run off the egress network. Docker keeps the attachment of a
+ * stopped container, and Compose can start it again, in a new namespace that has no firewall
+ * (docs/263-compose-service-egress, a service with several replicas).
+ */
+export async function detachStoppedServices(docker: Docker, sessionId: string, containerId?: string): Promise<void> {
+  const containers = await docker.listContainers({
+    all: true,
+    filters: { label: [`shipit-parent-session=${sessionId}`], ...(containerId ? { id: [containerId] } : {}) },
+  });
+  const network = docker.getNetwork(egressNetworkName(sessionId));
+  for (const entry of containers) {
+    if (!entry.Labels?.["shipit-service-name"] || entry.State === "running" || entry.State === "paused") continue;
+    if (netnsParentId(entry.HostConfig?.NetworkMode)) continue;
+    containedServiceState.delete(containmentStateKey(sessionId, entry.Id));
+    try {
+      await network.disconnect({ Container: entry.Id, Force: true });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      // One that is being removed does not start again.
+      if (statusCodeOf(error) !== 404
+        && !/not connected|no such network|marked for removal/i.test(message)) throw error;
+    }
+  }
 }
 
 export interface ContainComposeServicesOptions {
@@ -175,6 +196,17 @@ function namespaceService(entry: Docker.ContainerInfo): string | undefined {
 }
 
 export async function containComposeServices(opts: ContainComposeServicesOptions): Promise<void> {
+  try {
+    await containRunningServices(opts);
+  } catch (error) {
+    try { await detachStoppedServices(opts.docker, opts.sessionId); } catch { /* the pass has already failed */ }
+    throw error;
+  }
+  // Last: one that ended during the pass must not keep its route into the `up` that follows.
+  await detachStoppedServices(opts.docker, opts.sessionId);
+}
+
+async function containRunningServices(opts: ContainComposeServicesOptions): Promise<void> {
   const policy = opts.policy ?? (opts.config.contained ? "contained" : "open");
   const contained = policy === "contained";
   const dnsEnabled = contained && opts.dnsEnabled;
