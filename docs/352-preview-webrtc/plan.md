@@ -314,7 +314,7 @@ were gone while the marked service was stopped, and when the mark was removed. T
 without its browsers and Android tools.
 
 **On a tailnet,** by the user on 2026-12-23, after the merge: a LiveKit preview, opened from another device, played
-video. It is not recorded which Tailscale address was used, or whether the relay ran over UDP or TCP.
+video. Not recorded: which Tailscale address was used, and how the connection ran (UDP, TCP, through the relay or not).
 
 **Not checked:**
 

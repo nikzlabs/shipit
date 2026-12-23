@@ -175,9 +175,10 @@ Whether it reaches the user depends on how they open ShipIt:
 | An SSH tunnel | Only when it also forwards the relay's port, 4125 unless the installation changed it |
 
 It also needs a machine that can run ShipIt's firewall (rootless Docker cannot).
-Tested so far: LiveKit with Chrome on the machine that runs ShipIt. The other
-rows, Safari, and a Mac or Windows host follow from the design; say so when the
-user asks.
+Tested so far: LiveKit with Chrome on the machine that runs ShipIt, and LiveKit
+video from another device over Tailscale. The Cloudflare and SSH rows, sending
+camera or microphone, Safari, and a Mac or Windows host follow from the design;
+say so when the user asks.
 
 A project without the mark gets no relay and no extra port. When there is no
 picture, read the media service's log first: `[shipit] Live video …` says whether
