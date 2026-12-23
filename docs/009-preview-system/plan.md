@@ -163,6 +163,12 @@ inherit the previous element's confirmation.
 
 ## WebSocket upgrades
 
+The proxy takes a preview's upgrade from the server's `upgrade` event, so no Fastify hook sees
+it. It therefore asks `createPreviewCallerCheck` (`api-container-guard.ts`) before it connects:
+the same decision as for a preview's HTTP request (docs/201-container-api-trust-boundary). A
+refused caller gets a 403. The lookup can wait for Docker, at most 1.5 s; the bytes that arrive
+with the handshake or during the wait go to the service after its answer.
+
 Chrome opens WebSockets to one IP address and port one at a time, and every
 preview shares that address with ShipIt's own UI. One handshake without an answer
 therefore can hold back new WebSockets to that address in all of the browser's
@@ -172,7 +178,7 @@ tabs (nikzlabs/shipit#3473). So `proxyWebSocket` ends every handshake:
 |---|---|
 | The service answers with anything but an upgrade | That status, headers and body, then the socket ends |
 | The service does not connect in 3 s (`PREVIEW_CONNECT_TIMEOUT_MS`) | The socket ends |
-| The handshake, a refusal's body included, is not over in 10 s (`PREVIEW_UPGRADE_ANSWER_TIMEOUT_MS`) | The socket ends |
+| The handshake, a refusal's body included, is not over in 10 s (`PREVIEW_UPGRADE_ANSWER_TIMEOUT_MS`, counted from the end of the caller lookup) | The socket ends |
 | The browser closes or resets its socket | The upstream request is dropped |
 
 No limit applies to a socket that is open.
@@ -186,7 +192,7 @@ cold Vite serving ShipIt's own client answered in about 10 ms. The 3 s connect
 limit can be shorter because the kernel accepts a connection even while the
 server process is busy.
 
-**A refusal is reported as a failure**, in the same Logs line as an upstream that
+**A service's refusal is reported as a failure**, in the same Logs line as an upstream that
 is down. Reporting it as a success would clear the failure streak that HTTP and
 WebSocket share, and hide a dead hot-reload socket further (planning#489). A
 browser that leaves is not reported.

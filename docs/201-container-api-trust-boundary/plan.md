@@ -120,6 +120,20 @@ no bridge network and no real container, so `getSessionByContainerIp` returns `u
 and the guard is inert — which is correct, since there is no untrusted container origin
 there.
 
+**Preview WebSockets take the same decision without the hook.** The preview proxy handles the
+server's `upgrade` event for a preview host itself, so Fastify runs no hook for it. `createCallerCheck`
+holds the decision about who calls; the hook uses it, and `createPreviewCallerCheck` gives it to the
+proxy. An upgrade of `/ws/sessions/:id` does go through Fastify, so the hook covers it, and every
+container gets 403 there (`integration_tests/container-websocket-reach.test.ts`).
+
+**A preview host is decided on the session alone.** A container that names another session's preview
+gets 403 at every path, because the proxy sends even an API path of the caller's own session to that
+preview.
+
+**A caller with no address is refused.** When a peer sends a complete request and resets the
+connection before the orchestrator reads it, Node still delivers the request, but the socket has no
+peer address. To read that as the browser would let a container write to any route without an answer.
+
 ## How a caller is resolved, and what that resolution costs
 
 The hook is registered at the **root**, so it runs for every request the orchestrator
@@ -129,7 +143,9 @@ different costs. `getSessionByContainerIp` is an in-memory map of the agent cont
 ShipIt created, so an agent's request is resolved with no I/O. Everything else —
 planning#371's *other* containers of a session, the Compose services and the sidecars
 sharing their namespaces — is resolved through `getSessionByAnyContainerIp`, which reads
-an IP → session index built from one `listContainers` filtered on `shipit-parent-session`.
+an IP → session index built from two `listContainers` calls: one filtered on
+`shipit-parent-session`, and one on the agent containers' `shipit-session-id`, because an agent
+also has an address on its session network (planning#506).
 
 **A browser IP is in neither, so it is a miss in both.** Refreshing that index on the miss
 therefore put a Docker round-trip in front of every browser request. On a production host
@@ -233,12 +249,10 @@ that handler: Docker streams newline-delimited JSON and one chunk routinely carr
 records, so `JSON.parse(chunk)` threw and swallowed the whole batch — crash events with it.
 The handler now splits on newlines.)
 
-Two things this does **not** cover, stated so they are not mistaken for covered. A hung
+One thing this does **not** cover, stated so it is not mistaken for covered. A hung
 `docker compose` leaks its bracket for as long as it hangs, which costs latency and nothing
 else — the bracket has no deadline on purpose, because an auto-close would reopen exactly
-the window it exists to close. And the agent container's own secondary (compose-network)
-address is in neither origin lookup, so it reads as browser/host; that predates this work
-and is filed as **planning#506**.
+the window it exists to close.
 
 The request path keeps the expensive lookup for a cold or stale index, but bounds its own
 wait at `ORIGIN_LOOKUP_DEADLINE_MS` — separately from the Docker timeout, which is now

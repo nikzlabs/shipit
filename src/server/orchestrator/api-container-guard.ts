@@ -145,6 +145,74 @@ export interface ContainerGuardDeps {
   ownAddresses?: () => string[];
 }
 
+const NOT_FOR_CONTAINERS = "This endpoint is not available to session containers.";
+
+/** `user` is every address ShipIt does not know: the browser, direct or through a forwarder. */
+type Caller =
+  | { kind: "user" }
+  | { kind: "agent" | "service"; sessionId: string }
+  | { kind: "refused"; error: string };
+
+function createCallerCheck(
+  deps: ContainerGuardDeps,
+): (remoteAddress: string | undefined) => Promise<Caller> {
+  const { containerManager } = deps;
+  const ownAddresses = deps.ownAddresses ?? orchestratorOwnAddresses;
+
+  // planning#668 req 16: refuse a request from inside the orchestrator's own netns
+  // — a git subprocess running repo-controlled hooks/filters/config. Read the
+  // address set fresh each time, since the orchestrator joins session networks at
+  // runtime. A real caller never sources from the orchestrator itself.
+  const isOrchestratorOwnAddress = (ip: string): boolean => {
+    if (isLoopbackAddress(ip)) return true;
+    for (const addr of ownAddresses()) {
+      if (normalizeRemoteIp(addr) === ip) return true;
+    }
+    return false;
+  };
+
+  return async (remoteAddress) => {
+    const ip = normalizeRemoteIp(remoteAddress);
+    // A peer that resets after it sends has no address, and its request still arrives.
+    if (!ip) return { kind: "refused", error: "Request origin could not be verified." };
+
+    if (isUntrustedContainerIp(ip)) return { kind: "refused", error: NOT_FOR_CONTAINERS };
+
+    if (!deps.trustOwnContainerLoopback && isOrchestratorOwnAddress(ip)) {
+      return { kind: "refused", error: "This endpoint is not available to the orchestrator's own processes." };
+    }
+
+    if (!containerManager) return { kind: "user" };
+
+    try {
+      const agent = containerManager.getSessionByContainerIp(ip);
+      if (agent) return { kind: "agent", sessionId: agent.sessionId };
+      const service = await containerManager.getSessionByAnyContainerIp?.(ip);
+      if (service) return { kind: "service", sessionId: service.sessionId };
+    } catch {
+      if (containerManager.isLikelySessionContainerIp?.(ip)) {
+        return { kind: "refused", error: "Container origin could not be verified." };
+      }
+    }
+    return { kind: "user" };
+  };
+}
+
+function previewRefusal(caller: Caller, previewSessionId: string): string | undefined {
+  if (caller.kind === "user") return undefined;
+  if (caller.kind === "refused") return caller.error;
+  return caller.sessionId.toLowerCase() === previewSessionId.toLowerCase() ? undefined : NOT_FOR_CONTAINERS;
+}
+
+/** Why a caller may not open a session's preview, or undefined when it may. For upgrades, which no Fastify hook sees. */
+export function createPreviewCallerCheck(
+  deps: ContainerGuardDeps,
+): (remoteAddress: string | undefined, previewSessionId: string) => Promise<string | undefined> {
+  const identifyCaller = createCallerCheck(deps);
+  return async (remoteAddress, previewSessionId) =>
+    previewRefusal(await identifyCaller(remoteAddress), previewSessionId);
+}
+
 // Register before domain routes so onRoute observes every opt-in.
 export function registerContainerOriginGuard(
   app: FastifyInstance,
@@ -164,86 +232,47 @@ export function registerContainerOriginGuard(
     }
   });
 
-  const { containerManager } = deps;
-  const ownAddresses = deps.ownAddresses ?? orchestratorOwnAddresses;
-
-  // planning#668 req 16: refuse a request from inside the orchestrator's own netns
-  // — a git subprocess running repo-controlled hooks/filters/config. Read the
-  // address set fresh each time, since the orchestrator joins session networks at
-  // runtime. A real caller never sources from the orchestrator itself.
-  const isOrchestratorOwnAddress = (ip: string): boolean => {
-    if (isLoopbackAddress(ip)) return true;
-    for (const addr of ownAddresses()) {
-      if (normalizeRemoteIp(addr) === ip) return true;
-    }
-    return false;
-  };
+  const identifyCaller = createCallerCheck(deps);
 
   app.addHook("onRequest", async (request, reply) => {
-    const ip = normalizeRemoteIp(request.socket.remoteAddress);
-
-    if (ip && isUntrustedContainerIp(ip)) {
-      return reply
-        .code(403)
-        .send({ error: "This endpoint is not available to session containers." });
-    }
-
-    if (ip && !deps.trustOwnContainerLoopback && isOrchestratorOwnAddress(ip)) {
-      return reply
-        .code(403)
-        .send({ error: "This endpoint is not available to the orchestrator's own processes." });
-    }
-
-    if (!containerManager) return;
-
-    let caller: { sessionId: string } | undefined;
-    let otherContainer: { sessionId: string } | undefined;
-    try {
-      caller = ip ? containerManager.getSessionByContainerIp(ip) : undefined;
-      if (ip && !caller) {
-        otherContainer = await containerManager.getSessionByAnyContainerIp?.(ip);
-      }
-    } catch {
-      if (ip && containerManager.isLikelySessionContainerIp?.(ip)) {
-        return reply.code(403).send({ error: "Container origin could not be verified." });
-      }
-      return;
-    }
-    if (!caller && !otherContainer) return;
+    const caller = await identifyCaller(request.socket.remoteAddress);
+    if (caller.kind === "refused") return reply.code(403).send({ error: caller.error });
+    if (caller.kind === "user") return;
 
     const pathname = (request.url ?? "/").split("?")[0];
-    const ownerSessionId = (caller ?? otherContainer)!.sessionId;
 
     // Safe only while the preview proxy hijacks every matching host before API routing.
-    const previewOwner = parsePreviewSubdomain(request.headers.host)?.sessionId.toLowerCase();
-    if (previewOwner === ownerSessionId.toLowerCase()) return;
+    const preview = parsePreviewSubdomain(request.headers.host);
+    if (preview) {
+      const refusal = previewRefusal(caller, preview.sessionId);
+      return refusal === undefined ? undefined : reply.code(403).send({ error: refusal });
+    }
 
     // The egress sidecar shares the service's IP; require its session-scoped secret.
-    if (otherContainer) {
+    if (caller.kind === "service") {
       if (isEgressDecisionPath(pathname)) {
         const token = presentedEgressDecisionToken(request.headers);
         const scoped = new URLSearchParams((request.url ?? "").split("?")[1] ?? "").get("session");
-        if (token && scoped === otherContainer.sessionId
-          && await verifyEgressDecisionToken(otherContainer.sessionId, token)) {
+        if (token && scoped === caller.sessionId
+          && await verifyEgressDecisionToken(caller.sessionId, token)) {
           return;
         }
       }
       return reply
         .code(403)
-        .send({ error: "This endpoint is not available to session containers." });
+        .send({ error: NOT_FOR_CONTAINERS });
     }
-    if (!caller) return;
 
     if (isHardDeniedGlobal(pathname)) {
       return reply
         .code(403)
-        .send({ error: "This endpoint is not available to session containers." });
+        .send({ error: NOT_FOR_CONTAINERS });
     }
 
     if (request.routeOptions?.config?.containerAccessible !== true) {
       return reply
         .code(403)
-        .send({ error: "This endpoint is not available to session containers." });
+        .send({ error: NOT_FOR_CONTAINERS });
     }
 
     const scoped =

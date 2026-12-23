@@ -30,6 +30,7 @@ async function startProxy(
     runnerRegistry: { get: () => ({ emitMessage: () => undefined }) } as unknown as SessionRunnerRegistry,
     broadcastLog: (_sessionId, _source, text) => { logs.push(text); },
     upgradeLimits: limits,
+    upgradeRefusal: async () => undefined,
   });
   await app.listen({ port: 0, host: "127.0.0.1" });
   teardown.push(async () => { await app.close(); });

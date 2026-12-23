@@ -498,12 +498,23 @@ function responseHead(res: http.IncomingMessage, skip?: ReadonlySet<string>): st
 // Node has already decoded the body's framing, and the socket ends after it.
 const REFUSAL_SKIPPED_HEADERS = new Set(["connection", "keep-alive", "transfer-encoding"]);
 
+function refuseUpgrade(socket: Duplex, error: string): void {
+  const body = JSON.stringify({ error });
+  socket.on("error", () => { socket.destroy(); });
+  socket.end(
+    "HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Type: application/json\r\n"
+    + `Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`,
+    () => { socket.destroy(); },
+  );
+}
+
 function proxyWebSocket(
   containerIp: string,
   targetPort: number,
   targetPath: string,
   headers: http.IncomingHttpHeaders,
   socket: Duplex,
+  head: Buffer,
   limits: UpgradeLimits,
   onError?: (message: string) => void,
   onSuccess?: () => void,
@@ -548,6 +559,7 @@ function proxyWebSocket(
     // Preserve the handshake's accept header and negotiated subprotocols.
     socket.write(`${responseHead(proxyRes)}\r\n`, "latin1");
     if (proxyHead.length > 0) socket.write(proxyHead);
+    if (head.length > 0) proxySocket.write(head);
     proxySocket.pipe(socket);
     socket.pipe(proxySocket);
 
@@ -633,6 +645,8 @@ export function registerPreviewProxy(
     upgradeLimits?: UpgradeLimits;
     broadcastLog?: (sessionId: string, source: LogSource, text: string) => void;
     webrtcRelay?: { forPage(sessionId: string): WebrtcRelayForPage | undefined };
+    /** Why a caller may not open a session's preview; the API guard's hook covers only HTTP. */
+    upgradeRefusal: (remoteAddress: string | undefined, sessionId: string) => Promise<string | undefined>;
   },
 ): void {
   const { containerManager, serviceManagers, runnerRegistry } = opts;
@@ -770,6 +784,45 @@ export function registerPreviewProxy(
     done();
   });
 
+  async function proxyPreviewUpgrade(
+    sessionId: string,
+    originPort: number,
+    req: http.IncomingMessage,
+    socket: Duplex,
+    head: Buffer,
+  ): Promise<void> {
+    // The socket comes with no listeners, and a reset during the lookup would throw.
+    const leave = () => { socket.destroy(); };
+    socket.on("error", leave);
+    socket.on("end", leave);
+    const refusal = await opts.upgradeRefusal(req.socket.remoteAddress, sessionId);
+    if (socket.destroyed) return;
+    socket.off("error", leave);
+    socket.off("end", leave);
+    if (refusal !== undefined) {
+      refuseUpgrade(socket, refusal);
+      return;
+    }
+
+    const target = resolveTarget(sessionId, originPort);
+    if (!target) {
+      reportError(sessionId, originPort, "Container not found for HMR upgrade", true);
+      socket.destroy();
+      return;
+    }
+    proxyWebSocket(
+      target.ip,
+      target.port,
+      req.url || "/",
+      req.headers,
+      socket,
+      head,
+      opts.upgradeLimits ?? UPGRADE_LIMITS,
+      (msg) => reportError(sessionId, originPort, msg, true),
+      () => reportError.success(sessionId, originPort),
+    );
+  }
+
   // Intercept upgrades before Fastify destroys unmatched preview sockets.
   const originalUpgradeListeners = [
     ...app.server.listeners("upgrade"),
@@ -786,22 +839,10 @@ export function registerPreviewProxy(
       const subdomainParsed = parsePreviewSubdomain(req.headers.host);
       if (subdomainParsed) {
         const { sessionId, port: originPort } = subdomainParsed;
-        const target = resolveTarget(sessionId, originPort);
-        if (!target) {
-          reportError(sessionId, originPort, "Container not found for HMR upgrade", true);
+        proxyPreviewUpgrade(sessionId, originPort, req, socket, head).catch((err: unknown) => {
+          console.error("[preview-proxy] upgrade failed:", err);
           socket.destroy();
-          return;
-        }
-        proxyWebSocket(
-          target.ip,
-          target.port,
-          req.url || "/",
-          req.headers,
-          socket,
-          opts.upgradeLimits ?? UPGRADE_LIMITS,
-          (msg) => reportError(sessionId, originPort, msg, true),
-          () => reportError.success(sessionId, originPort),
-        );
+        });
         return;
       }
 
