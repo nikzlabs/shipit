@@ -113,13 +113,13 @@ describe.skipIf(!HELPER)("session images on a real Docker daemon", () => {
     await cli(["pull", PUBLIC]);
     genuine = await cli(["run", "--rm", PUBLIC, "md5sum", "/bin/busybox"]);
     console.log(await cli(["version", "--format", "Docker {{.Server.Version}}"]), await cli(["info", "--format", "{{.Driver}} {{.DriverStatus}}"]));
-  });
+  }, 300_000);
 
   afterAll(async () => {
     for (const session of sessions) await session.stop();
     await images.sweep(() => [], () => false);
     fs.rmSync(root, { recursive: true, force: true });
-  });
+  }, 300_000);
 
   const marked = (from: string, who: string, extra = ""): string => `FROM ${from}\n${extra}RUN echo ${who} > /who\n`;
 
