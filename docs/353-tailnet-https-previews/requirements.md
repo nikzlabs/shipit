@@ -11,9 +11,6 @@ WebTransport, service workers, the clipboard. On the default Tailscale address, 
 app in the preview does not have them.
 
 Requirements 1 to 3 come from the user's decision of 2026-12-23, 4 and 5 from the feature request
-nikzlabs/shipit#3479.
-
-Requirements 1 to 3 come from the user's decision of 2026-12-23, 4 and 5 from the feature request
 nikzlabs/shipit#3479, and 6 to 14 from the user's answers of 2026-12-23 (see "Resolved questions").
 
 1. On an install that is reached through Tailscale only, ShipIt and its previews open over `https`, without a

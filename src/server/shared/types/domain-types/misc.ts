@@ -86,7 +86,7 @@ export type HttpsNotice = {
   /** What failed on the server, in its words; can be empty. */
   reason: string;
 } & (
-  | { problem: "address" }
+  | { problem: "access" }
   | { problem: "certificate"; endsAt: string }
 );
 

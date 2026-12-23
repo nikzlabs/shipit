@@ -61,10 +61,14 @@ export function createFakeDesec(zones: string[]): FakeDesec {
       const [id, sub] = path.slice("/auth/tokens/".length).split("/");
       if (!id && method === "GET") return [200, tokens.map((t) => ({ id: t.id, name: t.name }))];
       if (!id && method === "POST") {
+        const wanted = body as { name: string; auto_policy?: boolean };
+        if (wanted.name.length > 64) {
+          return [400, { name: ["Ensure this field has no more than 64 characters."] }];
+        }
         counter += 1;
         const made: Token = {
-          id: `id-${counter}`, name: (body as { name: string }).name,
-          token: `limited-${counter}`, manage: false, policies: [],
+          id: `id-${counter}`, name: wanted.name, token: `limited-${counter}`, manage: false,
+          policies: wanted.auto_policy ? [{ domain: null, subname: null, type: null, perm_write: false }] : [],
         };
         tokens.push(made);
         return [201, { id: made.id, name: made.name, token: made.token }];

@@ -7,10 +7,10 @@ import type { HttpsNotice } from "../../server/shared/types.js";
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 function headline(notice: HttpsNotice, compact: boolean): string {
-  if (notice.problem === "address") return compact ? "Https name problem" : "The https name does not lead here";
+  if (notice.problem === "access") return compact ? "Https problem" : "The https address does not work";
   const days = Math.floor((Date.parse(notice.endsAt) - Date.now()) / DAY_MS);
   if (days < 0) return compact ? "Https ended" : "The https certificate has ended";
-  const left = days === 0 ? "today" : `in ${days} ${days === 1 ? "day" : "days"}`;
+  const left = days === 0 ? "in less than a day" : `in ${days} ${days === 1 ? "day" : "days"}`;
   return compact ? `Https ends ${left}` : `The https certificate ends ${left}`;
 }
 
@@ -35,8 +35,8 @@ export function HttpsWarningBanner({ compact = false }: { compact?: boolean }) {
       </div>
       <PopoverContent className="w-[26rem] max-w-[calc(100vw-1.5rem)] p-3 space-y-2 text-xs text-(--color-text-primary)">
         <p>
-          {notice.problem === "address"
-            ? `${notice.name} does not lead to this server's Tailscale address.`
+          {notice.problem === "access"
+            ? `ShipIt cannot be reached at https://${notice.name}. The http address keeps working.`
             : `ShipIt could not renew the certificate of ${notice.name}. After ${new Date(notice.endsAt).toLocaleDateString()}, browsers refuse to open ShipIt and its previews there. The http address keeps working.`}
         </p>
         {notice.reason && (

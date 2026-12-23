@@ -44,7 +44,8 @@ deSEC tokens carry rules per record. Each server keeps a token that can write th
 A `*` in a rule matches only the record that is literally named `*.alice`. Every token can *read* all records of
 the account; that is deSEC's rule, and the same records are public in DNS.
 
-- **Given a full token,** the script makes the limited one and stores only that. It then deletes earlier tokens
+- **Given a full token,** the script makes the limited one and stores only that. deSEC creates it together with
+  the rule that forbids every write (`auto_policy`), so it never has more rights than the three records. It then deletes earlier tokens
   that it made for the same name, so a replaced server can no longer change it.
 - **Given a limited token,** it uses it as it is. `tailnet-https.sh token bob.yourteam.dedyn.io` makes one for a
   teammate.
@@ -58,24 +59,27 @@ the exception (`SECURITY-MODEL.md`).
 
 [`lego`](https://github.com/go-acme/lego) gets the certificate from Let's Encrypt, with a pinned version and
 checksum. The service asks it twice a day; lego renews when Let's Encrypt suggests it, or with a third of the
-lifetime left. HAProxy then loads the new file, and open connections stay. After a ShipIt update, `deploy.sh`
+lifetime left. HAProxy then loads the new file, and open
+connections stay. The service asks HAProxy itself which certificate it serves, and tries again when it is not the
+new one. This work runs in the background, so a slow download does not hold up the address or HAProxy. After a ShipIt update, `deploy.sh`
 restarts the service, which fetches a new lego if the pin moved.
 
 **The warning.** The service writes the certificate's dates and its last errors to
-`/opt/shipit/.tailnet-https-status.json`. ShipIt warns in its top bar when less than 30 % of the lifetime is
-left. The rule reads the dates and not the errors, so it also covers a service that no longer runs. Let's Encrypt
+`/opt/shipit/.tailnet-https-status.json`. ShipIt warns in its top bar when less than 25 % of the lifetime is
+left; lego renews at 28 % at the latest. The rule reads the dates and not the errors, so it also covers a service
+that no longer runs. ShipIt also warns when HAProxy does not answer or the name leads to another server. Let's Encrypt
 no longer sends expiry mails.
 
 | Certificate lifetime | From | Warning with |
 |---|---|---|
-| 90 days | today | 27 days left |
-| 64 days | 2027-02-10 | 19 days left |
-| 45 days | 2028-02-16 | 13 days left |
+| 90 days | today | 22 days left |
+| 64 days | 2027-02-10 | 16 days left |
+| 45 days | 2028-02-16 | 11 days left |
 
 ## Address (req 12, 13)
 
-The service compares the tailnet address with the one it last wrote, every 10 seconds, and writes only on a
-change. Before it writes, it reads the record: when that points to a third address, another server has the name,
+The service compares the tailnet address with the one it last wrote, about every 10 seconds, and writes only on a
+change. Before it writes, it reads both records: when one points to a third address, another server has the name,
 and the service leaves it alone and warns. So two servers never take a name from each other in turns.
 
 deSEC's shortest lifetime for a record is 900 seconds, so after a change a device can need 15 minutes to find the
@@ -149,7 +153,9 @@ a stand-in that enforces the token rules from deSEC's source, and Tailscale and 
 - In Chromium: ShipIt and a framed preview over https, hot reload over the WebSocket, and in the frame camera
   API, WebXR, WebCodecs, WebTransport, service worker and clipboard. All of these were missing over http.
 - A renewal while a preview was open: new certificate, no closed WebSocket.
+- An upload of 40 MB, and HAProxy killed while in use: the service starts it again.
 - The warning in ShipIt's top bar.
+- deSEC's real API with a wrong token, and an account at Let's Encrypt's staging server.
 
 **Not checked:** a real server with real Tailscale, deSEC and Let's Encrypt; Ubuntu's HAProxy 2.8; ARM; Safari and
 Firefox; live video over https.

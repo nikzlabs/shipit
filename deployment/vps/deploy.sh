@@ -90,9 +90,11 @@ if [ -f /etc/systemd/system/shipit-tailscale-preview.service ] || [ -f "$HTTPS_U
     systemctl disable --now shipit-tailnet-https.service 2>/dev/null || true
   elif [ -f "$HTTPS_UNIT_FILE" ]; then
     # The service runs a script of this checkout; only a restart loads the updated one.
-    cp "$SHIPIT_DIR/deployment/vps/shipit-tailnet-https.service" "$HTTPS_UNIT_FILE" || true
-    systemctl daemon-reload || true
-    systemctl try-restart shipit-tailnet-https.service || true
+    if ! { cp "$SHIPIT_DIR/deployment/vps/shipit-tailnet-https.service" "$HTTPS_UNIT_FILE.new" \
+      && mv -f "$HTTPS_UNIT_FILE.new" "$HTTPS_UNIT_FILE" \
+      && systemctl daemon-reload && systemctl try-restart shipit-tailnet-https.service; }; then
+      echo "WARNING: could not update https over Tailscale. See: systemctl status shipit-tailnet-https" >&2
+    fi
   fi
 fi
 

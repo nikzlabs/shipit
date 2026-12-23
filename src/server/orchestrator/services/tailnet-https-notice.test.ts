@@ -16,7 +16,7 @@ describe("readHttpsNotice", () => {
     notBefore: new Date(NOW + (daysLeft - lifetimeDays) * DAY).toISOString(),
     notAfter: new Date(NOW + daysLeft * DAY).toISOString(),
     certificateError: "",
-    addressError: "",
+    accessError: "",
     ...extra,
   });
 
@@ -31,17 +31,20 @@ describe("readHttpsNotice", () => {
 
   it("says nothing on an install without the setup, or with an unreadable file", async () => {
     expect(await readHttpsNotice(NOW)).toBeNull();
-    write("{");
-    expect(await readHttpsNotice(NOW)).toBeNull();
+    for (const broken of ["{", "null", "[]"]) {
+      write(broken);
+      expect(await readHttpsNotice(NOW)).toBeNull();
+    }
   });
 
   // 90 days today, 64 from February 2027, 45 from February 2028.
-  it.each([[90, 26], [64, 19], [45, 13]])(
+  it.each([[90, 22], [64, 15], [45, 11]])(
     "warns for a %i-day certificate with %i days left, not while a renewal can still be due",
     async (lifetime, left) => {
       write(certificate(lifetime, left, { certificateError: "no answer" }));
       expect(await readHttpsNotice(NOW)).toMatchObject({ problem: "certificate", reason: "no answer" });
-      write(certificate(lifetime, lifetime / 3));
+      // lego's own latest date, with its variation of 5 % of the lifetime.
+      write(certificate(lifetime, lifetime * (1 / 3 - 0.05)));
       expect(await readHttpsNotice(NOW)).toBeNull();
     },
   );
@@ -51,10 +54,12 @@ describe("readHttpsNotice", () => {
     expect(await readHttpsNotice(NOW)).toMatchObject({ problem: "certificate", reason: "" });
   });
 
-  it("reports a name that leads elsewhere at once", async () => {
-    write(certificate(90, 80, { addressError: "taken" }));
+  it("reports an address that does not work at once, but never hides an ending certificate behind it", async () => {
+    write(certificate(90, 80, { accessError: "taken" }));
     expect(await readHttpsNotice(NOW)).toEqual({
-      problem: "address", name: "alice.yourteam.dedyn.io", reason: "taken",
+      problem: "access", name: "alice.yourteam.dedyn.io", reason: "taken",
     });
+    write(certificate(90, 9, { accessError: "taken", certificateError: "no answer" }));
+    expect(await readHttpsNotice(NOW)).toMatchObject({ problem: "certificate", reason: "no answer taken" });
   });
 });
