@@ -2436,6 +2436,8 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     );
     for (const svc of gated) {
       if (!this.stoppedByUser.has(svc.name)) this.updateServiceStatus(svc.name, "starting");
+      // Its container stops below, and no poll reports on a held service.
+      this.clearContainerIp(svc.name);
       this.postGateServices.delete(svc.name);
       // The gate starts it; a retry from before would do so during the install.
       this.retry.clearRetryState(svc.name);

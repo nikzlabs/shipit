@@ -163,7 +163,7 @@ describe("attach and exec through the Docker proxy", () => {
     await vi.waitFor(() => expect(client.received).toBe(`${UPGRADED}printed`));
   });
 
-  it("does not run an exec whose client has gone away meanwhile", async () => {
+  it("does not run an exec whose client broke the connection meanwhile", async () => {
     const client = connect();
     client.socket.write(request("/exec/my-exec/start", execHeaders, execBody));
     beforeAnswer = async () => {

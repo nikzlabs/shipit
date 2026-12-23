@@ -3775,8 +3775,10 @@ describe("ServiceManager install gate (x-shipit-depends-on-install)", () => {
       await mgr.startService("web");
       upCalls.length = 0;
 
+      mgr.getService("web")!.containerIp = "172.30.0.5";
       mgr.setInstallRunning(true);
       expect(mgr.getService("web")?.status).toBe("starting");
+      expect(mgr.getContainerIpForPort(5173)).toBeUndefined();
       mgr.setInstallRunning(false);
       await flushMicrotasks();
       expect(stopCalls).toEqual(["web"]);
