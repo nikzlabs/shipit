@@ -58,7 +58,7 @@ import {
 } from "./session-state-dir.js";
 import { ComposeHelperError, ConfinedCompose, type ConfinedComposeApi } from "./compose-helper.js";
 import { shipitImages } from "./reserved-images.js";
-import { isolateSessionImages, type PublicImageUse } from "./compose-images.js";
+import { buildsOneOf, findBuilders, isolateSessionImages, type PublicImageUse, type SessionImageContext } from "./compose-images.js";
 import type { SessionImages } from "./session-images.js";
 import { ComposeStartRecord } from "./compose-start-record.js";
 import {
@@ -1714,7 +1714,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
       this.removeLegacyOverride();
       if (this.noProjectCompose || projectNames.length === 0) {
         const plugins = admitted.map(toComposeService);
-        const publicImages = await this.isolateImages(names, {}, plugins);
+        const publicImages = await this.isolateImages(names, {}, plugins, this.workspaceReader());
         const namespaces = takeServiceNamespaces(this.startedDefinitions(names, {}, plugins));
         return {
           id: files.id,
@@ -1733,30 +1733,18 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
 
       const opts = this.parseOptions();
       const stubs = pluginStubModel(admitted);
-      let resolved: { stdout: string; projectFile: Buffer };
-      try {
-        resolved = await this.confined.config({
-          projectFile: this.composeConfig.file,
-          services: projectNames,
-          ...(admitted.length > 0 ? { stdin: serializeComposeModel(stubs) } : {}),
-        });
-      } catch (err) {
-        // The raw gate's refusal is clearer than Compose's failure on the same bytes.
-        if (err instanceof ComposeHelperError && err.projectFile) this.parseProjectCompose(err.projectFile, opts);
-        throw this.recordComposeFailure(projectFileError(err));
-      }
-      const projectServices = this.parseProjectCompose(resolved.projectFile, opts);
-      const clash = projectServices.find((svc) => pluginNames.has(svc.name));
-      if (clash) {
-        throw this.recordComposeFailure(new ComposeValidationError(
-          `Service \`${clash.name}\` has the name of an imported plugin service. Rename the project's service.`,
-        ));
-      }
-      const model = this.checked(() => parseResolvedModel(resolved.stdout));
-      // `up` gets the real plugin services from the override.
-      const services = Object.fromEntries(Object.entries(model.services as Record<string, Record<string, unknown>>)
-        .filter(([name]) => !pluginNames.has(name)));
-      model.services = services;
+      const readFile = this.workspaceReader();
+      const resolveOpts: ProjectResolveOptions = {
+        projectFile: this.composeConfig.file,
+        parse: opts,
+        pluginNames,
+        ...(admitted.length > 0 ? { stdin: serializeComposeModel(stubs) } : {}),
+      };
+      const resolved = await this.resolveProject(projectNames, resolveOpts);
+      const { model, services, projectServices, projectFile } = resolved;
+      const closure = startClosure(names, allDefinitions(services, admitted.map(toComposeService)));
+      const startedPlugins = Object.fromEntries(admitted.filter((svc) => closure.has(svc.name)).map((svc) => [svc.name, svc.definition]));
+      const buildOnly = await this.addBuilders(resolved, startedPlugins, readFile, resolveOpts);
       const check = this.checked(() => validateResolvedModel(model, {
         ...opts,
         project: composeProjectName(this.sessionId),
@@ -1796,12 +1784,28 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
         // The override runs the pinned image, by digest, for the ops template's proxy.
         Object.fromEntries(Object.entries(rewritten).filter(([name]) => !check.trustedOpsProxies.has(name))),
         plugins,
+        readFile,
       );
       const buildModel = serializeComposeModel(composeBuildModel(rewrite.model, rewrite.projectFiles, stubs));
-      await this.copyProjectFiles(rewrite);
+      // No `up`, stop or later start may take these for services of this start.
+      for (const name of buildOnly.services) {
+        Reflect.deleteProperty(services, name);
+        Reflect.deleteProperty(rewritten, name);
+      }
+      for (const { build } of Object.values(rewritten)) {
+        const contexts = isMapping(build) && isMapping(build.additional_contexts) ? build.additional_contexts : {};
+        for (const [key, value] of Object.entries(contexts)) {
+          if ([...buildOnly.services].some((name) => value === `service:${name}`)) Reflect.deleteProperty(contexts, key);
+        }
+      }
+      for (const name of buildOnly.secrets) Reflect.deleteProperty(rewrite.model.secrets as object, name);
+      await this.copyProjectFiles({
+        ...rewrite,
+        projectFiles: rewrite.projectFiles.filter(({ kind, name }) => kind !== "secrets" || !buildOnly.secrets.has(name)),
+      });
       const namespaces = takeServiceNamespaces(this.startedDefinitions(
         names, rewritten, plugins, check.trustedOpsProxies,
-      ), rawServices(resolved.projectFile));
+      ), Object.values(rawServices(projectFile)));
       writeRootOnlyFile(files.snapshotFile, serializeComposeModel(rewrite.model));
 
       if (JSON.stringify(projectServices) !== this._syncedProjectServices) {
@@ -1844,30 +1848,143 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     }
   }
 
+  /** The model of the named services and their dependencies, as Compose resolves it. */
+  private async resolveProject(names: string[], opts: ProjectResolveOptions): Promise<ResolvedProject> {
+    let resolved: { stdout: string; projectFile: Buffer };
+    try {
+      resolved = await this.confined.config({
+        projectFile: opts.projectFile,
+        services: names,
+        ...(opts.stdin !== undefined ? { stdin: opts.stdin } : {}),
+      });
+    } catch (err) {
+      // The raw gate's refusal is clearer than Compose's failure on the same bytes.
+      if (err instanceof ComposeHelperError && err.projectFile) this.parseProjectCompose(err.projectFile, opts.parse);
+      throw this.recordComposeFailure(projectFileError(err));
+    }
+    const projectServices = this.parseProjectCompose(resolved.projectFile, opts.parse);
+    const clash = projectServices.find((svc) => opts.pluginNames.has(svc.name));
+    if (clash) {
+      throw this.recordComposeFailure(new ComposeValidationError(
+        `Service \`${clash.name}\` has the name of an imported plugin service. Rename the project's service.`,
+      ));
+    }
+    const model = this.checked(() => parseResolvedModel(resolved.stdout));
+    // `up` gets the real plugin services from the override.
+    const services = Object.fromEntries(Object.entries(model.services as Record<string, Record<string, unknown>>)
+      .filter(([name]) => !opts.pluginNames.has(name)));
+    model.services = services;
+    return { model, services, projectServices, projectFile: resolved.projectFile };
+  }
+
+  /**
+   * Adds to `resolved` each service whose image this start needs and this session has not built yet,
+   * with only what a build reads, and returns what it added. Each is resolved on its own, so nothing
+   * else of it, or of what it depends on, gets into the start.
+   */
+  private async addBuilders(
+    { model, services, projectFile }: ResolvedProject,
+    pluginServices: Readonly<Record<string, Record<string, unknown>>>,
+    readFile: SessionImageContext["readFile"],
+    opts: ProjectResolveOptions,
+  ): Promise<{ services: ReadonlySet<string>; secrets: ReadonlySet<string> }> {
+    const images = this.sessionImages;
+    if (!images) return { services: new Set(), secrets: new Set() };
+    const context = this.imageContext(images, readFile);
+    const started = { ...pluginServices, ...services };
+    const builders = new Map<string, BuildDefinition>();
+    // In file order, by the definition of the project file, or by the resolved one once it is known.
+    const candidates = new Map(Object.entries(rawServices(projectFile)).filter(([name]) => !(name in started)));
+    const resolved = new Map<string, BuildDefinition>();
+    for (;;) {
+      const definitions = Object.fromEntries([...builders].map(([name, builder]) => [name, builder.service]));
+      const found = await findBuilders({ ...started, ...definitions }, new Set(Object.keys(started)), context);
+      const builds = (name: string, svc: unknown): boolean | undefined =>
+        found.services.has(name) || buildsOneOf(name, svc, found.images, context.project);
+      const next = [...candidates.keys()].find((name) => {
+        const answer = builds(name, candidates.get(name));
+        return resolved.has(name) ? answer === true : answer !== false;
+      });
+      if (next === undefined) {
+        const declared = isMapping(model.secrets) ? model.secrets : {};
+        const secrets = Object.assign({}, ...[...found.buildOnly].map((name) => builders.get(name)!.secrets)) as Record<string, unknown>;
+        for (const name of found.buildOnly) services[name] = builders.get(name)!.service;
+        if (Object.keys(secrets).length > 0) model.secrets = { ...secrets, ...declared };
+        return { services: found.buildOnly, secrets: new Set(Object.keys(secrets).filter((name) => !(name in declared))) };
+      }
+      const known = resolved.get(next);
+      if (known) {
+        builders.set(next, known);
+        candidates.delete(next);
+        continue;
+      }
+      // Only the resolved definition tells what an interpolated name or `extends` builds.
+      const certain = builds(next, candidates.get(next)) === true;
+      try {
+        const definition = await this.resolveBuild(next, opts);
+        if (certain && !builds(next, definition.service)) {
+          throw new Error(`The Compose file changed while this start was being prepared: \`${next}\` no longer builds an image it needs. Start again.`);
+        }
+        resolved.set(next, definition);
+        candidates.set(next, definition.service);
+      } catch (err) {
+        if (certain) throw this.recordComposeFailure(projectFileError(err));
+        candidates.delete(next);
+        // A service that may have nothing to do with this start must not fail it.
+        console.warn(`[compose:${this.sessionId}] could not resolve ${next} to look for a base image:`, (err as Error).message);
+      }
+    }
+  }
+
+  private async resolveBuild(name: string, opts: ProjectResolveOptions): Promise<BuildDefinition> {
+    const { stdout, projectFile } = await this.confined.config({
+      projectFile: opts.projectFile,
+      services: [name],
+      // A build reads none, and a missing one must not fail it.
+      envFiles: false,
+      ...(opts.stdin !== undefined ? { stdin: opts.stdin } : {}),
+    });
+    parseComposeContent(projectFile, opts.parse);
+    const model = parseResolvedModel(stdout);
+    const svc = (model.services as Record<string, unknown>)[name];
+    if (!isMapping(svc)) throw new ComposeValidationError(`Service \`${name}\`: Compose returned no definition.`, "malformed");
+    const grants = isMapping(svc.build) && Array.isArray(svc.build.secrets) ? svc.build.secrets as unknown[] : [];
+    const used = new Set(grants.map((grant) => (isMapping(grant) ? grant.source : grant)));
+    return {
+      service: Object.fromEntries(["image", "build", "platform"].filter((key) => key in svc).map((key) => [key, svc[key]])),
+      secrets: Object.fromEntries(Object.entries(isMapping(model.secrets) ? model.secrets : {}).filter(([key]) => used.has(key))),
+    };
+  }
+
+  private imageContext(images: SessionImages, readFile: SessionImageContext["readFile"]): SessionImageContext {
+    return { sessionId: this.sessionId, project: composeProjectName(this.sessionId), images, readFile };
+  }
+
+  /** Reads each file once, so that one start sees one version of it. */
+  private workspaceReader(): SessionImageContext["readFile"] {
+    const reads = new Map<string, Promise<Buffer>>();
+    return (file) => {
+      const read = reads.get(file) ?? this.confined.readWorkspaceFile(file);
+      reads.set(file, read);
+      return read;
+    };
+  }
+
   private async isolateImages(
     names: string[],
     services: Record<string, Record<string, unknown>>,
     plugins: ComposeService[],
+    readFile: SessionImageContext["readFile"],
   ): Promise<PublicImageUse[]> {
     const images = this.sessionImages;
     if (!images) return [];
     for (const svc of plugins) svc.pluginDefinition = { ...svc.pluginDefinition };
     const started = startClosure(names, allDefinitions(services, plugins));
-    const reads = new Map<string, Promise<Buffer>>();
     try {
       return await isolateSessionImages(
         services,
         plugins.map((svc) => ({ name: svc.name, definition: svc.pluginDefinition ?? {}, started: started.has(svc.name) })),
-        {
-          sessionId: this.sessionId,
-          project: composeProjectName(this.sessionId),
-          images,
-          readFile: (file) => {
-            const read = reads.get(file) ?? this.confined.readWorkspaceFile(file);
-            reads.set(file, read);
-            return read;
-          },
-        },
+        this.imageContext(images, readFile),
       );
     } catch (err) {
       throw err instanceof ComposeValidationError ? this.recordComposeFailure(err) : err;
@@ -2622,6 +2739,29 @@ function hasLiveAddress(svc: ManagedService): svc is ManagedService & { containe
   );
 }
 
+interface ProjectResolveOptions {
+  /** One file for the whole start: an edit of `shipit.yaml` can name another meanwhile. */
+  projectFile: string;
+  parse: ComposeParseOptions;
+  pluginNames: ReadonlySet<string>;
+  /** The plugin services' stubs, as a second model file. */
+  stdin?: string;
+}
+
+interface BuildDefinition {
+  service: Record<string, unknown>;
+  /** The declarations of the secrets that its build reads. */
+  secrets: Record<string, unknown>;
+}
+
+interface ResolvedProject {
+  model: Record<string, unknown>;
+  /** `model.services`. */
+  services: Record<string, Record<string, unknown>>;
+  projectServices: ComposeService[];
+  projectFile: Buffer;
+}
+
 /** One start's files, from the before-`up` sequence (docs/318-compose-remaining-escapes, Mechanism 2). */
 interface PreparedStart {
   id: string;
@@ -2678,9 +2818,9 @@ function projectFileError(err: unknown): unknown {
 }
 
 /** The services as the project file has them, once `parseComposeContent` accepted it. */
-function rawServices(projectFile: Buffer): unknown[] {
+function rawServices(projectFile: Buffer): Record<string, unknown> {
   const doc: unknown = parseYaml(projectFile.toString("utf-8"), { merge: true });
-  return isMapping(doc) && isMapping(doc.services) ? Object.values(doc.services) : [];
+  return isMapping(doc) && isMapping(doc.services) ? doc.services : {};
 }
 
 function parseResolvedModel(stdout: string): Record<string, unknown> {

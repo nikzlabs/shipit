@@ -56,7 +56,7 @@ jobs:
             echo "code=false" >> "$GITHUB_OUTPUT"
           fi
           # Include UID sources because the image contract reads them below.
-          if printf '%s\n' "$changed" | grep -qE '^(docker/Dockerfile\.egress-sidecar|src/server/orchestrator/egress-dns\.ts|src/server/orchestrator/egress-proxy-install\.ts|src/server/orchestrator/compose-(generator|netns-holder|service-egress)\.ts|scripts/verify-compose-start-network\.ts|src/server/orchestrator/(preview-(relay[a-z.-]*|proxy)|api-container-guard|session-network-release)\.ts|src/server/shared/preview-webrtc/bootstrap\.ts|\.github/workflows/ci\.yml)$|^docker/egress-sidecar/'; then
+          if printf '%s\n' "$changed" | grep -qE '^(docker/Dockerfile\.egress-sidecar|src/server/orchestrator/egress-dns\.ts|src/server/orchestrator/egress-proxy-install\.ts|src/server/orchestrator/compose-(cli|generator|netns-holder|service-egress)\.ts|scripts/verify-compose-start-network\.ts|src/server/orchestrator/(preview-(relay[a-z.-]*|proxy)|api-container-guard|session-network-release)\.ts|src/server/shared/preview-webrtc/bootstrap\.ts|\.github/workflows/ci\.yml)$|^docker/egress-sidecar/'; then
             echo "egress=true" >> "$GITHUB_OUTPUT"
           else
             echo "egress=false" >> "$GITHUB_OUTPUT"
@@ -270,8 +270,12 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
+      # With the labels that an install's `docker compose build` gives the image, and so every container
+      # made from it. This runner's Compose 2.38 gives none; later versions do.
       - name: Build the sidecar image
-        run: docker build -f docker/Dockerfile.egress-sidecar -t shipit-egress-sidecar:ci docker/
+        run: |
+          docker build -f docker/Dockerfile.egress-sidecar -t shipit-egress-sidecar:ci \
+            --label com.docker.compose.project=shipit --label com.docker.compose.service=egress-sidecar docker/
       - name: Verify the image's default entrypoint and user
         run: |
           set -euo pipefail

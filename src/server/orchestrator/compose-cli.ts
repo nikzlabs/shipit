@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { EGRESS_RESOLVER_LABEL } from "./egress-dns-install.js";
 import { EGRESS_PROXY_LABEL } from "./egress-proxy-install.js";
+import { COMPOSE_NETNS_HOLDER_LABEL } from "./compose-netns-holder.js";
 import { COMPOSE_PROJECT_LABEL, composeProjectName } from "./compose-stack-reaper.js";
 import { composeStateDirForWorkspace } from "./session-state-dir.js";
 import type { ConfinedComposeApi } from "./compose-helper.js";
@@ -226,36 +227,50 @@ export class ComposeCli {
   /** Whether the service has a container, in any state. */
   async hasContainer(service: string): Promise<boolean> {
     const out = await this.query(
-      ["ps", "-aq", ...this.projectFilter(), "--filter", `label=${COMPOSE_SERVICE_LABEL}=${service}`],
+      [
+        "ps", "-a", ...this.projectFilter(), "--filter", `label=${COMPOSE_SERVICE_LABEL}=${service}`,
+        "--format", `{{.ID}}\t{{.Label "${COMPOSE_NETNS_HOLDER_LABEL}"}}`,
+      ],
       this.workspaceDir,
     );
-    return out.trim().length > 0;
+    return out.split("\n").some((line) => {
+      const [id, holderOf] = line.trim().split("\t");
+      return Boolean(id) && !holderOf;
+    });
   }
 
   async runningServices(): Promise<string[]> {
     const out = await this.query(
-      ["ps", ...this.projectFilter(), "--filter", "status=running", "--format", `{{.Label "${COMPOSE_SERVICE_LABEL}"}}`],
+      [
+        "ps", ...this.projectFilter(), "--filter", "status=running", "--format",
+        `{{.Label "${COMPOSE_SERVICE_LABEL}"}}\t{{.Label "${COMPOSE_NETNS_HOLDER_LABEL}"}}`,
+      ],
       this.workspaceDir,
     );
-    return [...new Set(out.split("\n").map((s) => s.trim()).filter((s) => SERVICE_NAME.test(s)))];
+    return [...new Set(out.split("\n").map((line) => line.trimEnd().split("\t"))
+      .filter(([service, holderOf]) => !holderOf && SERVICE_NAME.test(service))
+      .map(([service]) => service))];
   }
 
   /**
    * Removes, by name, this project's containers of services `keep` does not hold; `up` runs without
-   * `--remove-orphans`, because its model holds only this start's services.
+   * `--remove-orphans`, because its model holds only this start's services. A namespace holder
+   * is none of them, although it can inherit a Compose service label from the sidecar image
+   * (docs/263-compose-service-egress): `pruneNetnsHolders` removes it.
    */
   async removeOrphanContainers(keep: ReadonlySet<string>): Promise<string[]> {
     const out = await this.query(
       [
         "ps", "-a", ...this.projectFilter(), "--format",
-        `{{.Names}}\t{{.Label "${COMPOSE_SERVICE_LABEL}"}}\t{{.Label "com.docker.compose.oneoff"}}`,
+        `{{.Names}}\t{{.Label "${COMPOSE_SERVICE_LABEL}"}}\t{{.Label "com.docker.compose.oneoff"}}`
+        + `\t{{.Label "${COMPOSE_NETNS_HOLDER_LABEL}"}}`,
       ],
       this.workspaceDir,
     );
     const orphans: string[] = [];
     for (const line of out.split("\n")) {
-      const [container, service, oneoff] = line.trim().split("\t");
-      if (!container || !service || !SERVICE_NAME.test(service) || oneoff === "True") continue;
+      const [container, service, oneoff, holderOf] = line.trim().split("\t");
+      if (!container || !service || holderOf || !SERVICE_NAME.test(service) || oneoff === "True") continue;
       if (!keep.has(service)) orphans.push(container);
     }
     if (orphans.length === 0) return [];

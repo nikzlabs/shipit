@@ -75,6 +75,12 @@ healthy.
   network that still has a container on it. The holder has Compose's project label
   and not its config hash, so ShipIt's listings and the stack reaper see it and
   Compose does not take it for a service.
+- **The holder can have a Compose service label too, ShipIt's own.** `docker compose build`
+  labels the sidecar image with `com.docker.compose.service=egress-sidecar`, and a container
+  inherits its image's labels (Compose 2.38 set none). Code that lists a session's services
+  leaves out what has the holder label: without that, each edit of the Compose file removed the
+  holders of running services as orphans. The holder of a service that leaves the file stays
+  until the end of the next start, as that of any service without a container.
 - **The session network** exists before the first `up`, so ShipIt creates it with
   Compose's own labels, and the override calls it external.
 - **The Docker proxy** refuses the holder like a sidecar, by its `shipit-egress-`
@@ -134,4 +140,4 @@ this feature.
 - `src/server/orchestrator/compose-generator.ts` — the override and service hardening.
 - `src/server/orchestrator/session-container.ts` — policy resolution, serialization, and allowlist refresh.
 - `src/server/orchestrator/egress-reload.ts` — parent-scoped agent sidecar reload.
-- `scripts/verify-compose-start-network.ts` — req 2 against a real Docker daemon and Compose, in the CI job "Egress Sidecar Image".
+- `scripts/verify-compose-start-network.ts` — req 2 against a real Docker daemon and Compose, in the CI job "Egress Sidecar Image", with an image labelled as `docker compose build` labels it.

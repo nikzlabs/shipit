@@ -3,6 +3,8 @@
  * service has its network from its first instruction (docs/263-compose-service-egress req 2).
  *
  *   SESSION_EGRESS_SIDECAR_IMAGE=shipit-egress-sidecar:ci npx tsx scripts/verify-compose-start-network.ts
+ *
+ * The image needs the labels that `docker compose build` gives it on an install.
  */
 import { execFile, execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -13,6 +15,7 @@ import { promisify } from "node:util";
 import Docker from "dockerode";
 import { stringify } from "yaml";
 import { escapeDollars, generateComposeOverride } from "../src/server/orchestrator/compose-generator.js";
+import { ComposeCli } from "../src/server/orchestrator/compose-cli.js";
 import { listProjectContainers } from "../src/server/orchestrator/compose-container-listing.js";
 import {
   ensureNetnsHolders,
@@ -163,6 +166,15 @@ async function verify(policy: EgressPolicy): Promise<void> {
     const hostname = execFileSync("docker", ["exec", db!.ref, "hostname"]).toString().trim();
     check(hostname === "database", "a declared hostname applies");
 
+    // What ShipIt runs after each edit of the Compose file.
+    const cli = new ComposeCli({
+      sessionId, workspaceDir: dir, confined: { build: () => Promise.resolve(), up: () => Promise.resolve() },
+    });
+    const removed = await cli.removeOrphanContainers(new Set(names));
+    check(removed.length === 0, `an edited Compose file removes no container of a service it still holds: ${removed.join(", ")}`);
+    const running = await cli.runningServices();
+    check(running.includes("db") && running.every((name) => names.includes(name)), `only services count as running: ${running.join(", ")}`);
+
     const again = await start();
     check(JSON.stringify([...again]) === JSON.stringify([...holders]), "a second start keeps the holders");
     const after = (await listProjectContainers(docker, project)()).find((row) => row.service === "db");
@@ -201,6 +213,9 @@ async function verify(policy: EgressPolicy): Promise<void> {
     // One that was already waiting for its answer when the freeze came can time out.
     check(failures.every(({ began, ended }) => began <= frozen[0] && ended >= frozen[0]), "and loses no lookup that it makes before or after");
 
+    const orphans = await cli.removeOrphanContainers(new Set(names.filter((name) => name !== "steady")));
+    check(orphans.length === 1 && orphans[0].includes("steady"), `a service that left the file is removed: ${orphans.join(", ")}`);
+
     await releaseNetnsHolders(docker, sessionId);
     execFileSync("docker", ["compose", "-p", project, "down", "--remove-orphans"], { stdio: "inherit", cwd: fs.mkdtempSync(path.join(dir, "empty-")) });
     const networks = await docker.listNetworks({ filters: { name: [`shipit-session-${sessionId}`] } });
@@ -216,4 +231,6 @@ async function verify(policy: EgressPolicy): Promise<void> {
   }
 }
 
+const labels = (await docker.getImage(sidecarImage).inspect()).Config.Labels ?? {};
+check(Boolean(labels["com.docker.compose.service"]), "the sidecar image has Compose's labels, as on an install");
 for (const policy of ["contained", "open"] as const) await verify(policy);

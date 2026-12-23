@@ -409,18 +409,18 @@ describe("stop", () => {
     await mgr.stopService("web");
 
     expect(runs.filter((r) => r.args.includes("stop"))).toEqual([]);
-    expect(queries.map((q) => q.args)).toContainEqual([
-      "ps", "-aq",
+    expect(queries.map((q) => q.args)).toContainEqual(expect.arrayContaining([
+      "ps", "-a",
       "--filter", `label=com.docker.compose.project=${PROJECT}`,
       "--filter", "label=com.docker.compose.service=web",
-    ]);
+    ]));
     expect(mgr.getService("web")?.status).toBe("stopped");
   });
 
   it("stops an unrecorded service's container without a model", async () => {
     const dir = setup(MANUAL_WEB);
     const { mgr, runs } = harness(dir, {
-      query: (args) => (args.includes("-aq") && args.includes("label=com.docker.compose.service=web") ? "abc123\n" : ""),
+      query: (args) => (args.includes("label=com.docker.compose.service=web") ? "abc123\n" : ""),
     });
     await mgr.start();
 

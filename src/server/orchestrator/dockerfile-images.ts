@@ -17,26 +17,33 @@ const HOST_PLATFORM = `linux/${process.arch === "x64" ? "amd64" : process.arch}`
 const HEREDOC = /<<(-?)(["']?)([A-Za-z_][A-Za-z0-9_]*)\2/g;
 
 /**
- * The images a Dockerfile names. It selects what to look up, and is not a boundary.
+ * The images a Dockerfile names: all of them, which is what the classic builder takes, or with
+ * `buildKit` those of the stages that a build of its target needs. It selects what to look up, and
+ * is not a boundary.
  */
 export function dockerfileImages(
   text: string,
   buildArgs: Readonly<Record<string, string>> = {},
   platform?: string,
+  buildKit?: { target?: string },
 ): DockerfileImages {
   const lines = (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text).split(/\r?\n/);
   const { directives, rest } = readDirectives(lines);
   const args = platformArgs(platform ?? HOST_PLATFORM);
   const stages = new Set<string>();
-  const bases = new Map<string, DockerfileImages["bases"][number]>();
+  const built: Stage[] = [];
+  let stage: Stage = newStage();
   let stageCount = 0;
-  let incomplete = false;
 
   const add = (raw: string | undefined, on = platform): void => {
-    if (!raw || raw.toLowerCase() === "scratch" || stages.has(raw.toLowerCase())) return;
+    if (!raw || raw.toLowerCase() === "scratch") return;
+    if (stages.has(raw.toLowerCase())) {
+      stage.uses.push(lastNamed(built, raw));
+      return;
+    }
     const ref = parseImageRef(raw);
-    if (ref) bases.set(`${raw} ${on ?? ""}`, { ref, ...(on ? { platform: on } : {}) });
-    else incomplete = true;
+    if (ref) stage.bases.set(`${raw} ${on ?? ""}`, { ref, ...(on ? { platform: on } : {}) });
+    else stage.incomplete = true;
   };
 
   for (const instruction of instructions(rest, directives.escape === "`" ? "`" : "\\")) {
@@ -55,11 +62,16 @@ export function dockerfileImages(
         break;
       case "FROM": {
         const words = body.split(/\s+/).filter((word) => word && !word.startsWith("--"));
+        stage = newStage(String(stageCount));
+        built.push(stage);
         const base = expand(unquote(words[0] ?? ""), args);
-        if (base === undefined) incomplete = true;
+        if (base === undefined) stage.incomplete = true;
         const asked = flags.find(([, name]) => name === "platform")?.[2];
         add(base, asked ? expand(unquote(asked), args) : platform);
-        if (words[1]?.toUpperCase() === "AS" && words[2]) stages.add(words[2].toLowerCase());
+        if (words[1]?.toUpperCase() === "AS" && words[2]) {
+          stages.add(words[2].toLowerCase());
+          stage.names.push(words[2].toLowerCase());
+        }
         stages.add(String(stageCount));
         stageCount++;
         break;
@@ -76,7 +88,36 @@ export function dockerfileImages(
     }
   }
   const syntax = parseImageRef(buildArgs.BUILDKIT_SYNTAX ?? directives.syntax ?? "");
+  const needed = buildKit ? neededStages(built, buildKit.target) : built;
+  const incomplete = needed.some((one) => one.incomplete);
+  // What ShipIt could not read can also be the name of a stage.
+  const bases = new Map((incomplete ? built : needed).flatMap((one) => [...one.bases]));
   return { bases: [...bases.values()], stages, incomplete, ...(syntax ? { syntax } : {}) };
+}
+
+interface Stage {
+  names: string[];
+  bases: Map<string, DockerfileImages["bases"][number]>;
+  /** The indexes of the stages it takes from. */
+  uses: number[];
+  incomplete: boolean;
+}
+
+function newStage(...names: string[]): Stage {
+  return { names, bases: new Map(), uses: [], incomplete: false };
+}
+
+function lastNamed(stages: readonly Stage[], name: string): number {
+  return stages.reduce((found, { names }, index) => (names.includes(name.toLowerCase()) ? index : found), -1);
+}
+
+/** The stages the builder runs for `target`, or for the last one; all when there is no such stage. */
+function neededStages(stages: readonly Stage[], target: string | undefined): readonly Stage[] {
+  const last = target ? lastNamed(stages, target) : stages.length - 1;
+  if (last === -1) return stages;
+  const needed = new Set<number>([last]);
+  for (const index of needed) for (const used of stages[index].uses) needed.add(used);
+  return stages.filter((_stage, index) => needed.has(index));
 }
 
 /** The arguments the builder sets itself, for the `FROM` lines. */

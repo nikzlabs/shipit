@@ -5,6 +5,9 @@ import chokidar, { type FSWatcher } from "chokidar";
 
 import { isWorkspaceSkipDir } from "../shared/fs-constants.js";
 
+/** A report makes a browser on the Files tab list the workspace again, so not much shorter. */
+const MAX_WAIT_MS = 3_000;
+
 const IGNORE_FILES = new Set([".shipit-usage.json", ".vibe-sessions.json"]);
 
 // Chokidar skips ignored subtrees before allocating watches against the host UID's limit.
@@ -13,6 +16,7 @@ export class FileWatcher extends EventEmitter {
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingChanges = new Set<string>();
   private debounceMs: number;
+  private deadlineTimer: ReturnType<typeof setTimeout> | null = null;
   private watchedDir: string | null = null;
 
   constructor(debounceMs = 300) {
@@ -54,10 +58,7 @@ export class FileWatcher extends EventEmitter {
   }
 
   stop(): void {
-    if (this.debounceTimer) {
-      clearTimeout(this.debounceTimer);
-      this.debounceTimer = null;
-    }
+    this.clearTimers();
     this.pendingChanges.clear();
     void this.watcher?.close();
     this.watcher = null;
@@ -84,13 +85,24 @@ export class FileWatcher extends EventEmitter {
 
   private scheduleBroadcast(): void {
     if (this.debounceTimer) clearTimeout(this.debounceTimer);
-    this.debounceTimer = setTimeout(() => {
-      this.debounceTimer = null;
-      const changes = [...this.pendingChanges];
-      this.pendingChanges.clear();
-      if (changes.length > 0) {
-        this.emit("changes", changes);
-      }
-    }, this.debounceMs);
+    this.debounceTimer = setTimeout(() => this.report(), this.debounceMs);
+    // Its own timer, which no later change moves: a program that never stops writing must not hold
+    // back the changes of everyone else.
+    this.deadlineTimer ??= setTimeout(() => this.report(), MAX_WAIT_MS);
+  }
+
+  private report(): void {
+    this.clearTimers();
+    const changes = [...this.pendingChanges];
+    this.pendingChanges.clear();
+    if (changes.length > 0) {
+      this.emit("changes", changes);
+    }
+  }
+
+  private clearTimers(): void {
+    for (const timer of [this.debounceTimer, this.deadlineTimer]) if (timer) clearTimeout(timer);
+    this.debounceTimer = null;
+    this.deadlineTimer = null;
   }
 }

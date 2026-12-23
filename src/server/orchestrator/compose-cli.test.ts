@@ -1156,11 +1156,15 @@ describe("ComposeCli — this project's containers (docs/318)", () => {
   }
 
   it("tells whether a service has a container, by project and service label", async () => {
-    const { cli, queries } = cliAnswering((args) => (args.includes("label=com.docker.compose.service=web") ? "abc\n" : ""));
+    const { cli, queries } = cliAnswering((args) => {
+      if (args.includes("label=com.docker.compose.service=web")) return "abc\t\n";
+      return args.includes("label=com.docker.compose.service=egress-sidecar") ? "holder\tweb\n" : "";
+    });
     expect(await cli.hasContainer("web")).toBe(true);
     expect(await cli.hasContainer("db")).toBe(false);
-    expect(queries[0]).toEqual([
-      "ps", "-aq", "--filter", PROJECT_FILTER, "--filter", "label=com.docker.compose.service=web",
+    expect(await cli.hasContainer("egress-sidecar")).toBe(false);
+    expect(queries[0]!.slice(0, 6)).toEqual([
+      "ps", "-a", "--filter", PROJECT_FILTER, "--filter", "label=com.docker.compose.service=web",
     ]);
   });
 
@@ -1181,6 +1185,24 @@ describe("ComposeCli — this project's containers (docs/318)", () => {
     expect(await cli.removeOrphanContainers(new Set(["web", "probe"]))).toEqual(["shipit-sess-1-old-1"]);
     expect(queries[0]!.slice(0, 4)).toEqual(["ps", "-a", "--filter", PROJECT_FILTER]);
     expect(queries[1]).toEqual(["rm", "-f", "shipit-sess-1-old-1"]);
+  });
+
+  // The sidecar image has these labels where `docker compose build` made it, as every install does.
+  it("never takes a namespace holder for an orphan, whatever its image is labelled", async () => {
+    const holders = [
+      "shipit-sess-1-web-1\tweb\tFalse\t",
+      "web_holder\tegress-sidecar\t\tweb",
+      "unlabelled_holder\t\t\tweb",
+      "old_holder\tegress-sidecar\t\told",
+    ].join("\n");
+    const { cli, queries } = cliAnswering((args) => (args[0] === "ps" ? holders : ""));
+    expect(await cli.removeOrphanContainers(new Set(["web"]))).toEqual([]);
+    expect(queries[0]!.at(-1)).toContain("shipit-egress-netns-holder");
+  });
+
+  it("does not list a namespace holder as a running service", async () => {
+    const { cli } = cliAnswering(() => "web\t\negress-sidecar\tweb\n\tdb\n");
+    expect(await cli.runningServices()).toEqual(["web"]);
   });
 
   it("removes nothing when every container belongs to a kept service", async () => {

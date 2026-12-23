@@ -261,6 +261,12 @@ describe("ConfinedCompose.config", () => {
     ]);
   });
 
+  it("leaves the services' env files unread when told to", async () => {
+    const { calls, run } = recorder({ stdout: framed("services: {}\n", "name: x\n") });
+    await confined(run).config({ projectFile: "docker-compose.yml", services: ["web"], envFiles: false });
+    expect(inner(calls[0]!.args).slice(-5)).toEqual(["config", "--no-consistency", "--no-env-resolution", "--", "web"]);
+  });
+
   it("gives Compose exactly the orchestrator's allowlisted environment, HOME included", async () => {
     const { calls, run } = recorder({ stdout: framed("", "") });
     await confined(run).config({ projectFile: "docker-compose.yml", services: [] });

@@ -17,6 +17,30 @@ describe("dockerfileImages", () => {
     ].join("\n"))).toEqual(["node:24", "tools:1", "nginx:alpine"]);
   });
 
+  it("takes for BuildKit only the stages that the target needs", () => {
+    const text = [
+      "FROM a AS deps", "FROM b AS unused", "COPY --from=x / /", "FROM deps AS Dev", "RUN --mount=from=c true", "FROM dev", "COPY --from=0 / /", "FROM d",
+    ].join("\n");
+    const needed = (target?: string) => dockerfileImages(text, {}, undefined, target === undefined ? {} : { target }).bases.map(({ ref }) => ref.path.replace("library/", ""));
+    expect(needed()).toEqual(["d"]);
+    expect(needed("dev")).toEqual(["a", "c"]);
+    expect(needed("3")).toEqual(["a", "c"]);
+    expect(needed("UNUSED")).toEqual(["b", "x"]);
+    // The builder reports a stage that is not there.
+    expect(needed("absent")).toEqual(["a", "b", "x", "c", "d"]);
+    expect(bases(text)).toEqual(["a:latest", "b:latest", "x:latest", "c:latest", "d:latest"]);
+  });
+
+  it("ignores a name it cannot work out in a stage that BuildKit does not run", () => {
+    const text = `FROM a AS dev\nFROM \${X#y}\nCOPY --from=b / /`;
+    const read = (target?: string) => {
+      const { bases: found, incomplete } = dockerfileImages(text, {}, undefined, target ? { target } : {});
+      return { found: found.map(({ ref }) => ref.path.replace("library/", "")), incomplete };
+    };
+    expect(read("dev")).toEqual({ found: ["a"], incomplete: false });
+    expect(read()).toEqual({ found: ["a", "b"], incomplete: true });
+  });
+
   it("fills in the arguments before the first stage, and lets a build argument decide", () => {
     const text = ["ARG BASE=node TAG=24", "ARG OTHER", 'ARG FULL="$BASE:$TAG"', "FROM $FULL", "ARG TAG=99", `FROM \${OTHER:-alpine}:\${TAG}`].join("\n");
     expect(bases(text)).toEqual(["node:24", "alpine:24"]);
