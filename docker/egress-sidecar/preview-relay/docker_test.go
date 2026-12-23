@@ -492,10 +492,26 @@ func TestDockerStrangersDoNotStopTheRelay(t *testing.T) {
 	w := newWorld(t)
 	w.normalFirewall()
 	w.normalList()
-	for range 1000 {
+	const strangers = 1000
+	closed := make(chan struct{}, strangers)
+	for range strangers {
 		c, err := net.DialTimeout("tcp4", "127.0.0.1:"+relayPort, 3*time.Second)
 		must(t, err)
 		defer c.Close()
+		go func() {
+			_, _ = c.Read(make([]byte, 1))
+			closed <- struct{}{}
+		}()
+	}
+	// Docker's proxy accepts before it connects to the relay, so some can still be on their way
+	// and would push the browser out. All are there once the relay has closed those above its limit.
+	timeout := time.After(signInTimeout / 2)
+	for n := range strangers - maxWaitingClients {
+		select {
+		case <-closed:
+		case <-timeout:
+			t.Fatalf("the relay closed %d of %d idle connections above its limit", n, strangers-maxWaitingClients)
+		}
 	}
 	target := w.at["media-a@session-a"] + ":" + mediaPort
 	for _, network := range []string{"tcp", "udp"} {
