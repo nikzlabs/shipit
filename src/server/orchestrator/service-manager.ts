@@ -1899,10 +1899,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
       const found = await findBuilders({ ...started, ...definitions }, new Set(Object.keys(started)), context);
       const builds = (name: string, svc: unknown): boolean | undefined =>
         found.services.has(name) || buildsOneOf(name, svc, found.images, context.project);
-      const names = [...candidates.keys()];
-      const certain = names.find((name) => builds(name, candidates.get(name)) === true);
-      // Only the resolved definition tells what an interpolated name or `extends` builds.
-      const next = certain ?? names.find((name) => builds(name, candidates.get(name)) === undefined);
+      const next = [...candidates.keys()].find((name) => builds(name, candidates.get(name)) !== false);
       if (next === undefined) {
         const declared = isMapping(model.secrets) ? model.secrets : {};
         const secrets = Object.assign({}, ...[...found.buildOnly].map((name) => builders.get(name)!.secrets)) as Record<string, unknown>;
@@ -1910,11 +1907,17 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
         if (Object.keys(secrets).length > 0) model.secrets = { ...secrets, ...declared };
         return { services: found.buildOnly, secrets: new Set(Object.keys(secrets).filter((name) => !(name in declared))) };
       }
+      // Only the resolved definition tells what an interpolated name or `extends` builds.
+      const certain = builds(next, candidates.get(next)) === true;
       candidates.delete(next);
       try {
-        builders.set(next, await this.resolveBuild(next, opts));
+        const builder = await this.resolveBuild(next, opts);
+        builders.set(next, builder);
+        if (certain && !builds(next, builder.service)) {
+          throw new Error(`The Compose file changed while this start was being prepared: \`${next}\` no longer builds an image it needs. Start again.`);
+        }
       } catch (err) {
-        if (certain !== undefined) throw this.recordComposeFailure(projectFileError(err));
+        if (certain) throw this.recordComposeFailure(projectFileError(err));
         // A service that may have nothing to do with this start must not fail it.
         console.warn(`[compose:${this.sessionId}] could not resolve ${next} to look for a base image:`, (err as Error).message);
       }
@@ -1925,6 +1928,8 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     const { stdout, projectFile } = await this.confined.config({
       projectFile: opts.projectFile,
       services: [name],
+      // A build reads none, and a missing one must not fail it.
+      envFiles: false,
       ...(opts.stdin !== undefined ? { stdin: opts.stdin } : {}),
     });
     parseComposeContent(projectFile, opts.parse);

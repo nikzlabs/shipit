@@ -31,6 +31,16 @@ describe("dockerfileImages", () => {
     expect(bases(text)).toEqual(["a:latest", "b:latest", "x:latest", "c:latest", "d:latest"]);
   });
 
+  it("ignores a name it cannot work out in a stage that BuildKit does not run", () => {
+    const text = `FROM a AS dev\nFROM \${X#y}\nCOPY --from=b / /`;
+    const read = (target?: string) => {
+      const { bases: found, incomplete } = dockerfileImages(text, {}, undefined, target ? { target } : {});
+      return { found: found.map(({ ref }) => ref.path.replace("library/", "")), incomplete };
+    };
+    expect(read("dev")).toEqual({ found: ["a"], incomplete: false });
+    expect(read()).toEqual({ found: ["a", "b"], incomplete: true });
+  });
+
   it("fills in the arguments before the first stage, and lets a build argument decide", () => {
     const text = ["ARG BASE=node TAG=24", "ARG OTHER", 'ARG FULL="$BASE:$TAG"', "FROM $FULL", "ARG TAG=99", `FROM \${OTHER:-alpine}:\${TAG}`].join("\n");
     expect(bases(text)).toEqual(["node:24", "alpine:24"]);

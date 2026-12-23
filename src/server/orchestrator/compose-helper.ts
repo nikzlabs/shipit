@@ -478,11 +478,13 @@ export class ConfinedCompose {
     projectFile: string;
     services: readonly string[];
     stdin?: string;
+    /** False leaves the services' `env_file` unread. */
+    envFiles?: boolean;
   }): Promise<{ stdout: string; projectFile: Buffer }> {
     const compose = [
       "docker", "compose", "-p", this.project, "-f", opts.projectFile,
       ...(opts.stdin !== undefined ? ["-f", "-"] : []),
-      "config", "--no-consistency", ...positional(opts.services),
+      "config", "--no-consistency", ...(opts.envFiles === false ? ["--no-env-resolution"] : []), ...positional(opts.services),
     ];
     const result = await this.runHelper({
       ...opts,

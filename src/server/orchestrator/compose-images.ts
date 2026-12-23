@@ -94,9 +94,13 @@ function isOneOf(name: string, images: ReadonlySet<string>): boolean {
 
 /** Whether a value of the variables in `name` can make it one of `images`. */
 function canBeOneOf(name: string, images: ReadonlySet<string>): boolean {
-  const literal = name.split(/\$\{.*\}|\$\w+/).map((part) => part.replace(/[^\w/]/g, "\\$&"));
-  const pattern = new RegExp(`^(?:docker\\.io/(?:library/)?)?${literal.join(".*")}(?::latest)?$`);
-  return [...images].some((image) => pattern.test(image));
+  let rest = name;
+  // Innermost first: a default can hold a variable of its own.
+  for (let last = ""; last !== rest;) [last, rest] = [rest, rest.replace(/\$\{[^{}]*\}|\$\w+/g, "\0")];
+  const pattern = new RegExp(`^${rest.split("\0").map((part) => part.replace(/[^\w/]/g, "\\$&")).join(".*")}$`);
+  return [...images].some((image) => [image, image.replace(/:latest$/, "")].some((ref) =>
+    ["", "docker.io/", "docker.io/library/"].some((implied) =>
+      ref.startsWith(implied) && (pattern.test(ref.slice(implied.length)) || pattern.test(`docker.io/${ref.slice(implied.length)}`)))));
 }
 
 /** By canonical name; empty for a service without `build:`. */

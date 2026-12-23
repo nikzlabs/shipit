@@ -204,6 +204,9 @@ describe("isolateSessionImages", () => {
     [false, { image: "other/$NAME:1", build: "." }],
     [false, { image: "base:1.$X", build: "." }],
     [undefined, { image: "base:1", extends: "template" }],
+    [undefined, { image: `\${A:-ba$B}se:$C`, build: "." }],
+    [undefined, { image: "docker.io/base:$TAG", build: "." }],
+    [false, { image: "$REGISTRY/backend:$TAG", build: "." }],
     [false, { image: "other:1", extends: "template" }],
     [undefined, { extends: "template" }],
   ])("tells from the project file whether a service builds an image: %s, %j", (expected, svc, image = "docker.io/library/base:1") => {

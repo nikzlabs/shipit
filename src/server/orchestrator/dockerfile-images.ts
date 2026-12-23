@@ -32,9 +32,8 @@ export function dockerfileImages(
   const args = platformArgs(platform ?? HOST_PLATFORM);
   const stages = new Set<string>();
   const built: Stage[] = [];
-  let stage: Stage = { names: [], bases: new Map(), uses: [] };
+  let stage: Stage = newStage();
   let stageCount = 0;
-  let incomplete = false;
 
   const add = (raw: string | undefined, on = platform): void => {
     if (!raw || raw.toLowerCase() === "scratch") return;
@@ -44,7 +43,7 @@ export function dockerfileImages(
     }
     const ref = parseImageRef(raw);
     if (ref) stage.bases.set(`${raw} ${on ?? ""}`, { ref, ...(on ? { platform: on } : {}) });
-    else incomplete = true;
+    else stage.incomplete = true;
   };
 
   for (const instruction of instructions(rest, directives.escape === "`" ? "`" : "\\")) {
@@ -63,10 +62,10 @@ export function dockerfileImages(
         break;
       case "FROM": {
         const words = body.split(/\s+/).filter((word) => word && !word.startsWith("--"));
-        stage = { names: [String(stageCount)], bases: new Map(), uses: [] };
+        stage = newStage(String(stageCount));
         built.push(stage);
         const base = expand(unquote(words[0] ?? ""), args);
-        if (base === undefined) incomplete = true;
+        if (base === undefined) stage.incomplete = true;
         const asked = flags.find(([, name]) => name === "platform")?.[2];
         add(base, asked ? expand(unquote(asked), args) : platform);
         if (words[1]?.toUpperCase() === "AS" && words[2]) {
@@ -89,7 +88,10 @@ export function dockerfileImages(
     }
   }
   const syntax = parseImageRef(buildArgs.BUILDKIT_SYNTAX ?? directives.syntax ?? "");
-  const bases = new Map((incomplete || !buildKit ? built : neededStages(built, buildKit.target)).flatMap((needed) => [...needed.bases]));
+  const needed = buildKit ? neededStages(built, buildKit.target) : built;
+  const incomplete = needed.some((one) => one.incomplete);
+  // What ShipIt could not read can also be the name of a stage.
+  const bases = new Map((incomplete ? built : needed).flatMap((one) => [...one.bases]));
   return { bases: [...bases.values()], stages, incomplete, ...(syntax ? { syntax } : {}) };
 }
 
@@ -98,6 +100,11 @@ interface Stage {
   bases: Map<string, DockerfileImages["bases"][number]>;
   /** The indexes of the stages it takes from. */
   uses: number[];
+  incomplete: boolean;
+}
+
+function newStage(...names: string[]): Stage {
+  return { names, bases: new Map(), uses: [], incomplete: false };
 }
 
 function lastNamed(stages: readonly Stage[], name: string): number {

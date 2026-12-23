@@ -284,9 +284,10 @@ describe("ServiceManager", () => {
       writeCompose(dir, CHAIN);
       const { mgr, fakeConfined } = imageManager(dir);
       const config = fakeConfined.config.bind(fakeConfined);
+      const files: string[] = [];
       fakeConfined.config = async (req) => {
+        files.push(req.projectFile);
         const resolved = await config(req);
-        expect(req.projectFile).toBe("docker-compose.yml");
         mgr.updateComposeConfig({ file: "other.yml", dockerSocket: false });
         writeCompose(dir, CHAIN.replace("'FROM mid:dev'}", "'FROM mid:dev'}\n    depends_on: [db]"));
         return resolved;
@@ -295,6 +296,8 @@ describe("ServiceManager", () => {
       await mgr.startService("app");
       expect(Object.keys((parseYaml(recordedSnapshot(dir, "app")) as { services: object }).services)).toEqual(["app"]);
       expect(recordedSnapshot(dir, "app")).not.toContain("depends_on");
+      expect(files).toEqual(Array(3).fill("docker-compose.yml"));
+      expect(fakeConfined.builds[0].services).toHaveLength(3);
       await mgr.stop();
     });
 
@@ -310,6 +313,22 @@ describe("ServiceManager", () => {
       await mgr.startService("db");
       expect(fakeConfined.builds.map(({ services }) => services)).toEqual([["app"]]);
       expect(events).toEqual(["pull docker.io/library/postgres:18", "build", "up"]);
+      await mgr.stop();
+    });
+
+    it("fails a start whose builder has changed, rather than take the image from a registry", async () => {
+      const dir = setup();
+      writeCompose(dir, COMPOSE);
+      const { mgr, events, fakeConfined } = imageManager(dir);
+      const config = fakeConfined.config.bind(fakeConfined);
+      fakeConfined.config = async (req) => {
+        const resolved = await config(req);
+        writeCompose(dir, COMPOSE.replaceAll("myapp:dev", "myapp:2"));
+        return resolved;
+      };
+      await mgr.start();
+      await expect(mgr.startService("worker")).rejects.toThrow("`app` no longer builds an image it needs");
+      expect(events).toEqual([]);
       await mgr.stop();
     });
 

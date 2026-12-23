@@ -192,7 +192,7 @@ describe.skipIf(!HELPER)("session images on a real Docker daemon", () => {
       const services = {
         app: on("FROM chain/mid:dev\nRUN cat /who > /from\n"),
         mid: { ...on("FROM chain/base:dev\nRUN echo and mid >> /who\n"), image: "chain/mid:dev" },
-        base: { ...on(`FROM ${PUBLIC}\nRUN echo base > /who\n`), image: "chain/base:dev" },
+        base: { ...on(`FROM ${PUBLIC}\nRUN echo base > /who\n`), image: "chain/base:dev", env_file: "absent.env" },
         user: { image: "chain/base:dev" },
       };
       await a.start(services, ["app"]);
