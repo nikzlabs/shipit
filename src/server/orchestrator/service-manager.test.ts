@@ -279,6 +279,22 @@ describe("ServiceManager", () => {
       await mgr.stop();
     });
 
+    it("takes the first builder in the file, also when a later one was looked at before", async () => {
+      const dir = setup();
+      // `alt` turns out to build base:dev too, on top of mid:dev, which would close a circle.
+      writeCompose(dir, CHAIN.replace("  mid:\n", [
+        "  base:", "    image: base:dev", "    build: {context: ., dockerfile_inline: 'FROM alpine'}",
+        "  alt:", `    image: \${UNSET:-base}:dev`, "    build: {context: ., dockerfile_inline: 'FROM mid:dev'}",
+        "  mid:", "",
+      ].join("\n")).replace(/ {2}base:\n {4}image: base:dev\n.*\n {4}x-shipit-preview: manual\n/, ""));
+      const { mgr, fakeConfined } = imageManager(dir);
+      await mgr.start();
+      await mgr.startService("app");
+      expect(fakeConfined.configs.map(({ services }) => services)).toEqual([["app"], ["alt"], ["mid"], ["base"]]);
+      expect([...fakeConfined.builds[0].services].sort()).toEqual(["app", "base", "mid"]);
+      await mgr.stop();
+    });
+
     it("keeps the start as first resolved when the file changes before its builders are", async () => {
       const dir = setup();
       writeCompose(dir, CHAIN);

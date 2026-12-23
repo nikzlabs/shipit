@@ -1893,13 +1893,18 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     const context = this.imageContext(images, readFile);
     const started = { ...pluginServices, ...services };
     const builders = new Map<string, BuildDefinition>();
+    // In file order, by the definition of the project file, or by the resolved one once it is known.
     const candidates = new Map(Object.entries(rawServices(projectFile)).filter(([name]) => !(name in started)));
+    const resolved = new Map<string, BuildDefinition>();
     for (;;) {
       const definitions = Object.fromEntries([...builders].map(([name, builder]) => [name, builder.service]));
       const found = await findBuilders({ ...started, ...definitions }, new Set(Object.keys(started)), context);
       const builds = (name: string, svc: unknown): boolean | undefined =>
         found.services.has(name) || buildsOneOf(name, svc, found.images, context.project);
-      const next = [...candidates.keys()].find((name) => builds(name, candidates.get(name)) !== false);
+      const next = [...candidates.keys()].find((name) => {
+        const answer = builds(name, candidates.get(name));
+        return resolved.has(name) ? answer === true : answer !== false;
+      });
       if (next === undefined) {
         const declared = isMapping(model.secrets) ? model.secrets : {};
         const secrets = Object.assign({}, ...[...found.buildOnly].map((name) => builders.get(name)!.secrets)) as Record<string, unknown>;
@@ -1907,17 +1912,24 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
         if (Object.keys(secrets).length > 0) model.secrets = { ...secrets, ...declared };
         return { services: found.buildOnly, secrets: new Set(Object.keys(secrets).filter((name) => !(name in declared))) };
       }
+      const known = resolved.get(next);
+      if (known) {
+        builders.set(next, known);
+        candidates.delete(next);
+        continue;
+      }
       // Only the resolved definition tells what an interpolated name or `extends` builds.
       const certain = builds(next, candidates.get(next)) === true;
-      candidates.delete(next);
       try {
-        const builder = await this.resolveBuild(next, opts);
-        builders.set(next, builder);
-        if (certain && !builds(next, builder.service)) {
+        const definition = await this.resolveBuild(next, opts);
+        if (certain && !builds(next, definition.service)) {
           throw new Error(`The Compose file changed while this start was being prepared: \`${next}\` no longer builds an image it needs. Start again.`);
         }
+        resolved.set(next, definition);
+        candidates.set(next, definition.service);
       } catch (err) {
         if (certain) throw this.recordComposeFailure(projectFileError(err));
+        candidates.delete(next);
         // A service that may have nothing to do with this start must not fail it.
         console.warn(`[compose:${this.sessionId}] could not resolve ${next} to look for a base image:`, (err as Error).message);
       }
