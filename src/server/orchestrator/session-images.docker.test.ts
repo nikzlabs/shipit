@@ -215,7 +215,7 @@ describe.skipIf(!HELPER)("session images on a real Docker daemon", () => {
       return (...args) => cli(args, env, session.dir);
     }
 
-    /** `docker run`, without an attached stream. */
+    /** `docker run`; detached, because the proxy cannot attach to a container. */
     async function output(inSession: (...args: string[]) => Promise<string>, image: string, ...command: string[]): Promise<string> {
       const id = await inSession("run", "-d", "--network", "none", image, ...command);
       await inSession("wait", id);
@@ -238,15 +238,13 @@ describe.skipIf(!HELPER)("session images on a real Docker daemon", () => {
       expect(await output(inA, "web:dev", "cat", "/who")).toBe("a");
       expect(await output(inB, "web:dev", "cat", "/who")).toBe("b");
 
-      console.log("foreground run:", await inA("run", "--rm", "--network", "none", "web:dev", "cat", "/who").catch((err: Error) => err.message));
-
       const id = await inA("build", "-q", "--build-arg", "x=1", ".");
       expect(await output(inA, id, "cat", "/who")).toBe("a");
       const foreign = await inA("image", "inspect", "web:dev", "--format", "{{.Id}}");
       for (const ref of [foreign, foreign.slice(7, 19), images.privateName(a.id, parseImageRef("web:dev")!)]) {
         await expect(inB("image", "inspect", ref)).rejects.toThrow(/No such image/i);
         await expect(inB("save", "-o", "stolen.tar", ref)).rejects.toThrow(/No such image/i);
-        await expect(inB("create", "--pull=never", ref)).rejects.toThrow(/No such image/i);
+        await expect(inB("create", "--network", "none", "--pull=never", ref)).rejects.toThrow(/No such image/i);
       }
       b.file("Steal.Dockerfile", `FROM ${foreign.slice(7, 19)}\nCOPY --from=${foreign.slice(7, 19)} /who /stolen\n`);
       await expect(inB("build", "-f", "Steal.Dockerfile", ".")).rejects.toThrow(/pull access denied|not found|does not exist/i);
