@@ -494,6 +494,7 @@ func TestDockerStrangersDoNotStopTheRelay(t *testing.T) {
 	w.normalList()
 	const strangers = 1000
 	closed := make(chan struct{}, strangers)
+	timeout := time.After(signInTimeout / 2)
 	for range strangers {
 		c, err := net.DialTimeout("tcp4", "127.0.0.1:"+relayPort, 3*time.Second)
 		must(t, err)
@@ -504,8 +505,7 @@ func TestDockerStrangersDoNotStopTheRelay(t *testing.T) {
 		}()
 	}
 	// Docker's proxy accepts before it connects to the relay, so some can still be on their way
-	// and would push the browser out. All are there once the relay has closed those above its limit.
-	timeout := time.After(signInTimeout / 2)
+	// and would push the browser out. None is once the relay has closed those above its limit.
 	for n := range strangers - maxWaitingClients {
 		select {
 		case <-closed:

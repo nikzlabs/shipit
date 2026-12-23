@@ -10,7 +10,7 @@ import (
 
 // clientListener bounds what a stranger can hold: a TCP connection without a relay address
 // is closed after a while, and only a fixed number of them stay open. When that number is
-// reached the oldest one goes, so a stranger cannot keep a session's browser out.
+// reached the oldest one goes, so idle connections cannot keep a session's browser out.
 type clientListener struct {
 	net.Listener
 	timeout    time.Duration
