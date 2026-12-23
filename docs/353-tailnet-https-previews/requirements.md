@@ -13,6 +13,9 @@ app in the preview does not have them.
 Requirements 1 to 3 come from the user's decision of 2026-12-23, 4 and 5 from the feature request
 nikzlabs/shipit#3479.
 
+Requirements 1 to 3 come from the user's decision of 2026-12-23, 4 and 5 from the feature request
+nikzlabs/shipit#3479, and 6 to 14 from the user's answers of 2026-12-23 (see "Resolved questions").
+
 1. On an install that is reached through Tailscale only, ShipIt and its previews open over `https`, without a
    domain bought for each install.
 2. Several installs share one free name, for example `yourteam.dedyn.io`. Each install has its own part of it,
@@ -21,21 +24,40 @@ nikzlabs/shipit#3479.
 4. A script sets it up: the user gives a name and a DNS token. The script gets the certificate and prints the
    `https` address, and the certificate is renewed without the user.
 5. Everything that works in a preview over `http` also works over `https`, hot reload included.
+6. It covers the VPS install. The local install is not covered: its user opens ShipIt on `localhost`, where
+   browsers already offer these functions.
+7. The DNS provider is deSEC. For a domain that the user owns, one part of it is handed to deSEC.
+8. The setup accepts a deSEC token with full rights over the account, and a limited token that can change only
+   the names of one install. A user with the full token can make a limited token for a teammate's install. An
+   install never keeps the full token.
+9. The `http` addresses stay. An install that does not run the new setup does not change, also not in an
+   update. An install with Cloudflare and Tailscale keeps both ways in.
+10. The DNS token stays on the machine that runs ShipIt. No session gets it.
+11. ShipIt's own window warns about a failing renewal weeks before the certificate ends.
+12. When the machine's Tailscale address changes, the name follows without the user.
+13. When the chosen name already points to another machine, the setup stops until the user picks another name or
+    confirms that this machine replaces the old one.
+14. A machine that gets no Tailscale access today, because it cannot keep sessions away from itself, gets no
+    `https` access either (docs/319-api-reach-through-host req 6).
 
 ## Open questions
 
-- Which installs: only the VPS install, or also the local install (Linux and macOS)?
-- Which DNS providers: deSEC only, deSEC and Cloudflare, or many?
-- How does each install get a DNS token that can change only its own names?
-- Are these proposals right? None of them is the user's own statement.
-  - The existing `http` addresses stay. An install that does not run the new setup does not change, also not
-    in an update. An install with Cloudflare and Tailscale keeps both ways in.
-  - The DNS token stays on the machine that runs ShipIt. No session gets it.
-  - ShipIt shows a failing renewal in its own window, while the certificate is still valid for weeks.
-  - When the machine's Tailscale address changes, the name follows without the user (on a local install at the
-    next start).
-  - When the chosen part already points to another machine, the setup changes nothing and says so. The user picks
-    another part, or confirms that this machine replaces the old one.
-  - A machine that cannot keep sessions away from itself gets no `https` access, as it gets no Tailscale access
-    today (docs/319-api-reach-through-host req 6).
-  - Certificates from Tailscale itself can replace the shared name later, when Tailscale offers them.
+- Requirement 2 asks for a free shared name. deSEC has given out no new `dedyn.io` names since 2026-09-21, until
+  further notice, so today it works only for a team that already has one. Is that enough for this version, or
+  does it need another free provider?
+
+## Resolved questions
+
+- 2026-12-23 — Buy a domain for each install, share one free name, or use one owned domain? The user: avoid a
+  domain for each install; both a shared free name and one owned domain must work. Requirements 1 to 3.
+- 2026-12-23 — Which installs? The user: "Servers only", because on a laptop the person typically runs ShipIt for
+  themselves and opens it through localhost, where the problem does not appear. Requirement 6 was added.
+- 2026-12-23 — Which DNS providers? The user: deSEC only. The question said that an owned domain works by handing
+  one part of it to deSEC, and that a new deSEC account holds one name. Requirement 7 was added.
+- 2026-12-23 — How does each install get its token? The user: "Let's support both the full token and a limited
+  token." The full one for the installs they set up, a limited one to give to a teammate who sets up their own
+  server. Requirement 8 was added. That the setup turns a full token into a limited one and forgets it was part of
+  the option the user kept.
+- 2026-12-23 — Six assumptions of the agent (the `http` addresses stay, the token stays on the machine, the
+  warning, a changed address, a taken name, a machine without session isolation). The user: all six are right.
+  Requirements 9 to 14 were added.

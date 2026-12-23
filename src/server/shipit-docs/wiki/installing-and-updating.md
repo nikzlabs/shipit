@@ -203,7 +203,34 @@ which access layer to use.
 |---|---|
 | Reach a laptop install from a phone | `~/.shipit/deployment/local/tailscale.sh` — records the opt-in, restarts ShipIt, prints the URL |
 | A server anyone on the tailnet can reach | Tailscale, chosen during the VPS install or added later |
+| https on that server, for ShipIt and previews, without a domain per server | `tailnet-https.sh`, below |
 | A public HTTPS address with SSO | Cloudflare Tunnel with Zero Trust, chosen during the VPS install |
+
+**Https over Tailscale** is for servers (VPS installs). The user needs it when an
+app in a preview uses the camera, the microphone, WebXR, WebCodecs, a service
+worker or the clipboard from another device: browsers offer those only on https
+or `localhost`. All of a team's servers share one name, a part of a domain they
+own (`ship.example.com`), and each has its own part (`alice.ship.example.com`).
+A free `dedyn.io` name works too, but only one the user already has: deSEC has
+given out no new ones since September 2026.
+
+- The user creates a free account and a token at desec.io, then runs
+  `bash /opt/shipit/deployment/vps/tailnet-https.sh` on the server. It asks for
+  the name and the token and does the rest. The first run prints a few DNS
+  records to add where the domain is now. These steps are theirs: the script
+  needs root on the server, outside every session. Never ask for the token in
+  the chat.
+- For a teammate's server, `tailnet-https.sh token <name>` prints a token that can
+  change only that server's name.
+- The certificate renews by itself. If ShipIt's top bar says that the https
+  certificate ends in some days, renewals fail: a click on it shows the last
+  error, and running the script again on the server says what is wrong or
+  repairs it.
+- "This site can't be reached" on one device only usually means that its DNS
+  server hides names with private addresses. The README's "Https over Tailscale"
+  section has the fix, in Tailscale's DNS settings.
+- A laptop install has no such setup; on the laptop itself, `localhost` already
+  counts as secure.
 
 Two practical notes that come up constantly:
 
@@ -432,7 +459,8 @@ Then set access up again, because it does not travel:
   archive. Either copy that file across with the rest, or delete the old tunnel
   so the new host creates its own.
 - **A Tailscale node is bound to the old machine.** Run the tailscale script on
-  the new one.
+  the new one. With https over Tailscale, run `tailnet-https.sh` there too, with
+  the same name, and confirm that the new server replaces the old one.
 
 Two more things do not come along, and neither is data: **the images**, which
 the installer rebuilds, and **running session containers**, which are disposable

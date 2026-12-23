@@ -4,7 +4,7 @@ import type { AgentOption } from "../agent-types.js";
 import type { SessionUsage, UsageStats } from "../../server/shared/types.js";
 import type { ModelInfo } from "../utils/model-info.js";
 import type { ToastData } from "../components/Toast.js";
-import type { AgentId, DockerMemoryStats, HostCpuStats, SubscriptionLimitsMap, RuntimeMode, UpdateNotice, VersionInfo } from "../../server/shared/types.js";
+import type { AgentId, DockerMemoryStats, HostCpuStats, SubscriptionLimitsMap, RuntimeMode, HttpsNotice, UpdateNotice, VersionInfo } from "../../server/shared/types.js";
 import {
   getSavedAgentId,
   getSavedSidebarCollapsed,
@@ -114,6 +114,7 @@ interface UiState {
 
   /** The background update check's latest word; null until one has run (docs/304). */
   updateNotice: UpdateNotice | null;
+  httpsNotice: HttpsNotice | null;
 
   subscriptionLimits: SubscriptionLimitsMap;
 
@@ -153,6 +154,7 @@ interface UiState {
   setVersion: (version: VersionInfo | null) => void;
   setUpdateMode: (updateMode: "managed" | "manual") => void;
   setUpdateNotice: (updateNotice: UpdateNotice | null) => void;
+  setHttpsNotice: (httpsNotice: HttpsNotice | null) => void;
   setSubscriptionLimits: (limits: SubscriptionLimitsMap) => void;
   setBootstrapLoaded: (loaded: boolean) => void;
   setRuntimeMode: (mode: RuntimeMode) => void;
@@ -197,6 +199,7 @@ const initialState = {
   version: null as VersionInfo | null,
   updateMode: "manual" as "managed" | "manual",
   updateNotice: null as UpdateNotice | null,
+  httpsNotice: null as HttpsNotice | null,
   subscriptionLimits: {} as SubscriptionLimitsMap,
   runtimeMode: "containerized" as RuntimeMode,
   tailnetPreviewHost: null as string | null,
@@ -285,6 +288,7 @@ export const useUiStore = create<UiState>((set) => ({
   setVersion: (version) => set({ version }),
   setUpdateMode: (updateMode) => set({ updateMode }),
   setUpdateNotice: (updateNotice) => set({ updateNotice }),
+  setHttpsNotice: (httpsNotice) => set({ httpsNotice }),
 
   setSubscriptionLimits: (subscriptionLimits) => set({ subscriptionLimits }),
 

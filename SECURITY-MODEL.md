@@ -437,6 +437,10 @@ but it means **you must not expose a raw ShipIt instance to the public internet.
   (required SSO / email allow-list by default) and/or **Tailscale**, with **no open inbound
   ports** in either case. See [`deployment/README.md`](deployment/README.md) for the access
   policies.
+- **Https over Tailscale (docs/353-tailnet-https-previews)** is a further opt-in on a VPS. It listens on the
+  tailnet address only, under the same condition as the forwarder below. Its name and that address are
+  public in DNS. The server keeps a DNS token that can change only its own name, and the certificate's key,
+  both readable by root only and mounted into no container.
 - **A second port, for live video, is open only while a session needs it (docs/352).** ShipIt
   publishes it on the addresses where ShipIt itself listens. The relay behind it gives a caller
   without a session's password nothing but an error or the caller's own address, and limits how many
@@ -491,7 +495,7 @@ but it means **you must not expose a raw ShipIt instance to the public internet.
   picks its own `Host` and every ShipIt one already uses a trusted name. **The one case
   that must be declared is a public domain in front of ShipIt** — nothing about
   `shipit.example.com` proves it is ours — so name it in `SHIPIT_ALLOWED_ORIGINS`;
-  `deploy.sh` / `restart.sh` derive it from the domain you already gave `setup.sh`, and a refusal
+  `deploy.sh` / `restart.sh` derive it from the domain you already gave `setup.sh` or `tailnet-https.sh`, and a refusal
   logs the host and the variable rather than failing silently. Two limits are accepted rather
   than closed: `sslip.io` is a trusted *operator* rather than a proof (a resolver that answered
   an attacker's address first would mint a passing name — the same trust the preview path already

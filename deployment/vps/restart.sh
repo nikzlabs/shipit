@@ -15,13 +15,9 @@ if [ -f "$SHIPIT_ENV_FILE" ]; then
   set +a
 fi
 
-# Derive the public origin for the DNS-rebinding guard; explicit settings win.
-if [ -z "${SHIPIT_ALLOWED_ORIGINS:-}" ] && [ -f /etc/shipit/setup.conf ]; then
-  SHIPIT_SETUP_DOMAIN="$(sed -n 's/^DOMAIN="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' /etc/shipit/setup.conf | tail -n1)"
-  if [ -n "$SHIPIT_SETUP_DOMAIN" ]; then
-    export SHIPIT_ALLOWED_ORIGINS="https://$SHIPIT_SETUP_DOMAIN"
-  fi
-fi
+# shellcheck source=../lib/allowed-origins.sh
+. "$SHIPIT_DIR/deployment/lib/allowed-origins.sh"
+shipit_export_allowed_origins
 
 rm -f "$TRIGGER_FILE"
 

@@ -1,0 +1,44 @@
+import fs from "node:fs/promises";
+import type { HttpsNotice } from "../../shared/types.js";
+
+/** How often viewers get the current state; the file changes on the certificate's clock, in days. */
+export const HTTPS_NOTICE_TICK_MS = 30 * 60 * 1000;
+
+/**
+ * lego renews with a third of the lifetime left, so less than this means that renewals fail,
+ * for whatever reason, a stopped service included.
+ */
+const FAILING_BELOW = 0.3;
+
+function text(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+/**
+ * What is wrong with https over Tailscale, from the file that `tailnet-https.sh serve` writes on
+ * the host; `null` when nothing is, or when the server has no such setup.
+ */
+export async function readHttpsNotice(now = Date.now()): Promise<HttpsNotice | null> {
+  const file = process.env.SHIPIT_TAILNET_HTTPS_STATUS_FILE ?? "/opt/shipit/.tailnet-https-status.json";
+  let status: Record<string, unknown>;
+  try {
+    status = JSON.parse(await fs.readFile(file, "utf8")) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  const name = text(status.name);
+  if (!name) return null;
+
+  const addressError = text(status.addressError);
+  if (addressError) return { problem: "address", name, reason: addressError };
+
+  const from = Date.parse(text(status.notBefore));
+  const to = Date.parse(text(status.notAfter));
+  if (Number.isNaN(from) || Number.isNaN(to) || to - now >= (to - from) * FAILING_BELOW) return null;
+  return {
+    problem: "certificate",
+    name,
+    endsAt: new Date(to).toISOString(),
+    reason: text(status.certificateError),
+  };
+}

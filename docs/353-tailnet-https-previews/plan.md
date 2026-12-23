@@ -1,0 +1,164 @@
+---
+issue: nikzlabs/shipit#3479
+title: Https previews on a Tailscale install — design
+description: A script on the server gets a wildcard certificate through deSEC with a token for its own names only; HAProxy ends TLS on the tailnet address, and one service renews and follows the address.
+---
+
+# Https previews on a Tailscale install — design
+
+Implements [requirements.md](requirements.md), cited as (req N).
+
+## Summary
+
+`deployment/vps/tailnet-https.sh` sets a server up. A systemd service then runs the same script and does three
+things: it keeps HAProxy listening on the tailnet address, renews the certificate, and moves the DNS name when
+that address changes.
+
+```
+browser ──https──▶ HAProxy, tailnet address :443 ──http──▶ ShipIt, 127.0.0.1:4123
+browser ──http───▶ socat, tailnet address :80 (unchanged) ─▶ the same
+```
+
+The client needs no change: it builds a preview's address from the page's own host and protocol
+(`resolvePreviewHost` in `src/client/utils/preview-host.ts`), so `https://alice.yourteam.dedyn.io` gives
+`https://<session>--<port>.alice.yourteam.dedyn.io`. One certificate covers both names: `alice…` and `*.alice…`.
+
+## The name and the token (req 2, 3, 7, 8, 10)
+
+A free name (`yourteam.dedyn.io`) and an owned one (`ship.example.com`, handed to deSEC by `NS` records) are
+the same thing for the script: a deSEC domain. When the account does not have an owned one yet, the script creates
+it, prints the `NS` and `DS` records to add, and stops.
+
+**deSEC gives out no new `dedyn.io` names** since 2026-09-21, "until further notice", after a wave of abusive
+registrations (its website's source, `HomePage.vue`, read on 2026-12-23). Accounts and owned domains are not
+affected. So the free name works only for a team that already has one. The script says so when deSEC refuses.
+
+deSEC tokens carry rules per record. Each server keeps a token that can write three records and nothing else:
+
+| Record | Type | For |
+|---|---|---|
+| `alice` | A | ShipIt's address |
+| `*.alice` | A | the previews |
+| `_acme-challenge.alice` | TXT | the proof for the certificate, for both names |
+
+A `*` in a rule matches only the record that is literally named `*.alice`. Every token can *read* all records of
+the account; that is deSEC's rule, and the same records are public in DNS.
+
+- **Given a full token,** the script makes the limited one and stores only that. It then deletes earlier tokens
+  that it made for the same name, so a replaced server can no longer change it.
+- **Given a limited token,** it uses it as it is. `tailnet-https.sh token bob.yourteam.dedyn.io` makes one for a
+  teammate.
+- The two are told apart by `GET /auth/tokens/`, which only a full token may call.
+
+The token is in `/etc/shipit/tailnet-https/token`, readable by root only. That directory is mounted into no
+container, ShipIt's own included. As everywhere, a container with the Docker socket controls the machine and is
+the exception (`SECURITY-MODEL.md`).
+
+## Certificate and renewal (req 4, 11)
+
+[`lego`](https://github.com/go-acme/lego) gets the certificate from Let's Encrypt, with a pinned version and
+checksum. The service asks it twice a day; lego renews when Let's Encrypt suggests it, or with a third of the
+lifetime left. HAProxy then loads the new file, and open connections stay. After a ShipIt update, `deploy.sh`
+restarts the service, which fetches a new lego if the pin moved.
+
+**The warning.** The service writes the certificate's dates and its last errors to
+`/opt/shipit/.tailnet-https-status.json`. ShipIt warns in its top bar when less than 30 % of the lifetime is
+left. The rule reads the dates and not the errors, so it also covers a service that no longer runs. Let's Encrypt
+no longer sends expiry mails.
+
+| Certificate lifetime | From | Warning with |
+|---|---|---|
+| 90 days | today | 27 days left |
+| 64 days | 2027-02-10 | 19 days left |
+| 45 days | 2028-02-16 | 13 days left |
+
+## Address (req 12, 13)
+
+The service compares the tailnet address with the one it last wrote, every 10 seconds, and writes only on a
+change. Before it writes, it reads the record: when that points to a third address, another server has the name,
+and the service leaves it alone and warns. So two servers never take a name from each other in turns.
+
+deSEC's shortest lifetime for a record is 900 seconds, so after a change a device can need 15 minutes to find the
+new address.
+
+## Who may listen, and what stays (req 9, 14)
+
+- The setup and the service run the same check as the http forwarder: without the egress sidecar's firewall,
+  nothing listens. `deploy.sh` stops both when the check fails after an update.
+- **`SHIPIT_ALLOWED_ORIGINS`** needs the new name. `deployment/lib/allowed-origins.sh` now builds it for
+  `deploy.sh` and `restart.sh`: the user's own setting or the Cloudflare domain as before, and the tailnet name in
+  addition.
+- An install that does not run the script has no unit and no state directory, and each new step in `deploy.sh`
+  and `restart.sh` depends on one of them.
+- The live-video relay (docs/352-preview-webrtc) still reads `.tailnet-preview-host`, which is untouched.
+
+## Options compared
+
+The goal is req 4 and 10: https that goes on working without the user, with the DNS token out of every container.
+
+**What ends TLS and renews**
+
+| Option | Renewal and updates | Where token and key are | Cost |
+|---|---|---|---|
+| **HAProxy and lego on the server** | one service; Ubuntu patches HAProxy, the pin moves lego | root on the server | about 600 lines of shell |
+| Caddy with a deSEC module, in a container | built in | in that container | an own image, built from three projects, on each update; the address record still needs own code |
+| ShipIt itself, in Node | own code around `acme-client`, last released in July 2024 | in ShipIt's container | TLS on the one thread that serves every session |
+| socat with TLS, and lego | the same service | root on the server | cannot tell ShipIt that the page came over https, so apps would build http links |
+
+**DNS providers.** The user chose deSEC only. Read in the vendors' documentation on 2026-12-23:
+
+| Provider | Narrowest token |
+|---|---|
+| deSEC | one record |
+| Cloudflare | one whole domain: a server could change the other servers' names, the website and the mail |
+
+**Waiting for better:**
+
+- **Certificates from Tailscale** (tailscale/tailscale#1196) are announced and not available. They would end this
+  setup's reason. Nothing here stands in their way: they use the `.ts.net` name, which this design does not touch.
+- **DNS-PERSIST-01** would let a server renew without any DNS token. Let's Encrypt has it in its code but not in
+  production. lego supports it, so it can replace the token's third record later.
+
+## What each boundary must stop
+
+| Boundary | What it must stop | What stops it |
+|---|---|---|
+| A session | Reading the DNS token or the certificate's key | Both are root's on the server, and mounted nowhere |
+| Another team server | Changing this server's name | deSEC's rules on its token |
+| The internet | Opening ShipIt through the public name | HAProxy listens on the tailnet address only. The name and the address are public; the address leads nowhere outside the tailnet |
+| A website in the user's browser | Using the new name to reach ShipIt's API | The same origin checks as for the other addresses |
+
+**What it does not stop:** whoever has root on a team server can get certificates for that server's name. The full
+token, while someone enters it, can change everything in the deSEC account.
+
+## Limits
+
+- **A DNS server that hides private addresses** does not answer for this name, as with sslip.io. A device then
+  says that it cannot find the server, while another network works. `deployment/README.md` gives the fix in
+  Tailscale.
+- **The names are public,** in DNS and in the certificate logs. Session and port are not in them.
+- **A server that changes its name** leaves the old name in DNS, pointing to itself.
+- **deSEC deletes an unused `dedyn.io` name** after about seven months without a change. Each renewal is a change.
+
+## What was checked
+
+With the real script, lego 5.10.3, HAProxy 2.6 and Let's Encrypt's test server Pebble, on 2026-12-23. deSEC was
+a stand-in that enforces the token rules from deSEC's source, and Tailscale and systemd were stubs:
+
+- Setup with a full token, and again after a failure in the middle.
+- In Chromium: ShipIt and a framed preview over https, hot reload over the WebSocket, and in the frame camera
+  API, WebXR, WebCodecs, WebTransport, service worker and clipboard. All of these were missing over http.
+- A renewal while a preview was open: new certificate, no closed WebSocket.
+- The warning in ShipIt's top bar.
+
+**Not checked:** a real server with real Tailscale, deSEC and Let's Encrypt; Ubuntu's HAProxy 2.8; ARM; Safari and
+Firefox; live video over https.
+
+## Key files
+
+- `deployment/vps/tailnet-https.sh` — setup, `token` and `serve`
+- `deployment/vps/shipit-tailnet-https.service` — the unit
+- `deployment/lib/allowed-origins.sh` — the names ShipIt answers to
+- `src/server/orchestrator/services/tailnet-https-notice.ts` — when to warn
+- `src/client/components/HttpsWarningBanner.tsx` — the warning
+- `src/server/orchestrator/services/tailnet-https-script.test.ts` and `tailnet-https-fake-desec.ts` — tests

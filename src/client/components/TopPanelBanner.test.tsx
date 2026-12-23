@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen, cleanup, act } from "@testing-library/react";
+import { render, screen, cleanup, act, fireEvent } from "@testing-library/react";
 import { TopPanelBanner } from "./TopPanelBanner.js";
 import { useUiStore } from "../stores/ui-store.js";
-import type { UpdateNotice } from "../../server/shared/types.js";
+import type { HttpsNotice, UpdateNotice } from "../../server/shared/types.js";
 
 const AVAILABLE: UpdateNotice = {
   available: true,
@@ -10,7 +10,15 @@ const AVAILABLE: UpdateNotice = {
   dismissed: false,
 };
 
+const HTTPS_FAILING: HttpsNotice = {
+  problem: "certificate",
+  name: "alice.yourteam.dedyn.io",
+  endsAt: new Date(Date.now() + 12.5 * 24 * 60 * 60 * 1000).toISOString(),
+  reason: "desec: 401 Invalid token.",
+};
+
 beforeEach(() => {
+  useUiStore.getState().setHttpsNotice(null);
   useUiStore.getState().setUpdateNotice(null);
 });
 
@@ -60,6 +68,19 @@ describe("TopPanelBanner", () => {
     useUiStore.getState().setUpdateNotice(AVAILABLE);
     render(<TopPanelBanner variant="desktop" showConnection={false} status="closed" />);
     expect(screen.getByTestId("update-available-banner")).toBeInTheDocument();
+  });
+
+  it("shows a failing https renewal before an update, with what to do about it", () => {
+    useUiStore.getState().setUpdateNotice(AVAILABLE);
+    useUiStore.getState().setHttpsNotice(HTTPS_FAILING);
+    render(<TopPanelBanner variant="desktop" showConnection={false} status="open" />);
+
+    expect(screen.queryByTestId("update-available-banner")).not.toBeInTheDocument();
+    const pill = screen.getByTestId("https-warning-banner");
+    expect(pill).toHaveTextContent("The https certificate ends in 12 days");
+    fireEvent.click(pill);
+    expect(screen.getByText(/401 Invalid token/)).toBeInTheDocument();
+    expect(screen.getByText(/tailnet-https\.sh/)).toBeInTheDocument();
   });
 
   it("gives the slot to the connection banner when both want it", () => {

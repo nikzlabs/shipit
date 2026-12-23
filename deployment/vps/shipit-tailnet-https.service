@@ -1,0 +1,12 @@
+[Unit]
+Description=ShipIt https over Tailscale (docs/353-tailnet-https-previews)
+After=tailscaled.service docker.service network-online.target
+Wants=tailscaled.service network-online.target
+
+[Service]
+ExecStart=/bin/bash /opt/shipit/deployment/vps/tailnet-https.sh serve
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

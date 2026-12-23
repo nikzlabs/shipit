@@ -13,7 +13,7 @@ import { useScheduleStore } from "../stores/schedule-store.js";
 import { useIssueRuleStore } from "../stores/issue-rule-store.js";
 import type { ToastData } from "../components/Toast.js";
 import { fullResetAllStores } from "../stores/actions/session-actions.js";
-import type { AgentId, SessionListRow, RepoInfo, PrStatusSummary, DockerMemoryStats, HostCpuStats, SystemInfo, SubscriptionLimitsMap, PermissionMode, CredentialRoute, EgressSettings, UpdateNotice, ScheduleRun, ScheduleView, IssueRuleView, IssueSessionLink } from "../../server/shared/types.js";
+import type { AgentId, SessionListRow, RepoInfo, PrStatusSummary, DockerMemoryStats, HostCpuStats, SystemInfo, SubscriptionLimitsMap, PermissionMode, CredentialRoute, EgressSettings, HttpsNotice, UpdateNotice, ScheduleRun, ScheduleView, IssueRuleView, IssueSessionLink } from "../../server/shared/types.js";
 import type { ReviewerSlotView, RoleView } from "../../server/shared/types/agent-types.js";
 import type { EligibleModelOption, GoalActionModes } from "../agent-types.js";
 import { getLoadedClientBuildId, shouldReloadForServerBuild } from "../utils/client-build.js";
@@ -769,6 +769,10 @@ export function useServerEvents(): void {
     es.addEventListener("update_notice", (e: MessageEvent) => {
       const data = JSON.parse(e.data as string) as UpdateNotice | null;
       useUiStore.getState().setUpdateNotice(data);
+    });
+
+    es.addEventListener("https_notice", (e: MessageEvent) => {
+      useUiStore.getState().setHttpsNotice(JSON.parse(e.data as string) as HttpsNotice | null);
     });
 
     es.addEventListener("session_status", (e: MessageEvent) => {

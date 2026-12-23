@@ -169,7 +169,7 @@ Whether it reaches the user depends on how they open ShipIt:
 | ShipIt opened through | Live video and data channels |
 |---|---|
 | `localhost` | Yes |
-| Tailscale | Yes. Sending camera or microphone needs https, which the default Tailscale address does not have |
+| Tailscale | Yes. Sending camera or microphone needs https, which a server gets with `tailnet-https.sh` ([installing-and-updating.md](installing-and-updating.md)) |
 | Cloudflare, on a device that is also on the installation's tailnet | Yes, over the tailnet |
 | Cloudflare only | **No.** A tunnel carries web traffic only |
 | An SSH tunnel | Only when it also forwards the relay's port, 4125 unless the installation changed it |
@@ -235,7 +235,8 @@ when an app needs it.
 Browsers offer the camera, microphone, screen capture, VR and the clipboard only
 over **https** or on **localhost**. On plain http, which the usual Tailscale
 address is, `navigator.mediaDevices` and `navigator.xr` do not exist, no bar
-appears, and a new tab does not help either. On https, the browser's own
+appears, and a new tab does not help either. A server can get an https address
+over Tailscale ([installing-and-updating.md](installing-and-updating.md)). On https, the browser's own
 permission for ShipIt's address is the next thing to check. The bar also does not appear for speech
 recognition or for a service embedded in another service's page; the switch works
 there, and an embed also needs `allow="camera"` on its own `<iframe>`.

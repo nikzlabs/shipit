@@ -246,6 +246,8 @@ preview's own tab has it.
 - **Only over https or on localhost.** On plain http, such as the usual Tailscale
   address, `navigator.mediaDevices`, `navigator.xr` and `navigator.clipboard` are
   `undefined` whatever the user agreed to. Check that before you debug the app.
+  On a server the user can get https over Tailscale:
+  [wiki/installing-and-updating.md](wiki/installing-and-updating.md).
 - **An embedded service** needs the feature passed on by the page around it:
   `<iframe src="shipit-preview://call/" allow="camera; microphone">`.
 
