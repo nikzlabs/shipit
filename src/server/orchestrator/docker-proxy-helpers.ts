@@ -1,5 +1,6 @@
+import { once } from "node:events";
 import http from "node:http";
-import type { Transform } from "node:stream";
+import type { Duplex, Transform } from "node:stream";
 import { stackLabel } from "./stack-label.js";
 import type { SessionImages } from "./session-images.js";
 import type { SessionGpu } from "./session-gpu.js";
@@ -61,6 +62,8 @@ export interface RequestContext {
   /** Open only after reading and authorizing a start request, to limit caller-controlled holds. */
   beginTopologyChange?: () => () => void;
   stackName?: string;
+  /** Set when the client asks to turn the connection into the container's streams (attach, exec). */
+  upgrade?: Duplex;
 }
 
 export function respond(res: http.ServerResponse, status: number, body: unknown): void {
@@ -165,6 +168,8 @@ export function pipeToDocker(
   const reqHeaders: Record<string, string | string[] | undefined> = { ...req.headers };
   delete reqHeaders.host;
   delete reqHeaders.connection;
+  // Docker would answer 101 on its own, which this request cannot carry.
+  delete reqHeaders.upgrade;
 
   const opts: http.RequestOptions = {
     socketPath,
@@ -203,4 +208,97 @@ export function pipeToDocker(
     res.on("finish", resolve);
     dockerReq.on("error", () => resolve());
   });
+}
+
+/**
+ * Exactly the body, so that nothing after it is taken for part of it. Node 24 leaves the body of an
+ * upgrade request in front of the connection's data; Node 26 parses it.
+ */
+async function readUpgradeBody(req: http.IncomingMessage, stream: Duplex): Promise<Buffer> {
+  if (req.headers["transfer-encoding"] !== undefined) throw new Error("An upgrade request needs a Content-Length");
+  const length = Number(req.headers["content-length"] ?? 0);
+  if (length > MAX_BODY_SIZE) throw new Error("Request body too large");
+  const parts = [await readBody(req, MAX_BODY_SIZE)];
+  let missing = length - parts[0].length;
+  while (missing > 0) {
+    const part = stream.read(Math.min(missing, stream.readableLength || missing)) as Buffer | null;
+    if (part) {
+      parts.push(part);
+      missing -= part.length;
+    } else if (stream.readableEnded || stream.destroyed) {
+      throw new Error("The request ended before its body");
+    } else {
+      const settled = new AbortController();
+      await Promise.race(["readable", "end", "close"].map((event) => once(stream, event, { signal: settled.signal })))
+        .finally(() => settled.abort());
+    }
+  }
+  return Buffer.concat(parts);
+}
+
+/**
+ * Attach and exec: joins the client's connection to Docker's. Only Docker's 101 makes the
+ * connection the container's streams. Before it, bytes passed on unread would be requests that no
+ * route here checked.
+ */
+export async function upgradeToDocker(
+  socketPath: string,
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  stream: Duplex,
+): Promise<void> {
+  let body: Buffer;
+  try {
+    body = await readUpgradeBody(req, stream);
+  } catch (err) {
+    badRequest(res, (err as Error).message);
+    return;
+  }
+  if (stream.destroyed) return;
+  const contentType = req.headers["content-type"];
+  const dockerReq = http.request({
+    socketPath,
+    path: req.url,
+    method: req.method,
+    headers: {
+      ...(contentType ? { "content-type": contentType } : {}),
+      "content-length": String(body.length),
+      connection: "Upgrade",
+      upgrade: "tcp",
+    },
+  });
+  const abandon = (): void => { dockerReq.destroy(); };
+  stream.on("close", abandon);
+
+  dockerReq.on("upgrade", (dockerRes, dockerSocket, dockerHead) => {
+    stream.off("close", abandon);
+    dockerSocket.on("error", () => { /* its close follows */ });
+    if (stream.destroyed) {
+      dockerSocket.destroy();
+      return;
+    }
+    stream.on("close", () => dockerSocket.destroy());
+    // Reads on after the pipe is gone, or input that the command never took hides the client's close.
+    dockerSocket.on("close", () => { stream.end(); stream.resume(); });
+    req.socket.setKeepAlive(true, 30_000);
+
+    res.detachSocket(req.socket);
+    const type = dockerRes.headers["content-type"];
+    stream.write(
+      `HTTP/1.1 101 UPGRADED\r\n${type ? `Content-Type: ${type}\r\n` : ""}Connection: Upgrade\r\nUpgrade: tcp\r\n\r\n`,
+    );
+    if (dockerHead.length > 0) dockerSocket.unshift(dockerHead);
+    // Each direction ends on its own: a command can print after its input has ended.
+    dockerSocket.pipe(stream);
+    stream.pipe(dockerSocket);
+  });
+  dockerReq.on("response", (dockerRes) => {
+    res.writeHead(dockerRes.statusCode ?? 500, dockerRes.headers);
+    dockerRes.on("error", () => res.destroy());
+    dockerRes.pipe(res);
+  });
+  dockerReq.on("error", (err) => {
+    if (!res.headersSent && !stream.destroyed) respond(res, 502, { message: `Docker daemon error: ${err.message}` });
+  });
+  dockerReq.end(body);
 }

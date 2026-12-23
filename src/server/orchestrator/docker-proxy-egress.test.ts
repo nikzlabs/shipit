@@ -307,6 +307,16 @@ describe("containProxyContainer", () => {
     expect(installFirewall).not.toHaveBeenCalled();
   });
 
+  it("does nothing for one that Docker still lists as running just after its exit", async () => {
+    const events: string[] = [];
+    const fake = fakeDocker(events);
+    fake.container.pause.mockRejectedValueOnce(statusError(500, "cannot pause a stopped container"));
+    setTimeout(() => { fake.inspectInfo.State.Running = false; }, 80);
+
+    await expect(containProxyContainer(target(fake.docker))).resolves.toBeUndefined();
+    expect(events).toEqual([]);
+  });
+
   it("does nothing for a container Docker already removed", async () => {
     const fake = fakeDocker([]);
     fake.container.pause.mockRejectedValueOnce(statusError(404, "no such container"));

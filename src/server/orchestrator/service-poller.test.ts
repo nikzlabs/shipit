@@ -442,6 +442,29 @@ describe("ServicePoller — OOMKilled classification (docs/239)", () => {
     expect(onExitedWithError).toHaveBeenCalledWith("web", 137, false);
   });
 
+  it("does not publish what it saw before the gate took the service", async () => {
+    const svc: PollerService = { name: "web", preview: "auto", status: "running" };
+    let gated = false;
+    const updateServiceStatus = vi.fn();
+    const setContainerIp = vi.fn();
+    const poller = buildPoller({
+      composeQuery: async (args) => {
+        if (args.includes("ps")) return JSON.stringify({ Service: "web", ID: "c1", State: "running", ExitCode: 0 });
+        gated = true;
+        svc.status = "starting";
+        return JSON.stringify([{ State: {}, NetworkSettings: { Networks: {} } }]);
+      },
+      getService: () => svc,
+      isGated: () => gated,
+      updateServiceStatus,
+      setContainerIp,
+    });
+    await poller.pollOnce();
+    expect(gated).toBe(true);
+    expect(updateServiceStatus).not.toHaveBeenCalled();
+    expect(setContainerIp).not.toHaveBeenCalled();
+  });
+
   it("skips gated services entirely — a teardown exit is never classified", async () => {
     const svc: PollerService = { name: "web", preview: "auto", status: "starting" };
     const onExitedWithError = vi.fn();

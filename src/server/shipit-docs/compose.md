@@ -258,7 +258,7 @@ install output) from racing the agent on cold boot and crash-looping.
 
 | Value | Behavior |
 |-------|----------|
-| `true` | Held until `agent.install` finishes, then started exactly once. If install fails, the service is marked `error` (`agent.install failed — dependent service not started`). **Default for `auto` services.** |
+| `true` | Held until `agent.install` finishes, then started exactly once. If install fails, the service is marked `error` (`agent.install failed — dependent service not started`); `shipit service start <name>` runs it anyway, and the next install restarts it. **Default for `auto` services.** |
 | `false` | Starts immediately, in parallel with install. **Default for `manual` services.** |
 
 ```yaml

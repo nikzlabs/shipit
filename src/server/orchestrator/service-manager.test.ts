@@ -3718,6 +3718,147 @@ describe("ServiceManager install gate (x-shipit-depends-on-install)", () => {
     expect(upNames(upCalls)).not.toContain("web");
   });
 
+  describe("a service started past the gate of a failed install (docs/121-compose-resilience req 2)", () => {
+    const COMPOSE = "services:\n  web:\n    image: node:20\n    ports: ['5173:5173']\n";
+    const running = (...names: string[]): string =>
+      names.map((name) => JSON.stringify({ Service: name, ID: name, State: "running", ExitCode: 0 })).join("\n");
+
+    async function failedInstall(compose = COMPOSE) {
+      const dir = setup();
+      writeCompose(dir, compose);
+      const made = makeManager(dir);
+      made.mgr.setInstallRunning(true);
+      await made.mgr.start();
+      made.mgr.setInstallRunning(false, { failed: true });
+      expect(made.mgr.getService("web")?.status).toBe("error");
+      return { ...made, dir };
+    }
+
+    it.each(["startService", "restartService"] as const)("reports it as running after %s", async (start) => {
+      const { mgr, setPsResponse } = await failedInstall();
+      setPsResponse(running("web"));
+      await mgr[start]("web");
+      expect(mgr.getService("web")).toMatchObject({ status: "running", error: undefined });
+    });
+
+    it("reports its crash", async () => {
+      const { mgr, setPsResponse } = await failedInstall();
+      setPsResponse(JSON.stringify({ Service: "web", ID: "web", State: "exited", ExitCode: 3 }));
+      await mgr.startService("web");
+      expect(mgr.getService("web")).toMatchObject({ status: "error", error: "Exited with code 3" });
+    });
+
+    it("reports one that another service's start brought up", async () => {
+      const { mgr, setPsResponse } = await failedInstall(
+        `${COMPOSE}  tests:\n    image: node:20\n    depends_on: [web]\n    x-shipit-preview: manual\n`,
+      );
+      setPsResponse(running("web", "tests"));
+      await mgr.startService("tests");
+      expect(mgr.getService("web")?.status).toBe("running");
+    });
+
+    it("keeps it through a change of the Compose file, and still holds the others", async () => {
+      const { mgr, dir, upCalls, setPsResponse } = await failedInstall();
+      setPsResponse(running("web"));
+      await mgr.startService("web");
+      writeCompose(dir, `${COMPOSE}  other:\n    image: node:20\n    ports: ['3000:3000']\n`);
+      upCalls.length = 0;
+      await mgr.reconcile();
+      expect(mgr.getService("web")?.status).toBe("running");
+      expect(mgr.getService("other")?.status).toBe("error");
+      expect(upNames(upCalls)).toEqual(["web"]);
+    });
+
+    it("restarts it after the next install succeeds, and holds it again after the next one fails", async () => {
+      const { mgr, upCalls, stopCalls, setPsResponse } = await failedInstall();
+      setPsResponse(running("web"));
+      await mgr.startService("web");
+      upCalls.length = 0;
+
+      mgr.getService("web")!.containerIp = "172.30.0.5";
+      mgr.setInstallRunning(true);
+      expect(mgr.getService("web")?.status).toBe("starting");
+      expect(mgr.getContainerIpForPort(5173)).toBeUndefined();
+      mgr.setInstallRunning(false);
+      await flushMicrotasks();
+      expect(stopCalls).toEqual(["web"]);
+      expect(upNames(upCalls)).toEqual(["web"]);
+      expect(mgr.getService("web")?.status).toBe("running");
+
+      mgr.setInstallRunning(true);
+      mgr.setInstallRunning(false, { failed: true });
+      await flushMicrotasks();
+      expect(mgr.getService("web")?.status).toBe("error");
+    });
+
+    it("does not call it failed when its start outlasts the teardown of the next install, which fails", async () => {
+      const { mgr, setPsResponse } = await failedInstall();
+      let finishUp!: () => void;
+      const upHeld = new Promise<void>((resolve) => { finishUp = resolve; });
+      const compose = (mgr as unknown as { compose: { up: (...args: unknown[]) => Promise<void> } }).compose;
+      const up = vi.spyOn(compose, "up").mockImplementation(() => upHeld);
+      const started = mgr.startService("web");
+      await vi.waitFor(() => expect(up).toHaveBeenCalled());
+
+      mgr.setInstallRunning(true);
+      await flushMicrotasks();
+      setPsResponse(running("web"));
+      finishUp();
+      await started;
+      mgr.setInstallRunning(false, { failed: true });
+      await vi.waitFor(() => expect(mgr.getService("web")?.status).toBe("running"));
+    });
+
+    it("reports a restart whose stop hangs", async () => {
+      const { mgr } = await failedInstall();
+      const internals = mgr as unknown as { stopContainer: () => Promise<void>; onStartingWatchdogFired: (name: string) => void };
+      vi.spyOn(internals, "stopContainer").mockReturnValue(new Promise(() => { /* never */ }));
+      void mgr.restartService("web");
+      expect(mgr.getService("web")?.status).toBe("starting");
+      internals.onStartingWatchdogFired("web");
+      expect(mgr.getService("web")).toMatchObject({ status: "error", error: STARTING_TIMEOUT_MESSAGE });
+    });
+
+    it("drops a retry that was still waiting when the next install began", async () => {
+      const { mgr, upCalls, setPsResponse } = await failedInstall();
+      setPsResponse(running("web"));
+      await mgr.startService("web");
+      mgr.applyServiceExit("web", { exitCode: 137, oomKilled: true });
+      expect(mgr.getService("web")?.status).toBe("starting");
+      upCalls.length = 0;
+
+      mgr.setInstallRunning(true);
+      mgr.setInstallRunning(false, { failed: true });
+      await flushMicrotasks();
+      expect(mgr.getService("web")).toMatchObject({ status: "error", error: expect.stringContaining("agent.install failed") });
+      expect(upCalls).toEqual([]);
+    });
+
+    it("holds a new service that takes the name of one that left the Compose file", async () => {
+      const { mgr, dir, setPsResponse } = await failedInstall();
+      setPsResponse(running("web"));
+      await mgr.startService("web");
+      const other = "services:\n  other:\n    image: node:20\n    ports: ['3000:3000']\n";
+      writeCompose(dir, other);
+      await mgr.reconcile();
+      writeCompose(dir, COMPOSE);
+      await mgr.reconcile();
+      expect(mgr.getService("web")?.status).toBe("error");
+    });
+
+    it("does not call it failed when it was started during the install that fails", async () => {
+      const dir = setup();
+      writeCompose(dir, COMPOSE);
+      const { mgr, setPsResponse } = makeManager(dir);
+      mgr.setInstallRunning(true);
+      await mgr.start();
+      setPsResponse(running("web"));
+      await mgr.startService("web");
+      mgr.setInstallRunning(false, { failed: true });
+      await vi.waitFor(() => expect(mgr.getService("web")?.status).toBe("running"));
+    });
+  });
+
   it("starts immediately when no install is in flight (vacuous open)", async () => {
     const dir = setup();
     writeCompose(dir, "services:\n  web:\n    image: node:20\n    ports: ['5173:5173']\n");

@@ -25,6 +25,8 @@ import { PARENT_SESSION_LABEL } from "./docker-proxy-helpers.js";
  */
 export const PROXY_EGRESS_SIDECAR_LABEL = "shipit-docker-proxy-egress-sidecar";
 
+const EXIT_SETTLE_MS = 2_000;
+
 /** A start the proxy refuses; the caller answers 403 with this message. */
 export class ProxyEgressRefusal extends Error {}
 
@@ -172,6 +174,23 @@ async function stopAfterFailure(target: ProxyEgressTarget): Promise<void> {
 }
 
 /**
+ * A short-lived container can exit, or be auto-removed, before the pause, and Docker lists it as
+ * running for a moment after that. The container has no route out while this waits.
+ */
+async function endsShortly(container: Docker.Container): Promise<boolean> {
+  const deadline = Date.now() + EXIT_SETTLE_MS;
+  for (;;) {
+    try {
+      if (!(await container.inspect()).State.Running) return true;
+    } catch (error) {
+      if (statusCode(error) === 404) return true;
+    }
+    if (Date.now() >= deadline) return false;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+
+/**
  * After Docker reports the start: pause, attach the egress network, install the open-policy
  * firewall, open the container's own networks, unpause. Any failure stops the container and throws.
  */
@@ -181,14 +200,7 @@ export async function containProxyContainer(target: ProxyEgressTarget): Promise<
   try {
     await container.pause();
   } catch (error) {
-    // A short-lived container can exit, or be auto-removed, before the pause; nothing then runs.
-    let running = true;
-    try {
-      running = (await container.inspect()).State.Running;
-    } catch (inspectError) {
-      if (statusCode(inspectError) === 404) running = false;
-    }
-    if (!running) return;
+    if (await endsShortly(container)) return;
     await stopAfterFailure(target);
     throw error;
   }

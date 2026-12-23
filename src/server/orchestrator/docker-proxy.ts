@@ -1,4 +1,5 @@
 import http from "node:http";
+import type { Duplex } from "node:stream";
 import type Docker from "dockerode";
 
 import {
@@ -9,6 +10,7 @@ import {
   parseJsonObjectBody,
   forwardToDocker,
   pipeToDocker,
+  upgradeToDocker,
   ownershipLabels,
   PARENT_SESSION_LABEL,
   MAX_BODY_SIZE,
@@ -166,6 +168,19 @@ async function startContained(
   });
 }
 
+/** Attach and exec carry the container's streams, over an upgraded connection when the client asks. */
+async function streamToDocker(ctx: RequestContext): Promise<void> {
+  if (ctx.upgrade) await upgradeToDocker(ctx.socketPath, ctx.req, ctx.res, ctx.upgrade);
+  else void pipeToDocker(ctx.socketPath, ctx.req, ctx.res);
+}
+
+const ATTACH = /^(?:\/v[\d.]+)?\/containers\/([a-zA-Z0-9][a-zA-Z0-9_.-]*)\/attach(\?.*)?$/;
+const EXEC_START = /^(?:\/v[\d.]+)?\/exec\/([a-zA-Z0-9][a-zA-Z0-9_.-]*)\/start(\?.*)?$/;
+const EXEC_JSON = /^(?:\/v[\d.]+)?\/exec\/([a-zA-Z0-9][a-zA-Z0-9_.-]*)\/json(\?.*)?$/;
+const EXEC_RESIZE = /^(?:\/v[\d.]+)?\/exec\/([a-zA-Z0-9][a-zA-Z0-9_.-]*)\/resize(\?.*)?$/;
+/** Requests that can last as long as their container. */
+const LASTING = /\/containers\/[^/]+\/(?:attach|logs|wait)(?:\?|$)|\/exec\/[^/]+\/start(?:\?|$)/;
+
 function buildRoutes(getDocker: () => Docker): Route[] {
   const routes: Route[] = [];
 
@@ -253,6 +268,7 @@ function buildRoutes(getDocker: () => Docker): Route[] {
     { method: "POST", suffix: "/kill" },
     { method: "DELETE", suffix: "" },
     { method: "POST", suffix: "/wait" },
+    { method: "POST", suffix: "/resize" },
   ];
 
   for (const op of containerLabelOps) {
@@ -307,12 +323,12 @@ function buildRoutes(getDocker: () => Docker): Route[] {
     void pipeToDocker(ctx.socketPath, ctx.req, ctx.res);
   });
 
-  route("POST", /^(?:\/v[\d.]+)?\/containers\/([a-zA-Z0-9][a-zA-Z0-9_.-]*)\/attach(\?.*)?$/, async (ctx, match) => {
+  route("POST", ATTACH, async (ctx, match) => {
     const containerId = match[1];
     if (!(await containerBelongsToSession(ctx.socketPath, containerId, ctx.session.sessionId))) {
       forbidden(ctx.res, "Container does not belong to this session"); return;
     }
-    void pipeToDocker(ctx.socketPath, ctx.req, ctx.res);
+    await streamToDocker(ctx);
   });
 
   route("POST", /^(?:\/v[\d.]+)?\/containers\/([a-zA-Z0-9][a-zA-Z0-9_.-]*)\/exec(\?.*)?$/, async (ctx, match) => {
@@ -349,23 +365,16 @@ function buildRoutes(getDocker: () => Docker): Route[] {
     }
   });
 
-  route("POST", /^(?:\/v[\d.]+)?\/exec\/([a-zA-Z0-9][a-zA-Z0-9_.-]*)\/start(\?.*)?$/, async (ctx, match) => {
-    const execId = match[1];
-    const containerId = await getExecParentContainerId(ctx.socketPath, execId);
-    if (!containerId || !(await containerBelongsToSession(ctx.socketPath, containerId, ctx.session.sessionId))) {
-      forbidden(ctx.res, "Exec instance does not belong to this session"); return;
-    }
-    void pipeToDocker(ctx.socketPath, ctx.req, ctx.res);
-  });
-
-  route("GET", /^(?:\/v[\d.]+)?\/exec\/([a-zA-Z0-9][a-zA-Z0-9_.-]*)\/json(\?.*)?$/, async (ctx, match) => {
-    const execId = match[1];
-    const containerId = await getExecParentContainerId(ctx.socketPath, execId);
-    if (!containerId || !(await containerBelongsToSession(ctx.socketPath, containerId, ctx.session.sessionId))) {
-      forbidden(ctx.res, "Exec instance does not belong to this session"); return;
-    }
-    void pipeToDocker(ctx.socketPath, ctx.req, ctx.res);
-  });
+  for (const [method, pattern] of [["POST", EXEC_START], ["GET", EXEC_JSON], ["POST", EXEC_RESIZE]] as const) {
+    route(method, pattern, async (ctx, match) => {
+      const execId = match[1];
+      const containerId = await getExecParentContainerId(ctx.socketPath, execId);
+      if (!containerId || !(await containerBelongsToSession(ctx.socketPath, containerId, ctx.session.sessionId))) {
+        forbidden(ctx.res, "Exec instance does not belong to this session"); return;
+      }
+      await streamToDocker(ctx);
+    });
+  }
 
   route("POST", /^(?:\/v[\d.]+)?\/containers\/([a-zA-Z0-9][a-zA-Z0-9_.-]*)\/rename(\?.*)?$/, async (ctx) => {
     forbidden(ctx.res, "Container rename is not supported through the Docker proxy");
@@ -682,7 +691,9 @@ export function createDockerProxy(deps: DockerProxyDeps): http.Server {
   let docker: Docker | undefined;
   const routes = buildRoutes(() => (docker ??= createDockerClient({ socketPath })));
 
-  const server = http.createServer(async (req, res) => {
+  const lasting = new Set<Duplex>();
+
+  const handle = async (req: http.IncomingMessage, res: http.ServerResponse, upgrade?: Duplex): Promise<void> => {
     try {
       const remoteIp = req.socket.remoteAddress;
       if (!remoteIp) {
@@ -701,6 +712,10 @@ export function createDockerProxy(deps: DockerProxyDeps): http.Server {
 
       const url = req.url ?? "/";
       const method = (req.method ?? "GET").toUpperCase();
+      if (LASTING.test(url)) {
+        lasting.add(req.socket);
+        (upgrade ?? res).once("close", () => lasting.delete(req.socket));
+      }
 
       // Below 1.24 the daemon reads a full HostConfig from a container *start*, which no route
       // here checks. A stock daemon refuses those versions itself; this does not depend on that.
@@ -721,6 +736,7 @@ export function createDockerProxy(deps: DockerProxyDeps): http.Server {
         images: deps.images,
         ...(deps.onTopologyChange ? { beginTopologyChange: deps.onTopologyChange } : {}),
         ...(deps.stackName ? { stackName: deps.stackName } : {}),
+        ...(upgrade ? { upgrade } : {}),
       };
 
       for (const route of routes) {
@@ -738,8 +754,35 @@ export function createDockerProxy(deps: DockerProxyDeps): http.Server {
         respond(res, 500, { message: `Proxy error: ${(err as Error).message}` });
       }
     }
-  });
+  };
 
+  const server = http.createServer({
+    // Any other request that offers an upgrade is answered as the plain request it also is.
+    shouldUpgradeCallback: (req) => ATTACH.test(req.url ?? "") || EXEC_START.test(req.url ?? ""),
+  }, (req, res) => handle(req, res));
+  server.on("upgrade", (req, stream, head) => {
+    for (const end of new Set([stream, req.socket])) end.on("error", () => { /* its close follows */ });
+    const res = new http.ServerResponse(req);
+    res.shouldKeepAlive = false;
+    try {
+      res.assignSocket(req.socket);
+    } catch {
+      // The answer to an earlier request still has the connection; no Docker client sends two at once.
+      stream.destroy();
+      return;
+    }
+    res.on("finish", () => { stream.end(); stream.resume(); });
+    // Kept from here on, as the client can close its side before the checks are done.
+    stream.pause();
+    if (head.length > 0) stream.unshift(head);
+    void handle(req, res, stream);
+  });
+  // A close waits for every request, and ShipIt's shutdown waits for the close.
+  const close = server.close.bind(server);
+  server.close = (callback) => {
+    for (const socket of lasting) socket.destroy();
+    return close(callback);
+  };
   return server;
 }
 

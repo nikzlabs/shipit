@@ -421,6 +421,9 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
   // Polling and exit handling defer to the gate for these services.
   private gatedServices = new Set<string>();
 
+  // Held services that an `up` started anyway: a failed install does not take them back.
+  private startedPastGate = new Set<string>();
+
   private postGateServices = new Set<string>();
 
   // Count overlapping starts so one completion cannot remove another's poll exemption.
@@ -752,6 +755,8 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     if (!wasRunning && running) {
       this._installFailed = false;
       this.holdGatedServicesForReinstall();
+      // A start still in flight can create its container after the teardown has looked for one.
+      this.startedPastGate = new Set([...this.gatedServices].filter((name) => this.upSettled.has(name)));
       return true;
     }
 
@@ -1075,6 +1080,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     if (this.noProjectCompose && this.pluginServices.length === 0) {
       console.log(`[compose:${this.sessionId}] no project compose file and no plugin services — nothing to start`);
       this.stoppedByUser.clear();
+      this.startedPastGate.clear();
       if (opts.reconcile) await this.removeOrphans([]);
       this._startupComplete = true;
       return;
@@ -1129,6 +1135,9 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     for (const name of this.stoppedByUser) {
       if (!opts.reconcile || !this.services.has(name)) this.stoppedByUser.delete(name);
     }
+    for (const name of this.startedPastGate) {
+      if (!opts.reconcile || !this.services.has(name)) this.startedPastGate.delete(name);
+    }
     // Not left to the `up`: a reconcile can have nothing to start, or only plugin services.
     if (opts.reconcile) await this.removeOrphans(this.services.keys());
     const autoServices = [...this.services.values()].filter(s => s.preview === "auto");
@@ -1142,7 +1151,8 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     const gateOpen = !this._installRunning && !this._installFailed;
     const startNow: ManagedService[] = [];
     for (const svc of autoServices) {
-      if (svc.dependsOnInstall && !gateOpen) {
+      const pastGate = this._installFailed && this.startedPastGate.has(svc.name);
+      if (svc.dependsOnInstall && !gateOpen && !pastGate) {
         if (this._installFailed && !this.stoppedByUser.has(svc.name)) {
           this.updateServiceStatus(svc.name, "error", INSTALL_FAILED_GATE_MESSAGE);
         }
@@ -1221,6 +1231,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
 
     this.retry.resetOomBudget(name);
     this.stoppedByUser.delete(name);
+    this.passGate(name);
     this.updateServiceStatus(name, "starting");
     const stops = this._stops;
     try {
@@ -1250,6 +1261,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
 
     this.retry.resetOomBudget(name);
     this.stoppedByUser.delete(name);
+    this.passGate(name);
     this.updateServiceStatus(name, "starting");
     const stops = this._stops;
     try {
@@ -2113,6 +2125,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     );
     for (const name of startClosure(names, start.definitions)) {
       if (start.earlierStops.get(name) === this.userStopCount(name)) this.revivable.add(name);
+      this.passGate(name);
     }
     const up = this.upPastContainment(start, names, sink);
     this.upsRunning.add(up);
@@ -2379,7 +2392,17 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     }
   }
 
+  private passGate(name: string): void {
+    if (!this.gatedServices.has(name)) return;
+    this.startedPastGate.add(name);
+    // Nothing opens a failed install's gate, so the poller and the watchdogs take the status over.
+    if (this._installFailed) this.gatedServices.delete(name);
+  }
+
   private latchGatedServicesToError(): void {
+    let released = false;
+    for (const name of this.startedPastGate) released = this.gatedServices.delete(name) || released;
+    if (released) this.poller.requestFollowUp(0);
     if (this.gatedServices.size === 0) return;
     console.log(
       `[compose:${this.sessionId}] install failed — ${this.gatedServices.size} gated service(s) not started`,
@@ -2413,7 +2436,11 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     );
     for (const svc of gated) {
       if (!this.stoppedByUser.has(svc.name)) this.updateServiceStatus(svc.name, "starting");
+      // Its container stops below, and no poll reports on a held service.
+      this.clearContainerIp(svc.name);
       this.postGateServices.delete(svc.name);
+      // The gate starts it; a retry from before would do so during the install.
+      this.retry.clearRetryState(svc.name);
       this.retry.clearPostGateState(svc.name);
       this.retry.cancelPostGateStableTimer(svc.name);
       // Reinstall can interrupt the stable-uptime reset, so grant a fresh OOM budget here.

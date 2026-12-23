@@ -31,7 +31,7 @@ const plain = (url: string): string => ownNames(decodeURIComponent(url));
 interface MockDaemon {
   server: http.Server;
   socketPath: string;
-  containers: Map<string, { labels: Record<string, string>; running: boolean; hostConfig?: Record<string, unknown> }>;
+  containers: Map<string, { labels: Record<string, string>; running: boolean; hostConfig?: Record<string, unknown>; networkingConfig?: unknown }>;
   networks: Map<string, MockNetwork>;
   volumes: Map<string, { labels: Record<string, string> }>;
   /** exec_id → container_id */
@@ -51,7 +51,7 @@ interface MockNetwork {
 }
 
 function createMockDaemon(): MockDaemon {
-  const containers = new Map<string, { labels: Record<string, string>; running: boolean; hostConfig?: Record<string, unknown> }>();
+  const containers = new Map<string, { labels: Record<string, string>; running: boolean; hostConfig?: Record<string, unknown>; networkingConfig?: unknown }>();
   const networks = new Map<string, MockNetwork>();
   const volumes = new Map<string, { labels: Record<string, string> }>();
   const execs = new Map<string, string>();
@@ -108,7 +108,7 @@ function createMockDaemon(): MockDaemon {
         const id = `mock-container-${containerCounter}`;
         const labels = (body.Labels ?? {}) as Record<string, string>;
         const hostConfig = (body.HostConfig ?? {}) as Record<string, unknown>;
-        containers.set(id, { labels, running: false, hostConfig });
+        containers.set(id, { labels, running: false, hostConfig, networkingConfig: body.NetworkingConfig });
         respond(201, { Id: id });
         return;
       }
@@ -977,6 +977,31 @@ describe("Docker API proxy", () => {
         Image: "alpine",
         HostConfig: {},
         NetworkingConfig: { EndpointsConfig: { bridge: {} } },
+      });
+      expect(res.status).toBe(403);
+      expect((res.body as any).message).toContain("not allowed via NetworkingConfig");
+    });
+
+    // What the CLI sends for a run without --network.
+    it("moves the options for the default network to the session's own", async () => {
+      sessionMap.set("127.0.0.1", {
+        sessionId: "session-1", hostWorkspaceDir: "/workspace/sessions/session-1", dockerAccess: true, sessionNetworkName: "shipit-session-abc123",
+      });
+      const res = await makeRequest(proxyUrl, "POST", "/v1.47/containers/create", {
+        Image: "alpine",
+        HostConfig: { NetworkMode: "default" },
+        NetworkingConfig: { EndpointsConfig: { default: { Aliases: ["db"] } } },
+      });
+      expect(res.status).toBe(201);
+      const container = daemon.containers.get((res.body as any).Id);
+      expect(container?.hostConfig?.NetworkMode).toBe("shipit-session-abc123");
+      expect(container?.networkingConfig).toEqual({ EndpointsConfig: { "shipit-session-abc123": { Aliases: ["db"] } } });
+    });
+
+    it.each(["none", "bridge", "shipit-session-abc123"])("rejects options for the default network next to NetworkMode %s", async (mode) => {
+      daemon.networks.set("shipit-session-abc123", { labels: { [PARENT_SESSION_LABEL]: "session-1" } });
+      const res = await makeRequest(proxyUrl, "POST", "/v1.47/containers/create", {
+        Image: "alpine", HostConfig: { NetworkMode: mode }, NetworkingConfig: { EndpointsConfig: { default: {} } },
       });
       expect(res.status).toBe(403);
       expect((res.body as any).message).toContain("not allowed via NetworkingConfig");
