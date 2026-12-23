@@ -313,9 +313,12 @@ after a stop and a start of the service, on a new holder, and after a restart of
 were gone while the marked service was stopped, and when the mark was removed. The session worker was built
 without its browsers and Android tools.
 
+**On a tailnet,** by the user on 2026-12-23, after the merge: a LiveKit preview, opened from another device, played
+video. It is not recorded which Tailscale address was used, or whether the relay ran over UDP or TCP.
+
 **Not checked:**
 
-- A tailnet, Cloudflare, macOS and WSL2, and a browser on another computer.
+- Cloudflare, macOS and WSL2.
 - UDP in Firefox. Safari at all; there is a bug report about relay addresses with `?transport=tcp` in its
   preview version.
 - Behaviour on a connection that loses packets.
