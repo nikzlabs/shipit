@@ -114,7 +114,7 @@ function filterValues(value: unknown): string[] {
 function referencePattern(pattern: string): (name: string) => boolean {
   const escaped = pattern.replace(/[.+^$(){}|\\[\]]/g, "\\$&").replaceAll("*", "[^/]*").replaceAll("?", "[^/]");
   const glob = new RegExp(`^${escaped}$`);
-  return (name) => glob.test(name) || glob.test(name.slice(0, name.lastIndexOf(":")));
+  return (name) => glob.test(name) || glob.test(name.replace(/:[^:/]*$/, ""));
 }
 
 async function readImage(
