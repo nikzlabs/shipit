@@ -5,5 +5,5 @@
 - [x] Warning in ShipIt's window
 - [x] Run with lego, HAProxy, Pebble and Chromium
 - [x] README, security model, wiki, agent docs
-- [ ] Review
+- [x] Review
 - [ ] Run on a real server with Tailscale, deSEC and Let's Encrypt

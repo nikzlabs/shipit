@@ -7,7 +7,7 @@ import type { HttpsNotice } from "../../server/shared/types.js";
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 function headline(notice: HttpsNotice, compact: boolean): string {
-  if (notice.problem === "access") return compact ? "Https problem" : "The https address does not work";
+  if (notice.problem === "access") return compact ? "Https problem" : "Https needs attention";
   const days = Math.floor((Date.parse(notice.endsAt) - Date.now()) / DAY_MS);
   if (days < 0) return compact ? "Https ended" : "The https certificate has ended";
   const left = days === 0 ? "in less than a day" : `in ${days} ${days === 1 ? "day" : "days"}`;
@@ -36,7 +36,7 @@ export function HttpsWarningBanner({ compact = false }: { compact?: boolean }) {
       <PopoverContent className="w-[26rem] max-w-[calc(100vw-1.5rem)] p-3 space-y-2 text-xs text-(--color-text-primary)">
         <p>
           {notice.problem === "access"
-            ? `ShipIt cannot be reached at https://${notice.name}. The http address keeps working.`
+            ? `Something is wrong with https://${notice.name}. The http address keeps working.`
             : `ShipIt could not renew the certificate of ${notice.name}. After ${new Date(notice.endsAt).toLocaleDateString()}, browsers refuse to open ShipIt and its previews there. The http address keeps working.`}
         </p>
         {notice.reason && (

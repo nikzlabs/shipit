@@ -439,8 +439,9 @@ but it means **you must not expose a raw ShipIt instance to the public internet.
   policies.
 - **Https over Tailscale (docs/353-tailnet-https-previews)** is a further opt-in on a VPS. It listens on the
   tailnet address only, under the same condition as the forwarder below. Its name and that address are
-  public in DNS. The server keeps a DNS token that can change only its own name, and the certificate's key,
-  both readable by root only and mounted into no container.
+  public in DNS. The server keeps a DNS token and the certificate's key, both readable by root only and
+  mounted into no container. A token that the setup makes can change only this server's name. One that was
+  made by hand is refused when it can change any name; one that covers a few names is not recognised.
 - **A second port, for live video, is open only while a session needs it (docs/352).** ShipIt
   publishes it on the addresses where ShipIt itself listens. The relay behind it gives a caller
   without a session's password nothing but an error or the caller's own address, and limits how many

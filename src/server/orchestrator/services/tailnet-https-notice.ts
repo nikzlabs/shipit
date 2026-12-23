@@ -1,8 +1,8 @@
 import fs from "node:fs/promises";
 import type { HttpsNotice } from "../../shared/types.js";
 
-/** How often viewers get the current state; the file changes on the certificate's clock, in days. */
-export const HTTPS_NOTICE_TICK_MS = 30 * 60 * 1000;
+/** How often viewers get the current state, so a warning goes soon after the repair. */
+export const HTTPS_NOTICE_TICK_MS = 5 * 60 * 1000;
 
 /**
  * lego renews with 28 to 38 % of the lifetime left, so less than this means that renewals fail,

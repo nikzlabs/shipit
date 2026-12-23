@@ -78,6 +78,11 @@ shipit_docker_build_with_retry docker compose -f "$COMPOSE_FILE" build "${DOCKER
 # Recreate even an unchanged orchestrator: it pins the other images only at start.
 docker compose -f "$COMPOSE_FILE" up -d --no-build --force-recreate shipit
 
+# Mark the new image live before a slow step can be interrupted.
+if [ -n "${SHIPIT_RESTART_MARKER:-}" ]; then
+  echo "$SHIPIT_BUILD_ID" > "$SHIPIT_RESTART_MARKER" 2>/dev/null || true
+fi
+
 # docs/319 req 6: a forwarder installed before this host lost the egress sidecar
 # would keep a non-loopback entrance open, so stop it.
 HTTPS_UNIT_FILE=/etc/systemd/system/shipit-tailnet-https.service
@@ -96,11 +101,6 @@ if [ -f /etc/systemd/system/shipit-tailscale-preview.service ] || [ -f "$HTTPS_U
       echo "WARNING: could not update https over Tailscale. See: systemctl status shipit-tailnet-https" >&2
     fi
   fi
-fi
-
-# Mark the new image live before slow cleanup can be interrupted.
-if [ -n "${SHIPIT_RESTART_MARKER:-}" ]; then
-  echo "$SHIPIT_BUILD_ID" > "$SHIPIT_RESTART_MARKER" 2>/dev/null || true
 fi
 
 # Install units only after their matching image is live.

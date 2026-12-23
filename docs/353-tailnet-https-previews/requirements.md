@@ -15,9 +15,10 @@ nikzlabs/shipit#3479, and 6 to 14 from the user's answers of 2026-12-23 (see "Re
 
 1. On an install that is reached through Tailscale only, ShipIt and its previews open over `https`, without a
    domain bought for each install.
-2. Several installs share one free name, for example `yourteam.dedyn.io`. Each install has its own part of it,
-   for example `alice.yourteam.dedyn.io`.
-3. The same works with one domain that the user owns.
+2. Several installs share one free name, for example `yourteam.dedyn.io`, when the team already has one. Each
+   install has its own part of it, for example `alice.yourteam.dedyn.io`.
+3. The same works with one domain that the user owns, for example `alice.ship.example.com`. This is the way for a
+   team without a free name.
 4. A script sets it up: the user gives a name and a DNS token. The script gets the certificate and prints the
    `https` address, and the certificate is renewed without the user.
 5. Everything that works in a preview over `http` also works over `https`, hot reload included.
@@ -39,9 +40,7 @@ nikzlabs/shipit#3479, and 6 to 14 from the user's answers of 2026-12-23 (see "Re
 
 ## Open questions
 
-- Requirement 2 asks for a free shared name. deSEC has given out no new `dedyn.io` names since 2026-09-21, until
-  further notice, so today it works only for a team that already has one. Is that enough for this version, or
-  does it need another free provider?
+_None._
 
 ## Resolved questions
 
@@ -58,3 +57,8 @@ nikzlabs/shipit#3479, and 6 to 14 from the user's answers of 2026-12-23 (see "Re
 - 2026-12-23 — Six assumptions of the agent (the `http` addresses stay, the token stays on the machine, the
   warning, a changed address, a taken name, a machine without session isolation). The user: all six are right.
   Requirements 9 to 14 were added.
+- 2026-12-23 — deSEC has given out no new free names since 2026-09-21. Is an owned domain enough, does it need
+  another free provider, or is ShipIt's Cloudflare setup enough once there is a domain? Offered: Tailscale with
+  deSEC, Tailscale with Cloudflare's DNS (its token covers the whole domain), or Cloudflare Tunnel (a paid
+  certificate add-on for several servers under one domain). The user chose Tailscale with deSEC on an owned
+  domain. Requirements 2 and 3 were changed.

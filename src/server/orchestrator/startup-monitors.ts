@@ -343,17 +343,10 @@ export async function startStartupMonitors(
   if (updateCheckInterval?.unref) updateCheckInterval.unref();
   if (!isTestMode) void runUpdateCheckIfDue(updateNoticeDeps);
 
-  let lastHttpsNotice = "null";
   const httpsNoticeInterval = isTestMode
     ? null
     : setInterval(() => {
-        void (async () => {
-          const notice = await readHttpsNotice();
-          const next = JSON.stringify(notice);
-          if (next === lastHttpsNotice) return;
-          lastHttpsNotice = next;
-          sseBroadcast("https_notice", notice);
-        })();
+        void (async () => sseBroadcast("https_notice", await readHttpsNotice()))();
       }, HTTPS_NOTICE_TICK_MS);
   if (httpsNoticeInterval?.unref) httpsNoticeInterval.unref();
 

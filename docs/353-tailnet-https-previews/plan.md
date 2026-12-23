@@ -45,10 +45,12 @@ A `*` in a rule matches only the record that is literally named `*.alice`. Every
 the account; that is deSEC's rule, and the same records are public in DNS.
 
 - **Given a full token,** the script makes the limited one and stores only that. deSEC creates it together with
-  the rule that forbids every write (`auto_policy`), so it never has more rights than the three records. It then deletes earlier tokens
-  that it made for the same name, so a replaced server can no longer change it.
-- **Given a limited token,** it uses it as it is. `tailnet-https.sh token bob.yourteam.dedyn.io` makes one for a
-  teammate.
+  the rule that forbids every write (`auto_policy`), so it never has more rights than the three records. When the
+  new token is in use, the script deletes the earlier ones that it made for the same name, so a replaced server
+  can no longer change it.
+- **Given a limited token,** it uses it as it is, after a check that the token cannot change other records. A token
+  made on deSEC's website without the right to manage tokens can change the whole account, and is refused. A token that someone made by hand for a few names passes the check.
+- **For a teammate,** `tailnet-https.sh token bob.ship.example.com` makes a limited one.
 - The two are told apart by `GET /auth/tokens/`, which only a full token may call.
 
 The token is in `/etc/shipit/tailnet-https/token`, readable by root only. That directory is mounted into no
@@ -58,17 +60,17 @@ the exception (`SECURITY-MODEL.md`).
 ## Certificate and renewal (req 4, 11)
 
 [`lego`](https://github.com/go-acme/lego) gets the certificate from Let's Encrypt, with a pinned version and
-checksum. The service asks it twice a day; lego renews when Let's Encrypt suggests it, or with a third of the
-lifetime left. HAProxy then loads the new file, and open
-connections stay. The service asks HAProxy itself which certificate it serves, and tries again when it is not the
-new one. This work runs in the background, so a slow download does not hold up the address or HAProxy. After a ShipIt update, `deploy.sh`
-restarts the service, which fetches a new lego if the pin moved.
+checksum. The service asks it twice a day, or every hour after a failure; lego renews when Let's Encrypt suggests
+it, or with about a third of the lifetime left. HAProxy then loads the new file, and open connections stay. The
+service asks HAProxy itself which certificate it serves, and tries again when it is not the new one. This work
+runs in the background, so a slow download does not hold up the address or HAProxy. After a ShipIt update,
+`deploy.sh` restarts the service, which fetches a new lego if the pin moved.
 
 **The warning.** The service writes the certificate's dates and its last errors to
 `/opt/shipit/.tailnet-https-status.json`. ShipIt warns in its top bar when less than 25 % of the lifetime is
 left; lego renews at 28 % at the latest. The rule reads the dates and not the errors, so it also covers a service
-that no longer runs. ShipIt also warns when HAProxy does not answer or the name leads to another server. Let's Encrypt
-no longer sends expiry mails.
+that no longer runs. ShipIt also warns when HAProxy does not answer, or when the name leads to another server.
+Let's Encrypt no longer sends expiry mails.
 
 | Certificate lifetime | From | Warning with |
 |---|---|---|
@@ -78,9 +80,9 @@ no longer sends expiry mails.
 
 ## Address (req 12, 13)
 
-The service compares the tailnet address with the one it last wrote, about every 10 seconds, and writes only on a
-change. Before it writes, it reads both records: when one points to a third address, another server has the name,
-and the service leaves it alone and warns. So two servers never take a name from each other in turns.
+When the tailnet address changes, the service moves the name within seconds. Once an hour it also reads where the
+name points. When a record names a third address, another server has the name, and the service leaves it alone and
+warns. So two servers never take a name from each other in turns.
 
 deSEC's shortest lifetime for a record is 900 seconds, so after a change a device can need 15 minutes to find the
 new address.
@@ -88,7 +90,8 @@ new address.
 ## Who may listen, and what stays (req 9, 14)
 
 - The setup and the service run the same check as the http forwarder: without the egress sidecar's firewall,
-  nothing listens. `deploy.sh` stops both when the check fails after an update.
+  nothing listens. `deploy.sh` and both setup scripts stop both listeners when the check fails.
+- A setup that fails before it has a certificate leaves the running name, token and certificate alone.
 - **`SHIPIT_ALLOWED_ORIGINS`** needs the new name. `deployment/lib/allowed-origins.sh` now builds it for
   `deploy.sh` and `restart.sh`: the user's own setting or the Cloudflare domain as before, and the tailnet name in
   addition.
@@ -104,7 +107,7 @@ The goal is req 4 and 10: https that goes on working without the user, with the 
 
 | Option | Renewal and updates | Where token and key are | Cost |
 |---|---|---|---|
-| **HAProxy and lego on the server** | one service; Ubuntu patches HAProxy, the pin moves lego | root on the server | about 600 lines of shell |
+| **HAProxy and lego on the server** | one service; Ubuntu patches HAProxy, the pin moves lego | root on the server | about 780 lines of shell |
 | Caddy with a deSEC module, in a container | built in | in that container | an own image, built from three projects, on each update; the address record still needs own code |
 | ShipIt itself, in Node | own code around `acme-client`, last released in July 2024 | in ShipIt's container | TLS on the one thread that serves every session |
 | socat with TLS, and lego | the same service | root on the server | cannot tell ShipIt that the page came over https, so apps would build http links |
@@ -115,6 +118,11 @@ The goal is req 4 and 10: https that goes on working without the user, with the 
 |---|---|
 | deSEC | one record |
 | Cloudflare | one whole domain: a server could change the other servers' names, the website and the mail |
+
+**Cloudflare Tunnel** is ShipIt's other way to https and also needs a domain. Its free certificate covers one level
+below the domain, and a preview needs two (`<session>--<port>.alice.example.com`). So several servers need a paid
+add-on or a domain each, and the address is public, behind a sign-in. This design costs nothing per server and
+stays inside the tailnet.
 
 **Waiting for better:**
 

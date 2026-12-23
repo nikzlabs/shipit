@@ -15,6 +15,7 @@ const LEGO = `lego-${/^LEGO_VERSION="(.+)"$/m.exec(fs.readFileSync(SCRIPT, "utf8
 const ALICE = "alice.yourteam.dedyn.io";
 const HERE = "100.64.0.1";
 const ELSEWHERE = "100.64.0.9";
+const curlPath = spawnSync("which", ["curl"]).stdout.toString().trim();
 const hasTools = ["jq", "openssl", "curl"].every((t) => spawnSync("which", [t]).status === 0);
 
 // The server has jq (deployment/vps/setup.sh installs it); a session container has not.
@@ -43,7 +44,7 @@ describe.skipIf(!hasTools)("deployment/vps/tailnet-https.sh", () => {
     api = http.createServer(desec.handler);
     port = await listen(api);
 
-    const curl = spawnSync("which", ["curl"]).stdout.toString().trim();
+    const curl = curlPath;
     const openssl = spawnSync("which", ["openssl"]).stdout.toString().trim();
     const sleep = spawnSync("which", ["sleep"]).stdout.toString().trim();
     stub("id", "echo 0");
@@ -58,7 +59,8 @@ load() { [ -f "${at("no-reload")}" ] || cp "${at("state/haproxy.pem")}" "${at("s
 trap load USR2; trap 'exit 0' TERM; load; while :; do ${sleep} 0.05; done`);
     stub("openssl", `[ "$1" != s_client ] || { [ ! -f "${at("port-taken")}" ] && cat "${at("served.pem")}"; exit; }
 exec ${openssl} "$@"`);
-    stub("sleep", `exec ${sleep} 0.05`);
+    // Only the waits of the service are cut short; the one for deSEC's limit is real.
+    stub("sleep", `[ "$1" = 2 ] && exec ${sleep} 1.1; exec ${sleep} 0.05`);
     // ShipIt itself answers once it was restarted; everything else is deSEC.
     stub("curl", `args=()
 for a in "$@"; do
@@ -75,6 +77,8 @@ rm -f "${at("due")}"
 mkdir -p "$dir/certificates"
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 90 -subj /CN=x \\
   -keyout "$dir/certificates/$name.key" -out "$dir/certificates/$name.crt" 2>/dev/null
+echo '{}' > "$dir/certificates/$name.json"
+[ ! -f "${at("on-certificate")}" ] || bash "${at("on-certificate")}"
 `, { mode: 0o755 });
   });
 
@@ -176,6 +180,65 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 
     expect(read("state/token").trim()).toBe(token);
   });
 
+  it("does not keep a token that can change more than this name", async () => {
+    // What deSEC's website makes by default: no right to manage tokens, and no rules.
+    desec.tokens.push({ id: "plain", name: "plain", token: "plain-token", manage: false, policies: [] });
+    const { code, output } = await setup(ALICE, "plain-token");
+    expect(code).toBe(1);
+    expect(output).toContain("can change more than");
+    expect(fs.existsSync(at("state"))).toBe(false);
+    expect(desec.zones.get("yourteam.dedyn.io")).toHaveLength(1);
+  });
+
+  it("removes the earlier token only when the new one is in use", async () => {
+    await setup(ALICE, FULL_TOKEN);
+    const first = read("state/token").trim();
+    fs.writeFileSync(at("no-certificate"), "");
+    await setup(ALICE, FULL_TOKEN);
+    expect(desec.tokens.map((t) => t.token)).toContain(first);
+
+    fs.rmSync(at("no-certificate"));
+    expect((await setup(ALICE, FULL_TOKEN)).code).toBe(0);
+    expect(desec.tokens.map((t) => t.token)).toEqual([FULL_TOKEN, read("state/token").trim()]);
+  });
+
+  it("refuses a name with an IPv6 address, which devices would prefer", async () => {
+    desec.zones.get("yourteam.dedyn.io")!.push({ subname: "alice", type: "AAAA", ttl: 900, records: ["2001:db8::1"] });
+    const { code, output } = await setup(ALICE, FULL_TOKEN);
+    expect(code).toBe(1);
+    expect(output).toContain("2001:db8::1");
+    expect(desec.tokens).toHaveLength(1);
+  });
+
+  it.each([
+    ["the key belongs to another certificate", "key", () =>
+      spawnSync("openssl", ["genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:prime256v1"]).stdout],
+    ["lego's own record is cut off", "json", () => "{"],
+  ])("gets a new certificate when %s", async (_what, extension, content) => {
+    await setup(ALICE, FULL_TOKEN);
+    const before = read("state/haproxy.pem");
+    fs.writeFileSync(at(`state/acme/certificates/${ALICE}.${extension}`), content());
+    expect((await run([], { SHIPIT_HTTPS_NAME: ALICE })).code).toBe(0);
+    expect(read("state/haproxy.pem")).not.toBe(before);
+  });
+
+  it("does not take a name that another server took while the certificate was on its way", async () => {
+    // The stub runs this once it has the certificate.
+    fs.writeFileSync(at("on-certificate"), `${curlPath} -s -X PATCH http://127.0.0.1:${port}/api/v1/domains/yourteam.dedyn.io/rrsets/ \\
+  -H "Authorization: Token ${FULL_TOKEN}" -d '[{"subname":"alice","type":"A","ttl":900,"records":["${ELSEWHERE}"]}]' >/dev/null`);
+    const { code, output } = await setup(ALICE, FULL_TOKEN);
+    expect(code).toBe(1);
+    expect(output).toContain(ELSEWHERE);
+    expect(desec.records(ALICE, "A")).toEqual([ELSEWHERE]);
+  });
+
+  it("says so on a server whose token another one replaced", async () => {
+    await setup(ALICE, FULL_TOKEN);
+    desec.tokens.splice(1);
+    start(["serve"]);
+    await until(() => (status().accessError ?? "").includes("does not accept"), "replaced");
+  });
+
   it("keeps a teammate's token working unless the user replaces it", async () => {
     const env = { SHIPIT_DESEC_TOKEN: FULL_TOKEN };
     await run(["token", "bob.yourteam.dedyn.io"], env);
@@ -232,6 +295,14 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 
     expect((await setup("bob.yourteam.dedyn.io", FULL_TOKEN)).code).toBe(1);
     expect([read("state/config"), read("state/token"), read("state/haproxy.pem")]).toEqual(before);
 
+    // The unfinished name neither inherits the running one's address nor its port.
+    const bob = desec.zones.get("yourteam.dedyn.io")!;
+    bob.push({ subname: "bob", type: "A", ttl: 900, records: [HERE] });
+    fs.writeFileSync(at("ip"), "100.64.0.2");
+    expect((await run([], { SHIPIT_HTTPS_NAME: "bob.yourteam.dedyn.io" })).output).toContain(`already points to ${HERE}`);
+    fs.writeFileSync(at("ip"), HERE);
+    bob.pop();
+
     fs.rmSync(at("no-certificate"));
     expect((await run([], { SHIPIT_HTTPS_NAME: "bob.yourteam.dedyn.io" })).code).toBe(0);
     expect(read("state/config")).toContain("NAME=bob.yourteam.dedyn.io");
@@ -283,16 +354,14 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 
     fs.writeFileSync(at("ip"), "100.64.0.2");
     await until(() => desec.records(`*.${ALICE}`, "A")[0] === "100.64.0.2", "record moved");
     await until(() => read("state/haproxy.cfg").includes("bind 100.64.0.2:443"), "second bind");
-    expect(status().accessError).toBe("");
+    await until(() => status().accessError === "", "healthy");
   });
 
   it("leaves a name alone that another server took, and says so", async () => {
     await setup(ALICE, FULL_TOKEN);
     desec.zones.get("yourteam.dedyn.io")!.find((s) => s.subname === "alice")!.records = [ELSEWHERE];
-    fs.writeFileSync(at("ip"), "100.64.0.2");
     start(["serve"]);
-    await until(() => (status().accessError ?? "") !== "", "address error");
-    expect(status().accessError).toContain(ELSEWHERE);
+    await until(() => (status().accessError ?? "").includes(ELSEWHERE), "address error");
     expect(desec.records(ALICE, "A")).toEqual([ELSEWHERE]);
   });
 
@@ -308,6 +377,19 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 
     fs.rmSync(at("no-reload"));
     await until(() => read("served.pem") === read("state/haproxy.pem"), "loaded on a later try");
   }, 50_000);
+
+  it("does not look healthy while it may not or cannot listen", async () => {
+    await setup(ALICE, FULL_TOKEN, { SHIPIT_HTTPS_PORT: "8443" });
+    fs.writeFileSync(at("no-sidecar"), "");
+    start(["serve"]);
+    await until(() => (status().accessError ?? "").includes("egress sidecar"), "sidecar error");
+    expect(status().name).toBe(`${ALICE}:8443`);
+    fs.writeFileSync(at("ip"), "");
+    fs.rmSync(at("no-sidecar"));
+    await until(() => (status().accessError ?? "").includes("no Tailscale address"), "address error");
+    fs.writeFileSync(at("ip"), HERE);
+    await until(() => status().accessError === "", "healthy");
+  });
 
   it("says so when HAProxy does not answer", async () => {
     await setup(ALICE, FULL_TOKEN);

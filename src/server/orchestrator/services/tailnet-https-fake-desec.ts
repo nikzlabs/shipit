@@ -29,6 +29,7 @@ export function createFakeDesec(zones: string[]): FakeDesec {
   for (const zone of zones) addZone(zone);
   const tokens: Token[] = [{ id: "owner", name: "owner", token: FULL_TOKEN, manage: true, policies: [] }];
   let counter = 0;
+  let writes: number[] = [];
 
   const mayWrite = (token: Token, domain: string, set: { subname: string; type: string }) => {
     if (token.policies.length === 0) return true;
@@ -128,6 +129,9 @@ export function createFakeDesec(zones: string[]): FakeDesec {
           && (!url.searchParams.has("type") || s.type === url.searchParams.get("type")))
         .map((s) => show(domain, s))];
     }
+    writes = writes.filter((at) => at > Date.now() - 1000);
+    if (writes.length >= 2) return [429, { detail: "Request was throttled." }];
+    writes.push(Date.now());
     const wanted = (Array.isArray(body) ? body : [body]) as RRset[];
     if (wanted.some((s) => !mayWrite(token, domain, s))) {
       return [403, { detail: "Insufficient token permissions." }];
@@ -157,7 +161,9 @@ export function createFakeDesec(zones: string[]): FakeDesec {
         const [status, body] = respond(
           req.method ?? "GET", new URL(req.url ?? "/", "http://desec"), req.headers.authorization, raw,
         );
-        res.writeHead(status, { "Content-Type": "application/json" });
+        res.writeHead(status, {
+          "Content-Type": "application/json", ...(status === 429 ? { "Retry-After": "1" } : {}),
+        });
         res.end(body === undefined ? "" : JSON.stringify(body));
       });
     },

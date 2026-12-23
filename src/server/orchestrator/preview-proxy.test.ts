@@ -135,6 +135,32 @@ describe("injectPreviewBootstrap", () => {
   });
 });
 
+describe("the injected WebSocket patch", () => {
+  it.each([
+    ["https:", "wss://preview.example:3001/hmr"],
+    ["http:", "ws://preview.example:3001/hmr"],
+  ])("sends a loopback socket of an %s page to the page's own origin", (protocol, expected) => {
+    const opened: string[] = [];
+    function FakeWebSocket(url: string) { opened.push(url); }
+    const window: Record<string, unknown> = { WebSocket: FakeWebSocket };
+    window.parent = window;
+    const html = injectPreviewBootstrap("<html><head></head></html>");
+    const patch = html.slice(html.indexOf("<script>") + "<script>".length, html.indexOf("</script>"))
+      .replace(/^\(function\(\)\{/, "").split("window.WebSocket.prototype=")[0];
+    vm.runInContext(patch, vm.createContext({
+      window, URL, WebSocket: window.WebSocket,
+      location: { protocol, host: "preview.example:3001", hostname: "preview.example", port: "3001" },
+    }));
+    const Patched = window.WebSocket as new (url: string) => unknown;
+    new Patched("ws://localhost:5173/hmr");
+    // The dev server's port can be the page's own.
+    new Patched("ws://localhost:3001/hmr");
+    new Patched("ws://preview.example:3001/hmr");
+    new Patched("ws://elsewhere.example/hmr");
+    expect(opened).toEqual([expected, expected, expected, "ws://elsewhere.example/hmr"]);
+  });
+});
+
 interface PostedMessage { source?: string; type?: string; path?: string; canGoBack?: boolean }
 
 function navResult(rejection?: string) {

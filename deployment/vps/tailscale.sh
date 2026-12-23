@@ -60,6 +60,7 @@ if ! docker run --rm --network none --cap-add NET_ADMIN \
     systemctl disable --now shipit-tailscale-preview.service 2>/dev/null || true
     echo "       The tailnet forwarder installed earlier has been stopped and disabled." >&2
   fi
+  systemctl disable --now shipit-tailnet-https.service >/dev/null 2>&1 || true
   exit 1
 fi
 

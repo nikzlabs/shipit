@@ -31,7 +31,7 @@ LEGO_SHA256_amd64="7cc659e72831edb002a772269b8c23eddb258f620ab2b3406bda52ea3223a
 LEGO_SHA256_arm64="0332bfe7917da3799c1d0e0cba9e4720bdcb757cd7bd2d25495580079be42999"
 
 NAME="" ZONE="" PART="" PORT="443"
-TOKEN="" TOKEN_KIND="" LIMITED_TOKEN="" POINTS_TO=""
+TOKEN="" TOKEN_KIND="" LIMITED_TOKEN="" EARLIER_TOKENS="" POINTS_TO=""
 DESEC_STATUS="" DESEC_BODY=""
 
 fail() {
@@ -46,13 +46,23 @@ fail() {
 # --- deSEC -------------------------------------------------------------------
 
 # desec <method> <path> [json]: sets DESEC_STATUS (000 without an answer) and DESEC_BODY.
+# deSEC takes two changes a second, so a refusal for that is tried again.
 # The token goes in over stdin, so it never shows in the process list.
 desec() {
-  local out args=(-sS --max-time 30 -K - -X "$1" -w '\n%{http_code}')
+  local out rc wait_s tries=0 args=(-sS --max-time 30 -K - -X "$1" -w '\n%header{retry-after}\n%{http_code}')
   [ -n "${3:-}" ] && args+=(-H "Content-Type: application/json" --data "$3")
-  out="$(printf 'header = "Authorization: Token %s"\n' "$TOKEN" | curl "${args[@]}" "$API$2" 2>&1)" || true
-  DESEC_STATUS="${out##*$'\n'}"
-  DESEC_BODY="${out%$'\n'*}"
+  while true; do
+    rc=0
+    out="$(printf 'header = "Authorization: Token %s"\n' "$TOKEN" | curl "${args[@]}" "$API$2" 2>&1)" || rc=$?
+    DESEC_STATUS="${out##*$'\n'}"
+    out="${out%$'\n'*}"
+    wait_s="${out##*$'\n'}"
+    DESEC_BODY="${out%$'\n'*}"
+    [ "$rc" -eq 0 ] || DESEC_STATUS=000
+    tries=$((tries + 1))
+    [ "$DESEC_STATUS" = "429" ] && [ "$tries" -lt 4 ] && [[ "$wait_s" =~ ^[0-9]+$ ]] && [ "$wait_s" -le 60 ] || break
+    sleep $((wait_s + 1))
+  done
   [[ "$DESEC_STATUS" =~ ^2 ]]
 }
 
@@ -82,13 +92,15 @@ find_zone() {
   PART="${NAME%".$ZONE"}"
 }
 
-# Sets POINTS_TO to every address that NAME and the names below it point to now.
+# Sets POINTS_TO to every address that NAME and the names below it point to now. $1 is A or AAAA.
 read_addresses() {
-  local part
+  local part found
   POINTS_TO=""
   for part in "$PART" "*.$PART"; do
-    desec GET "/domains/$ZONE/rrsets/?subname=$part&type=A" || return 1
-    POINTS_TO+="$(jq -r '.[0].records[]?' <<<"$DESEC_BODY")"$'\n'
+    desec GET "/domains/$ZONE/rrsets/?subname=$part&type=$1" || return 1
+    found="$(jq -er 'if type == "array" then [.[].records[]] | join(" ") else error end' <<<"$DESEC_BODY" 2>/dev/null)" \
+      || return 1
+    POINTS_TO+=" $found"
   done
 }
 
@@ -110,6 +122,32 @@ write_address() {
   printf '%s\n' "$ip" > "$ADDRESS_FILE"
 }
 
+# Whether the token may change one record. deSEC checks the right, and removing a record that
+# does not exist changes nothing.
+may_write() {
+  desec PATCH "/domains/$ZONE/rrsets/" "$(jq -nc --arg part "$1" --arg type "$2" \
+    '[{subname: $part, type: $type, records: []}]')"
+}
+
+# A token without the right to manage tokens can still change the whole account.
+check_limited_token() {
+  local type probe="shipit-check-$RANDOM$RANDOM"
+  # Only while no certificate is on its way: the check would remove its proof.
+  desec GET "/domains/$ZONE/rrsets/?subname=_acme-challenge.$PART&type=TXT" \
+    || fail "could not check the token." "$(desec_reason)"
+  if [ "$DESEC_BODY" = "[]" ]; then
+    may_write "_acme-challenge.$PART" TXT || fail "this token cannot change $NAME." "$(desec_reason)"
+  fi
+  for type in A TXT; do
+    if may_write "$probe" "$type"; then
+      fail "this token can change more than $NAME, so this server must not keep it." \
+        "Give a token that may manage tokens: the script then makes a limited one and keeps only that." \
+        "Or a limited one, from: tailnet-https.sh token $NAME"
+    fi
+    [ "$DESEC_STATUS" = "403" ] || fail "could not check the token." "$(desec_reason)"
+  done
+}
+
 # deSEC takes 64 characters.
 token_label() {
   local label="ShipIt $NAME"
@@ -123,11 +161,10 @@ find_earlier_tokens() {
   EARLIER_TOKENS="$(jq -r --arg label "$(token_label)" '.[] | select(.name == $label) | .id' <<<"$DESEC_BODY")"
 }
 
-# With the full token in TOKEN: makes a token that can write three records of NAME, and
-# removes the earlier ones, so a replaced server can no longer change the name.
-# Sets LIMITED_TOKEN.
+# With the full token in TOKEN: makes a token that can write three records of NAME.
+# Sets LIMITED_TOKEN, and EARLIER_TOKENS for remove_earlier_tokens.
 make_limited_token() {
-  local id policy policies old left=""
+  local id policy policies
   find_earlier_tokens || return 1
   policies="$(jq -nc --arg zone "$ZONE" --arg part "$PART" '
     ([$part, "A"], ["*." + $part, "A"], ["_acme-challenge." + $part, "TXT"])
@@ -144,12 +181,18 @@ make_limited_token() {
       return 1
     fi
   done <<<"$policies"
-  for old in $EARLIER_TOKENS; do desec DELETE "/auth/tokens/$old/" || left=1; done
-  if [ -n "$left" ]; then
-    echo "    Warning: an earlier token for $NAME still works. $(desec_reason)" >&2
-    echo "    Delete it at desec.io: '$(token_label)', the older one." >&2
-  fi
-  return 0
+}
+
+# With the full token in TOKEN: a replaced server can then no longer change the name.
+remove_earlier_tokens() {
+  local id left=""
+  for id in $EARLIER_TOKENS; do desec DELETE "/auth/tokens/$id/" || left=1; done
+  [ -z "$left" ] || warn_earlier_tokens
+}
+
+warn_earlier_tokens() {
+  echo "    Warning: an earlier token for $NAME may still work. At desec.io, delete" >&2
+  echo "    every token named '$(token_label)' but the newest one." >&2
 }
 
 # --- Questions ---------------------------------------------------------------
@@ -285,6 +328,14 @@ ensure_lego() {
   return 1
 }
 
+# lego writes several files one after the other. After an interruption they can stay unusable for
+# good, because lego then neither reads nor renews them.
+stored_certificate_fits() {
+  local public
+  public="$(openssl x509 -in "$1.crt" -noout -pubkey 2>/dev/null)" && jq -e . "$1.json" >/dev/null 2>&1 \
+    && [ "$public" = "$(openssl pkey -in "$1.key" -pubout 2>/dev/null)" ]
+}
+
 # Gets the certificate, or renews it when it is due, and writes it to $1. Sets CERT_ERROR on failure.
 update_certificate() {
   local pem="$1" lego log rc=0 cert="$STATE_DIR/acme/certificates/$NAME"
@@ -295,6 +346,7 @@ update_certificate() {
     rm -f "$log"
     return 1
   fi
+  stored_certificate_fits "$cert" || rm -f "$cert".*
   DESEC_TOKEN="$TOKEN" DESEC_PROPAGATION_TIMEOUT="${DESEC_PROPAGATION_TIMEOUT:-300}" \
     timeout -k 30 1200 "$lego" run --accept-tos --path "$STATE_DIR/acme" --cert.name "$NAME" \
       --dns desec --domains "$NAME" --domains "*.$NAME" --force-cert-domains --no-random-sleep \
@@ -307,6 +359,10 @@ update_certificate() {
     return 1
   fi
   rm -f "$log"
+  if ! stored_certificate_fits "$cert"; then
+    CERT_ERROR="lego did not leave a usable certificate"
+    return 1
+  fi
   if ! (umask 077; cat "$cert.crt" "$cert.key" > "$pem.new") || ! mv -f "$pem.new" "$pem"; then
     CERT_ERROR="could not write $pem"
     return 1
@@ -326,22 +382,25 @@ check_served() {
   local ip="$1" served
   served="$(timeout 10 openssl s_client -connect "$ip:$PORT" -servername "$NAME" </dev/null 2>/dev/null \
     | openssl x509 2>/dev/null)"
-  SERVE_ERROR=""
   if [ -z "$served" ]; then
     SERVE_ERROR="HAProxy does not answer on $ip:$PORT."
     return 1
   fi
   SERVED="$served"
   if [ "$served" != "$(openssl x509 -in "$PEM_FILE" 2>/dev/null)" ]; then
+    # Right after a renewal this is normal; only the second time it is an error.
+    [ "$failed_checks" -eq 0 ] || SERVE_ERROR="HAProxy has not loaded the new certificate."
     # The master process loads the new file; open connections stay.
     kill -USR2 "$proxy_pid"
     return 1
   fi
+  SERVE_ERROR=""
 }
 
 write_status() {
-  local next
-  next="$(jq -nc --arg name "$NAME" --arg from "$(cert_date -startdate)" --arg to "$(cert_date -enddate)" \
+  local next address="$NAME"
+  [ "$PORT" = "443" ] || address="$NAME:$PORT"
+  next="$(jq -nc --arg name "$address" --arg from "$(cert_date -startdate)" --arg to "$(cert_date -enddate)" \
     --arg cert "$CERT_ERROR" --arg access "$SERVE_ERROR$ADDRESS_ERROR" \
     '{name: $name, notBefore: $from, notAfter: $to, certificateError: $cert, accessError: $access}')"
   [ "$next" = "$(cat "$STATUS_FILE" 2>/dev/null)" ] && return 0
@@ -394,9 +453,14 @@ EOF
 
 proxy_pid=""
 stop_proxy() {
+  local i
   [ -n "$proxy_pid" ] || return 0
   kill "$proxy_pid" 2>/dev/null || true
-  wait "$proxy_pid" 2>/dev/null || true
+  for i in $(seq 1 50); do
+    kill -0 "$proxy_pid" 2>/dev/null || break
+    sleep 0.1
+  done
+  kill -KILL "$proxy_pid" 2>/dev/null || true
   proxy_pid=""
 }
 
@@ -407,16 +471,24 @@ read_config() {
   TOKEN="$(cat "$1/token")"
 }
 
-# Follows a changed tailnet address, unless another server took the name since.
+# Points NAME to this server, unless another server took it since.
 follow_address() {
   local ip="$1" ours others
   ours="$(cat "$ADDRESS_FILE" 2>/dev/null)"
+  if ! read_addresses A; then
+    if [ "$DESEC_STATUS" = "401" ]; then
+      ADDRESS_ERROR="deSEC does not accept this server's token any more. Another server may have replaced this one."
+    elif [ "$ip" != "$ours" ]; then
+      ADDRESS_ERROR="$NAME could not be moved to $ip. $(desec_reason)"
+    fi
+    return 1
+  fi
   ADDRESS_ERROR=""
-  [ "$ip" = "$ours" ] && return 0
-  if ! read_addresses; then
-    ADDRESS_ERROR="$NAME could not be moved to $ip. $(desec_reason)"
-  elif others="$(other_addresses "$ip" "$ours")" && [ -n "$others" ]; then
+  if others="$(other_addresses "$ip" "$ours")" && [ -n "$others" ]; then
     ADDRESS_ERROR="$NAME now points to $others, another server. Run the setup again to pick a name."
+  elif [ "$POINTS_TO" = " $ip $ip" ]; then
+    printf '%s\n' "$ip" > "$ADDRESS_FILE"
+    return 0
   elif write_address "$ip"; then
     echo "$NAME now points to $ip."
     return 0
@@ -428,7 +500,7 @@ follow_address() {
 }
 
 serve() {
-  local ip bound="" cert_pid="" cert_due=0 address_due=0 check_due=0
+  local ip bound="" cert_pid="" cert_due=0 address_due=0 check_due=0 failed_checks=0 checked=""
   read_config "$STATE_DIR" || fail "not set up yet. Run: bash $SHIPIT_DIR/deployment/vps/tailnet-https.sh"
   trap 'stop_proxy; exit 0' INT TERM
   trap stop_proxy EXIT
@@ -436,12 +508,15 @@ serve() {
   SERVED="$(openssl x509 -in "$PEM_FILE" 2>/dev/null)"
 
   until sessions_are_kept_away; do
-    echo "Not serving: the egress sidecar check did not pass, so ShipIt cannot keep sessions away from this machine. Checking again in 60 s."
+    SERVE_ERROR="The egress sidecar check did not pass, so ShipIt cannot keep sessions away from this machine."
+    echo "Not serving: $SERVE_ERROR Checking again in 60 s."
+    write_status
     sleep 60 & wait $!
   done
 
   while true; do
     ip="$(tailnet_ip)"
+    [ -n "$ip$proxy_pid" ] || SERVE_ERROR="This server has no Tailscale address."
     if [ -n "$proxy_pid" ] && ! kill -0 "$proxy_pid" 2>/dev/null; then
       proxy_pid=""
       SERVE_ERROR="HAProxy stopped on $bound:$PORT. Another program may use the port."
@@ -456,14 +531,15 @@ serve() {
       check_due=$((SECONDS + 5))
     fi
     if [ -n "$ip" ] && [ "$SECONDS" -ge "$address_due" ]; then
-      follow_address "$ip"
-      address_due=$((SECONDS + 300))
+      # deSEC allows an account 2000 requests a day, for all its servers together.
+      if follow_address "$ip"; then address_due=$((SECONDS + 3600)); else address_due=$((SECONDS + 300)); fi
     fi
     # In the background: a slow download or DNS check must not hold up the two steps above.
     if [ -n "$cert_pid" ] && ! kill -0 "$cert_pid" 2>/dev/null; then
       cert_pid=""
       CERT_ERROR="$(cat "$STATE_DIR/certificate-error" 2>/dev/null)"
-      cert_due=$((SECONDS + 43200))
+      # Let's Encrypt allows five failures an hour.
+      if [ -z "$CERT_ERROR" ]; then cert_due=$((SECONDS + 43200)); else cert_due=$((SECONDS + 3600)); fi
       check_due=0
     fi
     if [ -z "$cert_pid" ] && [ "$SECONDS" -ge "$cert_due" ]; then
@@ -471,9 +547,20 @@ serve() {
       cert_pid=$!
     fi
     if [ -n "$proxy_pid" ] && [ "$SECONDS" -ge "$check_due" ]; then
-      if check_served "$bound"; then check_due=$((SECONDS + 300)); else check_due=$((SECONDS + 10)); fi
+      checked=1
+      if check_served "$bound"; then
+        failed_checks=0
+        check_due=$((SECONDS + 300))
+      else
+        failed_checks=$((failed_checks + 1))
+        check_due=$((SECONDS + 10))
+      fi
     fi
-    write_status
+    # Right after a start nothing is known yet; the last status then stays.
+    [ -z "$checked$SERVE_ERROR" ] || write_status
+    # HAProxy runs but does not answer: systemd ends what is left of this run, a renewal
+    # included, and starts a new one.
+    [ "$failed_checks" -lt 12 ] || [ -n "$cert_pid" ] || fail "$SERVE_ERROR Starting again."
     # `wait` lets a stop signal through at once.
     sleep 10 & wait $!
   done
@@ -492,21 +579,30 @@ port_holder() {
 }
 
 setup() {
-  local ip ours others earlier_name="" earlier_port="" holder url
+  local ip ours others running_name="" running_port="" known_name="" name port dir holder url full_token="" earlier_tokens=""
   echo "==> ShipIt — https over Tailscale (the http address stays as it is)"
 
-  sessions_are_kept_away || fail "https access was not added." \
-    "ShipIt's egress sidecar did not run on this host, so ShipIt cannot keep sessions" \
-    "away from this machine, and it listens on 127.0.0.1 only." \
-    "If ShipIt was never deployed here, run deployment/vps/deploy.sh first."
+  if ! sessions_are_kept_away; then
+    # One by one: a unit that does not exist would keep the other one running.
+    systemctl disable --now "$UNIT" >/dev/null 2>&1
+    systemctl disable --now shipit-tailscale-preview.service >/dev/null 2>&1
+    fail "this server gets no https access." \
+      "ShipIt's egress sidecar did not run on this host, so ShipIt cannot keep sessions" \
+      "away from this machine, and it listens on 127.0.0.1 only." \
+      "If ShipIt was never deployed here, run deployment/vps/deploy.sh first."
+  fi
   ip="$(tailnet_ip)"
   [ -n "$ip" ] || fail "this server is not connected to Tailscale." \
     "Run bash $SHIPIT_DIR/deployment/vps/tailscale.sh first."
   require_tools curl jq openssl haproxy
 
-  if read_config "$PENDING_DIR" || read_config "$STATE_DIR"; then
-    earlier_name="$NAME" earlier_port="$PORT"
-    echo "    This server is set up as $NAME. Enter keeps it."
+  if read_config "$STATE_DIR"; then
+    running_name="$NAME" running_port="$PORT" known_name="$NAME"
+    echo "    This server is set up as $NAME."
+  fi
+  if read_config "$PENDING_DIR"; then
+    known_name="$NAME"
+    echo "    The last setup, for $NAME, did not finish."
   fi
   PORT="${SHIPIT_HTTPS_PORT:-$PORT}"
   [[ "$PORT" =~ ^[1-9][0-9]{0,4}$ ]] && [ "$PORT" -le 65535 ] || fail "'$PORT' is not a port."
@@ -516,17 +612,24 @@ setup() {
     echo ""
     echo "  The name for this server: the shared name with a part for this server in front,"
     echo "  for example alice.ship.example.com."
-    read -rp "  Name${earlier_name:+ [$earlier_name]}: " NAME
-    NAME="${NAME:-$earlier_name}"
+    read -rp "  Name${known_name:+ [$known_name]}: " NAME
+    NAME="${NAME:-$known_name}"
   fi
   [ -n "$NAME" ] || fail "no name given." "Without a terminal, set SHIPIT_HTTPS_NAME."
   check_name
-  if [ "$NAME" != "$earlier_name" ] || [ -n "${SHIPIT_DESEC_TOKEN:-}" ] \
+  name="$NAME" port="$PORT"
+  for dir in "$PENDING_DIR" "$STATE_DIR"; do
+    TOKEN=""
+    read_config "$dir" && [ "$NAME" = "$name" ] && break
+    TOKEN=""
+  done
+  NAME="$name" PORT="$port"
+  if [ -z "$TOKEN" ] || [ -n "${SHIPIT_DESEC_TOKEN:-}" ] \
     || ! desec GET "/domains/?owns_qname=$NAME"; then
     ask_token
   fi
 
-  if ! systemctl is-active --quiet "$UNIT" 2>/dev/null || [ "$PORT" != "$earlier_port" ]; then
+  if ! systemctl is-active --quiet "$UNIT" 2>/dev/null || [ "$PORT" != "$running_port" ]; then
     holder="$(port_holder "$ip")"
     [ -z "$holder" ] || fail "port $PORT is already in use ($holder)." \
       "Nothing was changed. Pick another port, which becomes part of the address:" \
@@ -536,9 +639,12 @@ setup() {
   check_token
   ensure_zone
 
-  read_addresses || fail "could not read $NAME at deSEC." "$(desec_reason)"
+  read_addresses AAAA || fail "could not read $NAME at deSEC." "$(desec_reason)"
+  [ -z "${POINTS_TO// /}" ] || fail "$NAME has an IPv6 address ($(other_addresses))." \
+    "Devices would go there instead of here. Delete its AAAA records at desec.io, or pick another name."
+  read_addresses A || fail "could not read $NAME at deSEC." "$(desec_reason)"
   ours="$ip"
-  [ "$NAME" != "$earlier_name" ] || ours="$(cat "$ADDRESS_FILE" 2>/dev/null)"
+  [ "$NAME" != "$running_name" ] || ours="$(cat "$ADDRESS_FILE" 2>/dev/null)"
   others="$(other_addresses "$ip" "$ours")"
   if [ -n "$others" ]; then
     echo ""
@@ -552,12 +658,14 @@ setup() {
   if [ "$TOKEN_KIND" = "full" ]; then
     echo "==> Making a token that can change only $NAME..."
     make_limited_token || fail "could not make a limited token." "$(desec_reason)"
+    full_token="$TOKEN"
     TOKEN="$LIMITED_TOKEN"
+  else
+    check_limited_token
   fi
 
   { mkdir -p "$PENDING_DIR" && chmod 700 "$STATE_DIR"; } || fail "could not write to $STATE_DIR."
-  echo "==> Pointing $NAME to $ip..."
-  write_address "$ip" || fail "this token cannot change $NAME." "$(desec_reason)"
+  [ -z "$EARLIER_TOKENS" ] || touch "$PENDING_DIR/earlier-tokens"
   (umask 077
     printf '%s\n' "$TOKEN" > "$PENDING_DIR/token" \
       && printf 'NAME=%s\nZONE=%s\nPART=%s\nPORT=%s\n' "$NAME" "$ZONE" "$PART" "$PORT" > "$PENDING_DIR/config") \
@@ -569,6 +677,14 @@ setup() {
     fail "could not get the certificate." "$CERT_ERROR" \
       "Run this again; it continues where it stopped."
   fi
+  # Another server can have taken the name in the meantime.
+  read_addresses A || fail "could not read $NAME at deSEC." "$(desec_reason)"
+  others="$(other_addresses "$ip" "$ours" $others)"
+  [ -z "$others" ] || fail "$NAME now points to $others, another server." "Run this again."
+  echo "==> Pointing $NAME to $ip..."
+  write_address "$ip" || fail "could not point $NAME to this server." "$(desec_reason)" \
+    "Run this again; it continues where it stopped."
+  [ ! -f "$PENDING_DIR/earlier-tokens" ] || earlier_tokens=1
   { mv -f "$PENDING_DIR/token" "$STATE_DIR/token" && mv -f "$PENDING_DIR/haproxy.pem" "$PEM_FILE" \
     && mv -f "$PENDING_DIR/config" "$STATE_DIR/config" && rm -rf "$PENDING_DIR"; } \
     || fail "could not write to $STATE_DIR."
@@ -577,6 +693,13 @@ setup() {
   { cp "$SHIPIT_DIR/deployment/vps/$UNIT" "$UNIT_DIR/$UNIT" && systemctl daemon-reload \
     && systemctl enable --quiet "$UNIT" && systemctl restart "$UNIT"; } \
     || fail "could not install or start $UNIT."
+  if [ -n "$full_token" ]; then
+    TOKEN="$full_token"
+    remove_earlier_tokens
+    TOKEN="$LIMITED_TOKEN" full_token=""
+  elif [ -n "$earlier_tokens" ]; then
+    warn_earlier_tokens
+  fi
 
   if ! curl -fsS --noproxy '*' --max-time 10 -H "Host: $NAME:$PORT" -o /dev/null \
     http://127.0.0.1:4123/api/bootstrap 2>/dev/null; then
@@ -629,6 +752,7 @@ make_teammate_token() {
     fail "nothing was changed."
   fi
   make_limited_token || fail "could not make a limited token." "$(desec_reason)"
+  remove_earlier_tokens
   echo ""
   echo "  For the server $NAME. It can change only that name:"
   echo ""
