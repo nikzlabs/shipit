@@ -13,7 +13,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import Docker from "dockerode";
 import { stringify } from "yaml";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { setComposeHelperImage } from "./compose-helper.js";
 import { composeProjectName } from "./compose-stack-reaper.js";
 import { createDockerProxy } from "./docker-proxy.js";
@@ -30,7 +30,7 @@ const docker = new Docker();
 
 async function cli(args: string[], env: NodeJS.ProcessEnv = {}, cwd = root): Promise<string> {
   try {
-    const { stdout } = await run("docker", args, { cwd, env: { ...process.env, ...env }, maxBuffer: 64 * 1024 * 1024, timeout: 120_000 });
+    const { stdout } = await run("docker", args, { cwd, env: { ...process.env, ...env }, maxBuffer: 64 * 1024 * 1024, timeout: 120_000, killSignal: "SIGKILL" });
     return stdout.trim();
   } catch (err) {
     const { stdout, stderr, killed } = err as { stdout: string; stderr: string; killed?: boolean };
@@ -191,12 +191,24 @@ describe.skipIf(!HELPER)("session images on a real Docker daemon", () => {
 
   describe("Docker access", () => {
     const proxies: http.Server[] = [];
+    const requests: { request: string; answer: string }[] = [];
+
+    // A hung command says nothing about where it hangs.
+    afterEach(({ task }) => {
+      if (task.result?.state === "fail") console.error(requests.map(({ request, answer }) => `${request} -> ${answer}`).join("\n"));
+      requests.length = 0;
+    });
 
     async function dockerFor(session: Session): Promise<(...args: string[]) => Promise<string>> {
       const proxy = createDockerProxy({
         getSessionByContainerIp: () => ({ sessionId: session.id, hostWorkspaceDir: session.dir, dockerAccess: true }), images,
       });
       proxies.push(proxy);
+      proxy.on("request", (req, res) => {
+        const entry = { request: `${req.method} ${req.url}`.slice(0, 200), answer: "none" };
+        requests.push(entry);
+        res.on("close", () => { entry.answer = `${res.statusCode}${res.writableFinished ? "" : " cut off"}`; });
+      });
       await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
       // The session image's CLI has no buildx, so it uses the classic builder.
       const env = { DOCKER_HOST: `tcp://127.0.0.1:${(proxy.address() as AddressInfo).port}`, DOCKER_BUILDKIT: "0" };

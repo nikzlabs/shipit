@@ -450,7 +450,8 @@ jobs:
       - name: Keep sessions' images apart
         env:
           SESSION_IMAGES_HELPER_IMAGE: shipit-compose-helper:ci
-        run: npx vitest run src/server/orchestrator/session-images.docker.test.ts
+        # As root, as ShipIt runs: its helper container reads files that only their owner can.
+        run: sudo -E env "PATH=$PATH" npx vitest run src/server/orchestrator/session-images.docker.test.ts --reporter=default --disable-console-intercept
 
   # Runs on every change: the pin it exists to catch is one that no PR touches.
   image-vulns:
