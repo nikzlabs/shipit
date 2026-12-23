@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import net, { type AddressInfo } from "node:net";
 import Fastify, { type FastifyInstance } from "fastify";
 
 import {
@@ -238,6 +239,16 @@ describe("registerContainerOriginGuard — request gating", () => {
     expect(res.statusCode).toBe(200);
   });
 
+  it("denies another session's preview at a path the caller's own session may use", async () => {
+    const res = await app.inject({
+      method: "GET",
+      url: `/api/sessions/${OWN_SESSION}/services`,
+      headers: { host: "11f05156-7e64-422d-81bc-ba677fda60e0--5173.localhost" },
+      remoteAddress: CONTAINER_IP,
+    });
+    expect(res.statusCode).toBe(403);
+  });
+
   it("does not bypass the guard for an invalid preview port", async () => {
     const res = await app.inject({
       method: "GET",
@@ -412,6 +423,29 @@ describe("registerContainerOriginGuard — the orchestrator's own container (pla
     expect((await app.inject({ method: "GET", url: "/api/bootstrap", remoteAddress: LATE_IP })).statusCode).toBe(200);
     current = [OWN_BRIDGE_IP, LATE_IP]; // the orchestrator joined another network
     expect((await app.inject({ method: "GET", url: "/api/bootstrap", remoteAddress: LATE_IP })).statusCode).toBe(403);
+    await app.close();
+  });
+});
+
+// A container that sends a request and resets at once leaves a socket with no peer address.
+describe("registerContainerOriginGuard — a caller with no address", () => {
+  it.each([false, true])("refuses it (own loopback trusted: %s)", async (trustOwnContainerLoopback) => {
+    const app = Fastify({ logger: false });
+    let handled = false;
+    registerContainerOriginGuard(app, {
+      containerManager: { getSessionByContainerIp: () => undefined },
+      trustOwnContainerLoopback,
+    });
+    app.put("/api/secrets", async () => { handled = true; return { ok: true }; });
+    app.server.prependListener("connection", (socket: net.Socket) => {
+      Object.defineProperty(socket, "remoteAddress", { value: undefined });
+    });
+    await app.listen({ port: 0, host: "127.0.0.1" });
+
+    const res = await fetch(`http://127.0.0.1:${(app.server.address() as AddressInfo).port}/api/secrets`, { method: "PUT" });
+
+    expect(res.status).toBe(403);
+    expect(handled).toBe(false);
     await app.close();
   });
 });

@@ -206,6 +206,7 @@ describe.skipIf(!IMAGE || !PEER || !MODULES || !LIVEKIT)("LiveKit in a preview",
       containerManager: { get: () => undefined },
       serviceManagers,
       webrtcRelay: relay,
+      upgradeRefusal: async () => undefined,
     } as unknown as Parameters<typeof registerPreviewProxy>[1]);
     await shipit.listen({ port: 0, host: "0.0.0.0" });
     shipitPort = (shipit.server.address() as AddressInfo).port;
