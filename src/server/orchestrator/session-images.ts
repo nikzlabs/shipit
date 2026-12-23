@@ -194,7 +194,8 @@ export class SessionImages {
   /** Takes the session's own image out of the way of the public one it named. */
   async removePrivate(sessionId: string, ref: ImageRef): Promise<void> {
     // Forced: a container that uses the image keeps it, without the name.
-    if (ref.digest === undefined) await this.remove(this.privateName(sessionId, ref), true);
+    if (ref.digest !== undefined || await this.remove(this.privateName(sessionId, ref), true)) return;
+    if (await this.hasPrivate(sessionId, ref)) throw new Error("the image that this session built under the name is still in the way");
   }
 
   /**

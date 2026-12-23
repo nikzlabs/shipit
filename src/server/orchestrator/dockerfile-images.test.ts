@@ -25,8 +25,20 @@ describe("dockerfileImages", () => {
 
   it("leaves out a name it cannot work out, and says so", () => {
     expect(dockerfileImages("FROM --platform=$BUILDPLATFORM node").incomplete).toBe(false);
-    expect(dockerfileImages("FROM app-$TARGETARCH").incomplete).toBe(true);
-    expect(bases(`FROM --platform=$BUILDPLATFORM app-$TARGETARCH\nFROM \${A#x}\nFROM node`)).toEqual(["node:latest"]);
+    expect(dockerfileImages(`FROM \${A#x}`).incomplete).toBe(true);
+    expect(bases(`FROM \${A#x}\nFROM $NOPE\nFROM node`)).toEqual(["node:latest"]);
+  });
+
+  it("fills in the platform", () => {
+    const found = (platform: string) => dockerfileImages("FROM app-$TARGETOS-$TARGETARCH$TARGETVARIANT", {}, platform).bases.map(familiarName);
+    expect(found("linux/amd64")).toEqual(["app-linux-amd64:latest"]);
+    expect(found("linux/arm/v7")).toEqual(["app-linux-armv7:latest"]);
+  });
+
+  it("does not take a quoted << for a here-document, nor one without an end", () => {
+    expect(bases("FROM a\nRUN echo '<<EOF' \"<<TWO\"\nFROM b\nRUN echo $((1<<X))\nFROM c\nRUN cat <<'END' > /x\nFROM no\nEND\nFROM d")).toEqual([
+      "a:latest", "b:latest", "c:latest", "d:latest",
+    ]);
   });
 
   it("does not read a command, a comment or a here-document as an instruction", () => {

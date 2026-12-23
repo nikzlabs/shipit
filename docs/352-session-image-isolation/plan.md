@@ -58,10 +58,9 @@ checks and before `build` and `up`.
   `docker-image://` with the private name. A service that builds under the name of its
   own base image starts from the public one, so a second build does not stack on the first.
 - `dockerfile-images.ts` reads the image names out of the Dockerfile. It selects what to
-  look up and is not a boundary. When a name cannot be worked out (one from `TARGETARCH`,
-  say), or the build context is remote, `build.pull` is set, so the builder asks the
-  registry. A build that also uses a private image cannot do that, because no registry has
-  it; then a base image that was replaced before the update stays.
+  look up and is not a boundary. When a name cannot be worked out, or the build context is
+  remote, `build.pull` is set, so the builder asks the registry. A build that also uses a
+  private image cannot do that, because no registry has it, so it is refused.
 - BuildKit takes a build context for a stage of the same name and skips the stage's
   instructions, so `FROM base AS base` on an image the session built is refused.
 - Each build gets `BUILDKIT_CACHE_MOUNT_NS` with the session's token, which separates the

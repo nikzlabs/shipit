@@ -1588,7 +1588,7 @@ describe("Docker API proxy", () => {
             ["fromSrc", "-"], ["repo", "own:docker.io/library/shipit-egress-sidecar-fork"], ["tag", "prod"],
           ]],
           ["/v1.41/images/create?fromImage=alpine&tag=latest&platform=linux/arm64", [
-            ["fromImage", "docker.io/library/alpine"], ["platform", "linux/arm64"], ["tag", "latest"],
+            ["fromImage", "docker.io/library/alpine"], ["tag", "latest"], ["platform", "linux/arm64"],
           ]],
         ] as [string, string[][]][]) {
           const res = await makeRequest(proxyUrl, "POST", path);

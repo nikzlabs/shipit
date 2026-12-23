@@ -89,12 +89,14 @@ describe("isolateSessionImages", () => {
     const services: Services = {
       app: { build: { context: "https://github.com/a/b.git" } },
       inline: { build: { context: "/w", dockerfile_inline: "FROM scratch" } },
-      unknown: { build: { context: "/w", dockerfile_inline: "FROM app-$TARGETARCH" } },
-      mixed: { build: { context: "/w", dockerfile_inline: "FROM app-$TARGETARCH\nCOPY --from=hand:1 / /" } },
+      unknown: { build: { context: "/w", dockerfile_inline: "FROM $NOPE" } },
+      arm: { platform: "linux/arm64", build: { context: "/w", dockerfile_inline: "FROM app-$TARGETARCH\nCOPY --from=hand:1 / /" } },
     };
-    await isolate(services);
+    expect(names(await isolate(services))).toEqual(["app-arm64:latest"]);
+    await expect(isolate({ app: { build: { context: "/w", dockerfile_inline: "FROM $NOPE\nCOPY --from=hand:1 / /" } } }))
+      .rejects.toThrow(/a base image whose name ShipIt cannot work out/);
     expect(Object.fromEntries(Object.entries(services).map(([name, svc]) => [name, svc.build.pull]))).toEqual({
-      app: true, inline: undefined, unknown: true, mixed: undefined,
+      app: true, inline: undefined, unknown: true, arm: undefined,
     });
   });
 

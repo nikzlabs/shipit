@@ -7,19 +7,26 @@ export interface DockerfileImages {
   syntax?: ImageRef;
   /** In lower case, as the builder compares them. */
   stages: ReadonlySet<string>;
-  /** Whether `bases` misses one whose name ShipIt could not work out, such as one with a platform argument. */
+  /** Whether `bases` misses one whose name ShipIt could not work out, such as one with `${NAME#prefix}`. */
   incomplete: boolean;
 }
+
+/** ShipIt runs on the machine of the Docker daemon. */
+const HOST_PLATFORM = `linux/${process.arch === "x64" ? "amd64" : process.arch}`;
 
 const HEREDOC = /<<(-?)(["']?)([A-Za-z_][A-Za-z0-9_]*)\2/g;
 
 /**
  * The images a Dockerfile names. It selects what to look up, and is not a boundary.
  */
-export function dockerfileImages(text: string, buildArgs: Readonly<Record<string, string>> = {}): DockerfileImages {
+export function dockerfileImages(
+  text: string,
+  buildArgs: Readonly<Record<string, string>> = {},
+  platform = HOST_PLATFORM,
+): DockerfileImages {
   const lines = (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text).split(/\r?\n/);
   const { directives, rest } = readDirectives(lines);
-  const args = new Map<string, string>();
+  const args = platformArgs(platform);
   const stages = new Set<string>();
   const bases = new Map<string, ImageRef>();
   let stageCount = 0;
@@ -70,6 +77,15 @@ export function dockerfileImages(text: string, buildArgs: Readonly<Record<string
   return { bases: [...bases.values()], stages, incomplete, ...(syntax ? { syntax } : {}) };
 }
 
+/** The arguments the builder sets itself, for the `FROM` lines. */
+function platformArgs(platform: string): Map<string, string> {
+  const [os, arch = "", variant = ""] = platform.split("/");
+  return new Map([
+    ["TARGETPLATFORM", platform], ["TARGETOS", os], ["TARGETARCH", arch], ["TARGETVARIANT", variant],
+    ["BUILDPLATFORM", HOST_PLATFORM], ["BUILDOS", "linux"], ["BUILDARCH", HOST_PLATFORM.slice("linux/".length)], ["BUILDVARIANT", ""],
+  ]);
+}
+
 function readDirectives(lines: readonly string[]): { directives: Record<string, string>; rest: readonly string[] } {
   const directives: Record<string, string> = {};
   let i = 0;
@@ -95,9 +111,11 @@ function* instructions(lines: readonly string[], escape: string): Generator<stri
     current = (current + line).trim();
     yield current;
     if (/^(RUN|COPY|ADD)\s/i.test(current)) {
-      for (const [, dash, , end] of current.matchAll(HEREDOC)) {
-        i++;
-        while (i < lines.length && (dash ? lines[i].replace(/^\t+/, "") : lines[i]) !== end) i++;
+      // A quoted "<<EOF" is text; a quoted delimiter is not.
+      const unquoted = current.replace(/(<<-?)?("[^"]*"|'[^']*')/g, (match, start?: string) => (start ? match : ""));
+      for (const [, dash, , end] of unquoted.matchAll(HEREDOC)) {
+        const last = lines.findIndex((text, at) => at > i && (dash ? text.replace(/^\t+/, "") : text) === end);
+        if (last !== -1) i = last;
       }
     }
     current = "";

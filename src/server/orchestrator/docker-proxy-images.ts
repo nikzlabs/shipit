@@ -79,7 +79,7 @@ async function listImages(ctx: RequestContext, version: string, query: URLSearch
   const { reference, ...rest } = filters;
   const patterns = [...filterValues(reference), ...query.getAll("filter")].map(referencePattern);
   const forward = new URLSearchParams();
-  for (const key of ["all", "digests"]) if (query.has(key)) forward.set(key, query.get(key) ?? "");
+  if (query.has("all")) forward.set("all", query.get("all") ?? "");
   if (Object.keys(rest).length > 0) forward.set("filters", JSON.stringify(rest));
 
   const result = await forwardToDocker(ctx.socketPath, "GET", `${version}/images/json?${forward.toString()}`, {});
@@ -174,13 +174,14 @@ async function exportImages(ctx: RequestContext, version: string, names: readonl
     const dockerReq = http.request(
       { socketPath: ctx.socketPath, method: "GET", path: `${version}/images/get?${forward.toString()}` },
       (dockerRes) => {
+        dockerRes.on("error", () => ctx.res.destroy());
         if (dockerRes.statusCode !== 200) {
           ctx.res.writeHead(dockerRes.statusCode ?? 500, dockerRes.headers);
           dockerRes.pipe(ctx.res);
           return;
         }
         ctx.res.writeHead(200, { "content-type": "application/x-tar" });
-        for (const stream of [dockerRes, unpack, pack]) stream.on("error", () => ctx.res.destroy());
+        for (const stream of [unpack, pack]) stream.on("error", () => ctx.res.destroy());
         pack.pipe(ctx.res);
         dockerRes.pipe(unpack);
       },
@@ -214,13 +215,13 @@ export async function handleImageCreate(ctx: RequestContext): Promise<void> {
   if (fromImage) {
     const ref = withTag(fromImage, tag);
     if (!ref || images.isPrivateRef(ref)) { forbidden(ctx.res, unusableName(fromImage)); return; }
-    // With no tag at all Docker downloads every tag; which ones, only it knows.
-    const single = tag !== "" || /[:@]/.test(fromImage.slice(fromImage.lastIndexOf("/") + 1));
+    // Docker downloads every tag then, and which ones, only it knows.
+    if (tag === "" && !/[:@]/.test(fromImage.slice(fromImage.lastIndexOf("/") + 1))) {
+      forbidden(ctx.res, "Downloading every tag of an image is not supported. Name one tag"); return;
+    }
     query.set("fromImage", `${ref.domain}/${ref.path}`);
-    query.delete("tag");
-    if (single) query.set("tag", ref.digest ?? ref.tag ?? "latest");
+    query.set("tag", ref.digest ?? ref.tag ?? "latest");
     await pipeToDocker(ctx.socketPath, ctx.req, ctx.res, `${version}/images/create?${query.toString()}`, progressStream(ctx, async () => {
-      if (!single) return;
       await images.recordPulled(ref);
       // As in Docker, the name now stands for the image that was pulled.
       await images.removePrivate(sessionId, ref);
@@ -266,14 +267,16 @@ function progressStream(ctx: RequestContext, onSuccess?: () => Promise<void>): T
       done(null, Buffer.from(lines.map((line) => `${rewrite(line)}\n`).join(""), "latin1"));
     },
     flush(done) {
-      const rest = pending ? Buffer.from(rewrite(pending), "latin1") : null;
+      const rest = pending ? rewrite(pending) : "";
       void (async () => {
+        let problem = "";
         try {
           if (!failed && ctx.res.statusCode === 200) await onSuccess?.();
         } catch (err) {
-          console.warn(`[docker-proxy:${sessionId}] could not record a pulled image:`, err);
+          const message = `ShipIt could not take the downloaded image into use: ${(err as Error).message}`;
+          problem = `${JSON.stringify({ errorDetail: { message }, error: message })}\r\n`;
         }
-        done(null, rest);
+        done(null, Buffer.from(rest + problem, "latin1"));
       })();
     },
   });
@@ -361,7 +364,7 @@ async function forwardBuild(
     res.on("close", () => { dockerReq.destroy(); resolve(); });
   });
 
-  const scan = query.get("remote") ? undefined : new BuildContextScan(query.get("dockerfile") || "Dockerfile", async (text) => {
+  const scan = query.get("remote") ? undefined : new BuildContextScan(query.get("dockerfile"), async (text) => {
     const refusal = await refuse(text);
     if (refusal === undefined || upload.ended) return;
     upload.refusal = refusal;
@@ -379,8 +382,10 @@ async function forwardBuild(
     }
     await scan?.end();
   } catch (err) {
+    // An answer that Docker began to give stands.
+    if (res.headersSent) { await answered; return; }
     dockerReq.destroy();
-    if (!res.headersSent && !res.destroyed) respond(res, 500, { message: `ShipIt could not check the build: ${(err as Error).message}` });
+    if (!res.destroyed) respond(res, 500, { message: `ShipIt could not check the build: ${(err as Error).message}` });
     return;
   }
   if (upload.refusal !== undefined) { forbidden(res, upload.refusal); return; }
@@ -411,11 +416,12 @@ class BuildContextScan {
   private stopped = false;
   private failure: Error | undefined;
 
-  constructor(dockerfile: string, onDockerfile: (text: string) => Promise<void>) {
-    const wanted = entryPath(dockerfile);
+  constructor(dockerfile: string | null, onDockerfile: (text: string) => Promise<void>) {
+    // Docker falls back to the second name.
+    const wanted = dockerfile ? [entryPath(dockerfile)] : ["Dockerfile", "dockerfile"];
     this.finished = new Promise((resolve) => { this.stop = () => { this.stopped = true; resolve(); }; });
     this.unpack.on("entry", (header, stream, next) => {
-      const read = entryPath(header.name) === wanted && (header.size ?? 0) <= MAX_NAMED_FILE_BYTES;
+      const read = wanted.includes(entryPath(header.name)) && (header.size ?? 0) <= MAX_NAMED_FILE_BYTES;
       const chunks: Buffer[] = [];
       stream.on("data", (chunk: Buffer) => { if (read) chunks.push(chunk); });
       stream.on("end", () => {
@@ -445,7 +451,7 @@ class BuildContextScan {
       this.start = undefined;
       this.input = this.open(data);
     }
-    if (this.input) await Promise.race([written(this.input, data), this.finished]);
+    if (this.input && !this.stopped) await Promise.race([written(this.input, data), this.finished]);
   }
 
   /** Rejects when the check itself failed. */
@@ -457,8 +463,13 @@ class BuildContextScan {
     if (this.failure) throw this.failure;
   }
 
-  private open(first: Buffer): Writable {
+  private open(first: Buffer): Writable | undefined {
     const magic = first.subarray(0, 4).toString("hex");
+    if (magic.startsWith("425a68") || magic === "fd377a58") {
+      this.failure = new Error("the build context is compressed with bzip2 or xz, which it cannot read. Send it plain or with gzip");
+      this.stop();
+      return undefined;
+    }
     const unzip = magic.startsWith("1f8b") ? createGunzip() : magic === "28b52ffd" ? createZstdDecompress() : undefined;
     if (!unzip) return this.unpack;
     unzip.on("error", () => this.giveUp());

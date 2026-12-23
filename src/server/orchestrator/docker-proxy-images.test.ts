@@ -97,6 +97,7 @@ describe("the image requests of a session with Docker access (docs/352-session-i
         headers: data ? { "content-type": Buffer.isBuffer(body) ? "application/x-tar" : "application/json" } : {},
       }, (res) => {
         const chunks: Buffer[] = [];
+        res.on("error", reject);
         res.on("data", (chunk: Buffer) => chunks.push(chunk));
         res.on("end", () => {
           const raw = Buffer.concat(chunks);
@@ -225,6 +226,17 @@ describe("the image requests of a session with Docker access (docs/352-session-i
       expect((await ask("GET", "/images/web:1/history")).json.map((layer: { Tags: unknown }) => layer.Tags)).toEqual([["web:1"], null]);
     });
 
+    it("ends an export whose error answer Docker cuts off", async () => {
+      daemon.removeAllListeners("request");
+      daemon.on("request", (req, res) => {
+        req.resume();
+        res.writeHead(500, { "content-length": "100" });
+        res.write("part");
+        setTimeout(() => res.destroy(), 10);
+      });
+      await expect(ask("GET", "/images/get?names=web:1")).rejects.toThrow();
+    });
+
     it("saves an archive that carries the session's names", async () => {
       const blob = "x".repeat(200_000);
       const archive = await tar({
@@ -265,6 +277,19 @@ describe("the image requests of a session with Docker access (docs/352-session-i
       pulled([{ status: "Pulling" }, { errorDetail: { message: "no" }, error: "no" }]);
       await ask("POST", "/images/create?fromImage=node&tag=24");
       expect(await images.resolve("a", "node:24")).toBeUndefined();
+    });
+
+    it("reports a pull that it could not take into use", async () => {
+      store.set(own("node:24"), "a's node");
+      store.inUse.add(own("node:24"));
+      pulled([{ status: "Status: Downloaded newer image for node:24" }]);
+      const lines = (await ask("POST", "/images/create?fromImage=node&tag=24")).raw.toString().trim().split("\r\n");
+      expect(JSON.parse(lines.at(-1)!).error).toContain("still in the way");
+    });
+
+    it("refuses to download every tag", async () => {
+      expect((await ask("POST", "/images/create?fromImage=node")).status).toBe(403);
+      expect(seen).toEqual([]);
     });
 
     it("stores an import under the session's name", async () => {
@@ -362,12 +387,23 @@ describe("the image requests of a session with Docker access (docs/352-session-i
         res.write("first\n");
         setTimeout(() => res.end("second\n"), 150);
       });
-      const res = await ask("POST", "/build?t=web", await tar({ "big.bin": "x".repeat(400_000), Dockerfile: "FROM base" }));
+      const context = await tar({ "big.bin": "x".repeat(400_000), Dockerfile: "FROM base" });
+      const res = await ask("POST", "/build?t=web", context);
       expect([res.status, res.raw.toString()]).toEqual([400, "first\nsecond\n"]);
+      images.hasPrivate = async () => { await new Promise((resolve) => setTimeout(resolve, 80)); throw new Error("no daemon"); };
+      const failed = await ask("POST", "/build?t=web", context);
+      expect([failed.status, failed.raw.toString()]).toEqual([400, "first\nsecond\n"]);
+    });
+
+    it("finds a Dockerfile in lower case, and refuses an archive it cannot look into", async () => {
+      store.set(own("base:latest"), "a's base");
+      expect((await ask("POST", "/build?t=web", await tar({ dockerfile: "FROM base" }))).status).toBe(403);
+      const res = await ask("POST", "/build?t=web", Buffer.concat([Buffer.from("BZh9"), crypto.randomBytes(300_000)]));
+      expect([res.status, res.json.message]).toEqual([500, expect.stringContaining("bzip2 or xz")]);
     });
 
     it("passes on a context it cannot read", async () => {
-      for (const context of [Buffer.from("not a tar at all, but long enough to be looked at".repeat(40)), Buffer.from("BZh9junk"), Buffer.alloc(0)]) {
+      for (const context of [Buffer.from("not a tar at all, but long enough to be looked at".repeat(40)), Buffer.from("ab"), Buffer.alloc(0)]) {
         expect((await ask("POST", "/build?t=web", context)).status).toBe(200);
         expect(seen.at(-1)!.body.equals(context)).toBe(true);
       }

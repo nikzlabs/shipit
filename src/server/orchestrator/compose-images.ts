@@ -35,7 +35,7 @@ export async function isolateSessionImages(
 ): Promise<PublicImageUse[]> {
   const uses: PublicImageUse[] = [];
   const builtBy = new Map<string, string>();
-  const builds: { name: string; build: Mapping; own: Set<string> }[] = [];
+  const builds: { name: string; build: Mapping; own: Set<string>; platform?: string }[] = [];
 
   for (const [name, svc] of Object.entries(services)) {
     if (!isMapping(svc.build)) continue;
@@ -52,7 +52,8 @@ export async function isolateSessionImages(
     };
     svc.image = rename(svc.image ?? `${ctx.project}-${name}`.toLowerCase());
     if (Array.isArray(build.tags)) build.tags = build.tags.map(rename);
-    builds.push({ name, build, own });
+    const platform: unknown = Array.isArray(build.platforms) ? build.platforms[0] : svc.platform;
+    builds.push({ name, build, own, ...(typeof platform === "string" ? { platform } : {}) });
   }
 
   const isOwnImage = async (ref: ImageRef): Promise<boolean> =>
@@ -80,7 +81,7 @@ export async function isolateSessionImages(
     });
   }
 
-  for (const { name, build, own } of builds) {
+  for (const { name, build, own, platform } of builds) {
     // The builder joins it to the id of every cache folder a Dockerfile mounts.
     build.args = { ...buildArgs(build.args), BUILDKIT_CACHE_MOUNT_NS: ctx.images.token(ctx.sessionId) };
     const contexts = buildContexts(build.additional_contexts);
@@ -89,6 +90,7 @@ export async function isolateSessionImages(
       return ref ? buildContextName(ref) : key;
     }));
 
+    let usesStored = false;
     /** What the build takes `ref` from instead of the store's public name. */
     const source = async (ref: ImageRef): Promise<string | undefined> => {
       if (ctx.images.isPrivateRef(ref)) throw privateRefError(name, ref);
@@ -96,7 +98,10 @@ export async function isolateSessionImages(
       if (!own.has(canonicalName(ref))) {
         const builder = builtBy.get(canonicalName(ref));
         if (builder !== undefined) return `service:${builder}`;
-        if (await ctx.images.hasPrivate(ctx.sessionId, ref)) return `docker-image://${ctx.images.privateName(ctx.sessionId, ref)}`;
+        if (await ctx.images.hasPrivate(ctx.sessionId, ref)) {
+          usesStored = true;
+          return `docker-image://${ctx.images.privateName(ctx.sessionId, ref)}`;
+        }
       }
       uses.push({ ref, whenAbsent: false });
       return undefined;
@@ -112,7 +117,7 @@ export async function isolateSessionImages(
       // ShipIt cannot see the base images, so the builder asks their registries.
       build.pull = true;
     } else {
-      const { bases, stages, incomplete, syntax } = dockerfileImages(dockerfile, buildArgs(build.args));
+      const { bases, stages, incomplete, syntax } = dockerfileImages(dockerfile, buildArgs(build.args), platform);
       for (const ref of bases) {
         const key = buildContextName(ref);
         if (named.has(key)) continue;
@@ -127,8 +132,16 @@ export async function isolateSessionImages(
         }
         contexts[key] = from;
       }
-      // A registry cannot answer for a private name, so a build that uses one keeps the default.
-      if (incomplete && !Object.values(contexts).some((value) => value.startsWith("docker-image://"))) build.pull = true;
+      if (incomplete) {
+        // The builder then asks the registries, which cannot answer for a private name.
+        if (usesStored) {
+          throw new ComposeValidationError(
+            `Service \`${name}\`: its Dockerfile uses an image that this session built, and a base image whose name ShipIt cannot work out. `
+            + "Write that name out, or build from arguments with a default.",
+          );
+        }
+        build.pull = true;
+      }
       if (syntax) uses.push({ ref: syntax, whenAbsent: false });
     }
     if (Object.keys(contexts).length > 0) build.additional_contexts = contexts;
