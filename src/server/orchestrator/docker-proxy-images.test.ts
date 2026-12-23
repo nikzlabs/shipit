@@ -56,7 +56,7 @@ describe("the image requests of a session with Docker access (docs/352-session-i
     answer = ({ url }) => {
       if (url.pathname.endsWith("/images/json")) {
         return { body: JSON.stringify(store.list().map((image) => ({
-          ...image, RepoDigests: image.RepoTags.map((tag) => `${tag.slice(0, tag.lastIndexOf(":"))}@${image.Id}`),
+          ...image, RepoDigests: [...image.RepoDigests, ...image.RepoTags.map((tag) => `${tag.slice(0, tag.lastIndexOf(":"))}@${image.Id}`)],
         }))) };
       }
       const inspected = /\/images\/(.+)\/json$/.exec(url.pathname);
@@ -287,6 +287,17 @@ describe("the image requests of a session with Docker access (docs/352-session-i
       expect(JSON.parse(lines.at(-1)!).error).toContain("still in the way");
     });
 
+    it("knows an image pulled by digest by its id afterwards, and lists it", async () => {
+      const digest = `sha256:${"d".repeat(64)}`;
+      const id = FakeImageStore.id("by digest");
+      const plainAnswer = answer;
+      answer = () => { store.set(`node@${digest}`, "by digest"); return { body: '{"status":"Status: Downloaded newer image"}\r\n' }; };
+      await ask("POST", `/images/create?fromImage=node&tag=${digest}`);
+      answer = plainAnswer;
+      expect((await ask("GET", `/images/${id}/json`)).json.RepoDigests).toEqual([`node@${digest}`]);
+      expect((await ask("GET", "/images/json")).json[0]).toMatchObject({ Id: id, RepoTags: [] });
+    });
+
     it("refuses to download every tag", async () => {
       expect((await ask("POST", "/images/create?fromImage=node")).status).toBe(403);
       expect(seen).toEqual([]);
@@ -397,7 +408,8 @@ describe("the image requests of a session with Docker access (docs/352-session-i
 
     it("finds a Dockerfile in lower case, and refuses an archive it cannot look into", async () => {
       store.set(own("base:latest"), "a's base");
-      expect((await ask("POST", "/build?t=web", await tar({ dockerfile: "FROM base" }))).status).toBe(403);
+      expect((await ask("POST", "/build?t=web&dockerfile=Dockerfile", await tar({ dockerfile: "FROM base" }))).status).toBe(403);
+      expect((await ask("POST", "/build?t=web", await tar({ dockerfile: "FROM base", Dockerfile: "FROM scratch" }))).status).toBe(200);
       const res = await ask("POST", "/build?t=web", Buffer.concat([Buffer.from("BZh9"), crypto.randomBytes(300_000)]));
       expect([res.status, res.json.message]).toEqual([500, expect.stringContaining("bzip2 or xz")]);
     });

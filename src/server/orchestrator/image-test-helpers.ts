@@ -22,20 +22,21 @@ export class FakeImageStore {
     return id;
   }
 
-  find(raw: string): { Id: string; RepoTags: string[] } | undefined {
+  find(raw: string): { Id: string; RepoTags: string[]; RepoDigests: string[] } | undefined {
     const ref = parseImageRef(raw);
     const hex = raw.replace(/^sha256:/, "");
     const id = (ref && this.names.get(canonicalName(ref)))
       ?? (/^[a-f0-9]+$/.test(hex) ? [...this.names.values()].find((value) => value.startsWith(`sha256:${hex}`)) : undefined);
-    return id === undefined ? undefined : { Id: id, RepoTags: this.tagsOf(id) };
+    return id === undefined ? undefined : { Id: id, ...this.namesOf(id) };
   }
 
-  tagsOf(id: string): string[] {
-    return [...this.names].filter(([, value]) => value === id).map(([name]) => familiarName(parseImageRef(name)!));
+  private namesOf(id: string): { RepoTags: string[]; RepoDigests: string[] } {
+    const names = [...this.names].filter(([, value]) => value === id).map(([name]) => familiarName(parseImageRef(name)!));
+    return { RepoTags: names.filter((name) => !name.includes("@")), RepoDigests: names.filter((name) => name.includes("@")) };
   }
 
-  list(): { Id: string; RepoTags: string[] }[] {
-    return [...new Set(this.names.values())].map((id) => ({ Id: id, RepoTags: this.tagsOf(id) }));
+  list(): { Id: string; RepoTags: string[]; RepoDigests: string[] }[] {
+    return [...new Set(this.names.values())].map((id) => ({ Id: id, ...this.namesOf(id) }));
   }
 
   docker(): SessionImagesOptions["docker"] {

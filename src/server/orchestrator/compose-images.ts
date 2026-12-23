@@ -66,7 +66,8 @@ export async function isolateSessionImages(
   for (const { name, svc, started } of unbuilt) {
     if (svc.build !== undefined || svc.image === undefined) continue;
     const ref = imageRef(name, svc.image, ctx);
-    if (await isOwnImage(ref)) {
+    // `always` asks for the registry's image, unless this start builds the name.
+    if (svc.pull_policy === "always" ? builtBy.has(canonicalName(ref)) : await isOwnImage(ref)) {
       svc.image = ctx.images.privateName(ctx.sessionId, ref);
       svc.pull_policy = "never";
       continue;
@@ -92,7 +93,7 @@ export async function isolateSessionImages(
 
     let usesStored = false;
     /** What the build takes `ref` from instead of the store's public name. */
-    const source = async (ref: ImageRef): Promise<string | undefined> => {
+    const source = async (ref: ImageRef, on?: string): Promise<string | undefined> => {
       if (ctx.images.isPrivateRef(ref)) throw privateRefError(name, ref);
       // A service that builds under the name of its own base image starts from the public one.
       if (!own.has(canonicalName(ref))) {
@@ -103,7 +104,7 @@ export async function isolateSessionImages(
           return `docker-image://${ctx.images.privateName(ctx.sessionId, ref)}`;
         }
       }
-      uses.push({ ref, whenAbsent: false });
+      uses.push({ ref, ...(on ? { platform: on } : {}), whenAbsent: false });
       return undefined;
     };
 
@@ -118,10 +119,10 @@ export async function isolateSessionImages(
       build.pull = true;
     } else {
       const { bases, stages, incomplete, syntax } = dockerfileImages(dockerfile, buildArgs(build.args), platform);
-      for (const ref of bases) {
+      for (const { ref, platform: on } of bases) {
         const key = buildContextName(ref);
         if (named.has(key)) continue;
-        const from = await source(ref);
+        const from = await source(ref, on);
         if (from === undefined) continue;
         // The builder would take the context for the stage of that name, and skip its instructions.
         if (stages.has(key)) {
@@ -194,12 +195,15 @@ async function dockerfileText(build: Mapping, readFile: (file: string) => Promis
   const dockerfile = typeof build.dockerfile === "string" ? build.dockerfile : "Dockerfile";
   // `config` makes a local context absolute; anything else is fetched by the builder.
   if (!path.posix.isAbsolute(context)) return undefined;
-  try {
-    return (await readFile(path.posix.resolve(context, dockerfile))).toString("utf-8");
-  } catch {
-    // The build reports what is wrong with the file.
-    return undefined;
+  // The builder falls back to the second name.
+  for (const name of path.posix.basename(dockerfile) === "Dockerfile" ? [dockerfile, dockerfile.replace(/Dockerfile$/, "dockerfile")] : [dockerfile]) {
+    try {
+      return (await readFile(path.posix.resolve(context, name))).toString("utf-8");
+    } catch {
+      // The build reports what is wrong with the file.
+    }
   }
+  return undefined;
 }
 
 function buildArgs(args: unknown): Record<string, string> {

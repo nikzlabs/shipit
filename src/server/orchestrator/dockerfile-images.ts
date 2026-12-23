@@ -1,13 +1,13 @@
 import { parseImageRef, type ImageRef } from "./image-refs.js";
 
 export interface DockerfileImages {
-  /** What the stages, `COPY --from` and `RUN --mount=from` take from an image. */
-  bases: ImageRef[];
+  /** What the stages, `COPY --from` and `RUN --mount=from` take from an image; `platform` when one is asked for. */
+  bases: { ref: ImageRef; platform?: string }[];
   /** The `# syntax=` image, which reads the Dockerfile. */
   syntax?: ImageRef;
   /** In lower case, as the builder compares them. */
   stages: ReadonlySet<string>;
-  /** Whether `bases` misses one whose name ShipIt could not work out, such as one with `${NAME#prefix}`. */
+  /** Whether `bases` misses one, such as one named with `${NAME#prefix}`, which is not read here. */
   incomplete: boolean;
 }
 
@@ -22,20 +22,21 @@ const HEREDOC = /<<(-?)(["']?)([A-Za-z_][A-Za-z0-9_]*)\2/g;
 export function dockerfileImages(
   text: string,
   buildArgs: Readonly<Record<string, string>> = {},
-  platform = HOST_PLATFORM,
+  platform?: string,
 ): DockerfileImages {
   const lines = (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text).split(/\r?\n/);
   const { directives, rest } = readDirectives(lines);
-  const args = platformArgs(platform);
+  const args = platformArgs(platform ?? HOST_PLATFORM);
   const stages = new Set<string>();
-  const bases = new Map<string, ImageRef>();
+  const bases = new Map<string, DockerfileImages["bases"][number]>();
   let stageCount = 0;
   let incomplete = false;
 
-  const add = (raw: string | undefined): void => {
+  const add = (raw: string | undefined, on = platform): void => {
     if (!raw || raw.toLowerCase() === "scratch" || stages.has(raw.toLowerCase())) return;
     const ref = parseImageRef(raw);
-    if (ref) bases.set(raw, ref);
+    if (ref) bases.set(`${raw} ${on ?? ""}`, { ref, ...(on ? { platform: on } : {}) });
+    else incomplete = true;
   };
 
   for (const instruction of instructions(rest, directives.escape === "`" ? "`" : "\\")) {
@@ -47,27 +48,28 @@ export function dockerfileImages(
         for (const word of body.match(/[A-Za-z_]\w*(?:=(?:"[^"]*"|'[^']*'|\S*))?/g) ?? []) {
           const eq = word.indexOf("=");
           const name = eq === -1 ? word : word.slice(0, eq);
-          const fallback = eq === -1 ? undefined : expand(word.slice(eq + 1).replace(/^(["'])(.*)\1$/, "$2"), args);
+          const fallback = eq === -1 ? undefined : expand(unquote(word.slice(eq + 1)), args);
           const value = buildArgs[name] ?? fallback;
           if (value !== undefined) args.set(name, value);
         }
         break;
       case "FROM": {
         const words = body.split(/\s+/).filter((word) => word && !word.startsWith("--"));
-        const base = expand(words[0]?.replace(/^(["'])(.*)\1$/, "$2") ?? "", args);
+        const base = expand(unquote(words[0] ?? ""), args);
         if (base === undefined) incomplete = true;
-        add(base);
+        const asked = flags.find(([, name]) => name === "platform")?.[2];
+        add(base, asked ? expand(unquote(asked), args) : platform);
         if (words[1]?.toUpperCase() === "AS" && words[2]) stages.add(words[2].toLowerCase());
         stages.add(String(stageCount));
         stageCount++;
         break;
       }
       case "COPY":
-        for (const [, name, value] of flags) if (name === "from") add(value);
+        for (const [, name, value] of flags) if (name === "from") add(unquote(value));
         break;
       case "RUN":
         for (const [, name, value] of flags) {
-          if (name === "mount") add(value.split(",").find((part) => part.startsWith("from="))?.slice("from=".length));
+          if (name === "mount") add(unquote(value).split(",").find((part) => part.startsWith("from="))?.slice("from=".length));
         }
         break;
       default:
@@ -123,18 +125,22 @@ function* instructions(lines: readonly string[], escape: string): Generator<stri
   if (current.trim()) yield current.trim();
 }
 
-/** Undefined when the value needs an argument with no known value, or an expansion not read here. */
+function unquote(value: string): string {
+  return value.replace(/^(["'])(.*)\1$/, "$2");
+}
+
+/** As the builder does, an argument without a value is empty. Undefined for an expansion not read here. */
 function expand(value: string, args: ReadonlyMap<string, string>): string | undefined {
-  let unknown = false;
+  let unread = false;
   const out = value.replace(/\$(?:\{([^}]*)\}|([A-Za-z_]\w*))/g, (_match, braced?: string, bare?: string) => {
     const [, name = bare ?? "", op, word = ""] = /^([A-Za-z_]\w*)(?:(:?[-+])([\s\S]*))?$/.exec(braced ?? "") ?? [];
+    if (!name) unread = true;
     const current = args.get(name);
     if (op === ":-") return current ? current : word;
     if (op === "-") return current ?? word;
     if (op === ":+") return current ? word : "";
     if (op === "+") return current === undefined ? "" : word;
-    if (current === undefined) unknown = true;
     return current ?? "";
   });
-  return unknown || out.includes("$") ? undefined : out;
+  return unread || out.includes("$") ? undefined : out;
 }

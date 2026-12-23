@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { dockerfileImages } from "./dockerfile-images.js";
 import { familiarName } from "./image-refs.js";
 
-const bases = (text: string, args?: Record<string, string>): string[] => dockerfileImages(text, args).bases.map(familiarName);
+const bases = (text: string, args?: Record<string, string>): string[] => dockerfileImages(text, args).bases.map(({ ref }) => familiarName(ref));
 
 describe("dockerfileImages", () => {
   it("finds each image that a stage, a copy and a mount take from", () => {
@@ -26,11 +26,24 @@ describe("dockerfileImages", () => {
   it("leaves out a name it cannot work out, and says so", () => {
     expect(dockerfileImages("FROM --platform=$BUILDPLATFORM node").incomplete).toBe(false);
     expect(dockerfileImages(`FROM \${A#x}`).incomplete).toBe(true);
-    expect(bases(`FROM \${A#x}\nFROM $NOPE\nFROM node`)).toEqual(["node:latest"]);
+    expect(bases(`FROM \${A#x}\nFROM node`)).toEqual(["node:latest"]);
+    expect(dockerfileImages("FROM [::1]:5000/x").incomplete).toBe(true);
+  });
+
+  it("takes an argument without a value as empty, as the builder does", () => {
+    expect(bases(`ARG PREFIX\nFROM \${PREFIX}alpine:3`)).toEqual(["alpine:3"]);
+    expect(dockerfileImages("FROM $NOPE").incomplete).toBe(false);
+  });
+
+  it("reads quoted names, and the platform a stage asks for", () => {
+    expect(bases("FROM 'a'\nCOPY --from=\"b:1\" / /")).toEqual(["a:latest", "b:1"]);
+    const { bases: found } = dockerfileImages("FROM --platform=linux/arm64 a\nFROM b\nCOPY --from=c / /", {}, "linux/s390x");
+    expect(found.map((base) => base.platform)).toEqual(["linux/arm64", "linux/s390x", "linux/s390x"]);
+    expect(dockerfileImages("FROM a").bases[0].platform).toBeUndefined();
   });
 
   it("fills in the platform", () => {
-    const found = (platform: string) => dockerfileImages("FROM app-$TARGETOS-$TARGETARCH$TARGETVARIANT", {}, platform).bases.map(familiarName);
+    const found = (platform: string) => dockerfileImages("FROM app-$TARGETOS-$TARGETARCH$TARGETVARIANT", {}, platform).bases.map(({ ref }) => familiarName(ref));
     expect(found("linux/amd64")).toEqual(["app-linux-amd64:latest"]);
     expect(found("linux/arm/v7")).toEqual(["app-linux-armv7:latest"]);
   });
@@ -69,7 +82,7 @@ describe("dockerfileImages", () => {
 
   it("reads the escape and syntax directives", () => {
     const { bases: found, syntax } = dockerfileImages("# syntax=docker/dockerfile:1\n# escape=`\nFROM node `\n AS a\nFROM a");
-    expect(found.map(familiarName)).toEqual(["node:latest"]);
+    expect(found.map(({ ref }) => familiarName(ref))).toEqual(["node:latest"]);
     expect(familiarName(syntax!)).toBe("docker/dockerfile:1");
     expect(dockerfileImages("FROM a\n# syntax=late").syntax).toBeUndefined();
   });

@@ -58,11 +58,14 @@ function repositoryOf(name: string): string {
   return ref ? `${ref.domain}/${ref.path}` : name;
 }
 
-function visibleDigests(ctx: RequestContext, digests: readonly string[] | null | undefined, names: readonly string[]): string[] {
+function visibleDigests(ctx: RequestContext, id: string, digests: readonly string[] | null | undefined, names: readonly string[]): string[] {
+  const { images, session: { sessionId } } = ctx;
   const repositories = new Set(names.map(repositoryOf));
-  return (digests ?? [])
-    .map((digest) => ctx.images.sessionNameOf(ctx.session.sessionId, digest) ?? digest)
-    .filter((digest) => repositories.has(repositoryOf(digest)));
+  return (digests ?? []).flatMap((digest) => {
+    const own = images.sessionNameOf(sessionId, digest);
+    if (own !== undefined) return own ? [own] : [];
+    return repositories.has(repositoryOf(digest)) || images.mayUse(sessionId, { id, tags: [], digests: [digest] }) ? [digest] : [];
+  });
 }
 
 async function listImages(ctx: RequestContext, version: string, query: URLSearchParams): Promise<void> {
@@ -85,7 +88,7 @@ async function listImages(ctx: RequestContext, version: string, query: URLSearch
   const result = await forwardToDocker(ctx.socketPath, "GET", `${version}/images/json?${forward.toString()}`, {});
   if (result.statusCode !== 200) { ctx.res.writeHead(result.statusCode, result.headers); ctx.res.end(result.body); return; }
   const usable = (JSON.parse(result.body.toString()) as (ImageNames & { Id: string })[])
-    .filter((image) => images.mayUse(sessionId, { id: image.Id, tags: image.RepoTags ?? [] }))
+    .filter((image) => images.mayUse(sessionId, { id: image.Id, tags: image.RepoTags ?? [], digests: image.RepoDigests ?? [] }))
     .map((image) => ({ image, tags: visibleTags(ctx, image.Id, image.RepoTags) }));
   // The session's own image stands in front of the public one of the same name.
   const own = new Set(usable.flatMap(({ tags }) => tags.own));
@@ -94,7 +97,7 @@ async function listImages(ctx: RequestContext, version: string, query: URLSearch
     if (names.length === 0 && tags.public.length > 0) return [];
     const matching = patterns.length === 0 ? names : names.filter((name) => patterns.some((matches) => matches(name)));
     if (patterns.length > 0 && matching.length === 0) return [];
-    return [{ ...image, RepoTags: matching, RepoDigests: visibleDigests(ctx, image.RepoDigests, matching) }];
+    return [{ ...image, RepoTags: matching, RepoDigests: visibleDigests(ctx, image.Id, image.RepoDigests, matching) }];
   });
   respond(ctx.res, 200, listed);
 }
@@ -138,7 +141,7 @@ async function readImage(
   const image = JSON.parse(result.body.toString()) as ImageNames & { Id: string };
   const tags = visibleTags(ctx, image.Id, image.RepoTags);
   const names = [...tags.own, ...tags.public];
-  respond(ctx.res, 200, { ...image, RepoTags: names, RepoDigests: visibleDigests(ctx, image.RepoDigests, names) });
+  respond(ctx.res, 200, { ...image, RepoTags: names, RepoDigests: visibleDigests(ctx, image.Id, image.RepoDigests, names) });
 }
 
 /** `docker save`. The files that name the images get the names the session uses. */
@@ -311,7 +314,7 @@ export async function handleBuild(ctx: RequestContext): Promise<void> {
   const refuse = async (dockerfile: string): Promise<string | undefined> => {
     let args: Record<string, string> = {};
     try { args = JSON.parse(query.get("buildargs") || "{}") as Record<string, string>; } catch { /* Docker reports it. */ }
-    for (const ref of dockerfileImages(dockerfile, args ?? {}).bases) {
+    for (const ref of dockerfileImages(dockerfile, args ?? {}).bases.map((base) => base.ref)) {
       if (own.has(canonicalName(ref)) || !await images.hasPrivate(sessionId, ref)) continue;
       return `this session built "${familiarName(ref)}" itself, and a \`docker build\` here can start only from an image in a registry. `
         + "Put both builds in one Dockerfile with two stages: name the first one with `AS`, and start the second one `FROM` it";
@@ -415,19 +418,29 @@ class BuildContextScan {
   private stop!: () => void;
   private stopped = false;
   private failure: Error | undefined;
+  /** `dockerfile`, which Docker reads when there is no `Dockerfile`; undefined once there is one. */
+  private fallback: { text?: string } | undefined;
 
-  constructor(dockerfile: string | null, onDockerfile: (text: string) => Promise<void>) {
-    // Docker falls back to the second name.
-    const wanted = dockerfile ? [entryPath(dockerfile)] : ["Dockerfile", "dockerfile"];
+  constructor(dockerfile: string | null, private readonly onDockerfile: (text: string) => Promise<void>) {
+    const wanted = entryPath(dockerfile || "Dockerfile");
+    if (wanted === "Dockerfile") this.fallback = {};
     this.finished = new Promise((resolve) => { this.stop = () => { this.stopped = true; resolve(); }; });
     this.unpack.on("entry", (header, stream, next) => {
-      const read = wanted.includes(entryPath(header.name)) && (header.size ?? 0) <= MAX_NAMED_FILE_BYTES;
+      const name = entryPath(header.name);
+      const found = name === wanted;
+      const read = (found || (this.fallback !== undefined && name === "dockerfile")) && (header.size ?? 0) <= MAX_NAMED_FILE_BYTES;
       const chunks: Buffer[] = [];
       stream.on("data", (chunk: Buffer) => { if (read) chunks.push(chunk); });
       stream.on("end", () => {
         void (async () => {
           try {
-            if (read) await onDockerfile(Buffer.concat(chunks).toString("utf-8"));
+            const text = Buffer.concat(chunks).toString("utf-8");
+            if (found) {
+              this.fallback = undefined;
+              if (read) await onDockerfile(text);
+            } else if (read) {
+              this.fallback = { text };
+            }
             next();
           } catch (err) {
             this.failure = err instanceof Error ? err : new Error(String(err));
@@ -461,6 +474,7 @@ class BuildContextScan {
       await this.finished;
     }
     if (this.failure) throw this.failure;
+    if (this.fallback?.text !== undefined) await this.onDockerfile(this.fallback.text);
   }
 
   private open(first: Buffer): Writable | undefined {

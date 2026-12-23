@@ -47,6 +47,21 @@ describe("isolateSessionImages", () => {
     expect(uses.find((use) => use.ref.path === "library/redis")).toMatchObject({ whenAbsent: false });
   });
 
+  it("lets pull_policy: always ask for the registry's image over an earlier build", async () => {
+    store.set(own("tool:1"), "x");
+    const services: Services = { tool: { image: "tool:1", pull_policy: "always" } };
+    expect(names(await isolate(services))).toEqual(["tool:1"]);
+    expect(services.tool).toEqual({ image: "docker.io/library/tool:1", pull_policy: "always" });
+  });
+
+  it("reads the lower-case Dockerfile that the builder falls back to", async () => {
+    store.set(own("base:dev"), "x");
+    files["/w/dockerfile"] = "FROM base:dev";
+    const services: Services = { app: { build: { context: "/w", dockerfile: "Dockerfile" } } };
+    await isolate(services);
+    expect(services.app.build.additional_contexts).toEqual({ "base:dev": `docker-image://${own("base:dev")}` });
+  });
+
   it("finds an image an earlier start or the agent built", async () => {
     store.set(own("tool:1"), "x");
     const services: Services = { tool: { image: "tool:1" } };
@@ -89,11 +104,11 @@ describe("isolateSessionImages", () => {
     const services: Services = {
       app: { build: { context: "https://github.com/a/b.git" } },
       inline: { build: { context: "/w", dockerfile_inline: "FROM scratch" } },
-      unknown: { build: { context: "/w", dockerfile_inline: "FROM $NOPE" } },
+      unknown: { build: { context: "/w", dockerfile_inline: `FROM \${A#x}` } },
       arm: { platform: "linux/arm64", build: { context: "/w", dockerfile_inline: "FROM app-$TARGETARCH\nCOPY --from=hand:1 / /" } },
     };
     expect(names(await isolate(services))).toEqual(["app-arm64:latest"]);
-    await expect(isolate({ app: { build: { context: "/w", dockerfile_inline: "FROM $NOPE\nCOPY --from=hand:1 / /" } } }))
+    await expect(isolate({ app: { build: { context: "/w", dockerfile_inline: `FROM \${A#x}\nCOPY --from=hand:1 / /` } } }))
       .rejects.toThrow(/a base image whose name ShipIt cannot work out/);
     expect(Object.fromEntries(Object.entries(services).map(([name, svc]) => [name, svc.build.pull]))).toEqual({
       app: true, inline: undefined, unknown: true, arm: undefined,

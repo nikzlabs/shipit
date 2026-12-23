@@ -114,6 +114,10 @@ describe("SessionImages", () => {
       expect(await images.resolve("a", "node:24")).toBeUndefined();
     });
 
+    it("fails when the image is not there after its download", async () => {
+      await expect(images.ensurePublic(ref("node:24"), () => Promise.resolve(), { whenAbsent: true })).rejects.toThrow(/has no image/);
+    });
+
     it("leaves a digest alone: it names its content", async () => {
       store.set(`node@sha256:${"a".repeat(64)}`, "x");
       await images.ensurePublic(ref(`node@sha256:${"a".repeat(64)}`), pull, { whenAbsent: true });

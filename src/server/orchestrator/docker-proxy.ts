@@ -223,7 +223,8 @@ function buildRoutes(getDocker: () => Docker): Route[] {
       return labels?.[PARENT_SESSION_LABEL] === ctx.session.sessionId;
     });
 
-    respond(ctx.res, 200, JSON.parse(ctx.images.withSessionNames(ctx.session.sessionId, JSON.stringify(filtered))));
+    ctx.res.writeHead(200, { "content-type": "application/json" });
+    ctx.res.end(ctx.images.withSessionNames(ctx.session.sessionId, JSON.stringify(filtered)));
   });
 
   // Hold API trust refresh across starts. Creates have no IP; removals leave safe stale denials.

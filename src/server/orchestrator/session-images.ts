@@ -13,7 +13,9 @@ const PULLED_FILENAME = ".pulled-images.json";
 
 export interface StoredImage {
   id: string;
-  tags: string[];
+  tags: readonly string[];
+  /** Names by digest, which a pull by digest leaves as the only ones. */
+  digests?: readonly string[];
 }
 
 export type PullImage = (ref: string, platform: string | undefined) => Promise<void>;
@@ -96,7 +98,7 @@ export class SessionImages {
   async inspect(ref: string): Promise<StoredImage | undefined> {
     try {
       const info = await this.docker.getImage(ref).inspect();
-      return { id: info.Id, tags: info.RepoTags ?? [] };
+      return { id: info.Id, tags: info.RepoTags ?? [], digests: info.RepoDigests ?? [] };
     } catch (err) {
       // 400: a name that is too long with the private prefix, so nothing is stored under it.
       if ([400, 404].includes((err as { statusCode?: number }).statusCode ?? 0)) return undefined;
@@ -115,10 +117,11 @@ export class SessionImages {
 
   /** What a session may do with a stored image: use its own, or a public one from a registry. */
   mayUse(sessionId: string, image: StoredImage): boolean {
-    return image.tags.some((tag) => {
-      if (this.sessionNameOf(sessionId, tag) !== undefined) return true;
-      const ref = parseImageRef(tag);
-      return ref !== undefined && !this.isPrivateRef(ref) && this.isTrusted(ref, image.id);
+    return [...image.tags, ...image.digests ?? []].some((name) => {
+      if (this.sessionNameOf(sessionId, name) !== undefined) return true;
+      const ref = parseImageRef(name);
+      // By record for a digest too: Docker can give a local build one.
+      return ref !== undefined && !this.isPrivateRef(ref) && this.pulledImages()[canonicalName(ref)] === image.id;
     });
   }
 
@@ -165,10 +168,10 @@ export class SessionImages {
 
   /** Call only after a pull of `ref` succeeded. */
   async recordPulled(ref: ImageRef): Promise<void> {
-    if (ref.digest !== undefined) return;
     const name = canonicalName(ref);
     const image = await this.inspect(name);
-    if (!image || this.pulledImages()[name] === image.id) return;
+    if (!image) throw new Error(`Docker has no image ${name} after its download`);
+    if (this.pulledImages()[name] === image.id) return;
     const next = { ...this.pulledImages(), [name]: image.id };
     const file = path.join(this.dir, PULLED_FILENAME);
     const tmp = `${file}.${process.pid}.tmp`;
