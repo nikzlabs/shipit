@@ -270,11 +270,12 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
-      # As an install builds it: Compose labels the image, and every container made from it.
+      # With the labels that an install's `docker compose build` gives the image, and so every container
+      # made from it. This runner's Compose 2.38 gives none; later versions do.
       - name: Build the sidecar image
         run: |
-          docker compose -f deployment/vps/docker-compose.yml build egress-sidecar
-          docker tag shipit-egress-sidecar:prod shipit-egress-sidecar:ci
+          docker build -f docker/Dockerfile.egress-sidecar -t shipit-egress-sidecar:ci \
+            --label com.docker.compose.project=shipit --label com.docker.compose.service=egress-sidecar docker/
       - name: Verify the image's default entrypoint and user
         run: |
           set -euo pipefail

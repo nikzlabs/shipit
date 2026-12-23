@@ -59,11 +59,12 @@ checks and before `build` and `up`.
   are refused. A service that builds under the name of its
   own base image starts from the public one, so a second build does not stack on the first.
 - When the start needs an image that this session has not built, and a service outside the
-  start builds it, `ServiceManager.resolveWithBuilders` adds that service for the build only
-  (`findBuilders`), and what that one builds on in turn. It keeps only `image`, `build` and
-  `platform`, and is in no file that `up` reads. The names in the project file select it.
-  One with a variable in its name, or with `extends`, is resolved first, which costs one more
-  `config` run per start; when that fails, the start goes on without it. A start of plugin
+  start builds it, `ServiceManager.addBuilders` adds that service for the build only
+  (`findBuilders`), and what that one builds on in turn. Each is resolved by a `config` run of
+  its own, of which only `image`, `build`, `platform` and the build's secrets are kept, and it
+  is in no file that `up` reads. The names in the project file select it. One with a variable in
+  its name, or with `extends`, is resolved to see what it builds; when that fails, the start
+  goes on without it. A start of plugin
   services alone does not read the project file, so it builds nothing for them.
 - `dockerfile-images.ts` reads the image names out of the Dockerfile. It selects what to
   look up and is not a boundary. When a name cannot be worked out, or the build context is

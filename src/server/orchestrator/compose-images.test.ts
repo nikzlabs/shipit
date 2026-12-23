@@ -133,6 +133,15 @@ describe("isolateSessionImages", () => {
     await expect(build("FROM base AS other\nRUN x")).resolves.toEqual([]);
   });
 
+  it("takes nothing for a stage that the build does not run", async () => {
+    const services: Services = {
+      dev: { image: "dev:1", build: { ...from("FROM alpine AS dev", "FROM rel:1 AS release"), target: "dev" } },
+      rel: { image: "rel:1", build: from("FROM dev:1") },
+    };
+    expect([...(await findBuilders(services, new Set(["dev"]), context())).buildOnly]).toEqual([]);
+    expect(names(await isolate(services))).toEqual(["alpine:latest"]);
+  });
+
   it("refuses services that build on each other's images", async () => {
     await expect(isolate({
       c: { build: from("FROM a:1") },
@@ -186,13 +195,19 @@ describe("isolateSessionImages", () => {
   it.each([
     [true, { image: "base:1", build: "." }],
     [true, { build: { tags: ["x", "docker.io/library/base:1"] } }],
+    [true, { build: "." }, "docker.io/library/shipit-s1-svc:latest"],
     [false, { image: "base:1" }],
     [false, { image: "other:1", build: "." }],
     [false, null],
     [undefined, { image: "$NAME:1", build: "." }],
+    [undefined, { image: "library/ba$X", build: { tags: ["other:1"] } }, "docker.io/library/base:latest"],
+    [false, { image: "other/$NAME:1", build: "." }],
+    [false, { image: "base:1.$X", build: "." }],
+    [undefined, { image: "base:1", extends: "template" }],
+    [false, { image: "other:1", extends: "template" }],
     [undefined, { extends: "template" }],
-  ])("tells from the project file whether a service builds an image: %s", (expected, svc) => {
-    expect(buildsOneOf(svc, new Set(["docker.io/library/base:1"]))).toBe(expected);
+  ])("tells from the project file whether a service builds an image: %s, %j", (expected, svc, image = "docker.io/library/base:1") => {
+    expect(buildsOneOf("svc", svc, new Set([image]), "shipit-s1")).toBe(expected);
   });
 
   it("maps a cache source like any other image", async () => {

@@ -16,10 +16,10 @@ export class FileWatcher extends EventEmitter {
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingChanges = new Set<string>();
   private debounceMs: number;
-  private pendingSince: number | null = null;
+  private deadlineTimer: ReturnType<typeof setTimeout> | null = null;
   private watchedDir: string | null = null;
 
-  constructor(debounceMs = 300, private readonly maxWaitMs = MAX_WAIT_MS) {
+  constructor(debounceMs = 300) {
     super();
     this.debounceMs = debounceMs;
   }
@@ -58,11 +58,7 @@ export class FileWatcher extends EventEmitter {
   }
 
   stop(): void {
-    if (this.debounceTimer) {
-      clearTimeout(this.debounceTimer);
-      this.debounceTimer = null;
-    }
-    this.pendingSince = null;
+    this.clearTimers();
     this.pendingChanges.clear();
     void this.watcher?.close();
     this.watcher = null;
@@ -89,18 +85,24 @@ export class FileWatcher extends EventEmitter {
 
   private scheduleBroadcast(): void {
     if (this.debounceTimer) clearTimeout(this.debounceTimer);
-    const now = Date.now();
-    this.pendingSince ??= now;
-    // A program that never stops writing must not hold back the changes of everyone else.
-    const delay = Math.max(0, Math.min(this.debounceMs, this.pendingSince + this.maxWaitMs - now));
-    this.debounceTimer = setTimeout(() => {
-      this.debounceTimer = null;
-      this.pendingSince = null;
-      const changes = [...this.pendingChanges];
-      this.pendingChanges.clear();
-      if (changes.length > 0) {
-        this.emit("changes", changes);
-      }
-    }, delay);
+    this.debounceTimer = setTimeout(() => this.report(), this.debounceMs);
+    // Its own timer, which no later change moves: a program that never stops writing must not hold
+    // back the changes of everyone else.
+    this.deadlineTimer ??= setTimeout(() => this.report(), MAX_WAIT_MS);
+  }
+
+  private report(): void {
+    this.clearTimers();
+    const changes = [...this.pendingChanges];
+    this.pendingChanges.clear();
+    if (changes.length > 0) {
+      this.emit("changes", changes);
+    }
+  }
+
+  private clearTimers(): void {
+    for (const timer of [this.debounceTimer, this.deadlineTimer]) if (timer) clearTimeout(timer);
+    this.debounceTimer = null;
+    this.deadlineTimer = null;
   }
 }

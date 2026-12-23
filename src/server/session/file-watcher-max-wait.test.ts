@@ -14,7 +14,7 @@ beforeEach(() => {
   vi.useFakeTimers({ now: 0 });
   source = Object.assign(new EventEmitter(), { close: () => Promise.resolve() });
   chokidar.watch.mockReturnValue(source);
-  watcher = new FileWatcher(300, 3_000);
+  watcher = new FileWatcher();
   reports = [];
   watcher.on("changes", (paths: string[]) => reports.push({ at: Date.now(), paths }));
   watcher.start("/w");

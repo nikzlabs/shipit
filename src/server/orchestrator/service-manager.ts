@@ -1734,11 +1734,17 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
       const opts = this.parseOptions();
       const stubs = pluginStubModel(admitted);
       const readFile = this.workspaceReader();
-      const { model, services, projectServices, projectFile, buildOnly } = await this.resolveWithBuilders(projectNames, readFile, {
+      const resolveOpts: ProjectResolveOptions = {
+        projectFile: this.composeConfig.file,
         parse: opts,
         pluginNames,
         ...(admitted.length > 0 ? { stdin: serializeComposeModel(stubs) } : {}),
-      });
+      };
+      const resolved = await this.resolveProject(projectNames, resolveOpts);
+      const { model, services, projectServices, projectFile } = resolved;
+      const closure = startClosure(names, allDefinitions(services, admitted.map(toComposeService)));
+      const startedPlugins = Object.fromEntries(admitted.filter((svc) => closure.has(svc.name)).map((svc) => [svc.name, svc.definition]));
+      const buildOnly = await this.addBuilders(resolved, startedPlugins, readFile, resolveOpts);
       const check = this.checked(() => validateResolvedModel(model, {
         ...opts,
         project: composeProjectName(this.sessionId),
@@ -1782,17 +1788,21 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
       );
       const buildModel = serializeComposeModel(composeBuildModel(rewrite.model, rewrite.projectFiles, stubs));
       // No `up`, stop or later start may take these for services of this start.
-      for (const name of buildOnly) {
+      for (const name of buildOnly.services) {
         Reflect.deleteProperty(services, name);
         Reflect.deleteProperty(rewritten, name);
       }
       for (const { build } of Object.values(rewritten)) {
         const contexts = isMapping(build) && isMapping(build.additional_contexts) ? build.additional_contexts : {};
         for (const [key, value] of Object.entries(contexts)) {
-          if ([...buildOnly].some((name) => value === `service:${name}`)) Reflect.deleteProperty(contexts, key);
+          if ([...buildOnly.services].some((name) => value === `service:${name}`)) Reflect.deleteProperty(contexts, key);
         }
       }
-      await this.copyProjectFiles(rewrite);
+      for (const name of buildOnly.secrets) Reflect.deleteProperty(rewrite.model.secrets as object, name);
+      await this.copyProjectFiles({
+        ...rewrite,
+        projectFiles: rewrite.projectFiles.filter(({ kind, name }) => kind !== "secrets" || !buildOnly.secrets.has(name)),
+      });
       const namespaces = takeServiceNamespaces(this.startedDefinitions(
         names, rewritten, plugins, check.trustedOpsProxies,
       ), Object.values(rawServices(projectFile)));
@@ -1824,9 +1834,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
         model: { snapshotFile: files.snapshotFile, overrideFile: files.overrideFile },
         namespaces,
         writeOverride: (holders) =>
-          this.writeStartOverride(
-            files.overrideFile, [...overrideServices, ...plugins], rewrite.builtServices.filter((name) => !buildOnly.has(name)), holders,
-          ),
+          this.writeStartOverride(files.overrideFile, [...overrideServices, ...plugins], rewrite.builtServices, holders),
         ...(rewrite.builtServices.length > 0
           ? { build: { model: buildModel, services: rewrite.builtServices } }
           : {}),
@@ -1845,7 +1853,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     let resolved: { stdout: string; projectFile: Buffer };
     try {
       resolved = await this.confined.config({
-        projectFile: this.composeConfig.file,
+        projectFile: opts.projectFile,
         services: names,
         ...(opts.stdin !== undefined ? { stdin: opts.stdin } : {}),
       });
@@ -1870,49 +1878,65 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
   }
 
   /**
-   * `resolveProject`, with each service whose image this start needs and this session has not built
-   * yet. Those are in `buildOnly`, and keep only what a build reads.
+   * Adds to `resolved` each service whose image this start needs and this session has not built yet,
+   * with only what a build reads, and returns what it added. Each is resolved on its own, so nothing
+   * else of it, or of what it depends on, gets into the start.
    */
-  private async resolveWithBuilders(
-    names: string[],
+  private async addBuilders(
+    { model, services, projectFile }: ResolvedProject,
+    pluginServices: Readonly<Record<string, Record<string, unknown>>>,
     readFile: SessionImageContext["readFile"],
     opts: ProjectResolveOptions,
-  ): Promise<ResolvedProject & { buildOnly: ReadonlySet<string> }> {
-    let resolved = await this.resolveProject(names, opts);
+  ): Promise<{ services: ReadonlySet<string>; secrets: ReadonlySet<string> }> {
     const images = this.sessionImages;
-    if (!images) return { ...resolved, buildOnly: new Set() };
-    const started = new Set(Object.keys(resolved.services));
-    const added: string[] = [];
-    const looked = new Set<string>();
+    if (!images) return { services: new Set(), secrets: new Set() };
+    const context = this.imageContext(images, readFile);
+    const started = { ...pluginServices, ...services };
+    const builders = new Map<string, BuildDefinition>();
+    const candidates = new Map(Object.entries(rawServices(projectFile)).filter(([name]) => !(name in started)));
     for (;;) {
-      const { services } = resolved;
-      const found = await findBuilders(services, started, this.imageContext(images, readFile));
-      const candidates = Object.entries(rawServices(resolved.projectFile)).filter(([name]) => !(name in services) && !looked.has(name));
-      const builders = candidates.filter(([name, svc]) => found.services.has(name) || buildsOneOf(svc, found.images) === true);
+      const definitions = Object.fromEntries([...builders].map(([name, builder]) => [name, builder.service]));
+      const found = await findBuilders({ ...started, ...definitions }, new Set(Object.keys(started)), context);
+      const builds = (name: string, svc: unknown): boolean | undefined =>
+        found.services.has(name) || buildsOneOf(name, svc, found.images, context.project);
+      const names = [...candidates.keys()];
+      const certain = names.find((name) => builds(name, candidates.get(name)) === true);
       // Only the resolved definition tells what an interpolated name or `extends` builds.
-      const possible = found.images.size === 0 ? [] : candidates.filter(([, svc]) => buildsOneOf(svc, found.images) === undefined);
-      const more = (builders.length > 0 ? builders : possible).map(([name]) => name);
-      if (more.length === 0) {
-        for (const [name, svc] of Object.entries(services)) {
-          if (started.has(name)) continue;
-          if (found.buildOnly.has(name)) {
-            services[name] = Object.fromEntries(["image", "build", "platform"].filter((key) => key in svc).map((key) => [key, svc[key]]));
-          } else Reflect.deleteProperty(services, name);
-        }
-        if (added.length > 0) dropUnusedFiles(resolved.model, services);
-        return { ...resolved, buildOnly: found.buildOnly };
+      const next = certain ?? names.find((name) => builds(name, candidates.get(name)) === undefined);
+      if (next === undefined) {
+        const declared = isMapping(model.secrets) ? model.secrets : {};
+        const secrets = Object.assign({}, ...[...found.buildOnly].map((name) => builders.get(name)!.secrets)) as Record<string, unknown>;
+        for (const name of found.buildOnly) services[name] = builders.get(name)!.service;
+        if (Object.keys(secrets).length > 0) model.secrets = { ...secrets, ...declared };
+        return { services: found.buildOnly, secrets: new Set(Object.keys(secrets).filter((name) => !(name in declared))) };
       }
-      for (const name of more) looked.add(name);
+      candidates.delete(next);
       try {
-        resolved = await this.resolveProject([...names, ...added, ...more], opts);
-        added.push(...more);
+        builders.set(next, await this.resolveBuild(next, opts));
       } catch (err) {
-        if (builders.length > 0) throw err;
+        if (certain !== undefined) throw this.recordComposeFailure(projectFileError(err));
         // A service that may have nothing to do with this start must not fail it.
-        console.warn(`[compose:${this.sessionId}] could not resolve ${more.join(", ")} to look for a base image:`, (err as Error).message);
-        this.parseProjectCompose(resolved.projectFile, opts.parse);
+        console.warn(`[compose:${this.sessionId}] could not resolve ${next} to look for a base image:`, (err as Error).message);
       }
     }
+  }
+
+  private async resolveBuild(name: string, opts: ProjectResolveOptions): Promise<BuildDefinition> {
+    const { stdout, projectFile } = await this.confined.config({
+      projectFile: opts.projectFile,
+      services: [name],
+      ...(opts.stdin !== undefined ? { stdin: opts.stdin } : {}),
+    });
+    parseComposeContent(projectFile, opts.parse);
+    const model = parseResolvedModel(stdout);
+    const svc = (model.services as Record<string, unknown>)[name];
+    if (!isMapping(svc)) throw new ComposeValidationError(`Service \`${name}\`: Compose returned no definition.`, "malformed");
+    const grants = isMapping(svc.build) && Array.isArray(svc.build.secrets) ? svc.build.secrets as unknown[] : [];
+    const used = new Set(grants.map((grant) => (isMapping(grant) ? grant.source : grant)));
+    return {
+      service: Object.fromEntries(["image", "build", "platform"].filter((key) => key in svc).map((key) => [key, svc[key]])),
+      secrets: Object.fromEntries(Object.entries(isMapping(model.secrets) ? model.secrets : {}).filter(([key]) => used.has(key))),
+    };
   }
 
   private imageContext(images: SessionImages, readFile: SessionImageContext["readFile"]): SessionImageContext {
@@ -2699,10 +2723,18 @@ function hasLiveAddress(svc: ManagedService): svc is ManagedService & { containe
 }
 
 interface ProjectResolveOptions {
+  /** One file for the whole start: an edit of `shipit.yaml` can name another meanwhile. */
+  projectFile: string;
   parse: ComposeParseOptions;
   pluginNames: ReadonlySet<string>;
   /** The plugin services' stubs, as a second model file. */
   stdin?: string;
+}
+
+interface BuildDefinition {
+  service: Record<string, unknown>;
+  /** The declarations of the secrets that its build reads. */
+  secrets: Record<string, unknown>;
 }
 
 interface ResolvedProject {
@@ -2769,18 +2801,6 @@ function projectFileError(err: unknown): unknown {
 }
 
 /** The services as the project file has them, once `parseComposeContent` accepted it. */
-/** The secrets and configs that only a service left out of the start uses; ShipIt would copy their files. */
-function dropUnusedFiles(model: Record<string, unknown>, services: Record<string, Record<string, unknown>>): void {
-  for (const kind of ["secrets", "configs"] as const) {
-    const declared = model[kind];
-    if (!isMapping(declared)) continue;
-    const grants = Object.values(services).flatMap((svc) => [svc[kind], isMapping(svc.build) ? svc.build[kind] : undefined]);
-    const used = new Set(grants.flatMap((list) => (Array.isArray(list) ? list as unknown[] : []))
-      .map((grant) => (isMapping(grant) ? grant.source : grant)));
-    model[kind] = Object.fromEntries(Object.entries(declared).filter(([name]) => used.has(name)));
-  }
-}
-
 function rawServices(projectFile: Buffer): Record<string, unknown> {
   const doc: unknown = parseYaml(projectFile.toString("utf-8"), { merge: true });
   return isMapping(doc) && isMapping(doc.services) ? doc.services : {};

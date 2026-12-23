@@ -72,20 +72,31 @@ export async function findBuilders(
   return found;
 }
 
-/** Whether a service of the project file builds one of `images`; undefined when only its resolved definition tells. */
-export function buildsOneOf(svc: unknown, images: ReadonlySet<string>): boolean | undefined {
-  if (!isMapping(svc)) return false;
-  if (svc.extends !== undefined) return undefined;
-  if (svc.build === undefined) return false;
+/**
+ * Whether a service of the project file builds one of `images` (canonical names); undefined when it
+ * can, and only its resolved definition tells.
+ */
+export function buildsOneOf(name: string, svc: unknown, images: ReadonlySet<string>, project: string): boolean | undefined {
+  if (images.size === 0 || !isMapping(svc)) return false;
+  const inherits = svc.extends !== undefined;
+  if (svc.build === undefined && !inherits) return false;
+  if (svc.image === undefined && inherits) return undefined;
   const tags = isMapping(svc.build) ? svc.build.tags : undefined;
-  const names = [svc.image, ...(Array.isArray(tags) ? tags as unknown[] : [])].filter((name) => typeof name === "string");
-  if (names.some((name) => isOneOf(name, images))) return true;
-  return names.some((name) => name.includes("$")) || typeof tags === "string" ? undefined : false;
+  const names = [svc.image ?? defaultImage(project, name), ...(Array.isArray(tags) ? tags as unknown[] : [])].map(String);
+  if (names.some((image) => isOneOf(image, images))) return svc.build === undefined ? undefined : true;
+  return names.some((image) => image.includes("$") && canBeOneOf(image, images)) ? undefined : false;
 }
 
 function isOneOf(name: string, images: ReadonlySet<string>): boolean {
   const ref = parseImageRef(name);
   return ref !== undefined && images.has(canonicalName(ref));
+}
+
+/** Whether a value of the variables in `name` can make it one of `images`. */
+function canBeOneOf(name: string, images: ReadonlySet<string>): boolean {
+  const literal = name.split(/\$\{.*\}|\$\w+/).map((part) => part.replace(/[^\w/]/g, "\\$&"));
+  const pattern = new RegExp(`^(?:docker\\.io/(?:library/)?)?${literal.join(".*")}(?::latest)?$`);
+  return [...images].some((image) => pattern.test(image));
 }
 
 /** By canonical name; empty for a service without `build:`. */
@@ -147,7 +158,9 @@ async function readDockerfile(
 ): Promise<DockerfileImages[] | undefined> {
   const dockerfile = await dockerfileText(build, readFile);
   return dockerfile === undefined ? undefined
-    : platforms.map((platform) => dockerfileImages(dockerfile, buildArgs(build.args), platform));
+    : platforms.map((platform) => dockerfileImages(
+      dockerfile, buildArgs(build.args), platform, typeof build.target === "string" ? { target: build.target } : {},
+    ));
 }
 
 /**

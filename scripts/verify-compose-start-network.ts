@@ -4,7 +4,7 @@
  *
  *   SESSION_EGRESS_SIDECAR_IMAGE=shipit-egress-sidecar:ci npx tsx scripts/verify-compose-start-network.ts
  *
- * Build the image with `docker compose build`, as an install does: Compose labels it with its service.
+ * The image needs the labels that `docker compose build` gives it on an install.
  */
 import { execFile, execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -213,12 +213,8 @@ async function verify(policy: EgressPolicy): Promise<void> {
     // One that was already waiting for its answer when the freeze came can time out.
     check(failures.every(({ began, ended }) => began <= frozen[0] && ended >= frozen[0]), "and loses no lookup that it makes before or after");
 
-    await cli.removeOrphanContainers(new Set(names.filter((name) => name !== "steady")));
-    const ofSteady = await docker.listContainers({ all: true, filters: { label: [`shipit-parent-session=${sessionId}`] } });
-    check(
-      !ofSteady.some((entry) => [entry.Labels["shipit-service-name"], entry.Labels["shipit-egress-netns-holder"]].includes("steady")),
-      "a service that leaves the file goes with its holder",
-    );
+    const orphans = await cli.removeOrphanContainers(new Set(names.filter((name) => name !== "steady")));
+    check(orphans.length === 1 && orphans[0].includes("steady"), `a service that left the file is removed: ${orphans.join(", ")}`);
 
     await releaseNetnsHolders(docker, sessionId);
     execFileSync("docker", ["compose", "-p", project, "down", "--remove-orphans"], { stdio: "inherit", cwd: fs.mkdtempSync(path.join(dir, "empty-")) });

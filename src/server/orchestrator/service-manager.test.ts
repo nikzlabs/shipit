@@ -30,7 +30,7 @@ import { SESSION_WORKSPACE_SUBDIR, SESSION_STATE_SUBDIR } from "./session-state-
 import { serializeStackOp } from "./stack-op-queue.js";
 import type { PluginCredentialDeclaration } from "../shared/plugin-credentials.js";
 import { markPreviewReachable, forgetStackUp } from "./preview-timing.js";
-import { parse as parseYaml } from "yaml";
+import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { FakeConfinedCompose, recordedOverride, recordedSnapshot, testServiceManager } from "./compose-test-helpers.js";
 import { parseImageRef } from "./image-refs.js";
 import { FakeImageStore, testSessionImages } from "./image-test-helpers.js";
@@ -207,10 +207,10 @@ describe("ServiceManager", () => {
       "services:",
       "  app:", "    build: {context: ., dockerfile_inline: 'FROM mid:dev'}", "    x-shipit-preview: manual",
       "  mid:", "    image: mid$UNSET:dev", "    build: {context: ., dockerfile_inline: 'FROM base:dev'}",
-      "    depends_on: [db]", "    volumes: ['.:/src']", "    configs: [settings]", "    x-shipit-preview: manual",
+      "    depends_on: [db]", "    volumes: ['.:/src']", "    x-shipit-preview: manual",
       "  base:", "    image: base:dev", "    build: {context: ., dockerfile_inline: 'FROM alpine'}", "    x-shipit-preview: manual",
       "  db:", "    image: postgres:18", "    x-shipit-preview: manual",
-      "configs:", "  settings: {file: ./absent.conf}", "",
+      "",
     ].join("\n");
 
     it("builds the images of other services that a start needs, without starting them", async () => {
@@ -229,13 +229,11 @@ describe("ServiceManager", () => {
       expect(model.services.mid.build.additional_contexts).toEqual({ "base:dev": "service:base" });
       expect(fakeConfined.ups.map((up) => up.services)).toEqual([["app"]]);
       // Compose refuses a context of a service that the file does not hold.
-      expect(recordedSnapshot(dir, "app")).not.toMatch(/service:mid|absent\.conf/);
+      expect(recordedSnapshot(dir, "app")).not.toContain("service:mid");
       expect(() => recordedSnapshot(dir, "mid")).toThrow("no start recorded for mid");
       expect(mgr.getService("mid")?.status).toBe("stopped");
 
       for (const name of ["mid:dev", "base:dev"]) store.set(images.privateName("test-session", parseImageRef(name)!), "built");
-      // The fake lists every config of the file, also for a start without builders.
-      fs.writeFileSync(path.join(dir, "absent.conf"), "");
       await mgr.startService("app");
       expect(fakeConfined.builds[1].services).toEqual(["app"]);
       await mgr.stop();
@@ -254,21 +252,90 @@ describe("ServiceManager", () => {
       await mgr.stop();
     });
 
-    it("fails a start for a service it builds on, and not for one that may be unrelated", async () => {
+    it("resolves each service it builds from alone: one that is broken and may be unrelated changes nothing", async () => {
       const dir = setup();
-      writeCompose(dir, CHAIN);
-      fs.writeFileSync(path.join(dir, "absent.conf"), "");
-      const { mgr, events, fakeConfined } = imageManager(dir);
+      // The name of `unrelated` could be mid:dev; that of `other` cannot, and `again` comes after `base`.
+      writeCompose(dir, CHAIN.replace("services:\n", [
+        "services:",
+        "  unrelated:", "    image: $UNSET:dev", "    build: .", "    x-shipit-preview: manual",
+        "  other:", "    image: x$UNSET:1", "    build: .", "    x-shipit-preview: manual", "",
+      ].join("\n")).concat("  again:\n    image: base:dev\n    build: .\n    x-shipit-preview: manual\n"));
+      const { mgr, fakeConfined } = imageManager(dir);
       const config = fakeConfined.config.bind(fakeConfined);
-      let broken = "mid";
-      fakeConfined.config = (req) => (req.services.includes(broken) ? Promise.reject(new Error(`no env file for ${broken}`)) : config(req));
+      let broken = "unrelated";
+      const asked: string[] = [];
+      fakeConfined.config = (req) => {
+        asked.push(...req.services);
+        return req.services.includes(broken) ? Promise.reject(new Error(`no env file for ${broken}`)) : config(req);
+      };
       await mgr.start();
       await mgr.startService("app");
-      expect(events).toEqual(["build", "up"]);
-      expect(fakeConfined.builds[0].services).toEqual(["app"]);
+      expect([...fakeConfined.builds[0].services].sort()).toEqual(["app", "base", "mid"]);
+      expect(asked).toEqual(["app", "unrelated", "mid", "base"]);
       expect(mgr.projectComposeFailure).toBeNull();
+      // A service that surely builds what the start needs does fail it.
       broken = "base";
       await expect(mgr.startService("app")).rejects.toThrow("no env file for base");
+      await mgr.stop();
+    });
+
+    it("keeps the start as first resolved when the file changes before its builders are", async () => {
+      const dir = setup();
+      writeCompose(dir, CHAIN);
+      const { mgr, fakeConfined } = imageManager(dir);
+      const config = fakeConfined.config.bind(fakeConfined);
+      fakeConfined.config = async (req) => {
+        const resolved = await config(req);
+        expect(req.projectFile).toBe("docker-compose.yml");
+        mgr.updateComposeConfig({ file: "other.yml", dockerSocket: false });
+        writeCompose(dir, CHAIN.replace("'FROM mid:dev'}", "'FROM mid:dev'}\n    depends_on: [db]"));
+        return resolved;
+      };
+      await mgr.start();
+      await mgr.startService("app");
+      expect(Object.keys((parseYaml(recordedSnapshot(dir, "app")) as { services: object }).services)).toEqual(["app"]);
+      expect(recordedSnapshot(dir, "app")).not.toContain("depends_on");
+      await mgr.stop();
+    });
+
+    it("builds the image of a plugin's service that the project's depends on", async () => {
+      const dir = setup();
+      writeCompose(dir, COMPOSE.replace("image: postgres:18\n", "image: postgres:18\n    depends_on: [tool]\n"));
+      const { mgr, events, fakeConfined } = imageManager(dir);
+      mgr.setPluginServices([{
+        name: "tool", sourceName: "tool", alias: "tool", repo: "tools", plugin: "tool", preview: "manual",
+        definition: { image: "myapp:dev" }, credentials: [], externalVolumes: [], self: false,
+      }]);
+      await mgr.start();
+      await mgr.startService("db");
+      expect(fakeConfined.builds.map(({ services }) => services)).toEqual([["app"]]);
+      expect(events).toEqual(["pull docker.io/library/postgres:18", "build", "up"]);
+      await mgr.stop();
+    });
+
+    it("gives a build of another service the secret it reads", async () => {
+      const dir = setup();
+      writeCompose(dir, [
+        "services:",
+        "  app:", "    build: {context: ., dockerfile_inline: 'FROM base:dev'}", "    x-shipit-preview: manual",
+        "  base:", "    image: base:dev", "    build: {context: ., dockerfile_inline: 'FROM scratch', secrets: [token]}", "    x-shipit-preview: manual",
+        "secrets:", "  token: {file: ./token.txt}", "",
+      ].join("\n"));
+      fs.writeFileSync(path.join(dir, "token.txt"), "t");
+      const { mgr, fakeConfined } = imageManager(dir);
+      const config = fakeConfined.config.bind(fakeConfined);
+      // Compose prints only what the named services use; the fake prints every secret of the file.
+      fakeConfined.config = async (req) => {
+        const { stdout, projectFile } = await config(req);
+        const { secrets, ...model } = parseYaml(stdout) as Record<string, unknown>;
+        return { stdout: stringifyYaml({ ...model, ...(req.services.includes("base") ? { secrets } : {}) }), projectFile };
+      };
+      await mgr.start();
+      await mgr.startService("app");
+      expect(parseYaml(fakeConfined.builds[0].buildModel)).toMatchObject({
+        services: { base: { build: { secrets: ["token"] } } }, secrets: { token: { file: path.join(dir, "token.txt") } },
+      });
+      expect(recordedSnapshot(dir, "app")).not.toContain("token");
       await mgr.stop();
     });
 
