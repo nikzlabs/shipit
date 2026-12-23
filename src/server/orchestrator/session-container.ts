@@ -332,7 +332,6 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
   private composeServiceNames = new Map<string, string[]>();
   private containerOriginSessions = new Map<string, string>();
   private containerOriginRefresh?: Promise<void>;
-  private containerOriginRefreshStartedAt = 0;
   private containerOriginRefreshedAt = 0;
   private containerOriginRefreshBackoffUntil = 0;
   private containerOriginRefreshFailed = false;
@@ -1354,38 +1353,35 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
     return getSessionByContainerIp(this.containers, ip);
   }
 
-  async getSessionByAnyContainerIp(ip: string): Promise<{ sessionId: string } | undefined> {
+  /** `uncertain`: a session container held this address at the last listing, and Docker cannot say who holds it now. */
+  async getSessionByAnyContainerIp(ip: string): Promise<{ sessionId: string; uncertain?: true } | undefined> {
     const agent = this.getSessionByContainerIp(ip);
     if (agent) return { sessionId: agent.sessionId };
-    // Capture arrival before the loop starts its first snapshot.
     const arrivedAt = Date.now();
+    // Read before the loop starts a snapshot of its own.
+    const joinsOlderRefresh = this.containerOriginRefresh !== undefined;
     this.ensureOriginIndexLoop();
 
     // A fresh miss is trustworthy only outside session subnets and topology changes.
+    const known = this.containerOriginSessions.get(ip);
     if (arrivedAt - this.containerOriginRefreshedAt <= ORIGIN_INDEX_FRESH_MS) {
-      const known = this.containerOriginSessions.get(ip);
-      if (known) return { sessionId: known };
-      if (!this.isLikelySessionContainerIp(ip)) return undefined;
+      if (known && !this.containerOriginRefreshFailed) return { sessionId: known };
+      if (!known && !this.isLikelySessionContainerIp(ip)) return undefined;
     }
 
-    const joinedRefreshStartedAt = this.containerOriginRefresh
-      ? this.containerOriginRefreshStartedAt
-      : 0;
     const deadline = arrivedAt + ORIGIN_LOOKUP_DEADLINE_MS;
     let timedOut = !(await this.awaitOriginIndexRefresh(deadline));
-    // Snapshot after arrival, including same-millisecond ties, to see the requesting container.
-    if (!timedOut && joinedRefreshStartedAt > 0 && joinedRefreshStartedAt <= arrivedAt
-      && Date.now() >= this.containerOriginRefreshBackoffUntil) {
+    // Snapshot after arrival to see the requesting container.
+    if (!timedOut && joinsOlderRefresh && Date.now() >= this.containerOriginRefreshBackoffUntil) {
       timedOut = !(await this.awaitOriginIndexRefresh(deadline));
     }
-    const refreshed = this.containerOriginSessions.get(ip);
-    if (refreshed) return { sessionId: refreshed };
-    if (timedOut || this.containerOriginRefreshFailed) {
-      // The API guard uses known session ranges when this lookup fails.
-      void this.refreshSessionNetworkRanges();
-      throw new Error("container-origin index is unavailable");
-    }
-    return undefined;
+    const listed = this.containerOriginSessions.get(ip);
+    if (!timedOut && !this.containerOriginRefreshFailed) return listed ? { sessionId: listed } : undefined;
+    const last = listed ?? known;
+    if (last) return { sessionId: last, uncertain: true };
+    // The API guard uses known session ranges when this lookup fails.
+    void this.refreshSessionNetworkRanges();
+    throw new Error("container-origin index is unavailable");
   }
 
   // The request deadline does not cancel the shared refresh.
@@ -1406,7 +1402,6 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
     if (this._disposed) return;
     if (Date.now() < this.containerOriginRefreshBackoffUntil) return;
     if (!this.containerOriginRefresh) {
-      this.containerOriginRefreshStartedAt = Date.now();
       const generation = this.containerTopologyGeneration;
       const bracketedAtStart = this.containerTopologyMutations > 0;
       this.containerOriginRefresh = (async () => {

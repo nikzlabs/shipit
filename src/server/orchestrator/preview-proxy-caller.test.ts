@@ -129,6 +129,11 @@ async function status(shipit: ShipIt, upgrade: boolean): Promise<number> {
   return Number(client.received().split(" ")[1]);
 }
 
+const unconfirmed: CallerLookup = {
+  getSessionByContainerIp: () => undefined,
+  getSessionByAnyContainerIp: async () => ({ sessionId: SESSION, uncertain: true }),
+};
+
 const unavailable: CallerLookup = {
   getSessionByContainerIp: () => undefined,
   getSessionByAnyContainerIp: async () => { throw new Error("container-origin index is unavailable"); },
@@ -149,6 +154,7 @@ describe("who may open a preview, over HTTP and as a WebSocket", () => {
     ["the orchestrator's loopback, where the dev stack trusts it", "127.0.0.1", true, { trustOwnContainerLoopback: true }],
     ["the orchestrator's address on a session network", ORCHESTRATOR, false],
     ["a likely container while the lookup is down", OWN_SERVICE, false, { lookup: unavailable }],
+    ["an address last seen on the session's own service, not confirmed", OWN_SERVICE, false, { lookup: unconfirmed }],
     ["a browser while the lookup is down", BROWSER, true, { lookup: unavailable }],
     ["a caller whose address is already gone", undefined, false],
   ];

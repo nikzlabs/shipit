@@ -379,6 +379,9 @@ const PREVIEW_CONNECT_TIMEOUT_MS = 3_000;
 // client stops trying when a page's first handshakes fail.
 const PREVIEW_UPGRADE_ANSWER_TIMEOUT_MS = 10_000;
 
+// Time for the service to read what is still on its way, and to close its own side.
+const PREVIEW_UPGRADE_CLOSE_TIMEOUT_MS = 10_000;
+
 const PREVIEW_CONNECT_RETRY_STEP_MS = 250;
 
 const CONNECTING_PAGE_POLL_MS = 1_000;
@@ -479,11 +482,14 @@ interface UpgradeLimits {
   connectMs: number;
   /** From the request to the end of the handshake, refusal body included. */
   answerMs: number;
+  /** From the end of the browser's side of an open socket to the end of both. */
+  closeMs: number;
 }
 
 const UPGRADE_LIMITS: UpgradeLimits = {
   connectMs: PREVIEW_CONNECT_TIMEOUT_MS,
   answerMs: PREVIEW_UPGRADE_ANSWER_TIMEOUT_MS,
+  closeMs: PREVIEW_UPGRADE_CLOSE_TIMEOUT_MS,
 };
 
 function responseHead(res: http.IncomingMessage, skip?: ReadonlySet<string>): string {
@@ -567,6 +573,12 @@ function proxyWebSocket(
     socket.on("error", () => proxySocket.destroy());
     proxySocket.on("close", () => socket.destroy());
     socket.on("close", () => proxySocket.destroy());
+    // The pipe only half-closes the service's side, which a service can leave open for good.
+    socket.on("end", () => {
+      const closeTimer = setTimeout(() => socket.destroy(), limits.closeMs);
+      closeTimer.unref?.();
+      socket.on("close", () => clearTimeout(closeTimer));
+    });
   });
 
   proxyReq.on("response", (proxyRes) => {

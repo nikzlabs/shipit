@@ -57,6 +57,10 @@ function createManager(docker: unknown): SessionContainerManager {
   });
 }
 
+async function refreshIndex(manager: SessionContainerManager): Promise<void> {
+  await (manager as unknown as { refreshContainerOriginIndex(): Promise<void> }).refreshContainerOriginIndex();
+}
+
 describe("container-origin index", () => {
   let manager: SessionContainerManager;
 
@@ -191,6 +195,60 @@ describe("container-origin index", () => {
 
     expect(await manager.getSessionByAnyContainerIp("172.31.0.2")).toEqual({ sessionId: SESSION });
     expect(await manager.getSessionByAnyContainerIp("fd00:31::2")).toEqual({ sessionId: SESSION });
+  });
+
+  it.each(["fail", "hang"] as const)("marks a known address as uncertain when a refresh cannot confirm it (%s)", async (how) => {
+    const { docker, state } = createFakeDocker([entry("svc", SESSION, SERVICE_IP)]);
+    manager = createManager(docker);
+    expect(await manager.getSessionByAnyContainerIp(SERVICE_IP)).toEqual({ sessionId: SESSION });
+
+    // The address may now belong to a container of another session.
+    state[how] = true;
+    manager.noteContainerTopologyChanged();
+
+    expect(await manager.getSessionByAnyContainerIp(SERVICE_IP)).toEqual({ sessionId: SESSION, uncertain: true });
+  });
+
+  it("does not trust a cached address after a refresh has failed", async () => {
+    const { docker, state } = createFakeDocker([entry("svc", SESSION, SERVICE_IP)]);
+    manager = createManager(docker);
+    await manager.getSessionByAnyContainerIp(SERVICE_IP);
+
+    state.fail = true;
+    await refreshIndex(manager);
+
+    expect(await manager.getSessionByAnyContainerIp(SERVICE_IP)).toEqual({ sessionId: SESSION, uncertain: true });
+    expect(await manager.getSessionByAnyContainerIp(BROWSER_IP)).toBeUndefined();
+  });
+
+  it("asks Docker once for the first lookup", async () => {
+    const { docker, listContainers } = createFakeDocker([entry("svc", SESSION, SERVICE_IP)]);
+    manager = createManager(docker);
+
+    expect(await manager.getSessionByAnyContainerIp(SERVICE_IP)).toEqual({ sessionId: SESSION });
+
+    // One listing of child containers and one of agent containers.
+    expect(listContainers.mock.calls.length).toBe(2);
+  });
+
+  it("keeps an address uncertain when a listing already in progress omits it and the next one fails", async () => {
+    const { docker, state } = createFakeDocker([entry("svc", SESSION, SERVICE_IP)]);
+    manager = createManager(docker);
+    await manager.getSessionByAnyContainerIp(SERVICE_IP);
+    let finishListing!: () => void;
+    const listed = new Promise<void>((resolve) => { finishListing = resolve; });
+    docker.listContainers = vi.fn(async () => {
+      if (state.fail) throw new Error("dockerd unavailable");
+      await listed;
+      return [];
+    });
+    manager.noteContainerTopologyChanged();
+
+    const lookup = manager.getSessionByAnyContainerIp(SERVICE_IP);
+    state.fail = true;
+    finishListing();
+
+    expect(await lookup).toEqual({ sessionId: SESSION, uncertain: true });
   });
 
   it("does not re-ask a failing daemon on every request", async () => {
