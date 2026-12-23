@@ -48,6 +48,7 @@ import * as permissionHandlers from "./ws-handlers/permission-handlers.js";
 import * as issueWriteHandlers from "./ws-handlers/issue-write-handlers.js";
 import * as serviceHandlers from "./ws-handlers/service-handlers.js";
 import { registerApiRoutes } from "./api-routes.js";
+import { createPreviewCallerCheck } from "./api-container-guard.js";
 import { buildTurnMessages } from "./chat-card-persistence.js";
 import type { GitManager } from "../shared/git.js";
 import { readDockerMemoryStats } from "./docker-memory.js";
@@ -249,6 +250,12 @@ export async function registerRoutes(
     getRunnerRegistry: () => runnerRegistry,
   });
 
+  // planning#668: the own-container API denial is skipped only where ShipIt's own
+  // UI calls the API over the orchestrator's loopback — the single-container dev
+  // stack (SHIPIT_TRUST_OWN_LOOPBACK), local mode, and test mode.
+  const trustOwnContainerLoopback = deps.trustOwnContainerLoopback
+    ?? (isTestMode || runtimeMode === "local" || process.env.SHIPIT_TRUST_OWN_LOOPBACK === "1");
+
   await registerApiRoutes(app, {
     sessionManager,
     quotaContinuation: quotaContinuationManager,
@@ -305,12 +312,7 @@ export async function registerRoutes(
     scheduleNotesRequests,
     issueTriggers,
     containerManager: containerManager ?? undefined,
-    // planning#668: the own-container API denial is skipped only where ShipIt's own
-    // UI calls the API over the orchestrator's loopback — the single-container dev
-    // stack (SHIPIT_TRUST_OWN_LOOPBACK), local mode, and test mode.
-    trustOwnContainerLoopback:
-      deps.trustOwnContainerLoopback
-      ?? (isTestMode || runtimeMode === "local" || process.env.SHIPIT_TRUST_OWN_LOOPBACK === "1"),
+    trustOwnContainerLoopback,
     prStatusPoller,
     releaseStatusPoller,
     mergeWatchManager,
@@ -380,6 +382,7 @@ export async function registerRoutes(
   if (containerManager) {
     registerPreviewProxy(app, {
       containerManager, serviceManagers, runnerRegistry, broadcastLog,
+      upgradeRefusal: createPreviewCallerCheck({ containerManager, trustOwnContainerLoopback }),
       ...(previewRelay ? { webrtcRelay: previewRelay } : {}),
     });
     // Exempt preview hosts from the API origin guard only when this proxy exists.

@@ -254,14 +254,18 @@ be hostile.
   provider accounts, tracker connections — are additionally hard-denied for container
   origins. A prompt-injected agent therefore cannot `curl` the control plane to write
   secrets, add an MCP server, or mutate account settings. Browser callers (which never
-  arrive from a container's bridge IP) are unaffected. See `docs/201-container-api-trust-boundary/`,
+  arrive from a container's bridge IP) are unaffected. A caller whose address cannot be read is
+  refused: a container that sends a request and resets the connection leaves none. See `docs/201-container-api-trust-boundary/`,
   and `docs/251-worker-trust-boundary/` for the matching guard at the worker end of the
   same channel.
 - **Preview proxy guards routing.** Browser previews reach containers through a reverse
   proxy (`preview-proxy.ts`) that validates the session-ID/port from the request, resolves
   the target container IP from **server-side session state** (not user input), and rewrites
   the `Host` header to the container's local dev server — closing off DNS-rebinding and
-  SSRF-to-arbitrary-host vectors.
+  SSRF-to-arbitrary-host vectors. A session's own containers may open that session's previews;
+  another session's containers, untrusted container networks (plugins, the WebRTC relay) and the
+  orchestrator's own addresses may not. One check in `api-container-guard.ts` decides this for
+  HTTP requests and for WebSocket upgrades, which reach the proxy without the API guard's hook.
 - **Default-deny network egress containment (on by default).** Each agent container's
   outbound network is contained **by default on every instance**: a privileged sidecar runs
   in the container's own network namespace and applies a default-deny `iptables` policy with

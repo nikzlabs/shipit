@@ -28,6 +28,7 @@ async function startProxy(
       get: () => ({ containerIp: "127.0.0.1" }),
     } as unknown as SessionContainerManager,
     serviceManagers: new Map<string, ServiceManager>(),
+    upgradeRefusal: async () => undefined,
     ...(opts.connectRetryMs !== undefined ? { connectRetryMs: opts.connectRetryMs } : {}),
     ...(opts.webrtcRelay ? { webrtcRelay: opts.webrtcRelay } : {}),
   });
@@ -143,6 +144,7 @@ describe("preview proxy — connect retry", () => {
       containerManager: { get: () => ({ containerIp: "203.0.113.1" }) } as unknown as SessionContainerManager,
       serviceManagers: new Map<string, ServiceManager>(),
       connectRetryMs: 0,
+      upgradeRefusal: async () => undefined,
     });
     await app.listen({ port: 0, host: "127.0.0.1" });
     teardown.push(async () => { await app.close(); });
