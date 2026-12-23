@@ -296,6 +296,10 @@ describe("the image requests of a session with Docker access (docs/352-session-i
       answer = plainAnswer;
       expect((await ask("GET", `/images/${id}/json`)).json.RepoDigests).toEqual([`node@${digest}`]);
       expect((await ask("GET", "/images/json")).json[0]).toMatchObject({ Id: id, RepoTags: [] });
+      for (const [name, count] of [["node", 1], ["other", 0]] as const) {
+        const { json } = await ask("GET", `/images/json?filters=${encodeURIComponent(JSON.stringify({ reference: [name] }))}`);
+        expect(json).toHaveLength(count);
+      }
     });
 
     it("refuses to download every tag", async () => {

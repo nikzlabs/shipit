@@ -43,7 +43,7 @@ builds or imports is private.
 records the name with the image id (`.pulled-images.json`). A stored image without a
 matching record counts as absent, and is pulled again before use. That covers the images
 from before the update, and also a name that a service with the user's own Docker socket
-moved later. A name with a digest needs no record: it names its content.
+moved later.
 
 ## Compose
 
@@ -67,7 +67,8 @@ checks and before `build` and `up`.
   folders of `RUN --mount=type=cache`.
 - `ServiceManager.buildAndUp` first pulls the public images it needs
   (`ConfinedCompose.pull`, with the registry login that `up` gets), then builds, then
-  starts. An absent base image is left to the builder.
+  starts. An absent base image is left to the builder. `pull_policy: always` is done here
+  too, so that the record matches what starts.
 - Logs and errors show the project's names (`withSessionNames`).
 
 ## Docker access

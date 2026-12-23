@@ -12,6 +12,8 @@ export interface PublicImageUse {
   platform?: string;
   /** False where the builder, or Compose, downloads an absent one itself. */
   whenAbsent: boolean;
+  /** Even when ShipIt has it, for `pull_policy: always`. */
+  always?: boolean;
 }
 
 export interface SessionImageContext {
@@ -35,7 +37,7 @@ export async function isolateSessionImages(
 ): Promise<PublicImageUse[]> {
   const uses: PublicImageUse[] = [];
   const builtBy = new Map<string, string>();
-  const builds: { name: string; build: Mapping; own: Set<string>; platform?: string }[] = [];
+  const builds: { name: string; build: Mapping; own: Set<string>; platforms: (string | undefined)[] }[] = [];
 
   for (const [name, svc] of Object.entries(services)) {
     if (!isMapping(svc.build)) continue;
@@ -52,8 +54,9 @@ export async function isolateSessionImages(
     };
     svc.image = rename(svc.image ?? `${ctx.project}-${name}`.toLowerCase());
     if (Array.isArray(build.tags)) build.tags = build.tags.map(rename);
-    const platform: unknown = Array.isArray(build.platforms) ? build.platforms[0] : svc.platform;
-    builds.push({ name, build, own, ...(typeof platform === "string" ? { platform } : {}) });
+    const platforms = Array.isArray(build.platforms) && build.platforms.length > 0 ? build.platforms.map(String)
+      : [typeof svc.platform === "string" ? svc.platform : undefined];
+    builds.push({ name, build, own, platforms });
   }
 
   const isOwnImage = async (ref: ImageRef): Promise<boolean> =>
@@ -67,7 +70,8 @@ export async function isolateSessionImages(
     if (svc.build !== undefined || svc.image === undefined) continue;
     const ref = imageRef(name, svc.image, ctx);
     // `always` asks for the registry's image, unless this start builds the name.
-    if (svc.pull_policy === "always" ? builtBy.has(canonicalName(ref)) : await isOwnImage(ref)) {
+    const always = svc.pull_policy === "always";
+    if (always ? builtBy.has(canonicalName(ref)) : await isOwnImage(ref)) {
       svc.image = ctx.images.privateName(ctx.sessionId, ref);
       svc.pull_policy = "never";
       continue;
@@ -79,10 +83,13 @@ export async function isolateSessionImages(
       ref,
       ...(typeof svc.platform === "string" ? { platform: svc.platform } : {}),
       whenAbsent: svc.pull_policy !== "never",
+      ...(always ? { always } : {}),
     });
+    // ShipIt downloads it, and so knows the image that Compose starts.
+    if (always) svc.pull_policy = "never";
   }
 
-  for (const { name, build, own, platform } of builds) {
+  for (const { name, build, own, platforms } of builds) {
     // The builder joins it to the id of every cache folder a Dockerfile mounts.
     build.args = { ...buildArgs(build.args), BUILDKIT_CACHE_MOUNT_NS: ctx.images.token(ctx.sessionId) };
     const contexts = buildContexts(build.additional_contexts);
@@ -118,8 +125,10 @@ export async function isolateSessionImages(
       // ShipIt cannot see the base images, so the builder asks their registries.
       build.pull = true;
     } else {
-      const { bases, stages, incomplete, syntax } = dockerfileImages(dockerfile, buildArgs(build.args), platform);
-      for (const { ref, platform: on } of bases) {
+      const read = platforms.map((platform) => dockerfileImages(dockerfile, buildArgs(build.args), platform));
+      const [{ stages, syntax }] = read;
+      const incomplete = read.some((images) => images.incomplete);
+      for (const { ref, platform: on } of read.flatMap((images) => images.bases)) {
         const key = buildContextName(ref);
         if (named.has(key)) continue;
         const from = await source(ref, on);

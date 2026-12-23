@@ -50,8 +50,8 @@ describe("isolateSessionImages", () => {
   it("lets pull_policy: always ask for the registry's image over an earlier build", async () => {
     store.set(own("tool:1"), "x");
     const services: Services = { tool: { image: "tool:1", pull_policy: "always" } };
-    expect(names(await isolate(services))).toEqual(["tool:1"]);
-    expect(services.tool).toEqual({ image: "docker.io/library/tool:1", pull_policy: "always" });
+    expect(await isolate(services)).toMatchObject([{ ref: { path: "library/tool" }, always: true }]);
+    expect(services.tool).toEqual({ image: "docker.io/library/tool:1", pull_policy: "never" });
   });
 
   it("reads the lower-case Dockerfile that the builder falls back to", async () => {
@@ -60,6 +60,15 @@ describe("isolateSessionImages", () => {
     const services: Services = { app: { build: { context: "/w", dockerfile: "Dockerfile" } } };
     await isolate(services);
     expect(services.app.build.additional_contexts).toEqual({ "base:dev": `docker-image://${own("base:dev")}` });
+  });
+
+  it("looks at the base images of every platform of a build", async () => {
+    store.set(own("base-arm64:1"), "x");
+    const services: Services = {
+      app: { build: { context: "/w", dockerfile_inline: "FROM base-$TARGETARCH:1", platforms: ["linux/amd64", "linux/arm64"] } },
+    };
+    expect(await isolate(services)).toMatchObject([{ ref: { path: "library/base-amd64" }, platform: "linux/amd64" }]);
+    expect(Object.keys(services.app.build.additional_contexts)).toEqual(["base-arm64:1"]);
   });
 
   it("finds an image an earlier start or the agent built", async () => {

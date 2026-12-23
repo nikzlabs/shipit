@@ -110,9 +110,9 @@ export class SessionImages {
     return ref.digest === undefined && await this.inspect(this.privateName(sessionId, ref)) !== undefined;
   }
 
-  /** Whether ShipIt saw `ref` come from its registry as the image `id`. A digest names its content. */
+  /** Whether ShipIt saw `ref` come from its registry as the image `id`. */
   isTrusted(ref: ImageRef, id: string): boolean {
-    return ref.digest !== undefined || this.pulledImages()[canonicalName(ref)] === id;
+    return this.pulledImages()[canonicalName(ref)] === id;
   }
 
   /** What a session may do with a stored image: use its own, or a public one from a registry. */
@@ -120,8 +120,7 @@ export class SessionImages {
     return [...image.tags, ...image.digests ?? []].some((name) => {
       if (this.sessionNameOf(sessionId, name) !== undefined) return true;
       const ref = parseImageRef(name);
-      // By record for a digest too: Docker can give a local build one.
-      return ref !== undefined && !this.isPrivateRef(ref) && this.pulledImages()[canonicalName(ref)] === image.id;
+      return ref !== undefined && !this.isPrivateRef(ref) && this.isTrusted(ref, image.id);
     });
   }
 
@@ -148,12 +147,14 @@ export class SessionImages {
 
   /**
    * Makes `ref` hold what its registry serves. An image ShipIt did not see come from there is
-   * downloaded again; an absent one only when `whenAbsent` says so.
+   * downloaded again; an absent one only when `whenAbsent` says so, and with `always` every one.
    */
-  async ensurePublic(ref: ImageRef, pull: PullImage, opts: { platform?: string; whenAbsent: boolean }): Promise<void> {
+  async ensurePublic(
+    ref: ImageRef, pull: PullImage, opts: { platform?: string; whenAbsent: boolean; always?: boolean },
+  ): Promise<void> {
     const name = canonicalName(ref);
     const image = await this.inspect(name);
-    if (image ? this.isTrusted(ref, image.id) : !opts.whenAbsent) return;
+    if (!opts.always && (image ? this.isTrusted(ref, image.id) : !opts.whenAbsent)) return;
     const key = `${name} ${opts.platform ?? ""}`;
     let running = this.pulls.get(key);
     if (!running) {

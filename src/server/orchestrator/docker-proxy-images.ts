@@ -95,9 +95,12 @@ async function listImages(ctx: RequestContext, version: string, query: URLSearch
   const listed = usable.flatMap(({ image, tags }) => {
     const names = [...tags.own, ...tags.public.filter((name) => !own.has(name))];
     if (names.length === 0 && tags.public.length > 0) return [];
-    const matching = patterns.length === 0 ? names : names.filter((name) => patterns.some((matches) => matches(name)));
-    if (patterns.length > 0 && matching.length === 0) return [];
-    return [{ ...image, RepoTags: matching, RepoDigests: visibleDigests(ctx, image.Id, image.RepoDigests, matching) }];
+    const isAsked = (name: string): boolean => patterns.length === 0 || patterns.some((matches) => matches(name));
+    const matching = names.filter(isAsked);
+    const digests = visibleDigests(ctx, image.Id, image.RepoDigests, names)
+      .filter((digest) => isAsked(digest) || isAsked(digest.slice(0, digest.indexOf("@"))) || matching.some((name) => repositoryOf(name) === repositoryOf(digest)));
+    if (patterns.length > 0 && matching.length === 0 && digests.length === 0) return [];
+    return [{ ...image, RepoTags: matching, RepoDigests: digests }];
   });
   respond(ctx.res, 200, listed);
 }

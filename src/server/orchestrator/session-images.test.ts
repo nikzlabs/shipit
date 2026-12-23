@@ -118,10 +118,16 @@ describe("SessionImages", () => {
       await expect(images.ensurePublic(ref("node:24"), () => Promise.resolve(), { whenAbsent: true })).rejects.toThrow(/has no image/);
     });
 
-    it("leaves a digest alone: it names its content", async () => {
-      store.set(`node@sha256:${"a".repeat(64)}`, "x");
-      await images.ensurePublic(ref(`node@sha256:${"a".repeat(64)}`), pull, { whenAbsent: true });
-      expect(pull).not.toHaveBeenCalled();
+    it("downloads an image named by digest once too", async () => {
+      const name = `node@sha256:${"a".repeat(64)}`;
+      store.set(name, "registry");
+      for (let i = 0; i < 2; i++) await images.ensurePublic(ref(name), pull, { whenAbsent: true });
+      expect(pull).toHaveBeenCalledTimes(1);
+    });
+
+    it("asks the registry each time when told to", async () => {
+      for (let i = 0; i < 2; i++) await images.ensurePublic(ref("node:24"), pull, { whenAbsent: true, always: true });
+      expect(pull).toHaveBeenCalledTimes(2);
     });
   });
 

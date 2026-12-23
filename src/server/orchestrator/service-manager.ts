@@ -1865,7 +1865,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     await Promise.all(uses.map((use) => images.ensurePublic(
       use.ref,
       (ref, platform) => this.confined.pull({ ref, ...(platform ? { platform } : {}), onOutput }),
-      { ...(use.platform ? { platform: use.platform } : {}), whenAbsent: use.whenAbsent },
+      { ...(use.platform ? { platform: use.platform } : {}), whenAbsent: use.whenAbsent, ...(use.always ? { always: true } : {}) },
     )));
   }
 
