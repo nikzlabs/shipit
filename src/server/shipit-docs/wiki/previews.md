@@ -176,7 +176,7 @@ Whether it reaches the user depends on how they open ShipIt:
 
 It also needs a machine that can run ShipIt's firewall (rootless Docker cannot).
 Tested so far: LiveKit with Chrome on the machine that runs ShipIt, and LiveKit
-video from another device over Tailscale. The Cloudflare and SSH rows, sending
+video on another device of the installation's tailnet. The Cloudflare and SSH rows, sending
 camera or microphone, Safari, and a Mac or Windows host follow from the design;
 say so when the user asks.
 
