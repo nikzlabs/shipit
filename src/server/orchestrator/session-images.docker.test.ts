@@ -238,6 +238,8 @@ describe.skipIf(!HELPER)("session images on a real Docker daemon", () => {
       expect(await output(inA, "web:dev", "cat", "/who")).toBe("a");
       expect(await output(inB, "web:dev", "cat", "/who")).toBe("b");
 
+      console.log("foreground run:", await inA("run", "--rm", "--network", "none", "web:dev", "cat", "/who").catch((err: Error) => err.message));
+
       const id = await inA("build", "-q", "--build-arg", "x=1", ".");
       expect(await output(inA, id, "cat", "/who")).toBe("a");
       const foreign = await inA("image", "inspect", "web:dev", "--format", "{{.Id}}");

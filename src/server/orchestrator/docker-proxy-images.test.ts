@@ -129,6 +129,25 @@ describe("the image requests of a session with Docker access (docs/352-session-i
       expect(seen).toEqual([]);
     });
 
+    it("answers a wait request at once, which docker run needs before it starts the container", async () => {
+      daemon.removeAllListeners("request");
+      daemon.on("request", (req, res) => {
+        req.resume();
+        if (req.url!.endsWith("/c1/json")) { res.end(JSON.stringify({ Config: { Labels: { "shipit-parent-session": "a" } } })); return; }
+        res.writeHead(200);
+        res.flushHeaders();
+      });
+      const status = await new Promise<number>((resolve, reject) => {
+        const req = http.request(
+          { host: "127.0.0.1", port: (proxy.address() as AddressInfo).port, method: "POST", path: "/v1.47/containers/c1/wait?condition=next-exit" },
+          (res) => { resolve(res.statusCode!); req.destroy(); },
+        );
+        req.on("error", reject);
+        req.end();
+      });
+      expect(status).toBe(200);
+    });
+
     it("refuses another spelling of the field, which Docker would read instead", async () => {
       const res = await ask("POST", "/containers/create", { Image: "web:1", image: FakeImageStore.id("b's web") });
       expect(res.status).toBe(403);

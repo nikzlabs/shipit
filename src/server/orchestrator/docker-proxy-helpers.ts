@@ -177,6 +177,8 @@ export function pipeToDocker(
     const headers = { ...dockerRes.headers };
     if (transformResponse) delete headers["content-length"];
     res.writeHead(dockerRes.statusCode ?? 500, headers);
+    // `docker run` starts the container only once its wait request is answered, which ends with the container.
+    res.flushHeaders();
     dockerRes.on("error", () => {
       res.destroy();
     });
