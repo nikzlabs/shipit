@@ -51,13 +51,12 @@ describe("attach and exec through the Docker proxy", () => {
           const peer = new Peer(socket);
           peer.received = text;
           streams.push(peer);
-          const { headers, body } = split(text);
+          const { headers } = split(text);
           const wait = (): void => {
             if (split(peer.received).body.length < Number(/content-length: (\d+)/i.exec(headers)?.[1] ?? 0)) socket.once("data", wait);
             else socket.write(answer);
           };
-          if (body.length === 0) setImmediate(wait);
-          else wait();
+          wait();
           return;
         }
         const json = JSON.stringify(
@@ -131,6 +130,23 @@ describe("attach and exec through the Docker proxy", () => {
     expect(headers).toMatch(/content-type: application\/json/i);
     client.socket.write("input");
     await vi.waitFor(() => expect(split(streams[0].received).body).toBe(`${execBody}input`));
+  });
+
+  it("loses none of the input when the body came apart from the headers", async () => {
+    const client = connect(request("/exec/my-exec/start", execHeaders));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    client.socket.write(execBody);
+    await vi.waitFor(() => expect(client.received).toBe(UPGRADED));
+    const input = "x".repeat(1024 * 1024);
+    client.socket.end(input);
+    await vi.waitFor(() => expect(streams[0].ended).toBe(true));
+    expect(split(streams[0].received).body.length).toBe(execBody.length + input.length);
+  });
+
+  it("drops an attach that comes before the answer to an earlier request", async () => {
+    const client = connect(`GET /v1.47/containers/mine/json HTTP/1.1\r\nHost: docker\r\n\r\n${attach("mine")}`);
+    await vi.waitFor(() => expect(client.closed || client.ended).toBe(true));
+    expect(streams).toEqual([]);
   });
 
   it.each([

@@ -993,10 +993,9 @@ describe("Docker API proxy", () => {
         NetworkingConfig: { EndpointsConfig: { default: { Aliases: ["db"] } } },
       });
       expect(res.status).toBe(201);
-      expect(daemon.containers.get((res.body as any).Id)).toMatchObject({
-        hostConfig: { NetworkMode: "shipit-session-abc123" },
-        networkingConfig: { EndpointsConfig: { "shipit-session-abc123": { Aliases: ["db"] } } },
-      });
+      const container = daemon.containers.get((res.body as any).Id);
+      expect(container?.hostConfig?.NetworkMode).toBe("shipit-session-abc123");
+      expect(container?.networkingConfig).toEqual({ EndpointsConfig: { "shipit-session-abc123": { Aliases: ["db"] } } });
     });
 
     it.each(["none", "bridge", "shipit-session-abc123"])("rejects options for the default network next to NetworkMode %s", async (mode) => {

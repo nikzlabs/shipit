@@ -67,6 +67,23 @@ describe("registerShutdownHook", () => {
     expect(order).toContain("serviceManagers.stop:orphan");
   });
 
+  it("does not wait for a Docker connection that lasts as long as its container", async () => {
+    vi.useFakeTimers();
+    try {
+      const { app, run } = captureOnClose();
+      const { deps, order } = buildDeps();
+      deps.dockerProxyServer = { close: vi.fn() } as unknown as ShutdownDeps["dockerProxyServer"];
+
+      registerShutdownHook(app, deps);
+      const closed = run();
+      await vi.advanceTimersByTimeAsync(3_000);
+      await closed;
+      expect(order).toContain("databaseManager.close");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("leaves a stack alone while its session still has a live runner", async () => {
     const { app, run } = captureOnClose();
     const { deps, order } = buildDeps({ orphanedStacks: ["live"] });

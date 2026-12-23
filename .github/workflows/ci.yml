@@ -61,7 +61,7 @@ jobs:
           else
             echo "egress=false" >> "$GITHUB_OUTPUT"
           fi
-          if printf '%s\n' "$changed" | grep -qE '^(docker/Dockerfile\.(compose-helper|session-worker\.docker)|package-lock\.json|src/server/orchestrator/(session-images[a-z.]*|compose-(images|helper|generator)|dockerfile-images|image-refs|docker-proxy[a-z-]*|service-manager)\.ts|\.github/workflows/ci\.yml)$'; then
+          if printf '%s\n' "$changed" | grep -qE '^(docker/Dockerfile\.(compose-helper|egress-sidecar|session-worker\.docker)|docker/egress-sidecar/[a-z-]+\.sh|package-lock\.json|src/server/orchestrator/(session-images[a-z.]*|compose-(images|helper|generator)|dockerfile-images|image-refs|docker-proxy[a-z-]*|service-manager)\.ts|\.github/workflows/ci\.yml)$'; then
             echo "session-images=true" >> "$GITHUB_OUTPUT"
           else
             echo "session-images=false" >> "$GITHUB_OUTPUT"

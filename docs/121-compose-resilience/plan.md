@@ -305,8 +305,10 @@ dependency kept its install error while it ran (req 3).
 The gate now gives up a service at the `up` that starts it, named or as a
 dependency, once the install has failed. `startedPastGate` remembers it: a
 reconcile starts it with the others, and a service started *during* an install
-that then fails is not reported as never started. The next install clears the
-list, so it holds the service and restarts it as before.
+that then fails is not reported as never started. The next install holds
+and restarts the service as before; the list then keeps only a start still in
+flight, whose container can appear after the teardown. A pending automatic retry is
+dropped when the gate takes a service, so only an explicit start passes it.
 
 ## Known limitations of the D/F/H/I work
 

@@ -16,7 +16,7 @@ import {
   DOCKER_SOCKET,
   CONTAINER_NAME_RE,
 } from "./docker-proxy-helpers.js";
-import type { DockerProxyDeps, Route, RequestContext } from "./docker-proxy-helpers.js";
+import type { ConnectionUpgrade, DockerProxyDeps, Route, RequestContext } from "./docker-proxy-helpers.js";
 import {
   RESERVED_EGRESS_LABEL_PREFIX,
   containerBelongsToSession,
@@ -169,7 +169,7 @@ async function startContained(
 
 /** Attach and exec carry the container's streams, over an upgraded connection when the client asks. */
 async function streamToDocker(ctx: RequestContext): Promise<void> {
-  if (ctx.upgradeHead) await upgradeToDocker(ctx.socketPath, ctx.req, ctx.res, ctx.upgradeHead);
+  if (ctx.upgrade) await upgradeToDocker(ctx.socketPath, ctx.req, ctx.res, ctx.upgrade);
   else void pipeToDocker(ctx.socketPath, ctx.req, ctx.res);
 }
 
@@ -695,7 +695,7 @@ export function createDockerProxy(deps: DockerProxyDeps): http.Server {
   let docker: Docker | undefined;
   const routes = buildRoutes(() => (docker ??= createDockerClient({ socketPath })));
 
-  const handle = async (req: http.IncomingMessage, res: http.ServerResponse, upgradeHead?: Buffer): Promise<void> => {
+  const handle = async (req: http.IncomingMessage, res: http.ServerResponse, upgrade?: ConnectionUpgrade): Promise<void> => {
     try {
       const remoteIp = req.socket.remoteAddress;
       if (!remoteIp) {
@@ -734,7 +734,7 @@ export function createDockerProxy(deps: DockerProxyDeps): http.Server {
         images: deps.images,
         ...(deps.onTopologyChange ? { beginTopologyChange: deps.onTopologyChange } : {}),
         ...(deps.stackName ? { stackName: deps.stackName } : {}),
-        ...(upgradeHead ? { upgradeHead } : {}),
+        ...(upgrade ? { upgrade } : {}),
       };
 
       for (const route of routes) {
@@ -758,14 +758,19 @@ export function createDockerProxy(deps: DockerProxyDeps): http.Server {
     // Any other request that offers an upgrade is answered as the plain request it also is.
     shouldUpgradeCallback: (req) => ATTACH.test(req.url ?? "") || EXEC_START.test(req.url ?? ""),
   }, (req, res) => handle(req, res));
-  server.on("upgrade", (req, _socket, head) => {
-    const { socket } = req;
-    socket.on("error", () => { /* its close follows */ });
+  server.on("upgrade", (req, stream, head) => {
+    for (const end of new Set([stream, req.socket])) end.on("error", () => { /* its close follows */ });
     const res = new http.ServerResponse(req);
     res.shouldKeepAlive = false;
-    res.assignSocket(socket);
-    res.on("finish", () => { socket.end(); socket.resume(); });
-    void handle(req, res, head);
+    try {
+      res.assignSocket(req.socket);
+    } catch {
+      // The answer to an earlier request still has the connection; no Docker client sends two at once.
+      stream.destroy();
+      return;
+    }
+    res.on("finish", () => { stream.end(); stream.resume(); });
+    void handle(req, res, { stream, head });
   });
   return server;
 }

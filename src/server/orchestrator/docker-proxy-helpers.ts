@@ -1,7 +1,6 @@
 import { once } from "node:events";
 import http from "node:http";
-import type { Socket } from "node:net";
-import type { Transform } from "node:stream";
+import type { Duplex, Transform } from "node:stream";
 import { stackLabel } from "./stack-label.js";
 import type { SessionImages } from "./session-images.js";
 import type { SessionGpu } from "./session-gpu.js";
@@ -63,11 +62,16 @@ export interface RequestContext {
   /** Open only after reading and authorizing a start request, to limit caller-controlled holds. */
   beginTopologyChange?: () => () => void;
   stackName?: string;
-  /**
-   * Set when the client asks to turn the connection into the container's streams (attach, exec):
-   * what the HTTP parser read past the request's headers.
-   */
-  upgradeHead?: Buffer;
+  /** Set when the client asks to turn the connection into the container's streams (attach, exec). */
+  upgrade?: ConnectionUpgrade;
+}
+
+/** As Node's `upgrade` event gives them. */
+export interface ConnectionUpgrade {
+  /** The connection. While Node 26 still reads the request's body from it, a wrapper that holds back what follows. */
+  stream: Duplex;
+  /** What the HTTP parser read past the request. */
+  head: Buffer;
 }
 
 export function respond(res: http.ServerResponse, status: number, body: unknown): void {
@@ -218,22 +222,24 @@ export function pipeToDocker(
  * Exactly the body, so that nothing after it is taken for part of it. Node 24 leaves the body of an
  * upgrade request in front of the connection's data; Node 26 parses it.
  */
-async function readUpgradeBody(req: http.IncomingMessage, socket: Socket, head: Buffer): Promise<Buffer> {
+async function readUpgradeBody(req: http.IncomingMessage, { stream, head }: ConnectionUpgrade): Promise<Buffer> {
   if (req.headers["transfer-encoding"] !== undefined) throw new Error("An upgrade request needs a Content-Length");
   const length = Number(req.headers["content-length"] ?? 0);
   if (length > MAX_BODY_SIZE) throw new Error("Request body too large");
   const parts = [await readBody(req, MAX_BODY_SIZE)];
   let missing = length - parts[0].length;
-  if (head.length > 0) socket.unshift(head);
+  if (head.length > 0) stream.unshift(head);
   while (missing > 0) {
-    const part = socket.read(Math.min(missing, socket.readableLength || missing)) as Buffer | null;
+    const part = stream.read(Math.min(missing, stream.readableLength || missing)) as Buffer | null;
     if (part) {
       parts.push(part);
       missing -= part.length;
-    } else if (socket.readableEnded || socket.destroyed) {
+    } else if (stream.readableEnded || stream.destroyed) {
       throw new Error("The request ended before its body");
     } else {
-      await Promise.race(["readable", "end", "close"].map((event) => once(socket, event)));
+      const settled = new AbortController();
+      await Promise.race(["readable", "end", "close"].map((event) => once(stream, event, { signal: settled.signal })))
+        .finally(() => settled.abort());
     }
   }
   return Buffer.concat(parts);
@@ -248,12 +254,12 @@ export async function upgradeToDocker(
   socketPath: string,
   req: http.IncomingMessage,
   res: http.ServerResponse,
-  head: Buffer,
+  upgrade: ConnectionUpgrade,
 ): Promise<void> {
-  const { socket } = req;
+  const { stream } = upgrade;
   let body: Buffer;
   try {
-    body = await readUpgradeBody(req, socket, head);
+    body = await readUpgradeBody(req, upgrade);
   } catch (err) {
     badRequest(res, (err as Error).message);
     return;
@@ -271,29 +277,29 @@ export async function upgradeToDocker(
     },
   });
   const abandon = (): void => { dockerReq.destroy(); };
-  socket.on("close", abandon);
+  stream.on("close", abandon);
 
   dockerReq.on("upgrade", (dockerRes, dockerSocket, dockerHead) => {
-    socket.off("close", abandon);
+    stream.off("close", abandon);
     dockerSocket.on("error", () => { /* its close follows */ });
-    if (socket.destroyed) {
+    if (stream.destroyed) {
       dockerSocket.destroy();
       return;
     }
-    socket.on("close", () => dockerSocket.destroy());
+    stream.on("close", () => dockerSocket.destroy());
     // Reads on after the pipe is gone, or input that the command never took hides the client's close.
-    dockerSocket.on("close", () => { socket.end(); socket.resume(); });
-    socket.setKeepAlive(true, 30_000);
+    dockerSocket.on("close", () => { stream.end(); stream.resume(); });
+    req.socket.setKeepAlive(true, 30_000);
 
-    res.detachSocket(socket);
+    res.detachSocket(req.socket);
     const type = dockerRes.headers["content-type"];
-    socket.write(
+    stream.write(
       `HTTP/1.1 101 UPGRADED\r\n${type ? `Content-Type: ${type}\r\n` : ""}Connection: Upgrade\r\nUpgrade: tcp\r\n\r\n`,
     );
     if (dockerHead.length > 0) dockerSocket.unshift(dockerHead);
     // Each direction ends on its own: a command can print after its input has ended.
-    dockerSocket.pipe(socket);
-    socket.pipe(dockerSocket);
+    dockerSocket.pipe(stream);
+    stream.pipe(dockerSocket);
   });
   dockerReq.on("response", (dockerRes) => {
     res.writeHead(dockerRes.statusCode ?? 500, dockerRes.headers);
@@ -301,7 +307,7 @@ export async function upgradeToDocker(
     dockerRes.pipe(res);
   });
   dockerReq.on("error", (err) => {
-    if (!res.headersSent && !socket.destroyed) respond(res, 502, { message: `Docker daemon error: ${err.message}` });
+    if (!res.headersSent && !stream.destroyed) respond(res, 502, { message: `Docker daemon error: ${err.message}` });
   });
   dockerReq.end(body);
 }

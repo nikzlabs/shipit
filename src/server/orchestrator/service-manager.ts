@@ -754,8 +754,9 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
 
     if (!wasRunning && running) {
       this._installFailed = false;
-      this.startedPastGate.clear();
       this.holdGatedServicesForReinstall();
+      // A start still in flight can create its container after the teardown has looked for one.
+      this.startedPastGate = new Set([...this.gatedServices].filter((name) => this.upSettled.has(name)));
       return true;
     }
 
@@ -1133,7 +1134,9 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     for (const name of this.stoppedByUser) {
       if (!opts.reconcile || !this.services.has(name)) this.stoppedByUser.delete(name);
     }
-    if (!opts.reconcile) this.startedPastGate.clear();
+    for (const name of this.startedPastGate) {
+      if (!opts.reconcile || !this.services.has(name)) this.startedPastGate.delete(name);
+    }
     // Not left to the `up`: a reconcile can have nothing to start, or only plugin services.
     if (opts.reconcile) await this.removeOrphans(this.services.keys());
     const autoServices = [...this.services.values()].filter(s => s.preview === "auto");
@@ -2428,6 +2431,8 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     for (const svc of gated) {
       if (!this.stoppedByUser.has(svc.name)) this.updateServiceStatus(svc.name, "starting");
       this.postGateServices.delete(svc.name);
+      // The gate starts it; a retry from before would do so during the install.
+      this.retry.clearRetryState(svc.name);
       this.retry.clearPostGateState(svc.name);
       this.retry.cancelPostGateStableTimer(svc.name);
       // Reinstall can interrupt the stable-uptime reset, so grant a fresh OOM budget here.

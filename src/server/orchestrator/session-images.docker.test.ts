@@ -297,9 +297,10 @@ describe.skipIf(!HELPER)("session images on a real Docker daemon", () => {
       it.each([["the session's CLI", SESSION_CLI], ["the CLI of this machine", "docker"]])("work with %s", async (_which, bin) => {
         const inSession = (args: string[], input?: string): Promise<string> => cli(args, env, session.dir, bin, input);
         console.log(await inSession(["version", "--format", "CLI {{.Client.Version}}"]));
-        expect(await inSession(["run", "--rm", PUBLIC, "echo", "printed"])).toBe("printed");
+        // Several: the command can end at any point of the firewall's installation.
+        for (let round = 0; round < 5; round++) expect(await inSession(["run", "--rm", PUBLIC, "echo", "printed"])).toBe("printed");
         await expect(inSession(["run", "--rm", PUBLIC, "sh", "-c", "echo broken >&2; exit 3"]))
-          .rejects.toMatchObject({ message: expect.stringContaining("broken"), cause: { code: 3 } });
+          .rejects.toMatchObject({ cause: { code: 3, stderr: "broken\n" } });
         expect(await inSession(["run", "-i", "--rm", PUBLIC, "sh", "-c", "cat; sleep 1; echo after"], "typed\n")).toBe("typed\nafter");
 
         const id = await inSession(["run", "-d", PUBLIC, "sleep", "300"]);
@@ -313,12 +314,15 @@ describe.skipIf(!HELPER)("session images on a real Docker daemon", () => {
         await inSession(["rm", "-f", id]);
       });
 
-      it("give a terminal the size of the client's", async () => {
-        const inTerminal = (command: string): Promise<string> =>
-          cli(["-qec", `stty rows 41 cols 101; ${SESSION_CLI} ${command}`, "/dev/null"], env, session.dir, "script");
-        expect(await inTerminal(`run --rm -it ${PUBLIC} sh -c 'sleep 2; stty size'`)).toBe("41 101");
+      it("follow the size of the client's terminal", async () => {
+        const waitForSize = `sh -c 'for i in $(seq 100); do [ "$(stty size)" = "41 101" ] && echo followed && exit; sleep 0.1; done'`;
+        const inTerminal = (command: string): Promise<string> => cli(
+          ["-qec", `stty rows 24 cols 80; (sleep 3; stty -F /dev/tty rows 41 cols 101) & ${SESSION_CLI} ${command} ${waitForSize}`, "/dev/null"],
+          env, session.dir, "script",
+        );
+        expect(await inTerminal(`run --rm -it ${PUBLIC}`)).toContain("followed");
         const id = await cli(["run", "-d", PUBLIC, "sleep", "300"], env, session.dir, SESSION_CLI);
-        expect(await inTerminal(`exec -it ${id} sh -c 'sleep 2; stty size'`)).toBe("41 101");
+        expect(await inTerminal(`exec -it ${id}`)).toContain("followed");
       });
     });
 

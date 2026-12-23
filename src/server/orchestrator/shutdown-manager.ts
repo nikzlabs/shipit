@@ -8,6 +8,8 @@ import type { DatabaseManager } from "../shared/database.js";
 import type { AutoPushScheduler } from "./services/auto-push-scheduler.js";
 import { stopAllTokenWriteBackWatches } from "./session-token-publisher.js";
 
+const DOCKER_PROXY_CLOSE_MS = 3_000;
+
 export interface ShutdownDeps {
   startupTimer: ReturnType<typeof setTimeout>;
   authManagers: Map<LoginIntegrationId, AgentAuthManager>;
@@ -43,7 +45,10 @@ export function registerShutdownHook(
     // Pending push timers belong to the app, not the disposed runners.
     shutdownDeps.autoPushScheduler.cancelAll();
     if (shutdownDeps.dockerProxyServer) {
-      await new Promise<void>((resolve) => shutdownDeps.dockerProxyServer!.close(() => resolve()));
+      const proxy = shutdownDeps.dockerProxyServer;
+      const answered = new Promise<void>((resolve) => proxy.close(() => resolve()));
+      // A foreground `docker run`, a terminal or `docker logs -f` lasts as long as its container.
+      await Promise.race([answered, new Promise((resolve) => setTimeout(resolve, DOCKER_PROXY_CLOSE_MS))]);
     }
     if (shutdownDeps.containerManager) {
       await shutdownDeps.containerManager.dispose();
