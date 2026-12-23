@@ -85,7 +85,9 @@ healthy.
 **Req 2 does not hold for a service with several replicas.** They cannot share
 ports, so they cannot share a holder, and Compose has one definition for all of
 them. Such a service keeps the older start: ShipIt pauses each running container,
-contains its own namespace, and resumes it. That is also how a service from before
+contains its own namespace, and resumes it. One that ends before the pause has nothing to
+contain: ShipIt takes its outgoing network away, so that a later start has no route
+before its own pass, and does not fail the start of the others. That is also how a service from before
 an upgrade is refreshed, until its next start. A service that names its own
 `network_mode` gets no holder either; Compose refuses it in an isolated session,
 because the override adds the session network.

@@ -461,6 +461,76 @@ describe("containComposeServices", () => {
     expect(network.disconnect).toHaveBeenCalledWith({ Container: "service-1", Force: true });
   });
 
+  describe("a service that cannot be paused", () => {
+    const pass = (docker: Docker) => containComposeServices({
+      docker,
+      sessionId: "session-1",
+      sidecarImage: "egress:test",
+      config: { contained: false, extraHosts: [] },
+      serviceNames: ["web"],
+      dnsEnabled: false,
+      proxyEnabled: false,
+    });
+    const ended = { Running: false, Restarting: false, Paused: false };
+    const inspected = (state: object, networks: object = {}) => ({ State: state, NetworkSettings: { Networks: networks } }) as never;
+
+    const notRunning = () => Object.assign(new Error("container service-1 is not running"), { statusCode: 409 });
+
+    it("loses its route and fails nothing when it finished after the listing", async () => {
+      const { docker, container, network } = fakeDocker([]);
+      const running = { State: { Running: true, Paused: false, StartedAt: "2026-12-23T09:00:00Z" } };
+      container.inspect.mockResolvedValue(running);
+      await pass(docker);
+      expect(installFirewall).toHaveBeenCalledTimes(1);
+
+      // Restarted, and finished again before the next pass could pause it.
+      const again = { ...running.State, StartedAt: "2026-12-23T09:01:00Z" };
+      container.inspect
+        .mockResolvedValueOnce({ State: again })
+        .mockResolvedValueOnce(inspected({ ...again, ...ended }, { "shipit-egress-session-1": {} }))
+        .mockResolvedValueOnce(inspected({ ...again, ...ended }));
+      container.pause.mockRejectedValueOnce(notRunning());
+      await pass(docker);
+
+      expect(network.disconnect).toHaveBeenCalledWith({ Container: "service-1", Force: true });
+      expect(installFirewall).toHaveBeenCalledTimes(1);
+
+      await pass(docker);
+      expect(installFirewall).toHaveBeenCalledTimes(2);
+    });
+
+    it.each(["daemon busy", "driver plugin not found", undefined])("fails closed when it finished but keeps its route (disconnect: %s)", async (message) => {
+      const { docker, container, network } = fakeDocker([]);
+      container.pause.mockRejectedValueOnce(notRunning());
+      container.inspect.mockResolvedValue(inspected(ended, { "shipit-egress-session-1": {} }));
+      if (message) network.disconnect.mockRejectedValueOnce(new Error(message));
+
+      await expect(pass(docker)).rejects.toThrow("egress containment failed for 1 Compose service");
+    });
+
+    it.each([
+      ["it still runs", "service", { Running: true, Restarting: false, Paused: false }],
+      ["Docker restarts it", "service", { Running: false, Restarting: true, Paused: false }],
+      ["Docker does not say whether it runs", "service", { Restarting: false }],
+      ["Docker does not say whether it restarts", "service", { Running: false }],
+      ["it is a namespace holder, which must not end", "holder", ended],
+    ])("fails closed when %s", async (_why, kind, state) => {
+      const { docker, container } = fakeDocker([]);
+      container.pause.mockRejectedValueOnce(notRunning());
+      container.inspect.mockResolvedValue(inspected(state));
+      vi.mocked(docker.listContainers).mockResolvedValue([{
+        Id: "service-1",
+        State: "running",
+        Labels: {
+          [kind === "holder" ? "shipit-egress-netns-holder" : "shipit-service-name"]: "web",
+          "shipit-parent-session": "session-1",
+        },
+      }] as never);
+
+      await expect(pass(docker)).rejects.toThrow("egress containment failed for 1 Compose service");
+    });
+  });
+
   it("rejects Docker engines without gateway-priority support", async () => {
     const events: string[] = [];
     const { docker } = fakeDocker(events);

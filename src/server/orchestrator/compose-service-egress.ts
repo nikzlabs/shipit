@@ -129,12 +129,21 @@ function statusCodeOf(error: unknown): number {
 }
 
 /** Null when the container is gone; throws when Docker cannot say. */
-async function stateOf(container: Docker.Container): Promise<{ Running: boolean; Paused: boolean } | null> {
+async function stateOf(container: Docker.Container): Promise<Partial<Docker.ContainerInspectInfo["State"]> | null> {
   try {
     return (await container.inspect()).State;
   } catch (error) {
     if (statusCodeOf(error) === 404) return null;
     throw error;
+  }
+}
+
+async function isOffEgressNetwork(container: Docker.Container, sessionId: string): Promise<boolean> {
+  try {
+    const { Networks } = (await container.inspect()).NetworkSettings;
+    return !(egressNetworkName(sessionId) in Networks);
+  } catch {
+    return false;
   }
 }
 
@@ -283,6 +292,7 @@ export async function containComposeServices(opts: ContainComposeServicesOptions
       }
     };
     let paused = false;
+    let finished = false;
     try {
       const inspected = await container.inspect();
       if (inspected.State?.Paused) {
@@ -322,7 +332,14 @@ export async function containComposeServices(opts: ContainComposeServicesOptions
           if (state?.Running && !state.Paused) throw error;
         }
       }
-      await container.pause();
+      try {
+        await container.pause();
+      } catch (error) {
+        // A holder must not end: the service on it needs its network.
+        const state = info.Labels?.[COMPOSE_NETNS_HOLDER_LABEL] ? null : await stateOf(container);
+        finished = state?.Running === false && state.Restarting === false;
+        throw error;
+      }
       paused = true;
       for (const sidecar of containers.filter((entry) =>
         entry.Labels?.[COMPOSE_EGRESS_SIDECAR_LABEL]
@@ -424,6 +441,11 @@ export async function containComposeServices(opts: ContainComposeServicesOptions
           : 0;
         const message = disconnectError instanceof Error ? disconnectError.message : String(disconnectError);
         routeDetached = code === 404 || /not connected|no such network|not found/i.test(message);
+      }
+      if (finished && await isOffEgressNetwork(container, opts.sessionId)) {
+        // The service ended after the listing. Without a route it is safe until the pass of its next start.
+        containedServiceState.delete(stateKey);
+        return;
       }
       if (!routeDetached) {
         try {
