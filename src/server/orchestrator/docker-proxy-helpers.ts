@@ -254,6 +254,7 @@ export async function upgradeToDocker(
     badRequest(res, (err as Error).message);
     return;
   }
+  if (stream.destroyed) return;
   const contentType = req.headers["content-type"];
   const dockerReq = http.request({
     socketPath,

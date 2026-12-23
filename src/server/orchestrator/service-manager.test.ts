@@ -3819,10 +3819,9 @@ describe("ServiceManager install gate (x-shipit-depends-on-install)", () => {
 
     it("drops a retry that was still waiting when the next install began", async () => {
       const { mgr, upCalls, setPsResponse } = await failedInstall();
-      const poller = (mgr as unknown as { poller: { applyServiceExit: (name: string, info: object) => void } }).poller;
       setPsResponse(running("web"));
       await mgr.startService("web");
-      poller.applyServiceExit("web", { exitCode: 137, oomKilled: true });
+      mgr.applyServiceExit("web", { exitCode: 137, oomKilled: true });
       expect(mgr.getService("web")?.status).toBe("starting");
       upCalls.length = 0;
 

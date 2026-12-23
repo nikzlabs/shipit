@@ -31,6 +31,7 @@ describe("attach and exec through the Docker proxy", () => {
   let streams: Peer[];
   let answer: string;
   let requests: string[];
+  let beforeAnswer: (() => Promise<void>) | undefined;
   let clients: Peer[];
 
   const UPGRADED = "HTTP/1.1 101 UPGRADED\r\nContent-Type: application/vnd.docker.multiplexed-stream\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n";
@@ -38,6 +39,7 @@ describe("attach and exec through the Docker proxy", () => {
   beforeEach(async () => {
     streams = [];
     requests = [];
+    beforeAnswer = undefined;
     clients = [];
     answer = UPGRADED;
     // Raw, as Docker is after it has taken the connection over.
@@ -47,7 +49,7 @@ describe("attach and exec through the Docker proxy", () => {
         const text = first.toString();
         const line = text.split("\r\n", 1)[0];
         requests.push(line);
-        if (/\/(?:attach|start|wait)/.test(line)) {
+        if (/\/(?:attach|start|wait|logs)/.test(line)) {
           const peer = new Peer(socket);
           peer.received = text;
           streams.push(peer);
@@ -64,7 +66,10 @@ describe("attach and exec through the Docker proxy", () => {
             : line.startsWith("POST") ? { Id: "created" }
               : { HostConfig: {}, Config: { Labels: { [PARENT_SESSION_LABEL]: owners[/containers\/(\w+)/.exec(line)?.[1] ?? ""] } } },
         );
-        socket.end(`HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${json.length}\r\nConnection: close\r\n\r\n${json}`);
+        void (async () => {
+          await beforeAnswer?.();
+          socket.end(`HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${json.length}\r\nConnection: close\r\n\r\n${json}`);
+        })();
       });
     });
     await new Promise<void>((resolve) => daemon.listen(socketPath, resolve));
@@ -152,19 +157,39 @@ describe("attach and exec through the Docker proxy", () => {
     await vi.waitFor(() => expect(client.received).toBe(`${UPGRADED}printed`));
   });
 
+  it("passes on output that comes in one packet with Docker's answer", async () => {
+    answer = `${UPGRADED}printed`;
+    const client = connect(attach("mine"));
+    await vi.waitFor(() => expect(client.received).toBe(`${UPGRADED}printed`));
+  });
+
+  it("does not run an exec whose client has gone away meanwhile", async () => {
+    const client = connect();
+    client.socket.write(request("/exec/my-exec/start", execHeaders, execBody));
+    beforeAnswer = async () => {
+      client.socket.resetAndDestroy();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    };
+    await vi.waitFor(() => expect(requests.filter((line) => line.includes("/json"))).toHaveLength(2));
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(streams).toEqual([]);
+  });
+
   it("closes without waiting for what lasts as long as a container, but waits for a start", async () => {
     const attached = connect(attach("mine"));
-    await vi.waitFor(() => expect(attached.received).toBe(UPGRADED));
+    const execed = connect(request("/exec/my-exec/start", execHeaders, execBody));
+    await vi.waitFor(() => expect([attached.received, execed.received]).toEqual([UPGRADED, UPGRADED]));
     answer = "";
     const waiting = connect("POST /containers/mine/wait HTTP/1.1\r\nHost: docker\r\nContent-Length: 0\r\n\r\n");
+    const following = connect("GET /containers/mine/logs?follow=1 HTTP/1.1\r\nHost: docker\r\n\r\n");
     const starting = connect("POST /containers/mine/start HTTP/1.1\r\nHost: docker\r\nContent-Length: 0\r\n\r\n");
-    await vi.waitFor(() => expect(streams).toHaveLength(3));
+    await vi.waitFor(() => expect(streams).toHaveLength(5));
     const closed = vi.fn();
     proxy.close(closed);
-    await vi.waitFor(() => expect(attached.ended && waiting.ended).toBe(true));
+    await vi.waitFor(() => expect([attached, execed, waiting, following].map((client) => client.ended)).toEqual([true, true, true, true]));
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(closed).not.toHaveBeenCalled();
-    const start = streams.find((peer) => peer.received.includes("/start"))!;
+    const start = streams.find((peer) => peer.received.includes("/containers/mine/start"))!;
     start.socket.end("HTTP/1.1 204 No Content\r\n\r\n");
     await vi.waitFor(() => expect(starting.received).toMatch(/^HTTP\/1\.1 204 /));
     starting.socket.end();

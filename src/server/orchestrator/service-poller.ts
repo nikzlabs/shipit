@@ -321,7 +321,9 @@ export class ServicePoller {
     // Reset with the clock it guards, or a LATER outage would never arm its sweep at all.
     this.unreachableSwept = false;
 
+    // The gate can have taken a service, and stopped it, since the listing.
     for (const [name, ip] of resolved.addresses) {
+      if (this.isGated(name)) continue;
       const source = resolved.sources.get(name);
       if (source) this.addressSource.set(name, source);
       else this.addressSource.delete(name);
@@ -330,7 +332,7 @@ export class ServicePoller {
 
     for (const { name, state, container } of statusUpdates) {
       const svc = this.getService(name);
-      if (!svc) continue;
+      if (!svc || this.isGated(name)) continue;
       const prev = svc.status;
       if (state === "running") {
         this.onRunning(name);
