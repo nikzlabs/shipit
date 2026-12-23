@@ -186,6 +186,27 @@ describe.skipIf(!HELPER)("session images on a real Docker daemon", () => {
       expect(await a.read("app", "/from")).toBe("base");
     });
 
+    it("builds the images of services that are not in the start, and does not start those", async () => {
+      const a = open();
+      const on = (dockerfile_inline: string): object => ({ build: { context: ".", dockerfile_inline } });
+      const services = {
+        app: on("FROM chain/mid:dev\nRUN cat /who > /from\n"),
+        mid: { ...on("FROM chain/base:dev\nRUN echo and mid >> /who\n"), image: "chain/mid:dev" },
+        base: { ...on(`FROM ${PUBLIC}\nRUN echo base > /who\n`), image: "chain/base:dev" },
+        user: { image: "chain/base:dev" },
+      };
+      await a.start(services, ["app"]);
+      expect(await a.read("app", "/from")).toBe("base\nand mid");
+      const running = await cli(["ps", "-a", "--filter", `label=com.docker.compose.project=${composeProjectName(a.id)}`, "--format", "{{.Label \"com.docker.compose.service\"}}"]);
+      expect(running).toBe("app");
+
+      const b = open();
+      await b.start(services, ["user"]);
+      expect(await b.read("user", "/who")).toBe("base");
+      await expect(b.start({ x: { ...on("FROM loop/y:1"), image: "loop/x:1" }, y: { ...on("FROM loop/x:1"), image: "loop/y:1" } }, ["x"]))
+        .rejects.toThrow(/none can be built first/);
+    });
+
     it("gives each session its own cache folders", async () => {
       const [a, b] = [open(), open()];
       for (const [session, who] of [[a, "a"], [b, "b"]] as const) {

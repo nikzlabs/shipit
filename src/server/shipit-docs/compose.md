@@ -836,8 +836,9 @@ that a session builds under a private name (docs/352). Write the names as usual:
 
 - `image: myapp:dev` with `build:` gives this session its own `myapp:dev`. Other
   services of the file that name it get that one, and so does a `FROM myapp:dev` in
-  another service's Dockerfile, which also builds it first. No other session can use,
-  replace or see it.
+  another service's Dockerfile. If this session has not built it yet, a start of one of
+  those builds it first, without starting `myapp`'s own service; `depends_on` also builds
+  it again at each start. No other session can use, replace or see it.
 - An image without `build:` comes from its registry, unless this session built one of that
   name. An image that is only on the Docker host, and in no registry, is not used: the start
   fails with *Downloading the image … failed*. The first use of an image after ShipIt

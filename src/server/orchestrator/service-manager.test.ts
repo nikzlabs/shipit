@@ -203,6 +203,75 @@ describe("ServiceManager", () => {
       await mgr.stop();
     });
 
+    const CHAIN = [
+      "services:",
+      "  app:", "    build: {context: ., dockerfile_inline: 'FROM mid:dev'}", "    x-shipit-preview: manual",
+      "  mid:", "    image: mid$UNSET:dev", "    build: {context: ., dockerfile_inline: 'FROM base:dev'}",
+      "    depends_on: [db]", "    volumes: ['.:/src']", "    configs: [settings]", "    x-shipit-preview: manual",
+      "  base:", "    image: base:dev", "    build: {context: ., dockerfile_inline: 'FROM alpine'}", "    x-shipit-preview: manual",
+      "  db:", "    image: postgres:18", "    x-shipit-preview: manual",
+      "configs:", "  settings: {file: ./absent.conf}", "",
+    ].join("\n");
+
+    it("builds the images of other services that a start needs, without starting them", async () => {
+      const dir = setup();
+      writeCompose(dir, CHAIN);
+      const { mgr, events, store, images, fakeConfined } = imageManager(dir);
+      await mgr.start();
+      await mgr.startService("app");
+      expect(events).toEqual(["build", "up"]);
+      const [{ services, buildModel }] = fakeConfined.builds;
+      expect([...services].sort()).toEqual(["app", "base", "mid"]);
+      const model = parseYaml(buildModel) as { services: Record<string, { build: { additional_contexts?: object } }>; configs?: object };
+      expect(Object.keys(model.services).sort()).toEqual(["app", "base", "mid"]);
+      expect(model.services.mid).not.toHaveProperty("volumes");
+      expect(model.services.app.build.additional_contexts).toEqual({ "mid:dev": "service:mid" });
+      expect(model.services.mid.build.additional_contexts).toEqual({ "base:dev": "service:base" });
+      expect(fakeConfined.ups.map((up) => up.services)).toEqual([["app"]]);
+      // Compose refuses a context of a service that the file does not hold.
+      expect(recordedSnapshot(dir, "app")).not.toMatch(/service:mid|absent\.conf/);
+      expect(() => recordedSnapshot(dir, "mid")).toThrow("no start recorded for mid");
+      expect(mgr.getService("mid")?.status).toBe("stopped");
+
+      for (const name of ["mid:dev", "base:dev"]) store.set(images.privateName("test-session", parseImageRef(name)!), "built");
+      // The fake lists every config of the file, also for a start without builders.
+      fs.writeFileSync(path.join(dir, "absent.conf"), "");
+      await mgr.startService("app");
+      expect(fakeConfined.builds[1].services).toEqual(["app"]);
+      await mgr.stop();
+    });
+
+    it("builds an image that the started service only runs", async () => {
+      const dir = setup();
+      writeCompose(dir, COMPOSE);
+      fs.writeFileSync(path.join(dir, "Dockerfile"), "FROM scratch\n");
+      const { mgr, events, fakeConfined } = imageManager(dir);
+      await mgr.start();
+      await mgr.startService("worker");
+      expect(events).toEqual(["build", "up"]);
+      expect(fakeConfined.builds[0].services).toEqual(["app"]);
+      expect(fakeConfined.ups[0].services).toEqual(["worker"]);
+      await mgr.stop();
+    });
+
+    it("fails a start for a service it builds on, and not for one that may be unrelated", async () => {
+      const dir = setup();
+      writeCompose(dir, CHAIN);
+      fs.writeFileSync(path.join(dir, "absent.conf"), "");
+      const { mgr, events, fakeConfined } = imageManager(dir);
+      const config = fakeConfined.config.bind(fakeConfined);
+      let broken = "mid";
+      fakeConfined.config = (req) => (req.services.includes(broken) ? Promise.reject(new Error(`no env file for ${broken}`)) : config(req));
+      await mgr.start();
+      await mgr.startService("app");
+      expect(events).toEqual(["build", "up"]);
+      expect(fakeConfined.builds[0].services).toEqual(["app"]);
+      expect(mgr.projectComposeFailure).toBeNull();
+      broken = "base";
+      await expect(mgr.startService("app")).rejects.toThrow("no env file for base");
+      await mgr.stop();
+    });
+
     it("starts nothing when an image cannot be downloaded", async () => {
       const dir = setup();
       writeCompose(dir, COMPOSE);

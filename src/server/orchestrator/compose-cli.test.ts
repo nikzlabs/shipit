@@ -1183,6 +1183,24 @@ describe("ComposeCli — this project's containers (docs/318)", () => {
     expect(queries[1]).toEqual(["rm", "-f", "shipit-sess-1-old-1"]);
   });
 
+  // The sidecar image has these labels where `docker compose build` made it, as every install does.
+  it("counts a namespace holder as part of its service, whatever its image is labelled", async () => {
+    const holders = [
+      "shipit-sess-1-web-1\tweb\tFalse\t",
+      "web_holder\tegress-sidecar\t\tweb",
+      "unlabelled_holder\t\t\tweb",
+      "old_holder\tegress-sidecar\t\told",
+    ].join("\n");
+    const { cli, queries } = cliAnswering((args) => (args[0] === "ps" ? holders : ""));
+    expect(await cli.removeOrphanContainers(new Set(["web"]))).toEqual(["old_holder"]);
+    expect(queries[0]!.at(-1)).toContain("shipit-egress-netns-holder");
+  });
+
+  it("does not list a namespace holder as a running service", async () => {
+    const { cli } = cliAnswering(() => "web\t\negress-sidecar\tweb\n\tdb\n");
+    expect(await cli.runningServices()).toEqual(["web"]);
+  });
+
   it("removes nothing when every container belongs to a kept service", async () => {
     const { cli, queries } = cliAnswering((args) => (args[0] === "ps" ? "shipit-sess-1-web-1\tweb\t\n" : ""));
     expect(await cli.removeOrphanContainers(new Set(["web"]))).toEqual([]);

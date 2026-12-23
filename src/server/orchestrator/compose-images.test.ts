@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { isolateSessionImages, type PublicImageUse } from "./compose-images.js";
+import { buildsOneOf, findBuilders, isolateSessionImages, type PublicImageUse } from "./compose-images.js";
 import { canonicalName, parseImageRef } from "./image-refs.js";
 import { FakeImageStore, testSessionImages } from "./image-test-helpers.js";
 import type { SessionImages } from "./session-images.js";
@@ -18,14 +18,16 @@ describe("isolateSessionImages", () => {
     files = {};
   });
 
+  const context = () => ({
+    sessionId: "s1",
+    project: "shipit-s1",
+    images,
+    readFile: (file: string) => (file in files ? Promise.resolve(Buffer.from(files[file])) : Promise.reject(new Error("ENOENT"))),
+  });
   function isolate(services: Services, plugins: Parameters<typeof isolateSessionImages>[1] = []): Promise<PublicImageUse[]> {
-    return isolateSessionImages(services, plugins, {
-      sessionId: "s1",
-      project: "shipit-s1",
-      images,
-      readFile: (file) => (file in files ? Promise.resolve(Buffer.from(files[file])) : Promise.reject(new Error("ENOENT"))),
-    });
+    return isolateSessionImages(services, plugins, context());
   }
+  const from = (...lines: string[]) => ({ context: "/w", dockerfile_inline: lines.join("\n") });
   const names = (uses: PublicImageUse[]): string[] => uses.map((use) => canonicalName(use.ref).replace("docker.io/library/", ""));
 
   it("stores what the project builds under the session's own names, wherever the start uses it", async () => {
@@ -129,6 +131,68 @@ describe("isolateSessionImages", () => {
     const build = (dockerfile_inline: string) => isolate({ app: { build: { context: "/w", dockerfile_inline } } });
     await expect(build("FROM base AS Base\nRUN x")).rejects.toThrow(/gives a stage the name `base`/);
     await expect(build("FROM base AS other\nRUN x")).resolves.toEqual([]);
+  });
+
+  it("refuses services that build on each other's images", async () => {
+    await expect(isolate({
+      c: { build: from("FROM a:1") },
+      a: { image: "a:1", build: from("FROM b:1") },
+      b: { image: "b:1", build: from("FROM a:1") },
+    })).rejects.toThrow("none can be built first: `a` → `b` → `a`");
+    // Twice the same base is no cycle.
+    await expect(isolate({
+      a: { image: "a:1", build: from("FROM base:1") },
+      b: { build: from("FROM a:1", "COPY --from=base:1 / /") },
+      base: { image: "base:1", build: from("FROM scratch") },
+    })).resolves.toEqual([]);
+  });
+
+  describe("findBuilders", () => {
+    const find = async (services: Services, ...started: string[]) => {
+      const { buildOnly, images: missing, services: absent } = await findBuilders(services, new Set(started), context());
+      return { buildOnly: [...buildOnly], images: [...missing].map((name) => name.replace("docker.io/library/", "")), services: [...absent] };
+    };
+
+    it("follows a chain, however a build names the image, and takes one builder of each", async () => {
+      expect(await find({
+        app: { build: { ...from("FROM alpine", "COPY --from=mid:1 / /"), additional_contexts: { x: "docker-image://tagged:1", y: "service:named" } } },
+        mid: { image: "mid:1", build: from("FROM base:1") },
+        base: { image: "base:1", build: from("FROM scratch") },
+        again: { image: "base:1", build: from("FROM scratch") },
+        tags: { build: { ...from("FROM scratch"), tags: ["tagged:1"] } },
+        named: { build: from("FROM scratch") },
+        other: { image: "other:1", build: from("FROM nginx") },
+      }, "app")).toEqual({ buildOnly: ["named", "tags", "mid", "base"], images: ["alpine:latest"], services: [] });
+    });
+
+    it("reports what the model does not build, for a service that only runs an image too", async () => {
+      expect(await find({
+        app: { build: { ...from("FROM gone:1"), additional_contexts: { y: "service:absent" } } },
+        worker: { image: "app:1" },
+        registry: { image: "fresh:1", pull_policy: "always" },
+      }, "app", "worker", "registry")).toEqual({ buildOnly: [], images: ["gone:1", "app:1"], services: ["absent"] });
+    });
+
+    it("needs no builder for an image the session has, or for the base a service builds over", async () => {
+      store.set(own("base:1"), "built earlier");
+      expect(await find({
+        app: { image: "node:24", build: from("FROM node:24", "COPY --from=base:1 / /") },
+        base: { image: "base:1", build: from("FROM scratch") },
+        other: { image: "node:24", build: from("FROM scratch") },
+      }, "app")).toEqual({ buildOnly: [], images: [], services: [] });
+    });
+  });
+
+  it.each([
+    [true, { image: "base:1", build: "." }],
+    [true, { build: { tags: ["x", "docker.io/library/base:1"] } }],
+    [false, { image: "base:1" }],
+    [false, { image: "other:1", build: "." }],
+    [false, null],
+    [undefined, { image: "$NAME:1", build: "." }],
+    [undefined, { extends: "template" }],
+  ])("tells from the project file whether a service builds an image: %s", (expected, svc) => {
+    expect(buildsOneOf(svc, new Set(["docker.io/library/base:1"]))).toBe(expected);
   });
 
   it("maps a cache source like any other image", async () => {

@@ -5,6 +5,9 @@ import chokidar, { type FSWatcher } from "chokidar";
 
 import { isWorkspaceSkipDir } from "../shared/fs-constants.js";
 
+/** A report makes a browser on the Files tab list the workspace again, so not much shorter. */
+const MAX_WAIT_MS = 3_000;
+
 const IGNORE_FILES = new Set([".shipit-usage.json", ".vibe-sessions.json"]);
 
 // Chokidar skips ignored subtrees before allocating watches against the host UID's limit.
@@ -13,9 +16,10 @@ export class FileWatcher extends EventEmitter {
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingChanges = new Set<string>();
   private debounceMs: number;
+  private pendingSince: number | null = null;
   private watchedDir: string | null = null;
 
-  constructor(debounceMs = 300) {
+  constructor(debounceMs = 300, private readonly maxWaitMs = MAX_WAIT_MS) {
     super();
     this.debounceMs = debounceMs;
   }
@@ -58,6 +62,7 @@ export class FileWatcher extends EventEmitter {
       clearTimeout(this.debounceTimer);
       this.debounceTimer = null;
     }
+    this.pendingSince = null;
     this.pendingChanges.clear();
     void this.watcher?.close();
     this.watcher = null;
@@ -84,13 +89,18 @@ export class FileWatcher extends EventEmitter {
 
   private scheduleBroadcast(): void {
     if (this.debounceTimer) clearTimeout(this.debounceTimer);
+    const now = Date.now();
+    this.pendingSince ??= now;
+    // A program that never stops writing must not hold back the changes of everyone else.
+    const delay = Math.max(0, Math.min(this.debounceMs, this.pendingSince + this.maxWaitMs - now));
     this.debounceTimer = setTimeout(() => {
       this.debounceTimer = null;
+      this.pendingSince = null;
       const changes = [...this.pendingChanges];
       this.pendingChanges.clear();
       if (changes.length > 0) {
         this.emit("changes", changes);
       }
-    }, this.debounceMs);
+    }, delay);
   }
 }

@@ -201,7 +201,7 @@ function holderRequest(
     Labels: {
       ...opts.labels,
       "shipit-parent-session": opts.sessionId,
-      // With only the project label, Compose ignores the holder and ShipIt's own listings see it.
+      // Without a config hash, Compose ignores the holder; with the project, ShipIt's own listings see it.
       [COMPOSE_PROJECT_LABEL]: composeProjectName(opts.sessionId),
       [COMPOSE_NETNS_HOLDER_LABEL]: spec.service,
       [HOLDER_CONFIG_LABEL]: createHash("sha256").update(JSON.stringify({ request, aliases })).digest("hex").slice(0, 16),
