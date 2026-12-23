@@ -8,7 +8,7 @@ import type { ServiceManager } from "./service-manager.js";
 import type { SessionRunnerRegistry } from "./session-runner.js";
 
 const SESSION = "98f05156-7e64-422d-81bc-ba677fda60e0";
-const LIMITS = { connectMs: 300, answerMs: 600 };
+const LIMITS = { connectMs: 300, answerMs: 600, closeMs: 400 };
 // Well past LIMITS, well short of a test timeout.
 const ENDS_WITHIN_MS = 3_000;
 
@@ -21,7 +21,7 @@ afterEach(async () => {
 
 async function startProxy(
   { containerIp = "127.0.0.1", limits = LIMITS } = {},
-): Promise<{ port: number; logs: string[] }> {
+): Promise<{ port: number; logs: string[]; openSockets: () => Promise<number> }> {
   const app = Fastify();
   const logs: string[] = [];
   registerPreviewProxy(app, {
@@ -34,17 +34,21 @@ async function startProxy(
   });
   await app.listen({ port: 0, host: "127.0.0.1" });
   teardown.push(async () => { await app.close(); });
-  return { port: (app.server.address() as AddressInfo).port, logs };
+  const openSockets = () => new Promise<number>((resolve, reject) => {
+    app.server.getConnections((err, count) => { if (err) reject(err); else resolve(count); });
+  });
+  return { port: (app.server.address() as AddressInfo).port, logs, openSockets };
 }
 
 /** `onRequest` gets the raw upstream socket once the request head has arrived. */
 async function startUpstream(
   onRequest: (socket: net.Socket) => void,
+  { allowHalfOpen = false } = {},
 ): Promise<{ port: number; closed: Promise<void> }> {
   let markClosed: () => void;
   const closed = new Promise<void>((resolve) => { markClosed = resolve; });
   const sockets = new Set<net.Socket>();
-  const server = net.createServer((socket) => {
+  const server = net.createServer({ allowHalfOpen }, (socket) => {
     sockets.add(socket);
     socket.on("error", () => undefined);
     socket.on("close", () => { markClosed(); });
@@ -146,7 +150,7 @@ describe("preview proxy — WebSocket upgrade", () => {
   it("ends when the service never connects", async () => {
     // TEST-NET-3 drops the SYN, and the answer limit is out of reach, so only the
     // connect limit can end this. A network that rejects the address passes too.
-    const proxy = await startProxy({ containerIp: "203.0.113.1", limits: { connectMs: 300, answerMs: 60_000 } });
+    const proxy = await startProxy({ containerIp: "203.0.113.1", limits: { ...LIMITS, answerMs: 60_000 } });
 
     const browser = await openWebSocket(proxy.port, 3000);
 
@@ -165,7 +169,7 @@ describe("preview proxy — WebSocket upgrade", () => {
   });
 
   it("waits longer for an answer than for a connection", async () => {
-    const proxy = await startProxy({ limits: { connectMs: 100, answerMs: 10_000 } });
+    const proxy = await startProxy({ limits: { ...LIMITS, connectMs: 100, answerMs: 10_000 } });
     const upstream = await startUpstream((socket) => {
       setTimeout(() => { socket.write("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"); }, 400);
     });
@@ -206,6 +210,48 @@ describe("preview proxy — WebSocket upgrade", () => {
     browser.socket.write("still here");
 
     await vi.waitFor(() => { expect(browser.received()).toContain("echo still here"); });
+  });
+
+  const ACCEPT = "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n";
+
+  it("ends both sides of an open socket when the browser leaves and the service does not", async () => {
+    const proxy = await startProxy();
+    const upstream = await startUpstream((socket) => {
+      socket.write(ACCEPT);
+      socket.resume();
+      const pings = setInterval(() => { socket.write("ping"); }, 50);
+      socket.on("close", () => { clearInterval(pings); });
+    }, { allowHalfOpen: true });
+    const browser = await openWebSocket(proxy.port, upstream.port);
+    await vi.waitFor(() => { expect(browser.received()).toMatch(/^HTTP\/1\.1 101 /); });
+
+    browser.socket.end();
+
+    expect(await within(upstream.closed)).toBe(true);
+    await vi.waitFor(async () => { expect(await proxy.openSockets()).toBe(0); });
+  });
+
+  it("lets a slow service read everything and answer after the browser ended its side", async () => {
+    const proxy = await startProxy();
+    // More than the socket buffers hold, so that some of it is still in the proxy.
+    const message = "x".repeat(8 * 1024 * 1024);
+    const upstream = await startUpstream((socket) => {
+      let arrived = 0;
+      socket.write(ACCEPT);
+      socket.pause();
+      socket.on("data", (chunk) => { arrived += chunk.length; });
+      socket.on("end", () => {
+        setTimeout(() => { socket.end(`got ${arrived}`); }, LIMITS.closeMs / 4);
+      });
+      setTimeout(() => { socket.resume(); }, LIMITS.closeMs / 2);
+    }, { allowHalfOpen: true });
+    const browser = await openWebSocket(proxy.port, upstream.port);
+    await vi.waitFor(() => { expect(browser.received()).toMatch(/^HTTP\/1\.1 101 /); });
+
+    browser.socket.end(message);
+
+    expect(await within(browser.ended)).toBe(true);
+    expect(browser.received()).toContain(`got ${message.length}`);
   });
 
   it("reports a refusal as a failure, and a browser that left as nothing", async () => {

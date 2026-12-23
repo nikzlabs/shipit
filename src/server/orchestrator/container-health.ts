@@ -121,7 +121,7 @@ export async function startHealthMonitor(
           return;
         }
 
-        // Unlabelled churn cannot change the index; stale entries after exits fail toward denial.
+        // Unlabelled churn cannot change the index, and a stale address matters only once a start hands it on.
         if (action === "start" && attrs[COMPOSE_PARENT_SESSION_LABEL]) {
           deps.onLabelledContainerStarted?.();
         }

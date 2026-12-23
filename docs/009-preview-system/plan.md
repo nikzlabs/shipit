@@ -181,7 +181,12 @@ tabs (nikzlabs/shipit#3473). So `proxyWebSocket` ends every handshake:
 | The handshake, a refusal's body included, is not over in 10 s (`PREVIEW_UPGRADE_ANSWER_TIMEOUT_MS`, counted from the end of the caller lookup) | The socket ends |
 | The browser closes or resets its socket | The upstream request is dropped |
 
-No limit applies to a socket that is open.
+No limit applies to an open socket while both sides are there. When the browser ends its side, the
+service gets what is still on its way and can close; after 10 s (`PREVIEW_UPGRADE_CLOSE_TIMEOUT_MS`)
+the proxy closes both sides, because a service that keeps its side open would hold them for good.
+When the service stops reading and the buffers are full, the proxy stops reading too and does not see
+the browser's end, so that socket stays. A limit there would also cut a live socket, for example to
+an app paused in a debugger.
 
 **Why 10 s.** The limit is what one silent service costs every other WebSocket to
 that address, so it must be short. Vite is such a service: it never answers an

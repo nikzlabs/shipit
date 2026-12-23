@@ -132,7 +132,7 @@ function sessionSegment(pathname: string): string | null {
 export interface ContainerGuardDeps {
   containerManager?: {
     getSessionByContainerIp(ip: string): { sessionId: string } | undefined;
-    getSessionByAnyContainerIp?(ip: string): Promise<{ sessionId: string } | undefined>;
+    getSessionByAnyContainerIp?(ip: string): Promise<{ sessionId: string; uncertain?: true } | undefined>;
     isLikelySessionContainerIp?(ip: string): boolean;
   };
   /**
@@ -146,11 +146,12 @@ export interface ContainerGuardDeps {
 }
 
 const NOT_FOR_CONTAINERS = "This endpoint is not available to session containers.";
+const UNVERIFIED_CONTAINER = "Container origin could not be verified.";
 
 /** `user` is every address ShipIt does not know: the browser, direct or through a forwarder. */
 type Caller =
   | { kind: "user" }
-  | { kind: "agent" | "service"; sessionId: string }
+  | { kind: "agent" | "service"; sessionId: string; uncertain?: true }
   | { kind: "refused"; error: string };
 
 function createCallerCheck(
@@ -188,10 +189,10 @@ function createCallerCheck(
       const agent = containerManager.getSessionByContainerIp(ip);
       if (agent) return { kind: "agent", sessionId: agent.sessionId };
       const service = await containerManager.getSessionByAnyContainerIp?.(ip);
-      if (service) return { kind: "service", sessionId: service.sessionId };
+      if (service) return { kind: "service", ...service };
     } catch {
       if (containerManager.isLikelySessionContainerIp?.(ip)) {
-        return { kind: "refused", error: "Container origin could not be verified." };
+        return { kind: "refused", error: UNVERIFIED_CONTAINER };
       }
     }
     return { kind: "user" };
@@ -201,6 +202,7 @@ function createCallerCheck(
 function previewRefusal(caller: Caller, previewSessionId: string): string | undefined {
   if (caller.kind === "user") return undefined;
   if (caller.kind === "refused") return caller.error;
+  if (caller.uncertain) return UNVERIFIED_CONTAINER;
   return caller.sessionId.toLowerCase() === previewSessionId.toLowerCase() ? undefined : NOT_FOR_CONTAINERS;
 }
 

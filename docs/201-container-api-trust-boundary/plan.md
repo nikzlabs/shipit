@@ -171,7 +171,7 @@ open, a completing snapshot publishes its map but **not** its freshness stamp, s
 can be read as absence. Comparison is by a monotonic **generation counter**, never by wall
 clock: a same-millisecond tie between an announcement and a snapshot resolves the wrong
 way, and a wall-clock step resolves it wrongly for as long as the step. The request path's
-own "did I join a snapshot that predates me?" test uses `<=` for the same reason.
+own "did I join a snapshot that predates me?" test is a flag read before the lookup starts one.
 
 The ordering is the point. `docker compose up` and `POST /containers/{id}/start` both
 return with the container **already running**, so anything announced afterwards has
@@ -199,7 +199,9 @@ already lost the race to that container's own entrypoint. Three callers open bra
   Docker round-trip back in front of every browser request for the length of the stream.
   `containers/create` is excluded because a created container runs nothing and holds no
   address until it is started; stops, kills and removals because they can only *remove* an
-  index entry, and a stale positive fails toward denial.
+  index entry. A stale entry can admit its address's new holder to the old session's previews, so
+  the start that hands the address on is what must be announced: by a bracket, or by the event
+  stream when Docker restarts a container by itself.
 - **`containComposeServices`** — it attaches an already-running service to
   `shipit-egress-<id>`, giving that service a second address and making it the preferred
   route. It runs *after* the Compose command's own bracket has closed, so it needs its own.
@@ -250,19 +252,25 @@ records, so `JSON.parse(chunk)` threw and swallowed the whole batch — crash ev
 The handler now splits on newlines.)
 
 One thing this does **not** cover, stated so it is not mistaken for covered. A hung
-`docker compose` leaks its bracket for as long as it hangs, which costs latency and nothing
-else — the bracket has no deadline on purpose, because an auto-close would reopen exactly
+`docker compose` leaks its bracket for as long as it hangs. That costs latency, and while Docker
+takes longer than the lookup's deadline, a session's own service is refused its preview — the bracket has no deadline on purpose, because an auto-close would reopen exactly
 the window it exists to close.
 
 The request path keeps the expensive lookup for a cold or stale index, but bounds its own
 wait at `ORIGIN_LOOKUP_DEADLINE_MS` — separately from the Docker timeout, which is now
-generous enough to actually complete. **Overrunning that deadline is not a deny.** The
-lookup reports the index unavailable, and the guard resolves that with
+generous enough to actually complete. **Overrunning that deadline is not a deny.** For
+an address the index does not hold, the lookup reports the index unavailable, and the guard resolves that with
 `isLikelySessionContainerIp`: fail-closed for an address inside a session subnet, and an
 **allow** for everything else. That is the pre-existing availability choice — failing the
 whole browser UI closed whenever Docker is unreachable would be worse — and it is stated
 here because it is easy to read the throw as a denial. It is only a denial for callers the
 subnet ranges recognise, which is exactly why keeping those ranges warm matters.
+
+**An address in the last listing is not a session either, when Docker cannot confirm it.** Docker may
+have given it to another session's container since. The lookup then marks its answer `uncertain`
+instead of throwing, because a throw would let an address outside the known ranges count as the
+browser. The guard refuses such a caller every preview, its own included, and the API. The egress
+decision query stays open to it, because the sidecar's token proves the session by itself.
 
 ## Keeping the boundary from eroding (durability)
 

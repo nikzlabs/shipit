@@ -1174,12 +1174,17 @@ export async function cleanupSessionDockerResources(
       try {
         const container = docker.getContainer(ci.Id);
         if (ci.State === "running") {
-          await container.stop({ t: 5 });
+          try {
+            await container.stop({ t: 5 });
+          } catch (err) {
+            // 304: it ended by itself after the listing, and still has to be removed.
+            if ((err as { statusCode?: number }).statusCode !== 304) throw err;
+          }
         }
         await container.remove({ force: true });
       } catch (err) {
         const code = err && typeof err === "object" && "statusCode" in err ? (err as { statusCode: number }).statusCode : 0;
-        if (code !== 304 && code !== 409 && code !== 404) {
+        if (code !== 409 && code !== 404) {
           console.warn(`[containers] Failed to clean up child container ${ci.Id.slice(0, 12)} for session ${sessionId}:`, err);
         }
       }
