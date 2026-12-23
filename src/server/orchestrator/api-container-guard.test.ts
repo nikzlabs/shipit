@@ -450,6 +450,30 @@ describe("registerContainerOriginGuard — a caller with no address", () => {
   });
 });
 
+describe("registerContainerOriginGuard — an address the lookup cannot confirm", () => {
+  it("refuses the API, except to a sidecar that proves its session with its token", async () => {
+    const app = Fastify({ logger: false });
+    registerContainerOriginGuard(app, {
+      containerManager: {
+        getSessionByContainerIp: () => undefined,
+        getSessionByAnyContainerIp: async () => ({ sessionId: OWN_SESSION, uncertain: true }),
+      },
+    });
+    app.get("/api/bootstrap", async () => ({ ok: true }));
+    app.get("/api/egress/decision", async () => ({ allow: false }));
+    const ask = async (url: string, headers: Record<string, string> = {}) =>
+      (await app.inject({ method: "GET", url, headers, remoteAddress: SERVICE_IP })).statusCode;
+    const decision = `/api/egress/decision?host=example.com&session=${OWN_SESSION}`;
+
+    expect(await ask("/api/bootstrap")).toBe(403);
+    expect(await ask(decision)).toBe(403);
+    expect(await ask(decision, { [EGRESS_DECISION_HEADER]: mintEgressDecisionToken(OWN_SESSION) })).toBe(200);
+
+    await app.close();
+    clearAllEgressDecisionTokens();
+  });
+});
+
 describe("registerContainerOriginGuard — cost of the hook", () => {
   const OPS_SERVICE_IP = "172.31.0.7";
   let app: FastifyInstance;

@@ -20,8 +20,10 @@ export function setWorkerAuthToken(baseUrl: string, token: string | undefined): 
   else tokensByWorkerUrl.delete(key(baseUrl));
 }
 
-export function clearWorkerAuthToken(baseUrl: string): void {
-  if (baseUrl) tokensByWorkerUrl.delete(key(baseUrl));
+/** With `ownToken`, not when another container has registered at the same address since. */
+export function clearWorkerAuthToken(baseUrl: string, ownToken?: string): void {
+  if (!baseUrl || (ownToken && getWorkerAuthToken(baseUrl) !== ownToken)) return;
+  tokensByWorkerUrl.delete(key(baseUrl));
 }
 
 export function getWorkerAuthToken(baseUrl: string): string | undefined {

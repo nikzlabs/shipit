@@ -85,7 +85,23 @@ healthy.
 **Req 2 does not hold for a service with several replicas.** They cannot share
 ports, so they cannot share a holder, and Compose has one definition for all of
 them. Such a service keeps the older start: ShipIt pauses each running container,
-contains its own namespace, and resumes it. That is also how a service from before
+contains its own namespace, and resumes it. One that ends before the pause has nothing to
+contain: ShipIt takes its outgoing network away, so that a later start has no route
+before its own pass, and does not fail the start of the others.
+
+Docker keeps the network attachment of a stopped container, and Compose can start the same
+container again with a new namespace that has no firewall. `restart: "no"` does not prevent
+that. So `detachStoppedServices` takes every service container that does not run off the egress
+network: before a start, at the end of each pass, and when Docker reports the exit of a service.
+The end of the pass covers one that ended before or during it. The exit event covers the time from
+there to the moment `up` starts the container, which can be minutes when `up` waits for a health
+check. **What stays open:** a replica that ends while `up` runs, and that Compose starts before
+ShipIt has handled the event, has a route and no firewall until the pass after `up`. That pass also
+runs when `up` fails, because a failed `up` can have started some services. If the pass itself cannot
+run, for example because Docker does not answer, the gap lasts until the next pass of the session. When the event is lost,
+because the stream to Docker is interrupted, this holds for a replica that ends at any moment of `up`.
+
+The start described here is also how a service from before
 an upgrade is refreshed, until its next start. A service that names its own
 `network_mode` gets no holder either; Compose refuses it in an isolated session,
 because the override adds the session network.

@@ -496,6 +496,49 @@ describe("SessionContainerManager", () => {
     expect(disconnect).toHaveBeenCalledWith({ Container: "db-id", Force: true });
   });
 
+  it("takes the route from a replica when Docker reports its end, also while an `up` runs", async () => {
+    vi.stubEnv("SESSION_EGRESS_ENFORCE", "1");
+    const disconnect = vi.fn(async () => undefined);
+    mockDocker.getNetwork.mockReturnValue({ disconnect } as any);
+    const containers = [{ Id: "replica-1", State: "exited", Labels: { "shipit-service-name": "web" } }];
+    const list = vi.spyOn(mockDocker, "listContainers").mockImplementation((async () => containers) as any);
+    try {
+      const info = { serviceName: "web", containerId: "replica-1", exitCode: 0, oom: false };
+      manager.emit("service_exited", "test-session-1", info);
+      await manager.composeEgressSettled("test-session-1");
+      expect(list).toHaveBeenLastCalledWith({
+        all: true, filters: { label: ["shipit-parent-session=test-session-1"], id: ["replica-1"] },
+      });
+      expect(disconnect).toHaveBeenCalledWith({ Container: "replica-1", Force: true });
+
+      // It runs again: the pass after `up` owns it.
+      containers[0].State = "running";
+      disconnect.mockClear();
+      manager.emit("service_exited", "test-session-1", info);
+      await manager.composeEgressSettled("test-session-1");
+      expect(disconnect).not.toHaveBeenCalled();
+
+      // One at a time, and with the preparation of a start: each answer must still hold when it is used.
+      let answer!: () => void;
+      list.mockClear();
+      list.mockImplementationOnce((async () => {
+        await new Promise<void>((resolve) => { answer = resolve; });
+        return [];
+      }) as any);
+      manager.emit("service_exited", "test-session-1", info);
+      const prepared = manager.prepareComposeServiceStart("test-session-1", ["web"]);
+      manager.emit("service_exited", "test-session-1", info);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(list).toHaveBeenCalledTimes(1);
+      answer();
+      await prepared;
+      await manager.composeEgressSettled("test-session-1");
+      expect(list).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   describe("pluginEgressPolicy", () => {
     let savedEnv: NodeJS.ProcessEnv;
     beforeEach(() => {

@@ -577,6 +577,7 @@ describe("ComposeCli — active-endpoint network recovery", () => {
     retryFails?: boolean;
     /** Stands in for the poller's heal landing between the disconnect and the removal. */
     heal?: (attached: Set<string>, healsSoFar: number) => void;
+    releaseAgentAddress?: (networkName: string) => () => void;
   }) {
     const attached = new Set(opts.attached ?? OURS);
     const docker: string[][] = [];
@@ -618,6 +619,7 @@ describe("ComposeCli — active-endpoint network recovery", () => {
         rejoined.push(attempts);
         if (networkExists) for (const e of OURS) attached.add(e);
       },
+      ...(opts.releaseAgentAddress ? { releaseAgentAddress: opts.releaseAgentAddress } : {}),
     });
 
     return {
@@ -647,6 +649,27 @@ describe("ComposeCli — active-endpoint network recovery", () => {
     expect(disconnected(docker)).toEqual(OURS);
     expect(removals(docker)).toEqual([["network", "rm", NETWORK]]);
     expect(attempts()).toBe(2);
+  });
+
+  it.each([
+    ["the network is removed", undefined, 1],
+    ["the heal wins every pass", (attached: Set<string>) => { if (attached.size === 0) attached.add(AGENT); }, 2],
+  ])("releases the agent's address for the whole removal, and before the rejoin, when %s", async (_name, heal, passes) => {
+    const steps: string[] = [];
+    const harness = makeCli({
+      failWith: activeEndpointsError(NETWORK),
+      ...(heal ? { heal } : {}),
+      releaseAgentAddress: (networkName) => {
+        const before = harness.docker.length;
+        return () => {
+          steps.push(`${networkName}: ${harness.docker.slice(before).map((args) => args[1]).join(", ")}, ${harness.rejoined.length} rejoins`);
+        };
+      },
+    });
+    try { await harness.cli.up(["web"], START); } catch { /* the second case gives up */ }
+
+    expect(steps).toEqual(Array(passes).fill(`${NETWORK}: disconnect, disconnect, rm, 0 rejoins`));
+    expect(harness.rejoined).toHaveLength(1);
   });
 
   it("re-attaches ShipIt's endpoints after the retry, which no caller does on every path", async () => {

@@ -492,6 +492,12 @@ describe("container-health: compose service vs. ShipIt's own session children", 
     expect(childExited).not.toHaveBeenCalled();
   });
 
+  it("reports a service whose repository gave it an agent's label", () => {
+    die({ [PARENT]: "sess-1", "shipit-service-name": "dev", "shipit-session-id": "sess-1" });
+
+    expect(serviceExited).toHaveBeenCalledWith("sess-1", expect.objectContaining({ serviceName: "dev", containerId: "c1" }));
+  });
+
   it("does NOT report a compose-service egress sidecar as a service exit", () => {
     die({ [PARENT]: "sess-1", "shipit-egress-service-sidecar": "true", "shipit-egress-parent": "svc-1" });
 

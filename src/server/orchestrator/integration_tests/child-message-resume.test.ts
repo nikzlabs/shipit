@@ -71,6 +71,9 @@ function createFakeDocker(opts: { failCreateAfter?: number } = {}) {
   };
 }
 
+// Not the fake containers' 127.0.0.1: a request from an address that a container has just given up is refused.
+const BROWSER = "10.0.0.9";
+
 describe("Integration: child-message container resume (Ops docs/162 follow-up)", () => {
   let tmpDir: string;
   let app: FastifyInstance;
@@ -138,6 +141,7 @@ describe("Integration: child-message container resume (Ops docs/162 follow-up)",
 
     const first = await app.inject({
       method: "POST",
+      remoteAddress: BROWSER,
       url: `/api/sessions/${parentId}/children/${childId}/message`,
       payload: { text: "first turn" },
     });
@@ -162,6 +166,7 @@ describe("Integration: child-message container resume (Ops docs/162 follow-up)",
 
     const res = await app.inject({
       method: "POST",
+      remoteAddress: BROWSER,
       url: `/api/sessions/${parentId}/children/${childId}/message`,
       payload: { text: "resume me" },
     });
@@ -176,12 +181,14 @@ describe("Integration: child-message container resume (Ops docs/162 follow-up)",
     await buildAppWith(createFakeDocker());
     const { parentId, childId } = await setupParentAndChild();
 
-    await app.inject({ method: "POST", url: `/api/_test/dispose-runner/${childId}` });
+    const disposed = await app.inject({ method: "POST", remoteAddress: BROWSER, url: `/api/_test/dispose-runner/${childId}` });
+    expect(disposed.statusCode).toBe(200);
     await containerManager.destroy(childId);
     expect(containerManager.get(childId)).toBeUndefined();
 
     const res = await app.inject({
       method: "POST",
+      remoteAddress: BROWSER,
       url: `/api/sessions/${parentId}/children/${childId}/message`,
       payload: { text: "resume after idle" },
     });
@@ -203,6 +210,7 @@ describe("Integration: child-message container resume (Ops docs/162 follow-up)",
 
     const res = await app.inject({
       method: "POST",
+      remoteAddress: BROWSER,
       url: `/api/sessions/${parentId}/children/${childId}/message`,
       payload: { text: "this must not be lost" },
     });
@@ -211,7 +219,7 @@ describe("Integration: child-message container resume (Ops docs/162 follow-up)",
     expect(res.json()).toMatchObject({ told: "failed", enqueued: true });
     expect(res.json().error).toMatch(/could not be resumed/i);
 
-    const inbox = await app.inject({ method: "POST", url: `/api/sessions/${childId}/inbox/read`, payload: {} });
+    const inbox = await app.inject({ method: "POST", remoteAddress: BROWSER, url: `/api/sessions/${childId}/inbox/read`, payload: {} });
     expect((inbox.json().messages as { text: string }[]).map((m) => m.text))
       .toEqual([expect.stringContaining("first turn"), expect.stringContaining("this must not be lost")]);
     expect(errors).toHaveBeenCalledWith(expect.stringContaining("could not start"), expect.anything());

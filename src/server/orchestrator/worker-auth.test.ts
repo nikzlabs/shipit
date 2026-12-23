@@ -42,6 +42,15 @@ describe("worker token registry", () => {
     expect(workerAuthHeaders(URL_A)).toEqual({});
   });
 
+  it("keeps the token of the container that has the address now when the former one is cleaned up", () => {
+    setWorkerAuthToken(URL_A, TOKEN_A);
+    setWorkerAuthToken(URL_A, TOKEN_B);
+    clearWorkerAuthToken(URL_A, TOKEN_A);
+    expect(workerAuthHeaders(URL_A)).toEqual({ [WORKER_AUTH_HEADER]: TOKEN_B });
+    clearWorkerAuthToken(URL_A, TOKEN_B);
+    expect(workerAuthHeaders(URL_A)).toEqual({});
+  });
+
   it("registering `undefined` clears rather than leaves the previous token", () => {
     setWorkerAuthToken(URL_A, TOKEN_A);
     setWorkerAuthToken(URL_A, undefined);

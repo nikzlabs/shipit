@@ -232,6 +232,52 @@ describe("ServiceManager", () => {
     });
   });
 
+  it("contains what a failed up has started, and reports the failure of the up", async () => {
+    const dir = setup();
+    writeCompose(dir, "services:\n  web:\n    image: node:20\n    user: \"1001:1001\"\n    x-shipit-preview: manual\n");
+    const events: string[] = [];
+    const mgr = testServiceManager({
+      sessionId: "test-session",
+      workspaceDir: dir,
+      serviceEnvDir: serviceEnvOf(dir),
+      composeConfig: { file: "docker-compose.yml", dockerSocket: false },
+      composeRunner: async (args) => {
+        if (!args.includes("up")) return;
+        events.push("up");
+        throw new Error("dependency db is unhealthy");
+      },
+      composeQuery: emptyComposeQuery,
+      pollIntervalMs: 0,
+      containServicesFn: async () => {
+        events.push("contain");
+        throw new Error("containment failed too");
+      },
+    });
+    await mgr.start();
+    await expect(mgr.startService("web")).rejects.toThrow("dependency db is unhealthy");
+    expect(events).toEqual(["up", "contain"]);
+    await mgr.stop();
+  });
+
+  it("leaves the status to a stop that comes while it contains what a failed up has started", async () => {
+    const dir = setup();
+    writeCompose(dir, "services:\n  web:\n    image: node:20\n    user: \"1001:1001\"\n    x-shipit-preview: manual\n");
+    const mgr: ServiceManager = testServiceManager({
+      sessionId: "test-session",
+      workspaceDir: dir,
+      serviceEnvDir: serviceEnvOf(dir),
+      composeConfig: { file: "docker-compose.yml", dockerSocket: false },
+      composeRunner: async (args) => { if (args.includes("up")) throw new Error("dependency db is unhealthy"); },
+      composeQuery: emptyComposeQuery,
+      pollIntervalMs: 0,
+      containServicesFn: async () => { void mgr.stop(); },
+    });
+    await mgr.start();
+    await mgr.startService("web");
+    expect(mgr.getServices().find((svc) => svc.name === "web")?.status).not.toBe("error");
+    await mgr.stop();
+  });
+
   describe("network namespaces made before the start (docs/263-compose-service-egress req 2)", () => {
     const COMPOSE = [
       "services:",

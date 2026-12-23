@@ -27,6 +27,8 @@ export interface HealthDeps {
   labelFilters: () => string[];
   /** Invalidates the source-IP trust index for starts outside ShipIt's creation paths. */
   onLabelledContainerStarted?: () => void;
+  /** `AgentAddressReleases.release`: the agent container has ended, so its addresses are free. */
+  releaseAgentAddresses?: (sc: SessionContainer) => () => void;
 }
 
 export interface HealthMonitorState {
@@ -121,7 +123,7 @@ export async function startHealthMonitor(
           return;
         }
 
-        // Unlabelled churn cannot change the index; stale entries after exits fail toward denial.
+        // Unlabelled churn cannot change the index, and a stale address matters only once a start hands it on.
         if (action === "start" && attrs[COMPOSE_PARENT_SESSION_LABEL]) {
           deps.onLabelledContainerStarted?.();
         }
@@ -146,7 +148,8 @@ export async function startHealthMonitor(
         if (action !== "die" && action !== "oom") return;
 
         const sessionId = attrs[CONTAINER_SESSION_ID_LABEL];
-        if (sessionId) {
+        // A repository can put this label on its own service, whose exit must not be lost here.
+        if (sessionId && !attrs[COMPOSE_PARENT_SESSION_LABEL]) {
           const sc = deps.containers.get(sessionId);
 
           // Reap before map-entry guards, including for old containers. The reaper checks liveness
@@ -170,6 +173,7 @@ export async function startHealthMonitor(
           const exitCode = Number(attrs.exitCode ?? 1);
           const error = takeRecentOom(state, containerId || sc.id) ? "Out of memory" : undefined;
           sc.status = "stopped";
+          deps.releaseAgentAddresses?.(sc)();
           deps.containers.delete(sessionId);
           deps.standbySessionIds.delete(sessionId);
           deps.emitter.emit("container_exited", sessionId, exitCode, error);

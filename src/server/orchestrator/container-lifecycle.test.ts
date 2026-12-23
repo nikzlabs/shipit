@@ -1915,6 +1915,41 @@ describe("createContainer — cancelled by a concurrent destroy", () => {
     expect(deps.containers.has(SESSION)).toBe(false);
   });
 
+  it("releases the address of a container it started, before it stops it", async () => {
+    const daemon = pausableDaemon();
+    const deps = raceDeps(daemon.docker);
+    const steps: string[] = [];
+    const getContainer = daemon.docker.getContainer.bind(daemon.docker);
+    daemon.docker.getContainer = (id) => {
+      const container = getContainer(id);
+      container.stop = async () => { if (id === "cid-new") steps.push("stop"); };
+      return container;
+    };
+    deps.releaseAgentAddresses = (sc) => {
+      steps.push(`release ${sc.containerIp}`);
+      return () => { steps.push(`end after ${daemon.removed.length} removal`); };
+    };
+    // The teardown comes between the container's start and the read of its address.
+    const createContainerOf = daemon.docker.createContainer.bind(daemon.docker);
+    daemon.docker.createContainer = (async (opts: never) => {
+      const created = await createContainerOf(opts);
+      const inspect = created.inspect.bind(created);
+      created.inspect = async () => { deps.destroyEpochs.set(SESSION, 1); return inspect(); };
+      return created;
+    }) as never;
+    const tmp = raceTmpDir();
+    daemon.release();
+
+    await expect(createContainer(deps, baseConfig({
+      sessionId: SESSION,
+      sessionDir: path.join(tmp, "session"),
+      workspaceDir: path.join(tmp, "session", "workspace"),
+      sessionStateDir: path.join(tmp, "session", "state"),
+    }))).rejects.toThrow("after reading its address");
+
+    expect(steps).toEqual(["release 172.20.0.9", "stop", "end after 1 removal"]);
+  });
+
   it("does not cancel a create that STARTED after the destroy", async () => {
     const daemon = pausableDaemon();
     const deps = raceDeps(daemon.docker);

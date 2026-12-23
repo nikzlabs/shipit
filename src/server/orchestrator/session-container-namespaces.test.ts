@@ -55,15 +55,24 @@ describe("ensureServiceNamespaces", () => {
     process.env = savedEnv;
   });
 
-  function setup() {
+  function setup(networks?: Record<string, string>) {
     const { docker, containers, stopOld } = fakeDocker();
+    if (networks) {
+      docker.getNetwork = ((name: string) => ({
+        inspect: async () => {
+          if (!networks[name]) throw Object.assign(new Error("no such network"), { statusCode: 404 });
+          return { IPAM: { Config: [{ Subnet: networks[name] }] } };
+        },
+      })) as never;
+      Object.assign(docker, { createNetwork: async ({ Name }: { Name: string }) => { networks[Name] = "172.31.0.0/16"; } });
+    }
     const manager = new SessionContainerManager({
       docker: docker as never, imageName: "worker:test", networkName: "shipit-test", skipHealthCheck: true,
       resolveEgressConfig: () => ({ contained: true, extraHosts: [] }),
     });
     const ensure = (svc: Record<string, unknown>) =>
       manager.ensureServiceNamespaces(SESSION, takeServiceNamespaces(new Map([["db", svc]])), ["db"]);
-    return { containers, ensure, stopOld };
+    return { containers, ensure, stopOld, manager };
   }
 
   it("keeps the namespace of one start while another settles", async () => {
@@ -92,6 +101,14 @@ describe("ensureServiceNamespaces", () => {
     stopOld();
     await new Promise((resolve) => setTimeout(resolve, 5));
     expect(containers.has(old)).toBe(true);
+  });
+
+  it("knows the range of a network that the first start makes, before a service can call from it", async () => {
+    const { ensure, manager } = setup({});
+    await manager.prepareComposeServiceStart(SESSION, ["db"]);
+    expect(manager.isLikelySessionContainerIp("172.31.0.9")).toBe(false);
+    await ensure({});
+    expect(manager.isLikelySessionContainerIp("172.31.0.9")).toBe(true);
   });
 
   it("removes what it made when a namespace cannot be contained", async () => {

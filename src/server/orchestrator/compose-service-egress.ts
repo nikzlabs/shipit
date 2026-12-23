@@ -36,9 +36,30 @@ function containmentStateKey(sessionId: string, containerId: string): string {
   return `${sessionId}:${containerId}`;
 }
 
-/** A stopped container gets a new netns on start even when its id is stable. */
-export function invalidateComposeServiceContainment(sessionId: string, containerId: string): void {
-  containedServiceState.delete(containmentStateKey(sessionId, containerId));
+/**
+ * Takes each service container that does not run off the egress network. Docker keeps the attachment of a
+ * stopped container, and Compose can start it again, in a new namespace that has no firewall
+ * (docs/263-compose-service-egress, a service with several replicas).
+ */
+export async function detachStoppedServices(docker: Docker, sessionId: string, containerId?: string): Promise<void> {
+  const containers = await docker.listContainers({
+    all: true,
+    filters: { label: [`shipit-parent-session=${sessionId}`], ...(containerId ? { id: [containerId] } : {}) },
+  });
+  const network = docker.getNetwork(egressNetworkName(sessionId));
+  for (const entry of containers) {
+    if (!entry.Labels?.["shipit-service-name"] || entry.State === "running" || entry.State === "paused") continue;
+    if (netnsParentId(entry.HostConfig?.NetworkMode)) continue;
+    containedServiceState.delete(containmentStateKey(sessionId, entry.Id));
+    try {
+      await network.disconnect({ Container: entry.Id, Force: true });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      // One that is being removed does not start again.
+      if (statusCodeOf(error) !== 404
+        && !/not connected|no such network|marked for removal/i.test(message)) throw error;
+    }
+  }
 }
 
 export interface ContainComposeServicesOptions {
@@ -129,12 +150,21 @@ function statusCodeOf(error: unknown): number {
 }
 
 /** Null when the container is gone; throws when Docker cannot say. */
-async function stateOf(container: Docker.Container): Promise<{ Running: boolean; Paused: boolean } | null> {
+async function stateOf(container: Docker.Container): Promise<Partial<Docker.ContainerInspectInfo["State"]> | null> {
   try {
     return (await container.inspect()).State;
   } catch (error) {
     if (statusCodeOf(error) === 404) return null;
     throw error;
+  }
+}
+
+async function isOffEgressNetwork(container: Docker.Container, sessionId: string): Promise<boolean> {
+  try {
+    const { Networks } = (await container.inspect()).NetworkSettings;
+    return !(egressNetworkName(sessionId) in Networks);
+  } catch {
+    return false;
   }
 }
 
@@ -166,6 +196,17 @@ function namespaceService(entry: Docker.ContainerInfo): string | undefined {
 }
 
 export async function containComposeServices(opts: ContainComposeServicesOptions): Promise<void> {
+  try {
+    await containRunningServices(opts);
+  } catch (error) {
+    try { await detachStoppedServices(opts.docker, opts.sessionId); } catch { /* the pass has already failed */ }
+    throw error;
+  }
+  // Last: one that ended during the pass must not keep its route into the `up` that follows.
+  await detachStoppedServices(opts.docker, opts.sessionId);
+}
+
+async function containRunningServices(opts: ContainComposeServicesOptions): Promise<void> {
   const policy = opts.policy ?? (opts.config.contained ? "contained" : "open");
   const contained = policy === "contained";
   const dnsEnabled = contained && opts.dnsEnabled;
@@ -283,6 +324,7 @@ export async function containComposeServices(opts: ContainComposeServicesOptions
       }
     };
     let paused = false;
+    let finished = false;
     try {
       const inspected = await container.inspect();
       if (inspected.State?.Paused) {
@@ -322,7 +364,14 @@ export async function containComposeServices(opts: ContainComposeServicesOptions
           if (state?.Running && !state.Paused) throw error;
         }
       }
-      await container.pause();
+      try {
+        await container.pause();
+      } catch (error) {
+        // A holder must not end: the service on it needs its network.
+        const state = info.Labels?.[COMPOSE_NETNS_HOLDER_LABEL] ? null : await stateOf(container);
+        finished = state?.Running === false && state.Restarting === false;
+        throw error;
+      }
       paused = true;
       for (const sidecar of containers.filter((entry) =>
         entry.Labels?.[COMPOSE_EGRESS_SIDECAR_LABEL]
@@ -424,6 +473,11 @@ export async function containComposeServices(opts: ContainComposeServicesOptions
           : 0;
         const message = disconnectError instanceof Error ? disconnectError.message : String(disconnectError);
         routeDetached = code === 404 || /not connected|no such network|not found/i.test(message);
+      }
+      if (finished && await isOffEgressNetwork(container, opts.sessionId)) {
+        // The service ended after the listing. Without a route it is safe until the pass of its next start.
+        containedServiceState.delete(stateKey);
+        return;
       }
       if (!routeDetached) {
         try {
