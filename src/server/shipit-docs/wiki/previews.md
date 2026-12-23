@@ -176,9 +176,10 @@ Whether it reaches the user depends on how they open ShipIt:
 
 It also needs a machine that can run ShipIt's firewall (rootless Docker cannot).
 Tested so far: LiveKit with Chrome on the machine that runs ShipIt, and LiveKit
-video on another device of the installation's tailnet. The Cloudflare and SSH rows, sending
-camera or microphone, Safari, and a Mac or Windows host follow from the design;
-say so when the user asks.
+video on another device of the installation's tailnet, at the default Tailscale
+address. Data channels there, a Tailscale setup with an own https domain, the
+Cloudflare and SSH rows, sending camera or microphone, Safari, and a Mac or
+Windows host follow from the design; say so when the user asks.
 
 A project without the mark gets no relay and no extra port. When there is no
 picture, read the media service's log first: `[shipit] Live video …` says whether
