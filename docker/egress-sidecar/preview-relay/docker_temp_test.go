@@ -5,16 +5,19 @@ package main
 import (
 	"fmt"
 	"net"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 )
 
 // TEMPORARY evidence for the pull request; removed before it is ready.
-func TestDockerTempBefore(t *testing.T) {
-	failed := 0
-	for i := range 20 {
-		t.Run(fmt.Sprint(i), func(t *testing.T) {
+// It fails on purpose: only the log of a failed step is shown in full.
+func TestDockerTempEvidence(t *testing.T) {
+	var lines []string
+	failed, passed := 0, 0
+	for i := range 30 {
+		t.Run(fmt.Sprint("before-", i), func(t *testing.T) {
 			w := newWorld(t)
 			w.normalFirewall()
 			w.normalList()
@@ -31,14 +34,13 @@ func TestDockerTempBefore(t *testing.T) {
 				failed++
 			}
 			time.Sleep(300 * time.Millisecond)
-			t.Logf("BEFORE closed-at-sign-in=%d closed-later=%d err=%v", before, closed.Load(), err)
+			lines = append(lines, fmt.Sprintf("closed-at-sign-in=%d closed-later=%d err=%v", before, closed.Load(), err))
 		})
 	}
-	t.Logf("BEFORE failed %d of 20", failed)
-}
-
-func TestDockerTempAfter(t *testing.T) {
 	for i := range 40 {
-		t.Run(fmt.Sprint(i), TestDockerStrangersDoNotStopTheRelay)
+		if t.Run(fmt.Sprint("after-", i), TestDockerStrangersDoNotStopTheRelay) {
+			passed++
+		}
 	}
+	t.Fatalf("EVIDENCE before: %d of 30 failed; after: %d of 40 passed\n%s", failed, passed, strings.Join(lines, "\n"))
 }
