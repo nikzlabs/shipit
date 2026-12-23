@@ -228,7 +228,7 @@ means that it was not tested; see [What was checked](#what-was-checked).
 | ShipIt opened through | Receives video, data channel | Sends camera and microphone |
 |---|---|---|
 | `localhost` | yes. The browser chooses: Chrome in CI took UDP, an older Chromium only TCP | yes, once the pane permits it (nikzlabs/shipit#3480) |
-| Tailscale over `http`: the `sslip.io` address or the MagicDNS name | video: yes. Data channel: expected | **no**: browsers offer them only on https or localhost |
+| Tailscale over `http`: the `sslip.io` address or the MagicDNS name | video: yes, checked at the MagicDNS name; the preview's own address is the same for both. Data channel: expected | **no**: browsers offer them only on https or localhost |
 | Tailscale with an own https domain | expected, if the domain leads to the machine itself | expected, once the pane permits it |
 | Cloudflare, device on the installation's tailnet | expected, over the tailnet | expected, once the pane permits it |
 | SSH tunnel | expected over TCP, if the tunnel also forwards the relay's port under the same number | expected, once the pane permits it |
