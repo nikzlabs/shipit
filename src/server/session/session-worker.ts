@@ -24,6 +24,7 @@ import {
 import { linkSessionNpmCache } from "../shared/npm-cache.js";
 import { linkBakedPlaywrightBrowsers } from "../shared/playwright-browsers.js";
 import { getErrorMessage } from "../shared/utils.js";
+import { replaceHeldCredentials } from "../shared/held-credentials.js";
 import { ClaudeProcess } from "./agents/claude/process.js";
 import { ClaudeAdapter } from "./agents/claude/adapter.js";
 import { CodexAdapter } from "./agents/codex/adapter.js";
@@ -271,8 +272,8 @@ export class SessionWorker extends EventEmitter {
 
   private registerSecretsEndpoint(app: FastifyInstance): void {
     // Replace the complete set. Changes apply only to subsequently spawned processes.
-    app.put<{ Body: { secrets: Record<string, string> } }>("/secrets", async (request, reply) => {
-      const { secrets } = request.body ?? {};
+    app.put<{ Body: { secrets: Record<string, string>; projectNames?: string[] } }>("/secrets", async (request, reply) => {
+      const { secrets, projectNames = [] } = request.body ?? {};
       if (!secrets || typeof secrets !== "object" || Array.isArray(secrets)) {
         return reply.code(400).send({ error: "secrets must be an object" });
       }
@@ -290,19 +291,23 @@ export class SessionWorker extends EventEmitter {
         }
       }
 
+      // Only what the project declared `agent: true` enters the session's environment.
+      const visible = new Map(Object.entries(secrets).filter(([name]) => projectNames.includes(name)));
+      replaceHeldCredentials(Object.fromEntries(Object.entries(secrets).filter(([name]) => !visible.has(name))));
+
       for (const name of this._injectedSecretNames) {
-        if (!(name in secrets)) {
+        if (!visible.has(name)) {
           // eslint-disable-next-line @typescript-eslint/no-dynamic-delete -- intentional process.env mutation
           delete process.env[name];
         }
       }
 
-      for (const [name, value] of Object.entries(secrets)) {
+      for (const [name, value] of visible) {
         process.env[name] = value;
       }
 
-      this._injectedSecretNames = new Set(Object.keys(secrets));
-      return { applied: this._injectedSecretNames.size };
+      this._injectedSecretNames = new Set(visible.keys());
+      return { applied: Object.keys(secrets).length };
     });
   }
 

@@ -26,6 +26,9 @@ import {
 import { CODEX_TOOL_NAMES } from "../../../shared/agent-registry.js";
 import { catalogueModelIdsForHarness } from "../../../shared/catalogue/index.js";
 import { codexProviderArgs } from "./spawn-shaping.js";
+import { readCredential } from "../../../shared/held-credentials.js";
+import { refersToCredential } from "../../../shared/mcp-placeholders.js";
+import { harnessSpawnEnv, hideHarnessCredentialsFromShell } from "../../../shared/spawn-routing.js";
 import type { AgentHomeResolver } from "../../../shared/agent-home.js";
 import { codexHome, resolveAgentHome } from "../../../shared/agent-home.js";
 import { CodexRateLimits } from "./codex-rate-limits.js";
@@ -211,6 +214,10 @@ export class CodexAdapter
 
   // Child runs override the account home; resident MCP setup uses the resolver.
   private spawnHomeOverride: string | undefined;
+  // Codex passes MCP credentials through its own environment, which its shell tool inherits.
+  private mcpCredentialNames: string[] = [];
+  // Merged here: a server's variable can share its name with a held credential, which the spawn environment leaves out.
+  private mcpRuntimeEnv: Record<string, string> = {};
 
   private codexConfigDir(): string {
     const home = this.spawnHomeOverride ?? this.resolveHome?.();
@@ -238,9 +245,7 @@ export class CodexAdapter
     }
 
     const cwd = params.cwd;
-    const env: Record<string, string> = {
-      ...process.env as Record<string, string>,
-    };
+    const env = { ...harnessSpawnEnv("codex"), ...this.mcpRuntimeEnv };
 
     // Always set both homes: local mode can inherit an inaccessible /root.
     // This root must match MCP setup and the account warm-up gate.
@@ -254,7 +259,7 @@ export class CodexAdapter
     const providerArgs = codexProviderArgs(routing);
     const shaped = routing !== undefined && providerArgs.length > 0;
     if (shaped && routing) {
-      const secret = routing.credentialSourceEnv ? env[routing.credentialSourceEnv] : undefined;
+      const secret = readCredential(routing.credentialSourceEnv);
       if (routing.credentialTarget.kind === "env") {
         if (secret) env[routing.credentialTarget.name] = secret;
         // eslint-disable-next-line @typescript-eslint/no-dynamic-delete -- the key is a catalogue-declared variable name, not caller input.
@@ -290,6 +295,8 @@ export class CodexAdapter
     } else if (!shaped) {
       this.emit("log", "codex", "using OPENAI_API_KEY (Platform API billing)");
     }
+
+    hideHarnessCredentialsFromShell(env, "codex", routing, this.mcpCredentialNames);
 
     // Global config overrides must precede the subcommand.
     const args = [
@@ -453,11 +460,13 @@ export class CodexAdapter
 
   private runGoalControl(threadId: string, command: AgentGoalCommand): Promise<AgentGoalCommandResult> {
     const scopedHome = this.spawnHomeOverride ?? this.resolveHome?.();
+    const env = harnessSpawnEnv("codex");
+    hideHarnessCredentialsFromShell(env, "codex");
     return runCodexGoalControl({
       threadId,
       command,
       cwd: process.cwd(),
-      env: { ...process.env, HOME: resolveAgentHome(scopedHome), CODEX_HOME: this.codexConfigDir() },
+      env: { ...env, HOME: resolveAgentHome(scopedHome), CODEX_HOME: this.codexConfigDir() },
     });
   }
 
@@ -506,6 +515,8 @@ export class CodexAdapter
     const codexConfigDir = this.codexConfigDir();
     const configPath = path.join(codexConfigDir, "config.toml");
     const runtimeEnv: Record<string, string> = {};
+    this.mcpCredentialNames = [];
+    this.mcpRuntimeEnv = runtimeEnv;
     const lines: string[] = [
       CODEX_MCP_BEGIN,
       "# ShipIt-managed MCP servers. This block is regenerated before each Codex turn.",
@@ -556,6 +567,7 @@ export class CodexAdapter
             if (typeof value !== "string") continue;
             runtimeEnv[key] = value;
             envKeys.push(key);
+            if (server.type === "stdio" && refersToCredential(server.env?.[key] ?? "")) this.mcpCredentialNames.push(key);
           }
           if (envKeys.length > 0) {
             lines.push(`env_vars = ${tomlArray(envKeys)}`);
@@ -577,12 +589,14 @@ export class CodexAdapter
               if (bearerToken) {
                 const envKey = `SHIPIT_MCP_${server.name.toUpperCase()}_BEARER_TOKEN`;
                 runtimeEnv[envKey] = bearerToken;
+                this.mcpCredentialNames.push(envKey);
                 lines.push(`bearer_token_env_var = ${tomlString(envKey)}`);
                 continue;
               }
             }
             const envKey = `SHIPIT_MCP_${server.name.toUpperCase()}_HTTP_HEADER_${i++}`;
             runtimeEnv[envKey] = value;
+            this.mcpCredentialNames.push(envKey);
             envHeaders[header] = envKey;
           }
           if (Object.keys(envHeaders).length > 0) {

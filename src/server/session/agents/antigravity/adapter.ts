@@ -28,7 +28,12 @@ import {
   syncAntigravityModelProvider,
   type AntigravitySpawnHome,
 } from "../../../shared/antigravity-home.js";
-import { scrubHarnessEnvCredentials } from "../../../shared/spawn-routing.js";
+import { readCredential } from "../../../shared/held-credentials.js";
+import {
+  harnessSpawnEnv,
+  hideHarnessCredentialsFromShell,
+  scrubHarnessEnvCredentials,
+} from "../../../shared/spawn-routing.js";
 import { resolveMcpServer } from "../../mcp-resolve.js";
 import { PLAYWRIGHT_MCP_ARGS, PLAYWRIGHT_MCP_COMMAND } from "../playwright-mcp.js";
 import { antigravityInstructionMessages } from "./instructions.js";
@@ -182,7 +187,7 @@ export class AntigravityAdapter
     const hasAccount = hasAntigravityAccountToken(credentialHome);
 
     const spawnEnv: Record<string, string> = {
-      ...(process.env as Record<string, string>),
+      ...harnessSpawnEnv("antigravity"),
       ...ANTIGRAVITY_SPAWN_ENV,
     };
     // Scrub first, then deliver: an ambient key must not out-prefer the account.
@@ -190,7 +195,7 @@ export class AntigravityAdapter
     let usingKey = false;
     const routing = params.serviceRouting;
     if (routing && !hasAccount) {
-      const secret = routing.credentialSourceEnv ? process.env[routing.credentialSourceEnv] : undefined;
+      const secret = readCredential(routing.credentialSourceEnv);
       if (!secret || routing.credentialTarget.kind !== "env") {
         console.warn(
           `[antigravity] no credential in the environment for ${routing.serviceId}`
@@ -205,11 +210,15 @@ export class AntigravityAdapter
       console.log(`[antigravity] service routing: ${routing.serviceId}/${routing.billingMode} -> ${routing.baseUrl}`);
     } else if (hasAccount) {
       console.log("[antigravity] Google account token on disk — env credentials scrubbed so it cannot be out-preferred");
-    } else if (process.env.GEMINI_API_KEY) {
+    } else {
       // Unrouted key-only runs (local mode, a bare container) still need the key.
-      spawnEnv.GEMINI_API_KEY = process.env.GEMINI_API_KEY;
-      usingKey = true;
+      const key = readCredential("GEMINI_API_KEY");
+      if (key) {
+        spawnEnv.GEMINI_API_KEY = key;
+        usingKey = true;
+      }
     }
+    hideHarnessCredentialsFromShell(spawnEnv, "antigravity", routing);
 
     syncAntigravityModelProvider(credentialHome, usingKey);
 

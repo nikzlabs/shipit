@@ -1808,6 +1808,7 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
   // Replaces the full injected set; omitted keys are unset, and {} clears all keys.
   async tryPushAgentSecrets(agentValues: Record<string, string>): Promise<void> {
     if (this._disposed) return;
+    const projectNames = this.serviceManager?.getSecretsSnapshot().projectAgentNames ?? [];
     try {
       await this._workerReady;
     } catch {
@@ -1815,7 +1816,7 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
     }
     if (this._disposed) return;
     try {
-      await workerPushAgentSecrets(this.workerUrl, agentValues);
+      await workerPushAgentSecrets(this.workerUrl, agentValues, projectNames);
     } catch (err) {
       console.warn(
         `[runner:${this.sessionId}] pushAgentSecrets failed:`,

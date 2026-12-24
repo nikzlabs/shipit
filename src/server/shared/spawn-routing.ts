@@ -2,6 +2,7 @@ import { catalogueApiIds } from "./catalogue/index.js";
 import { modelContextWindows } from "./model-windows.js";
 import type { AgentId, ServiceRouting } from "./types.js";
 import type { ApiStyle } from "./catalogue/types.js";
+import { agentSpawnEnv, hideCredentialsFromShell, readCredential } from "./held-credentials.js";
 
 const ANTHROPIC_CREDENTIAL_VARS = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"] as const;
 
@@ -37,6 +38,21 @@ const HARNESS_CREDENTIAL_VARS: Record<AgentId, readonly string[]> = {
   antigravity: ["GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "AGY_ADC_AUTH"],
 };
 
+export function harnessSpawnEnv(harnessId: AgentId): Record<string, string> {
+  return agentSpawnEnv(HARNESS_CREDENTIAL_VARS[harnessId]);
+}
+
+/** Call last, on the finished spawn environment. */
+export function hideHarnessCredentialsFromShell(
+  env: Record<string, string>,
+  harnessId: AgentId,
+  routing?: ServiceRouting,
+  alwaysHidden?: readonly string[],
+): void {
+  const target = routing?.credentialTarget.kind === "env" ? [routing.credentialTarget.name] : [];
+  hideCredentialsFromShell(env, harnessId, [...HARNESS_CREDENTIAL_VARS[harnessId], ...target], alwaysHidden);
+}
+
 export function scrubHarnessEnvCredentials(env: Record<string, string>, harnessId: AgentId): void {
   for (const name of HARNESS_CREDENTIAL_VARS[harnessId]) {
     // eslint-disable-next-line @typescript-eslint/no-dynamic-delete -- keys are module literals.
@@ -50,7 +66,9 @@ export function applyServiceRouting(
   routing: ServiceRouting | undefined,
 ): { credentialDelivered: boolean } {
   if (!routing) return { credentialDelivered: true };
-  const secret = routing.credentialSourceEnv ? env[routing.credentialSourceEnv] : undefined;
+  const secret = routing.credentialSourceEnv
+    ? env[routing.credentialSourceEnv] ?? readCredential(routing.credentialSourceEnv)
+    : undefined;
   // API keys and bearer tokens use different headers; never leave both set.
   for (const name of ANTHROPIC_CREDENTIAL_VARS) {
     // eslint-disable-next-line @typescript-eslint/no-dynamic-delete -- keys are module literals.

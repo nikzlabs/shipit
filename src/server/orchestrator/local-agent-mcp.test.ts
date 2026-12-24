@@ -8,6 +8,7 @@ import type {
 import type { McpServerConfig } from "../shared/types/mcp-types.js";
 import type { CredentialRoute } from "../shared/types.js";
 import type { AccountAgentEnvSource } from "./session-agent-env.js";
+import { readCredential } from "../shared/held-credentials.js";
 import { applyLocalMcp, localMcpSpawnEnv, LOCAL_SHIPIT_BRIDGE } from "./local-agent-mcp.js";
 
 function credentialStore(
@@ -36,7 +37,7 @@ function fakeAgent(
   watchKeys: string[] = [],
 ): FakeAgent {
   const snapshot = () =>
-    Object.fromEntries(watchKeys.map((k) => [k, process.env[k]]));
+    Object.fromEntries(watchKeys.map((k) => [k, readCredential(k)]));
   const agent = new EventEmitter() as unknown as FakeAgent;
   agent.writeCtx = null;
   agent.runParams = null;
@@ -105,8 +106,12 @@ describe("applyLocalMcp", () => {
     expect(LOCAL_SHIPIT_BRIDGE).toBeNull();
   });
 
-  it("makes the MCP env visible to the placeholder resolution AND to the spawn", () => {
-    const agent = fakeAgent({}, ["mcp__linear__TOKEN", "MCP_PLATFORM_NOTION_OAUTH"]);
+  it("holds the MCP credentials for the placeholder resolution AND the spawn, outside process.env", () => {
+    let inProcessEnv: string | undefined = "not-read";
+    const agent = fakeAgent(() => {
+      inProcessEnv = process.env.mcp__linear__TOKEN;
+      return {};
+    }, ["mcp__linear__TOKEN", "MCP_PLATFORM_NOTION_OAUTH"]);
     applyLocalMcp(agent, {
       credentialStore: credentialStore(
         { mcp__linear__TOKEN: "sk-1" },
@@ -119,9 +124,10 @@ describe("applyLocalMcp", () => {
     expect(agent.envAtWrite.mcp__linear__TOKEN).toBe("sk-1");
     expect(agent.envAtRun.mcp__linear__TOKEN).toBe("sk-1");
     expect(agent.envAtRun.MCP_PLATFORM_NOTION_OAUTH).toBe("at-1");
+    expect(inProcessEnv).toBeUndefined();
   });
 
-  it("restores process.env after the spawn", () => {
+  it("releases the credentials after the spawn and leaves process.env alone", () => {
     process.env.LOCAL_MCP_PREEXISTING = "keep-me";
     try {
       const agent = fakeAgent();
@@ -134,7 +140,7 @@ describe("applyLocalMcp", () => {
 
       agent.run(baseParams);
 
-      expect(process.env.mcp__linear__TOKEN).toBeUndefined();
+      expect(readCredential("mcp__linear__TOKEN")).toBeUndefined();
       expect(process.env.LOCAL_MCP_PREEXISTING).toBe("keep-me");
     } finally {
       delete process.env.LOCAL_MCP_PREEXISTING;

@@ -155,6 +155,11 @@ there are two:
 API keys get neither control, on purpose: they do not fail over, so there is
 nothing to order and nothing to spread.
 
+**A key stored here is for running models, not for the user's app.** The agent's
+shell, the terminal and the preview do not have it, so listing the environment
+cannot print it into the chat. An app or a test that needs the same key gets it
+as a project secret ([repos-and-sandboxes.md](repos-and-sandboxes.md)).
+
 **One exception, and it is the one that generates the bug report.** Signed-in
 accounts and pasted secrets on the same service are **two separate pools, not
 one**. The routing controls describe the accounts; when the accounts are all

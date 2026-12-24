@@ -38,7 +38,12 @@ import type {
 } from "../agent-process.js";
 import { resolveAgentHome, grokHome, type AgentHomeResolver } from "../../../shared/agent-home.js";
 import { STRANDED_CREDENTIAL_MARKER } from "../../../shared/fs-constants.js";
-import { scrubHarnessEnvCredentials } from "../../../shared/spawn-routing.js";
+import { readCredential } from "../../../shared/held-credentials.js";
+import {
+  harnessSpawnEnv,
+  hideHarnessCredentialsFromShell,
+  scrubHarnessEnvCredentials,
+} from "../../../shared/spawn-routing.js";
 import { resolveMcpServer } from "../../mcp-resolve.js";
 import { PLAYWRIGHT_MCP_ARGS, PLAYWRIGHT_MCP_COMMAND } from "../playwright-mcp.js";
 import { grokResultErrorText, parseGrokLine, type GrokEvent, type GrokMessage } from "./stream.js";
@@ -281,7 +286,7 @@ export class GrokAdapter
       return;
     }
     const spawnEnv: Record<string, string> = {
-      ...(process.env as Record<string, string>),
+      ...harnessSpawnEnv("grok"),
       HOME: home,
       GROK_HOME: configRoot,
       GROK_DISABLE_AUTOUPDATER: "1",
@@ -296,7 +301,7 @@ export class GrokAdapter
     if (params.serviceRouting) {
       scrubHarnessEnvCredentials(spawnEnv, "grok");
       const routing = params.serviceRouting;
-      const secret = routing.credentialSourceEnv ? process.env[routing.credentialSourceEnv] : undefined;
+      const secret = readCredential(routing.credentialSourceEnv);
       if (!secret || routing.credentialTarget.kind !== "env") {
         console.warn(
           `[grok] no credential in the environment for ${routing.serviceId}` +
@@ -317,6 +322,8 @@ export class GrokAdapter
       scrubHarnessEnvCredentials(spawnEnv, "grok");
       console.log("[grok] subscription login on disk — env credentials scrubbed so it cannot be out-preferred");
     }
+
+    hideHarnessCredentialsFromShell(spawnEnv, "grok", params.serviceRouting);
 
     // A file avoids Linux's 128 KiB per-argument limit.
     this.promptPath = `/tmp/grok-prompt-${randomUUID()}.txt`;
@@ -431,7 +438,7 @@ export class GrokAdapter
         `[grok] the shared config root ${realRoot} is unusable (${String(err)}) — running this turn on a `
           + "self-contained root instead. Cross-turn resume and any auth.json there are unavailable until it is repaired.",
       );
-      if (process.env.XAI_API_KEY) {
+      if (readCredential("XAI_API_KEY")) {
         console.warn(
           "[grok] …and XAI_API_KEY is present, so a subscription-pinned turn would authenticate with "
             + "the METERED KEY instead. Repair the config root before trusting this turn's attribution.",

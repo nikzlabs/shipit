@@ -5,6 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import { SessionWorker } from "../../session/session-worker.js";
 import { ContainerSessionRunner } from "../container-session-runner.js";
+import type { ServiceManager } from "../service-manager.js";
+import { readCredential } from "../../shared/held-credentials.js";
 import type { SystemTurnDeps } from "../session-runner.js";
 import { prepareDispatch, type PreparedDispatch } from "../prepared-dispatch.js";
 import { TURN_COMPLETED, type TurnOutcome } from "../turn-settlement.js";
@@ -1092,7 +1094,7 @@ describe("Integration: Container Agent Wiring (createAgent + proxy)", () => {
   });
 
   describe("tryPushAgentSecrets()", () => {
-    it("pushes account-level agent env into the worker's process.env", async () => {
+    it("hands stored credentials to the worker without putting them in the session's environment", async () => {
       const runner = new ContainerSessionRunner({
         sessionId: "test-push-agent-env",
         sessionDir: "/tmp/test",
@@ -1103,14 +1105,57 @@ describe("Integration: Container Agent Wiring (createAgent + proxy)", () => {
       const key = "mcp__test__PUSH_KEY";
       try {
         await runner.tryPushAgentSecrets({ [key]: "secret-value" });
-        // The in-process worker shares process.env with this test.
-        expect(process.env[key]).toBe("secret-value");
+        // The in-process worker shares its module state and process.env with this test.
+        expect(readCredential(key)).toBe("secret-value");
+        expect(process.env[key]).toBeUndefined();
 
         await runner.tryPushAgentSecrets({});
-        expect(process.env[key]).toBeUndefined();
+        expect(readCredential(key)).toBeUndefined();
       } finally {
-        // eslint-disable-next-line @typescript-eslint/no-dynamic-delete -- test cleanup of a fixed key
-        delete process.env[key];
+        runner.dispose();
+      }
+    });
+
+    it("puts only the project's own `agent: true` values in the session's environment", async () => {
+      const put = (body: unknown): Promise<Response> => fetch(`${workerUrl}/secrets`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const secrets = { PUSH_TEST_DATABASE_URL: "postgres://x", SHIPIT_CREDENTIAL_PUSH_TEST: "sk-stored" };
+      try {
+        await put({ secrets, projectNames: ["PUSH_TEST_DATABASE_URL"] });
+        expect(process.env.PUSH_TEST_DATABASE_URL).toBe("postgres://x");
+        expect(process.env.SHIPIT_CREDENTIAL_PUSH_TEST).toBeUndefined();
+        expect(readCredential("SHIPIT_CREDENTIAL_PUSH_TEST")).toBe("sk-stored");
+
+        // The project drops its declaration, so the same name is now only a stored credential.
+        await put({ secrets, projectNames: [] });
+        expect(process.env.PUSH_TEST_DATABASE_URL).toBeUndefined();
+      } finally {
+        await put({ secrets: {} });
+      }
+    });
+
+    it("passes on which names the project supplied", async () => {
+      const runner = new ContainerSessionRunner({
+        sessionId: "test-push-project-names",
+        sessionDir: "/tmp/test",
+        defaultAgentId: "claude",
+        workerUrl,
+      });
+      vi.spyOn(runner, "serviceManager", "get").mockReturnValue({
+        getSecretsSnapshot: () => ({ projectAgentNames: ["PUSH_TEST_PROJECT"] }),
+      } as unknown as ServiceManager);
+      try {
+        await runner.tryPushAgentSecrets({ PUSH_TEST_PROJECT: "p", PUSH_TEST_STORED: "s" });
+        expect(process.env.PUSH_TEST_PROJECT).toBe("p");
+        expect(process.env.PUSH_TEST_STORED).toBeUndefined();
+        expect(readCredential("PUSH_TEST_STORED")).toBe("s");
+        await runner.tryPushAgentSecrets({});
+        expect(process.env.PUSH_TEST_PROJECT).toBeUndefined();
+      } finally {
+        vi.restoreAllMocks();
         runner.dispose();
       }
     });

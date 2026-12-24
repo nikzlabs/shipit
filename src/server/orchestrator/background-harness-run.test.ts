@@ -7,6 +7,7 @@ import { LocalBackgroundHarnessRunner } from "./background-harness-run.js";
 import { CLEANUP_CONTAINER_SESSION_ID } from "./cleanup-container.js";
 import { SUB_AGENT_HOME_SUBDIR } from "./session-credentials-scaffold.js";
 import type { AgentProcess, AgentRunParams } from "../shared/types.js";
+import { readCredential } from "../shared/held-credentials.js";
 
 let agentsReadEnv: (() => void) | null = null;
 
@@ -75,12 +76,15 @@ describe("LocalBackgroundHarnessRunner", () => {
     expect(res.error).toMatch(/credential/);
   });
 
-  // The orchestrator process has no routed credential in its own environment
-  // either, so the value has to be delivered around the synchronous run().
+  // The orchestrator process has no routed credential of its own, so the value has to be
+  // delivered around the synchronous run() — and never through process.env.
   it("delivers the routed credential for exactly the span that reads it", async () => {
     const runner = makeRunner();
     let seen: string | undefined = "not-read";
-    agentsReadEnv = () => { seen = process.env.SHIPIT_CRED_ANTHROPIC; };
+    agentsReadEnv = () => {
+      seen = readCredential("SHIPIT_CRED_ANTHROPIC");
+      expect(process.env.SHIPIT_CRED_ANTHROPIC).toBeUndefined();
+    };
 
     const run = runner.run({
       harnessId: "claude",
@@ -92,7 +96,7 @@ describe("LocalBackgroundHarnessRunner", () => {
     await vi.waitFor(() => { expect(agents).toHaveLength(1); });
 
     expect(seen).toBe("sk-secret");
-    expect(process.env.SHIPIT_CRED_ANTHROPIC).toBeUndefined();
+    expect(readCredential("SHIPIT_CRED_ANTHROPIC")).toBeUndefined();
     agents[0]!.emit("done", 0);
     await run;
   });

@@ -9,6 +9,7 @@ import type {
   AgentGoalCommandResult,
 } from "../../../shared/types/agent-types.js";
 import { killProcessTree } from "../../../shared/kill-child.js";
+import { harnessSpawnEnv, hideHarnessCredentialsFromShell } from "../../../shared/spawn-routing.js";
 import { parseGrokLine } from "./stream.js";
 
 /** docs/298 — Grok answers in prose, so an answer it does not recognise is never read as "no goal". */
@@ -140,6 +141,8 @@ function runOneGoalPrompt(opts: GrokGoalControlOptions, prompt: string, deadline
   const promptPath = path.join(os.tmpdir(), `grok-goal-${randomUUID()}.txt`);
   fs.writeFileSync(promptPath, prompt);
 
+  const env = harnessSpawnEnv("grok");
+  hideHarnessCredentialsFromShell(env, "grok");
   const proc = spawnFn(opts.binary, [
     "--output-format", "streaming-messages-json",
     "--no-auto-update",
@@ -151,7 +154,7 @@ function runOneGoalPrompt(opts: GrokGoalControlOptions, prompt: string, deadline
   ], {
     cwd: opts.cwd,
     env: {
-      ...process.env,
+      ...env,
       HOME: opts.home,
       GROK_HOME: opts.configRoot,
       GROK_DISABLE_AUTOUPDATER: "1",

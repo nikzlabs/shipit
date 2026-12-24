@@ -19,7 +19,12 @@ import type {
 } from "../agent-process.js";
 import { resolveAgentHome, type AgentHomeResolver } from "../../../shared/agent-home.js";
 import { ensureOpencodeDataDir } from "../../../shared/opencode-data-dir.js";
-import { scrubHarnessEnvCredentials } from "../../../shared/spawn-routing.js";
+import { readCredential } from "../../../shared/held-credentials.js";
+import {
+  harnessSpawnEnv,
+  hideHarnessCredentialsFromShell,
+  scrubHarnessEnvCredentials,
+} from "../../../shared/spawn-routing.js";
 import { resolveMcpServer } from "../../mcp-resolve.js";
 import { PLAYWRIGHT_MCP_ARGS, PLAYWRIGHT_MCP_COMMAND } from "../playwright-mcp.js";
 import { opencodeModelArg, opencodeProviderConfig, isOpenCodeAccountRouting, opencodeAccountConfig, prepareOpenCodeAccountEnv } from "../../../shared/opencode-spawn-shaping.js";
@@ -194,7 +199,7 @@ export class OpencodeAdapter
     const dataDir = path.join(dataHome, "opencode");
     this.logDir = dataDir ? path.join(dataDir, OPENCODE_LOG_SUBDIR) : null;
     const spawnEnv: Record<string, string> = {
-      ...(process.env as Record<string, string>),
+      ...harnessSpawnEnv("opencode"),
       HOME: home,
       XDG_DATA_HOME: dataHome,
       // Bun can prefer inherited PWD over the actual cwd.
@@ -218,7 +223,7 @@ export class OpencodeAdapter
     } else if (params.serviceRouting) {
       const routing = params.serviceRouting;
       // An account route has no source variable; OpenCode 1 carries none of those here.
-      const secret = routing.credentialSourceEnv ? process.env[routing.credentialSourceEnv] : undefined;
+      const secret = readCredential(routing.credentialSourceEnv);
       if (!secret || routing.credentialTarget.kind !== "env") {
         console.warn(
           `[opencode] no credential in the environment for ${routing.serviceId}` +
@@ -252,6 +257,7 @@ export class OpencodeAdapter
       return;
     }
     spawnEnv.OPENCODE_CONFIG = files.configPath;
+    hideHarnessCredentialsFromShell(spawnEnv, "opencode", params.serviceRouting);
 
     if (params.compact) {
       this.runCompaction(params, spawnEnv, files);

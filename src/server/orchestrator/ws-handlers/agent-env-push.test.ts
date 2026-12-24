@@ -25,16 +25,17 @@ function makeFakeCredentialStore(
 
 function makeFakeServiceManager(
   snapshotAgentValues: Record<string, string>,
-  declaredNames: string[] = [],
+  projectAgentNames: string[] = [],
 ): Pick<ServiceManager, "getSecretsSnapshot"> {
   return {
     getSecretsSnapshot: () => ({
-      declared: declaredNames.map((name) => ({ name, services: [] })),
+      declared: [],
       missingByService: {},
       missingRequired: [],
       plugins: [],
       agentNames: Object.keys(snapshotAgentValues).sort(),
       agentValues: { ...snapshotAgentValues },
+      projectAgentNames,
     }),
   };
 }
@@ -175,7 +176,18 @@ describe("revoked service credentials never ride a stale compose snapshot", () =
     });
   });
 
-  it("keeps one the COMPOSE FILE declares, which is the documented per-repo override", () => {
+  it("replaces a rotated one under both of its names", () => {
+    const route: CredentialRoute = {
+      id: "cred_1", serviceId: "deepseek", billingMode: "key", via: "string",
+      label: "DeepSeek key", isPrimary: true, priority: 0, status: "ready", createdAt: 0, updatedAt: 0,
+    };
+    expect(selectAgentEnvForPush({
+      serviceManager: makeFakeServiceManager({ DEEPSEEK_API_KEY: "sk-old", SHIPIT_CREDENTIAL_CRED_1: "sk-old" }),
+      credentialStore: makeFakeCredentialStore({ credentialRoutes: [route], credentialSecrets: { cred_1: "sk-new" } }),
+    })).toEqual({ DEEPSEEK_API_KEY: "sk-new", SHIPIT_CREDENTIAL_CRED_1: "sk-new" });
+  });
+
+  it("keeps one the PROJECT supplies, which is the documented per-repo override", () => {
     const serviceManager = makeFakeServiceManager(
       { DEEPSEEK_API_KEY: "sk-repo-owned" },
       ["DEEPSEEK_API_KEY"],

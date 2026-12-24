@@ -6,6 +6,7 @@ import path from "node:path";
 import { CodexAdapter, CODEX_SANDBOX_ARGS } from "./adapter.js";
 import type { AgentEvent } from "../agent-process.js";
 import { CODEX_TOOL_NAMES } from "../../../shared/agent-registry.js";
+import { replaceHeldCredentials } from "../../../shared/held-credentials.js";
 import { createRedactedTail, STDERR_TEXT_REMOVED } from "../../../shared/redacted-tail.js";
 
 // Prefix for assertions about what ELSE rides the pre-subcommand `-c` position.
@@ -2395,6 +2396,38 @@ describe("CodexAdapter / dual-mode auth (feature 119)", () => {
     expect(lastSpawnEnv?.HOME).toBe("/workspace/.inner-shipit/agent-home");
     expect(lastSpawnEnv?.CODEX_HOME).toBe("/workspace/.inner-shipit/agent-home/.codex");
     expect(lastSpawnEnv?.OPENAI_API_KEY).toBe("sk-deepseek");
+  });
+
+  it("hides its key and its MCP credentials from the shell, and no other MCP variable", async () => {
+    const codexHome = mkdtempSync(path.join(tmpdir(), "codex-hide-"));
+    process.env.CODEX_HOME = codexHome;
+    replaceHeldCredentials({ OPENAI_API_KEY: "sk-held", DEEPSEEK_API_KEY: "sk-provider", mcp__lin__KEY: "sk-mcp" });
+    try {
+      const adapter = new CodexAdapter(() => false);
+      adapter.on("event", () => { /* drain */ });
+      adapter.writeMcpConfig({
+        servers: [
+          { name: "lin", type: "stdio", command: "x", env: { LIN_KEY: "$secret:mcp__lin__KEY", DEEPSEEK_API_KEY: "$secret:mcp__lin__KEY", LIN_MODE: "fast" }, enabled: true },
+          { name: "web", type: "http", url: "https://x.test", headers: { Authorization: "Bearer $secret:mcp__lin__KEY" }, enabled: true },
+        ],
+        shipitBridge: null,
+        onServerFailed: () => { /* none */ },
+      });
+      adapter.run({ prompt: "Hello", cwd: "/workspace" });
+
+      await vi.waitFor(() => expect(lastSpawnEnv).toBeDefined());
+      expect(lastSpawnEnv?.OPENAI_API_KEY).toBe("sk-held");
+      expect(lastSpawnEnv).not.toHaveProperty("mcp__lin__KEY");
+      // The server's own value, not the provider credential of the same name.
+      expect(lastSpawnEnv?.DEEPSEEK_API_KEY).toBe("sk-mcp");
+      expect(lastSpawnEnv?.LIN_MODE).toBe("fast");
+      expect(lastSpawnEnv?.SHIPIT_SHELL_UNSET?.split(" ")).toEqual([
+        "OPENAI_API_KEY", "LIN_KEY", "DEEPSEEK_API_KEY", "SHIPIT_MCP_WEB_BEARER_TOKEN", "BASH_ENV",
+      ]);
+    } finally {
+      replaceHeldCredentials({});
+      rmSync(codexHome, { recursive: true, force: true });
+    }
   });
 
   it("spawns against the resolved account root, and probes that root's auth.json", async () => {

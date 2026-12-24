@@ -20,7 +20,12 @@ import { resolveAgentHome, type AgentHomeResolver } from "../../../shared/agent-
 import { ensureOpencodeDataDir } from "../../../shared/opencode-data-dir.js";
 import { OPENCODE2_ROOT, opencode2Roots } from "../../../shared/opencode-harness.js";
 import { readOpenCodeAccount } from "../../../shared/opencode-account.js";
-import { scrubHarnessEnvCredentials } from "../../../shared/spawn-routing.js";
+import { readCredential } from "../../../shared/held-credentials.js";
+import {
+  harnessSpawnEnv,
+  hideHarnessCredentialsFromShell,
+  scrubHarnessEnvCredentials,
+} from "../../../shared/spawn-routing.js";
 import { resolveMcpServer } from "../../mcp-resolve.js";
 import { PLAYWRIGHT_MCP_ARGS, PLAYWRIGHT_MCP_COMMAND } from "../playwright-mcp.js";
 import {
@@ -313,7 +318,7 @@ export class Opencode2Adapter
 
     const password = newServerPassword();
     const env: Record<string, string> = {
-      ...(process.env as Record<string, string>),
+      ...harnessSpawnEnv("opencode2"),
       HOME: home,
       // Bun can prefer inherited PWD over the actual cwd.
       PWD: params.cwd,
@@ -340,7 +345,7 @@ export class Opencode2Adapter
       console.log(`[opencode2] service routing: anthropic/sub -> the session's claude CLI (${OPENCODE2_CLAUDE_PROVIDER_ID})`);
     } else if (params.serviceRouting) {
       const routing = params.serviceRouting;
-      const secret = process.env[routing.credentialSourceEnv];
+      const secret = readCredential(routing.credentialSourceEnv);
       if (!secret || routing.credentialTarget.kind !== "env") {
         console.warn(
           `[opencode2] no credential in the environment for ${routing.serviceId}` +
@@ -361,6 +366,7 @@ export class Opencode2Adapter
       return null;
     }
     env.OPENCODE_CONFIG = files.configPath;
+    hideHarnessCredentialsFromShell(env, "opencode2", params.serviceRouting);
     if (account && (!params.compact || (params.sessionId && params.model))) {
       this.subscriptionLimits = new OpenCodeSubscriptionLimits({
         dataHome: account.accountHome,

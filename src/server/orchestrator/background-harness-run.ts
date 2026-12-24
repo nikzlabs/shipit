@@ -12,6 +12,7 @@ import {
   releaseSubAgentSpawnHome,
   subAgentSpawnHomeDir,
 } from "./session-credentials.js";
+import { withHeldCredentials } from "../shared/held-credentials.js";
 import { getErrorMessage } from "./validation.js";
 import { toolsOffRefusal } from "../shared/agent-tools-off.js";
 
@@ -31,8 +32,8 @@ export interface BackgroundHarnessRun {
   model: string;
   serviceRouting?: ServiceRouting | undefined;
   /**
-   * The routed credential's value. A session container has every configured
-   * credential pushed into its environment; this container has none, so a
+   * The routed credential's value. A session's worker holds every configured
+   * credential; this container has none, so a
    * routed run must carry its own or the harness raises `auth_required` without
    * starting. `NonTurnTarget.credentialSecret` already resolves it.
    */
@@ -112,14 +113,7 @@ function withRoutedCredential(req: BackgroundHarnessRun, body: () => void): void
     body();
     return;
   }
-  const previous = process.env[name];
-  process.env[name] = req.credentialSecret;
-  try {
-    body();
-  } finally {
-    if (previous === undefined) Reflect.deleteProperty(process.env, name);
-    else process.env[name] = previous;
-  }
+  withHeldCredentials({ [name]: req.credentialSecret }, body);
 }
 
 export interface LocalBackgroundHarnessDeps {

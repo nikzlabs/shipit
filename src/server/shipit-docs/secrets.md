@@ -90,8 +90,8 @@ same name.
 
 > **MCP OAuth tokens reach the agent through a separate path.** Connecting a
 > one-click provider (e.g. Notion) under Settings → Integrations wires the token
-> into the *agent's* MCP servers via the `$platform:<id>` placeholder (resolved
-> from the `MCP_PLATFORM_<ID>` env var). That is the user wiring an MCP server
+> into the *agent's* MCP servers via the `$platform:<id>` placeholder, which
+> ShipIt resolves when it starts you. That is the user wiring an MCP server
 > into their own agent — distinct from compose-service secret resolution.
 >
 > **A hand-added HTTP server that the user signed in to** has no placeholder and
@@ -109,6 +109,14 @@ same name.
 | `description` | string | Free-form description shown to the user in the secrets panel. Helps them know what to configure. |
 | `required` | boolean | If true, the orchestrator surfaces a "Configure secrets" banner when no value is set. The compose stack still attempts to start — the banner is informational, not a hard block. |
 | `agent` | boolean | Also inject this env var into the agent container. Use for connection strings the agent needs when running CLI tools (`prisma migrate`, `bun test`, codegen). **Treat any `agent: true` value as exfiltratable**: it lands in the agent container's environment, and the agent can run arbitrary shell, so a prompt injection can read it — and POST it anywhere egress containment allows or isn't enforced (see the security note below). Avoid for true secrets — the agent doesn't usually need API keys. |
+
+**Only `agent: true` values are in your environment.** The provider keys and MCP
+secrets that the user stored in ShipIt's own settings are not: ShipIt gives your
+CLI the one key that the turn runs on and removes it from your shell. So a
+`DEEPSEEK_API_KEY` the user connected under Model providers is not there for the
+project's code or tests. If they need one, declare it with `agent: true` and ask
+the user to add it in Project Settings → Secrets. While the session itself runs on
+a key with that same name, your shell has neither value.
 
 Unknown fields on the object are ignored. The same secret declared by
 multiple services merges its metadata: `required` and `agent` are OR'd, the

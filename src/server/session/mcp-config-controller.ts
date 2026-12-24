@@ -6,6 +6,7 @@ import type {
   McpServerConfig,
 } from "./agents/agent-process.js";
 import { resolveBridge } from "./mcp-bridge-paths.js";
+import { credentialLookupEnv } from "../shared/held-credentials.js";
 import { substituteMcpPlaceholders } from "../shared/mcp-placeholders.js";
 import type { McpHttpServerConfig, ServiceMcpServer } from "../shared/types/mcp-types.js";
 import { bridgeHeaderEnvPrefix } from "../shared/mcp-bridge-headers.js";
@@ -134,8 +135,9 @@ export class McpConfigController {
     server: McpServerConfig,
   ): { ok: true; config: McpServerConfig } | { ok: false; error: string } {
     const missing: string[] = [];
+    const lookup = credentialLookupEnv();
     const subst = (value: string): string =>
-      substituteMcpPlaceholders(value, process.env, missing);
+      substituteMcpPlaceholders(value, lookup, missing);
     const substRecord = (rec?: Record<string, string>): Record<string, string> | undefined => {
       if (!rec) return undefined;
       const out: Record<string, string> = {};

@@ -1,5 +1,6 @@
 
 import type { McpServerConfig } from "./agents/agent-process.js";
+import { credentialLookupEnv } from "../shared/held-credentials.js";
 import { substituteMcpPlaceholders } from "../shared/mcp-placeholders.js";
 
 export interface McpResolveResult {
@@ -10,7 +11,7 @@ export interface McpResolveResult {
 
 export function resolveMcpServer(
   server: McpServerConfig,
-  env: Record<string, string | undefined> = process.env,
+  env: Record<string, string | undefined> = credentialLookupEnv(),
 ): McpResolveResult {
   const missing: string[] = [];
 
