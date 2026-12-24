@@ -94,8 +94,11 @@ async function readCacheHead(cacheDir: string): Promise<string | null> {
 export function createClaimSessionService(deps: ClaimSessionDeps): Required<ClaimSessionService> {
   const claimChains = new Map<string, Promise<unknown>>();
   // One entry per tab and repository; a tab id lives for one page load, so the oldest entries are dropped.
-  const draftByTab = new Map<string, string>();
+  const draftByTab = new Map<string, { sessionId: string; preparedAt: number }>();
   const MAX_TAB_DRAFTS = 1000;
+  // One press of New session claims twice. The page may already show the first claim's draft, so the
+  // second must not prepare the files and change the chat's rows again under it.
+  const JUST_PREPARED_MS = 2000;
   async function serializeClaim<T>(repoUrl: string, fn: () => Promise<T>): Promise<T> {
     const prev = claimChains.get(repoUrl) ?? Promise.resolve();
     // eslint-disable-next-line no-restricted-syntax -- intentional two-arg .then for promise chaining
@@ -229,8 +232,8 @@ export function createClaimSessionService(deps: ClaimSessionDeps): Required<Clai
         const repoAfterWarm = deps.repoStore.get(url) ?? repo;
 
         // Only this tab's own draft: another tab's draft may still be on screen (docs/285 req 13).
-        const draftId = tabKey ? draftByTab.get(tabKey) : undefined;
-        const draft = draftId ? deps.sessionManager.get(draftId) : undefined;
+        const tabDraft = tabKey ? draftByTab.get(tabKey) : undefined;
+        const draft = tabDraft ? deps.sessionManager.get(tabDraft.sessionId) : undefined;
         const reusable = draft &&
           draft.warm &&
           draft.remoteUrl === url &&
@@ -246,6 +249,9 @@ export function createClaimSessionService(deps: ClaimSessionDeps): Required<Clai
           : undefined;
         if (reusable?.workspaceDir) {
           claimPath = "reuse";
+          if (tabDraft && Date.now() - tabDraft.preparedAt < JUST_PREPARED_MS) {
+            return { sessionId: reusable.id, workspaceDir: reusable.workspaceDir, fetchDurationMs: 0 };
+          }
           const fetchDurationMs = await refreshClaimedSession(url, reusable.id, reusable.workspaceDir, forceFetch);
           return { sessionId: reusable.id, workspaceDir: reusable.workspaceDir, fetchDurationMs };
         }
@@ -301,7 +307,6 @@ export function createClaimSessionService(deps: ClaimSessionDeps): Required<Clai
           );
           if (!skipFetch && !fetched) {
             console.warn(`[claim-session] Workspace fetch failed for ${url} — branching from the bare-cache snapshot, which may be stale`);
-            setStaleCodeNotice(deps.chatHistoryManager, appSessionId, { repoUrl: url, noAccess });
           }
           const branchArgs = ["checkout", "-b", branchPrefix];
           if (resetTarget) branchArgs.push(resetTarget);
@@ -314,13 +319,17 @@ export function createClaimSessionService(deps: ClaimSessionDeps): Required<Clai
           const lfs = await materializeLfsWithWarning(workspaceDir, url, (message) =>
             console.warn(`[claim-session] ${message}`),
           );
-          setLfsNotice(deps.chatHistoryManager, appSessionId, lfs);
           handWorkspaceBackToWorker(workspaceDir);
 
           // Removed during the clone: its removal did not see this session.
           if (!deps.repoStore.get(url)) throw new ServiceError(404, "Repository not found");
 
           deps.sessionManager.setBranch(appSessionId, branchPrefix);
+          // Last, because the catch below removes the session but not its chat rows.
+          if (!skipFetch && !fetched) {
+            setStaleCodeNotice(deps.chatHistoryManager, appSessionId, { repoUrl: url, noAccess });
+          }
+          setLfsNotice(deps.chatHistoryManager, appSessionId, lfs);
 
           rewarmPool(url);
 
@@ -337,7 +346,7 @@ export function createClaimSessionService(deps: ClaimSessionDeps): Required<Clai
         // Inside the lock, so a second claim from the same tab sees it.
         if (tabKey) {
           draftByTab.delete(tabKey);
-          draftByTab.set(tabKey, claimed.sessionId);
+          draftByTab.set(tabKey, { sessionId: claimed.sessionId, preparedAt: Date.now() });
           if (draftByTab.size > MAX_TAB_DRAFTS) draftByTab.delete(draftByTab.keys().next().value!);
         }
         return claimed;

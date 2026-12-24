@@ -452,15 +452,16 @@ describe("Integration: rewind and fork", () => {
     client.close();
   });
 
-  it("says in the fork's own chat that its branches could not be fetched", async () => {
+  it("says in the fork's own chat that its branches could not be fetched, without the parent's warnings", async () => {
     const { sessionId } = await createSession();
+    chatHistoryManager.setNotice(sessionId, "workspace-lfs", "The parent's files are placeholders.");
     chatHistoryManager.append(sessionId, { role: "user", text: "first" });
     chatHistoryManager.append(sessionId, { role: "assistant", text: "reply" });
 
     const client = await TestClient.connect(port, sessionId);
     await client.receiveType("preview_status");
     sessionManager.setRemoteUrl(sessionId, "http://127.0.0.1:9/acme/app.git");
-    client.send({ type: "rewind_at_gap", gapPosition: 2, action: "fork", sessionName: "Offline fork" });
+    client.send({ type: "rewind_at_gap", gapPosition: 3, action: "fork", sessionName: "Offline fork" });
     const forked = await client.receiveType("session_forked");
     if (forked.type !== "session_forked") throw new Error("Expected session_forked");
 
@@ -468,7 +469,7 @@ describe("Integration: rewind and fork", () => {
     expect(child.map((m) => m.role)).toEqual(["user", "assistant", "assistant"]);
     expect(child[2]).toMatchObject({ notice: true, noticeLevel: "warn" });
     expect(child[2].text).toContain("could not fetch the latest branches for this fork");
-    expect(chatHistoryManager.load(sessionId).some((m) => m.notice)).toBe(false);
+    expect(chatHistoryManager.load(sessionId).filter((m) => m.notice)).toHaveLength(1);
 
     client.close();
   });

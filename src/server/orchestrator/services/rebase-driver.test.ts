@@ -969,14 +969,18 @@ describe("rebase-driver: runRebaseFlow", () => {
   });
 
   it.each([
-    { path: "a manual sync", recordSyncCard: true, rows: 2 },
-    { path: "an automatic rebase, which repeats,", recordSyncCard: false, rows: 1 },
-  ])("says in the chat that LFS files stayed stubs after $path", async ({ recordSyncCard, rows }) => {
+    { path: "each manual sync", automatic: false, recovers: false, rows: 2 },
+    { path: "an automatic rebase, once while it repeats", automatic: true, recovers: false, rows: 1 },
+    { path: "an automatic rebase, but not when its second restore succeeds", automatic: true, recovers: true, rows: 0 },
+  ])("says in the chat that LFS files stayed stubs after $path", async ({ automatic, recovers, rows }) => {
     const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
     createCleanDivergence(bareDir, workDir);
     execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
     const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    let restores = 0;
     vi.mocked(restoreLfsAfterTreeRewrite).mockImplementation((_dir, operation, warn) => {
+      restores += 1;
+      if (recovers && restores % 2 === 0) return Promise.resolve({ status: "materialized" as const, usesLfs: true });
       warn?.(`${operation}: LFS files are still stubs`);
       return Promise.resolve({ status: "failed" as const, usesLfs: true });
     });
@@ -985,7 +989,7 @@ describe("rebase-driver: runRebaseFlow", () => {
 
     for (const file of ["one.txt", "two.txt"]) {
       advanceOriginMain(bareDir, workDir, file, "new\n");
-      await runFlow({
+      const deps = {
         git,
         githubAuthManager: makeStubAuth(true),
         runner,
@@ -993,9 +997,11 @@ describe("rebase-driver: runRebaseFlow", () => {
         chatHistoryManager: makeStubHistory(captured),
         agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
         usageManager: makeStubUsageManager(),
-        recordSyncCard,
-      }, "main");
+      };
+      if (automatic) await runAutoResolveAttempt(deps, "main");
+      else await runFlow({ ...deps, recordSyncCard: true }, "main");
     }
+    expect(restores).toBe(automatic ? 4 : 2);
 
     const notices = captured.filter((m) => m.text === "Sync with main: LFS files are still stubs");
     expect(notices).toHaveLength(rows);

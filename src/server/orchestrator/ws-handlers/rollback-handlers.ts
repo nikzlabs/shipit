@@ -15,6 +15,7 @@ import type { SessionRunnerInterface } from "../session-runner.js";
 import { generateBranchSlug, generateBranchPrefix } from "../git-utils.js";
 import { restoreLfsAfterTreeRewrite } from "../git-lfs.js";
 import { persistNoticeUnattached } from "../chat-card-persistence.js";
+import { isWorkspaceNotice } from "../workspace-notices.js";
 import { onWorkspaceRewritten, type WorkspaceRewriteRunner } from "../workspace-rewrite.js";
 
 type WsRewindAtGap = Extract<WsClientMessage, { type: "rewind_at_gap" }>;
@@ -348,7 +349,8 @@ export async function handleRewindAtGap(ctx: RewindCtx, msg: WsRewindAtGap): Pro
         gitRemoteCredentialResolver(ctx.githubAuthManager),
         report,
       );
-      const truncatedMessages = withoutAgentMessageIds(allMessages.slice(0, gapPosition)).filter(isNotArmedTimer);
+      const truncatedMessages = withoutAgentMessageIds(allMessages.slice(0, gapPosition))
+        .filter((m) => isNotArmedTimer(m) && !isWorkspaceNotice(m.noticeId));
       ctx.chatHistoryManager.saveMessages(result.session.id, truncatedMessages);
       // A turn that runs in the parent is not one of the fork's, whose own first turn would delete its rows.
       ctx.chatHistoryManager.finalizeInProgress(result.session.id);

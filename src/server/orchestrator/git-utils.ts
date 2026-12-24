@@ -212,9 +212,9 @@ export async function fetchAndResolveDefaultBranch(
       `[git] fetchAndResolveDefaultBranch: origin fetch failed for ${workspaceDir} ` +
         `(resolving from local refs instead): ${err instanceof Error ? err.message : String(err)}`,
     );
-    noAccess = isNoAccessError(err);
-    if (isGitAuthError(err)) {
-      authError = true;
+    authError = isGitAuthError(err);
+    noAccess = authError || isNoAccessError(err);
+    if (authError) {
       onAuthError?.(err instanceof Error ? err : new Error(String(err)));
     }
   }
@@ -298,7 +298,8 @@ export async function syncLocalDefaultBranchToOrigin(workspaceDir: string): Prom
   }
 }
 
-// A recent cache fetch says nothing about refs in an older warm clone.
+// A recent cache fetch says nothing about an older warm clone: neither about its refs, nor about
+// its files, which stay behind the refs when a reset failed after the fetch.
 export async function isWorkspaceCloneInSyncWithCache(
   workspaceDir: string,
   cacheDir: string,
@@ -307,6 +308,7 @@ export async function isWorkspaceCloneInSyncWithCache(
     const cacheHead = (await safeSimpleGit(cacheDir).raw(["rev-parse", "HEAD"])).trim();
     if (!cacheHead) return false;
     const sg = safeSimpleGit(workspaceDir);
+    if ((await sg.raw(["rev-parse", "HEAD"])).trim() !== cacheHead) return false;
     for (const ref of ["origin/HEAD", "origin/main", "origin/master"]) {
       try {
         const cloneHead = (await sg.raw(["rev-parse", ref])).trim();

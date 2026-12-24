@@ -290,8 +290,6 @@ export function createWarmPool(
         const lfs = await materializeLfsWithWarning(workspaceDir, repoUrl, (message) =>
           console.warn(`[warm] ${message}`),
         );
-        // A claim of a clone that is already current does not pull again, so the row waits here for it.
-        setLfsNotice(chatHistoryManager, appSessionId, lfs);
         handWorkspaceBackToWorker(workspaceDir);
 
         // Removing the repository during the clone leaves nothing that would stop a standby.
@@ -303,6 +301,8 @@ export function createWarmPool(
         }
 
         sessionManager.setBranch(appSessionId, branchPrefix);
+        // A claim of a clone that is already current does not pull again, so the row waits here for it.
+        setLfsNotice(chatHistoryManager, appSessionId, lfs);
         repoStore.setWarmSessionId(repoUrl, appSessionId);
 
         // Claims may await cloning, but must not wait for standby/install/preview startup.

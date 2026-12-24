@@ -1061,7 +1061,7 @@ export default function App() {
         sessions.find((s) => s.id === sessionId)?.remoteUrl ??
         useRepoStore.getState().activeRepoUrl;
 
-      if (messages.length > 0 && repoUrl) {
+      if (messages.some((m) => !m.notice) && repoUrl) {
         await handleNewSessionForRepo(repoUrl);
       }
 
@@ -1086,7 +1086,7 @@ export default function App() {
       const repoUrl = pickedRepoUrl ?? defaultRepoUrl;
       const switchingRepo = Boolean(repoUrl) && repoUrl !== defaultRepoUrl;
 
-      if (repoUrl && (switchingRepo || messages.length > 0)) {
+      if (repoUrl && (switchingRepo || messages.some((m) => !m.notice))) {
         if (switchingRepo) useRepoStore.getState().setActiveRepoUrl(repoUrl);
         await handleNewSessionForRepo(repoUrl);
         // The same, during the claim of the new session.

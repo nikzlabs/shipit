@@ -582,7 +582,7 @@ export class ChatHistoryManager {
 
   loadLatestAssistantText(sessionId: string): string | undefined {
     const row = this.db.prepare(
-      "SELECT content FROM messages WHERE session_id = ? AND role = 'assistant' AND content != '' ORDER BY id DESC LIMIT 1",
+      "SELECT content FROM messages WHERE session_id = ? AND role = 'assistant' AND content != '' AND notice = 0 ORDER BY id DESC LIMIT 1",
     ).get(sessionId) as { content: string } | undefined;
     return row?.content;
   }

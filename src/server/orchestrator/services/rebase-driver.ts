@@ -358,11 +358,13 @@ class RebaseRunnerHold {
   }
 }
 
-/** The automatic path restores twice per attempt, and repeats; see `lastAbortNotice`. */
+/** The automatic path repeats; see `lastAbortNotice`. */
 const lastLfsNotice = new WeakMap<SessionRunnerInterface, string>();
 
 // The runner is no longer running; hold it against disposal during restoration.
-async function restoreLfsForSync(deps: RebaseDriverDeps, baseBranch: string): Promise<void> {
+async function restoreLfsForSync(
+  deps: RebaseDriverDeps, baseBranch: string, opts: { report: boolean },
+): Promise<void> {
   const { runner } = deps;
   runner.beginPostTurnWork();
   try {
@@ -371,7 +373,7 @@ async function restoreLfsForSync(deps: RebaseDriverDeps, baseBranch: string): Pr
       console.warn(`[rebase] ${message}`);
       warning = message;
     });
-    persistLfsNotice(deps, warning);
+    if (opts.report) persistLfsNotice(deps, warning);
   } finally {
     runner.endPostTurnWork();
   }
@@ -782,7 +784,8 @@ export async function runRebaseFlow(
       if (followupAttempt.id) closeFollowupWindow(runner.sessionId, followupAttempt.id);
       if (!abortNoticeReached) lastAbortNotice.delete(runner);
       // Aborts also restore LFS pointers; recover content before releasing queued turns.
-      if (worktreeRewritten) await restoreLfsForSync(deps, baseBranch);
+      // The automatic path restores again after this flow, so only that result is worth a warning.
+      if (worktreeRewritten) await restoreLfsForSync(deps, baseBranch, { report: deps.recordSyncCard === true });
       // Consume successful or prohibited pushes; a fallback on base would bypass the PR.
       if (published) {
         pendingPush.arm = null;
@@ -1282,7 +1285,7 @@ export async function runAutoResolveAttempt(
   if (timeoutHandle) clearTimeout(timeoutHandle);
   handWorkspaceBackToWorker(runner.sessionDir);
   // Timeout aborts can outlast the flow's restoration. Restore again before draining.
-  await restoreLfsForSync(deps, baseBranch);
+  await restoreLfsForSync(deps, baseBranch, { report: true });
   try {
     await deps.drainQueue?.();
   } catch (err) {

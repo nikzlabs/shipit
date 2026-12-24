@@ -300,6 +300,7 @@ describe("createClaimSessionService", () => {
       vi.spyOn(console, "log").mockImplementation(() => {});
       vi.spyOn(console, "warn").mockImplementation(() => {});
       vi.spyOn(console, "error").mockImplementation(() => {});
+      vi.useFakeTimers({ toFake: ["Date"] });
       cacheIsRecent = false;
       tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "claim-session-"));
       remote = path.join(tmpDir, "remote");
@@ -311,9 +312,16 @@ describe("createClaimSessionService", () => {
     });
 
     afterEach(() => {
+      vi.useRealTimers();
       vi.unstubAllEnvs();
       vi.restoreAllMocks();
     });
+
+    /** A later press of New session, not the second claim that one press sends. */
+    const claimLater = (service: ReturnType<typeof setup>) => {
+      vi.setSystemTime(Date.now() + 60_000);
+      return service.claim(url, { tabId: "tab" });
+    };
 
     function setup() {
       dbManager = new DatabaseManager(path.join(tmpDir, "test.db"));
@@ -347,12 +355,39 @@ describe("createClaimSessionService", () => {
       git(warmWorkspace, "remote", "set-url", "origin", path.join(tmpDir, "gone"));
 
       expect((await service.claim(url, { tabId: "tab" })).sessionId).toBe("warm-1");
-      expect((await service.claim(url, { tabId: "tab" })).claimPath).toBe("reuse");
+      expect((await claimLater(service)).claimPath).toBe("reuse");
       expect(rows("warm-1")).toEqual([["workspace-stale-code", "warn"]]);
       expect(chatHistory.load("warm-1")[0].text).toContain(`could not get the latest commits of ${url}`);
 
       git(warmWorkspace, "remote", "set-url", "origin", remote);
+      await claimLater(service);
+      expect(rows("warm-1")).toEqual([]);
+    });
+
+    it("leaves the chat alone on the second claim of one press, whose page may already show it", async () => {
+      const service = setup();
+      git(warmWorkspace, "remote", "set-url", "origin", path.join(tmpDir, "gone"));
       await service.claim(url, { tabId: "tab" });
+      git(warmWorkspace, "remote", "set-url", "origin", remote);
+
+      expect((await service.claim(url, { tabId: "tab" })).sessionId).toBe("warm-1");
+      expect(rows("warm-1")).toHaveLength(1);
+    });
+
+    it("keeps the row while the files are behind, also when the clone's refs are current", async () => {
+      const service = setup();
+      fs.writeFileSync(path.join(remote, "a.txt"), "b\n");
+      git(remote, "commit", "-q", "-am", "b");
+      git(path.join(tmpDir, "repo-cache", "app"), "fetch", "-q", remote, "+refs/heads/*:refs/heads/*");
+      const reset = vi.spyOn(GitManager.prototype, "rollback").mockRejectedValue(new Error("index.lock exists"));
+      cacheIsRecent = true;
+
+      await service.claim(url, { tabId: "tab" });
+      await claimLater(service);
+      expect(rows("warm-1")).toEqual([["workspace-stale-code", "warn"]]);
+
+      reset.mockRestore();
+      await claimLater(service);
       expect(rows("warm-1")).toEqual([]);
     });
 
@@ -363,7 +398,7 @@ describe("createClaimSessionService", () => {
       expect(rows("warm-1")).toHaveLength(1);
 
       cacheIsRecent = true;
-      await service.claim(url, { tabId: "tab" });
+      await claimLater(service);
       expect(rows("warm-1")).toEqual([]);
     });
 
@@ -388,7 +423,7 @@ describe("createClaimSessionService", () => {
       const service = setup();
 
       await service.claim(url, { tabId: "tab" });
-      await service.claim(url, { tabId: "tab" });
+      await claimLater(service);
 
       expect(rows("warm-1")).toEqual([["workspace-lfs", "warn"]]);
       expect(chatHistory.load("warm-1")[0].text).toContain("keeps in Git LFS are small placeholders");
