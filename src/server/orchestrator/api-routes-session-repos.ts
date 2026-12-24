@@ -12,7 +12,7 @@ import {
   applyRepoSettings,
   assertValidRepoColorIndex,
   createRepoWithTemplate,
-  deleteSession,
+  discardWarmSession,
   archiveSession,
   ServiceError,
   createClaimSessionService,
@@ -21,7 +21,6 @@ import {
 } from "./services/index.js";
 import { hasUrlCredentials, repoId } from "./git-utils.js";
 import { getErrorMessage } from "./validation.js";
-import { stopWarmPreview } from "./warm-preview.js";
 
 export async function registerSessionReposRoutes(
   app: FastifyInstance,
@@ -287,20 +286,15 @@ export async function registerSessionReposRoutes(
     async (request, reply) => {
       try {
         const url = request.params.url;
-        const repo = deps.repoStore.get(url);
-        if (repo?.warmSessionId) {
-          // Warm previews may have no runner; stop their manager before destroying containers.
-          stopWarmPreview(deps.serviceManagers, repo.warmSessionId, deps.composeStopPromises);
-          // destroy also cancels a standby still being created; do not gate on isStandby.
-          await deps.containerManager?.destroy(repo.warmSessionId);
-          const runner = deps.runnerRegistry.get(repo.warmSessionId);
-          if (runner) runner.dispose({ force: true });
-          deleteSession(sessionManager, repo.warmSessionId, deps.chatHistoryManager, deps.usageManager, deps.removeSessionLogs, deps.presentStore);
-        }
+        // A pool session still being cloned would start its container after the removal.
+        await deps.waitForWarmSession?.(url);
         for (const { id } of sessionManager.findAllByRemoteUrl(url)) {
-          if (id === repo?.warmSessionId) continue;
           const current = sessionManager.get(id);
-          if (!current || current.warm || current.userArchived) continue;
+          if (!current || current.userArchived) continue;
+          if (current.warm) {
+            await discardWarmSession(deps, id);
+            continue;
+          }
           await archiveSession(
             sessionManager,
             deps.runnerRegistry,

@@ -192,7 +192,8 @@ in the sidebar's "Needs you" view and in its count.
 
 **Remove Repository** asks for confirmation first. What it does:
 
-- Its sessions are **archived**, not deleted.
+- Its sessions are **archived**, not deleted. A new session that has no message
+  yet is deleted.
 - Freed from this machine: each session's working copy, its cached dependencies,
   and its running containers.
 - Kept: session chat history, usage and pull-request status; and every branch

@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
-import { archiveSession } from "./session.js";
+import { archiveSession, discardWarmSession } from "./session.js";
 import { SessionManager } from "../sessions.js";
 import { DatabaseManager } from "../../shared/database.js";
 import { createTestDatabaseManager } from "../integration_tests/test-helpers.js";
@@ -418,5 +418,30 @@ describe("archiveSession container teardown", () => {
 
     expect(sessionManager.get("sess-a")?.archived).toBe(true);
     expect(sessionManager.get("sess-b")?.archived).toBe(true);
+  });
+});
+
+describe("discardWarmSession", () => {
+  it("waits for the services before it deletes the files and the record", async () => {
+    const workspaceDir = path.join(tmpDir, "draft", "workspace");
+    const sessionId = makeSession(workspaceDir);
+    sessionManager.setWarm(sessionId, true);
+    const order: string[] = [];
+
+    await discardWarmSession({
+      sessionManager,
+      runnerRegistry,
+      containerManager: { destroy: async () => { order.push("destroy"); } },
+      stopRetainedStack: async (id) => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        order.push(`services workspace=${fs.existsSync(workspaceDir)} blocked=${sessionManager.isArchiving(id)}`);
+        throw new Error("docker socket gone");
+      },
+      pruneSessionVolumes: async () => { order.push("volumes"); },
+    }, sessionId);
+
+    expect(order).toEqual(["destroy", "services workspace=true blocked=true", "volumes"]);
+    expect(fs.existsSync(workspaceDir)).toBe(false);
+    expect(sessionManager.get(sessionId)).toBeUndefined();
   });
 });

@@ -177,6 +177,61 @@ describe("Integration: archiving tears the agent container down", () => {
     expect(left.filter((id) => docker._containers.has(id))).toEqual([]);
   });
 
+  it("tears down a claimed draft when its repository is removed", async () => {
+    const url = "https://github.com/test-user/draft.git";
+    repoStore.add(url);
+    const draftId = await createSession();
+    sessionManager.setWarm(draftId, true);
+    const client = await TestClient.connect(port, draftId);
+    await waitFor(() => containerManager.get(draftId) !== undefined, 5000, "draft container");
+    const agentContainerId = containerManager.get(draftId)!.id;
+    const reclaimedId = await createSession();
+    sessionManager.setWarm(reclaimedId, true);
+    const left = [agentContainerId, ...await leaveSessionContainers(reclaimedId)];
+    const dirs = [draftId, reclaimedId].map((id) => {
+      sessionManager.setRemoteUrl(id, url);
+      return sessionManager.get(id)!.workspaceDir!;
+    });
+
+    const res = await app.inject({ method: "DELETE", url: `/api/repos/${encodeURIComponent(url)}` });
+
+    expect(res.statusCode).toBe(200);
+    expect(left.filter((id) => docker._containers.has(id))).toEqual([]);
+    expect([draftId, reclaimedId].map((id) => sessionManager.get(id))).toEqual([undefined, undefined]);
+    expect(dirs.filter((dir) => fs.existsSync(dir))).toEqual([]);
+    client.close();
+  });
+
+  it.each([
+    { type: "send_message" as const, text: "hello" },
+    { type: "answer_question" as const, toolUseId: "t1", answers: { q: "yes" } },
+  ])("refuses a $type to an archived session that kept its files", async (message) => {
+    const sessionId = await createSession();
+    expect((await app.inject({ method: "DELETE", url: `/api/sessions/${sessionId}` })).statusCode).toBe(200);
+    expect(fs.existsSync(sessionManager.get(sessionId)!.workspaceDir!)).toBe(true);
+    const client = await TestClient.connect(port, sessionId);
+
+    client.send({ ...message, sessionId } as never);
+
+    const error = await client.receiveType("error");
+    expect(error).toMatchObject({ message: expect.stringContaining("archived") });
+    expect(containerManager.get(sessionId)).toBeUndefined();
+    expect(docker._containers.size).toBe(0);
+    client.close();
+  });
+
+  it("says that a session is archived when its files are gone too", async () => {
+    const sessionId = await createSession();
+    expect((await app.inject({ method: "DELETE", url: `/api/sessions/${sessionId}` })).statusCode).toBe(200);
+    fs.rmSync(sessionManager.get(sessionId)!.workspaceDir!, { recursive: true });
+    const client = await TestClient.connect(port, sessionId);
+
+    client.send({ type: "send_message", text: "hello", sessionId } as never);
+
+    expect(await client.receiveType("error")).toMatchObject({ message: expect.stringContaining("archived") });
+    client.close();
+  });
+
   it("removes them when recovering a rewind archives a reclaimed fork", async () => {
     const sessionId = await createSession();
     chatHistoryManager.append(sessionId, { role: "user", text: "keep" });

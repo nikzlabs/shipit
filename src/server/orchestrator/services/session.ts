@@ -917,6 +917,52 @@ export function deleteSession(
   return deleted;
 }
 
+export interface DiscardWarmSessionDeps {
+  sessionManager: SessionManager;
+  runnerRegistry: SessionRunnerRegistry;
+  containerManager?: { destroy(sessionId: string): Promise<void> } | null;
+  stopRetainedStack?: (sessionId: string) => Promise<void>;
+  pruneSessionVolumes?: (sessionId: string) => Promise<void>;
+  chatHistoryManager?: ChatHistoryManager;
+  usageManager?: UsageManager;
+  removeSessionLogs?: (sessionId: string) => void;
+  presentStore?: { deleteSession: (sessionId: string) => void };
+}
+
+/** Removes a session with no message yet: the pool's warm session, or a draft claimed from it. */
+export async function discardWarmSession(deps: DiscardWarmSessionDeps, sessionId: string): Promise<void> {
+  const { sessionManager, runnerRegistry } = deps;
+  await sessionManager.whileArchiving(sessionId, async () => {
+    const workspaceDir = sessionManager.get(sessionId)?.workspaceDir;
+    const runner = runnerRegistry.get(sessionId);
+    if (runner && "removeVolumesOnDispose" in runner) {
+      (runner as { removeVolumesOnDispose: boolean }).removeVolumesOnDispose = true;
+    }
+    runnerRegistry.dispose(sessionId, { force: true });
+    // Without a container too: this cancels a standby that is still being created.
+    await deps.containerManager?.destroy(sessionId);
+    try {
+      // With a runner as well: it also waits for the stop that the dispose hook began.
+      if (deps.stopRetainedStack) {
+        await withTimeout(deps.stopRetainedStack(sessionId), RETAINED_STACK_TIMEOUT_MS);
+      }
+    } catch (err) {
+      console.warn(`[server] discard: failed to stop the services of ${sessionId}:`, String(err));
+    }
+    await deps.pruneSessionVolumes?.(sessionId);
+    if (workspaceDir) {
+      const { failed } = await reclaimRegenerableSessionDirs(workspaceDir);
+      for (const f of failed) {
+        console.warn(`[server] Session dir cleanup failed (${f.dir}):`, f.message);
+      }
+    }
+    deleteSession(
+      sessionManager, sessionId,
+      deps.chatHistoryManager, deps.usageManager, deps.removeSessionLogs, deps.presentStore,
+    );
+  });
+}
+
 export interface DiscardSpawnedChildDeps {
   sessionManager: SessionManager;
   runnerRegistry: SessionRunnerRegistry;

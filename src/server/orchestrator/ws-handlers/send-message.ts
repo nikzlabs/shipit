@@ -16,6 +16,7 @@ import { persistCardTransition } from "../chat-card-persistence.js";
 import type { SessionRunnerInterface } from "../session-runner.js";
 import { decideCompactBeforeTurn, runCompactionAhead, runAgentWithMessage } from "./agent-execution.js";
 import { resolveRunner } from "./resolve-runner.js";
+import { isArchived } from "../services/materialize-runner.js";
 import { prepareSteer, shouldSteerMessage, userMessageWaits } from "../dispatch-steering.js";
 import { currentTurnPhase, turnInSetup, turnTakesMessages } from "../turn-stop-request.js";
 import { releaseQueuedTurn } from "../queue-drain.js";
@@ -512,6 +513,7 @@ async function decideAndRunSend(
       try {
         await fs.access(session.workspaceDir);
       } catch {
+        if (effectiveSessionId && refuseArchived(ctx, effectiveSessionId)) return;
         ctx.send({
           type: "error",
           message: "This session's workspace is no longer available. The clone may have been cleaned up.",
@@ -529,6 +531,8 @@ async function decideAndRunSend(
 
   const activeId = ctx.getActiveAppSessionId();
   const activeDir = ctx.getActiveSessionDir();
+  // Last before the runner: the awaits above leave time for an archive.
+  if (activeId && refuseArchived(ctx, activeId)) return;
   if (activeId && activeDir) {
     const registry = ctx.getRunnerRegistry();
     const runner = registry.getOrCreate(activeId, activeDir, ctx.getActiveAgentId());
@@ -607,6 +611,15 @@ async function endClaimIfSetupFails(
     }
     throw err;
   }
+}
+
+function refuseArchived(ctx: FullCtx, sessionId: string): boolean {
+  if (!isArchived(ctx.sessionManager, sessionId)) return false;
+  ctx.send({
+    type: "error",
+    message: "This session is archived. Restore it from All sessions to continue.",
+  });
+  return true;
 }
 
 export async function handleAnswerQuestion(ctx: FullCtx, msg: WsAnswerQuestion): Promise<void> {
@@ -692,6 +705,7 @@ export async function handleAnswerQuestion(ctx: FullCtx, msg: WsAnswerQuestion):
   {
     const answerActiveId = ctx.getActiveAppSessionId();
     const answerActiveDir = ctx.getActiveSessionDir();
+    if (answerActiveId && refuseArchived(ctx, answerActiveId)) return;
     if (answerActiveId && answerActiveDir && !ctx.getRunner()) {
       const registry = ctx.getRunnerRegistry();
       const answerRunner = registry.getOrCreate(answerActiveId, answerActiveDir, ctx.getActiveAgentId());
