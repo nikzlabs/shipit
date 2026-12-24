@@ -454,6 +454,8 @@ async function attemptContainerCreate(
   const claimToken = newOverlayClaimToken();
   try {
     if (opts.destroyFirst) await mgr.destroy(sessionId, { replacementFollows: true });
+    // A retry or a standby wait can end after an archive: nothing would stop this container.
+    if (runner.disposed) return null;
     // Exclude our own teardown, but detect cancellations during preflight awaits.
     const intentEpoch = mgr.teardownEpoch(sessionId);
     try {
@@ -620,7 +622,7 @@ export function buildRunnerFactory(
       void (async () => {
         const deadline = Date.now() + 30_000;
         let stale = false;
-        while (!runner.disposed && Date.now() < deadline) {
+        while (Date.now() < deadline) {
           const sc = mgr.get(o.sessionId);
           if (sc?.status === "running" && staleStandby()) {
             stale = true;
@@ -640,8 +642,6 @@ export function buildRunnerFactory(
           if (!sc) break;
           await new Promise((r) => setTimeout(r, 500));
         }
-        // An archive or a removal destroyed the standby: a new container would outlive it.
-        if (runner.disposed) return;
         console.log(
           `[timing] container.acquire for ${o.sessionId} path=standby-abandoned ` +
             `took=${Date.now() - acquireStart}ms (a cold create follows, timed separately)`,

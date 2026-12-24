@@ -422,6 +422,23 @@ describe("archiveSession container teardown", () => {
 });
 
 describe("discardWarmSession", () => {
+  it("disposes a runner that was started while the teardown waited", async () => {
+    const sessionId = makeSession(path.join(tmpDir, "draft", "workspace"));
+    let late: object | undefined;
+    const dispose = vi.fn(() => { late = undefined; });
+    const destroy = vi.fn(async () => {});
+
+    await discardWarmSession({
+      sessionManager,
+      runnerRegistry: { get: () => late, dispose } as unknown as SessionRunnerRegistry,
+      containerManager: { destroy },
+      stopRetainedStack: async () => { late = {}; },
+    }, sessionId);
+
+    expect(late).toBeUndefined();
+    expect(destroy).toHaveBeenCalledTimes(2);
+  });
+
   it("waits for the services before it deletes the files and the record", async () => {
     const workspaceDir = path.join(tmpDir, "draft", "workspace");
     const sessionId = makeSession(workspaceDir);
