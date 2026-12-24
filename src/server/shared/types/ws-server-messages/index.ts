@@ -92,6 +92,8 @@ import type {
   WsSessionSpawnFailed,
   WsChildMergedCard,
   WsSelfMergeWatchCard,
+  WsTimerCard,
+  WsArmedItems,
   WsSessionReportCard,
 } from "./spawn.js";
 import type {
@@ -279,6 +281,8 @@ export type WsServerMessage =
   | WsSessionSpawnFailed
   | WsChildMergedCard
   | WsSelfMergeWatchCard
+  | WsTimerCard
+  | WsArmedItems
   | WsSessionReportCard
   | WsServiceStatus
   | WsServiceList

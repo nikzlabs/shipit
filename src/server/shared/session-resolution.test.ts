@@ -40,6 +40,11 @@ describe("session resolution", () => {
     expect(isSessionDone(resolved, alone)).toBe(true);
   });
 
+  it("keeps a session with an armed timer active (docs/354-session-timers req 19)", () => {
+    const resolved = make({ mergedAt: "2026-08-14 11:00:00" });
+    expect(isSessionDone({ ...resolved, timerDueAt: "2026-08-15T09:00:00.000Z" }, alone)).toBe(false);
+  });
+
   // docs/316-done-sessions-return-memory req 12.
   it.each(["mergedAt", "closedAt"] as const)("keeps a session with an open question active past its %s, with its parent", (field) => {
     const parent = make({ id: "parent", [field]: "2026-08-14 11:00:00" });

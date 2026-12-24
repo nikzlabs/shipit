@@ -46,6 +46,8 @@ function isOwnWorkFinished(session: SessionInfo, agentWorking: boolean): boolean
     && isWorkResolved(session)
     && !session.pinnedAt
     && !session.workspaceBlock
+    // docs/354-session-timers req 19 — the session goes on by itself.
+    && !session.timerDueAt
     && !holdsActiveReservation(session);
 }
 

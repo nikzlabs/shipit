@@ -548,7 +548,12 @@ async function composeAndRunAgentTurn(
           inline: containerPredatesShipIt(ctx.containerManager, capturedSessionId),
         })
       : null;
-  const noticeDeliveries = [...cardOutcomes, repoSessionOutcome, sessionMessageOutcome, inboxNotice]
+  // docs/354-session-timers req 20 — the same again.
+  const disarmNotice =
+    capturedSessionId && !opts.compact && !ridesTurnAsCommand
+      ? ctx.disarmNotices?.prepare(capturedSessionId) ?? null
+      : null;
+  const noticeDeliveries = [...cardOutcomes, repoSessionOutcome, sessionMessageOutcome, inboxNotice, disarmNotice]
     .filter((d) => d !== null);
 
   const activeDir = ctx.getActiveDir();
@@ -572,6 +577,7 @@ async function composeAndRunAgentTurn(
     repoSessionOutcome?.notice,
     sessionMessageOutcome?.notice,
     inboxNotice?.notice,
+    disarmNotice?.notice,
     resetAgentPrefix,
     dependencyPrefix,
     statusContext,

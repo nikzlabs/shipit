@@ -4,6 +4,7 @@ import type { ChatMessage } from "../components/MessageList.js";
 import type { StreamingActivity } from "../components/StreamingIndicator.js";
 import type { SessionCapabilities, SessionListRow, SessionStatus, TurnUsage, RescuePhase, WsRewindPreview, WsReturnedQueueMessage, AgentId, ContainerFreshness, SessionSecretBlock, IssueRef } from "../../server/shared/types.js";
 import type { AgentGoal } from "../../server/shared/types/agent-types.js";
+import type { ArmedItem } from "../../server/shared/types.js";
 import { latestContextTokens } from "../../server/shared/compaction-threshold.js";
 import { reuseUnchangedRows } from "../utils/session-rows.js";
 import { useUiStore } from "./ui-store.js";
@@ -80,6 +81,8 @@ interface SessionState {
    * primary's own voice).
    */
   subAgentSpawns: Record<string, SubAgentSpawnChip>;
+  /** docs/354-session-timers — what the agent armed in this session, as the server last sent it. */
+  armedItems: ArmedItem[];
   selectedRepoUrl: string | null;
   creatingRepo: boolean;
   sessions: SessionListRow[];
@@ -317,6 +320,7 @@ const initialResettableState = {
   activity: undefined as StreamingActivity | undefined,
   compacting: false,
   subAgentSpawns: {},
+  armedItems: [] as ArmedItem[],
   selectedRepoUrl: null as string | null,
   creatingRepo: false,
   queuedMessages: [] as QueuedMessageEntry[],

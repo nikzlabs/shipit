@@ -118,6 +118,21 @@ export async function wakeSessionWithTurn(
 }
 
 /**
+ * The session's runner while it can still run something. One can outlive its container; the
+ * wake path replaces that one, so its state says nothing.
+ */
+export function liveRunnerOf(
+  deps: Pick<WakeSessionDeps, "runnerRegistry" | "containerManager">,
+  sessionId: string,
+): SessionRunnerInterface | undefined {
+  const runner = deps.runnerRegistry.get(sessionId);
+  if (!runner || runner.disposed) return undefined;
+  if (!deps.containerManager || runner.awaitingContainer) return runner;
+  const container = deps.containerManager.get(sessionId);
+  return container?.status === "running" || container?.status === "starting" ? runner : undefined;
+}
+
+/**
  * The session's runner, with a container started for it when none runs. Throws when the
  * container could not be resumed.
  */

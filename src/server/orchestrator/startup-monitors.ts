@@ -55,7 +55,7 @@ export async function startStartupMonitors(
     repoPrefetcher, claudeOAuthRefresherRef, codexOAuthRefresherRef,
     startupTimer, authManagers, dockerProxyServer, databaseManager,
     mergeWatchManager, sessionInbox, quotaContinuationManager, autoPushScheduler, agentMergeExecutor,
-    cleanupContainer, version, agentRegistry, providerAccountManager, scheduleRunner, issueWatcher,
+    cleanupContainer, version, agentRegistry, providerAccountManager, scheduleRunner, timerRunner, issueWatcher,
     idleCompaction,
   } = rt;
 
@@ -64,6 +64,10 @@ export async function startStartupMonitors(
   // docs/324-scheduled-sessions — a pass now, which also finishes what a restart cut off,
   // then every 30 seconds. Tests drive their passes themselves.
   scheduleRunner.start({ interval: !isTestMode });
+  // docs/354-session-timers — the turns that survived a restart are adopted by now. A due timer makes
+  // the agent call back at once, so none is told before the server listens or after it closes.
+  app.addHook("onListen", async () => timerRunner.start({ interval: !isTestMode }));
+  app.addHook("preClose", async () => timerRunner.stop());
   // docs/350-issue-event-triggers
   if (!isTestMode) issueWatcher.start();
 

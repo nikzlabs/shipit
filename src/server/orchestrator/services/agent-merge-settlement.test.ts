@@ -80,7 +80,7 @@ function claimOne(over: { prNumber?: number; expectedSha?: string } = {}) {
   claims.claim(claim);
   return {
     ...claim, state: "merging" as const, origin: "direct" as const,
-    createdAt: new Date().toISOString(),
+    createdAt: new Date().toISOString(), armId: "arm-1",
   };
 }
 

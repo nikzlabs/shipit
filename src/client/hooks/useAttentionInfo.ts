@@ -59,6 +59,8 @@ export interface AttentionInputs {
   runReason: string | null;
   /** docs/322 — the last turn ended on a question or a plan to approve, and automatic turns wait for the reply. */
   awaitingAnswer: boolean;
+  /** docs/354-session-timers req 19 — the session goes on by itself, so it does not wait for input. */
+  timerArmed: boolean;
 }
 
 /**
@@ -81,7 +83,7 @@ export function rowAttentionInputs(
   statusCardOn: boolean,
 ): Pick<
   AttentionInputs,
-  "resolved" | "muted" | "workspaceBlockKind" | "runReason" | "awaitingAnswer" | "autoFixPaused" | "autoResolvePaused"
+  "resolved" | "muted" | "workspaceBlockKind" | "runReason" | "awaitingAnswer" | "timerArmed" | "autoFixPaused" | "autoResolvePaused"
 > {
   return {
     autoFixPaused: !!session.autoFixCiPaused,
@@ -91,6 +93,7 @@ export function rowAttentionInputs(
     workspaceBlockKind: session.workspaceBlock,
     runReason: runAttentionReason(session, statusCardOn),
     awaitingAnswer: !!session.awaitingAnswer,
+    timerArmed: !!session.timerDueAt,
   };
 }
 
@@ -123,6 +126,7 @@ export function computeAttentionReason({
   workspaceBlockKind,
   runReason,
   awaitingAnswer,
+  timerArmed,
 }: AttentionInputs): string | null {
 
   // count, and the notification watcher all go quiet together precisely because
@@ -189,6 +193,8 @@ export function computeAttentionReason({
   if (checks?.state === "pending") return null;
 
   if (autoMerge?.enabled) return null;
+
+  if (timerArmed) return null;
 
   return "Waiting for your input";
 }

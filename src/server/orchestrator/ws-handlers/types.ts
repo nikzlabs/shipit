@@ -20,6 +20,7 @@ import type { IssueTriggers } from "../services/issue-sessions.js";
 import type { ScheduleProposalStore } from "../schedule-proposal-store.js";
 import type { ScheduleNotesRequestStore } from "../schedule-notes-request-store.js";
 import type { SessionInboxStore } from "../session-inbox-store.js";
+import type { DisarmNoticeStore } from "../disarm-notice.js";
 import type { SecretStore } from "../secret-store.js";
 import type { ServiceManager } from "../service-manager.js";
 import type { AgentMergeClaimStore } from "../agent-merge-claims.js";
@@ -119,6 +120,8 @@ export interface AppCtx {
   issueTriggers?: IssueTriggers;
   /** So a turn the user starts carries the inbox notice (docs/328-session-message-inbox). */
   sessionInboxStore?: SessionInboxStore;
+  /** So a turn the user starts says what they disarmed (docs/354-session-timers req 20). */
+  disarmNotices?: DisarmNoticeStore;
   secretStore?: SecretStore;
   serviceManagers?: Map<string, ServiceManager>;
   agentMergeClaims?: AgentMergeClaimStore;

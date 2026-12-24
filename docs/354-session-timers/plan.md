@@ -9,7 +9,7 @@ description: A timer table and runner in the orchestrator that starts a turn whe
 Implements [requirements.md](requirements.md). Visual reference:
 [`mockup.html`](./mockup.html).
 
-## What exists today
+## What existed before
 
 | Fact | Where |
 |---|---|
@@ -59,8 +59,10 @@ ended, and no copy of a note can wait in a queue and outlive a disarm. The cost 
 for each wake.
 
 `TimerRunner` in the orchestrator looks for due rows every 30 seconds, as `ScheduleRunner`
-does, and when a session goes idle. There is no timer per session. It starts after the turns
-that survived a restart are adopted.
+does, and when a session goes idle. There is no timer per session. It starts when the server
+listens, after the turns that survived a restart are adopted, and stops before the server closes:
+the agent that it wakes calls back at once. Sessions with no container are started one after the
+other.
 
 | The session | What the runner does |
 |---|---|
@@ -116,7 +118,7 @@ shape: `id`, `kind`, `title`, `detail`, and `dueAt`, `note` or `pr` where there 
 | Merge when checks pass | `agent_merge_claims`, only `origin = 'auto'` | `pending` | `releasePending`, without the inbox message that its other ends send (req 20). The notice in the transcript stays (docs/343-agent-merge-cancel-notice req 4) |
 
 - **One route disarms all kinds**: `POST /api/sessions/:id/armed/:kind/:itemId/disarm`,
-  browser only. It acts only on that item in the state "listed while" names, and
+  browser only. The cards use it too; the self watch's own cancel route is gone. It acts only on that item in the state "listed while" names, and
   otherwise answers "no longer armed". The agent cancels its own timers by command.
 - **An armed merge needs an id of its own.** Today a claim is matched by pull request,
   commit and method, so a new request with the same three would be cancelled by a click on
@@ -219,12 +221,13 @@ and did not take it (req 13).
 
 ## Key files
 
-- `orchestrator/session-timer-store.ts`, `orchestrator/timer-runner.ts` (new)
-- `orchestrator/services/session-timers.ts`, `orchestrator/services/armed-items.ts` (new)
+- `orchestrator/session-timer-store.ts`, `orchestrator/timer-runner.ts`, `orchestrator/timer-card.ts`
+- `orchestrator/services/session-timers.ts`, `orchestrator/services/timer-time.ts`
+- `orchestrator/services/armed-items.ts`, `orchestrator/disarm-notice.ts`, `orchestrator/api-routes-armed.ts`
 - `orchestrator/merge-watch.ts`, `orchestrator/agent-merge-claims.ts`
 - `orchestrator/dispatched-turn.ts`, `orchestrator/ws-handlers/agent-execution.ts`: the disarm notice
-- `session/agent-shim/shipit-timer.ts` (new), `session/agent-ops-routes.ts`
-- `client/components/SubagentLines.tsx`, `client/components/TimerCard.tsx` (new)
+- `session/agent-shim/shipit-timer.ts`, `session/agent-ops-routes.ts`
+- `client/components/SubagentLines.tsx`, `client/components/ArmedLine.tsx`, `client/components/TimerCard.tsx`
 - `shared/session-resolution.ts`, `client/hooks/useAttentionInfo.ts`, `orchestrator/run-finished.ts`
 
 ## Rejected

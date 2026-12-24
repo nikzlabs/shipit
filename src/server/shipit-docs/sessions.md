@@ -814,7 +814,7 @@ ends when the branch is reset, also in the middle of a turn.
 Then continue the work, open the next PR, and — if more work must wait for it — run
 `shipit session notify-on-merge --self` again. Each link re-arms itself; ShipIt
 models no chain, so a link you don't arm is where the chain ends. If the user
-cancels the watch (there's a Cancel on the card the arm posts), no wake fires and
+cancels the watch (there's a Disarm on the card the arm posts and on its line above the message input), no wake fires and
 nothing re-arms.
 
 Notes:

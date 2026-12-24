@@ -286,7 +286,9 @@ yours and have no control in the UI**: `gh pr ready` and `gh pr reopen <n>`.
 Never sit in a loop waiting for a merge; end the turn. Only when planned work
 must wait for the merge, run `shipit session notify-on-merge --self` first:
 ShipIt wakes the session with a new turn when the pull request lands, and the
-armed watch appears in the transcript as a card the user can cancel.
+armed watch appears as a card in the transcript and as a line above the message
+input. The user can disarm it on either, and can disarm a merge that you asked for
+with `--auto` on its own line there.
 
 A wait also holds back the merge it waits for. In a repo-bound session, ShipIt
 performs a merge you requested with `--auto` only while the session is idle: no

@@ -72,6 +72,11 @@ import { mountableRunDir, ScheduleNotes } from "./schedule-notes.js";
 import { ScheduleNotesRequestStore } from "./schedule-notes-request-store.js";
 import { SessionInboxStore } from "./session-inbox-store.js";
 import { SessionInbox } from "./services/session-inbox.js";
+import { SessionTimerStore } from "./session-timer-store.js";
+import { DisarmNoticeStore } from "./disarm-notice.js";
+import { TimerRunner } from "./timer-runner.js";
+import { ArmedItems } from "./services/armed-items.js";
+import { disarmAllSessionTimers, type SessionTimersDeps } from "./services/session-timers.js";
 import { ScheduleProposalStore } from "./schedule-proposal-store.js";
 import { markIssueStartedFromSeed } from "./issue-lifecycle.js";
 import { IssueRuleStarter } from "./issue-rule-starter.js";
@@ -703,6 +708,10 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
   // Its rows reference `sessions`, so it uses the session manager's database.
   const sessionInboxStore = new SessionInboxStore(sessionManager.database);
   const sessionInboxRef: { ref: SessionInbox | null } = { ref: null };
+  // docs/354-session-timers — a disarm and its notice are one transaction, so they share the database.
+  const timerStore = new SessionTimerStore(sessionManager.database);
+  const disarmNotices = new DisarmNoticeStore(sessionManager.database);
+  const timerRunnerRef: { ref: TimerRunner | null } = { ref: null };
   // The links reference `sessions`, and a hand-over writes the inbox and the rule in one transaction.
   const issueTriggers: IssueTriggers = {
     links: new IssueSessionStore(sessionManager.database),
@@ -710,7 +719,6 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
     proposals: new IssueRuleProposalStore(sessionManager.database),
   };
   const hasRepo = (repoUrl: string): boolean => repoStore.get(repoUrl) !== undefined;
-  sessionManager.setArchiveListener((sessionId) => issueTriggers.links.releaseSession(sessionId));
   issueTriggers.links.setChangeListener(() => sseBroadcast("issue_sessions", { links: issueTriggers.links.list() }));
   issueTriggers.rules.setChangeListener(() =>
     sseBroadcast("issue_rules", { rules: listIssueRules({ rules: issueTriggers.rules, hasRepo }) }));
@@ -792,6 +800,8 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
     issueTriggers,
     sessionInboxStore,
     getSessionInbox: () => sessionInboxRef.ref ?? undefined,
+    disarmNotices,
+    getTimerRunner: () => timerRunnerRef.ref ?? undefined,
     scheduledRuns: { store: scheduleStore, notes: scheduleNotes },
     logStore,
     ...(dockerSecretsConfig ? { dockerSecretsConfig } : {}),
@@ -940,6 +950,41 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
   prStatusPollerRef.ref = prStatusPoller;
 
   mergeWatchManager.setPrStatusLookup((id) => prStatusPoller.getStatus(id));
+
+  const sessionTimers: SessionTimersDeps = {
+    timers: timerStore, disarmNotices, sessionManager, chatHistoryManager, runnerRegistry,
+  };
+  const armedItems = new ArmedItems({
+    ...sessionTimers, runnerRegistry, claims: agentMergeClaims, mergeWatchManager,
+  });
+  sessionManager.setArmedListener((sessionId) => armedItems.changed(sessionId));
+  agentMergeClaims.setChangeListener((sessionId) => armedItems.changed(sessionId));
+  timerStore.setChangeListener((sessionId, nextDueChanged) => {
+    armedItems.changed(sessionId);
+    if (!nextDueChanged) return;
+    sseBroadcast("session_list", { sessions: sessionManager.list() });
+    // A run with an armed timer is not finished; without one, that is decided again.
+    scheduleRunnerRef.ref?.decideRunFinished(sessionId);
+  });
+  sessionManager.setArchiveListener((sessionId) => {
+    issueTriggers.links.releaseSession(sessionId);
+    disarmAllSessionTimers(sessionTimers, sessionId);
+  });
+  const timerRunner = new TimerRunner({
+    timers: timerStore,
+    sessionManager,
+    runnerRegistry,
+    defaultAgentId,
+    credentialsDir,
+    credentialStore,
+    providerAccountManager,
+    containerManager,
+    restoreWorkspace,
+    liveSteering: () => credentialStore.getLiveSteering(),
+    probeUnseenTurn: async (sessionId) =>
+      unprobedAfterRestart.has(sessionId) && await workerHasLiveWork(containerManager, sessionId),
+  });
+  timerRunnerRef.ref = timerRunner;
   const releaseStatusPoller = new ReleaseStatusPoller({
     githubAuth: githubAuthManager,
     onCard: (card) => {
@@ -1406,6 +1451,9 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
     mergeWatchManager,
     sessionInbox,
     sessionInboxStore,
+    sessionTimers,
+    armedItems,
+    timerRunner,
     quotaContinuationManager,
     runRequestedRestartForTurn,
     runRequestedCompactionForTurn,

@@ -379,8 +379,7 @@ function end(
   claim: AgentMergeClaim,
   message: string,
 ): RequestOutcome {
-  unreadableCounts.delete(unreadableKey(claim));
-  notYetRefusals.delete(claim.sessionId);
+  forgetMergeRequest(claim);
   // Delete only pending claims, in the same transaction that persists both notices.
   const notice = splitNotice(deps, claim, message);
   let stored = false;
@@ -447,6 +446,12 @@ const stuckAttempts = new Map<string, number>();
 
 const unreadableCounts = new Map<string, number>();
 const UNREADABLE_LIMIT = 15;
+
+/** The request is gone: an equal later one starts with no failures counted. */
+export function forgetMergeRequest(claim: AgentMergeClaim): void {
+  unreadableCounts.delete(unreadableKey(claim));
+  notYetRefusals.delete(claim.sessionId);
+}
 
 function unreadableKey(claim: AgentMergeClaim): string {
   return `${claim.sessionId}@${claim.expectedSha}`;

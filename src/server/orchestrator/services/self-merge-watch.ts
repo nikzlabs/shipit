@@ -118,10 +118,12 @@ export interface CancelSelfMergeWatchResult {
   reason?: "not-armed" | "superseded";
 }
 
+/** `record` is the caller's own write, in the transaction that ends the watch. */
 export function cancelSelfMergeWatch(
   deps: Pick<SelfMergeWatchDeps, "sessionManager" | "mergeWatchManager" | "runnerRegistry" | "chatHistoryManager">,
   sessionId: string,
-  watchId: string,
+  watchId: string | undefined,
+  record?: () => void,
 ): CancelSelfMergeWatchResult {
   const session = deps.sessionManager.get(sessionId);
   if (!session) throw new ServiceError(404, "Session not found");
@@ -129,8 +131,11 @@ export function cancelSelfMergeWatch(
   if (watch?.kind !== "self") return { cancelled: false, reason: "not-armed" };
   // An old transcript card must not cancel a newer watch.
   if (watch.watchId !== watchId) return { cancelled: false, reason: "superseded" };
-  if (deps.mergeWatchManager) deps.mergeWatchManager.forgetSelfWatch(sessionId);
-  else deps.sessionManager.setSelfMergeWatch(sessionId, null);
+  deps.sessionManager.database.db.transaction(() => {
+    if (deps.mergeWatchManager) deps.mergeWatchManager.forgetSelfWatch(sessionId);
+    else deps.sessionManager.setSelfMergeWatch(sessionId, null);
+    record?.();
+  })();
   endSelfMergeWatchCard(deps, sessionId, watchId, "cancelled");
   console.log(
     `[merge-watch] the user cancelled the self-watch of ${sessionId} on PR #${watch.prNumber ?? "?"} `

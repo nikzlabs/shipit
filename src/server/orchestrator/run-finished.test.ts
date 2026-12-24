@@ -16,6 +16,12 @@ describe("isRunFinished (docs/324-scheduled-sessions reqs 22, 31, 33)", () => {
     expect(ended({ starting: true })).toBe(false);
   });
 
+  it("is not finished while a timer is armed (docs/354-session-timers req 19), and is once the user stopped it", () => {
+    const timerDueAt = "2026-12-25T09:00:00.000Z";
+    expect(ended({}, { timerDueAt })).toBe(false);
+    expect(ended({}, { timerDueAt, runStoppedAt: "2026-12-24T09:00:00.000Z" })).toBe(true);
+  });
+
   it("counts manual steps only while the status card is on", () => {
     expect(ended({ statusCardOn: true }, { manualStepCount: 1 })).toBe(false);
     expect(ended({ statusCardOn: false }, { manualStepCount: 1 })).toBe(true);

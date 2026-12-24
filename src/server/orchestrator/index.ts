@@ -26,6 +26,7 @@ import type { SessionManager } from "./sessions.js";
 import type { ChatHistoryManager } from "./chat-history.js";
 import type { UsageManager } from "./usage.js";
 import type { ScheduleRunner } from "./schedule-runner.js";
+import type { TimerRunner } from "./timer-runner.js";
 import type { IssueWatcher } from "./issue-watcher.js";
 import type { IdleCompaction } from "./services/idle-compaction.js";
 
@@ -167,6 +168,7 @@ export async function buildApp(deps: AppDeps = {}): Promise<FastifyInstance> {
   app.decorate("usageManager", rt.usageManager);
   app.decorate("agentMergeClaims", rt.agentMergeClaims);
   app.decorate("scheduleRunner", rt.scheduleRunner);
+  app.decorate("timerRunner", rt.timerRunner);
   app.decorate("issueWatcher", rt.issueWatcher);
   app.decorate("idleCompaction", rt.idleCompaction);
 
@@ -183,6 +185,7 @@ declare module "fastify" {
     chatHistoryManager: ChatHistoryManager;
     usageManager: UsageManager;
     scheduleRunner: ScheduleRunner;
+    timerRunner: TimerRunner;
     issueWatcher: IssueWatcher;
     idleCompaction: IdleCompaction;
   }

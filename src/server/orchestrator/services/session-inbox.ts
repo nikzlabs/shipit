@@ -2,7 +2,7 @@ import type { SessionInfo, SessionMessageOrigin } from "../../shared/types.js";
 import { prepareDispatch } from "../prepared-dispatch.js";
 import type { TurnOutcome } from "../turn-settlement.js";
 import type { InboxMessage, NewInboxMessage, SessionInboxStore } from "../session-inbox-store.js";
-import { wakeSessionWithTurn, type WakeSessionDeps } from "../wake-session.js";
+import { liveRunnerOf, wakeSessionWithTurn, type WakeSessionDeps } from "../wake-session.js";
 import {
   buildInboxNotice,
   containerPredatesShipIt,
@@ -152,7 +152,7 @@ export class SessionInbox {
   }
 
   private async tellOwed(sessionId: string, opts: { turnEnded?: boolean }): Promise<InboxTellResult> {
-    const { store, sessionManager, runnerRegistry, containerManager } = this.deps;
+    const { store, sessionManager, containerManager } = this.deps;
     const owed = store.owed(sessionId);
     if (!owed) {
       this.steered.delete(sessionId);
@@ -170,9 +170,7 @@ export class SessionInbox {
     const session = sessionManager.get(sessionId);
     if (!session || isArchived(session)) return LATER;
 
-    // A runner can outlive its container; the wake path replaces that one, so its state says nothing.
-    const runner = runnerRegistry.get(sessionId);
-    const live = runner && !runner.disposed && !this.outlivedContainer(sessionId, runner) ? runner : undefined;
+    const live = liveRunnerOf(this.deps, sessionId);
     if (live?.running) {
       if (this.steered.has(sessionId)) return { told: "steered" };
       // Its agent cannot run the command that the notice names, and a steer has no receipt
@@ -279,13 +277,6 @@ export class SessionInbox {
       // The start that follows fails against a worker that does not answer, and waits its delay.
       return false;
     }
-  }
-
-  private outlivedContainer(sessionId: string, runner: { awaitingContainer?: boolean }): boolean {
-    const { containerManager } = this.deps;
-    if (!containerManager || runner.awaitingContainer) return false;
-    const container = containerManager.get(sessionId);
-    return !container || (container.status !== "running" && container.status !== "starting");
   }
 
   /** One failure doubles the wait one time, from a minute up to an hour. */

@@ -74,6 +74,8 @@ import { prepareSessionMessageOutcomeNotice } from "./services/session-message-o
 import { containerPredatesShipIt, prepareInboxNotice } from "./services/session-inbox-notice.js";
 import type { SessionInbox } from "./services/session-inbox.js";
 import type { SessionInboxStore } from "./session-inbox-store.js";
+import type { DisarmNoticeStore } from "./disarm-notice.js";
+import type { TimerRunner } from "./timer-runner.js";
 import { routeVoiceNote } from "./voice/voice-note-router.js";
 import type { VoiceNotePayload, VoiceNoteSource } from "../shared/types/voice-note-types.js";
 import { getAgentCapabilities } from "../shared/agent-registry.js";
@@ -175,6 +177,9 @@ export interface RunnerRegistryDeps {
   /** Absent in minimal setups; a turn then carries no inbox notice (docs/328-session-message-inbox). */
   sessionInboxStore?: SessionInboxStore;
   getSessionInbox?: () => SessionInbox | undefined;
+  /** Absent in minimal setups; a turn is then not told what the user disarmed (docs/354-session-timers). */
+  disarmNotices?: DisarmNoticeStore;
+  getTimerRunner?: () => TimerRunner | undefined;
   /** Absent in minimal setups; a run's first turn then carries no `<scheduled_run>` block. */
   scheduledRuns?: { store: ScheduleStore; notes: ScheduleNotes };
 }
@@ -223,6 +228,8 @@ export function createRunnerRegistry(
     scheduleNotesRequests,
     sessionInboxStore,
     getSessionInbox,
+    disarmNotices,
+    getTimerRunner,
     scheduledRuns,
   } = registryDeps;
 
@@ -243,6 +250,7 @@ export function createRunnerRegistry(
       getPrStatusPoller?.()?.notifyRunnerIdle(sessionId);
       reconcileAgentMergeClaimsFor?.(sessionId);
       getSessionInbox?.()?.onRunnerIdle(sessionId);
+      getTimerRunner?.()?.onRunnerIdle(sessionId);
     },
     // Same event restartContainer sends: it tells an open tab to reconnect.
     onViewersOrphaned: (sessionId, incarnation) => {
@@ -598,6 +606,7 @@ export function createRunnerRegistry(
                 }),
             }
           : {}),
+        ...(disarmNotices ? { disarmNotice: (sessionId: string) => disarmNotices.prepare(sessionId) } : {}),
         ...(credentialStore
           ? { takeRoleInstructions: (sessionId: string) =>
               takeRoleStandingInstructions(sessionId, { sessionManager, credentialStore }) }

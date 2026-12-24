@@ -17,6 +17,7 @@ import type {
   ScheduleProposalCard as ScheduleProposalCardData,
   ScheduleNotesAccessCard as ScheduleNotesAccessCardData,
   SelfMergeWatchCard as SelfMergeWatchCardData,
+  TimerCard as TimerCardData,
   AiReviewCard,
   PermissionUnanswered,
 } from "../../../server/shared/types.js";
@@ -172,6 +173,8 @@ export interface ChatMessage {
   };
 
   selfMergeWatch?: SelfMergeWatchCardData;
+
+  timerCard?: TimerCardData;
 
   sessionReport?: {
     cardId: string;

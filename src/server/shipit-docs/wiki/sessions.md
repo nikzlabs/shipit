@@ -119,7 +119,7 @@ burying live work.
 Several things exempt a session from that cap: a **pin**, a **Keep preview
 running** reservation, a workspace ShipIt could not commit to (which needs the
 user, so it is never hidden), an agent working in it (a turn or background
-work), and belonging to a live parent-and-children tree.
+work), an armed timer ([chat.md](chat.md) — what the agent armed), and belonging to a live parent-and-children tree.
 A session that is not resolved at all is never capped.
 
 Nothing dropped is gone. **All sessions** — reached from a repository group's
@@ -368,7 +368,7 @@ it ends, ShipIt deletes the files. That includes what a service writes through a
   whose pull request merged or closed, and that was not used since. Its period
   starts at the merge or close, or at the last time it was used or opened. A
   pinned session is not finished, so a pin keeps its files; nor is one whose
-  agent waits for the user's answer to a question.
+  agent waits for the user's answer to a question, or has a timer armed.
 - An archived **sandbox** session that has no remote also loses its checkout
   when the period ends, because nothing else holds that work. Restore gives it
   an empty workspace.
@@ -434,10 +434,11 @@ Four things users ask about children:
   not a turn of its own. The two watches are independent: one merge serves
   both. A watch reports one pull request; a parent that follows a child across
   several pull requests arms again after each one, and is not told twice about
-  the same pull request. A session's own watch posts a card with Cancel, and
+  the same pull request. A session's own watch posts a card with **Disarm**, and
   that card changes when its watch is gone — merged, replaced by a newer watch,
-  cancelled, or closed without a merge — so an older card does not read as
-  still waiting.
+  disarmed, or closed without a merge — so an older card does not read as
+  still waiting. Both watches are also lines above the message input, where the
+  user can disarm them ([chat.md](chat.md) — what the agent armed).
 - A child sees the repository as of **main**, not the parent's uncommitted or
   unmerged work. Work it must build on has to be merged first, or carried in
   the prompt.
@@ -519,8 +520,8 @@ button beside the "Needs you" button in the sidebar header, there while the user
 has a schedule or a run, opens the **Scheduled** view: the same grouped list,
 for runs only, with finished runs under **Recently resolved**. A run that needs
 the user is in "Needs you" too. A run is *finished* when nothing is left for the
-user: no question waiting, no manual step, no open pull request, and no error at
-its end. So in a run, anything the user must decide has to be asked as a
+user: no question waiting, no manual step, no open pull request, no armed timer,
+and no error at its end. So in a run, anything the user must decide has to be asked as a
 question; a request written only in a message is filed away with the finished
 runs.
 

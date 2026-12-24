@@ -634,7 +634,8 @@ no durability guarantee and belong in `docker-compose.yml`.
   runtime — a `setInterval`, a `sleep && …`, a backgrounded `node script.js`,
   a cron entry, a polling loop, an in-memory queue or timer — is killed on
   eviction and does **not** come back. The next message lands in a fresh
-  container with none of it running.
+  container with none of it running. To be woken later, use `shipit timer set`
+  ([timers.md](timers.md)): that timer is ShipIt's, and it survives.
 - **A *tracked* background task defers memory-path reclaim — but it is not a
   job lifetime.** A job you start with the Bash tool's `run_in_background`
   (rather than a bare `&` or `nohup`) is reported to ShipIt, and while it is
@@ -741,8 +742,9 @@ a `persist` mount.
 
 - **Which sessions.** A session that the user archived, and a session that is
   finished: its pull request merged or closed and it was not used since. A
-  pinned session, a session with **Keep preview running**, and a session whose
-  agent waits for the user's answer to a question are not finished.
+  pinned session, a session with **Keep preview running**, a session with an armed
+  timer, and a session whose agent waits for the user's answer to a question are
+  not finished.
   A session in use keeps its files with no time limit.
 - **How long.** 60 days. 14 days when the files use 100 MB or more. The person
   who deploys ShipIt can change these values.
@@ -799,11 +801,12 @@ don't start it at runtime:**
 |------|-----|
 | Long-running process (dev server, scheduler, log tailer, queue worker) | A `docker-compose.yml` service — ShipIt rebuilds it on every container (re)start. See [compose.md](compose.md). |
 | One-time setup on a fresh container (install, codegen, migrations) | `agent.install` in `shipit.yaml` — re-runs when a new container starts. See [shipit-yaml.md](shipit-yaml.md). |
-| A recurring task the user wants run | Ask in chat — a new turn re-warms the container. |
+| To come back to this session later | `shipit timer set` — wakes you at a time or after a while. See [timers.md](timers.md). |
+| A recurring task the user wants run | A schedule, which the user confirms. See [schedules.md](schedules.md). |
 
-A timer you install with a shell command is the wrong primitive: it's invisible
-to ShipIt and dies on the next eviction. Move it into compose or
-`agent.install` so it's reconstructed deterministically.
+A timer you install with a shell command, or with your harness's own timer tool, is
+the wrong primitive: it's invisible to ShipIt and dies on the next eviction. Use
+`shipit timer`, or move work that must keep running into compose.
 
 ## Resource limits
 

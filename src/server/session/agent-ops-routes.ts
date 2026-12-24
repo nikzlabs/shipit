@@ -786,4 +786,23 @@ export function registerAgentOpsRoutes(
     "/agent-ops/session/inbox",
     async (request, reply) => relay("POST", "/inbox/read", request.body ?? {}, reply),
   );
+
+  // docs/354-session-timers
+  app.post<{ Body: { in?: string; at?: string; timeZone?: string; note?: string } }>(
+    "/agent-ops/timers",
+    async (request, reply) => relay("POST", "/timers", request.body ?? {}, reply),
+  );
+
+  app.get("/agent-ops/timers", async (_request, reply) => relay("GET", "/timers", undefined, reply));
+
+  app.post<{ Body: { all?: boolean } }>(
+    "/agent-ops/timers/read",
+    async (request, reply) => relay("POST", "/timers/read", request.body ?? {}, reply),
+  );
+
+  app.post<{ Params: { timerId: string } }>(
+    "/agent-ops/timers/:timerId/cancel",
+    async (request, reply) =>
+      relay("POST", `/timers/${encodeURIComponent(request.params.timerId)}/cancel`, {}, reply),
+  );
 }

@@ -143,6 +143,8 @@ export class MergeWatchManager {
     // One arm reports one PR. A watch that fired, or that delivers another PR, keeps this one
     // for the arm that follows it. An archived parent is told nothing, so nothing is kept for it.
     if (isTerminalWatchState(found.state)) {
+      // The user disarmed it: the parent is not told of this PR, now or at its next arm.
+      if (found.state === "cancelled") return;
       if (!parentGone) this.keepForNextArm(event.sessionId, found, event);
       else if (found.unreportedPrs) this.deps.sessionManager.setMergeWatch(event.sessionId, withUnreportedPrs(found, []));
       return;
@@ -814,7 +816,8 @@ function spentAttempts(watch: SessionMergeWatch): number {
 }
 
 function isTerminalWatchState(state: SessionMergeWatch["state"]): boolean {
-  return state === "delivered" || state === "closed-unmerged" || state === "delivery-failed";
+  return state === "delivered" || state === "closed-unmerged" || state === "delivery-failed"
+    || state === "cancelled";
 }
 
 function errorMessage(err: unknown): string {

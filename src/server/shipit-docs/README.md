@@ -29,6 +29,7 @@ you never touch, so it is the only place you can learn it. Start at
 | [issues.md](issues.md) | Tracker-neutral issue access — `shipit issue view/list/comment/edit/status/assign` (GitHub + Linear), do-then-surface writes with Undo, and issue rules: a comment, label or status on an issue that wakes a session or starts one |
 | [settings.md](settings.md) | Reading ShipIt's own settings — `shipit settings list/get`, what a projection shows, and why saved is not the same as in effect |
 | [schedules.md](schedules.md) | Scheduled sessions — `shipit schedule list/propose/notes`, the proposal YAML, why a schedule takes effect only when the user confirms its card, and the runs' notes folders |
+| [timers.md](timers.md) | Timers — `shipit timer set/read/list/cancel`: waking your own session at a time or after a while, and what the user sees |
 | [skills.md](skills.md) | Skill directory layout — hand-written vs ShipIt-installed, install markers, auto-commit |
 | [plugins.md](plugins.md) | **Using** a plugin repository — declaring another repo's tools, the read-only `/plugins/<name>` checkout, plugin env and install, `shipit plugin refresh/status` |
 | [plugin-authoring.md](plugin-authoring.md) | **Writing** a plugin repository — testing exports with `repo: self`, and what a consuming project does differently (read-only tree, ports, install, failure messages) |

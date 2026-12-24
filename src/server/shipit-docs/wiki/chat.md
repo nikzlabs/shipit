@@ -220,6 +220,32 @@ a consult's output and the prompt it was sent, which shows while it still runs. 
 So when a user asks what a sub-agent found, point them at its line rather than
 pasting the report.
 
+### What the agent armed
+
+**"Wake up at nine and check the deploy" works.** You set a timer with `shipit
+timer set` (`/shipit-docs/timers.md`), end the turn, and ShipIt wakes the session
+then, also when its container was stopped in the meantime. Work on a rhythm, or in
+a new session each time, is a schedule instead ([sessions.md](sessions.md)).
+
+Everything that you armed in the session is a line in the same box above the
+input, between the running sub-agents and the finished ones: each **timer** with
+its time and a countdown, a **watch on a pull request's merge** (the session's
+own, or a child session's), and a **merge you asked for** with `gh pr merge
+--auto`. Each line has **Disarm**. No turn starts when the user clicks it; you are
+told with your next turn. A click on the line itself opens the details, such as the
+timer's full note.
+
+- A timer that is due reads **due** until you have read its note.
+- A timer also has a card in the chat. The card stays, and says how the timer ended:
+  fired, fired late, disarmed, or cancelled by you.
+- While a timer is armed, the session stays in the active list and does not say
+  "Waiting for your input". A question, a failed check or a conflict still shows.
+- Archiving the session disarms its timers. The Stop button does not.
+- An agent can wake itself as often as it likes; ShipIt sets no limit. Disarm is what
+  stops it.
+- A harness's own timer, such as the one behind Claude's `/loop`, is not listed.
+  ShipIt cannot see or disarm it, and it is lost when the container stops.
+
 When the turn ends, ShipIt commits, and pushes if the session has a remote and GitHub is
 connected; that flow is in `/shipit-docs/github.md`. **Ops and sandbox sessions
 are exempt from the automatic commit entirely** — work there is committed only

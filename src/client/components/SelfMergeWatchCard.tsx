@@ -1,8 +1,8 @@
 /**
  * The card of one `shipit session notify-on-merge --self` arming (docs/239).
  *
- * Cancel sends the card's own `watchId`. That is load-bearing: a card stored before `ended`
- * existed can still name a watch that is gone, and without the id its Cancel would cancel the
+ * Disarm sends the card's own `watchId`. That is load-bearing: a card stored before `ended`
+ * existed can still name a watch that is gone, and without the id its Disarm would end the
  * CURRENT PR's watch. A stale click is reported as "no longer armed", not as an error.
  */
 
@@ -17,7 +17,7 @@ import {
 } from "@phosphor-icons/react";
 import { ICON_SIZE } from "../design-tokens.js";
 import { Button } from "./ui/button.js";
-import { useApi } from "../hooks/useApi.js";
+import { useDisarm } from "../hooks/useDisarm.js";
 import type {
   SelfMergeWatchCard as SelfMergeWatchCardData,
   SelfMergeWatchEnd,
@@ -29,15 +29,15 @@ export interface SelfMergeWatchCardProps {
   sessionId: string;
 }
 
-type CancelState =
+type DisarmState =
   | { phase: "idle" }
-  | { phase: "cancelling" }
-  | { phase: "cancelled" }
+  | { phase: "disarming" }
+  | { phase: "disarmed" }
   /** The watch this card names is gone — superseded by a re-arm, or never armed. */
   | { phase: "stale" }
   | { phase: "failed"; error: string };
 
-const CANCELLED_TEXT = "Cancelled — this session will not be woken when the PR merges. A turn already "
+const DISARMED_TEXT = "Disarmed — this session will not be woken when the PR merges. A turn already "
   + "running will still finish, and may arm a new watch.";
 
 const END_COPY: Record<SelfMergeWatchEnd, { label: string; text: string }> = {
@@ -50,7 +50,7 @@ const END_COPY: Record<SelfMergeWatchEnd, { label: string; text: string }> = {
     label: "PR closed — not merged",
     text: "The PR was closed without merging, so this session was not woken.",
   },
-  cancelled: { label: "Merge watch cancelled", text: CANCELLED_TEXT },
+  cancelled: { label: "Merge watch disarmed", text: DISARMED_TEXT },
   replaced: {
     label: "Merge watch replaced",
     text: "A newer watch replaced this one. This card's watch will not wake the session.",
@@ -78,19 +78,16 @@ function endTone(ended: SelfMergeWatchEnd): string {
 }
 
 export function SelfMergeWatchCard({ card, sessionId }: SelfMergeWatchCardProps) {
-  const api = useApi();
-  const [state, setState] = useState<CancelState>({ phase: "idle" });
+  const disarm = useDisarm();
+  const [state, setState] = useState<DisarmState>({ phase: "idle" });
   const ended = card.ended;
   const end = ended ? END_COPY[ended] : undefined;
 
-  const handleCancel = async () => {
-    setState({ phase: "cancelling" });
+  const handleDisarm = async () => {
+    setState({ phase: "disarming" });
     try {
-      const res = await api.post<{ cancelled: boolean; reason?: string }>(
-        `/api/sessions/${sessionId}/notify-on-merge-self/cancel`,
-        { watchId: card.watchId },
-      );
-      setState(res.cancelled ? { phase: "cancelled" } : { phase: "stale" });
+      const disarmed = await disarm(sessionId, "self-merge", card.watchId);
+      setState(disarmed ? { phase: "disarmed" } : { phase: "stale" });
     } catch (err) {
       setState({ phase: "failed", error: err instanceof Error ? err.message : String(err) });
     }
@@ -125,11 +122,11 @@ export function SelfMergeWatchCard({ card, sessionId }: SelfMergeWatchCardProps)
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => void handleCancel()}
+            onClick={() => void handleDisarm()}
             className="shrink-0"
-            aria-label={`Cancel the merge watch on PR #${card.prNumber}`}
+            aria-label={`Disarm the merge watch on PR #${card.prNumber}`}
           >
-            Cancel
+            Disarm
           </Button>
         ) : null}
       </div>
@@ -149,14 +146,14 @@ export function SelfMergeWatchCard({ card, sessionId }: SelfMergeWatchCardProps)
       <div className="text-[11px] text-(--color-text-tertiary)">
         {end
           ? end.text
-          : state.phase === "cancelled"
-            ? CANCELLED_TEXT
+          : state.phase === "disarmed"
+            ? DISARMED_TEXT
             : state.phase === "stale"
-              ? "No longer armed — this watch was replaced or already cancelled."
+              ? "No longer armed — this watch was replaced or already disarmed."
               : state.phase === "failed"
-                ? `Couldn't cancel: ${state.error}`
+                ? `Couldn't disarm: ${state.error}`
                 : "On merge, the agent resets this branch to the latest base and continues the work. "
-                  + "Cancel to stop that."}
+                  + "Disarm to stop that."}
       </div>
     </div>
   );

@@ -18,6 +18,7 @@ function inputs(overrides: Partial<AttentionInputs> = {}): AttentionInputs {
     workspaceBlockKind: undefined,
     runReason: null,
     awaitingAnswer: false,
+    timerArmed: false,
     ...overrides,
   };
 }
@@ -33,6 +34,15 @@ function status(overrides: Partial<PrStatusSummary> = {}): PrStatusSummary {
 const FAILURE = { state: "failure" as const, total: 3, passed: 1, failed: 2, pending: 0 };
 
 describe("computeAttentionReason", () => {
+  it("leaves only \"Waiting for your input\" out while a timer is armed (docs/354-session-timers req 19)", () => {
+    expect(computeAttentionReason(inputs())).toBe("Waiting for your input");
+    expect(computeAttentionReason(inputs({ timerArmed: true }))).toBeNull();
+    expect(computeAttentionReason(inputs({ timerArmed: true, awaitingAnswer: true }))).toBe("Waiting for your answer");
+    expect(computeAttentionReason(inputs({ timerArmed: true, runReason: "A manual step needs you" }))).toBe("A manual step needs you");
+    expect(computeAttentionReason(inputs({ timerArmed: true, card: card({ checks: FAILURE }) }))).toBe("CI checks failed");
+    expect(computeAttentionReason(inputs({ timerArmed: true, status: status({ mergeable: "conflicting" }) }))).toBe("PR has merge conflicts");
+  });
+
   it("returns null while the agent is running, masking everything else", () => {
     expect(
       computeAttentionReason(inputs({ isAgentRunning: true, card: card({ checks: FAILURE }) })),

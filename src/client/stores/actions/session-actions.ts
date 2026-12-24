@@ -114,7 +114,7 @@ export function resumeSessionInternal(sessionId: string) {
   session.setCompacting(false);
 
   // The incoming session's socket sends its own; an older copy may be out of date.
-  useSessionStore.setState({ subAgentSpawns: {}, sessionDetails: {} });
+  useSessionStore.setState({ subAgentSpawns: {}, armedItems: [], sessionDetails: {} });
   useUiStore.getState().setShowTemplates(false);
 
   useFileStore.getState().reset();

@@ -4,7 +4,7 @@ import { SubagentLines } from "./SubagentLines.js";
 import { normalizeOpencodeToolResult } from "../../server/session/agents/opencode/opencode-tool-normalizer.js";
 import { useSessionStore } from "../stores/session-store.js";
 import type { ChatMessage, ToolResultBlock, ToolUseBlock } from "./MessageList.js";
-import type { SubAgentConsultCard } from "../../server/shared/types.js";
+import type { ArmedItem, SubAgentConsultCard } from "../../server/shared/types.js";
 
 const TASK_ID = "toolu_task_1";
 
@@ -119,6 +119,70 @@ describe("SubagentLines — the lines (docs/339 reqs 4–7)", () => {
     const list = screen.getByTestId("subagent-done-list");
     const names = within(list).getAllByTestId("subagent-line").map((l) => l.dataset.status);
     expect(names).toEqual(["failed", "done"]);
+  });
+});
+
+describe("SubagentLines — what the agent armed (docs/354-session-timers)", () => {
+  const TIMER: ArmedItem = {
+    id: "t1", kind: "timer", title: "Check the staging deploy", note: "Check the staging deploy. Then test.",
+    armedAt: new Date().toISOString(), dueAt: new Date(Date.now() + 41.5 * 60_000).toISOString(),
+  };
+  const WATCH: ArmedItem = {
+    id: "w1", kind: "self-merge", title: "PR #41 merges", detail: "then this session continues",
+    armedAt: new Date().toISOString(), pr: { number: 41, url: "https://github.com/o/r/pull/41", title: "Step one" },
+  };
+  const arm = (...armedItems: ArmedItem[]) => useSessionStore.setState({ armedItems });
+
+  it("shows them in a session that never ran a sub-agent, each with Disarm (reqs 3 to 7)", () => {
+    arm(TIMER, WATCH);
+    show([]);
+    const lines = screen.getAllByTestId("armed-line");
+    expect(lines.map((l) => l.dataset.kind)).toEqual(["timer", "self-merge"]);
+    expect(lines[0]).toHaveTextContent(/timer · .+in 42 min/);
+    expect(lines[1]).toHaveTextContent("then this session continues");
+    expect(lines.every((l) => within(l).getByText("Disarm"))).toBe(true);
+    expect(screen.queryByTestId("subagent-done-toggle")).toBeNull();
+  });
+
+  it("puts them between the running sub-agents and the finished ones", () => {
+    arm(TIMER);
+    show([launch(task({}, "t0"), [{ toolUseId: "t0", content: "Report." }]), launch(task())], { agentBusy: true });
+    const ids = [...screen.getByTestId("subagent-lines").children].map((el) => (el as HTMLElement).dataset.testid);
+    expect(ids).toEqual(["subagent-line", "armed-line", "subagent-done-toggle"]);
+  });
+
+  it("says that a timer is due until its note is read", () => {
+    arm({ ...TIMER, dueAt: new Date(Date.now() - 60_000).toISOString() });
+    show([]);
+    expect(screen.getByTestId("armed-line")).toHaveTextContent(/dueDisarm$/);
+  });
+
+  it("disarms the one that is clicked, and its line goes", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ disarmed: true }) });
+    vi.stubGlobal("fetch", fetchMock);
+    arm(TIMER, WATCH);
+    show([]);
+    fireEvent.click(screen.getByRole("button", { name: "Disarm: PR #41 merges" }));
+    await waitFor(() => expect(screen.getAllByTestId("armed-line")).toHaveLength(1));
+    expect(fetchMock.mock.calls.map((c) => c[0] as string)).toEqual(["/api/sessions/session-1/armed/self-merge/w1/disarm"]);
+  });
+
+  it("keeps the line and says why when it cannot be disarmed", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
+    arm(TIMER);
+    show([]);
+    fireEvent.click(screen.getByRole("button", { name: /^Disarm/ }));
+    await waitFor(() => expect(screen.getByTestId("armed-line")).toHaveTextContent("couldn't disarm: offline"));
+  });
+
+  it("opens the full note, and the pull request, on a click on the line", () => {
+    arm(TIMER, WATCH);
+    show([]);
+    fireEvent.click(screen.getByText("Check the staging deploy"));
+    expect(screen.getByTestId("armed-dialog")).toHaveTextContent("Check the staging deploy. Then test.");
+    fireEvent.click(within(screen.getByTestId("armed-dialog")).getByTestId("dialog-close"));
+    fireEvent.click(screen.getByText("PR #41 merges"));
+    expect(within(screen.getByTestId("armed-dialog")).getByRole("link")).toHaveAttribute("href", "https://github.com/o/r/pull/41");
   });
 });
 
