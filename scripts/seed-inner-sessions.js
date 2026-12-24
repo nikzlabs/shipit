@@ -91,11 +91,10 @@ async function waitForReady(deps, url, opts = {}) {
   const { fetchImpl, baseUrl } = deps;
   const timeoutMs = opts.readyTimeoutMs ?? READY_TIMEOUT_MS;
   const now = opts.now ?? (() => Date.now());
-  const key = canonicalRepoKey(url);
   const deadline = now() + timeoutMs;
   while (now() < deadline) {
     const res = await api(fetchImpl, baseUrl, "GET", "/api/repos");
-    const repo = (res.body?.repos ?? []).find((r) => canonicalRepoKey(r.url) === key);
+    const repo = (res.body?.repos ?? []).find((r) => r.url === url);
     if (repo?.status === "ready") return repo;
     if (repo?.status === "failed") throw new Error(`clone failed: ${repo.cloneError ?? "no reason given"}`);
     await sleep(opts.pollIntervalMs ?? POLL_INTERVAL_MS);
@@ -109,7 +108,8 @@ async function seedRepo(deps, url, opts) {
   if (!added.ok) {
     return { url, outcome: "failed", detail: added.body?.error ?? `HTTP ${added.status}` };
   }
-  await waitForReady(deps, url, opts);
+  // The stored URL, not a canonical match: `…/repo` and `…/repo.git` are separate rows.
+  await waitForReady(deps, added.body?.repo?.url ?? url, opts);
   const trusted = await api(fetchImpl, baseUrl, "POST", "/api/repos/trust", { url });
   if (!trusted.ok) {
     return { url, outcome: "failed", detail: `trust failed: ${trusted.body?.error ?? `HTTP ${trusted.status}`}` };

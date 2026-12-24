@@ -60,6 +60,8 @@ export async function registerSessionReposRoutes(
         try {
           const submittedCredential = hasUrlCredentials(body.url);
           const repo = addRepo(deps.repoStore, body.url);
+          // Another tab must see that a failed clone is being tried again, or a hidden repo shown.
+          deps.sseBroadcast("repo_list", { repos: listRepos(deps.repoStore) });
           if (repo.status === "ready") {
             return { repo };
           }
@@ -67,8 +69,6 @@ export async function registerSessionReposRoutes(
           const failureNote = submittedCredential
             ? " The credential in the URL you entered is not stored, so this clone ran without it."
             : "";
-          // Another tab must see that a failed clone is being tried again.
-          deps.sseBroadcast("repo_list", { repos: listRepos(deps.repoStore) });
           void (async () => {
             try {
               await cloneRepo(repoUrl, {

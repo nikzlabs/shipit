@@ -59,7 +59,8 @@ export class RepoStore {
     if (existing) {
       this.db.prepare(
         `UPDATE repos SET last_used_at = ?, hidden = 0,
-           status = CASE WHEN status = 'failed' THEN 'cloning' ELSE status END
+           status = CASE WHEN status = 'failed' THEN 'cloning' ELSE status END,
+           clone_error = NULL
          WHERE url = ?`,
       ).run(new Date().toISOString(), key);
       if (existing.colorIndex === undefined) {
@@ -122,7 +123,7 @@ export class RepoStore {
   }
 
   setReady(url: string): void {
-    this.db.prepare("UPDATE repos SET status = 'ready' WHERE url = ?").run(this.key(url));
+    this.db.prepare("UPDATE repos SET status = 'ready', clone_error = NULL WHERE url = ?").run(this.key(url));
   }
 
   setCloneFailed(url: string, reason: string): void {

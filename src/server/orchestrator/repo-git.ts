@@ -21,8 +21,40 @@ import { handWorkspaceBackToWorker } from "./session-worker-uid.js";
 import { ensureSharedTreeOwnedByShipIt } from "./shared-tree-ownership.js";
 import { linkLfsObjectsIntoClone } from "./git-lfs-store.js";
 
+const cacheLocks = new Map<string, Promise<unknown>>();
+
+// A half-written bare repository already has a HEAD, so a second caller must wait for the
+// running clone instead of taking its directory for a finished cache, or removing it.
+function withCacheLock<T>(cacheDir: string, run: () => Promise<T>): Promise<T> {
+  const previous = cacheLocks.get(cacheDir) ?? Promise.resolve();
+  const runNext = async (): Promise<T> => {
+    try {
+      await previous;
+    } catch {
+      // That caller reports its own failure.
+    }
+    try {
+      return await run();
+    } finally {
+      if (cacheLocks.get(cacheDir) === result) cacheLocks.delete(cacheDir);
+    }
+  };
+  const result = runNext();
+  cacheLocks.set(cacheDir, result);
+  return result;
+}
+
 // Some callers construct RepoGit directly; shared-cache invariants belong on its operations.
-export async function ensureBareCache(
+export function ensureBareCache(
+  cacheDir: string,
+  repoUrl: string,
+  createRepoGit: (dir: string, credential?: GitRemoteCredential) => RepoGit,
+  credential?: GitRemoteCredential,
+): Promise<{ git: RepoGit; recovered: boolean }> {
+  return withCacheLock(cacheDir, () => openOrCloneBareCache(cacheDir, repoUrl, createRepoGit, credential));
+}
+
+async function openOrCloneBareCache(
   cacheDir: string,
   repoUrl: string,
   createRepoGit: (dir: string, credential?: GitRemoteCredential) => RepoGit,
@@ -38,7 +70,16 @@ export async function ensureBareCache(
   await fsp.rm(cacheDir, { recursive: true, force: true });
   await fsp.mkdir(cacheDir, { recursive: true });
   const git = createRepoGit(cacheDir, credential);
-  await git.cloneBare(repoUrl);
+  try {
+    await git.cloneBare(repoUrl);
+  } catch (err) {
+    try {
+      await fsp.rm(cacheDir, { recursive: true, force: true });
+    } catch (rmErr) {
+      console.error("[repo-git] Could not remove a failed cache:", rmErr);
+    }
+    throw err;
+  }
   console.log(`[repo-git] Cloned bare cache: ${cacheDir}`);
   return { git, recovered: true };
 }

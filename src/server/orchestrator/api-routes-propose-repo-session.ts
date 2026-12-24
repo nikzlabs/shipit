@@ -11,7 +11,6 @@ import {
   discardSpawnedChild,
   ensureRepoReady,
   grantRepoTrust,
-  listRepos,
   spawnChildSession,
   ServiceError,
   SpawnRepositoryUntrustedError,
@@ -276,13 +275,6 @@ export async function registerProposeRepoSessionRoutes(
           ensureBareCache: (cacheDir, url) => ensureBareCache(cacheDir, url, deps.createRepoGit),
           sseBroadcast: deps.sseBroadcast,
         });
-
-        // A repository added here reaches the browser only through this broadcast;
-        // without it the new session appears under an orphan host group until reload.
-        if (!card.registered) {
-          deps.sseBroadcast("repo_status", { url: readyUrl, status: "ready" });
-          deps.sseBroadcast("repo_list", { repos: listRepos(deps.repoStore) });
-        }
 
         // After registration: only a registered repository can hold the grant.
         if (trustGranted && !deps.repoStore.isTrusted(readyUrl)) grantRepoTrust(deps, readyUrl);

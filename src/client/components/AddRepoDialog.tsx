@@ -54,13 +54,14 @@ export function AddRepoDialog({ open, onClose, onAdd, onCreateNew, onRepoReady, 
   const pendingRepo = pendingUrl ? repos.find((r) => r.url === pendingUrl) : null;
   // eslint-disable-next-line no-restricted-syntax -- existing usage
   useEffect(() => {
-    if (pendingRepo?.status === "ready" && pendingUrl) {
+    // Closed: a clone that ends later, or a retry from the sidebar, must not move the user.
+    if (open && pendingRepo?.status === "ready" && pendingUrl) {
       const url = pendingUrl;
       setPendingUrl(null);
       onClose();
       onRepoReady?.(url);
     }
-  }, [pendingRepo?.status, pendingUrl, onClose, onRepoReady]);
+  }, [open, pendingRepo?.status, pendingUrl, onClose, onRepoReady]);
 
   if (!open) return null;
 

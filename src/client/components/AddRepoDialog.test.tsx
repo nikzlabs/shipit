@@ -171,6 +171,21 @@ describe("AddRepoDialog", () => {
     await waitFor(() => expect(onAdd).toHaveBeenCalledTimes(2));
   });
 
+  it("does not navigate when a failed repository is retried after the dialog closed", async () => {
+    const url = "https://github.com/test/repo.git";
+    const now = new Date().toISOString();
+    const row = (status: RepoInfo["status"]): RepoInfo => ({ url, addedAt: now, lastUsedAt: now, status });
+    const props = { ...defaultProps, onAdd: vi.fn().mockResolvedValue(url), onRepoReady: vi.fn() };
+    const { rerender } = render(<AddRepoDialog {...props} repos={[row("failed")]} />);
+    fireEvent.change(screen.getByPlaceholderText("Search GitHub repos or paste a URL..."), { target: { value: url } });
+    fireEvent.click(screen.getByText("Add"));
+    await screen.findByRole("alert");
+
+    rerender(<AddRepoDialog {...props} open={false} repos={[row("failed")]} />);
+    rerender(<AddRepoDialog {...props} open={false} repos={[row("ready")]} />);
+    expect(props.onRepoReady).not.toHaveBeenCalled();
+  });
+
   describe("when GitHub is not connected", () => {
     it("shows a connect prompt instead of the search/add form", () => {
       render(<AddRepoDialog {...defaultProps} githubAuthenticated={false} />);

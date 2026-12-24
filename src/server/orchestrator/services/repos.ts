@@ -1,4 +1,3 @@
-import { rm } from "node:fs/promises";
 import type { RepoStore } from "../repo-store.js";
 import type { RepoInfo } from "../../shared/types.js";
 import { canonicalRepoKey, hasUrlCredentials, stripUrlCredentials } from "../git-utils.js";
@@ -172,39 +171,24 @@ export interface CloneRepoDeps {
   sseBroadcast: (event: string, data: unknown) => void;
 }
 
-const clonesInFlight = new Map<string, Promise<void>>();
-
-// A half-written bare repository already has a HEAD, so a second caller must wait for the
-// running clone: `ensureBareCache` would accept that directory as a finished one.
-function cloneOnce(cacheDir: string, url: string, ensureBareCache: CloneRepoDeps["ensureBareCache"]): Promise<void> {
-  const running = clonesInFlight.get(cacheDir);
-  if (running) return running;
-  const clone = (async () => {
-    try {
-      await ensureBareCache(cacheDir, url);
-    } catch (err) {
-      try {
-        await rm(cacheDir, { recursive: true, force: true });
-      } catch (rmErr) {
-        console.error("[repos] Could not remove failed cache:", getErrorMessage(rmErr));
-      }
-      throw err;
-    } finally {
-      clonesInFlight.delete(cacheDir);
-    }
-  })();
-  clonesInFlight.set(cacheDir, clone);
-  return clone;
-}
+const latestClones = new Map<string, symbol>();
 
 /** Clone the bare cache of a registered repository, and record the result on its row. */
 export async function cloneRepo(url: string, deps: CloneRepoDeps, failureNote = ""): Promise<void> {
+  const cacheDir = deps.getSharedRepoDir(url);
+  const attempt = Symbol(url);
+  latestClones.set(cacheDir, attempt);
   try {
-    await cloneOnce(deps.getSharedRepoDir(url), url, deps.ensureBareCache);
+    await deps.ensureBareCache(cacheDir, url);
   } catch (err) {
-    deps.repoStore.setCloneFailed(url, `${cloneFailureReason(err)}${failureNote}`);
-    deps.sseBroadcast("repo_list", { repos: deps.repoStore.list() });
+    // A later attempt still runs, after a retry or a remove and add: the row is its to settle.
+    if (latestClones.get(cacheDir) === attempt) {
+      deps.repoStore.setCloneFailed(url, `${cloneFailureReason(err)}${failureNote}`);
+      deps.sseBroadcast("repo_list", { repos: deps.repoStore.list() });
+    }
     throw err;
+  } finally {
+    if (latestClones.get(cacheDir) === attempt) latestClones.delete(cacheDir);
   }
   deps.repoStore.setReady(url);
 }
@@ -234,6 +218,7 @@ export async function ensureRepoReady(
   if (deps.repoStore.get(key)?.status === "ready") return key;
   deps.repoStore.add(key);
   await cloneRepo(key, deps);
+  // Without it the new session shows under an orphan host group until a reload.
   deps.sseBroadcast("repo_list", { repos: deps.repoStore.list() });
   return key;
 }

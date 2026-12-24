@@ -31,4 +31,10 @@ describe("addRepo on a repository whose clone failed", () => {
     await useRepoStore.getState().addRepo(url);
     expect(useRepoStore.getState().repos).toEqual([failed]);
   });
+
+  it("does not bring back a repository that another tab removed before the answer", async () => {
+    stubAdd(() => useRepoStore.getState().setRepos([]));
+    await useRepoStore.getState().addRepo(url);
+    expect(useRepoStore.getState().repos).toEqual([]);
+  });
 });

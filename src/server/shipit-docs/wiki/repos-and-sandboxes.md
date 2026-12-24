@@ -54,8 +54,10 @@ adding the repository again there also retries.
 
 *"No access, or no such repository"* covers a wrong address and a private
 repository the connected GitHub account cannot read: GitHub answers both the same
-way. The user fixes the address or the account, then selects **Retry**. A clone
-that a ShipIt restart cut off is marked as failed too, and **Retry** is enough.
+way. After the user fixes the account's access, **Retry** clones it. **Retry** uses
+the same address, so for a wrong one the user removes the entry and adds the
+right one. A clone that a ShipIt restart cut off is marked as failed too, and
+**Retry** is enough.
 
 ### What ShipIt does with it
 

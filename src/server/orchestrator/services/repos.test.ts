@@ -224,21 +224,27 @@ describe("cloneRepo", () => {
     await cloneRepo(url, { ...base, ensureBareCache: async () => {} });
     expect(repoStore.get(url)?.status).toBe("ready");
   });
+});
 
-  it("does not call a cache ready while another caller still clones it", async () => {
+describe("cloneRepo with two attempts", () => {
+  it("does not let an older failure mark the row while a later attempt runs", async () => {
+    const url = "https://github.com/o/twice.git";
     addRepo(repoStore, url);
-    let finish!: () => void;
-    const ensureBareCache = vi.fn(() => new Promise<void>((resolve) => { finish = resolve; }));
-    const deps = { repoStore, getSharedRepoDir: () => "/nonexistent/cache/r", sseBroadcast: vi.fn(), ensureBareCache };
+    const settle: { reject: (err: Error) => void; resolve: () => void }[] = [];
+    const deps = {
+      repoStore, getSharedRepoDir: () => "/nonexistent/cache/twice", sseBroadcast: vi.fn(),
+      ensureBareCache: () => new Promise<void>((resolve, reject) => { settle.push({ resolve, reject }); }),
+    };
+    const first = cloneRepo(url, deps);
+    const second = cloneRepo(url, deps);
 
-    const both = Promise.all([cloneRepo(url, deps), cloneRepo(url, deps)]);
-    await Promise.resolve();
-    expect(ensureBareCache).toHaveBeenCalledTimes(1);
+    settle[0].reject(new Error("fatal: early EOF"));
+    await expect(first).rejects.toThrow("early EOF");
     expect(repoStore.get(url)?.status).toBe("cloning");
 
-    finish();
-    await both;
-    expect(repoStore.get(url)?.status).toBe("ready");
+    settle[1].reject(new Error("fatal: disk full"));
+    await expect(second).rejects.toThrow("disk full");
+    expect(repoStore.get(url)).toMatchObject({ status: "failed", cloneError: "disk full" });
   });
 });
 

@@ -148,6 +148,15 @@ describe("dogfood seed script", () => {
     expect(orch.calls.filter((c) => c.method === "GET" && c.route === "/api/repos")).toHaveLength(3);
   });
 
+  it("does not report the failure of another row for the same repository", async () => {
+    const orch = fakeOrch({ repos: [{ url: `${A}.git`, status: "failed", cloneError: "old" }] });
+    const result = await seed(
+      { fetchImpl: orch.fetchImpl, baseUrl: "http://orch", env: {} },
+      { ...FAST, fixturePath: fixture([{ url: A }]) },
+    );
+    expect(result.results).toEqual([{ url: A, outcome: "seeded" }]);
+  });
+
   it("DOGFOOD_SEED=0 makes it a complete no-op (req 3)", async () => {
     const orch = fakeOrch();
     const result = await seed(
