@@ -512,7 +512,7 @@ export class ComposeCli {
 const COMPOSE_SERVICE_LABEL = "com.docker.compose.service";
 
 // Compose's own rule for service names; anything else in `ps` output is not one.
-const SERVICE_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/;
+const SERVICE_NAME = /^[a-zA-Z0-9_.][a-zA-Z0-9_.-]*$/;
 
 // Compose can expose these through interpolation and secrets.environment; never add credentials.
 // Workspace file-reference validation must also prevent reads of /proc and other host paths.

@@ -192,6 +192,8 @@ describe("inspectContainerViaApi", () => {
       .toBe("The container that holds its network ended. Start the service again.");
     expect(await failure("joining network namespace of container: No such container: abc"))
       .toBe("The container that holds its network ended. Start the service again.");
+    expect(await failure("runc create failed: unable to create new parent process: namespace path: lstat /proc/48789/ns/net: no such file or directory"))
+      .toBe("The container that holds its network ended. Start the service again.");
     expect(await failure("")).toBeUndefined();
   });
 });

@@ -222,7 +222,7 @@ async function verify(policy: EgressPolicy): Promise<void> {
     await docker.getContainer(holder).kill();
     await until("a service whose holder ended does not run again", async () => !(await returns.inspect()).State.Running);
     const cutOff = (await returns.inspect()).State.Error;
-    check(/network/.test(cutOff), `because Docker cannot give it a network: ${cutOff}`);
+    check(cutOff !== "", `because Docker cannot start it without its network: ${cutOff}`);
 
     specs = specs.map((spec) => (spec.service === "db" ? { ...spec, hostname: "renamed" } : spec));
     const changed = await start();

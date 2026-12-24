@@ -439,8 +439,8 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
   private revivable = new Set<string>();
   private userStopCounts = new Map<string, number>();
 
-  /** The services whose recorded start has a `pre_stop` hook. */
-  private readonly preStopHooks = new Set<string>();
+  /** The start that last ran each service that has a `pre_stop` hook. */
+  private readonly preStopHooks = new Map<string, string>();
 
   /** The exits, since the last start, of a container that Docker restarts by its policy. */
   private readonly policyExits = new Map<string, { containerId?: string; count: number; last: string }>();
@@ -1361,7 +1361,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     if (!this.stoppedByUser.has(name)) return;
     try {
       await this.stopContainer(name);
-      this.updateServiceStatus(name, "stopped");
+      if (this.stoppedByUser.has(name)) this.updateServiceStatus(name, "stopped");
     } catch (err) {
       console.warn(
         `[compose:${this.sessionId}] follow-up stop for ${name} failed:`,
@@ -2292,7 +2292,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
       if (start.earlierStops.get(name) === this.userStopCount(name)) this.revivable.add(name);
       this.passGate(name);
       const hooks = start.definitions.get(name)?.pre_stop;
-      if (Array.isArray(hooks) && hooks.length > 0) this.preStopHooks.add(name);
+      if (Array.isArray(hooks) && hooks.length > 0) this.preStopHooks.set(name, start.id);
       else this.preStopHooks.delete(name);
     }
     for (const name of names) this.policyExits.delete(name);
@@ -2327,13 +2327,13 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
   private async stopContainer(name: string, compose = this.compose): Promise<void> {
     const recorded = this.startRecord.lookup(name);
     if (recorded.recorded) {
+      const hooked = this.preStopHooks.get(name);
       await compose.stopFrom(name, recorded.model);
       // Compose returns without a stop when it cannot run the hook: between two runs of a restart
       // policy, or while a rule refresh holds the container frozen.
-      if (recorded.model && this.preStopHooks.has(name) && (await compose.runningServices()).includes(name)) {
-        const now = this.startRecord.lookup(name);
+      if (recorded.model && hooked && (await compose.runningServices()).includes(name)) {
         // A newer start owns what runs now.
-        if (now.recorded && now.model?.overrideFile === recorded.model.overrideFile) await compose.stopFrom(name, null);
+        if (this.preStopHooks.get(name) === hooked) await compose.stopFrom(name, null);
       }
       return;
     }

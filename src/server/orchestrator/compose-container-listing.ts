@@ -87,7 +87,8 @@ export async function listAllComposeProjects(
 }
 
 function startFailure(error: string): string {
-  return /network namespace of|network of a non running/.test(error) ? NETWORK_ENDED : `Docker could not start it: ${error}`;
+  // The last one is of a holder that ended while Docker started the service.
+  return /network namespace of|network of a non running|\/ns\/net\b/.test(error) ? NETWORK_ENDED : `Docker could not start it: ${error}`;
 }
 
 export function inspectContainerViaApi(
