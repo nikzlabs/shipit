@@ -5,14 +5,14 @@ import { useEffect, useRef, useState } from "react";
 import type * as MonacoEditor from "monaco-editor";
 import { Dialog, DialogContent, DialogTitle } from "./ui/dialog.js";
 import { Button } from "./ui/button.js";
-import type { PluginInfo, SkillRef } from "../../server/shared/types.js";
+import type { PluginInfo, RepoInfo, SkillRef } from "../../server/shared/types.js";
 
 export interface InstallRepoOption {
   url: string;
 
   label: string;
 
-  ready: boolean;
+  status: RepoInfo["status"];
 }
 
 interface SkillInstallSheetProps {
@@ -67,7 +67,7 @@ export function SkillInstallSheet({
 
   const selectedRepo = repos.find((r) => r.url === selectedRepoUrl) ?? null;
   const noRepos = repos.length === 0;
-  const repoNotReady = Boolean(selectedRepo && !selectedRepo.ready);
+  const repoNotReady = Boolean(selectedRepo && selectedRepo.status !== "ready");
 
   const installDisabled =
     installing || plugin.skills.length === 0 || !selectedRepo || repoNotReady;
@@ -76,6 +76,8 @@ export function SkillInstallSheet({
     ? "Add a repository first to install skills"
     : !selectedRepo
     ? "Choose a repository to install into"
+    : selectedRepo.status === "failed"
+    ? "This repository could not be cloned — retry it from the sidebar"
     : repoNotReady
     ? "Repository is still cloning — try again in a moment"
     : "";
@@ -122,8 +124,8 @@ export function SkillInstallSheet({
                     Choose a repository…
                   </option>
                   {repos.map((r) => (
-                    <option key={r.url} value={r.url} disabled={!r.ready}>
-                      {r.label}{r.ready ? "" : " (cloning…)"}
+                    <option key={r.url} value={r.url} disabled={r.status !== "ready"}>
+                      {r.label}{r.status === "ready" ? "" : r.status === "failed" ? " (clone failed)" : " (cloning…)"}
                     </option>
                   ))}
                 </select>

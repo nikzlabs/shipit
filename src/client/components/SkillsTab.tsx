@@ -44,7 +44,7 @@ export function SkillsTab() {
   const [selectedRepoUrl, setSelectedRepoUrl] = useState<string | null>(null);
 
   const repoOptions: InstallRepoOption[] = useMemo(
-    () => repos.map((r) => ({ url: r.url, label: parseRepoLabel(r.url), ready: r.status === "ready" })),
+    () => repos.map((r) => ({ url: r.url, label: parseRepoLabel(r.url), status: r.status })),
     [repos],
   );
   const effectiveRepoUrl =

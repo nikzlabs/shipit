@@ -32,7 +32,7 @@ The `dev` service's credentials are **user-supplied secrets**, set once in the o
 
 **Declaring a name costs nothing; supplying a value is the opt-in.** An unset secret resolves to nothing and seeds nothing. That per-name choice is the only granularity there is — there is no second switch.
 
-**`GITHUB_TOKEN` is optional.** Without a usable one, `dev` behaves like an install whose token expired: no blocking *Connect GitHub* step (`SKIP_GITHUB_ONBOARDING` in the Compose file), a "GitHub · reconnect needed" pill in the header, and local commits only. Private repos do not clone, the seeded one included; add a public one over HTTP with `POST /api/repos`.
+**`GITHUB_TOKEN` is optional.** Without a usable one, `dev` behaves like an install whose token expired: no blocking *Connect GitHub* step (`SKIP_GITHUB_ONBOARDING` in the Compose file), a "GitHub · reconnect needed" pill in the header, and local commits only. The seeded repo (`nicolasalt-shipit/shipit-demo-app`) is public, so it clones without a token and `dev` always has a repo to work in. A private repo does not clone: its sidebar group shows the reason and a **Retry**.
 
 ### A supplied key becomes a credential ROUTE, not just a variable
 
@@ -85,7 +85,7 @@ At `dev`-service boot, `scripts/seed-inner.ts` runs in the background and seeds 
 2. **A git identity** (`scripts/seed-inner-git-identity.ts`) — only when none is set, so turns can commit without a GitHub account.
 3. **Roles** (`scripts/seed-inner-roles.ts`) — a few agent roles, so the role surfaces are not empty: `deep-dive`, `quick-look`, `second-opinion`, and `needs-a-credential`. After the credentials **because it reads what the install can run** — a role's harness, model and level are resolved out of `settings.agents`, which step 1 has just widened.
 4. **A sample transcript** (`scripts/seed-inner-transcript.ts`) — one session, "Sample transcript (seeded)", whose conversation is fixture data. See below.
-5. **Repos** (`scripts/seed-inner-sessions.js`) — adds and trusts the repos in `scripts/dogfood-seed.json`, so the inner UI comes up with a repo ready to work in instead of an empty slate. Last, because a cold clone takes minutes.
+5. **Repos** (`scripts/seed-inner-sessions.js`) — adds and trusts the repos in `scripts/dogfood-seed.json`, so the inner UI comes up with a repo ready to work in instead of an empty slate. Keep every entry small and public. A clone that fails is logged with its reason, and the step moves on. Last, because a cold clone can take minutes.
 
 Behavior for all of them: skips what is already present, exits 0 on any failure (never blocks boot), honors `DOGFOOD_SEED=0`, and has a switch of its own — `DOGFOOD_SEED_CREDENTIALS=0`, `DOGFOOD_SEED_ROLES=0`, `DOGFOOD_SEED_TRANSCRIPT=0`. A step that throws is logged and the remaining steps still run.
 

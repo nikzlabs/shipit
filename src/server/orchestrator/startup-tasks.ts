@@ -63,6 +63,24 @@ export async function runRepoMigration(
   return migratedRepoUrls;
 }
 
+/**
+ * No clone survives a restart, so a row still at `cloning` would stay there forever. The
+ * directory goes too: a killed clone can leave a HEAD, which reads as a finished cache.
+ */
+export async function failInterruptedClones(
+  deps: { repoStore: RepoStore; getSharedRepoDir: (repoUrl: string) => string },
+): Promise<void> {
+  for (const repo of deps.repoStore.list()) {
+    if (repo.status !== "cloning") continue;
+    try {
+      await fs.rm(deps.getSharedRepoDir(repo.url), { recursive: true, force: true });
+    } catch (err) {
+      console.error(`[startup-tasks] could not remove the unfinished clone of ${repo.url}:`, getErrorMessage(err));
+    }
+    deps.repoStore.setCloneFailed(repo.url, "The clone did not finish before ShipIt restarted.");
+  }
+}
+
 // Scrub stored URLs and carry their hash-keyed secrets, caches, and memory to the clean key.
 export async function runRemoteCredentialScrub(
   deps: {

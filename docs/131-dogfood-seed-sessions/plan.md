@@ -71,7 +71,8 @@ POST /api/repos/trust      { url }        — clear the agent trust gate
 ```
 
 `POST /api/repos` clones the bare cache in the background, flips the repo to
-`ready`, broadcasts `repo_status`, **and then calls `warmSessionForRepo` itself**
+`ready` (or to `failed`, with the reason in `cloneError`, and the seed stops
+waiting), broadcasts `repo_status`, **and then calls `warmSessionForRepo` itself**
 (`api-routes-session-repos.ts:98`). So warming is a consequence of adding the
 repo — the seed does not have to arrange it. By the time the repo is `ready` and
 warm, opening it in the inner UI is one instant click with no clone wait, which
@@ -152,11 +153,10 @@ A checked-in `scripts/dogfood-seed.json`:
 
 - Checked in so the fixture is reproducible and self-documenting (req 2). One
   entry satisfies req 1, so the committed file ships with a single small repo
-  (`nicolasalt-shipit/todo-list`) — every extra entry is another bare-cache
+  (`nicolasalt-shipit/shipit-demo-app`) — every extra entry is another bare-cache
   clone at boot, and multi-entry handling is a unit-test concern rather than a
-  default. That repo is not publicly readable, so seeding it needs the inner
-  ShipIt's `GITHUB_TOKEN` secret; without it the seed logs req 7's warning and
-  the clone fails, which is the behavior req 7 exists to make legible.
+  default. That repo is public, so req 1 holds without the inner ShipIt's
+  `GITHUB_TOKEN` secret; the token is needed only to push from it.
 - `DOGFOOD_SEED=0` disables seeding entirely (req 3).
 - The committed file is the **only** input. An earlier draft added a gitignored
   `scripts/dogfood-seed.local.json` override plus a `DOGFOOD_SEED_FILE` escape

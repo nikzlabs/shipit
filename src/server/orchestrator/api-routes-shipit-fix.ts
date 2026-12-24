@@ -79,6 +79,7 @@ export async function prepareShipitFixSpawn(
       repoStore: deps.repoStore,
       getSharedRepoDir: deps.getSharedRepoDir,
       ensureBareCache: (cacheDir, url) => ensureBareCache(cacheDir, url, deps.createRepoGit),
+      sseBroadcast: deps.sseBroadcast,
     });
     repoUrlOverride = readyRepoUrl;
     // docs/243-agent-messaging-trust-gate req 7: the host already runs this repository's code,

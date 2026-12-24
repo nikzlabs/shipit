@@ -5,6 +5,10 @@ import { ICON_SIZE } from "../../design-tokens.js";
 import { parseRepoName } from "../../utils/repo-label.js";
 import { DropdownMenuItem, DropdownMenuSeparator } from "../ui/dropdown-menu.js";
 import { OverflowMenu } from "../ui/overflow-menu.js";
+import { Alert } from "../ui/banner.js";
+import { Button } from "../ui/button.js";
+import { RepoStatusLabel } from "../RepoStatusLabel.js";
+import { useRepoStore } from "../../stores/repo-store.js";
 import { useSessionStore } from "../../stores/session-store.js";
 import type { SessionInfo, RepoInfo } from "../../../server/shared/types.js";
 import { SessionItem } from "./SessionItem.js";
@@ -289,6 +293,26 @@ export function OrphanSessionGroup({
   );
 }
 
+function CloneFailedNotice({ repo, repoName }: { repo: RepoInfo; repoName: string }) {
+  return (
+    <Alert variant="error" role="alert" className="mx-2 flex-col px-2.5" data-testid="clone-failed-notice">
+      <span className="min-w-0 max-w-full break-words">
+        <span className="font-semibold">Could not clone this repository.</span>{" "}
+        <span className="text-(--color-text-secondary)">{repo.cloneError}</span>
+      </span>
+      <Button
+        variant="secondary"
+        size="md"
+        className="text-xs"
+        aria-label={`Retry cloning ${repoName}`}
+        onClick={() => { void useRepoStore.getState().addRepo(repo.url); }}
+      >
+        Retry
+      </Button>
+    </Alert>
+  );
+}
+
 export function RepoGroup({
   repo,
   sessions,
@@ -485,9 +509,7 @@ export function RepoGroup({
           <span className="text-xs font-semibold text-(--color-text-secondary) truncate tracking-wide group-hover:text-(--color-text-primary) transition-colors">
             {repoName}
           </span>
-          {repo.status === "cloning" && (
-            <span className="shrink-0 text-[9px] text-(--color-warning) animate-pulse">cloning</span>
-          )}
+          <RepoStatusLabel status={repo.status} />
         </button>
         <OverflowMenu
           label={`${repoName} repository menu`}
@@ -528,7 +550,9 @@ export function RepoGroup({
         <div ref={listRef} data-testid="group-session-list" className={`flex flex-col ${ROW_GAP_CLASS} ${separated ? BAND_CLEARANCE_CLASS : "pb-2"}`}>
           {(() => {
 
-            const newSessionButton = onNewSession && (
+            const newSessionButton = onNewSession && (repo.status === "failed" ? (
+              <CloneFailedNotice repo={repo} repoName={repoName} />
+            ) : (
               <button
                 type="button"
                 onClick={onNewSession}
@@ -545,7 +569,7 @@ export function RepoGroup({
                 </span>
                 <span className="truncate leading-snug">New session</span>
               </button>
-            );
+            ));
             if (sessions.length === 0) return newSessionButton;
 
             // a fallback so it never silently disappears from the sidebar.

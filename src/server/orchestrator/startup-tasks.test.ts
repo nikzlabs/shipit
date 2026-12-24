@@ -10,6 +10,7 @@ import { SecretStore } from "./secret-store.js";
 import { SessionManager } from "./sessions.js";
 import {
   clearUnrecordedRepoAddresses,
+  failInterruptedClones,
   runRemoteCredentialScrub,
   retireWarmSessions,
   scheduleStartupTasks,
@@ -56,6 +57,29 @@ beforeEach(() => {
 afterEach(() => {
   dbManager.close();
   fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+describe("failInterruptedClones", () => {
+  it("fails a clone that a restart cut off, and removes its unfinished cache", async () => {
+    const ready = "https://github.com/o/ready.git";
+    repoStore.add(CLEAN);
+    repoStore.add(ready);
+    repoStore.setReady(ready);
+    const dirFor = (url: string) => path.join(tmpDir, repoUrlToHash(url));
+    for (const url of [CLEAN, ready]) {
+      fs.mkdirSync(dirFor(url));
+      fs.writeFileSync(path.join(dirFor(url), "HEAD"), "ref: refs/heads/main\n");
+    }
+
+    await failInterruptedClones({ repoStore, getSharedRepoDir: dirFor });
+
+    expect(repoStore.get(CLEAN)).toMatchObject({
+      status: "failed", cloneError: "The clone did not finish before ShipIt restarted.",
+    });
+    expect(fs.existsSync(dirFor(CLEAN))).toBe(false);
+    expect(repoStore.get(ready)?.status).toBe("ready");
+    expect(fs.existsSync(dirFor(ready))).toBe(true);
+  });
 });
 
 describe("runRemoteCredentialScrub", () => {

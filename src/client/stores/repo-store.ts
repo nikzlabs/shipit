@@ -272,8 +272,11 @@ export const useRepoStore = create<RepoState>((set, get) => ({
           if (existing >= 0) {
 
             const row = state.repos[existing];
-            const status = row.status === "ready" && repo.status === "cloning" ? "ready" as const : repo.status;
-            const merged = { ...(state.repoListVersion === version ? repo : row), status };
+            // A list that arrived since the request is current: a clone can fail before this answer.
+            const merged = state.repoListVersion !== version ? row : {
+              ...repo,
+              status: row.status === "ready" && repo.status === "cloning" ? "ready" as const : repo.status,
+            };
             const updated = [...state.repos];
             updated[existing] = merged;
             return { repos: updated };

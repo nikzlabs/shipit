@@ -155,6 +155,22 @@ describe("AddRepoDialog", () => {
     });
   });
 
+  it("shows why the clone failed for a typed owner/name, and lets the user add it again", async () => {
+    const url = "https://github.com/test/repo.git";
+    const now = new Date().toISOString();
+    const failed: RepoInfo = { url, addedAt: now, lastUsedAt: now, status: "failed", cloneError: "No access." };
+    const onAdd = vi.fn().mockResolvedValue(url);
+    render(<AddRepoDialog {...defaultProps} onAdd={onAdd} repos={[failed]} />);
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    fireEvent.change(screen.getByPlaceholderText("Search GitHub repos or paste a URL..."), { target: { value: "test/repo" } });
+    fireEvent.click(screen.getByText("Add"));
+    expect((await screen.findByRole("alert")).textContent).toBe("Could not clone test/repo. No access.");
+
+    fireEvent.click(screen.getByText("Add"));
+    await waitFor(() => expect(onAdd).toHaveBeenCalledTimes(2));
+  });
+
   describe("when GitHub is not connected", () => {
     it("shows a connect prompt instead of the search/add form", () => {
       render(<AddRepoDialog {...defaultProps} githubAuthenticated={false} />);

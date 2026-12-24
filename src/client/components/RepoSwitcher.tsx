@@ -8,6 +8,7 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
 } from "./ui/dropdown-menu.js";
+import { RepoStatusLabel } from "./RepoStatusLabel.js";
 import type { RepoInfo } from "../../server/shared/types.js";
 
 interface RepoSwitcherProps {
@@ -40,9 +41,7 @@ export function RepoSwitcher({ repos, activeRepoUrl, onSelectRepo, onAddRepo, on
                     ✓
                   </span>
                   <span className="truncate flex-1 text-left">{parseRepoName(repo.url)}</span>
-                  {repo.status === "cloning" && (
-                    <span className="text-[9px] text-(--color-warning) animate-pulse">cloning</span>
-                  )}
+                  <RepoStatusLabel status={repo.status} />
                 </DropdownMenuItem>
               );
             })}

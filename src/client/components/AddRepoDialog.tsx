@@ -14,7 +14,8 @@ import { GitHubTokenForm } from "./GitHubTokenForm.js";
 interface AddRepoDialogProps {
   open: boolean;
   onClose: () => void;
-  onAdd: (url: string) => Promise<void>;
+  /** Resolves with the stored URL, which differs from a typed `owner/name`. */
+  onAdd: (url: string) => Promise<string | undefined>;
   onCreateNew: () => void;
   onRepoReady?: (url: string) => void;
   searchResults: { fullName: string; description: string | null; private: boolean; cloneUrl: string }[];
@@ -76,8 +77,7 @@ export function AddRepoDialog({ open, onClose, onAdd, onCreateNew, onRepoReady, 
   const handleSelect = async (url: string) => {
     setSubmitting(true);
     try {
-      await onAdd(url);
-      setPendingUrl(url);
+      setPendingUrl(await onAdd(url) ?? url);
     } finally {
       setSubmitting(false);
     }
@@ -88,8 +88,7 @@ export function AddRepoDialog({ open, onClose, onAdd, onCreateNew, onRepoReady, 
     if (!url) return;
     setSubmitting(true);
     try {
-      await onAdd(url);
-      setPendingUrl(url);
+      setPendingUrl(await onAdd(url) ?? url);
     } finally {
       setSubmitting(false);
     }
@@ -126,6 +125,14 @@ export function AddRepoDialog({ open, onClose, onAdd, onCreateNew, onRepoReady, 
             <Alert variant="warning" className="mb-3 items-center">
               <Spinner size={ICON_SIZE.SM} className="text-(--color-warning)" />
               <span>Cloning repository...</span>
+            </Alert>
+          )}
+
+          {pendingRepo?.status === "failed" && !submitting && (
+            <Alert variant="error" role="alert" className="mb-3">
+              <span className="min-w-0 break-words">
+                Could not clone {parseRepoLabel(pendingRepo.url)}. {pendingRepo.cloneError}
+              </span>
             </Alert>
           )}
 

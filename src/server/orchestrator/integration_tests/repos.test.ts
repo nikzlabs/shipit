@@ -115,21 +115,24 @@ describe("POST /api/repos with url", () => {
     expect(res.statusCode).toBe(400);
   });
 
-  it("a failed clone leaves no cache behind, so a retry re-clones (docs/131)", async () => {
+  it("a failed clone marks the row with its reason and leaves no cache, so a retry re-clones (docs/131)", async () => {
     const url = "https://github.com/test/never-clonable.git";
     const cacheRoot = path.join(tmpDir, "repo-cache");
 
     await app.inject({ method: "POST", url: "/api/repos", payload: { url } });
-    await vi.waitFor(() => {
-      expect(fs.existsSync(cacheRoot) ? fs.readdirSync(cacheRoot) : []).toEqual([]);
-    });
-    expect(repoStore.get(url)?.status).toBe("cloning");
+    await vi.waitFor(() => expect(repoStore.get(url)?.status).toBe("failed"));
+    expect(repoStore.get(url)?.cloneError).toBeTruthy();
+    expect(fs.existsSync(cacheRoot) ? fs.readdirSync(cacheRoot) : []).toEqual([]);
 
-    await app.inject({ method: "POST", url: "/api/repos", payload: { url } });
-    await vi.waitFor(() => {
-      expect(repoStore.get(url)?.status).toBe("cloning");
-      expect(fs.existsSync(cacheRoot) ? fs.readdirSync(cacheRoot) : []).toEqual([]);
-    });
+    const claim = await app.inject({ method: "POST", url: `/api/repos/${encodeURIComponent(url)}/claim-session` });
+    expect(claim.statusCode).toBe(400);
+    expect(claim.json().error).toContain("could not be cloned");
+
+    const retry = await app.inject({ method: "POST", url: "/api/repos", payload: { url } });
+    expect(retry.json().repo.status).toBe("cloning");
+    expect(retry.json().repo.cloneError).toBeUndefined();
+    await vi.waitFor(() => expect(repoStore.get(url)?.status).toBe("failed"));
+    expect(fs.existsSync(cacheRoot) ? fs.readdirSync(cacheRoot) : []).toEqual([]);
   });
 });
 

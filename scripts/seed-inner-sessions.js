@@ -97,6 +97,7 @@ async function waitForReady(deps, url, opts = {}) {
     const res = await api(fetchImpl, baseUrl, "GET", "/api/repos");
     const repo = (res.body?.repos ?? []).find((r) => canonicalRepoKey(r.url) === key);
     if (repo?.status === "ready") return repo;
+    if (repo?.status === "failed") throw new Error(`clone failed: ${repo.cloneError ?? "no reason given"}`);
     await sleep(opts.pollIntervalMs ?? POLL_INTERVAL_MS);
   }
   throw new Error(`clone did not finish within ${timeoutMs}ms`);

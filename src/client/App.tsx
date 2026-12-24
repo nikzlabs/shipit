@@ -489,6 +489,7 @@ export default function App() {
     isNewSessionRoute,
     newSessionRepoSlug,
     newSessionRepoUrl,
+    newSessionRepoReady: repos.some((r) => r.url === newSessionRepoUrl && r.status === "ready"),
     bootstrapLoaded,
     reposLength: repos.length,
     disableAutoFix,
@@ -2119,9 +2120,7 @@ export default function App() {
             return false;
           }}
           onClose={() => useRepoStore.getState().setAddRepoDialogOpen(false)}
-          onAdd={async (url) => {
-            await useRepoStore.getState().addRepo(url);
-          }}
+          onAdd={async (url) => (await useRepoStore.getState().addRepo(url))?.url}
           onRepoReady={(url) => {
             useRepoStore.getState().setActiveRepoUrl(url);
             void navigate(repoLabelToNewPath(url));

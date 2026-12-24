@@ -1492,6 +1492,11 @@ const MIGRATIONS: Migration[] = [
       db.exec("UPDATE agent_merge_claims SET arm_id = lower(hex(randomblob(16)))");
     }
   },
+  (db) => {
+    const columns = db.prepare("PRAGMA table_info(repos)").all() as { name: string }[];
+    if (columns.some((c) => c.name === "clone_error")) return;
+    db.exec("ALTER TABLE repos ADD COLUMN clone_error TEXT");
+  },
 ];
 
 /** Guard tests that rewind user_version and replay later migrations. */

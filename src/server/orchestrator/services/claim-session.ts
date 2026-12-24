@@ -199,6 +199,9 @@ export function createClaimSessionService(deps: ClaimSessionDeps): Required<Clai
     async claim(url, opts): Promise<ClaimSessionResult> {
       const repo = deps.repoStore.get(url);
       if (!repo) throw new ServiceError(404, "Repository not found");
+      if (repo.status === "failed") {
+        throw new ServiceError(400, `Repository could not be cloned: ${repo.cloneError ?? "unknown reason"}`);
+      }
       if (repo.status !== "ready") throw new ServiceError(400, "Repository is still cloning");
 
       // Opening a workspace counts as use. Stamp it first: the claim may re-clone a cache the disk

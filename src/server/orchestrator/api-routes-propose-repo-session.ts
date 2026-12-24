@@ -274,6 +274,7 @@ export async function registerProposeRepoSessionRoutes(
           repoStore: deps.repoStore,
           getSharedRepoDir: deps.getSharedRepoDir,
           ensureBareCache: (cacheDir, url) => ensureBareCache(cacheDir, url, deps.createRepoGit),
+          sseBroadcast: deps.sseBroadcast,
         });
 
         // A repository added here reaches the browser only through this broadcast;

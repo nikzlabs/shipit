@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { DatabaseManager } from "../../shared/database.js";
 import { RepoStore } from "../repo-store.js";
 import { REPO_COLOR_COUNT } from "../../shared/repo-colors.js";
-import { addRepo, ensureRepoReady, grantRepoTrust, setRepoColorIndex, assertValidRepoColorIndex, setRepoHidden } from "./repos.js";
+import { addRepo, cloneFailureReason, cloneRepo, ensureRepoReady, grantRepoTrust, setRepoColorIndex, assertValidRepoColorIndex, setRepoHidden } from "./repos.js";
 import { ServiceError } from "./types.js";
 
 let dbManager: DatabaseManager;
@@ -105,8 +105,10 @@ describe("ensureRepoReady", () => {
         get: () => ({ status: "ready" }),
         add: () => { throw new Error("should not add"); },
         setReady: () => { throw new Error("should not setReady"); },
+        setCloneFailed: () => {},
         list: () => [],
       },
+      sseBroadcast: () => {},
       getSharedRepoDir: (u) => `/cache/${u}`,
       ensureBareCache: async () => { cloned = true; },
     });
@@ -121,12 +123,14 @@ describe("ensureRepoReady", () => {
         get: () => undefined,
         add: () => events.push("add"),
         setReady: () => events.push("setReady"),
+        setCloneFailed: () => {},
         list: () => [],
       },
+      sseBroadcast: (event) => { events.push(event); },
       getSharedRepoDir: () => "/cache/shipit",
       ensureBareCache: async (dir) => { events.push(`clone:${dir}`); },
     });
-    expect(events).toEqual(["add", "clone:/cache/shipit", "setReady"]);
+    expect(events).toEqual(["add", "clone:/cache/shipit", "setReady", "repo_list"]);
     expect(key).toBe("https://github.com/acme/shipit.git");
   });
 
@@ -141,8 +145,10 @@ describe("ensureRepoReady", () => {
           get: (u) => store.get(u),
           add: (u) => { added.push(u); store.set(u, { status: "cloning" }); return undefined; },
           setReady: () => { throw new Error("should not setReady"); },
+          setCloneFailed: () => {},
           list: () => [...store.keys()].map((url) => ({ url })),
         },
+        sseBroadcast: () => {},
         getSharedRepoDir: (u) => `/cache/${u}`,
         ensureBareCache: async () => { throw new Error("should not clone — already ready"); },
       },
@@ -162,8 +168,10 @@ describe("ensureRepoReady", () => {
           get: (u) => store.get(u),
           add: (u) => { added.push(u); store.set(u, { status: "cloning" }); return undefined; },
           setReady: (u) => { store.set(u, { status: "ready" }); },
+          setCloneFailed: () => {},
           list: () => [...store.keys()].map((url) => ({ url })),
         },
+        sseBroadcast: () => {},
         getSharedRepoDir: (u) => `/cache/${u}`,
         ensureBareCache: async (_dir, u) => { clonedFrom.push(u); },
       },
@@ -171,6 +179,66 @@ describe("ensureRepoReady", () => {
     expect(key).toBe("https://github.com/acme/shipit.git");
     expect(added).toEqual(["https://github.com/acme/shipit.git"]);
     expect(JSON.stringify({ key, added, clonedFrom })).not.toContain("x-access-token");
+  });
+});
+
+describe("cloneFailureReason", () => {
+  const NO_ACCESS = /^No access, or no such repository\./;
+
+  it.each([
+    "Cloning into bare repository '.'...\nfatal: could not read Username for 'https://github.com': terminal prompts disabled",
+    "remote: Repository not found.\nfatal: repository 'https://github.com/o/r/' not found",
+    "remote: Invalid username or token.\nfatal: Authentication failed for 'https://github.com/o/r/'",
+    "git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.",
+  ])("says that access is missing for %j", (message) => {
+    expect(cloneFailureReason(new Error(message))).toMatch(NO_ACCESS);
+  });
+
+  it("gives git's own reason for any other failure", () => {
+    expect(cloneFailureReason(new Error(
+      "Cloning into bare repository '.'...\nfatal: unable to access 'https://x.test/r/': Could not resolve host: x.test",
+    ))).toBe("unable to access 'https://x.test/r/': Could not resolve host: x.test");
+    expect(cloneFailureReason(new Error("fatal: could not create work tree dir 'x': Permission denied")))
+      .toBe("could not create work tree dir 'x': Permission denied");
+  });
+});
+
+describe("cloneRepo", () => {
+  const url = "https://github.com/o/r.git";
+
+  it("records a failure with its reason, and a retry starts from cloning", async () => {
+    const sseBroadcast = vi.fn();
+    addRepo(repoStore, url);
+    const base = { repoStore, getSharedRepoDir: () => "/nonexistent/cache/r", sseBroadcast };
+
+    await expect(cloneRepo(url, {
+      ...base, ensureBareCache: async () => { throw new Error("fatal: early EOF"); },
+    })).rejects.toThrow("early EOF");
+    expect(repoStore.get(url)).toMatchObject({ status: "failed", cloneError: "early EOF" });
+    expect(sseBroadcast).toHaveBeenCalledWith("repo_list", {
+      repos: expect.arrayContaining([expect.objectContaining({ url, status: "failed", cloneError: "early EOF" })]),
+    });
+
+    expect(addRepo(repoStore, url)).toMatchObject({ status: "cloning" });
+    expect(repoStore.get(url)?.cloneError).toBeUndefined();
+    await cloneRepo(url, { ...base, ensureBareCache: async () => {} });
+    expect(repoStore.get(url)?.status).toBe("ready");
+  });
+
+  it("does not call a cache ready while another caller still clones it", async () => {
+    addRepo(repoStore, url);
+    let finish!: () => void;
+    const ensureBareCache = vi.fn(() => new Promise<void>((resolve) => { finish = resolve; }));
+    const deps = { repoStore, getSharedRepoDir: () => "/nonexistent/cache/r", sseBroadcast: vi.fn(), ensureBareCache };
+
+    const both = Promise.all([cloneRepo(url, deps), cloneRepo(url, deps)]);
+    await Promise.resolve();
+    expect(ensureBareCache).toHaveBeenCalledTimes(1);
+    expect(repoStore.get(url)?.status).toBe("cloning");
+
+    finish();
+    await both;
+    expect(repoStore.get(url)?.status).toBe("ready");
   });
 });
 

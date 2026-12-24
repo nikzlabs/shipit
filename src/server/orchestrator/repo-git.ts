@@ -34,12 +34,12 @@ export async function ensureBareCache(
   if (valid) {
     return { git: createRepoGit(cacheDir, credential), recovered: false };
   }
-  console.warn(`[repo-git] Bare cache at ${cacheDir} is missing or corrupt — re-cloning from ${repoUrl}`);
+  console.warn(`[repo-git] Bare cache at ${cacheDir} is absent or incomplete — cloning from ${repoUrl}`);
   await fsp.rm(cacheDir, { recursive: true, force: true });
   await fsp.mkdir(cacheDir, { recursive: true });
   const git = createRepoGit(cacheDir, credential);
   await git.cloneBare(repoUrl);
-  console.log(`[repo-git] Recovered bare cache: ${cacheDir}`);
+  console.log(`[repo-git] Cloned bare cache: ${cacheDir}`);
   return { git, recovered: true };
 }
 

@@ -23,6 +23,8 @@ export function useSessionActivation(params: {
   isNewSessionRoute: boolean;
   newSessionRepoSlug: string | undefined;
   newSessionRepoUrl: string | undefined;
+  /** False while the repository is cloning, or after its clone failed: the claim would be refused. */
+  newSessionRepoReady: boolean;
   bootstrapLoaded: boolean;
   reposLength: number;
   disableAutoFix: () => void;
@@ -38,6 +40,7 @@ export function useSessionActivation(params: {
     isNewSessionRoute,
     newSessionRepoSlug,
     newSessionRepoUrl,
+    newSessionRepoReady,
     bootstrapLoaded,
     reposLength,
     disableAutoFix,
@@ -90,14 +93,14 @@ export function useSessionActivation(params: {
 
   // eslint-disable-next-line no-restricted-syntax -- existing usage
   useEffect(() => {
-    if (!isNewSessionRoute || !newSessionRepoUrl || sessionId) return;
+    if (!isNewSessionRoute || !newSessionRepoUrl || !newSessionRepoReady || sessionId) return;
     const ac = new AbortController();
     void (async () => {
       const result = await useRepoStore.getState().claimSession(newSessionRepoUrl, ac.signal);
       if (result && !ac.signal.aborted) useSessionStore.getState().setSessionId(result.sessionId);
     })();
     return () => ac.abort();
-  }, [isNewSessionRoute, newSessionRepoUrl, sessionId]);
+  }, [isNewSessionRoute, newSessionRepoUrl, newSessionRepoReady, sessionId]);
 
   // eslint-disable-next-line no-restricted-syntax -- existing usage
   useEffect(() => {

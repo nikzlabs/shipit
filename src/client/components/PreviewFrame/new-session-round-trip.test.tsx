@@ -42,6 +42,7 @@ function Shell() {
     isNewSessionRoute,
     newSessionRepoSlug,
     newSessionRepoUrl: isNewSessionRoute ? REPO : undefined,
+    newSessionRepoReady: true,
     bootstrapLoaded: true,
     reposLength: 1,
     disableAutoFix: noop,
