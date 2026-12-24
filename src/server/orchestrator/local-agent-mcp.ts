@@ -8,6 +8,7 @@ import { selectAgentEnvForPush, type AccountAgentEnvSource } from "./session-age
 import { localAgentOpsSpawnEnv } from "./local-agent-ops.js";
 import type { McpServerConfig } from "../shared/types/mcp-types.js";
 import { serverOAuthSource } from "./mcp-oauth-providers.js";
+import { withHeldCredentials } from "../shared/held-credentials.js";
 import { getErrorMessage } from "../shared/utils.js";
 
 // Local mode has no session worker to serve the internal MCP bridge's requests.
@@ -63,12 +64,9 @@ function withTemporaryEnv<T>(values: Record<string, string>, fn: () => T): T {
 export function applyLocalMcp(agent: AgentProcess, deps: LocalAgentMcpDeps): AgentProcess {
   const innerRun = agent.run.bind(agent);
   agent.run = (params: AgentRunParams): void => {
-    const spawnEnv = {
-      ...localMcpSpawnEnv(deps.credentialStore),
-      ...(deps.sessionId ? localAgentOpsSpawnEnv(deps.sessionId) : {}),
-    };
+    const opsEnv = deps.sessionId ? localAgentOpsSpawnEnv(deps.sessionId) : {};
     // Secrets must be available both when resolving config placeholders and when spawning.
-    withTemporaryEnv(spawnEnv, () => {
+    withHeldCredentials(localMcpSpawnEnv(deps.credentialStore), () => withTemporaryEnv(opsEnv, () => {
       let write: AgentMcpWriteResult = {};
       try {
         write = agent.writeMcpConfig({
@@ -92,7 +90,7 @@ export function applyLocalMcp(agent: AgentProcess, deps: LocalAgentMcpDeps): Age
       });
       // An adapter can run again; use once to avoid retaining per-turn cleanup listeners.
       if (write.cleanup) agent.once("done", write.cleanup);
-    });
+    }));
   };
   return agent;
 }

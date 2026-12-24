@@ -193,9 +193,13 @@ export async function workerPut(baseUrl: string, path: string, body?: unknown, o
   });
 }
 
-/** Replace the worker's full agent-secret set. */
-export async function workerPushAgentSecrets(baseUrl: string, secrets: Record<string, string>): Promise<unknown> {
-  return workerPut(baseUrl, "/secrets", { secrets });
+/** Replace the worker's full agent-secret set. Only `projectNames` enter the session's environment. */
+export async function workerPushAgentSecrets(
+  baseUrl: string,
+  secrets: Record<string, string>,
+  projectNames: readonly string[],
+): Promise<unknown> {
+  return workerPut(baseUrl, "/secrets", { secrets, projectNames });
 }
 
 export async function workerGet(baseUrl: string, path: string, opts?: WorkerHttpOpts): Promise<unknown> {

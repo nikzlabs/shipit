@@ -158,6 +158,29 @@ describe("plugin credential needs on secrets_status (req 23)", () => {
     expect(snapshot.agentValues.OPENAI_API_KEY).toBe("fixture-account-level");
   });
 
+  it("names only the project's own agent values, never an account-level one it merely mentions", async () => {
+    const resolver = makeResolver({
+      userSecrets: { XAI_API_KEY: "project-xai" },
+      accountEnv: { XAI_API_KEY: "account-xai", DEEPSEEK_API_KEY: "account-ds", GEMINI_API_KEY: "account-g" },
+    });
+    await resolver.sync([{
+      name: "api",
+      secrets: ["XAI_API_KEY", "DEEPSEEK_API_KEY", "GEMINI_API_KEY"],
+      secretRequirements: [
+        { name: "XAI_API_KEY", agent: true },
+        { name: "DEEPSEEK_API_KEY" },
+        // Declared for the agent, but the project stores no value.
+        { name: "GEMINI_API_KEY", agent: true },
+      ],
+    } as ComposeService]);
+    const snapshot = resolver.getSnapshot();
+
+    expect(snapshot.projectAgentNames).toEqual(["XAI_API_KEY"]);
+    expect(snapshot.agentValues).toEqual({
+      XAI_API_KEY: "project-xai", DEEPSEEK_API_KEY: "account-ds", GEMINI_API_KEY: "account-g",
+    });
+  });
+
   it("an empty stored value is a gap, matching what compose does with it", async () => {
     const resolver = makeResolver({ userSecrets: { FAL_KEY: "" }, plugins: () => [PALETTE] });
     await resolver.sync([]);

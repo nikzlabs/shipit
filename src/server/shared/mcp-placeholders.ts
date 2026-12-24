@@ -38,6 +38,11 @@ export function secretKeysReferencedIn(value: string): string[] {
   return [...value.matchAll(secretRefPattern())].map((m) => m[1]);
 }
 
+/** Whether a config value carries a credential, of either kind. */
+export function refersToCredential(value: string): boolean {
+  return secretRefPattern().test(value) || /\$platform:[a-z]/.test(value);
+}
+
 function secretRefPattern(): RegExp {
   return /\$secret:([A-Za-z_][A-Za-z0-9_]*)/g;
 }

@@ -10,6 +10,7 @@ import {
   type RefusedSecret,
 } from "./secret-resolver.js";
 import type { ComposeService } from "./compose-generator.js";
+import { CREDENTIAL_ROUTE_ENV_PREFIX } from "../shared/types/domain-types/credential-route.js";
 import {
   pluginClaimantsOf,
   pluginRequiresName,
@@ -32,6 +33,8 @@ export interface SecretsStatusSnapshot {
 // Keep raw values out of the public snapshot type.
 export interface SecretsStatusInternalSnapshot extends SecretsStatusSnapshot {
   agentValues: Record<string, string>;
+  /** The names in `agentValues` whose value the project supplied (`agent: true`). */
+  projectAgentNames: string[];
 }
 
 export interface DockerSecretsBuild {
@@ -88,6 +91,7 @@ export class ServiceSecretsResolver {
     agentNames: [],
     plugins: [],
     agentValues: {},
+    projectAgentNames: [],
   };
   // An empty snapshot is authoritative only after the first sync.
   private synced = false;
@@ -199,6 +203,8 @@ export class ServiceSecretsResolver {
       agentNames: Object.keys(mergedAgentValues).sort(),
       plugins: resolvePluginCredentials(pluginDeclarations, satisfied),
       agentValues: mergedAgentValues,
+      projectAgentNames: Object.keys(resolution.agentValues)
+        .filter((name) => !name.startsWith(CREDENTIAL_ROUTE_ENV_PREFIX)),
     };
     this.synced = true;
     this.onSnapshot?.(cloneSnapshot(this.snapshot));
@@ -366,5 +372,6 @@ function cloneSnapshot(snapshot: SecretsStatusInternalSnapshot): SecretsStatusIn
     agentNames: [...snapshot.agentNames],
     plugins: snapshot.plugins.map((g) => ({ ...g, credentials: g.credentials.map((c) => ({ ...c })) })),
     agentValues: { ...snapshot.agentValues },
+    projectAgentNames: [...snapshot.projectAgentNames],
   };
 }

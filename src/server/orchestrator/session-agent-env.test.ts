@@ -1465,6 +1465,7 @@ describe("selectAgentEnvForPush (relocated from agent-execution.ts)", () => {
       serviceManager: {
         getSecretsSnapshot: () => ({
           agentValues: { STRIPE_KEY: "s" },
+          projectAgentNames: [],
           declared: [],
           missingByService: {},
           missingRequired: [],
@@ -1496,6 +1497,7 @@ describe("selectAgentEnvForPush (relocated from agent-execution.ts)", () => {
       serviceManager: {
         getSecretsSnapshot: () => ({
           agentValues: { STRIPE_KEY: "s" },
+          projectAgentNames: [],
           declared: [],
           missingByService: {},
           missingRequired: [],
@@ -1521,6 +1523,7 @@ describe("selectAgentEnvForPush (relocated from agent-execution.ts)", () => {
       serviceManager: {
         getSecretsSnapshot: () => ({
           agentValues: { SHIPIT_CREDENTIAL_CRED_DS: "sk-old" },
+          projectAgentNames: [],
           declared: [],
           missingByService: {},
           missingRequired: [],

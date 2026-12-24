@@ -17,7 +17,11 @@ import type {
 import { CLAUDE_PERMISSION_MODES } from "../../../shared/types.js";
 import { CLAUDE_TOOL_NAMES } from "../../../shared/agent-registry.js";
 import { catalogueModelIdsForHarness } from "../../../shared/catalogue/index.js";
-import { unshapeClaudeModelId } from "../../../shared/spawn-routing.js";
+import {
+  harnessSpawnEnv,
+  hideHarnessCredentialsFromShell,
+  unshapeClaudeModelId,
+} from "../../../shared/spawn-routing.js";
 import type {
   AgentId,
   AgentCapabilities,
@@ -576,10 +580,11 @@ export class ClaudeAdapter
     }
     const scopedHome = this.spawnHomeOverride ?? this.resolveHome?.();
     const env: Record<string, string> = {
-      ...process.env as Record<string, string>,
+      ...harnessSpawnEnv("claude"),
       HOME: resolveAgentHome(scopedHome),
     };
     scrubEnvAuthForScopedHome(env, scopedHome);
+    hideHarnessCredentialsFromShell(env, "claude");
     allowAccountSwitch(env);
     return await this.runGoalControl({
       threadId,

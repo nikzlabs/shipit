@@ -35,6 +35,7 @@ function makeFakeServiceManager(
       plugins: [],
       agentNames: Object.keys(snapshotAgentValues).sort(),
       agentValues: { ...snapshotAgentValues },
+      projectAgentNames: [],
     }),
   };
 }

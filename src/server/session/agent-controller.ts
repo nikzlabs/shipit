@@ -20,6 +20,7 @@ import { SubagentCallTracker, toolResultIds, type PermissionBroker } from "./per
 import type { WorkerSSEEvent } from "./sse-broadcaster.js";
 import type { McpConfigController } from "./mcp-config-controller.js";
 import { getErrorMessage } from "../shared/utils.js";
+import { withHeldCredentials } from "../shared/held-credentials.js";
 import { getAgentCapabilities } from "../shared/agent-registry.js";
 import { isCommandInvocation } from "../shared/command-invocation.js";
 import { reportedPermissionMode } from "../shared/cli-permission-mode.js";
@@ -315,8 +316,10 @@ export class AgentController {
           const routedCredential = credentialSecret && serviceRouting?.credentialSourceEnv
             ? { [serviceRouting.credentialSourceEnv]: credentialSecret }
             : {};
-          this.withTemporaryEnv({ SHIPIT_AGENT_DEPTH: childDepth, ...routedCredential }, () => {
-            handle.start(() => { agent.run(buildSubAgentRunParams(runOpts)); });
+          this.withTemporaryEnv({ SHIPIT_AGENT_DEPTH: childDepth }, () => {
+            withHeldCredentials(routedCredential, () => {
+              handle.start(() => { agent.run(buildSubAgentRunParams(runOpts)); });
+            });
           });
           const result = await handle.promise;
           const reason = describeSubAgentFailure(result);

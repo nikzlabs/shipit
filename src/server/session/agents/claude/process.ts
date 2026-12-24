@@ -35,7 +35,12 @@ export function scrubEnvAuthForScopedHome(env: Record<string, string>, scopedHom
   delete env.ANTHROPIC_AUTH_TOKEN;
 }
 
-import { applyServiceRouting, claudeModelArg } from "../../../shared/spawn-routing.js";
+import {
+  applyServiceRouting,
+  claudeModelArg,
+  harnessSpawnEnv,
+  hideHarnessCredentialsFromShell,
+} from "../../../shared/spawn-routing.js";
 import { shipitToolSpec } from "../../mcp-tool-spec.js";
 export { applyServiceRouting };
 
@@ -261,7 +266,7 @@ export class ClaudeProcess extends EventEmitter {
 
     const scopedHome = homeDir ?? this.resolveHome?.();
     const spawnEnv: Record<string, string> = {
-      ...process.env,
+      ...harnessSpawnEnv("claude"),
       HOME: resolveAgentHome(scopedHome),
       NODE_ENV: "development",
     };
@@ -305,6 +310,7 @@ export class ClaudeProcess extends EventEmitter {
     applyAutoMemory(spawnEnv, opts.autoMemory);
     applyAutoCompactWindow(spawnEnv, opts.autoCompactWindow);
     allowAccountSwitch(spawnEnv);
+    hideHarnessCredentialsFromShell(spawnEnv, "claude", serviceRouting);
 
     try {
       this.proc = spawn("claude", args, {
@@ -529,7 +535,7 @@ export class StreamingClaudeProcess extends EventEmitter {
 
     const scopedHome = homeDir ?? this.resolveHome?.();
     const spawnEnv: Record<string, string> = {
-      ...process.env,
+      ...harnessSpawnEnv("claude"),
       HOME: resolveAgentHome(scopedHome),
       NODE_ENV: "development",
     };
@@ -574,6 +580,7 @@ export class StreamingClaudeProcess extends EventEmitter {
     applyAutoMemory(spawnEnv, opts.autoMemory);
     applyAutoCompactWindow(spawnEnv, opts.autoCompactWindow);
     allowAccountSwitch(spawnEnv);
+    hideHarnessCredentialsFromShell(spawnEnv, "claude", serviceRouting);
 
     console.log("[streaming-claude] spawning:", "claude", args.slice(0, 8).join(" "), "| cwd:", cwd);
 

@@ -1314,9 +1314,8 @@ a turn that has ended, and a turn about to be re-run has not ended.
   the other. Every stored credential is now also materialized under a name of its own
   (`credentialRouteEnvName`, `SHIPIT_CREDENTIAL_<id>`), and spawn shaping sources the
   **pinned route's** variable. The group name is untouched, because a session with no
-  pinned route still reads it. The cost is that a session's environment holds every
-  credential of a service rather than one — all the same user's, for the same service,
-  where the environment already carried every service and mode they have configured.
+  pinned route still reads it. These names reach the session's worker, never the
+  session's environment — see [Keys stay out of the shell](#keys-stay-out-of-the-shell).
 - **Phase 3's stale-route drop re-selected but never re-pinned.** `setProviderRoute` sits
   inside the `!session.agentPinned` branch, so an already-pinned session kept naming the
   removed credential on its row: every later turn re-resolved correctly while `usage_turns`
@@ -4131,10 +4130,50 @@ a question the listener cannot see. A test asserts the words rather than only th
 `data-supported` attribute, which would have kept passing if both the glyph and the spoken answer
 disappeared.
 
+## Keys stay out of the shell
+
+Agents listed their environment while debugging and printed a stored provider key into the
+transcript, several times. The keys were in the worker's `process.env`, which every command
+of the session inherits: on every session, including one that runs on a subscription and
+uses none of them. Each key was there twice, as `SHIPIT_CREDENTIAL_<id>` and under its
+group name (`DEEPSEEK_API_KEY`), so hiding one name would not have been enough.
+
+**What this stops:** the agent's accidental reach — `env`, `printenv`, a script that dumps
+its environment, a crash report that includes it. **What it does not stop:** an agent that
+sets out to read the key of the turn it is running. That key is in its CLI's own
+environment, which another process of the same uid can read.
+
+- **Stored credentials are held in memory** (`shared/held-credentials.ts`), not in
+  `process.env`: every service key and every MCP secret and token. `PUT /secrets` names
+  the values that the **project** supplied through `agent: true` (`projectNames`, from
+  `projectAgentNames` in the secrets snapshot), and only those enter the environment.
+  Everything not named is held, so a new kind of credential is hidden by default.
+- **An adapter reads the one credential its route names** (`readCredential`) and builds the
+  CLI's environment with `harnessSpawnEnv`.
+- **The CLI's own key is removed again in its shell.** The CLI needs it as an environment
+  variable, and its shell tool inherits that. `hideHarnessCredentialsFromShell` makes bash
+  source `shared/agent-shell-env.sh`, which unsets those names: through `CLAUDE_ENV_FILE` for
+  Claude Code, which ignores `BASH_ENV` for its Bash tool, and through `BASH_ENV` for the
+  others. The script also unsets itself, so a script that sets its own `OPENAI_API_KEY` for
+  a nested bash keeps it. Codex receives MCP credentials the same way, so those names are
+  included.
+
+Measured with the real session worker, each pinned CLI and a mock provider: before, the
+shell of all six harnesses printed the stored keys; after, none did, the provider still
+received the key, and a project's `agent: true` value was still there.
+
+Rejected: Claude Code's `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`, with which the Bash tool returned
+no output in a session container (and which covers one harness of six); and redaction of tool
+output, which acts after the model has already received the key.
+
+When a turn runs on a key and the project declares the same name with `agent: true`, the
+CLI's variable holds the turn's key, so the shell has no variable of that name.
+
 ## Key files
 
 | File | Why it matters |
 |---|---|
+| `shared/held-credentials.ts`, `shared/agent-shell-env.sh` | Where stored credentials live in a session, and what keeps the CLI's own key out of its shell |
 | `shared/agent-registry.ts` | `AGENT_DEFS`, `CLAUDE_MODELS`, `ALLOWED_ENV_KEYS`, `isAllowedAgentEnvKey` |
 | `shared/types/agent-types.ts` | `AgentId` — the conflation lives here |
 | `session/agents/claude/process.ts` | Both spawn sites, the scrub, `AUTH_ERROR_PATTERNS` |

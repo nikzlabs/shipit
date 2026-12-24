@@ -10,6 +10,7 @@ const emptySnapshot: SecretsStatusInternalSnapshot = {
   agentNames: [],
   plugins: [],
   agentValues: {},
+  projectAgentNames: [],
 };
 
 function makeSource(overrides: {
@@ -57,6 +58,7 @@ describe("buildComposeAttachReplay", () => {
           declared: [{ name: "DATABASE_URL", agent: true, services: ["db"] }],
           agentNames: ["DATABASE_URL"],
           agentValues: { DATABASE_URL: "postgres://user:hunter2@db/app" },
+          projectAgentNames: [],
         },
       }),
       "s1",
