@@ -2332,8 +2332,9 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
       // Compose returns without a stop when it cannot run the hook: between two runs of a restart
       // policy, or while a rule refresh holds the container frozen.
       if (recorded.model && hooked && (await compose.runningServices()).includes(name)) {
-        // A newer start owns what runs now.
-        if (this.preStopHooks.get(name) === hooked) await compose.stopFrom(name, null);
+        // A newer start owns what runs now, here or in the manager that replaced this one. A stack
+        // stop, which disposes this one too, removes the container next.
+        if (!this._disposed && this.preStopHooks.get(name) === hooked) await compose.stopFrom(name, null);
       }
       return;
     }
