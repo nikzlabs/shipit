@@ -49,7 +49,7 @@ Each has a recommendation from the agent. None is decided.
 ## Resolved questions
 
 - 2026-12-24 — *Is the VM a tool for the agent, or must the whole session run in it?*
-  The agent recommended the first. The user answered "A", the VM as a tool. Carried by
+  The agent recommended option A, "Remote VM as a tool". The user answered "A". Carried by
   req 2 and 3.
 - 2026-12-24 — *May project code go to a US provider?* The user answered "yes". Carried by
   req 4.
