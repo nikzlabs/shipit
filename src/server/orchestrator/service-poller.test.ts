@@ -293,7 +293,7 @@ describe("ServicePoller — missing-container reconciliation (planning#316)", ()
 
     state.value = "running";
     await poller.pollOnce();
-    expect(updateServiceStatus).toHaveBeenCalledWith("web", "running");
+    expect(updateServiceStatus).toHaveBeenCalledWith("web", "running", undefined);
     expect(stoppedCalls(updateServiceStatus)).toHaveLength(0);
   });
 
@@ -390,19 +390,19 @@ describe("ServicePoller — OOMKilled classification (docs/239)", () => {
   it("passes oomKilled: true through when the daemon confirms the OOM", async () => {
     const { poller, onExitedWithError } = pollExited137({ OOMKilled: true });
     await poller.pollOnce();
-    expect(onExitedWithError).toHaveBeenCalledWith("web", 137, true);
+    expect(onExitedWithError).toHaveBeenCalledWith("web", 137, true, expect.anything());
   });
 
   it("passes oomKilled: false through for a plain SIGKILL", async () => {
     const { poller, onExitedWithError } = pollExited137({ OOMKilled: false });
     await poller.pollOnce();
-    expect(onExitedWithError).toHaveBeenCalledWith("web", 137, false);
+    expect(onExitedWithError).toHaveBeenCalledWith("web", 137, false, expect.anything());
   });
 
   it("reports undefined (not false) when the daemon omits State.OOMKilled", async () => {
     const { poller, onExitedWithError } = pollExited137(undefined);
     await poller.pollOnce();
-    expect(onExitedWithError).toHaveBeenCalledWith("web", 137, undefined);
+    expect(onExitedWithError).toHaveBeenCalledWith("web", 137, undefined, expect.anything());
   });
 
   it("reports undefined when the inspect itself fails", async () => {
@@ -419,7 +419,7 @@ describe("ServicePoller — OOMKilled classification (docs/239)", () => {
       onExitedWithError,
     });
     await poller.pollOnce();
-    expect(onExitedWithError).toHaveBeenCalledWith("web", 137, undefined);
+    expect(onExitedWithError).toHaveBeenCalledWith("web", 137, undefined, expect.anything());
   });
 
   it("still reports the flag when the exited container has no networks left", async () => {
@@ -439,7 +439,7 @@ describe("ServicePoller — OOMKilled classification (docs/239)", () => {
       onExitedWithError,
     });
     await poller.pollOnce();
-    expect(onExitedWithError).toHaveBeenCalledWith("web", 137, false);
+    expect(onExitedWithError).toHaveBeenCalledWith("web", 137, false, expect.anything());
   });
 
   it("does not publish what it saw before the gate took the service", async () => {
@@ -982,7 +982,7 @@ describe("ServicePoller — no cadence, one follow-up per pending condition (doc
     await poller.pollOnce();
 
     expect(inspected).toEqual(["c1"]);
-    expect(onExitedWithError).toHaveBeenCalledWith("web", 137, false);
+    expect(onExitedWithError).toHaveBeenCalledWith("web", 137, false, expect.anything());
   });
 
   // A restart reuses the container ID, so a remembered exit would be charged to the wrong run.
@@ -1141,7 +1141,7 @@ describe("ServicePoller — no cadence, one follow-up per pending condition (doc
     await poller.pollOnce();
 
     expect(inspected).toEqual(["c1"]);
-    expect(onExitedWithError).toHaveBeenCalledWith("web", 137, false);
+    expect(onExitedWithError).toHaveBeenCalledWith("web", 137, false, expect.anything());
     vi.useRealTimers();
   });
 
@@ -1311,7 +1311,7 @@ describe("ServicePoller — no cadence, one follow-up per pending condition (doc
     await poller.pollOnce(running());
 
     expect(listContainers).not.toHaveBeenCalled();
-    expect(updateServiceStatus).toHaveBeenCalledWith("web", "running");
+    expect(updateServiceStatus).toHaveBeenCalledWith("web", "running", undefined);
   });
 });
 
@@ -1355,9 +1355,9 @@ describe("ServicePoller — a listing must not overwrite a newer exit (docs/332)
     release(running);
     await inFlight;
 
-    expect(onExitedWithError).toHaveBeenCalledWith("web", 137, true);
+    expect(onExitedWithError).toHaveBeenCalledWith("web", 137, true, undefined);
     expect(onRunning).not.toHaveBeenCalled();
-    expect(updateServiceStatus).not.toHaveBeenCalledWith("web", "running");
+    expect(updateServiceStatus).not.toHaveBeenCalledWith("web", "running", undefined);
   });
 
   it("does not restore a dead container's address from the stale listing", async () => {
@@ -1502,7 +1502,7 @@ describe("ServicePoller — exits reported by a Docker event (docs/332)", () => 
     poller.applyServiceExit("web", { exitCode: 137, oomKilled: true });
 
     expect(onLeftRunning).toHaveBeenCalledWith("web");
-    expect(onExitedWithError).toHaveBeenCalledWith("web", 137, true);
+    expect(onExitedWithError).toHaveBeenCalledWith("web", 137, true, undefined);
   });
 
   it("treats a clean exit as stopped, not as a crash", () => {
@@ -1540,7 +1540,7 @@ describe("ServicePoller — exits reported by a Docker event (docs/332)", () => 
 
     poller.applyServiceExit("web", { exitCode: 137, oomKilled: true });
 
-    expect(onExitedWithError).toHaveBeenCalledWith("web", 137, true);
+    expect(onExitedWithError).toHaveBeenCalledWith("web", 137, true, undefined);
   });
 
   it("ignores an exit for a service the stack no longer defines", () => {

@@ -583,6 +583,24 @@ logs <name>` rather than retrying the start.
 A service that comes up and immediately dies is reported as `error` (with the
 reason) and exits non-zero — `shipit service logs <name>` has the output.
 
+### A service with `restart:`
+
+`restart:` works as with plain Docker Compose, in every session: Docker starts the
+service again when its program ends (`on-failure`: only after a non-zero exit), with
+a pause that grows to one minute. Its network rules are in place in each run. One
+that keeps crashing therefore shows `running` or `starting`, not `error`:
+`shipit service list` adds the last exit code and the number of restarts since it
+was last started. It becomes `error` when `on-failure:<n>` has used its attempts,
+or when Docker cannot start it again; the message then gives Docker's reason. An
+`auto` service that failed during `agent.install` is started once more after it.
+`stop` ends the restarts. So that this always holds, a host that runs the egress
+sidecar gets `always` as `unless-stopped`: they differ only after a restart of the
+Docker daemon itself.
+
+The exception is a service with `scale` or `deploy.replicas` above 1 where this
+host runs the egress sidecar (see Network egress below). It gets `restart: "no"`,
+because Docker would start it again without its network rules.
+
 ### The stack's shape is declared, not commanded
 
 There is no `shipit service create`, `delete`, `build`, `exec`, `up`, or `down`.
@@ -929,9 +947,8 @@ initialization or an entrypoint privilege drop.
 Where this host runs the egress sidecar, an Open session's services start the
 way contained ones do, because a service must not have a route out before its
 rules are in place. So in an Open session too: a service that adds
-`NET_ADMIN`, sets `deploy.restart_policy`, or declares a `shipit-egress-*`
-label is refused; `restart:` is replaced by `"no"`, because a restarted
-container comes back without its rules; and each service keeps only the session
+`NET_ADMIN`, sets `deploy.restart_policy` (use `restart:`), or declares a
+`shipit-egress-*` label is refused; and each service keeps only the session
 network, replacing the networks the file declares. Services still reach each
 other by service name there. The other contained-only rules above (the numeric
 `user:`, lifecycle hooks, `dns:`, `extends`) do not apply to Open sessions.

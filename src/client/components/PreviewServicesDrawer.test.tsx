@@ -52,6 +52,14 @@ describe("PreviewServicesDrawer", () => {
     expect(screen.getByText("web")).toBeInTheDocument();
   });
 
+  it("says in the single-service card that a running service keeps restarting, and why", () => {
+    const error = "Restarted 4 times by its restart policy. Last: exited with code 3.";
+    render(<PreviewServicesDrawer services={[svc({ name: "web", error })]} {...baseProps()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Expand services" }));
+    expect(screen.getByText(error)).toBeInTheDocument();
+    expect(screen.getByText("Running")).toBeInTheDocument();
+  });
+
   it("a single service shows its log directly in a focus card (no drill-in)", () => {
     const services = [svc({ name: "web", port: 3000 })];
     render(<PreviewServicesDrawer services={services} {...baseProps()} />);

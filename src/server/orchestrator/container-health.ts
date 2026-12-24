@@ -10,6 +10,7 @@ import { COMPOSE_EGRESS_SIDECAR_LABEL } from "./compose-service-egress.js";
 import { COMPOSE_NETNS_HOLDER_LABEL } from "./compose-netns-holder.js";
 import { EGRESS_RESOLVER_LABEL } from "./egress-dns-install.js";
 import { EGRESS_PROXY_LABEL } from "./egress-proxy-install.js";
+import { DOCKER_RESTARTS_LABEL } from "./compose-stack-reaper.js";
 
 // Local literals avoid a dependency cycle with compose-generator.
 const COMPOSE_PARENT_SESSION_LABEL = "shipit-parent-session";
@@ -218,6 +219,7 @@ export async function startHealthMonitor(
               containerId,
               exitCode,
               oom,
+              ...(attrs[DOCKER_RESTARTS_LABEL] === "true" ? { restarts: true } : {}),
             });
             return;
           }

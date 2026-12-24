@@ -80,6 +80,15 @@ describe("takeServiceNamespaces", () => {
   });
 });
 
+it.each([
+  ["always", "unless-stopped"],
+  ["on-failure:3", "on-failure:3"],
+])("a service on a holder with `restart: %s` gets %s, so a stopped one stays stopped", (declared, passed) => {
+  const web: Record<string, unknown> = { restart: declared };
+  take({ web });
+  expect(web.restart).toBe(passed);
+});
+
 it("startClosure follows both depends_on forms", () => {
   const definitions = new Map<string, Record<string, unknown>>([
     ["web", { depends_on: { api: { condition: "service_started" } } }],
@@ -244,6 +253,23 @@ describe("retireNetnsHolders", () => {
     expect(removed).toEqual(["holder-1"]);
     // The resolvers would answer with the old address from their cache.
     expect(signals).toEqual(["resolver SIGHUP"]);
+  });
+
+  it("keeps it while Docker's restart policy runs its service again, until Compose stops that", async () => {
+    const { docker, containers, removed, stop } = await withService("restarting");
+    const getContainer = docker.getContainer.bind(docker);
+    let looks = 0;
+    docker.getContainer = ((id: string) => Object.assign(getContainer(id), {
+      inspect: async () => ({ State: { Running: ++looks < 3 } }),
+    })) as never;
+    const retired = retireNetnsHolders(docker, SESSION, ["holder-1"], new AbortController().signal);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(removed).toEqual([]);
+    expect(containers.has("holder-1")).toBe(true);
+    stop();
+    await retired;
+    expect(looks).toBe(3);
+    expect(removed).toEqual(["holder-1"]);
   });
 
   it("removes one whose service is already stopped at once", async () => {

@@ -11,7 +11,7 @@ import { NO_HOST_ADDRESS_OPTION } from "./egress-firewall.js";
 import { PLUGIN_CONTRACT_ENV_NAMES } from "../shared/plugin-contract.js";
 import { SESSION_CPU_SHARES } from "./container-config-builder.js";
 import { stackLabel } from "./stack-label.js";
-import { composeProjectName } from "./compose-stack-reaper.js";
+import { composeProjectName, DOCKER_RESTARTS_LABEL } from "./compose-stack-reaper.js";
 import { gpuRequestRefusal } from "./session-gpu.js";
 import { findReservedImage, imageRepository } from "./reserved-images.js";
 
@@ -46,6 +46,8 @@ export interface ComposeService {
   /** Label digest forces recreation when only the settings file changes. */
   settingsFingerprint?: string;
   user?: string;
+  /** The resolved definition has a restart policy. */
+  restarts?: boolean;
   /** The resolved `environment` sets `HOME`; Compose has put the `env_file` values there. */
   declaresHome?: boolean;
   /** Subdirectories of /persist the service mounts; "" is /persist itself. */
@@ -1498,10 +1500,10 @@ function validateServiceSettings(
   if (deploy && typeof deploy === "object") {
     const restartPolicy = (deploy as Record<string, unknown>).restart_policy;
     if (isolate && restartPolicy !== undefined) {
-      throw new ComposeValidationError(containEgress
-        ? `Service \`${name}\`: \`deploy.restart_policy\` is not allowed for contained services.`
-        : `Service \`${name}\`: \`deploy.restart_policy\` is not allowed. A restarted service runs without the `
-          + "firewall that keeps sessions away from this machine and private networks. Remove it.");
+      throw new ComposeValidationError(
+        `Service \`${name}\`: \`deploy.restart_policy\` is not allowed. Use \`restart:\` instead, for example `
+        + "`restart: always` or `restart: on-failure:3`.",
+      );
     }
   }
   validateGpuRequests(name, svc);
@@ -2120,9 +2122,10 @@ export function generateComposeOverride(
   const isolate = Boolean(opts.containEgress || opts.isolateNetwork);
   for (const svc of services) {
     const applyServiceContainment = Boolean(opts.containEgress && !svc.trustedOpsProxy);
-    // A restart runs the service in a new namespace, without its firewall.
-    const noRestart = isolate && !svc.trustedOpsProxy;
     const holder = opts.netnsHolders?.get(svc.name);
+    // Docker keeps the route of a container it restarts, but gives it a new namespace without a firewall.
+    // On a holder, the restarted container joins the same contained namespace.
+    const noRestart = isolate && !svc.trustedOpsProxy && !holder;
     const mode = resolvePreviewMode(svc);
     const labels: Record<string, string> = {
       "shipit-parent-session": opts.sessionId,
@@ -2130,6 +2133,7 @@ export function generateComposeOverride(
       "shipit-preview-mode": mode,
       // Always write false too, or a repository-supplied true can survive merging.
       "shipit-trusted-ops-proxy": svc.trustedOpsProxy ? "true" : "false",
+      [DOCKER_RESTARTS_LABEL]: svc.restarts && !noRestart ? "true" : "false",
     };
     Object.assign(labels, stackLabel(opts.stackName));
     if (svc.settingsFingerprint) {

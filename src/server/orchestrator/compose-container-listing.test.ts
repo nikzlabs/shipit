@@ -49,6 +49,12 @@ describe("mapEngineContainer", () => {
     expect(mapped.networks).toEqual({});
   });
 
+  it("says when Docker restarts the container by its policy", () => {
+    const Labels = { ...row().Labels, "shipit-docker-restarts": "true" };
+    expect(mapEngineContainer(row({ Labels })).restarts).toBe(true);
+    expect(mapEngineContainer(row({ Labels: { ...Labels, "shipit-docker-restarts": "false" } }))).not.toHaveProperty("restarts");
+  });
+
   // The listing never carries one, which is why an exited container still needs an inspect.
   it("reports no exit code", () => {
     expect(mapEngineContainer(row({ State: "exited" }))).not.toHaveProperty("exitCode");
@@ -77,10 +83,13 @@ describe("a service on a namespace holder", () => {
     ["stopped", [service, { ...holder, State: "exited" }], "exited"],
     ["lost the session network", [service, { ...holder, NetworkSettings: { Networks: { "shipit-egress-s1": { IPAddress: "172.21.0.2" } } } }], "exited"],
     ["is paused for a rule refresh", [service, { ...holder, State: "paused" }], "running"],
+    ["is gone while Docker waits to restart it", [{ ...service, State: "restarting" }], "exited"],
+    ["runs while Docker waits to restart it", [{ ...service, State: "restarting" }, holder], "restarting"],
   ])("reads as %3$s when its holder %1$s", async (_what, list, state) => {
     const [mapped] = await listProjectContainers({ listContainers: async () => list } as unknown as Docker, "shipit-abc123")();
     expect(mapped.state).toBe(state);
     expect(mapped.exitCode).toBe(state === "exited" ? 1 : undefined);
+    expect(mapped.failure).toBe(state === "exited" ? "The container that holds its network ended. Start the service again." : undefined);
   });
 });
 
@@ -172,5 +181,19 @@ describe("inspectContainerViaApi", () => {
     } as unknown as Docker;
 
     expect(await inspectContainerViaApi(docker)("c1")).not.toHaveProperty("oomKilled");
+  });
+
+  it("says why Docker could not start it, which no event and no exit code tells", async () => {
+    const failure = async (error: string) => (await inspectContainerViaApi({
+      getContainer: () => ({ inspect: async () => ({ State: { ExitCode: 0, Error: error } }) }),
+    } as unknown as Docker)("c1")).failure;
+    expect(await failure("path escapes the base directory")).toBe("Docker could not start it: path escapes the base directory");
+    expect(await failure("cannot join network namespace of a non running container: container h is exited"))
+      .toBe("The container that holds its network ended. Start the service again.");
+    expect(await failure("joining network namespace of container: No such container: abc"))
+      .toBe("The container that holds its network ended. Start the service again.");
+    expect(await failure("runc create failed: unable to create new parent process: namespace path: lstat /proc/48789/ns/net: no such file or directory"))
+      .toBe("The container that holds its network ended. Start the service again.");
+    expect(await failure("")).toBeUndefined();
   });
 });

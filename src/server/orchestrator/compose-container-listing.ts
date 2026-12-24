@@ -1,12 +1,13 @@
 import type Docker from "dockerode";
 
 import type { PollerContainer, PollerInspection } from "./service-poller.js";
-import { COMPOSE_PROJECT_LABEL } from "./compose-stack-reaper.js";
+import { COMPOSE_PROJECT_LABEL, DOCKER_RESTARTS_LABEL } from "./compose-stack-reaper.js";
 import { COMPOSE_NETNS_HOLDER_LABEL } from "./compose-netns-holder.js";
 import { netnsParentId } from "./egress-orphan-reaper.js";
 
 const COMPOSE_SERVICE_LABEL = "com.docker.compose.service";
 const COMPOSE_ONEOFF_LABEL = "com.docker.compose.oneoff";
+const NETWORK_ENDED = "The container that holds its network ended. Start the service again.";
 
 /**
  * The Engine API source for {@link PollerContainer}, in place of spawning `docker compose ps` plus
@@ -26,15 +27,16 @@ export function mapEngineContainer(
   // Its process can outlive the holder, with no network that anything can repair: only a new start helps.
   const connected = ["running", "paused"].includes(holder?.State ?? "")
     && Object.keys(nets).some((name) => name.startsWith("shipit-session-"));
-  const cutOff = holderId !== null && ci.State === "running" && !connected;
+  const cutOff = holderId !== null && ["running", "restarting"].includes(ci.State ?? "") && !connected;
   const networks: Record<string, string | undefined> = {};
   for (const [name, settings] of Object.entries(nets)) networks[name] = settings?.IPAddress;
   return {
     ref: ci.Id,
     service: labels[COMPOSE_SERVICE_LABEL],
     state: cutOff ? "exited" : ci.State ?? "",
-    ...(cutOff ? { exitCode: 1 } : {}),
+    ...(cutOff ? { exitCode: 1, failure: NETWORK_ENDED } : {}),
     oneOff: labels[COMPOSE_ONEOFF_LABEL] === "True",
+    ...(labels[DOCKER_RESTARTS_LABEL] === "true" ? { restarts: true } : {}),
     networks,
   };
 }
@@ -84,6 +86,11 @@ export async function listAllComposeProjects(
   return byProject;
 }
 
+function startFailure(error: string): string {
+  // The last one is of a holder that ended while Docker started the service.
+  return /network namespace of|network of a non running|\/ns\/net\b/.test(error) ? NETWORK_ENDED : `Docker could not start it: ${error}`;
+}
+
 export function inspectContainerViaApi(
   docker: Docker,
 ): (ref: string) => Promise<PollerInspection> {
@@ -95,6 +102,7 @@ export function inspectContainerViaApi(
     return {
       ...(typeof info.State?.OOMKilled === "boolean" ? { oomKilled: info.State.OOMKilled } : {}),
       ...(typeof info.State?.ExitCode === "number" ? { exitCode: info.State.ExitCode } : {}),
+      ...(info.State?.Error ? { failure: startFailure(info.State.Error) } : {}),
       networks,
     };
   };

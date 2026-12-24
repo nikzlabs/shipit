@@ -266,7 +266,8 @@ What is on it, and when:
   all** — so a half-started stack offers Stop all rather than Start all, and the
   remaining service is started from its own row.
 - A crashed service shows its error in place with **Ask the agent to fix →**,
-  which also comes to you as a message.
+  which also comes to you as a message. One that its `restart:` policy keeps starting
+  again is not *Crashed*: its row shows the last exit code and the number of restarts.
 - In the multi-service list, a container killed for running out of memory is
   badged **OOM**, and clicking a running service's name puts it in the pane.
   The single-service card has neither: it shows the error text instead.

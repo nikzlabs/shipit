@@ -492,6 +492,12 @@ tag — the drawer's single-service layout has no such tag, so never rule memory
 out just because the user does not see one. `shipit service logs <name>` settles
 it. The fix is the service's own memory limit in `docker-compose.yml`.
 
+A service with a `restart:` policy does not stay *Crashed*: Docker starts it again, as
+with plain Compose, and its row says *Running* or *Starting…* with the last exit code and
+the number of restarts beside it. It ends as *Crashed* when `on-failure:<n>` has used its
+attempts or Docker cannot start it again, and the error says which. **Stop** ends the
+restarts. A service with several replicas is not started again (`/shipit-docs/compose.md`).
+
 Do the work rather than reading the drawer out: `shipit service logs <name>`,
 then fix the compose file or the app, then `shipit service start <name>`. A
 first start may pull a large image or run a `build:` and take minutes — a

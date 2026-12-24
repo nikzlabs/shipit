@@ -71,10 +71,10 @@ describe("ServiceEventRouter", () => {
 
   it("routes a service exit to the owning session, with the event's exit code and OOM flag", () => {
     emitter.emit("service_exited", SESSION, {
-      serviceName: "web", containerId: "c1", exitCode: 137, oom: true,
+      serviceName: "web", containerId: "c1", exitCode: 137, oom: true, restarts: true,
     });
 
-    expect(mgr.applyServiceExit).toHaveBeenCalledWith("web", { exitCode: 137, oomKilled: true });
+    expect(mgr.applyServiceExit).toHaveBeenCalledWith("web", { containerId: "c1", exitCode: 137, oomKilled: true, restarts: true });
   });
 
   it("ignores an exit for a session this process holds no stack for", () => {

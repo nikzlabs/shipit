@@ -40,11 +40,23 @@ const BLOCKED_URL = "https://example.com/";
 const curl = (url: string) => ({
   image: sidecarImage,
   user: "1000:1000",
-  entrypoint: ["curl", "-sS", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", "15", url],
+  entrypoint: ["curl", "-sS", "-o", "/dev/null", "-w", "%{http_code} ", "--max-time", "15", url],
 });
+
+/** How many runs of a `curl` container got an answer. Each run makes one request, at once. */
+const answers = async (container: Docker.Container): Promise<number> =>
+  (await container.logs({ stdout: true, stderr: true })).toString("utf-8").match(/(?<!\d)[1-5]\d\d /g)?.length ?? 0;
 
 function check(ok: boolean, what: string): void {
   if (!ok) throw new Error(`FAILED: ${what}`);
+  console.log(`ok: ${what}`);
+}
+
+async function until(what: string, holds: () => Promise<boolean>): Promise<void> {
+  for (const deadline = Date.now() + 90_000; !(await holds());) {
+    if (Date.now() > deadline) throw new Error(`FAILED: ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
   console.log(`ok: ${what}`);
 }
 
@@ -77,7 +89,9 @@ async function verify(policy: EgressPolicy): Promise<void> {
       done`],
     },
     // Two containers cannot share a namespace, so these are contained after they start.
-    replicas: { ...curl(ALLOWED_URL), deploy: { replicas: 2 } },
+    replicas: { ...curl(ALLOWED_URL), deploy: { replicas: 2 }, restart: "always" },
+    returns: { ...curl(ALLOWED_URL), restart: "always" },
+    limited: { ...curl(BLOCKED_URL), restart: "on-failure:3" },
   };
   const names = Object.keys(services);
   const composeServices = names.map((name) => ({ name, user: "1000:1000" }));
@@ -119,12 +133,15 @@ async function verify(policy: EgressPolicy): Promise<void> {
     await contain();
     return holders;
   };
-  const finished = async (service: string): Promise<{ code: number; output: string }> => {
+  const containerOf = async (service: string): Promise<Docker.Container> => {
     const [entry] = await docker.listContainers({
       all: true,
       filters: { label: [`com.docker.compose.project=${project}`, `com.docker.compose.service=${service}`] },
     });
-    const container = docker.getContainer(entry.Id);
+    return docker.getContainer(entry.Id);
+  };
+  const finished = async (service: string): Promise<{ code: number; output: string }> => {
+    const container = await containerOf(service);
     const { StatusCode: code } = await container.wait() as { StatusCode: number };
     return { code, output: (await container.logs({ stdout: true, stderr: true, tail: 5 })).toString("utf-8").trim() };
   };
@@ -168,7 +185,7 @@ async function verify(policy: EgressPolicy): Promise<void> {
 
     // What ShipIt runs after each edit of the Compose file.
     const cli = new ComposeCli({
-      sessionId, workspaceDir: dir, confined: { build: () => Promise.resolve(), up: () => Promise.resolve() },
+      sessionId, workspaceDir: dir, composeStateDir: path.join(dir, "state"), confined: { build: () => Promise.resolve(), up: () => Promise.resolve() },
     });
     const removed = await cli.removeOrphanContainers(new Set(names));
     check(removed.length === 0, `an edited Compose file removes no container of a service it still holds: ${removed.join(", ")}`);
@@ -180,6 +197,32 @@ async function verify(policy: EgressPolicy): Promise<void> {
     const after = (await listProjectContainers(docker, project)()).find((row) => row.service === "db");
     check(after?.ref === db!.ref, "and does not recreate a running service");
     check((await finished("first")).code === 0, "a restarted service has its network at once too");
+
+    // No pass of ShipIt's comes before a run that Docker's restart policy starts (nikzlabs/shipit#3510).
+    const returns = await containerOf("returns");
+    await until("a service with `restart: always` runs again each time its program ends", async () => (await returns.inspect()).RestartCount >= 4);
+    check(await answers(returns) >= 3, "and reaches an allowed host from the first instruction of a run");
+    const limited = await containerOf("limited");
+    await until("one with `restart: on-failure:3` ends", async () => !(await limited.inspect()).State.Running);
+    const runs = (await limited.inspect()).RestartCount + 1;
+    check(runs === (contained ? 4 : 1), `after ${runs} run(s)`);
+    check((await answers(limited) === 0) === contained, `a host outside the allowlist is ${contained ? "refused" : "open"} in each of them`);
+    const ofReplica = await replica.inspect();
+    check(ofReplica.HostConfig.RestartPolicy?.Name === "no" && ofReplica.RestartCount === 0, "a replica, which has no holder, is not started again");
+
+    await until("Docker waits between two runs", async () => (await returns.inspect()).State.Restarting);
+    await cli.stopFrom("returns", null);
+    const { RestartCount: whenStopped } = await returns.inspect();
+    await new Promise((resolve) => setTimeout(resolve, 5_000));
+    const stopped = await returns.inspect();
+    check(stopped.State.Status === "exited" && stopped.RestartCount === whenStopped, "a service stopped then stays stopped");
+
+    const holder = (await start()).get("returns")!;
+    await until("until it is started again", async () => (await returns.inspect()).RestartCount >= 1);
+    await docker.getContainer(holder).kill();
+    await until("a service whose holder ended does not run again", async () => !(await returns.inspect()).State.Running);
+    const cutOff = (await returns.inspect()).State.Error;
+    check(cutOff !== "", `because Docker cannot start it without its network: ${cutOff}`);
 
     specs = specs.map((spec) => (spec.service === "db" ? { ...spec, hostname: "renamed" } : spec));
     const changed = await start();
@@ -202,6 +245,9 @@ async function verify(policy: EgressPolicy): Promise<void> {
         await new Promise((resolve) => setTimeout(resolve, 20));
       }
     })();
+    const renewed = await containerOf("returns");
+    await until("a service on a new holder restarts too", async () => (await renewed.inspect()).RestartCount >= 4);
+    await until("Docker waits to restart it when its rules are replaced", async () => (await renewed.inspect()).State.Restarting);
     await contain(true);
     refreshing = false;
     await watch;
@@ -212,6 +258,9 @@ async function verify(policy: EgressPolicy): Promise<void> {
     check(frozen.length > 0, "a running service is frozen while its rules are replaced");
     // One that was already waiting for its answer when the freeze came can time out.
     check(failures.every(({ began, ended }) => began <= frozen[0] && ended >= frozen[0]), "and loses no lookup that it makes before or after");
+
+    const before = await answers(renewed);
+    await until("a service restarted since then reaches an allowed host", async () => await answers(renewed) > before);
 
     const orphans = await cli.removeOrphanContainers(new Set(names.filter((name) => name !== "steady")));
     check(orphans.length === 1 && orphans[0].includes("steady"), `a service that left the file is removed: ${orphans.join(", ")}`);

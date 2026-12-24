@@ -92,7 +92,7 @@ describe("containComposeServices", () => {
     }));
   });
 
-  function onHolder(events: string[], { frozen = false, unpausable = false } = {}) {
+  function onHolder(events: string[], { frozen = false, unpausable = false, restarting = false, listed = "running" } = {}) {
     const { docker, container } = fakeDocker(events);
     const exec = vi.fn(async () => {
       events.push("listening?");
@@ -106,15 +106,16 @@ describe("containComposeServices", () => {
       pause: vi.fn(async () => { events.push("pause service"); }),
       unpause: vi.fn(async () => { events.push("unpause service"); }),
       stop: vi.fn(async () => { events.push("stop service"); }),
-      inspect: vi.fn(async () => ({ State: { Running: true, Paused: frozen } })),
+      inspect: vi.fn(async () => ({ State: { Running: true, Paused: frozen, Restarting: restarting } })),
     };
+    if (restarting) service.pause.mockRejectedValueOnce(new Error("Container service-1 is restarting, wait until the container is running"));
     if (frozen) service.unpause.mockRejectedValue(new Error("cannot thaw"));
     if (unpausable) service.pause.mockRejectedValue(new Error("cannot freeze"));
     vi.mocked(docker.getContainer).mockImplementation((id) => (id === "service-1" ? service : container) as never);
     vi.mocked(docker.listContainers).mockResolvedValue([
       { Id: "holder-1", State: "running", Labels: { "shipit-egress-netns-holder": "web", "shipit-parent-session": "session-1" } },
       {
-        Id: "service-1", State: "running", HostConfig: { NetworkMode: "container:holder-1" },
+        Id: "service-1", State: listed, HostConfig: { NetworkMode: "container:holder-1" },
         Labels: { "shipit-service-name": "web", "shipit-parent-session": "session-1" },
       },
     ] as never);
@@ -150,6 +151,18 @@ describe("containComposeServices", () => {
     await expect(onHolder(events, { unpausable: true })()).rejects.toThrow("egress containment failed for 1 Compose service");
     expect(installFirewall).not.toHaveBeenCalled();
     expect(launchResolver).not.toHaveBeenCalled();
+  });
+
+  it("replaces the rules, and does not stop the service, while Docker waits to restart it", async () => {
+    const events: string[] = [];
+    await onHolder(events, { restarting: true })();
+    expect(events).toEqual(["pause", "connect", "unpause", "listening?", "unpause service"]);
+  });
+
+  it("freezes a service that was listed between two runs and runs again", async () => {
+    const events: string[] = [];
+    await onHolder(events, { listed: "restarting" })();
+    expect(events.slice(0, 2)).toEqual(["pause service", "pause"]);
   });
 
   it("stops the service on a holder whose containment failed", async () => {

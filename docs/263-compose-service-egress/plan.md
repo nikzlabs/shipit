@@ -67,7 +67,9 @@ healthy.
   delay and not a DNS failure. A service that Compose starts in that same second is
   not covered.
 - **A holder that dies** takes the service's network with it, and only a new start
-  helps. The listing therefore reports such a service as exited, with an error.
+  helps. The listing therefore reports such a service as exited, with an error that says so,
+  also while Docker waits to restart it. Docker then refuses the restart, because the service
+  cannot join a namespace that is gone.
 - **Addresses.** The service container has no address. The listing
   (`compose-container-listing.ts`) and the API guard's origin index read the
   holder's.
@@ -96,8 +98,8 @@ contain: ShipIt takes its outgoing network away, so that a later start has no ro
 before its own pass, and does not fail the start of the others.
 
 Docker keeps the network attachment of a stopped container, and Compose can start the same
-container again with a new namespace that has no firewall. `restart: "no"` does not prevent
-that. So `detachStoppedServices` takes every service container that does not run off the egress
+container again with a new namespace that has no firewall. `restart: "no"`, which such a service
+always gets, prevents that only for Docker's own restarts. So `detachStoppedServices` takes every service container that does not run off the egress
 network: before a start, at the end of each pass, and when Docker reports the exit of a service.
 The end of the pass covers one that ended before or during it. The exit event covers the time from
 there to the moment `up` starts the container, which can be minutes when `up` waits for a health
@@ -111,6 +113,46 @@ The start described here is also how a service from before
 an upgrade is refreshed, until its next start. A service that names its own
 `network_mode` gets no holder either; Compose refuses it in an isolated session,
 because the override adds the session network.
+
+## Restart policies (req 7)
+
+A service on a holder keeps the `restart:` of its file. Docker restarts it in the holder's
+namespace, so the rules, the resolver and the proxy are there from its first instruction, except
+during a rule refresh (below). The mounts
+need no new check: each start of a container goes through the same Docker code, which keeps a volume
+subpath inside its volume, and every other path belongs to ShipIt
+(docs/317-compose-persist-mount, docs/318-compose-remaining-escapes).
+
+**What each boundary must stop:**
+
+- *A service with no holder* (several replicas) must not run again in a new namespace with a route and
+  no firewall. It gets `restart: "no"`.
+- *A holder that ended* must not give its service another network. Docker refuses the start.
+- *A rule refresh* must not leave a moment without rules. `init-firewall.sh` sets the policy to DROP
+  before it rebuilds them. ShipIt cannot freeze a service that waits for its restart. If Docker starts
+  it during the refresh, it can miss its resolver and fail a lookup, but it has no more access.
+- *A stop* must hold. `docker stop` cancels a pending restart. `always` is passed on as
+  `unless-stopped`: they differ only when the Docker daemon restarts and keeps its containers
+  (`live-restore`), where `always` also starts a service that was stopped. Compose skips a container
+  between two runs, or one that a rule refresh holds frozen, when it cannot run its `pre_stop` hook
+  there, and reports success. ShipIt then stops it a second time, without the hook.
+
+`deploy.restart_policy` stays refused: it would win over the `restart: "no"` of a service with no
+holder, and `restart:` can say the same.
+
+**Docker restarts, or ShipIt does, never both.** ShipIt has restarts of its own: during an install, just
+after it, and after an out-of-memory kill. They do not apply to a container that Docker restarts, so a
+limit such as `on-failure:3` holds. The override marks such a container with the label
+`shipit-docker-restarts`, which its events and listings carry: the answer then belongs to the container
+that ended, also when an edited definition has failed to replace it. A service that has given up during an
+install is started once more when the install ends, as every failed `auto` service is.
+
+**Status.** An exit event does not tell whether Docker restarts the container; the listing that follows
+does. So the exit of such a service changes only its count, and the listing sets the status: `starting`
+between two runs, `running` in one, both with the last exit code and the number of restarts, and
+`error` once Docker has given up. The text goes away with the next start by a person, the agent or
+ShipIt. A restart that fails makes no Docker event, so a service that waits for one is looked at again
+after 65 seconds; Docker waits one minute at most.
 
 ## Alternatives
 
@@ -140,4 +182,4 @@ this feature.
 - `src/server/orchestrator/compose-generator.ts` — the override and service hardening.
 - `src/server/orchestrator/session-container.ts` — policy resolution, serialization, and allowlist refresh.
 - `src/server/orchestrator/egress-reload.ts` — parent-scoped agent sidecar reload.
-- `scripts/verify-compose-start-network.ts` — req 2 against a real Docker daemon and Compose, in the CI job "Egress Sidecar Image", with an image labelled as `docker compose build` labels it.
+- `scripts/verify-compose-start-network.ts` — req 2 and req 7 against a real Docker daemon and Compose, in the CI job "Egress Sidecar Image", with an image labelled as `docker compose build` labels it.

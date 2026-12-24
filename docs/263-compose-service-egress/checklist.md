@@ -29,3 +29,4 @@
 - [x] Three further compact Opus reviews addressed proxy environment inheritance, reserved-network driver/IPAM control, YAML tag and merge-key validator divergence, and unnecessary engine gating without Compose services.
 - [x] Redesign Compose startup so the effective allowlist is active before the service entrypoint or command executes, including startup package installation.
 - [ ] The same for a service with several replicas.
+- [x] Pass `restart:` on for a service on a holder, and show that it keeps restarting and why (nikzlabs/shipit#3510).

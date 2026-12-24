@@ -87,7 +87,7 @@ The firewall is installed where contained mode installs it today, with the `cont
 A container must not run with a route out before its firewall is in place. Contained mode already does this for Compose services: they start on an internal session network, and ShipIt connects the egress network only after the firewall is in. When the block is active, open mode uses the same set-up. Each part is needed for req 4:
 
 - The session network is internal, gives the host no address on its bridge (`com.docker.network.bridge.inhibit_ipv4`: an internal network's gateway still answers for the host), has IPv6 off, and services keep only it. A project's own bridge networks would give a route, and a gateway on the host, before the firewall. ShipIt resets an existing session network that lacks these settings.
-- A restart policy is replaced by `restart: "no"`, because a restart runs the service in a new namespace with no firewall.
+- A restart policy is replaced by `restart: "no"`, because a restart runs the service in a new namespace with no firewall. This now holds only for a service with several replicas; the others share a holder's namespace (docs/263-compose-service-egress req 7).
 - A service that adds `NET_ADMIN` is refused with a message, because it could remove its own block. Contained mode already refuses every added capability.
 - The reserved `shipit-egress-` label prefix is refused, because the containment pass uses those labels to tell its own sidecars apart.
 - The other contained-only checks (non-root user, no lifecycle hooks, DNS reset, YAML and interpolation limits) protect the allowlist's resolver and proxy, which open mode does not run. They stay contained-only.

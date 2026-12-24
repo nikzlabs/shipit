@@ -1169,9 +1169,9 @@ describe("ComposeCli — this project's containers (docs/318)", () => {
   });
 
   it("lists running services, ignoring lines that are not service names", async () => {
-    const { cli, queries } = cliAnswering(() => "web\nweb\n{\"Service\":\"x\"}\n\ndb\n");
-    expect(await cli.runningServices()).toEqual(["web", "db"]);
-    expect(queries[0]).toContain("status=running");
+    const { cli, queries } = cliAnswering(() => "web\nweb\n{\"Service\":\"x\"}\n\n_db\n");
+    expect(await cli.runningServices()).toEqual(["web", "_db"]);
+    for (const state of ["running", "restarting", "paused"]) expect(queries[0]).toContain(`status=${state}`);
   });
 
   it("removes containers of services it is not told to keep, by name, and keeps one-off runs", async () => {
