@@ -49,6 +49,12 @@ describe("mapEngineContainer", () => {
     expect(mapped.networks).toEqual({});
   });
 
+  it("says when Docker restarts the container by its policy", () => {
+    const Labels = { ...row().Labels, "shipit-docker-restarts": "true" };
+    expect(mapEngineContainer(row({ Labels })).restarts).toBe(true);
+    expect(mapEngineContainer(row({ Labels: { ...Labels, "shipit-docker-restarts": "false" } }))).not.toHaveProperty("restarts");
+  });
+
   // The listing never carries one, which is why an exited container still needs an inspect.
   it("reports no exit code", () => {
     expect(mapEngineContainer(row({ State: "exited" }))).not.toHaveProperty("exitCode");

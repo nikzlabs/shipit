@@ -236,6 +236,8 @@ export interface SessionContainerManagerEvents {
     containerId: string;
     exitCode: number;
     oom: boolean;
+    /** Docker restarts it by its policy, unless the policy gives up. */
+    restarts?: boolean;
   }];
   /** Operator signal; platform sidecar and `docker compose run` exits are not project service failures. */
   session_child_exited: [sessionId: string, info: {

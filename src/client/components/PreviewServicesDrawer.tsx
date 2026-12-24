@@ -215,6 +215,12 @@ function FocusServiceCard({
           </div>
         )}
 
+        {svc.error && !isError && (
+          <div className="px-4 py-1.5 shrink-0 border-b border-(--color-border-primary) text-xs text-(--color-warning) break-words">
+            {svc.error}
+          </div>
+        )}
+
         {isStopped ? (
 
           <div className="flex-1 flex flex-col items-center justify-center gap-3 p-6 text-center">

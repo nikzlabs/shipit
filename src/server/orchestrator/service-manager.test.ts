@@ -554,14 +554,15 @@ describe("ServiceManager", () => {
   });
 
   describe("a service that Docker restarts (nikzlabs/shipit#3510)", () => {
-    const DURING_BACKOFF = "restarting";
+    const RESTARTS = 'services:\n  web:\n    image: node:20\n    user: "1001:1001"\n    ports: ["3000:3000"]\n    restart: always\n';
 
-    function setupRestarts(service: string, overrides: Partial<ServiceManagerOptions> = {}) {
+    function setupRestarts(compose = RESTARTS, overrides: Partial<ServiceManagerOptions> = {}) {
       const dir = setup();
-      writeCompose(dir, `services:\n  web:\n    image: node:20\n    user: "1001:1001"\n    ports: ["3000:3000"]\n${service}`);
+      writeCompose(dir, compose);
       const commands: string[] = [];
-      const list = (state: string, extra: Partial<PollerContainer> = {}): PollerContainer[] =>
-        [{ ref: "c1", service: "web", state, oneOff: false, networks: { "shipit-session-test-session": "172.20.0.4" }, ...extra }];
+      const list = (state: string, extra: Partial<PollerContainer> = {}): PollerContainer[] => [{
+        ref: "c1", service: "web", state, oneOff: false, restarts: true, networks: { "shipit-session-test-session": "172.20.0.4" }, ...extra,
+      }];
       const mgr = testServiceManager({
         sessionId: "test-session",
         workspaceDir: dir,
@@ -581,27 +582,42 @@ describe("ServiceManager", () => {
         const { status, error } = mgr.getService("web")!;
         return { status, error };
       };
-      const exit = (exitCode: number, oomKilled = false) => mgr.applyServiceExit("web", { containerId: "c1", exitCode, oomKilled });
+      const exit = (exitCode: number, oomKilled = false) =>
+        mgr.applyServiceExit("web", { containerId: "c1", exitCode, oomKilled, restarts: true });
       const start = async () => {
         await mgr.start();
         await mgr.refreshServices(list("running"));
         commands.length = 0;
       };
-      return { mgr, commands, list, web, exit, start };
+      return { dir, mgr, commands, list, web, exit, start };
     }
 
     afterEach(() => { vi.useRealTimers(); });
 
+    it("is marked as such only when its override leaves it the policy", async () => {
+      const { dir, mgr } = setupRestarts(`${RESTARTS}  replicas:\n    image: node:20\n    user: "1001:1001"\n    restart: always\n    deploy: { replicas: 2 }\n    x-shipit-preview: manual\n`);
+      await mgr.start();
+      await mgr.startService("replicas");
+      const marked = (name: string) => (parseYaml(recordedOverride(dir, name)) as {
+        services: Record<string, { restart?: string; labels: Record<string, string> }>;
+      }).services[name];
+      expect(marked("web").labels["shipit-docker-restarts"]).toBe("true");
+      expect(marked("web").restart).toBeUndefined();
+      expect(marked("replicas").labels["shipit-docker-restarts"]).toBe("false");
+      expect(marked("replicas").restart).toBe("no");
+      await mgr.stop();
+    });
+
     it("says that it keeps restarting and why, and never starts it a second time itself", async () => {
       vi.useFakeTimers();
-      const { mgr, commands, list, web, exit, start } = setupRestarts("    restart: always\n");
+      const { mgr, commands, list, web, exit, start } = setupRestarts();
       await start();
       const statuses: string[] = [];
       mgr.on("service_status", (svc) => statuses.push(svc.status));
       // More than each of ShipIt's own limits.
       for (let run = 1; run <= 7; run++) {
         exit(137, true);
-        await mgr.refreshServices(list(DURING_BACKOFF));
+        await mgr.refreshServices(list("restarting"));
         expect(web()).toEqual({
           status: "starting",
           error: `Exited with code 137 (OOMKilled). Docker is starting it again, by its \`restart:\` policy (restart ${run}).`,
@@ -624,7 +640,7 @@ describe("ServiceManager", () => {
 
     it("leaves it ended when its policy gives up, also while an install runs", async () => {
       vi.useFakeTimers();
-      const { mgr, commands, list, web, exit, start } = setupRestarts("    restart: on-failure:2\n    x-shipit-depends-on-install: false\n");
+      const { mgr, commands, list, web, exit, start } = setupRestarts(`${RESTARTS}    x-shipit-depends-on-install: false\n`);
       await start();
       mgr.setInstallRunning(true);
       for (let run = 0; run < 2; run++) {
@@ -641,10 +657,10 @@ describe("ServiceManager", () => {
 
     it("looks again by itself when a restart fails, which makes no event", async () => {
       vi.useFakeTimers();
-      const { mgr, list, web, exit, start } = setupRestarts("    restart: always\n");
+      const { mgr, list, web, exit, start } = setupRestarts();
       await start();
       exit(0);
-      await mgr.refreshServices(list(DURING_BACKOFF));
+      await mgr.refreshServices(list("restarting"));
       const failure = "Docker could not start it: no such directory";
       const poller = (mgr as unknown as { poller: { listContainers: () => Promise<PollerContainer[]> } }).poller;
       vi.spyOn(poller, "listContainers").mockResolvedValue(list("exited", { exitCode: 0, failure }));
@@ -654,33 +670,45 @@ describe("ServiceManager", () => {
     });
 
     it("stays stopped after a Stop between two runs, whatever an older listing says", async () => {
-      // Compose returns without stopping the container when a `pre_stop` hook cannot run in it.
-      const queries: string[][] = [];
-      const { mgr, commands, list, web, exit, start } = setupRestarts("    restart: always\n", {
-        composeQuery: async (args) => { queries.push(args); return args.includes("status=restarting") ? "web\n" : ""; },
-      });
+      const { mgr, commands, list, web, exit, start } = setupRestarts();
       await start();
       exit(1);
-      await mgr.refreshServices(list(DURING_BACKOFF));
+      await mgr.refreshServices(list("restarting"));
       await mgr.stopService("web");
-      expect(commands).toEqual(["stop", "stop"]);
-      await mgr.refreshServices(list(DURING_BACKOFF));
+      expect(commands).toEqual(["stop"]);
+      await mgr.refreshServices(list("restarting"));
       expect(web()).toEqual({ status: "stopped", error: undefined });
+      expect(mgr.getContainerIpForPort(3000)).toBeUndefined();
       await mgr.stop();
     });
 
-    it.each([
-      ["has no policy", "    restart: \"no\"\n"],
-      ["runs several containers, which get no policy", "    restart: always\n    deploy: { replicas: 2 }\n"],
-    ])("still starts one itself after an out-of-memory kill when it %s", async (_what, service) => {
-      vi.useFakeTimers();
-      const { mgr, commands, web, exit, start } = setupRestarts(service);
+    it("is stopped again when Compose skipped the stop because its `pre_stop` hook could not run", async () => {
+      let left = "web\n";
+      const { mgr, commands, start } = setupRestarts(`${RESTARTS}    pre_stop: [{ command: ["true"] }]\n`, {
+        firewallPolicy: "open",
+        composeQuery: async (args) => (args.includes("status=restarting") ? left : ""),
+      });
       await start();
-      exit(137, true);
-      expect(web().status).toBe("starting");
-      await vi.advanceTimersByTimeAsync(1_000);
-      vi.useRealTimers();
-      await vi.waitFor(() => expect(commands).toEqual(["up"]));
+      await mgr.stopService("web");
+      expect(commands).toEqual(["stop", "stop"]);
+      left = "";
+      await mgr.startService("web");
+      commands.length = 0;
+      await mgr.stopService("web");
+      expect(commands).toEqual(["stop"]);
+      await mgr.stop();
+    });
+
+    it("ends as crashed, not as stopped, when a dependent started it again after a Stop", async () => {
+      const { mgr, list, web, exit, start } = setupRestarts(
+        `${RESTARTS}  app:\n    image: node:20\n    user: "1001:1001"\n    depends_on: [web]\n    x-shipit-preview: manual\n`,
+      );
+      await start();
+      await mgr.stopService("web");
+      await mgr.startService("app");
+      exit(3);
+      await mgr.refreshServices(list("exited", { exitCode: 3 }));
+      expect(web()).toEqual({ status: "error", error: "Exited with code 3" });
       await mgr.stop();
     });
   });

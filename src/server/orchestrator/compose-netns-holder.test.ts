@@ -255,6 +255,23 @@ describe("retireNetnsHolders", () => {
     expect(signals).toEqual(["resolver SIGHUP"]);
   });
 
+  it("keeps it while Docker's restart policy runs its service again, until Compose stops that", async () => {
+    const { docker, containers, removed, stop } = await withService("restarting");
+    const getContainer = docker.getContainer.bind(docker);
+    let looks = 0;
+    docker.getContainer = ((id: string) => Object.assign(getContainer(id), {
+      inspect: async () => ({ State: { Running: ++looks < 3 } }),
+    })) as never;
+    const retired = retireNetnsHolders(docker, SESSION, ["holder-1"], new AbortController().signal);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(removed).toEqual([]);
+    expect(containers.has("holder-1")).toBe(true);
+    stop();
+    await retired;
+    expect(looks).toBe(3);
+    expect(removed).toEqual(["holder-1"]);
+  });
+
   it("removes one whose service is already stopped at once", async () => {
     const { docker, removed } = await withService("exited");
     await retireNetnsHolders(docker, SESSION, ["holder-1"], new AbortController().signal);

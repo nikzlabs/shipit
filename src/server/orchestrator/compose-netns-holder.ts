@@ -282,6 +282,19 @@ function servicesOn(entries: Docker.ContainerInfo[], holderId: string): Docker.C
     entry.Labels?.["shipit-service-name"] && netnsParentId(entry.HostConfig?.NetworkMode) === holderId);
 }
 
+/** Docker answers a wait each time the program ends, also when it will start it again by a restart policy. */
+async function untilStopped(container: Docker.Container, signal: AbortSignal): Promise<void> {
+  for (let running = true; running;) {
+    await container.wait({ condition: "not-running", abortSignal: signal });
+    try {
+      running = (await container.inspect()).State.Running;
+    } catch (error) {
+      if (statusCode(error) !== 404) throw error;
+      running = false;
+    }
+  }
+}
+
 /**
  * Removes each replaced holder when the last service on it stops, which Compose does before it
  * starts the replacement: until then both answer to the service's name, and a dependent that gets
@@ -298,9 +311,8 @@ export async function retireNetnsHolders(
   if (replaced.length === 0) return;
   const entries = await listSessionContainers(docker, sessionId);
   await Promise.all(replaced.map(async (id) => {
-    const running = servicesOn(entries, id).filter((entry) => entry.State === "running" || entry.State === "paused");
-    await Promise.all(running.map((entry) =>
-      docker.getContainer(entry.Id).wait({ condition: "not-running", abortSignal: signal })));
+    const running = servicesOn(entries, id).filter((entry) => ["running", "paused", "restarting"].includes(entry.State));
+    await Promise.all(running.map((entry) => untilStopped(docker.getContainer(entry.Id), signal)));
     if (!signal.aborted) await retire(id);
   }));
 }

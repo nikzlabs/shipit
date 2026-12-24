@@ -390,19 +390,19 @@ describe("ServicePoller — OOMKilled classification (docs/239)", () => {
   it("passes oomKilled: true through when the daemon confirms the OOM", async () => {
     const { poller, onExitedWithError } = pollExited137({ OOMKilled: true });
     await poller.pollOnce();
-    expect(onExitedWithError).toHaveBeenCalledWith("web", 137, true, undefined);
+    expect(onExitedWithError).toHaveBeenCalledWith("web", 137, true, expect.anything());
   });
 
   it("passes oomKilled: false through for a plain SIGKILL", async () => {
     const { poller, onExitedWithError } = pollExited137({ OOMKilled: false });
     await poller.pollOnce();
-    expect(onExitedWithError).toHaveBeenCalledWith("web", 137, false, undefined);
+    expect(onExitedWithError).toHaveBeenCalledWith("web", 137, false, expect.anything());
   });
 
   it("reports undefined (not false) when the daemon omits State.OOMKilled", async () => {
     const { poller, onExitedWithError } = pollExited137(undefined);
     await poller.pollOnce();
-    expect(onExitedWithError).toHaveBeenCalledWith("web", 137, undefined, undefined);
+    expect(onExitedWithError).toHaveBeenCalledWith("web", 137, undefined, expect.anything());
   });
 
   it("reports undefined when the inspect itself fails", async () => {
@@ -419,7 +419,7 @@ describe("ServicePoller — OOMKilled classification (docs/239)", () => {
       onExitedWithError,
     });
     await poller.pollOnce();
-    expect(onExitedWithError).toHaveBeenCalledWith("web", 137, undefined, undefined);
+    expect(onExitedWithError).toHaveBeenCalledWith("web", 137, undefined, expect.anything());
   });
 
   it("still reports the flag when the exited container has no networks left", async () => {
@@ -439,7 +439,7 @@ describe("ServicePoller — OOMKilled classification (docs/239)", () => {
       onExitedWithError,
     });
     await poller.pollOnce();
-    expect(onExitedWithError).toHaveBeenCalledWith("web", 137, false, undefined);
+    expect(onExitedWithError).toHaveBeenCalledWith("web", 137, false, expect.anything());
   });
 
   it("does not publish what it saw before the gate took the service", async () => {
@@ -982,7 +982,7 @@ describe("ServicePoller — no cadence, one follow-up per pending condition (doc
     await poller.pollOnce();
 
     expect(inspected).toEqual(["c1"]);
-    expect(onExitedWithError).toHaveBeenCalledWith("web", 137, false, undefined);
+    expect(onExitedWithError).toHaveBeenCalledWith("web", 137, false, expect.anything());
   });
 
   // A restart reuses the container ID, so a remembered exit would be charged to the wrong run.
@@ -1141,7 +1141,7 @@ describe("ServicePoller — no cadence, one follow-up per pending condition (doc
     await poller.pollOnce();
 
     expect(inspected).toEqual(["c1"]);
-    expect(onExitedWithError).toHaveBeenCalledWith("web", 137, false, undefined);
+    expect(onExitedWithError).toHaveBeenCalledWith("web", 137, false, expect.anything());
     vi.useRealTimers();
   });
 

@@ -11,7 +11,7 @@ import { NO_HOST_ADDRESS_OPTION } from "./egress-firewall.js";
 import { PLUGIN_CONTRACT_ENV_NAMES } from "../shared/plugin-contract.js";
 import { SESSION_CPU_SHARES } from "./container-config-builder.js";
 import { stackLabel } from "./stack-label.js";
-import { composeProjectName } from "./compose-stack-reaper.js";
+import { composeProjectName, DOCKER_RESTARTS_LABEL } from "./compose-stack-reaper.js";
 import { gpuRequestRefusal } from "./session-gpu.js";
 import { findReservedImage, imageRepository } from "./reserved-images.js";
 
@@ -46,6 +46,8 @@ export interface ComposeService {
   /** Label digest forces recreation when only the settings file changes. */
   settingsFingerprint?: string;
   user?: string;
+  /** The resolved definition has a restart policy. */
+  restarts?: boolean;
   /** The resolved `environment` sets `HOME`; Compose has put the `env_file` values there. */
   declaresHome?: boolean;
   /** Subdirectories of /persist the service mounts; "" is /persist itself. */
@@ -2131,6 +2133,7 @@ export function generateComposeOverride(
       "shipit-preview-mode": mode,
       // Always write false too, or a repository-supplied true can survive merging.
       "shipit-trusted-ops-proxy": svc.trustedOpsProxy ? "true" : "false",
+      [DOCKER_RESTARTS_LABEL]: svc.restarts && !noRestart ? "true" : "false",
     };
     Object.assign(labels, stackLabel(opts.stackName));
     if (svc.settingsFingerprint) {

@@ -492,6 +492,11 @@ describe("container-health: compose service vs. ShipIt's own session children", 
     expect(childExited).not.toHaveBeenCalled();
   });
 
+  it("says when Docker restarts the service by its policy", () => {
+    die({ [PARENT]: "sess-1", "shipit-service-name": "dev", "shipit-docker-restarts": "true" });
+    expect(serviceExited).toHaveBeenCalledWith("sess-1", expect.objectContaining({ serviceName: "dev", restarts: true }));
+  });
+
   it("reports a service whose repository gave it an agent's label", () => {
     die({ [PARENT]: "sess-1", "shipit-service-name": "dev", "shipit-session-id": "sess-1" });
 

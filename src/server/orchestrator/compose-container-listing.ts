@@ -1,7 +1,7 @@
 import type Docker from "dockerode";
 
 import type { PollerContainer, PollerInspection } from "./service-poller.js";
-import { COMPOSE_PROJECT_LABEL } from "./compose-stack-reaper.js";
+import { COMPOSE_PROJECT_LABEL, DOCKER_RESTARTS_LABEL } from "./compose-stack-reaper.js";
 import { COMPOSE_NETNS_HOLDER_LABEL } from "./compose-netns-holder.js";
 import { netnsParentId } from "./egress-orphan-reaper.js";
 
@@ -35,6 +35,7 @@ export function mapEngineContainer(
     state: cutOff ? "exited" : ci.State ?? "",
     ...(cutOff ? { exitCode: 1, failure: "The container that holds its network ended. Start the service again." } : {}),
     oneOff: labels[COMPOSE_ONEOFF_LABEL] === "True",
+    ...(labels[DOCKER_RESTARTS_LABEL] === "true" ? { restarts: true } : {}),
     networks,
   };
 }

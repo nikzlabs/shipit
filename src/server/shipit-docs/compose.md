@@ -586,11 +586,15 @@ reason) and exits non-zero — `shipit service logs <name>` has the output.
 ### A service with `restart:`
 
 `restart:` works as with plain Docker Compose, in every session: Docker starts the
-service again when its program ends, with a pause that grows to one minute. Its
-network rules are in place in each run. One that keeps crashing therefore shows
-`running` or `starting`, not `error`: `shipit service list` adds the last exit
-code and the number of restarts since it was last started. It becomes `error` when
-`on-failure:<n>` has used its attempts. `stop` ends the restarts.
+service again when its program ends (`on-failure`: only after a non-zero exit), with
+a pause that grows to one minute. Its network rules are in place in each run. One
+that keeps crashing therefore shows `running` or `starting`, not `error`:
+`shipit service list` adds the last exit code and the number of restarts since it
+was last started. It becomes `error` when `on-failure:<n>` has used its attempts,
+or when Docker cannot start it again; the message then gives Docker's reason. An
+`auto` service that failed during `agent.install` is started once more after it.
+`stop` ends the restarts. So that this always holds, ShipIt gives Docker `always`
+as `unless-stopped`: they differ only after a restart of the Docker daemon itself.
 
 The exception is a service with `scale` or `deploy.replicas` above 1 where this
 host runs the egress sidecar (see Network egress below). It gets `restart: "no"`,

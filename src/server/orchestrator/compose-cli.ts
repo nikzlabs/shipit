@@ -239,10 +239,12 @@ export class ComposeCli {
     });
   }
 
+  /** Also those that Docker waits to restart, and those that a rule refresh holds frozen. */
   async runningServices(): Promise<string[]> {
     const out = await this.query(
       [
-        "ps", ...this.projectFilter(), "--filter", "status=running", "--filter", "status=restarting", "--format",
+        "ps", ...this.projectFilter(),
+        "--filter", "status=running", "--filter", "status=restarting", "--filter", "status=paused", "--format",
         `{{.Label "${COMPOSE_SERVICE_LABEL}"}}\t{{.Label "${COMPOSE_NETNS_HOLDER_LABEL}"}}`,
       ],
       this.workspaceDir,

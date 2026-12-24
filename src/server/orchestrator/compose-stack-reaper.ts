@@ -10,6 +10,8 @@ import { releaseSessionNetwork } from "./session-network-release.js";
 
 export const COMPOSE_PROJECT_LABEL = "com.docker.compose.project";
 export const PARENT_SESSION_LABEL = "shipit-parent-session";
+/** "true" on a service container that Docker restarts by the policy ShipIt gave it. */
+export const DOCKER_RESTARTS_LABEL = "shipit-docker-restarts";
 
 export function composeProjectName(sessionId: string): string {
   return `shipit-${sessionId.slice(0, 12)}`;

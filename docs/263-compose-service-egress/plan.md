@@ -133,16 +133,18 @@ subpath inside its volume, and every other path belongs to ShipIt
 - *A stop* must hold. `docker stop` cancels a pending restart. `always` is passed on as
   `unless-stopped`: they differ only when the Docker daemon restarts and keeps its containers
   (`live-restore`), where `always` also starts a service that was stopped. Compose skips a container
-  between two runs when it cannot run its `pre_stop` hook there, so ShipIt then stops it a second time,
-  without the hook.
+  between two runs, or one that a rule refresh holds frozen, when it cannot run its `pre_stop` hook
+  there, and reports success. ShipIt then stops it a second time, without the hook.
 
 `deploy.restart_policy` stays refused: it would win over the `restart: "no"` of a service with no
 holder, and `restart:` can say the same.
 
 **Docker restarts, or ShipIt does, never both.** ShipIt has restarts of its own: during an install, just
-after it, and after an out-of-memory kill. They do not apply to a service whose policy Docker has, so a
-limit such as `on-failure:3` holds. One that has given up during an install is started once more when the
-install ends, as every failed `auto` service is.
+after it, and after an out-of-memory kill. They do not apply to a container that Docker restarts, so a
+limit such as `on-failure:3` holds. The override marks such a container with the label
+`shipit-docker-restarts`, which its events and listings carry: the answer then belongs to the container
+that ended, also when an edited definition has failed to replace it. A service that has given up during an
+install is started once more when the install ends, as every failed `auto` service is.
 
 **Status.** An exit event does not tell whether Docker restarts the container; the listing that follows
 does. So the exit of such a service changes only its count, and the listing sets the status: `starting`

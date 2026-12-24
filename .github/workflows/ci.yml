@@ -439,6 +439,7 @@ jobs:
           sudo mkdir -p /root/.docker/cli-plugins; sudo chown -R "$(id -u)" ~/.docker 2>/dev/null; mkdir -p ~/.docker/cli-plugins
           curl -fsSL -o /tmp/docker-compose https://github.com/docker/compose/releases/download/v5.5.1/docker-compose-linux-x86_64
           chmod +x /tmp/docker-compose; sudo cp /tmp/docker-compose /root/.docker/cli-plugins/; cp /tmp/docker-compose ~/.docker/cli-plugins/
+          sudo rm -f /tmp/unhandled-trace.log
           sudo -E env "PATH=$PATH" HOME=/root npx vitest run src/server/orchestrator/lab-restart.docker.test.ts --reporter=default --disable-console-intercept > /tmp/lab.log 2>&1 || true
           grep -aE "^LAB|Error|FAIL|✓|passed|failed" /tmp/lab.log | cut -c1-600
       - name: LAB daemon

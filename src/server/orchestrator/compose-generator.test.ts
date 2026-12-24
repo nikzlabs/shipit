@@ -1763,11 +1763,13 @@ describe("generateComposeOverride", () => {
   it.each([{ containEgress: true }, { isolateNetwork: true }])(
     "leaves the restart policy to the project only where a holder keeps the rules: %o", (isolation) => {
       const doc = parseYaml(generateComposeOverride(
-        [{ name: "web", user: "1001:1001" }, { name: "replicas", user: "1001:1001" }],
+        [{ name: "web", user: "1001:1001", restarts: true }, { name: "replicas", user: "1001:1001", restarts: true }],
         { ...baseOpts, ...isolation, netnsHolders: new Map([["web", "holder-web"]]) },
-      )) as { services: Record<string, { restart?: string }> };
+      )) as { services: Record<string, { restart?: string; labels: Record<string, string> }> };
       expect(doc.services.web).not.toHaveProperty("restart");
+      expect(doc.services.web.labels["shipit-docker-restarts"]).toBe("true");
       expect(doc.services.replicas.restart).toBe("no");
+      expect(doc.services.replicas.labels["shipit-docker-restarts"]).toBe("false");
     },
   );
 

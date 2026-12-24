@@ -14,6 +14,15 @@ export interface ServiceExit {
   containerId?: string;
   exitCode: number;
   oomKilled?: boolean;
+  /** Docker restarts the container by its policy, unless the policy gives up. */
+  restarts?: boolean;
+}
+
+/** What a listing adds to an exit. */
+export interface ListedExit {
+  ref: string;
+  failure?: string;
+  restarts?: boolean;
 }
 
 /**
@@ -31,6 +40,8 @@ export interface PollerContainer {
   exitCode?: number;
   /** Why it does not run, when that is not the exit of its program. */
   failure?: string;
+  /** See `ServiceExit.restarts`. */
+  restarts?: boolean;
 }
 
 export interface PollerInspection {
@@ -124,8 +135,8 @@ export interface ServicePollerOptions {
   onLeftRunning: (name: string) => void;
   onExitedCleanly: (name: string) => void;
   /** oomKilled comes from inspect; exit 137 alone does not prove OOM. */
-  onExitedWithError: (name: string, exitCode: number, oomKilled?: boolean, failure?: string) => void;
-  /** Takes the exit of a service with a restart policy; its status then waits for the next listing. */
+  onExitedWithError: (name: string, exitCode: number, oomKilled?: boolean, listed?: ListedExit) => void;
+  /** Takes an exit that Docker's restart policy may act on; the status then waits for the next listing. */
   takePolicyExit?: (name: string, exit: ServiceExit) => boolean;
   /** The status text of a container that its restart policy started, or will start, again. */
   restartNote?: (name: string, ref: string, state: "running" | "restarting") => string | undefined;
@@ -366,10 +377,14 @@ export class ServicePoller {
       } else if (EXITED_STATES.has(state)) {
         const info = resolved.details.get(container.ref);
         const exitCode = container.exitCode ?? info?.exitCode ?? 1;
-        this.applyExit(name, exitCode, info?.oomKilled, container.failure ?? info?.failure);
+        const { ref, restarts } = container;
+        this.applyExit(name, exitCode, info?.oomKilled, { ref, restarts, failure: container.failure ?? info?.failure });
       } else if (state === "restarting") {
         // A Stop between two runs makes no event, so a listing from before it can still say this.
-        if (this.isStoppedByUser(name)) continue;
+        if (this.isStoppedByUser(name)) {
+          this.setContainerIp(name, undefined);
+          continue;
+        }
         const note = this.restartNote(name, container.ref, state);
         if (prev !== "starting" || svc.error !== note) this.updateServiceStatus(name, "starting", note);
         // Nor does a restart that fails.
@@ -406,7 +421,7 @@ export class ServicePoller {
     // Invalidate every listing already in flight, and every shared one already taken: each
     // described the container as it was before this exit.
     this.invalidate();
-    if (this.takePolicyExit(serviceName, info)) this.onLeftRunning(serviceName);
+    if (info.restarts && this.takePolicyExit(serviceName, info)) this.onLeftRunning(serviceName);
     else this.applyExit(serviceName, info.exitCode, info.oomKilled);
     this.armFollowUp();
   }
@@ -422,15 +437,15 @@ export class ServicePoller {
     this.lastAppliedAt = monotonicNow();
   }
 
-  private applyExit(name: string, exitCode: number, oomKilled?: boolean, failure?: string): void {
+  private applyExit(name: string, exitCode: number, oomKilled?: boolean, listed?: ListedExit): void {
     const prev = this.getService(name)?.status;
     this.onLeftRunning(name);
-    if (exitCode === 0 && failure === undefined) {
+    if (exitCode === 0 && listed?.failure === undefined) {
       this.onExitedCleanly(name);
       if (prev !== "stopped") this.updateServiceStatus(name, "stopped");
       return;
     }
-    this.onExitedWithError(name, exitCode, oomKilled, failure);
+    this.onExitedWithError(name, exitCode, oomKilled, listed);
   }
 
   private expireUnconfirmedStatuses(): void {
