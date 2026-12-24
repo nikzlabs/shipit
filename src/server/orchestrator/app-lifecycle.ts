@@ -115,6 +115,7 @@ export {
 export type { WarmPreviewDeps } from "./warm-preview.js";
 
 export {
+  failInterruptedClones,
   runRepoMigration,
   runRemoteCredentialScrub,
   clearUnrecordedRepoAddresses,

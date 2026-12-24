@@ -198,7 +198,7 @@ the same way 2026-08-11. Role seeding added and smoke-tested the same way
       the auth check costs no extra round-trip.
 - [x] Not-authenticated detection + clear `[seed]` log (req 7).
 - [x] `scripts/dogfood-seed.json` — default fixture, one repo
-      (`nicolasalt-shipit/todo-list`).
+      (`nicolasalt-shipit/shipit-demo-app`, public).
 - [x] `docker-compose.yml` — background seed step in the `dev` service's
       `command:`, after the orch launch, before the `exec npx vite`.
 - [x] `scripts/seed-inner-sessions.test.ts` — the four cases in plan.md, plus

@@ -72,7 +72,8 @@ POST /api/repos/trust      { url }        — clear the agent trust gate
 
 `POST /api/repos` clones the bare cache in the background, flips the repo to
 `ready`, broadcasts `repo_status`, **and then calls `warmSessionForRepo` itself**
-(`api-routes-session-repos.ts:98`). So warming is a consequence of adding the
+(`api-routes-session-repos.ts`). A clone that fails flips it to `failed`, with the
+reason in `cloneError`, and warms nothing. So warming is a consequence of adding the
 repo — the seed does not have to arrange it. By the time the repo is `ready` and
 warm, opening it in the inner UI is one instant click with no clone wait, which
 is what req 1 asks for.
@@ -86,7 +87,8 @@ The seed script therefore:
 1. Polls the inner orch until it is up.
 2. `GET /api/repos` — fixture entries already registered and `ready` are skipped
    (req 4). This is the idempotency key.
-3. For the rest: `POST /api/repos` → poll until `ready` → `POST /api/repos/trust`.
+3. For the rest: `POST /api/repos` → poll until `ready`
+   (a `failed` row ends the wait, with its reason in the log) → `POST /api/repos/trust`.
 4. Logs each result; exits 0 even on partial failure (req 5 — a bad fixture entry
    must not wedge the dev service).
 
@@ -105,8 +107,8 @@ needed:
   deliberately does not send. The original idempotency check — diff the fixture
   against session `remoteUrl`s — could therefore never match.
 - **It isn't a standalone entry point anyway.** `claim` throws `404 Repository
-  not found` if the repo isn't registered and `400 Repository is still cloning`
-  until it's ready (`services/claim-session.ts:299`), so `POST /api/repos` has to
+  not found` if the repo isn't registered and `400` until it's ready
+  (`services/claim-session.ts`), so `POST /api/repos` has to
   come first regardless.
 - **Adding the repo already warms one.** Which is the only benefit claiming
   offered.
@@ -136,7 +138,7 @@ secret, the inner orch has no GitHub auth. Public fixture repos still clone
 anonymously; private ones fail. The seed script must detect the
 not-authenticated state (visible in `GET /api/bootstrap`) and log a clear
 "GitHub not authenticated — set the GITHUB_TOKEN secret in the outer ShipIt;
-private repos will be skipped" message rather than failing opaquely.
+private repos will fail" message rather than failing opaquely.
 
 ## Fixture format
 
@@ -152,11 +154,10 @@ A checked-in `scripts/dogfood-seed.json`:
 
 - Checked in so the fixture is reproducible and self-documenting (req 2). One
   entry satisfies req 1, so the committed file ships with a single small repo
-  (`nicolasalt-shipit/todo-list`) — every extra entry is another bare-cache
+  (`nicolasalt-shipit/shipit-demo-app`) — every extra entry is another bare-cache
   clone at boot, and multi-entry handling is a unit-test concern rather than a
-  default. That repo is not publicly readable, so seeding it needs the inner
-  ShipIt's `GITHUB_TOKEN` secret; without it the seed logs req 7's warning and
-  the clone fails, which is the behavior req 7 exists to make legible.
+  default. That repo is public, so req 1 holds without the inner ShipIt's
+  `GITHUB_TOKEN` secret; the token is needed only to push from it.
 - `DOGFOOD_SEED=0` disables seeding entirely (req 3).
 - The committed file is the **only** input. An earlier draft added a gitignored
   `scripts/dogfood-seed.local.json` override plus a `DOGFOOD_SEED_FILE` escape
@@ -640,5 +641,5 @@ implementer.
   check each before relaxing it, and keep the WS activation path as the single
   implementation rather than growing a second one.
 - **Partial-failure visibility.** The script logs under a `[seed]` prefix in the
-  dev service logs; that's the only surfacing in v1. If it proves too easy to
-  miss, a later iteration could emit a notice into the inner UI.
+  dev service logs. A repo whose clone failed also shows its reason and a Retry in
+  the inner sidebar.

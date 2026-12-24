@@ -9,8 +9,9 @@ import { seed, readFixture, canonicalRepoKey, FIXTURE_PATH } from "./seed-inner-
 interface Call { method: string; route: string; body?: unknown }
 
 function fakeOrch(opts: {
-  repos?: { url: string; status: string }[];
+  repos?: { url: string; status: string; cloneError?: string }[];
   failAdd?: string[];
+  failClone?: string[];
   failTrust?: string[];
   neverReady?: string[];
   authenticated?: boolean;
@@ -38,10 +39,12 @@ function fakeOrch(opts: {
     if (route === "/api/repos" && init.method === "POST") {
       const target = (body as { url: string }).url;
       if (opts.failAdd?.includes(target)) return json(400, { error: "Invalid repository URL" });
-      const status = opts.neverReady?.includes(target) ? "cloning" : "ready";
+      const status = opts.neverReady?.includes(target) ? "cloning"
+        : opts.failClone?.includes(target) ? "failed" : "ready";
+      const row = { url: target, status, ...(status === "failed" ? { cloneError: "No access" } : {}) };
       const existing = repos.find((r) => r.url === target);
-      if (existing) existing.status = status;
-      else repos.push({ url: target, status });
+      if (existing) Object.assign(existing, row);
+      else repos.push(row);
       return json(200, { repo: { url: target } });
     }
     if (route === "/api/repos/trust") {
@@ -131,6 +134,27 @@ describe("dogfood seed script", () => {
 
     expect(result.results[0]).toMatchObject({ url: A, outcome: "failed" });
     expect(result.results[1]).toEqual({ url: B, outcome: "seeded" });
+  });
+
+  it("a failed clone is reported at once with its reason, not after the timeout (req 5)", async () => {
+    const orch = fakeOrch({ failClone: [A] });
+    const result = await seed(
+      { fetchImpl: orch.fetchImpl, baseUrl: "http://orch", env: {} },
+      { ...FAST, fixturePath: fixture([{ url: A }, { url: B }]) },
+    );
+
+    expect(result.results[0]).toEqual({ url: A, outcome: "failed", detail: "clone failed: No access" });
+    expect(result.results[1]).toEqual({ url: B, outcome: "seeded" });
+    expect(orch.calls.filter((c) => c.method === "GET" && c.route === "/api/repos")).toHaveLength(3);
+  });
+
+  it("does not report the failure of another row for the same repository", async () => {
+    const orch = fakeOrch({ repos: [{ url: `${A}.git`, status: "failed", cloneError: "old" }] });
+    const result = await seed(
+      { fetchImpl: orch.fetchImpl, baseUrl: "http://orch", env: {} },
+      { ...FAST, fixturePath: fixture([{ url: A }]) },
+    );
+    expect(result.results).toEqual([{ url: A, outcome: "seeded" }]);
   });
 
   it("DOGFOOD_SEED=0 makes it a complete no-op (req 3)", async () => {

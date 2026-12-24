@@ -4,6 +4,7 @@ import { ICON_SIZE } from "../design-tokens.js";
 import { Dialog, DialogOverlay, DialogPanel, DialogPortal, DialogTitle } from "./ui/dialog.js";
 import { groupBandFill } from "./SessionSidebar/SessionGroup.js";
 import { repoColorVar } from "../../server/shared/repo-colors.js";
+import { RepoStatusLabel } from "./RepoStatusLabel.js";
 import { parseRepoLabel } from "../utils/repo-label.js";
 import type { RepoInfo } from "../../server/shared/types.js";
 
@@ -59,6 +60,7 @@ export function NewSessionRepoBar({
         <span className="min-w-0 truncate text-sm font-semibold text-(--color-text-primary)">
           {repoSlug}
         </span>
+        {repo && <RepoStatusLabel status={repo.status} />}
         <CaretRightIcon size={ICON_SIZE.SM} className="ml-auto shrink-0 text-(--color-text-tertiary)" />
       </button>
 
@@ -129,6 +131,7 @@ export function NewSessionRepoBar({
                     style={swatch ? { backgroundColor: swatch } : undefined}
                   />
                   <span className="min-w-0 truncate text-(--color-text-primary)">{label}</span>
+                  <RepoStatusLabel status={r.status} />
                   {selected && (
                     <CheckIcon size={ICON_SIZE.SM} className="ml-auto shrink-0 text-(--color-accent)" />
                   )}

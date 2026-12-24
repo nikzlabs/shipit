@@ -2,6 +2,7 @@ import type { RepoStore } from "../repo-store.js";
 import type { RepoInfo } from "../../shared/types.js";
 import { canonicalRepoKey, hasUrlCredentials, stripUrlCredentials } from "../git-utils.js";
 import { REPO_COLOR_COUNT, isValidRepoColorIndex } from "../../shared/repo-colors.js";
+import { getErrorMessage } from "../validation.js";
 import { ServiceError } from "./types.js";
 import { validateStringArray } from "./validation.js";
 
@@ -141,15 +142,62 @@ export function reorderRepos(
   return repoStore.list();
 }
 
-export interface EnsureRepoReadyDeps {
+const MAX_CLONE_ERROR_LENGTH = 300;
+
+const NO_ACCESS_PATTERN =
+  /could not read (Username|Password)|Authentication failed|Invalid username or token|Permission denied \(|Repository not found|repository '.*' not found|returned error: 40[134]/i;
+
+/** The part of a git clone failure that a user can act on; the log keeps the full text. */
+export function cloneFailureReason(err: unknown): string {
+  const message = getErrorMessage(err);
+  if (NO_ACCESS_PATTERN.test(message)) {
+    return "No access, or no such repository. Check its address, and that the connected GitHub account can read it.";
+  }
+  const lines = message.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const line = lines.filter((l) => /^(fatal|error):/i.test(l)).at(-1)
+    ?? lines.find((l) => !l.startsWith("Cloning into"))
+    ?? "git gave no reason";
+  return line.replace(/^(fatal|error):\s*/i, "").slice(0, MAX_CLONE_ERROR_LENGTH);
+}
+
+export interface CloneRepoDeps {
   repoStore: {
-    get(url: string): { status: string } | undefined;
-    add(url: string): unknown;
     setReady(url: string): void;
+    setCloneFailed(url: string, reason: string): void;
     list(): { url: string }[];
   };
   getSharedRepoDir: (url: string) => string;
   ensureBareCache: (cacheDir: string, url: string) => Promise<unknown>;
+  sseBroadcast: (event: string, data: unknown) => void;
+}
+
+const latestClones = new Map<string, symbol>();
+
+/** Clone the bare cache of a registered repository, and record the result on its row. */
+export async function cloneRepo(url: string, deps: CloneRepoDeps, failureNote = ""): Promise<void> {
+  const cacheDir = deps.getSharedRepoDir(url);
+  const attempt = Symbol(url);
+  latestClones.set(cacheDir, attempt);
+  try {
+    await deps.ensureBareCache(cacheDir, url);
+  } catch (err) {
+    // A later attempt still runs, after a retry or a remove and add: the row is its to settle.
+    if (latestClones.get(cacheDir) === attempt) {
+      deps.repoStore.setCloneFailed(url, `${cloneFailureReason(err)}${failureNote}`);
+      deps.sseBroadcast("repo_list", { repos: deps.repoStore.list() });
+    }
+    throw err;
+  } finally {
+    if (latestClones.get(cacheDir) === attempt) latestClones.delete(cacheDir);
+  }
+  deps.repoStore.setReady(url);
+}
+
+export interface EnsureRepoReadyDeps extends CloneRepoDeps {
+  repoStore: CloneRepoDeps["repoStore"] & {
+    get(url: string): { status: string } | undefined;
+    add(url: string): unknown;
+  };
 }
 
 /**
@@ -169,7 +217,8 @@ export async function ensureRepoReady(
   const key = existing?.url ?? clean;
   if (deps.repoStore.get(key)?.status === "ready") return key;
   deps.repoStore.add(key);
-  await deps.ensureBareCache(deps.getSharedRepoDir(key), key);
-  deps.repoStore.setReady(key);
+  await cloneRepo(key, deps);
+  // Without it the new session shows under an orphan host group until a reload.
+  deps.sseBroadcast("repo_list", { repos: deps.repoStore.list() });
   return key;
 }

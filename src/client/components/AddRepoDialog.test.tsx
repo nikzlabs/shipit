@@ -155,6 +155,37 @@ describe("AddRepoDialog", () => {
     });
   });
 
+  it("shows why the clone failed for a typed owner/name, and lets the user add it again", async () => {
+    const url = "https://github.com/test/repo.git";
+    const now = new Date().toISOString();
+    const failed: RepoInfo = { url, addedAt: now, lastUsedAt: now, status: "failed", cloneError: "No access." };
+    const onAdd = vi.fn().mockResolvedValue(url);
+    render(<AddRepoDialog {...defaultProps} onAdd={onAdd} repos={[failed]} />);
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    fireEvent.change(screen.getByPlaceholderText("Search GitHub repos or paste a URL..."), { target: { value: "test/repo" } });
+    fireEvent.click(screen.getByText("Add"));
+    expect((await screen.findByRole("alert")).textContent).toBe("Could not clone test/repo. No access.");
+
+    fireEvent.click(screen.getByText("Add"));
+    await waitFor(() => expect(onAdd).toHaveBeenCalledTimes(2));
+  });
+
+  it("does not navigate when a failed repository is retried after the dialog closed", async () => {
+    const url = "https://github.com/test/repo.git";
+    const now = new Date().toISOString();
+    const row = (status: RepoInfo["status"]): RepoInfo => ({ url, addedAt: now, lastUsedAt: now, status });
+    const props = { ...defaultProps, onAdd: vi.fn().mockResolvedValue(url), onRepoReady: vi.fn() };
+    const { rerender } = render(<AddRepoDialog {...props} repos={[row("failed")]} />);
+    fireEvent.change(screen.getByPlaceholderText("Search GitHub repos or paste a URL..."), { target: { value: url } });
+    fireEvent.click(screen.getByText("Add"));
+    await screen.findByRole("alert");
+
+    rerender(<AddRepoDialog {...props} open={false} repos={[row("failed")]} />);
+    rerender(<AddRepoDialog {...props} open={false} repos={[row("ready")]} />);
+    expect(props.onRepoReady).not.toHaveBeenCalled();
+  });
+
   describe("when GitHub is not connected", () => {
     it("shows a connect prompt instead of the search/add form", () => {
       render(<AddRepoDialog {...defaultProps} githubAuthenticated={false} />);

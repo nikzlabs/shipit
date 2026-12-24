@@ -45,6 +45,20 @@ un-hides it and brings it back to the sidebar — which is the supported way to
 recover one the user hid (the dialog marks such a row *"Already added · hidden"*
 with a **Show** action).
 
+### When the clone fails
+
+The repository stays in the sidebar, marked **clone failed**, with the reason and
+a **Retry** button where **New session** would be. No session can start on it
+until a clone succeeds. The Add Repository dialog shows the same reason, and
+adding the repository again there also retries.
+
+*"No access, or no such repository"* covers a wrong address and a private
+repository the connected GitHub account cannot read: GitHub answers both the same
+way. After the user fixes the account's access, **Retry** clones it. **Retry** uses
+the same address, so for a wrong one the user removes the entry and adds the
+right one. A clone that a ShipIt restart cut off is marked as failed too, and
+**Retry** is enough.
+
 ### What ShipIt does with it
 
 **One bare clone per repository, on the host, shared by every session.** A new

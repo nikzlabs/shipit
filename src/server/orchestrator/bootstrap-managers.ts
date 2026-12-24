@@ -50,6 +50,7 @@ import {
   createWarmPreviewStarter,
   warmPreviewState,
   warmPreviewWanted,
+  failInterruptedClones,
   runRepoMigration,
   runRemoteCredentialScrub,
   clearUnrecordedRepoAddresses,
@@ -1222,6 +1223,8 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
   const migratedRepoUrls = await runRepoMigration({
     repoStore, sessionManager, getSharedRepoDir: getBareCacheDir,
   });
+
+  await failInterruptedClones({ repoStore, getSharedRepoDir: getBareCacheDir });
 
   const startupTimer = scheduleStartupTasks({
     repoStore, sessionManager, chatHistoryManager, usageManager,

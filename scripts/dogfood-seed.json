@@ -1,6 +1,6 @@
 {
   "$comment": "Repos seeded at dev-service boot. Set DOGFOOD_SEED=0 to skip.",
   "repos": [
-    { "url": "https://github.com/nicolasalt-shipit/todo-list" }
+    { "url": "https://github.com/nicolasalt-shipit/shipit-demo-app" }
   ]
 }

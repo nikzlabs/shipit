@@ -106,12 +106,12 @@ describe("StartSessionButton repo picker (docs/236)", () => {
     expect(onStartInRepo).not.toHaveBeenCalled();
   });
 
-  it("does not offer a repo that is still cloning", async () => {
+  it.each(["cloning", "failed"] as const)("does not offer a repo whose clone is %s", async (status) => {
     const onStartInRepo = vi.fn();
     render(
       <StartSessionButton
         onClick={vi.fn()}
-        repos={[TWO_REPOS[0]!, repo("https://github.com/acme/fresh.git", { status: "cloning" })]}
+        repos={[TWO_REPOS[0]!, repo("https://github.com/acme/fresh.git", { status })]}
         targetRepoUrl={TWO_REPOS[0]!.url}
         onStartInRepo={onStartInRepo}
       />,

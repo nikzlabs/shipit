@@ -405,7 +405,9 @@ export interface RepoInfo {
   url: string;
   addedAt: string;
   lastUsedAt: string;
-  status: "cloning" | "ready";
+  status: "cloning" | "ready" | "failed";
+  /** Why the last clone failed; set only while `status` is `failed`. */
+  cloneError?: string;
   warmSessionId?: string;
   /** Gates repo-declared install/Compose execution, not clone, reads, or chat. */
   trusted?: boolean;

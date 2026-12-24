@@ -256,8 +256,10 @@ export function QuickCaptureOverlay({
           </Alert>
         )}
         {selectedRepo && selectedRepo.status !== "ready" && (
-          <Alert variant="warning" className="mx-4 mt-3 text-sm">
-            This repo is still cloning.
+          <Alert variant={selectedRepo.status === "failed" ? "error" : "warning"} className="mx-4 mt-3 text-sm">
+            {selectedRepo.status === "failed"
+              ? "This repo could not be cloned. Retry it from the sidebar."
+              : "This repo is still cloning."}
           </Alert>
         )}
         <div className="py-3">

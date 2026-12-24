@@ -1,4 +1,3 @@
-import { mkdir, rm, stat } from "node:fs/promises";
 import type { FastifyInstance } from "fastify";
 import { PREVIEW_MEDIA, type PreviewMediaGrants } from "../shared/preview-media.js";
 import type { ApiDeps } from "./api-routes.js";
@@ -6,6 +5,7 @@ import type { ApiDeps } from "./api-routes.js";
 import {
   listRepos,
   addRepo,
+  cloneRepo,
   removeRepo,
   reorderRepos,
   grantRepoTrust,
@@ -20,6 +20,7 @@ import {
   refreshRepoDefaultBranch,
 } from "./services/index.js";
 import { hasUrlCredentials, repoId } from "./git-utils.js";
+import { ensureBareCache } from "./repo-git.js";
 import { getErrorMessage } from "./validation.js";
 import { stopWarmPreview } from "./warm-preview.js";
 
@@ -59,45 +60,37 @@ export async function registerSessionReposRoutes(
         try {
           const submittedCredential = hasUrlCredentials(body.url);
           const repo = addRepo(deps.repoStore, body.url);
+          // Another tab must see that a failed clone is being tried again, or a hidden repo shown.
+          deps.sseBroadcast("repo_list", { repos: listRepos(deps.repoStore) });
           if (repo.status === "ready") {
             return { repo };
           }
           const repoUrl = repo.url;
-          const cacheDir = deps.getSharedRepoDir(repoUrl);
+          const failureNote = submittedCredential
+            ? " The credential in the URL you entered is not stored, so this clone ran without it."
+            : "";
           void (async () => {
-            // eslint-disable-next-line no-restricted-syntax -- stat existence-check idiom
-            const exists = await stat(cacheDir).then(() => true, () => false);
             try {
-              if (!exists) {
-                await mkdir(cacheDir, { recursive: true });
-                const cacheGit = createRepoGit(cacheDir);
-                await cacheGit.cloneBare(repoUrl);
-                console.log("[repos] Cloned bare cache:", cacheDir);
-              }
-              deps.repoStore.setReady(repoUrl);
+              await cloneRepo(repoUrl, {
+                repoStore: deps.repoStore,
+                getSharedRepoDir: deps.getSharedRepoDir,
+                ensureBareCache: (cacheDir, url) => ensureBareCache(cacheDir, url, createRepoGit),
+                sseBroadcast: deps.sseBroadcast,
+              }, failureNote);
+            } catch (err) {
+              console.error("[repos] Background clone failed:", getErrorMessage(err));
+              return;
+            }
+            try {
               await refreshRepoDefaultBranch(
                 { repoStore: deps.repoStore, createRepoGit, getBareCacheDir: deps.getSharedRepoDir },
                 repoUrl,
               );
               deps.sseBroadcast("repo_status", { url: repoUrl, status: "ready" });
               deps.sseBroadcast("repo_list", { repos: listRepos(deps.repoStore) });
-              const warmFn = deps.warmSessionForRepo;
-              if (warmFn) await warmFn(repoUrl);
+              await deps.warmSessionForRepo?.(repoUrl);
             } catch (err) {
-              console.error("[repos] Background clone failed:", getErrorMessage(err));
-              // A failed clone leaves a directory that would make the next attempt skip cloning.
-              if (!exists) {
-                await rm(cacheDir, { recursive: true, force: true }).catch((rmErr: unknown) => {
-                  console.error("[repos] Could not remove failed cache:", getErrorMessage(rmErr));
-                });
-              }
-              const credentialNote = submittedCredential
-                ? " — the credential in the URL you entered is not stored, so this clone ran without it."
-                  + " Connect the GitHub account (or App installation) that can read this repository and add it again."
-                : "";
-              deps.sseBroadcast("error", {
-                message: `Failed to clone repository: ${getErrorMessage(err)}${credentialNote}`,
-              });
+              console.error("[repos] Setup after the clone failed:", getErrorMessage(err));
             }
           })();
           return { repo };

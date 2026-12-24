@@ -268,12 +268,17 @@ export const useRepoStore = create<RepoState>((set, get) => ({
           pendingStatusUpdates.delete(repo.url);
         }
         set((state) => {
+          // Each change of the row sends a list, so one that arrived since the request is newer
+          // than this answer: the clone can have failed, or another tab removed the repository.
+          if (state.repoListVersion !== version) return state;
           const existing = state.repos.findIndex((r) => r.url === repo.url);
           if (existing >= 0) {
 
             const row = state.repos[existing];
-            const status = row.status === "ready" && repo.status === "cloning" ? "ready" as const : repo.status;
-            const merged = { ...(state.repoListVersion === version ? repo : row), status };
+            const merged = {
+              ...repo,
+              status: row.status === "ready" && repo.status === "cloning" ? "ready" as const : repo.status,
+            };
             const updated = [...state.repos];
             updated[existing] = merged;
             return { repos: updated };

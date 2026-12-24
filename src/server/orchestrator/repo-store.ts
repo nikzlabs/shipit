@@ -9,6 +9,7 @@ interface RepoRow {
   added_at: string;
   last_used_at: string;
   status: string;
+  clone_error: string | null;
   warm_session_id: string | null;
   trusted: number;
   hidden: number;
@@ -40,6 +41,7 @@ export class RepoStore {
       lastUsedAt: row.last_used_at,
       status: row.status as RepoInfo["status"],
     };
+    if (row.status === "failed" && row.clone_error) info.cloneError = row.clone_error;
     if (row.warm_session_id) info.warmSessionId = row.warm_session_id;
     info.trusted = row.trusted === 1;
     info.hidden = row.hidden === 1;
@@ -55,7 +57,12 @@ export class RepoStore {
     const key = this.key(url);
     const existing = this.get(key);
     if (existing) {
-      this.db.prepare("UPDATE repos SET last_used_at = ?, hidden = 0 WHERE url = ?").run(new Date().toISOString(), key);
+      this.db.prepare(
+        `UPDATE repos SET last_used_at = ?, hidden = 0,
+           status = CASE WHEN status = 'failed' THEN 'cloning' ELSE status END,
+           clone_error = NULL
+         WHERE url = ?`,
+      ).run(new Date().toISOString(), key);
       if (existing.colorIndex === undefined) {
         this.db.prepare("UPDATE repos SET color_index = ? WHERE url = ?").run(this.nextColorIndex(), key);
       }
@@ -116,7 +123,11 @@ export class RepoStore {
   }
 
   setReady(url: string): void {
-    this.db.prepare("UPDATE repos SET status = 'ready' WHERE url = ?").run(this.key(url));
+    this.db.prepare("UPDATE repos SET status = 'ready', clone_error = NULL WHERE url = ?").run(this.key(url));
+  }
+
+  setCloneFailed(url: string, reason: string): void {
+    this.db.prepare("UPDATE repos SET status = 'failed', clone_error = ? WHERE url = ?").run(reason, this.key(url));
   }
 
   setDefaultBranch(url: string, branch: string): boolean {

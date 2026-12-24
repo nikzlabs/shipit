@@ -296,6 +296,22 @@ describe("SessionSidebar", () => {
     expect(screen.getByText("cloning")).toBeTruthy();
   });
 
+  it("shows why a clone failed and retries it, instead of offering a new session", () => {
+    const addRepo = vi.fn().mockResolvedValue(null);
+    const original = useRepoStore.getState().addRepo;
+    useRepoStore.setState({ addRepo });
+    const failed: RepoInfo = { url: repoA.url, status: "failed", cloneError: "No access.", addedAt: now, lastUsedAt: now };
+    render(<SessionSidebar {...defaultProps} repos={[failed]} />);
+
+    expect(screen.queryByText("cloning")).toBeNull();
+    expect(screen.queryByText("New session")).toBeNull();
+    expect(screen.getByText("clone failed")).toBeTruthy();
+    expect(screen.getByText("No access.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Retry cloning repo" }));
+    expect(addRepo).toHaveBeenCalledWith(repoA.url);
+    useRepoStore.setState({ addRepo: original });
+  });
+
   it("shows kebab menu on repo header with View All Sessions, Project Settings and Remove Repository", async () => {
     const user = userEvent.setup();
     render(<SessionSidebar {...defaultProps} />);

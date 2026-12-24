@@ -31,6 +31,7 @@
 import type { MouseEvent } from "react";
 import { CaretDownIcon, RocketLaunchIcon } from "@phosphor-icons/react";
 import { Spinner } from "./Spinner.js";
+import { RepoStatusLabel } from "./RepoStatusLabel.js";
 import { Button, type ButtonProps } from "./ui/button.js";
 import {
   DropdownMenu,
@@ -128,11 +129,10 @@ export function StartSessionButton({
           <DropdownMenuLabel>Start session in</DropdownMenuLabel>
           {repos?.map((repo) => {
             const isTarget = repo.url === targetRepoUrl;
-            const cloning = repo.status === "cloning";
             return (
               <DropdownMenuItem
                 key={repo.url}
-                disabled={cloning}
+                disabled={repo.status !== "ready"}
                 onSelect={() => onStartInRepo?.(repo.url)}
                 className={isTarget ? "text-(--color-text-primary)" : "text-(--color-text-secondary)"}
               >
@@ -140,9 +140,7 @@ export function StartSessionButton({
                   ✓
                 </span>
                 <span className="truncate flex-1 text-left">{parseRepoName(repo.url)}</span>
-                {cloning && (
-                  <span className="text-[9px] text-(--color-warning) animate-pulse">cloning</span>
-                )}
+                <RepoStatusLabel status={repo.status} />
               </DropdownMenuItem>
             );
           })}

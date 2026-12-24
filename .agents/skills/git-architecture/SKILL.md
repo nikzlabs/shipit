@@ -155,9 +155,9 @@ CLAUDE.md → *Post-turn flow*.
 When a user imports a GitHub repo (`POST /api/repos`):
 
 1. `RepoStore` tracks the repo with `status: "cloning"`
-2. Bare-clone into `{stateDir}/repo-cache/{hash}/` via `RepoGit.cloneBare()`
-3. Fetch to ensure the default branch is available in the cache
-4. Set `status: "ready"`
+2. `cloneRepo` (`services/repos.ts`) bare-clones into `{stateDir}/repo-cache/{hash}/` through `ensureBareCache`, which runs one caller per directory at a time
+3. Success sets `status: "ready"`; failure sets `"failed"` with the reason in `cloneError`, and removes the directory. Adding the repo again, which is what the sidebar's Retry does, goes back to step 1. `failInterruptedClones` fails a row that a restart left at `"cloning"`
+4. Read the default branch from the cache
 5. Warm a session for the repo (clone-from-cache + metadata, no container)
 
 On subsequent use, the bare cache is reused (and periodically re-fetched). Each new session gets its own fresh local clone branching from the latest default branch.

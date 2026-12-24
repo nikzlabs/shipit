@@ -83,6 +83,51 @@ describe("ensureBareCache", () => {
     expect(fs.readFileSync(path.join(cacheDir, "config"), "utf-8")).not.toBe("[remote]\n");
   });
 
+  it("makes a second caller wait for a running clone, whose HEAD already exists", async () => {
+    const cacheDir = path.join(tmpDir, "cache-concurrent");
+    let finish!: () => void;
+    const written = new Promise<void>((resolve) => { finish = resolve; });
+    const cloneBare = vi.fn(async () => {
+      fs.writeFileSync(path.join(cacheDir, "HEAD"), "ref: refs/heads/main\n");
+      await written;
+    });
+    const slowGit = () => ({ cloneBare }) as unknown as RepoGit;
+
+    const first = ensureBareCache(cacheDir, remoteUrl, slowGit);
+    await vi.waitFor(() => expect(cloneBare).toHaveBeenCalled());
+    let secondDone = false;
+    const second = (async () => {
+      const r = await ensureBareCache(cacheDir, remoteUrl, slowGit);
+      secondDone = true;
+      return r;
+    })();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(secondDone).toBe(false);
+
+    finish();
+    expect((await first).recovered).toBe(true);
+    expect((await second).recovered).toBe(false);
+    expect(cloneBare).toHaveBeenCalledTimes(1);
+  });
+
+  it("removes only its own failed clone, and the next caller clones again", async () => {
+    const cacheDir = path.join(tmpDir, "cache-failed-first");
+    const failing = () => ({
+      cloneBare: async () => {
+        fs.writeFileSync(path.join(cacheDir, "HEAD"), "partial");
+        throw new Error("early EOF");
+      },
+    }) as unknown as RepoGit;
+
+    const [first, second] = await Promise.allSettled([
+      ensureBareCache(cacheDir, remoteUrl, failing),
+      ensureBareCache(cacheDir, remoteUrl, createRepoGit),
+    ]);
+    expect(first.status).toBe("rejected");
+    expect(second).toMatchObject({ status: "fulfilled", value: { recovered: true } });
+    expect(fs.readFileSync(path.join(cacheDir, "HEAD"), "utf-8")).toContain("ref:");
+  });
+
   it("returns the existing cache when HEAD is present (no re-clone)", async () => {
     const cacheDir = path.join(tmpDir, "cache-valid");
     execSync(`git clone --bare ${remoteDir} ${cacheDir}`, { stdio: "ignore" });

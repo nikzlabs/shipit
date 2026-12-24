@@ -51,6 +51,12 @@ describe("NewSessionRepoBar", () => {
     expect(screen.getByTestId("new-session-repo-bar")).toHaveTextContent("owner/alpha");
   });
 
+  it("marks a repository whose clone failed, on the bar and in the picker", () => {
+    renderBar({ repo: mkRepo(ALPHA.url, { status: "failed" }), repos: [ALPHA, mkRepo(BETA.url, { status: "failed" })] });
+    expect(screen.getByTestId("new-session-repo-bar")).toHaveTextContent("clone failed");
+    expect(openPicker().getAllByText("clone failed")).toHaveLength(1);
+  });
+
   it("carries the repo's docs/254 identity color", () => {
     renderBar();
     const bar = screen.getByTestId("new-session-repo-bar");
