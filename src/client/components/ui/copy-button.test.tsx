@@ -44,6 +44,12 @@ describe("CopyButton", () => {
     expect(screen.getByText("Copied")).toBeInTheDocument();
   });
 
+  it("does not take focus on press, so a row that unfolds on focus cannot move it before the click", () => {
+    stubClipboard();
+    render(<CopyButton text="hello" />);
+    expect(fireEvent.mouseDown(screen.getByRole("button"))).toBe(false);
+  });
+
   it("computes the text lazily when passed a function", async () => {
     const writeText = stubClipboard();
     let counter = 0;

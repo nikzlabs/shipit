@@ -11,6 +11,8 @@ import { parseMessageSegments, MarkdownContent, CodeBlock } from "../message-mar
 import { getSegmentMatches, HighlightedText } from "../message-highlighting.js";
 import { MessageFileAttachments, MessageImages } from "../message-media.js";
 import { PlayTurnButton } from "../PlayTurnButton.js";
+import { CopyButton } from "../ui/copy-button.js";
+import { ICON_SIZE } from "../../design-tokens.js";
 import type { ChatMessage } from "./types.js";
 import { MessageToolElement } from "./MessageToolUse.js";
 import { renderMessageCard } from "./cards/MessageCards.js";
@@ -252,6 +254,21 @@ function TranscriptRowInner({
             <Spinner size={12} />
             Queued{msg.queuePosition !== undefined ? ` #${msg.queuePosition}` : ""}
           </div>
+        )}
+        {/* Floated, so it covers no text and adds no line to a short reply. */}
+        {useMarkdown && msg.text.trim() && (
+          <CopyButton
+            text={msg.text}
+            label=""
+            size="icon"
+            timeout={1500}
+            iconSize={ICON_SIZE.XS}
+            aria-label="Copy reply"
+            title="Copy reply as Markdown"
+            // Inline, so a stylesheet without this one-off utility cannot drop the icon to the left.
+            style={{ float: "right" }}
+            className="mt-0.75 ml-2 text-(--color-text-tertiary) hover:text-(--color-text-primary) opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
+          />
         )}
         {useMarkdown ? (
 
