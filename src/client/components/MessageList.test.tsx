@@ -44,6 +44,30 @@ describe("MessageList", () => {
     expect(screen.getByText("From parent session · Parser plan")).toBeInTheDocument();
   });
 
+  it("copies one agent reply as its original markdown, and offers it on agent replies only", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    try {
+      const tool = (id: string): ToolUseBlock => ({ type: "tool_use", id, name: "Bash", input: { command: "ls" } });
+      const second = "## Result\n\n- **one**\n- [two](https://example.com)\n";
+      render(<MessageList isLoading={false} messages={[
+        msg("user", "Do it"),
+        msg("assistant", "First, a *look*.", { toolUse: [tool("t1")] }),
+        msg("assistant", "", { toolUse: [tool("t2")] }),
+        msg("assistant", second),
+        { role: "assistant", text: "Error: no", isError: true },
+        { role: "assistant", text: "A notice", notice: true },
+      ]} />);
+
+      const buttons = screen.getAllByRole("button", { name: "Copy reply" });
+      expect(buttons).toHaveLength(2);
+      await act(async () => { fireEvent.click(buttons[1]); });
+      expect(writeText.mock.calls).toEqual([[second]]);
+    } finally {
+      Reflect.deleteProperty(navigator, "clipboard");
+    }
+  });
+
   describe("scroll behavior", () => {
     function setScrollMetrics(
       element: Element,

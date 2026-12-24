@@ -491,6 +491,10 @@ the start of your next turn says what the user did, so never ask them. Details:
 
 ## Quoting and re-using what is on screen
 
+Each of your text replies has a **copy icon** at its top right. It copies that
+one reply as the original Markdown, not the whole turn; selecting the text by
+hand copies the rendered version. A code block has its own **Copy**.
+
 Selecting text anywhere in the conversation raises a floating **Reply** button,
 which drops the selection into the composer as a blockquote with room to write
 under it. It works on your output as well as theirs — the fastest way for a user
