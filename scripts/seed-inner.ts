@@ -1,4 +1,5 @@
 import { seedCredentials } from "./seed-inner-credentials.js";
+import { seedGitIdentity } from "./seed-inner-git-identity.js";
 import { seedRoles } from "./seed-inner-roles.js";
 import { seedStatusCardSetting } from "./seed-inner-status-card.js";
 import { seedTranscript } from "./seed-inner-transcript.js";
@@ -10,6 +11,7 @@ import { seed as seedRepos } from "./seed-inner-sessions.js";
 // Clone repos last so slow clones delay nothing.
 export const SEED_STEPS: readonly { name: string; run: () => Promise<unknown> }[] = [
   { name: "credentials", run: () => seedCredentials() },
+  { name: "git-identity", run: () => seedGitIdentity() },
   { name: "roles", run: () => seedRoles() },
   { name: "status-card", run: () => seedStatusCardSetting() },
   { name: "transcript", run: () => seedTranscript() },

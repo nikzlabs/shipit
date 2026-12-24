@@ -63,7 +63,7 @@ describe("createRunnerRegistry — /dep-cache wiring", () => {
       agentFactory: undefined,
       chatHistoryManager: {} as never,
       autoPushScheduler: {
-        schedule: () => {}, cancel: () => {}, cancelAll: () => {}, pending: () => false,
+        schedule: () => {}, cancel: () => {}, cancelAll: () => {}, pending: () => false, retryDisconnected: () => {},
       },
       sseBroadcast: () => {},
       enforceIdleContainerLimit: () => {},
@@ -100,7 +100,7 @@ describe("createRunnerRegistry — docs/288 merge-hold seeding", () => {
       agentFactory: undefined,
       chatHistoryManager: {} as never,
       autoPushScheduler: {
-        schedule: () => {}, cancel: () => {}, cancelAll: () => {}, pending: () => false,
+        schedule: () => {}, cancel: () => {}, cancelAll: () => {}, pending: () => false, retryDisconnected: () => {},
       },
       sseBroadcast: () => {},
       enforceIdleContainerLimit: () => {},
@@ -160,7 +160,7 @@ describe("createRunnerRegistry — background-work marker wiring", () => {
       agentFactory: undefined,
       chatHistoryManager: {} as never,
       autoPushScheduler: {
-        schedule: () => {}, cancel: () => {}, cancelAll: () => {}, pending: () => false,
+        schedule: () => {}, cancel: () => {}, cancelAll: () => {}, pending: () => false, retryDisconnected: () => {},
       },
       sseBroadcast,
       enforceIdleContainerLimit: () => {},
@@ -234,7 +234,7 @@ describe("createRunnerRegistry — a runner with a new container keeps the old t
         finalizeInheritedInProgress, finalizeInProgress: () => {},
       } as never,
       autoPushScheduler: {
-        schedule: () => {}, cancel: () => {}, cancelAll: () => {}, pending: () => false,
+        schedule: () => {}, cancel: () => {}, cancelAll: () => {}, pending: () => false, retryDisconnected: () => {},
       },
       sseBroadcast: () => {},
       enforceIdleContainerLimit: () => {},
@@ -277,7 +277,7 @@ describe("createRunnerRegistry — a turn abandoned by its worker denies its per
       agentFactory: undefined,
       chatHistoryManager: chatHistoryManager as never,
       autoPushScheduler: {
-        schedule: () => {}, cancel: () => {}, cancelAll: () => {}, pending: () => false,
+        schedule: () => {}, cancel: () => {}, cancelAll: () => {}, pending: () => false, retryDisconnected: () => {},
       },
       sseBroadcast,
       enforceIdleContainerLimit: () => {},
@@ -348,7 +348,7 @@ describe("createRunnerRegistry — a forced disposal keeps the turn it cuts off"
       agentFactory: undefined,
       chatHistoryManager: history,
       autoPushScheduler: {
-        schedule: () => {}, cancel: () => {}, cancelAll: () => {}, pending: () => false,
+        schedule: () => {}, cancel: () => {}, cancelAll: () => {}, pending: () => false, retryDisconnected: () => {},
       },
       sseBroadcast: () => {},
       enforceIdleContainerLimit: () => {},

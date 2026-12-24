@@ -1279,10 +1279,14 @@ describe("wireEventHandlers — account-scoped auth SSE (docs/150)", () => {
     const account = providerAccountManager.create("anthropic", "Work");
     const sessionManager = new SessionManager(createTestDatabaseManager());
     const mgr = new FakeAuthManager();
+    const github = Object.assign(new EventEmitter(), {
+      getStatus: () => ({ authenticated: true, username: "octocat" }),
+    });
+    const retryDisconnectedPushes = vi.fn();
     const events: { event: string; data: Record<string, unknown> }[] = [];
     wireEventHandlers({
       authManagers: new Map<LoginIntegrationId, AgentAuthManager>([["anthropic-oauth", mgr as unknown as AgentAuthManager]]),
-      githubAuthManager: new EventEmitter() as unknown as GitHubAuthManager,
+      githubAuthManager: github as unknown as GitHubAuthManager,
       agentRegistry: { refreshAuth: () => {}, refreshAuthForLogin: () => {}, list: () => [] } as unknown as AgentRegistry,
       providerAccountManager,
       sseBroadcast: (event, data) => events.push({ event, data: data as Record<string, unknown> }),
@@ -1290,12 +1294,20 @@ describe("wireEventHandlers — account-scoped auth SSE (docs/150)", () => {
       sessionManager,
       credentialStore,
       onCredentialReplaced,
+      retryDisconnectedPushes,
     });
-    return { providerAccountManager, mgr, events, account };
+    return { providerAccountManager, mgr, events, account, github, retryDisconnectedPushes };
   }
 
   afterEach(() => {
     fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  it("tells every tab when GitHub reconnects, and retries the waiting pushes", () => {
+    const { github, events, retryDisconnectedPushes } = setup();
+    github.emit("auth_complete");
+    expect(events).toContainEqual({ event: "github_status", data: { authenticated: true, username: "octocat" } });
+    expect(retryDisconnectedPushes).toHaveBeenCalledTimes(1);
   });
 
   it("scoped complete flips the row to ready and qualifies the SSE with accountId", () => {

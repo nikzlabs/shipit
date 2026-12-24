@@ -389,6 +389,39 @@ describe("auto-push scheduler — a push that cannot happen is never silent", ()
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
+  it("pushes the waiting commits once GitHub is connected again", async () => {
+    const githubAuthManager = { authenticated: false, markTokenInvalid: vi.fn(async () => false) };
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const git = fakeGit();
+    const scheduler = createAutoPushScheduler(makeDeps({ githubAuthManager }));
+    scheduler.schedule(git, "s1");
+    await fireDebounce();
+    expect(git.push).not.toHaveBeenCalled();
+
+    githubAuthManager.authenticated = true;
+    scheduler.retryDisconnected();
+    await fireDebounce();
+    expect(git.push).toHaveBeenCalledTimes(1);
+
+    scheduler.retryDisconnected();
+    await fireDebounce();
+    expect(git.push).toHaveBeenCalledTimes(1);
+  });
+
+  it("also retries the push that discovered the expired token", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const push = vi.fn().mockRejectedValueOnce(new Error("fatal: Authentication failed for 'https://github.com/o/r.git/'"));
+    const scheduler = createAutoPushScheduler(makeDeps());
+    scheduler.schedule(fakeGit({ push }), "s1");
+    await fireDebounce();
+    expect(push).toHaveBeenCalledTimes(1);
+
+    scheduler.retryDisconnected();
+    await fireDebounce();
+    expect(push).toHaveBeenCalledTimes(2);
+  });
+
   it("warns, naming the session, when GitHub is not connected", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const deps = makeDeps({

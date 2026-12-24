@@ -81,7 +81,7 @@ interface BootstrapResponse {
   /** docs/318 — present while the server has a published model list in effect. */
   modelList?: unknown;
   templates: TemplateInfo[];
-  githubStatus: { authenticated: boolean; username?: string; avatarUrl?: string };
+  githubStatus: { authenticated: boolean; username?: string; avatarUrl?: string; onboarded: boolean };
   settings: {
 
     canRunTurns?: boolean;
@@ -593,6 +593,7 @@ export async function loadBootstrapData(): Promise<void> {
     username: data.githubStatus.username,
     avatarUrl: data.githubStatus.avatarUrl,
   });
+  useSettingsStore.getState().setGithubOnboarded(data.githubStatus.onboarded);
   applyGlobalSettings(data.settings);
   useUiStore.getState().setRuntimeMode(data.runtimeMode ?? "containerized");
   useUiStore.getState().setTailnetPreviewHost(data.tailnetPreviewHost ?? null);

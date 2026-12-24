@@ -13,10 +13,9 @@ The requirements govern the **harness** half of first-run setup — connecting a
 the agent can run. The GitHub / git-identity step stays in the flow and is out of scope for
 removal; where this plan changes anything about it, it says so and says why.
 
-**The two halves separate rather than merge.** The 2026-08-09 answers settle that the GitHub
-step keeps today's behaviour **in full, including that it blocks**: the product stays gated
-until GitHub is connected, and a later loss gates it again. Only the harness half becomes the
-inline panel. Everything below assumes that split, and it is what makes the design smaller
+**The two halves separate rather than merge.** The GitHub step blocks the product on a first
+run, until GitHub is connected once; a later loss only shows a message (reqs 11–13, answered
+2026-12-24). Only the harness half becomes the inline panel. Everything below assumes that split, and it is what makes the design smaller
 than an earlier draft that tried to carry both steps in one non-blocking surface.
 
 ## The delta, stated against what is in the tree today
@@ -27,7 +26,7 @@ Three things exist today. One is preserved, two change.
 `OnboardingWizard` renders `fixed inset-0 z-50` with a backdrop (`OnboardingWizard.tsx:184`),
 mounted by `AuthOverlayContainer` whenever `showOnboarding` is true (`AuthOverlay.tsx:42`).
 Nothing behind it is reachable. That gate survives, trimmed to **step 1 only**: while GitHub
-is unconnected the product is blocked exactly as today. What leaves the overlay is step 2 —
+was never connected the product is blocked exactly as today. What leaves the overlay is step 2 —
 the harness credential — which is what reqs 1 and 3 are about.
 
 **2. Its credential step is hard-coded to two providers.** It renders `ProviderAccountsCard`
@@ -45,25 +44,8 @@ it says why (req 3).
 The gating logic itself lives in `App.tsx:354–377`: `noAgentReady` (any agent installed *and*
 `authConfigured`), `githubNeeded`, their disjunction `needsOnboarding`, and a latch
 (`onboardingTriggeredRef` + `onboardingDismissed`, cleared by `onComplete` at `App.tsx:2084`).
-**`noAgentReady` goes. `githubNeeded` and the latch both stay**, and `needsOnboarding` becomes
-`githubNeeded` alone.
-
-**Keeping the latch is not caution, it is what "unchanged" costs.** An earlier draft dropped it
-on the reasoning that its only job was stopping the modal closing reactively when agent auth
-completed mid-wizard — true of step 2, and irrelevant once step 2 leaves. But the latch has a
-*second* effect nobody designed and the code has anyway, and it is load-bearing for a GitHub
-gate. `showOnboarding` is `triggered && !dismissed`, so:
-
-| Situation | Today | Direct `githubNeeded` gate |
-|---|---|---|
-| Established user, fresh page load, token already invalid | wizard shows | gate shows — same |
-| Established user, token expires *during* the page load, never dismissed this load | wizard pops mid-session | gate shows — same |
-| User completed onboarding *in this page load*, then the token dies | nothing — `dismissed` is still true | gate pops over their work — **changed** |
-
-Only the third row differs, and it is precisely the row the human's ruling protects. So the
-latch stays, with one substitution: there is no "Get Started" any more, so **dismissal fires
-when GitHub connects**. That is the same shape as today, where connecting GitHub advanced the
-wizard rather than closing it only because a second step was waiting behind it.
+**`noAgentReady` goes.** The latch went too, on 2026-12-24, together with the behaviour it
+protected: GitHub blocks only on a first run (see *GitHub blocks once, then only reports*).
 
 ## Dependency on docs/252, and the sequencing decision that is not made here
 
@@ -481,36 +463,32 @@ structural reasons, neither of which is "we made the box bigger":
   a shared, crowded one is. Note this is what req 5's amendment bought — the earlier
   everything-inline version had to fit the catalogue into the pane as well.
 
-### GitHub stays a blocking gate, and that is what keeps this design small
+### GitHub blocks once, then only reports (reqs 11–13)
 
-The step is unchanged in every respect, including that it blocks (requirements → *Out of
-scope*, receipt of 2026-08-09). Concretely: `OnboardingWizard` is trimmed to its step 1 and
-renamed `GitHubGate` — same overlay, same `GitHubTokenForm` (`OnboardingWizard.tsx:234`), same
-`githubNeeded` condition (`App.tsx:363`) and the same latch, no step dots, no `initialStep`, no
-agent props. A revoked token re-gates on the next load exactly as it does now — including the
-one case where today it does *not* re-gate, per the table above.
+`GitHubGate` is `OnboardingWizard` trimmed to its step 1: same overlay, same `GitHubTokenForm`.
+It shows only while GitHub was **never** connected. Afterwards a missing token shows as a
+"GitHub · reconnect needed" pill in the header, beside the provider pills, and opens Settings →
+Integrations.
 
-Three consequences worth naming, because each removes a problem an earlier draft had to
-argue its way around:
+- **The condition is historical, like req 9's.** `githubOnboardingCompletedAt` in
+  `CredentialData` is stamped when GitHub accepts a token, and at boot when a stored token exists.
+  The boot stamp runs before validation, so an install that upgrades with an expired token does not
+  see the gate. A `GITHUB_TOKEN` from the environment stamps only once GitHub accepts it.
+- **An install that has repositories counts as onboarded**, which covers a token that was already
+  cleared before the stamp existed.
+- **Unknown never blocks.** The client's `githubOnboarded` is `null` until bootstrap answers, and
+  only `false` raises the gate, so a failed bootstrap does not cover the product.
+- **The status reaches every tab.** `github_status` is broadcast on connect and on loss, and sent
+  in the `/api/events` snapshot.
+- **Waiting commits are pushed on reconnect.** Working while disconnected is now normal, so the
+  auto-push scheduler remembers the sessions it could not push and re-arms them. The list is in
+  memory: after a restart, a session's next commit pushes everything.
+- **The `dev` service sets `SKIP_GITHUB_ONBOARDING=1`** and seeds a git identity, which otherwise
+  comes only from a connected account and without which commits fail. `onboarding` sets neither.
 
-- **The panel is suppressed while the gate is up.** Its condition is
-  `harnessOnboardingCompletedAt == null && !showGitHubGate`. The second clause is not
-  decoration: on a fresh install *both* conditions are true at once, so without it the panel
-  mounts behind the gate's backdrop, and a mid-session token loss stacks the gate over a panel
-  that may itself have the add dialog open. Review caught this; an earlier draft asserted the
-  two "are never on screen together" and shipped no clause that made it so.
-- **GitHub does not appear inside the panel at all.** Nothing about GitHub holds the panel open
-  or brings it back; the gate owns that step end to end.
-- **A user can no longer end the flow with GitHub unconnected.** Settings is not reachable
-  while the gate is up, so the "connect a service from Settings during step 1" path an earlier
-  draft had to accommodate does not exist.
-
-The GitHub step's other surfaces are unaffected and unchanged: Settings → Integrations renders
-the same form (`SettingsIntegrations.tsx:120`), as does the add-repo dialog
-(`AddRepoDialog.tsx:133`).
-
-The add-repo dialog is itself a modal, and that is fine: req 5 binds harness onboarding, and
-adding a repository is not part of it.
+**The harness panel is suppressed while the gate is up.** Its condition is
+`harnessOnboardingCompletedAt == null && !showGitHubGate`. On a fresh install both conditions are
+true at once, so without the second clause the panel mounts behind the gate's backdrop.
 
 ## The composer (req 3)
 
@@ -657,7 +635,7 @@ the split is about reviewability, not about shipping order.
 | `client/AuthOverlay.tsx` | **Kept**, now mounting the gate alone. |
 | `client/components/GitHubGate.test.tsx` | Step-1 cases kept as the gate's tests; step-2 cases replaced by `HarnessOnboardingPanel.test.tsx`. |
 | `client/components/HarnessOnboardingPanel.tsx` | **New.** The panel: lede + the Services surface. No step rail. |
-| `client/App.tsx` | Drop `noAgentReady` (`:354`); `needsOnboarding` becomes `githubNeeded` (`:363`) alone; **keep the latch**, with dismissal firing on GitHub connect rather than "Get Started" (`:2084`). Render the panel in the chat-pane slot (`:1892`), suppressed while the gate is up; widen the composer render gate (`:1982`); pass `disabledReason` (`:1985`). |
+| `client/App.tsx` | Drop `noAgentReady` (`:354`); `needsOnboarding` becomes `githubNeeded` (`:363`) alone; the gate now follows `useGitHubGateVisible` (req 11). Render the panel in the chat-pane slot (`:1892`), suppressed while the gate is up; widen the composer render gate (`:1982`); pass `disabledReason` (`:1985`). |
 | `client/components/MessageInput/MessageInput.tsx` | `disabledReason` prop: disables the textarea (`:766`), attach (`:780`), paste/drop (`:681`), permission selector (`:820`) and the harness / model / reasoning triggers; hides the mic (`:799`) and skips Quick Capture's hotkey mic auto-arm; renders the textarea empty so a draft cannot hide the placeholder. |
 | `client/components/ModelPicker.tsx` | `displayName` answers "nothing to pick" (**"No model"**) separately from "loading", for both the wide row and `ComposerSettingsMenu`; the harness caret drops when disabled, the lock stays when locked. |
 | `client/components/ReasoningSelector.tsx` | Same caret rule, and no hover affordance while disabled. |
@@ -667,7 +645,10 @@ the split is about reviewability, not about shipping order.
 | `client/components/Settings/ProviderAccountsCard.tsx` | Inline the global toasts: **row-scoped** where a row exists, **card-scoped** for "Add account" (which fails before a row exists) and for a *successful* disconnect's result (which deletes the row it describes). |
 | `client/components/Settings/ServicesPanel.tsx` | Its own credential-row toasts (reorder / remove / replace) moved inline too — the same shared surface, the same argument, and reachable from the panel in the phase-2-to-3 window. |
 | `client/stores/settings-store.ts` | `harnessOnboardingCompletedAt`, and `providerAccountNotices` — the card-level notice slot. In the store rather than in component state because each notice outlives either the component (an unmount-flushed cutoff save) or the row and card it is about (a last-account disconnect). |
-| `client/hooks/useGitHubGateLatch.ts` | **New.** The trigger latch, extracted from `App.tsx` so the one row it protects has a test. Four lines that read like an accident is how a later simplification deletes them. |
+| `client/utils/github-connection.ts`, `client/components/GitHubStatusBadge.tsx` | The two predicates (first-run gate, lost connection) and the header pill (reqs 11, 12). |
+| `server/orchestrator/github-auth.ts`, `services/misc.ts` | Stamp `githubOnboardingCompletedAt`; report `githubStatus.onboarded` in bootstrap. |
+| `server/orchestrator/services/auto-push-scheduler.ts` | `retryDisconnected` — pushes the commits made while GitHub was not connected. |
+| `docker-compose.yml`, `scripts/seed-inner-git-identity.ts` | The `dev` service's skip and git identity (req 13). |
 | `client/hooks/useServerEvents.ts` (duplicate refusal) | `reason: "duplicate"` toasts at `:304` because the refusal deletes the row; needs an in-panel landing place. |
 | *docs/252 phase 2's Services surface* | **No change needed.** The panel renders its card list and opens its "Add a service" dialog as-is. |
 | `server/orchestrator/services/settings.ts` | `resolveHarnessOnboarding` — computes `canRunTurns` and stamps `harnessOnboardingCompletedAt` together, on the read path. `buildAgentListPayload` takes the credential store as a **required** parameter so an omission is a compile error. |
@@ -715,6 +696,6 @@ not belong in `requirements.md`, and none of these is promoted there.
 | Whether the panel replaces `HomeScreen` too | Yes — req 9's "wherever they are"; add-repo stays reachable from the sidebar and the repo switcher. |
 | Whether the panel needs a step rail of its own | No — the add dialog already carries req 4's sequence, and an inert "GitHub — done" marker contradicted GitHub being absent from the panel. |
 
-**Not on this list, because the requirements answer them:** the GitHub step keeps today's
-blocking behaviour, and a legacy install with no credentials sees the panel. Both were open
+**Not on this list, because the requirements answer them:** the GitHub step
+blocks only on a first run (req 11), and a legacy install with no credentials sees the panel. Both were open
 questions and are now dated receipts in `requirements.md`.

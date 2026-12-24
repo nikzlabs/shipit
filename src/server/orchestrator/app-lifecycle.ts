@@ -1122,6 +1122,7 @@ export interface EventWiringDeps {
   hasLiveAgent?: (sessionId: string) => boolean;
   credentialStore: CredentialStore | undefined;
   onCredentialReplaced?: (agentId: AgentId, accountId: string) => void;
+  retryDisconnectedPushes?: () => void;
 }
 
 // One account can serve several harnesses.
@@ -1291,6 +1292,11 @@ export function wireEventHandlers(eventDeps: EventWiringDeps): void {
       authenticated: false,
       tokenInvalidReason: ev.reason,
     });
+  });
+
+  githubAuthManager.on("auth_complete", () => {
+    sseBroadcast("github_status", githubAuthManager.getStatus());
+    eventDeps.retryDisconnectedPushes?.();
   });
 }
 

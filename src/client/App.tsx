@@ -191,7 +191,7 @@ import { sendUserMessage } from "./utils/send-user-message.js";
 import { buildReleaseConfirmMessage } from "./utils/release-confirm-message.js";
 import { isAgentMessagingBlocked } from "./utils/agent-messaging-trust.js";
 import { useChatDisabledReason, useHarnessOnboardingPanelVisible } from "./utils/chat-runnable.js";
-import { useGitHubGateLatch } from "./hooks/useGitHubGateLatch.js";
+import { useGitHubGateVisible } from "./utils/github-connection.js";
 import type { SendCommentsPayload } from "./components/FilePreviewModal.js";
 import { Spinner } from "./components/Spinner.js";
 import { runSend } from "./utils/send-handler.js";
@@ -391,8 +391,7 @@ export default function App() {
     liveSteering &&
     (agentList.find((a) => a.id === activeAgentId)?.supportsSteering ?? false);
 
-  const githubNeeded = bootstrapLoaded && !githubStatus.authenticated;
-  const { showGitHubGate, dismiss: dismissGitHubGate } = useGitHubGateLatch(githubNeeded);
+  const showGitHubGate = useGitHubGateVisible();
   const [creatingSandbox, setCreatingSandbox] = useState(false);
   const showHarnessOnboarding = useHarnessOnboardingPanelVisible(showGitHubGate);
 
@@ -1889,7 +1888,6 @@ export default function App() {
             return false;
           }}
           onComplete={() => {
-            dismissGitHubGate();
             if (gitIdentityNeeded)
               {useGitStore.getState().setIdentityNeeded(false);}
           }}

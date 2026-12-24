@@ -232,8 +232,12 @@ Two neighbouring causes that look the same:
 
 - **No git identity.** ShipIt asks for one through the GitHub connection;
   **Settings → Git** holds it.
-- **A GitHub token that expired.** See the next entry — the same token pushes
-  and opens pull requests.
+- **A GitHub token that expired.** The header shows **GitHub · reconnect
+  needed** (on a narrow screen, inside the gauge button's status menu). Pressing
+  it opens **Settings → Integrations**, where the user pastes a new token. Nothing
+  else is blocked meanwhile: turns run and commit locally, and ShipIt pushes
+  those commits when GitHub is connected again. After a ShipIt restart in
+  between, they go out with the session's next commit instead.
 - **A Git LFS upload that failed.** A chat notice says the branch was not pushed
   because its LFS objects could not be uploaded, and quotes git-lfs, or says the
   upload did not finish within ShipIt's time limit. ShipIt withholds the whole

@@ -32,6 +32,8 @@ The `dev` service's credentials are **user-supplied secrets**, set once in the o
 
 **Declaring a name costs nothing; supplying a value is the opt-in.** An unset secret resolves to nothing and seeds nothing. That per-name choice is the only granularity there is — there is no second switch.
 
+**`GITHUB_TOKEN` is optional.** Without a usable one, `dev` behaves like an install whose token expired: no blocking *Connect GitHub* step (`SKIP_GITHUB_ONBOARDING` in the Compose file), a "GitHub · reconnect needed" pill in the header, and local commits only. Private repos do not clone, the seeded one included; add a public one over HTTP with `POST /api/repos`.
+
 ### A supplied key becomes a credential ROUTE, not just a variable
 
 This matters and is not what the environment alone gives you. A bare variable is read by `listConfiguredCredentials` (`service-routing.ts`), so its models are already *eligible* and it does get a synthetic `env:<NAME>` route id. What it does **not** have is a row — so inner Settings → Model providers shows nothing, and it can be neither ordered, nor persistently benched, nor failed over to (`stringSelectionFor` reaches it only when nothing is stored). `scripts/seed-inner-credentials.ts` closes that: at boot it POSTs each supplied variable to `/api/credential-routes`, so the inner instance holds a real credential.
@@ -61,7 +63,7 @@ So there is a second manual service:
 shipit service start onboarding      # port 3001; `dev` can stay up on 3000
 ```
 
-Two differences from `dev`, and nothing else. It declares **`GITHUB_TOKEN` and no service credential** — a name in `x-shipit-secrets` is what injects the value, so the list *is* the mechanism; GitHub is supplied because the subject is the **services** onboarding and re-pasting a token to reach it is friction rather than coverage. And it has **its own `SHIPIT_STATE_DIR`** at `.inner-shipit/onboarding`: a separate SQLite db, credential store and agent home. It comes up on *"Add a service, and the chat starts working"*, both harnesses reading `no model it can run yet`, composer disabled.
+Three differences from `dev`, and nothing else. It keeps the first-run *Connect GitHub* step, which shows when no accepted `GITHUB_TOKEN` is supplied. It declares **`GITHUB_TOKEN` and no service credential** — a name in `x-shipit-secrets` is what injects the value, so the list *is* the mechanism; GitHub is supplied because the subject is the **services** onboarding and re-pasting a token to reach it is friction rather than coverage. And it has **its own `SHIPIT_STATE_DIR`** at `.inner-shipit/onboarding`: a separate SQLite db, credential store and agent home. It comes up on *"Add a service, and the chat starts working"*, both harnesses reading `no model it can run yet`, composer disabled.
 
 **Never add a catalogue `storageEnv` to that block.** One line added in good faith turns the fresh instance into a second configured one — the variable is adopted into a stored credential at boot and the install stamps itself onboarded — and the symptom is an absence: the panel under test simply never appears. `scripts/seed-inner-credentials.test.ts` asserts exact membership so this fails the build instead.
 
@@ -77,14 +79,15 @@ Never test onboarding by deleting credentials from inner Settings or wiping `.in
 
 ## Seeding
 
-At `dev`-service boot, `scripts/seed-inner.ts` runs in the background and seeds four things in order, all prefixed `[seed]` in the service logs (`docs/131-dogfood-seed-sessions`):
+At `dev`-service boot, `scripts/seed-inner.ts` runs in the background and seeds these in order, all prefixed `[seed]` in the service logs (`docs/131-dogfood-seed-sessions`):
 
 1. **Credentials** (`scripts/seed-inner-credentials.ts`) — every supplied service key becomes a credential route, labelled `… (dogfood secret)` in inner Settings → Model providers.
-2. **Roles** (`scripts/seed-inner-roles.ts`) — a few agent roles, so the role surfaces are not empty: `deep-dive`, `quick-look`, `second-opinion`, and `needs-a-credential`. Second **because it reads what the install can run** — a role's harness, model and level are resolved out of `settings.agents`, which step 1 has just widened.
-3. **A sample transcript** (`scripts/seed-inner-transcript.ts`) — one session, "Sample transcript (seeded)", whose conversation is fixture data. See below.
-4. **Repos** (`scripts/seed-inner-sessions.js`) — adds and trusts the repos in `scripts/dogfood-seed.json`, so the inner UI comes up with a repo ready to work in instead of an empty slate. Last, because a cold clone takes minutes.
+2. **A git identity** (`scripts/seed-inner-git-identity.ts`) — only when none is set, so turns can commit without a GitHub account.
+3. **Roles** (`scripts/seed-inner-roles.ts`) — a few agent roles, so the role surfaces are not empty: `deep-dive`, `quick-look`, `second-opinion`, and `needs-a-credential`. After the credentials **because it reads what the install can run** — a role's harness, model and level are resolved out of `settings.agents`, which step 1 has just widened.
+4. **A sample transcript** (`scripts/seed-inner-transcript.ts`) — one session, "Sample transcript (seeded)", whose conversation is fixture data. See below.
+5. **Repos** (`scripts/seed-inner-sessions.js`) — adds and trusts the repos in `scripts/dogfood-seed.json`, so the inner UI comes up with a repo ready to work in instead of an empty slate. Last, because a cold clone takes minutes.
 
-Behavior for all four: skips what is already present, exits 0 on any failure (never blocks boot), honors `DOGFOOD_SEED=0`, and has a switch of its own — `DOGFOOD_SEED_CREDENTIALS=0`, `DOGFOOD_SEED_ROLES=0`, `DOGFOOD_SEED_TRANSCRIPT=0`. A step that throws is logged and the remaining steps still run.
+Behavior for all of them: skips what is already present, exits 0 on any failure (never blocks boot), honors `DOGFOOD_SEED=0`, and has a switch of its own — `DOGFOOD_SEED_CREDENTIALS=0`, `DOGFOOD_SEED_ROLES=0`, `DOGFOOD_SEED_TRANSCRIPT=0`. A step that throws is logged and the remaining steps still run.
 
 Already-present means *left completely alone*: a credential or role you edited in the inner UI survives a restart, and rotating the outer secret does **not** propagate — delete the inner credential to re-seed it. The **name** is a role's identity, so a re-pointed `deep-dive` is never reconciled back.
 

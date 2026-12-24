@@ -28,9 +28,9 @@ below turns on what is configured or when the flow is finished, it means the har
    onboarding is unfinished. Today the wizard is a gate in front of the whole product, and a
    user who does not complete it sees nothing of ShipIt at all.
 
-   This is the harness half, per *Terminology* above. The **GitHub step keeps its blocking
-   behaviour**: the product stays gated until GitHub is connected, and is non-blocking from
-   there on (see *Out of scope*).
+   This is the harness half, per *Terminology* above. The **GitHub step still blocks on a first
+   run**: the product stays gated until GitHub is connected once, and never again after that
+   (req 11).
 
 2. **Onboarding takes over the conversation view.** That is the surface it occupies — the panel
    where chat would be — rather than an overlay drawn on top of everything. When onboarding is
@@ -135,19 +135,35 @@ below turns on what is configured or when the flow is finished, it means the har
     input that cannot send it — and replace the placeholder explaining why (req 3) with that
     text. Never showing a control that cannot do its job is the simpler rule.
 
+11. **Losing GitHub never blocks the view.** Once GitHub has been connected, an expired or
+    removed token opens no dialog over the product. The user still sees their sessions and
+    everything else.
+
+12. **A lost GitHub connection is shown the way an expired provider key is** — a message in the
+    same place and of the same kind, not a dialog.
+
+13. **The dogfood `dev` service never shows the GitHub step.** With no usable token it behaves as
+    an install whose token expired (reqs 11 and 12). First-run onboarding is tested in the
+    separate `onboarding` service.
+
 ## Out of scope
 
-- **Removing the GitHub / git identity step.** Whether that step should exist at all is a fair
-  question and explicitly not this change. It stays in the flow, and it keeps **today's
-  behaviour in full** — including that it *blocks*: the product is gated until GitHub is
-  connected, and a later loss of GitHub gates it again, exactly as now. Nothing in these
-  requirements applies to it.
+- **Removing the first-run GitHub step.** A new install still blocks until GitHub is connected
+  once: without it only sandbox sessions work, and those are not the main workflow.
 
 ## Open questions
 
 _None._
 
 ## Resolved questions
+
+- 2026-12-24 — Should losing GitHub block the product again, and may a new user skip the GitHub
+  step? **Chosen: a loss never blocks, and the first-run step stays without a skip.** An expired
+  token should leave the sessions and everything else visible, with a message like the one for an
+  expired provider key. Skipping on a first run was offered and declined, because only sandbox
+  sessions work without GitHub. The `dev` service should never show the step, because
+  `onboarding` covers it. This reverses the part of the 2026-08-09 answer that gated the product
+  again on a later loss. Reqs 11–13 added, req 1 and *Out of scope* amended.
 
 - 2026-08-09 — Does adding a service open a dialog? **Chosen: yes — "Add a service" is a
   dialog, in onboarding exactly as in Settings.** This reverses part of the earlier "no modals

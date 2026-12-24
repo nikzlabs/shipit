@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -23,6 +23,7 @@ describe("Integration: GitHub auth status & tokens", () => {
   let app: FastifyInstance;
   let tmpDir: string;
   let dbManager: DatabaseManager;
+  let credentialStore: ReturnType<typeof createTestCredentialStore>;
 
   beforeEach(async () => {
     dbManager = createTestDatabaseManager();
@@ -32,8 +33,10 @@ describe("Integration: GitHub auth status & tokens", () => {
 
     const githubAuthManager = new StubGitHubAuthManager();
 
+    credentialStore = createTestCredentialStore(tmpDir);
+
     app = await buildApp({
-      credentialStore: createTestCredentialStore(tmpDir),
+      credentialStore,
       createGitManager: (dir: string) => new GitManager(dir),
       sessionManager,
       authManager: new StubAuthManager() as unknown as AuthManager,
@@ -47,6 +50,7 @@ describe("Integration: GitHub auth status & tokens", () => {
   });
 
   afterEach(async () => {
+    vi.unstubAllEnvs();
     await app.close();
     dbManager.close();
     fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
@@ -56,5 +60,19 @@ describe("Integration: GitHub auth status & tokens", () => {
     const res = await app.inject({ method: "GET", url: "/api/bootstrap" });
     expect(res.statusCode).toBe(200);
     expect(res.json().githubStatus.authenticated).toBe(false);
+  });
+
+  const onboarded = async () =>
+    (await app.inject({ method: "GET", url: "/api/bootstrap" })).json().githubStatus.onboarded as boolean;
+
+  it("asks for the first-run GitHub step only until GitHub was connected once", async () => {
+    expect(await onboarded()).toBe(false);
+    credentialStore.stampGithubOnboardingCompleted();
+    expect(await onboarded()).toBe(true);
+  });
+
+  it("skips the first-run GitHub step when the dogfood service says so", async () => {
+    vi.stubEnv("SKIP_GITHUB_ONBOARDING", "1");
+    expect(await onboarded()).toBe(true);
   });
 });

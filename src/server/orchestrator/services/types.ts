@@ -83,12 +83,17 @@ export interface GitHubStatus {
   avatarUrl?: string;
 }
 
+export interface BootstrapGitHubStatus extends GitHubStatus {
+  /** False only on a first run: GitHub was never connected, so the client blocks on the connect step. */
+  onboarded: boolean;
+}
+
 export interface BootstrapData {
   sessions: SessionInfo[];
   repos: RepoInfo[];
   agents: AgentInfo[];
   templates: Omit<ProjectTemplate, "files">[];
-  githubStatus: GitHubStatus;
+  githubStatus: BootstrapGitHubStatus;
   settings: GlobalSettings;
   runtimeMode: RuntimeMode;
   tailnetPreviewHost?: string;

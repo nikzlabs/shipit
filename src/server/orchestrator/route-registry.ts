@@ -128,6 +128,9 @@ export function registerSseEndpoint(app: FastifyInstance, rt: OrchestratorRuntim
     const prStatuses = prStatusPoller.getStatusesFor(scope);
     client.write(`event: pr_status\ndata: ${JSON.stringify({ updates: prStatuses, isSnapshot: true, scope })}\n\n`);
 
+    // A viewer that was disconnected missed any change of connection state.
+    client.write(`event: github_status\ndata: ${JSON.stringify(githubAuthManager.getStatus())}\n\n`);
+
     const rateLimit = githubAuthManager.getRateLimitState();
     if (rateLimit.limited && (rateLimit.resetAt === null || rateLimit.resetAt > Date.now())) {
       client.write(`event: gh_rate_limited\ndata: ${JSON.stringify({ resetAt: rateLimit.resetAt })}\n\n`);

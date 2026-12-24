@@ -194,6 +194,8 @@ interface SettingsState {
 
   permissionModeBySession: Record<string, PermissionMode>;
   githubStatus: { authenticated: boolean; username?: string; avatarUrl?: string };
+  /** Whether GitHub was ever connected. `null` until the server says, and unknown must not block. */
+  githubOnboarded: boolean | null;
 
   githubRateLimit: { resetAt: number | null } | null;
   pendingFiles: FileContextRef[];
@@ -401,6 +403,7 @@ interface SettingsState {
 
   getPermissionMode: (sessionId: string | undefined) => PermissionMode;
   setGithubStatus: (status: { authenticated: boolean; username?: string; avatarUrl?: string }) => void;
+  setGithubOnboarded: (onboarded: boolean) => void;
   setGithubRateLimit: (state: { resetAt: number | null } | null) => void;
   addPendingFile: (filePath: string) => void;
   removePendingFile: (index: number) => void;
@@ -453,6 +456,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   permissionMode: "auto",
   permissionModeBySession: getSavedPermissionModeBySession(),
   githubStatus: { authenticated: false },
+  githubOnboarded: null,
   githubRateLimit: null,
   pendingFiles: [],
   memoryBudgetMb: null,
@@ -691,7 +695,11 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     return state.permissionMode;
   },
 
-  setGithubStatus: (status) => set({ githubStatus: status }),
+  setGithubStatus: (status) => set({
+    githubStatus: status,
+    ...(status.authenticated ? { githubOnboarded: true } : {}),
+  }),
+  setGithubOnboarded: (githubOnboarded) => set({ githubOnboarded }),
   setGithubRateLimit: (state) => set({ githubRateLimit: state }),
 
   addPendingFile: (filePath) =>
@@ -734,7 +742,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       return null;
     }
     const result = await res.json() as { status: { authenticated: boolean; username?: string; avatarUrl?: string }; repos: { fullName: string; description: string | null; private: boolean; defaultBranch: string; cloneUrl: string }[] };
-    set({ githubStatus: result.status });
+    get().setGithubStatus(result.status);
     return result;
   },
 

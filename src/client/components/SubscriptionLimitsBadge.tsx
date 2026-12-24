@@ -388,8 +388,9 @@ export function SubscriptionLimitPill({ serviceId, routeId, label, snapshot, sho
 
 /**
  * The attention word inside a header pill, and the way out of the state it
- * names: pressing it opens Settings → Model providers, where the credential's remedy
- * lives — *Reconnect* for an account, *Replace* for a supplied secret.
+ * names: pressing it opens the Settings tab where the credential's remedy
+ * lives — by default Model providers, with *Reconnect* for an account and
+ * *Replace* for a supplied secret.
  *
  * It is a button rather than a label because the alternative is a dead end —
  * the whole failure this fixes is a user who could see that something was
@@ -397,18 +398,26 @@ export function SubscriptionLimitPill({ serviceId, routeId, label, snapshot, sho
  * row says ({@link credentialStatusWord}), so the two surfaces cannot disagree
  * about what is wrong or about what to do next.
  */
-function CredentialAttention({ attention }: { attention: CredentialStatusWord }) {
+export function CredentialAttention({
+  attention,
+  settingsTab = "services",
+  title = "Open Settings → Model providers to fix this credential",
+}: {
+  attention: CredentialStatusWord;
+  settingsTab?: "services" | "integrations";
+  title?: string;
+}) {
   return (
     <button
       type="button"
       onClick={() => {
-        useUiStore.getState().setSettingsTab("services");
+        useUiStore.getState().setSettingsTab(settingsTab);
         useUiStore.getState().setSettingsOpen(true);
       }}
       className={`inline-flex items-center gap-1 whitespace-nowrap hover:underline ${
         attention.tone === "error" ? "text-(--color-error)" : "text-(--color-warning)"
       }`}
-      title="Open Settings → Model providers to fix this credential"
+      title={title}
       data-credential-attention={attention.text}
     >
       <WarningCircleIcon size={ICON_SIZE.XS} weight="fill" />

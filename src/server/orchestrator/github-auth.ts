@@ -139,6 +139,8 @@ export class GitHubAuthManager extends EventEmitter {
     const diskToken = this.credentialStore.getGithubToken();
     if (diskToken) {
       this._token = diskToken;
+      // Only accepted tokens reach the disk. Stamp before loadUserInfo can clear an expired one.
+      this.credentialStore.stampGithubOnboardingCompleted();
       try { setGlobalCredentialHelper(diskToken); } catch (err) {
         console.error("[github-auth] Failed to install global credential helper on boot:", err);
       }
@@ -180,6 +182,7 @@ export class GitHubAuthManager extends EventEmitter {
     this.invalidateUserRepoCache();
 
     this.credentialStore.setGithubToken(trimmed);
+    this.credentialStore.stampGithubOnboardingCompleted();
 
     try { setGlobalCredentialHelper(trimmed); } catch (err) {
       console.error("[github-auth] Failed to install global credential helper:", err);
@@ -774,9 +777,13 @@ export class GitHubAuthManager extends EventEmitter {
     if (check.status === "valid") {
       this._username = check.user.username;
       this._avatarUrl = check.user.avatarUrl;
+      this.credentialStore.stampGithubOnboardingCompleted();
       this.setGitIdentityFromGitHub(check.user);
+      // A viewer that connected before this answer holds a status without the username.
+      this.emit("auth_complete");
     } else if (check.status === "invalid") {
       this.clearCredentials();
+      this.emit("token_invalid", { reason: "GitHub rejected the stored token at startup" });
     } else {
       console.warn(
         `[github-auth] Could not verify stored GitHub token on load (${check.detail}); ` +

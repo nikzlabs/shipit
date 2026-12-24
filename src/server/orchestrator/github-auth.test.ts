@@ -292,6 +292,42 @@ describe("GitHubAuthManager", () => {
     });
   });
 
+  describe("first-run GitHub step (docs/257 req 11)", () => {
+    const reject = () => vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("Unauthorized", { status: 401 }));
+
+    it("stays completed when a stored token turns out to be expired at boot", async () => {
+      reject();
+      credentialStore.setGithubToken("ghp_expired");
+      const mgr = new GitHubAuthManager(tmpDir, credentialStore);
+      const invalid = vi.fn();
+      mgr.on("token_invalid", invalid);
+      mgr.checkCredentials();
+      await mgr.loadUserInfo();
+
+      expect(mgr.authenticated).toBe(false);
+      expect(invalid).toHaveBeenCalledTimes(1);
+      expect(new CredentialStore(tmpDir).hasCompletedGithubOnboarding()).toBe(true);
+    });
+
+    it("is completed by an accepted token and survives a disconnect", async () => {
+      mockGitHubUserResponse({ login: "octocat", avatar_url: "", id: 1, name: null });
+      const mgr = new GitHubAuthManager(tmpDir, credentialStore);
+      expect(credentialStore.hasCompletedGithubOnboarding()).toBe(false);
+      await mgr.setToken("ghp_good");
+      mgr.clearCredentials();
+      expect(credentialStore.hasCompletedGithubOnboarding()).toBe(true);
+    });
+
+    it("is not completed by an environment token GitHub rejects", async () => {
+      reject();
+      process.env.GITHUB_TOKEN = "ghp_bad_env";
+      const mgr = new GitHubAuthManager(tmpDir, credentialStore);
+      mgr.checkCredentials();
+      await mgr.loadUserInfo();
+      expect(credentialStore.hasCompletedGithubOnboarding()).toBe(false);
+    });
+  });
+
   describe("loadUserInfo token preservation", () => {
     it("clears the token only on an explicit 401", async () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("Unauthorized", { status: 401 }));

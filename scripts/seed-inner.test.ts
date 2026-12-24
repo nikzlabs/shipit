@@ -8,9 +8,9 @@ import { SEED_STEPS, runAll } from "./seed-inner.js";
 const REPO_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 describe("the seed step order", () => {
-  it("seeds credentials, then roles, then the transcript, then repos", () => {
+  it("runs every step in order, repos last", () => {
     expect(SEED_STEPS.map((s) => s.name)).toEqual([
-      "credentials", "roles", "status-card", "transcript", "repos",
+      "credentials", "git-identity", "roles", "status-card", "transcript", "repos",
     ]);
   });
 
