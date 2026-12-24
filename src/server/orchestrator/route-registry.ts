@@ -239,7 +239,7 @@ export async function registerRoutes(
     containerManager, getBareCacheDir, marketplaceStore, sseBroadcast,
     getLogBuffer, clearLogBuffer, broadcastLog, removeSessionLogs,
     oomBreaker, loopDetector, backgroundHarnessRunner,
-    serviceManagers, composeStopPromises, composeWarnings, composeNotConfigured,
+    serviceManagers, composeStopPromises, stopRetainedStack, composeWarnings, composeNotConfigured,
     nudgeClaudeOAuthRefresh, onAgentAuthRequired, ensureAgentTokenFresh,
     authManagers, runParamsPreps,
     runnerRegistry, repoPrefetcher, mergeWatchManager,
@@ -367,6 +367,7 @@ export async function registerRoutes(
     presentStore,
     serviceManagers,
     composeStopPromises,
+    stopRetainedStack,
     refreshPluginReposForSession,
     runPluginCommandForSession,
     projectComposeAccess,
@@ -1129,6 +1130,7 @@ export async function registerRoutes(
         getServiceManager: () => serviceManagers.get(sessionId) ?? null,
         logStore,
         removeSessionLogs,
+        stopRetainedStack,
       };
 
       // The SSE snapshot covers only the sidebar; an archived or older done session is not in it.

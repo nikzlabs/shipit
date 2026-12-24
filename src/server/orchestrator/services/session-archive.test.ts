@@ -291,6 +291,77 @@ describe("archiveSession container teardown", () => {
     expect(fs.existsSync(parentWs)).toBe(true);
   });
 
+  it("stops the services of a session without a runner before unlinking the workspace dir", async () => {
+    const workspaceDir = path.join(tmpDir, "ws");
+    const sessionId = makeSession(workspaceDir);
+    const order: string[] = [];
+
+    await archiveSession(
+      sessionManager, runnerRegistry, getBareCacheDir, sessionId,
+      async () => { order.push("volumes"); },
+      { destroy: async () => { order.push("destroy"); } },
+      undefined, undefined,
+      async (id) => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        order.push(`services(${id}) workspace=${fs.existsSync(workspaceDir)}`);
+        throw new Error("docker socket gone");
+      },
+    );
+
+    expect(order).toEqual(["destroy", `services(${sessionId}) workspace=true`, "volumes"]);
+    expect(sessionManager.get(sessionId)?.archived).toBe(true);
+    expect(fs.existsSync(workspaceDir)).toBe(false);
+  });
+
+  it("ends when Docker never answers", async () => {
+    vi.useFakeTimers();
+    try {
+      const sessionId = makeSession(path.join(tmpDir, "ws"));
+      const archived = archiveSession(
+        sessionManager, runnerRegistry, getBareCacheDir, sessionId,
+        undefined, undefined, undefined, undefined, () => new Promise(() => {}),
+      );
+      await vi.advanceTimersByTimeAsync(60_000);
+      await archived;
+      expect(sessionManager.get(sessionId)?.archived).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("disposes a runner that was started while the teardown waited", async () => {
+    const sessionId = makeSession(path.join(tmpDir, "ws"));
+    let late: { removeVolumesOnDispose: boolean } | undefined;
+    const disposedLate: unknown[] = [];
+    const registry = {
+      get: () => late,
+      dispose: () => { if (late) disposedLate.push({ ...late }); late = undefined; },
+    } as unknown as SessionRunnerRegistry;
+    const destroy = vi.fn(async () => {});
+
+    await archiveSession(
+      sessionManager, registry, getBareCacheDir, sessionId,
+      undefined, { destroy }, undefined, undefined,
+      async () => { late = { removeVolumesOnDispose: false }; },
+    );
+
+    expect(disposedLate).toEqual([{ removeVolumesOnDispose: true }]);
+    expect(destroy).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves the services to the dispose hook when the session has a runner", async () => {
+    const sessionId = makeSession(path.join(tmpDir, "ws"));
+    const registry = { get: () => ({}), dispose: vi.fn() } as unknown as SessionRunnerRegistry;
+    const stopServices = vi.fn(async () => {});
+
+    await archiveSession(
+      sessionManager, registry, getBareCacheDir, sessionId,
+      undefined, undefined, undefined, undefined, stopServices,
+    );
+
+    expect(stopServices).not.toHaveBeenCalled();
+  });
+
   it("does not abort archive if container destroy throws", async () => {
     const workspaceDir = path.join(tmpDir, "ws");
     const sessionId = makeSession(workspaceDir);

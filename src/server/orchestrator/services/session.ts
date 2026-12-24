@@ -725,6 +725,9 @@ async function retainOrReclaimCheckout(
   );
 }
 
+/** Docker can accept a call and never answer it; the archive request must still end. */
+const RETAINED_STACK_TIMEOUT_MS = 60_000;
+
 /** No automatic wake may start the session again between its teardown and its archived row. */
 export async function archiveSession(
   ...args: Parameters<typeof tearDownAndArchive>
@@ -742,6 +745,7 @@ async function tearDownAndArchive(
   containerManager?: { destroy(sessionId: string): Promise<void> } | null,
   removeSessionLogs?: (sessionId: string) => void,
   createGitManager?: (dir: string) => GitManager,
+  stopRetainedStack?: (sessionId: string) => Promise<void>,
   inProgress = new Set<string>(),
 ): Promise<{ sessions: SessionInfo[]; checkoutsRetained?: CheckoutRetained[] }> {
   inProgress.add(sessionId);
@@ -764,6 +768,7 @@ async function tearDownAndArchive(
         containerManager,
         removeSessionLogs,
         createGitManager,
+        stopRetainedStack,
         inProgress,
       );
       if (childResult.checkoutsRetained) fromChildren.push(...childResult.checkoutsRetained);
@@ -787,9 +792,14 @@ async function tearDownAndArchive(
     }
   }
 
-  // Without a runner, the dispose hook cannot remove the named volumes.
-  if (!runnerWasAlive && pruneVolumes) {
-    await pruneVolumes(sessionId);
+  // Without a runner, no dispose hook stops the services or removes the named volumes.
+  if (!runnerWasAlive) {
+    try {
+      if (stopRetainedStack) await withTimeout(stopRetainedStack(sessionId), RETAINED_STACK_TIMEOUT_MS);
+    } catch (err) {
+      console.warn(`[server] archive: failed to stop the services of ${sessionId}:`, String(err));
+    }
+    await pruneVolumes?.(sessionId);
   }
 
   // Preserve local-only workspaces: they have no remote recovery source.
@@ -817,6 +827,20 @@ async function tearDownAndArchive(
   removeSessionLogs?.(sessionId);
 
   sessionManager.archive(sessionId, { keepCheckout: ownRetained !== undefined });
+
+  // A message or a setting can have started the session again while the teardown waited.
+  const late = runnerRegistry.get(sessionId);
+  if (late && late !== runner) {
+    if ("removeVolumesOnDispose" in late) {
+      (late as { removeVolumesOnDispose: boolean }).removeVolumesOnDispose = true;
+    }
+    runnerRegistry.dispose(sessionId, { force: true });
+    try {
+      await containerManager?.destroy(sessionId);
+    } catch (err) {
+      console.warn(`[server] Failed to destroy the late container for ${sessionId}:`, String(err));
+    }
+  }
 
   if (session?.remoteUrl) {
     const remaining = sessionManager.findAllByRemoteUrl(session.remoteUrl);

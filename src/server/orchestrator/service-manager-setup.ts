@@ -695,7 +695,7 @@ export async function awaitComposeStop(
   const timeout = new Promise<void>((resolve) => {
     timer = setTimeout(() => {
       console.warn(
-        `[compose:${sessionId}] Prior stop did not complete within ${COMPOSE_STOP_WAIT_TIMEOUT_MS}ms — proceeding with new start anyway`,
+        `[compose:${sessionId}] Prior stop did not complete within ${COMPOSE_STOP_WAIT_TIMEOUT_MS}ms — proceeding anyway`,
       );
       resolve();
     }, COMPOSE_STOP_WAIT_TIMEOUT_MS);

@@ -7,9 +7,11 @@ import type { FastifyInstance } from "fastify";
 import { buildApp } from "../index.js";
 import { SessionManager } from "../sessions.js";
 import { ChatHistoryManager } from "../chat-history.js";
+import { RepoStore } from "../repo-store.js";
 import { GitManager } from "../../shared/git.js";
 import { DatabaseManager } from "../../shared/database.js";
 import { SessionContainerManager } from "../session-container.js";
+import { composeProjectName } from "../compose-stack-reaper.js";
 import type { AuthManager } from "../agents/claude/auth-manager.js";
 import {
   TestClient,
@@ -79,6 +81,7 @@ describe("Integration: archiving tears the agent container down", () => {
   let dbManager: DatabaseManager;
   let sessionManager: SessionManager;
   let chatHistoryManager: ChatHistoryManager;
+  let repoStore: RepoStore;
   let containerManager: SessionContainerManager;
   let docker: ReturnType<typeof createFakeDocker>;
 
@@ -87,6 +90,7 @@ describe("Integration: archiving tears the agent container down", () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "shipit-archive-teardown-"));
     sessionManager = new SessionManager(dbManager);
     chatHistoryManager = new ChatHistoryManager(dbManager);
+    repoStore = new RepoStore(dbManager);
 
     docker = createFakeDocker();
     containerManager = new SessionContainerManager({
@@ -103,6 +107,7 @@ describe("Integration: archiving tears the agent container down", () => {
       createGitManager: (dir: string) => new GitManager(dir),
       sessionManager,
       chatHistoryManager,
+      repoStore,
       authManager: new StubAuthManager() as unknown as AuthManager,
       agentFactory: () => new FakeClaudeProcess() as never,
       workspaceDir: tmpDir,
@@ -127,6 +132,68 @@ describe("Integration: archiving tears the agent container down", () => {
     expect(res.statusCode).toBe(200);
     return (res.json() as { sessionId: string }).sessionId;
   }
+
+  // What the idle enforcer leaves when it takes only the agent container (docs/284): no runner, no
+  // container record, and the session's other containers still running.
+  async function leaveSessionContainers(sessionId: string): Promise<string[]> {
+    const labels = { "shipit-parent-session": sessionId, "shipit-stack": "shipit-test" };
+    const service = await docker.createContainer({
+      Labels: { ...labels, "com.docker.compose.project": composeProjectName(sessionId), "shipit-service-name": "web" },
+    });
+    const agentMade = await docker.createContainer({ Labels: labels });
+    await service.start();
+    await agentMade.start();
+    expect(containerManager.get(sessionId)).toBeUndefined();
+    return [service.id, agentMade.id];
+  }
+
+  it("removes the containers a reclaimed session and its child still run when it is archived", async () => {
+    const sessionId = await createSession();
+    const childId = await createSession();
+    const otherId = await createSession();
+    sessionManager.setParentSession(childId, sessionId);
+    const left = [...await leaveSessionContainers(sessionId), ...await leaveSessionContainers(childId)];
+    const others = await leaveSessionContainers(otherId);
+
+    const res = await app.inject({ method: "DELETE", url: `/api/sessions/${sessionId}` });
+
+    expect(res.statusCode).toBe(200);
+    expect(sessionManager.get(childId)?.archived).toBe(true);
+    expect(left.filter((id) => docker._containers.has(id))).toEqual([]);
+    expect(others.every((id) => docker._containers.has(id))).toBe(true);
+  });
+
+  it("removes them when the repository is removed", async () => {
+    const url = "https://github.com/test-user/reclaimed.git";
+    repoStore.add(url);
+    const sessionId = await createSession();
+    sessionManager.setRemoteUrl(sessionId, url);
+    const left = await leaveSessionContainers(sessionId);
+
+    const res = await app.inject({ method: "DELETE", url: `/api/repos/${encodeURIComponent(url)}` });
+
+    expect(res.statusCode).toBe(200);
+    expect(sessionManager.get(sessionId)?.archived).toBe(true);
+    expect(left.filter((id) => docker._containers.has(id))).toEqual([]);
+  });
+
+  it("removes them when recovering a rewind archives a reclaimed fork", async () => {
+    const sessionId = await createSession();
+    chatHistoryManager.append(sessionId, { role: "user", text: "keep" });
+    chatHistoryManager.append(sessionId, { role: "assistant", text: "kept response" });
+    const client = await TestClient.connect(port, sessionId);
+    await client.receiveType("preview_status");
+    client.send({ type: "rewind_at_gap", gapPosition: 2, action: "fork", sessionName: "Undo fork" });
+    const forked = await client.receiveType("session_forked");
+    if (forked.type !== "session_forked") throw new Error("Expected session_forked");
+    const left = await leaveSessionContainers(forked.childSessionId);
+
+    client.send({ type: "rewind_restore_request", sessionId });
+    await client.receiveType("rewind_restored");
+
+    expect(left.filter((id) => docker._containers.has(id))).toEqual([]);
+    client.close();
+  });
 
   it("destroys the fork's container when recovering a rewind archives it", async () => {
     const sessionId = await createSession();

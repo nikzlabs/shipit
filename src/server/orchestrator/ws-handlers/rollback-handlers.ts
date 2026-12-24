@@ -558,6 +558,7 @@ export async function handleRewindRestoreRequest(ctx: RewindCtx, msg: WsRewindRe
       ctx.containerManager,
       ctx.removeSessionLogs,
       ctx.createGitManager,
+      ctx.stopRetainedStack,
     );
     ctx.chatHistoryManager.deleteMessageById(targetSessionId, snapshot.breadcrumbMessageId);
     ctx.sseBroadcast("session_list", { sessions: result.sessions });

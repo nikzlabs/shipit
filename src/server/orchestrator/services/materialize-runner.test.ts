@@ -2,10 +2,18 @@ import { describe, it, expect, vi } from "vitest";
 
 import { materializeRunnerSync, materializeRunner } from "./materialize-runner.js";
 import type { MaterializeRunnerDeps } from "./materialize-runner.js";
+import type * as SessionService from "./session.js";
+import { restoreSessionWorkspace } from "./session.js";
+
+vi.mock("./session.js", async (importOriginal) => {
+  const original = await importOriginal<typeof SessionService>();
+  return { ...original, restoreSessionWorkspace: vi.fn(original.restoreSessionWorkspace) };
+});
 
 function makeDeps(overrides: {
   session?: Record<string, unknown> | undefined;
   existingRunner?: Record<string, unknown> | undefined;
+  isArchiving?: () => boolean;
 } = {}) {
   const getOrCreate = vi.fn((sessionId: string, dir: string, agentId: string) => ({
     sessionId, sessionDir: dir, agentId, running: false, disposed: false,
@@ -14,6 +22,7 @@ function makeDeps(overrides: {
   const deps = {
     sessionManager: {
       get: () => overrides.session,
+      isArchiving: overrides.isArchiving ?? (() => false),
       setDiskTier,
     },
     runnerRegistry: {
@@ -52,6 +61,12 @@ describe("materializeRunnerSync", () => {
       expect(materializeRunnerSync(deps, "old", "claude")).toEqual({ status: "archived" });
       expect(getOrCreate).not.toHaveBeenCalled();
     }
+  });
+
+  it("refuses to boot a session while its archive tears it down", () => {
+    const { deps, getOrCreate } = makeDeps({ session: { workspaceDir: "/w" }, isArchiving: () => true });
+    expect(materializeRunnerSync(deps, "s", "claude")).toEqual({ status: "archived" });
+    expect(getOrCreate).not.toHaveBeenCalled();
   });
 
   it("reports no-workspace for an unknown session id", () => {
@@ -107,6 +122,17 @@ describe("materializeRunnerSync", () => {
 });
 
 describe("materializeRunner", () => {
+  it("creates no runner when the archive began during the restore", async () => {
+    let archiving = false;
+    vi.mocked(restoreSessionWorkspace).mockImplementationOnce(async () => { archiving = true; return undefined as never; });
+    const { deps, getOrCreate } = makeDeps({
+      session: { workspaceDir: "/w", remoteUrl: "https://github.com/a/b" },
+      isArchiving: () => archiving,
+    });
+    expect(await materializeRunner(deps, "s", "claude")).toEqual({ status: "archived" });
+    expect(getOrCreate).not.toHaveBeenCalled();
+  });
+
   it("surfaces an unrecoverable checkout as restore-failed", async () => {
     const { deps, getOrCreate } = makeDeps({
       session: { workspaceDir: "/w", remoteUrl: "https://github.com/a/b" },

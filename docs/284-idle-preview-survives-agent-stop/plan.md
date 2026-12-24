@@ -188,6 +188,12 @@ of this.
 > than against a map that died with the process. A reserved always-on preview is
 > exempt from it, per docs/241.
 
+**A teardown that ends the session has to stop these services itself.** There is no
+runner whose `disposed` handler would do it, and `SessionContainerManager.destroy`
+returns early without a container record. `retained-stack.ts` does it: archive
+(`archiveSession`, for the session and each child) awaits `stopRetainedStack` before
+it deletes the workspace, and full reset uses `stopRetainedManager`.
+
 ## What the user is told (req 8)
 
 Tier 1 and tier 2 are different events and must not share one message. Tier 1
