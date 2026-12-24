@@ -125,7 +125,9 @@ shipit service logs db --lines 200
 
 Never answer "click Start in the Services drawer". A first start may pull a
 large image and take minutes; a `start` that times out is still running, so
-re-check with `list` rather than starting again.
+re-check with `list` rather than starting again. During the build the
+service's log ends with the build output so far. What is above the last
+`Start requested` line is from an earlier container.
 
 ## The controls in the pane
 

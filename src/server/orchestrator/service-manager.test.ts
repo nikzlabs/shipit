@@ -5217,6 +5217,7 @@ services:
     await mgr.startService("dev");
 
     expect(logs.map(l => l.text)).toEqual([
+      expect.stringContaining("Start requested"),
       "[compose] #4 [2/9] RUN apt-get update\n",
       "[compose] #4 sha256:abc 0.4s done\n",
       "[compose] #5 [3/9] RUN playwright install-deps chromium\n",
@@ -5256,9 +5257,9 @@ services:
     logs.length = 0;
     await mgr.startService("dev");
 
-    expect(logs.length).toBe(2);
-    expect(logs.every(t => t.startsWith(COMPOSE_LOG_PREFIX))).toBe(true);
-    expect(logs.reduce((n, t) => n + t.length, 0)).toBeGreaterThan(MAX_COMPOSE_LOG_LINE);
+    const output = logs.filter(t => t.startsWith(COMPOSE_LOG_PREFIX));
+    expect(output.length).toBe(2);
+    expect(output.reduce((n, t) => n + t.length, 0)).toBeGreaterThan(MAX_COMPOSE_LOG_LINE);
 
     await mgr.stop();
   });

@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
@@ -7,6 +7,7 @@ import type { ServiceManager } from "./service-manager.js";
 import { composeProjectName } from "./compose-stack-reaper.js";
 
 const spawnCalls: string[][] = [];
+const followers: { stdout: EventEmitter }[] = [];
 let snapshotStdout = "";
 let snapshotShouldError = false;
 
@@ -23,6 +24,7 @@ vi.mock("node:child_process", () => ({
     proc.kill = () => {};
     const logsIdx = args.indexOf("logs");
     const isFollow = logsIdx >= 0 && args[logsIdx + 1] === "-f";
+    if (isFollow) followers.push(proc);
     if (logsIdx >= 0 && !isFollow) {
       queueMicrotask(() => {
         if (snapshotShouldError) {
@@ -38,7 +40,7 @@ vi.mock("node:child_process", () => ({
 }));
 
 const { LogStore } = await import("./log-store.js");
-const { testServiceManager } = await import("./compose-test-helpers.js");
+const { FakeConfinedCompose, testServiceManager } = await import("./compose-test-helpers.js");
 
 describe("ServiceManager.snapshotLogs", () => {
   let tmpDir: string;
@@ -181,5 +183,285 @@ describe("ServiceManager.snapshotLogs", () => {
 
     snapshotShouldError = shouldError;
     await expect(mgr.snapshotLogs("web", 1)).resolves.toBe("three\n");
+  });
+});
+
+describe("ServiceManager.snapshotLogs around a start", () => {
+  const MARKER = /^\[shipit\] ---- Start requested, \d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3} UTC ----$/;
+  const CHANNEL = "service:web";
+  let tmpDir: string;
+  let logStore: InstanceType<typeof LogStore>;
+  let mgr: ServiceManager;
+  let onBuild: (output: (chunk: string) => void) => Promise<void>;
+
+  beforeEach(async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "svc-snap-start-"));
+    const workspaceDir = path.join(tmpDir, "workspace");
+    fs.mkdirSync(workspaceDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(workspaceDir, "docker-compose.yml"),
+      "services:\n  web:\n    build: .\n    ports: ['3000:3000']\n    x-shipit-preview: manual\n",
+    );
+    logStore = new LogStore(path.join(tmpDir, "store"));
+    onBuild = () => Promise.resolve();
+    mgr = testServiceManager({
+      sessionId: "test-session",
+      workspaceDir,
+      serviceEnvDir: path.join(tmpDir, "service-env"),
+      composeConfig: { file: "docker-compose.yml", dockerSocket: false },
+      fakeConfined: new FakeConfinedCompose({
+        workspaceDir,
+        runner: () => Promise.resolve(),
+        buildRunner: (_args, _cwd, onOutput) => onBuild((chunk) => onOutput?.(chunk)),
+      }),
+      composeRunner: () => Promise.resolve(),
+      composeQuery: () => Promise.resolve(""),
+      pollIntervalMs: 0,
+      logStore,
+    });
+    await mgr.start();
+    spawnCalls.length = 0;
+    followers.length = 0;
+  });
+
+  afterEach(async () => {
+    await mgr.stop();
+    await logStore.drain();
+    spawnCalls.length = 0;
+    followers.length = 0;
+    snapshotStdout = "";
+    snapshotShouldError = false;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  async function store(text: string): Promise<void> {
+    logStore.append("test-session", CHANNEL, text);
+    await logStore.drain();
+  }
+
+  async function snapshotLines(lines?: number): Promise<string[]> {
+    return (await mgr.snapshotLogs("web", lines)).split("\n").filter(Boolean);
+  }
+
+  async function containerPrints(text: string): Promise<void> {
+    followers.at(-1)!.stdout.emit("data", Buffer.from(text));
+    await logStore.drain();
+  }
+
+  it("shows the build output so far after the older history and a start marker", async () => {
+    await store("old container\n");
+    let during: string[] = [];
+    let duringTail: string[] = [];
+    onBuild = async (output) => {
+      output("#4 RUN apt-get update\n#5 exporting layers\n");
+      during = await snapshotLines();
+      duringTail = await snapshotLines(1);
+    };
+
+    await mgr.startService("web");
+
+    expect(during).toEqual([
+      "old container",
+      expect.stringMatching(MARKER),
+      "[compose] #4 RUN apt-get update",
+      "[compose] #5 exporting layers",
+    ]);
+    expect(duringTail).toEqual(["[compose] #5 exporting layers"]);
+  });
+
+  it("keeps the marker, and not the build output, once the new container runs", async () => {
+    await store("old container without a final newline");
+    let during: string[] = [];
+    onBuild = async (output) => {
+      output("#4 RUN apt-get update\n");
+      during = await snapshotLines();
+    };
+
+    await mgr.startService("web");
+    await containerPrints("new container\n");
+
+    expect(during[0]).toBe("old container without a final newline");
+    expect(await snapshotLines()).toEqual([
+      "old container without a final newline",
+      expect.stringMatching(MARKER),
+      "new container",
+    ]);
+  });
+
+  it("keeps the build output when a follower attaches to the old container during the build", async () => {
+    await store("old container\n");
+    let during: string[] = [];
+    onBuild = async (output) => {
+      output("#4 RUN apt-get update\n");
+      mgr.streamLogs("web");
+      await containerPrints("old container, still running\n");
+      during = await snapshotLines();
+    };
+
+    await mgr.startService("web");
+
+    expect(during).toEqual([
+      "old container",
+      "old container, still running",
+      expect.stringMatching(MARKER),
+      "[compose] #4 RUN apt-get update",
+    ]);
+  });
+
+  it("shows a failed build until the container prints again", async () => {
+    await store("old container\n");
+    mgr.streamLogs("web");
+    onBuild = (output) => {
+      output("#4 ERROR: exit code 1\n");
+      return Promise.reject(new Error("build failed"));
+    };
+
+    await expect(mgr.startService("web")).rejects.toThrow("build failed");
+    expect(await snapshotLines()).toEqual([
+      "old container",
+      expect.stringMatching(MARKER),
+      "[compose] #4 ERROR: exit code 1",
+    ]);
+
+    await containerPrints("old container, still running\n");
+    expect(await snapshotLines()).toEqual([
+      "old container",
+      "old container, still running",
+    ]);
+  });
+
+  it("stores nothing before the first container, so its backlog is still replayed", async () => {
+    const live: string[] = [];
+    mgr.on("service_log", (_name, text) => live.push(text.trim()));
+    let during: string[] = [];
+    onBuild = async (output) => {
+      output("#4 RUN apt-get update\n");
+      during = await snapshotLines();
+    };
+
+    await mgr.startService("web");
+
+    const expected = [expect.stringMatching(MARKER), "[compose] #4 RUN apt-get update"];
+    expect(live).toEqual(expected);
+    expect(during).toEqual(expected);
+    await logStore.drain();
+    expect(logStore.hasChannel("test-session", CHANNEL)).toBe(false);
+    const follow = spawnCalls.find((a) => a[a.indexOf("logs") + 1] === "-f")!;
+    expect(follow.slice(follow.indexOf("--tail"), follow.indexOf("--tail") + 2)).toEqual(["--tail", "1000"]);
+    expect(follow).not.toContain("--since");
+  });
+
+  it("adds the build output to Docker's own log when the store is empty", async () => {
+    snapshotStdout = "old container\n";
+    let during: string[] = [];
+    onBuild = async (output) => {
+      output("#4 RUN apt-get update\n");
+      during = await snapshotLines();
+    };
+
+    await mgr.startService("web");
+
+    expect(during).toEqual([
+      "old container",
+      expect.stringMatching(MARKER),
+      "[compose] #4 RUN apt-get update",
+    ]);
+  });
+
+  function holdBuilds(): { print: (chunk: string) => void; end: () => void }[] {
+    const builds: { print: (chunk: string) => void; end: () => void }[] = [];
+    onBuild = (print) => new Promise((resolve) => { builds.push({ print, end: resolve }); });
+    return builds;
+  }
+
+  it("keeps the output of overlapping starts apart", async () => {
+    await store("old container\n");
+    const builds = holdBuilds();
+    const first = mgr.startService("web");
+    await vi.waitFor(() => { expect(builds).toHaveLength(1); });
+    const second = mgr.startService("web");
+    await vi.waitFor(() => { expect(builds).toHaveLength(2); });
+
+    builds[1].print("#1 second build\n");
+    builds[0].print("#9 first build, late\n");
+    builds[0].end();
+    await first;
+    await logStore.drain();
+
+    expect(await snapshotLines()).toEqual([
+      "old container",
+      expect.stringMatching(MARKER),
+      expect.stringMatching(MARKER),
+      "[compose] #1 second build",
+    ]);
+    builds[1].end();
+    await second;
+  });
+
+  it("keeps the output of a build that a reconcile does not cancel", async () => {
+    await store("old container\n");
+    const builds = holdBuilds();
+    const starting = mgr.startService("web");
+    await vi.waitFor(() => { expect(builds).toHaveLength(1); });
+    builds[0].print("#4 before\n");
+
+    await mgr.reconcile();
+    builds[0].print("#5 after\n");
+
+    expect(await snapshotLines()).toEqual([
+      "old container",
+      expect.stringMatching(MARKER),
+      "[compose] #4 before",
+      "[compose] #5 after",
+    ]);
+    builds[0].end();
+    await starting;
+  });
+
+  it("drops what a build prints after the stack stopped", async () => {
+    await store("old container\n");
+    const builds = holdBuilds();
+    const starting = mgr.startService("web");
+    await vi.waitFor(() => { expect(builds).toHaveLength(1); });
+
+    await mgr.stop();
+    builds[0].print("#5 after the stop\n");
+    builds[0].end();
+    await starting;
+
+    expect(await snapshotLines()).toEqual(["old container"]);
+  });
+
+  it("marks the start after a container that first prints during the build", async () => {
+    onBuild = async () => {
+      mgr.streamLogs("web");
+      await containerPrints("old container, first line\n");
+    };
+
+    await mgr.startService("web");
+    await containerPrints("new container\n");
+
+    expect(await snapshotLines()).toEqual([
+      "old container, first line",
+      expect.stringMatching(MARKER),
+      "new container",
+    ]);
+  });
+
+  it.each([
+    ["errors", true],
+    ["prints nothing", false],
+  ])("shows the build output once when the store is empty and Docker %s", async (_case, shouldError) => {
+    snapshotShouldError = shouldError;
+    let during: string[] = [];
+    onBuild = async (output) => {
+      output("#4 RUN apt-get update\n");
+      mgr.streamLogs("web");
+      during = await snapshotLines();
+    };
+
+    await mgr.startService("web");
+
+    expect(during).toEqual([expect.stringMatching(MARKER), "[compose] #4 RUN apt-get update"]);
   });
 });

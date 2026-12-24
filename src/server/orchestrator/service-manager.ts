@@ -323,6 +323,13 @@ export interface ServiceManagerEvents {
   secrets_status: [snapshot: SecretsStatusInternalSnapshot];
 }
 
+/** One start's build output, until its containers are up. A failed start keeps it. */
+interface StartOutput {
+  marker: string;
+  text: string;
+  ended: boolean;
+}
+
 /** A `stop()` ran after the start began. The start ends without `up`, and reports nothing. */
 class StartOvertakenByStop extends Error {}
 
@@ -341,6 +348,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
   private services = new Map<string, ManagedService>();
   private logProcesses = new Map<string, ChildProcess>();
   private logBuffers = new Map<string, string>();
+  private startOutput = new Map<string, StartOutput>();
   private followerSince = new Map<string, string>();
   private followerRearmTimers = new Map<string, NodeJS.Timeout>();
   private followerRearmAttempts = new Map<string, number>();
@@ -935,7 +943,10 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     // Prefer persisted history: Docker only retains logs for the current container.
     const channel = `service:${name}`;
     if (this.logStore?.hasChannel(this.sessionId, channel)) {
-      const stored = this.logStore.snapshotText(this.sessionId, channel, ServiceManager.MAX_LOG_SNAPSHOT);
+      const stored = this.withStartOutput(
+        name,
+        this.logStore.snapshotText(this.sessionId, channel, ServiceManager.MAX_LOG_SNAPSHOT),
+      );
       // With no `lines`, the whole retained history is the answer: the Logs drawer reads it.
       return maxLines === undefined ? stored : tailLines(stored, maxLines);
     }
@@ -948,10 +959,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
       const finish = (val: string) => {
         if (settled) return;
         settled = true;
-        const out = val.length > ServiceManager.MAX_LOG_SNAPSHOT
-          ? truncateTerminalBuffer(val, ServiceManager.MAX_LOG_SNAPSHOT)
-          : val;
-        const text = out.length > 0 ? out : this.getLogBuffer(name);
+        const text = this.withStartOutput(name, val) || this.getLogBuffer(name);
         resolve(maxLines === undefined ? text : tailLines(text, maxLines));
       };
       try {
@@ -964,12 +972,18 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
         const onData = (chunk: Buffer) => { out += chunk.toString(); };
         proc.stdout?.on("data", onData);
         proc.stderr?.on("data", onData);
-        proc.on("error", () => finish(this.getLogBuffer(name)));
+        proc.on("error", () => finish(""));
         proc.on("close", () => finish(out));
       } catch {
-        finish(this.getLogBuffer(name));
+        finish("");
       }
     });
+  }
+
+  private withStartOutput(name: string, history: string): string {
+    const output = this.startOutput.get(name);
+    const marker = output && !history.includes(output.marker) ? output.marker : "";
+    return truncateTerminalBuffer(history + marker + (output?.text ?? ""), ServiceManager.MAX_LOG_SNAPSHOT);
   }
 
   private warnOnAmbiguousPreviewPorts(): void {
@@ -1407,6 +1421,8 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     const handleData = (chunk: Buffer) => {
       const text = chunk.toString();
       this.logStore?.append(this.sessionId, channel, text);
+      // A failed build must not stay below the newer lines of a container that still runs.
+      if (this.startOutput.get(name)?.ended) this.startOutput.delete(name);
       this.bufferServiceLog(name, text);
     };
 
@@ -1549,6 +1565,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
       this.updateServiceStatus(name, "stopped");
     }
     this.logBuffers.clear();
+    this.startOutput.clear();
     this._started = false;
   }
 
@@ -2258,7 +2275,20 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
   }
 
   private async buildAndUp(start: PreparedStart, names: string[]): Promise<void> {
-    const sink = this.composeLogSink(names);
+    if (start.stops !== this._stops) throw new StartOvertakenByStop();
+    const output = this.beginStartOutput(names);
+    try {
+      await this.runBuildAndUp(start, names, output);
+      for (const name of names) {
+        if (this.startOutput.get(name) === output) this.startOutput.delete(name);
+      }
+    } finally {
+      output.ended = true;
+    }
+  }
+
+  private async runBuildAndUp(start: PreparedStart, names: string[], output: StartOutput): Promise<void> {
+    const sink = this.composeLogSink(names, output);
     await this.downloadPublicImages(start.publicImages, sink);
     if (start.stops !== this._stops) throw new StartOvertakenByStop();
     await this.compose.build(start.build, sink);
@@ -2267,7 +2297,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     const namespaces = await this.ensureNamespaces(start.namespaces);
     try {
       await start.writeOverride(namespaces?.holders);
-      await this.upTracked(start, names, sink);
+      await this.upTracked(start, names, sink, output.marker);
     } catch (err) {
       // It can have started some services, and no caller runs its pass after a failure.
       if (start.stops === this._stops) {
@@ -2293,10 +2323,11 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     }
   }
 
-  private async upTracked(start: PreparedStart, names: string[], sink: ComposeOutputSink): Promise<void> {
+  private async upTracked(start: PreparedStart, names: string[], sink: ComposeOutputSink, marker: string): Promise<void> {
     // A build can outlast a stop, and an `up` after the stop's `down` makes a stack that nothing
     // owns. No await from here to the `up`: a stop finds it in `upsRunning`, or this finds the stop.
     if (start.stops !== this._stops) throw new StartOvertakenByStop();
+    this.storeStartMarker(names, marker);
     // Before `up`: a failed `up` can still have created containers, which `stop` must find.
     this.startRecord.record(
       [...new Set([...start.snapshotServices, ...names])],
@@ -2385,13 +2416,35 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     this.emit("service_log", name, text);
   }
 
+  private beginStartOutput(names: string[]): StartOutput {
+    const at = new Date().toISOString().slice(0, 23).replace("T", " ");
+    // The line before it can be unfinished.
+    const marker = `\n[shipit] ---- Start requested, ${at} UTC ----\n`;
+    const output: StartOutput = { marker, text: "", ended: false };
+    for (const name of names) {
+      this.startOutput.set(name, output);
+      this.bufferServiceLog(name, marker);
+    }
+    return output;
+  }
+
+  // After the build, so that what the old container printed during it stays above the marker. Never
+  // in an empty channel: that would suppress the first container backlog.
+  private storeStartMarker(names: string[], marker: string): void {
+    for (const name of names) {
+      const channel = `service:${name}`;
+      if (this.logStore?.hasChannel(this.sessionId, channel)) this.logStore.append(this.sessionId, channel, marker);
+    }
+  }
+
   // Do not seed durable history with build output: it would suppress the first container backlog.
   // Compose output is stack-wide, so each named service receives every line.
-  private composeLogSink(names: string[]): ComposeOutputSink {
+  private composeLogSink(names: string[], output: StartOutput): ComposeOutputSink {
     let pending = "";
     const emit = (line: string): void => {
       if (!line.trim()) return;
       const text = `${COMPOSE_LOG_PREFIX}${this.sessionImages?.withSessionNames(this.sessionId, line) ?? line}\n`;
+      output.text = truncateTerminalBuffer(output.text + text, ServiceManager.MAX_LOG_BUFFER);
       for (const name of names) this.bufferServiceLog(name, text);
     };
     const sink: ComposeOutputSink = (chunk: string) => {
