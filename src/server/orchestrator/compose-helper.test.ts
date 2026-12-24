@@ -374,6 +374,31 @@ describe("ConfinedCompose.readWorkspaceFile", () => {
   });
 });
 
+describe("ConfinedCompose.deviceGid", () => {
+  it("reads the group in a container that has the device and nothing of the session", async () => {
+    const { calls, run } = recorder({ stdout: Buffer.from("993\n") });
+    expect(await confined(run).deviceGid("/dev/kvm")).toBe(993);
+    const { args } = calls[0]!;
+    expect(flag(args, "--device")).toEqual(["/dev/kvm"]);
+    expect(flag(args, "--mount")).toEqual([]);
+    expect(flag(args, "--user")).toEqual(["1234:1000"]);
+    expect(inner(args)).toEqual(["stat", "-c", "%g", "--", "/dev/kvm"]);
+  });
+
+  it("gives the device to no other run", async () => {
+    const { calls, run } = recorder();
+    await confined(run).readWorkspaceFile("x");
+    expect(flag(calls[0]!.args, "--device")).toEqual([]);
+  });
+
+  it("fails on a host without the device, and on output that is not a number", async () => {
+    const missing = recorder({ code: 125, stderr: "error gathering device information: no such file or directory" });
+    await expect(confined(missing.run).deviceGid("/dev/kvm")).rejects.toThrow(/no such file/);
+    const odd = recorder({ stdout: Buffer.from("kvm\n") });
+    await expect(confined(odd.run).deviceGid("/dev/kvm")).rejects.toThrow(/no readable group/);
+  });
+});
+
 describe("ConfinedCompose.build", () => {
   it("adds the socket and its group, keeps the workspace writable, and mounts no ShipIt file", async () => {
     const { calls, run } = recorder();

@@ -603,7 +603,7 @@ export function validateDevices(
       const shown = typeof dev === "string" ? dev : JSON.stringify(dev);
       throw new ComposeValidationError(
         `Service \`${name}\`: device \`${shown}\` is not allowed. ShipIt only permits the ` +
-        `exact \`/dev/kvm:/dev/kvm\` mapping (Android-emulator hardware acceleration); ` +
+        `exact \`/dev/kvm:/dev/kvm\` mapping (hardware virtualization for a VM or the Android emulator); ` +
         `no other device passthrough is supported.`,
       );
     }
@@ -614,6 +614,10 @@ export function validateDevices(
       );
     }
   }
+}
+
+export function requestsKvm(svc: Record<string, unknown>): boolean {
+  return Array.isArray(svc.devices) && svc.devices.some((dev) => parseDeviceEntry(dev)?.host === ALLOWED_DEVICE);
 }
 
 /** Checks declared paths only; workspace symlinks can still escape these string checks. */
@@ -1631,6 +1635,11 @@ export function resolvedPersistUse(model: Record<string, unknown>): { used: bool
   return { used, subpaths };
 }
 
+function addGroup(svc: Record<string, unknown>, gid: string): void {
+  const groups: unknown[] = Array.isArray(svc.group_add) ? svc.group_add : [];
+  if (!groups.map(String).includes(gid)) svc.group_add = [...groups, gid];
+}
+
 export interface SnapshotRewriteOptions {
   sessionId: string;
   workspaceDir: string;
@@ -1643,6 +1652,8 @@ export interface SnapshotRewriteOptions {
   stackName?: string;
   /** The session's agent container has the GPU; otherwise GPU requests are removed. */
   gpuGranted?: boolean;
+  /** The Docker host's group for `/dev/kvm`, which a service that runs as the session's user needs to open it. */
+  kvmGid?: number;
 }
 
 export interface ProjectFileReference {
@@ -1690,6 +1701,7 @@ export function rewriteResolvedModel(
       removeGpuRequests(svc);
       gpuRemoved.push(name);
     }
+    if (opts.kvmGid !== undefined && requestsKvm(svc)) addGroup(svc, String(opts.kvmGid));
     if (!Array.isArray(svc.volumes)) continue;
     const records: WorkspaceMountRecord[] = [];
     const rewritten = svc.volumes.map((vol) => rewriteResolvedMount(name, vol, opts, records));

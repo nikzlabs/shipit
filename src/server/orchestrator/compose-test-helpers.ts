@@ -261,6 +261,8 @@ export class FakeConfinedCompose implements ConfinedComposeApi {
   readonly builds: { services: string[]; buildModel: string }[] = [];
   readonly pulls: { ref: string; platform?: string }[] = [];
   readonly ups: { services: string[]; snapshotFile?: string; overrideFile: string; serviceEnvDir?: string }[] = [];
+  readonly deviceReads: string[] = [];
+  deviceGroup: number | Error = new Error("no such device");
   /** Replaces the next `config` run's output, or fails it. */
   nextConfig: string | Error | null = null;
   private readonly project: string;
@@ -296,6 +298,11 @@ export class FakeConfinedCompose implements ConfinedComposeApi {
     } catch (err) {
       return Promise.reject(err instanceof Error ? err : new Error(String(err)));
     }
+  }
+
+  deviceGid(device: string): Promise<number> {
+    this.deviceReads.push(device);
+    return this.deviceGroup instanceof Error ? Promise.reject(this.deviceGroup) : Promise.resolve(this.deviceGroup);
   }
 
   pull(req: { ref: string; platform?: string }): Promise<void> {
