@@ -321,7 +321,11 @@ async function runDispatchedTurnInner(
   const inboxNotice = isCompactRequest || nativeCommand || opts.postTurn === "none"
     ? null
     : deps.inboxNotice?.(runner.sessionId) ?? null;
-  const noticeDeliveries = [...cardOutcomes, repoSessionOutcome, sessionMessageOutcome, inboxNotice]
+  // docs/354-session-timers req 20 — the same again.
+  const disarmNotice = isCompactRequest || nativeCommand || opts.postTurn === "none"
+    ? null
+    : deps.disarmNotice?.(runner.sessionId) ?? null;
+  const noticeDeliveries = [...cardOutcomes, repoSessionOutcome, sessionMessageOutcome, inboxNotice, disarmNotice]
     .filter((d) => d !== null);
 
   // docs/303 req 35 — read, never consumed: the card is standing state, so it rides
@@ -352,6 +356,7 @@ async function runDispatchedTurnInner(
     repoSessionOutcome?.notice,
     sessionMessageOutcome?.notice,
     inboxNotice?.notice,
+    disarmNotice?.notice,
     reset?.agentPrefix,
     isCompactRequest || nativeCommand ? "" : dependencyGapAgentPrefix(runner.dependencyGap),
     oneShotTurnNote,

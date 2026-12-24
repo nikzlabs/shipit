@@ -1,6 +1,7 @@
 import { SpawnedSessionCard } from "../../SpawnedSessionCard.js";
 import { ChildMergedCard } from "../../ChildMergedCard.js";
 import { SelfMergeWatchCard } from "../../SelfMergeWatchCard.js";
+import { TimerCard } from "../../TimerCard.js";
 import { SessionReportCard } from "../../SessionReportCard.js";
 import { NonTurnFailureCard } from "../../NonTurnFailureCard.js";
 import { SpawnFailedCard } from "../../SpawnFailedCard.js";
@@ -144,6 +145,16 @@ export function renderMessageCard(msg: ChatMessage, cb: MessageCardCallbacks): R
       <div className="flex justify-start">
         <div className="max-w-2xl w-full">
           <SelfMergeWatchCard card={msg.selfMergeWatch} sessionId={cb.sessionId ?? ""} />
+        </div>
+      </div>
+    );
+  }
+
+  if (msg.timerCard) {
+    return (
+      <div className="flex justify-start">
+        <div className="max-w-2xl w-full">
+          <TimerCard card={msg.timerCard} sessionId={cb.sessionId ?? ""} />
         </div>
       </div>
     );

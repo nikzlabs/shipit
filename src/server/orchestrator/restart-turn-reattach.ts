@@ -88,6 +88,21 @@ export async function workerHasLiveWork(
   }
 }
 
+/** Whether a turn runs on the session's worker, with no regard to its background work. No answer counts as one. */
+export async function workerHasLiveTurn(
+  containerManager: SessionContainerManager | null,
+  sessionId: string,
+): Promise<boolean> {
+  const container = containerManager?.get(sessionId);
+  if (container?.status !== "running") return false;
+  try {
+    const status = await workerGet(container.workerUrl, "/agent/status", { timeoutMs: PROBE_TIMEOUT_MS }) as WorkerAgentStatus;
+    return !workerReportsNoTurn(status) || status.selfWakeActive === true;
+  } catch {
+    return true;
+  }
+}
+
 /**
  * planning#700 — what an idle streaming process was started with, when a runner can take it
  * over: no turn and no self-wake, and a worker that kept the facts its spawn guards compare.

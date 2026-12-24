@@ -95,6 +95,7 @@ import { handleSessionSpawnFailed } from "./session-spawn-failed.js";
 import { handleSessionSpawned } from "./session-spawned.js";
 import { handleChildMergedCard } from "./child-merged.js";
 import { handleSelfMergeWatchCard } from "./self-merge-watch.js";
+import { handleArmedItems, handleTimerCard } from "./armed.js";
 import { handleSessionReportCard } from "./session-report.js";
 import { handleNonTurnFailureCard, handleNonTurnFailureDismissed } from "./non-turn-failure.js";
 import { handleSessionStarted } from "./session-started.js";
@@ -230,6 +231,8 @@ export const messageHandlers: MessageHandlerMap = {
   session_spawned: handleSessionSpawned,
   child_merged_card: handleChildMergedCard,
   self_merge_watch_card: handleSelfMergeWatchCard,
+  timer_card: handleTimerCard,
+  armed_items: handleArmedItems,
   session_started: handleSessionStarted,
   session_status: handleSessionStatus,
   session_container_freshness: handleSessionContainerFreshness,
@@ -286,6 +289,7 @@ export const TRANSCRIPT_CARD_ARRIVALS: ReadonlySet<WsMessageType> = new Set<WsMe
   "session_spawned",
   "sub_agent_consult_card",
   "system_notice",
+  "timer_card",
   "voice_note",
 ]);
 
@@ -337,6 +341,7 @@ export const TRANSCRIPT_CARD_UPDATES: ReadonlySet<WsMessageType> = new Set<WsMes
 const TRANSCRIPT_SCOPED_MESSAGES: ReadonlySet<WsMessageType> = new Set<WsMessageType>([
   ...TRANSCRIPT_CARD_ARRIVALS,
   ...TRANSCRIPT_CARD_UPDATES,
+  "armed_items",
   "compaction_status",
   "session_container_freshness",
   "secret_block_status",

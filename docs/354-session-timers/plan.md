@@ -9,7 +9,7 @@ description: A timer table and runner in the orchestrator that starts a turn whe
 Implements [requirements.md](requirements.md). Visual reference:
 [`mockup.html`](./mockup.html).
 
-## What exists today
+## What existed before
 
 | Fact | Where |
 |---|---|
@@ -48,7 +48,7 @@ shipit timer cancel <id>
 ## The timer and its wake (req 1, 2, 11 to 17)
 
 Table `session_timers`: `id`, `session_id`, `due_at`, `note`, `created_at`, `retry_at`,
-`told_count`, `read_at`. **A timer can wake the session until the agent has read its note, or until
+`told_count`, `told_at`, `read_at`. **A timer can wake the session until the agent has read its note, or until
 somebody disarms it.**
 
 ShipIt tells the agent only that a timer is due. The agent reads the note with
@@ -59,31 +59,38 @@ ended, and no copy of a note can wait in a queue and outlive a disarm. The cost 
 for each wake.
 
 `TimerRunner` in the orchestrator looks for due rows every 30 seconds, as `ScheduleRunner`
-does, and when a session goes idle. There is no timer per session. It starts after the turns
-that survived a restart are adopted.
+does, at the time of the next one that is due, and when a session goes idle. There is no timer
+per session: one timeout serves all. It starts when the server
+listens, after the turns that survived a restart are adopted, and stops before the server closes:
+the agent that it wakes calls back at once. A start that is under way then is dropped. Sessions
+with no container are started one after the other.
 
 | The session | What the runner does |
 |---|---|
-| A turn runs | steers one line into it, as automatic work, as the inbox does (`steer-or-refuse`, `bestEffortSteer`): "[ShipIt] Your timer for 14:30 is due. Run `shipit timer read` to read your note." Each timer is told once in a turn (req 11). A lost steer is dropped, and the end of the turn is the next chance |
+| A turn runs | steers one line into it, as automatic work, as the inbox does (`steer-or-refuse`, `bestEffortSteer`): "[ShipIt] Your timer for 14:30 is due. Run `shipit timer read` to read your note." Each timer is told once in a turn (req 11), and a turn is known by its own identity (`turn-stop-request.ts:currentTurnPhase`), because a queued one can follow with no idle moment between. A lost steer is dropped, and the end of the turn is the next chance |
 | ShipIt rebases, or compacts the conversation | nothing until that is over: the process of such a turn ends with it, and it must do no other work (`runner.sessionHold`) |
 | A turn runs, and the harness takes no message mid-turn or `advanced.liveSteering` is off | nothing; the end of the turn is the next chance |
 | Idle | starts a turn with `wakeSessionWithTurn` and `startOrRefuse`, with the same line as its text. The container is started if there is none. One turn serves all due timers (req 15) |
 | A question waits, or a scheduled run was stopped | nothing: the start is refused (docs/322-question-holds-automatic-turns), because the wake is automatic and does not ask to pass the hold as the inbox does. `read` answers that the notes wait too, so that an inbox turn in between cannot use them up. The user's reply starts a turn, and the line goes into that (req 17) |
 
-`read` says how late a note is (req 16), and "nothing is due" when the user disarmed the timer
-in the meantime. `stillWanted` drops a start when no row is due any more after the container
-has booted. A session has at most one start under way.
+`read` says how late the agent was told (`told_at`, req 16), and "nothing is due" when the user disarmed the timer
+in the meantime. `stillWanted` drops a start when none of the timers that asked for it is due any
+more after the container has booted; one that only waits its pause does not carry a start. When
+another turn took the session during the boot, the line goes into that turn. A session has at most
+one start under way, and none while it is archived (`sessions.ts:whileArchiving`): the container
+and the checkout go before the archive is recorded.
 
 **When the note is not read** — a crash, no container, no quota, an agent that ignores the
 line — the timer is still due. With each start `retry_at` is stored first, before anything else can
 start one; it moves on by a pause
 that grows from a minute to an hour, as the inbox spaces its turns; after a refusal for quota it is the
-reset, when the provider names one (`quota-wait.ts`). A timer is never given up. A ShipIt
+reset, when the provider names one (`quota-wait.ts`), and nothing shortens that. A timer is never given up. A ShipIt
 restart changes nothing: the row holds all that matters. Stop does not end a due timer either; its
 line is in the box with Disarm until it is read.
 
 One small window stays: an accepted start can be put back in the queue by a compaction. If the
-user disarms in that moment, a short turn still runs and finds nothing due.
+user disarms in that moment, a short turn still runs and finds nothing due. The turn after such a
+compaction can also get the line a second time, which changes nothing: a note is read once.
 
 **A background job that still runs does not hold the timer back.** The wake normally goes to
 the resident process, and the job lives on (`dispatched-turn.ts`, `runOnce`). It does not
@@ -116,17 +123,23 @@ shape: `id`, `kind`, `title`, `detail`, and `dueAt`, `note` or `pr` where there 
 | Merge when checks pass | `agent_merge_claims`, only `origin = 'auto'` | `pending` | `releasePending`, without the inbox message that its other ends send (req 20). The notice in the transcript stays (docs/343-agent-merge-cancel-notice req 4) |
 
 - **One route disarms all kinds**: `POST /api/sessions/:id/armed/:kind/:itemId/disarm`,
-  browser only. It acts only on that item in the state "listed while" names, and
+  browser only. The cards use it too; the self watch's own cancel route is gone. It acts only on that item in the state "listed while" names, and
   otherwise answers "no longer armed". The agent cancels its own timers by command.
 - **An armed merge needs an id of its own.** Today a claim is matched by pull request,
   commit and method, so a new request with the same three would be cancelled by a click on
   the old line. Each arming gets an `arm_id`, and the delete names it.
+- **A sandbox's `gh pr merge --auto` is not listed.** ShipIt hands it to GitHub and keeps no
+  record of it (`services/github.ts`), so there is nothing to read. To list it, ShipIt has to
+  store the request and ask GitHub how it ended.
 - **A child's watch is not set to null.** It carries which pull request the parent was
   already told about, and docs/196-session-notify-on-merge req 4 needs that at the next arm.
   `cancelled` is terminal and keeps that. The user said not to tell the parent, so when it arms
   again, a pull request that ended before that arm counts as told. This must cover all three
   places that remember one: the watch itself, the child's previous merge and its saved status
-  (`merge-watch.ts:unreportedPrFor`).
+  (`merge-watch.ts:unreportedPrFor`). ShipIt can also learn of
+  such an end after the arm, so the new watch keeps the time of the arm (`ignoresPrsEndedBefore`)
+  and compares GitHub's own time of the end with it. The saved status keeps that time too
+  (`prEndedAt`), for a restart in between.
 - **What the user disarmed, the agent is told** with its next prompt (req 20). Otherwise it goes on
   to plan with a wake that will not come. The disarm stores this in its own transaction, and
   it is a notice with a receipt, as the outcome of a card is (`card-outcome-notice.ts`). The
@@ -134,7 +147,9 @@ shape: `id`, `kind`, `title`, `detail`, and `dueAt`, `note` or `pr` where there 
   call, does not count as the receipt (`turn-executor.ts:emptyTurnReason`).
 
 **Transport.** A WS message `armed_items` carries the session's whole list on every change,
-and `GET /history` carries the same list, so a reload and a session switch need no replay.
+and `GET /history` carries the same list, so a reload and a session switch need no replay. A
+list that the socket brings during a history load is the newer one and stays. The socket sends
+the list again when it attaches, because a restored session attaches long after its history was read.
 The stores report their own writes to one feed that sends it; no caller has to remember.
 docs/235-agent-self-wake-liveness §5h learned this for background work. The list is state
 and is not persisted as transcript; the cards are.
@@ -156,7 +171,8 @@ docs/339-subagent-lines-above-input req 4.
 ## The chat card (req 8, 9)
 
 `TimerCard`: the note, the due time in the viewer's zone, and **Disarm**. Its ends: fired,
-fired late, disarmed by the user, cancelled by the agent. It is persisted
+fired late, disarmed by the user, cancelled by the agent. A fork does not copy the card of an armed
+timer, which stays with the session that set it. It is persisted
 through `emitChatCard`, and one helper writes the ends, as `endSelfMergeWatchCard` does. The
 self-watch card stays, and its button says **Disarm** too, so that one act has one name
 (req 6). A watch on a child and an armed merge have no arm card today, and get none.
@@ -219,12 +235,13 @@ and did not take it (req 13).
 
 ## Key files
 
-- `orchestrator/session-timer-store.ts`, `orchestrator/timer-runner.ts` (new)
-- `orchestrator/services/session-timers.ts`, `orchestrator/services/armed-items.ts` (new)
+- `orchestrator/session-timer-store.ts`, `orchestrator/timer-runner.ts`, `orchestrator/timer-card.ts`
+- `orchestrator/services/session-timers.ts`, `orchestrator/services/timer-time.ts`
+- `orchestrator/services/armed-items.ts`, `orchestrator/disarm-notice.ts`, `orchestrator/api-routes-armed.ts`
 - `orchestrator/merge-watch.ts`, `orchestrator/agent-merge-claims.ts`
 - `orchestrator/dispatched-turn.ts`, `orchestrator/ws-handlers/agent-execution.ts`: the disarm notice
-- `session/agent-shim/shipit-timer.ts` (new), `session/agent-ops-routes.ts`
-- `client/components/SubagentLines.tsx`, `client/components/TimerCard.tsx` (new)
+- `session/agent-shim/shipit-timer.ts`, `session/agent-ops-routes.ts`
+- `client/components/SubagentLines.tsx`, `client/components/ArmedLine.tsx`, `client/components/TimerCard.tsx`
 - `shared/session-resolution.ts`, `client/hooks/useAttentionInfo.ts`, `orchestrator/run-finished.ts`
 
 ## Rejected

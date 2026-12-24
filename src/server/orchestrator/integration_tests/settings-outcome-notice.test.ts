@@ -647,6 +647,26 @@ describe("a resident streaming turn, which settles no turn of its own", () => {
     );
   });
 
+  it("keeps the receipt when the prompt's own turn ends during a handover with no model call", async () => {
+    const { release } = await dispatchIntoPreparationWindow();
+    const autoCommit = deps.autoCommit as unknown as ReturnType<typeof vi.fn>;
+
+    agents[0]!.emit("event", { type: "agent_self_wake", taskId: "bg-1", status: "completed" });
+    release();
+    await waitForTurn(() => agents[0]!.sendUserMessage.mock.calls.length > 0, "the steered prompt");
+    const steered = String(agents[0]!.sendUserMessage.mock.calls[0]?.[0]);
+    const commitsBefore = autoCommit.mock.calls.length;
+    agents[0]!.emit("event", { type: "agent_result", status: "success", sessionId: "agent-sid" });
+    await waitForTurn(() => autoCommit.mock.calls.length === commitsBefore + 1, "the woken turn's post-turn flow");
+
+    agents[0]!.emit("event", { type: "agent_self_wake", taskId: "bg-2", status: "completed" });
+    agents[0]!.emit("event", { type: "agent_result", status: "success", sessionId: "agent-sid" });
+    agents[0]!.emit("event", { type: "agent_user_replay", text: steered });
+    agents[0]!.emit("event", { type: "agent_result", status: "success", sessionId: "agent-sid", numTurns: 0 });
+    await waitForTurn(() => autoCommit.mock.calls.length === commitsBefore + 3, "the prompt's own post-turn flow");
+    expect(proposals.listUnnotifiedResolved(SESSION)).toHaveLength(1);
+  });
+
   /*
     A background task finishing during a queued prompt's own turn is the shape
     that makes the queued state undecidable rather than merely unhandled: the

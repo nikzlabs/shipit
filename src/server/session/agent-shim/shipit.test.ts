@@ -1745,7 +1745,7 @@ describe("shipit session notify-on-merge <child> (docs/196-session-notify-on-mer
   it("req 4: names the pull request that the watch does not report again", async () => {
     const out = await armWith({ armed: true, state: "armed", alreadyArmed: false, skipsPr: 12 });
     expect(out.stdout).toContain(
-      "notify-on-merge: armed for the next PR; PR #12 was already reported to this session\n",
+      "notify-on-merge: armed for the next PR; PR #12 ended before this and is not reported (again)\n",
     );
   });
 

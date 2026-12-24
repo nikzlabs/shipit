@@ -7,7 +7,7 @@ import type { SessionInfo } from "../shared/types.js";
  */
 
 export interface RunFinishedInputs {
-  run: Pick<SessionInfo, "runStoppedAt" | "awaitingAnswer" | "manualStepCount" | "lastTurnOutcome">;
+  run: Pick<SessionInfo, "runStoppedAt" | "awaitingAnswer" | "timerDueAt" | "manualStepCount" | "lastTurnOutcome">;
   /** Its row is still `starting`: the session exists, but its prompt has not gone out. */
   starting: boolean;
   prOpen: boolean;
@@ -20,6 +20,8 @@ export function isRunFinished({ run, starting, prOpen, statusCardOn }: RunFinish
   if (run.runStoppedAt) return true;
   if (starting) return false;
   if (run.awaitingAnswer) return false;
+  // docs/354-session-timers req 19 — the run set a timer to go on.
+  if (run.timerDueAt) return false;
   if (statusCardOn && (run.manualStepCount ?? 0) > 0) return false;
   if (prOpen) return false;
   return run.lastTurnOutcome !== "errored" && run.lastTurnOutcome !== "quota-refused";

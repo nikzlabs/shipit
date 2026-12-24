@@ -67,7 +67,7 @@ export async function settleAgentMerge(
   },
 ): Promise<SettlementOutcome> {
   const live = deps.claims.get(claim.sessionId);
-  if (live?.expectedSha !== claim.expectedSha) {
+  if (live?.armId !== claim.armId || live.expectedSha !== claim.expectedSha) {
     return { result: "deferred", reason: "the claim has already been resolved" };
   }
   // A pending request has not been attempted; reconciliation must not discard it.
@@ -117,7 +117,7 @@ export async function settleAgentMerge(
     // Recheck the row after the await; a replacement merge may now be in flight.
     const now = deps.claims.get(claim.sessionId);
     if (
-      now?.expectedSha !== claim.expectedSha || now.prNumber !== claim.prNumber
+      now?.armId !== claim.armId || now.expectedSha !== claim.expectedSha
       || now.state !== live.state || deps.claims.isMergeInFlight(claim.sessionId)
     ) {
       return { result: "deferred", reason: "the claim changed while GitHub was answering" };

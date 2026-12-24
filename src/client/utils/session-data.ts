@@ -1,7 +1,7 @@
 import type { ChatMessage } from "../components/MessageList.js";
 import type { GitCommit } from "../components/GitHistory.js";
 import type { FileTreeNode } from "../../server/shared/types.js";
-import type { SessionInfo, RepoInfo, TurnUsage, SessionUsage, RuntimeMode, CredentialRoute } from "../../server/shared/types.js";
+import type { ArmedItem, SessionInfo, RepoInfo, TurnUsage, SessionUsage, RuntimeMode, CredentialRoute } from "../../server/shared/types.js";
 import { turnContextTokens } from "../../server/shared/types.js";
 import { getContextWindowForModel } from "../../server/shared/model-windows.js";
 import type { ReviewerSlotView, RoleView } from "../../server/shared/types/agent-types.js";
@@ -49,6 +49,8 @@ interface HistoryResponse {
   agentRunning?: boolean;
 
   backgroundTasks?: string[];
+
+  armedItems?: ArmedItem[];
 
   turnUsage?: TurnUsage[];
   /** The last turn's window where the harness's route caps it below the model's. */
@@ -376,6 +378,7 @@ function seedCardStoresFromHistory(messages: HistoryResponse["messages"]): void 
 
 export async function loadSessionHistory(sessionId: string): Promise<void> {
   const seq = ++historyLoadSeq;
+  const armedRevision = useSessionStore.getState().armedItemsRevision;
 
   inFlightHistoryLoad?.controller.abort();
   const controller = new AbortController();
@@ -451,6 +454,9 @@ export async function loadSessionHistory(sessionId: string): Promise<void> {
   seedCardStoresFromHistory(data.messages);
 
   usePresentStore.getState().hydrate(data.presentations ?? []);
+
+  // A list that the socket brought meanwhile is the newer one.
+  if (session.armedItemsRevision === armedRevision) useSessionStore.setState({ armedItems: data.armedItems ?? [] });
 
   const backgroundTasks = data.backgroundTasks ?? [];
   session.setBackgroundTaskSessions((prev) => {

@@ -4,6 +4,7 @@ import { CaretDownIcon, CaretRightIcon, ChatCircleDotsIcon, RobotIcon } from "@p
 import { ICON_SIZE } from "../design-tokens.js";
 import { useSessionStore } from "../stores/session-store.js";
 import { deriveSubagentRuns, runClock, type SubagentRun } from "../utils/subagent-runs.js";
+import { ArmedLine } from "./ArmedLine.js";
 import { RunStatusIcon, SubagentRunDialog } from "./SubagentRunDialog.js";
 import { WithTooltip } from "./ui/tooltip.js";
 
@@ -11,13 +12,15 @@ import { WithTooltip } from "./ui/tooltip.js";
  * docs/339 — the session's sub-agents, above the input: one line per running
  * sub-agent (req 5), the finished ones folded into "Finished subagents · N"
  * (req 6), in a quiet box (req 10), and a click opening the full dialog
- * (req 9). Draws nothing until one has run.
+ * (req 9). Between the two, what the agent armed (docs/354-session-timers
+ * reqs 3 to 6). Draws nothing while there is neither.
  */
 export function SubagentLines() {
   const messages = useSessionStore((s) => s.messages);
   // "A turn is in flight" — `isLoading` is also true for background work alone.
   const turnRunning = useSessionStore((s) => !!s.sessionId && s.activeRunnerSessions.has(s.sessionId));
   const spawns = useSessionStore((s) => s.subAgentSpawns);
+  const armed = useSessionStore((s) => s.armedItems);
   const runs = useMemo(
     () => deriveSubagentRuns(messages, { turnRunning, spawns: Object.values(spawns) }),
     [messages, turnRunning, spawns],
@@ -27,9 +30,10 @@ export function SubagentLines() {
 
   const running = runs.filter((r) => r.status === "running");
   const finished = runs.filter((r) => r.status !== "running").reverse();
-  const now = useNow(running.some((r) => r.startedAt));
+  // A countdown shows minutes, so a slow tick is enough for it.
+  const now = useNow(running.some((r) => r.startedAt) ? 1000 : armed.some((item) => item.dueAt) ? 5000 : null);
 
-  if (runs.length === 0) return null;
+  if (runs.length === 0 && armed.length === 0) return null;
   const openRun = openKey ? runs.find((r) => r.key === openKey) : undefined;
 
   return (
@@ -40,6 +44,14 @@ export function SubagentLines() {
       {running.map((run) => (
         <RunLine key={run.key} run={run} clock={runClock(run, now)} onOpen={() => setOpenKey(run.key)} />
       ))}
+      {armed.length > 0 && (
+        // Seven lines and a half, so that the cut one shows there is more to scroll to.
+        <div data-testid="armed-list" className="flex max-h-[165px] flex-col overflow-y-auto">
+          {armed.map((item) => (
+            <ArmedLine key={`${item.kind}:${item.id}`} item={item} now={now} />
+          ))}
+        </div>
+      )}
       {finished.length > 0 && (
         <>
           <button
@@ -110,14 +122,14 @@ function RunLine({ run, clock, onOpen }: { run: SubagentRun; clock: string | nul
   );
 }
 
-function useNow(ticking: boolean): number {
+function useNow(tickMs: number | null): number {
   const [now, setNow] = useState(() => Date.now());
-  // eslint-disable-next-line no-restricted-syntax -- external timer sync: a one-second tick only while a running sub-agent shows a clock, cleared when none does.
+  // eslint-disable-next-line no-restricted-syntax -- external timer sync: a tick only while a line shows a clock or a countdown, cleared when none does.
   useEffect(() => {
-    if (!ticking) return;
+    if (tickMs === null) return;
     setNow(Date.now());
-    const interval = setInterval(() => setNow(Date.now()), 1000);
+    const interval = setInterval(() => setNow(Date.now()), tickMs);
     return () => clearInterval(interval);
-  }, [ticking]);
+  }, [tickMs]);
   return now;
 }

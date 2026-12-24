@@ -19,7 +19,7 @@ and nothing merged.
    chat. If the session is idle, ShipIt also starts a turn so the agent can act,
    as `shipit session notify-on-merge --self` starts a turn when a merge lands.
    Every path that ends a request without a merge does this, including the user
-   withdrawing the repository's merge permission. One exception, planned with
+   withdrawing the repository's merge permission. One exception, from
    docs/354-session-timers req 20: when the user disarms the request
    itself, the agent is told with its next turn, and no turn starts.
 3. When ShipIt itself rebases and force-pushes a branch that has a pending

@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { loadSessionHistory, __resetHistoryCache } from "./session-data.js";
+import { handleArmedItems } from "../hooks/message-handlers/armed.js";
 import { useUiStore } from "../stores/ui-store.js";
 import { useSessionStore } from "../stores/session-store.js";
 import { useGitStore } from "../stores/git-store.js";
@@ -234,6 +235,31 @@ describe("loadSessionHistory — modelInfo seeding", () => {
     expect(useSessionStore.getState().historyLoaded).toBe(false);
     expect(useGitStore.getState().commits).toEqual([]);
     expect(useFileStore.getState().tree).toEqual([]);
+  });
+
+  it("takes the armed list of the response, unless the socket brought a newer one meanwhile (docs/354-session-timers)", async () => {
+    const item = (id: string) => ({ id, kind: "timer" as const, title: id, armedAt: "2026-12-24T12:00:00.000Z" });
+    let answer!: (value: unknown) => void;
+    fetchSpy.mockImplementation((url: string) => (url.includes("/history")
+      ? Promise.resolve({ ok: true, json: () => new Promise((resolve) => { answer = resolve; }) })
+      : Promise.resolve({ ok: false, status: 404 })));
+    const response = { messages: [], commits: [], fileTree: [], agentRunning: false, armedItems: [item("from-history")] };
+    const ids = () => useSessionStore.getState().armedItems.map((i) => i.id);
+    useSessionStore.getState().setSessionId("s1");
+
+    let load = loadSessionHistory("s1");
+    await vi.waitFor(() => expect(answer).toBeTypeOf("function"));
+    answer(response);
+    await load;
+    expect(ids()).toEqual(["from-history"]);
+
+    answer = undefined!;
+    load = loadSessionHistory("s1");
+    await vi.waitFor(() => expect(answer).toBeTypeOf("function"));
+    handleArmedItems({} as never, { type: "armed_items", sessionId: "s1", items: [item("live")] });
+    answer(response);
+    await load;
+    expect(ids()).toEqual(["live"]);
   });
 
   /**

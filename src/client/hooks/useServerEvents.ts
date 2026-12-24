@@ -157,7 +157,10 @@ export function useServerEvents(): void {
   useEffect(() => {
     const apiHost = import.meta.env.VITE_API_HOST as string | undefined;
     const baseUrl = apiHost ? `${window.location.protocol}//${apiHost}` : "";
-    const es = new EventSource(`${baseUrl}/api/events`);
+    // The server keeps the zone: an agent that sets a timer for "9:00" cannot know the user's.
+    const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
+    const query = timeZone ? `?timeZone=${encodeURIComponent(timeZone)}` : "";
+    const es = new EventSource(`${baseUrl}/api/events${query}`);
     eventSourceRef.current = es;
 
     es.addEventListener("session_list", (e: MessageEvent) => {

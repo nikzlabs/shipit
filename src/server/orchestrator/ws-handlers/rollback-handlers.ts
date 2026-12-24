@@ -168,6 +168,9 @@ const withoutAgentMessageIds = (messages: PersistedMessage[]): PersistedMessage[
     return copy;
   });
 
+/** An armed timer stays with the session that set it, so its card would promise the fork a wake that never comes. */
+const isNotArmedTimer = ({ timerCard }: PersistedMessage): boolean => !timerCard || timerCard.ended !== undefined;
+
 function emitSnapshotAvailable(ctx: RewindCtx, snapshot: RewindSnapshotInfo): void {
   const message = {
     type: "rewind_snapshot_available" as const,
@@ -345,7 +348,7 @@ export async function handleRewindAtGap(ctx: RewindCtx, msg: WsRewindAtGap): Pro
         gitRemoteCredentialResolver(ctx.githubAuthManager),
         forkReportSinks({ sessionManager: ctx.sessionManager, sseBroadcast: ctx.sseBroadcast }),
       );
-      const truncatedMessages = withoutAgentMessageIds(allMessages.slice(0, gapPosition));
+      const truncatedMessages = withoutAgentMessageIds(allMessages.slice(0, gapPosition)).filter(isNotArmedTimer);
       ctx.chatHistoryManager.saveMessages(result.session.id, truncatedMessages);
       // A turn that runs in the parent is not one of the fork's, whose own first turn would delete its rows.
       ctx.chatHistoryManager.finalizeInProgress(result.session.id);

@@ -796,6 +796,16 @@ export interface RegisterMergeWatchResult {
   skipsPr?: number;
 }
 
+/** The last PR of the child that merged or closed, from the two places that keep one. */
+function lastEndedPr(sessionManager: SessionManager, child: SessionInfo): SessionMergeWatch["reportedPr"] {
+  const status = sessionManager.getPrStatus(child.id);
+  if (status?.prNumber && (status.prState === "merged" || status.prState === "closed")) {
+    return { prNumber: status.prNumber, outcome: status.prState };
+  }
+  const previous = child.previousMergedPr;
+  return previous ? { prNumber: previous.number, outcome: "merged" } : undefined;
+}
+
 // The child's own `--self` watch is stored apart (`selfMergeWatch`); this never writes it, and
 // reads it only for the log line.
 export function registerMergeWatch(
@@ -849,18 +859,23 @@ export function registerMergeWatch(
   // A terminal watch can be armed again. It hands over the PR that its parent already knows
   // (req 4) and the ones that it kept for this arm (req 2). A watch whose delivery failed told
   // nobody, so its own merge goes in front of them.
-  const reportedPr = own?.reportedPr;
-  let owed = own ? unreportedPrs(own) : [];
+  const disarmed = own?.state === "cancelled";
+  // docs/354-session-timers — the user said not to tell, so what ended before this arm counts as told.
+  const reportedPr = (disarmed ? lastEndedPr(sessionManager, child) : undefined) ?? own?.reportedPr;
+  let owed = own && !disarmed ? unreportedPrs(own) : [];
   if (own?.state === "delivery-failed" && own.mergedPr) {
     owed = addUnreportedPr(owed, { outcome: "merged", ...own.mergedPr }, "first");
   }
+  const registeredAt = new Date().toISOString();
   const watch = withUnreportedPrs(
     {
       parentSessionId,
       watchId: randomUUID(),
       state: "armed",
-      registeredAt: new Date().toISOString(),
+      registeredAt,
       ...(reportedPr ? { reportedPr } : {}),
+      // ShipIt can learn of such a PR after this arm.
+      ...(disarmed ? { ignoresPrsEndedBefore: registeredAt } : {}),
     },
     owed,
   );

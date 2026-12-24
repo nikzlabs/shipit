@@ -1,4 +1,4 @@
-import type { ChildMergedCard, SelfMergeWatchCard, SessionReportCard } from "../domain-types.js";
+import type { ArmedItem, ChildMergedCard, SelfMergeWatchCard, SessionReportCard, TimerCard } from "../domain-types.js";
 
 export interface WsSessionSpawned {
   type: "session_spawned";
@@ -53,4 +53,18 @@ export interface WsSelfMergeWatchCard {
   type: "self_merge_watch_card";
   sessionId: string;
   card: SelfMergeWatchCard;
+}
+
+/** Sent when a timer is set, and again when it ends. */
+export interface WsTimerCard {
+  type: "timer_card";
+  sessionId: string;
+  card: TimerCard;
+}
+
+/** docs/354-session-timers — the session's whole list, on every change of it. */
+export interface WsArmedItems {
+  type: "armed_items";
+  sessionId: string;
+  items: ArmedItem[];
 }

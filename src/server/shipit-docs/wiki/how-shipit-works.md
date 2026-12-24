@@ -133,6 +133,7 @@ in `/shipit-docs/`, or a live command to run rather than a page to read.
 | Quote a selection of the conversation into a reply | [chat.md](chat.md) |
 | Show a diagram, mockup or rendered document in the Present tab | [chat.md](chat.md), `/shipit-docs/present.md` |
 | Offer the user a checklist of optional follow-ups | [chat.md](chat.md), and the `propose_actions` tool |
+| Wake the session at a time or after a while, and see and disarm everything the agent armed | [chat.md](chat.md) — what the agent armed; `shipit timer` |
 | Link straight to a place in the running app or a presented artifact | `/shipit-docs/chat-links.md` |
 
 ### Seeing the app

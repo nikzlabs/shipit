@@ -1454,6 +1454,44 @@ const MIGRATIONS: Migration[] = [
       db.exec(`ALTER TABLE repos ADD COLUMN ${column} INTEGER NOT NULL DEFAULT 0`);
     }
   },
+  // docs/354-session-timers — timers, what the user disarmed and the agent was not told yet, the
+  // user's time zone, and an id for each armed merge request.
+  (db) => {
+    addSessionColumnIfMissing(db, "timer_due_at");
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS session_timers (
+        id         TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        due_at     TEXT NOT NULL,
+        note       TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        retry_at   TEXT,
+        told_count INTEGER NOT NULL DEFAULT 0,
+        told_at    TEXT,
+        read_at    TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_session_timers_session ON session_timers(session_id, due_at);
+      CREATE INDEX IF NOT EXISTS idx_session_timers_due ON session_timers(due_at) WHERE read_at IS NULL;
+      CREATE TABLE IF NOT EXISTS session_disarm_notices (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        what       TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_session_disarm_notices ON session_disarm_notices(session_id, id);
+      CREATE TABLE IF NOT EXISTS user_time_zone (
+        id        INTEGER PRIMARY KEY CHECK (id = 1),
+        time_zone TEXT NOT NULL
+      );
+    `);
+    const columnsOf = (table: string) =>
+      (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
+    if (!columnsOf("messages").includes("timer_card")) db.exec("ALTER TABLE messages ADD COLUMN timer_card TEXT");
+    if (!columnsOf("agent_merge_claims").includes("arm_id")) {
+      db.exec("ALTER TABLE agent_merge_claims ADD COLUMN arm_id TEXT NOT NULL DEFAULT ''");
+      db.exec("UPDATE agent_merge_claims SET arm_id = lower(hex(randomblob(16)))");
+    }
+  },
 ];
 
 /** Guard tests that rewind user_version and replay later migrations. */
@@ -1549,6 +1587,7 @@ export class DatabaseManager {
       this.db.prepare("DELETE FROM issue_tracker_checks").run();
       this.db.prepare("DELETE FROM agent_issue_comments").run();
       this.db.prepare("DELETE FROM agent_issue_changes").run();
+      this.db.prepare("DELETE FROM user_time_zone").run();
     })();
   }
 

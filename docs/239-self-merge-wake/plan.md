@@ -415,7 +415,8 @@ by the prompt's "unless the user has since redirected you".
 
 - **Arm:** a persisted, cancellable card via `emitChatCard` (the arm happens mid-turn, an
   agent tool call — the side-channel shape CLAUDE.md's persistence invariant covers).
-  Cancel carries `watchId` so a stale card cannot cancel the next PR's watch.
+  Cancel carries `watchId` so a stale card cannot cancel the next PR's watch. The button says
+  **Disarm** since docs/354-session-timers, and uses the one route that disarms everything armed.
 - **Closed-without-merge, anchor mismatch, delivery failure, a re-arm that replaces a
   watch still waiting on another PR:** append a plain persisted note.
 - **Merged:** no new card — the wake turn itself is the visible signal.
@@ -433,7 +434,7 @@ with it shows that state and offers no Cancel:
 | `wake-failed` | the wake is given up after its attempts | `failWatch` |
 | `closed` | the PR closes without a merge | `handleSelfPrClosed` |
 | `other-pr-merged` | a different PR merged (anchor mismatch) | `handleSelfMerge` |
-| `cancelled` | the user presses Cancel | `cancelSelfMergeWatch` |
+| `cancelled` | the user presses Disarm, on the card or in the box above the input | `cancelSelfMergeWatch` |
 | `replaced` | a new arm replaces a watch that still waited | `armSelfMergeWatch` |
 
 `merged` is written when the merge is observed and not when the wake settles: from that

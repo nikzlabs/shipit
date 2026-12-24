@@ -286,7 +286,9 @@ yours and have no control in the UI**: `gh pr ready` and `gh pr reopen <n>`.
 Never sit in a loop waiting for a merge; end the turn. Only when planned work
 must wait for the merge, run `shipit session notify-on-merge --self` first:
 ShipIt wakes the session with a new turn when the pull request lands, and the
-armed watch appears in the transcript as a card the user can cancel.
+armed watch appears as a card in the transcript and as a line above the message
+input. The user can disarm it on either, and can disarm a merge that you asked for
+with `--auto` on its own line there.
 
 A wait also holds back the merge it waits for. In a repo-bound session, ShipIt
 performs a merge you requested with `--auto` only while the session is idle: no
@@ -298,7 +300,8 @@ two minutes on a session that is not idle with no turn running, or ten minutes
 on a turn that still runs, the transcript gets one notice that names what holds
 it — that notice is the answer when the user asks why a pull request with green
 checks has not merged. A request that ends without a merge reaches you as well,
-through this session's inbox, and starts a turn if the session is idle. A rebase
+through this session's inbox, and starts a turn if the session is idle; one that the
+user disarmed is named in your next prompt instead. A rebase
 ShipIt makes itself — automatic conflict resolution, or the user's Sync — moves
 the request to the rebased commit instead of cancelling it. A sandbox session
 is different: there `--auto` hands the merge to GitHub, which does not wait for

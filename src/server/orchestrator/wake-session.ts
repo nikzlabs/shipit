@@ -99,13 +99,11 @@ export async function wakeSessionWithTurn(
     }
   }
 
-  const runner = await bootSessionRunner(deps, session);
-  if (opts.stillWanted && !opts.stillWanted()) {
-    const settlement = createTurnSettlement();
-    settlement.noteAdmission("refused");
-    settlement.settle(turnRefused("the wake is no longer wanted"));
-    return settlement;
-  }
+  // Asked before the boot too: a session that was archived meanwhile must get no container.
+  if (deps.restoreWorkspace) await deps.restoreWorkspace(session.id);
+  if (opts.stillWanted && !opts.stillWanted()) return unwantedWake();
+  const runner = await bootSessionRunner({ ...deps, restoreWorkspace: undefined }, session);
+  if (opts.stillWanted && !opts.stillWanted()) return unwantedWake();
 
   const prepared = wakeDispatch(session.id, opts);
   if (opts.releaseHold && !opts.startOrRefuse) return queueAheadAndRelease(runner, opts.releaseHold, prepared);
@@ -115,6 +113,28 @@ export async function wakeSessionWithTurn(
     whenBusy: opts.startOrRefuse ? "refuse" : "queue",
     ...(passesHold ? { passesQuestionHold: true } : {}),
   });
+}
+
+function unwantedWake(): TurnHandle {
+  const settlement = createTurnSettlement();
+  settlement.noteAdmission("refused");
+  settlement.settle(turnRefused("the wake is no longer wanted"));
+  return settlement;
+}
+
+/**
+ * The session's runner while it can still run something. One can outlive its container; the
+ * wake path replaces that one, so its state says nothing.
+ */
+export function liveRunnerOf(
+  deps: Pick<WakeSessionDeps, "runnerRegistry" | "containerManager">,
+  sessionId: string,
+): SessionRunnerInterface | undefined {
+  const runner = deps.runnerRegistry.get(sessionId);
+  if (!runner || runner.disposed) return undefined;
+  if (!deps.containerManager || runner.awaitingContainer) return runner;
+  const container = deps.containerManager.get(sessionId);
+  return container?.status === "running" || container?.status === "starting" ? runner : undefined;
 }
 
 /**

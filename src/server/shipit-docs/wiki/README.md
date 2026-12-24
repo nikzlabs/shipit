@@ -60,6 +60,7 @@ is. Nobody says "rewind" or "Tailscale" until after they have learned to.
 | "keep going until it works", "set it a target" | [chat.md](chat.md) — goals |
 | "show me a diagram", "where did that mockup go" | [chat.md](chat.md) — Present, and `/shipit-docs/present.md` |
 | "what were those tick boxes it gave me" | [chat.md](chat.md) — proposed actions |
+| "check again in an hour", "remind yourself at nine", "stop it from waking up", "what is it waiting for" | [chat.md](chat.md) — what the agent armed, and `/shipit-docs/timers.md` to set one |
 | "reply to just this bit" | [chat.md](chat.md) — quoting |
 | "can I run two of these at once", "work on something else meanwhile" | [sessions.md](sessions.md) |
 | "go back to before that change", "undo all this", "start again from there" | [sessions.md](sessions.md) — rewind and fork; [pull-requests.md](pull-requests.md) for what it does to the branch on GitHub |

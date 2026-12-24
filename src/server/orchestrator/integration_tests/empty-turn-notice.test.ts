@@ -221,6 +221,20 @@ describe("a turn that ends with no reply and no tool call (planning#222)", () =>
     runner.dispose({ force: true });
   });
 
+  it("does not acknowledge them when the CLI read the prompt and never asked the model (docs/354-session-timers req 20)", async () => {
+    const delivered = vi.fn();
+    const { runner, agents, ends } = setup({ inboxDelivered: delivered });
+    runner.dispatch(testDispatch({ text: "do work" }));
+    const agent = await nextAgent(agents, 1);
+    echo(agent);
+    result(agent, { numTurns: 0 });
+    await waitFor(() => !runner.running && ends.length > 0, "turn end");
+
+    expect(ends).toEqual([{ outcome: "ok", emptyReason: "no-model-call" }]);
+    expect(delivered).not.toHaveBeenCalled();
+    runner.dispose({ force: true });
+  });
+
   it("records a stopped turn without a notice", async () => {
     const { runner, agents, ends, notices } = setup();
     runner.dispatch(testDispatch({ text: "do work" }));

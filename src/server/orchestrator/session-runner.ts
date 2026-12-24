@@ -13,6 +13,7 @@ import type { CardOutcomeNotice } from "./services/card-outcome-notice.js";
 import type { RepoSessionOutcomeNotice } from "./services/repo-session-outcome-notice.js";
 import type { SessionMessageOutcomeNotice } from "./services/session-message-outcome-notice.js";
 import type { InboxNotice } from "./services/session-inbox-notice.js";
+import type { DisarmNotice } from "./disarm-notice.js";
 import type { RoleStandingInstructions } from "./services/session-role.js";
 import type { RequestedRestartTurn } from "./services/agent-restart-request.js";
 import type { StandDownCause } from "./services/quota-continuation.js";
@@ -560,6 +561,8 @@ export interface SystemTurnDeps {
   sessionMessageOutcomeNotice?: (sessionId: string) => SessionMessageOutcomeNotice | null;
   /** At-least-once, like `cardOutcomeNotices` (docs/328-session-message-inbox). */
   inboxNotice?: (sessionId: string) => InboxNotice | null;
+  /** At-least-once, like `cardOutcomeNotices` (docs/354-session-timers req 20). */
+  disarmNotice?: (sessionId: string) => DisarmNotice | null;
   /**
    * Consumes the role's first-turn instructions; subsequent calls return an empty string.
    * The returned `repark` hands the take back when the turn never reaches an agent.

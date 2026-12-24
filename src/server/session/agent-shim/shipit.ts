@@ -60,6 +60,7 @@ import {
   handleSettingsPropose,
 } from "./shipit-settings.js";
 import { handleScheduleList, handleScheduleNotes, handleSchedulePropose } from "./shipit-schedule.js";
+import { TIMER_HANDLERS, TIMER_USAGE } from "./shipit-timer.js";
 import { settingsDeps, type SettingsDeps } from "./settings-out.js";
 import { renderLine } from "../../shared/settings-catalogue/rendered.js";
 import {
@@ -140,6 +141,17 @@ Supported subcommands:
                           every unread message and marks them read. '--all' lists
                           every message ever sent here and marks nothing.
   shipit session help
+
+Timers (docs/354-session-timers):
+  shipit timer set       --in 45m | --at "YYYY-MM-DD HH:MM" [--time-zone ZONE]
+                          --note-file FILE|- [--json]
+                          Wake THIS session at a time or after a while, also when
+                          its container was stopped. The note comes back to you
+                          through 'shipit timer read'. It fires once.
+  shipit timer read      [--all] [--json]
+  shipit timer list      [--json]
+  shipit timer cancel    <id> [--json]
+                          'shipit timer --help' has more.
 
 Context (docs/324-agent-requested-compaction):
   shipit compact [INSTRUCTIONS] [--note "TEXT"] [--user-asked] [--json]
@@ -849,6 +861,11 @@ export async function runShim(
     return;
   }
 
+  if (command === "timer" || command === "timers") {
+    await dispatchTimer(args.slice(1), deps, io);
+    return;
+  }
+
   if (command === "service" || command === "services") {
     await dispatchService(args.slice(1), deps, io);
     return;
@@ -901,6 +918,19 @@ export async function runShim(
   }
 
   await handler(args.slice(2), deps);
+}
+
+async function dispatchTimer(args: string[], deps: RunDeps, io: ShimIO): Promise<void> {
+  const sub = args[0];
+  if (!sub || sub === "help" || requestsHelp(args)) {
+    success(io, TIMER_USAGE);
+    return;
+  }
+  const handler = handlerFor(TIMER_HANDLERS, sub);
+  if (!handler) {
+    fail(io, `Unsupported shipit timer subcommand: ${sub}\n${REJECTED_HELP}`);
+  }
+  await handler(args.slice(1), deps);
 }
 
 async function dispatchBranch(args: string[], deps: RunDeps, io: ShimIO): Promise<void> {

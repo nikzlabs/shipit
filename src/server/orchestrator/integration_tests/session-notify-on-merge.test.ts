@@ -556,10 +556,9 @@ describe("Integration: notify-on-merge watch (docs/196)", () => {
 
       const cancel = await app.inject({
         method: "POST",
-        url: `/api/sessions/${sessionId}/notify-on-merge-self/cancel`,
-        payload: { watchId: second },
+        url: `/api/sessions/${sessionId}/armed/self-merge/${second}/disarm`,
       });
-      expect(cancel.json()).toEqual({ cancelled: true });
+      expect(cancel.json()).toEqual({ disarmed: true });
       expect((await armCards(sessionId)).map((c) => c.ended)).toEqual(["replaced", "cancelled"]);
 
       await armSelfOn(sessionId, 9);

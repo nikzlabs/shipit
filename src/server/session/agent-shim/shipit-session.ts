@@ -1015,7 +1015,7 @@ export async function handleSessionNotifyOnMerge(args: string[], deps: RunDeps):
     // Only a watch that an older ShipIt left with a wake turn in delivery answers this.
     state = `${state} for the next PR; the notice about ${skipsPr ?? "the previous PR"} is still in delivery`;
   } else if (skipsPr) {
-    state = `${state} for the next PR; ${skipsPr} was already reported to this session`;
+    state = `${state} for the next PR; ${skipsPr} ended before this and is not reported (again)`;
   }
   success(
     deps.io,

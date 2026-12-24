@@ -167,6 +167,8 @@ export interface PrStatusSummary {
   prCreatedAt?: string;
   prAuthor?: PrAuthor;
   prState: "open" | "merged" | "closed";
+  /** When it merged or closed on GitHub. */
+  prEndedAt?: string;
   isDraft?: boolean;
   baseBranch: string;
   headBranch: string;

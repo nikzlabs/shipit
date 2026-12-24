@@ -35,6 +35,9 @@ function claimOne(over: { prNumber?: number; expectedSha?: string } = {}) {
   });
 }
 
+/** What a caller that awaits keeps of the request. */
+const held = (over: { expectedSha?: string; armId?: string } = {}) => ({ ...claims.get(SESSION)!, ...over });
+
 describe("AgentMergeClaimStore", () => {
   it("records a claim in the `merging` state", () => {
     claimOne();
@@ -210,21 +213,35 @@ describe("AgentMergeClaimStore — merge requests", () => {
   it("answers `getAttempt` with nothing while the request is only a request", () => {
     armOne();
     expect(claims.getAttempt(SESSION)).toBeNull();
-    claims.beginMerging({
-      sessionId: SESSION, repoId: REPO, prNumber: 7, expectedSha: "sha-head", method: "squash",
-    });
+    claims.beginMerging(held());
     expect(claims.getAttempt(SESSION)).toMatchObject({ state: "merging" });
   });
 
   it("promotes to `merging` from `pending` only", () => {
     armOne();
-    const id = { sessionId: SESSION, repoId: REPO, prNumber: 7, method: "squash" as const };
-    expect(claims.beginMerging({ ...id, expectedSha: "other-sha" })).toBe(false);
-    expect(claims.beginMerging({ ...id, prNumber: 9, expectedSha: "sha-head" })).toBe(false);
-    expect(claims.beginMerging({ ...id, method: "merge", expectedSha: "sha-head" })).toBe(false);
-    expect(claims.beginMerging({ ...id, expectedSha: "sha-head" })).toBe(true);
+    expect(claims.beginMerging(held({ expectedSha: "other-sha" }))).toBe(false);
+    expect(claims.beginMerging(held({ armId: "other" }))).toBe(false);
+    expect(claims.beginMerging(held())).toBe(true);
     expect(claims.get(SESSION)?.state).toBe("merging");
-    expect(claims.beginMerging({ ...id, expectedSha: "sha-head" })).toBe(false);
+    expect(claims.beginMerging(held())).toBe(false);
+  });
+
+  it("does not let an old observation begin, return or end an equal request that took its place", () => {
+    armOne();
+    const old = held();
+    claims.releasePending(old);
+    armOne();
+    expect(claims.beginMerging(old)).toBe(false);
+    expect(claims.releasePending(old)).toBe(false);
+    claims.beginMerging(held());
+    expect(claims.returnToPending(old)).toBe(false);
+    expect(claims.get(SESSION)?.state).toBe("merging");
+  });
+
+  it("gives an id to a request that older code stored without one", () => {
+    armOne();
+    dbManager.db.prepare("UPDATE agent_merge_claims SET arm_id = ''").run();
+    expect(new AgentMergeClaimStore(dbManager).get(SESSION)?.armId).toMatch(/^[0-9a-f]{32}$/);
   });
 
   it("will not settle a request, which has not been attempted", () => {
@@ -256,9 +273,7 @@ describe("AgentMergeClaimStore — merge requests", () => {
   it("writes the cancellation notice in the same transaction as the delete", () => {
     armOne();
     const chatHistory = new ChatHistoryManager(dbManager);
-    expect(() => claims.releasePending({
-      sessionId: SESSION, repoId: REPO, prNumber: 7, expectedSha: "sha-head", method: "squash",
-    }, () => {
+    expect(() => claims.releasePending(held(), () => {
       chatHistory.append(SESSION, {
         id: "m1", role: "system", text: "cancelled", timestamp: new Date().toISOString(),
       } as never);
@@ -292,48 +307,43 @@ describe("AgentMergeClaimStore — merge requests", () => {
   });
 
   it("returns a request's refused attempt to `pending`, and nothing else", () => {
-    const id = { sessionId: SESSION, repoId: REPO, prNumber: 7, method: "squash" as const };
     armOne();
-    expect(claims.returnToPending({ ...id, expectedSha: "sha-head" })).toBe(false);
-    claims.beginMerging({ ...id, expectedSha: "sha-head" });
-    expect(claims.returnToPending({ ...id, expectedSha: "other-sha" })).toBe(false);
-    expect(claims.returnToPending({ ...id, prNumber: 9, expectedSha: "sha-head" })).toBe(false);
-    expect(claims.returnToPending({ ...id, expectedSha: "sha-head" })).toBe(true);
+    expect(claims.returnToPending(held())).toBe(false);
+    claims.beginMerging(held());
+    expect(claims.returnToPending(held({ expectedSha: "other-sha" }))).toBe(false);
+    expect(claims.returnToPending(held({ armId: "other" }))).toBe(false);
+    expect(claims.returnToPending(held())).toBe(true);
     expect(claims.get(SESSION)).toMatchObject({ state: "pending", origin: "auto" });
     expect(claims.list()).toEqual([]);
 
-    claims.beginMerging({ ...id, expectedSha: "sha-head" });
+    claims.beginMerging(held());
     claims.markSettling(SESSION, "sha-head");
-    expect(claims.returnToPending({ ...id, expectedSha: "sha-head" })).toBe(false);
+    expect(claims.returnToPending(held())).toBe(false);
     expect(claims.get(SESSION)?.state).toBe("settling");
   });
 
   it("never turns a direct merge into a request", () => {
     claimOne();
-    expect(claims.returnToPending({
-      sessionId: SESSION, repoId: REPO, prNumber: 7, expectedSha: "sha-head", method: "merge",
-    })).toBe(false);
+    expect(claims.returnToPending(held())).toBe(false);
     expect(claims.get(SESSION)).toMatchObject({ state: "merging", origin: "direct" });
   });
 
   it("does not revive an attempt the permission was withdrawn from while it was in flight", () => {
-    const id = { sessionId: SESSION, repoId: REPO, prNumber: 7, method: "squash" as const, expectedSha: "sha-head" };
     armOne();
-    claims.beginMerging(id);
+    claims.beginMerging(held());
     claims.markMergeInFlight(SESSION);
     claims.cancelPendingForRepo(REPO);
-    expect(claims.returnToPending(id)).toBe(false);
+    expect(claims.returnToPending(held())).toBe(false);
     expect(claims.get(SESSION)?.state).toBe("merging");
   });
 
   it("ends a request without touching an attempt", () => {
     armOne();
-    const id = { sessionId: SESSION, repoId: REPO, prNumber: 7, method: "squash" as const };
-    expect(claims.releasePending({ ...id, expectedSha: "other-sha" })).toBe(false);
-    expect(claims.releasePending({ ...id, prNumber: 9, expectedSha: "sha-head" })).toBe(false);
-    expect(claims.releasePending({ ...id, expectedSha: "sha-head" })).toBe(true);
+    expect(claims.releasePending(held({ expectedSha: "other-sha" }))).toBe(false);
+    expect(claims.releasePending(held({ armId: "other" }))).toBe(false);
+    expect(claims.releasePending(held())).toBe(true);
     claimOne();
-    expect(claims.releasePending({ ...id, expectedSha: "sha-head", method: "merge" })).toBe(false);
+    expect(claims.releasePending(held())).toBe(false);
     expect(claims.get(SESSION)).not.toBeNull();
   });
 });

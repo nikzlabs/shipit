@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import type { DatabaseManager } from "../shared/database.js";
 import type { SubagentEvent, ToolResultEntry } from "./session-runner.js";
-import type { IssueWriteCard, IssueRefCard, IssueRuleProposalCard, CompactionCard, ChildMergedCard, SelfMergeWatchCard, SessionReportCard, SubAgentConsultCard, AiReviewCard, ActionChecklistCard, RepoSessionProposalCard, SessionMessageProposalCard, PresentInlineCard, BranchAutoResetCard, BranchSyncedCard, SessionRenamedCard, SessionSettingsChangeCard, SettingsProposalCard, ScheduleProposalCard, ScheduleNotesAccessCard, NonTurnFailureCard, SshHostKeyCard, SessionMessageOrigin, PermissionUnanswered } from "../shared/types.js";
+import type { IssueWriteCard, IssueRefCard, IssueRuleProposalCard, CompactionCard, ChildMergedCard, SelfMergeWatchCard, TimerCard, SessionReportCard, SubAgentConsultCard, AiReviewCard, ActionChecklistCard, RepoSessionProposalCard, SessionMessageProposalCard, PresentInlineCard, BranchAutoResetCard, BranchSyncedCard, SessionRenamedCard, SessionSettingsChangeCard, SettingsProposalCard, ScheduleProposalCard, ScheduleNotesAccessCard, NonTurnFailureCard, SshHostKeyCard, SessionMessageOrigin, PermissionUnanswered } from "../shared/types.js";
 import type { ReleaseStatusSummary } from "../shared/types/release-types.js";
 import type { AgentInterfaceProvenance } from "../shared/agent-interface-sdk/protocol.js";
 import { retireBackgroundSubagentResult } from "./subagent-completion.js";
@@ -151,6 +151,8 @@ export interface PersistedMessage {
   scheduleNotesAccess?: ScheduleNotesAccessCard;
   childMerged?: ChildMergedCard;
   selfMergeWatch?: SelfMergeWatchCard;
+  /** docs/354-session-timers — one timer that the agent set. */
+  timerCard?: TimerCard;
   sessionReport?: SessionReportCard;
   releaseCard?: ReleaseStatusSummary;
   spawnedSession?: {
@@ -232,6 +234,7 @@ interface MessageRow {
   schedule_notes_access: string | null;
   child_merged: string | null;
   self_merge_watch: string | null;
+  timer_card: string | null;
   session_report: string | null;
   release_card: string | null;
   spawned_session: string | null;
@@ -250,8 +253,8 @@ interface MessageRow {
 }
 
 const INSERT_SQL = `
-  INSERT INTO messages (session_id, role, content, tool_use, images, files, is_error, commit_hash, parent_commit_hash, in_progress, tool_results, upload_paths, client_request_id, agent_message_id, turn_usage, subagent_events, rolled_back, notice, notice_level, fork_child, code_rollback_hash, voice_note, bug_report, permission_prompt, egress_prompt, issue_write, issue_ref, compaction, sub_agent_consult, non_turn_failure, action_checklist, repo_session_proposal, session_message_proposal, present_inline, branch_auto_reset, branch_synced, session_renamed, session_settings_change, ssh_host_key, settings_proposal, schedule_proposal, issue_rule_proposal, schedule_notes_access, child_merged, self_merge_watch, session_report, release_card, spawned_session, spawn_failed, agent_review, ai_review, user_review, notice_id, agent_interface, message_origin, while_answer_waits)
-  VALUES (@session_id, @role, @content, @tool_use, @images, @files, @is_error, @commit_hash, @parent_commit_hash, @in_progress, @tool_results, @upload_paths, @client_request_id, @agent_message_id, @turn_usage, @subagent_events, @rolled_back, @notice, @notice_level, @fork_child, @code_rollback_hash, @voice_note, @bug_report, @permission_prompt, @egress_prompt, @issue_write, @issue_ref, @compaction, @sub_agent_consult, @non_turn_failure, @action_checklist, @repo_session_proposal, @session_message_proposal, @present_inline, @branch_auto_reset, @branch_synced, @session_renamed, @session_settings_change, @ssh_host_key, @settings_proposal, @schedule_proposal, @issue_rule_proposal, @schedule_notes_access, @child_merged, @self_merge_watch, @session_report, @release_card, @spawned_session, @spawn_failed, @agent_review, @ai_review, @user_review, @notice_id, @agent_interface, @message_origin, @while_answer_waits)
+  INSERT INTO messages (session_id, role, content, tool_use, images, files, is_error, commit_hash, parent_commit_hash, in_progress, tool_results, upload_paths, client_request_id, agent_message_id, turn_usage, subagent_events, rolled_back, notice, notice_level, fork_child, code_rollback_hash, voice_note, bug_report, permission_prompt, egress_prompt, issue_write, issue_ref, compaction, sub_agent_consult, non_turn_failure, action_checklist, repo_session_proposal, session_message_proposal, present_inline, branch_auto_reset, branch_synced, session_renamed, session_settings_change, ssh_host_key, settings_proposal, schedule_proposal, issue_rule_proposal, schedule_notes_access, child_merged, self_merge_watch, timer_card, session_report, release_card, spawned_session, spawn_failed, agent_review, ai_review, user_review, notice_id, agent_interface, message_origin, while_answer_waits)
+  VALUES (@session_id, @role, @content, @tool_use, @images, @files, @is_error, @commit_hash, @parent_commit_hash, @in_progress, @tool_results, @upload_paths, @client_request_id, @agent_message_id, @turn_usage, @subagent_events, @rolled_back, @notice, @notice_level, @fork_child, @code_rollback_hash, @voice_note, @bug_report, @permission_prompt, @egress_prompt, @issue_write, @issue_ref, @compaction, @sub_agent_consult, @non_turn_failure, @action_checklist, @repo_session_proposal, @session_message_proposal, @present_inline, @branch_auto_reset, @branch_synced, @session_renamed, @session_settings_change, @ssh_host_key, @settings_proposal, @schedule_proposal, @issue_rule_proposal, @schedule_notes_access, @child_merged, @self_merge_watch, @timer_card, @session_report, @release_card, @spawned_session, @spawn_failed, @agent_review, @ai_review, @user_review, @notice_id, @agent_interface, @message_origin, @while_answer_waits)
 `;
 
 const UPDATE_SQL = `
@@ -261,7 +264,7 @@ const UPDATE_SQL = `
     client_request_id=@client_request_id, agent_message_id=@agent_message_id,
     turn_usage=@turn_usage, subagent_events=@subagent_events, rolled_back=@rolled_back,
     notice=@notice, notice_level=@notice_level, fork_child=@fork_child, code_rollback_hash=@code_rollback_hash,
-    voice_note=@voice_note, bug_report=@bug_report, permission_prompt=@permission_prompt, egress_prompt=@egress_prompt, issue_write=@issue_write, issue_ref=@issue_ref, compaction=@compaction, sub_agent_consult=@sub_agent_consult, non_turn_failure=@non_turn_failure, action_checklist=@action_checklist, repo_session_proposal=@repo_session_proposal, session_message_proposal=@session_message_proposal, present_inline=@present_inline, branch_auto_reset=@branch_auto_reset, branch_synced=@branch_synced, session_renamed=@session_renamed, session_settings_change=@session_settings_change, ssh_host_key=@ssh_host_key, settings_proposal=@settings_proposal, schedule_proposal=@schedule_proposal, issue_rule_proposal=@issue_rule_proposal, schedule_notes_access=@schedule_notes_access, child_merged=@child_merged, self_merge_watch=@self_merge_watch, session_report=@session_report, release_card=@release_card,
+    voice_note=@voice_note, bug_report=@bug_report, permission_prompt=@permission_prompt, egress_prompt=@egress_prompt, issue_write=@issue_write, issue_ref=@issue_ref, compaction=@compaction, sub_agent_consult=@sub_agent_consult, non_turn_failure=@non_turn_failure, action_checklist=@action_checklist, repo_session_proposal=@repo_session_proposal, session_message_proposal=@session_message_proposal, present_inline=@present_inline, branch_auto_reset=@branch_auto_reset, branch_synced=@branch_synced, session_renamed=@session_renamed, session_settings_change=@session_settings_change, ssh_host_key=@ssh_host_key, settings_proposal=@settings_proposal, schedule_proposal=@schedule_proposal, issue_rule_proposal=@issue_rule_proposal, schedule_notes_access=@schedule_notes_access, child_merged=@child_merged, self_merge_watch=@self_merge_watch, timer_card=@timer_card, session_report=@session_report, release_card=@release_card,
     spawned_session=@spawned_session, spawn_failed=@spawn_failed, agent_review=@agent_review, ai_review=@ai_review, user_review=@user_review, notice_id=@notice_id, agent_interface=@agent_interface, message_origin=@message_origin, while_answer_waits=@while_answer_waits
   WHERE id = @id
 `;
@@ -297,6 +300,7 @@ export class ChatHistoryManager {
   private stmtLoadRepoSessionProposalRows;
   private stmtLoadSessionMessageProposalRows;
   private stmtLoadSelfMergeWatchRows;
+  private stmtLoadTimerRows;
   private stmtLoadPermissionRows;
   private stmtLoadById;
   private stmtLoadSubAgentCards;
@@ -342,6 +346,9 @@ export class ChatHistoryManager {
     );
     this.stmtLoadSelfMergeWatchRows = this.db.prepare(
       "SELECT * FROM messages WHERE session_id = ? AND self_merge_watch IS NOT NULL ORDER BY id",
+    );
+    this.stmtLoadTimerRows = this.db.prepare(
+      "SELECT * FROM messages WHERE session_id = ? AND timer_card IS NOT NULL ORDER BY id",
     );
     this.stmtLoadPermissionRows = this.db.prepare(
       "SELECT id, permission_prompt FROM messages WHERE session_id = ? AND permission_prompt IS NOT NULL ORDER BY id",
@@ -440,6 +447,7 @@ export class ChatHistoryManager {
       branch_synced: msg.branchSynced ? JSON.stringify(msg.branchSynced) : null,
       child_merged: msg.childMerged ? JSON.stringify(msg.childMerged) : null,
       self_merge_watch: msg.selfMergeWatch ? JSON.stringify(msg.selfMergeWatch) : null,
+      timer_card: msg.timerCard ? JSON.stringify(msg.timerCard) : null,
       session_report: msg.sessionReport ? JSON.stringify(msg.sessionReport) : null,
       release_card: msg.releaseCard ? JSON.stringify(msg.releaseCard) : null,
       spawned_session: msg.spawnedSession ? JSON.stringify(msg.spawnedSession) : null,
@@ -502,6 +510,7 @@ export class ChatHistoryManager {
     if (row.branch_synced) msg.branchSynced = JSON.parse(row.branch_synced) as BranchSyncedCard;
     if (row.child_merged) msg.childMerged = JSON.parse(row.child_merged) as ChildMergedCard;
     if (row.self_merge_watch) msg.selfMergeWatch = JSON.parse(row.self_merge_watch) as SelfMergeWatchCard;
+    if (row.timer_card) msg.timerCard = JSON.parse(row.timer_card) as TimerCard;
     if (row.session_report) msg.sessionReport = JSON.parse(row.session_report) as SessionReportCard;
     if (row.release_card) msg.releaseCard = JSON.parse(row.release_card) as ReleaseStatusSummary;
     if (row.spawned_session) msg.spawnedSession = JSON.parse(row.spawned_session) as PersistedMessage["spawnedSession"];
@@ -1042,6 +1051,30 @@ export class ChatHistoryManager {
         if (card.watchId !== watchId) continue;
         const msg = this.fromRow(row);
         msg.selfMergeWatch = { ...card, ...patch };
+        this.stmtUpdate.run({ ...this.toRow(sessionId, msg), id: row.id });
+        return true;
+      }
+      return false;
+    })();
+  }
+
+  findTimerCard(sessionId: string, timerId: string): TimerCard | null {
+    const rows = this.stmtLoadTimerRows.all(sessionId) as MessageRow[];
+    for (const row of rows) {
+      const card = JSON.parse(row.timer_card!) as TimerCard;
+      if (card.timerId === timerId) return card;
+    }
+    return null;
+  }
+
+  updateTimerCard(sessionId: string, timerId: string, patch: Partial<TimerCard>): boolean {
+    return this.db.transaction(() => {
+      const rows = this.stmtLoadTimerRows.all(sessionId) as MessageRow[];
+      for (const row of rows) {
+        const card = JSON.parse(row.timer_card!) as TimerCard;
+        if (card.timerId !== timerId) continue;
+        const msg = this.fromRow(row);
+        msg.timerCard = { ...card, ...patch };
         this.stmtUpdate.run({ ...this.toRow(sessionId, msg), id: row.id });
         return true;
       }

@@ -31,6 +31,7 @@ import {
 } from "./api-origin-guard.js";
 import { frameGuardHeaders, framePolicyFromEnv } from "../shared/frame-policy.js";
 import { projectTurnSnapshotForWire } from "./transcript-projection.js";
+import { normalizeTimeZone } from "../shared/schedule-timing.js";
 import type { ActivateSessionOptions, ConnectionCtx, RunnerCtx, AppCtx } from "./ws-handlers/types.js";
 import * as terminalHandlers from "./ws-handlers/terminal-handlers.js";
 import * as miscHandlers from "./ws-handlers/misc-handlers.js";
@@ -79,7 +80,8 @@ export function registerSseEndpoint(app: FastifyInstance, rt: OrchestratorRuntim
   } = rt;
   const originPolicy = readOriginPolicyFromEnv();
 
-  app.get("/api/events", (request, reply) => {
+  app.get<{ Querystring: { timeZone?: string } }>("/api/events", (request, reply) => {
+    rememberTimeZone(rt, request.query.timeZone);
     const headers: Record<string, string> = {
       "Content-Type": "text/event-stream",
       "Cache-Control": "no-cache",
@@ -193,6 +195,17 @@ export function registerSseEndpoint(app: FastifyInstance, rt: OrchestratorRuntim
   });
 }
 
+/** docs/354-session-timers — "wake me at 9" is in the user's zone, which only their browser knows. */
+function rememberTimeZone(rt: OrchestratorRuntime, named: string | undefined): void {
+  const timeZone = typeof named === "string" ? normalizeTimeZone(named) : null;
+  if (!timeZone) return;
+  try {
+    rt.sessionTimers.timers.setUserTimeZone(timeZone);
+  } catch (err) {
+    console.error("[timers] could not store the user's time zone:", err);
+  }
+}
+
 /** The composer's saved choices, seeded on the session WebSocket's URL. */
 export interface SessionSeedQuery {
   agent?: string;
@@ -243,6 +256,7 @@ export async function registerRoutes(
   const {
     agentMergeClaims, agentMergeExecutor, claimSessionService, scheduleStore, scheduleRunner, scheduleProposals,
     scheduleNotes, scheduleNotesRequests, sessionInbox, sessionInboxStore, issueTriggers,
+    sessionTimers, armedItems,
   } = rt;
   const wsOriginPolicy = readOriginPolicyFromEnv();
 
@@ -323,6 +337,8 @@ export async function registerRoutes(
     releaseStatusPoller,
     mergeWatchManager,
     sessionInbox,
+    sessionTimers,
+    armedItems,
     databaseManager,
     settingsProposals,
     secretStore,
@@ -820,8 +836,10 @@ export async function registerRoutes(
           if (buffered.type === "terminal_output") continue;
           if (buffered.type === "terminal_exit") continue;
           if (buffered.type === "terminal_reconnecting") continue;
-          // HTTP history carries current tasks; buffered tasks can be stale.
+          // HTTP history carries the current tasks; buffered ones can be stale.
           if (buffered.type === "background_tasks") continue;
+          // Sent below.
+          if (buffered.type === "armed_items") continue;
           // The returned messages are state: the snapshot below names those that still wait.
           if (buffered.type === "queue_updated" && buffered.returned) {
             const { returned: _taken, ...rest } = buffered;
@@ -836,6 +854,8 @@ export async function registerRoutes(
         if (replayedRebaseStart && !runner.running && !runner.sessionHold) {
           send({ type: "rebase_aborted", sessionId: runner.sessionId });
         }
+        // A change between the page's history load and this attach reached no viewer.
+        send({ type: "armed_items", sessionId: runner.sessionId, items: armedItems.list(runner.sessionId) });
         // An empty queue snapshot clears messages drained while disconnected. The messages
         // that a Stop returned wait on the runner until an input box has them (docs/330).
         const returned = returnedMessages(runner);
@@ -1088,6 +1108,7 @@ export async function registerRoutes(
         repoStore, warmSessionForRepo, generateText,
         egressAllowlistStore,
         settingsProposals, scheduleProposals, scheduleNotesRequests, sessionInboxStore, issueTriggers,
+        disarmNotices: sessionTimers.disarmNotices,
         secretStore, serviceManagers, agentMergeClaims,
         ...(scheduleRunner ? { scheduledRuns: scheduleRunner } : {}),
         ...(containerManager ? { containerManager } : {}),

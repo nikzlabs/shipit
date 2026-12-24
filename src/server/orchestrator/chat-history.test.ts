@@ -242,6 +242,14 @@ const EVERY_OPTIONAL_FIELD_MESSAGE: PersistedMessage = {
     branch: "shipit/abc",
     createdAt: "2026-06-05T00:00:00.000Z",
   },
+  timerCard: {
+    timerId: "1a2b3c4d",
+    note: "Check the staging deploy.",
+    dueAt: "2026-06-05T09:00:00.000Z",
+    createdAt: "2026-06-05T00:00:00.000Z",
+    ended: "fired",
+    endedAt: "2026-06-05T09:00:12.000Z",
+  },
   sessionReport: {
     cardId: "session-report-1-0",
     fromSessionId: "child-1",

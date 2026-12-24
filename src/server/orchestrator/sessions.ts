@@ -94,6 +94,7 @@ interface SessionRow {
   agent_goal: string | null;
   session_status: string | null;
   awaiting_answer: number;
+  timer_due_at: string | null;
   schedule_id: string | null;
   schedule_run_id: string | null;
   issue_rule_id: string | null;
@@ -323,6 +324,20 @@ export class SessionManager {
     this.archiveListener = listener;
   }
 
+  private archiveWrites: (sessionId: string) => void = () => {};
+
+  /** Database writes that an archive must not do without: they join its transaction, and stop it if they fail. */
+  setArchiveWrites(writes: (sessionId: string) => void): void {
+    this.archiveWrites = writes;
+  }
+
+  private armedListener: (sessionId: string) => void = () => {};
+
+  /** docs/354-session-timers — a merge watch that `sessionId` lists changed, also one on its child. */
+  setArmedListener(listener: (sessionId: string) => void): void {
+    this.armedListener = listener;
+  }
+
   setAgentWorkingTest(test: (sessionId: string) => boolean): void {
     this.agentWorkingTest = test;
   }
@@ -502,6 +517,7 @@ export class SessionManager {
       info.prRepoId = row.pr_repo_id;
     }
     if (row.awaiting_answer) info.awaitingAnswer = true;
+    if (row.timer_due_at) info.timerDueAt = row.timer_due_at;
     if (row.schedule_id) {
       info.scheduleId = row.schedule_id;
       const steps = row.session_status ? parseSessionStatus(row.session_status)?.needsYou?.length ?? 0 : 0;
@@ -901,7 +917,10 @@ export class SessionManager {
       .prepare("UPDATE sessions SET title = ?, title_source = ? WHERE id = ?")
       .run(title, source ?? null, id);
     if (result.changes === 0) return null;
-    return this.get(id) ?? null;
+    const renamed = this.get(id) ?? null;
+    // The parent's armed list names this session.
+    if (renamed?.mergeWatch) this.armedListener(renamed.mergeWatch.parentSessionId);
+    return renamed;
   }
 
   // The caller removes the workspace; hidden sessions release pins and preview capacity.
@@ -912,12 +931,32 @@ export class SessionManager {
     const tier = opts.keepCheckout ? "light" : "evicted";
     // A new archive starts a new retention period, with a new measurement
     // (docs/323-archived-session-data-retention req 4).
-    const result = this.db.prepare(
-      "UPDATE sessions SET user_archived = 1, disk_tier = ?, pinned_at = NULL, keep_preview_running = 0, "
-      + "archived_at = ?, retained_data_bytes = NULL, retained_data_measured_at = NULL WHERE id = ?",
-    ).run(tier, new Date().toISOString(), id);
+    const archived = this.db.transaction(() => {
+      const result = this.db.prepare(
+        "UPDATE sessions SET user_archived = 1, disk_tier = ?, pinned_at = NULL, keep_preview_running = 0, "
+        + "archived_at = ?, retained_data_bytes = NULL, retained_data_measured_at = NULL WHERE id = ?",
+      ).run(tier, new Date().toISOString(), id);
+      this.archiveWrites(id);
+      return result.changes > 0;
+    })();
     this.archiveListener(id);
-    return result.changes > 0;
+    return archived;
+  }
+
+  private readonly archiving = new Set<string>();
+
+  /** The session's container and checkout go before the archive is recorded; nothing may wake it meanwhile. */
+  isArchiving(id: string): boolean {
+    return this.archiving.has(id);
+  }
+
+  async whileArchiving<T>(id: string, act: () => Promise<T>): Promise<T> {
+    this.archiving.add(id);
+    try {
+      return await act();
+    } finally {
+      this.archiving.delete(id);
+    }
   }
 
   setRetainedData(id: string, bytes: number, measuredAt: string): void {
@@ -1043,7 +1082,9 @@ export class SessionManager {
   }
 
   delete(id: string): boolean {
+    const watcher = this.getMergeWatch(id)?.parentSessionId;
     const result = this.db.prepare("DELETE FROM sessions WHERE id = ?").run(id);
+    if (watcher) this.armedListener(watcher);
     return result.changes > 0;
   }
 
@@ -1498,7 +1539,14 @@ export class SessionManager {
 
   setPrStatus(id: string, status: PrStatusSummary | null): void {
     const json = status === null ? null : JSON.stringify(status);
+    const before = this.getPrStatus(id);
     this.db.prepare("UPDATE sessions SET pr_status = ? WHERE id = ?").run(json, id);
+    // The armed list names the pull request, here and in the box of a parent that watches.
+    if (before?.prNumber !== status?.prNumber || before?.prTitle !== status?.prTitle || before?.prState !== status?.prState) {
+      this.armedListener(id);
+      const watch = this.getMergeWatch(id);
+      if (watch) this.armedListener(watch.parentSessionId);
+    }
     if (status?.prState === "open") {
       this.db.prepare(
         "UPDATE sessions SET closed_at = NULL WHERE id = ? AND closed_at IS NOT NULL",
@@ -1542,7 +1590,10 @@ export class SessionManager {
 
   setMergeWatch(id: string, watch: SessionMergeWatch | null): void {
     const json = watch === null ? null : JSON.stringify(watch);
+    const parentBefore = this.getMergeWatch(id)?.parentSessionId;
     this.db.prepare("UPDATE sessions SET merge_watch = ? WHERE id = ?").run(json, id);
+    if (parentBefore && parentBefore !== watch?.parentSessionId) this.armedListener(parentBefore);
+    if (watch) this.armedListener(watch.parentSessionId);
   }
 
   getMergeWatch(id: string): SessionMergeWatch | undefined {
@@ -1552,6 +1603,21 @@ export class SessionManager {
   setSelfMergeWatch(id: string, watch: SessionMergeWatch | null): void {
     const json = watch === null ? null : JSON.stringify(watch);
     this.db.prepare("UPDATE sessions SET self_merge_watch = ? WHERE id = ?").run(json, id);
+    this.armedListener(id);
+  }
+
+  /** docs/354-session-timers — the armed watches of `parentId` on its children, archived ones too. */
+  armedChildWatches(parentId: string): { childId: string; childTitle: string; watch: SessionMergeWatch }[] {
+    const rows = this.db.prepare(
+      "SELECT id, title, merge_watch FROM sessions WHERE merge_watch IS NOT NULL AND CASE WHEN json_valid(merge_watch) "
+      + "THEN json_extract(merge_watch, '$.parentSessionId') = ? AND json_extract(merge_watch, '$.state') = 'armed' END "
+      + "ORDER BY rowid",
+    ).all(parentId) as { id: string; title: string; merge_watch: string }[];
+    return rows.map((row) => ({
+      childId: row.id,
+      childTitle: row.title,
+      watch: JSON.parse(row.merge_watch) as SessionMergeWatch,
+    }));
   }
 
   getSelfMergeWatch(id: string): SessionMergeWatch | undefined {

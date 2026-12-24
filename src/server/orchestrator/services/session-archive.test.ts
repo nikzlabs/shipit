@@ -51,6 +51,8 @@ describe("archiveSession container teardown", () => {
       destroy: vi.fn(async (id: string) => {
         events.push(`destroy(${id})`);
         expect(fs.existsSync(workspaceDir)).toBe(true);
+        // docs/354-session-timers — no timer may start the session again from here on.
+        expect(sessionManager.isArchiving(id)).toBe(true);
       }),
     };
 
@@ -69,6 +71,7 @@ describe("archiveSession container teardown", () => {
       containerManager,
     );
 
+    expect(sessionManager.isArchiving(sessionId)).toBe(false);
     expect(containerManager.destroy).toHaveBeenCalledWith(sessionId);
     const destroyIdx = events.indexOf(`destroy(${sessionId})`);
     const rmIdx = events.indexOf(`fs.rm(${workspaceDir})`);

@@ -1810,10 +1810,12 @@ export async function executeAgentTurn(
     // left to settle. The failover and quota-retry paths do NOT set the flag,
     // deliberately: those re-dispatch the same prompt on a new executor, which
     // records its own submission and acknowledges that.
-    // A prompt that the CLI never read delivered nothing that rode it (planning#222).
+    // A prompt that the CLI never read delivered nothing that rode it (planning#222), and neither
+    // did a turn that ended with no model call (docs/354-session-timers req 20).
     if (
       answersThisPrompt && !exhausted && !wasSuperseded
       && resultIsTheAgentsOwn(event) && empty !== "prompt-not-echoed"
+      && event.numTurns !== 0
     ) {
       notePromptDelivered();
     }

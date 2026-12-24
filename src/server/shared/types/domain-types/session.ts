@@ -173,6 +173,8 @@ export interface SessionInfo {
   transientRetryAt?: string;
   /** docs/322 — the last turn ended on a question or a plan to approve, and the user has not replied. */
   awaitingAnswer?: boolean;
+  /** docs/354-session-timers req 19 — when the session's next timer is due; in the past while it is due and unread. */
+  timerDueAt?: string;
   /** Set on runs only (docs/324 reqs 21, 31): the status card's manual-step count. */
   manualStepCount?: number;
   /** Req 28, req 30 — the schedules whose notes the user let this session read, by id. */
@@ -282,7 +284,8 @@ export interface SessionMergeWatch {
   /** Check every settlement/cancel against this arming so stale events cannot settle a new watch. */
   watchId?: string;
   prNumber?: number;
-  state: "armed" | "merge-observed" | "delivered" | "closed-unmerged" | "delivery-failed";
+  /** `cancelled` is a parent's watch that the user disarmed (docs/354-session-timers). */
+  state: "armed" | "merge-observed" | "delivered" | "closed-unmerged" | "delivery-failed" | "cancelled";
   registeredAt: string;
   observedAt?: string;
   deliveredAt?: string;
@@ -294,6 +297,8 @@ export interface SessionMergeWatch {
   mergedPr?: { prNumber: number; prUrl: string; prTitle: string; branch: string; mergeSha?: string };
   /** Parent's watch: the parent was already told about this PR. A later arm inherits it and does not fire for it again. */
   reportedPr?: { prNumber: number; outcome: "merged" | "closed" };
+  /** Parent's watch, armed after the user disarmed the one before: a PR that ended before this is not told. */
+  ignoresPrsEndedBefore?: string;
   /** Parent's watch: the parent armed again while this watch was `merge-observed`. A new watch follows when this one ends. */
   rearmedAt?: string;
   /**

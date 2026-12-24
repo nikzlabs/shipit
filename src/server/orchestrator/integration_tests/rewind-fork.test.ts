@@ -389,11 +389,15 @@ describe("Integration: rewind and fork", () => {
       uploadPaths: ["/uploads/kept.txt"],
     });
     chatHistoryManager.append(sessionId, { role: "assistant", text: "kept response", agentMessageId: "msg-kept" });
+    // An armed timer stays with this session (docs/354-session-timers); one that ended is history.
+    const timer = { note: "n", dueAt: "2099-01-01T00:00:00.000Z", createdAt: "2026-12-24T00:00:00.000Z" };
+    chatHistoryManager.append(sessionId, { role: "assistant", text: "", timerCard: { ...timer, timerId: "armed" } });
+    chatHistoryManager.append(sessionId, { role: "assistant", text: "", timerCard: { ...timer, timerId: "fired", ended: "fired" } });
 
     const client = await TestClient.connect(port, sessionId);
     await client.receiveType("preview_status");
 
-    client.send({ type: "rewind_at_gap", gapPosition: 2, action: "fork", sessionName: "Kept upload" });
+    client.send({ type: "rewind_at_gap", gapPosition: 4, action: "fork", sessionName: "Kept upload" });
     const forked = await client.receiveType("session_forked");
     expect(forked).toMatchObject({
       type: "session_forked",
@@ -405,7 +409,8 @@ describe("Integration: rewind and fork", () => {
     const child = sessionManager.get(forked.childSessionId);
     expect(child?.title).toBe("Kept upload");
     expect(child?.branch).toBeTruthy();
-    expect(chatHistoryManager.load(forked.childSessionId).map((m) => m.text)).toEqual(["keep upload", "kept response"]);
+    const copied = chatHistoryManager.load(forked.childSessionId);
+    expect(copied.map((m) => m.timerCard?.timerId ?? m.text)).toEqual(["keep upload", "kept response", "fired"]);
     expect(child?.workspaceDir).toBeTruthy();
     expect(fs.existsSync(path.join(path.dirname(child!.workspaceDir!), "uploads", "kept.txt"))).toBe(true);
 

@@ -249,14 +249,8 @@ describe("Integration: Image upload", () => {
 
     lastClaude.emit("event", { type: "system", subtype: "init", session_id: "img-persist-test" });
 
-    let appSessionId: string | undefined;
-    for (let i = 0; i < 10; i++) {
-      const m = await client.receive();
-      if (m.type === "session_started") {
-        appSessionId = (m as any).session.id;
-        break;
-      }
-    }
+    const started = await client.receiveType("session_started");
+    const appSessionId = (started as any).session.id as string;
     expect(appSessionId).toBeTruthy();
 
     lastClaude.emit("event", {

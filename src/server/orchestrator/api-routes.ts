@@ -29,6 +29,9 @@ import type { PrStatusPoller } from "./pr-status-poller.js";
 import type { ReleaseStatusPoller } from "./release-status-poller.js";
 import type { MergeWatchManager } from "./merge-watch.js";
 import type { SessionInbox } from "./services/session-inbox.js";
+import type { SessionTimersDeps } from "./services/session-timers.js";
+import type { ArmedItems } from "./services/armed-items.js";
+import { registerArmedRoutes } from "./api-routes-armed.js";
 import type { QuotaContinuationManager } from "./services/quota-continuation.js";
 import type { DatabaseManager } from "../shared/database.js";
 import type { ServiceManager } from "./service-manager.js";
@@ -172,6 +175,9 @@ export interface ApiDeps {
   mergeWatchManager?: MergeWatchManager;
   /** docs/328-session-message-inbox; absent in minimal setups, which then deliver no session message. */
   sessionInbox?: SessionInbox;
+  /** docs/354-session-timers; absent in minimal setups, which then have none of its routes. */
+  sessionTimers?: SessionTimersDeps;
+  armedItems?: ArmedItems;
   /** docs/306-quota-continuation — resumes a session whose consult result wake no credential could run. */
   quotaContinuation?: Pick<QuotaContinuationManager, "recordRefusedWake" | "cancelTransientRetry">;
   databaseManager?: DatabaseManager;
@@ -275,6 +281,7 @@ export async function registerApiRoutes(
   await registerSessionReposRoutes(app, deps2);
   await registerSessionSpawnRoutes(app, deps2);
   registerLazyBodyRoutes(app, deps2);
+  if (deps.sessionTimers && deps.armedItems) registerArmedRoutes(app, deps.sessionTimers, deps.armedItems);
   await registerContainerRoutes(app, deps);
   await registerHostRoutes(app, deps);
   await registerSourceRoutes(app, deps);

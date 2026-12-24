@@ -25,7 +25,6 @@ import {
   registerMergeWatch,
   armFollowupNote,
   armSelfMergeWatch,
-  cancelSelfMergeWatch,
   deliverSessionReport,
   resolveSessionCohort,
   DEFAULT_WAIT_FOR_CHILD_IDLE_MS,
@@ -126,6 +125,7 @@ export async function registerSessionSpawnRoutes(
     const tokenTotals = deps.usageManager.getSessionTokenTotals(request.params.id);
 
     const presentations = deps.presentStore?.listForClient(request.params.id) ?? [];
+    const armedItems = deps.armedItems?.list(request.params.id) ?? [];
 
     const rest = {
       commits,
@@ -138,6 +138,7 @@ export async function registerSessionSpawnRoutes(
       cumulativeInputTokens: tokenTotals?.cumulativeInputTokens,
       cumulativeOutputTokens: tokenTotals?.cumulativeOutputTokens,
       presentations,
+      armedItems,
     };
 
     // Include every response source in the validator without loading the transcript.
@@ -631,35 +632,6 @@ export async function registerSessionSpawnRoutes(
           return;
         }
         reply.code(500).send({ error: `Failed to record the compaction request: ${getErrorMessage(err)}` });
-      }
-    },
-  );
-
-  app.post<{ Params: { sessionId: string }; Body: { watchId?: string } }>(
-    "/api/sessions/:sessionId/notify-on-merge-self/cancel",
-    async (request, reply) => {
-      const watchId = request.body?.watchId;
-      if (!watchId) {
-        reply.code(400).send({ error: "watchId is required" });
-        return;
-      }
-      try {
-        return cancelSelfMergeWatch(
-          {
-            sessionManager,
-            runnerRegistry: deps.runnerRegistry,
-            chatHistoryManager: deps.chatHistoryManager,
-            ...(deps.mergeWatchManager ? { mergeWatchManager: deps.mergeWatchManager } : {}),
-          },
-          request.params.sessionId,
-          watchId,
-        );
-      } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to cancel self merge-watch: ${getErrorMessage(err)}` });
       }
     },
   );

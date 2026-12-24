@@ -725,6 +725,12 @@ const GOLDEN_CONTAINER_ROUTES = [
   "POST /api/sessions/:sessionId/report",
   // docs/328-session-message-inbox — the agent reads the messages sent to its own session.
   "POST /api/sessions/:sessionId/inbox/read",
+  // docs/354-session-timers — the agent's own timers. `…/armed/:kind/:itemId/disarm` is absent on
+  // purpose: a disarm is the user's click, and the agent is told of it as one.
+  "POST /api/sessions/:sessionId/timers",
+  "GET /api/sessions/:sessionId/timers",
+  "POST /api/sessions/:sessionId/timers/read",
+  "POST /api/sessions/:sessionId/timers/:timerId/cancel",
   "POST /api/sessions/:sessionId/voice-note",
   "POST /api/sessions/:sessionId/bug-report",
   "POST /api/sessions/:sessionId/propose-actions",

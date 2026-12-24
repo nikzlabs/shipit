@@ -79,6 +79,7 @@ export const CARD_MESSAGE_FIELDS = [
   "forkChild",
   "childMerged",
   "selfMergeWatch",
+  "timerCard",
   "sessionReport",
   "nonTurnFailure",
 ] as const satisfies readonly (keyof ChatMessage)[];
