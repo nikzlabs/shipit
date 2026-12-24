@@ -443,7 +443,7 @@ jobs:
           grep -aE "^LAB|Error|FAIL|✓|passed|failed" /tmp/lab.log | cut -c1-600
       - name: LAB daemon
         if: always()
-        run: bash scripts/lab-daemon.sh > /tmp/d.log 2>&1; grep LAB-D /tmp/d.log; grep -E '^(ok|FAILED|===|Error|frozen)' /tmp/verify.log
+        run: bash scripts/lab-daemon.sh > /tmp/d.log 2>&1; grep LAB-D /tmp/d.log; grep -E '^(ok|FAILED|===|Error|frozen)' /tmp/verify.log; exit 1
 
   # docs/352-session-image-isolation, with the real daemon, Compose and Docker CLI.
   session-images:
