@@ -79,13 +79,9 @@ export interface NonTurnModelResolved extends NonTurnModelSelection {
 
 export interface GitHubStatus {
   authenticated: boolean;
+  onboarded: boolean;
   username?: string;
   avatarUrl?: string;
-}
-
-export interface BootstrapGitHubStatus extends GitHubStatus {
-  /** False only on a first run: GitHub was never connected, so the client blocks on the connect step. */
-  onboarded: boolean;
 }
 
 export interface BootstrapData {
@@ -93,7 +89,7 @@ export interface BootstrapData {
   repos: RepoInfo[];
   agents: AgentInfo[];
   templates: Omit<ProjectTemplate, "files">[];
-  githubStatus: BootstrapGitHubStatus;
+  githubStatus: GitHubStatus;
   settings: GlobalSettings;
   runtimeMode: RuntimeMode;
   tailnetPreviewHost?: string;

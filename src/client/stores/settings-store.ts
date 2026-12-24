@@ -196,6 +196,8 @@ interface SettingsState {
   githubStatus: { authenticated: boolean; username?: string; avatarUrl?: string };
   /** Whether GitHub was ever connected. `null` until the server says, and unknown must not block. */
   githubOnboarded: boolean | null;
+  /** Counts status updates, so a slower HTTP response cannot undo a newer event. */
+  githubStatusVersion: number;
 
   githubRateLimit: { resetAt: number | null } | null;
   pendingFiles: FileContextRef[];
@@ -402,8 +404,7 @@ interface SettingsState {
   setPermissionMode: (sessionId: string | undefined, mode: PermissionMode) => void;
 
   getPermissionMode: (sessionId: string | undefined) => PermissionMode;
-  setGithubStatus: (status: { authenticated: boolean; username?: string; avatarUrl?: string }) => void;
-  setGithubOnboarded: (onboarded: boolean) => void;
+  setGithubStatus: (status: { authenticated: boolean; onboarded?: boolean; username?: string; avatarUrl?: string }) => void;
   setGithubRateLimit: (state: { resetAt: number | null } | null) => void;
   addPendingFile: (filePath: string) => void;
   removePendingFile: (index: number) => void;
@@ -457,6 +458,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   permissionModeBySession: getSavedPermissionModeBySession(),
   githubStatus: { authenticated: false },
   githubOnboarded: null,
+  githubStatusVersion: 0,
   githubRateLimit: null,
   pendingFiles: [],
   memoryBudgetMb: null,
@@ -695,11 +697,11 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     return state.permissionMode;
   },
 
-  setGithubStatus: (status) => set({
-    githubStatus: status,
-    ...(status.authenticated ? { githubOnboarded: true } : {}),
-  }),
-  setGithubOnboarded: (githubOnboarded) => set({ githubOnboarded }),
+  setGithubStatus: ({ onboarded, ...githubStatus }) => set((s) => ({
+    githubStatus,
+    githubOnboarded: onboarded ?? s.githubOnboarded,
+    githubStatusVersion: s.githubStatusVersion + 1,
+  })),
   setGithubRateLimit: (state) => set({ githubRateLimit: state }),
 
   addPendingFile: (filePath) =>
@@ -733,6 +735,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     const declaration = findSetting("integrations.github.connection");
     const request = declaration && settingRequest(declaration, token);
     if (!request) return null;
+    const { githubStatusVersion } = get();
     const res = await fetch(request.path, {
       method: request.method,
       headers: { "Content-Type": "application/json" },
@@ -741,19 +744,20 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     if (!res.ok) {
       return null;
     }
-    const result = await res.json() as { status: { authenticated: boolean; username?: string; avatarUrl?: string }; repos: { fullName: string; description: string | null; private: boolean; defaultBranch: string; cloneUrl: string }[] };
-    get().setGithubStatus(result.status);
+    const result = await res.json() as { status: { authenticated: boolean; onboarded: boolean; username?: string; avatarUrl?: string }; repos: { fullName: string; description: string | null; private: boolean; defaultBranch: string; cloneUrl: string }[] };
+    if (get().githubStatusVersion === githubStatusVersion) get().setGithubStatus(result.status);
     return result;
   },
 
   gitHubLogout: async () => {
+    const { githubStatusVersion } = get();
     const res = await fetch("/api/github/logout", {
       method: "POST",
     });
     if (!res.ok) {
       throw new Error(`Failed to logout from GitHub: ${res.status}`);
     }
-    const result = await res.json() as { status: { authenticated: boolean; username?: string; avatarUrl?: string } };
-    set({ githubStatus: result.status });
+    const result = await res.json() as { status: { authenticated: boolean; onboarded: boolean; username?: string; avatarUrl?: string } };
+    if (get().githubStatusVersion === githubStatusVersion) get().setGithubStatus(result.status);
   },
 }));

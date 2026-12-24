@@ -682,6 +682,8 @@ export class CredentialStore {
 
   setGithubToken(token: string): void {
     this.data.githubToken = token;
+    // One write with the token, so a failed stamp cannot leave a connected install unmarked.
+    this.data.githubOnboardingCompletedAt ??= new Date().toISOString();
     this.save();
   }
 

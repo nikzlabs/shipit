@@ -52,14 +52,6 @@ function listSessionsForBootstrap(sessionManager: SessionManager): SessionInfo[]
   }
 }
 
-// Repositories cover installs whose token was already gone before the stamp existed:
-// adding one always needed GitHub. The variable is for the dogfood `dev` service.
-function githubOnboarded(credentialStore: CredentialStore | undefined, repoStore: RepoStore | undefined): boolean {
-  return process.env.SKIP_GITHUB_ONBOARDING === "1"
-    || (credentialStore?.hasCompletedGithubOnboarding() ?? false)
-    || (repoStore?.list().length ?? 0) > 0;
-}
-
 export async function getBootstrapData(deps: {
   sessionManager: SessionManager;
   repoStore?: RepoStore;
@@ -128,10 +120,7 @@ export async function getBootstrapData(deps: {
     repos: deps.repoStore ? listRepos(deps.repoStore) : [],
     agents: settings.agents,
     templates: listTemplates(),
-    githubStatus: {
-      ...getGitHubStatus(deps.githubAuthManager),
-      onboarded: githubOnboarded(deps.credentialStore, deps.repoStore),
-    },
+    githubStatus: getGitHubStatus(deps.githubAuthManager),
     settings,
     runtimeMode: deps.runtimeMode ?? "containerized",
     ...(tailnetPreviewHost ? { tailnetPreviewHost } : {}),

@@ -30,6 +30,8 @@ import { gitSpawnOverridesForTree } from "../shared/git-tree-uid.js";
 
 export interface GitHubAuthStatus {
   authenticated: boolean;
+  /** False only on a first run: GitHub was never connected, so the client blocks on the connect step. */
+  onboarded: boolean;
   username?: string;
   avatarUrl?: string;
 }
@@ -182,7 +184,6 @@ export class GitHubAuthManager extends EventEmitter {
     this.invalidateUserRepoCache();
 
     this.credentialStore.setGithubToken(trimmed);
-    this.credentialStore.stampGithubOnboardingCompleted();
 
     try { setGlobalCredentialHelper(trimmed); } catch (err) {
       console.error("[github-auth] Failed to install global credential helper:", err);
@@ -203,6 +204,8 @@ export class GitHubAuthManager extends EventEmitter {
   getStatus(): GitHubAuthStatus {
     return {
       authenticated: this._token !== null,
+      // The variable is for the dogfood `dev` service.
+      onboarded: process.env.SKIP_GITHUB_ONBOARDING === "1" || this.credentialStore.hasCompletedGithubOnboarding(),
       username: this._username ?? undefined,
       avatarUrl: this._avatarUrl ?? undefined,
     };
@@ -256,6 +259,7 @@ export class GitHubAuthManager extends EventEmitter {
     const token = this._token;
     if (!token) return false;
     const check = await checkGitHubToken(token);
+    if (this._token !== token) return false;
     if (check.status === "valid") {
       console.warn(
         `[github-auth] Git auth error (${reason}) — but token is still valid for ${check.user.username}; ` +
@@ -772,8 +776,11 @@ export class GitHubAuthManager extends EventEmitter {
   }
 
   async loadUserInfo(): Promise<void> {
-    if (!this._token) return;
-    const check = await checkGitHubToken(this._token);
+    const token = this._token;
+    if (!token) return;
+    const check = await checkGitHubToken(token);
+    // The user can replace the token during the request; this answer is about the old one.
+    if (this._token !== token) return;
     if (check.status === "valid") {
       this._username = check.user.username;
       this._avatarUrl = check.user.avatarUrl;

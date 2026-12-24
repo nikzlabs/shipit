@@ -295,9 +295,10 @@ describe("GitHubAuthManager", () => {
   describe("first-run GitHub step (docs/257 req 11)", () => {
     const reject = () => vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("Unauthorized", { status: 401 }));
 
-    it("stays completed when a stored token turns out to be expired at boot", async () => {
+    it("stays completed when a token stored before the stamp existed is expired at boot", async () => {
       reject();
       credentialStore.setGithubToken("ghp_expired");
+      delete (credentialStore as unknown as { data: { githubOnboardingCompletedAt?: string } }).data.githubOnboardingCompletedAt;
       const mgr = new GitHubAuthManager(tmpDir, credentialStore);
       const invalid = vi.fn();
       mgr.on("token_invalid", invalid);
@@ -325,6 +326,28 @@ describe("GitHubAuthManager", () => {
       mgr.checkCredentials();
       await mgr.loadUserInfo();
       expect(credentialStore.hasCompletedGithubOnboarding()).toBe(false);
+      expect(mgr.getStatus()).toMatchObject({ authenticated: false, onboarded: false });
+    });
+
+    it("is skipped when the dogfood service says so", () => {
+      vi.stubEnv("SKIP_GITHUB_ONBOARDING", "1");
+      expect(new GitHubAuthManager(tmpDir, credentialStore).getStatus().onboarded).toBe(true);
+      vi.unstubAllEnvs();
+    });
+
+    it("keeps a token entered while the old one was still being checked at boot", async () => {
+      let answerOld: (res: Response) => void = () => {};
+      vi.spyOn(globalThis, "fetch")
+        .mockReturnValueOnce(new Promise<Response>((resolve) => { answerOld = resolve; }))
+        .mockResolvedValue(new Response(JSON.stringify({ login: "octocat", avatar_url: "", id: 1, name: null }), { status: 200 }));
+      credentialStore.setGithubToken("ghp_old");
+      const mgr = new GitHubAuthManager(tmpDir, credentialStore);
+      mgr.checkCredentials();
+      const boot = mgr.loadUserInfo();
+      await mgr.setToken("ghp_new");
+      answerOld(new Response("Unauthorized", { status: 401 }));
+      await boot;
+      expect(mgr.getToken()).toBe("ghp_new");
     });
   });
 

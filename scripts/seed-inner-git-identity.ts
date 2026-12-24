@@ -19,7 +19,11 @@ export async function seedGitIdentity(
   const boot = await api(fetchImpl, baseUrl, "GET", "/api/bootstrap");
   const identity = (boot.body as { settings?: { gitIdentity?: { name?: string; email?: string } } } | null)
     ?.settings?.gitIdentity;
-  if (identity?.name || identity?.email) {
+  if (!boot.ok || !identity) {
+    log("could not read the current one — leaving it alone");
+    return "skipped";
+  }
+  if (identity.name || identity.email) {
     log("already set — leaving it alone");
     return "already-set";
   }

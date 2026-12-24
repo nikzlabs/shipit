@@ -474,15 +474,20 @@ Integrations.
   `CredentialData` is stamped when GitHub accepts a token, and at boot when a stored token exists.
   The boot stamp runs before validation, so an install that upgrades with an expired token does not
   see the gate. A `GITHUB_TOKEN` from the environment stamps only once GitHub accepts it.
-- **An install that has repositories counts as onboarded**, which covers a token that was already
-  cleared before the stamp existed.
+- **An install that has repositories at boot is stamped too**, which covers a token that was already
+  cleared before the stamp existed. An upgraded install with neither a token nor a repository cannot
+  be told apart from a new one, so it sees the gate once more.
+- **The server alone decides.** `GitHubAuthManager.getStatus()` carries `onboarded`, and every
+  `github_status` payload and bootstrap spread that status. The client never infers it from
+  `authenticated`, because an environment token reads as authenticated until GitHub rejects it. A
+  bootstrap response older than the last status event is ignored (`githubStatusVersion`).
 - **Unknown never blocks.** The client's `githubOnboarded` is `null` until bootstrap answers, and
   only `false` raises the gate, so a failed bootstrap does not cover the product.
-- **The status reaches every tab.** `github_status` is broadcast on connect and on loss, and sent
+- **The status reaches every tab.** `github_status` is broadcast on connect, loss and disconnect, and sent
   in the `/api/events` snapshot.
-- **Waiting commits are pushed on reconnect.** Working while disconnected is now normal, so the
-  auto-push scheduler remembers the sessions it could not push and re-arms them. The list is in
-  memory: after a restart, a session's next commit pushes everything.
+- **Reconnecting does not push by itself.** Commits made while disconnected go out with the session's
+  next commit, or through the PR poller's branch healer when a PR is open. A retry on reconnect was
+  built and removed: it could publish an archived checkout or recreate a merged branch.
 - **The `dev` service sets `SKIP_GITHUB_ONBOARDING=1`** and seeds a git identity, which otherwise
   comes only from a connected account and without which commits fail. `onboarding` sets neither.
 
@@ -646,8 +651,7 @@ the split is about reviewability, not about shipping order.
 | `client/components/Settings/ServicesPanel.tsx` | Its own credential-row toasts (reorder / remove / replace) moved inline too — the same shared surface, the same argument, and reachable from the panel in the phase-2-to-3 window. |
 | `client/stores/settings-store.ts` | `harnessOnboardingCompletedAt`, and `providerAccountNotices` — the card-level notice slot. In the store rather than in component state because each notice outlives either the component (an unmount-flushed cutoff save) or the row and card it is about (a last-account disconnect). |
 | `client/utils/github-connection.ts`, `client/components/GitHubStatusBadge.tsx` | The two predicates (first-run gate, lost connection) and the header pill (reqs 11, 12). |
-| `server/orchestrator/github-auth.ts`, `services/misc.ts` | Stamp `githubOnboardingCompletedAt`; report `githubStatus.onboarded` in bootstrap. |
-| `server/orchestrator/services/auto-push-scheduler.ts` | `retryDisconnected` — pushes the commits made while GitHub was not connected. |
+| `server/orchestrator/github-auth.ts`, `app-di.ts` | Stamp `githubOnboardingCompletedAt`; report `onboarded` in the status. |
 | `docker-compose.yml`, `scripts/seed-inner-git-identity.ts` | The `dev` service's skip and git identity (req 13). |
 | `client/hooks/useServerEvents.ts` (duplicate refusal) | `reason: "duplicate"` toasts at `:304` because the refusal deletes the row; needs an in-panel landing place. |
 | *docs/252 phase 2's Services surface* | **No change needed.** The panel renders its card list and opens its "Add a service" dialog as-is. |

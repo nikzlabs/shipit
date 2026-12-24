@@ -5,7 +5,7 @@ import { describe, it, expect } from "vitest";
 import { parse } from "yaml";
 import { seedGitIdentity, SEED_IDENTITY } from "./seed-inner-git-identity.js";
 
-function fakeFetch(posts: unknown[], identity: { name: string; email: string }): typeof globalThis.fetch {
+function fakeFetch(posts: unknown[], identity: { name: string; email: string } | undefined): typeof globalThis.fetch {
   return (async (_url: string, init?: { method?: string; body?: string }) => {
     if (init?.method === "POST") posts.push(JSON.parse(init.body ?? "{}"));
     return new Response(JSON.stringify({ settings: { gitIdentity: identity } }), { status: 200 });
@@ -17,6 +17,12 @@ describe("seedGitIdentity", () => {
     const posts: unknown[] = [];
     expect(await seedGitIdentity({ fetchImpl: fakeFetch(posts, { name: "", email: "" }), env: {} })).toBe("seeded");
     expect(posts).toEqual([SEED_IDENTITY]);
+  });
+
+  it("writes nothing when the current identity cannot be read", async () => {
+    const posts: unknown[] = [];
+    expect(await seedGitIdentity({ fetchImpl: fakeFetch(posts, undefined), env: {} })).toBe("skipped");
+    expect(posts).toEqual([]);
   });
 
   it("leaves a GitHub-supplied identity alone", async () => {

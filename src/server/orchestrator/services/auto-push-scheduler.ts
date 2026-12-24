@@ -41,8 +41,6 @@ export interface AutoPushScheduler {
   cancel(sessionId: string | undefined): void;
   cancelAll(): void;
   pending(sessionId: string): boolean;
-  /** Re-arm the pushes that could not run because GitHub was not connected. */
-  retryDisconnected(): void;
 }
 
 export function formatLfsUploadNotice(err: unknown): string {
@@ -86,8 +84,6 @@ export function createAutoPushScheduler(deps: AutoPushDeps): AutoPushScheduler {
   const notifiedLfsUpload = new Set<string>();
   // Unrelated push failures retain the count, reducing the next rewrite's budget.
   const deferrals = new Map<string, number>();
-  // In memory only: after a restart, the session's next commit pushes everything.
-  const disconnected = new Map<string, GitManager>();
 
   // Isolate reporting surfaces so a broken transport cannot prevent persistence.
   const report = (sessionId: string, text: string, level: "warn" | "info" = "warn"): void => {
@@ -176,7 +172,6 @@ export function createAutoPushScheduler(deps: AutoPushDeps): AutoPushScheduler {
     notifiedDiverged.delete(sessionId);
     notifiedLfsUpload.delete(sessionId);
     deferrals.delete(sessionId);
-    disconnected.delete(sessionId);
   };
 
   const arm = (git: GitManager, sessionId: string, delayMs: number): void => {
@@ -222,18 +217,9 @@ export function createAutoPushScheduler(deps: AutoPushDeps): AutoPushScheduler {
       notifiedDiverged.clear();
       notifiedLfsUpload.clear();
       deferrals.clear();
-      disconnected.clear();
     },
     pending(sessionId: string): boolean {
       return timers.has(sessionId);
-    },
-    retryDisconnected(): void {
-      const waiting = [...disconnected];
-      disconnected.clear();
-      for (const [sessionId, git] of waiting) {
-        // An armed push already carries every local commit.
-        if (!timers.has(sessionId)) arm(git, sessionId, deps.debounceMs);
-      }
     },
   };
 
@@ -275,9 +261,8 @@ export function createAutoPushScheduler(deps: AutoPushDeps): AutoPushScheduler {
     if (!deps.githubAuthManager.authenticated) {
       console.warn(
         `[auto-push] ${sessionId}: not pushed — GitHub is not connected.`
-        + " The commit stays in this session's local history until GitHub is connected again.",
+        + " The commit stays in this session's local history.",
       );
-      disconnected.set(sessionId, git);
       return;
     }
     if (await rebaseInProgress(git, sessionId) && await deferForRewrite(git, sessionId)) return;
@@ -424,7 +409,6 @@ export function createAutoPushScheduler(deps: AutoPushDeps): AutoPushScheduler {
           console.error(`[auto-push] ${sessionId}: could not mark the GitHub token invalid:`, markErr);
         }
         if (invalidated) {
-          disconnected.set(sessionId, git);
           report(
             sessionId,
             "Auto-push failed: your GitHub token is invalid or expired. Sign in again in Settings → Integrations.",

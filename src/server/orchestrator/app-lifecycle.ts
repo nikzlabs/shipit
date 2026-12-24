@@ -1122,7 +1122,6 @@ export interface EventWiringDeps {
   hasLiveAgent?: (sessionId: string) => boolean;
   credentialStore: CredentialStore | undefined;
   onCredentialReplaced?: (agentId: AgentId, accountId: string) => void;
-  retryDisconnectedPushes?: () => void;
 }
 
 // One account can serve several harnesses.
@@ -1288,16 +1287,11 @@ export function wireEventHandlers(eventDeps: EventWiringDeps): void {
   }
 
   githubAuthManager.on("token_invalid", (ev: { reason: string }) => {
-    sseBroadcast("github_status", {
-      authenticated: false,
-      tokenInvalidReason: ev.reason,
-    });
+    sseBroadcast("github_status", { ...githubAuthManager.getStatus(), tokenInvalidReason: ev.reason });
   });
 
   githubAuthManager.on("auth_complete", () => {
-    sseBroadcast("github_status", githubAuthManager.getStatus());
-    eventDeps.retryDisconnectedPushes?.();
-  });
+    sseBroadcast("github_status", githubAuthManager.getStatus());  });
 }
 
 export function resolveAutoStartDeps(env: NodeJS.ProcessEnv = process.env): AppDeps {

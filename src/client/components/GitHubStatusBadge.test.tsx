@@ -22,27 +22,27 @@ describe("GitHub connection: first-run step versus header message (docs/257 reqs
   });
 
   it("blocks on a first run, without the header message", () => {
-    settings().setGithubOnboarded(false);
+    settings().setGithubStatus({ authenticated: false, onboarded: false });
     render(<GitHubStatusBadge />);
     expect(gateUp()).toBe(true);
     expect(screen.queryByText("GitHub")).toBeNull();
   });
 
   it("replaces the step with the header message once GitHub was connected and is lost", () => {
-    settings().setGithubOnboarded(false);
+    settings().setGithubStatus({ authenticated: false, onboarded: false });
     render(<GitHubStatusBadge />);
-    act(() => settings().setGithubStatus({ authenticated: true }));
+    act(() => settings().setGithubStatus({ authenticated: true, onboarded: true }));
     expect(gateUp()).toBe(false);
     expect(screen.queryByText("GitHub")).toBeNull();
 
-    act(() => settings().setGithubStatus({ authenticated: false }));
+    act(() => settings().setGithubStatus({ authenticated: false, onboarded: true }));
     expect(gateUp()).toBe(false);
     expect(screen.getByText("GitHub")).toBeInTheDocument();
     expect(screen.getByText("reconnect needed")).toBeInTheDocument();
   });
 
   it("opens Settings → Integrations", () => {
-    settings().setGithubOnboarded(true);
+    settings().setGithubStatus({ authenticated: false, onboarded: true });
     render(<GitHubStatusBadge />);
     fireEvent.click(screen.getByRole("button", { name: "reconnect needed" }));
     expect(useUiStore.getState().settingsOpen).toBe(true);

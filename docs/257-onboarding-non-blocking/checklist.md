@@ -110,11 +110,10 @@
 
 ## Phase 3 — GitHub blocks only once (reqs 11–13)
 
-- [x] `githubOnboardingCompletedAt` stamp and `githubStatus.onboarded` in bootstrap
+- [x] `githubOnboardingCompletedAt` stamp and `onboarded` in every GitHub status payload
 - [x] Gate shown only when GitHub was never connected; latch hook removed
 - [x] Header pill, also in the collapsed status menu on narrow screens
-- [x] `github_status` on connect, on a token rejected at boot, and in the SSE snapshot
-- [x] Push the waiting commits when GitHub is connected again
+- [x] `github_status` on connect, on disconnect, on a token rejected at boot, and in the SSE snapshot
 - [x] `dev` skips the step and seeds a git identity; `onboarding` keeps the step
 - [x] Checked in the live app: fresh `dev`, `onboarding`, click-through, phone width, a commit
       without GitHub

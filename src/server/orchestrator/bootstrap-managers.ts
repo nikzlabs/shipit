@@ -1011,7 +1011,6 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
       limitsRegistry?.markSignedOut(limitsModeKey(provider), accountId);
     },
     hasLiveAgent: (sessionId) => sessionHasLiveAgent(runnerRegistry, sessionId),
-    retryDisconnectedPushes: () => autoPushScheduler.retryDisconnected(),
   });
 
   if (!isTestMode) {

@@ -267,6 +267,7 @@ describe("CredentialStore", () => {
       expect(raw).toEqual({
         agentEnv: { OPENAI_API_KEY: "sk-abc" },
         githubToken: "ghp_xyz",
+        githubOnboardingCompletedAt: expect.any(String),
         credentialRoutes: [],
       });
     });

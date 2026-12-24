@@ -465,12 +465,14 @@ export function useServerEvents(): void {
     es.addEventListener("github_status", (e: MessageEvent) => {
       const data = JSON.parse(e.data as string) as {
         authenticated: boolean;
+        onboarded: boolean;
         username?: string;
         avatarUrl?: string;
         tokenInvalidReason?: string;
       };
       useSettingsStore.getState().setGithubStatus({
         authenticated: data.authenticated,
+        onboarded: data.onboarded,
         ...(data.username ? { username: data.username } : {}),
         ...(data.avatarUrl ? { avatarUrl: data.avatarUrl } : {}),
       });
