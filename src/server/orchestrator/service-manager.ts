@@ -1262,7 +1262,8 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
       for (const svc of this.services.values()) {
         this.ensureLogFollower(svc.name);
       }
-      this.disarmLogFollowerSince([...this.services.keys()]);
+      // Only its own: a manual start can be in its `up`.
+      this.disarmLogFollowerSince(autoNames);
 
       // Persist refusals after followers decide whether to replay the container backlog.
       this.reportPortRefusals();
@@ -1304,8 +1305,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
       }, { stops });
       // A later Stop owns the result of this start.
       if (stops !== this._stops || this.stoppedByUser.has(name)) return;
-      // Attach before the poll can consume the replay anchor with a follower we would replace.
-      this.streamLogs(name);
+      this.attachStartFollower(name);
       this.reportGpuRemovals([name]);
       await this.joinSessionNetwork();
       await this.poller.pollOnce();
@@ -1336,7 +1336,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
         await this.containServicesFn?.([...this.services.keys()]);
       }, { stops });
       if (stops !== this._stops || this.stoppedByUser.has(name)) return;
-      this.streamLogs(name);
+      this.attachStartFollower(name);
       this.reportGpuRemovals([name]);
       await this.joinSessionNetwork();
       await this.poller.pollOnce();
@@ -1399,7 +1399,6 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     const channel = `service:${name}`;
     const seeded = this.logStore?.hasChannel(this.sessionId, channel) ?? false;
     const since = this.followerSince.get(name);
-    this.followerSince.delete(name);
     const window = this.logStore && seeded
       ? (since ? ["--since", since, "--tail", "1000"] : ["--tail", "0"])
       : ["--tail", "1000"];
@@ -1423,6 +1422,8 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
       this.logStore?.append(this.sessionId, channel, text);
       // A failed build must not stay below the newer lines of a container that still runs.
       if (this.startOutput.get(name)?.ended) this.startOutput.delete(name);
+      // Used only now: a follower that ends without output leaves the replay to the next one.
+      if (since && this.followerSince.get(name) === since) this.followerSince.delete(name);
       this.bufferServiceLog(name, text);
     };
 
@@ -1466,6 +1467,13 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     if (attempt > MAX_LOG_FOLLOWER_REARMS) return;
     this.followerRearmAttempts.set(name, attempt);
     this.streamLogs(name);
+  }
+
+  // Without the anchor, a follower that attached during the `up` already printed what the container
+  // did; a new one would skip or repeat lines. Not in the re-arm budget: it runs once per start.
+  private attachStartFollower(name: string): void {
+    if (this._disposed || this.stoppedByUser.has(name)) return;
+    if (this.followerSince.has(name) || !this.logProcesses.has(name)) this.streamLogs(name);
   }
 
   // Millisecond precision avoids replaying the outgoing container's final second of logs.
@@ -2328,6 +2336,8 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     // owns. No await from here to the `up`: a stop finds it in `upsRunning`, or this finds the stop.
     if (start.stops !== this._stops) throw new StartOvertakenByStop();
     this.storeStartMarker(names, marker);
+    // A follower that a reconcile attached during the build can have used the first anchor.
+    this.armLogFollowerSince(names.filter((name) => !this.followerSince.has(name)));
     // Before `up`: a failed `up` can still have created containers, which `stop` must find.
     this.startRecord.record(
       [...new Set([...start.snapshotServices, ...names])],
@@ -2484,6 +2494,8 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
       if (stops !== this._stops) return;
       await this.joinSessionNetwork({ networkExpected: upRan });
       await this.poller.pollOnce();
+      // The poll attaches only to a running container, and this one can have crashed already.
+      if (this.followerSince.has(name)) this.attachStartFollower(name);
       this.disarmLogFollowerSince([name]);
       this.reportGpuRemovals([name]);
     } catch (err) {
@@ -2626,6 +2638,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
       if (stops !== this._stops) return;
       await this.joinSessionNetwork({ networkExpected: upRan });
       await this.poller.pollOnce();
+      for (const name of names) if (this.followerSince.has(name)) this.attachStartFollower(name);
       this.disarmLogFollowerSince(names);
       this.reportGpuRemovals(names);
     } catch (err) {
