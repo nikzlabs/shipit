@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { SessionWorker } from "../../session/session-worker.js";
 import { ContainerSessionRunner } from "../container-session-runner.js";
+import { readCredential } from "../../shared/held-credentials.js";
 import type { AgentProcess, AgentProcessEvents, AgentId, AgentRunParams, PermissionMode } from "../../shared/types.js";
 
 class FakeWorkerAgent extends EventEmitter<AgentProcessEvents> implements AgentProcess {
@@ -996,33 +997,35 @@ describe("Integration: Session Worker IPC", () => {
     runner.dispose();
   });
 
-  it("PUT /secrets injects values into process.env and returns count", async () => {
+  it("PUT /secrets injects only the project's values into process.env and returns the full count", async () => {
     const res = await worker.getApp().inject({
       method: "PUT",
       url: "/secrets",
-      payload: { secrets: { TEST_DB_URL: "postgres://x", TEST_REDIS: "redis://y" } },
+      payload: { secrets: { TEST_DB_URL: "postgres://x", TEST_STORED_KEY: "sk-y" }, projectNames: ["TEST_DB_URL"] },
     });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ applied: 2 });
     expect(process.env.TEST_DB_URL).toBe("postgres://x");
-    expect(process.env.TEST_REDIS).toBe("redis://y");
+    expect(process.env.TEST_STORED_KEY).toBeUndefined();
+    expect(readCredential("TEST_STORED_KEY")).toBe("sk-y");
 
-    delete process.env.TEST_DB_URL;
-    delete process.env.TEST_REDIS;
+    await worker.getApp().inject({ method: "PUT", url: "/secrets", payload: { secrets: {} } });
+    expect(process.env.TEST_DB_URL).toBeUndefined();
+    expect(readCredential("TEST_STORED_KEY")).toBeUndefined();
   });
 
   it("PUT /secrets unsets keys that disappear from a subsequent push", async () => {
     await worker.getApp().inject({
       method: "PUT",
       url: "/secrets",
-      payload: { secrets: { TEST_OLD_KEY: "v1", TEST_KEEP: "v2" } },
+      payload: { secrets: { TEST_OLD_KEY: "v1", TEST_KEEP: "v2" }, projectNames: ["TEST_OLD_KEY", "TEST_KEEP"] },
     });
     expect(process.env.TEST_OLD_KEY).toBe("v1");
 
     const res = await worker.getApp().inject({
       method: "PUT",
       url: "/secrets",
-      payload: { secrets: { TEST_KEEP: "v2-new" } },
+      payload: { secrets: { TEST_KEEP: "v2-new" }, projectNames: ["TEST_KEEP"] },
     });
     expect(res.statusCode).toBe(200);
     expect(process.env.TEST_OLD_KEY).toBeUndefined();
