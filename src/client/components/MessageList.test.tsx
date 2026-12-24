@@ -61,6 +61,7 @@ describe("MessageList", () => {
 
       const buttons = screen.getAllByRole("button", { name: "Copy reply" });
       expect(buttons).toHaveLength(2);
+      expect(buttons[0]).toHaveStyle({ float: "right" });
       await act(async () => { fireEvent.click(buttons[1]); });
       expect(writeText.mock.calls).toEqual([[second]]);
     } finally {
