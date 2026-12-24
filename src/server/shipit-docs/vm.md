@@ -132,7 +132,9 @@ minutes. Later starts take seconds.
 
 ## Use it
 
-**Docker** works at once, with `--privileged`, `--network host` and Compose:
+**Docker** works at once, with `--privileged`, `--network host` and Compose. This and the nginx
+example below download from Docker Hub, which a contained session blocks by default (see
+"Good to know"):
 
 ```sh
 sh vm/ssh.sh 'docker run --rm --privileged alpine echo ok'
@@ -188,7 +190,7 @@ this container the app is at `http://vm:8080`. For one more port, add a `hostfwd
   long as `/persist` does ([environment.md](environment.md)). When ShipIt stops the session's
   services, for example to free memory, the VM shuts down; start the service again. Docker and k3s start by themselves with the VM.
 - **Network limits are the service's** ([compose.md](compose.md) → Network egress), also for root in
-  the VM. Private networks stay blocked. In a session with contained network access, the setup
+  the VM. Private networks stay blocked, where ShipIt can block them for the session. In a session with contained network access, the setup
   above and k3s need nothing extra, but other downloads in the VM need an allowlist entry.
   For images from Docker Hub that is `registry-1.docker.io`, `auth.docker.io`,
   `production.cloudflare.docker.com` and `production.cloudfront.docker.com`; for `apt`, it is

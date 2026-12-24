@@ -220,8 +220,8 @@ describe.skipIf(!HELPER)("session images on a real Docker daemon", () => {
 
   afterEach(() => { vi.unstubAllEnvs(); });
 
-  // docs/355-agent-vms req 6: only a real host has a device with a group of its own.
-  it.skipIf(!fs.existsSync("/dev/kvm"))("lets a service that is not root open /dev/kvm", async () => {
+  // docs/355-agent-vms req 6. In CI a missing /dev/kvm fails: a skip there would hide that nothing tests this.
+  it.skipIf(!process.env.CI && !fs.existsSync("/dev/kvm"))("lets a service that is not root open /dev/kvm", async () => {
     // With a worker identity, ShipIt's override adds a group too, and Compose must keep all three.
     vi.stubEnv("SHIPIT_SESSION_WORKER_UID", "5678");
     fs.chmodSync(root, 0o755);
