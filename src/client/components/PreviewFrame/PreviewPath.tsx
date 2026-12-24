@@ -1,8 +1,8 @@
-import { useState, useRef } from "react";
 import { CheckIcon, CopyIcon } from "@phosphor-icons/react";
 import { ICON_SIZE } from "../../design-tokens.js";
 import { ADDRESS_MEASURE_ATTR } from "../../hooks/usePreviewToolbarCollapse.js";
 import { copyText } from "../../utils/copy-text.js";
+import { useCopiedFlag } from "../../hooks/useCopiedFlag.js";
 
 interface PreviewPathProps {
 
@@ -28,8 +28,7 @@ interface PreviewPathProps {
  * component renders nothing because no path was ever reported.
  */
 export function PreviewPath({ path, fullUrl }: PreviewPathProps) {
-  const [copied, setCopied] = useState(false);
-  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [copied, markCopied] = useCopiedFlag(1200);
 
   // path arrives (or never does — a non-proxied local preview has no injected
 
@@ -41,10 +40,7 @@ export function PreviewPath({ path, fullUrl }: PreviewPathProps) {
   const isRoot = route === "/" && !query;
 
   const copy = async () => {
-    if (!fullUrl || !(await copyText(fullUrl))) return;
-    setCopied(true);
-    if (copyTimer.current) clearTimeout(copyTimer.current);
-    copyTimer.current = setTimeout(() => setCopied(false), 1200);
+    if (fullUrl && await copyText(fullUrl)) markCopied();
   };
 
   return (

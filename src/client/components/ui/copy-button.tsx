@@ -1,8 +1,9 @@
-import { forwardRef, useCallback, useRef, useState } from "react";
+import { forwardRef, useCallback } from "react";
 import { CheckIcon, CopyIcon } from "@phosphor-icons/react";
 import { Button, type ButtonProps } from "./button.js";
 import { ICON_SIZE } from "../../design-tokens.js";
 import { copyText } from "../../utils/copy-text.js";
+import { useCopiedFlag } from "../../hooks/useCopiedFlag.js";
 
 export type CopyButtonProps = Omit<ButtonProps, "onClick" | "children" | "type"> & {
 
@@ -38,17 +39,12 @@ export const CopyButton = forwardRef<HTMLButtonElement, CopyButtonProps>(
     },
     ref,
   ) => {
-    const [copied, setCopied] = useState(false);
-    const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+    const [copied, markCopied] = useCopiedFlag(timeout);
 
     const handleCopy = useCallback(async () => {
       const value = typeof text === "function" ? text() : text;
-      if (!(await copyText(value))) return;
-      setCopied(true);
-
-      if (timerRef.current) clearTimeout(timerRef.current);
-      timerRef.current = setTimeout(() => setCopied(false), timeout);
-    }, [text, timeout]);
+      if (await copyText(value)) markCopied();
+    }, [text, markCopied]);
 
     return (
       <Button
