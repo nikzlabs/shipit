@@ -286,31 +286,30 @@ export async function registerSessionReposRoutes(
     async (request, reply) => {
       try {
         const url = deps.repoStore.get(request.params.url)?.url ?? request.params.url;
-        const archiveAll = async (): Promise<void> => {
-          for (const { id } of sessionManager.findAllByRemoteUrl(url)) {
-            const current = sessionManager.get(id);
-            if (!current || current.warm || current.userArchived) continue;
-            await archiveSession(
-              sessionManager,
-              deps.runnerRegistry,
-              deps.getSharedRepoDir,
-              id,
-              deps.pruneSessionVolumes,
-              deps.containerManager,
-              deps.removeSessionLogs,
-              createGitManager,
-              deps.stopRetainedStack,
-            );
-          }
-        };
-        await archiveAll();
+        const archive = async (id: string): Promise<unknown> => archiveSession(
+          sessionManager,
+          deps.runnerRegistry,
+          deps.getSharedRepoDir,
+          id,
+          deps.pruneSessionVolumes,
+          deps.containerManager,
+          deps.removeSessionLogs,
+          createGitManager,
+          deps.stopRetainedStack,
+        );
+        for (const { id } of sessionManager.findAllByRemoteUrl(url)) {
+          const current = sessionManager.get(id);
+          if (!current || current.warm || current.userArchived) continue;
+          await archive(id);
+        }
         removeRepo(deps.repoStore, url);
         // Pool and claimed sessions go last: until the repository is gone, a claim refills the pool.
         for (const { id } of sessionManager.findAllByRemoteUrl(url)) {
-          if (sessionManager.get(id)?.warm) await discardWarmSession(deps, id);
+          const current = sessionManager.get(id);
+          if (!current || current.userArchived) continue;
+          // One that got its first message meanwhile has a conversation to keep.
+          await (current.warm ? discardWarmSession(deps, id) : archive(id));
         }
-        // A claimed session that got its first message meanwhile.
-        await archiveAll();
         deps.sseBroadcast("session_list", { sessions: sessionManager.list() });
         deps.sseBroadcast("repo_list", { repos: listRepos(deps.repoStore) });
         return { success: true };

@@ -221,6 +221,25 @@ describe("Integration: archiving tears the agent container down", () => {
     expect(left.filter((id) => docker._containers.has(id))).toEqual([]);
   });
 
+  it("leaves a session of the same repository when it is added again during the removal", async () => {
+    const url = "https://github.com/test-user/again.git";
+    repoStore.add(url);
+    const draftId = await createSession();
+    sessionManager.setRemoteUrl(draftId, url);
+    sessionManager.setWarm(draftId, true);
+    const newId = await createSession();
+    vi.spyOn(containerManager, "destroy").mockImplementationOnce(async () => {
+      repoStore.add(url);
+      sessionManager.setRemoteUrl(newId, url);
+    });
+
+    const res = await app.inject({ method: "DELETE", url: `/api/repos/${encodeURIComponent(url)}` });
+
+    expect(res.statusCode).toBe(200);
+    expect(sessionManager.get(draftId)).toBeUndefined();
+    expect(sessionManager.get(newId)?.userArchived).toBeFalsy();
+  });
+
   it.each([
     { type: "send_message" as const, text: "hello" },
     { type: "answer_question" as const, toolUseId: "t1", answers: { q: "yes" } },
