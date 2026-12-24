@@ -35,11 +35,11 @@ export function ArmedLine({ item, now }: { item: ArmedItem; now: number }) {
     setBusy(true);
     setError(null);
     try {
-      await disarm(sessionId, item.kind, item.id);
+      if (!(await disarm(sessionId, item.kind, item.id))) setError("it was not armed at that moment");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
-      setBusy(false);
     }
+    setBusy(false);
   };
 
   return (
@@ -107,7 +107,6 @@ function ArmedItemDialog({ item, detail, now, busy, error, onDisarm, onClose }: 
   // Without a timer in the list nothing ticks, and `now` can be days old.
   const [openedAt] = useState(() => Date.now());
   const at = Math.max(now, openedAt);
-  const prLabel = pr ? `#${pr.number}${pr.title ? ` ${pr.title}` : ""}` : null;
   return (
     <Dialog open onOpenChange={(isOpen) => { if (!isOpen) onClose(); }}>
       <DialogContent data-testid="armed-dialog" className="flex w-[min(92vw,460px)] flex-col gap-3 p-5 text-sm">
@@ -117,13 +116,7 @@ function ArmedItemDialog({ item, detail, now, busy, error, onDisarm, onClose }: 
             ? <Row name="Wakes at">{formatTimerTime(item.dueAt, at)}, {formatCountdown(item.dueAt, at)}</Row>
             : <Row name="What">{detail}</Row>}
           <Row name="Set at">{formatTimerTime(item.armedAt, at)}</Row>
-          {pr && prLabel && (
-            <Row name="Pull request">
-              {pr.url
-                ? <a href={pr.url} target="_blank" rel="noopener noreferrer" className="text-(--color-text-link) hover:underline">{prLabel}</a>
-                : prLabel}
-            </Row>
-          )}
+          {pr && <Row name="Pull request">#{pr.number}{pr.title ? ` ${pr.title}` : ""}</Row>}
         </dl>
         {item.note && (
           <div className="max-h-[50vh] overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-(--color-border-primary) bg-(--color-bg-secondary) px-3 py-2.5 text-(--color-text-secondary)">

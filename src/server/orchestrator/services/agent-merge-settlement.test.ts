@@ -70,18 +70,14 @@ function deps(over: { prStatusPoller?: PrStatusPoller; runnerRegistry?: SessionR
 }
 
 function claimOne(over: { prNumber?: number; expectedSha?: string } = {}) {
-  const claim = {
+  claims.claim({
     sessionId: SESSION,
     repoId: REPO_ID,
     prNumber: over.prNumber ?? 7,
     expectedSha: over.expectedSha ?? "sha-head",
-    method: "merge" as const,
-  };
-  claims.claim(claim);
-  return {
-    ...claim, state: "merging" as const, origin: "direct" as const,
-    createdAt: new Date().toISOString(), armId: "arm-1",
-  };
+    method: "merge",
+  });
+  return claims.get(SESSION)!;
 }
 
 function notices(): string[] {
@@ -301,6 +297,16 @@ describe("settleAgentMerge", () => {
     const out = await settleAgentMerge(deps({ prStatusPoller: p }), claim, { witnessed: true });
     expect(out).toEqual({ result: "settled", merged: true, ownSession: false });
     expect(p.readPrByNumber).toHaveBeenCalledWith("acme", "shipit", 7);
+    expect(p.promoted).toEqual([]);
+  });
+
+  it("does not settle another claim at the same commit that took this one's place", async () => {
+    const old = claimOne();
+    claims.release(SESSION, "sha-head");
+    claimOne({ prNumber: 8 });
+    const p = poller();
+    expect(await settleAgentMerge(deps({ prStatusPoller: p }), old, { witnessed: false })).toMatchObject({ result: "deferred" });
+    expect(claims.get(SESSION)).toMatchObject({ prNumber: 8 });
     expect(p.promoted).toEqual([]);
   });
 

@@ -232,7 +232,7 @@ input, between the running sub-agents and the finished ones: each **timer** with
 its time and a countdown, a **watch on a pull request's merge** (the session's
 own, or a child session's), and a **merge you asked for** with `gh pr merge
 --auto`. Each line has **Disarm**. No turn starts when the user clicks it; you are
-told with your next turn. A click on the line itself opens the details, such as the
+told with your next ordinary prompt. A click on the line itself opens the details, such as the
 timer's full note.
 
 - A timer that is due reads **due** until you have read its note.
@@ -243,6 +243,7 @@ timer's full note.
 - Archiving the session disarms its timers. The Stop button does not.
 - An agent can wake itself as often as it likes; ShipIt sets no limit. Disarm is what
   stops it.
+- In a sandbox session, `gh pr merge --auto` is not listed: ShipIt hands it to GitHub.
 - A harness's own timer, such as the one behind Claude's `/loop`, is not listed.
   ShipIt cannot see or disarm it, and it is lost when the container stops.
 

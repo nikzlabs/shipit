@@ -107,6 +107,8 @@ describe("Integration: session timers", () => {
   it("disarms by the user's click, live on the page, and tells the agent in the prompt of its next turn", async () => {
     const client = await TestClient.connect(port, sessionId);
     try {
+      // The list at the attach: a change before it reached no page.
+      expect(await client.receiveType("armed_items")).toMatchObject({ items: [] });
       await call("POST", "/timers", { in: "2h", note: "Look again" });
       const listed = await client.receiveType("armed_items") as unknown as { items: ArmedItem[] };
       const [item] = listed.items;

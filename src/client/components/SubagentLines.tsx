@@ -44,9 +44,14 @@ export function SubagentLines() {
       {running.map((run) => (
         <RunLine key={run.key} run={run} clock={runClock(run, now)} onOpen={() => setOpenKey(run.key)} />
       ))}
-      {armed.map((item) => (
-        <ArmedLine key={`${item.kind}:${item.id}`} item={item} now={now} />
-      ))}
+      {armed.length > 0 && (
+        // Seven lines and a half, so that the cut one shows there is more to scroll to.
+        <div data-testid="armed-list" className="flex max-h-[165px] flex-col overflow-y-auto">
+          {armed.map((item) => (
+            <ArmedLine key={`${item.kind}:${item.id}`} item={item} now={now} />
+          ))}
+        </div>
+      )}
       {finished.length > 0 && (
         <>
           <button

@@ -64,6 +64,7 @@ import {
   reattachInFlightTurns,
   stopWorkerAgent,
   unprobedAfterRestart,
+  workerHasLiveTurn,
   workerHasLiveWork,
 } from "./restart-turn-reattach.js";
 import { ScheduleStore } from "./schedule-store.js";
@@ -961,15 +962,14 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
   agentMergeClaims.setChangeListener((sessionId) => armedItems.changed(sessionId));
   timerStore.setChangeListener((sessionId, nextDueChanged) => {
     armedItems.changed(sessionId);
+    timerRunnerRef.ref?.onTimersChanged();
     if (!nextDueChanged) return;
     sseBroadcast("session_list", { sessions: sessionManager.list() });
     // A run with an armed timer is not finished; without one, that is decided again.
     scheduleRunnerRef.ref?.decideRunFinished(sessionId);
   });
-  sessionManager.setArchiveListener((sessionId) => {
-    issueTriggers.links.releaseSession(sessionId);
-    disarmAllSessionTimers(sessionTimers, sessionId);
-  });
+  sessionManager.setArchiveListener((sessionId) => issueTriggers.links.releaseSession(sessionId));
+  sessionManager.setArchiveWrites((sessionId) => disarmAllSessionTimers(sessionTimers, sessionId));
   const timerRunner = new TimerRunner({
     timers: timerStore,
     sessionManager,
@@ -982,7 +982,7 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
     restoreWorkspace,
     liveSteering: () => credentialStore.getLiveSteering(),
     probeUnseenTurn: async (sessionId) =>
-      unprobedAfterRestart.has(sessionId) && await workerHasLiveWork(containerManager, sessionId),
+      unprobedAfterRestart.has(sessionId) && await workerHasLiveTurn(containerManager, sessionId),
   });
   timerRunnerRef.ref = timerRunner;
   const releaseStatusPoller = new ReleaseStatusPoller({

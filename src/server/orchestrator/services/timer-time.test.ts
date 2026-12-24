@@ -39,6 +39,8 @@ describe("resolveTimerTime (docs/354-session-timers reqs 1, 2)", () => {
     [{ in: "1h", timeZone: "UTC" }, /--time-zone goes with --at/],
     [{ at: "09:00" }, /not a time/],
     [{ at: "2026-02-30 09:00", timeZone: "UTC" }, /not a date/],
+    [{ at: "2027-02-29T09:00+01:00" }, /not a time/],
+    [{ at: "9999-12-31T23:59-05:00" }, /not a time|too far/],
     [{ at: "2026-12-25 25:00", timeZone: "UTC" }, /hour/],
     [{ at: "2026-12-25 09:00", timeZone: "Mars/Olympus" }, /Unknown time zone/],
     [{ at: "2026-12-25T09:00Z", timeZone: "UTC" }, /names its offset/],

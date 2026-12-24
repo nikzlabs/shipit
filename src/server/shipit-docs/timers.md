@@ -66,12 +66,14 @@ have several.
 - **The session is idle**: ShipIt starts a turn with that line, and a container if
   there is none. Timers that are due together start one turn.
 - **A question waits for the user**: the timer waits too, and so does its note:
-  `read` says so. The user's reply releases both.
-- **ShipIt was down**: the timer fires late, and `read` says how late.
+  `read` says so. The user's reply releases both. The same holds in a scheduled run that
+  the user stopped, until they write in it.
+- **ShipIt was down**: the timer fires late. From two minutes on, `read` says how late.
 
-ShipIt looks for due timers every 30 seconds. **A timer stays due until you read
+A timer fires at its time, at most 30 seconds late. **A timer stays due until you read
 its note**, so read it also when you are busy; until then ShipIt starts turns for
-it again, at growing intervals of up to an hour.
+it again, at growing intervals of up to an hour. When no account has quota left, it waits
+for the reset that the provider names.
 
 "Nothing is due" means that the note was read already or that the user disarmed the
 timer. Then there is nothing to do.
@@ -80,8 +82,10 @@ timer. Then there is nothing to do.
 
 Each timer is a card in the chat and a line in the box above the message input, with
 **Disarm**. The box also lists your other armed things: `notify-on-merge` watches and
-`gh pr merge --auto`. **When the user disarms something, no turn starts**: your next
-prompt says what is gone. Do not wait for it, and plan without it.
+`gh pr merge --auto` (not in a sandbox session: GitHub holds that one, and ShipIt cannot
+list it). **When the user disarms something, no turn starts**: the next
+ordinary prompt that ShipIt sends you says what is gone (not a compaction or a command of
+your harness). Do not wait for it, and plan without it.
 
 A session with an armed timer stays in the user's active list. Archiving the session
 disarms its timers; Stop does not.

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { formatCountdown, formatTimerTime } from "./timer-time.js";
+import { formatCountdown, formatTimerTime, formatTimerTimeSince } from "./timer-time.js";
 
 const NOW = new Date(2026, 11, 24, 13, 48, 0);
 const at = (...args: [number, number, number, number, number]) => new Date(...args).toISOString();
@@ -13,6 +13,13 @@ describe("timer times (docs/354-session-timers)", () => {
     expect(formatTimerTime(at(2026, 11, 23, 7, 0), NOW.getTime())).toBe(`yesterday ${clock(7, 0)}`);
     expect(formatTimerTime(at(2026, 11, 28, 9, 0), NOW.getTime())).toMatch(/28/);
     expect(formatTimerTime(at(2027, 0, 5, 9, 0), NOW.getTime())).toMatch(/2027/);
+  });
+
+  it("gives a card a day that stays true", () => {
+    const since = NOW.toISOString();
+    expect(formatTimerTimeSince(at(2026, 11, 24, 14, 30), since)).toBe(clock(14, 30));
+    expect(formatTimerTimeSince(at(2026, 11, 25, 7, 0), since)).toMatch(/25/);
+    expect(formatTimerTimeSince(at(2027, 0, 5, 9, 0), since)).toMatch(/2027/);
   });
 
   it.each([

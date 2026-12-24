@@ -277,7 +277,7 @@ code wrote, or an event lost in a crash between the poller's write and its hook 
 and can report that PR once more.
 
 The CLI says which case an arm was: `armed`, `already armed`, or `armed for the
-next PR; PR #N was already reported to this session`. For a watch that an older
+next PR; PR #N ended before this and is not reported (again)`. For a watch that an older
 ShipIt left in delivery it says `armed for the next PR; the notice about PR #N
 is still in delivery`. A line below says where the notice arrives. The
 `[merge-watch]` log line of each arm says the same.

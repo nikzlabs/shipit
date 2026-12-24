@@ -7,6 +7,7 @@ import {
   reattachInFlightTurns,
   stopWorkerAgent,
   unprobedAfterRestart,
+  workerHasLiveTurn,
   workerHasLiveWork,
 } from "./restart-turn-reattach.js";
 import type { SessionContainerManager } from "./session-container.js";
@@ -239,10 +240,21 @@ describe("stopWorkerAgent", () => {
   it("kills the resident agent a session without a runner still works in, and only that one", async () => {
     const { containerManager, kills } = await workerWithResident({ turnActive: false, backgroundTaskCount: 2, runToken: "tok-1" });
     expect(await workerHasLiveWork(containerManager, "s1")).toBe(true);
+    // A background job alone does not hold a timer back (docs/354-session-timers).
+    expect(await workerHasLiveTurn(containerManager, "s1")).toBe(false);
 
     expect(await stopWorkerAgent(containerManager, "s1")).toBe(true);
     expect(kills).toEqual([{ runToken: "tok-1" }]);
     expect(await workerHasLiveWork(containerManager, "s1")).toBe(false);
+  });
+
+  it("sees a turn, also one that the CLI started itself, and takes no answer for one", async () => {
+    const turn = await workerWithResident({ turnActive: true });
+    expect(await workerHasLiveTurn(turn.containerManager, "s1")).toBe(true);
+    const ownWake = await workerWithResident({ turnActive: false, selfWakeActive: true });
+    expect(await workerHasLiveTurn(ownWake.containerManager, "s1")).toBe(true);
+    const silent = { get: () => ({ status: "running", workerUrl: "http://127.0.0.1:1" }) } as unknown as SessionContainerManager;
+    expect(await workerHasLiveTurn(silent, "s1")).toBe(true);
   });
 
   it("does nothing for a worker with no resident agent, or a session with no running container", async () => {

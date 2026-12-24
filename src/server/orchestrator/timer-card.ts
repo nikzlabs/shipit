@@ -27,11 +27,17 @@ export function showTimerCard(deps: TimerCardDeps, sessionId: string, card: Time
 }
 
 /** Never throws: a card that stays as it was must not stop a read or a disarm. */
-export function endTimerCard(deps: TimerCardDeps, sessionId: string, timerId: string, ended: TimerEnd): void {
+export function endTimerCard(
+  deps: TimerCardDeps,
+  sessionId: string,
+  timerId: string,
+  ended: TimerEnd,
+  at = new Date(),
+): void {
   try {
     const card = deps.chatHistoryManager.findTimerCard(sessionId, timerId);
     if (!card || card.ended) return;
-    const end = { ended, endedAt: new Date().toISOString() };
+    const end = { ended, endedAt: at.toISOString() };
     const updated: TimerCard = { ...card, ...end };
     const write = (): void => {
       deps.chatHistoryManager.updateTimerCard(sessionId, timerId, end);

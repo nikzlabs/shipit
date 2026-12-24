@@ -836,8 +836,9 @@ export async function registerRoutes(
           if (buffered.type === "terminal_output") continue;
           if (buffered.type === "terminal_exit") continue;
           if (buffered.type === "terminal_reconnecting") continue;
-          // HTTP history carries the current tasks and armed items; buffered ones can be stale.
+          // HTTP history carries the current tasks; buffered ones can be stale.
           if (buffered.type === "background_tasks") continue;
+          // Sent below.
           if (buffered.type === "armed_items") continue;
           // The returned messages are state: the snapshot below names those that still wait.
           if (buffered.type === "queue_updated" && buffered.returned) {
@@ -853,6 +854,8 @@ export async function registerRoutes(
         if (replayedRebaseStart && !runner.running && !runner.sessionHold) {
           send({ type: "rebase_aborted", sessionId: runner.sessionId });
         }
+        // A change between the page's history load and this attach reached no viewer.
+        send({ type: "armed_items", sessionId: runner.sessionId, items: armedItems.list(runner.sessionId) });
         // An empty queue snapshot clears messages drained while disconnected. The messages
         // that a Stop returned wait on the runner until an input box has them (docs/330).
         const returned = returnedMessages(runner);

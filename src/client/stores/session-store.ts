@@ -83,6 +83,8 @@ interface SessionState {
   subAgentSpawns: Record<string, SubAgentSpawnChip>;
   /** docs/354-session-timers — what the agent armed in this session, as the server last sent it. */
   armedItems: ArmedItem[];
+  /** Counts the changes of the list, so that an older one of a history load is told apart. */
+  armedItemsRevision: number;
   selectedRepoUrl: string | null;
   creatingRepo: boolean;
   sessions: SessionListRow[];
@@ -321,6 +323,7 @@ const initialResettableState = {
   compacting: false,
   subAgentSpawns: {},
   armedItems: [] as ArmedItem[],
+  armedItemsRevision: 0,
   selectedRepoUrl: null as string | null,
   creatingRepo: false,
   queuedMessages: [] as QueuedMessageEntry[],

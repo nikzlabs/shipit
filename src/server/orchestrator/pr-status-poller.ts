@@ -48,6 +48,8 @@ export interface PrTerminalStateInfo {
   prTitle: string;
   branch: string;
   mergeSha?: string;
+  /** When it merged or closed on GitHub, which can be well before the poller saw it. */
+  endedAt?: string;
 }
 
 export { parsePrNode, extractHeadSha, extractCurrentHeadOid, extractBaseSha, extractFailedCheckRuns, extractChangedFiles };
@@ -917,7 +919,7 @@ export class PrStatusPoller {
     branch: string;
     pr: {
       number: number; url: string; title: string; body: string; base: string;
-      state: "open" | "closed"; merged_at: string | null; merge_commit_sha: string | null;
+      state: "open" | "closed"; merged_at: string | null; closed_at?: string | null; merge_commit_sha: string | null;
       head_sha: string | null; additions: number; deletions: number;
     };
     /** Replay effects after an interrupted settlement. */
@@ -926,6 +928,7 @@ export class PrStatusPoller {
     const { sessionId, owner, repo, branch, pr, force } = args;
     const isMerged = pr.merged_at !== null;
     const prState = isMerged ? "merged" as const : pr.state === "closed" ? "closed" as const : "open" as const;
+    const endedAt = pr.merged_at ?? pr.closed_at;
     const prevState = this.tracker.lastKnown.get(sessionId)?.prState;
     // Capture native arming before the terminal snapshot overwrites it.
     const nativeArmedOnGitHub = this.tracker.lastKnown.get(sessionId)?.autoMergeEnabled === true;
@@ -948,6 +951,7 @@ export class PrStatusPoller {
       prTitle: pr.title,
       prBody: pr.body,
       prState,
+      ...(endedAt ? { prEndedAt: endedAt } : {}),
       baseBranch: pr.base,
       headBranch: branch,
       insertions: pr.additions,
@@ -990,6 +994,7 @@ export class PrStatusPoller {
         prTitle: pr.title,
         branch,
         ...(pr.merge_commit_sha ? { mergeSha: pr.merge_commit_sha } : {}),
+        ...(endedAt ? { endedAt } : {}),
       }).catch((err: unknown) => {
         console.error(`[pr-poller] notify-on-merge watch handling error for ${sessionId}:`, err);
       });

@@ -1815,7 +1815,7 @@ export async function executeAgentTurn(
     if (
       answersThisPrompt && !exhausted && !wasSuperseded
       && resultIsTheAgentsOwn(event) && empty !== "prompt-not-echoed"
-      && !(empty !== null && event.numTurns === 0)
+      && event.numTurns !== 0
     ) {
       notePromptDelivered();
     }

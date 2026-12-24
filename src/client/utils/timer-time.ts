@@ -4,17 +4,26 @@ function dayStart(date: Date): number {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
 }
 
-/** A time in the viewer's zone, with the day when it is not today: "14:30", "tomorrow 07:00", "Dec 28, 09:00". */
+function clock(at: Date): string {
+  return at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+/** For a card, which stays in the chat: "14:30" on the day of `since`, else "Dec 28, 09:00". */
+export function formatTimerTimeSince(iso: string, since: string | number): string {
+  const [at, from] = [new Date(iso), new Date(since)];
+  if (dayStart(at) === dayStart(from)) return clock(at);
+  const sameYear = at.getFullYear() === from.getFullYear();
+  const day = at.toLocaleDateString([], { month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) });
+  return `${day}, ${clock(at)}`;
+}
+
+/** The same for a line that is drawn again as time passes, so the days beside today have a name. */
 export function formatTimerTime(iso: string, now: number): string {
   const at = new Date(iso);
-  const time = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   const days = Math.round((dayStart(at) - dayStart(new Date(now))) / (24 * 60 * MINUTE_MS));
-  if (days === 0) return time;
-  if (days === 1) return `tomorrow ${time}`;
-  if (days === -1) return `yesterday ${time}`;
-  const sameYear = at.getFullYear() === new Date(now).getFullYear();
-  const day = at.toLocaleDateString([], { month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) });
-  return `${day}, ${time}`;
+  if (days === 1) return `tomorrow ${clock(at)}`;
+  if (days === -1) return `yesterday ${clock(at)}`;
+  return formatTimerTimeSince(iso, now);
 }
 
 /** "in 42 min", "in 1 h 5 min", "in 17 h", "in 3 d", and "due" once the time has come. */

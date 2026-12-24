@@ -98,6 +98,9 @@ async function handleSet(args: string[], deps: RunDeps): Promise<void> {
 
 async function handleRead(args: string[], deps: RunDeps): Promise<void> {
   const parsed = parsedFor("read", args, deps, { booleans: { "--all": "all" } });
+  if (parsed.positional[0] !== undefined) {
+    fail(deps.io, `shipit timer read: unexpected "${parsed.positional[0]}". It takes no id: it reads every note that is due.`);
+  }
   const all = parsed.booleans.has("all");
   const body = await request(deps, parsed, "POST", "/agent-ops/timers/read", { all }, "Failed to read the timers");
   if (!body) return;

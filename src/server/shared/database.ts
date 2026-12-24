@@ -1467,6 +1467,7 @@ const MIGRATIONS: Migration[] = [
         created_at TEXT NOT NULL,
         retry_at   TEXT,
         told_count INTEGER NOT NULL DEFAULT 0,
+        told_at    TEXT,
         read_at    TEXT
       );
       CREATE INDEX IF NOT EXISTS idx_session_timers_session ON session_timers(session_id, due_at);

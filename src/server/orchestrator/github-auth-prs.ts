@@ -132,12 +132,12 @@ export async function findPullRequestAnyState(
   head: string,
 ): Promise<{
   url: string; number: number; base: string; title: string; body: string;
-  state: "open" | "closed"; merged_at: string | null; merge_commit_sha: string | null;
+  state: "open" | "closed"; merged_at: string | null; closed_at?: string | null; merge_commit_sha: string | null;
   head_sha: string | null; additions: number; deletions: number;
 } | null> {
   const prs = await listPullsByHead<{
     html_url: string; number: number; base: PullBase; title: string; body: string | null;
-    state: "open" | "closed"; merged_at: string | null; merge_commit_sha: string | null;
+    state: "open" | "closed"; merged_at: string | null; closed_at?: string | null; merge_commit_sha: string | null;
     head: { sha: string } | null; additions: number; deletions: number;
   }>(token, owner, repo, head, "state=all&sort=updated&direction=desc&per_page=1");
   if (!prs || prs.length === 0) return null;
@@ -171,6 +171,7 @@ export async function findPullRequestAnyState(
     body: pr.body ?? "",
     state: pr.state,
     merged_at: pr.merged_at,
+    closed_at: pr.closed_at ?? null,
     merge_commit_sha: pr.merge_commit_sha ?? null,
     head_sha: pr.head?.sha ?? null,
     additions,
@@ -180,7 +181,7 @@ export async function findPullRequestAnyState(
 
 export interface TerminalPrFacts {
   url: string; number: number; base: string; title: string; body: string;
-  state: "open" | "closed"; merged_at: string | null; merge_commit_sha: string | null;
+  state: "open" | "closed"; merged_at: string | null; closed_at?: string | null; merge_commit_sha: string | null;
   head_sha: string | null; head_ref: string; additions: number; deletions: number;
 }
 
@@ -199,7 +200,7 @@ export async function findPullRequestByNumber(
   if (!res.ok) return null;
   const pr = (await res.json().catch(() => null)) as {
     html_url?: string; number?: number; base?: { ref?: string }; title?: string; body?: string | null;
-    state?: "open" | "closed"; merged_at?: string | null; merge_commit_sha?: string | null;
+    state?: "open" | "closed"; merged_at?: string | null; closed_at?: string | null; merge_commit_sha?: string | null;
     head?: { sha?: string; ref?: string } | null; additions?: number; deletions?: number;
   } | null;
   if (!pr || typeof pr.number !== "number") return null;
@@ -211,6 +212,7 @@ export async function findPullRequestByNumber(
     body: pr.body ?? "",
     state: pr.state === "closed" ? "closed" : "open",
     merged_at: pr.merged_at ?? null,
+    closed_at: pr.closed_at ?? null,
     merge_commit_sha: pr.merge_commit_sha ?? null,
     head_sha: pr.head?.sha ?? null,
     head_ref: pr.head?.ref ?? "",

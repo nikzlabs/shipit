@@ -112,6 +112,7 @@ export class MergeWatchManager {
       prUrl: status.prUrl ?? "",
       prTitle: status.prTitle ?? "",
       branch: status.headBranch ?? "",
+      ...(status.prEndedAt ? { endedAt: status.prEndedAt } : {}),
     };
   }
 
@@ -172,6 +173,13 @@ export class MergeWatchManager {
     }
     // The poller can repeat a terminal event (merge-claim recovery promotes with `force`).
     if (samePrOutcome(found.reportedPr, event)) return;
+    if (endedBefore(event.endedAt, found.ignoresPrsEndedBefore)) {
+      this.deps.sessionManager.setMergeWatch(event.sessionId, {
+        ...found,
+        reportedPr: { prNumber: event.prNumber, outcome: event.outcome },
+      });
+      return;
+    }
 
     // The PRs that an armed watch kept are older than this event: it reports the first of
     // them, and the event waits behind the others.
@@ -791,8 +799,14 @@ function mergedPrOf(info: PrTerminalStateInfo): NonNullable<SessionMergeWatch["m
   };
 }
 
+// GitHub gives whole seconds. An end in the second of the arm is told: it can be the later one.
+function endedBefore(endedAt: string | undefined, armedAt: string | undefined): boolean {
+  if (!endedAt || !armedAt) return false;
+  return Date.parse(endedAt) < Math.floor(Date.parse(armedAt) / 1000) * 1000;
+}
+
 function prOf(info: PrTerminalStateInfo): SessionMergeWatchPr {
-  const { sessionId: _session, ...pr } = info;
+  const { sessionId: _session, endedAt: _endedAt, ...pr } = info;
   return pr;
 }
 

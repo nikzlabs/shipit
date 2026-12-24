@@ -866,13 +866,16 @@ export function registerMergeWatch(
   if (own?.state === "delivery-failed" && own.mergedPr) {
     owed = addUnreportedPr(owed, { outcome: "merged", ...own.mergedPr }, "first");
   }
+  const registeredAt = new Date().toISOString();
   const watch = withUnreportedPrs(
     {
       parentSessionId,
       watchId: randomUUID(),
       state: "armed",
-      registeredAt: new Date().toISOString(),
+      registeredAt,
       ...(reportedPr ? { reportedPr } : {}),
+      // ShipIt can learn of such a PR after this arm.
+      ...(disarmed ? { ignoresPrsEndedBefore: registeredAt } : {}),
     },
     owed,
   );

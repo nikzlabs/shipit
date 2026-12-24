@@ -11,6 +11,8 @@ export interface SessionTimer {
   retryAt?: string;
   /** How many turns were started for it. */
   toldCount: number;
+  /** When its agent was last told, by a turn or by a line in one. */
+  toldAt?: string;
 }
 
 interface TimerRow {
@@ -21,6 +23,7 @@ interface TimerRow {
   created_at: string;
   retry_at: string | null;
   told_count: number;
+  told_at: string | null;
   read_at: string | null;
 }
 
@@ -33,6 +36,7 @@ function fromRow(row: TimerRow): SessionTimer {
     createdAt: row.created_at,
     ...(row.retry_at ? { retryAt: row.retry_at } : {}),
     toldCount: row.told_count,
+    ...(row.told_at ? { toldAt: row.told_at } : {}),
   };
 }
 
@@ -76,6 +80,14 @@ export class SessionTimerStore {
   due(sessionId: string, now: Date): SessionTimer[] {
     const at = now.toISOString();
     return this.armed(sessionId).filter((timer) => timer.dueAt <= at);
+  }
+
+  /** The first due time after `now`, in any session. */
+  nextDueAfter(now: Date): string | null {
+    const row = this.db
+      .prepare("SELECT MIN(due_at) AS due_at FROM session_timers WHERE read_at IS NULL AND due_at > ?")
+      .get(now.toISOString()) as { due_at: string | null };
+    return row.due_at;
   }
 
   sessionsDue(now: Date): string[] {
@@ -127,6 +139,11 @@ export class SessionTimerStore {
     this.db.prepare("UPDATE session_timers SET retry_at = ?, told_count = ? WHERE id = ?").run(retryAt, toldCount, id);
   }
 
+  noteTold(ids: readonly string[], at: Date): void {
+    const mark = this.db.prepare("UPDATE session_timers SET told_at = ? WHERE id = ?");
+    for (const id of ids) mark.run(at.toISOString(), id);
+  }
+
   /** The zone of the browser that connected last, or undefined before the first one. */
   getUserTimeZone(): string | undefined {
     const row = this.db.prepare("SELECT time_zone FROM user_time_zone WHERE id = 1").get() as
@@ -160,6 +177,12 @@ export class SessionTimerStore {
         )
         .run(sessionId);
     })();
-    if (changed) this.changeListener(sessionId, nextDueChanged);
+    if (!changed) return;
+    try {
+      this.changeListener(sessionId, nextDueChanged);
+    } catch (err) {
+      // The write stands: a caller that sees it fail would make it again.
+      console.error(`[timers] telling of the changed timers of ${sessionId} failed:`, err);
+    }
   }
 }

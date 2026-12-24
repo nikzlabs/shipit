@@ -378,6 +378,7 @@ function seedCardStoresFromHistory(messages: HistoryResponse["messages"]): void 
 
 export async function loadSessionHistory(sessionId: string): Promise<void> {
   const seq = ++historyLoadSeq;
+  const armedRevision = useSessionStore.getState().armedItemsRevision;
 
   inFlightHistoryLoad?.controller.abort();
   const controller = new AbortController();
@@ -454,7 +455,8 @@ export async function loadSessionHistory(sessionId: string): Promise<void> {
 
   usePresentStore.getState().hydrate(data.presentations ?? []);
 
-  useSessionStore.setState({ armedItems: data.armedItems ?? [] });
+  // A list that the socket brought meanwhile is the newer one.
+  if (session.armedItemsRevision === armedRevision) useSessionStore.setState({ armedItems: data.armedItems ?? [] });
 
   const backgroundTasks = data.backgroundTasks ?? [];
   session.setBackgroundTaskSessions((prev) => {

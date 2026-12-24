@@ -3,7 +3,6 @@ import type { AgentMergeClaimStore } from "../agent-merge-claims.js";
 import type { SessionRunnerRegistry } from "../session-runner.js";
 import type { SessionMergeWatch } from "../../shared/types.js";
 import { emitNoticeInTurn, persistNoticeUnattached } from "../chat-card-persistence.js";
-import { ownerRepoFromRepoId } from "../git-utils.js";
 import { forgetMergeRequest } from "./agent-merge-executor.js";
 import { cancelSelfMergeWatch, type SelfMergeWatchDeps } from "./self-merge-watch.js";
 import { disarmSessionTimer, timerTitle, type SessionTimersDeps } from "./session-timers.js";
@@ -65,17 +64,13 @@ export class ArmedItems {
     }
     const claim = claims.get(sessionId);
     if (claim?.state === "pending" && claim.origin === "auto") {
-      const repo = ownerRepoFromRepoId(claim.repoId);
       items.push({
         id: claim.armId,
         kind: "auto-merge",
         title: `Merge PR #${claim.prNumber}`,
         detail: "when its checks pass",
         armedAt: claim.createdAt,
-        pr: {
-          ...(repo ? { url: `https://github.com/${repo.owner}/${repo.repo}/pull/${claim.prNumber}` } : {}),
-          ...this.prOf(sessionId, claim.prNumber),
-        },
+        pr: this.prOf(sessionId, claim.prNumber),
       });
     }
     return items;
@@ -177,10 +172,6 @@ export class ArmedItems {
   private prOf(sessionId: string, number: number): NonNullable<ArmedItem["pr"]> {
     const status = this.deps.sessionManager.getPrStatus(sessionId);
     if (status?.prNumber !== number) return { number };
-    return {
-      number,
-      ...(status.prUrl ? { url: status.prUrl } : {}),
-      ...(status.prTitle ? { title: status.prTitle } : {}),
-    };
+    return { number, ...(status.prTitle ? { title: status.prTitle } : {}) };
   }
 }

@@ -314,8 +314,6 @@ export const TRANSCRIPT_CARD_UPDATES: ReadonlySet<WsMessageType> = new Set<WsMes
   "issue_rule_proposal_update",
   "schedule_notes_access_update",
   "non_turn_failure_dismissed",
-  // No card, but the same order: the history response carries an older list.
-  "armed_items",
 ]);
 
 /**
@@ -343,6 +341,7 @@ export const TRANSCRIPT_CARD_UPDATES: ReadonlySet<WsMessageType> = new Set<WsMes
 const TRANSCRIPT_SCOPED_MESSAGES: ReadonlySet<WsMessageType> = new Set<WsMessageType>([
   ...TRANSCRIPT_CARD_ARRIVALS,
   ...TRANSCRIPT_CARD_UPDATES,
+  "armed_items",
   "compaction_status",
   "session_container_freshness",
   "secret_block_status",

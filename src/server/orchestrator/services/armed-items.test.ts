@@ -93,7 +93,7 @@ describe("what the agent armed (docs/354-session-timers)", () => {
       { kind: "child-merge", title: "PR of “Parser slice”", detail: "child session · merged or closed", dueAt: undefined },
       { kind: "auto-merge", title: "Merge PR #41", detail: "when its checks pass", dueAt: undefined },
     ]);
-    expect(armed.list(S).at(-1)?.pr).toEqual({ number: 41, url: "https://github.com/acme/shipit/pull/41" });
+    expect(armed.list(S).at(-1)?.pr).toEqual({ number: 41 });
     // The watch is the parent's; the child armed nothing.
     expect(armed.list(CHILD)).toEqual([]);
   });
@@ -173,6 +173,14 @@ describe("what the agent armed (docs/354-session-timers)", () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({ sessionId: S, items: armed.list(S) });
 
+    sessionManager.setPrStatus(CHILD, status(7, "open"));
+    armed.flush();
+    expect(emitted.at(-1)).toMatchObject({ items: expect.arrayContaining([expect.objectContaining({ pr: { number: 7, title: "PR 7" } })]) });
+    const count = emitted.length;
+    sessionManager.setPrStatus(CHILD, { ...status(7, "open"), insertions: 5 });
+    armed.flush();
+    expect(emitted).toHaveLength(count);
+
     sessionManager.rename(CHILD, "Lexer slice");
     armed.flush();
     expect(emitted.at(-1)).toMatchObject({ type: "armed_items", items: expect.arrayContaining([expect.objectContaining({ title: "PR of “Lexer slice”" })]) });
@@ -201,6 +209,36 @@ describe("what the agent armed (docs/354-session-timers)", () => {
 
       await manager.handleChildPrTerminal(ended(8, "merged"));
       expect(inbox.store.unread(S).map((m) => m.body)).toEqual([expect.stringContaining("Child PR #8 merged")]);
+    });
+
+    it("is not told of a pull request that ended before that arm and that ShipIt learns of later", async () => {
+      disarmChild();
+      vi.setSystemTime(NOW.getTime() + 60_000);
+      registerMergeWatch(sessionManager, S, CHILD);
+      await manager.handleChildPrTerminal({ ...ended(7, "merged"), endedAt: new Date(NOW.getTime() + 30_000).toISOString() });
+      expect(inbox.store.unread(S)).toEqual([]);
+      expect(armed.list(S)).toHaveLength(1);
+
+      await manager.handleChildPrTerminal({ ...ended(8, "merged"), endedAt: new Date(NOW.getTime() + 90_000).toISOString() });
+      expect(inbox.store.unread(S).map((m) => m.body)).toEqual([expect.stringContaining("Child PR #8 merged")]);
+    });
+
+    it("still knows when that pull request ended after a restart of ShipIt between the two", async () => {
+      disarmChild();
+      vi.setSystemTime(NOW.getTime() + 60_000);
+      registerMergeWatch(sessionManager, S, CHILD);
+      sessionManager.setPrStatus(CHILD, { ...status(7, "merged"), prEndedAt: new Date(NOW.getTime() + 30_000).toISOString() });
+      await manager.reconcilePending();
+      expect(inbox.store.unread(S)).toEqual([]);
+      expect(armed.list(S)).toHaveLength(1);
+    });
+
+    it("is told of one that ended in the second of that arm, which GitHub rounds down", async () => {
+      disarmChild();
+      vi.setSystemTime(NOW.getTime() + 60_200);
+      registerMergeWatch(sessionManager, S, CHILD);
+      await manager.handleChildPrTerminal({ ...ended(7, "merged"), endedAt: new Date(NOW.getTime() + 60_000).toISOString() });
+      expect(inbox.store.unread(S)).toHaveLength(1);
     });
 
     it("keeps what the parent was told before the disarm (docs/196-session-notify-on-merge req 4)", async () => {
@@ -246,13 +284,32 @@ describe("what the agent armed (docs/354-session-timers)", () => {
     });
 
     it("ends with the session's archive (req 18)", () => {
-      sessionManager.setArchiveListener((id) => disarmAllSessionTimers(service, id));
+      sessionManager.setArchiveWrites((id) => disarmAllSessionTimers(service, id));
       setSessionTimer(service, S, { in: "10m", note: "a" });
       expect(sessionManager.get(S)?.timerDueAt).toBe("2026-12-24T12:10:00.000Z");
       sessionManager.archive(S);
       expect(timers.armed(S)).toEqual([]);
       expect(sessionManager.get(S)?.timerDueAt).toBeUndefined();
       expect(timerCards()[0].ended).toBe("disarmed");
+    });
+
+    it("is not archived in part when its timers cannot be ended", () => {
+      sessionManager.setArchiveWrites((id) => disarmAllSessionTimers(service, id));
+      setSessionTimer(service, S, { in: "10m", note: "a" });
+      vi.spyOn(notices, "add").mockImplementation(() => { throw new Error("disk full"); });
+      expect(() => sessionManager.archive(S)).toThrow("disk full");
+      expect(sessionManager.get(S)?.userArchived).toBeFalsy();
+      expect(timers.armed(S)).toHaveLength(1);
+    });
+
+    it("names the timer that is gone, so that an equal one is told apart (req 20)", () => {
+      const one = setSessionTimer(service, S, { in: "10m", note: "Check CI. Build 1." });
+      const two = setSessionTimer(service, S, { in: "10m", note: "Check CI. Build 2." });
+      armed.disarm(S, "timer", one.id);
+      const text = notices.prepare(S)!.notice;
+      expect(text).toContain(one.id);
+      expect(text).toContain("disarmed 2026-12-24 12:00");
+      expect(text).not.toContain(two.id);
     });
 
     it("keeps the next due time on the session's row (req 19)", () => {

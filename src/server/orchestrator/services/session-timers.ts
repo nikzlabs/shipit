@@ -24,7 +24,7 @@ export interface TimerNoteView extends TimerView {
   late?: string;
 }
 
-/** The runner looks every 30 seconds, and a stopped container needs time to start. */
+/** Under this it counts as on time: the runner looks every 30 seconds, and a container has to start. */
 export const TIMER_LATE_AFTER_MS = 2 * 60_000;
 
 function viewOf(timer: SessionTimer, timeZone: string | undefined): TimerView {
@@ -37,8 +37,13 @@ function describeSpan(ms: number): string {
   return [d && `${d} d`, h && `${h} h`, m && !d && `${m} min`].filter(Boolean).join(" ");
 }
 
+/** When the timer woke its agent. An agent can read the note much later in that turn, or before it is told. */
+function firedAt(timer: SessionTimer, readAt: Date): Date {
+  return timer.toldAt ? new Date(timer.toldAt) : readAt;
+}
+
 function noteView(timer: SessionTimer, readAt: Date, timeZone: string | undefined): TimerNoteView {
-  const lateMs = readAt.getTime() - Date.parse(timer.dueAt);
+  const lateMs = firedAt(timer, readAt).getTime() - Date.parse(timer.dueAt);
   return {
     ...viewOf(timer, timeZone),
     ...(lateMs >= TIMER_LATE_AFTER_MS ? { late: describeSpan(lateMs) } : {}),
@@ -97,7 +102,7 @@ export function readSessionTimers(
     return waiting > 0 ? { timers: [], waiting } : { timers: [] };
   }
   const taken = deps.timers.takeDue(sessionId, now);
-  for (const timer of taken) endTimerCard(deps, sessionId, timer.id, "fired");
+  for (const timer of taken) endTimerCard(deps, sessionId, timer.id, "fired", firedAt(timer, now));
   return { timers: taken.map((timer) => noteView(timer, now, zone)) };
 }
 
@@ -115,7 +120,7 @@ export function disarmSessionTimer(deps: SessionTimersDeps, sessionId: string, t
   const timer = deps.timers.remove(sessionId, timerId, (t) => {
     deps.disarmNotices.add(
       sessionId,
-      `the timer for ${formatTimerTime(t.dueAt, deps.timers.getUserTimeZone())}: "${timerTitle(t.note)}"`,
+      `timer ${t.id}, for ${formatTimerTime(t.dueAt, deps.timers.getUserTimeZone())}: "${timerTitle(t.note)}"`,
     );
   });
   if (!timer) return false;
@@ -123,13 +128,9 @@ export function disarmSessionTimer(deps: SessionTimersDeps, sessionId: string, t
   return true;
 }
 
-/** Req 18 — archiving a session disarms its timers. Never throws: it runs inside the archive. */
+/** Req 18 — archiving a session disarms its timers, in the archive's own transaction. */
 export function disarmAllSessionTimers(deps: SessionTimersDeps, sessionId: string): void {
-  try {
-    for (const timer of deps.timers.armed(sessionId)) disarmSessionTimer(deps, sessionId, timer.id);
-  } catch (err) {
-    console.error(`[timers] disarming the timers of ${sessionId} failed:`, err);
-  }
+  for (const timer of deps.timers.armed(sessionId)) disarmSessionTimer(deps, sessionId, timer.id);
 }
 
 /** The first sentence of the note: a timer has no name of its own. */

@@ -1,5 +1,6 @@
 import type { DatabaseManager } from "../shared/database.js";
 import type { NoticeDelivery } from "./turn-settlement.js";
+import { formatUtc } from "./quota-wait.js";
 
 export interface DisarmNotice extends NoticeDelivery {
   readonly notice: string;
@@ -22,13 +23,16 @@ export class DisarmNoticeStore {
   prepare(sessionId: string): DisarmNotice | null {
     try {
       const rows = this.dbm.db
-        .prepare("SELECT id, what FROM session_disarm_notices WHERE session_id = ? ORDER BY id")
-        .all(sessionId) as { id: number; what: string }[];
+        .prepare("SELECT id, what, created_at FROM session_disarm_notices WHERE session_id = ? ORDER BY id")
+        .all(sessionId) as { id: number; what: string; created_at: string }[];
       const last = rows.at(-1);
       if (!last) return null;
       return {
-        notice: ["[ShipIt] The user disarmed what you had armed:", ...rows.map((row) => `- ${row.what}`),
-          "None of this happens now, so do not wait for it."].join("\n"),
+        notice: [
+          "[ShipIt] The user disarmed what you had armed:",
+          ...rows.map((row) => `- ${row.what} (disarmed ${formatUtc(new Date(row.created_at))})`),
+          "None of these happens, so do not wait for them. What you armed after that is not affected.",
+        ].join("\n"),
         delivered: () => this.forget(sessionId, last.id),
       };
     } catch (err) {

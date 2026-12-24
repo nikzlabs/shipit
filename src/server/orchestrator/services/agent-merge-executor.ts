@@ -351,7 +351,9 @@ async function settle(
     // Promote even unwitnessed merges so reconciliation can finish a failed settlement.
     deps.claims.beginMerging(claim);
     const live = deps.claims.get(claim.sessionId);
-    if (live?.expectedSha !== claim.expectedSha) return { result: "settled", merged: true, ownSession: false };
+    if (live?.armId !== claim.armId || live.expectedSha !== claim.expectedSha) {
+      return { result: "settled", merged: true, ownSession: false };
+    }
     const outcome = await settleAgentMerge(
       {
         claims: deps.claims,
@@ -454,7 +456,7 @@ export function forgetMergeRequest(claim: AgentMergeClaim): void {
 }
 
 function unreadableKey(claim: AgentMergeClaim): string {
-  return `${claim.sessionId}@${claim.expectedSha}`;
+  return `${claim.sessionId}@${claim.expectedSha}@${claim.armId}`;
 }
 
 // Keep waiting, but say so once: branch protection can name a check that never runs.

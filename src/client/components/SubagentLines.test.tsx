@@ -129,7 +129,7 @@ describe("SubagentLines — what the agent armed (docs/354-session-timers)", () 
   };
   const WATCH: ArmedItem = {
     id: "w1", kind: "self-merge", title: "PR #41 merges", detail: "then this session continues",
-    armedAt: new Date().toISOString(), pr: { number: 41, url: "https://github.com/o/r/pull/41", title: "Step one" },
+    armedAt: new Date().toISOString(), pr: { number: 41, title: "Step one" },
   };
   const arm = (...armedItems: ArmedItem[]) => useSessionStore.setState({ armedItems });
 
@@ -148,7 +148,7 @@ describe("SubagentLines — what the agent armed (docs/354-session-timers)", () 
     arm(TIMER);
     show([launch(task({}, "t0"), [{ toolUseId: "t0", content: "Report." }]), launch(task())], { agentBusy: true });
     const ids = [...screen.getByTestId("subagent-lines").children].map((el) => (el as HTMLElement).dataset.testid);
-    expect(ids).toEqual(["subagent-line", "armed-line", "subagent-done-toggle"]);
+    expect(ids).toEqual(["subagent-line", "armed-list", "subagent-done-toggle"]);
   });
 
   it("says that a timer is due until its note is read", () => {
@@ -175,6 +175,15 @@ describe("SubagentLines — what the agent armed (docs/354-session-timers)", () 
     await waitFor(() => expect(screen.getByTestId("armed-line")).toHaveTextContent("couldn't disarm: offline"));
   });
 
+  it("keeps the line, ready for another click, when the server says it was not armed", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ disarmed: false }) }));
+    arm(WATCH);
+    show([]);
+    fireEvent.click(screen.getByRole("button", { name: /^Disarm/ }));
+    await waitFor(() => expect(screen.getByTestId("armed-line")).toHaveTextContent("it was not armed at that moment"));
+    expect(screen.getByRole("button", { name: /^Disarm/ })).toBeEnabled();
+  });
+
   it("opens the full note, and the pull request, on a click on the line", () => {
     arm(TIMER, WATCH);
     show([]);
@@ -182,7 +191,7 @@ describe("SubagentLines — what the agent armed (docs/354-session-timers)", () 
     expect(screen.getByTestId("armed-dialog")).toHaveTextContent("Check the staging deploy. Then test.");
     fireEvent.click(within(screen.getByTestId("armed-dialog")).getByTestId("dialog-close"));
     fireEvent.click(screen.getByText("PR #41 merges"));
-    expect(within(screen.getByTestId("armed-dialog")).getByRole("link")).toHaveAttribute("href", "https://github.com/o/r/pull/41");
+    expect(screen.getByTestId("armed-dialog")).toHaveTextContent("#41 Step one");
   });
 });
 

@@ -7,7 +7,7 @@ import { BellSlashIcon, CheckCircleIcon, TimerIcon, WarningIcon } from "@phospho
 import { ICON_SIZE } from "../design-tokens.js";
 import { Button } from "./ui/button.js";
 import { useDisarm } from "../hooks/useDisarm.js";
-import { formatTimerTime } from "../utils/timer-time.js";
+import { formatTimerTimeSince } from "../utils/timer-time.js";
 import type { TimerCard as TimerCardData } from "../../server/shared/types.js";
 
 /** Up to this the card calls it on time: ShipIt looks every 30 seconds, and a container has to start. */
@@ -23,12 +23,12 @@ interface Look {
   hint?: string;
 }
 
-function lookOf(card: TimerCardData, now: number): Look {
-  const due = formatTimerTime(card.dueAt, now);
+function lookOf(card: TimerCardData): Look {
+  const due = formatTimerTimeSince(card.dueAt, card.createdAt);
   switch (card.ended) {
     case "fired": {
       const endedAt = card.endedAt ?? card.dueAt;
-      const woke = formatTimerTime(endedAt, now);
+      const woke = formatTimerTimeSince(endedAt, card.createdAt);
       return Date.parse(endedAt) - Date.parse(card.dueAt) >= LATE_AFTER_MS
         ? { label: "Timer fired late", when: `Due at ${due}, woke at ${woke}`, tone: "text-(--color-warning)", icon: WarningIcon }
         : { label: "Timer fired", when: `Woke at ${woke}`, tone: "text-(--color-success)", icon: CheckCircleIcon };
@@ -56,8 +56,7 @@ function lookOf(card: TimerCardData, now: number): Look {
 export function TimerCard({ card, sessionId }: { card: TimerCardData; sessionId: string }) {
   const disarm = useDisarm();
   const [state, setState] = useState<DisarmState>({ phase: "idle" });
-  const [now] = useState(() => Date.now());
-  const look = lookOf(card, now);
+  const look = lookOf(card);
   const Icon = look.icon;
 
   const handleDisarm = async (): Promise<void> => {
@@ -97,7 +96,7 @@ export function TimerCard({ card, sessionId }: { card: TimerCardData; sessionId:
           size="sm"
           className="shrink-0"
           disabled={state.phase === "busy"}
-          aria-label={`Disarm the timer for ${formatTimerTime(card.dueAt, now)}`}
+          aria-label={`Disarm the timer for ${formatTimerTimeSince(card.dueAt, card.createdAt)}`}
           onClick={() => void handleDisarm()}
         >
           Disarm

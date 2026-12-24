@@ -533,7 +533,9 @@ what restarted CI.
 - **A request that ends without a merge is also told to you**, as a `[ShipIt]`
   message in this session's inbox, with the reason. If the session is idle,
   ShipIt starts a turn so you can act on it — fix CI, mark the pull request
-  ready, or arm the merge again. Read it with `shipit session inbox`.
+  ready, or arm the merge again. Read it with `shipit session inbox`. When the user
+  disarms the request, there is no such message and no turn: your next ordinary
+  prompt says so.
 - **A merge and a turn never overlap: ShipIt merges only while the session is
   idle.** Idle means all of these: no turn is running, no background command
   and no sub-agent consult is still running, ShipIt has no work of its own in

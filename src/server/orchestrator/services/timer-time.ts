@@ -10,11 +10,16 @@ export interface TimerTimeRequest {
 const UNIT_MS = { d: 24 * 60 * 60_000, h: 60 * 60_000, m: 60_000 } as const;
 const DURATION = /^(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?$/;
 const LOCAL_TIME = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}):(\d{2})(?::00)?$/;
-const TIME_WITH_OFFSET = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i;
+const TIME_WITH_OFFSET = /^(\d{4}-\d{2}-\d{2})[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i;
 
 const refuse = (message: string): never => {
   throw new ServiceError(400, message);
 };
+
+/** Stored and compared as text, which needs a four-digit year. */
+function storable(date: Date): boolean {
+  return !Number.isNaN(date.getTime()) && date.getUTCFullYear() <= 9999;
+}
 
 function afterDuration(text: string, now: Date): Date {
   const match = DURATION.exec(text);
@@ -23,8 +28,7 @@ function afterDuration(text: string, now: Date): Date {
   const ms = days * UNIT_MS.d + hours * UNIT_MS.h + minutes * UNIT_MS.m;
   if (ms <= 0) return refuse("The duration must be longer than zero.");
   const due = new Date(now.getTime() + ms);
-  // Stored as text and compared as text, which needs a four-digit year.
-  if (Number.isNaN(due.getTime()) || due.getUTCFullYear() > 9999) return refuse(`"${text}" is too far away.`);
+  if (!storable(due)) return refuse(`"${text}" is too far away.`);
   return due;
 }
 
@@ -47,10 +51,15 @@ export function resolveTimerTime(
     return { dueAt: afterDuration(duration, now), timeZone: userTimeZone ?? "UTC" };
   }
   const when = at ?? "";
-  if (TIME_WITH_OFFSET.test(when)) {
+  const withOffset = TIME_WITH_OFFSET.exec(when);
+  if (withOffset) {
     if (namedZone !== undefined) return refuse(`"${when}" names its offset already, so leave --time-zone out.`);
     const dueAt = new Date(when.replace(" ", "T"));
-    if (Number.isNaN(dueAt.getTime())) return refuse(`"${when}" is not a time.`);
+    // Date rolls February 30 over into March.
+    const day = new Date(`${withOffset[1]}T00:00:00Z`);
+    const realDay = !Number.isNaN(day.getTime()) && day.toISOString().startsWith(withOffset[1]);
+    if (!realDay || Number.isNaN(dueAt.getTime())) return refuse(`"${when}" is not a time.`);
+    if (!storable(dueAt)) return refuse(`"${when}" is too far away.`);
     if (dueAt <= now) return refuse(`${when} has already passed. It is ${now.toISOString()} now.`);
     return { dueAt, timeZone: userTimeZone ?? "UTC" };
   }

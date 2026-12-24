@@ -43,6 +43,7 @@ describe("shipit timer (docs/354-session-timers)", () => {
 
   it.each([
     [["set", "--in", "45m"], /note is required/],
+    [["read", "1a2b"], /takes no id/],
     [["set", "--in", "45m", "--note", "a", "--note-file", "b"], /not both/],
     [["set", "--at", "2026-12-25", "09:00", "--note", "a"], /Quote a time/],
     [["set", "--every", "5m", "--note", "a"], /Unsupported flag/],

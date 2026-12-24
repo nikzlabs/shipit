@@ -297,6 +297,8 @@ export interface SessionMergeWatch {
   mergedPr?: { prNumber: number; prUrl: string; prTitle: string; branch: string; mergeSha?: string };
   /** Parent's watch: the parent was already told about this PR. A later arm inherits it and does not fire for it again. */
   reportedPr?: { prNumber: number; outcome: "merged" | "closed" };
+  /** Parent's watch, armed after the user disarmed the one before: a PR that ended before this is not told. */
+  ignoresPrsEndedBefore?: string;
   /** Parent's watch: the parent armed again while this watch was `merge-observed`. A new watch follows when this one ends. */
   rearmedAt?: string;
   /**

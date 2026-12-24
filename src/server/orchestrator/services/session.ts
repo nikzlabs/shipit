@@ -725,7 +725,15 @@ async function retainOrReclaimCheckout(
   );
 }
 
+/** No automatic wake may start the session again between its teardown and its archived row. */
 export async function archiveSession(
+  ...args: Parameters<typeof tearDownAndArchive>
+): ReturnType<typeof tearDownAndArchive> {
+  const [sessionManager, , , sessionId] = args;
+  return sessionManager.whileArchiving(sessionId, () => tearDownAndArchive(...args));
+}
+
+async function tearDownAndArchive(
   sessionManager: SessionManager,
   runnerRegistry: SessionRunnerRegistry,
   getBareCacheDir: (url: string) => string,

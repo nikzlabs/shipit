@@ -62,9 +62,21 @@ describe("TimerRunner (docs/354-session-timers)", () => {
   });
 
   function newRunner(over: Partial<ConstructorParameters<typeof TimerRunner>[0]> = {}): TimerRunner {
-    return new TimerRunner({
+    const made = new TimerRunner({
       timers, sessionManager, runnerRegistry: registry, defaultAgentId: "claude", liveSteering: () => steering, ...over,
     });
+    made.start({ interval: false });
+    return made;
+  }
+
+  /** A runner whose starts wait in the preparation of the session until `boot`. */
+  async function bootingRunner(): Promise<() => void> {
+    let boot!: () => void;
+    const booting = new Promise<void>((resolve) => { boot = resolve; });
+    runner = newRunner({ restoreWorkspace: async () => { await booting; return true; } });
+    // The pass of its own start is over before the test adds a timer.
+    await flushTurn();
+    return boot;
   }
 
   const ran = () => agents.filter((a) => a.run.mock.calls.length > 0);
@@ -154,6 +166,38 @@ describe("TimerRunner (docs/354-session-timers)", () => {
     await nextRun(1);
     await flushTurn();
     expect(ran()).toHaveLength(1);
+  });
+
+  it("comes at the due time, so that a turn that ends before the next pass still gets the line (req 11)", async () => {
+    runner.stop();
+    runner = new TimerRunner({
+      timers, sessionManager, runnerRegistry: registry, defaultAgentId: "claude", liveSteering: () => steering,
+    });
+    const { sent } = inStreamingTurn();
+    timers.setChangeListener(() => runner.onTimersChanged());
+    runner.start({ interval: true });
+    // Set after the pass: only the change says that it is due before the next one.
+    dueTimer("soon", -150);
+    expect(sent).toHaveLength(0);
+    await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 3000 });
+    runner.stop();
+  });
+
+  it("keeps the wake of a timer whose time came while ShipIt was busy, when another one is ended just then", async () => {
+    runner.stop();
+    runner = new TimerRunner({
+      timers, sessionManager, runnerRegistry: registry, defaultAgentId: "claude", liveSteering: () => steering,
+    });
+    timers.setChangeListener(() => runner.onTimersChanged());
+    const { sent } = inStreamingTurn();
+    runner.start({ interval: true });
+    dueTimer("soon", -100);
+    const other = dueTimer("other", -MINUTE);
+    const until = Date.now() + 150;
+    while (Date.now() < until) { /* the event loop is busy */ }
+    timers.remove(S, other.id);
+    await vi.waitFor(() => expect(sent).toHaveLength(1), { timeout: 3000 });
+    runner.stop();
   });
 
   it("steers one line into a running turn, one time for each timer (req 11)", async () => {
@@ -305,11 +349,8 @@ describe("TimerRunner (docs/354-session-timers)", () => {
   });
 
   it("starts no turn for a timer that is disarmed while the session starts", async () => {
+    const boot = await bootingRunner();
     const timer = dueTimer();
-    let boot!: () => void;
-    const booting = new Promise<void>((resolve) => { boot = resolve; });
-    runner = newRunner({ restoreWorkspace: async () => { await booting; return true; } });
-
     const pass = runner.runPass();
     await flushTurn();
     expect(disarmSessionTimer(service, S, timer.id)).toBe(true);
@@ -317,6 +358,139 @@ describe("TimerRunner (docs/354-session-timers)", () => {
     await pass;
     await flushTurn();
     expect(ran()).toHaveLength(0);
+  });
+
+  it("starts no turn for one that waits its pause when the one that asked is disarmed meanwhile", async () => {
+    const boot = await bootingRunner();
+    const waits = dueTimer("waits for the quota reset");
+    const reset = new Date(Date.now() + 300 * MINUTE).toISOString();
+    timers.setRetry(waits.id, reset, 1);
+    const asks = dueTimer("asks");
+    const pass = runner.runPass();
+    await flushTurn();
+    disarmSessionTimer(service, S, asks.id);
+    boot();
+    await pass;
+    await flushTurn();
+    expect(ran()).toHaveLength(0);
+    expect(timers.armed(S)).toMatchObject([{ id: waits.id, retryAt: reset, toldCount: 1 }]);
+  });
+
+  it("does not shorten the pause of one that only comes along", async () => {
+    const waits = dueTimer("waits for the quota reset");
+    const reset = new Date(Date.now() + 300 * MINUTE).toISOString();
+    timers.setRetry(waits.id, reset, 1);
+    dueTimer("asks");
+    await runner.runPass();
+    await nextRun(1);
+    await endTurn();
+    expect(timers.armed(S).find((t) => t.id === waits.id)?.retryAt).toBe(reset);
+  });
+
+  it.each([
+    ["ShipIt stops", () => runner.stop()],
+    ["the session is archived", () => { void sessionManager.whileArchiving(S, () => new Promise(() => {})); }],
+  ])("starts no turn when %s while the session starts, and spends no attempt", async (_when, act) => {
+    const boot = await bootingRunner();
+    dueTimer();
+    const pass = runner.runPass();
+    await flushTurn();
+    act();
+    boot();
+    await pass;
+    await flushTurn();
+    expect(ran()).toHaveLength(0);
+    // Not even a container: the checkout can be gone.
+    expect(registry.get(S)).toBeUndefined();
+    expect(timers.armed(S)[0]).toMatchObject({ toldCount: 0 });
+    expect(timers.armed(S)[0].retryAt).toBeUndefined();
+    await runner.runPass();
+    runner.onRunnerIdle(S);
+    await flushTurn();
+    expect(ran()).toHaveLength(0);
+  });
+
+  it("does nothing before ShipIt listens", async () => {
+    dueTimer();
+    const early = new TimerRunner({
+      timers, sessionManager, runnerRegistry: registry, defaultAgentId: "claude", liveSteering: () => steering,
+    });
+    early.onRunnerIdle(S);
+    await early.runPass();
+    await flushTurn();
+    expect(ran()).toHaveLength(0);
+  });
+
+  it("starts a session that became due while another one starts, with no wait for the next pass", async () => {
+    sessionManager.track("s2", "Other", "/tmp/s2");
+    const boot = await bootingRunner();
+    dueTimer();
+    const first = runner.runPass();
+    await flushTurn();
+    timers.add("s2", { dueAt: new Date(Date.now() - MINUTE), note: "other" });
+    await runner.runPass();
+    expect(registry.get("s2")).toBeUndefined();
+    boot();
+    await first;
+    await waitForTurn(() => ran().length === 2, "both turns");
+    registry.get("s2")?.dispose({ force: true });
+  });
+
+  it("puts the line into a turn that took the session while it was prepared", async () => {
+    const boot = await bootingRunner();
+    dueTimer();
+    const pass = runner.runPass();
+    await flushTurn();
+    const { sent } = inStreamingTurn();
+    boot();
+    await pass;
+    expect(sent).toHaveLength(1);
+    expect(timers.armed(S)[0]).toMatchObject({ toldCount: 0 });
+  });
+
+  it("puts the line into a turn that began while the worker was asked for one", async () => {
+    let answer!: (inFlight: boolean) => void;
+    const live = registry.getOrCreate(S, "/tmp/s1", "claude");
+    live.hasTurnInFlight = () => new Promise((resolve) => { answer = resolve; });
+    dueTimer();
+    const pass = runner.runPass();
+    await flushTurn();
+    const { sent } = inStreamingTurn();
+    answer(true);
+    await pass;
+    expect(sent).toHaveLength(1);
+  });
+
+  it("tells the turn that comes next too, also when the session was never idle between them (req 11)", async () => {
+    const { runner: live, sent } = inStreamingTurn();
+    dueTimer();
+    await runner.runPass();
+    live.running = false;
+    live.running = true;
+    noteTurnReady(live);
+    await runner.runPass();
+    await runner.runPass();
+    expect(sent).toHaveLength(2);
+  });
+
+  it("does not start a turn while the last one still settles", async () => {
+    const live = registry.getOrCreate(S, "/tmp/s1", "claude");
+    live.beginPostTurnWork();
+    dueTimer();
+    await runner.runPass();
+    expect(ran()).toHaveLength(0);
+    live.endPostTurnWork();
+    await runner.runPass();
+    await nextRun(1);
+  });
+
+  it("calls a timer late by when the agent was told, not by when it read (req 16)", async () => {
+    dueTimer("told in time", 10_000);
+    await runner.runPass();
+    await nextRun(1);
+    later(5 * MINUTE);
+    const [note] = read().timers;
+    expect(note.late).toBeUndefined();
   });
 
   it("reads nothing for a timer that was disarmed while its turn ran, and the other one still", async () => {
@@ -377,6 +551,21 @@ describe("TimerRunner (docs/354-session-timers)", () => {
     later(5 * 60 * MINUTE);
     await runner.runPass();
     expect(dispatched).toHaveLength(2);
+  });
+
+  it("does not shorten a longer pause for a reset that comes earlier", async () => {
+    const timer = dueTimer();
+    timers.setRetry(timer.id, new Date(Date.now() - 1000).toISOString(), 8);
+    let settle!: (outcome: unknown) => void;
+    const live = registry.getOrCreate(S, "/tmp/s1", "claude");
+    vi.spyOn(live, "dispatch").mockImplementation((opts) => {
+      settle = opts.onTurnComplete as (outcome: unknown) => void;
+      return { admitted: "started", settled: new Promise(() => {}) } as never;
+    });
+    await runner.runPass();
+    const { retryAt } = timers.armed(S)[0];
+    settle({ status: "errored", errored: true, quotaRefused: { resetsAt: [new Date(Date.now() + 5 * MINUTE).toISOString()] } });
+    expect(timers.armed(S)[0].retryAt).toBe(retryAt);
   });
 
   it("is not held back by a background job, but by a turn that no runner shows", async () => {

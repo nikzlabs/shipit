@@ -1,6 +1,7 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useSessionStore } from "../stores/session-store.js";
 import { TimerCard } from "./TimerCard.js";
 
 const CARD = {
@@ -29,6 +30,13 @@ describe("TimerCard (docs/354-session-timers req 9)", () => {
     expect(screen.getByText(/Then test\./)).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: /disarm the timer/i }));
     expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/sessions/s1/armed/timer/1a2b/disarm");
+  });
+
+  it("ends the card in the transcript itself: a session that is being restored gets no message", async () => {
+    useSessionStore.setState({ sessionId: "s1", messages: [{ role: "assistant", text: "", timerCard: CARD }] });
+    render(<TimerCard card={CARD} sessionId="s1" />);
+    await userEvent.click(screen.getByRole("button", { name: /disarm the timer/i }));
+    await waitFor(() => expect(useSessionStore.getState().messages[0].timerCard?.ended).toBe("disarmed"));
   });
 
   it("says so when the timer was not armed any more, and when the call failed", async () => {

@@ -324,6 +324,13 @@ export class SessionManager {
     this.archiveListener = listener;
   }
 
+  private archiveWrites: (sessionId: string) => void = () => {};
+
+  /** Database writes that an archive must not do without: they join its transaction, and stop it if they fail. */
+  setArchiveWrites(writes: (sessionId: string) => void): void {
+    this.archiveWrites = writes;
+  }
+
   private armedListener: (sessionId: string) => void = () => {};
 
   /** docs/354-session-timers — a merge watch that `sessionId` lists changed, also one on its child. */
@@ -924,12 +931,32 @@ export class SessionManager {
     const tier = opts.keepCheckout ? "light" : "evicted";
     // A new archive starts a new retention period, with a new measurement
     // (docs/323-archived-session-data-retention req 4).
-    const result = this.db.prepare(
-      "UPDATE sessions SET user_archived = 1, disk_tier = ?, pinned_at = NULL, keep_preview_running = 0, "
-      + "archived_at = ?, retained_data_bytes = NULL, retained_data_measured_at = NULL WHERE id = ?",
-    ).run(tier, new Date().toISOString(), id);
+    const archived = this.db.transaction(() => {
+      const result = this.db.prepare(
+        "UPDATE sessions SET user_archived = 1, disk_tier = ?, pinned_at = NULL, keep_preview_running = 0, "
+        + "archived_at = ?, retained_data_bytes = NULL, retained_data_measured_at = NULL WHERE id = ?",
+      ).run(tier, new Date().toISOString(), id);
+      this.archiveWrites(id);
+      return result.changes > 0;
+    })();
     this.archiveListener(id);
-    return result.changes > 0;
+    return archived;
+  }
+
+  private readonly archiving = new Set<string>();
+
+  /** The session's container and checkout go before the archive is recorded; nothing may wake it meanwhile. */
+  isArchiving(id: string): boolean {
+    return this.archiving.has(id);
+  }
+
+  async whileArchiving<T>(id: string, act: () => Promise<T>): Promise<T> {
+    this.archiving.add(id);
+    try {
+      return await act();
+    } finally {
+      this.archiving.delete(id);
+    }
   }
 
   setRetainedData(id: string, bytes: number, measuredAt: string): void {
@@ -1512,7 +1539,14 @@ export class SessionManager {
 
   setPrStatus(id: string, status: PrStatusSummary | null): void {
     const json = status === null ? null : JSON.stringify(status);
+    const before = this.getPrStatus(id);
     this.db.prepare("UPDATE sessions SET pr_status = ? WHERE id = ?").run(json, id);
+    // The armed list names the pull request, here and in the box of a parent that watches.
+    if (before?.prNumber !== status?.prNumber || before?.prTitle !== status?.prTitle || before?.prState !== status?.prState) {
+      this.armedListener(id);
+      const watch = this.getMergeWatch(id);
+      if (watch) this.armedListener(watch.parentSessionId);
+    }
     if (status?.prState === "open") {
       this.db.prepare(
         "UPDATE sessions SET closed_at = NULL WHERE id = ? AND closed_at IS NOT NULL",

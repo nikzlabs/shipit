@@ -1,6 +1,7 @@
 import { describe, it, expect, afterEach, vi, beforeEach } from "vitest";
 import { render, screen, cleanup, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useSessionStore } from "../stores/session-store.js";
 import { SelfMergeWatchCard } from "./SelfMergeWatchCard.js";
 
 /**
@@ -56,6 +57,14 @@ describe("SelfMergeWatchCard", () => {
     await screen.findByText(/Disarmed/);
 
     expect(screen.getByText(/already running will still finish/)).toBeTruthy();
+  });
+
+  it("ends the card in the transcript itself, for a session that has no socket message yet", async () => {
+    const card = (over: object) => ({ role: "assistant" as const, text: "", selfMergeWatch: { ...CARD, ...over } });
+    useSessionStore.setState({ sessionId: "s1", messages: [card({ watchId: "older", ended: "merged" }), card({})] });
+    render(<SelfMergeWatchCard card={CARD} sessionId="s1" />);
+    await userEvent.click(screen.getByRole("button", { name: /disarm the merge watch/i }));
+    await waitFor(() => expect(useSessionStore.getState().messages.map((m) => m.selfMergeWatch?.ended)).toEqual(["merged", "cancelled"]));
   });
 
   it("a stale card's Disarm reports 'no longer armed', not success", async () => {

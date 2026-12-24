@@ -3,7 +3,7 @@ import { useSessionStore } from "../../stores/session-store.js";
 import type { Handler } from "./types.js";
 
 export const handleArmedItems: Handler<WsArmedItems> = (_ctx, data) => {
-  useSessionStore.setState({ armedItems: data.items });
+  useSessionStore.setState((s) => ({ armedItems: data.items, armedItemsRevision: s.armedItemsRevision + 1 }));
 };
 
 // The server sends the card again when its timer ends, so a known card is replaced in place.

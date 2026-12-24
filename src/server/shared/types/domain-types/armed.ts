@@ -13,7 +13,7 @@ export interface ArmedItem {
   armedAt: string;
   dueAt?: string;
   note?: string;
-  pr?: { number: number; url?: string; title?: string };
+  pr?: { number: number; title?: string };
 }
 
 export type TimerEnd = "fired" | "disarmed" | "cancelled";

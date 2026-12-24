@@ -27,6 +27,9 @@ export interface AgentMergeClaim {
 
 type NewClaim = Omit<AgentMergeClaim, "state" | "origin" | "createdAt" | "armId">;
 
+/** What a caller that awaited holds of a claim. */
+type CapturedClaim = Pick<AgentMergeClaim, "sessionId" | "expectedSha" | "armId">;
+
 interface ClaimRow {
   session_id: string;
   repo_id: string;
@@ -64,6 +67,8 @@ export class AgentMergeClaimStore {
 
   constructor(dbManager: DatabaseManager) {
     this.db = dbManager.db;
+    // A row that older code wrote after a rollback.
+    this.db.prepare("UPDATE agent_merge_claims SET arm_id = lower(hex(randomblob(16))) WHERE arm_id = ''").run();
   }
 
   /** docs/343-agent-merge-cancel-notice — held here because every path that ends a request has the store. */
@@ -178,25 +183,25 @@ export class AgentMergeClaimStore {
     return rows.map(fromRow);
   }
 
-  // Match the full identity: another PR can be armed at the same SHA during an await.
-  beginMerging(claim: Pick<AgentMergeClaim, "sessionId" | "expectedSha" | "prNumber" | "repoId" | "method">): boolean {
+  // By arming: an equal request can take this one's place during an await.
+  beginMerging(claim: CapturedClaim): boolean {
     const res = this.db.prepare(
       `UPDATE agent_merge_claims SET state = 'merging'
-       WHERE session_id = ? AND expected_sha = ? AND pr_number = ? AND repo_id = ? AND method = ?
+       WHERE session_id = ? AND expected_sha = ? AND arm_id = ?
          AND state = 'pending'`,
-    ).run(claim.sessionId, claim.expectedSha, claim.prNumber, claim.repoId, claim.method);
+    ).run(claim.sessionId, claim.expectedSha, claim.armId);
     if (res.changes > 0) this.changeListener(claim.sessionId);
     return res.changes > 0;
   }
 
   /** Only after GitHub definitively refused; an attempt revoked while in flight stays cancelled. */
-  returnToPending(claim: Pick<AgentMergeClaim, "sessionId" | "expectedSha" | "prNumber" | "repoId" | "method">): boolean {
+  returnToPending(claim: CapturedClaim): boolean {
     if (this.mergeCancelled.has(claim.sessionId)) return false;
     const res = this.db.prepare(
       `UPDATE agent_merge_claims SET state = 'pending'
-       WHERE session_id = ? AND expected_sha = ? AND pr_number = ? AND repo_id = ? AND method = ?
+       WHERE session_id = ? AND expected_sha = ? AND arm_id = ?
          AND state = 'merging' AND origin = 'auto'`,
-    ).run(claim.sessionId, claim.expectedSha, claim.prNumber, claim.repoId, claim.method);
+    ).run(claim.sessionId, claim.expectedSha, claim.armId);
     if (res.changes > 0) this.changeListener(claim.sessionId);
     return res.changes > 0;
   }
@@ -239,16 +244,16 @@ export class AgentMergeClaimStore {
 
   /** Delete and record atomically; record must be synchronous and do no external I/O. */
   releasePending(
-    claim: Pick<AgentMergeClaim, "sessionId" | "expectedSha" | "prNumber" | "repoId" | "method">,
+    claim: CapturedClaim,
     record?: () => void,
   ): boolean {
     let released = false;
     this.db.transaction(() => {
       const res = this.db.prepare(
         `DELETE FROM agent_merge_claims
-         WHERE session_id = ? AND expected_sha = ? AND pr_number = ? AND repo_id = ? AND method = ?
+         WHERE session_id = ? AND expected_sha = ? AND arm_id = ?
            AND state = 'pending'`,
-      ).run(claim.sessionId, claim.expectedSha, claim.prNumber, claim.repoId, claim.method);
+      ).run(claim.sessionId, claim.expectedSha, claim.armId);
       if (res.changes === 0) return;
       record?.();
       released = true;
@@ -259,16 +264,9 @@ export class AgentMergeClaimStore {
 
   /** docs/354-session-timers req 7 — the user disarms this one request; `record` as in `releasePending`. */
   disarm(sessionId: string, armId: string, record: (claim: AgentMergeClaim) => void): AgentMergeClaim | null {
-    let disarmed: AgentMergeClaim | null = null;
-    this.db.transaction(() => {
-      const claim = this.get(sessionId);
-      if (claim?.armId !== armId || claim.state !== "pending" || claim.origin !== "auto") return;
-      this.db.prepare("DELETE FROM agent_merge_claims WHERE session_id = ?").run(sessionId);
-      record(claim);
-      disarmed = claim;
-    })();
-    if (disarmed) this.changeListener(sessionId);
-    return disarmed;
+    const claim = this.get(sessionId);
+    if (claim?.armId !== armId || claim.origin !== "auto") return null;
+    return this.releasePending(claim, () => record(claim)) ? claim : null;
   }
 
   markSettling(sessionId: string, expectedSha: string): boolean {
