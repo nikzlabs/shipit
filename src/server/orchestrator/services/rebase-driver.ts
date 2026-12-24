@@ -387,6 +387,8 @@ function persistLfsNotice(deps: RebaseDriverDeps, warning: string | undefined): 
   }
   if (!deps.recordSyncCard && lastLfsNotice.get(runner) === warning) return;
   try {
+    // A final row also when the automatic path's released queue has a turn running by now: that
+    // turn's setup resets the cards it records, and would drop the warning.
     emitNoticePostTurn(
       (m) => runner.emitMessage(m), deps.chatHistoryManager, runner.sessionId, warning, "warn",
     );

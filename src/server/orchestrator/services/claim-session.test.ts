@@ -323,7 +323,7 @@ describe("createClaimSessionService", () => {
       return service.claim(url, { tabId: "tab" });
     };
 
-    function setup() {
+    function setup(waitForWarmSession: () => undefined = () => undefined) {
       dbManager = new DatabaseManager(path.join(tmpDir, "test.db"));
       const sessionManager = new SessionManager(dbManager);
       chatHistory = new ChatHistoryManager(dbManager);
@@ -347,6 +347,7 @@ describe("createClaimSessionService", () => {
         createSessionDirFull: createSessionDirFactory({ sessionsRoot: path.join(tmpDir, "sessions"), sessionManager }),
         chatHistoryManager: chatHistory,
         shouldSkipClaimFetch: () => cacheIsRecent,
+        waitForWarmSession,
       });
     }
 
@@ -371,6 +372,16 @@ describe("createClaimSessionService", () => {
       git(warmWorkspace, "remote", "set-url", "origin", remote);
 
       expect((await service.claim(url, { tabId: "tab" })).sessionId).toBe("warm-1");
+      expect(rows("warm-1")).toHaveLength(1);
+    });
+
+    it("also leaves it alone when that second claim had to wait long for the pool to refill", async () => {
+      const service = setup(() => { vi.setSystemTime(Date.now() + 10_000); return undefined; });
+      git(warmWorkspace, "remote", "set-url", "origin", path.join(tmpDir, "gone"));
+      await service.claim(url, { tabId: "tab" });
+      git(warmWorkspace, "remote", "set-url", "origin", remote);
+
+      await service.claim(url, { tabId: "tab" });
       expect(rows("warm-1")).toHaveLength(1);
     });
 
@@ -402,8 +413,10 @@ describe("createClaimSessionService", () => {
       expect(rows("warm-1")).toEqual([]);
     });
 
-    it("says it for a session cloned on the spot too, and not for a cache refresh that did not matter", async () => {
+    it.each([false, true])("says it for a session cloned on the spot too (cache fetched recently: %s)", async (recent) => {
       const service = setup();
+      cacheIsRecent = recent;
+      git(path.join(tmpDir, "repo-cache", "app"), "remote", "set-url", "origin", path.join(tmpDir, "gone"));
       // The clone's origin is the repository's address, which does not answer here.
       vi.stubEnv("GIT_CONFIG_COUNT", "1");
       vi.stubEnv("GIT_CONFIG_KEY_0", `url.${path.join(tmpDir, "gone")}.insteadOf`);

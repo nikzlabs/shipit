@@ -454,7 +454,7 @@ describe("Integration: rewind and fork", () => {
 
   it("says in the fork's own chat that its branches could not be fetched, without the parent's warnings", async () => {
     const { sessionId } = await createSession();
-    chatHistoryManager.setNotice(sessionId, "workspace-lfs", "The parent's files are placeholders.");
+    chatHistoryManager.setNotice(sessionId, "workspace-fork-0", "The parent's files are placeholders.");
     chatHistoryManager.append(sessionId, { role: "user", text: "first" });
     chatHistoryManager.append(sessionId, { role: "assistant", text: "reply" });
 

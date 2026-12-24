@@ -57,7 +57,7 @@ Client                          Server
 
 ### Path B: Warm Session (repo, pool hit)
 
-The claim endpoint first checks for a **reusable** session: the never-graduated draft the server last gave to the same browser tab (the client sends a per-page-load `tabId`; `claim-session.ts` keeps a tab → draft map). If that draft is still warm and carries no settings, it returns it — reusing the existing container instead of creating a new one. No other draft is reused, so two tabs never share one (docs/285-network-mode-at-session-creation req 13). Otherwise, it claims from the warm pool.
+The claim endpoint first checks for a **reusable** session: the never-graduated draft the server last gave to the same browser tab (the client sends a per-page-load `tabId`; `claim-session.ts` keeps a tab → draft map). If that draft is still warm and carries no settings, it returns it — reusing the existing container instead of creating a new one. One press of **New session** claims twice; the second claim gets the draft back untouched. A problem with the draft's files (old code, unresolved Git LFS content) is a warning row in its chat, replaced or removed at each preparation (`workspace-notices.ts`). No other draft is reused, so two tabs never share one (docs/285-network-mode-at-session-creation req 13). Otherwise, it claims from the warm pool.
 
 ```
 Client                          Server

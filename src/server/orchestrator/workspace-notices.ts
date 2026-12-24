@@ -5,8 +5,9 @@ import { getErrorMessage } from "./validation.js";
 // Problems with the files a session starts from. The session is still a draft here, and one draft is
 // prepared several times, so each problem has one row that the next preparation replaces or removes.
 
-const STALE_CODE_ID = "workspace-stale-code";
-const LFS_ID = "workspace-lfs";
+const ID_PREFIX = "workspace-";
+const STALE_CODE_ID = `${ID_PREFIX}stale-code`;
+const LFS_ID = `${ID_PREFIX}lfs`;
 
 export type WorkspaceNoticeStore = Pick<ChatHistoryManager, "setNotice">;
 
@@ -32,7 +33,12 @@ export function setStaleCodeNotice(
 
 /** A copy of the chat in another session starts from other files, and gets warnings of its own. */
 export function isWorkspaceNotice(noticeId: string | undefined): boolean {
-  return noticeId === STALE_CODE_ID || noticeId === LFS_ID;
+  return noticeId?.startsWith(ID_PREFIX) === true;
+}
+
+/** After the fork's history is saved, which replaces every row. */
+export function addForkNotices(store: WorkspaceNoticeStore, sessionId: string, warnings: string[]): void {
+  warnings.forEach((warning, i) => { setNotice(store, sessionId, `${ID_PREFIX}fork-${i}`, warning); });
 }
 
 export function setLfsNotice(store: WorkspaceNoticeStore, sessionId: string, result: LfsResult): void {

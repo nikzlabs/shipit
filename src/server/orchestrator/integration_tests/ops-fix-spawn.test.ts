@@ -179,6 +179,8 @@ describe("Integration: Ops ShipIt fix-session spawn (docs/162)", () => {
       const { sessionId } = res.json() as { sessionId: string };
       const lfs = setNotice.mock.calls.filter(([id, notice]) => id === sessionId && notice === "workspace-lfs");
       expect(lfs.map(([, , text]) => text)).toEqual([expect.stringContaining("placeholders"), null]);
+      // The user is not told to update a branch that is pinned to this commit on purpose.
+      expect(setNotice).toHaveBeenCalledWith(sessionId, "workspace-stale-code", null);
     } finally {
       setNotice.mockRestore();
       vi.unstubAllEnvs();

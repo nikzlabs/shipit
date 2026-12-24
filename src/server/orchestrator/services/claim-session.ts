@@ -224,6 +224,8 @@ export function createClaimSessionService(deps: ClaimSessionDeps): Required<Clai
       const excluded = new Set(opts?.excludeSessionIds ?? []);
       const tabKey = opts?.tabId && !skipReuse ? `${opts.tabId}\n${url}` : undefined;
 
+      let preparedAt: number | undefined;
+
       const claimLocked = async (): Promise<Omit<ClaimSessionResult, "claimPath">> => {
         const inFlightWarming = deps.waitForWarmSession?.(url);
         if (inFlightWarming) await inFlightWarming;
@@ -249,7 +251,9 @@ export function createClaimSessionService(deps: ClaimSessionDeps): Required<Clai
           : undefined;
         if (reusable?.workspaceDir) {
           claimPath = "reuse";
-          if (tabDraft && Date.now() - tabDraft.preparedAt < JUST_PREPARED_MS) {
+          // Measured from the request: this one may have waited long for the lock and the pool.
+          if (tabDraft && claimStart - tabDraft.preparedAt < JUST_PREPARED_MS) {
+            preparedAt = tabDraft.preparedAt;
             return { sessionId: reusable.id, workspaceDir: reusable.workspaceDir, fetchDurationMs: 0 };
           }
           const fetchDurationMs = await refreshClaimedSession(url, reusable.id, reusable.workspaceDir, forceFetch);
@@ -286,10 +290,12 @@ export function createClaimSessionService(deps: ClaimSessionDeps): Required<Clai
             await cacheGit.setRemoteUrl(url);
           }
 
+          let cacheFetchFailed = false;
           try {
             await cacheGit.fetchCache();
           } catch (err) {
             // The workspace fetch below can still refresh a stale cache clone, and reports it if not.
+            cacheFetchFailed = true;
             console.error(`[claim-session] Fetch cache failed for ${url}:`, getErrorMessage(err));
           }
 
@@ -299,7 +305,7 @@ export function createClaimSessionService(deps: ClaimSessionDeps): Required<Clai
             deps.githubAuthManager.configureGitCredentials(workspaceDir);
           }
 
-          const skipFetch = !forceFetch && (deps.shouldSkipClaimFetch?.(url) ?? false);
+          const skipFetch = !forceFetch && !cacheFetchFailed && (deps.shouldSkipClaimFetch?.(url) ?? false);
           const { resetTarget, fetched, fetchDurationMs, noAccess } = await fetchAndResolveDefaultBranch(
             workspaceDir,
             (err) => deps.githubAuthManager.markTokenInvalid(`claim-session fetch failed for ${url}: ${err.message}`),
@@ -346,7 +352,7 @@ export function createClaimSessionService(deps: ClaimSessionDeps): Required<Clai
         // Inside the lock, so a second claim from the same tab sees it.
         if (tabKey) {
           draftByTab.delete(tabKey);
-          draftByTab.set(tabKey, { sessionId: claimed.sessionId, preparedAt: Date.now() });
+          draftByTab.set(tabKey, { sessionId: claimed.sessionId, preparedAt: preparedAt ?? Date.now() });
           if (draftByTab.size > MAX_TAB_DRAFTS) draftByTab.delete(draftByTab.keys().next().value!);
         }
         return claimed;

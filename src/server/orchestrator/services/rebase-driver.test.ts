@@ -1007,6 +1007,36 @@ describe("rebase-driver: runRebaseFlow", () => {
     expect(notices).toHaveLength(rows);
   });
 
+  it("saves the LFS warning as a final row when the released queue has a turn running, whose setup would drop a card", async () => {
+    const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
+    createCleanDivergence(bareDir, workDir);
+    execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
+    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    let restores = 0;
+    vi.mocked(restoreLfsAfterTreeRewrite).mockImplementation((_dir, operation, warn) => {
+      restores += 1;
+      if (restores === 2) runner.running = true;
+      warn?.(`${operation}: LFS files are still stubs`);
+      return Promise.resolve({ status: "failed" as const, usesLfs: true });
+    });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const captured: Parameters<typeof makeStubHistory>[0] = [];
+
+    await runAutoResolveAttempt({
+      git,
+      githubAuthManager: makeStubAuth(true),
+      runner,
+      sessionManager: makeStubSessionManager(),
+      chatHistoryManager: makeStubHistory(captured),
+      agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
+      usageManager: makeStubUsageManager(),
+    }, "main");
+
+    expect(captured.map((m) => m.text)).toContain("Sync with main: LFS files are still stubs");
+    expect(runner.recordedCards).toEqual([]);
+    runner.running = false;
+  });
+
   it("nikzlabs/shipit#2349: does NOT restore when the flow throws before touching the worktree", async () => {
     const { workDir, git } = setupRepoWithRemote(tmpDir);
     const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });

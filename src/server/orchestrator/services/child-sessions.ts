@@ -32,7 +32,7 @@ import { ServiceError } from "./types.js";
 import type { ClaimSessionService } from "./claim-session.js";
 import { handWorkspaceBackToWorker } from "../session-worker-uid.js";
 import { restoreLfsAfterTreeRewrite } from "../git-lfs.js";
-import { setLfsNotice, type WorkspaceNoticeStore } from "../workspace-notices.js";
+import { setLfsNotice, setStaleCodeNotice, type WorkspaceNoticeStore } from "../workspace-notices.js";
 import { prepareDispatch } from "../prepared-dispatch.js";
 import { isSessionDone } from "../../shared/session-resolution.js";
 import type { InboxTold, SessionInbox } from "./session-inbox.js";
@@ -451,8 +451,11 @@ async function claimAndStartChild(
     const lfs = await restoreLfsAfterTreeRewrite(newWorkspaceDir, `Pin to ${opts.base}`, (message) =>
       console.warn(`[spawn] ${message}`),
     );
-    // The claim's warning was about the files of the default branch.
-    if (opts.workspaceNotices) setLfsNotice(opts.workspaceNotices, newSessionId, lfs);
+    // The claim's warnings were about the default branch, not about this commit.
+    if (opts.workspaceNotices) {
+      setStaleCodeNotice(opts.workspaceNotices, newSessionId, null);
+      setLfsNotice(opts.workspaceNotices, newSessionId, lfs);
+    }
     handWorkspaceBackToWorker(newWorkspaceDir);
   }
 

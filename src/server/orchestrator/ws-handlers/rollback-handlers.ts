@@ -14,8 +14,7 @@ import { retireResident } from "../resident-spawn-guard.js";
 import type { SessionRunnerInterface } from "../session-runner.js";
 import { generateBranchSlug, generateBranchPrefix } from "../git-utils.js";
 import { restoreLfsAfterTreeRewrite } from "../git-lfs.js";
-import { persistNoticeUnattached } from "../chat-card-persistence.js";
-import { isWorkspaceNotice } from "../workspace-notices.js";
+import { addForkNotices, isWorkspaceNotice } from "../workspace-notices.js";
 import { onWorkspaceRewritten, type WorkspaceRewriteRunner } from "../workspace-rewrite.js";
 
 type WsRewindAtGap = Extract<WsClientMessage, { type: "rewind_at_gap" }>;
@@ -354,9 +353,7 @@ export async function handleRewindAtGap(ctx: RewindCtx, msg: WsRewindAtGap): Pro
       ctx.chatHistoryManager.saveMessages(result.session.id, truncatedMessages);
       // A turn that runs in the parent is not one of the fork's, whose own first turn would delete its rows.
       ctx.chatHistoryManager.finalizeInProgress(result.session.id);
-      for (const warning of report.warnings) {
-        persistNoticeUnattached(ctx.chatHistoryManager, result.session.id, warning, "warn");
-      }
+      addForkNotices(ctx.chatHistoryManager, result.session.id, report.warnings);
       await copyUploadsForFork(truncatedMessages, path.join(path.dirname(sessionDir), "uploads"), path.join(ctx.sessionsRoot, result.session.id, "uploads"));
       const replay = buildConversationReplay(truncatedMessages, replayOptsFor(path.join(ctx.sessionsRoot, result.session.id), containerized));
       if (replay) ctx.sessionManager.setConversationReplay(result.session.id, replay);
