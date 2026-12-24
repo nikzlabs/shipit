@@ -124,21 +124,31 @@ describe("Integration: warm session lifecycle", () => {
   });
 
   describe("warmSessionForRepo", () => {
-    it("drops a warm session whose repository was removed during its clone", async () => {
+    it("leaves no session when the repository is removed during a pool clone that a claim waits for", async () => {
       await waitFor(() => !!repoStore.get(REPO_URL)?.warmSessionId, 10000, "first warm session");
       const known = new Set(sessionManager.findAllByRemoteUrl(REPO_URL).map((s) => s.id));
       const clone = RepoGit.prototype.cloneFromCache;
+      const claim = async () => app.inject({
+        method: "POST", url: `/api/repos/${encodeURIComponent(REPO_URL)}/claim-session`,
+      });
+      let waitingClaim: ReturnType<typeof claim> | undefined;
       let refill: { id: string; dir: string } | undefined;
       const spy = vi.spyOn(RepoGit.prototype, "cloneFromCache").mockImplementationOnce(async function (this: RepoGit, dir, url) {
         await clone.call(this, dir, url);
         refill = { id: sessionManager.findAllByRemoteUrl(REPO_URL).find((s) => !known.has(s.id))!.id, dir };
+        waitingClaim = claim();
+        await new Promise((r) => setTimeout(r, 50));
         repoStore.remove(REPO_URL);
       });
-      await app.inject({ method: "POST", url: `/api/repos/${encodeURIComponent(REPO_URL)}/claim-session` });
+      await claim();
 
       await waitFor(() => refill !== undefined, 10000, "refill clone");
       await waitFor(() => sessionManager.get(refill!.id) === undefined, 10000, "refill dropped");
       await waitFor(() => !fs.existsSync(refill!.dir), 5000, "refill files removed");
+      expect((await waitingClaim!).statusCode).toBe(404);
+      // It got as far as its own clone, so the 404 is not the check at its start.
+      expect(spy).toHaveBeenCalledTimes(2);
+      expect(sessionManager.findAllByRemoteUrl(REPO_URL).filter((s) => !known.has(s.id))).toEqual([]);
       spy.mockRestore();
     });
 

@@ -620,7 +620,7 @@ export function buildRunnerFactory(
       void (async () => {
         const deadline = Date.now() + 30_000;
         let stale = false;
-        while (Date.now() < deadline) {
+        while (!runner.disposed && Date.now() < deadline) {
           const sc = mgr.get(o.sessionId);
           if (sc?.status === "running" && staleStandby()) {
             stale = true;
@@ -640,6 +640,8 @@ export function buildRunnerFactory(
           if (!sc) break;
           await new Promise((r) => setTimeout(r, 500));
         }
+        // An archive or a removal destroyed the standby: a new container would outlive it.
+        if (runner.disposed) return;
         console.log(
           `[timing] container.acquire for ${o.sessionId} path=standby-abandoned ` +
             `took=${Date.now() - acquireStart}ms (a cold create follows, timed separately)`,

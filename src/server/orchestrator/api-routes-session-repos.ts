@@ -285,27 +285,32 @@ export async function registerSessionReposRoutes(
     "/api/repos/:url",
     async (request, reply) => {
       try {
-        const url = request.params.url;
-        for (const { id } of sessionManager.findAllByRemoteUrl(url)) {
-          const current = sessionManager.get(id);
-          if (!current || current.warm || current.userArchived) continue;
-          await archiveSession(
-            sessionManager,
-            deps.runnerRegistry,
-            deps.getSharedRepoDir,
-            id,
-            deps.pruneSessionVolumes,
-            deps.containerManager,
-            deps.removeSessionLogs,
-            createGitManager,
-            deps.stopRetainedStack,
-          );
-        }
+        const url = deps.repoStore.get(request.params.url)?.url ?? request.params.url;
+        const archiveAll = async (): Promise<void> => {
+          for (const { id } of sessionManager.findAllByRemoteUrl(url)) {
+            const current = sessionManager.get(id);
+            if (!current || current.warm || current.userArchived) continue;
+            await archiveSession(
+              sessionManager,
+              deps.runnerRegistry,
+              deps.getSharedRepoDir,
+              id,
+              deps.pruneSessionVolumes,
+              deps.containerManager,
+              deps.removeSessionLogs,
+              createGitManager,
+              deps.stopRetainedStack,
+            );
+          }
+        };
+        await archiveAll();
         removeRepo(deps.repoStore, url);
         // Pool and claimed sessions go last: until the repository is gone, a claim refills the pool.
         for (const { id } of sessionManager.findAllByRemoteUrl(url)) {
           if (sessionManager.get(id)?.warm) await discardWarmSession(deps, id);
         }
+        // A claimed session that got its first message meanwhile.
+        await archiveAll();
         deps.sseBroadcast("session_list", { sessions: sessionManager.list() });
         deps.sseBroadcast("repo_list", { repos: listRepos(deps.repoStore) });
         return { success: true };

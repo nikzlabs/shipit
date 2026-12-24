@@ -427,10 +427,12 @@ describe("discardWarmSession", () => {
     const sessionId = makeSession(workspaceDir);
     sessionManager.setWarm(sessionId, true);
     const order: string[] = [];
+    const runner = { removeVolumesOnDispose: false };
+    const dispose = vi.fn(() => { order.push(`runner volumes=${runner.removeVolumesOnDispose}`); });
 
     await discardWarmSession({
       sessionManager,
-      runnerRegistry,
+      runnerRegistry: { get: () => runner, dispose } as unknown as SessionRunnerRegistry,
       containerManager: { destroy: async () => { order.push("destroy"); throw new Error("no docker"); } },
       stopRetainedStack: async (id) => {
         order.push("stop began");
@@ -441,8 +443,9 @@ describe("discardWarmSession", () => {
       pruneSessionVolumes: async () => { order.push("volumes"); },
     }, sessionId);
 
-    expect(order).toEqual(["stop began", "destroy", "services workspace=true blocked=true", "volumes"]);
+    expect(order).toEqual(["runner volumes=true", "stop began", "destroy", "services workspace=true blocked=true", "volumes"]);
     expect(fs.existsSync(workspaceDir)).toBe(false);
     expect(sessionManager.get(sessionId)).toBeUndefined();
+    expect(dispose).toHaveBeenCalledWith(sessionId, { force: true });
   });
 });

@@ -202,6 +202,25 @@ describe("Integration: archiving tears the agent container down", () => {
     client.close();
   });
 
+  it("archives a draft that gets its first message while its repository is removed", async () => {
+    const url = "https://github.com/test-user/graduating.git";
+    repoStore.add(url);
+    // The draft comes first, so the archive pass has gone past it by then.
+    const [draftId, startedId] = [await createSession(), await createSession()];
+    for (const id of [draftId, startedId]) sessionManager.setRemoteUrl(id, url);
+    sessionManager.setWarm(draftId, true);
+    const left = await leaveSessionContainers(draftId);
+    vi.spyOn(containerManager, "destroy").mockImplementationOnce(async () => { sessionManager.setWarm(draftId, false); });
+
+    // The stored URL, not the raw parameter, selects the sessions.
+    const res = await app.inject({ method: "DELETE", url: `/api/repos/${encodeURIComponent(`${url} `)}` });
+
+    expect(res.statusCode).toBe(200);
+    expect(sessionManager.get(startedId)?.archived).toBe(true);
+    expect(sessionManager.get(draftId)?.archived).toBe(true);
+    expect(left.filter((id) => docker._containers.has(id))).toEqual([]);
+  });
+
   it.each([
     { type: "send_message" as const, text: "hello" },
     { type: "answer_question" as const, toolUseId: "t1", answers: { q: "yes" } },
