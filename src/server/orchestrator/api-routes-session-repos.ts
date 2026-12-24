@@ -310,6 +310,7 @@ export async function registerSessionReposRoutes(
             deps.containerManager,
             deps.removeSessionLogs,
             createGitManager,
+            deps.stopRetainedStack,
           );
         }
         removeRepo(deps.repoStore, url);

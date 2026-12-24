@@ -629,6 +629,7 @@ export async function registerBootstrapRoutes(
           deps.databaseManager,
           deps.composeStopPromises,
           deps.credentialsDir,
+          deps.serviceManagers,
         );
         deps.sseBroadcast("full_reset_complete", {});
         return { success: true };

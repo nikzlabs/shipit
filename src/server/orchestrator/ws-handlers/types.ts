@@ -159,6 +159,7 @@ export interface AppCtx {
   onAgentAuthRequired?: (agentId: AgentId, accountId?: string) => void;
   ensureAgentTokenFresh?: (agentId: AgentId, accountId?: string) => Promise<boolean>;
   removeSessionLogs?: (sessionId: string) => void;
+  stopRetainedStack?: (sessionId: string) => Promise<void>;
 
   workspaceDir: string;
   sessionsRoot: string;

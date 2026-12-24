@@ -18,6 +18,8 @@ import { resolveHarnessOnboarding, listAgents, getGlobalSettings } from "./setti
 import { getGitHubStatus } from "./github.js";
 import { listRepos } from "./repos.js";
 import { sessionCredentialsRoot } from "../session-credentials.js";
+import { stopRetainedManager } from "../retained-stack.js";
+import type { ServiceManager } from "../service-manager.js";
 import { DEFAULT_AGENT_COMMENT_PREFIX } from "../../shared/agent-comment-prefix.js";
 import { DEFAULT_COMPACTION_MIN_CONTEXT_TOKENS } from "../../shared/compaction-threshold.js";
 import { DEFAULT_ISSUE_CHECK_MINUTES } from "../../shared/issue-check.js";
@@ -137,6 +139,7 @@ export async function fullReset(
   databaseManager?: DatabaseManager,
   composeStopPromises?: Map<string, Promise<void>>,
   credentialsDir?: string,
+  serviceManagers?: Map<string, ServiceManager>,
 ): Promise<void> {
   for (const sid of runnerRegistry.ids()) {
     const runner = runnerRegistry.get(sid);
@@ -147,6 +150,11 @@ export async function fullReset(
 
   // Disposal synchronously registers compose-stop promises.
   runnerRegistry.disposeAll();
+
+  // A warm session, or one whose agent container was reclaimed, has services but no runner.
+  if (serviceManagers && composeStopPromises) {
+    for (const sid of [...serviceManagers.keys()]) stopRetainedManager({ serviceManagers, composeStopPromises }, sid);
+  }
 
   // Compose still reads workspace files while stopping; wait before deleting them.
   if (composeStopPromises && composeStopPromises.size > 0) {

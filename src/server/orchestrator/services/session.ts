@@ -742,6 +742,7 @@ async function tearDownAndArchive(
   containerManager?: { destroy(sessionId: string): Promise<void> } | null,
   removeSessionLogs?: (sessionId: string) => void,
   createGitManager?: (dir: string) => GitManager,
+  stopRetainedStack?: (sessionId: string) => Promise<void>,
   inProgress = new Set<string>(),
 ): Promise<{ sessions: SessionInfo[]; checkoutsRetained?: CheckoutRetained[] }> {
   inProgress.add(sessionId);
@@ -764,6 +765,7 @@ async function tearDownAndArchive(
         containerManager,
         removeSessionLogs,
         createGitManager,
+        stopRetainedStack,
         inProgress,
       );
       if (childResult.checkoutsRetained) fromChildren.push(...childResult.checkoutsRetained);
@@ -787,9 +789,14 @@ async function tearDownAndArchive(
     }
   }
 
-  // Without a runner, the dispose hook cannot remove the named volumes.
-  if (!runnerWasAlive && pruneVolumes) {
-    await pruneVolumes(sessionId);
+  // Without a runner, no dispose hook stops the services or removes the named volumes.
+  if (!runnerWasAlive) {
+    try {
+      await stopRetainedStack?.(sessionId);
+    } catch (err) {
+      console.warn(`[server] archive: failed to stop the services of ${sessionId}:`, String(err));
+    }
+    await pruneVolumes?.(sessionId);
   }
 
   // Preserve local-only workspaces: they have no remote recovery source.

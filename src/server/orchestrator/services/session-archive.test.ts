@@ -291,6 +291,41 @@ describe("archiveSession container teardown", () => {
     expect(fs.existsSync(parentWs)).toBe(true);
   });
 
+  it("stops the services of a session without a runner before unlinking the workspace dir", async () => {
+    const workspaceDir = path.join(tmpDir, "ws");
+    const sessionId = makeSession(workspaceDir);
+    const order: string[] = [];
+
+    await archiveSession(
+      sessionManager, runnerRegistry, getBareCacheDir, sessionId,
+      async () => { order.push("volumes"); },
+      { destroy: async () => { order.push("destroy"); } },
+      undefined, undefined,
+      async (id) => {
+        order.push(`services(${id})`);
+        expect(fs.existsSync(workspaceDir)).toBe(true);
+        throw new Error("docker socket gone");
+      },
+    );
+
+    expect(order).toEqual(["destroy", `services(${sessionId})`, "volumes"]);
+    expect(sessionManager.get(sessionId)?.archived).toBe(true);
+    expect(fs.existsSync(workspaceDir)).toBe(false);
+  });
+
+  it("leaves the services to the dispose hook when the session has a runner", async () => {
+    const sessionId = makeSession(path.join(tmpDir, "ws"));
+    const registry = { get: () => ({}), dispose: vi.fn() } as unknown as SessionRunnerRegistry;
+    const stopServices = vi.fn(async () => {});
+
+    await archiveSession(
+      sessionManager, registry, getBareCacheDir, sessionId,
+      undefined, undefined, undefined, undefined, stopServices,
+    );
+
+    expect(stopServices).not.toHaveBeenCalled();
+  });
+
   it("does not abort archive if container destroy throws", async () => {
     const workspaceDir = path.join(tmpDir, "ws");
     const sessionId = makeSession(workspaceDir);

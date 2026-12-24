@@ -331,6 +331,7 @@ export async function registerSessionCrudRoutes(
           deps.containerManager,
           deps.removeSessionLogs,
           createGitManager,
+          deps.stopRetainedStack,
         );
         deps.kickDiskEscalation?.();
         return result;

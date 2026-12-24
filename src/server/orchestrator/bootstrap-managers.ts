@@ -115,6 +115,7 @@ import {
 } from "./background-harness-run.js";
 import { createRepoPrefetcher, type RepoPrefetcher } from "./repo-prefetch.js";
 import { pruneSessionVolumes } from "./disk-janitor.js";
+import { stopRetainedStack as stopRetainedStackOf } from "./retained-stack.js";
 import { announceEgressOnContainerStart } from "./egress-container-start.js";
 import { announceGpuOnContainerStart } from "./gpu-container-start.js";
 import { isOverlayEligible, isOverlayEnabled } from "./overlay-session.js";
@@ -273,6 +274,10 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
   const announcePreviewsStopped = (sessionId: string): void => {
     sseBroadcast("session_previews_stopped", { sessionId });
   };
+  const stopRetainedStack = (sessionId: string): Promise<void> => stopRetainedStackOf(
+    { serviceManagers, composeStopPromises, containerManager, onPreviewsStopped: announcePreviewsStopped },
+    sessionId,
+  );
 
   containerManager?.on("container_destroyed", (sessionId, previewsStopped) => {
     if (previewsStopped) announcePreviewsStopped(sessionId);
@@ -1428,7 +1433,7 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
     oomBreaker, loopDetector,
     cleanupContainer, backgroundHarnessRunner,
     effectiveRunnerFactory,
-    serviceManagers, composeStopPromises, composeWarnings, composeNotConfigured,
+    serviceManagers, composeStopPromises, stopRetainedStack, composeWarnings, composeNotConfigured,
     latestMemoryStats, latestHostCpu,
     registryHolder, enforceIdleContainerLimit,
     autoPushScheduler,
