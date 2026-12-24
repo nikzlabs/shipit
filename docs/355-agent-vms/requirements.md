@@ -10,27 +10,22 @@ From the user's request on 2026-12-24: "let's think how we could allow agents to
 full vm. Some work requires k8s or docker, and with the current approach it is not
 possible. Maybe for these use-cases we support remote sandbox vms?"
 
-What was tested: [research.md](./research.md). A plan does not exist yet.
+What was tested: [research.md](./research.md). The local VM is built, see
+[plan.md](./plan.md). The remote VM has no plan yet.
 
 1. An agent can use a full virtual machine (VM) for work that needs one, such as
    Kubernetes or Docker work that a session cannot do today.
 2. The VM is a tool that the agent uses. The session itself does not move into the VM.
 3. The VM can be a remote one, at a provider.
 4. Project code may go to a provider in the US.
+5. A VM on the ShipIt server itself is supported too, as a recipe in the agent's docs.
+6. ShipIt gives a service that asks for `/dev/kvm` the server's KVM group by itself.
 
 ## Open questions
 
-Each has a recommendation from the agent. None is decided.
+These are about the remote VM, and they block only the code for it. The user put the local
+VM first on 2026-12-24 and left these open. Each has a recommendation from the agent.
 
-- **Is a VM on the ShipIt server itself supported too, as a recipe in the agent's docs?**
-  A test on one server worked with no change to ShipIt. The user asked on 2026-12-24
-  whether "the change would be just a recipe for the agents". Recommended: yes. It has
-  no provider charge, but it needs a server with hardware virtualization (KVM) and uses
-  that server's memory.
-- **Should ShipIt give a service that asks for `/dev/kvm` the server's KVM group by
-  itself?** Without that, the recipe needs a step that finds the group's number, and a
-  Compose file with that number can fail on another server. Recommended: yes. This is a small
-  code change, separate from the recipe.
 - **Which provider is first?** Recommended: Agent37 if a test passes, with E2B as the
   fallback. The comparison is in planning#728.
 - **Which sessions get a remote VM?** Recommended: only a session where the user turned it
@@ -48,6 +43,10 @@ Each has a recommendation from the agent. None is decided.
 
 ## Resolved questions
 
+- 2026-12-24 — *Is a local VM supported, as a recipe, and does ShipIt add the KVM group?* The
+  agent recommended yes for both, and offered to build both next. The user answered: "ok let's
+  first focus on the local step as it wouldn't hurt anyway. Other requirements stay open for
+  now." Carried by req 5 and 6.
 - 2026-12-24 — *Is the VM a tool for the agent, or must the whole session run in it?*
   The agent recommended option A, "Remote VM as a tool". The user answered "A". Carried by
   req 2 and 3.

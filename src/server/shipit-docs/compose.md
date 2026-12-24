@@ -645,8 +645,8 @@ race the install-in-agent-only pattern avoids.
 ## Android emulator (`/dev/kvm`)
 
 To run a live Android device (interactive preview + `adb` debugging — see
-[android.md](android.md)), declare an emulator as a service. This is the **one**
-case where ShipIt permits a `devices:` entry, and **only** the exact
+[android.md](android.md)), declare an emulator as a service. This and a virtual machine
+([vm.md](vm.md)) are the cases where ShipIt permits a `devices:` entry, and **only** the exact
 `/dev/kvm:/dev/kvm` mapping (hardware acceleration). Any other device — or
 `/dev/kvm` remapped to a different container path — is rejected; this is not a
 general device passthrough.
@@ -686,6 +686,9 @@ services:
   `budtmo` image boots the emulator (adb works for the agent) but never starts the
   noVNC web server, so the preview pane stays blank. The agent's adb debug/drive
   loop doesn't need it; the user's interactive preview does.
+- **ShipIt adds the host's KVM group** to a service that maps `/dev/kvm`, so a service that
+  is not root can open it. Do not write the group's number in `group_add:`; it differs
+  between hosts.
 - **Requires KVM on the host.** `/dev/kvm` is a host capability; a basic cloud VM
   may lack it (then the emulator is too slow — use a cloud device farm instead).
 - **Operator kill-switch.** A deployment can disable the `/dev/kvm` passthrough
@@ -742,12 +745,13 @@ or a device reservation:
   so none of the network limits below hold for it: ShipIt cannot keep it away
   from the host or private networks. Say so when you propose the grant.
 - **Don't use `network_mode: host`** — use explicit port mappings.
-- **Don't set `privileged: true`** — not allowed for security.
+- **Don't set `privileged: true`** — not allowed for security. For work that needs it, such as
+  Kubernetes or Docker in Docker, run a virtual machine as a service: [vm.md](vm.md).
 - **Don't request arbitrary `devices:`** — only `/dev/kvm:/dev/kvm` is permitted
-  (Android emulator; see above). Every other device is rejected. A GPU is not a
+  (Android emulator, see above, or a virtual machine, [vm.md](vm.md)). Every other device is rejected. A GPU is not a
   `devices:` entry: use `gpus:` or a reservation (see "GPU services" above).
-- **Don't use `build:`** — use pre-built public images. If you need custom
-  setup, run commands in the `command` field or use multi-step entrypoints.
+- **Prefer pre-built public images to `build:`**. For a little custom setup, run commands
+  in the `command` field. A `build:` works when you need it, as in [vm.md](vm.md).
 - **Don't use absolute or `~` volume paths** — a bind source must be relative to
   the workspace root. Compose expands `~` to a directory on the Docker host, so
   ShipIt rejects it. For `/persist`, mount the `persist` volume (see "Data a

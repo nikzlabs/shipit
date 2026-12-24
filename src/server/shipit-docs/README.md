@@ -19,6 +19,7 @@ you never touch, so it is the only place you can learn it. Start at
 | [shipit-yaml.md](shipit-yaml.md) | Full `shipit.yaml` config reference |
 | [preview.md](preview.md) | Preview system — port detection, HMR, browser tools |
 | [compose.md](compose.md) | Writing `docker-compose.yml` for ShipIt, and controlling the services in it — `shipit service list/start/stop/restart/logs` |
+| [vm.md](vm.md) | A virtual machine as a Compose service — for Kubernetes (k3s, kind), privileged containers and other Docker work that ShipIt refuses |
 | [secrets.md](secrets.md) | Per-service env var declaration via `x-shipit-secrets` |
 | [deployment.md](deployment.md) | Deploy targets, and what you can do about a failed deploy — Actions run logs and the one re-run you are allowed |
 | [github.md](github.md) | Branches, PRs, auto-push, CI |

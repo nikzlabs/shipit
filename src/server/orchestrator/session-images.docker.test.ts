@@ -15,7 +15,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import Docker from "dockerode";
 import { stringify } from "yaml";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { setComposeHelperImage } from "./compose-helper.js";
 import { composeProjectName } from "./compose-stack-reaper.js";
 import { createDockerProxy, PARENT_SESSION_LABEL } from "./docker-proxy.js";
@@ -216,6 +216,28 @@ describe.skipIf(!HELPER)("session images on a real Docker daemon", () => {
       expect(await a.read("app", "/seen")).toBe("a");
       expect(await b.read("app", "/seen")).toBe("b");
     });
+  });
+
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  // docs/355-agent-vms req 6: only a real host has a device with a group of its own.
+  it.skipIf(!fs.existsSync("/dev/kvm"))("lets a service that is not root open /dev/kvm", async () => {
+    // With a worker identity, ShipIt's override adds a group too, and Compose must keep all three.
+    vi.stubEnv("SHIPIT_SESSION_WORKER_UID", "5678");
+    fs.chmodSync(root, 0o755);
+    const session = open();
+    const gid = String(fs.statSync("/dev/kvm").gid);
+    await session.start({
+      vm: {
+        image: PUBLIC,
+        user: "1234:1234",
+        group_add: ["4321"],
+        devices: ["/dev/kvm:/dev/kvm"],
+        command: ["sh", "-c", "id -G > /tmp/groups; (exec 3<>/dev/kvm) && echo opened > /tmp/kvm; sleep 300"],
+      },
+    }, ["vm"]);
+    await expect.poll(() => session.read("vm", "/tmp/kvm").catch(() => ""), { timeout: 10_000 }).toBe("opened");
+    expect((await session.read("vm", "/tmp/groups")).split(" ")).toEqual(expect.arrayContaining([gid, "4321", "5678"]));
   });
 
   describe("Docker access", () => {

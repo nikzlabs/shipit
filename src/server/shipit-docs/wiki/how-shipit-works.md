@@ -141,6 +141,7 @@ in `/shipit-docs/`, or a live command to run rather than a page to read.
 |---|---|
 | Live preview per session, hot-reloading as files change | [previews.md](previews.md) |
 | Full Docker Compose stacks — databases, queues, workers | [previews.md](previews.md), and `/shipit-docs/compose.md` to write one |
+| Kubernetes, and Docker work that needs privileged containers, in a virtual machine that runs as a service. Needs a repository, and a server with hardware virtualization (KVM) | `/shipit-docs/vm.md` |
 | Start, stop, restart a service and read its logs | [previews.md](previews.md) — `shipit service list` / `start` / `stop` / `logs` |
 | Per-service environment and secrets | [repos-and-sandboxes.md](repos-and-sandboxes.md), `/shipit-docs/secrets.md` |
 | Phone and tablet viewports, and freeform sizes | [previews.md](previews.md) |

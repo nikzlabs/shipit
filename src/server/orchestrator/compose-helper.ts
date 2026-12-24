@@ -410,12 +410,13 @@ interface RunOptions {
   signal?: AbortSignal;
 }
 
-type HelperCommand = "config" | "read" | "pull" | "build" | "up";
+type HelperCommand = "config" | "read" | "device" | "pull" | "build" | "up";
 
 interface HelperSpec extends RunOptions {
   command: HelperCommand;
   user: string;
   groupAdd?: number;
+  device?: string;
   workdir: string;
   mounts: string[];
   env: NodeJS.ProcessEnv;
@@ -428,7 +429,7 @@ interface HelperSpec extends RunOptions {
 
 export type ConfinedComposeApi = Pick<
   ConfinedCompose,
-  "config" | "readProjectFile" | "readWorkspaceFile" | "pull" | "build" | "up"
+  "config" | "readProjectFile" | "readWorkspaceFile" | "deviceGid" | "pull" | "build" | "up"
 >;
 
 export class ConfinedCompose {
@@ -543,6 +544,26 @@ export class ConfinedCompose {
       throw new ComposeHelperError(`${file} is larger than ${MAX_FILE_BYTES} bytes.`, "failed");
     }
     return result.stdout;
+  }
+
+  /** The group that owns a device on the Docker host; the orchestrator's own container does not have the device. */
+  async deviceGid(device: string, opts: RunOptions = {}): Promise<number> {
+    const result = await this.runHelper({
+      ...opts,
+      command: "device",
+      user: this.sessionUser(),
+      device,
+      workdir: "/",
+      mounts: [],
+      env: {},
+      cmd: ["stat", "-c", "%g", "--", device],
+      captureStdout: true,
+      timeoutMs: opts.timeoutMs ?? READ_TIMEOUT_MS,
+    });
+    if (result.code !== 0) throw this.failure("device", `Reading the group of ${device}`, result, {});
+    const text = result.stdout.toString("utf-8").trim();
+    if (!/^\d+$/.test(text)) throw new ComposeHelperError(`${device} has no readable group.`, "failed");
+    return Number(text);
   }
 
   /** `docker compose build` of the build model on stdin; the workspace is writable, no ShipIt file is mounted. */
@@ -695,6 +716,7 @@ export class ConfinedCompose {
       "--cap-drop", "ALL",
       "--user", spec.user,
       ...(spec.groupAdd !== undefined ? ["--group-add", String(spec.groupAdd)] : []),
+      ...(spec.device !== undefined ? ["--device", spec.device] : []),
       "--workdir", spec.workdir,
       ...(spec.stdin !== undefined ? ["-i"] : []),
       ...spec.mounts.flatMap((m) => ["--mount", m]),

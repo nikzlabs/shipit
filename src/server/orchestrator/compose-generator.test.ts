@@ -1913,6 +1913,31 @@ describe("rewriteResolvedModel", () => {
     });
   });
 
+  describe("the KVM group (docs/355-agent-vms req 6)", () => {
+    const kvm = [{ source: "/dev/kvm", target: "/dev/kvm", permissions: "rwm" }];
+    const kvmStack = () => ({
+      name: PROJECT,
+      services: {
+        vm: { image: "qemu", devices: kvm },
+        own: { image: "qemu", devices: kvm, group_add: ["44", "993"] },
+        other: { image: "qemu", devices: kvm, group_add: ["44"] },
+        web: { image: "node:20" },
+      },
+    });
+
+    it("goes to each service with /dev/kvm, once, beside the groups it names", () => {
+      const doc = rewrite(kvmStack(), { ...rewriteOpts, kvmGid: 993 });
+      expect(doc.services.vm.group_add).toEqual(["993"]);
+      expect(doc.services.own.group_add).toEqual(["44", "993"]);
+      expect(doc.services.other.group_add).toEqual(["44", "993"]);
+      expect(doc.services.web).toEqual({ image: "node:20" });
+    });
+
+    it("changes nothing when the group is not known", () => {
+      expect(rewrite(kvmStack()).services).toEqual(kvmStack().services);
+    });
+  });
+
   // Compose 5.5.1 writes `networks: {default: null}` for a service that names no network.
   it("drops Compose's implicit default network, and keeps networks a service names", () => {
     const model = {

@@ -154,12 +154,41 @@ module: Permission denied".
   `/data/vmtest`.
 - It needs a Compose file. ShipIt's Docker proxy refuses `docker run --device`.
 
+## A second server, with contained network access
+
+The user ran the test on another ShipIt server on 2026-12-24, in a session with contained network
+access, and gave the agent's report:
+
+| Check | Result |
+|---|---|
+| Group of `/dev/kvm` | 991, not 993. Without `group_add`, KVM did not open |
+| Ubuntu image, `get.k3s.io`, Docker Hub | blocked, not on the allowlist |
+| VM with Debian 13, whose package site the user had allowed | boots in 11 s |
+| Docker, a privileged container, k3s from GitHub with its node Ready | works |
+| The session's gateway from the VM | blocked |
+
+This changed the recipe: it must not depend on sites that a contained session cannot reach.
+
+## The recipe for agents
+
+`/shipit-docs/vm.md` is the maintained recipe; the steps above are the record of the first test.
+It uses Debian 13, takes the VM's image and Docker packages from the service's image build, which
+the allowlist does not limit, and takes k3s with its own images from GitHub, which is on ShipIt's
+default allowlist. It was run on the first server on 2026-12-24, with 2 CPUs and 4 GB, and with
+the KVM group written by hand:
+
+| Check | Result |
+|---|---|
+| First start until Docker works, with the service's image built | 30 s |
+| Docker installed with no package list downloaded in the VM | yes |
+| k3s and its system pods, with Docker Hub, `get.k3s.io`, `update.k3s.io` and Debian's sites blocked in the VM | node Ready in 28 s, pods run |
+| An image built in the VM, run in k3s | works |
+| The app at the session's preview address, through ShipIt's preview proxy | HTTP 200 |
+| Stop | the guest powers off cleanly, 7 s |
+| Restart | the app answers after 41 s, data kept |
+
 ## Not tested
 
-- A session with contained network access. From the code, the service passes the checks
-  (`compose-generator.ts`: `group_add` is an accepted field, and the service runs as the
-  session's non-root user, unless the server is too old to have one per session). The
-  downloads, such as `get.k3s.io`, need entries in the network allowlist.
-- A web app of the VM in the Preview pane.
+- This recipe in a session with contained network access. The blocked sites above stand in for it.
+- A server where ShipIt adds the KVM group itself.
 - A sandbox session.
-- Another server.
