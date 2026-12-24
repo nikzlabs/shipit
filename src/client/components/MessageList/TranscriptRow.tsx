@@ -267,7 +267,7 @@ function TranscriptRowInner({
             title="Copy reply as Markdown"
             // Inline, so a stylesheet without this one-off utility cannot drop the icon to the left.
             style={{ float: "right" }}
-            className="mt-1 ml-2 text-(--color-text-tertiary) hover:text-(--color-text-primary) opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
+            className="mt-0.75 ml-2 text-(--color-text-tertiary) hover:text-(--color-text-primary) opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
           />
         )}
         {useMarkdown ? (
