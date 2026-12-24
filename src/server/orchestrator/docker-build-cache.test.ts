@@ -90,6 +90,12 @@ describe("the two build stages share their cache", () => {
   });
 });
 
+describe("Dockerfile.dogfood shares its layers between sessions", () => {
+  it("mounts no cache folder, whose id differs per session", () => {
+    expect(instructions("Dockerfile.dogfood")).not.toMatch(/--mount=\S*cache/i);
+  });
+});
+
 describe("SHIPIT_BUILD_ID does not poison the shared prefix", () => {
   it.each(["Dockerfile.prod", "Dockerfile.session-worker.prod"])(
     "%s keeps SHIPIT_BUILD_ID out of the cache-shared prefix",

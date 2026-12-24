@@ -868,6 +868,8 @@ that a session builds under a private name (docs/352). Write the names as usual:
 - `image:` takes a name, not an image id.
 - Folders of `RUN --mount=type=cache` belong to the session. The stored results of build
   steps are still shared between sessions, so never print or write a secret in a build step.
+  A step whose cache mount sets neither `id=` nor `sharing=` is not shared: it and the steps
+  that build on it run again in a new session.
 - The images go when ShipIt reclaims the checkout or the session is archived. The next start
   builds them again; one that you built with `docker build` is gone.
 
