@@ -265,7 +265,7 @@ function TranscriptRowInner({
             iconSize={ICON_SIZE.XS}
             aria-label="Copy reply"
             title="Copy reply as Markdown"
-            className="float-right ml-2 text-(--color-text-tertiary) hover:text-(--color-text-primary)"
+            className="float-right mt-1 ml-2 text-(--color-text-tertiary) hover:text-(--color-text-primary) opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
           />
         )}
         {useMarkdown ? (
