@@ -1523,10 +1523,10 @@ describe("settings that reach outside the service (docs/318 req 7)", () => {
       expect(() => parseComposeFile(service("    cap_add: [SYS_PTRACE, CHOWN]\n"), isolated)).not.toThrow();
     });
 
-    it("refuses a restart policy and ShipIt's reserved egress labels", () => {
+    it("refuses `deploy.restart_policy` and ShipIt's reserved egress labels", () => {
       const restart = service("    deploy:\n      restart_policy:\n        condition: on-failure\n");
       expect(() => parseComposeFile(restart, isolated))
-        .toThrow("A restarted service runs without the firewall that keeps sessions away from this machine");
+        .toThrow("`deploy.restart_policy` is not allowed. Use `restart:` instead");
       expect(() => parseComposeFile(restart, { dockerSocket: false })).not.toThrow();
       const label = service("    labels:\n      shipit-egress-parent: forged\n");
       expect(() => parseComposeFile(label, isolated)).toThrow("reserved egress namespace");
@@ -1759,6 +1759,17 @@ describe("generateComposeOverride", () => {
     expect(doc.services.web.dns).toBeUndefined();
     expect(override).not.toContain("route_localnet");
   });
+
+  it.each([{ containEgress: true }, { isolateNetwork: true }])(
+    "leaves the restart policy to the project only where a holder keeps the rules: %o", (isolation) => {
+      const doc = parseYaml(generateComposeOverride(
+        [{ name: "web", user: "1001:1001" }, { name: "replicas", user: "1001:1001" }],
+        { ...baseOpts, ...isolation, netnsHolders: new Map([["web", "holder-web"]]) },
+      )) as { services: Record<string, { restart?: string }> };
+      expect(doc.services.web).not.toHaveProperty("restart");
+      expect(doc.services.replicas.restart).toBe("no");
+    },
+  );
 
   it("overrides repository DNS in contained mode", () => {
     const override = generateComposeOverride(

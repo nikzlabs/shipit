@@ -6,6 +6,14 @@ export interface PollerService {
   name: string;
   preview: "auto" | "manual";
   status: "stopped" | "starting" | "running" | "error";
+  error?: string;
+}
+
+/** An exit that a Docker event reported. */
+export interface ServiceExit {
+  containerId?: string;
+  exitCode: number;
+  oomKilled?: boolean;
 }
 
 /**
@@ -21,11 +29,14 @@ export interface PollerContainer {
   oneOff: boolean;
   networks?: Record<string, string | undefined>;
   exitCode?: number;
+  /** Why it does not run, when that is not the exit of its program. */
+  failure?: string;
 }
 
 export interface PollerInspection {
   oomKilled?: boolean;
   exitCode?: number;
+  failure?: string;
   networks?: Record<string, string | undefined>;
 }
 
@@ -33,6 +44,9 @@ export interface PollerInspection {
 export const MISSING_CONTAINER_GRACE_MS = 30_000;
 export const COMPOSE_QUERY_TIMEOUT_MS = 30_000;
 export const DOCKER_UNREACHABLE_GRACE_MS = 30_000;
+
+// Docker waits at most a minute before it restarts a container.
+export const RESTART_RECHECK_MS = 65_000;
 
 export const DOCKER_UNREACHABLE_MESSAGE =
   `Docker has not answered \`docker compose ps\` for over ${Math.round(DOCKER_UNREACHABLE_GRACE_MS / 1000)}s, ` +
@@ -110,7 +124,12 @@ export interface ServicePollerOptions {
   onLeftRunning: (name: string) => void;
   onExitedCleanly: (name: string) => void;
   /** oomKilled comes from inspect; exit 137 alone does not prove OOM. */
-  onExitedWithError: (name: string, exitCode: number, oomKilled?: boolean) => void;
+  onExitedWithError: (name: string, exitCode: number, oomKilled?: boolean, failure?: string) => void;
+  /** Takes the exit of a service with a restart policy; its status then waits for the next listing. */
+  takePolicyExit?: (name: string, exit: ServiceExit) => boolean;
+  /** The status text of a container that its restart policy started, or will start, again. */
+  restartNote?: (name: string, ref: string, state: "running" | "restarting") => string | undefined;
+  isStoppedByUser?: (name: string) => boolean;
   afterPoll?: () => void | Promise<void>;
   /** Defaults to the process-wide one. */
   schedulingHealth?: Pick<SchedulingHealth, "isDegraded" | "listeningMsSince">;
@@ -146,7 +165,10 @@ export class ServicePoller {
   private readonly onRunning: (name: string) => void;
   private readonly onLeftRunning: (name: string) => void;
   private readonly onExitedCleanly: (name: string) => void;
-  private readonly onExitedWithError: (name: string, exitCode: number, oomKilled?: boolean) => void;
+  private readonly onExitedWithError: ServicePollerOptions["onExitedWithError"];
+  private readonly takePolicyExit: NonNullable<ServicePollerOptions["takePolicyExit"]>;
+  private readonly restartNote: NonNullable<ServicePollerOptions["restartNote"]>;
+  private readonly isStoppedByUser: (name: string) => boolean;
   private readonly afterPoll?: () => void | Promise<void>;
 
   private pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -214,6 +236,9 @@ export class ServicePoller {
     this.onLeftRunning = opts.onLeftRunning;
     this.onExitedCleanly = opts.onExitedCleanly;
     this.onExitedWithError = opts.onExitedWithError;
+    this.takePolicyExit = opts.takePolicyExit ?? (() => false);
+    this.restartNote = opts.restartNote ?? (() => undefined);
+    this.isStoppedByUser = opts.isStoppedByUser ?? (() => false);
     this.afterPoll = opts.afterPoll;
   }
 
@@ -336,13 +361,19 @@ export class ServicePoller {
       const prev = svc.status;
       if (state === "running") {
         this.onRunning(name);
-        if (prev !== "running") this.updateServiceStatus(name, "running");
+        const note = this.restartNote(name, container.ref, state);
+        if (prev !== "running" || svc.error !== note) this.updateServiceStatus(name, "running", note);
       } else if (EXITED_STATES.has(state)) {
         const info = resolved.details.get(container.ref);
         const exitCode = container.exitCode ?? info?.exitCode ?? 1;
-        this.applyExit(name, exitCode, info?.oomKilled);
+        this.applyExit(name, exitCode, info?.oomKilled, container.failure ?? info?.failure);
       } else if (state === "restarting") {
-        if (prev !== "starting") this.updateServiceStatus(name, "starting");
+        // A Stop between two runs makes no event, so a listing from before it can still say this.
+        if (this.isStoppedByUser(name)) continue;
+        const note = this.restartNote(name, container.ref, state);
+        if (prev !== "starting" || svc.error !== note) this.updateServiceStatus(name, "starting", note);
+        // Nor does a restart that fails.
+        this.requestFollowUp(RESTART_RECHECK_MS);
       }
     }
 
@@ -369,13 +400,14 @@ export class ServicePoller {
    * restarted the container its verdict wins and supersedes what this scheduled — which is correct,
    * because the service really is up again.
    */
-  applyServiceExit(serviceName: string, info: { exitCode: number; oomKilled?: boolean }): void {
+  applyServiceExit(serviceName: string, info: ServiceExit): void {
     if (!this.getService(serviceName)) return;
     if (this.isGated(serviceName)) return;
     // Invalidate every listing already in flight, and every shared one already taken: each
     // described the container as it was before this exit.
     this.invalidate();
-    this.applyExit(serviceName, info.exitCode, info.oomKilled);
+    if (this.takePolicyExit(serviceName, info)) this.onLeftRunning(serviceName);
+    else this.applyExit(serviceName, info.exitCode, info.oomKilled);
     this.armFollowUp();
   }
 
@@ -390,15 +422,15 @@ export class ServicePoller {
     this.lastAppliedAt = monotonicNow();
   }
 
-  private applyExit(name: string, exitCode: number, oomKilled?: boolean): void {
+  private applyExit(name: string, exitCode: number, oomKilled?: boolean, failure?: string): void {
     const prev = this.getService(name)?.status;
     this.onLeftRunning(name);
-    if (exitCode === 0) {
+    if (exitCode === 0 && failure === undefined) {
       this.onExitedCleanly(name);
       if (prev !== "stopped") this.updateServiceStatus(name, "stopped");
       return;
     }
-    this.onExitedWithError(name, exitCode, oomKilled);
+    this.onExitedWithError(name, exitCode, oomKilled, failure);
   }
 
   private expireUnconfirmedStatuses(): void {

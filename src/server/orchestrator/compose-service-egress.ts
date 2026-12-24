@@ -159,6 +159,22 @@ async function stateOf(container: Docker.Container): Promise<Partial<Docker.Cont
   }
 }
 
+/** Freezes a service that shares a holder's namespace: one that runs on would lose its resolver. */
+async function pauseMember(member: Docker.Container): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await member.pause();
+      return;
+    } catch (error) {
+      // Stopped meanwhile, or left paused by an interrupted pass, or between two runs of its restart policy.
+      const state = await stateOf(member);
+      if (!state?.Running || state.Paused || state.Restarting) return;
+      // Docker can have restarted it since it refused the pause.
+      if (attempt === 3) throw error;
+    }
+  }
+}
+
 async function isOffEgressNetwork(container: Docker.Container, sessionId: string): Promise<boolean> {
   try {
     const { Networks } = (await container.inspect()).NetworkSettings;
@@ -309,7 +325,7 @@ async function containRunningServices(opts: ContainComposeServicesOptions): Prom
     };
     // The process that uses a holder's namespace is in the service's container, not in the holder.
     const members = containers
-      .filter((entry) => (entry.State === "running" || entry.State === "paused") && Boolean(entry.Labels?.["shipit-service-name"])
+      .filter((entry) => ["running", "paused", "restarting"].includes(entry.State) && Boolean(entry.Labels?.["shipit-service-name"])
         && netnsParentId(entry.HostConfig?.NetworkMode) === info.Id)
       .map((entry) => opts.docker.getContainer(entry.Id));
     const resumeMembers = async (): Promise<void> => {
@@ -355,15 +371,7 @@ async function containRunningServices(opts: ContainComposeServicesOptions): Prom
         && hasCurrentResolver && hasCurrentProxy) {
         return;
       }
-      for (const member of members) {
-        try {
-          await member.pause();
-        } catch (error) {
-          // Stopped meanwhile, or left paused by an interrupted pass. One that runs on would lose its resolver.
-          const state = await stateOf(member);
-          if (state?.Running && !state.Paused) throw error;
-        }
-      }
+      for (const member of members) await pauseMember(member);
       try {
         await container.pause();
       } catch (error) {

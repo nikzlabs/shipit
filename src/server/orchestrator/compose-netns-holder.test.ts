@@ -80,6 +80,15 @@ describe("takeServiceNamespaces", () => {
   });
 });
 
+it.each([
+  ["always", "unless-stopped"],
+  ["on-failure:3", "on-failure:3"],
+])("a service on a holder with `restart: %s` gets %s, so a stopped one stays stopped", (declared, passed) => {
+  const web: Record<string, unknown> = { restart: declared };
+  take({ web });
+  expect(web.restart).toBe(passed);
+});
+
 it("startClosure follows both depends_on forms", () => {
   const definitions = new Map<string, Record<string, unknown>>([
     ["web", { depends_on: { api: { condition: "service_started" } } }],

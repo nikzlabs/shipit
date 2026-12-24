@@ -1498,10 +1498,10 @@ function validateServiceSettings(
   if (deploy && typeof deploy === "object") {
     const restartPolicy = (deploy as Record<string, unknown>).restart_policy;
     if (isolate && restartPolicy !== undefined) {
-      throw new ComposeValidationError(containEgress
-        ? `Service \`${name}\`: \`deploy.restart_policy\` is not allowed for contained services.`
-        : `Service \`${name}\`: \`deploy.restart_policy\` is not allowed. A restarted service runs without the `
-          + "firewall that keeps sessions away from this machine and private networks. Remove it.");
+      throw new ComposeValidationError(
+        `Service \`${name}\`: \`deploy.restart_policy\` is not allowed. Use \`restart:\` instead, for example `
+        + "`restart: always` or `restart: on-failure:3`.",
+      );
     }
   }
   validateGpuRequests(name, svc);
@@ -2120,9 +2120,10 @@ export function generateComposeOverride(
   const isolate = Boolean(opts.containEgress || opts.isolateNetwork);
   for (const svc of services) {
     const applyServiceContainment = Boolean(opts.containEgress && !svc.trustedOpsProxy);
-    // A restart runs the service in a new namespace, without its firewall.
-    const noRestart = isolate && !svc.trustedOpsProxy;
     const holder = opts.netnsHolders?.get(svc.name);
+    // Docker keeps the route of a container it restarts, but gives it a new namespace without a firewall.
+    // On a holder, the restarted container joins the same contained namespace.
+    const noRestart = isolate && !svc.trustedOpsProxy && !holder;
     const mode = resolvePreviewMode(svc);
     const labels: Record<string, string> = {
       "shipit-parent-session": opts.sessionId,

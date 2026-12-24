@@ -77,10 +77,13 @@ describe("a service on a namespace holder", () => {
     ["stopped", [service, { ...holder, State: "exited" }], "exited"],
     ["lost the session network", [service, { ...holder, NetworkSettings: { Networks: { "shipit-egress-s1": { IPAddress: "172.21.0.2" } } } }], "exited"],
     ["is paused for a rule refresh", [service, { ...holder, State: "paused" }], "running"],
+    ["is gone while Docker waits to restart it", [{ ...service, State: "restarting" }], "exited"],
+    ["runs while Docker waits to restart it", [{ ...service, State: "restarting" }, holder], "restarting"],
   ])("reads as %3$s when its holder %1$s", async (_what, list, state) => {
     const [mapped] = await listProjectContainers({ listContainers: async () => list } as unknown as Docker, "shipit-abc123")();
     expect(mapped.state).toBe(state);
     expect(mapped.exitCode).toBe(state === "exited" ? 1 : undefined);
+    expect(mapped.failure).toBe(state === "exited" ? "The container that holds its network ended. Start the service again." : undefined);
   });
 });
 
@@ -172,5 +175,11 @@ describe("inspectContainerViaApi", () => {
     } as unknown as Docker;
 
     expect(await inspectContainerViaApi(docker)("c1")).not.toHaveProperty("oomKilled");
+  });
+
+  it("says why Docker could not start it, which no event and no exit code tells", async () => {
+    const State = { ExitCode: 0, Error: "cannot join network of a non running container: abc" };
+    const docker = { getContainer: () => ({ inspect: async () => ({ State }) }) } as unknown as Docker;
+    expect((await inspectContainerViaApi(docker)("c1")).failure).toBe(`Docker could not start it: ${State.Error}`);
   });
 });

@@ -242,7 +242,7 @@ export class ComposeCli {
   async runningServices(): Promise<string[]> {
     const out = await this.query(
       [
-        "ps", ...this.projectFilter(), "--filter", "status=running", "--format",
+        "ps", ...this.projectFilter(), "--filter", "status=running", "--filter", "status=restarting", "--format",
         `{{.Label "${COMPOSE_SERVICE_LABEL}"}}\t{{.Label "${COMPOSE_NETNS_HOLDER_LABEL}"}}`,
       ],
       this.workspaceDir,

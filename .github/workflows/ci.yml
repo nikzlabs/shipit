@@ -429,6 +429,29 @@ jobs:
         env:
           SESSION_EGRESS_SIDECAR_IMAGE: shipit-egress-sidecar:ci
         run: npx tsx scripts/verify-compose-start-network.ts
+      - name: LAB without the fix
+        if: always()
+        env:
+          SESSION_EGRESS_SIDECAR_IMAGE: shipit-egress-sidecar:ci
+        run: |
+          sed -i 's/const noRestart = isolate \&\& !svc.trustedOpsProxy \&\& !holder;/const noRestart = isolate \&\& !svc.trustedOpsProxy;/' src/server/orchestrator/compose-generator.ts
+          git diff --stat
+          npx tsx scripts/verify-compose-start-network.ts 2>&1 | tail -30 | sed 's/^/LAB-NOFIX /' || true
+          git checkout src/server/orchestrator/compose-generator.ts
+      - name: LAB service manager
+        if: always()
+        env:
+          SESSION_EGRESS_SIDECAR_IMAGE: shipit-egress-sidecar:ci
+          SESSION_IMAGES_HELPER_IMAGE: shipit-compose-helper:ci
+        run: |
+          docker build -q -f docker/Dockerfile.compose-helper -t shipit-compose-helper:ci docker/
+          sudo mkdir -p /root/.docker/cli-plugins ~/.docker/cli-plugins
+          curl -fsSL -o /tmp/docker-compose https://github.com/docker/compose/releases/download/v5.5.1/docker-compose-linux-x86_64
+          chmod +x /tmp/docker-compose; sudo cp /tmp/docker-compose /root/.docker/cli-plugins/; cp /tmp/docker-compose ~/.docker/cli-plugins/
+          sudo -E env "PATH=$PATH" HOME=/root npx vitest run src/server/orchestrator/lab-restart.docker.test.ts --reporter=default --disable-console-intercept 2>&1 | tail -400 || true
+      - name: LAB daemon
+        if: always()
+        run: bash scripts/lab-daemon.sh || true
 
   # docs/352-session-image-isolation, with the real daemon, Compose and Docker CLI.
   session-images:

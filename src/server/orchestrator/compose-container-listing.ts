@@ -26,14 +26,14 @@ export function mapEngineContainer(
   // Its process can outlive the holder, with no network that anything can repair: only a new start helps.
   const connected = ["running", "paused"].includes(holder?.State ?? "")
     && Object.keys(nets).some((name) => name.startsWith("shipit-session-"));
-  const cutOff = holderId !== null && ci.State === "running" && !connected;
+  const cutOff = holderId !== null && ["running", "restarting"].includes(ci.State ?? "") && !connected;
   const networks: Record<string, string | undefined> = {};
   for (const [name, settings] of Object.entries(nets)) networks[name] = settings?.IPAddress;
   return {
     ref: ci.Id,
     service: labels[COMPOSE_SERVICE_LABEL],
     state: cutOff ? "exited" : ci.State ?? "",
-    ...(cutOff ? { exitCode: 1 } : {}),
+    ...(cutOff ? { exitCode: 1, failure: "The container that holds its network ended. Start the service again." } : {}),
     oneOff: labels[COMPOSE_ONEOFF_LABEL] === "True",
     networks,
   };
@@ -95,6 +95,7 @@ export function inspectContainerViaApi(
     return {
       ...(typeof info.State?.OOMKilled === "boolean" ? { oomKilled: info.State.OOMKilled } : {}),
       ...(typeof info.State?.ExitCode === "number" ? { exitCode: info.State.ExitCode } : {}),
+      ...(info.State?.Error ? { failure: `Docker could not start it: ${info.State.Error}` } : {}),
       networks,
     };
   };

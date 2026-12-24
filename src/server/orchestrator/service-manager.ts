@@ -76,7 +76,7 @@ import {
 } from "./service-secrets-resolver.js";
 import type { PluginCredentialDeclaration } from "../shared/plugin-credentials.js";
 import type { EgressPolicy } from "./egress-firewall-install.js";
-import { ServicePoller, type PollerContainer } from "./service-poller.js";
+import { ServicePoller, type PollerContainer, type ServiceExit } from "./service-poller.js";
 import { notePreviewRelayChange } from "./preview-relay-hooks.js";
 import {
   connectContainerViaApi,
@@ -439,6 +439,10 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
   private revivable = new Set<string>();
   private userStopCounts = new Map<string, number>();
 
+  /** The services that Docker restarts itself, by the policy of the last `up` that covered them. */
+  private readonly dockerRestarts = new Set<string>();
+  private readonly policyExits = new Map<string, { containerId?: string; count: number; last: string }>();
+
   private readonly startingWatchdogs = new Map<string, ReturnType<typeof setTimeout>>();
 
   private _gatedTeardown: Promise<void> | null = null;
@@ -584,9 +588,12 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
         this.retry.clearRetryState(name);
         this.retry.clearOomBudget(name);
       },
-      onExitedWithError: (name, exitCode, oomKilled) => {
-        this.handleNonZeroExit(name, exitCode, oomKilled);
+      onExitedWithError: (name, exitCode, oomKilled, failure) => {
+        this.handleNonZeroExit(name, exitCode, oomKilled, failure);
       },
+      takePolicyExit: (name, exit) => this.takePolicyExit(name, exit),
+      restartNote: (name, ref, state) => this.restartNote(name, ref, state),
+      isStoppedByUser: (name) => this.isStoppedByUser(name),
       // The network heal used to run here, on every tick. Docker `network` events drive it now
       // (docs/332), so a healthy refresh costs no network inspect per session.
       afterPoll: () => {
@@ -617,7 +624,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
   }
 
   /** A service container's exit, as the Docker event reported it (docs/332). */
-  applyServiceExit(serviceName: string, info: { exitCode: number; oomKilled?: boolean }): void {
+  applyServiceExit(serviceName: string, info: ServiceExit): void {
     if (this._disposed) return;
     this.poller.applyServiceExit(serviceName, info);
   }
@@ -708,7 +715,29 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     return Boolean(this.containServicesFn) && this.firewallPolicy === "contained";
   }
 
-  private handleNonZeroExit(name: string, exitCode: number, oomKilled?: boolean): void {
+  private isStoppedByUser(name: string): boolean {
+    return this.stoppedByUser.has(name) && !this.revivable.has(name);
+  }
+
+  private takePolicyExit(name: string, exit: ServiceExit): boolean {
+    if (!this.dockerRestarts.has(name) || this.isStoppedByUser(name)) return false;
+    const seen = this.policyExits.get(name);
+    this.policyExits.set(name, {
+      containerId: exit.containerId,
+      count: (seen?.containerId === exit.containerId ? seen?.count ?? 0 : 0) + 1,
+      last: describeExit(exit.exitCode, exit.oomKilled),
+    });
+    return true;
+  }
+
+  private restartNote(name: string, ref: string, state: "running" | "restarting"): string | undefined {
+    const seen = this.policyExits.get(name);
+    if (seen?.containerId !== ref) return undefined;
+    const action = state === "running" ? "started it again" : "is starting it again";
+    return `${seen.last}. Docker ${action}, by its \`restart:\` policy (restart ${seen.count}).`;
+  }
+
+  private handleNonZeroExit(name: string, exitCode: number, oomKilled?: boolean, failure?: string): void {
     const svc = this.services.get(name);
     if (!svc) return;
 
@@ -720,6 +749,14 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     }
 
     if (this.gatedServices.has(name)) {
+      return;
+    }
+
+    if (this.dockerRestarts.has(name)) {
+      // Docker has given up, and ShipIt's retries would go past the limit that the project set.
+      const restarts = (this.policyExits.get(name)?.count ?? 0) - 1;
+      const after = restarts > 0 ? `, after ${restarts} restart${restarts === 1 ? "" : "s"} by its \`restart:\` policy` : "";
+      this.updateServiceStatus(name, "error", failure ?? `${describeExit(exitCode, oomKilled)}${after}`);
       return;
     }
 
@@ -739,7 +776,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
       this.postGateServices.delete(name);
     }
 
-    this.updateServiceStatus(name, "error", describeExit(exitCode, oomKilled));
+    this.updateServiceStatus(name, "error", failure ?? describeExit(exitCode, oomKilled));
   }
 
   setSecretsLoader(loader: () => Promise<Record<string, string>>): void {
@@ -2205,7 +2242,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     const namespaces = await this.ensureNamespaces(start.namespaces);
     try {
       await start.writeOverride(namespaces?.holders);
-      await this.upTracked(start, names, sink);
+      await this.upTracked(start, names, sink, namespaces?.holders);
     } catch (err) {
       // It can have started some services, and no caller runs its pass after a failure.
       if (start.stops === this._stops) {
@@ -2231,7 +2268,12 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     }
   }
 
-  private async upTracked(start: PreparedStart, names: string[], sink: ComposeOutputSink): Promise<void> {
+  private async upTracked(
+    start: PreparedStart,
+    names: string[],
+    sink: ComposeOutputSink,
+    holders?: ReadonlyMap<string, string>,
+  ): Promise<void> {
     // A build can outlast a stop, and an `up` after the stop's `down` makes a stack that nothing
     // owns. No await from here to the `up`: a stop finds it in `upsRunning`, or this finds the stop.
     if (start.stops !== this._stops) throw new StartOvertakenByStop();
@@ -2243,6 +2285,11 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     for (const name of startClosure(names, start.definitions)) {
       if (start.earlierStops.get(name) === this.userStopCount(name)) this.revivable.add(name);
       this.passGate(name);
+      this.policyExits.delete(name);
+      // As the override has it: without a holder, an isolated service has no policy.
+      if (hasRestartPolicy(start.definitions.get(name)) && (!this.containServicesFn || holders?.has(name))) {
+        this.dockerRestarts.add(name);
+      } else this.dockerRestarts.delete(name);
     }
     const up = this.upPastContainment(start, names, sink);
     this.upsRunning.add(up);
@@ -2276,6 +2323,10 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     const recorded = this.startRecord.lookup(name);
     if (recorded.recorded) {
       await compose.stopFrom(name, recorded.model);
+      // Compose leaves a container between two restarts as it is when it has a `pre_stop` hook to run in it.
+      if (this.dockerRestarts.has(name) && (await compose.runningServices()).includes(name)) {
+        await compose.stopFrom(name, null);
+      }
       return;
     }
     if (!(await compose.hasContainer(name))) {
@@ -2792,6 +2843,12 @@ function allDefinitions(
     ...Object.entries(project),
     ...plugins.map((svc): [string, Record<string, unknown>] => [svc.name, svc.pluginDefinition ?? {}]),
   ]);
+}
+
+function hasRestartPolicy(svc: Record<string, unknown> | undefined): boolean {
+  const deployed = isMapping(svc?.deploy) ? svc.deploy.restart_policy : undefined;
+  if (isMapping(deployed)) return deployed.condition !== "none";
+  return typeof svc?.restart === "string" && !["", "no"].includes(svc.restart);
 }
 
 function isMapping(value: unknown): value is Record<string, unknown> {

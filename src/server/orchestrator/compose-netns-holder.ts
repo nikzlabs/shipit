@@ -100,6 +100,8 @@ export function takeServiceNamespaces(
       "sysctls",
     ]) Reflect.deleteProperty(svc, field);
     if (own.length > 0) svc.sysctls = Object.fromEntries(own);
+    // They differ only when the Docker daemon restarts: `always` then also starts a service the user stopped.
+    if (svc.restart === "always") svc.restart = "unless-stopped";
   }
   for (const { service, alias } of links) specs.get(service)?.aliases.push(alias);
   return [...specs.values()].map((spec) => ({ ...spec, aliases: [...new Set(spec.aliases)].sort() }));

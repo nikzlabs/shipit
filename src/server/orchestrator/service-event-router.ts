@@ -4,13 +4,13 @@ import type { EventEmitter } from "node:events";
 import type { SessionContainerManagerEvents } from "./session-container.js";
 import { composeProjectName } from "./compose-stack-reaper.js";
 import { listAllComposeProjects } from "./compose-container-listing.js";
-import { monotonicNow, type PollerContainer } from "./service-poller.js";
+import { monotonicNow, type PollerContainer, type ServiceExit } from "./service-poller.js";
 import { stackLabelFilters } from "./stack-label.js";
 
 /** What the router needs of a `ServiceManager`; the rest of it is not its business. */
 export interface ServiceEventTarget {
   refreshServices(listed?: PollerContainer[], takenAt?: number): Promise<void>;
-  applyServiceExit(serviceName: string, info: { exitCode: number; oomKilled?: boolean }): void;
+  applyServiceExit(serviceName: string, info: ServiceExit): void;
   healNetwork(): Promise<void>;
   /** Docker could not be listed at all, which no slice can express. */
   noteListingFailed(): void;
@@ -78,6 +78,7 @@ export class ServiceEventRouter {
     const mgr = this.deps.serviceManagers.get(sessionId);
     if (!mgr) return;
     mgr.applyServiceExit(info.serviceName, {
+      containerId: info.containerId,
       exitCode: info.exitCode,
       oomKilled: info.oom,
     });

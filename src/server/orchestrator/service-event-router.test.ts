@@ -74,7 +74,7 @@ describe("ServiceEventRouter", () => {
       serviceName: "web", containerId: "c1", exitCode: 137, oom: true,
     });
 
-    expect(mgr.applyServiceExit).toHaveBeenCalledWith("web", { exitCode: 137, oomKilled: true });
+    expect(mgr.applyServiceExit).toHaveBeenCalledWith("web", { containerId: "c1", exitCode: 137, oomKilled: true });
   });
 
   it("ignores an exit for a session this process holds no stack for", () => {
