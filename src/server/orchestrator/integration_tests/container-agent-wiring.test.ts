@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { SessionWorker } from "../../session/session-worker.js";
 import { ContainerSessionRunner } from "../container-session-runner.js";
+import type { ServiceManager } from "../service-manager.js";
 import { readCredential } from "../../shared/held-credentials.js";
 import type { SystemTurnDeps } from "../session-runner.js";
 import { prepareDispatch, type PreparedDispatch } from "../prepared-dispatch.js";
@@ -1133,6 +1134,29 @@ describe("Integration: Container Agent Wiring (createAgent + proxy)", () => {
         expect(process.env.PUSH_TEST_DATABASE_URL).toBeUndefined();
       } finally {
         await put({ secrets: {} });
+      }
+    });
+
+    it("passes on which names the project supplied", async () => {
+      const runner = new ContainerSessionRunner({
+        sessionId: "test-push-project-names",
+        sessionDir: "/tmp/test",
+        defaultAgentId: "claude",
+        workerUrl,
+      });
+      vi.spyOn(runner, "serviceManager", "get").mockReturnValue({
+        getSecretsSnapshot: () => ({ projectAgentNames: ["PUSH_TEST_PROJECT"] }),
+      } as unknown as ServiceManager);
+      try {
+        await runner.tryPushAgentSecrets({ PUSH_TEST_PROJECT: "p", PUSH_TEST_STORED: "s" });
+        expect(process.env.PUSH_TEST_PROJECT).toBe("p");
+        expect(process.env.PUSH_TEST_STORED).toBeUndefined();
+        expect(readCredential("PUSH_TEST_STORED")).toBe("s");
+        await runner.tryPushAgentSecrets({});
+        expect(process.env.PUSH_TEST_PROJECT).toBeUndefined();
+      } finally {
+        vi.restoreAllMocks();
+        runner.dispose();
       }
     });
 

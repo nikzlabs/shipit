@@ -4154,8 +4154,8 @@ environment, which another process of the same uid can read.
   variable, and its shell tool inherits that. `hideHarnessCredentialsFromShell` makes bash
   source `shared/agent-shell-env.sh`, which unsets those names: through `CLAUDE_ENV_FILE` for
   Claude Code, which ignores `BASH_ENV` for its Bash tool, and through `BASH_ENV` for the
-  others. The script also unsets itself, so a script that sets its own `OPENAI_API_KEY` for
-  a nested bash keeps it. Codex receives MCP credentials the same way, so those names are
+  others. It applies once, so a script that sets its own `OPENAI_API_KEY` for a nested bash
+  keeps it, and it runs a startup file that the project set in the same variable. Codex receives MCP credentials the same way, so those names are
   included.
 
 Measured with the real session worker, each pinned CLI and a mock provider: before, the

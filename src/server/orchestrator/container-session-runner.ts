@@ -1808,7 +1808,7 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
   // Replaces the full injected set; omitted keys are unset, and {} clears all keys.
   async tryPushAgentSecrets(agentValues: Record<string, string>): Promise<void> {
     if (this._disposed) return;
-    const projectNames = this._serviceManager?.getSecretsSnapshot().projectAgentNames ?? [];
+    const projectNames = this.serviceManager?.getSecretsSnapshot().projectAgentNames ?? [];
     try {
       await this._workerReady;
     } catch {

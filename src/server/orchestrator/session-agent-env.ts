@@ -156,23 +156,21 @@ export function selectAgentEnvForPush(input: {
 
 // Revocation must work even when invalid Compose YAML prevents a new secrets snapshot.
 function withServiceCredentialsReconciled(
-  snapshot: { agentValues: Record<string, string>; declared: { name: string }[] },
+  snapshot: { agentValues: Record<string, string>; projectAgentNames: string[] },
   credentialStore: AccountAgentEnvSource,
 ): Record<string, string> {
   const delivered = collectServiceCredentialEnv(credentialStore);
-  const declaredByCompose = new Set(snapshot.declared.map((d) => d.name));
+  const suppliedByProject = new Set(snapshot.projectAgentNames);
   const out: Record<string, string> = {};
   for (const [name, value] of Object.entries(snapshot.agentValues)) {
     const isCatalogueCredential =
       credentialStorageEnvNames().includes(name) || name.startsWith(CREDENTIAL_ROUTE_ENV_PREFIX);
-    if (isCatalogueCredential && !declaredByCompose.has(name) && delivered[name] === undefined) {
-      continue;
-    }
+    if (isCatalogueCredential && !suppliedByProject.has(name)) continue;
     out[name] = value;
   }
-  // Per-route variables are reserved; always replace them after credential rotation.
+  // The store wins over the snapshot for everything the project did not supply itself.
   for (const [name, value] of Object.entries(delivered)) {
-    if (name.startsWith(CREDENTIAL_ROUTE_ENV_PREFIX)) out[name] = value;
+    if (!suppliedByProject.has(name)) out[name] = value;
   }
   return out;
 }

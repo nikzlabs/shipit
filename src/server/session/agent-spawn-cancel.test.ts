@@ -9,6 +9,7 @@ import { PermissionBroker } from "./permission-broker.js";
 import { McpConfigController } from "./mcp-config-controller.js";
 import { resetNodeRuntimeForTests } from "./node-runtime.js";
 import type { AgentProcess, AgentRunParams } from "../shared/types.js";
+import { readCredential } from "../shared/held-credentials.js";
 
 let readEnv: (() => void) | null = null;
 
@@ -101,7 +102,7 @@ describe("POST /agent/spawn/cancel", () => {
   // session container, which has every configured credential pushed into it.
   it("delivers the routed credential for the span the adapter reads it in", async () => {
     let seen: string | undefined = "not-read";
-    readEnv = () => { seen = process.env.SHIPIT_CRED_ANTHROPIC; };
+    readEnv = () => { seen = readCredential("SHIPIT_CRED_ANTHROPIC"); };
 
     const run = app.inject({
       method: "POST",
@@ -115,7 +116,7 @@ describe("POST /agent/spawn/cancel", () => {
     await vi.waitFor(() => { expect(agents).toHaveLength(1); });
 
     expect(seen).toBe("sk-secret");
-    expect(process.env.SHIPIT_CRED_ANTHROPIC).toBeUndefined();
+    expect(readCredential("SHIPIT_CRED_ANTHROPIC")).toBeUndefined();
     agents[0]!.emit("done", 0);
     await run;
   });

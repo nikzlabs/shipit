@@ -1488,7 +1488,7 @@ describe("selectAgentEnvForPush (relocated from agent-execution.ts)", () => {
     expect(out).toEqual({ OPENAI_API_KEY: "k" });
   });
 
-  it("merges a per-credential name a stale compose snapshot is missing", () => {
+  it("merges a stored credential a stale compose snapshot is missing", () => {
     const stored: CredentialRoute = {
       id: "cred_ds", serviceId: "deepseek", billingMode: "key", via: "string",
       label: "Key", isPrimary: true, priority: 0, status: "ready", createdAt: 0, updatedAt: 0,
@@ -1511,7 +1511,7 @@ describe("selectAgentEnvForPush (relocated from agent-execution.ts)", () => {
       }),
     });
     expect(out.SHIPIT_CREDENTIAL_CRED_DS).toBe("sk-ds");
-    expect(out.DEEPSEEK_API_KEY).toBeUndefined();
+    expect(out.DEEPSEEK_API_KEY).toBe("sk-ds");
   });
 
   it("overwrites a ROTATED per-credential value the snapshot still carries", () => {

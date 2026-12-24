@@ -1,4 +1,7 @@
 import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   agentSpawnEnv,
@@ -86,6 +89,30 @@ describe("held credentials", () => {
     const env = harnessSpawnEnv("grok");
     hideHarnessCredentialsFromShell(env, "grok");
     expect(shellEnv(env)).toContain("XAI_API_KEY=project-value");
+  });
+
+  it.each(["claude", "codex"] as const)("still runs the project's own startup file in a %s shell", (harness) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "shell-env-"));
+    const own = path.join(dir, "own env.sh");
+    fs.writeFileSync(own, 'greet() { echo hello; }\nexport OWN="$#"\n');
+    try {
+      const fileVar = harness === "claude" ? "CLAUDE_ENV_FILE" : "BASH_ENV";
+      const env: Record<string, string> = { PATH: process.env.PATH ?? "", KEY: "sk-routed", OWN_DIR: dir, [fileVar]: "$OWN_DIR/own env.sh" };
+      hideCredentialsFromShell(env, harness, ["KEY"]);
+      const source = harness === "claude" ? '. "$CLAUDE_ENV_FILE"; ' : "";
+      const script = `${source}greet; echo "[$OWN][$KEY][$#][$1][$${fileVar}]"`;
+      const out = execFileSync("bash", ["-c", script, "sh", "arg"], { env, encoding: "utf8" });
+      expect(out.trim().split("\n")).toEqual(["hello", "[1][][1][arg][$OWN_DIR/own env.sh]"]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("hides the key from a shell with a socket as stdin and no SHLVL", () => {
+    const env: Record<string, string> = { PATH: process.env.PATH ?? "", KEY: "sk-routed" };
+    hideCredentialsFromShell(env, "codex", ["KEY"]);
+    // execFileSync's stdin is a socket pair, which is what makes bash skip BASH_ENV.
+    expect(execFileSync("bash", ["-c", 'echo "[$KEY]"'], { env, encoding: "utf8" }).trim()).toBe("[]");
   });
 
   it("leaves a script's own value of a hidden name alone", () => {

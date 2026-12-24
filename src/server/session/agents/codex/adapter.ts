@@ -216,6 +216,8 @@ export class CodexAdapter
   private spawnHomeOverride: string | undefined;
   // Codex passes MCP credentials through its own environment, which its shell tool inherits.
   private mcpCredentialNames: string[] = [];
+  // Merged here: a server's variable can share its name with a held credential, which the spawn environment leaves out.
+  private mcpRuntimeEnv: Record<string, string> = {};
 
   private codexConfigDir(): string {
     const home = this.spawnHomeOverride ?? this.resolveHome?.();
@@ -243,7 +245,7 @@ export class CodexAdapter
     }
 
     const cwd = params.cwd;
-    const env = harnessSpawnEnv("codex");
+    const env = { ...harnessSpawnEnv("codex"), ...this.mcpRuntimeEnv };
 
     // Always set both homes: local mode can inherit an inaccessible /root.
     // This root must match MCP setup and the account warm-up gate.
@@ -514,6 +516,7 @@ export class CodexAdapter
     const configPath = path.join(codexConfigDir, "config.toml");
     const runtimeEnv: Record<string, string> = {};
     this.mcpCredentialNames = [];
+    this.mcpRuntimeEnv = runtimeEnv;
     const lines: string[] = [
       CODEX_MCP_BEGIN,
       "# ShipIt-managed MCP servers. This block is regenerated before each Codex turn.",

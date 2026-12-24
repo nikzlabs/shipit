@@ -2401,13 +2401,13 @@ describe("CodexAdapter / dual-mode auth (feature 119)", () => {
   it("hides its key and its MCP credentials from the shell, and no other MCP variable", async () => {
     const codexHome = mkdtempSync(path.join(tmpdir(), "codex-hide-"));
     process.env.CODEX_HOME = codexHome;
-    replaceHeldCredentials({ OPENAI_API_KEY: "sk-held", mcp__lin__KEY: "sk-mcp" });
+    replaceHeldCredentials({ OPENAI_API_KEY: "sk-held", DEEPSEEK_API_KEY: "sk-provider", mcp__lin__KEY: "sk-mcp" });
     try {
       const adapter = new CodexAdapter(() => false);
       adapter.on("event", () => { /* drain */ });
       adapter.writeMcpConfig({
         servers: [
-          { name: "lin", type: "stdio", command: "x", env: { LIN_KEY: "$secret:mcp__lin__KEY", LIN_MODE: "fast" }, enabled: true },
+          { name: "lin", type: "stdio", command: "x", env: { LIN_KEY: "$secret:mcp__lin__KEY", DEEPSEEK_API_KEY: "$secret:mcp__lin__KEY", LIN_MODE: "fast" }, enabled: true },
           { name: "web", type: "http", url: "https://x.test", headers: { Authorization: "Bearer $secret:mcp__lin__KEY" }, enabled: true },
         ],
         shipitBridge: null,
@@ -2418,8 +2418,11 @@ describe("CodexAdapter / dual-mode auth (feature 119)", () => {
       await vi.waitFor(() => expect(lastSpawnEnv).toBeDefined());
       expect(lastSpawnEnv?.OPENAI_API_KEY).toBe("sk-held");
       expect(lastSpawnEnv).not.toHaveProperty("mcp__lin__KEY");
+      // The server's own value, not the provider credential of the same name.
+      expect(lastSpawnEnv?.DEEPSEEK_API_KEY).toBe("sk-mcp");
+      expect(lastSpawnEnv?.LIN_MODE).toBe("fast");
       expect(lastSpawnEnv?.SHIPIT_SHELL_UNSET?.split(" ")).toEqual([
-        "OPENAI_API_KEY", "LIN_KEY", "SHIPIT_MCP_WEB_BEARER_TOKEN",
+        "OPENAI_API_KEY", "LIN_KEY", "DEEPSEEK_API_KEY", "SHIPIT_MCP_WEB_BEARER_TOKEN", "BASH_ENV",
       ]);
     } finally {
       replaceHeldCredentials({});

@@ -64,7 +64,16 @@ export function hideCredentialsFromShell(
     ...alwaysHidden,
   ]);
   if (names.size === 0) return;
-  env.SHIPIT_SHELL_UNSET = [...names].join(" ");
   // Claude Code ignores BASH_ENV for its Bash tool; the other harnesses run a plain `bash -c`.
-  env[harnessId === "claude" ? "CLAUDE_ENV_FILE" : "BASH_ENV"] = SHELL_ENV_FILE;
+  const fileVar = harnessId === "claude" ? "CLAUDE_ENV_FILE" : "BASH_ENV";
+  const projectFile = env[fileVar];
+  if (projectFile) {
+    env.SHIPIT_SHELL_ENV_VAR = fileVar;
+    env.SHIPIT_SHELL_ENV_NEXT = projectFile;
+  }
+  // Unset with the credentials, so that a nested script keeps a value it was given.
+  env.SHIPIT_SHELL_UNSET = [...names, fileVar].join(" ");
+  env[fileVar] = SHELL_ENV_FILE;
+  // With no SHLVL, a bash whose stdin is a socket (a Node pipe) takes itself for a remote login and skips BASH_ENV.
+  if (!(Number(env.SHLVL) >= 1)) env.SHLVL = "1";
 }
