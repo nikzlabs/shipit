@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -211,12 +211,29 @@ describe("Integration: archiving tears the agent container down", () => {
     expect(fs.existsSync(sessionManager.get(sessionId)!.workspaceDir!)).toBe(true);
     const client = await TestClient.connect(port, sessionId);
 
-    client.send({ ...message, sessionId } as never);
+    client.send(message as never);
 
     const error = await client.receiveType("error");
     expect(error).toMatchObject({ message: expect.stringContaining("archived") });
     expect(containerManager.get(sessionId)).toBeUndefined();
     expect(docker._containers.size).toBe(0);
+    client.close();
+  });
+
+  it("refuses a message when the archive began while it was being prepared", async () => {
+    const sessionId = await createSession();
+    const client = await TestClient.connect(port, sessionId);
+    await waitFor(() => containerManager.get(sessionId) !== undefined, 5000, "container");
+    let endArchive = () => {};
+    const access = vi.spyOn(fs.promises, "access").mockImplementationOnce(async () => {
+      void sessionManager.whileArchiving(sessionId, () => new Promise<void>((resolve) => { endArchive = resolve; }));
+    });
+
+    client.send({ type: "send_message", text: "hello", sessionId } as never);
+
+    expect(await client.receiveType("error")).toMatchObject({ message: expect.stringContaining("archived") });
+    endArchive();
+    access.mockRestore();
     client.close();
   });
 

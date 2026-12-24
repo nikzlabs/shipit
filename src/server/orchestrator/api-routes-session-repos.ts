@@ -286,15 +286,9 @@ export async function registerSessionReposRoutes(
     async (request, reply) => {
       try {
         const url = request.params.url;
-        // A pool session still being cloned would start its container after the removal.
-        await deps.waitForWarmSession?.(url);
         for (const { id } of sessionManager.findAllByRemoteUrl(url)) {
           const current = sessionManager.get(id);
-          if (!current || current.userArchived) continue;
-          if (current.warm) {
-            await discardWarmSession(deps, id);
-            continue;
-          }
+          if (!current || current.warm || current.userArchived) continue;
           await archiveSession(
             sessionManager,
             deps.runnerRegistry,
@@ -308,6 +302,10 @@ export async function registerSessionReposRoutes(
           );
         }
         removeRepo(deps.repoStore, url);
+        // Pool and claimed sessions go last: until the repository is gone, a claim refills the pool.
+        for (const { id } of sessionManager.findAllByRemoteUrl(url)) {
+          if (sessionManager.get(id)?.warm) await discardWarmSession(deps, id);
+        }
         deps.sseBroadcast("session_list", { sessions: sessionManager.list() });
         deps.sseBroadcast("repo_list", { repos: listRepos(deps.repoStore) });
         return { success: true };

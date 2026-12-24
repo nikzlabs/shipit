@@ -11,6 +11,7 @@ import { gitRemoteCredentialResolver } from "./services/github.js";
 import { handWorkspaceBackToWorker } from "./session-worker-uid.js";
 import { materializeLfsWithWarning } from "./git-lfs.js";
 import { getErrorMessage } from "./validation.js";
+import { reclaimRegenerableSessionDirs } from "./disk-utils.js";
 import { resolveShipitConfig } from "../shared/shipit-config.js";
 import { workerInstall, workerGet } from "./worker-http.js";
 import { isUnderEvictionPressure } from "./memory-pressure.js";
@@ -294,6 +295,14 @@ export function createWarmPool(
           sseBroadcast("error", { message }),
         );
         handWorkspaceBackToWorker(workspaceDir);
+
+        // Removing the repository during the clone leaves nothing that would stop a standby.
+        if (!repoStore.get(repoUrl) || !sessionManager.get(appSessionId)) {
+          console.log(`[warm] Dropped warm session ${appSessionId} — ${repoUrl} was removed during its clone`);
+          sessionManager.delete(appSessionId);
+          await reclaimRegenerableSessionDirs(workspaceDir);
+          return;
+        }
 
         sessionManager.setBranch(appSessionId, branchPrefix);
         repoStore.setWarmSessionId(repoUrl, appSessionId);

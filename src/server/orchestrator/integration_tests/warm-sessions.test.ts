@@ -15,6 +15,7 @@ import { buildApp } from "../index.js";
 import { GitManager } from "../../shared/git.js";
 import { SessionManager } from "../sessions.js";
 import { RepoStore } from "../repo-store.js";
+import { RepoGit } from "../repo-git.js";
 import type { AuthManager } from "../agents/claude/auth-manager.js";
 import type { GitHubAuthManager } from "../github-auth.js";
 import {
@@ -123,6 +124,24 @@ describe("Integration: warm session lifecycle", () => {
   });
 
   describe("warmSessionForRepo", () => {
+    it("drops a warm session whose repository was removed during its clone", async () => {
+      await waitFor(() => !!repoStore.get(REPO_URL)?.warmSessionId, 10000, "first warm session");
+      const known = new Set(sessionManager.findAllByRemoteUrl(REPO_URL).map((s) => s.id));
+      const clone = RepoGit.prototype.cloneFromCache;
+      let refill: { id: string; dir: string } | undefined;
+      const spy = vi.spyOn(RepoGit.prototype, "cloneFromCache").mockImplementationOnce(async function (this: RepoGit, dir, url) {
+        await clone.call(this, dir, url);
+        refill = { id: sessionManager.findAllByRemoteUrl(REPO_URL).find((s) => !known.has(s.id))!.id, dir };
+        repoStore.remove(REPO_URL);
+      });
+      await app.inject({ method: "POST", url: `/api/repos/${encodeURIComponent(REPO_URL)}/claim-session` });
+
+      await waitFor(() => refill !== undefined, 10000, "refill clone");
+      await waitFor(() => sessionManager.get(refill!.id) === undefined, 10000, "refill dropped");
+      await waitFor(() => !fs.existsSync(refill!.dir), 5000, "refill files removed");
+      spy.mockRestore();
+    });
+
     it("creates a warm session on startup for a ready repo", async () => {
       await waitFor(
         () => !!repoStore.get(REPO_URL)?.warmSessionId,

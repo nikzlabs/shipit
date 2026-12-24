@@ -431,8 +431,9 @@ describe("discardWarmSession", () => {
     await discardWarmSession({
       sessionManager,
       runnerRegistry,
-      containerManager: { destroy: async () => { order.push("destroy"); } },
+      containerManager: { destroy: async () => { order.push("destroy"); throw new Error("no docker"); } },
       stopRetainedStack: async (id) => {
+        order.push("stop began");
         await new Promise((resolve) => setTimeout(resolve, 5));
         order.push(`services workspace=${fs.existsSync(workspaceDir)} blocked=${sessionManager.isArchiving(id)}`);
         throw new Error("docker socket gone");
@@ -440,7 +441,7 @@ describe("discardWarmSession", () => {
       pruneSessionVolumes: async () => { order.push("volumes"); },
     }, sessionId);
 
-    expect(order).toEqual(["destroy", "services workspace=true blocked=true", "volumes"]);
+    expect(order).toEqual(["stop began", "destroy", "services workspace=true blocked=true", "volumes"]);
     expect(fs.existsSync(workspaceDir)).toBe(false);
     expect(sessionManager.get(sessionId)).toBeUndefined();
   });

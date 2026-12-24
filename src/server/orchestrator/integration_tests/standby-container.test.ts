@@ -388,6 +388,7 @@ describe("standby container pre-warming", () => {
     );
 
     expect(containerManager.get(standbySessionId)).toBeDefined();
+    expect(containerManager.get(claimedWarmId)).toBeDefined();
 
     const deleteRes = await app.inject({
       method: "DELETE",
@@ -397,6 +398,9 @@ describe("standby container pre-warming", () => {
 
     expect(containerManager.get(standbySessionId)).toBeUndefined();
     expect(containerManager.isStandby(standbySessionId)).toBe(false);
+    // The claimed session has no message yet, so it goes too.
+    expect(containerManager.get(claimedWarmId)).toBeUndefined();
+    expect(sessionManager.findAllByRemoteUrl(REPO_URL)).toEqual([]);
   }, 25000);
 
   it("kills the previous process's standby container on restart and re-warms", async () => {

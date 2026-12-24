@@ -213,6 +213,9 @@ async function decideAndRunSend(
   msg: WsSendMessage,
   { images, isCompactRequest, compactParsed, nativeCommand, releaseTurnClaim, sendOrder }: GatedSend,
 ): Promise<void> {
+  const targetSessionId = msg.sessionId ?? ctx.getActiveAppSessionId();
+  if (targetSessionId && refuseArchived(ctx, targetSessionId)) return;
+
   const runnerForQueue = resolveRunner(ctx);
   if (runnerForQueue) runnerForQueue.assertCanDispatch();
 
@@ -513,7 +516,6 @@ async function decideAndRunSend(
       try {
         await fs.access(session.workspaceDir);
       } catch {
-        if (effectiveSessionId && refuseArchived(ctx, effectiveSessionId)) return;
         ctx.send({
           type: "error",
           message: "This session's workspace is no longer available. The clone may have been cleaned up.",
@@ -531,7 +533,7 @@ async function decideAndRunSend(
 
   const activeId = ctx.getActiveAppSessionId();
   const activeDir = ctx.getActiveSessionDir();
-  // Last before the runner: the awaits above leave time for an archive.
+  // Again: the awaits above leave time for an archive.
   if (activeId && refuseArchived(ctx, activeId)) return;
   if (activeId && activeDir) {
     const registry = ctx.getRunnerRegistry();
@@ -632,6 +634,9 @@ export async function handleAnswerQuestion(ctx: FullCtx, msg: WsAnswerQuestion):
     return;
   }
 
+  const answeredSessionId = ctx.getActiveAppSessionId();
+  if (answeredSessionId && refuseArchived(ctx, answeredSessionId)) return;
+
   const runnerEarly = resolveRunner(ctx);
   if (runnerEarly) runnerEarly.assertCanDispatch();
 
@@ -705,7 +710,6 @@ export async function handleAnswerQuestion(ctx: FullCtx, msg: WsAnswerQuestion):
   {
     const answerActiveId = ctx.getActiveAppSessionId();
     const answerActiveDir = ctx.getActiveSessionDir();
-    if (answerActiveId && refuseArchived(ctx, answerActiveId)) return;
     if (answerActiveId && answerActiveDir && !ctx.getRunner()) {
       const registry = ctx.getRunnerRegistry();
       const answerRunner = registry.getOrCreate(answerActiveId, answerActiveDir, ctx.getActiveAgentId());

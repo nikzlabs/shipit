@@ -939,15 +939,17 @@ export async function discardWarmSession(deps: DiscardWarmSessionDeps, sessionId
       (runner as { removeVolumesOnDispose: boolean }).removeVolumesOnDispose = true;
     }
     runnerRegistry.dispose(sessionId, { force: true });
+    // The stop begins first: destroying the container also removes the services, without their
+    // stop hooks. With a runner too: it then waits for the stop that the dispose hook began.
+    const servicesStopped = deps.stopRetainedStack
+      ? withTimeout(deps.stopRetainedStack(sessionId), RETAINED_STACK_TIMEOUT_MS)
+      : Promise.resolve();
     // Without a container too: this cancels a standby that is still being created.
-    await deps.containerManager?.destroy(sessionId);
-    try {
-      // With a runner as well: it also waits for the stop that the dispose hook began.
-      if (deps.stopRetainedStack) {
-        await withTimeout(deps.stopRetainedStack(sessionId), RETAINED_STACK_TIMEOUT_MS);
+    const destroyed = deps.containerManager?.destroy(sessionId);
+    for (const result of await Promise.allSettled([servicesStopped, destroyed])) {
+      if (result.status === "rejected") {
+        console.warn(`[server] discard: teardown of ${sessionId} failed:`, String(result.reason));
       }
-    } catch (err) {
-      console.warn(`[server] discard: failed to stop the services of ${sessionId}:`, String(err));
     }
     await deps.pruneSessionVolumes?.(sessionId);
     if (workspaceDir) {
