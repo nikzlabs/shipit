@@ -57,6 +57,8 @@ export const CopyButton = forwardRef<HTMLButtonElement, CopyButtonProps>(
         size={size}
         className={className}
         aria-label={ariaLabel ?? (copied ? copiedLabel : label || "Copy")}
+        // Focus on press can reflow the row (an unfolding turn), and the click then misses.
+        onMouseDown={(e) => e.preventDefault()}
         {...props}
         type="button"
         onClick={() => void handleCopy()}
