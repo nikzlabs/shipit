@@ -81,7 +81,7 @@ interface BootstrapResponse {
   /** docs/318 — present while the server has a published model list in effect. */
   modelList?: unknown;
   templates: TemplateInfo[];
-  githubStatus: { authenticated: boolean; username?: string; avatarUrl?: string };
+  githubStatus: { authenticated: boolean; username?: string; avatarUrl?: string; onboarded: boolean };
   settings: {
 
     canRunTurns?: boolean;
@@ -578,6 +578,7 @@ export async function loadSessionHistory(sessionId: string): Promise<void> {
 
 export async function loadBootstrapData(): Promise<void> {
   const { repoListVersion } = useRepoStore.getState();
+  const { githubStatusVersion } = useSettingsStore.getState();
   const res = await fetch("/api/bootstrap");
   if (!res.ok) throw new Error(`Bootstrap failed: ${res.status}`);
   const data = await res.json() as BootstrapResponse;
@@ -588,11 +589,9 @@ export async function loadBootstrapData(): Promise<void> {
   adoptModelList(data.modelList);
   useUiStore.getState().setAgentList(data.agents);
   useUiStore.getState().setTemplates(data.templates);
-  useSettingsStore.getState().setGithubStatus({
-    authenticated: data.githubStatus.authenticated,
-    username: data.githubStatus.username,
-    avatarUrl: data.githubStatus.avatarUrl,
-  });
+  if (useSettingsStore.getState().githubStatusVersion === githubStatusVersion) {
+    useSettingsStore.getState().setGithubStatus(data.githubStatus);
+  }
   applyGlobalSettings(data.settings);
   useUiStore.getState().setRuntimeMode(data.runtimeMode ?? "containerized");
   useUiStore.getState().setTailnetPreviewHost(data.tailnetPreviewHost ?? null);

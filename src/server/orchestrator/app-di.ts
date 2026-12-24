@@ -367,6 +367,9 @@ export async function initializeManagers(deps: AppDeps): Promise<ManagerSet> {
     ?? detectedAgents.find((a) => a.installed)?.id
     ?? "claude";
 
+  // Covers an install whose token was gone before the stamp existed: the UI adds
+  // repositories only with GitHub connected.
+  if (repoStore.list().length > 0) credentialStore.stampGithubOnboardingCompleted();
   const githubAuthManager = deps.githubAuthManager ?? new GitHubAuthManager(workspaceDir, credentialStore);
   const hasGitHubToken = githubAuthManager.checkCredentials();
   console.log("[server] GitHub credentials found:", hasGitHubToken);

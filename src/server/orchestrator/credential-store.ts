@@ -91,6 +91,8 @@ interface CredentialData extends DeclaredSettingsData {
   updateNotice?: UpdateNoticeRecord;
   // Survives credential removal so completed onboarding does not return.
   harnessOnboardingCompletedAt?: string;
+  // Survives token expiry and disconnect so the blocking GitHub step never returns.
+  githubOnboardingCompletedAt?: string;
   // importedValue detects manual replacement; removed prevents reimport after user deletion.
   adoptedEnvCredentials?: Record<string, { importedValue?: string; removed?: boolean }>;
   // docs/305 — SSH destinations. The only store the session container cannot reach.
@@ -416,6 +418,16 @@ export class CredentialStore {
     return this.save().status === "applied" ? at : undefined;
   }
 
+  hasCompletedGithubOnboarding(): boolean {
+    return Boolean(this.data.githubOnboardingCompletedAt);
+  }
+
+  stampGithubOnboardingCompleted(): void {
+    if (this.hasCompletedGithubOnboarding()) return;
+    this.data.githubOnboardingCompletedAt = new Date().toISOString();
+    this.save();
+  }
+
   // Storage order; ProviderAccountManager derives selection order and primary status.
   listCredentialRoutes(serviceId?: string, billingMode?: CredentialBillingMode): CredentialRoute[] {
     return (this.data.credentialRoutes ?? [])
@@ -670,6 +682,8 @@ export class CredentialStore {
 
   setGithubToken(token: string): void {
     this.data.githubToken = token;
+    // One write with the token, so a failed stamp cannot leave a connected install unmarked.
+    this.data.githubOnboardingCompletedAt ??= new Date().toISOString();
     this.save();
   }
 

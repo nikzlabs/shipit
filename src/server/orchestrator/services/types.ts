@@ -79,6 +79,7 @@ export interface NonTurnModelResolved extends NonTurnModelSelection {
 
 export interface GitHubStatus {
   authenticated: boolean;
+  onboarded: boolean;
   username?: string;
   avatarUrl?: string;
 }

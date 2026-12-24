@@ -83,9 +83,8 @@ export function starterPromptsAllowed(state: {
  *   get the disabled composer's placeholder, which says what to do.
  * - `!githubGateUp` — **not decoration.** On a fresh install both onboarding
  *   halves are unfinished at once, so without this clause the panel would mount
- *   *behind* the GitHub gate's backdrop, and a mid-session token loss would
- *   stack the gate over a panel that may itself have the add-service dialog
- *   open. The two are not naturally exclusive; this is what makes them so.
+ *   *behind* the GitHub gate's backdrop. The two are not naturally exclusive;
+ *   this is what makes them so.
  */
 export function harnessOnboardingPanelVisible(state: {
   bootstrapLoaded: boolean;

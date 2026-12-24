@@ -31,6 +31,8 @@ services:
       CHOKIDAR_INTERVAL: "1000"
       # Overlayfs cannot rename lower-layer optimizer cache directories.
       VITE_CACHE_DIR: /workspace/.inner-shipit/vite-cache
+      # First-run GitHub step: test it in `onboarding` below.
+      SKIP_GITHUB_ONBOARDING: "1"
     volumes:
       - .:/workspace
     ports:

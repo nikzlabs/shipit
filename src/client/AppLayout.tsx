@@ -15,6 +15,7 @@ import { DockerMemoryBadge } from "./components/DockerMemoryBadge.js";
 import { HostCpuBadge } from "./components/HostCpuBadge.js";
 import { UptimeBadge } from "./components/UptimeBadge.js";
 import { SubscriptionLimitsBadge, useSubscriptionPillCount } from "./components/SubscriptionLimitsBadge.js";
+import { GitHubStatusBadge } from "./components/GitHubStatusBadge.js";
 import { MobileStatusPanel } from "./components/MobileStatusPanel.js";
 import { MemoryPressureBanner } from "./components/MemoryPressureBanner.js";
 import { GitHubRateLimitBanner } from "./components/GitHubRateLimitBanner.js";
@@ -25,6 +26,7 @@ import { ContentPanels } from "./components/ContentPanels.js";
 import { MobileSessionsPanel } from "./components/MobileSessionsPanel.js";
 import { useSessionStore } from "./stores/session-store.js";
 import { useUiStore } from "./stores/ui-store.js";
+import { useGitHubDisconnected } from "./utils/github-connection.js";
 
 // Keep complete class names for Tailwind's source scanner.
 export function statusGroupBreakpoint(pillCount: number): {
@@ -142,7 +144,10 @@ export function AppLayout({
   // Also read here: a new reading every few seconds must not re-render App.
   const hostCpu = useUiStore((s) => s.hostCpu);
   const subscriptionPills = useSubscriptionPillCount(subscriptionLimits);
-  const { statusInline, statusCollapsed } = statusGroupBreakpoint(subscriptionPills + (hostCpu ? 1 : 0));
+  const githubDisconnected = useGitHubDisconnected();
+  const { statusInline, statusCollapsed } = statusGroupBreakpoint(
+    subscriptionPills + (hostCpu ? 1 : 0) + (githubDisconnected ? 1 : 0),
+  );
 
   return (
     <>
@@ -176,12 +181,13 @@ export function AppLayout({
         )}
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <div className={statusInline}>
+            <GitHubStatusBadge />
             <SubscriptionLimitsBadge limits={subscriptionLimits} />
             {processStartedAt !== null && <UptimeBadge processStartedAt={processStartedAt} />}
             {hostCpu && <HostCpuBadge stats={hostCpu} />}
             {dockerMemory && <DockerMemoryBadge stats={dockerMemory} />}
           </div>
-          {(processStartedAt !== null || dockerMemory !== null || hostCpu !== null || subscriptionPills > 0) && (
+          {(processStartedAt !== null || dockerMemory !== null || hostCpu !== null || subscriptionPills > 0 || githubDisconnected) && (
             <div className={statusCollapsed}>
               <Popover>
                 <PopoverTrigger asChild>

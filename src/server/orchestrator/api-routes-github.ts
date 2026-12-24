@@ -1617,7 +1617,9 @@ export async function registerGitHubRoutes(
   app.post(
     "/api/github/logout",
     async () => {
-      return gitHubLogout(deps.githubAuthManager);
+      const result = gitHubLogout(deps.githubAuthManager);
+      deps.sseBroadcast("github_status", result.status);
+      return result;
     },
   );
 

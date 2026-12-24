@@ -212,6 +212,7 @@ export class StubGitHubAuthManager extends EventEmitter {
   getStatus() {
     return {
       authenticated: this._authenticated,
+      onboarded: true,
       username: this._username ?? undefined,
       avatarUrl: undefined,
     };
