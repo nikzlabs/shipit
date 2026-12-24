@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -175,6 +175,116 @@ describe("Integration: archiving tears the agent container down", () => {
     expect(res.statusCode).toBe(200);
     expect(sessionManager.get(sessionId)?.archived).toBe(true);
     expect(left.filter((id) => docker._containers.has(id))).toEqual([]);
+  });
+
+  it("tears down a claimed draft when its repository is removed", async () => {
+    const url = "https://github.com/test-user/draft.git";
+    repoStore.add(url);
+    const draftId = await createSession();
+    sessionManager.setWarm(draftId, true);
+    const client = await TestClient.connect(port, draftId);
+    await waitFor(() => containerManager.get(draftId) !== undefined, 5000, "draft container");
+    const agentContainerId = containerManager.get(draftId)!.id;
+    const reclaimedId = await createSession();
+    sessionManager.setWarm(reclaimedId, true);
+    const left = [agentContainerId, ...await leaveSessionContainers(reclaimedId)];
+    const dirs = [draftId, reclaimedId].map((id) => {
+      sessionManager.setRemoteUrl(id, url);
+      return sessionManager.get(id)!.workspaceDir!;
+    });
+
+    const res = await app.inject({ method: "DELETE", url: `/api/repos/${encodeURIComponent(url)}` });
+
+    expect(res.statusCode).toBe(200);
+    expect(left.filter((id) => docker._containers.has(id))).toEqual([]);
+    expect([draftId, reclaimedId].map((id) => sessionManager.get(id))).toEqual([undefined, undefined]);
+    expect(dirs.filter((dir) => fs.existsSync(dir))).toEqual([]);
+    client.close();
+  });
+
+  it("archives a draft that gets its first message while its repository is removed", async () => {
+    const url = "https://github.com/test-user/graduating.git";
+    repoStore.add(url);
+    // The draft comes first, so the archive pass has gone past it by then.
+    const [draftId, startedId] = [await createSession(), await createSession()];
+    for (const id of [draftId, startedId]) sessionManager.setRemoteUrl(id, url);
+    sessionManager.setWarm(draftId, true);
+    const left = await leaveSessionContainers(draftId);
+    vi.spyOn(containerManager, "destroy").mockImplementationOnce(async () => { sessionManager.setWarm(draftId, false); });
+
+    // The stored URL, not the raw parameter, selects the sessions.
+    const res = await app.inject({ method: "DELETE", url: `/api/repos/${encodeURIComponent(`${url} `)}` });
+
+    expect(res.statusCode).toBe(200);
+    expect(sessionManager.get(startedId)?.archived).toBe(true);
+    expect(sessionManager.get(draftId)?.archived).toBe(true);
+    expect(left.filter((id) => docker._containers.has(id))).toEqual([]);
+  });
+
+  it("leaves a session of the same repository when it is added again during the removal", async () => {
+    const url = "https://github.com/test-user/again.git";
+    repoStore.add(url);
+    const draftId = await createSession();
+    sessionManager.setRemoteUrl(draftId, url);
+    sessionManager.setWarm(draftId, true);
+    const newId = await createSession();
+    vi.spyOn(containerManager, "destroy").mockImplementationOnce(async () => {
+      repoStore.add(url);
+      sessionManager.setRemoteUrl(newId, url);
+    });
+
+    const res = await app.inject({ method: "DELETE", url: `/api/repos/${encodeURIComponent(url)}` });
+
+    expect(res.statusCode).toBe(200);
+    expect(sessionManager.get(draftId)).toBeUndefined();
+    expect(sessionManager.get(newId)?.userArchived).toBeFalsy();
+  });
+
+  it.each([
+    { type: "send_message" as const, text: "hello" },
+    { type: "answer_question" as const, toolUseId: "t1", answers: { q: "yes" } },
+  ])("refuses a $type to an archived session that kept its files", async (message) => {
+    const sessionId = await createSession();
+    expect((await app.inject({ method: "DELETE", url: `/api/sessions/${sessionId}` })).statusCode).toBe(200);
+    expect(fs.existsSync(sessionManager.get(sessionId)!.workspaceDir!)).toBe(true);
+    const client = await TestClient.connect(port, sessionId);
+
+    client.send(message as never);
+
+    const error = await client.receiveType("error");
+    expect(error).toMatchObject({ message: expect.stringContaining("archived") });
+    expect(containerManager.get(sessionId)).toBeUndefined();
+    expect(docker._containers.size).toBe(0);
+    client.close();
+  });
+
+  it("refuses a message when the archive began while it was being prepared", async () => {
+    const sessionId = await createSession();
+    const client = await TestClient.connect(port, sessionId);
+    await waitFor(() => containerManager.get(sessionId) !== undefined, 5000, "container");
+    let endArchive = () => {};
+    const access = vi.spyOn(fs.promises, "access").mockImplementationOnce(async () => {
+      void sessionManager.whileArchiving(sessionId, () => new Promise<void>((resolve) => { endArchive = resolve; }));
+    });
+
+    client.send({ type: "send_message", text: "hello", sessionId } as never);
+
+    expect(await client.receiveType("error")).toMatchObject({ message: expect.stringContaining("archived") });
+    endArchive();
+    access.mockRestore();
+    client.close();
+  });
+
+  it("says that a session is archived when its files are gone too", async () => {
+    const sessionId = await createSession();
+    expect((await app.inject({ method: "DELETE", url: `/api/sessions/${sessionId}` })).statusCode).toBe(200);
+    fs.rmSync(sessionManager.get(sessionId)!.workspaceDir!, { recursive: true });
+    const client = await TestClient.connect(port, sessionId);
+
+    client.send({ type: "send_message", text: "hello", sessionId } as never);
+
+    expect(await client.receiveType("error")).toMatchObject({ message: expect.stringContaining("archived") });
+    client.close();
   });
 
   it("removes them when recovering a rewind archives a reclaimed fork", async () => {

@@ -9,7 +9,7 @@ import type { UsageManager } from "../usage.js";
 import type { GitManager } from "../../shared/git.js";
 import type { RepoGit } from "../repo-git.js";
 import { ensureBareCache } from "../repo-git.js";
-import type { SessionRunnerRegistry } from "../session-runner.js";
+import type { SessionRunnerInterface, SessionRunnerRegistry } from "../session-runner.js";
 import type { SessionInfo } from "../../shared/types.js";
 import type { RepoStore } from "../repo-store.js";
 import type { GitHubAuthManager } from "../github-auth.js";
@@ -728,6 +728,26 @@ async function retainOrReclaimCheckout(
 /** Docker can accept a call and never answer it; the archive request must still end. */
 const RETAINED_STACK_TIMEOUT_MS = 60_000;
 
+/** A message or a setting can have started the session again while its teardown waited. */
+async function disposeLateRunner(
+  runnerRegistry: SessionRunnerRegistry,
+  containerManager: { destroy(sessionId: string): Promise<void> } | null | undefined,
+  sessionId: string,
+  tornDown: SessionRunnerInterface | undefined,
+): Promise<void> {
+  const late = runnerRegistry.get(sessionId);
+  if (!late || late === tornDown) return;
+  if ("removeVolumesOnDispose" in late) {
+    (late as { removeVolumesOnDispose: boolean }).removeVolumesOnDispose = true;
+  }
+  runnerRegistry.dispose(sessionId, { force: true });
+  try {
+    await containerManager?.destroy(sessionId);
+  } catch (err) {
+    console.warn(`[server] Failed to destroy the late container for ${sessionId}:`, String(err));
+  }
+}
+
 /** No automatic wake may start the session again between its teardown and its archived row. */
 export async function archiveSession(
   ...args: Parameters<typeof tearDownAndArchive>
@@ -828,19 +848,7 @@ async function tearDownAndArchive(
 
   sessionManager.archive(sessionId, { keepCheckout: ownRetained !== undefined });
 
-  // A message or a setting can have started the session again while the teardown waited.
-  const late = runnerRegistry.get(sessionId);
-  if (late && late !== runner) {
-    if ("removeVolumesOnDispose" in late) {
-      (late as { removeVolumesOnDispose: boolean }).removeVolumesOnDispose = true;
-    }
-    runnerRegistry.dispose(sessionId, { force: true });
-    try {
-      await containerManager?.destroy(sessionId);
-    } catch (err) {
-      console.warn(`[server] Failed to destroy the late container for ${sessionId}:`, String(err));
-    }
-  }
+  await disposeLateRunner(runnerRegistry, containerManager, sessionId, runner);
 
   if (session?.remoteUrl) {
     const remaining = sessionManager.findAllByRemoteUrl(session.remoteUrl);
@@ -915,6 +923,55 @@ export function deleteSession(
     presentStore?.deleteSession(sessionId);
   }
   return deleted;
+}
+
+export interface DiscardWarmSessionDeps {
+  sessionManager: SessionManager;
+  runnerRegistry: SessionRunnerRegistry;
+  containerManager?: { destroy(sessionId: string): Promise<void> } | null;
+  stopRetainedStack?: (sessionId: string) => Promise<void>;
+  pruneSessionVolumes?: (sessionId: string) => Promise<void>;
+  chatHistoryManager?: ChatHistoryManager;
+  usageManager?: UsageManager;
+  removeSessionLogs?: (sessionId: string) => void;
+  presentStore?: { deleteSession: (sessionId: string) => void };
+}
+
+/** Removes a session with no message yet: the pool's warm session, or a draft claimed from it. */
+export async function discardWarmSession(deps: DiscardWarmSessionDeps, sessionId: string): Promise<void> {
+  const { sessionManager, runnerRegistry } = deps;
+  await sessionManager.whileArchiving(sessionId, async () => {
+    const workspaceDir = sessionManager.get(sessionId)?.workspaceDir;
+    const runner = runnerRegistry.get(sessionId);
+    if (runner && "removeVolumesOnDispose" in runner) {
+      (runner as { removeVolumesOnDispose: boolean }).removeVolumesOnDispose = true;
+    }
+    runnerRegistry.dispose(sessionId, { force: true });
+    // The stop begins first: destroying the container also removes the services, without their
+    // stop hooks. With a runner too: it then waits for the stop that the dispose hook began.
+    const servicesStopped = deps.stopRetainedStack
+      ? withTimeout(deps.stopRetainedStack(sessionId), RETAINED_STACK_TIMEOUT_MS)
+      : Promise.resolve();
+    // Without a container too: this cancels a standby that is still being created.
+    const destroyed = deps.containerManager?.destroy(sessionId);
+    for (const result of await Promise.allSettled([servicesStopped, destroyed])) {
+      if (result.status === "rejected") {
+        console.warn(`[server] discard: teardown of ${sessionId} failed:`, String(result.reason));
+      }
+    }
+    await deps.pruneSessionVolumes?.(sessionId);
+    if (workspaceDir) {
+      const { failed } = await reclaimRegenerableSessionDirs(workspaceDir);
+      for (const f of failed) {
+        console.warn(`[server] Session dir cleanup failed (${f.dir}):`, f.message);
+      }
+    }
+    deleteSession(
+      sessionManager, sessionId,
+      deps.chatHistoryManager, deps.usageManager, deps.removeSessionLogs, deps.presentStore,
+    );
+    await disposeLateRunner(runnerRegistry, deps.containerManager, sessionId, runner);
+  });
 }
 
 export interface DiscardSpawnedChildDeps {

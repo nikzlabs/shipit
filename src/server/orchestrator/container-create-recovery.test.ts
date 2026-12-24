@@ -125,6 +125,33 @@ describe("container creation retries transient failures", () => {
     runner.dispose({ force: true });
   });
 
+  it("does not retry for a runner that was disposed meanwhile", async () => {
+    const fake = makeFakeManager({ failures: 1 });
+    const runner = startRunner(fake.mgr);
+    await settle(() => fake.createCalls === 1, "first create attempt");
+
+    runner.dispose({ force: true });
+    await settle(() => fake.destroyCalls.length > 0, "retry");
+    await new Promise((r) => setTimeout(r, 50));
+
+    expect(fake.createCalls).toBe(1);
+  });
+
+  it("creates nothing for a runner that was disposed while it waited for its standby", async () => {
+    const fake = makeFakeManager({ failures: 0 });
+    let standby: { status: string } | undefined = { status: "starting" };
+    let polls = 0;
+    Object.assign(fake.mgr, { get: () => { polls++; return standby; }, standbyGpuOutOfDate: () => false });
+    const runner = startRunner(fake.mgr);
+    await settle(() => polls >= 2, "standby wait");
+
+    runner.dispose({ force: true });
+    standby = undefined;
+    await new Promise((r) => setTimeout(r, 700));
+
+    expect(fake.createCalls).toBe(0);
+  });
+
   it("keeps the turn's parked gate unresolved while retrying", async () => {
     const fake = makeFakeManager({ failures: 1 });
     const runner = startRunner(fake.mgr);

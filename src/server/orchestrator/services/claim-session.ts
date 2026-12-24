@@ -333,6 +333,9 @@ export function createClaimSessionService(deps: ClaimSessionDeps): Required<Clai
           );
           handWorkspaceBackToWorker(workspaceDir);
 
+          // Removed during the clone: its removal did not see this session.
+          if (!deps.repoStore.get(url)) throw new ServiceError(404, "Repository not found");
+
           deps.sessionManager.setBranch(appSessionId, branchPrefix);
 
           rewarmPool(url);

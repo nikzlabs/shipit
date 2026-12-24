@@ -16,6 +16,7 @@ import { persistCardTransition } from "../chat-card-persistence.js";
 import type { SessionRunnerInterface } from "../session-runner.js";
 import { decideCompactBeforeTurn, runCompactionAhead, runAgentWithMessage } from "./agent-execution.js";
 import { resolveRunner } from "./resolve-runner.js";
+import { isArchived } from "../services/materialize-runner.js";
 import { prepareSteer, shouldSteerMessage, userMessageWaits } from "../dispatch-steering.js";
 import { currentTurnPhase, turnInSetup, turnTakesMessages } from "../turn-stop-request.js";
 import { releaseQueuedTurn } from "../queue-drain.js";
@@ -212,6 +213,9 @@ async function decideAndRunSend(
   msg: WsSendMessage,
   { images, isCompactRequest, compactParsed, nativeCommand, releaseTurnClaim, sendOrder }: GatedSend,
 ): Promise<void> {
+  const targetSessionId = msg.sessionId ?? ctx.getActiveAppSessionId();
+  if (targetSessionId && refuseArchived(ctx, targetSessionId)) return;
+
   const runnerForQueue = resolveRunner(ctx);
   if (runnerForQueue) runnerForQueue.assertCanDispatch();
 
@@ -529,6 +533,8 @@ async function decideAndRunSend(
 
   const activeId = ctx.getActiveAppSessionId();
   const activeDir = ctx.getActiveSessionDir();
+  // Again: the awaits above leave time for an archive.
+  if (activeId && refuseArchived(ctx, activeId)) return;
   if (activeId && activeDir) {
     const registry = ctx.getRunnerRegistry();
     const runner = registry.getOrCreate(activeId, activeDir, ctx.getActiveAgentId());
@@ -609,6 +615,15 @@ async function endClaimIfSetupFails(
   }
 }
 
+function refuseArchived(ctx: FullCtx, sessionId: string): boolean {
+  if (!isArchived(ctx.sessionManager, sessionId)) return false;
+  ctx.send({
+    type: "error",
+    message: "This session is archived. Restore it from All sessions to continue.",
+  });
+  return true;
+}
+
 export async function handleAnswerQuestion(ctx: FullCtx, msg: WsAnswerQuestion): Promise<void> {
   const answerText = msg.text?.trim()
     ? msg.text
@@ -618,6 +633,9 @@ export async function handleAnswerQuestion(ctx: FullCtx, msg: WsAnswerQuestion):
     ctx.send({ type: "error", message: "Answer cannot be empty" });
     return;
   }
+
+  const answeredSessionId = ctx.getActiveAppSessionId();
+  if (answeredSessionId && refuseArchived(ctx, answeredSessionId)) return;
 
   const runnerEarly = resolveRunner(ctx);
   if (runnerEarly) runnerEarly.assertCanDispatch();

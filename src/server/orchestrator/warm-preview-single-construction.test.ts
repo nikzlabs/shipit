@@ -63,11 +63,14 @@ describe("warm pre-start placement (docs/288 reqs 2, 3)", () => {
 
 describe("every path that ends a warm session drops its stack", () => {
   it("repo delete stops the warm preview before destroying the container", () => {
-    const src = fs.readFileSync(
+    const route = fs.readFileSync(
       path.join(SERVER_DIR, "orchestrator/api-routes-session-repos.ts"), "utf8",
     );
-    const stop = src.indexOf("stopWarmPreview(deps.serviceManagers, repo.warmSessionId");
-    const destroy = src.indexOf("containerManager?.destroy(repo.warmSessionId)");
+    expect(route).toContain("discardWarmSession(deps, id)");
+    const service = fs.readFileSync(path.join(SERVER_DIR, "orchestrator/services/session.ts"), "utf8");
+    const src = service.slice(service.indexOf("export async function discardWarmSession("));
+    const stop = src.indexOf("deps.stopRetainedStack(sessionId)");
+    const destroy = src.indexOf("deps.containerManager?.destroy(sessionId)");
     expect(stop).toBeGreaterThan(-1);
     expect(destroy).toBeGreaterThan(stop);
   });

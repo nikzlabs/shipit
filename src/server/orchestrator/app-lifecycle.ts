@@ -455,6 +455,8 @@ async function attemptContainerCreate(
   const claimToken = newOverlayClaimToken();
   try {
     if (opts.destroyFirst) await mgr.destroy(sessionId, { replacementFollows: true });
+    // A retry or a standby wait can end after an archive: nothing would stop this container.
+    if (runner.disposed) return null;
     // Exclude our own teardown, but detect cancellations during preflight awaits.
     const intentEpoch = mgr.teardownEpoch(sessionId);
     try {

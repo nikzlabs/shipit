@@ -12,7 +12,7 @@ import {
   applyRepoSettings,
   assertValidRepoColorIndex,
   createRepoWithTemplate,
-  deleteSession,
+  discardWarmSession,
   archiveSession,
   ServiceError,
   createClaimSessionService,
@@ -22,7 +22,6 @@ import {
 import { hasUrlCredentials, repoId } from "./git-utils.js";
 import { ensureBareCache } from "./repo-git.js";
 import { getErrorMessage } from "./validation.js";
-import { stopWarmPreview } from "./warm-preview.js";
 
 export async function registerSessionReposRoutes(
   app: FastifyInstance,
@@ -279,34 +278,31 @@ export async function registerSessionReposRoutes(
     "/api/repos/:url",
     async (request, reply) => {
       try {
-        const url = request.params.url;
-        const repo = deps.repoStore.get(url);
-        if (repo?.warmSessionId) {
-          // Warm previews may have no runner; stop their manager before destroying containers.
-          stopWarmPreview(deps.serviceManagers, repo.warmSessionId, deps.composeStopPromises);
-          // destroy also cancels a standby still being created; do not gate on isStandby.
-          await deps.containerManager?.destroy(repo.warmSessionId);
-          const runner = deps.runnerRegistry.get(repo.warmSessionId);
-          if (runner) runner.dispose({ force: true });
-          deleteSession(sessionManager, repo.warmSessionId, deps.chatHistoryManager, deps.usageManager, deps.removeSessionLogs, deps.presentStore);
-        }
+        const url = deps.repoStore.get(request.params.url)?.url ?? request.params.url;
+        const archive = async (id: string): Promise<unknown> => archiveSession(
+          sessionManager,
+          deps.runnerRegistry,
+          deps.getSharedRepoDir,
+          id,
+          deps.pruneSessionVolumes,
+          deps.containerManager,
+          deps.removeSessionLogs,
+          createGitManager,
+          deps.stopRetainedStack,
+        );
         for (const { id } of sessionManager.findAllByRemoteUrl(url)) {
-          if (id === repo?.warmSessionId) continue;
           const current = sessionManager.get(id);
           if (!current || current.warm || current.userArchived) continue;
-          await archiveSession(
-            sessionManager,
-            deps.runnerRegistry,
-            deps.getSharedRepoDir,
-            id,
-            deps.pruneSessionVolumes,
-            deps.containerManager,
-            deps.removeSessionLogs,
-            createGitManager,
-            deps.stopRetainedStack,
-          );
+          await archive(id);
         }
         removeRepo(deps.repoStore, url);
+        // Pool and claimed sessions go last: until the repository is gone, a claim refills the pool.
+        for (const { id } of sessionManager.findAllByRemoteUrl(url)) {
+          const current = sessionManager.get(id);
+          if (!current || current.userArchived) continue;
+          // One that got its first message meanwhile has a conversation to keep.
+          await (current.warm ? discardWarmSession(deps, id) : archive(id));
+        }
         deps.sseBroadcast("session_list", { sessions: sessionManager.list() });
         deps.sseBroadcast("repo_list", { repos: listRepos(deps.repoStore) });
         return { success: true };
