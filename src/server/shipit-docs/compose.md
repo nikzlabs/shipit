@@ -593,8 +593,9 @@ that keeps crashing therefore shows `running` or `starting`, not `error`:
 was last started. It becomes `error` when `on-failure:<n>` has used its attempts,
 or when Docker cannot start it again; the message then gives Docker's reason. An
 `auto` service that failed during `agent.install` is started once more after it.
-`stop` ends the restarts. So that this always holds, ShipIt gives Docker `always`
-as `unless-stopped`: they differ only after a restart of the Docker daemon itself.
+`stop` ends the restarts. So that this always holds, a host that runs the egress
+sidecar gets `always` as `unless-stopped`: they differ only after a restart of the
+Docker daemon itself.
 
 The exception is a service with `scale` or `deploy.replicas` above 1 where this
 host runs the egress sidecar (see Network egress below). It gets `restart: "no"`,

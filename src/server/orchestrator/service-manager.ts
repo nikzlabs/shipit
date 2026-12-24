@@ -589,6 +589,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
       onExitedCleanly: (name) => {
         this.retry.clearRetryState(name);
         this.retry.clearOomBudget(name);
+        this.policyExits.delete(name);
       },
       onExitedWithError: (name, exitCode, oomKilled, listed) => {
         this.handleNonZeroExit(name, exitCode, oomKilled, listed);
@@ -725,6 +726,8 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     if (this.isStoppedByUser(name)) return false;
     // It has run since the Stop, if too briefly for a listing to see.
     if (this.revivable.delete(name)) this.stoppedByUser.delete(name);
+    // One can wait from before an edit gave the service its policy.
+    this.retry.clearRetryState(name);
     const seen = this.policyExits.get(name);
     this.policyExits.set(name, {
       containerId: exit.containerId,
@@ -1341,7 +1344,8 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     const pendingUps = [...(this.upSettled.get(name) ?? [])];
     try {
       await this.stopContainer(name);
-      this.updateServiceStatus(name, "stopped");
+      // The exit event reports the stop earlier, and a new start can follow it.
+      if (this.stoppedByUser.has(name)) this.updateServiceStatus(name, "stopped");
     } catch (err) {
       this.updateServiceStatus(name, "error", (err as Error).message);
       throw err;
@@ -2325,9 +2329,11 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     if (recorded.recorded) {
       await compose.stopFrom(name, recorded.model);
       // Compose returns without a stop when it cannot run the hook: between two runs of a restart
-      // policy, or while a rule refresh holds the container frozen. A newer start owns what runs then.
-      if (this.preStopHooks.has(name) && (await compose.runningServices()).includes(name) && !this.upSettled.has(name)) {
-        await compose.stopFrom(name, null);
+      // policy, or while a rule refresh holds the container frozen.
+      if (recorded.model && this.preStopHooks.has(name) && (await compose.runningServices()).includes(name)) {
+        const now = this.startRecord.lookup(name);
+        // A newer start owns what runs now.
+        if (now.recorded && now.model?.overrideFile === recorded.model.overrideFile) await compose.stopFrom(name, null);
       }
       return;
     }
@@ -2850,7 +2856,7 @@ function allDefinitions(
 function hasRestartPolicy(svc: Record<string, unknown> | undefined): boolean {
   const deployed = isMapping(svc?.deploy) ? svc.deploy.restart_policy : undefined;
   if (isMapping(deployed)) return deployed.condition !== "none";
-  return typeof svc?.restart === "string" && !["", "no"].includes(svc.restart);
+  return typeof svc?.restart === "string" && !["", "no", "none"].includes(svc.restart);
 }
 
 function isMapping(value: unknown): value is Record<string, unknown> {

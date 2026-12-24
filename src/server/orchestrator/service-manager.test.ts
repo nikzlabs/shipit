@@ -699,6 +699,42 @@ describe("ServiceManager", () => {
       await mgr.stop();
     });
 
+    it("does not stop what a newer start runs, when an earlier stop still has to look", async () => {
+      let release!: (names: string) => void;
+      let looking = false;
+      const { mgr, commands, start } = setupRestarts(`${RESTARTS}    pre_stop: [{ command: ["true"] }]\n`, {
+        firewallPolicy: "open",
+        composeQuery: (args) => {
+          if (!args.includes("status=restarting")) return Promise.resolve("");
+          looking = true;
+          return new Promise((resolve) => { release = resolve; });
+        },
+      });
+      await start();
+      const stopping = mgr.stopService("web");
+      await vi.waitFor(() => expect(looking).toBe(true));
+      await mgr.startService("web");
+      release("web\n");
+      await stopping;
+      expect(commands).toEqual(["stop", "up"]);
+      expect(mgr.getService("web")?.status).not.toBe("stopped");
+      const stopped = mgr.stop();
+      release("");
+      await stopped;
+    });
+
+    it("drops a retry of ShipIt's that waits from before the policy", async () => {
+      vi.useFakeTimers();
+      const { mgr, commands, exit, start } = setupRestarts(`${RESTARTS}    x-shipit-depends-on-install: false\n`);
+      await start();
+      mgr.setInstallRunning(true);
+      mgr.applyServiceExit("web", { containerId: "c0", exitCode: 1 });
+      exit(1);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(commands).toEqual([]);
+      await mgr.stop();
+    });
+
     it("ends as crashed, not as stopped, when a dependent started it again after a Stop", async () => {
       const { mgr, list, web, exit, start } = setupRestarts(
         `${RESTARTS}  app:\n    image: node:20\n    user: "1001:1001"\n    depends_on: [web]\n    x-shipit-preview: manual\n`,

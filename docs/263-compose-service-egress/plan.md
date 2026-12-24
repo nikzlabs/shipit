@@ -117,7 +117,8 @@ because the override adds the session network.
 ## Restart policies (req 7)
 
 A service on a holder keeps the `restart:` of its file. Docker restarts it in the holder's
-namespace, so the rules, the resolver and the proxy are there from its first instruction. The mounts
+namespace, so the rules, the resolver and the proxy are there from its first instruction, except
+during a rule refresh (below). The mounts
 need no new check: each start of a container goes through the same Docker code, which keeps a volume
 subpath inside its volume, and every other path belongs to ShipIt
 (docs/317-compose-persist-mount, docs/318-compose-remaining-escapes).

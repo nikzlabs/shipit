@@ -18,13 +18,6 @@ export interface ServiceExit {
   restarts?: boolean;
 }
 
-/** What a listing adds to an exit. */
-export interface ListedExit {
-  ref: string;
-  failure?: string;
-  restarts?: boolean;
-}
-
 /**
  * One container of the project, from whichever source listed it. `networks: undefined` means the
  * source cannot report addresses, so the address has to be inspected for (the `compose ps` source);
@@ -43,6 +36,9 @@ export interface PollerContainer {
   /** See `ServiceExit.restarts`. */
   restarts?: boolean;
 }
+
+/** What a listing adds to an exit. */
+export type ListedExit = Pick<PollerContainer, "ref" | "failure" | "restarts">;
 
 export interface PollerInspection {
   oomKilled?: boolean;
