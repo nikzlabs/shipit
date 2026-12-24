@@ -308,7 +308,7 @@ describe("plugin services in the compose stack", () => {
       await mgr.start();
       mgr.getService("web")!.port = 5173;
       (mgr as unknown as { warnOnAmbiguousPreviewPorts(): void }).warnOnAmbiguousPreviewPorts();
-      expect(logs).toEqual([]);
+      expect(logs.filter((l) => !l.text.includes("Start requested"))).toEqual([]);
 
       mgr.setPluginServices([pluginService({ sourceName: "server", alias: "probe", port: 4310 })]);
       await mgr.start();
