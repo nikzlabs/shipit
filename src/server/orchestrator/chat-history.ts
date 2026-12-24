@@ -1160,6 +1160,14 @@ export class ChatHistoryManager {
     return result.changes > 0;
   }
 
+  /** The session's one warning row with this id: replaced by `text`, or removed without one. */
+  setNotice(sessionId: string, noticeId: string, text: string | null): void {
+    this.db.transaction(() => {
+      this.db.prepare("DELETE FROM messages WHERE session_id = ? AND notice_id = ?").run(sessionId, noticeId);
+      if (text) this.append(sessionId, { role: "assistant", text, notice: true, noticeLevel: "warn", noticeId });
+    })();
+  }
+
   createRewindSnapshot(sessionId: string, payload: RewindSnapshotPayload, now = Date.now()): RewindSnapshotInfo {
     const expiresAt = now + 5 * 60 * 1000;
     const id = crypto.randomUUID();

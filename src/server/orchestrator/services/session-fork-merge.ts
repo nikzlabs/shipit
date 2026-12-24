@@ -28,6 +28,7 @@ import {
 import { stripRemoteUrlCredentials } from "../git-utils.js";
 import { findSharedBranchRefusal, sharedBranchMessage } from "./push-target-guard.js";
 import { resolveGitTreeUid } from "../../shared/git-tree-uid.js";
+import { getErrorMessage } from "../../shared/utils.js";
 
 async function readOriginHead(dir: string): Promise<string | null> {
   try {
@@ -73,14 +74,16 @@ export interface ForkReportSinks {
   noticeForAgent?: (sessionId: string, notice: string) => void;
 }
 
+/** `warnings` is for the fork's transcript, which the caller writes once the fork's history is in place. */
 export function forkReportSinks(deps: {
   sessionManager: Pick<SessionManager, "appendPendingAgentNotice">;
-  sseBroadcast: (event: string, data: unknown) => void;
-}): ForkReportSinks {
+}): ForkReportSinks & { warnings: string[] } {
+  const warnings: string[] = [];
   return {
+    warnings,
     warn: (message) => {
       console.warn(`[fork] ${message}`);
-      deps.sseBroadcast("error", { message });
+      warnings.push(message);
     },
     noticeForAgent: (sessionId, notice) => {
       // Preserve any pending branch-movement notice alongside the LFS warning.
@@ -192,8 +195,8 @@ export async function forkSession(
       ).raw(["fetch", "origin", "--prune"]));
     } catch (err) {
       warn(
-        "Could not refresh remote-tracking refs from origin, so this fork's first diff against "
-        + `\`origin/<base>\` may look larger than it is — run \`git fetch origin --prune\`. (${String(err)})`,
+        "ShipIt could not fetch the latest branches for this fork, so its diff may look larger than it is. "
+        + `Ask the agent to run \`git fetch origin --prune\`. (${getErrorMessage(err).trim()})`,
       );
     }
   }
@@ -210,9 +213,10 @@ export async function forkSession(
   const lfs = await materializeLfsWithWarning(
     newWorkspaceDir,
     activeSession?.remoteUrl ?? newWorkspaceDir,
-    warn,
+    () => { /* reported below, without the repository label */ },
     activeSession?.remoteUrl ? { repoUrl: activeSession.remoteUrl } : undefined,
   );
+  if (lfs.warning) warn(lfs.warning);
 
   const resolvedTitle = title?.trim() || `${activeSession?.title ?? "Session"} (${trimmed})`;
   sessionManager.track(newSessionId, resolvedTitle, newWorkspaceDir);

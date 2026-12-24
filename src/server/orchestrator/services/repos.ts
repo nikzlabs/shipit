@@ -1,6 +1,6 @@
 import type { RepoStore } from "../repo-store.js";
 import type { RepoInfo } from "../../shared/types.js";
-import { canonicalRepoKey, hasUrlCredentials, stripUrlCredentials } from "../git-utils.js";
+import { canonicalRepoKey, hasUrlCredentials, isNoAccessError, stripUrlCredentials } from "../git-utils.js";
 import { REPO_COLOR_COUNT, isValidRepoColorIndex } from "../../shared/repo-colors.js";
 import { getErrorMessage } from "../validation.js";
 import { ServiceError } from "./types.js";
@@ -144,13 +144,10 @@ export function reorderRepos(
 
 const MAX_CLONE_ERROR_LENGTH = 300;
 
-const NO_ACCESS_PATTERN =
-  /could not read (Username|Password)|Authentication failed|Invalid username or token|Permission denied \(|Repository not found|repository '.*' not found|returned error: 40[134]/i;
-
 /** The part of a git clone failure that a user can act on; the log keeps the full text. */
 export function cloneFailureReason(err: unknown): string {
   const message = getErrorMessage(err);
-  if (NO_ACCESS_PATTERN.test(message)) {
+  if (isNoAccessError(err)) {
     return "No access, or no such repository. Check its address, and that the connected GitHub account can read it.";
   }
   const lines = message.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);

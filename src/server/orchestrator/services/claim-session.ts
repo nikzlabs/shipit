@@ -22,6 +22,7 @@ import { ensureBareCache } from "../repo-git.js";
 import { getErrorMessage } from "../../shared/utils.js";
 import { handWorkspaceBackToWorker } from "../session-worker-uid.js";
 import { materializeLfsWithWarning } from "../git-lfs.js";
+import { setLfsNotice, setStaleCodeNotice, type WorkspaceNoticeStore } from "../workspace-notices.js";
 
 export interface ClaimSessionDeps {
   sessionManager: SessionManager;
@@ -31,7 +32,7 @@ export interface ClaimSessionDeps {
   githubAuthManager: GitHubAuthManager;
   getSharedRepoDir: (repoUrl: string) => string;
   createSessionDirFull: CreateSessionDir;
-  sseBroadcast: (event: string, data: unknown) => void;
+  chatHistoryManager: WorkspaceNoticeStore;
   warmSessionForRepo?: (repoUrl: string) => Promise<void>;
   waitForWarmSession?: (repoUrl: string) => Promise<void> | undefined;
   shouldSkipClaimFetch?: (repoUrl: string) => boolean;
@@ -107,24 +108,17 @@ export function createClaimSessionService(deps: ClaimSessionDeps): Required<Clai
     }
   }
 
-  function warnIfStaleClaimFetch(fetched: boolean, url: string): void {
-    if (fetched) return;
-    console.warn(`[claim-session] Workspace fetch failed for ${url} — using the existing clone, which may be stale`);
-    deps.sseBroadcast("error", {
-      message: `Claimed session for ${url} may be based on stale code — could not fetch the latest commits.`,
-    });
-  }
-
   async function refreshCloneToLatestMain(
+    sessionId: string,
     sessionDir: string,
     repoLabel: string,
     onAuthError?: (err: Error) => void,
-  ): Promise<{ fetched: boolean; fetchDurationMs: number }> {
+  ): Promise<{ fetched: boolean; noAccess: boolean; fetchDurationMs: number }> {
     const sessionGit = deps.createGitManager(sessionDir);
     if (deps.githubAuthManager.authenticated) {
       deps.githubAuthManager.configureGitCredentials(sessionDir);
     }
-    const { resetTarget, fetched, fetchDurationMs } = await fetchAndResolveDefaultBranch(
+    const { resetTarget, fetched, noAccess, fetchDurationMs } = await fetchAndResolveDefaultBranch(
       sessionDir,
       onAuthError,
       { resolveRemoteCredential: gitRemoteCredentialResolver(deps.githubAuthManager) },
@@ -136,17 +130,19 @@ export function createClaimSessionService(deps: ClaimSessionDeps): Required<Clai
     await syncLocalDefaultBranchToOrigin(sessionDir);
     // Reset writes LFS pointers with smudge disabled. Always materialize, including
     // claims without a reset target, to repair stubs from earlier failed pulls.
-    await materializeLfsWithWarning(sessionDir, repoLabel, (message) =>
-      deps.sseBroadcast("error", { message }),
+    const lfs = await materializeLfsWithWarning(sessionDir, repoLabel, (message) =>
+      console.warn(`[claim-session] ${message}`),
     );
+    setLfsNotice(deps.chatHistoryManager, sessionId, lfs);
     handWorkspaceBackToWorker(sessionDir);
     // Keep the install marker: the worker re-checks it against the new HEAD and dependency hash, and
     // deleting it forced a reinstall that stopped a warm session's pre-started services (docs/288).
-    return { fetched, fetchDurationMs };
+    return { fetched, noAccess, fetchDurationMs };
   }
 
   async function refreshClaimedSession(
     url: string,
+    sessionId: string,
     workspaceDir: string,
     forceFetch: boolean,
   ): Promise<number> {
@@ -157,17 +153,25 @@ export function createClaimSessionService(deps: ClaimSessionDeps): Required<Clai
         deps.shouldSkipClaimFetch?.(url) &&
         (await isWorkspaceCloneInSyncWithCache(workspaceDir, deps.getSharedRepoDir(url)))
       ) {
+        setStaleCodeNotice(deps.chatHistoryManager, sessionId, null);
         return 0;
       }
       const r = await refreshCloneToLatestMain(
+        sessionId,
         workspaceDir,
         url,
         (err) => deps.githubAuthManager.markTokenInvalid(`claim-session refresh failed for ${url}: ${err.message}`),
       );
-      warnIfStaleClaimFetch(r.fetched, url);
+      if (!r.fetched) {
+        console.warn(`[claim-session] Workspace fetch failed for ${url} — using the existing clone, which may be stale`);
+      }
+      setStaleCodeNotice(
+        deps.chatHistoryManager, sessionId, r.fetched ? null : { repoUrl: url, noAccess: r.noAccess },
+      );
       return r.fetchDurationMs;
     } catch (err) {
       console.error(`[claim-session] Failed to refresh clone to latest main:`, getErrorMessage(err));
+      setStaleCodeNotice(deps.chatHistoryManager, sessionId, { repoUrl: url, noAccess: false });
       return 0;
     }
   }
@@ -188,6 +192,7 @@ export function createClaimSessionService(deps: ClaimSessionDeps): Required<Clai
         const cacheHead = await readCacheHead(deps.getSharedRepoDir(url));
         if (cacheHead === null || cacheHead === headBefore) return { headChanged: false };
         await refreshCloneToLatestMain(
+          sessionId,
           workspaceDir,
           url,
           (err) => deps.githubAuthManager.markTokenInvalid(`warm refresh failed for ${url}: ${err.message}`),
@@ -241,7 +246,7 @@ export function createClaimSessionService(deps: ClaimSessionDeps): Required<Clai
           : undefined;
         if (reusable?.workspaceDir) {
           claimPath = "reuse";
-          const fetchDurationMs = await refreshClaimedSession(url, reusable.workspaceDir, forceFetch);
+          const fetchDurationMs = await refreshClaimedSession(url, reusable.id, reusable.workspaceDir, forceFetch);
           return { sessionId: reusable.id, workspaceDir: reusable.workspaceDir, fetchDurationMs };
         }
 
@@ -252,7 +257,7 @@ export function createClaimSessionService(deps: ClaimSessionDeps): Required<Clai
             claimPath = "warm";
             const sessionId = currentRepo.warmSessionId;
             deps.repoStore.setWarmSessionId(url, undefined);
-            const fetchDurationMs = await refreshClaimedSession(url, warmSession.workspaceDir, forceFetch);
+            const fetchDurationMs = await refreshClaimedSession(url, sessionId, warmSession.workspaceDir, forceFetch);
             rewarmPool(url);
             return { sessionId, workspaceDir: warmSession.workspaceDir, fetchDurationMs };
           }
@@ -278,11 +283,8 @@ export function createClaimSessionService(deps: ClaimSessionDeps): Required<Clai
           try {
             await cacheGit.fetchCache();
           } catch (err) {
-            // The workspace fetch below can still refresh a stale cache clone.
+            // The workspace fetch below can still refresh a stale cache clone, and reports it if not.
             console.error(`[claim-session] Fetch cache failed for ${url}:`, getErrorMessage(err));
-            deps.sseBroadcast("error", {
-              message: `Repository cache for ${url} could not be refreshed: ${getErrorMessage(err)}`,
-            });
           }
 
           await cacheGit.cloneFromCache(workspaceDir, url);
@@ -292,16 +294,14 @@ export function createClaimSessionService(deps: ClaimSessionDeps): Required<Clai
           }
 
           const skipFetch = !forceFetch && (deps.shouldSkipClaimFetch?.(url) ?? false);
-          const { resetTarget, fetched, fetchDurationMs, authError } = await fetchAndResolveDefaultBranch(
+          const { resetTarget, fetched, fetchDurationMs, noAccess } = await fetchAndResolveDefaultBranch(
             workspaceDir,
             (err) => deps.githubAuthManager.markTokenInvalid(`claim-session fetch failed for ${url}: ${err.message}`),
             { skipFetch, resolveRemoteCredential: gitRemoteCredentialResolver(deps.githubAuthManager) },
           );
-          if (!skipFetch && !fetched && !authError) {
+          if (!skipFetch && !fetched) {
             console.warn(`[claim-session] Workspace fetch failed for ${url} — branching from the bare-cache snapshot, which may be stale`);
-            deps.sseBroadcast("error", {
-              message: `Claimed session for ${url} may be based on stale code — could not fetch the latest commits.`,
-            });
+            setStaleCodeNotice(deps.chatHistoryManager, appSessionId, { repoUrl: url, noAccess });
           }
           const branchArgs = ["checkout", "-b", branchPrefix];
           if (resetTarget) branchArgs.push(resetTarget);
@@ -311,9 +311,10 @@ export function createClaimSessionService(deps: ClaimSessionDeps): Required<Clai
           // Before the pull: a declared LFS host's secret is looked up by this record.
           deps.sessionManager.setRemoteUrl(appSessionId, url);
           // Materialize after checkout, which writes LFS pointer stubs.
-          await materializeLfsWithWarning(workspaceDir, url, (message) =>
-            deps.sseBroadcast("error", { message }),
+          const lfs = await materializeLfsWithWarning(workspaceDir, url, (message) =>
+            console.warn(`[claim-session] ${message}`),
           );
+          setLfsNotice(deps.chatHistoryManager, appSessionId, lfs);
           handWorkspaceBackToWorker(workspaceDir);
 
           // Removed during the clone: its removal did not see this session.

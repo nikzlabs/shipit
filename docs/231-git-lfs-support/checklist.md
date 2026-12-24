@@ -91,7 +91,7 @@
 - [x] Classify a failed pull's two shapes from git-lfs's own output
       (`no-credential` = our plumbing fault, `access-denied` = the token cannot
       reach this repository), each with its own advice
-- [x] Report a fork whose LFS content did not resolve: an SSE toast now, and a
+- [x] Report a fork whose LFS content did not resolve: a warning in the fork's chat, and a
       durable `pending_agent_notice` for the first turn — however much later that
       is — naming the cause and the `head -c 120` pointer-header check
 - [x] Report on every non-`materialized` status, not just `failed`: `disabled` and

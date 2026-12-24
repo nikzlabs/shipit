@@ -452,6 +452,27 @@ describe("Integration: rewind and fork", () => {
     client.close();
   });
 
+  it("says in the fork's own chat that its branches could not be fetched", async () => {
+    const { sessionId } = await createSession();
+    chatHistoryManager.append(sessionId, { role: "user", text: "first" });
+    chatHistoryManager.append(sessionId, { role: "assistant", text: "reply" });
+
+    const client = await TestClient.connect(port, sessionId);
+    await client.receiveType("preview_status");
+    sessionManager.setRemoteUrl(sessionId, "http://127.0.0.1:9/acme/app.git");
+    client.send({ type: "rewind_at_gap", gapPosition: 2, action: "fork", sessionName: "Offline fork" });
+    const forked = await client.receiveType("session_forked");
+    if (forked.type !== "session_forked") throw new Error("Expected session_forked");
+
+    const child = chatHistoryManager.load(forked.childSessionId);
+    expect(child.map((m) => m.role)).toEqual(["user", "assistant", "assistant"]);
+    expect(child[2]).toMatchObject({ notice: true, noticeLevel: "warn" });
+    expect(child[2].text).toContain("could not fetch the latest branches for this fork");
+    expect(chatHistoryManager.load(sessionId).some((m) => m.notice)).toBe(false);
+
+    client.close();
+  });
+
   it("allows fork while a turn is running but still blocks in-place rewind", async () => {
     const { sessionId } = await createSession();
     chatHistoryManager.append(sessionId, { role: "user", text: "keep" });

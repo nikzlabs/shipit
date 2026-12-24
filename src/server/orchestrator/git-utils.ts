@@ -166,12 +166,22 @@ export function isGitAuthError(err: unknown): boolean {
   );
 }
 
+const NO_ACCESS_PATTERN =
+  /could not read (Username|Password)|Authentication failed|Invalid username or token|Permission denied \(|Repository not found|repository '.*' not found|returned error: 40[134]/i;
+
+/** Wider than `isGitAuthError`: also a read with no credential, and a repository the account cannot see. */
+export function isNoAccessError(err: unknown): boolean {
+  return NO_ACCESS_PATTERN.test(err instanceof Error ? err.message : String(err));
+}
+
 // Fetch failures fall back to local refs. skipFetch also reports fetched=false.
 export async function fetchAndResolveDefaultBranch(
   workspaceDir: string,
   onAuthError?: (err: Error) => unknown,
   opts?: { skipFetch?: boolean; resolveRemoteCredential?: GitRemoteCredentialResolver },
-): Promise<{ resetTarget: string | undefined; fetched: boolean; fetchDurationMs: number; authError: boolean }> {
+): Promise<{
+  resetTarget: string | undefined; fetched: boolean; fetchDurationMs: number; authError: boolean; noAccess: boolean;
+}> {
   const t0 = Date.now();
   const gitOptions = {
     timeout: { block: FETCH_STALL_TIMEOUT_MS },
@@ -187,6 +197,7 @@ export async function fetchAndResolveDefaultBranch(
   const sg = credential ? credentialledGit(workspaceDir, credential, gitOptions) : plainGit();
   let fetched = false;
   let authError = false;
+  let noAccess = false;
   try {
     if (opts?.skipFetch) {
       // The caller already refreshed the bare cache.
@@ -201,6 +212,7 @@ export async function fetchAndResolveDefaultBranch(
       `[git] fetchAndResolveDefaultBranch: origin fetch failed for ${workspaceDir} ` +
         `(resolving from local refs instead): ${err instanceof Error ? err.message : String(err)}`,
     );
+    noAccess = isNoAccessError(err);
     if (isGitAuthError(err)) {
       authError = true;
       onAuthError?.(err instanceof Error ? err : new Error(String(err)));
@@ -218,7 +230,7 @@ export async function fetchAndResolveDefaultBranch(
       } catch { /* try next */ }
     }
   }
-  return { resetTarget, fetched, fetchDurationMs: Date.now() - t0, authError };
+  return { resetTarget, fetched, fetchDurationMs: Date.now() - t0, authError, noAccess };
 }
 
 // `--verify --quiet` RESOLVES to "" for a missing ref instead of failing, so absence is

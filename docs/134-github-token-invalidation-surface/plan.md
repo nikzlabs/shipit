@@ -52,7 +52,7 @@ Three pieces:
 
 | Site | What was failing | What the user sees now |
 |---|---|---|
-| `fetchAndResolveDefaultBranch` (warm pool, claim slow-path, `refreshCloneToLatestMain`) | `git fetch origin` in the workspace clone — the warm path's branch point used to come from a stale snapshot, silently. | The "stale code" SSE warning is suppressed (it's not a staleness issue; it's an auth issue) and the toast surfaces. |
+| `fetchAndResolveDefaultBranch` (warm pool, claim slow-path, `refreshCloneToLatestMain`) | `git fetch origin` in the workspace clone — the warm path's branch point used to come from a stale snapshot, silently. | The toast surfaces, and a session claimed meanwhile says in its chat that it may start from older code and names the GitHub connection as the cause (`setStaleCodeNotice`). |
 | Auto-push catch block in `index.ts` | `git push` after an agent turn. | Already used to write a `log_entry` to the per-session Logs panel; now also clears credentials and shows the toast. |
 
 The detection is opt-in per call site via an optional `onAuthError` callback on

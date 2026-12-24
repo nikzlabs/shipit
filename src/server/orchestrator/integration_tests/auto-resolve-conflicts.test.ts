@@ -288,7 +288,6 @@ describe("auto-resolve-conflicts integration", () => {
           runner,
           sessionManager: app.sessionManager,
           chatHistoryManager: app.chatHistoryManager,
-          sseBroadcast: () => { /* noop */ },
           timeoutMs: 800,
         },
         base,

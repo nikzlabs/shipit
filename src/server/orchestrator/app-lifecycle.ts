@@ -924,7 +924,6 @@ export function createPrStatusPoller(
           runner,
           sessionManager,
           chatHistoryManager,
-          sseBroadcast,
           prStatusPoller: pollerHolder.current,
           ...(drainQueueForSession ? { drainQueue: () => drainQueueForSession(sessionId) } : {}),
           ...(opts?.byUser ? { userStarted: true } : {}),

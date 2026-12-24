@@ -1194,7 +1194,7 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
   const {
     warmSessionForRepo, waitForWarmSession, ensureStandbyForWarmSession, repairWarmPreview, refreshWarmSession,
   } = createWarmPool({
-    repoStore, sessionManager, createRepoGit,
+    repoStore, sessionManager, chatHistoryManager, createRepoGit,
     githubAuthManager, containerManager,
     credentialsDir, getBareCacheDir, getDepCacheDir, createSessionDir, sseBroadcast,
     oomBreaker,
@@ -1237,7 +1237,7 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
     githubAuthManager,
     getSharedRepoDir: getBareCacheDir,
     createSessionDirFull: createSessionDir,
-    sseBroadcast,
+    chatHistoryManager,
     warmSessionForRepo,
     waitForWarmSession,
     ...(repoPrefetcher ? { shouldSkipClaimFetch: (url: string) => repoPrefetcher.coveredRecently(url) } : {}),

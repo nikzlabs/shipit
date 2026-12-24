@@ -303,7 +303,6 @@ export async function registerGitRoutes(
             runner,
             sessionManager: deps.sessionManager,
             chatHistoryManager: deps.chatHistoryManager,
-            sseBroadcast: deps.sseBroadcast,
             recordSyncCard: true,
             userStarted: true,
             prStatusPoller: deps.prStatusPoller,

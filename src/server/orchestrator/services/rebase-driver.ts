@@ -62,7 +62,6 @@ export interface RebaseDriverDeps {
   runner: SessionRunnerInterface;
   sessionManager: SessionManager;
   chatHistoryManager: ChatHistoryManager;
-  sseBroadcast: (event: string, data: unknown) => void;
   /** Marks the dispatch boundary for automatic attempt accounting. */
   onAgentSpawned?: () => void;
   /** The auto-resolve deadline closes the window itself; a hanging turn never reaches `finally`. */
@@ -359,16 +358,39 @@ class RebaseRunnerHold {
   }
 }
 
+/** The automatic path restores twice per attempt, and repeats; see `lastAbortNotice`. */
+const lastLfsNotice = new WeakMap<SessionRunnerInterface, string>();
+
 // The runner is no longer running; hold it against disposal during restoration.
 async function restoreLfsForSync(deps: RebaseDriverDeps, baseBranch: string): Promise<void> {
   const { runner } = deps;
   runner.beginPostTurnWork();
   try {
-    await restoreLfsAfterTreeRewrite(runner.sessionDir, `Sync with ${baseBranch}`, (message) =>
-      deps.sseBroadcast("error", { message }),
-    );
+    let warning: string | undefined;
+    await restoreLfsAfterTreeRewrite(runner.sessionDir, `Sync with ${baseBranch}`, (message) => {
+      console.warn(`[rebase] ${message}`);
+      warning = message;
+    });
+    persistLfsNotice(deps, warning);
   } finally {
     runner.endPostTurnWork();
+  }
+}
+
+function persistLfsNotice(deps: RebaseDriverDeps, warning: string | undefined): void {
+  const { runner } = deps;
+  if (!warning) {
+    lastLfsNotice.delete(runner);
+    return;
+  }
+  if (!deps.recordSyncCard && lastLfsNotice.get(runner) === warning) return;
+  try {
+    emitNoticePostTurn(
+      (m) => runner.emitMessage(m), deps.chatHistoryManager, runner.sessionId, warning, "warn",
+    );
+    lastLfsNotice.set(runner, warning);
+  } catch (err) {
+    console.error("[rebase] LFS notice failed:", getErrorMessage(err));
   }
 }
 

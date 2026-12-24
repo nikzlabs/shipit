@@ -59,6 +59,18 @@ the same address, so for a wrong one the user removes the entry and adds the
 right one. A clone that a ShipIt restart cut off is marked as failed too, and
 **Retry** is enough.
 
+### When a new session starts from old or incomplete files
+
+A new session opens even when ShipIt cannot get the latest commits, and then its
+chat starts with a warning that it **may start from older code**. When the cause
+is missing access, the warning names the GitHub connection. Fetch and update the
+branch for the user when they ask. Pressing **New session** again also tries again,
+and the warning goes away when that works.
+
+The same place says when files kept in **Git LFS** are still small placeholders,
+and run `git lfs pull` then. A fork, and a sync with the base, report it in the
+session's chat too.
+
 ### What ShipIt does with it
 
 **One bare clone per repository, on the host, shared by every session.** A new

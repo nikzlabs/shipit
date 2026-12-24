@@ -6,6 +6,7 @@ import { execSync } from "node:child_process";
 import {
   fetchAndResolveDefaultBranch,
   isGitAuthError,
+  isNoAccessError,
   isWorkspaceCloneInSyncWithCache,
   stripUrlCredentials,
   stripRemoteUrlCredentials,
@@ -542,6 +543,13 @@ describe("isGitAuthError", () => {
     expect(isGitAuthError(new Error("non-fast-forward update"))).toBe(false);
     expect(isGitAuthError(new Error("merge conflict in foo.ts"))).toBe(false);
     expect(isGitAuthError(undefined)).toBe(false);
+  });
+});
+
+describe("isNoAccessError", () => {
+  it("covers a read that had no credential to send, unlike isGitAuthError", () => {
+    expect(isNoAccessError(new Error("fatal: could not read Username for 'https://github.com': terminal prompts disabled"))).toBe(true);
+    expect(isNoAccessError(new Error("Could not resolve host: github.com"))).toBe(false);
   });
 });
 
