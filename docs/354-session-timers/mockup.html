@@ -52,7 +52,7 @@ svg{width:12px;height:12px;flex:none;fill:currentColor}
 <button class="toggle" onclick="document.documentElement.classList.toggle('dark');document.documentElement.classList.toggle('light')">Light / dark</button></div>
 <div class="grid">
 <div><div class="panel" id="a"></div><p class="cap">a · The agent is idle and waits. Timers first, the next due on top; the rest has no time to show.</p></div>
-<div><div class="panel" id="b"></div><p class="cap">b · In a turn. Running sub-agents stay on top, then what is armed, then the finished ones.</p></div>
+<div><div class="panel" id="b"></div><p class="cap">b · In a turn. Running sub-agents stay on top, then what is armed, then the finished ones. The timer is due: the agent was told, and has not read the note yet.</p></div>
 <div><div class="panel" id="c"></div><p class="cap">c · A timer only, in a session that never ran a sub-agent.</p></div>
 <div><div class="panel phone" id="d"></div><p class="cap">d · Phone width. The detail is cut first, then the name. Time and Disarm stay.</p></div>
 </div>
@@ -79,10 +79,10 @@ const M=arm('GitPullRequest','pr','Merge PR #3502','when its checks pass');
 const inp='<div class="input">Message the agent…</div>';
 const set=(id,h)=>document.getElementById(id).innerHTML=h;
 set('a','<div class="msg">The deploy is still rolling out. I check it again at 14:30.</div>'+box(T1,T2,W,C,M,fin(3))+inp);
-set('b','<div class="working"><span class="spin"></span>Reading src/server/auth.ts</div>'+box(run('consult','GPT-6.1 Sol','reviewer · Codex · Extra high','4:05'),run('native','Find auth call sites','Explore · 14 tool calls','1:12'),T1,W,fin(1))+inp);
+set('b','<div class="working"><span class="spin"></span>Reading src/server/auth.ts</div>'+box(run('consult','GPT-6.1 Sol','reviewer · Codex · Extra high','4:05'),run('native','Find auth call sites','Explore · 14 tool calls','1:12'),arm('Timer','timer','Check the staging deploy','timer · 14:30','due'),W,fin(1))+inp);
 set('c','<div class="msg">Nothing to do until the export is ready.</div>'+box(arm('Timer','timer','Check the export','timer · 14:30','in 42 min'))+inp);
 set('d','<div class="msg">I check the deploy again at 14:30.</div>'+box(T1,W,M)+inp);
 const card=(icon,col,l,t,n,btn)=>'<div class="panel"><div class="card"><span style="color:var('+col+')">'+ic(icon)+'</span><div class="b"><div class="l">'+l+'</div><div class="t">'+t+'</div><div class="n">'+n+'</div></div>'+(btn?'<button class="btn">Disarm</button>':'')+'</div></div>';
 const N='Check the staging deploy. If it is healthy, run the smoke tests and post the result.';
-document.getElementById('cards').innerHTML=card('Timer','--accent','Timer set','Wakes at 14:30',N,true)+card('CheckCircle','--ok','Timer fired','Woke at 14:30',N)+card('BellSlash','--t3','Timer disarmed','Was set for 14:30',N+' The agent learns of this with its next turn.')+card('Warning','--warn','Timer fired late','Due at 14:30, woke at 15:12','ShipIt was not running at 14:30. '+N);
+document.getElementById('cards').innerHTML=card('Timer','--accent','Timer set','Wakes at 14:30',N,true)+card('CheckCircle','--ok','Timer fired','Woke at 14:30',N)+card('BellSlash','--t3','Timer disarmed','Was set for 14:30',N+' The agent learns of this with its next turn.')+card('Warning','--warn','Timer fired late','Due at 14:30, woke at 15:12',N);
 </script></body></html>

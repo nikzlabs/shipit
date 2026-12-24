@@ -19,7 +19,9 @@ and nothing merged.
    chat. If the session is idle, ShipIt also starts a turn so the agent can act,
    as `shipit session notify-on-merge --self` starts a turn when a merge lands.
    Every path that ends a request without a merge does this, including the user
-   withdrawing the repository's merge permission.
+   withdrawing the repository's merge permission. One exception, planned with
+   docs/354-session-timers req 20: when the user disarms the request
+   itself, the agent is told with its next turn, and no turn starts.
 3. When ShipIt itself rebases and force-pushes a branch that has a pending
    request (automatic conflict resolution, a clean automatic rebase, a Sync the
    user starts), the request moves to the new commit instead of being
@@ -40,5 +42,9 @@ None.
 
 ## Resolved questions
 
-None. Requirements 1–5 are the operator's words from the incident packet;
+- 2026-12-24 — When the user disarms an armed merge by hand
+  (docs/354-session-timers), does a turn start to tell the agent? The user
+  accepted that it does not: the agent learns of it with its next turn. Recorded in req 2.
+
+Requirements 1–5 are the operator's words from the incident packet;
 requirement 6 is the packet's optional item C.
