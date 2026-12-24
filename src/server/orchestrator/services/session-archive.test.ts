@@ -302,13 +302,13 @@ describe("archiveSession container teardown", () => {
       { destroy: async () => { order.push("destroy"); } },
       undefined, undefined,
       async (id) => {
-        order.push(`services(${id})`);
-        expect(fs.existsSync(workspaceDir)).toBe(true);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        order.push(`services(${id}) workspace=${fs.existsSync(workspaceDir)}`);
         throw new Error("docker socket gone");
       },
     );
 
-    expect(order).toEqual(["destroy", `services(${sessionId})`, "volumes"]);
+    expect(order).toEqual(["destroy", `services(${sessionId}) workspace=true`, "volumes"]);
     expect(sessionManager.get(sessionId)?.archived).toBe(true);
     expect(fs.existsSync(workspaceDir)).toBe(false);
   });

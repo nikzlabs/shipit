@@ -4,7 +4,7 @@ import type { ServiceManager } from "./service-manager.js";
 
 const S = "session-1";
 
-function setup(listContainers: () => Promise<{ Id: string }[]> = async () => []) {
+function setup() {
   const events: string[] = [];
   const stop = vi.fn(async () => {
     await new Promise((resolve) => setTimeout(resolve, 5));
@@ -15,10 +15,10 @@ function setup(listContainers: () => Promise<{ Id: string }[]> = async () => [])
     composeStopPromises: new Map(),
     containerManager: {
       dockerClient: {
-        listContainers: async () => { events.push("project listed"); return listContainers(); },
-        listNetworks: async () => [],
+        listContainers: async () => [],
+        getNetwork: (name: string) => ({ remove: async () => { events.push(`network ${name} removed`); } }),
       } as never,
-      reapOrphans: async () => { events.push("orphans reaped"); },
+      reapOrphans: async () => { events.push("containers reaped"); },
     },
     onPreviewsStopped: () => { events.push("previews announced"); },
   };
@@ -26,14 +26,15 @@ function setup(listContainers: () => Promise<{ Id: string }[]> = async () => [])
 }
 
 describe("stopRetainedStack", () => {
-  it("stops the manager with its volumes, then sweeps what is left", async () => {
+  it("stops the manager with its volumes, then removes what is left", async () => {
     const { deps, events, stop } = setup();
 
     await stopRetainedStack(deps, S);
 
     expect(stop).toHaveBeenCalledWith(expect.objectContaining({ removeVolumes: true }));
     expect(deps.serviceManagers.has(S)).toBe(false);
-    expect(events).toEqual(["manager stopped", "previews announced", "project listed", "orphans reaped"]);
+    expect(events).toEqual(["manager stopped", "previews announced", "containers reaped"]);
+    await vi.waitFor(() => { expect(events.at(-1)).toBe(`network shipit-session-${S} removed`); });
   });
 
   it("waits for a stop the idle enforcer already started", async () => {
@@ -45,14 +46,17 @@ describe("stopRetainedStack", () => {
 
     await stopRetainedStack(deps, S);
 
-    expect(events).toEqual(["earlier stop ended", "project listed", "orphans reaped"]);
+    expect(events).toEqual(["earlier stop ended", "containers reaped"]);
   });
 
-  it("reaps the session's containers when the Compose teardown fails", async () => {
-    const { deps, events } = setup(() => Promise.reject(new Error("daemon unreachable")));
+  it("reaps the session's containers when the manager cannot stop them", async () => {
+    const { deps, events, stop } = setup();
+    stop.mockRejectedValue(new Error("daemon unreachable"));
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
 
-    await expect(stopRetainedStack(deps, S)).rejects.toThrow("daemon unreachable");
+    await stopRetainedStack(deps, S);
 
-    expect(events.at(-1)).toBe("orphans reaped");
+    expect(events).toEqual(["containers reaped"]);
+    logged.mockRestore();
   });
 });

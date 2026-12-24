@@ -28,6 +28,11 @@ interface NeedsRestore {
   agentId: AgentId;
 }
 
+function isArchived({ sessionManager }: MaterializeRunnerDeps, sessionId: string): boolean {
+  const session = sessionManager.get(sessionId);
+  return session?.archived === true || session?.userArchived === true || sessionManager.isArchiving(sessionId);
+}
+
 /** Keep the common path synchronous to preserve WS connection frame order. */
 export function materializeRunnerSync(
   deps: MaterializeRunnerDeps,
@@ -36,7 +41,7 @@ export function materializeRunnerSync(
 ): MaterializeRunnerOutcome | NeedsRestore {
   const session = deps.sessionManager.get(sessionId);
 
-  if (session?.archived || session?.userArchived) return { status: "archived" };
+  if (isArchived(deps, sessionId)) return { status: "archived" };
 
   const sessionAgentId = session?.agentId ?? fallbackAgentId;
 
@@ -95,6 +100,7 @@ export async function finishRestore(
     console.error(`[activate] workspace restore failed for ${sessionId}:`, message);
     return { status: "restore-failed", message };
   }
+  if (isArchived(deps, sessionId)) return { status: "archived" };
   return {
     status: "ready",
     runner: deps.runnerRegistry.getOrCreate(sessionId, pending.workspaceDir, pending.agentId),

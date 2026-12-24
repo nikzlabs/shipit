@@ -1,8 +1,7 @@
 import type { ServiceManager } from "./service-manager.js";
 import type { SessionContainerManager } from "./session-container.js";
-import { downComposeStackByProject } from "./compose-stack-reaper.js";
 import { awaitComposeStop, trackComposeStop } from "./service-manager-setup.js";
-import { serializeStackOp } from "./stack-op-queue.js";
+import { releaseSessionNetworkQueued } from "./session-network-release.js";
 
 export interface RetainedStackDeps {
   serviceManagers: Map<string, ServiceManager>;
@@ -34,13 +33,10 @@ export async function stopRetainedStack(deps: RetainedStackDeps, sessionId: stri
   stopRetainedManager(deps, sessionId);
   // Also a stop that the idle enforcer started.
   await awaitComposeStop(deps.composeStopPromises, sessionId);
-  const { containerManager } = deps;
-  if (!containerManager) return;
-  try {
-    // `ServiceManager.stop` swallows a failed `down`.
-    await serializeStackOp(sessionId, () => downComposeStackByProject(containerManager.dockerClient, sessionId));
-  } finally {
-    // Containers the agent started through the Docker proxy are in no Compose project.
-    await containerManager.reapOrphans(sessionId);
-  }
+  if (!deps.containerManager) return;
+  // What a failed or late stop left, and what the agent started through the Docker proxy.
+  await deps.containerManager.reapOrphans(sessionId);
+  releaseSessionNetworkQueued(
+    deps.containerManager.dockerClient, sessionId, () => deps.serviceManagers.has(sessionId),
+  );
 }
