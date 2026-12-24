@@ -185,7 +185,7 @@ async function verify(policy: EgressPolicy): Promise<void> {
 
     // What ShipIt runs after each edit of the Compose file.
     const cli = new ComposeCli({
-      sessionId, workspaceDir: dir, confined: { build: () => Promise.resolve(), up: () => Promise.resolve() },
+      sessionId, workspaceDir: dir, composeStateDir: path.join(dir, "state"), confined: { build: () => Promise.resolve(), up: () => Promise.resolve() },
     });
     const removed = await cli.removeOrphanContainers(new Set(names));
     check(removed.length === 0, `an edited Compose file removes no container of a service it still holds: ${removed.join(", ")}`);
