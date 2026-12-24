@@ -3,8 +3,10 @@ import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import type { ServiceManager } from "./service-manager.js";
 
 const spawnCalls: string[][] = [];
+const procs: (EventEmitter & { stdout: EventEmitter; stderr: EventEmitter })[] = [];
 
 vi.mock("node:child_process", () => ({
   spawn: (_cmd: string, args: string[]) => {
@@ -20,13 +22,15 @@ vi.mock("node:child_process", () => ({
     proc.kill = () => {};
     // killChild skips processes without a PID.
     proc.pid = 4242;
+    procs.push(proc);
     return proc;
   },
 }));
 
 const { LogStore } = await import("./log-store.js");
-const { testServiceManager } = await import("./compose-test-helpers.js");
+const { FakeConfinedCompose, testServiceManager } = await import("./compose-test-helpers.js");
 const { composeProjectName } = await import("./compose-stack-reaper.js");
+const { MAX_LOG_FOLLOWER_REARMS } = await import("./service-manager.js");
 
 const MANUAL_COMPOSE =
   "services:\n  web:\n    image: node:20\n    ports: ['3000:3000']\n    x-shipit-preview: manual\n";
@@ -49,6 +53,7 @@ describe("ServiceManager log-follower replay window (#2426)", () => {
 
   afterEach(() => {
     spawnCalls.length = 0;
+    procs.length = 0;
     if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
     if (storeRoot) fs.rmSync(storeRoot, { recursive: true, force: true });
     tmpDir = storeRoot = undefined;
@@ -223,5 +228,217 @@ describe("ServiceManager log-follower replay window (#2426)", () => {
     const args = followerArgs("web")!;
     expect(args.slice(0, args.indexOf("logs"))).toEqual(["compose", "-p", composeProjectName("test-session")]);
     await mgr.stop();
+  });
+
+  describe("when a follower attaches before the start has finished", () => {
+    let onBuild: () => Promise<void>;
+    let onUp: () => Promise<void>;
+    let onPoll: () => Promise<void>;
+
+    async function makeBuildingManager(compose = MANUAL_COMPOSE): Promise<ServiceManager> {
+      tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "svc-follow-"));
+      storeRoot = fs.mkdtempSync(path.join(os.tmpdir(), "svc-follow-store-"));
+      const workspaceDir = path.join(tmpDir, "workspace");
+      fs.mkdirSync(workspaceDir, { recursive: true });
+      fs.writeFileSync(path.join(workspaceDir, "docker-compose.yml"), compose.replace("image: node:20", "build: ."));
+      onBuild = onUp = onPoll = () => Promise.resolve();
+      const logStore = new LogStore(storeRoot);
+      await seedChannel(logStore);
+      return testServiceManager({
+        sessionId: "test-session",
+        workspaceDir,
+        serviceEnvDir: path.join(tmpDir, "service-env"),
+        composeConfig: { file: "docker-compose.yml", dockerSocket: false },
+        fakeConfined: new FakeConfinedCompose({
+          workspaceDir,
+          runner: () => onUp(),
+          buildRunner: () => onBuild(),
+        }),
+        composeRunner: () => Promise.resolve(),
+        composeQuery: async () => {
+          const during = onPoll;
+          onPoll = () => Promise.resolve();
+          await during();
+          return "";
+        },
+        pollIntervalMs: 0,
+        logStore,
+      });
+    }
+
+    const print = (text: string): void => { procs.at(-1)!.stdout.emit("data", Buffer.from(text)); };
+    // Docker ends the follower of a service that has no running container.
+    const end = (): void => { procs.at(-1)!.emit("close", 0); };
+    const containerStarted = (mgr: ServiceManager): Promise<void> =>
+      mgr.refreshServices([{ service: "web", state: "running", ref: "abc", oneOff: false }]);
+
+    /** The replay start of each follower so far. */
+    function windows(): (string | null)[] {
+      return spawnCalls.filter((a) => a[a.indexOf("logs") + 1] === "-f").map(sinceOf);
+    }
+
+    async function startedManager(): Promise<ServiceManager> {
+      const mgr = await makeBuildingManager();
+      await mgr.start();
+      spawnCalls.length = 0;
+      return mgr;
+    }
+
+    it("replays from the `up` when a follower printed the old container's lines during the build", async () => {
+      const mgr = await startedManager();
+      onBuild = async () => {
+        await mgr.reconcile();
+        print("old container\n");
+        await new Promise((resolve) => { setTimeout(resolve, 5); });
+      };
+
+      await mgr.startService("web");
+
+      const [interim, final] = windows();
+      expect(windows()).toEqual([expect.any(String), expect.any(String)]);
+      expect(final! > interim!).toBe(true);
+      await mgr.stop();
+    });
+
+    it("replays from before the build when no follower printed during it", async () => {
+      const mgr = await startedManager();
+      let built = "";
+      onBuild = async () => {
+        await new Promise((resolve) => { setTimeout(resolve, 5); });
+        built = new Date().toISOString();
+      };
+
+      await mgr.startService("web");
+
+      expect(windows()).toEqual([expect.any(String)]);
+      expect(windows()[0]! < built).toBe(true);
+      await mgr.stop();
+    });
+
+    it("keeps a follower that attached during the `up` and printed", async () => {
+      const mgr = await startedManager();
+      end();
+      onUp = async () => {
+        await containerStarted(mgr);
+        print("first line\n");
+      };
+
+      await mgr.startService("web");
+
+      expect(windows()).toEqual([expect.any(String)]);
+      await mgr.stop();
+    });
+
+    it("replays the same window when that follower was silent", async () => {
+      const mgr = await startedManager();
+      end();
+      onUp = () => containerStarted(mgr);
+
+      await mgr.startService("web");
+
+      const [early] = windows();
+      expect(early).toEqual(expect.any(String));
+      expect(windows()).toEqual([early, early]);
+      await mgr.stop();
+    });
+
+    it("replays the same window when a reconcile's follower ended before the container started", async () => {
+      const mgr = await startedManager();
+      end();
+      onUp = async () => {
+        await mgr.reconcile();
+        end();
+      };
+
+      await mgr.startService("web");
+
+      const [early] = windows();
+      expect(early).toEqual(expect.any(String));
+      expect(windows()).toEqual([early, early]);
+      await mgr.stop();
+    });
+
+    it("does not count the last lines of the old container as the new one's", async () => {
+      const mgr = await startedManager();
+      onUp = () => {
+        print("old container stops\n");
+        return Promise.resolve();
+      };
+
+      await mgr.startService("web");
+
+      expect(windows()).toEqual([expect.any(String)]);
+      await mgr.stop();
+    });
+
+    it("replays a container that crashed right after the install gate opened", async () => {
+      const mgr = await makeBuildingManager(MANUAL_COMPOSE.replace("manual", "auto"));
+      mgr.setInstallRunning(true);
+      await mgr.start();
+      end();
+      spawnCalls.length = 0;
+
+      mgr.setInstallRunning(false);
+
+      await vi.waitFor(() => { expect(windows()).toEqual([expect.any(String)]); });
+      await mgr.stop();
+    });
+
+    const retry = (mgr: ServiceManager): Promise<void> =>
+      (mgr as unknown as { runRetryNow(name: string): Promise<void> }).runRetryNow("web");
+
+    it("replays a container that crashed right after a retry", async () => {
+      const mgr = await startedManager();
+      end();
+
+      await retry(mgr);
+
+      expect(windows()).toEqual([expect.any(String)]);
+      await mgr.stop();
+    });
+
+    it("keeps the output of a crash that a follower already printed during a retry", async () => {
+      const mgr = await startedManager();
+      end();
+      onUp = async () => {
+        await containerStarted(mgr);
+        print("Error: no database\n");
+        end();
+      };
+
+      await retry(mgr);
+
+      expect(windows()).toEqual([expect.any(String)]);
+      expect(mgr.getLogBuffer("web")).toContain("Error: no database");
+      await mgr.stop();
+    });
+
+    it("attaches nothing when a Stop came during the poll of a retry", async () => {
+      const mgr = await startedManager();
+      end();
+      onPoll = () => mgr.stopService("web");
+
+      await retry(mgr);
+
+      expect(windows()).toEqual([]);
+      await mgr.stop();
+    });
+
+    it("still attaches after every follower failed during the `up`", async () => {
+      const mgr = await startedManager();
+      end();
+      onUp = async () => {
+        for (let i = 0; i < MAX_LOG_FOLLOWER_REARMS; i++) {
+          await containerStarted(mgr);
+          procs.at(-1)!.stderr.emit("data", Buffer.from("cannot connect\n"));
+          end();
+        }
+      };
+
+      await mgr.startService("web");
+
+      expect(windows()).toHaveLength(MAX_LOG_FOLLOWER_REARMS + 1);
+      await mgr.stop();
+    });
   });
 });
