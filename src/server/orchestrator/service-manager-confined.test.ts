@@ -155,6 +155,38 @@ describe("GPU requests (docs/325-session-gpu-access req 3)", () => {
   });
 });
 
+describe("the KVM group (docs/355-agent-vms req 6)", () => {
+  const VM = "services:\n  vm:\n    image: qemu\n    x-shipit-preview: auto\n    devices: [\"/dev/kvm:/dev/kvm\"]\n";
+
+  it("is read from the Docker host and given to a service that asks for /dev/kvm", async () => {
+    const dir = setup(VM);
+    const { mgr, fake } = harness(dir);
+    fake.deviceGroup = 993;
+    await mgr.start();
+
+    expect(fake.deviceReads).toEqual(["/dev/kvm"]);
+    expect((parseYaml(recordedSnapshot(dir, "vm")) as Model).services.vm.group_add).toEqual(["993"]);
+  });
+
+  it("does not stop the start when it cannot be read", async () => {
+    const dir = setup(VM);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { mgr, fake } = harness(dir);
+    await mgr.start();
+
+    expect(fake.ups).toHaveLength(1);
+    expect((parseYaml(recordedSnapshot(dir, "vm")) as Model).services.vm.group_add).toBeUndefined();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("/dev/kvm"), "no such device");
+    warn.mockRestore();
+  });
+
+  it("is not read for a stack without /dev/kvm", async () => {
+    const { mgr, fake } = harness(setup(AUTO_WEB));
+    await mgr.start();
+    expect(fake.deviceReads).toEqual([]);
+  });
+});
+
 describe("the before-up sequence", () => {
   const STACK = `
 services:

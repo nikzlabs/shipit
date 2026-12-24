@@ -83,6 +83,7 @@ is. Nobody says "rewind" or "Tailscale" until after they have learned to.
 | "it keeps saying connecting to the dev server" | [previews.md](previews.md) |
 | "my changes don't show up", "it's not reloading" | [previews.md](previews.md) — what hot reload needs (a dev server that watches the mounted source; no polling) |
 | "start the database", "my database isn't running", "it says crashed" | [previews.md](previews.md) — services, `shipit service list` for what this project has; [troubleshooting.md](troubleshooting.md) for a service that will not start |
+| "can it run Kubernetes", "I need Docker in Docker", "give it a real VM" | `/shipit-docs/vm.md` — a virtual machine as a service, on a server with KVM |
 | "where are the logs for my app" | [previews.md](previews.md) — the Services drawer, and `shipit service logs` |
 | "what does it look like on a phone", "check it at tablet size" | [previews.md](previews.md) — device viewports |
 | "the preview doesn't work when I open it on my server's address" | [previews.md](previews.md) — a raw IP cannot carry preview subdomains |

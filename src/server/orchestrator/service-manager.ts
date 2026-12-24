@@ -13,6 +13,7 @@ import { killChild } from "../shared/kill-child.js";
 import { tailLines, truncateTerminalBuffer } from "./terminal-buffer.js";
 import type { LogStore } from "./log-store.js";
 import {
+  ALLOWED_DEVICE,
   classifyComposeFailure,
   composeBuildModel,
   ComposeValidationError,
@@ -26,6 +27,7 @@ import {
   pluginStubModel,
   resolvedPersistUse,
   requestsGpu,
+  requestsKvm,
   rewriteResolvedModel,
   serializeComposeModel,
   unescapeComposeDollars,
@@ -1640,6 +1642,16 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     }
   }
 
+  // A host without KVM fails here too; the service's own start then reports it in Docker's words.
+  private async kvmGid(): Promise<number | undefined> {
+    try {
+      return await this.confined.deviceGid(ALLOWED_DEVICE);
+    } catch (err) {
+      console.warn(`[compose:${this.sessionId}] could not read the group of ${ALLOWED_DEVICE}:`, (err as Error).message);
+      return undefined;
+    }
+  }
+
   // Before anything is prepared or looked up; Docker is asked only for a stack that needs it.
   private async refuseOnDockerDesktop(model: Record<string, unknown>): Promise<void> {
     if (!this.workspaceVolume || !this.isDockerDesktop) return;
@@ -1810,6 +1822,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
       }
       const workspaceDevice = await this.workspaceDevice();
       const gpu = Object.values(services).some(requestsGpu) ? await this.sessionGpu() : undefined;
+      const kvmGid = Object.values(services).some(requestsKvm) ? await this.kvmGid() : undefined;
       const rewrite = rewriteResolvedModel(model, {
         sessionId: this.sessionId,
         workspaceDir: this.workspaceDir,
@@ -1819,6 +1832,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
         ...(persist ? { persist } : {}),
         ...(this.stackName ? { stackName: this.stackName } : {}),
         gpuGranted: gpu?.state === "granted",
+        ...(kvmGid !== undefined ? { kvmGid } : {}),
       });
       this.gpuRemovals = new Map(rewrite.gpuRemoved.map((name) => [
         name,
