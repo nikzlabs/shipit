@@ -73,7 +73,10 @@ checks and before `build` and `up`.
 - BuildKit takes a build context for a stage of the same name and skips the stage's
   instructions, so `FROM base AS base` on an image the session built is refused.
 - Each build gets `BUILDKIT_CACHE_MOUNT_NS` with the session's token, which separates the
-  folders of `RUN --mount=type=cache`.
+  folders of `RUN --mount=type=cache`. For a mount that sets neither `id=` nor
+  `sharing=`, BuildKit keeps the value in the step's cache key (`checkShouldClearCacheOpts` in
+  its `exec.go`), so another session does not reuse that step or the ones that build on it.
+  `Dockerfile.dogfood` has no cache mount for this reason.
 - `ServiceManager.buildAndUp` first pulls the public images it needs
   (`ConfinedCompose.pull`, with the registry login that `up` gets), then builds, then
   starts. An absent base image is left to the builder. `pull_policy: always` is done here

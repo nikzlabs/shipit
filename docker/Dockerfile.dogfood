@@ -15,7 +15,8 @@ ARG SHIPIT_HARNESSES=
 COPY docker/agent-cli/package.json docker/agent-cli/package-lock.json /opt/agent-cli/
 COPY docker/agent-cli/install-agent-clis.sh /usr/local/bin/install-agent-clis
 RUN chmod 0755 /usr/local/bin/install-agent-clis
-RUN --mount=type=cache,target=/root/.npm install-agent-clis
+# No cache mount: its id differs per session, so each new session would rebuild from here on (docs/352).
+RUN install-agent-clis && rm -rf /root/.npm
 ENV PATH="/opt/agent-cli/node_modules/.bin:${PATH}"
 
 # Browser binaries must be readable by the non-root runtime UID.
