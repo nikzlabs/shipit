@@ -620,12 +620,12 @@ describe("ServiceManager", () => {
         await mgr.refreshServices(list("restarting"));
         expect(web()).toEqual({
           status: "starting",
-          error: `Exited with code 137 (OOMKilled). Docker is starting it again, by its \`restart:\` policy (restart ${run}).`,
+          error: `Restarting by its restart policy (restart ${run}). Last: exited with code 137 (OOMKilled).`,
         });
         await mgr.refreshServices(list("running"));
         expect(web()).toEqual({
           status: "running",
-          error: `Exited with code 137 (OOMKilled). Docker started it again, by its \`restart:\` policy (restart ${run}).`,
+          error: `Restarted ${run === 1 ? "once" : `${run} times`} by its restart policy. Last: exited with code 137 (OOMKilled).`,
         });
       }
       expect(statuses).not.toContain("error");
@@ -649,7 +649,7 @@ describe("ServiceManager", () => {
       }
       exit(3);
       await mgr.refreshServices(list("exited", { exitCode: 3 }));
-      expect(web()).toEqual({ status: "error", error: "Exited with code 3, after 2 restarts by its `restart:` policy" });
+      expect(web()).toEqual({ status: "error", error: "Exited with code 3, after 2 restarts by its restart policy" });
       await vi.advanceTimersByTimeAsync(30_000);
       expect(commands).toEqual([]);
       await mgr.stop();

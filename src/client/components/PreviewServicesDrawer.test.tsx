@@ -53,7 +53,7 @@ describe("PreviewServicesDrawer", () => {
   });
 
   it("says in the single-service card that a running service keeps restarting, and why", () => {
-    const error = "Exited with code 3. Docker started it again, by its `restart:` policy (restart 4).";
+    const error = "Restarted 4 times by its restart policy. Last: exited with code 3.";
     render(<PreviewServicesDrawer services={[svc({ name: "web", error })]} {...baseProps()} />);
     fireEvent.click(screen.getByRole("button", { name: "Expand services" }));
     expect(screen.getByText(error)).toBeInTheDocument();

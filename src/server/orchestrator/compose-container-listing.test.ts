@@ -184,8 +184,14 @@ describe("inspectContainerViaApi", () => {
   });
 
   it("says why Docker could not start it, which no event and no exit code tells", async () => {
-    const State = { ExitCode: 0, Error: "cannot join network of a non running container: abc" };
-    const docker = { getContainer: () => ({ inspect: async () => ({ State }) }) } as unknown as Docker;
-    expect((await inspectContainerViaApi(docker)("c1")).failure).toBe(`Docker could not start it: ${State.Error}`);
+    const failure = async (error: string) => (await inspectContainerViaApi({
+      getContainer: () => ({ inspect: async () => ({ State: { ExitCode: 0, Error: error } }) }),
+    } as unknown as Docker)("c1")).failure;
+    expect(await failure("path escapes the base directory")).toBe("Docker could not start it: path escapes the base directory");
+    expect(await failure("cannot join network namespace of a non running container: container h is exited"))
+      .toBe("The container that holds its network ended. Start the service again.");
+    expect(await failure("joining network namespace of container: No such container: abc"))
+      .toBe("The container that holds its network ended. Start the service again.");
+    expect(await failure("")).toBeUndefined();
   });
 });

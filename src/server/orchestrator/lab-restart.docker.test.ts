@@ -76,7 +76,8 @@ ${user}    command: ["sh", "-c", "sleep 3; exit 6"]
     const router = new ServiceEventRouter({ docker, serviceManagers: managers, containerManager: cm });
     router.start();
     const t0 = Date.now();
-    mgr.on("service_status", (s) => say(((Date.now() - t0) / 1000).toFixed(1), policy, s.name, s.status, "|", s.error ?? ""));
+    const lastSaid = new Map<string, string>();
+    mgr.on("service_status", (s) => lastSaid.get(s.name) === `${s.status}${s.error}` ? undefined : lastSaid.set(s.name, `${s.status}${s.error}`) && say(((Date.now() - t0) / 1000).toFixed(1), policy, s.name, s.status, "|", s.error ?? ""));
     const ps = (name: string) => sh(`docker ps -a --filter label=com.docker.compose.project=${composeProjectName(id)} --filter label=com.docker.compose.service=${name} --format '{{.State}} {{.Status}} {{.ID}}'`);
     const state = (name: string) => sh(`docker inspect $(docker ps -aq --filter label=com.docker.compose.project=${composeProjectName(id)} --filter label=shipit-service-name=${name} | head -1) --format '{{.State.Status}} restarts={{.RestartCount}} policy={{.HostConfig.RestartPolicy.Name}} err={{.State.Error}}'`);
     const restarting = async (name: string) => { for (let i = 0; i < 1500 && !state(name).startsWith("restarting"); i++) await sleep(20); };

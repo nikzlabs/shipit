@@ -729,7 +729,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     this.policyExits.set(name, {
       containerId: exit.containerId,
       count: (seen?.containerId === exit.containerId ? seen?.count ?? 0 : 0) + 1,
-      last: describeExit(exit.exitCode, exit.oomKilled),
+      last: describeExit(exit.exitCode, exit.oomKilled).replace("Exited", "exited"),
     });
     return true;
   }
@@ -737,8 +737,8 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
   private restartNote(name: string, ref: string, state: "running" | "restarting"): string | undefined {
     const seen = this.policyExits.get(name);
     if (seen?.containerId !== ref) return undefined;
-    const action = state === "running" ? "started it again" : "is starting it again";
-    return `${seen.last}. Docker ${action}, by its \`restart:\` policy (restart ${seen.count}).`;
+    const done = seen.count === 1 ? "Restarted once by its restart policy" : `Restarted ${seen.count} times by its restart policy`;
+    return `${state === "running" ? done : `Restarting by its restart policy (restart ${seen.count})`}. Last: ${seen.last}.`;
   }
 
   private handleNonZeroExit(name: string, exitCode: number, oomKilled?: boolean, listed?: ListedExit): void {
@@ -760,7 +760,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
       // Docker has given up, and ShipIt's retries would go past the limit that the project set.
       const seen = this.policyExits.get(name);
       const restarts = seen?.containerId === listed.ref ? seen.count - 1 : 0;
-      const after = restarts > 0 ? `, after ${restarts} restart${restarts === 1 ? "" : "s"} by its \`restart:\` policy` : "";
+      const after = restarts > 0 ? `, after ${restarts} restart${restarts === 1 ? "" : "s"} by its restart policy` : "";
       this.updateServiceStatus(name, "error", listed.failure ?? `${describeExit(exitCode, oomKilled)}${after}`);
       return;
     }
