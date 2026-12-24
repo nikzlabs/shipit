@@ -1,0 +1,88 @@
+<!doctype html>
+<html class="light" lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Armed timers and watches above the input</title>
+<style>
+.light{--bg1:#ffffff;--bg2:#f9fafb;--bg3:#f3f4f6;--bgE:#ffffff;--hover:rgba(0,0,0,.04);--t1:#111827;--t2:#4b5563;--t3:#9ca3af;--b1:#dfe1e6;--b2:#d1d5db;--accent:#2563eb;--accentSub:rgba(37,99,235,.1);--ok:#16a34a;--err:#dc2626;--errSub:rgba(220,38,38,.1);--pr:#7c3aed;--warn:#b45309;--shadow:0 8px 24px rgba(0,0,0,.12)}
+.dark{--bg1:#030712;--bg2:#111827;--bg3:#1f2937;--bgE:#1f2937;--hover:rgba(255,255,255,.05);--t1:#f3f4f6;--t2:#9ca3af;--t3:#6b7280;--b1:#212c3b;--b2:#374151;--accent:#3b82f6;--accentSub:rgba(59,130,246,.15);--ok:#22c55e;--err:#ef4444;--errSub:rgba(239,68,68,.15);--pr:#a78bfa;--warn:#f59e0b;--shadow:0 8px 24px rgba(0,0,0,.5)}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg2);color:var(--t1)}
+.page{max-width:1120px;margin:0 auto;padding:28px 20px 60px}
+h1{font-size:20px;margin:0 0 4px}h2{font-size:16px;margin:32px 0 8px}
+p{color:var(--t2);margin:0 0 14px;max-width:820px}
+.top{display:flex;justify-content:space-between;gap:16px;align-items:flex-start}
+.toggle{border:1px solid var(--b2);background:var(--bg1);color:var(--t1);border-radius:8px;padding:6px 10px;font-size:12px;cursor:pointer;white-space:nowrap}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr));gap:20px;align-items:start}
+.cap{font-size:12.5px;margin:8px 2px 0}
+.panel{background:var(--bg1);border:1px solid var(--b1);border-radius:12px;padding:14px 0 14px;display:flex;flex-direction:column;gap:8px}
+.phone{max-width:360px}
+.msg{font-size:13px;padding:0 16px}
+.working{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--t3);padding:0 24px}
+.box{margin:0 16px;border:1px solid var(--b1);background:color-mix(in srgb,var(--bg2) 60%,transparent);border-radius:12px;padding:4px;display:flex;flex-direction:column}
+.ln{display:flex;align-items:center;gap:7px;min-height:22px;padding:0 8px;border-radius:6px;font-size:12px;min-width:0}
+.ln:hover{background:var(--hover)}
+svg{width:12px;height:12px;flex:none;fill:currentColor}
+.k{display:flex;flex:none}.k.native{color:var(--ok)}.k.consult,.k.pr{color:var(--pr)}.k.timer{color:var(--accent)}.k.mute{color:var(--t3)}
+.nm{color:var(--t1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto;min-width:40px}
+.dt{color:var(--t3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1 1 0;min-width:0}
+.tm{color:var(--t3);font-size:11px;font-variant-numeric:tabular-nums;flex:none}
+.dis{flex:none;border:0;background:none;font:inherit;font-size:11px;color:var(--t2);padding:1px 6px;border-radius:5px;cursor:pointer}
+.dis:hover{background:var(--errSub);color:var(--err)}
+.ln.fin .nm{color:var(--t3)}
+.spin{width:12px;height:12px;border-radius:50%;border:1.6px solid var(--b2);border-top-color:var(--t2);animation:sp .9s linear infinite;flex:none}
+@keyframes sp{to{transform:rotate(360deg)}}@media (prefers-reduced-motion:reduce){.spin{animation:none}}
+.input{margin:0 16px;border:1px solid var(--b2);background:var(--bg2);border-radius:12px;padding:10px 12px;font-size:13px;color:var(--t3)}
+.card{margin:0 16px;border:1px solid var(--b2);background:var(--bg2);border-radius:8px;padding:10px 12px;font-size:12px;display:flex;gap:8px}
+.card svg{width:16px;height:16px;margin-top:2px}
+.card .b{flex:1;min-width:0}
+.card .l{font-size:10px;letter-spacing:.04em;text-transform:uppercase;color:var(--t3);font-weight:500}
+.card .t{font-weight:500}.card .n{color:var(--t2);margin-top:3px}
+.card .btn{align-self:flex-start;border:0;background:none;color:var(--t2);font:inherit;padding:3px 8px;border-radius:6px;cursor:pointer}
+.card .btn:hover{background:var(--errSub);color:var(--err)}
+.dlg{background:var(--bgE);border:1px solid var(--b2);border-radius:12px;box-shadow:var(--shadow);padding:18px 20px;max-width:460px;font-size:13px}
+.dlg h3{margin:0 0 10px;font-size:15px}.dlg dl{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:0 0 12px}.dlg dt{color:var(--t3)}.dlg dd{margin:0}
+.dlg .note{border:1px solid var(--b1);background:var(--bg2);border-radius:8px;padding:10px 12px;color:var(--t2)}
+.dlg .ft{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
+.dlg .ft button{border:1px solid var(--b2);background:var(--bg1);color:var(--t1);border-radius:8px;padding:5px 12px;font:inherit;cursor:pointer}
+.dlg .ft .d{color:var(--err)}
+</style></head><body><div class="page">
+<div class="top"><div><h1>Armed timers and watches, above the input</h1>
+<p>Everything armed in the session is one line in the box that lists the sub-agents: icon, name, grey detail, time, <b>Disarm</b>. In state a, click <b>Disarm</b> to see the line go.</p></div>
+<button class="toggle" onclick="document.documentElement.classList.toggle('dark');document.documentElement.classList.toggle('light')">Light / dark</button></div>
+<div class="grid">
+<div><div class="panel" id="a"></div><p class="cap">a · The agent is idle and waits. Timers first, the next due on top; the rest has no time to show.</p></div>
+<div><div class="panel" id="b"></div><p class="cap">b · In a turn. Running sub-agents stay on top, then what is armed, then the finished ones.</p></div>
+<div><div class="panel" id="c"></div><p class="cap">c · A timer only, in a session that never ran a sub-agent.</p></div>
+<div><div class="panel phone" id="d"></div><p class="cap">d · Phone width. The detail is cut first, then the name. Time and Disarm stay.</p></div>
+</div>
+<h2>The card in the chat</h2>
+<p>One card for each timer. It stays and records how the timer ended.</p>
+<div class="grid" id="cards"></div>
+<h2>Clicking a line</h2>
+<div class="dlg"><h3>Check the staging deploy</h3><dl><dt>Wakes at</dt><dd>14:30, in 42 min</dd><dt>Set at</dt><dd>13:45</dd></dl>
+<div class="note">Check the staging deploy. If it is healthy, run the smoke tests and post the result. If it still rolls out, set a new timer for 15 minutes.</div>
+<div class="ft"><button class="d">Disarm</button><button>Close</button></div></div>
+</div>
+<script>
+const I={"Timer":["M128,40a96,96,0,1,0,96,96A96.11,96.11,0,0,0,128,40Zm0,176a80,80,0,1,1,80-80A80.09,80.09,0,0,1,128,216ZM173.66,90.34a8,8,0,0,1,0,11.32l-40,40a8,8,0,0,1-11.32-11.32l40-40A8,8,0,0,1,173.66,90.34ZM96,16a8,8,0,0,1,8-8h48a8,8,0,0,1,0,16H104A8,8,0,0,1,96,16Z"],"GitMerge":["M208,112a32.05,32.05,0,0,0-30.69,23l-42.21-6a8,8,0,0,1-4.95-2.71L94.43,84.55A32,32,0,1,0,72,87v82a32,32,0,1,0,16,0V101.63l30,35a24,24,0,0,0,14.83,8.14l44,6.28A32,32,0,1,0,208,112ZM64,56A16,16,0,1,1,80,72,16,16,0,0,1,64,56ZM96,200a16,16,0,1,1-16-16A16,16,0,0,1,96,200Zm112-40a16,16,0,1,1,16-16A16,16,0,0,1,208,160Z"],"GitPullRequest":["M104,64A32,32,0,1,0,64,95v66a32,32,0,1,0,16,0V95A32.06,32.06,0,0,0,104,64ZM56,64A16,16,0,1,1,72,80,16,16,0,0,1,56,64ZM88,192a16,16,0,1,1-16-16A16,16,0,0,1,88,192Zm120-31V110.63a23.85,23.85,0,0,0-7-17L163.31,56H192a8,8,0,0,0,0-16H144a8,8,0,0,0-8,8V96a8,8,0,0,0,16,0V67.31L189.66,105a8,8,0,0,1,2.34,5.66V161a32,32,0,1,0,16,0Zm-8,47a16,16,0,1,1,16-16A16,16,0,0,1,200,208Z"],"TreeStructure":["M160,112h48a16,16,0,0,0,16-16V48a16,16,0,0,0-16-16H160a16,16,0,0,0-16,16V64H128a24,24,0,0,0-24,24v32H72v-8A16,16,0,0,0,56,96H24A16,16,0,0,0,8,112v32a16,16,0,0,0,16,16H56a16,16,0,0,0,16-16v-8h32v32a24,24,0,0,0,24,24h16v16a16,16,0,0,0,16,16h48a16,16,0,0,0,16-16V160a16,16,0,0,0-16-16H160a16,16,0,0,0-16,16v16H128a8,8,0,0,1-8-8V88a8,8,0,0,1,8-8h16V96A16,16,0,0,0,160,112ZM56,144H24V112H56v32Zm104,16h48v48H160Zm0-112h48V96H160Z"],"Robot":["M200,48H136V16a8,8,0,0,0-16,0V48H56A32,32,0,0,0,24,80V192a32,32,0,0,0,32,32H200a32,32,0,0,0,32-32V80A32,32,0,0,0,200,48Zm16,144a16,16,0,0,1-16,16H56a16,16,0,0,1-16-16V80A16,16,0,0,1,56,64H200a16,16,0,0,1,16,16Zm-52-56H92a28,28,0,0,0,0,56h72a28,28,0,0,0,0-56Zm-24,16v24H116V152ZM80,164a12,12,0,0,1,12-12h8v24H92A12,12,0,0,1,80,164Zm84,12h-8V152h8a12,12,0,0,1,0,24ZM72,108a12,12,0,1,1,12,12A12,12,0,0,1,72,108Zm88,0a12,12,0,1,1,12,12A12,12,0,0,1,160,108Z"],"ChatCircleDots":["M140,128a12,12,0,1,1-12-12A12,12,0,0,1,140,128ZM84,116a12,12,0,1,0,12,12A12,12,0,0,0,84,116Zm88,0a12,12,0,1,0,12,12A12,12,0,0,0,172,116Zm60,12A104,104,0,0,1,79.12,219.82L45.07,231.17a16,16,0,0,1-20.24-20.24l11.35-34.05A104,104,0,1,1,232,128Zm-16,0A88,88,0,1,0,51.81,172.06a8,8,0,0,1,.66,6.54L40,216,77.4,203.53a7.85,7.85,0,0,1,2.53-.42,8,8,0,0,1,4,1.08A88,88,0,0,0,216,128Z"],"CaretRight":["M181.66,133.66l-80,80a8,8,0,0,1-11.32-11.32L164.69,128,90.34,53.66a8,8,0,0,1,11.32-11.32l80,80A8,8,0,0,1,181.66,133.66Z"],"CheckCircle":["M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"],"BellSlash":["M53.92,34.62A8,8,0,1,0,42.08,45.38L58.82,63.8A79.59,79.59,0,0,0,48,104c0,35.34-8.26,62.38-13.81,71.94A16,16,0,0,0,48,200H88.8a40,40,0,0,0,78.4,0h15.44l19.44,21.38a8,8,0,1,0,11.84-10.76ZM128,216a24,24,0,0,1-22.62-16h45.24A24,24,0,0,1,128,216ZM48,184c7.7-13.24,16-43.92,16-80a63.65,63.65,0,0,1,6.26-27.62L168.09,184Zm166-4.73a8.13,8.13,0,0,1-2.93.55,8,8,0,0,1-7.44-5.08C196.35,156.19,192,129.75,192,104A64,64,0,0,0,96.43,48.31a8,8,0,0,1-7.9-13.91A80,80,0,0,1,208,104c0,35.35,8.05,58.59,10.52,64.88A8,8,0,0,1,214,179.25Z"],"Paperclip":["M209.66,122.34a8,8,0,0,1,0,11.32l-82.05,82a56,56,0,0,1-79.2-79.21L147.67,35.73a40,40,0,1,1,56.61,56.55L105,193A24,24,0,1,1,71,159L154.3,74.38A8,8,0,1,1,165.7,85.6L82.39,170.31a8,8,0,1,0,11.27,11.36L192.93,81A24,24,0,1,0,159,47L59.76,147.68a40,40,0,1,0,56.53,56.62l82.06-82A8,8,0,0,1,209.66,122.34Z"],"PaperPlaneRight":["M231.87,114l-168-95.89A16,16,0,0,0,40.92,37.34L71.55,128,40.92,218.67A16,16,0,0,0,56,240a16.15,16.15,0,0,0,7.93-2.1l167.92-96.05a16,16,0,0,0,.05-27.89ZM56,224a.56.56,0,0,0,0-.12L85.74,136H144a8,8,0,0,0,0-16H85.74L56.06,32.16A.46.46,0,0,0,56,32l168,95.83Z"],"Warning":["M236.8,188.09,149.35,36.22h0a24.76,24.76,0,0,0-42.7,0L19.2,188.09a23.51,23.51,0,0,0,0,23.72A24.35,24.35,0,0,0,40.55,224h174.9a24.35,24.35,0,0,0,21.33-12.19A23.51,23.51,0,0,0,236.8,188.09ZM222.93,203.8a8.5,8.5,0,0,1-7.48,4.2H40.55a8.5,8.5,0,0,1-7.48-4.2,7.59,7.59,0,0,1,0-7.72L120.52,44.21a8.75,8.75,0,0,1,15,0l87.45,151.87A7.59,7.59,0,0,1,222.93,203.8ZM120,144V104a8,8,0,0,1,16,0v40a8,8,0,0,1-16,0Zm20,36a12,12,0,1,1-12-12A12,12,0,0,1,140,180Z"]};
+const ic=n=>'<svg viewBox="0 0 256 256" aria-hidden="true">'+I[n].map(d=>'<path d="'+d+'"/>').join('')+'</svg>';
+const run=(k,n,d,t)=>'<div class="ln"><span class="k '+k+'">'+ic(k==='native'?'Robot':'ChatCircleDots')+'</span><span class="nm">'+n+'</span><span class="dt">'+d+'</span><span class="tm">'+t+'</span><span class="spin"></span></div>';
+const arm=(icon,cls,n,d,t)=>'<div class="ln"><span class="k '+cls+'">'+ic(icon)+'</span><span class="nm">'+n+'</span><span class="dt">'+d+'</span>'+(t?'<span class="tm">'+t+'</span>':'')+'<button class="dis" onclick="this.parentNode.remove()">Disarm</button></div>';
+const fin=n=>'<div class="ln fin"><span class="k mute">'+ic('CaretRight')+'</span><span class="nm">Finished subagents · '+n+'</span></div>';
+const box=(...l)=>'<div class="box">'+l.join('')+'</div>';
+const T1=arm('Timer','timer','Check the staging deploy','timer · 14:30','in 42 min');
+const T2=arm('Timer','timer','Rerun the nightly benchmark','timer · tomorrow 07:00','in 17 h');
+const W=arm('GitMerge','pr','PR #3501 merges','then this session continues');
+const C=arm('TreeStructure','pr','PR of “Parser slice”','child session · merged or closed');
+const M=arm('GitPullRequest','pr','Merge PR #3502','when its checks pass');
+const inp='<div class="input">Message the agent…</div>';
+const set=(id,h)=>document.getElementById(id).innerHTML=h;
+set('a','<div class="msg">The deploy is still rolling out. I check it again at 14:30.</div>'+box(T1,T2,W,C,M,fin(3))+inp);
+set('b','<div class="working"><span class="spin"></span>Reading src/server/auth.ts</div>'+box(run('consult','GPT-6.1 Sol','reviewer · Codex · Extra high','4:05'),run('native','Find auth call sites','Explore · 14 tool calls','1:12'),T1,W,fin(1))+inp);
+set('c','<div class="msg">Nothing to do until the export is ready.</div>'+box(arm('Timer','timer','Check the export','timer · 14:30','in 42 min'))+inp);
+set('d','<div class="msg">I check the deploy again at 14:30.</div>'+box(T1,W,M)+inp);
+const card=(icon,col,l,t,n,btn)=>'<div class="panel"><div class="card"><span style="color:var('+col+')">'+ic(icon)+'</span><div class="b"><div class="l">'+l+'</div><div class="t">'+t+'</div><div class="n">'+n+'</div></div>'+(btn?'<button class="btn">Disarm</button>':'')+'</div></div>';
+const N='Check the staging deploy. If it is healthy, run the smoke tests and post the result.';
+document.getElementById('cards').innerHTML=card('Timer','--accent','Timer set','Wakes at 14:30',N,true)+card('CheckCircle','--ok','Timer fired','Woke at 14:30',N)+card('BellSlash','--t3','Timer disarmed','Was set for 14:30',N+' The agent learns of this with its next turn.')+card('Warning','--warn','Timer fired late','Due at 14:30, woke at 15:12','ShipIt was not running at 14:30. '+N);
+</script></body></html>
