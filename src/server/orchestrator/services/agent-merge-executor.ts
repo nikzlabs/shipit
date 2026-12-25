@@ -254,13 +254,12 @@ async function performMerge(
   // The store mark blocks reconciliation without a runner and seeds newly created runners.
   deps.claims.markMergeInFlight(claim.sessionId);
   if (runner) runner.mergeHold = true;
-  let leased = false;
+  let lease: number | undefined;
   try {
     // Prevent disposal as well as turn admission. Take the lease after the idle
     // check because the lease itself makes agentBusy true.
     if (runner) {
-      runner.beginPostTurnWork();
-      leased = true;
+      lease = runner.beginPostTurnWork();
     }
     // Persist the attempt before sending: GitHub may accept a request whose response is lost.
     if (!deps.claims.beginMerging(claim)) {
@@ -326,10 +325,11 @@ async function performMerge(
   } finally {
     deps.claims.clearMergeInFlight(claim.sessionId);
     // Release the original lease, then any hold inherited by a newly created runner.
-    if (leased) runner?.endPostTurnWork();
+    if (lease !== undefined) runner?.endPostTurnWork(lease);
     const held = deps.runnerRegistry?.get(claim.sessionId) ?? runner;
     if (held) {
-      if (held !== runner) held.endPostTurnWork();
+      if (held !== runner && held.mergeLease !== undefined) held.endPostTurnWork(held.mergeLease);
+      held.mergeLease = undefined;
       held.mergeHold = false;
       // No owning turn will finish and drain messages queued under this hold.
       releaseQueuedTurn(held);

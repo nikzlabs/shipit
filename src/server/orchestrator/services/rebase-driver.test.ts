@@ -3257,18 +3257,18 @@ describe("rebase-driver: planning#556 leases that a neighbour can invalidate", (
       sessionId: SESSION_ID, sessionDir: workDir, defaultAgentId: "claude",
     });
 
-    // PostTurnHold.begin() zeroes an expired depth, so an expired predecessor's end()
-    // consumes the lease taken after it. Age the turn executor's lease past the
+    // PostTurnHold.begin() zeroes an expired depth, so the driver must take its lease again. Age the turn executor's lease past the
     // deadline while its turn still runs, which is the only way to produce that order.
     const origBegin = runner.beginPostTurnWork.bind(runner);
     let aged = false;
     runner.beginPostTurnWork = () => {
-      origBegin();
+      const lease = origBegin();
       // The turn executor is the only holder that takes its lease with the agent still
       // attached; the driver's own takes all happen after the agent is detached.
-      if (aged || runner.getAgent() === null) return;
+      if (aged || runner.getAgent() === null) return lease;
       aged = true;
       vi.setSystemTime(Date.now() + POST_TURN_HOLD_MAX_MS + 1_000);
+      return lease;
     };
 
     const busyAt: Record<string, boolean> = {};

@@ -566,8 +566,9 @@ its only reader was the rewind handler (planning#636).
   therefore took its `end` out of the hold of the turn the expiry had started, and then
   released the queue over that turn's unfinished commit. `begin` now returns the hold's
   generation and `end` ignores one that was written off; the commit hold passes it
-  (`beginTurnCommit` / `endTurnCommit`). The post-turn lease does not, and keeps the old
-  behaviour.
+  (`beginTurnCommit` / `endTurnCommit`), and so does the post-turn lease
+  (`beginPostTurnWork` / `endPostTurnWork`), where an expired holder ended the idle
+  protection of a newer turn.
 - **A late exit leaves a successor's claim alone.** The streaming branch of the `done`
   handler cleared `running` whenever the turn epoch had not moved, and a successor does not
   move it before it enters the executor. A process that exits long after its result — while the turn

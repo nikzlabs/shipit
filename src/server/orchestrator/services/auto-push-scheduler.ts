@@ -77,6 +77,7 @@ export function createAutoPushScheduler(deps: AutoPushDeps): AutoPushScheduler {
     timer: ReturnType<typeof setTimeout>;
     // Lease identity only; reporting resolves the current runner.
     runner: SessionRunnerInterface | null;
+    lease: number;
   }
   const timers = new Map<string, ArmedPush>();
   // Deduplicate until a successful push. Restart permits another notice.
@@ -152,8 +153,8 @@ export function createAutoPushScheduler(deps: AutoPushDeps): AutoPushScheduler {
     }
   };
 
-  const releaseHold = (runner: SessionRunnerInterface | null): void => {
-    runner?.endPostTurnWork();
+  const releaseHold = ({ runner, lease }: Pick<ArmedPush, "runner" | "lease">): void => {
+    runner?.endPostTurnWork(lease);
   };
 
   // Rearming must not clear divergence deduplication on every turn.
@@ -163,7 +164,7 @@ export function createAutoPushScheduler(deps: AutoPushDeps): AutoPushScheduler {
     if (!armed) return;
     clearTimeout(armed.timer);
     timers.delete(sessionId);
-    releaseHold(armed.runner);
+    releaseHold(armed);
   };
 
   const cancel = (sessionId: string | undefined): void => {
@@ -179,16 +180,17 @@ export function createAutoPushScheduler(deps: AutoPushDeps): AutoPushScheduler {
     // Hold from arm time through completion, and release on this exact runner
     // even if the registry replaces it. Retries take a separate counted lease.
     const runner = deps.getRunner(sessionId) ?? null;
-    runner?.beginPostTurnWork();
+    const lease = runner?.beginPostTurnWork() ?? 0;
     timers.set(sessionId, {
       runner,
+      lease,
       timer: setTimeout(() => {
         timers.delete(sessionId);
         void runAutoPush(git, sessionId)
           .catch((err: unknown) => {
             console.error(`[auto-push] ${sessionId}: reporting the push outcome failed:`, err);
           })
-          .finally(() => releaseHold(runner));
+          .finally(() => releaseHold({ runner, lease }));
       }, delayMs),
     });
   };

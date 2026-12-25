@@ -130,6 +130,8 @@ describe("createRunnerRegistry — docs/288 merge-hold seeding", () => {
     const runner = registry.getOrCreate("merging-session", "/tmp/s1", "claude");
     expect(runner.postTurnWorkInFlight).toBe(true);
     expect(runner.agentBusy).toBe(true);
+    runner.endPostTurnWork(runner.mergeLease!);
+    expect(runner.postTurnWorkInFlight).toBe(false);
     runner.dispose({ force: true });
   });
 

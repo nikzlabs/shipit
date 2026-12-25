@@ -146,7 +146,7 @@ describe("Integration: rewind while the finished turn is not committed yet", () 
 
     // The lease outlives the commit: a deferred push can hold it past the snapshot's five minutes.
     const runner = app.runnerRegistry.get(sessionId);
-    runner?.beginPostTurnWork();
+    const lease = runner?.beginPostTurnWork();
     expect(runner?.postTurnWorkInFlight).toBe(true);
     client.send({ type: "rewind_at_gap", gapPosition: 2, action: "both" });
     expect((await receiveOneOf(client, ["rewind_complete", "error"])).type).toBe("rewind_complete");
@@ -155,7 +155,7 @@ describe("Integration: rewind while the finished turn is not committed yet", () 
     client.send({ type: "rewind_restore_request", sessionId });
     expect((await receiveOneOf(client, ["rewind_restored", "error"])).type).toBe("rewind_restored");
     expect(fs.readFileSync(path.join(workspaceDir, "tracked.txt"), "utf-8")).toBe(TURN_EDIT);
-    runner?.endPostTurnWork();
+    runner?.endPostTurnWork(lease!);
     client.close();
   });
 

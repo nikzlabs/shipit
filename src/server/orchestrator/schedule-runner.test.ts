@@ -94,8 +94,11 @@ function schedule(over: Partial<NewSchedule> = {}, activeSince = OCT_7_0800) {
   }, activeSince);
 }
 
-function busy(sessionId: string): void {
-  registry.getOrCreate(sessionId, `/tmp/${sessionId}`, "claude").beginPostTurnWork();
+/** Returns what ends it. */
+function busy(sessionId: string): () => void {
+  const held = registry.getOrCreate(sessionId, `/tmp/${sessionId}`, "claude");
+  const lease = held.beginPostTurnWork();
+  return () => { held.endPostTurnWork(lease); };
 }
 
 async function flush(): Promise<void> {
@@ -195,7 +198,7 @@ describe("ScheduleRunner — due runs", () => {
   it("skips a slot while the previous run is still going, and records why (req 14)", async () => {
     const s = schedule();
     await runner.runPass(at("2026-10-07T09:00:30Z"));
-    busy("session-1");
+    const endBusy = busy("session-1");
 
     await runner.runPass(at("2026-10-08T09:00:30Z"));
     expect(starts).toHaveLength(1);
@@ -205,7 +208,7 @@ describe("ScheduleRunner — due runs", () => {
       reason: 'The previous run, "Security PRs · Oct 7, 09:00", was still going.',
     });
 
-    registry.get("session-1")!.endPostTurnWork();
+    endBusy();
     await runner.runPass(at("2026-10-09T09:00:30Z"));
     expect(starts).toHaveLength(2);
   });
@@ -653,10 +656,10 @@ describe("ScheduleRunner — finished runs (reqs 22, 31)", () => {
 
   it("decides nothing while the runner is busy", async () => {
     const { sessionId } = await startedRun();
-    busy(sessionId);
+    const endBusy = busy(sessionId);
     expect(runner.decideRunFinished(sessionId)).toBe(false);
     expect(finishedAtOf(sessionId)).toBeUndefined();
-    registry.get(sessionId)!.endPostTurnWork();
+    endBusy();
     expect(runner.decideRunFinished(sessionId)).toBe(true);
   });
 
@@ -720,7 +723,7 @@ describe("ScheduleRunner — Stop (req 33)", () => {
     await runner.runPass(at("2026-10-07T09:00:30Z"));
     const [run] = runs(s.id);
     sessions.setPrStatus("session-1", { prState: "open" } as never);
-    busy("session-1");
+    const endBusy = busy("session-1");
 
     await runner.stopRun(s.id, run!.id);
     expect(interrupted).toEqual(["session-1"]);
@@ -732,7 +735,7 @@ describe("ScheduleRunner — Stop (req 33)", () => {
       { runId: run!.id, sessionId: "session-1", title: "Security PRs · Oct 7, 09:00", stopping: true },
     ]);
 
-    registry.get("session-1")!.endPostTurnWork();
+    endBusy();
     runner.decideRunFinished("session-1");
     expect(finishedAtOf("session-1")).toBeDefined();
     expect(await runner.unfinishedRuns(s.id)).toEqual([]);

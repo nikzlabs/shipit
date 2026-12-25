@@ -32,6 +32,11 @@ export class PostTurnHold {
     if (this.depth === 0) this.deadline = 0;
   }
 
+  /** Whether the holder that `begin` gave this generation still counts. */
+  isHeldBy(generation: number): boolean {
+    return this.active && generation === this.generation;
+  }
+
   get active(): boolean {
     return this.depth > 0 && this.now() < this.deadline;
   }

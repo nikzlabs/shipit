@@ -664,6 +664,8 @@ export async function executeAgentTurn(
     if (surfaceFailure && !(runner?.wasInterrupted ?? false)) await noteFailedSignIn();
     settleTurnFacts();
     holdPostTurn();
+    // Before the drain: the queued turn takes the notices of a prompt that never went in.
+    reparkUnsubmittedPrompt();
     try {
       if (runner) runner.running = false;
       // Before the drain: the queued turn it starts must follow this turn's error.
@@ -705,11 +707,15 @@ export async function executeAgentTurn(
       // Now, because the turn before can settle this prompt when it ends in a restart.
       if (ownTurn !== "ended" && !ownResultSeen()) agentErrored = true;
     }
+    // Now, because the hold can expire during the handover and start the queued turn.
+    reparkUnsubmittedPrompt();
     endedByAuthFailure = (async () => {
       // Before any wait: `running` is false, and the next turn must not start before the commit.
-      // The turn before can still have the post-turn hold with its commit done, so a second one.
+      // The turn before can still have the post-turn hold with its commit done, or hang past
+      // its lease, so a second one of each.
       holdPostTurn();
       const handover = runner?.beginTurnCommit();
+      const lease = runner?.beginPostTurnWork();
       // It ends by its deadline when the turn before hangs, and no event tells the queue so.
       // Another executor's hold can move the shared deadline, as in `onCommitHoldExpired`.
       let expiry: ReturnType<typeof setTimeout>;
@@ -732,6 +738,7 @@ export async function executeAgentTurn(
       // A rebase step passes the hold, and the hold expires: a newer turn can run by now.
       if (runner && (runner.running || runner.turnEpoch !== failedEpoch)) {
         if (handover !== undefined) runner.endTurnCommit(handover);
+        if (lease !== undefined) runner.endPostTurnWork(lease);
         releasePostTurn();
         releaseQueueBehindCommit();
         // Nothing else settles the prompt; the session's own state is the newer turn's.
@@ -740,8 +747,8 @@ export async function executeAgentTurn(
       }
       holdPostTurn();
       if (handover !== undefined) runner?.endTurnCommit(handover);
+      if (lease !== undefined) runner?.endPostTurnWork(lease);
       recordTurnEnd((runner?.wasInterrupted ?? false) ? "ok" : "errored", "The agent could not authenticate.");
-      reparkUnsubmittedPrompt();
       await settleTurnWithoutRedispatch(surfaceFailure);
       // A result during the handover drained while the second hold kept the queue closed.
       releaseQueueBehindCommit();
@@ -750,6 +757,7 @@ export async function executeAgentTurn(
   // Neither a turn the CLI started nor one adopted after a restart has its prompt here.
   const promptUnknown = (): boolean => servingAdoptedTurn || input.adopt === true;
   const attemptAuthRecovery = async (surfaceFailure: () => void): Promise<boolean> => {
+    const failedEpoch = runner?.turnEpoch;
     let healed: boolean;
     try {
       // Heal this process's account. Force refresh: a revoked token can still have future expiry.
@@ -774,6 +782,13 @@ export async function executeAgentTurn(
       console.error("[turn] auth heal failed:", err);
       healed = false;
     }
+    // A result that waited for a handover starts the queue, and that turn has the session now.
+    const newerTurnRuns = (): boolean => runner !== null && runner.turnEpoch !== failedEpoch;
+    const leaveToNewerTurn = (): boolean => {
+      if (!healed && !ownResultSeen()) agentErrored = true;
+      finishTurn();
+      return healed;
+    };
     if (healed && runner?.disposed) {
       console.log(`[turn] auth healed for ${sessionId}, but its runner is gone; not re-dispatching`);
       recordTurnEnd("errored", "The session was stopped before the turn could be tried again.");
@@ -787,6 +802,7 @@ export async function executeAgentTurn(
         !recoveryRetryUsed
         && !runner?.disposed
         && !promptUnknown()
+        && !newerTurnRuns()
         && capturedCredentialRoute?.providerRouteKind === "account"
         && !!capturedCredentialRoute.providerRouteId
         && policy
@@ -810,14 +826,19 @@ export async function executeAgentTurn(
         );
         return true;
       }
-      recordTurnEnd("errored", "The agent's account could not authenticate.");
-      // The settle can start a queued turn, which would take over these rows (planning#645).
-      await finalizeAttemptOutput();
+      if (!newerTurnRuns()) {
+        recordTurnEnd("errored", "The agent's account could not authenticate.");
+        // The settle can start a queued turn, which would take over these rows (planning#645).
+        await finalizeAttemptOutput();
+      }
+      await settleHandovers();
+      if (newerTurnRuns()) return leaveToNewerTurn();
       await settleTurnWithoutRedispatch(surfaceFailure);
       return false;
     }
     // An adopted turn does not own input.prompt. Heal it, but never rerun its predecessor.
     await settleHandovers();
+    if (newerTurnRuns()) return leaveToNewerTurn();
     if (promptUnknown()) {
       console.log(
         `[turn] auth healed for ${sessionId}; adopted turn ends without re-dispatch (docs/140)`,
@@ -1302,7 +1323,7 @@ export async function executeAgentTurn(
   };
 
   // running becomes false before teardown ends; hold the runner against idle reclamation.
-  let postTurnHeld = false;
+  let postTurnLease: number | undefined;
   // Released as soon as the local commit settles: a rewind waits on this, not on the push.
   let turnCommitHeld = false;
   let turnCommitHold = 0;
@@ -1310,10 +1331,7 @@ export async function executeAgentTurn(
   let commitHoldExpiry: ReturnType<typeof setTimeout> | null = null;
   const holdPostTurn = (): void => {
     if (!runner) return;
-    if (!postTurnHeld) {
-      postTurnHeld = true;
-      runner.beginPostTurnWork();
-    }
+    postTurnLease ??= runner.beginPostTurnWork();
     // A late `done` re-enters after the commit, with only network work left. An adopted turn has
     // a commit of its own to hold, also under a lease taken before its handover.
     if (localCommitSettled || turnCommitHeld) return;
@@ -1360,9 +1378,10 @@ export async function executeAgentTurn(
   };
   const releasePostTurn = (): void => {
     releaseTurnCommit();
-    if (!postTurnHeld || !runner) return;
-    postTurnHeld = false;
-    runner.endPostTurnWork();
+    if (postTurnLease === undefined || !runner) return;
+    const lease = postTurnLease;
+    postTurnLease = undefined;
+    runner.endPostTurnWork(lease);
   };
 
   let sawAuthRequired = false;
@@ -2187,13 +2206,14 @@ export async function executeAgentTurn(
     // says it: the CLI's own turn clears the one and starts the other during a setup, and the
     // prompt still goes in.
     const settledDuringSetup = (): boolean => {
-      if (!turnCompleteFired) return false;
+      // A failed sign-in detached the process, and what is sent now reaches the next turn's.
+      if (!turnCompleteFired && !sawAuthRequired) return false;
       console.warn(`[turn] the turn for ${sessionId} was settled during its setup; the prompt is not submitted`);
       return true;
     };
 
     if (input.reuseExistingAgent) {
-      if (stoppedDuringSetup() || settledDuringSetup()) return;
+      if (settledDuringSetup() || stoppedDuringSetup()) return;
       // undefined also matters: it restores the CLI's default permission mode.
       if (runner && runner.appliedPermissionMode !== input.permissionMode && agent.setPermissionMode) {
         agent.setPermissionMode(input.permissionMode);
@@ -2224,7 +2244,7 @@ export async function executeAgentTurn(
       );
       console.log(`[turn] build-run-params for ${sessionId} took ${Date.now() - paramsBegan}ms; spawning agent`);
       submittedPrompt = runParams.prompt;
-      if (stoppedDuringSetup() || settledDuringSetup()) return;
+      if (settledDuringSetup() || stoppedDuringSetup()) return;
       const spawnIdentity = withAutoCompactWindow(
         withAutoMemory(
           withCodeMode(
