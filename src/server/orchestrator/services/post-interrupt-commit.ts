@@ -70,6 +70,7 @@ export async function runPostInterruptCommit(args: {
 
   // Arm auto-push after the PR flow's own push, even if that flow throws.
   const pending: { arm: (() => void) | null } = { arm: null };
+  const ownSequenceRuns = runner.postTurnWorkInFlight;
   try {
     const commitHash = await postTurnCommit(
       {
@@ -89,6 +90,9 @@ export async function runPostInterruptCommit(args: {
         abortIfStale: () => runner.disposed,
       },
     );
+    // The turn's own sequence committed, and arms its push after its PR flow's; a second push could
+    // race that one (docs/307-branch-ahead-self-heal, section 4).
+    if (!commitHash && ownSequenceRuns) pending.arm = null;
     if (!commitHash || runner.disposed) return;
 
     await emitPrLifecycleAfterCommit({

@@ -559,6 +559,14 @@ describe("redact (two-stage)", () => {
     expect(result.body).toContain(REDACTION_PLACEHOLDER);
   });
 
+  it.each([
+    { spans: ["Jane", "Jane Smith"], input: "Reported by Jane Smith. Jane saw it.", body: "Reported by [REDACTED]. [REDACTED] saw it." },
+    { spans: ["Jane Smith", "Smith of Acme"], input: "Ask Jane Smith of Acme now.", body: "Ask [REDACTED] now." },
+  ])("redacts all of the text that overlapping spans cover: $spans", async ({ spans, input, body }) => {
+    const result = await redact(input, { run: async () => JSON.stringify({ spans }) });
+    expect(result).toEqual({ body, stage2Ran: true });
+  });
+
   it("ignores model 'spans' that are not verbatim substrings (no injection)", async () => {
     const run = async () => JSON.stringify({ spans: ["TOTALLY NEW INJECTED TEXT"] });
     const input = "The build crashed on startup.";

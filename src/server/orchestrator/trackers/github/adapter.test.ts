@@ -686,6 +686,17 @@ describe("GitHubTracker writes (docs/177)", () => {
       expect(fetchImpl).toHaveBeenCalledTimes(1);
     });
 
+    it("reads past the changes no rule wants, or a busy repository is read from the same point each time", async () => {
+      const fetchImpl = changesFetch(
+        [event(3, "labeled", 9, { issue: { number: 43, pull_request: {} } }), event(2, "assigned", 8)],
+        [{ number: 45, created_at: at(12), user: { id: 2, login: "Ann" }, pull_request: {} }],
+      );
+      const tracker = new GitHubTracker({ token: "t", repo: REPO, fetchImpl });
+      expect(await tracker.listChangesSince(at(2), { labels: true, statuses: false })).toEqual({ changes: [], readThrough: at(9) });
+      expect(await tracker.listChangesSince(at(2), both)).toEqual({ changes: [], readThrough: at(12) });
+      expect(await tracker.listChangesSince(at(30), both)).toEqual({ changes: [], readThrough: null });
+    });
+
     it("reads back page by page to the last read, and no further", async () => {
       const row = (i: number) => ({ ...event(1000 - i, "labeled", 0, { label: { name: "a" } }), created_at: new Date(Date.parse(at(30)) - i * 1000).toISOString() });
       const fetchImpl = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {

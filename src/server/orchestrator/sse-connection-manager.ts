@@ -11,8 +11,7 @@ export interface SseConnectionManagerOpts {
   workerReady: () => Promise<void>;
   onEvent: (event: SSEEvent) => void;
   onOpen?: (isReconnect: boolean) => void;
-  /** Return false to stop reconnect attempts for this disconnect. */
-  onDisconnect?: (attempt: number) => boolean | undefined;
+  onDisconnect?: (attempt: number) => void;
   isDisposed: () => boolean;
   resourcesStarted: () => boolean;
 }
@@ -109,11 +108,8 @@ export class SseConnectionManager {
   }
 
   private handleDisconnect(): void {
-    // Latch before the callback: downtime must grow even if retries stop.
     if (this._streamDownSince === 0) this._streamDownSince = Date.now();
-    const attempt = this.sseReconnectAttempts + 1;
-    const proceed = this.opts.onDisconnect?.(attempt);
-    if (proceed === false) return;
+    this.opts.onDisconnect?.(this.sseReconnectAttempts + 1);
     this.scheduleReconnect();
   }
 

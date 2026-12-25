@@ -123,6 +123,7 @@ export async function registerContainerRoutes(
             ...(deps.oomBreaker ? { oomBreaker: deps.oomBreaker } : {}),
             ...(deps.loopDetector ? { loopDetector: deps.loopDetector } : {}),
             sseBroadcast: deps.sseBroadcast,
+            ...postInterruptCommitDepsFrom(deps),
           },
           request.params.id,
         );

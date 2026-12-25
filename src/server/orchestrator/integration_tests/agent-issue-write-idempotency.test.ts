@@ -410,6 +410,40 @@ describe("Integration: issue write idempotency (planning#114)", () => {
     client.close();
   });
 
+  describe("a write that returns to an earlier value", () => {
+    const send = (path: string, payload: Record<string, unknown>) =>
+      app.inject({ method: "POST", url: `/api/sessions/${sessionId}/issue/${path}`, payload: { tracker: "github", id: "42", ...payload } });
+
+    it.each([
+      { path: "status", values: [{ status: "Closed" }, { status: "Open" }] },
+      { path: "assign", values: [{ assignee: "me" }, { assignee: null }] },
+      { path: "edit", values: [{ title: "A" }, { title: "B" }] },
+      { path: "comment/edit", values: [{ commentId: "9001", body: "a" }, { commentId: "9001", body: "b" }] },
+    ])("reaches the tracker again: $path", async ({ path: route, values: [a, b] }) => {
+      const client = await TestClient.connect(port, sessionId);
+      await client.receive();
+      for (const value of [a, b, a]) expect((await send(route, value)).statusCode).toBe(200);
+      const cards = await writeCardsInHistory();
+      expect(new Set(cards.map((c) => c.cardId)).size).toBe(3);
+      // A retry of the last write is still one write.
+      await send(route, a);
+      expect(await writeCardsInHistory()).toHaveLength(3);
+      client.close();
+    });
+
+    it("reaches the tracker again after the user undid it on its card", async () => {
+      const client = await TestClient.connect(port, sessionId);
+      await client.receive();
+      const first = await send("edit", { title: "A" });
+      client.send({ type: "undo_issue_write", cardId: (first.json() as { cardId: string }).cardId });
+      await vi.waitFor(() => expect(titles).toEqual(["A", "An open issue"]));
+      await vi.waitFor(async () => expect(await writeCardsInHistory()).toMatchObject([{ undoState: "undone" }]));
+      await send("edit", { title: "A" });
+      expect(titles).toEqual(["A", "An open issue", "A"]);
+      client.close();
+    });
+  });
+
   it("rejects a malformed relation or web link", async () => {
     const client = await TestClient.connect(port, sessionId);
     await client.receive();
@@ -462,6 +496,10 @@ describe("Integration: issue write idempotency (planning#114)", () => {
     const cards = await writeCardsInHistory();
     expect(cards).toHaveLength(2);
     expect(cards[0].cardId).not.toBe(cards[1].cardId);
+
+    // A retry of the first, after the second.
+    await editComment("9001", "corrected");
+    expect(commentPatchCount).toBe(2);
 
     client.close();
   });

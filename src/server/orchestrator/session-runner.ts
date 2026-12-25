@@ -1255,6 +1255,7 @@ export class SessionRunnerRegistry {
   private _onRunnerIdle?: (sessionId: string) => void;
   private _onRunnerCreated?: (runner: SessionRunnerInterface) => void;
   private _onViewersOrphaned?: (sessionId: string, incarnation: number) => void;
+  private replacing = new Set<string>();
   // Sessions whose runner was disposed while viewers were still attached to it.
   private orphanedViewers = new Set<string>();
 
@@ -1324,6 +1325,20 @@ export class SessionRunnerRegistry {
 
   dispose(sessionId: string, opts?: { force?: boolean; preserveAgent?: boolean }): void {
     this.runners.get(sessionId)?.dispose(opts);
+  }
+
+  /** While a restart runs, the next runner can still take over the queue of the one it stopped. */
+  isBeingReplaced(sessionId: string): boolean {
+    return this.replacing.has(sessionId);
+  }
+
+  async whileReplacing<T>(sessionId: string, restart: () => Promise<T>): Promise<T> {
+    this.replacing.add(sessionId);
+    try {
+      return await restart();
+    } finally {
+      this.replacing.delete(sessionId);
+    }
   }
 
   disposeAll(opts?: { preserveAgent?: boolean }): void {

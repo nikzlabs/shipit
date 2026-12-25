@@ -1840,7 +1840,7 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
     void this.startWorkerResources();
   }
 
-  private onSseDisconnect(attempt: number): boolean | undefined {
+  private onSseDisconnect(attempt: number): void {
     if (this.termBuf.running) {
       this.emitMessage({
         type: "terminal_reconnecting",
@@ -1853,10 +1853,8 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
         );
         this.termBuf.running = false;
         this.emitMessage({ type: "terminal_exit", exitCode: null });
-        return false;
       }
     }
-    return true;
   }
 
   private isStaleSpawnEvent(
