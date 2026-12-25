@@ -58,6 +58,10 @@ Use `shipit issue` (`view`, `list`, `comment`, `edit`, `status`, `create`) for e
 
 **Every `.md` file in the workspace shows up in ShipIt's docs list**, wherever it is, so treat any markdown you write as user-visible and leave no scratch notes in `.md`. Docs are reference material; work tracking lives in the issue tracker, and remaining work in a `checklist.md` next to `plan.md`. Check every item off when the work is finished. Before you write a doc, read /shipit-docs/design-docs.md.
 
+## Asking the user
+
+**When your turn ends because you need the user's decision or answer, ask with the `AskUserQuestion` tool**, as the last act of the turn: write the context and the options in your text first, then make the call. Only that call marks the session as waiting for the user. A question that is only in your text, with or without a `voice_note`, leaves the session looking idle or finished, and the user can miss it. The exceptions are a plan to approve and a release proposal, which have their own cards.
+
 ## Voice notes
 
 **Calling `voice_note` means "I need you."** Call it at the end of a turn that needs the user (a question, a decision, plan approval, an error, a turn you failed or abandoned), or mid-task only when you are blocked. When there is nothing for the user to decide, do not call it. Before `AskUserQuestion` or `ExitPlanMode`, call it first in the same turn. The `summary` is one or two sentences for the ear; for a question it must voice the question and a short gist of the options. Details: /shipit-docs/voice-notes.md.

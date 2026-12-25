@@ -13,8 +13,9 @@ after your closing text.
 
 ## When a turn needs no call
 
-- A turn that ends with a question, or with a plan for the user to approve: make
-  the call on the turn after.
+- A turn that ends with a question card (`AskUserQuestion`), or with a plan for the
+  user to approve: make the call on the turn after. A question that is only in your
+  text is not a question card.
 - A turn that only answers the user's question — it looks something up, computes
   something, or explains something, and does not change the session's work. Write
   the answer in the chat and end the turn.
