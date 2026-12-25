@@ -1,6 +1,6 @@
 // emitMessage alone survives reconnects, but does not persist transcript history.
 import { randomUUID } from "node:crypto";
-import type { WsServerMessage, WsSystemNotice } from "../shared/types.js";
+import type { WsError, WsServerMessage, WsSystemNotice } from "../shared/types.js";
 import type {
   SessionRunnerInterface,
   ChatMessageGroup,
@@ -335,6 +335,15 @@ export function buildSystemNotice(
   return {
     ws: { type: "system_notice", sessionId, message, level, id: noticeId },
     persisted: { role: "assistant", text: message, notice: true, noticeLevel: level, noticeId },
+  };
+}
+
+/** An error row and its live event, likewise with a shared ID. */
+export function buildErrorRow(sessionId: string, message: string): { ws: WsError; persisted: PersistedMessage } {
+  const id = `error-${randomUUID()}`;
+  return {
+    ws: { type: "error", message, sessionId, id },
+    persisted: { role: "assistant", text: `Error: ${message}`, isError: true, noticeId: id },
   };
 }
 

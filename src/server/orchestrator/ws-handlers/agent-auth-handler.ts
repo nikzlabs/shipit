@@ -1,7 +1,7 @@
 import type { WsServerMessage } from "../../shared/types.js";
 import type { AgentProcess } from "../../shared/types.js";
 import type { SessionRunnerInterface } from "../session-runner.js";
-import { emitChatCard, finalizeTurnRows } from "../chat-card-persistence.js";
+import { buildErrorRow, emitChatCard, finalizeTurnRows } from "../chat-card-persistence.js";
 import {
   credentialFailurePolicyFor,
   credentialFailureStopMessage,
@@ -59,22 +59,17 @@ export function wireAuthRequiredHandler(
         emitToViewers({ type: "error", message });
         return;
       }
-      const errorRow = { role: "assistant" as const, text: `Error: ${message}`, isError: true };
+      const { ws, persisted } = buildErrorRow(turnSessionId, message);
       // A failed heal settles first, so a queued turn may own the runner by now.
       if (runner.turnEpoch !== failingTurnEpoch) {
-        emitToViewers({ type: "error", message, sessionId: turnSessionId });
-        deps.chatHistoryManager.append(turnSessionId, errorRow);
+        emitToViewers(ws);
+        deps.chatHistoryManager.append(turnSessionId, persisted);
         return;
       }
       // Flush partial output before the error; the executor skips auth-path finalization.
       // The turn's rows are final after this, so the error row is appended after them.
       finalizeTurnRows(deps.chatHistoryManager, runner, turnSessionId);
-      emitChatCard(
-        runner,
-        { type: "error", message, sessionId: turnSessionId },
-        errorRow,
-        { chatHistoryManager: deps.chatHistoryManager, sessionId: turnSessionId },
-      );
+      emitChatCard(runner, ws, persisted, { chatHistoryManager: deps.chatHistoryManager, sessionId: turnSessionId });
     };
 
     const surfaceReauth = (): void => {

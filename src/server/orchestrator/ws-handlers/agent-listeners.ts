@@ -20,7 +20,7 @@ import {
   getContextWindowForModel,
 } from "../../shared/agent-registry.js";
 import type { VoiceNotePayload, VoiceNoteSource } from "../../shared/types/voice-note-types.js";
-import { emitChatCard, emitNoticeInTurn, finalizeTurnRows, persistTurnInProgress, savedBeforeReplay } from "../chat-card-persistence.js";
+import { buildErrorRow, emitChatCard, emitNoticeInTurn, finalizeTurnRows, persistTurnInProgress, savedBeforeReplay } from "../chat-card-persistence.js";
 import { denyAbandonedPermissionCards, settlePermissionCard } from "../permission-cards.js";
 import { buildUnansweredPermissionNotice, watchPermissionWait } from "../permission-wait-notice.js";
 import type { CompactionCard } from "../../shared/types.js";
@@ -297,12 +297,8 @@ export function wireAgentListeners(
       pendingAgentSessionId = null;
       const turnSessionId = opts.capturedSessionId;
       if (runner && turnSessionId) {
-        emitChatCard(
-          runner,
-          { type: "error", message, sessionId: turnSessionId },
-          { role: "assistant", text: `Error: ${message}`, isError: true },
-          { chatHistoryManager: deps.chatHistoryManager, sessionId: turnSessionId },
-        );
+        const { ws, persisted } = buildErrorRow(turnSessionId, message);
+        emitChatCard(runner, ws, persisted, { chatHistoryManager: deps.chatHistoryManager, sessionId: turnSessionId });
       } else {
         emitToViewers({ type: "error", message });
       }
@@ -969,12 +965,8 @@ export function wireAgentListeners(
         persistedTerminalErrorRow = true;
         try {
           if (runner) {
-            emitChatCard(
-              runner,
-              { type: "error", message: resultError, sessionId: usageSessionId },
-              { role: "assistant", text: `Error: ${resultError}`, isError: true },
-              { chatHistoryManager: deps.chatHistoryManager, sessionId: usageSessionId },
-            );
+            const { ws, persisted } = buildErrorRow(usageSessionId, resultError);
+            emitChatCard(runner, ws, persisted, { chatHistoryManager: deps.chatHistoryManager, sessionId: usageSessionId });
           } else {
             emitToViewers({ type: "error", message: resultError });
             deps.chatHistoryManager.append(usageSessionId, {

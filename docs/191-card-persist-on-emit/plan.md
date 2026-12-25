@@ -114,6 +114,11 @@ auth handler writes its error. So the executor makes the failing turn's rows
 final before it settles, and the auth handler only appends its error row when
 a newer turn owns the runner.
 
+An error row that is appended after the final rows is still in the turn's event
+buffer, so a reconnect replays its `error` event to a page that already loaded the
+row. `buildErrorRow` gives both one id, as `buildSystemNotice` does for a notice,
+and the page drops the second.
+
 Late assistant text after a result, in the same turn (Codex), is not saved on a
 plain exit, and was not saved before this change either. Only an error after it
 used to save it, as a second copy of the whole turn.
