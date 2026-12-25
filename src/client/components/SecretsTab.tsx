@@ -188,9 +188,13 @@ function SecretsPanel({ repoUrl }: { repoUrl: string | null }) {
 
   function addCustomRow() {
     setCustomRows([...pinnedCustomRows, {
-      id: `added:${addedRowsRef.current++}`, key: "", value: "", storedKey: null,
+      id: newRowId(), key: "", value: "", storedKey: null,
     }]);
     touched();
+  }
+
+  function newRowId(): string {
+    return `added:${addedRowsRef.current++}`;
   }
 
   /**
@@ -225,7 +229,9 @@ function SecretsPanel({ repoUrl }: { repoUrl: string | null }) {
         // Removed while the save was in flight, so it must not come back.
         ...[...sentRows].filter(([id]) => !now.some((row) => row.id === id)).map(([, sent]) => sent.name),
       ]);
-      return [...rows, ...names.filter((name) => !present.has(name)).map(storedRow)];
+      return [...rows, ...names.filter((name) => !present.has(name))
+        // A renamed row still has the id made from its old name, which `name` may be.
+        .map((name) => ({ ...storedRow(name), id: newRowId() }))];
     });
   }
 
@@ -326,7 +332,17 @@ function SecretsPanel({ repoUrl }: { repoUrl: string | null }) {
       if (SAVES.get(repoUrl) !== mine) return;
       // Named, because the panel it failed for may be gone by now: the dialog
       // can have been closed, or opened for another repository.
-      const reason = err instanceof ApiError && err.status === 400 ? ` — ${err.message}` : "";
+      let reason = err instanceof ApiError && err.status === 400 ? ` — ${err.message}` : "";
+      const mayBeSaved = !(err instanceof ApiError) || err.status >= 500;
+      if (mayBeSaved && rename.length > 0) {
+        // Sending a rename that did land again would move the wrong value.
+        reason = " — check the names below, because the rename may have been saved";
+        setValues({});
+        setCleared(new Set());
+        setCustomRows(null);
+        setLoaded(false);
+        load();
+      }
       useUiStore.getState().setToast({
         message: `Failed to save secrets for ${parseRepoLabel(repoUrl)}${reason}`,
       });
@@ -414,7 +430,7 @@ function SecretsPanel({ repoUrl }: { repoUrl: string | null }) {
         </header>
         <div className="space-y-2">
           {customRowsToShow.map((row, idx) => (
-            <div key={idx} className="flex items-center gap-2">
+            <div key={row.id} className="flex items-center gap-2">
               <input
                 type="text"
                 value={row.key}

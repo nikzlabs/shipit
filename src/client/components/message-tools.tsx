@@ -192,7 +192,7 @@ export function ToolUseItem({ tool, result, isLast, isStreaming, onAnswerQuestio
   const isInspectable = inProgress || hasResult;
 
   const commandText = inputText(tool.input.command)?.slice(0, COMMAND_SUMMARY_CHARS);
-  const filePathText = "file_path" in tool.input && tool.input.file_path
+  const filePathText = tool.input.file_path
     ? sessionRelativePath(tool.input.file_path)
     : null;
   const patternText = inputText(tool.input.pattern);

@@ -134,6 +134,11 @@ describe("ToolUseItem with malformed or structured input", () => {
     expect(screen.getByText('{"id":1}')).toBeInTheDocument();
   });
 
+  it("draws a call whose whole input is a number", () => {
+    line("lookup", 5 as unknown as Record<string, unknown>);
+    expect(screen.getByText("lookup")).toBeInTheDocument();
+  });
+
   it("shortens a long object", () => {
     line("mcp__es__search", { query: { text: "x".repeat(500) } });
     expect(screen.getByText(/^\{"text":"x+$/).textContent).toHaveLength(80);

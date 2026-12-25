@@ -663,6 +663,63 @@ describe("ProjectSettings - Secrets tab", () => {
     expect(screen.getByTestId("secrets-save")).toHaveTextContent(/^Save$/);
   });
 
+  it("reads the names again when a rename may have been saved without an answer", async () => {
+    const base = secretsFetch();
+    fetchMock = vi.fn((input: unknown, init?: { method?: string }) => {
+      if (init?.method !== "PUT") return base(input, init);
+      storedKeys = ["B"];
+      return Promise.reject(new TypeError("Failed to fetch"));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderOnSecretsTab(["A"]);
+    await rename(0, "B");
+    await save();
+    await waitFor(() => {
+      expect(useUiStore.getState().toast?.message).toContain("may have been saved");
+    });
+    expect(await screen.findByTestId("secret-key-0")).toHaveValue("B");
+    await save();
+    expect(savedPayloads()[1]).toEqual({ repoUrl: REPO_URL, set: {}, keep: ["B"] });
+  });
+
+  it("keeps typed values when a save without a rename gets no answer", async () => {
+    fetchMock = secretsFetch({ saveOk: false });
+    vi.stubGlobal("fetch", fetchMock);
+    renderOnSecretsTab(["A"]);
+    fireEvent.change(await screen.findByTestId("secret-value-0"), { target: { value: "typed" } });
+    await save();
+    await waitFor(() => { expect(useUiStore.getState().toast).not.toBeNull(); });
+    expect(screen.getByTestId("secret-value-0")).toHaveValue("typed");
+  });
+
+  it("keeps the cursor on the same secret when a saved row moves to the declared section", async () => {
+    fetchMock = secretsFetch({ deferSave: true });
+    vi.stubGlobal("fetch", fetchMock);
+    declare("D");
+    renderOnSecretsTab(["A", "B", "C"]);
+    await rename(0, "D");
+    await save();
+    await userEvent.type(screen.getByTestId("secret-value-1"), "ty");
+    await answerSave(0);
+    await userEvent.keyboard("ped");
+    expect(screen.getByTestId("secret-key-0")).toHaveValue("B");
+    expect(screen.getByTestId("secret-value-0")).toHaveValue("typed");
+    expect(screen.getByTestId("secret-value-1")).toHaveValue("");
+  });
+
+  it("keeps rows apart when the old name of a renamed secret is used again", async () => {
+    renderOnSecretsTab(["A"]);
+    await rename(0, "B");
+    await saveAndSettle();
+    declare("A");
+    fireEvent.change(await screen.findByTestId("secret-value-A"), { target: { value: "v" } });
+    await saveAndSettle();
+    declare();
+    await saveAndSettle();
+    expect(screen.getAllByTestId(/^secret-key-\d+$/).map((el) => (el as HTMLInputElement).value))
+      .toEqual(["B", "A"]);
+  });
+
   it("keeps a stored secret whose name is declared as platform-provided", async () => {
     usePreviewStore.getState().setSecrets({
       declared: [{ name: "GITHUB_TOKEN", source: "platform:github_token", services: ["api"] }],
