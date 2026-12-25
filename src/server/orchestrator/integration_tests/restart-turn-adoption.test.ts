@@ -100,6 +100,7 @@ describe("Integration: adopting a turn that outlived the orchestrator (docs/240)
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     for (const r of runners) r.dispose({ force: true });
     await worker.stop();
     dbManager.close();
@@ -332,6 +333,27 @@ describe("Integration: adopting a turn that outlived the orchestrator (docs/240)
     // Once for the whole replay, once for the tool result after it.
     expect(saved).toHaveLength(2);
     expect(rowTexts()).toEqual(["refactor the parser", "MIDTURN_TEXT", "STEP_TWO", "STEP_THREE", "AFTER_REPLAY"]);
+  });
+
+  it("counts no event as saved when the save after the replay fails", async () => {
+    await startPreRestartTurn();
+    toolCall("t1", "");
+    toolCall("t2", "STEP_TWO");
+    seedPreCrashHistory();
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const replace = vi.spyOn(chatHistoryManager, "replaceInProgress").mockImplementation(() => { throw new Error("disk full"); });
+
+    const runner = makeRunner();
+    await runner.resumeInFlightTurn();
+    await waitFor(() => replace.mock.calls.length > 0, 3000, "save after the replay");
+    expect(runner.accumulatedText).toContain("STEP_TWO");
+    expect(runner.lastPersistedBufferIndex).toBe(0);
+
+    replace.mockRestore();
+    toolCall("t3", "AFTER");
+    await waitFor(() => rowTexts().includes("AFTER"), 3000, "next save");
+    expect(rowTexts()).toContain("STEP_TWO");
+    expect(runner.lastPersistedBufferIndex).toBeGreaterThan(0);
   });
 
   it("saves the replayed turn at once, with what came during the hold behind it", async () => {

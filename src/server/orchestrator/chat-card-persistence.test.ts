@@ -521,6 +521,28 @@ describe("saving a running turn writes only what changed", () => {
     expect(savedTexts(history)).toEqual(["step t1, more", "step t2", "step t3"]);
   });
 
+  it("counts a card's event as saved only when the card was saved", () => {
+    const { runner } = fakeRunner([group("t1")]);
+    const history = new ChatHistoryManager(new DatabaseManager(":memory:"));
+    const setPhase = (status: "success" | "error") => persistCardTransition(
+      runner, { chatHistoryManager: history, sessionId: "s1" },
+      (m) => m.subAgentConsult?.cardId === "c1",
+      (m) => ({ ...m, subAgentConsult: { ...m.subAgentConsult!, status } }),
+      () => undefined,
+    );
+    emitNoticeInTurn(runner, "s1", "before", history);
+    expect(runner.lastPersistedBufferIndex).toBe(1);
+    runner.replaying = true;
+    emitChatCard(runner, { type: "error", message: "event" }, consult("c1", "pending"), { chatHistoryManager: history, sessionId: "s1" });
+    setPhase("error");
+    expect(runner.lastPersistedBufferIndex).toBe(1);
+
+    runner.replaying = false;
+    setPhase("success");
+    expect(runner.lastPersistedBufferIndex).toBe(2);
+    expect(history.listSubAgentConsultCards("s1").map((c) => c.status)).toEqual(["success"]);
+  });
+
   it("saves the turn after a transaction around a save rolled back", () => {
     const { runner } = fakeRunner([group("t1")]);
     const db = new DatabaseManager(":memory:");

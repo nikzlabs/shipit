@@ -184,16 +184,18 @@ export function finalizeCutOffTurnRows(
   markTurnRowsFinalized(runner);
 }
 
+/** False when nothing was saved; `lastPersistedBufferIndex` must then stay where it is. */
 export function persistTurnInProgress(
   chatHistoryManager: Pick<InProgressPersister, "replaceInProgress">,
   runner: TurnRows & { committedBodyIds?: CommittedBodyIds; replaying?: boolean },
   sessionId: string,
-): void {
-  if (turnRowsFinalized(runner) || runner.replaying) return;
+): boolean {
+  if (turnRowsFinalized(runner) || runner.replaying) return false;
   const messages = turnMessages(runner, { inProgress: true });
   chatHistoryManager.replaceInProgress(sessionId, messages);
   // Mark the written snapshot, not live groups that can keep accumulating content.
   if (runner.committedBodyIds) markMessagesCommitted(runner.committedBodyIds, messages);
+  return true;
 }
 
 /**
@@ -268,10 +270,10 @@ export function emitChatCard(
   }
 
   recordChatCard(runner, persisted);
-  persistTurnInProgress(persist.chatHistoryManager, runner, persist.sessionId);
+  const saved = persistTurnInProgress(persist.chatHistoryManager, runner, persist.sessionId);
 
   // Replaying events already in the snapshot can overwrite the card's carrier message.
-  if (typeof runner.getTurnEventBuffer === "function") {
+  if (saved && typeof runner.getTurnEventBuffer === "function") {
     runner.lastPersistedBufferIndex = runner.getTurnEventBuffer().length;
   }
 }
@@ -313,8 +315,8 @@ export function persistCardTransition(
   const patchedInFlight =
     turnOwnsInProgressRows && updateRecordedCard(runner, matches, patchRecorded);
   if (patchedInFlight) {
-    persistTurnInProgress(persist.chatHistoryManager, runner, persist.sessionId);
-    if (typeof runner.getTurnEventBuffer === "function") {
+    const saved = persistTurnInProgress(persist.chatHistoryManager, runner, persist.sessionId);
+    if (saved && typeof runner.getTurnEventBuffer === "function") {
       runner.lastPersistedBufferIndex = runner.getTurnEventBuffer().length;
     }
   } else {

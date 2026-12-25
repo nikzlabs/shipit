@@ -585,8 +585,9 @@ export class ChatHistoryManager {
   }
 
   append(sessionId: string, message: PersistedMessage): number {
+    const id = this.stmtInsert.run(this.toRow(sessionId, message)).lastInsertRowid as number;
     if (message.inProgress) this.inProgressWrittenHere.add(sessionId);
-    return this.stmtInsert.run(this.toRow(sessionId, message)).lastInsertRowid as number;
+    return id;
   }
 
   load(sessionId: string): PersistedMessage[] {
@@ -1153,13 +1154,13 @@ export class ChatHistoryManager {
   }
 
   saveMessages(sessionId: string, messages: PersistedMessage[]): void {
-    if (messages.some((m) => m.inProgress)) this.inProgressWrittenHere.add(sessionId);
     this.db.transaction(() => {
       this.stmtDeleteBySession.run(sessionId);
       for (const msg of messages) {
         this.stmtInsert.run(this.toRow(sessionId, msg));
       }
     })();
+    if (messages.some((m) => m.inProgress)) this.inProgressWrittenHere.add(sessionId);
   }
 
   markRolledBackFromIndex(sessionId: string, gapPosition: number, codeRollbackHash: string): number[] {
@@ -1257,7 +1258,6 @@ export class ChatHistoryManager {
    * turn costs one row per tool result (docs/191-card-persist-on-emit).
    */
   replaceInProgress(sessionId: string, messages: PersistedMessage[]): void {
-    this.inProgressWrittenHere.add(sessionId);
     const saved = this.savedTurnRows.get(sessionId);
     // A save that throws leaves nothing to compare with, so the next one rewrites the turn.
     this.savedTurnRows.delete(sessionId);
@@ -1265,6 +1265,8 @@ export class ChatHistoryManager {
       rows: this.updateChangedTurnRows(sessionId, messages, saved) ?? this.rewriteTurnRows(sessionId, messages),
       revision: this.transcriptRevision(sessionId),
     }))();
+    // Only now: after a failed save, the in-progress rows are still those of an earlier process.
+    this.inProgressWrittenHere.add(sessionId);
     // An outer transaction could still roll these rows back.
     if (this.db.inTransaction) return;
     if (messages.length > 0 && messages.every((m) => m.inProgress)) this.savedTurnRows.set(sessionId, written);

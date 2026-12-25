@@ -1905,8 +1905,8 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
     try {
       const history = this._systemTurnDeps?.listenerDeps.chatHistoryManager;
       if (!history) return;
-      persistTurnInProgress(history, this, this.sessionId);
-      this.lastPersistedBufferIndex = this.getTurnEventBuffer().length;
+      const saved = persistTurnInProgress(history, this, this.sessionId);
+      if (saved) this.lastPersistedBufferIndex = this.getTurnEventBuffer().length;
     } catch (err) {
       console.error(`[container-runner:${this.sessionId}] saving the replayed turn failed:`, err);
     }

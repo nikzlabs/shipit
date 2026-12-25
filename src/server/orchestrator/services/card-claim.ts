@@ -224,8 +224,8 @@ function syncRecordedCard<F extends DecisionCardField, Row extends { sessionId: 
   const ownsInProgressRows =
     runner.running && (deps.chatHistoryManager.hasInProgress?.(sessionId) ?? true);
   if (patched && ownsInProgressRows) {
-    persistTurnInProgress(deps.chatHistoryManager, runner, sessionId);
-    if (typeof runner.getTurnEventBuffer === "function") {
+    const saved = persistTurnInProgress(deps.chatHistoryManager, runner, sessionId);
+    if (saved && typeof runner.getTurnEventBuffer === "function") {
       runner.lastPersistedBufferIndex = runner.getTurnEventBuffer().length;
     }
   }

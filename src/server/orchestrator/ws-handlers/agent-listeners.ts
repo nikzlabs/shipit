@@ -792,8 +792,8 @@ export function wireAgentListeners(
 
       const usageSessionId = opts.capturedSessionId;
       if (usageSessionId && runner) {
-        persistTurnInProgress(deps.chatHistoryManager, runner, usageSessionId);
-        runner.lastPersistedBufferIndex = runner.getTurnEventBuffer().length;
+        const saved = persistTurnInProgress(deps.chatHistoryManager, runner, usageSessionId);
+        if (saved) runner.lastPersistedBufferIndex = runner.getTurnEventBuffer().length;
       } else if (usageSessionId) {
         deps.chatHistoryManager.replaceInProgress(usageSessionId, []);
       }
