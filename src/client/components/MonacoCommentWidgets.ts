@@ -21,6 +21,7 @@
  */
 
 import type * as monaco from "monaco-editor";
+import { isImeKeydown } from "../utils/ime.js";
 
 export const ADD_COMMENT_TOOLTIP = "Click to add a comment on this line";
 
@@ -160,6 +161,16 @@ export function createCommentWidgetManager(
   let commentedLines = new Set<number>();
 
   const editingIds = new Set<string>();
+
+  const escapeActions = new WeakMap<EventTarget, () => void>();
+  const onEscape = (e: KeyboardEvent): void => {
+    const cancel = e.key === "Escape" && e.target ? escapeActions.get(e.target) : undefined;
+    if (!cancel) return;
+    e.stopPropagation();
+    if (!isImeKeydown(e)) cancel();
+  };
+  // On `window`, so that it runs before the dialog around the editor closes with the typed text.
+  window.addEventListener("keydown", onEscape, true);
   let lastOpenState = false;
 
   function syncOpenState(): void {
@@ -446,11 +457,8 @@ export function createCommentWidgetManager(
           e.preventDefault();
           saveEdit();
         }
-        if (e.key === "Escape") {
-          e.stopPropagation();
-          endEdit();
-        }
       });
+      escapeActions.set(textarea, endEdit);
 
       editButtons.appendChild(cancelBtn);
       editButtons.appendChild(saveBtn);
@@ -618,11 +626,8 @@ export function createCommentWidgetManager(
         e.preventDefault();
         submit();
       }
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        removeInputZone();
-      }
     });
+    escapeActions.set(textarea, removeInputZone);
 
     buttons.appendChild(cancelBtn);
     buttons.appendChild(addBtn);
@@ -744,6 +749,7 @@ export function createCommentWidgetManager(
       glyphDisposable.dispose();
       for (const disposable of hoverDisposables) disposable.dispose();
       for (const disposable of layoutDisposables) disposable.dispose();
+      window.removeEventListener("keydown", onEscape, true);
 
       // A torn-down editor must never leave Send disabled.
       editingIds.clear();

@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { renderHook, waitFor, cleanup } from "@testing-library/react";
+import { renderHook, waitFor, cleanup, act } from "@testing-library/react";
 import { useSessionActivation } from "./useSessionActivation.js";
 import { useRepoStore } from "../stores/repo-store.js";
 import { useSessionStore } from "../stores/session-store.js";
+import { useSettingsStore } from "../stores/settings-store.js";
 
 const REPO = "https://github.com/acme/app";
 const originalClaim = useRepoStore.getState().claimSession;
@@ -41,5 +42,29 @@ describe("useSessionActivation on the new-session page", () => {
     rerender({ ready: true });
     await waitFor(() => expect(useSessionStore.getState().sessionId).toBe("s1"));
     expect(claimSession).toHaveBeenCalledWith(REPO, expect.any(AbortSignal));
+  });
+});
+
+describe("useSessionActivation leaving a session for a new one", () => {
+  it("drops the file chips of the session it leaves", async () => {
+    claimSession.mockResolvedValue({ sessionId: "s2", sessionDir: "/s2" });
+    useSessionStore.setState({ sessionId: "s1" });
+    useSettingsStore.getState().addPendingFile("/uploads/shot.png");
+    const { result } = renderHook(() => useSessionActivation({
+      urlSessionId: "s1",
+      sessionId: "s1",
+      isNewSessionRoute: false,
+      newSessionRepoSlug: undefined,
+      newSessionRepoUrl: undefined,
+      newSessionRepoReady: false,
+      bootstrapLoaded: true,
+      reposLength: 1,
+      disableAutoFix: vi.fn(),
+      navigate: vi.fn(),
+    }));
+
+    await act(async () => { await result.current.handleNewSessionForRepo(REPO); });
+
+    expect(useSettingsStore.getState().pendingFiles).toEqual([]);
   });
 });

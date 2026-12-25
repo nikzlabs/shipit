@@ -42,6 +42,16 @@ export function eventMatchesPtt(e: KeyboardEvent, hotkey: string): boolean {
   );
 }
 
+/** The release of any key of the hotkey. Fingers lift in any order, so the rest need not be held still. */
+function isPttRelease(e: KeyboardEvent, hotkey: string): boolean {
+  const parts = hotkey.toLowerCase().split("+").map((p) => p.trim());
+  const key = normalizeKey(e.key);
+  if (key === "control") return parts.includes("ctrl") || parts.includes("mod");
+  if (key === "meta") return parts.some((p) => p === "cmd" || p === "meta" || p === "mod");
+  if (key === "alt") return parts.includes("alt") || parts.includes("opt");
+  return parts.includes(key);
+}
+
 export interface UseVoiceInputOptions {
 
   enabled: boolean;
@@ -74,7 +84,8 @@ export interface VoiceInputApi {
    * the only recovery is to record again.
    */
   canRetryTranscription: boolean;
-  startRecording: () => void;
+  /** `hotkeyHeld`: the push-to-talk key opened this composer and is still down, so its release stops the recording. */
+  startRecording: (opts?: { hotkeyHeld?: boolean }) => void;
   stopRecording: () => void;
 
   cancelRecording: () => void;
@@ -110,6 +121,12 @@ export function useVoiceInput(options: UseVoiceInputOptions): VoiceInputApi {
   // Kept for a resend. A session switch does not clear it, because the origin says where the text belongs.
   const pendingAudioRef = useRef<{ blob: Blob; mimeType: string; origin: TranscriptOrigin } | null>(null);
   const captureRef = useRef<(ActiveCapture & { origin: TranscriptOrigin }) | null>(null);
+  // Set while the browser has not granted the microphone yet. Clearing it drops the request; `cancelled`
+  // does too, but a second start can still take the request over.
+  const pendingStartRef = useRef<{ origin: TranscriptOrigin; cancelled: boolean } | null>(null);
+  const pttHeldRef = useRef(false);
+  const enabledRef = useRef(enabled);
+  enabledRef.current = enabled;
   const subscribersRef = useRef<Set<(text: string, origin?: TranscriptOrigin) => void>>(new Set());
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const startedAtRef = useRef(0);
@@ -205,10 +222,16 @@ export function useVoiceInput(options: UseVoiceInputOptions): VoiceInputApi {
     }
   }, [clearTimers, transcribe]);
 
-  const startRecording = useCallback(() => {
+  const startRecording = useCallback((opts?: { hotkeyHeld?: boolean }) => {
     if (!enabled) return;
+    if (opts?.hotkeyHeld) pttHeldRef.current = true;
     if (captureRef.current) return;
     if (state === "transcribing") return;
+    if (pendingStartRef.current) {
+      pendingStartRef.current.cancelled = false;
+      startedAtRef.current = Date.now();
+      return;
+    }
     setErrorMessage(null);
     setCleanupWarning(null);
 
@@ -217,11 +240,19 @@ export function useVoiceInput(options: UseVoiceInputOptions): VoiceInputApi {
 
     startedAtRef.current = Date.now();
     const origin = transcriptOrigin(sessionIdRef.current);
+    const start = { origin, cancelled: false };
+    pendingStartRef.current = start;
     void (async () => {
       try {
         const capture = await startCapture();
 
-        if (!enabled || draftKeyOf(origin) !== sessionIdRef.current) { capture.abort(); return; }
+        if (pendingStartRef.current !== start) { capture.abort(); return; }
+        pendingStartRef.current = null;
+        if (start.cancelled || !enabledRef.current || draftKeyOf(origin) !== sessionIdRef.current) {
+          capture.abort();
+          setState((s) => (s === "error" ? "idle" : s));
+          return;
+        }
         captureRef.current = { ...capture, origin };
         setState("recording");
         setElapsedMs(0);
@@ -229,6 +260,8 @@ export function useVoiceInput(options: UseVoiceInputOptions): VoiceInputApi {
           setElapsedMs(Date.now() - startedAtRef.current);
         }, 200);
       } catch (err) {
+        if (pendingStartRef.current !== start) return;
+        pendingStartRef.current = null;
         const msg = err instanceof MicPermissionError ? err.message : "Could not start recording";
         setErrorMessage(msg);
         setState("error");
@@ -237,6 +270,7 @@ export function useVoiceInput(options: UseVoiceInputOptions): VoiceInputApi {
   }, [enabled, state]);
 
   const stopRecording = useCallback(() => {
+    if (pendingStartRef.current) pendingStartRef.current.cancelled = true;
     if (!captureRef.current) return;
     void finishRecording();
   }, [finishRecording]);
@@ -244,10 +278,13 @@ export function useVoiceInput(options: UseVoiceInputOptions): VoiceInputApi {
   const abortRecording = useCallback(() => {
     const capture = captureRef.current;
     captureRef.current = null;
+    // A start has already cleared the message of an earlier error, so its state must go too.
+    const wasStarting = pendingStartRef.current !== null;
+    pendingStartRef.current = null;
     clearTimers();
     if (capture) capture.abort();
     setElapsedMs(0);
-    setState((s) => (s === "recording" ? "idle" : s));
+    setState((s) => (s === "recording" || (wasStarting && s === "error") ? "idle" : s));
   }, [clearTimers]);
 
   const onTranscript = useCallback((cb: (text: string, origin?: TranscriptOrigin) => void) => {
@@ -271,10 +308,11 @@ export function useVoiceInput(options: UseVoiceInputOptions): VoiceInputApi {
     if (e.repeat) return;                                              
     if (!hotkey || !eventMatchesPtt(e, hotkey)) return;
     e.preventDefault();
-    startRecording();
+    startRecording({ hotkeyHeld: true });
   });
   useEventListener(pttTarget, "keyup", (e) => {
-    if (!hotkey || !eventMatchesPtt(e, hotkey)) return;
+    if (!pttHeldRef.current || !hotkey || !isPttRelease(e, hotkey)) return;
+    pttHeldRef.current = false;
     e.preventDefault();
     stopRecording();
   });
@@ -284,24 +322,31 @@ export function useVoiceInput(options: UseVoiceInputOptions): VoiceInputApi {
       target: enabled ? window : null,
       type: "blur",
       handler: () => {
-        if (!captureRef.current) return;
-
         if (document.activeElement instanceof HTMLIFrameElement) return;
-        void finishRecording();
+        // The release of a held key is lost now. A clicked start stays: the permission prompt can
+        // itself take the focus.
+        const held = pttHeldRef.current;
+        pttHeldRef.current = false;
+        if (held || captureRef.current) stopRecording();
       },
     },
     {
       target: enabled ? document : null,
       type: "visibilitychange",
       handler: () => {
-        if (document.hidden && captureRef.current) void finishRecording();
+        if (!document.hidden) return;
+        pttHeldRef.current = false;
+        stopRecording();
       },
     },
   ]);
 
   // eslint-disable-next-line no-restricted-syntax -- abort capture when the active session changes
   useEffect(() => {
+    const start = pendingStartRef.current;
     abortRecording();
+    // The new-session draft was sent, so a microphone request made in it goes along to its session.
+    if (start && draftKeyOf(start.origin) === sessionId) pendingStartRef.current = start;
     setCleanupWarning(null);
   }, [sessionId, abortRecording]);
 
@@ -310,6 +355,7 @@ export function useVoiceInput(options: UseVoiceInputOptions): VoiceInputApi {
     clearTimers();
     captureRef.current?.abort();
     captureRef.current = null;
+    pendingStartRef.current = null;
   }, [clearTimers]);
 
   const resendGoesElsewhere = canRetryTranscription && pendingAudioRef.current !== null

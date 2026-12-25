@@ -59,22 +59,25 @@ export async function startCapture(): Promise<ActiveCapture> {
     throw new MicPermissionError(`Could not access the microphone: ${(err as Error).message}`);
   }
 
+  const releaseStream = (): void => {
+    for (const track of stream.getTracks()) track.stop();
+  };
+
   const mimeType = pickMimeType();
-  const recorder = mimeType
-    ? new MediaRecorder(stream, { mimeType })
-    : new MediaRecorder(stream);
+  let recorder: MediaRecorder;
+  try {
+    recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+    recorder.start();
+  } catch (err) {
+    releaseStream();
+    throw err;
+  }
   const chunks: Blob[] = [];
   let stopped = false;
 
   recorder.addEventListener("dataavailable", (e) => {
     if (e.data && e.data.size > 0) chunks.push(e.data);
   });
-
-  function releaseStream(): void {
-    for (const track of stream.getTracks()) track.stop();
-  }
-
-  recorder.start();
 
   return {
     stop(): Promise<CaptureResult> {

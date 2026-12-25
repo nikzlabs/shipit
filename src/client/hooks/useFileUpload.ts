@@ -88,19 +88,19 @@ export function useFileUpload(sessionId: string | undefined) {
           if (wasUploadDismissed(items[i].id)) {
             releaseUploadBytes(items[i].id);
             forgetUploadDismissal(items[i].id);
-            markUploadDeleted(uploaded.path);
+            markUploadDeleted(sid, uploaded.path);
             void deleteUploadFromServer(sid, uploaded.path);
             continue;
           }
           if (!st.sessionUploads.some((u) => u.id === items[i].id)) {
 
             releaseUploadBytes(items[i].id);
-            clearUploadTombstone(uploaded.path);
+            clearUploadTombstone(sid, uploaded.path);
             addDraftUpload(sid, uploaded.path);
             continue;
           }
 
-          clearUploadTombstone(uploaded.path);
+          clearUploadTombstone(sid, uploaded.path);
           addDraftUpload(sid, uploaded.path);
           st.updateSessionUpload(items[i].id, {
             status: "ready",
@@ -197,7 +197,7 @@ export function useFileUpload(sessionId: string | undefined) {
 
     noteUploadDismissed(item.id);
     if (item.path && sessionId) {
-      markUploadDeleted(item.path);
+      markUploadDeleted(sessionId, item.path);
 
       removeDraftUploads(sessionId, [item.path]);
       void deleteUploadFromServer(sessionId, item.path);

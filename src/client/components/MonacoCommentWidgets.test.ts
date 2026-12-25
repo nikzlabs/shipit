@@ -521,10 +521,21 @@ describe("MonacoCommentWidgets", () => {
     manager.openCommentInput(11);
     const zone = [...fake.zones.values()][0];
     const textarea = zone.domNode.querySelector("textarea")!;
-    const evt = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
-    textarea.dispatchEvent(evt);
-    expect(onAdd).not.toHaveBeenCalled();
-    expect(fake.zones.size).toBe(0);
+    document.body.appendChild(zone.domNode);
+    // How the dialog around the editor listens.
+    const closeDialog = vi.fn();
+    document.addEventListener("keydown", closeDialog, true);
+    try {
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", isComposing: true, bubbles: true }));
+      expect(fake.zones.size).toBe(1);
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      expect(onAdd).not.toHaveBeenCalled();
+      expect(fake.zones.size).toBe(0);
+      expect(closeDialog).not.toHaveBeenCalled();
+    } finally {
+      document.removeEventListener("keydown", closeDialog, true);
+      zone.domNode.remove();
+    }
   });
 
   it("comment card delete button calls onDeleteComment with id", () => {

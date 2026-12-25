@@ -104,10 +104,18 @@ describe("CommentInput voice dictation", () => {
     expect(onCancel).not.toHaveBeenCalled();
   });
 
+  it("leaves the recording of another input alone", () => {
+    fakeVoice.state = "recording";
+    renderInput();
+    renderInput();
+    fireEvent.keyDown(screen.getAllByRole("textbox")[0], { key: "Escape" });
+    expect(fakeVoice.cancelled).toBe(1);
+  });
+
   it("still cancels the comment on Escape when not recording", () => {
     const onCancel = vi.fn();
     renderInput({ onCancel });
-    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Escape" });
     expect(onCancel).toHaveBeenCalled();
   });
 });

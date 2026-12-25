@@ -29,6 +29,7 @@ import { MobileRecordingOverlay } from "../MobileRecordingOverlay.js";
 import { useVoiceInput } from "../../voice/use-voice-input.js";
 import { deliverTranscript, registerComposer } from "../../voice/draft-transcripts.js";
 import { spliceTranscript } from "../../voice/insert-transcript.js";
+import { isImeKeydown } from "../../utils/ime.js";
 import { useSettingsStore } from "../../stores/settings-store.js";
 import { useKeybinding } from "../../keybindings/use-keybinding.js";
 import { ContextDialMount } from "./ContextDialMount.js";
@@ -469,7 +470,7 @@ export function MessageInput({
     // The voice hotkey can open this overlay on an install that cannot run a turn. Clear the
     // flag either way.
     if (quickCaptureAutoMic && voiceInputEnabled) {
-      if (!inert) voice.startRecording();
+      if (!inert) voice.startRecording({ hotkeyHeld: true });
       useUiStore.getState().setQuickCaptureAutoMic(false);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `voice.startRecording`'s identity changes with the recorder's own state, so depending on it would re-run this one-shot arm-the-mic effect mid-recording
@@ -689,7 +690,7 @@ export function MessageInput({
     if (showAutoComplete || showSkillMenu) return;
 
     if (isMobile) return;
-    if (e.key === "Enter" && !e.shiftKey) {
+    if (e.key === "Enter" && !e.shiftKey && !isImeKeydown(e.nativeEvent)) {
       e.preventDefault();
       handleSubmit();
     }

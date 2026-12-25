@@ -9,6 +9,7 @@ import { spliceTranscript } from "../../voice/insert-transcript.js";
 import { MicButton } from "../MicButton.js";
 import { MobileRecordingOverlay } from "../MobileRecordingOverlay.js";
 import { Button } from "../ui/button.js";
+import { isImeKeydown } from "../../utils/ime.js";
 
 export function CommentInput({
   onSubmit,
@@ -33,6 +34,7 @@ export function CommentInput({
   // eslint-disable-next-line no-restricted-syntax -- mirror the typed text to the parent, which keeps it across a remount
   useEffect(() => { onTextChangeRef.current?.(text); }, [text]);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   const isMobile = useIsMobile();
 
   const voiceInputEnabled = useSettingsStore((s) => s.voiceInputEnabled);
@@ -82,14 +84,20 @@ export function CommentInput({
 
   useEventListener(window, "keydown", (e) => {
     if (e.key !== "Escape") return;
+    // Several inputs can be open at once, so close only the one that has the focus. A recording also
+    // stops when the focus is in no input: a click on the mic does not always move it there.
+    const focused = e.target instanceof Element ? e.target.closest("[data-comment-input]") : null;
+    if (focused ? focused !== rootRef.current : voice.state !== "recording") return;
+    // Before the dialog around the document sees the key: it would close, with every open draft.
     e.stopPropagation();
+    if (isImeKeydown(e)) return;
     // Preserve the draft when Escape stops an active recording.
     if (voice.state === "recording") {
       voice.cancelRecording();
       return;
     }
     onCancel();
-  });
+  }, true);
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -102,7 +110,7 @@ export function CommentInput({
   );
 
   return (
-    <div className="mt-2 mb-3 ml-4 border border-(--color-border-secondary) rounded-lg bg-(--color-bg-secondary) p-3">
+    <div ref={rootRef} data-comment-input className="mt-2 mb-3 ml-4 border border-(--color-border-secondary) rounded-lg bg-(--color-bg-secondary) p-3">
       {quotedText && (
         <blockquote className="mb-2 border-l-2 border-(--color-border-secondary) pl-2 text-xs text-(--color-text-secondary) italic line-clamp-3">
           {quotedText}

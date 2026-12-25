@@ -139,7 +139,11 @@ export function useServerEvents(): void {
       // Later on the same stream than any event, so these rows are current, also after a reconnect.
       store.forgetTransientRetries(data.sessions.map((s) => s.id));
       // This list has no archived rows, and All sessions has its own copy of every row.
-      if (store.allSessionsDialogOpen) void store.fetchAllSessions();
+      if (store.allSessionsDialogOpen) {
+        void store.fetchAllSessions().catch((err: unknown) => {
+          console.error("[sse] refreshing All sessions failed:", err);
+        });
+      }
     });
 
     es.addEventListener("session_started", (e: MessageEvent) => {
