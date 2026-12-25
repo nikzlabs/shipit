@@ -4,6 +4,8 @@ interface ArbiterEntry {
   owner?: string;
   claimedHeadSha?: string;
   claimedAt?: number;
+  /** A poll reported another head during the claim, so the push does not have to be awaited. */
+  headMoved?: boolean;
   /** Pre-push SHA; suppress retries until a different head is observed. */
   actedHeadSha?: string;
 }
@@ -37,22 +39,30 @@ export class RemediationArbiter {
     this.gc(sessionId, e);
   }
 
+  /** Call for every polled head: a resolved verdict never reaches `shouldSuppress`. */
+  observeHead(sessionId: string, headSha: string): void {
+    const e = this.entries.get(sessionId);
+    if (!e || !headSha) return;
+    if (e.owner !== undefined && headSha !== e.claimedHeadSha) e.headMoved = true;
+    if (e.actedHeadSha !== undefined && headSha !== e.actedHeadSha) this.forgetActedHead(sessionId);
+  }
+
+  forgetActedHead(sessionId: string): void {
+    const e = this.entries.get(sessionId);
+    if (!e) return;
+    delete e.actedHeadSha;
+    this.gc(sessionId, e);
+  }
+
   shouldSuppress(sessionId: string, headSha: string): boolean {
     this.reapExpired(sessionId);
+    this.observeHead(sessionId, headSha);
     const e = this.entries.get(sessionId);
     if (!e) return false;
 
     if (e.owner !== undefined) return true;
 
-    if (e.actedHeadSha !== undefined) {
-      if (headSha && headSha !== e.actedHeadSha) {
-        delete e.actedHeadSha;
-        this.gc(sessionId, e);
-        return false;
-      }
-      return true;
-    }
-    return false;
+    return e.actedHeadSha !== undefined;
   }
 
   claim(sessionId: string, headSha: string, owner: string): boolean {
@@ -64,13 +74,14 @@ export class RemediationArbiter {
     e.owner = owner;
     e.claimedHeadSha = headSha;
     e.claimedAt = this.now();
+    delete e.headMoved;
     return true;
   }
 
   release(sessionId: string, owner: string, opts: { pushed: boolean }): void {
     const e = this.entries.get(sessionId);
     if (e?.owner !== owner) return;
-    const acted = e.claimedHeadSha;
+    const acted = e.headMoved ? undefined : e.claimedHeadSha;
     delete e.owner;
     delete e.claimedHeadSha;
     delete e.claimedAt;

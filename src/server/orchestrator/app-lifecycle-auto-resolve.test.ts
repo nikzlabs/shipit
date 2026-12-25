@@ -20,7 +20,7 @@ vi.mock("./pr-status-poller.js", () => ({
 vi.mock("./services/rebase-driver.js", () => ({
   runAutoResolveAttempt: vi.fn(
     (): Promise<AutoResolveResult> =>
-      Promise.resolve({ outcome: "success", forcePushed: true, didWork: true }),
+      Promise.resolve({ outcome: "success", forcePushed: true, pushedHeadSha: "sha-2", pushedBaseSha: "base-1", didWork: true }),
   ),
 }));
 

@@ -1341,6 +1341,14 @@ export class GitManager {
     }
   }
 
+  /** Whether the branch contains `sha`, or did at a tip that its reflog still names. */
+  async branchHasContained(branch: string, sha: string): Promise<boolean> {
+    const ref = `refs/heads/${branch}`;
+    const tips = (await this.git.raw(["log", "-g", "--format=%H", ref, "--"])).split("\n").filter(Boolean);
+    const missing = await this.git.raw(["rev-list", "--max-count=1", sha, "--not", ref, ...new Set(tips), "--"]);
+    return missing.trim() === "";
+  }
+
   async commitSubjects(range: string, maxCount = 10): Promise<{ sha: string; subject: string }[]> {
     try {
       const out = await this.git.raw([

@@ -212,6 +212,10 @@ conflicts…*.
 Settings → Advanced offers *"Auto-resolve conflicts when the base branch
 moves"*, which starts exactly that flow by itself whenever the session is idle,
 up to three attempts. When it gives up, the card says so and offers **Retry**.
+It does not replace commits on the pull request's branch that this session never
+had, for example a push by somebody else: the card then says so, and you pull
+those commits into the session before the user retries. The **Resolve conflicts**
+button does not make this check.
 **Auto-resolve conflicts** on the pull request's **⋮** menu pauses it for **this
 session only**, and appears only when the workspace setting is on. While it is
 paused, no new attempt starts, the Retry banner is hidden, and **Resolve

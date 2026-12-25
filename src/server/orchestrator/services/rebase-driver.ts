@@ -64,6 +64,8 @@ export interface RebaseDriverDeps {
   chatHistoryManager: ChatHistoryManager;
   /** Marks the dispatch boundary for automatic attempt accounting. */
   onAgentSpawned?: () => void;
+  /** Automatic attempts: nobody chose to replace commits that only the remote branch has. */
+  keepRemoteCommits?: boolean;
   /** The auto-resolve deadline closes the window itself; a hanging turn never reaches `finally`. */
   onFollowupWindowOpened?: (attemptId: string) => void;
   /** The auto-resolve deadline releases the flow's own hold, never a later one. */
@@ -89,16 +91,21 @@ interface RebasePrStatusPoller {
   forceRefreshSession(sessionId: string): Promise<void>;
 }
 
-export type RebaseFlowOutcome =
-  | { status: "up_to_date"; forcePushed: boolean }
-  | { status: "rebased"; forcePushed: boolean }
+export type RebaseFlowOutcome = {
+  forcePushed: boolean;
+  /** The branch head after the flow, and the base commit it contains. */
+  headSha: string | null;
+  baseSha: string | null;
+} & (
+  | { status: "up_to_date" }
+  | { status: "rebased" }
   | {
     status: "conflicts_resolved";
     iterations: number;
-    forcePushed: boolean;
     /** Present only when the agent armed a note during conflict resolution. */
     followup?: RebaseFollowup;
-  };
+  }
+);
 
 /** A pending `gh pr merge --auto` request armed at the commit the rebase started from. */
 interface ArmedMerge {
@@ -555,6 +562,26 @@ async function prepareWorkspaceForRebase(
   return { savedCommit: saved.commitHash };
 }
 
+/** A state that only the user or the agent can change, so an automatic attempt must report it. */
+class RemoteBranchRefusal extends Error {}
+
+/** The remote head that the push may replace; null when none is known, which makes it a plain push. */
+async function replaceableRemoteHead(git: GitManager): Promise<string | null> {
+  const branch = await git.currentBranchOrNull();
+  if (!branch) throw new RemoteBranchRefusal("this session's checkout is not on a branch");
+  const remoteHead = await git.getRefHash(`refs/remotes/origin/${branch}`)
+    ?? await git.remoteBranchSha("origin", branch);
+  if (!remoteHead) return null;
+  // Git fails on a commit that this clone does not have at all.
+  if (!(await git.branchHasContained(branch, remoteHead).catch(() => false))) {
+    throw new RemoteBranchRefusal(
+      "the branch on GitHub has commits that this session does not have, so ShipIt did not rebase over them. "
+      + "Pull them into this session, then retry",
+    );
+  }
+  return remoteHead;
+}
+
 export async function runRebaseFlow(
   deps: RebaseDriverDeps,
   baseBranch: string,
@@ -604,11 +631,19 @@ export async function runRebaseFlow(
       throw new ServiceError(400, `Cannot resolve base branch: ${baseBranch}`);
     }
 
+    const baseSha = await git.getRefHash(baseRef);
     const headBefore = await git.getHeadHash();
+    const remoteHead = deps.keepRemoteCommits ? await replaceableRemoteHead(git) : undefined;
     const baseMove = await syncLocalBaseRef(git, baseBranch);
 
     const isAncestor = await git.isAncestor(baseRef, "HEAD");
     if (isAncestor) {
+      if (remoteHead && !(await git.isAncestor(remoteHead, "HEAD"))) {
+        throw new RemoteBranchRefusal(
+          "the branch on GitHub was moved back to commits that this session has replaced, or this session's "
+          + "rewritten commits were never pushed. Push or pull the branch, then retry",
+        );
+      }
       // GitHub computes mergeability from the pushed head, which may still be behind.
       const pushOutcome = await pushIfAheadOfRemote(deps, baseBranch);
       const forcePushed = pushOutcome === "pushed";
@@ -618,7 +653,7 @@ export async function runRebaseFlow(
         ? emitSyncCard(deps, { baseBranch, headFrom: headBefore, headTo: headBefore, baseMove, forcePushed })
         : false;
       runner.emitMessage({ type: "rebase_complete", sessionId: runner.sessionId, forcePushed, upToDate: true, baseMoved: cardEmitted });
-      return { status: "up_to_date", forcePushed };
+      return { status: "up_to_date", forcePushed, headSha: headBefore, baseSha };
     }
 
     runner.emitMessage({ type: "rebase_started", sessionId: runner.sessionId, baseBranch });
@@ -651,7 +686,7 @@ export async function runRebaseFlow(
       hold.take();
       reevaluateSessionAfterRewrite(runner);
       const armed = armedMergeAt(deps, headBefore);
-      const pushOutcome = await tryForcePush(deps, baseBranch, armed?.sha);
+      const pushOutcome = await tryForcePush(deps, baseBranch, armed?.sha ?? remoteHead);
       const forcePushed = pushOutcome === "pushed";
       published = forcePushed;
       pushProhibited = pushOutcome === "refused";
@@ -662,7 +697,7 @@ export async function runRebaseFlow(
         recordAgentNotice(deps, { baseBranch, headFrom: headBefore, headTo: headAfter, forcePushed, resolvedConflicts: false });
       }
       runner.emitMessage({ type: "rebase_complete", sessionId: runner.sessionId, forcePushed });
-      return { status: "rebased", forcePushed };
+      return { status: "rebased", forcePushed, headSha: headAfter, baseSha };
     }
 
     let iter = 0;
@@ -739,7 +774,7 @@ export async function runRebaseFlow(
     hold.take();
     reevaluateSessionAfterRewrite(runner);
     const armed = armedMergeAt(deps, headBefore);
-    const resolvedPushOutcome = await tryForcePush(deps, baseBranch, armed?.sha);
+    const resolvedPushOutcome = await tryForcePush(deps, baseBranch, armed?.sha ?? remoteHead);
     const forcePushed = resolvedPushOutcome === "pushed";
     published = forcePushed;
     pushProhibited = resolvedPushOutcome === "refused";
@@ -759,6 +794,8 @@ export async function runRebaseFlow(
       status: "conflicts_resolved",
       iterations: iter,
       forcePushed,
+      headSha: headAfterResolve,
+      baseSha,
       ...(notes.length > 0
         ? {
           followup: {
@@ -853,8 +890,8 @@ export async function runRebaseFlow(
 async function tryForcePush(
   deps: RebaseDriverDeps,
   baseBranch: string,
-  /** Lease against the verified SHA so a later remote commit cannot be overwritten. */
-  expectedRemoteSha?: string,
+  /** Lease against the verified SHA so a later remote commit cannot be overwritten; null pushes without force. */
+  expectedRemoteSha?: string | null,
 ): Promise<UpToDatePushOutcome> {
   const { git, githubAuthManager, runner } = deps;
   if (!githubAuthManager.authenticated) return "not-pushed";
@@ -1197,6 +1234,7 @@ export async function runAutoResolveAttempt(
   let flowHold: SessionHold | null = null;
   const wrappedDeps: RebaseDriverDeps = {
     ...deps,
+    keepRemoteCommits: true,
     onAgentSpawned: () => { didSpawn = true; },
     onSessionHoldTaken: (taken) => { flowHold = taken; },
     onFollowupWindowOpened: (attemptId) => {
@@ -1253,7 +1291,15 @@ export async function runAutoResolveAttempt(
         return { outcome: "deferred", didWork: false, suppressEmit: true };
       }
       // A push needs the settle window even when no rebase was needed.
-      return { outcome: "success", forcePushed: result.forcePushed, didWork: true };
+      return result.forcePushed
+        ? {
+          outcome: "success",
+          forcePushed: true,
+          pushedHeadSha: result.headSha,
+          pushedBaseSha: result.baseSha,
+          didWork: true,
+        }
+        : { outcome: "success", forcePushed: false, didWork: true };
     } catch (err) {
       if (err instanceof ServiceError && err.statusCode === 409) {
         // Background work started inside the pre-flight window: the same persistent
@@ -1264,8 +1310,8 @@ export async function runAutoResolveAttempt(
       }
       if (!didSpawn) {
         const lastError = autoResolveFailureText(runner, "rebase flow", err);
-        // A free deferral of a refusal git repeats every time retries forever, and silently.
-        return isUntrackedFilesRefusal(getErrorMessage(err)) || isStaleIndexLockKept(err)
+        // A free deferral of a refusal that repeats every time retries forever, and silently.
+        return isUntrackedFilesRefusal(getErrorMessage(err)) || isStaleIndexLockKept(err) || err instanceof RemoteBranchRefusal
           ? { outcome: "error", lastError, didWork: true }
           : { outcome: "deferred", lastError, didWork: false };
       }

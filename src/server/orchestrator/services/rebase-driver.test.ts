@@ -1391,7 +1391,13 @@ describe("rebase-driver: planning#369 up-to-date branch with unpushed commits", 
 
     const result = await runAutoResolveAttempt(deps(git, runner, true), "main");
 
-    expect(result).toMatchObject({ outcome: "success", forcePushed: true, didWork: true });
+    expect(result).toEqual({
+      outcome: "success",
+      forcePushed: true,
+      pushedHeadSha: await git.getRefHash("origin/feature"),
+      pushedBaseSha: await git.getRefHash("origin/main"),
+      didWork: true,
+    });
   });
 
   it("nikzlabs/shipit#2349: on the auto-resolve TIMEOUT, restores before draining the queue", async () => {
@@ -2225,6 +2231,144 @@ describe("rebase-driver: nikzlabs/shipit#2751 auto-resolve against a busy reside
     expect(runner.backgroundWorkDescriptions).toEqual(["npm test"]);
   });
 
+  function pushFromElsewhere(bareDir: string, name: string, branch: string, file: string): string {
+    const clone = path.join(tmpDir, name);
+    execSync(`git clone --branch ${branch} ${bareDir} ${clone}`, { stdio: "pipe" });
+    fs.writeFileSync(path.join(clone, file), "theirs\n");
+    execSync("git add -A && git commit -m theirs && git push", { cwd: clone, stdio: "pipe" });
+    return execSync("git rev-parse HEAD", { cwd: clone }).toString().trim();
+  }
+
+  const remoteHead = (workDir: string, branch: string) =>
+    execSync(`git ls-remote origin refs/heads/${branch}`, { cwd: workDir }).toString().split("\t")[0];
+
+  it("does not overwrite commits that somebody else pushed to the branch", async () => {
+    const { git, workDir, runner, captured } = conflictedSession();
+    const bareDir = execSync("git remote get-url origin", { cwd: workDir }).toString().trim();
+    const theirs = pushFromElsewhere(bareDir, "other", "feature", "theirs.txt");
+    const headBefore = await git.getHeadHash();
+    const deps = attemptDeps(git, runner, captured);
+    wireSystemTurnDeps(deps);
+
+    const result = await runAutoResolveAttempt(deps, "main");
+
+    expect(remoteHead(workDir, "feature")).toBe(theirs);
+    expect(result).toMatchObject({ outcome: "error", lastError: expect.stringContaining("does not have") });
+    expect(await git.getHeadHash()).toBe(headBefore);
+    expect(captured).toEqual([]);
+  });
+
+  it("does not overwrite them when the clone does not track the branch either", async () => {
+    const { git, workDir, runner, captured } = conflictedSession();
+    const bareDir = execSync("git remote get-url origin", { cwd: workDir }).toString().trim();
+    const theirs = pushFromElsewhere(bareDir, "other", "feature", "theirs.txt");
+    execSync(
+      "git config remote.origin.fetch +refs/heads/main:refs/remotes/origin/main && git update-ref -d refs/remotes/origin/feature",
+      { cwd: workDir, stdio: "pipe" },
+    );
+    const deps = attemptDeps(git, runner, captured);
+    wireSystemTurnDeps(deps);
+
+    const result = await runAutoResolveAttempt(deps, "main");
+
+    expect(remoteHead(workDir, "feature")).toBe(theirs);
+    expect(result).toMatchObject({ outcome: "error", lastError: expect.stringContaining("does not have") });
+  });
+
+  it("does not overwrite them when the remote head cannot be read before the rebase", async () => {
+    const { git, workDir, runner, captured } = conflictedSession();
+    execSync(
+      "git config remote.origin.fetch +refs/heads/main:refs/remotes/origin/main && git update-ref -d refs/remotes/origin/feature",
+      { cwd: workDir, stdio: "pipe" },
+    );
+    const bareDir = execSync("git remote get-url origin", { cwd: workDir }).toString().trim();
+    const theirs = pushFromElsewhere(bareDir, "other", "feature", "theirs.txt");
+    vi.spyOn(git, "remoteBranchSha").mockResolvedValueOnce(null);
+    const deps = {
+      ...attemptDeps(git, runner, captured),
+      agentFactory: () => new FakeRebaseAgent((cwd) => {
+        fs.writeFileSync(path.join(cwd, "shared.txt"), "merged\n");
+        return "resolved";
+      }) as unknown as AgentProcess,
+    };
+    wireSystemTurnDeps(deps);
+
+    const result = await runAutoResolveAttempt(deps, "main");
+
+    expect(result).toEqual({ outcome: "success", forcePushed: false, didWork: true });
+    expect(remoteHead(workDir, "feature")).toBe(theirs);
+  });
+
+  it("reports a remote branch that was moved back, instead of deferring without an end", async () => {
+    const { git, workDir, runner, captured } = conflictedSession();
+    const original = await git.getHeadHash();
+    const deps = {
+      ...attemptDeps(git, runner, captured),
+      agentFactory: () => new FakeRebaseAgent((cwd) => {
+        fs.writeFileSync(path.join(cwd, "shared.txt"), "merged\n");
+        return "resolved";
+      }) as unknown as AgentProcess,
+    };
+    wireSystemTurnDeps(deps);
+    expect(await runAutoResolveAttempt(deps, "main")).toMatchObject({ outcome: "success", forcePushed: true });
+    execSync(`git push --force origin ${original}:refs/heads/feature`, { cwd: workDir, stdio: "pipe" });
+
+    const result = await runAutoResolveAttempt(deps, "main");
+
+    expect(result).toMatchObject({ outcome: "error", lastError: expect.stringContaining("moved back") });
+    expect(remoteHead(workDir, "feature")).toBe(original);
+  });
+
+  it("reports a detached checkout, instead of deferring without an end", async () => {
+    const { git, workDir, runner, captured } = conflictedSession();
+    execSync("git checkout --detach", { cwd: workDir, stdio: "pipe" });
+    const deps = attemptDeps(git, runner, captured);
+    wireSystemTurnDeps(deps);
+
+    const result = await runAutoResolveAttempt(deps, "main");
+
+    expect(result).toMatchObject({ outcome: "error", lastError: expect.stringContaining("not on a branch") });
+  });
+
+  it("does not overwrite commits that arrive while the agent resolves", async () => {
+    const { git, workDir, runner, captured } = conflictedSession();
+    const bareDir = execSync("git remote get-url origin", { cwd: workDir }).toString().trim();
+    let theirs = "";
+    const deps = {
+      ...attemptDeps(git, runner, captured),
+      agentFactory: () => new FakeRebaseAgent((cwd) => {
+        theirs = pushFromElsewhere(bareDir, "other", "feature", "theirs.txt");
+        fs.writeFileSync(path.join(cwd, "shared.txt"), "merged\n");
+        return "resolved";
+      }) as unknown as AgentProcess,
+    };
+    wireSystemTurnDeps(deps);
+
+    const result = await runAutoResolveAttempt(deps, "main");
+
+    expect(theirs).not.toBe("");
+    expect(remoteHead(workDir, "feature")).toBe(theirs);
+    expect(result).toEqual({ outcome: "success", forcePushed: false, didWork: true });
+  });
+
+  it("still replaces its own earlier commits after the session rewrote them", async () => {
+    const { git, workDir, runner, captured } = conflictedSession();
+    execSync("git commit --amend -m 'Feature change, reworded'", { cwd: workDir, stdio: "pipe" });
+    const deps = {
+      ...attemptDeps(git, runner, captured),
+      agentFactory: () => new FakeRebaseAgent((cwd) => {
+        fs.writeFileSync(path.join(cwd, "shared.txt"), "merged\n");
+        return "resolved";
+      }) as unknown as AgentProcess,
+    };
+    wireSystemTurnDeps(deps);
+
+    const result = await runAutoResolveAttempt(deps, "main");
+
+    expect(result).toMatchObject({ outcome: "success", forcePushed: true });
+    expect(remoteHead(workDir, "feature")).toBe(await git.getHeadHash());
+  });
+
   it("an idle agent with no background work still resolves the conflict", async () => {
     const { git, workDir, runner, captured } = conflictedSession();
     const deps = {
@@ -2241,7 +2385,13 @@ describe("rebase-driver: nikzlabs/shipit#2751 auto-resolve against a busy reside
 
     const result = await runAutoResolveAttempt(deps, "main");
 
-    expect(result).toMatchObject({ outcome: "success", forcePushed: true, didWork: true });
+    expect(result).toEqual({
+      outcome: "success",
+      forcePushed: true,
+      pushedHeadSha: remoteHead(workDir, "feature"),
+      pushedBaseSha: remoteHead(workDir, "main"),
+      didWork: true,
+    });
     expect(await git.getRefHash("origin/main")).not.toBe(originMainBefore);
     expect(execSync("git rev-parse HEAD", { cwd: workDir }).toString().trim()).not.toBe(headBefore);
     expect(fs.readFileSync(path.join(workDir, "shared.txt"), "utf8")).toBe("merged\n");
@@ -2941,6 +3091,9 @@ describe("rebase-driver: docs/303 post-rebase follow-up", () => {
         isClean: () => Promise.resolve(true),
         isRebaseInProgress: () => Promise.resolve(false),
         inspectWorkingTree: () => Promise.resolve({ clean: true, conflictedFiles: [], unreadable: null }),
+        currentBranchOrNull: () => Promise.resolve("feature"),
+        remoteBranchSha: () => Promise.resolve("head-sha"),
+        branchHasContained: () => Promise.resolve(true),
         // Outlives the deadline, so everything after it runs on a timed-out attempt.
         fetch: async () => { await sleep(60); },
         resolveBaseBranchRef: () => Promise.resolve("base-sha"),
@@ -4066,7 +4219,13 @@ describe("rebase-driver: ShipIt's plugin-skill copies across a skills root that 
 
     const result = await runAutoResolveAttempt(deps, "main");
 
-    expect(result).toEqual({ outcome: "success", forcePushed: true, didWork: true });
+    expect(result).toEqual({
+      outcome: "success",
+      forcePushed: true,
+      pushedHeadSha: await git.getRefHash("origin/feature"),
+      pushedBaseSha: await git.getRefHash("origin/main"),
+      didWork: true,
+    });
     expect(prepare).toHaveBeenCalledTimes(1);
   });
 
