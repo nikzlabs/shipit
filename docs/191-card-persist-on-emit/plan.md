@@ -55,10 +55,36 @@ instant the card fires, enforced by the single primitive:
   both wiring sites (`agent-execution.ts`, `runner-registry-factory.ts`).
 
 Persisting eagerly is idempotent with the boundary persist: `replaceInProgress`
-deletes all `in_progress` rows and re-inserts from the same `recordedCards`, so
+makes the `in_progress` rows those of the same `recordedCards`, so
 re-running it at the boundary reproduces the identical set. Lifecycle transitions
 (bug-report filed/failed, issue-write undone) still patch the persisted row in
 place by `cardId`.
+
+## A save writes only the rows that changed
+
+A turn is saved at every tool result, so a save that rewrote the whole turn made
+a turn of thousands of tool calls cost its square, on the orchestrator's one
+thread. `ChatHistoryManager.replaceInProgress` keeps the rows it wrote last, by
+reference, and updates, inserts or deletes only those that differ. This holds
+while the content of a message group is replaced and not edited in place; tool
+calls pushed onto a group's array are the one exception it allows for.
+
+It still deletes and inserts the whole turn (`rewriteTurnRows`) when:
+
+- **something else wrote to the transcript since** — the transcript revision,
+  which SQL triggers advance on every row write, is not the one of the last save.
+  A row patched only in the database is thus still undone by the next save, and
+  the turn still stands after a final row that was added meanwhile;
+- **a consult or a notice moved, left or changed its id** — its finalized twin
+  must be kept, dropped or replaced with it.
+
+A save still rebuilds the turn's messages and compares each with its saved row,
+so its CPU time grows with the turn (about 4 ms at 7000 tool results), while its
+database writes do not.
+
+Every save is still made at its own tool result, not once per burst: the live
+event drops a result's body because the row that holds it is written in the same
+tick (docs/244-lazy-tool-result-bodies).
 
 ## A turn's rows are made final once (planning#645)
 

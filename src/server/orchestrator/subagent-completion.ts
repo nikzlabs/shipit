@@ -85,9 +85,10 @@ export function retireBackgroundSubagentResult(
   // Replayed notifications must not replace a report already received.
   if (!isBackgroundLaunchAck(parseSubagentReport(slot.content).text)) return null;
 
-  slot.content = built.content;
-  if (built.isError) slot.isError = true;
-  return { toolName: tool.name, slot };
+  // A new slot, not an edit in place: the next save of a running turn compares by reference.
+  const retired = { ...slot, content: built.content, ...(built.isError ? { isError: true } : {}) };
+  carrier.toolResults = carrier.toolResults?.map((r) => (r === slot ? retired : r));
+  return { toolName: tool.name, slot: retired };
 }
 
 export interface RetiredSubagentHit {

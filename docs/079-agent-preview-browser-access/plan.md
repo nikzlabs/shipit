@@ -324,7 +324,7 @@ on a user-attached image, because both end up in the same places and the smaller
 of two limits is the real one. What it bounds is not the image but everything
 the base64 passes through *before* the docs/244 projection swaps it for a URL:
 the worker's SSE replay ring (bounded by event COUNT, not bytes), the SQLite row
-that `replaceInProgress` rewrites in full at every later tool-result boundary,
+that `replaceInProgress` writes, and writes again when it rewrites the turn,
 and the re-hash whenever `/images/:hash` scans history. Measured full-page
 captures are under 1 MB.
 

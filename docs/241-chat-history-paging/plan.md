@@ -471,9 +471,8 @@ buttons that run commands the agent should run, which this is not.
   non-virtualized transcript. Eviction or virtualization is a later step.
 - **Bytes are not bounded, only rows.** A window containing several near-1 MB tool
   outputs is still heavy. That is planning#269.
-- **Write amplification is untouched.** Every tool-result boundary deletes and
-  reinserts the running turn's rows (`replaceInProgress`), so a 40-tool-call turn
-  rewrites its accumulated blobs ~40 times. Separate problem.
+- **Write amplification was a separate problem**, since solved: a save writes only
+  the rows that changed (docs/191-card-persist-on-emit).
 - **The hydration race is pre-existing and unchanged.** A transcript mutation
   arriving between the history fetch and the `setMessages` install can be appended
   then erased. That is true today with full loads; window size does not affect it,
@@ -504,7 +503,7 @@ were dropped are the useful part of this doc.
   pre-existing staleness too.
 - **`rowId` as a *durable message identity*.** Still rejected: ids are reused
   (`id INTEGER PRIMARY KEY`, no `AUTOINCREMENT`, `database.ts:17`), in-progress
-  rows are deleted and reinserted on every rebuild, and live rows have none —
+  rows can be deleted and reinserted on a rebuild, and live rows have none —
   `turn_snapshot` is built from in-memory state (`route-registry.ts:580`).
   **But ids are perfectly good as an ephemeral paging cursor**, valid until a
   rewrite invalidates them; an earlier draft conflated the two and rejected both.
