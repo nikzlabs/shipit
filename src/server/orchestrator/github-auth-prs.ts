@@ -334,7 +334,7 @@ export async function enableAutoMerge(
   repo: string,
   pullNumber: number,
   method: "MERGE" | "SQUASH" | "REBASE" = "MERGE",
-): Promise<{ success: boolean; message: string }> {
+): Promise<{ success: boolean; message: string; unanswered?: boolean }> {
   const prRes = await fetchGitHub(
     `https://api.github.com/repos/${owner}/${repo}/pulls/${pullNumber}`,
     token,
@@ -371,7 +371,8 @@ export async function enableAutoMerge(
     { prId: nodeId, method, commitHeadline, commitBody },
   );
 
-  if (!graphqlRes.ok) return { success: false, message: "Failed to enable auto-merge" };
+  // A gateway error can hide a mutation that GitHub applied.
+  if (!graphqlRes.ok) return { success: false, message: "Failed to enable auto-merge", unanswered: true };
   const graphqlData = (await graphqlRes.json()) as { errors?: { message: string }[] };
 
   if (graphqlData.errors) {

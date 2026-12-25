@@ -46,7 +46,12 @@ export class CiGraceTracker {
           this.parsedWorkflows.delete(repoKey);
         } else {
           this.reposWithoutWorkflows.delete(repoKey);
-          if (parsed) this.parsedWorkflows.set(repoKey, parsed);
+          if (parsed) {
+            this.parsedWorkflows.set(repoKey, parsed);
+          } else if (this.parsedWorkflows.has(repoKey)) {
+            // The repository runs CI, but its old filters may no longer be right.
+            this.parsedWorkflows.set(repoKey, [{ unparseable: true, events: [] }]);
+          }
         }
         if (commit && parsed) this.readAtCommit.set(repoKey, commit);
       } catch {

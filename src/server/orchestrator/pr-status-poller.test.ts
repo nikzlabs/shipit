@@ -9,6 +9,7 @@ import {
   extractHeadSha,
   parseConversation,
   parsePrNode,
+  extractChangedFiles,
   prStatusEqual,
 } from "./pr-status-parser.js";
 import type { PrStatusSummary } from "../shared/types/github-types.js";
@@ -347,6 +348,14 @@ describe("parsePrNode — the rollup covers checks that the page does not list",
     }) as never, "s1");
     expect(checks).toMatchObject({ state: "failure", total: 3, passed: 1, failed: 2 });
     expect(checks.failedChecks?.map((c) => c.name)).toEqual(["broken", "test"]);
+  });
+
+  it("reads a full page of changed files as unknown, because it can be cut off", () => {
+    const changed = (count: number) => extractChangedFiles(makeGraphQLPrNode({
+      files: { nodes: Array.from({ length: count }, (_, i) => ({ path: `docs/${i}.md` })) },
+    }) as never);
+    expect(changed(99)).toHaveLength(99);
+    expect(changed(100)).toEqual([]);
   });
 
   it("sees a change of only which check failed", () => {

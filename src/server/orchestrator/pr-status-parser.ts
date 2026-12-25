@@ -8,6 +8,7 @@ import type {
 import type { GitHubDeploymentStatus } from "../shared/types/deployment-types.js";
 
 // GitHub rejects files(first: N) above 100; larger PRs have truncated file lists.
+const FILES_PAGE_SIZE = 100;
 const PR_LIGHT_FIELDS = `
         number
         title
@@ -27,7 +28,7 @@ const PR_LIGHT_FIELDS = `
         baseRefOid
         additions
         deletions
-        files(first: 100) {
+        files(first: ${FILES_PAGE_SIZE}) {
           nodes { path additions deletions changeType }
         }
         commits(last: 1) {
@@ -400,10 +401,10 @@ export function extractBaseSha(node: GraphQLPrNode): string | undefined {
   return node.baseRefOid;
 }
 
-/** At most 100 paths from this query; not a complete diff for larger PRs. */
+/** Empty when the list is unknown or can be cut off: a partial list must not rule a workflow out. */
 export function extractChangedFiles(node: GraphQLPrNode): string[] {
   const nodes = node.files?.nodes;
-  if (!nodes) return [];
+  if (!nodes || nodes.length >= FILES_PAGE_SIZE) return [];
   return nodes.map((f) => f.path).filter((p): p is string => typeof p === "string" && p.length > 0);
 }
 

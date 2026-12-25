@@ -197,6 +197,18 @@ describe("a pull request with no workflow file to fire", () => {
     expect(t.shouldWaitForMergeChecks({ ...pr, prNumber: 7 })).toBe(true);
   });
 
+  it("does not trust old filters when the default branch can no longer be read", async () => {
+    const t = new CiGraceTracker(() => bare);
+    commit(".github/workflows/deploy.yml", "on:\n  push:\n    branches: [main]\n");
+    publishBase();
+    await t.ensureWorkflowsLoaded(REPO, REPO_URL);
+    fs.rmSync(bare, { recursive: true });
+    await t.ensureWorkflowsLoaded(REPO, REPO_URL);
+    expect(t.shouldWaitForMergeChecks({
+      repoKey: REPO, prNumber: 7, headSha: SHA, headBranch: "shipit/feature", baseBranch: "main",
+    })).toBe(true);
+  });
+
   it("stops expecting checks when the default branch loses its last workflow", async () => {
     const t = new CiGraceTracker(() => bare);
     commit(".github/workflows/ci.yml", "on: pull_request\n");

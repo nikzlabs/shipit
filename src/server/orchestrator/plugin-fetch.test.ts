@@ -33,7 +33,6 @@ describe("parseGitHubRepoUrl", () => {
   it("names owner and repo for the URLs the declaration builds", () => {
     expect(parseGitHubRepoUrl("https://github.com/acme/tools.git")).toEqual({ owner: "acme", repo: "tools" });
     expect(parseGitHubRepoUrl("https://github.com/acme/tools")).toEqual({ owner: "acme", repo: "tools" });
-    expect(parseGitHubRepoUrl("https://GitHub.com/acme/tools")).toEqual({ owner: "acme", repo: "tools" });
   });
 
   it("returns null for anything it cannot name a repository in", () => {

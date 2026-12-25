@@ -464,7 +464,7 @@ export class GitHubAuthManager extends EventEmitter {
     repo: string,
     pullNumber: number,
     method: "MERGE" | "SQUASH" | "REBASE" = "MERGE",
-  ): Promise<{ success: boolean; message: string }> {
+  ): Promise<{ success: boolean; message: string; unanswered?: boolean }> {
     if (!this._token) return { success: false, message: "Not authenticated" };
     return enableAutoMergeImpl(this._token, owner, repo, pullNumber, method);
   }
