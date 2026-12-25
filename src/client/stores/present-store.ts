@@ -130,6 +130,8 @@ export const usePresentStore = create<PresentState>((set) => ({
       const idx = s.presentations.findIndex((q) => q.presentId === p.presentId);
       if (idx >= 0) {
         const prior = s.presentations[idx];
+        // A reconnect replays every revision of the turn, oldest first.
+        if (p.createdAt < prior.createdAt) return s;
         const isReplay = prior.createdAt === p.createdAt;
         const next = [...s.presentations];
         next[idx] = toEntry(p, isReplay ? prior.content : undefined);
@@ -155,10 +157,11 @@ export const usePresentStore = create<PresentState>((set) => ({
   hydrate: (presentations) =>
     set((s) => {
 
-      const priorContent = new Map(
-        s.presentations.filter((p) => p.content !== undefined).map((p) => [p.presentId, p.content]),
-      );
-      const entries = presentations.map((p) => toEntry(p, priorContent.get(p.presentId)));
+      const prior = new Map(s.presentations.map((p) => [p.presentId, p]));
+      const entries = presentations.map((p) => {
+        const known = prior.get(p.presentId);
+        return toEntry(p, known?.createdAt === p.createdAt ? known.content : undefined);
+      });
 
       let activePresentIndex: number;
       if (entries.length === 0) {

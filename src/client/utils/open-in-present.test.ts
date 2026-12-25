@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { openInPresent } from "./open-in-present.js";
+import { useFileReviewStore } from "../stores/file-review-store.js";
 import { useFileStore } from "../stores/file-store.js";
 import { usePresentStore } from "../stores/present-store.js";
 import { useSessionStore } from "../stores/session-store.js";
@@ -60,6 +61,24 @@ describe("openInPresent", () => {
     usePresentStore.getState().addOrReplace(newer);
     await openInPresent(ENTRY.filePath);
     expect(usePresentStore.getState().presentations[1]).toMatchObject(newer);
+  });
+
+  it("keeps the dialog open when a comment was started during the request", async () => {
+    respond(200, ENTRY);
+    useFileReviewStore.setState({ composingByKey: { [`sess-1::${ENTRY.filePath}`]: ["editor"] } });
+    expect(await openInPresent(ENTRY.filePath)).toContain("Finish your comment");
+    expect(useFileStore.getState().previewFile).toBe(ENTRY.filePath);
+    useFileReviewStore.setState({ composingByKey: {} });
+  });
+
+  it.each([
+    ["/docs/1-x/plan.md", "docs/1-x/plan.md"],
+    ["/persist/plan.md", "/persist/plan.md"],
+  ])("presents %s as %s", async (opened, sent) => {
+    useFileStore.setState({ previewFile: opened });
+    const fetchMock = respond(200, { ...ENTRY, filePath: sent });
+    await openInPresent(opened);
+    expect(JSON.parse(fetchMock.mock.calls[0][1]?.body as string)).toEqual({ file: sent });
   });
 
   it("keeps the dialog open and says why when it fails", async () => {

@@ -268,7 +268,7 @@ export function FilePreviewModal({
           <FileReviewFooter
             commentCount={review.commentCount}
             history={review.history}
-            canSend={review.canSend}
+            canSend={review.canSend && !presenting}
             composing={review.composing}
             onSend={review.handleSend}
             onCancel={handleClose}

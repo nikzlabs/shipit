@@ -65,6 +65,17 @@ describe("present-store", () => {
     expect(usePresentStore.getState().presentations[0].content).toBe("<p>cached</p>");
   });
 
+  it("ignores an older revision replayed after a reconnect", () => {
+    const newer = makePresent({ title: "v2", createdAt: "2026-05-29T00:01:00.000Z" });
+    usePresentStore.getState().addOrReplace(newer);
+    usePresentStore.getState().setContent("p1", "cached");
+    usePresentStore.getState().markSeen();
+    usePresentStore.getState().addOrReplace(makePresent());
+    const { presentations, unseenCount } = usePresentStore.getState();
+    expect(presentations[0]).toMatchObject({ title: "v2", content: "cached" });
+    expect(unseenCount).toBe(0);
+  });
+
   it("distinct ids (distinct files) append as separate entries", () => {
     usePresentStore.getState().addOrReplace(makePresent());
     usePresentStore.getState().addOrReplace(makePresent({ presentId: "p2", filePath: "/tmp/b.html" }));
@@ -103,6 +114,13 @@ describe("present-store", () => {
     const { presentations } = usePresentStore.getState();
     expect(presentations[0].content).toBe("<p>cached</p>");
     expect(presentations[1].content).toBeUndefined();
+  });
+
+  it("hydrate drops the content of an entry that was revised while disconnected", () => {
+    usePresentStore.getState().addOrReplace(makePresent());
+    usePresentStore.getState().setContent("p1", "old");
+    usePresentStore.getState().hydrate([makePresent({ createdAt: "2026-05-29T00:01:00.000Z" })]);
+    expect(usePresentStore.getState().presentations[0].content).toBeUndefined();
   });
 
   it("hydrate clamps the active index into the new bounds", () => {
