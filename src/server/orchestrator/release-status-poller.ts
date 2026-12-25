@@ -52,6 +52,7 @@ export class ReleaseStatusPoller {
   // bootstrap-managers wires this to history persistence and live emission.
   private onCard: (card: ReleaseStatusSummary) => void;
   private runnerRegistry?: SessionRunnerRegistry;
+  private isSessionLive: (sessionId: string) => boolean;
 
   private supervisor: ReturnType<typeof setInterval> | null = null;
   private cards = new Map<string, ReleaseStatusSummary>();
@@ -65,10 +66,17 @@ export class ReleaseStatusPoller {
     githubAuth: GitHubAuthManager;
     onCard?: (card: ReleaseStatusSummary) => void;
     runnerRegistry?: SessionRunnerRegistry;
+    /** False for an archived or deleted session, whose card is not polled. */
+    isSessionLive?: (sessionId: string) => boolean;
   }) {
     this.githubAuth = opts.githubAuth;
     this.onCard = opts.onCard ?? (() => {});
     this.runnerRegistry = opts.runnerRegistry;
+    this.isSessionLive = opts.isSessionLive ?? (() => true);
+  }
+
+  private needsPolling(card: ReleaseStatusSummary): boolean {
+    return ACTIVE_PHASES.has(card.phase) && this.isSessionLive(card.sessionId);
   }
 
   private anyViewersConnected(): boolean {
@@ -83,7 +91,7 @@ export class ReleaseStatusPoller {
 
   private anyActiveRelease(): boolean {
     for (const card of this.cards.values()) {
-      if (ACTIVE_PHASES.has(card.phase)) return true;
+      if (this.needsPolling(card)) return true;
     }
     return false;
   }
@@ -98,6 +106,11 @@ export class ReleaseStatusPoller {
       return true;
     }
     return false;
+  }
+
+  /** The supervisor can have stopped while the session's card was not polled. */
+  notifySessionRestored(): void {
+    this.ensureSupervisor();
   }
 
   notifyViewerAttached(): void {
@@ -258,12 +271,6 @@ export class ReleaseStatusPoller {
     this.setCard({ ...prev, phase: "cancelled" });
   }
 
-  untrackSession(sessionId: string): void {
-    this.cards.delete(sessionId);
-    this.sessionRepos.delete(sessionId);
-    this.lastPolledAt.delete(sessionId);
-  }
-
   getStatus(sessionId: string): ReleaseStatusSummary | undefined {
     return this.cards.get(sessionId);
   }
@@ -301,7 +308,7 @@ export class ReleaseStatusPoller {
     }
     const now = Date.now();
     for (const [sessionId, card] of this.cards) {
-      if (!ACTIVE_PHASES.has(card.phase)) continue;
+      if (!this.needsPolling(card)) continue;
       const last = this.lastPolledAt.get(sessionId) ?? 0;
       if (now - last < RELEASE_POLL_INTERVAL_MS) continue;
       void this.pollSession(sessionId).catch((err: unknown) => {
@@ -313,7 +320,7 @@ export class ReleaseStatusPoller {
   private async pollSession(sessionId: string): Promise<void> {
     const card = this.cards.get(sessionId);
     const repo = this.sessionRepos.get(sessionId);
-    if (!card || !repo || !ACTIVE_PHASES.has(card.phase)) return;
+    if (!card || !repo || !this.needsPolling(card)) return;
     if (!this.githubAuth.authenticated) return;
 
     this.lastPolledAt.set(sessionId, Date.now());

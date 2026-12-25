@@ -995,6 +995,10 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
         ?.emitMessage({ type: "release_card", sessionId: card.sessionId, card });
     },
     runnerRegistry,
+    isSessionLive: (sessionId) => {
+      const session = sessionManager.get(sessionId);
+      return session !== undefined && !session.userArchived;
+    },
   });
   releaseStatusPollerRef.ref = releaseStatusPoller;
 

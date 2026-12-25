@@ -104,6 +104,7 @@ export async function registerSessionCrudRoutes(
           deps.prStatusPoller,
           createGitManager,
         );
+        deps.releaseStatusPoller?.notifySessionRestored();
         deps.sseBroadcast("session_list", { sessions: result.sessions });
         return result;
       } catch (err) {
