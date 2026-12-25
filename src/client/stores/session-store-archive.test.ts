@@ -50,6 +50,17 @@ describe("archiveSession: retained checkout", () => {
   });
 });
 
+describe("a session list request the server refuses", () => {
+  it.each(["fetchAllSessions", "refreshSessions"] as const)("%s rejects and keeps the rows", async (action) => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "boom" }), { status: 500 })));
+
+    await expect(useSessionStore.getState()[action]()).rejects.toThrow("500");
+
+    expect(useSessionStore.getState().allSessions).toEqual([session]);
+    expect(useSessionStore.getState().sessions).toEqual([session]);
+  });
+});
+
 describe("archive and unarchive keep unchanged rows", () => {
   it("keep the object of every row the server returned unchanged", async () => {
     const other = { id: "s2", title: "S2" } as unknown as SessionInfo;

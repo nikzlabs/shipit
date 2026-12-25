@@ -29,6 +29,7 @@ vi.mock("./capture.js", () => ({
 import { useVoiceInput, eventMatchesPtt } from "./use-voice-input.js";
 
 import { MicPermissionError } from "./capture.js";
+import { promoteDraft } from "./draft-transcripts.js";
 
 function makeFakeCapture(blob = new Blob(["audio"], { type: "audio/webm" })): FakeCapture {
   const cap: FakeCapture = {
@@ -373,6 +374,205 @@ describe("useVoiceInput", () => {
       if (activeElDescriptor) Object.defineProperty(document, "activeElement", activeElDescriptor);
       iframe.remove();
     }
+  });
+
+  describe("push-to-talk release", () => {
+    const HOTKEY = "ctrl+shift+space";
+    const press = () =>
+      act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: " ", ctrlKey: true, shiftKey: true })); });
+    const keyup = (init: KeyboardEventInit) =>
+      act(() => { window.dispatchEvent(new KeyboardEvent("keyup", init)); });
+
+    it.each([
+      ["the main key first", { key: " ", ctrlKey: true, shiftKey: true }],
+      ["Shift first", { key: "Shift", ctrlKey: true }],
+      ["Ctrl first", { key: "Control", shiftKey: true }],
+    ])("stops when the user lets go of %s", async (_name, release) => {
+      const { result } = renderHook(() => useVoiceInput({ enabled: true, hotkey: HOTKEY }));
+      press();
+      await flushMicrotasks();
+      expect(result.current.state).toBe("recording");
+      await act(async () => { vi.advanceTimersByTime(300); });
+
+      keyup(release);
+      await flushMicrotasks();
+
+      expect(lastCapture?.stop).toHaveBeenCalledTimes(1);
+      expect(result.current.state).toBe("idle");
+    });
+
+    it("does not stop a clicked recording when the user types", async () => {
+      const { result } = renderHook(() => useVoiceInput({ enabled: true, hotkey: HOTKEY }));
+      act(() => { result.current.startRecording(); });
+      await flushMicrotasks();
+
+      keyup({ key: " " });
+      keyup({ key: "Shift" });
+
+      expect(result.current.state).toBe("recording");
+    });
+
+    it("does not stop a clicked recording for a key whose release it never saw", async () => {
+      const { result } = renderHook(() => useVoiceInput({ enabled: true, hotkey: HOTKEY }));
+      press();
+      await flushMicrotasks();
+      act(() => { result.current.cancelRecording(); });
+      act(() => { result.current.startRecording(); });
+      await flushMicrotasks();
+
+      keyup({ key: " " });
+
+      expect(result.current.state).toBe("recording");
+    });
+
+    it("stops a recording that the held key started in a view it opened", async () => {
+      const { result } = renderHook(() => useVoiceInput({ enabled: true, hotkey: HOTKEY }));
+      act(() => { result.current.startRecording({ hotkeyHeld: true }); });
+      await flushMicrotasks();
+      await act(async () => { vi.advanceTimersByTime(300); });
+
+      keyup({ key: "Shift", ctrlKey: true });
+      await flushMicrotasks();
+
+      expect(lastCapture?.stop).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("stops recording when voice input is turned off", async () => {
+    const { result, rerender } = renderHook(
+      ({ enabled }: { enabled: boolean }) => useVoiceInput({ enabled }),
+      { initialProps: { enabled: true } },
+    );
+    act(() => { result.current.startRecording(); });
+    await flushMicrotasks();
+
+    rerender({ enabled: false });
+
+    expect(lastCapture?.abort).toHaveBeenCalledTimes(1);
+    expect(result.current.state).toBe("idle");
+  });
+
+  describe("while the browser has not granted the microphone yet", () => {
+    let grants: { capture: FakeCapture; grant: () => void; deny: () => void }[];
+
+    beforeEach(() => {
+      grants = [];
+      startCaptureImpl = () => new Promise<FakeCapture>((resolve, reject) => {
+        const capture = makeFakeCapture();
+        grants.push({
+          capture,
+          grant: () => resolve(capture),
+          deny: () => reject(new MicPermissionError("denied")),
+        });
+      });
+    });
+
+    const grant = async (i = 0) => {
+      await act(async () => { grants[i].grant(); });
+      await flushMicrotasks();
+    };
+
+    it("drops the recording when the key is released first", async () => {
+      const { result } = renderHook(() => useVoiceInput({ enabled: true, hotkey: "ctrl+shift+space" }));
+      act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: " ", ctrlKey: true, shiftKey: true })); });
+      act(() => { window.dispatchEvent(new KeyboardEvent("keyup", { key: " ", ctrlKey: true, shiftKey: true })); });
+      await grant();
+      expect(grants[0].capture.abort).toHaveBeenCalledTimes(1);
+      expect(result.current.state).toBe("idle");
+    });
+
+    it("drops a held recording when the window loses the focus, but not a clicked one", async () => {
+      const held = renderHook(() => useVoiceInput({ enabled: true, hotkey: "ctrl+shift+space" }));
+      act(() => { held.result.current.startRecording({ hotkeyHeld: true }); });
+      const clicked = renderHook(() => useVoiceInput({ enabled: true }));
+      act(() => { clicked.result.current.startRecording(); });
+      act(() => { window.dispatchEvent(new Event("blur")); });
+      await grant(0);
+      await grant(1);
+      expect(held.result.current.state).toBe("idle");
+      expect(clicked.result.current.state).toBe("recording");
+    });
+
+    it("asks for one microphone when it is started twice", async () => {
+      const { result, unmount } = renderHook(() => useVoiceInput({ enabled: true }));
+      act(() => { result.current.startRecording(); });
+      act(() => { result.current.startRecording(); });
+      expect(grants).toHaveLength(1);
+      await grant();
+      expect(result.current.state).toBe("recording");
+      unmount();
+      expect(grants[0].capture.abort).toHaveBeenCalledTimes(1);
+    });
+
+    it("records after a release and a second press", async () => {
+      const { result } = renderHook(() => useVoiceInput({ enabled: true }));
+      act(() => { result.current.startRecording(); });
+      act(() => { result.current.stopRecording(); });
+      act(() => { result.current.startRecording(); });
+      await grant();
+      expect(result.current.state).toBe("recording");
+    });
+
+    it("releases the microphone after an unmount", async () => {
+      const { result, unmount } = renderHook(() => useVoiceInput({ enabled: true }));
+      act(() => { result.current.startRecording(); });
+      unmount();
+      await grant();
+      expect(grants[0].capture.abort).toHaveBeenCalledTimes(1);
+    });
+
+    it("releases the microphone after a cancel", async () => {
+      const { result } = renderHook(() => useVoiceInput({ enabled: true }));
+      act(() => { result.current.startRecording(); });
+      act(() => { result.current.cancelRecording(); });
+      await grant();
+      expect(grants[0].capture.abort).toHaveBeenCalledTimes(1);
+      expect(result.current.state).toBe("idle");
+    });
+
+    it("releases the microphone when voice input was turned off", async () => {
+      const { result, rerender } = renderHook(
+        ({ enabled }: { enabled: boolean }) => useVoiceInput({ enabled }),
+        { initialProps: { enabled: true } },
+      );
+      act(() => { result.current.startRecording(); });
+      rerender({ enabled: false });
+      await grant();
+      expect(grants[0].capture.abort).toHaveBeenCalledTimes(1);
+    });
+
+    it("still says that the microphone was denied after a release", async () => {
+      const { result } = renderHook(() => useVoiceInput({ enabled: true }));
+      act(() => { result.current.startRecording(); });
+      act(() => { result.current.stopRecording(); });
+      await act(async () => { grants[0].deny(); });
+      await flushMicrotasks();
+      expect(result.current.errorMessage).toBe("denied");
+    });
+
+    it("clears an earlier error when the new recording is dropped", async () => {
+      const { result } = renderHook(() => useVoiceInput({ enabled: true }));
+      act(() => { result.current.startRecording(); });
+      await act(async () => { grants[0].deny(); });
+      await flushMicrotasks();
+      expect(result.current.state).toBe("error");
+      act(() => { result.current.startRecording(); });
+      act(() => { result.current.stopRecording(); });
+      await grant(1);
+      expect(result.current.state).toBe("idle");
+    });
+
+    it("records on in the session that the new-session draft became", async () => {
+      const { result, rerender } = renderHook(
+        ({ sessionId }: { sessionId: string }) => useVoiceInput({ enabled: true, sessionId }),
+        { initialProps: { sessionId: "new:acme-pending" } },
+      );
+      act(() => { result.current.startRecording(); });
+      promoteDraft("new:acme-pending", "c1");
+      rerender({ sessionId: "c1" });
+      await grant();
+      expect(result.current.state).toBe("recording");
+    });
   });
 
   it("surfaces a MicPermissionError message when capture fails to start", async () => {

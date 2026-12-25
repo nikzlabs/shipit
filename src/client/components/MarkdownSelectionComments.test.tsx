@@ -6,6 +6,7 @@ import { MarkdownSelectionComments, type SelectionCommentData } from "./Markdown
 import { useIssuesStore } from "../stores/issues-store.js";
 import { useFileStore } from "../stores/file-store.js";
 import { useUiStore } from "../stores/ui-store.js";
+import { Dialog, DialogContent, DialogTitle } from "./ui/dialog.js";
 
 afterEach(cleanup);
 
@@ -222,6 +223,45 @@ issue: https://example.com/tickets/42
       expect(onEditComment).toHaveBeenCalledWith("c1", "new text");
     });
 
+    it("closes only the focused input on Escape, and keeps the other drafts", async () => {
+      const user = userEvent.setup();
+      const comment = (id: string): SelectionCommentData =>
+        ({ id, quotedText: "Architecture body", contextBefore: "", contextAfter: "", text: id });
+      render(<MarkdownSelectionComments {...makeProps({ comments: [comment("c1"), comment("c2")] })} />);
+      for (let i = 0; i < 2; i++) await user.click(screen.getAllByTitle("Edit")[0]);
+      const [first, second] = screen.getAllByPlaceholderText<HTMLTextAreaElement>(/Add a comment/);
+      await user.type(first, " first draft");
+      await user.type(second, " second draft");
+
+      fireEvent.keyDown(document.body, { key: "Escape" });
+      expect(screen.getAllByPlaceholderText(/Add a comment/)).toHaveLength(2);
+
+      fireEvent.keyDown(first, { key: "Escape", isComposing: true });
+      expect(screen.getAllByPlaceholderText(/Add a comment/)).toHaveLength(2);
+
+      fireEvent.keyDown(first, { key: "Escape" });
+      expect(screen.getByPlaceholderText(/Add a comment/)).toHaveValue("c2 second draft");
+    });
+
+    it("does not let the dialog around the document close on that Escape", async () => {
+      const user = userEvent.setup();
+      const onOpenChange = vi.fn();
+      const comment = { id: "c1", quotedText: "Architecture body", contextBefore: "", contextAfter: "", text: "old" };
+      render(
+        <Dialog open onOpenChange={onOpenChange}>
+          <DialogContent aria-label="Document">
+            <DialogTitle>Document</DialogTitle>
+            <MarkdownSelectionComments {...makeProps({ comments: [comment] })} />
+          </DialogContent>
+        </Dialog>,
+      );
+      await user.click(screen.getByTitle("Edit"));
+
+      await user.keyboard("{Escape}");
+      expect(screen.queryByPlaceholderText(/Add a comment/)).not.toBeInTheDocument();
+      expect(onOpenChange).not.toHaveBeenCalled();
+    });
+
     it("closes the input on Escape", async () => {
       const user = userEvent.setup();
       const comments: SelectionCommentData[] = [
@@ -236,7 +276,7 @@ issue: https://example.com/tickets/42
       render(<MarkdownSelectionComments {...makeProps({ comments })} />);
       await user.click(screen.getByTitle("Edit"));
       expect(screen.getByPlaceholderText(/Add a comment/)).toBeInTheDocument();
-      fireEvent.keyDown(window, { key: "Escape" });
+      fireEvent.keyDown(screen.getByPlaceholderText(/Add a comment/), { key: "Escape" });
       expect(screen.queryByPlaceholderText(/Add a comment/)).not.toBeInTheDocument();
     });
   });
@@ -811,7 +851,7 @@ issue: https://example.com/tickets/42
       fireEvent.mouseDown(screen.getByTitle("Comment on this selection"));
       expect(last(onComposingChange)).toBe(true);
 
-      fireEvent.keyDown(window, { key: "Escape" });
+      fireEvent.keyDown(screen.getByPlaceholderText(/Add a comment/), { key: "Escape" });
       expect(last(onComposingChange)).toBe(false);
     });
 
@@ -828,7 +868,7 @@ issue: https://example.com/tickets/42
       await user.click(screen.getByTitle("Edit"));
       expect(last(onComposingChange)).toBe(true);
 
-      fireEvent.keyDown(window, { key: "Escape" });
+      fireEvent.keyDown(screen.getByPlaceholderText(/Add a comment/), { key: "Escape" });
       expect(last(onComposingChange)).toBe(false);
     });
 

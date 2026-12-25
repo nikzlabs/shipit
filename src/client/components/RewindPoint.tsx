@@ -1,6 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import type { RewindAtGapAction, WsRewindPreview } from "../../server/shared/types.js";
 import { Button } from "./ui/button.js";
+import { isImeKeydown } from "../utils/ime.js";
 import {
   Dialog,
   DialogContent,
@@ -202,6 +203,7 @@ export function RewindPoint({
                   value={sessionName}
                   onChange={(event) => setSessionName(event.target.value)}
                   onKeyDown={(event) => {
+                    if (isImeKeydown(event.nativeEvent)) return;
                     if (event.key === "Enter" && !confirmDisabled) confirm();
                     if (event.key === "Escape") setPendingAction(null);
                   }}

@@ -12,9 +12,11 @@ import { useSettingsStore } from "../stores/settings-store.js";
 import { useSessionStore } from "../stores/session-store.js";
 import { useUiStore } from "../stores/ui-store.js";
 import { MarkdownContent } from "./message-markdown.js";
+import { isImeKeydown } from "../utils/ime.js";
 
 interface PlanApprovalProps {
-  onSend: (text: string) => void;
+  /** False when the message did not leave the browser: the card then stays open for another try. */
+  onSend: (text: string) => boolean;
   disabled: boolean;
   planContent?: string;
 
@@ -40,11 +42,16 @@ export function PlanApproval({ onSend, disabled: disabledProp, planContent, reso
   const acceptInMode = useCallback(
     (mode: "auto" | "guarded") => {
       if (disabled || submitted) return;
-      // Only this session leaves plan mode.
+      // Only this session leaves plan mode. The send reads the mode, so it is set first.
       const sid = useSessionStore.getState().sessionId;
-      useSettingsStore.getState().setPermissionMode(sid, mode);
+      const settings = useSettingsStore.getState();
+      const previousMode = settings.getPermissionMode(sid);
+      settings.setPermissionMode(sid, mode);
+      if (!onSend("Execute the plan you just described.")) {
+        settings.setPermissionMode(sid, previousMode);
+        return;
+      }
       setSubmitted("accepted");
-      onSend("Execute the plan you just described.");
     },
     [disabled, submitted, onSend],
   );
@@ -54,8 +61,8 @@ export function PlanApproval({ onSend, disabled: disabledProp, planContent, reso
 
   const handleSendFeedback = useCallback(() => {
     if (disabled || submitted || !feedbackText.trim()) return;
+    if (!onSend(feedbackText.trim())) return;
     setSubmitted("feedback");
-    onSend(feedbackText.trim());
   }, [disabled, submitted, feedbackText, onSend]);
 
   const isAnswered = !!submitted || !!resolved;
@@ -133,7 +140,7 @@ export function PlanApproval({ onSend, disabled: disabledProp, planContent, reso
             value={feedbackText}
             onChange={(e) => setFeedbackText(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && feedbackText.trim()) {
+              if (e.key === "Enter" && feedbackText.trim() && !isImeKeydown(e.nativeEvent)) {
                 handleSendFeedback();
               }
             }}

@@ -69,7 +69,7 @@ export function inputText(value: unknown): string | null {
   return typeof value === "string" ? value : JSON.stringify(value).slice(0, COMMAND_SUMMARY_CHARS);
 }
 
-export function ToolUseItem({ tool, result, isLast, isStreaming, onAnswerQuestion, onSendFollowUp, isQuestionDisabled, planContent, askedAgain }: { tool: ToolUseBlock; result?: ToolResultBlock; isLast: boolean; isStreaming: boolean; onAnswerQuestion?: AnswerQuestionFn; onSendFollowUp?: (text: string) => void; isQuestionDisabled: boolean; planContent?: string; askedAgain?: boolean }) {
+export function ToolUseItem({ tool, result, isLast, isStreaming, onAnswerQuestion, onSendFollowUp, isQuestionDisabled, planContent, askedAgain }: { tool: ToolUseBlock; result?: ToolResultBlock; isLast: boolean; isStreaming: boolean; onAnswerQuestion?: AnswerQuestionFn; onSendFollowUp?: (text: string) => boolean; isQuestionDisabled: boolean; planContent?: string; askedAgain?: boolean }) {
   // IMPORTANT: all hooks must be called before any conditional `return` below.
 
   const [showModal, setShowModal] = useState(false);
@@ -163,7 +163,7 @@ export function ToolUseItem({ tool, result, isLast, isStreaming, onAnswerQuestio
   if (tool.name === "ExitPlanMode") {
     return (
       <PlanApproval
-        onSend={onSendFollowUp ?? (() => {})}
+        onSend={onSendFollowUp ?? (() => false)}
         disabled={isQuestionDisabled}
         planContent={planContent}
 
