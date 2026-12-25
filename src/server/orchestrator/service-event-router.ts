@@ -17,10 +17,8 @@ export interface ServiceEventTarget {
 }
 
 /**
- * Events can be lost across a stream disconnect, and a container that is merely absent announces
- * nothing at all, so a periodic reconcile is still needed. It is ONE listing for every session
- * together (`listAllComposeProjects`), so its cost does not grow with the session count — which is
- * the whole point of docs/332 req 5.
+ * Events can be lost across a stream disconnect, and a container that is merely absent emits none,
+ * so a periodic reconcile is needed (docs/332-event-driven-service-status req 5).
  */
 const BACKSTOP_INTERVAL_MS = 5 * 60_000;
 
@@ -54,7 +52,7 @@ export interface ServiceEventRouterDeps {
 
 /**
  * Routes the host-wide Docker event stream to the session whose Compose project the event belongs
- * to, in place of a 5-second `docker compose ps` per session (docs/332).
+ * to (docs/332-event-driven-service-status).
  *
  * Process-lived, never per-runner: a disposed `ServiceManager` leaves the `serviceManagers` map and
  * is thereby unsubscribed, so the router holds no reference of its own to collect.
@@ -119,10 +117,8 @@ export class ServiceEventRouter {
   }
 
   /**
-   * Events during the gap are gone, so the whole stack is reconciled rather than trusted — and the
-   * agent's network attachment with it. A listing cannot show that: the agent container is not in
-   * the Compose project, so a detach whose event was lost would otherwise never be repaired now
-   * that the heal no longer rides every refresh.
+   * Events in the gap are gone, so reconcile every stack. Heal too: the agent container is outside the
+   * Compose project, so a listing cannot show that it lost its network.
    */
   private readonly onStreamResumed = (): void => {
     for (const sessionId of this.deps.serviceManagers.keys()) void this.heal(sessionId);
@@ -186,9 +182,8 @@ export class ServiceEventRouter {
   ): Promise<void> {
     if (this.refreshQueued.has(sessionId)) return;
     if (this.refreshInFlight.has(sessionId)) {
-      // Including a backstop slice: a refresh already running is newer than that listing, so
-      // dropping it loses nothing. Marking it queued without owning the in-flight entry is what
-      // let one path clear another's marker and run two refreshes of a session at once.
+      // A backstop slice can be dropped here: the queued refresh takes its own, newer listing. Queue only
+      // behind an in-flight entry, or two refreshes of a session can run at once.
       this.refreshQueued.add(sessionId);
       return;
     }

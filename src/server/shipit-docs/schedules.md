@@ -133,8 +133,9 @@ notes in ShipIt.
   user decided. One approval covers that one schedule, for this session only;
   another schedule's notes need their own approval.
 
-A run that ends with nothing left for the user — no question waiting, no manual
-step, no open pull request — is filed away as finished, and the user may never
+A run that ends with nothing left for the user — no question or release proposal
+waiting, no manual step, no open pull request — is filed away as finished, and the user may never
 open it. So in a run, anything the user must act on has to be asked as a
-question with your question tool, not only written in your last message.
+question with your question tool (a release: proposed as [release.md](release.md) says), not
+only written in your last message.
 

@@ -16,3 +16,4 @@
 - [x] Second review: save at every busy gate, keep the row until the turn starts, rebind a restarted delivery, user first after restore, cancel forgets the row, user Stop still discards, deferred Retry stays the user's
 - [x] Tests
 - [x] Wiki
+- [x] A release proposal waits as a question does (req 9)

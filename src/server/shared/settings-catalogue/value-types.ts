@@ -18,14 +18,7 @@ function ok<T>(value: T): ValidationResult<T> {
   return { ok: true, value };
 }
 
-/**
- * A refusal, on one line.
- *
- * Rendering inside this helper would keep every message to one line too. What it
- * could not do is pick the MINT: the one message here that names text the caller
- * supplied — a model selection's three ids — wants them quoted, and a blanket
- * `renderOwn` would flatten them into the sentence instead (planning#537).
- */
+/** Takes `Rendered`, so a message naming the caller's own text can quote it (planning#537). */
 function fail<T>(message: Rendered): ValidationResult<T> {
   return { ok: false, message };
 }
@@ -86,13 +79,7 @@ interface NumberOpts {
   step?: number;
   unit?: string;
   integer?: boolean;
-  /**
-   * A stored value below this reads as "not set", and writing one removes the
-   * field — so a budget of zero falls back to the default rather than capping
-   * the install at nothing. `validate` therefore answers `null` for such a
-   * value, because what it returns is what the store will hold
-   * (docs/299-agent-settings-access req 4).
-   */
+  /** A value below this reads as "not set", and writing one removes the field. */
   unsetBelow?: number;
 }
 
@@ -143,9 +130,6 @@ export function numeric(
         return fail(renderOwn(`${noun} must be ${bounds}${unit ? ` ${unit}` : ""}`));
       }
       if (!isSet(value)) {
-        // Serialising this removes the field, so returning the number would hand
-        // a caller a value the store never holds — a proposal card showing
-        // "4096 → 0" over a write that stores nothing.
         return nullable
           ? ok(null)
           : fail(renderOwn(`${noun} must be at least ${unsetBelow}${unit ? ` ${unit}` : ""}`));
@@ -165,23 +149,11 @@ interface TextOpts {
   /** Names the value in validation messages when the dialog label does not read well. */
   noun?: string;
   required?: boolean;
-  /**
-   * Set it wherever the WRITER trims, or the declaration describes a value
-   * nobody stores: a proposal card would then show a change — a leading blank
-   * line, a second trailing newline — that Apply silently discards
-   * (docs/299-agent-settings-access req 9).
-   */
+  /** Set it wherever the writer trims, so the validated value is the stored one. */
   trim?: boolean;
   /**
-   * The writer stores NOTHING for an empty value, so empty and "not set" are
-   * one value rather than two — `pinned()` drops a role's reasoning level that
-   * way. `validate` therefore answers `null`, because what it returns is what
-   * the store will hold: otherwise a card clearing the field shows `"high" →
-   * ""` over a write that stores no level at all.
-   *
-   * It is deliberately NOT the default. An instructions box stores the empty
-   * string it was cleared to, and reporting that as "not set" would be the same
-   * lie the other way round.
+   * The writer stores nothing for an empty value. Not the default: an instructions box
+   * stores the empty string it was cleared to.
    */
   emptyIsUnset?: boolean;
 }
@@ -299,9 +271,7 @@ export function modelSelection(): SettingValueType<ModelSelection | null> {
         return fail(renderOwn(`${noun} must name a serviceId, a billingMode and a modelId`));
       }
       if (!selectionExists(selection)) {
-        // The three ids are the CALLER's text, not the catalogue's — nothing
-        // matched them — so each is quoted rather than dropped into the
-        // sentence bare (planning#537).
+        // The caller's text, so quoted (planning#537).
         return fail(renderLine(
           `No catalogue entry for ${renderValue(selection.serviceId)}/`
             + `${renderValue(selection.billingMode)}/${renderValue(selection.modelId)}`,
@@ -317,7 +287,7 @@ export function modelSelection(): SettingValueType<ModelSelection | null> {
 
 /**
  * A field whose every entry can be credential material — an MCP server's
- * arguments, environment or headers (`services/mcp.ts:49`, `:63`). The write is
+ * arguments, environment or headers (`validateMcpServerConfig`). The write is
  * refused by the type itself rather than by the declaration alone, and the
  * refusal names the field and never the value, so no output path can quote what
  * it was asked to store.

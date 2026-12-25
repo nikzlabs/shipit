@@ -1,5 +1,6 @@
 import type { AnswerHoldStore, SessionRunnerInterface, SystemTurnDeps } from "./session-runner.js";
 import { isCompactCommand } from "../shared/compact-command.js";
+import { nextSendOrder } from "./queue-identity.js";
 
 export const ANSWER_HOLD_REASON = "the agent is waiting for the user's answer";
 
@@ -49,6 +50,19 @@ export function publishAnswerHold(
     console.error(`[admission] writing the answer hold for ${sessionId} failed:`, err);
   }
   return changed;
+}
+
+/** The send order at a runner's last release card. Send orders only grow, so it is never cleared. */
+const releaseCardCutoffs = new WeakMap<object, number>();
+
+export function noteReleaseCard(runner: object): void {
+  releaseCardCutoffs.set(runner, nextSendOrder());
+}
+
+/** docs/322 req 9 — a message sent before the card is no reply to it, whenever the agent reads it. */
+export function sentBeforeReleaseCard(runner: object, sendOrder: number | undefined): boolean {
+  const cutoff = releaseCardCutoffs.get(runner);
+  return cutoff !== undefined && sendOrder !== undefined && sendOrder < cutoff;
 }
 
 /** docs/322 — why an automatic turn cannot start now, or null. Read by dispatch and by the drain. */

@@ -187,9 +187,8 @@ const MIXED_TREE = [
 ];
 
 /**
- * What the real container leaves behind: pnpm's tree and the `.modules.yaml` it writes beside
- * it. `pendingBuilds` is pnpm's own record of packages that still have to build, which the
- * builder now reads before publishing.
+ * What the real container leaves behind: pnpm's tree and its `.modules.yaml`, whose
+ * `pendingBuilds` the builder reads before it publishes.
  */
 function writeBuiltTree(
   cfg: Docker.ContainerCreateOptions,
@@ -305,8 +304,8 @@ describe("builderScript", () => {
 describe("builderEnv", () => {
   it("states the whole configuration rather than inheriting one", () => {
     const env = builderEnv();
-    // Both halves are needed: bypassing corepack's shim still leaves pnpm's own
-    // `packageManager` switching, measured 2026-09-21 to downgrade the pinned binary.
+    // Bypassing corepack's shim still leaves pnpm's own `packageManager` switching, which can
+    // downgrade the pinned binary.
     expect(env).toContain("PNPM_CONFIG_MANAGE_PACKAGE_MANAGER_VERSIONS=false");
     expect(env).toContain("COREPACK_ENABLE_PROJECT_SPEC=0");
     expect(env).toContain("npm_config_userconfig=/dev/null");
@@ -402,9 +401,9 @@ describe("buildVerifiedPnpmBase", () => {
   });
 
   it("publishes a base for a build-bearing repo, with the building package pruned out", async () => {
-    // planning#604's class, the large one: such a repo used to get no base at all. It is built
-    // whole and then pruned, so the session's own install re-imports and builds exactly the
-    // removed package as its own uid (plan.md section 5, "Sharing for ineligible repos").
+    // The builder installs the whole lockfile and then prunes. The session's own install re-imports the
+    // removed package and builds it if the repo allows that build
+    // (docs/276-shared-package-cache-integrity plan.md section 5, "Sharing for ineligible repos").
     const repo = mixedRepo();
     cleanup.push(repo.dir);
     let snapshot: { pnpm: string[]; lock: string } | null = null;
@@ -717,8 +716,7 @@ describe("buildVerifiedPnpmBase", () => {
     const repo = eligibleRepo();
     cleanup.push(repo.dir);
     const fake = treeWritingDocker();
-    // A work dir that cannot be created — the ENOSPC / permission shape. It happens before the
-    // build's own try/finally used to open, so the slot leaked for the process's whole life.
+    // A work dir that cannot be created stands for an ENOSPC or permission error.
     const blocked = path.join(stateDir, "blocked");
     fs.writeFileSync(blocked, "not a directory");
 
@@ -797,12 +795,7 @@ describe("reapOrphanPnpmBaseBuilds", () => {
     fs.rmSync(stateDir, { recursive: true, force: true });
   });
 
-  /**
-   * The reaper is launched un-awaited (`startup-monitors.ts`) and does its pnpm sweep after paced
-   * plugin cleanup, so a restored session can finish its install and be building by the time it
-   * runs. Without the per-process scoping it killed that live build's container and deleted the
-   * staged inputs out from under it.
-   */
+  /** The boot reaper is not awaited (`startup-monitors.ts`), so it can run while this process is building. */
   it("leaves a build THIS process already started alone", async () => {
     const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "pnpm-reap-live-"));
     const removed: string[] = [];

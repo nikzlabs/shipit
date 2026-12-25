@@ -1771,8 +1771,7 @@ describe("Docker API proxy", () => {
       fs.unlinkSync(link);
       fs.symlinkSync(base, link);
 
-      // Control: the string the pre-fix proxy forwarded now names the base, so Docker would have
-      // mounted the base read-write.
+      // Control: the path the caller asked for now names the base.
       expect(fs.realpathSync(link)).toBe(base);
 
       const started = await makeRequest(proxyUrl, "POST", `/v1.41/containers/${id}/start`);

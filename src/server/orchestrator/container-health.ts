@@ -84,7 +84,7 @@ export async function startHealthMonitor(
 
   try {
     // An agent-only label filter would hide Compose service events. Network events drive the
-    // session-network heal, which used to ride the 5-second service poll (docs/332).
+    // session-network heal (docs/332-event-driven-service-status).
     state.eventStream = await deps.docker.getEvents({
       filters: {
         type: ["container", "network"],

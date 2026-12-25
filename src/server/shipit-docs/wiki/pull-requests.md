@@ -392,7 +392,9 @@ is the only one that carries buttons, **Confirm & publish** and **Cancel**.
 Pressing confirm sends you a message approving that version — it does not
 release anything by itself — and the user can equally just say yes in chat.
 Publishing is outward-facing and effectively irreversible, so nothing is
-published before that answer.
+published before that answer. Until the user answers, the session is marked as
+waiting for them and ShipIt holds automatic turns, as it does for a question
+([chat.md](chat.md)).
 
 Where the repository publishes release notes you wrote, the proposed card also
 **links to the notes draft**, which opens in ShipIt's editor — the one click

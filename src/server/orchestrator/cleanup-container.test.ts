@@ -120,9 +120,8 @@ class FakeContainerManager extends EventEmitter {
   async destroy(sessionId: string): Promise<void> {
     const sc = this.containers.get(sessionId);
     this.destroyed.push(sessionId);
-    // The real teardown marks the entry stopping and then awaits Docker
-    // (container-lifecycle.ts:966); deleting it at once hides everything that
-    // can arrive in between, including a second teardown.
+    // `destroyContainer` marks the entry stopping before it awaits Docker; deleting it
+    // at once would hide a second teardown that arrives in between.
     if (sc) (sc as { status: string }).status = "stopping";
     if (this.destroyGate) await this.destroyGate;
     this.containers.delete(sessionId);
@@ -169,12 +168,6 @@ describe("CleanupContainerManager", () => {
     fs.rmSync(root, { recursive: true, force: true });
   });
 
-  /**
-   * A container that outlived the orchestrator process is the container req 8
-   * wants. `create()` would rebuild it — it force-removes whatever holds the
-   * container name — so the first dictation after a restart would pay the start
-   * the requirement forbids.
-   */
   it("adopts a container this orchestrator built that outlived the process", async () => {
     vi.stubEnv("SHIPIT_BUILD_ID", "build-1");
     const { mgr, cm } = makeManager(root);
@@ -189,9 +182,8 @@ describe("CleanupContainerManager", () => {
     expect(posts.find((p) => p.path === "/agent/spawn")!.url).toBe("http://survivor:9100");
   });
 
-  // Never stopped, so anything but an exact match would carry another
-  // orchestrator's worker, and the configuration it was created with, for the
-  // life of the install.
+  // Idle reclaim does not take this container, so another build's worker and
+  // configuration could stay in use for as long as it runs.
   it.each([
     ["a previous deploy built it", "build-1"],
     ["its build cannot be established", undefined],
@@ -311,13 +303,8 @@ describe("CleanupContainerManager", () => {
   });
 
   /**
-   * The wedge this exists for: a worker whose harness cannot reach the provider
-   * answers the spawn perfectly well, with HTTP 200 carrying a failed run
-   * (`session/agent-controller.ts`). Taking that reply as proof of health let
-   * the container mark itself verified on its first failure and stay wedged for
-   * the life of the install, with Docker reporting it running throughout.
-   * `cancelled` is the same wedge seen from the other side: egress that
-   * blackholes answers nothing, so the orchestrator's deadline ends the run.
+   * A worker that cannot reach its provider still answers HTTP 200 with a failed run.
+   * `cancelled` can mean that blackholed egress answered nothing until the caller's deadline.
    */
   it.each(["timeout", "error", "cancelled"])(
     "replaces an adopted container whose worker answers with status %s",
@@ -339,12 +326,7 @@ describe("CleanupContainerManager", () => {
     },
   );
 
-  /**
-   * Replacing an adopted container mid-flight destroys the harness another
-   * dictation is running in, so that dictation gets a raw transcript and a
-   * warning for work that was going fine. Enforcing one dictation's deadline
-   * must disturb no other work in flight (req 9).
-   */
+  /** An earlier replacement would end the harness of the other dictation (docs/299-direct-provider-calls req 9). */
   it("waits for the container to be idle before replacing it", async () => {
     vi.stubEnv("SHIPIT_BUILD_ID", "build-1");
     const { mgr, cm, clock } = makeManager(root);
@@ -374,11 +356,7 @@ describe("CleanupContainerManager", () => {
     mgr.stop();
   });
 
-  /**
-   * Deferring the replacement must not discard it: when every dictation in the
-   * container has failed, the container is still unproven and still has to go,
-   * or waiting for idle would be a way of never replacing a busy wedge.
-   */
+  /** The replacement is deferred, not discarded: with no successful run the container is still unproven. */
   it("replaces the container once the dictations that deferred it have drained", async () => {
     vi.stubEnv("SHIPIT_BUILD_ID", "build-1");
     const { mgr, cm, clock } = makeManager(root);
@@ -412,11 +390,8 @@ describe("CleanupContainerManager", () => {
   });
 
   /**
-   * `destroyContainer` marks the entry stopping and then awaits Docker
-   * (`container-lifecycle.ts:966`). A dictation arriving inside that window used
-   * to start a second teardown, and the first one then reaped the second's
-   * replacement — its resource cleanup and its `containers.delete` are both
-   * unconditional (`:993`, `:1016`).
+   * A second teardown started while `destroyContainer` awaits Docker would run its
+   * session-wide resource cleanup on the first one's replacement.
    */
   it("holds a dictation arriving mid-replacement until the replacement is ready", async () => {
     vi.stubEnv("SHIPIT_BUILD_ID", "build-1");
@@ -472,12 +447,7 @@ describe("CleanupContainerManager", () => {
     expect(cm.createCalls).toHaveLength(0);
   });
 
-  /**
-   * An adopted container that dies before any run succeeds is recreated by this
-   * process, and what this process built needs no proving. A flag rather than
-   * the adopted container's id would condemn that replacement on its first
-   * ordinary provider error.
-   */
+  /** Adoption is keyed by container id: a flag would condemn this replacement on its first failed run. */
   it("does not treat the container it built after an adoption as unproven", async () => {
     vi.stubEnv("SHIPIT_BUILD_ID", "build-1");
     const { mgr, cm, clock } = makeManager(root);
@@ -739,11 +709,7 @@ describe("CleanupContainerManager", () => {
     expect(cm.createCalls).toHaveLength(2);
   });
 
-  /**
-   * The dictation that discovers the missed exit has already failed. Leaving the
-   * recreate to the next one costs that one a container start too, so both
-   * dictations either side of an event-stream gap break req 8.
-   */
+  /** Leaving the recreate to the next dictation would cost that one a container start (docs/299-direct-provider-calls req 8). */
   it("recreates after a missed exit event without waiting for the next dictation", async () => {
     const { mgr, cm, clock } = makeManager(root);
     await mgr.start();

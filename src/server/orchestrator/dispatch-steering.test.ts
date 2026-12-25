@@ -128,7 +128,6 @@ describe("deliverWaitingMessages", () => {
 
       await deliverWaitingMessages(runner, deps());
 
-      // The command keeps a turn of its own, and the user's later message does not pass it.
       expect(sent).toEqual([]);
       expect(runner.messageQueue.map((m) => m.text)).toEqual([command, "plain"]);
       expect(userMessageWaits(runner)).toBe(true);
@@ -204,7 +203,7 @@ describe("deliverWaitingMessages", () => {
     vi.restoreAllMocks();
   });
 
-  it("waits for the agent's answer to one message before it writes the next, also when called again", async () => {
+  it("waits until the submission of one message settles before it writes the next, also when called again", async () => {
     let accept: () => void = () => {};
     const answered = new Promise<void>((resolve) => { accept = resolve; });
     runner.setAgent({
@@ -218,7 +217,7 @@ describe("deliverWaitingMessages", () => {
 
     const delivery = deliverWaitingMessages(runner, deps());
     await vi.waitFor(() => expect(sent).toEqual(["first"]));
-    // A second call, as an event of the agent makes, must not write past the open answer.
+    // A second call, as an event of the agent makes, must not write past the unsettled submission.
     await deliverWaitingMessages(runner, deps());
     expect(sent).toEqual(["first"]);
 
@@ -365,7 +364,6 @@ describe("deliverWaitingMessages", () => {
   });
 });
 
-// The order of the user's own messages, when one of them still waits.
 describe("a message of the user's behind one that waits", () => {
   let dir: string;
   let runner: SessionRunner;

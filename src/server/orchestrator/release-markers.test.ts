@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { countReleaseMarkerComments, parseReleaseMarkers } from "./release-markers.js";
+import { countReleaseMarkerComments, endsOnReleaseProposal, parseReleaseMarkers } from "./release-markers.js";
 
 describe("parseReleaseMarkers", () => {
   it("returns nothing when there is no marker", () => {
@@ -126,5 +126,17 @@ describe("countReleaseMarkerComments", () => {
     ].join("\n");
     expect(countReleaseMarkerComments(text)).toBe(4);
     expect(parseReleaseMarkers(text)).toHaveLength(1);
+  });
+});
+
+describe("endsOnReleaseProposal", () => {
+  const PROPOSE = `<!--shipit:release {"action":"propose","version":"0.3.0","tag":"v0.3.0"}-->`;
+
+  it("is true only while the proposal is the last thing said about the release", () => {
+    expect(endsOnReleaseProposal(`Ready.\n${PROPOSE}`)).toBe(true);
+    expect(endsOnReleaseProposal(`${PROPOSE}\n<!--shipit:release {"action":"cancelled"}-->`)).toBe(false);
+    expect(endsOnReleaseProposal(`${PROPOSE}\n<!--shipit:release {"action":"tagged","tag":"v0.3.0"}-->`)).toBe(false);
+    expect(endsOnReleaseProposal(`<!--shipit:release {"action":"propose","version":"0.3.0"}-->`)).toBe(false);
+    expect(endsOnReleaseProposal("No release here.")).toBe(false);
   });
 });

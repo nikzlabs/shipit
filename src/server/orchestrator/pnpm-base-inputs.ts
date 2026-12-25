@@ -58,7 +58,7 @@ export interface StagedPnpmInputs {
   dir: string;
   lock: ParsedPnpmLock;
   workspaceYaml: Record<string, unknown> | null;
-  /** `.npmrc` files that apply to the build, root first. */
+  /** Staged files named `.npmrc`: normally only the root one, if it could be read. */
   npmrc: { relPath: string; text: string }[];
   /** The pnpm the root manifest declares, which is what corepack selects in a consuming session. */
   declaredPnpm: DeclaredPnpm | null;
@@ -137,18 +137,9 @@ const NON_LINK_SPECIFIER = /^(?:file:|git\+|git:|github:|https?:)/;
 const EXCLUDE_LINKS_SETTING = "excludeLinksFromLockfile";
 
 /**
- * Does a link target leave the project LEXICALLY, once resolved against the directory it is
- * relative to?
- *
- * Lexical is the whole claim, and it is the right one here. The published base carries the
- * symlink pnpm writes, and the link is followed in the CONSUMING session's checkout — so a
- * contained target means what it resolves to is decided entirely inside a tree that session owns
- * and no other session can write. It does NOT mean the resolution stays on disk inside the
- * checkout: a committed `vendor -> ../outside` makes `link:vendor` reach past it (found by
- * independent review, reproduced on 12.4.1). That escape is the repo's own trust boundary, which
- * the whole base already rests on, and the session's own install produces the identical link with
- * no base at all — so a base neither creates it nor is the place to check for it, and the staged
- * snapshot could not see those checkout symlinks anyway.
+ * Does a link target leave the project, by its path text alone? The link is followed in the consuming
+ * session's own checkout, so a committed symlink that leads outside is that repo's own trust boundary.
+ * The staged snapshot cannot see such symlinks.
  */
 function localTargetEscapes(importer: string, target: string): boolean {
   if (path.posix.isAbsolute(target)) return true;
@@ -505,13 +496,11 @@ export function decidePnpmBaseEligibility(
   // A committed `.pnpmfile.cjs`/`.mjs` costs the repo nothing: neither is ever staged, so
   // neither reaches the builder at all, and `--ignore-pnpmfile` suppresses the module body and
   // `readPackage` of both (measured on an install, with a positive control, FINDINGS.md) on
-  // both builder phases (`pnpm-base-builder.ts:232,237`). The `pnpmfile` config keys below stay
+  // both builder phases (`builderScript`). The `pnpmfile` config keys below stay
   // refused — they name a path the snapshot stages for another reason.
   //
-  // `configDependencies` stays out for a reason the measurement does not reach: a config
-  // dependency does carry its own digest, but NOTHING HERE VERIFIES OR STAGES IT — the parser
-  // reads one lockfile document (`pnpm-lockfile.ts`) and the builder stages `decision.packages`
-  // alone, so admitting it would have the builder fetch plugin packages off that footing.
+  // `configDependencies` are refused: nothing here verifies or stages their plugin packages, so the
+  // builder would have to fetch them unverified.
   if (staged.workspaceYaml && "configDependencies" in staged.workspaceYaml) {
     return {
       eligible: false,
@@ -521,17 +510,10 @@ export function decidePnpmBaseEligibility(
     };
   }
 
-  // A patched package's installed bytes are its verified tarball plus a patch that is committed
-  // at the same immutable commit as every other input, so the result is verifiable by
-  // construction: the tarball against three agreeing digests, and the patch against the sha256
-  // the lockfile pins, which is what pnpm derives from the patch file's own bytes (measured
-  // 2026-09-21 on 12.5.1). pnpm applies it in-process — an install with `PATH=/nonexistent`
-  // still patches, so no `git`/`patch` helper is spawned — under `--ignore-scripts
-  // --ignore-pnpmfile`, so admitting this runs no repo code.
-  //
-  // `package.json#pnpm.patchedDependencies` is not a source here: pnpm 12 does not read the
-  // `pnpm` field at all (measured — it warns the key was ignored and installs unpatched), so a
-  // patch declared only there reaches neither the builder nor a session on the same pnpm.
+  // A patched package stays verifiable: its tarball is checked against three digests, and its patch
+  // against the sha256 the lockfile pins, which covers the CRLF-normalized patch text (`patchHash`).
+  // pnpm applies a patch in-process, spawning no `git`/`patch` helper, and the builder passes
+  // `--ignore-scripts --ignore-pnpmfile`, so admitting a patch runs no repo code.
   //
   // Every failure below is one the repo's own frozen install would hit too, so refusing costs
   // the repo only the base it could not have used.

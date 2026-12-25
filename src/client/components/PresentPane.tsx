@@ -7,6 +7,7 @@ import {
   CaretRightIcon,
   DownloadSimpleIcon,
   SquaresFourIcon,
+  MinusCircleIcon,
 } from "@phosphor-icons/react";
 import { ICON_SIZE } from "../design-tokens.js";
 import { usePresentStore, type Presentation } from "../stores/present-store.js";
@@ -22,6 +23,7 @@ import { SourceToggle, type ViewMode } from "./FileContentView/SourceToggle.js";
 import { useFileReviewControls } from "../hooks/use-file-review-controls.js";
 import { kindFromMimeType, supportsSourceToggle } from "../utils/file-content-kind.js";
 import { Button } from "./ui/button.js";
+import { WithTooltip } from "./ui/tooltip.js";
 import { Spinner } from "./Spinner.js";
 import type { SendCommentsPayload } from "./FilePreviewModal.js";
 import { handleAgentInterfaceRequest } from "../agent-interface-sdk/handle-request.js";
@@ -52,6 +54,7 @@ export function PresentPane({ isActiveTab, onSendComments, onAskAgentReview, onA
   // Keyed by artifact, so one artifact's failed fetch is not blamed on the next.
   const [fetchError, setFetchError] = useState<{ presentId: string; message: string } | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>("rendered");
+  const [removingId, setRemovingId] = useState<string | null>(null);
   const [refreshingRevision, setRefreshingRevision] = useState<string | null>(null);
 
   const fetching = useRef<Set<string>>(new Set());
@@ -277,6 +280,28 @@ export function PresentPane({ isActiveTab, onSendComments, onAskAgentReview, onA
   };
   const refreshing = refreshingRevision === activeRevision;
 
+  const onRemove = async () => {
+    if (!sessionId) return;
+    const { presentId, filePath, createdAt } = active;
+    setRemovingId(presentId);
+    try {
+      const res = await fetch(`/api/sessions/${sessionId}/present/${presentId}`, { method: "DELETE" });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(body.error ?? `HTTP ${res.status}`);
+      }
+      // The agent may have presented the file again before this answer arrived.
+      const unchanged = usePresentStore.getState().presentations
+        .some((p) => p.presentId === presentId && p.createdAt === createdAt);
+      if (unchanged && useSessionStore.getState().sessionId === sessionId) usePresentStore.getState().clear(presentId);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      useUiStore.getState().setToast({ message: `Could not remove ${filePath} — ${message}`, variant: "error" });
+    } finally {
+      setRemovingId((prev) => (prev === presentId ? null : prev));
+    }
+  };
+
   const showToggle = supportsSourceToggle(kind) && active.content !== undefined;
   const showFooter =
     review.reviewable
@@ -285,80 +310,98 @@ export function PresentPane({ isActiveTab, onSendComments, onAskAgentReview, onA
 
   return (
     <div className="absolute inset-0 flex flex-col">
-      <div className="flex items-center gap-2 px-3 py-2 border-b border-(--color-border-primary) bg-(--color-bg-secondary) shrink-0">
-        {presentations.length > 1 && (
-          <div className="flex items-center gap-1 shrink-0">
-            <button
-              onClick={onPrev}
-              disabled={safeIndex === 0}
-              className="inline-flex items-center justify-center w-7 h-7 rounded transition-colors text-(--color-text-secondary) hover:text-(--color-text-primary) hover:bg-(--color-bg-hover) disabled:opacity-30 disabled:cursor-not-allowed"
-              aria-label="Previous presentation"
+      <div className="@container shrink-0">
+        <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-(--color-border-primary) bg-(--color-bg-secondary) shrink-0">
+          {presentations.length > 1 && (
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                onClick={onPrev}
+                disabled={safeIndex === 0}
+                className="inline-flex items-center justify-center w-7 h-7 rounded transition-colors text-(--color-text-secondary) hover:text-(--color-text-primary) hover:bg-(--color-bg-hover) disabled:opacity-30 disabled:cursor-not-allowed"
+                aria-label="Previous presentation"
+              >
+                <CaretLeftIcon size={ICON_SIZE.SM} />
+              </button>
+              <span className="text-xs text-(--color-text-tertiary) tabular-nums">
+                {safeIndex + 1}/{presentations.length}
+              </span>
+              <button
+                onClick={onNext}
+                disabled={safeIndex >= presentations.length - 1}
+                className="inline-flex items-center justify-center w-7 h-7 rounded transition-colors text-(--color-text-secondary) hover:text-(--color-text-primary) hover:bg-(--color-bg-hover) disabled:opacity-30 disabled:cursor-not-allowed"
+                aria-label="Next presentation"
+              >
+                <CaretRightIcon size={ICON_SIZE.SM} />
+              </button>
+              {/* Gallery toggle sits beside the carousel — where the eye already
+                  is when navigating — rather than off in the right-side actions. */}
+              <span className="mx-1 h-5 w-px bg-(--color-border-primary)" aria-hidden />
+              <button
+                onClick={() => setGalleryOpen(!galleryOpen)}
+                className={`inline-flex items-center justify-center w-7 h-7 rounded transition-colors hover:bg-(--color-bg-hover) ${
+                  galleryOpen
+                    ? "text-(--color-accent) bg-(--color-bg-hover)"
+                    : "text-(--color-text-secondary) hover:text-(--color-text-primary)"
+                }`}
+                aria-label={galleryOpen ? "Close gallery" : "View all presentations"}
+                aria-pressed={galleryOpen}
+              >
+                <SquaresFourIcon size={ICON_SIZE.SM} />
+              </button>
+            </div>
+          )}
+          <div className="flex flex-col min-w-24 flex-1">
+            <div className="text-sm font-medium text-(--color-text-primary) truncate">
+              {active.title ?? basename(active.filePath)}
+            </div>
+            <div
+              className="text-xs text-(--color-text-tertiary) font-mono truncate"
+              title={active.filePath}
             >
-              <CaretLeftIcon size={ICON_SIZE.SM} />
-            </button>
-            <span className="text-xs text-(--color-text-tertiary) tabular-nums">
-              {safeIndex + 1}/{presentations.length}
-            </span>
-            <button
-              onClick={onNext}
-              disabled={safeIndex >= presentations.length - 1}
-              className="inline-flex items-center justify-center w-7 h-7 rounded transition-colors text-(--color-text-secondary) hover:text-(--color-text-primary) hover:bg-(--color-bg-hover) disabled:opacity-30 disabled:cursor-not-allowed"
-              aria-label="Next presentation"
-            >
-              <CaretRightIcon size={ICON_SIZE.SM} />
-            </button>
-            {/* Gallery toggle sits beside the carousel — where the eye already
-                is when navigating — rather than off in the right-side actions. */}
-            <span className="mx-1 h-5 w-px bg-(--color-border-primary)" aria-hidden />
-            <button
-              onClick={() => setGalleryOpen(!galleryOpen)}
-              className={`inline-flex items-center justify-center w-7 h-7 rounded transition-colors hover:bg-(--color-bg-hover) ${
-                galleryOpen
-                  ? "text-(--color-accent) bg-(--color-bg-hover)"
-                  : "text-(--color-text-secondary) hover:text-(--color-text-primary)"
-              }`}
-              aria-label={galleryOpen ? "Close gallery" : "View all presentations"}
-              aria-pressed={galleryOpen}
-            >
-              <SquaresFourIcon size={ICON_SIZE.SM} />
-            </button>
+              {active.filePath}
+            </div>
           </div>
-        )}
-        <div className="flex flex-col min-w-0 flex-1">
-          <div className="text-sm font-medium text-(--color-text-primary) truncate">
-            {active.title ?? basename(active.filePath)}
-          </div>
-          <div
-            className="text-xs text-(--color-text-tertiary) font-mono truncate"
-            title={active.filePath}
+          {showToggle && <SourceToggle value={viewMode} onChange={setViewMode} />}
+          <Button
+            variant="ghost"
+            size="md"
+            onClick={() => { void onRefresh(); }}
+            disabled={!sessionId || refreshing}
+            className="shrink-0"
+            aria-label="Refresh presentation from disk"
+            title="Reload the file from disk"
           >
-            {active.filePath}
-          </div>
+            {refreshing ? <Spinner size={ICON_SIZE.XS} /> : <ArrowClockwiseIcon size={ICON_SIZE.XS} />}
+            <span className="hidden @2xl:inline">Refresh</span>
+          </Button>
+          <Button
+            variant="ghost"
+            size="md"
+            onClick={() => downloadPresentation(active)}
+            disabled={active.content === undefined}
+            className="shrink-0"
+            aria-label="Download presentation"
+            title="Download"
+          >
+            <DownloadSimpleIcon size={ICON_SIZE.XS} />
+            <span className="hidden @2xl:inline">Download</span>
+          </Button>
+          {!galleryOpen && (
+            <WithTooltip label={review.composing ? "Finish your comment first" : "Remove from the Present tab. The file is not deleted."}>
+              <Button
+                variant="ghost"
+                size="md"
+                onClick={() => { void onRemove(); }}
+                disabled={!sessionId || review.composing || removingId === active.presentId}
+                className="shrink-0"
+                aria-label="Remove from Present tab"
+              >
+                <MinusCircleIcon size={ICON_SIZE.XS} />
+                <span className="hidden @2xl:inline">Remove</span>
+              </Button>
+            </WithTooltip>
+          )}
         </div>
-        {showToggle && <SourceToggle value={viewMode} onChange={setViewMode} />}
-        <Button
-          variant="ghost"
-          size="md"
-          onClick={() => { void onRefresh(); }}
-          disabled={!sessionId || refreshing}
-          className="shrink-0"
-          aria-label="Refresh presentation from disk"
-          title="Reload the file from disk"
-        >
-          {refreshing ? <Spinner size={ICON_SIZE.XS} /> : <ArrowClockwiseIcon size={ICON_SIZE.XS} />}
-          Refresh
-        </Button>
-        <Button
-          variant="ghost"
-          size="md"
-          onClick={() => downloadPresentation(active)}
-          disabled={active.content === undefined}
-          className="shrink-0"
-          aria-label="Download presentation"
-        >
-          <DownloadSimpleIcon size={ICON_SIZE.XS} />
-          Download
-        </Button>
       </div>
 
       <div className="flex-1 min-h-0 relative bg-(--color-bg-primary)">

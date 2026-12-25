@@ -1,26 +1,12 @@
 /**
- * docs/276 section 5 — the executable contract for the verified-base builder.
+ * docs/276-shared-package-cache-integrity plan.md section 5 — runs the real `builderScript()` with a
+ * real pnpm over tarballs that `stageVerifiedRegistry` staged.
  *
- * Runs the real `builderScript()` with a real pnpm over tarballs `stageVerifiedRegistry`
- * staged, so it measures what the container will do rather than a model of it. Three things
- * it holds that nothing else does:
+ * The build phase runs `--offline` against a dead port, so it can use only what the fetch phase put in
+ * the store. The fixture pins `packageManager: pnpm@10.28.2` to test that `builderEnv()` stops a repo
+ * from choosing the pnpm of the builder.
  *
- * - **The build phase reaches no registry at all.** The script points `--offline` at a dead
- *   port, so a tree appears only if the private store the fetch phase built inside the sandbox
- *   really covers the whole lockfile. Its control drops the transitive from the staged set and
- *   shows the build then fails rather than quietly downloading it.
- * - **The repo does not choose the builder's pnpm.** The fixture pins
- *   `packageManager: pnpm@10.28.2`; `builderEnv()` is taken verbatim, so dropping its
- *   version-switch settings turns this red. Measured 2026-09-21: a repo pin reaches the
- *   builder by three routes, and each needs its own switch. (`MIN_VERIFIED_BASE_PNPM_MAJOR`
- *   now also refuses that exact pin at eligibility — a separate gate, for the consumer's store
- *   version. Any pin, including a newer 12.x, still self-switches the builder, so the switches
- *   this cell measures stay load-bearing.)
- * - **The output is pnpm's own**, virtual store and `.bin` shims included, so nothing
- *   downstream re-implements pnpm's layout.
- *
- * It runs outside Docker, so it does not cover mount confinement or the container's limits;
- * those are asserted against the create call in `pnpm-base-builder.test.ts`.
+ * It runs outside Docker: `pnpm-base-builder.test.ts` covers the mounts and the container limits.
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import fs from "node:fs";
@@ -66,12 +52,8 @@ const VERSION = "1.0.0";
 const SCRIPT_MARKER = "POSTINSTALL_RAN";
 
 /**
- * The version the image bakes is tried FIRST, so this measures the pnpm the builder will
- * actually run rather than whatever pnpm 12 the host happens to have — and so a session
- * container (which has pnpm on PATH) and the CI runner (which does not) take the same path.
- *
- * `builderScript` runs its pnpm as ONE executable path, so a multi-word invocation has to
- * become an executable too: a shim, written once and named by path.
+ * The version that the image bakes comes first; a host pnpm 12 or later is the fallback.
+ * `builderScript` runs its pnpm as one executable path, so the corepack invocation needs a shim.
  */
 const PNPM_PIN = "12.4.1";
 function resolvePnpm(shimDir: string): string | null {
@@ -95,10 +77,8 @@ function resolvePnpm(shimDir: string): string | null {
 }
 
 /**
- * One corepack cache for the whole file. `builderEnv` gives every run its own HOME — correct
- * for the builder, whose image bakes pnpm at a fixed path — but here it would make corepack
- * re-download the pinned pnpm on each of the five invocations, which is five chances for a
- * network hiccup to fail a cell for a reason it is not testing.
+ * One corepack cache for the file: `builderEnv` sets the HOME of each run, and corepack would download
+ * the pinned pnpm again for each new HOME.
  */
 const COREPACK_CACHE = path.join(os.tmpdir(), `pnpm-vb-corepack-${process.pid}`);
 function corepackEnv(): NodeJS.ProcessEnv {
@@ -170,11 +150,7 @@ function envFor(homeDir: string): NodeJS.ProcessEnv {
   };
 }
 
-/**
- * Report what the build actually said. `execFile` rejects with the whole shell script as its
- * message and the output in fields the reporter truncates away, which is how a CI failure here
- * read as "Command failed" and nothing else.
- */
+/** `execFile` rejects with the script as its message, so rethrow with the output of the build. */
 async function runBuild(script: string, homeDir: string): Promise<{ stdout: string; stderr: string }> {
   try {
     return await run("/bin/sh", ["-c", script], {
@@ -191,11 +167,7 @@ async function runBuild(script: string, homeDir: string): Promise<{ stdout: stri
   }
 }
 
-/**
- * A port the OS says is free, rather than one derived from the pid. CI runs this file beside
- * a thousand others in a worker pool, and a port picked by arithmetic is a port something else
- * may already hold — which fails the build for a reason the cell is not testing.
- */
+/** Use a port from the OS: test files run in parallel, so a computed port can be in use. */
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const probe = net.createServer();
@@ -216,7 +188,7 @@ describe.skipIf(pnpmCmd === null)("docs/276 section 5 — verified-base builder"
   let projectDir: string;
   let storeDir: string;
   let homeDir: string;
-  /** Allocated in beforeAll; indexes are per cell, so two cells never share one. */
+  /** Allocated in beforeAll. The tests run in sequence, so they may reuse an index. */
   const ports: number[] = [];
   const tarballs = new Map<string, Buffer>();
   /** The same package with the build script back on; only the two script cells use it. */
@@ -567,15 +539,9 @@ snapshots:
   }, PNPM_TIMEOUT_MS);
 
   it("prunes the build-bearing package out of the base, and a bare install restores and BUILDS it", async () => {
-    // planning#604's class, end to end against real pnpm: such a repo used to get no base at
-    // all. The whole lockfile is built, the building package is pruned from the tree AND from
-    // the carried lockfile, and the consuming session's own install — a BARE `pnpm install`,
-    // because `agent.install` is repo-authored and ShipIt cannot assume `--frozen-lockfile` —
-    // re-imports it into a private store and runs its script. That last half is the reviewer's
-    // question: a pruned base must not leave a session at rc=0 with something missing or unbuilt.
-    //
-    // The tarball is GNU tar's own output, so this also holds the scan against a real archive
-    // rather than against the fixture writer the unit tests use.
+    // planning#604 end to end. The consuming session runs a BARE `pnpm install`, because `agent.install`
+    // is repo-authored and ShipIt cannot assume `--frozen-lockfile`. The tarball comes from the real
+    // `tar`, so this also tests the scan on a real archive.
     const scratch = fs.mkdtempSync(path.join(tmp, "pruned-"));
     const scriptedRegistry = path.join(scratch, "registry");
     const staged = await stageScriptedRegistry(scriptedRegistry, `http://127.0.0.1:${ports[8]}/`);
@@ -636,11 +602,8 @@ snapshots:
       recursive: true,
       verbatimSymlinks: true,
     });
-    // The SAME store path the base was built with, emptied — which is what production has:
-    // `BUILD_STORE_DIR === PNPM_STORE_CONTAINER_PATH`, so the consuming session's own private
-    // store sits where `.modules.yaml` says. A different path is a store mismatch pnpm recovers
-    // from by recreating the whole tree, and every assertion below would then pass on a full
-    // reinstall rather than on selective repair (independent review, 2026-09-21).
+    // The same store path as the build, emptied, as in production: with another path pnpm recreates the
+    // whole tree instead of repairing it.
     const consumerStore = sharedStorePath;
     fs.rmSync(consumerStore, { recursive: true, force: true });
     fs.mkdirSync(consumerStore, { recursive: true });
@@ -679,16 +642,10 @@ snapshots:
           },
         );
 
-      // The control FIRST, on a copy: with the state file put back and nothing else changed,
-      // pnpm short-circuits and the hole survives. Without it this cell would pass on a tree
-      // where the state file simply never mattered.
+      // Control, on a copy: with the state file put back, pnpm short-circuits and the hole survives.
       //
-      // Its `projects` key is rewritten to the consumer's own directory, which is what makes the
-      // control faithful rather than generous: in production the builder's project dir IS the
-      // session's (`BUILD_PROJECT_DIR === CONTAINER_WORKSPACE_PATH`, chosen so `.modules.yaml`'s
-      // `storeDir` matches), while this file builds in a temp dir. Leave it and the state file
-      // names a foreign project, pnpm ignores it, and the control passes for the wrong reason —
-      // measured here before it was corrected.
+      // Its `projects` key must name the control's own directory, or pnpm ignores the file and the control
+      // proves nothing. In production `BUILD_PROJECT_DIR` is the path of the session workspace.
       const control = path.join(scratch, "control");
       fs.cpSync(consumer, control, { recursive: true, verbatimSymlinks: true });
       for (const f of ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]) {
@@ -721,19 +678,16 @@ snapshots:
     const retainedAfter = fs.statSync(retained);
     expect(retainedAfter.ino).toBe(retainedBefore.ino);
     expect(retainedAfter.mtimeMs).toBe(retainedBefore.mtimeMs);
-    // And the store the install filled holds the pruned package alone.
+    // The install filled the store.
     expect(fs.readdirSync(consumerStore).length).toBeGreaterThan(0);
     expect(fs.readFileSync(path.join(consumer, "node_modules", ROOT, "index.js"), "utf-8"))
       .toContain("root");
   }, PNPM_TIMEOUT_MS);
 
   it("leaves an APPROVED build script unrun, with a control that shows it would otherwise run", async () => {
-    // Section 5: "packages with build scripts land unbuilt". Such a package reaches the builder
-    // again since the prune (planning#604), and this measures the layer behind that: the
-    // builder's `--ignore-scripts` is what makes "no repo code runs in the builder" a fact,
-    // rather than a consequence of whichever eligibility rule sits above it. The fixture
-    // approves the build in `pnpm-workspace.yaml`, so the control is a genuine positive —
-    // pnpm 12 refuses an unapproved build either way, and this cell would then measure nothing.
+    // `--ignore-scripts` keeps a package's build script from running in the builder. The fixture approves
+    // the build in `pnpm-workspace.yaml`, because pnpm 12 does not run an unapproved build even without
+    // the flag, and the control would then prove nothing.
     const scratch = fs.mkdtempSync(path.join(tmp, "scripts-"));
     const scriptedRegistry = path.join(scratch, "registry");
     await stageScriptedRegistry(scriptedRegistry, `http://127.0.0.1:${ports[2]}/`);

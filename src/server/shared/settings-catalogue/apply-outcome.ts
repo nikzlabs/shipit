@@ -1,13 +1,6 @@
 /**
- * What a settings write is allowed to claim about itself
- * (docs/299-agent-settings-access, plan.md → "Saved" has to mean saved).
- *
- * Two outcomes are not enough. `CredentialStore.save()` caught its disk-write
- * failure, logged it and returned `void`, so a value could be reported saved and
- * vanish at the next restart; `writeGlobalSystemPrompt` swallowed the `unlink`
- * that clears instructions, so "cleared" could be false; and `setGitIdentity`
- * makes two `git config` calls, so the name can land and the email throw. Every
- * other guarantee this feature makes is worthless if "applied" can be false.
+ * What a settings write may claim about itself: a write that failed or half-landed must
+ * not read as saved (docs/299-agent-settings-access, plan.md → "Saved" has to mean saved).
  */
 
 export type ApplyStatus =
@@ -44,20 +37,10 @@ export function applyUncertain(detail: string): ApplyOutcome {
 }
 
 /**
- * One outcome for an operation made of several writes. The weakest answer wins,
- * because a caller acts on the weakest guarantee it was given.
- *
- * Two cases are easy to get backwards, and both would claim more than the parts
- * support. A `failed` beside anything that landed is a **`partial`** — "nothing
- * changed" is then untrue of the operation as a whole. A `failed` beside an
- * `uncertain` is **`uncertain`**, not `failed`: `failed` means VERIFIED nothing
- * changed, and a write that could not say whether it landed leaves nothing to
- * verify.
- *
- * An empty group is `applied` by definition — nothing was asked for, so nothing
- * is outstanding. A caller with nothing to write must not fold this in beside
- * real outcomes, because an `applied` that stands for no write makes a lone
- * `failed` read as a `partial`.
+ * Folds several writes into one outcome. `failed` beside anything that landed is
+ * `partial`; `failed` beside `uncertain` is `uncertain`, because nothing was verified.
+ * An empty group is `applied`: do not fold it in beside real outcomes, or a lone
+ * `failed` reads as `partial`.
  */
 export function combineOutcomes(outcomes: readonly ApplyOutcome[]): ApplyOutcome {
   const details = outcomes.map((o) => o.detail).filter((d): d is string => !!d);

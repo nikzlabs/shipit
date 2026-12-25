@@ -471,7 +471,7 @@ describe("ChatHistoryManager", () => {
       },
     });
 
-    it("(a) persists a bug-report card so it replays on session attach", () => {
+    it("persists a bug-report card so it replays on session attach", () => {
       const mgr = new ChatHistoryManager(dbManager);
       const msg = draftCard("bug-card-1");
       mgr.append("sess-1", msg);
@@ -480,7 +480,7 @@ describe("ChatHistoryManager", () => {
       expect(loaded[0].bugReport).toEqual(msg.bugReport);
     });
 
-    it("(b) updateBugReportCard flips a card to filed with its issue link", () => {
+    it("updateBugReportCard flips a card to filed with its issue link", () => {
       const mgr = new ChatHistoryManager(dbManager);
       mgr.append("sess-1", { role: "user", text: "report this" });
       mgr.append("sess-1", draftCard("bug-card-1"));
@@ -499,7 +499,7 @@ describe("ChatHistoryManager", () => {
       expect(card?.title).toBe("Preview won't reload");
     });
 
-    it("(d) updateBugReportCard records a failure as an editable draft", () => {
+    it("updateBugReportCard records a failure as an editable draft", () => {
       const mgr = new ChatHistoryManager(dbManager);
       mgr.append("sess-1", draftCard("bug-card-1"));
 

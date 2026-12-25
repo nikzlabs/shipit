@@ -280,12 +280,8 @@ export const HARNESSES = [
           { value: "xhigh", label: "Extra high" },
         ],
       },
-      // probed on 1.1.27 — the docs/266 item-15 depth-0 probe ran the verbatim
-      // composeReviewMessage in a real session container: the CLI composed the
-      // heredoc, ran `shipit agent run --role reviewer` twice, polled it with
-      // `manage_task {Action: "status"}` while it was backgrounded, read the
-      // reviewer's markdown off stdout and applied the fixes — one 419 s turn,
-      // no MCP tool (docs/301 probes/review.ndjson).
+      // probed on 1.1.27 — a full depth-0 review turn passed
+      // (docs/301-antigravity-harness probes/review.ndjson).
       supportsReview: true,
       // structural — one process per turn, so there is no channel to steer.
       supportsSteering: false,

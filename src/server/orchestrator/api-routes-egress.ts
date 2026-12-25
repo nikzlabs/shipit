@@ -168,13 +168,8 @@ export async function registerEgressRoutes(app: FastifyInstance, deps: ApiDeps):
       },
     );
 
-    /*
-      Each of these answers the write's outcome rather than assuming it worked.
-      The shipped routes got that for free: a store error threw, and Fastify
-      answered 500. The shared layer turns that throw into an outcome, so
-      ignoring it here would be the one regression the extraction could cause —
-      a 200 for a write that did not happen.
-    */
+    // The apply layer returns a store error as an outcome instead of throwing it; ignoring the outcome
+    // would answer 200 for a write that did not happen.
     const refuseUnapplied = (outcome: ApplyOutcome, reply: FastifyReply, fallback: string): boolean => {
       if (outcome.status === "applied") return false;
       reply.code(500).send({ error: outcome.detail ?? fallback, outcome });

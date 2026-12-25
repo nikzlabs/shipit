@@ -179,11 +179,6 @@ describe("resolveNonTurnModel", () => {
   });
 });
 
-/**
- * docs/299-direct-provider-calls req 3. A refused pin says WHY it was refused,
- * because the two causes ask different things of the user and only one of them
- * is repaired in Settings.
- */
 describe("background work on a Claude subscription (docs/340 req 4)", () => {
   beforeEach(() => {
     vi.resetModules();
@@ -271,12 +266,7 @@ describe("resolveNonTurnModel — why a pin cannot run background work", () => {
     expect(result.cause).toBe("credential_unusable");
   });
 
-  /**
-   * The case that made the fixed sentence wrong: a Gemini subscription carried
-   * only by Antigravity, which refuses a tools-off run. The credential is
-   * present, the harness is installed and eligible, and background work still
-   * cannot use it — so nothing in Settings repairs this.
-   */
+  // Antigravity refuses a tools-off run, so repairing the credential does not help this pin.
   it("never reports a present credential on an installed harness as gone", async () => {
     vi.doMock("../shared/installed-harnesses.js", () => ({
       isHarnessInstalled: () => true,
@@ -468,11 +458,6 @@ describe("backgroundWorkOptions — what the selector may offer (docs/299 req 3)
     expect(options.every((o) => o.serviceId === "anthropic" && o.billingMode === "sub")).toBe(true);
   });
 
-  /**
-   * req 3's "only that call" at the level the user sees it: one triple is one
-   * row. A direct call and every installed harness all reaching the same model
-   * must not become three rows offering the same place.
-   */
   it("offers one row per triple, however many ways reach it", async () => {
     const { backgroundWorkOptions } = await import("./non-turn-model.js");
     // Anthropic's key: directly callable AND carried by an installed harness.
@@ -485,20 +470,8 @@ describe("backgroundWorkOptions — what the selector may offer (docs/299 req 3)
     expect(keys).toEqual([...new Set(keys)]);
   });
 
-  /**
-   * req 3's "only that call" at the level that decides what runs, and the half
-   * a uniqueness check cannot see: one row saying "direct" and one row saying
-   * "harness" look identical in the list.
-   *
-   * The expectation starts from the **catalogue** and never from the list under
-   * test, so a model provider missing from `backgroundWorkOptions` altogether
-   * fails here instead of leaving nothing to assert. Every credential the
-   * catalogue declares directly callable must be offered, and the ONE excuse for
-   * offering nothing is that no shipped client speaks that vendor's wire format
-   * — Gemini's key is that state today, declared ahead of its client
-   * (docs/302-gemini-catalogue-vendor req 5), and it stops being an excuse the
-   * day a client ships.
-   */
+  // Starts from the catalogue, so a directly callable model missing from the options fails here.
+  // No direct client speaks Gemini's wire format, so its key must offer nothing without a harness.
   it("offers every credential the catalogue declares directly callable", async () => {
     const { backgroundWorkOptions, runnerForNonTurnSelection } = await import("./non-turn-model.js");
     const { allServices, directCallPathFor, modeCredentialFor, resolveDirectCall } =
@@ -555,14 +528,7 @@ describe("backgroundWorkOptions — what the selector may offer (docs/299 req 3)
     expect(backgroundWorkOptions([], { isInstalled: () => true })).toEqual([]);
   });
 
-  /**
-   * Background work runs a harness one-shot with its tools off, so a harness
-   * that has no measured way to do that must not be offered at all — a row the
-   * user can pick and that then refuses at run time is the state this replaces.
-   *
-   * Derived from `toolsOffRefusal` rather than naming a harness, so measuring
-   * one (planning#546) widens the list here instead of failing this test.
-   */
+  // The refusing harnesses come from `toolsOffRefusal`; with none, the test fails because it proves nothing.
   it("never offers a row whose only carrier cannot run with its tools off", async () => {
     const { backgroundWorkOptions } = await import("./non-turn-model.js");
     const { toolsOffRefusal } = await import("../shared/agent-tools-off.js");

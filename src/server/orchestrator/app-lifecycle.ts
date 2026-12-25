@@ -1,5 +1,6 @@
 import { pinPreviewRelayImage, removePreviewRelay } from "./preview-relay.js";
 import { initLocalBlock, assertLoopbackOnlyWithoutBlock } from "./local-block.js";
+import { createLocalPresentOps } from "./local-present.js";
 import type { LoginIntegrationId } from "../shared/catalogue/types.js";
 import type { AgentMergeClaimStore } from "./agent-merge-claims.js";
 import {
@@ -219,9 +220,8 @@ export async function setupContainerManager(
           console.log(`[server] Worker image runs Node ${nodeVersion}`);
         }
       }
-      // Not allIds(): an archived session's container was destroyed at archive time, so a
-      // survivor is a leak. Including it here both spared it the orphan sweep and re-adopted
-      // it, which made a container that nothing else reclaims outlive every deploy.
+      // Not allIds(): archiving destroys the session's container, so a survivor is a leak, and its id here
+      // would spare it from the orphan sweep and re-adopt it.
       const activeIds = new Set(sessionManager.unarchivedIds());
       try {
         await removePreviewRelay(containerManager.dockerClient, process.env.DOCKER_STACK);
@@ -532,6 +532,7 @@ export function buildRunnerFactory(
         sessionDir: o.sessionDir,
         defaultAgentId: o.defaultAgentId,
       });
+      if (presentStore) Object.assign(runner, createLocalPresentOps(runner, presentStore));
       if (localAgentFactory && sessionManager) {
         const homeDeps = {
           sessionManager,
@@ -900,13 +901,8 @@ export function createPrStatusPoller(
       if (!runner) {
         return { outcome: "deferred", lastError: "no_runner", didWork: false };
       }
-      // `new GitManager(dir)` throws SYNCHRONOUSLY from simple-git's
-      // gitInstanceFactory when the directory is absent, and the disk janitor
-      // reclaims an idle session's tree routinely (docs/161). Outside this
-      // guard the rejection reached the manager's catch-all, which records an
-      // "error" and SPENDS one of the three attempts — so a checkout that was
-      // merely evicted burnt the session's whole auto-resolve budget. Deferred
-      // costs no attempt and retries after the shorter cooldown.
+      // GitManager throws synchronously when the checkout is absent, for example after the disk janitor
+      // evicted it (docs/161-archival-tiers-and-listing). Defer, because an error would spend an attempt.
       let git: GitManager;
       try {
         git = createGitManager(runner.sessionDir);

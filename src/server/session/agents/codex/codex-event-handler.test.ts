@@ -245,16 +245,7 @@ describe("configWarning", () => {
   });
 });
 
-/**
- * The incident: every tool call in a session failed with `bwrap: No permissions
- * to create new namespace…`, the turn settled as errored, and nothing said why.
- * Bubblewrap can never start in a ShipIt container (`CapDrop: ALL`), so the
- * user's only remaining question is WHICH policy layer switched the sandbox
- * back on — and that answer belongs next to the failures, not in a log.
- *
- * The strings are real: the bubblewrap line reproduced in a session container,
- * the veto phrasings read out of codex-cli 0.153.2's string table.
- */
+// Real strings: the bwrap line from a session container, the vetoes from codex-cli 0.153.2.
 describe("sandbox diagnostics", () => {
   const BWRAP =
     "bwrap: No permissions to create new namespace, likely because the kernel does not "
@@ -310,12 +301,7 @@ describe("sandbox diagnostics", () => {
     expect(logs).toHaveLength(0);
   });
 
-  /**
-   * The agent reads and greps files for a living, and this repo's own source
-   * quotes the bubblewrap failure. Scanning results regardless of outcome
-   * diagnosed a broken sandbox off a successful `cat` — and consumed the
-   * once-only notice, so the real failure afterwards would have said nothing.
-   */
+  // Agents read files that quote this error; a match would use up the once-only notice.
   it("says nothing when the command that printed it SUCCEEDED", () => {
     const { handler, logs, events } = makeHandler();
     handler.handleNotification(shellResult("c1", `$ cat notes.txt\n${BWRAP}`, 0));

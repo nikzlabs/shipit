@@ -16,7 +16,7 @@ import {
 } from "./test-helpers.js";
 import { DatabaseManager } from "../../shared/database.js";
 
-describe("Integration: Agent registry — list_agents", () => {
+describe("Integration: agents in GET /api/bootstrap", () => {
   let app: FastifyInstance;
   let tmpDir: string;
   let dbManager: DatabaseManager;
@@ -56,7 +56,7 @@ describe("Integration: Agent registry — list_agents", () => {
     }
   });
 
-  it("list_agents returns agent availability", async () => {
+  it("returns agent availability", async () => {
     const res = await app.inject({ method: "GET", url: "/api/bootstrap" });
     expect(res.statusCode).toBe(200);
     const data = res.json();

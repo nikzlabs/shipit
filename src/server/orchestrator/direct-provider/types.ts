@@ -17,12 +17,8 @@ export interface DirectCallRequest {
 }
 
 /**
- * Counts are DISJOINT, as `disjointCodexTokens` already requires of harness
- * telemetry: the three input figures never overlap, so a consumer can price
- * each at its own rate. The Messages API reports this shape already; the two
- * OpenAI styles report an input total that INCLUDES its cached portion, and
- * their clients subtract before returning. Pricing rates the three separately,
- * so an overlap is a wrong spend figure rather than a missing one.
+ * The three input figures are DISJOINT, as `disjointCodexTokens` makes Codex telemetry, because each is
+ * priced at its own rate. The OpenAI styles report an inclusive total, so their clients subtract.
  */
 export interface DirectCallResult {
   text: string;

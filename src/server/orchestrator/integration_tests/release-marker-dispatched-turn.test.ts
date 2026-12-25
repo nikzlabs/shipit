@@ -11,6 +11,7 @@ import { AuthManager } from "../agents/claude/auth-manager.js";
 import { GitHubAuthManager } from "../github-auth.js";
 import { DatabaseManager } from "../../shared/database.js";
 import { RepoStore } from "../repo-store.js";
+import { testDispatch } from "./dispatch-test-helpers.js";
 import {
   TestClient,
   StubAuthManager,
@@ -139,6 +140,51 @@ describe("Integration: release marker in a turn started by the server", () => {
     answerWithMarker(await waitForClaude(latest), "agent-dispatched");
 
     await expectProposedCard(client, sessionId);
+    client.close();
+  });
+
+  it("marks the session when the proposal arrives after the turn's result (docs/322 req 9)", async () => {
+    const { client, sessionId } = await openReleaseSession();
+    client.send({ type: "send_message", text: "cut a patch release", sessionId });
+    const claude = await waitForClaude(latest);
+    claude.initSession("agent-late-text");
+    claude.emit("event", { type: "result", subtype: "success", session_id: "agent-late-text" });
+    claude.emit("event", {
+      type: "assistant",
+      message: { content: [{ type: "text", text: `Proposing v0.5.2.\n\n${MARKER}` }] },
+    });
+    claude.emit("done", 0);
+    await expectProposedCard(client, sessionId);
+    expect(sessionManager.isAwaitingAnswer(sessionId)).toBe(true);
+    client.close();
+  });
+
+  it("marks the session as waiting and holds automatic turns until the user replies (docs/322 req 9)", async () => {
+    const reply = "Cancel the 0.5.2 release";
+    const { client, sessionId } = await openReleaseSession();
+    client.send({ type: "send_message", text: "cut a patch release", sessionId });
+    const proposer = await waitForClaude(latest);
+    // Queued before the turn ends, so the mark must be set before the drain.
+    app.runnerRegistry.get(sessionId)!
+      .dispatch(testDispatch({ text: "CI failed: fix it.", automatic: true }), { whenBusy: "queue" });
+    answerWithMarker(proposer, "agent-composer");
+    await expectProposedCard(client, sessionId);
+    expect(sessionManager.get(sessionId)?.awaitingAnswer).toBe(true);
+    const runner = app.runnerRegistry.get(sessionId)!;
+    await waitFor(() => !runner.agentBusy, "the proposal turn's post-turn work");
+    expect(sessionManager.heldTurns(sessionId)).toHaveLength(1);
+    expect(latest()).toBe(proposer);
+
+    client.send({ type: "send_message", text: reply, sessionId });
+    const answer = await waitForClaude(latest, proposer);
+    expect(answer.lastPrompt).toContain(reply);
+    expect(sessionManager.isAwaitingAnswer(sessionId)).toBe(false);
+    answer.finish("agent-answer");
+    const held = await waitForClaude(latest, answer);
+    expect(held.lastPrompt).toContain("CI failed: fix it.");
+    held.finish("agent-held");
+    await waitFor(() => !runner.agentBusy, "the held turn's end");
+    expect(sessionManager.isAwaitingAnswer(sessionId)).toBe(false);
     client.close();
   });
 });

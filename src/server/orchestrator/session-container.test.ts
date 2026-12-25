@@ -392,8 +392,8 @@ describe("SessionContainerManager", () => {
       );
     });
 
-    // docs/276: the store is private to this session, so it is sealed to the session's own uid
-    // rather than shared with the worker gid as it was while one store served every session.
+    // docs/276-shared-package-cache-integrity: the store is private to this session, so it is sealed
+    // to the session's own uid.
     it("seals the pnpm store dir to the session before mounting it", async () => {
       const myUid = process.getuid?.();
       if (myUid === undefined) return;

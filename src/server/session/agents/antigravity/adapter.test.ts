@@ -136,23 +136,14 @@ describe("AntigravityAdapter", () => {
       expect(spawned[0].args).toContain("--dangerously-skip-permissions");
     });
 
-    /**
-     * Probed on 1.1.27: the CLI's tools ignore the process cwd and run under
-     * HOME — which the adapter sets to a throwaway /tmp directory — so without
-     * `--add-dir` a turn reads and writes an empty scratch home and the
-     * repository is never touched. `init.cwd` echoes the spawn cwd regardless.
-     */
     it("names the repository as a workspace directory, not only as the spawn cwd", () => {
       run();
       expect(spawned[0].opts.cwd).toBe(cwd);
       expect(spawned[0].args[spawned[0].args.indexOf("--add-dir") + 1]).toBe(cwd);
     });
 
-    /**
-     * Measured on a WRITABLE install so mode bits could not be doing the work:
-     * `=true` keeps the pinned binary, `=1` lets the updater replace it with no
-     * error anywhere. The read-only install cannot cover root, so this does.
-     */
+    // Measured: `=true` keeps the pinned binary, `=1` lets the updater replace it with no
+    // error. The read-only install does not stop root, so this variable has to.
     it("disables the CLI's auto-updater with the value that actually works", () => {
       run();
       expect((spawned[0].opts.env as Record<string, string>).AGY_CLI_DISABLE_AUTO_UPDATE).toBe("true");
@@ -273,11 +264,6 @@ describe("AntigravityAdapter", () => {
       expect(result.content[0].content).toBe("12 lines");
     });
 
-    /**
-     * A rejected tool argument ends the step at `ERROR`, never `DONE` — observed
-     * twice in the 1.1.27 tour captures. Without a result the card stays
-     * "running" for the rest of the session and the CLI's reason is never shown.
-     */
     it("closes a failed tool step with its error text, not with silence", () => {
       run();
       feed([step({
@@ -384,13 +370,7 @@ describe("AntigravityAdapter", () => {
       }
     });
 
-    /**
-     * Replayed byte for byte from the 1.1.27 capture, with the exit code its
-     * `.meta` recorded. This is the failure-after-partial-output case the
-     * outcome rule is written for: the CLI produced two real paragraphs, then
-     * timed out, and said so ONLY in `result.error` — `stderr_bytes: 0`. Text
-     * before the failure must not make the turn a success.
-     */
+    // A real 1.1.27 capture: partial text, then a timeout reported only in `result.error`.
     it("replays a captured timeout as a failed turn that keeps its partial text", () => {
       run();
       proc.stdout.write(fs.readFileSync(path.join(PROBES, "partial-fail.ndjson"), "utf8"));
@@ -486,12 +466,6 @@ describe("AntigravityAdapter", () => {
       });
     });
 
-    /**
-     * An MCP server (or a browser under one) inherits stdout, so `close` can stay
-     * pending forever after the CLI itself has exited — and killProcessTree
-     * cannot reach a descendant of an already-exited handle. Settling on `close`
-     * alone stranded the turn with no result and no `done`.
-     */
     it("settles on exit when a descendant keeps the output open", async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       const done: number[] = [];
@@ -518,11 +492,6 @@ describe("AntigravityAdapter", () => {
       expect(done).toEqual([0]);
     });
 
-    /**
-     * Reaping establishes who sent the signal, not whether the turn worked: a
-     * refusal delivers an error envelope and can still sit there until the grace
-     * expires. Calling that a success dropped Google's sentence (req 4).
-     */
     it("does not call a reaped turn successful when its envelope reported an error", async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       run();

@@ -185,13 +185,7 @@ describe("CodexAdapter", () => {
     });
   });
 
-  /**
-   * docs/299 — Codex has no "no tools" flag; these seven overrides together take
-   * its request from 9 tool definitions to 0. Asserted by literal value and at
-   * argv position, as with the sandbox overrides below: this is a wire contract
-   * with the pinned CLI, and comparing against the exported constant would pass
-   * whatever that constant said.
-   */
+  // docs/299: a wire contract with the pinned CLI, so asserted by literal value and argv position.
   describe("tools off (background work)", () => {
     it("disables the shell tool before `app-server` when toolsOff is set", () => {
       adapter = new CodexAdapter(() => false);
@@ -216,18 +210,7 @@ describe("CodexAdapter", () => {
     });
   });
 
-  /**
-   * `sandboxPolicy: { type: "dangerFullAccess" }` on `turn/start` was the ONLY
-   * thing disabling Codex's sandbox, and when codex-cli 0.153.2 fell back past
-   * it every tool call died on `bwrap: No permissions to create new namespace`.
-   * `features.use_legacy_landlock` is the one that survives a requirements
-   * veto — it swaps the fallback sandbox for Landlock, which needs no
-   * capabilities, rather than one that cannot start.
-   *
-   * Asserted at SPAWN time and by literal value: this is a wire contract with
-   * the pinned CLI (each key was measured to parse at this argv position), so
-   * comparing against the exported constant would pass whatever it said.
-   */
+  // Same wire contract; the reasons are at CODEX_SANDBOX_ARGS.
   describe("sandbox overrides", () => {
     it("disables the sandbox and forces Landlock before `app-server`", () => {
       adapter = new CodexAdapter(() => false);

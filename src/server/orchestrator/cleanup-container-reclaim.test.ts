@@ -32,7 +32,7 @@ function overBudget(): DockerMemoryStats {
   };
 }
 
-describe("docs/299 req 8 — the cleanup container is never reclaimed", () => {
+describe("docs/299-direct-provider-calls req 8 — the cleanup container is never reclaimed", () => {
   let registry: SessionRunnerRegistry;
 
   beforeEach(() => { registry = new SessionRunnerRegistry(); });
@@ -126,7 +126,7 @@ describe("docs/299 req 8 — the cleanup container is never reclaimed", () => {
  * was stopped and removed at every restart, leaving the first dictation after
  * one to wait for a container to be built.
  */
-describe("docs/299 req 8 — the boot orphan sweep does not take the cleanup container", () => {
+describe("docs/299-direct-provider-calls req 8 — the boot orphan sweep does not take the cleanup container", () => {
   function fakeDiscovery(labelledSessionIds: string[]): {
     deps: DiscoveryDeps;
     removed: string[];

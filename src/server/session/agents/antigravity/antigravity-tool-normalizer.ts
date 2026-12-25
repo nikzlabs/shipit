@@ -1,11 +1,8 @@
 // Transcript names control field retention and inline rendering.
 // Glob is the closest available name for a directory listing.
 //
-// `manage_task` is deliberately ABSENT. It manages background processes
-// (`{Action: "kill", TaskId: …}`), not a to-do list, so mapping it to TodoWrite
-// routed it to a task panel that rejects input without `todos` — and the task
-// panel's rows are hidden from the ordinary transcript, so killing or inspecting
-// a background task produced no row at all. Unmapped, it renders as itself.
+// `manage_task` is absent on purpose: it manages background processes, and the task
+// panel rejects input without `todos`.
 export const ANTIGRAVITY_TRANSCRIPT_TOOL_NAMES: Record<string, string> = {
   browser_subagent: "Agent",
   command_status: "Bash",
@@ -34,10 +31,7 @@ export const ANTIGRAVITY_TRANSCRIPT_TOOL_NAMES: Record<string, string> = {
 /**
  * The CLI's parameter keys are PascalCase; transcript cards read Claude's names.
  *
- * The CONTENT keys matter as much as the paths: a Write card with a `file_path`
- * and no `content`, or an Edit card with no `old_string`/`new_string`, renders
- * as an empty box — the card looks fine and the diff is simply gone
- * (`client/components/message-tools.tsx`).
+ * Without the content keys a Write or Edit card renders as an empty box.
  */
 const INPUT_KEY_RENAMES: Record<string, string> = {
   AbsolutePath: "file_path",

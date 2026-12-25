@@ -1,52 +1,23 @@
 /**
- * Recognizing the two ways Codex's sandbox goes wrong inside a ShipIt session
- * container, so the session says what happened instead of repeating a kernel
- * message the user cannot act on.
- *
- * The incident: every tool call in a session failed with `bwrap: No permissions
- * to create new namespace…`, the turn settled as errored, and nothing connected
- * those two facts. `CODEX_SANDBOX_ARGS` (adapter.ts) is the fix; this is the
- * part that says so when the fix is overruled, since a managed policy can veto
- * ShipIt's config at any time with no ShipIt deploy.
- *
- * **Both matchers run against text the agent itself produced, in a repo whose
- * own source discusses this failure.** So they are narrow on purpose: the
- * bubblewrap one wants the binary's actual output shape (a line that BEGINS
- * `bwrap:`, carrying a failure phrase), not a mention of the words, and the
- * veto one wants a veto of a setting ShipIt actually sets, not any veto at all.
- * A false positive costs a permanent, wrong diagnosis on a healthy session and
- * burns the once-per-process notice; a missed match costs only the explanation.
- *
- * Wording comes from the pinned codex-cli 0.153.2 — the bubblewrap text
- * reproduced in a live session container, the veto phrasings read out of the
- * binary's string table.
+ * Says when Codex's sandbox runs although `CODEX_SANDBOX_ARGS` (adapter.ts) turns it off.
+ * The input is agent-produced text that can quote these failures, and a false positive
+ * pins a wrong diagnosis on a healthy session, while a miss costs only the explanation.
+ * So match narrowly. Wording from codex-cli 0.153.2.
  */
 
-/**
- * `bwrap` could not start — the sandbox is fatal rather than restrictive.
- * Anchored to the start of a line because that is how the helper prints it,
- * which is also what keeps quoted occurrences in source and test files out.
- */
+/** `bwrap` could not start. Anchored to the line start, which keeps quoted occurrences out. */
 const BUBBLEWRAP_FAILURE = [
   /^[ \t]*bwrap:[^\n]*\b(?:No permissions|not allowed|Operation not permitted|namespace)\b/im,
   /^[ \t]*bubblewrap is unavailable\b/im,
 ];
 
-/**
- * A managed policy refused a config value. Two phrasings: the verb before
- * "requirements" ("is disallowed by requirements") and after it ("requirements
- * do not allow").
- */
+/** A managed policy refused a config value, with the verb before or after "requirements". */
 const REQUIREMENT_VETO = [
   /\b(?:disallowed|not allowed|overridden|not permitted)\b[^.\n]{0,40}\brequirements\b/i,
   /\brequirements\b[^.\n]{0,40}\bdo(?:es)? not allow\b/i,
 ];
 
-/**
- * The settings `CODEX_SANDBOX_ARGS` sets. A veto of `web_search_mode` is a
- * veto, but it says nothing about the sandbox and must not raise a sandbox
- * alarm.
- */
+/** Names a sandbox veto uses: a veto of any other setting must not raise a sandbox alarm. */
 const SANDBOX_SETTING = /\b(?:sandbox_mode|approval_policy|permission_profile|landlock|sandbox)\b/i;
 
 /** Whether output from a FAILED tool call shows bubblewrap failing to start. */
@@ -67,13 +38,7 @@ export function isSandboxVeto(text: string): boolean {
  */
 const POLICY_SOURCES = "/etc/codex/requirements.toml, or an enterprise-managed Codex policy";
 
-/**
- * Said once per process when a FAILED tool call shows bubblewrap failing.
- *
- * States the mechanism and stops. It does not name a culprit: this evidence
- * proves the sandbox ran and could not start, not *why* ShipIt's settings did
- * not prevent it.
- */
+/** The evidence shows the sandbox could not start, not why it ran, so the cause is given only as likely. */
 export const BUBBLEWRAP_NOTICE =
   "**Codex's sandbox could not start in this container.** Bubblewrap needs a new "
   + "user namespace, and a ShipIt session container drops `CAP_SYS_ADMIN`, so any "
@@ -82,14 +47,7 @@ export const BUBBLEWRAP_NOTICE =
   + "precisely so no bubblewrap sandbox is used — seeing this means something "
   + `overrode them, most likely a policy from ${POLICY_SOURCES}.`;
 
-/**
- * Said once per process when a `configWarning` vetoes a sandbox setting.
- *
- * Reports the refusal and leaves it there. It deliberately does NOT predict
- * that commands will fail: `features.use_legacy_landlock` exists to make the
- * fallback sandbox one that works without capabilities, and whether a given
- * policy leaves that route open is not knowable from the warning.
- */
+/** Does not predict that commands will fail: the Landlock fallback may still work. */
 export function sandboxVetoNotice(warning: string): string {
   return (
     `**Codex refused a ShipIt sandbox setting.** ${warning} `

@@ -1,21 +1,13 @@
 import crypto from "node:crypto";
 
 /**
- * Protects a base generation for the whole select→mount operation
- * (docs/276-shared-package-cache-integrity section 5, "Ordering and cleanup").
+ * Protects a base generation for the whole select-to-mount operation
+ * (docs/276-shared-package-cache-integrity section 5).
  *
- * It used to be a 10-minute expiry, which is not a lease: a selection slower than the window lost
- * its protection while still holding nothing Docker could show, and the sweep then deleted a
- * lowerdir a starting container was about to mount. A claim now lives until its holder releases it,
- * which it does once the container exists — from then on `docker ps` is the liveness evidence.
- *
- * A claim is keyed by an opaque per-OPERATION token, not by the session: two creation attempts for
- * one session can overlap (a standby create the runner stopped waiting for, plus the cold-create
- * fallback), and a session key let the second attempt's release drop the first attempt's
- * protection while it was still mounting.
- *
- * Claims are taken and read under the scope's own lock (`withScopeLock`, `overlay-base.ts`), so a
- * sweep cannot interleave between a selection reading the pointer and its claim becoming visible.
+ * Released by its holder, never by time: a slow selection must not lose its lowerdir.
+ * Keyed per operation, not per session, because two creation attempts for one session can overlap.
+ * Claim under `withScopeLock`, and read the claims under it before a deletion, so that a sweep cannot
+ * run between the pointer read and the claim.
  */
 
 const claims = new Map<string, Set<string>>();

@@ -40,7 +40,7 @@ export const SETTING_EXCLUSIONS: readonly SettingExclusion[] = [
     label: "Installed harnesses",
     reason: "derived-status",
     why: "A statement, not a control: the harnesses come from the session image "
-      + "(`Settings/ServicesPanel.tsx:418`).",
+      + "(`Settings/ServicesPanel.tsx`).",
   },
   {
     id: "services.supportedModels",
@@ -173,7 +173,7 @@ export const SETTING_EXCLUSIONS: readonly SettingExclusion[] = [
     label: "Linear teams the credential can reach",
     reason: "derived-status",
     why: "A lookup against the stored token. Which team a repository's Issues tab shows is that "
-      + "repository's own declaration, not a setting here (`SettingsTrackers.tsx:13`).",
+      + "repository's own declaration, not a setting here (`LinearCredential.tsx`).",
   },
   {
     id: "instructions.agentInstructionsText",
@@ -230,7 +230,7 @@ export const SETTING_EXCLUSIONS: readonly SettingExclusion[] = [
     label: "What cleans a dictation",
     reason: "explanatory-copy",
     why: "Names the Background work model and links to it. The setting is that model pin, on the "
-      + "Services tab.",
+      + "Model providers tab.",
   },
   {
     id: "voice.keyboardTabLink",
@@ -292,7 +292,7 @@ export const SETTING_EXCLUSIONS: readonly SettingExclusion[] = [
     label: "A single session's egress hosts",
     reason: "other-dialog",
     why: "The Network tab deliberately loads the global list only "
-      + "(`SettingsEgress.tsx:218`); a session host comes from that session's egress prompt card "
+      + "(`SettingsEgress.tsx`); a session host comes from that session's egress prompt card "
       + "and its own session dialog, which req 5 does not name.",
   },
   {
@@ -328,7 +328,7 @@ export const SETTING_EXCLUSIONS: readonly SettingExclusion[] = [
     label: "Connect your repo · How it works",
     reason: "explanatory-copy",
     why: "The Deployments tab holds one toggle plus copy and outbound links to hosting platforms "
-      + "(`ProjectSettings.tsx:76`–`120`). Deployment configuration and hosting tokens live on the "
+      + "(`ProjectSettings.tsx`). Deployment configuration and hosting tokens live on the "
       + "platform, not in ShipIt.",
   },
   {

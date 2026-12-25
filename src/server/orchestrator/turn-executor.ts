@@ -76,8 +76,9 @@ import {
   type TurnStatusFacts,
 } from "./services/session-status.js";
 import { releaseQueuedTurn } from "./queue-drain.js";
+import { endsOnReleaseProposal } from "./release-markers.js";
 import { POST_TURN_HOLD_MAX_MS } from "./post-turn-hold.js";
-import { publishAnswerHold } from "./turn-admission.js";
+import { publishAnswerHold, sentBeforeReleaseCard } from "./turn-admission.js";
 import { retireRewindUndo } from "./chat-history.js";
 import type { PersistedMessage } from "./chat-history.js";
 import { forgetHeldTurn, requeueHeldTurns } from "./held-turns.js";
@@ -132,6 +133,8 @@ export interface TurnInput {
   // A retry or adoption of a turn that already started: it does not count as
   // new use of a merged session (docs/316-done-sessions-return-memory req 5).
   continuesTurn?: boolean;
+  /** docs/322 req 9 — a retry whose first attempt can have raised a release card the user has not answered. */
+  keepsAnswerHold?: boolean;
   // Retries exclude every recorded route; use only actual provider refusals.
   attemptLedger?: readonly RefusedAttempt[];
   /** Shared by a turn's attempts; `rowId` is the user row the first one wrote (docs/007 req 5). */
@@ -166,8 +169,8 @@ export interface TurnInput {
   noticeDeliveries?: readonly NoticeDelivery[];
   /**
    * The mirror of `noticeDeliveries` (planning#609): one-shot state this prompt took at
-   * composition, restored when the turn settles without the prompt having been submitted.
-   * A retry carries them onto its successor, so only the attempt that never ran reparks.
+   * composition, restored when this attempt ends without a confirmed submission. A retry also
+   * carries them onto its successor (`reparkUnsubmittedPrompt`).
    */
   promptReparks?: readonly PromptRepark[];
   deliveryId?: string;
@@ -179,11 +182,6 @@ export interface TurnInput {
   harnessCommand?: boolean;
 }
 
-/**
- * The stored card, rendered for this attempt. It touches SQLite, which shutdown can close
- * under a turn, and a prompt that keeps its first rendering is better than a turn that
- * never reaches the agent — so a failed read leaves the prompt as it was.
- */
 // A hand-made test fake may lack the method, and a failed read must not stop the turn.
 function adoptSavedRows(
   runner: SessionRunnerInterface,
@@ -199,6 +197,7 @@ function adoptSavedRows(
   }
 }
 
+// A failed read keeps the prompt's first rendering: shutdown can close SQLite under a turn.
 function readStatusContext(deps: SystemTurnDeps, sessionId: string): string {
   try {
     return deps.sessionStatusContext?.(sessionId) ?? "";
@@ -312,22 +311,11 @@ export async function executeAgentTurn(
   };
 
   /*
-    Which turn a result answers, recorded as each turn begins rather than
-    inferred from what the result looks like (docs/299-agent-settings-access
-    req 8). `agent_result` carries no identity of its own and a resident CLI
-    starts turns ShipIt composed no prompt for, so "the prompt was submitted and
-    the result looks like the agent's own work" is true of a result that ends
-    someone else's turn.
-
-    This prompt has exactly one turn, so its states are a lifecycle and not
-    flags. Only "running" — this prompt IS the turn the CLI is in — answers a
-    result. "queued" is the honest answer to a question the harness does not
-    make answerable: the prompt went in behind a turn the CLI had already
-    started, and from there no result can be told from any other. A queued
-    prompt therefore never acknowledges; only the CLI replaying it back moves it
-    on, and otherwise the receipt stays live and the notice rides the next turn.
-    Three rounds of review each found the ordering the previous guess traded
-    against, which is what says this is undecidable rather than unhandled.
+    `agent_result` carries no identity, and a resident CLI starts turns of its own
+    (docs/299-agent-settings-access req 8). So only "running" (the CLI works on this prompt)
+    answers a result. A "queued" prompt may be behind a turn of the CLI's own, and
+    from there no result can be told from another: it never acknowledges unless the CLI
+    replays the prompt, and otherwise its notice rides the next turn.
   */
   // An adopted turn composed no prompt: the turn in flight is the one the next result ends.
   let ownTurn: "unsubmitted" | "queued" | "running" | "ended" = input.adopt ? "running" : "unsubmitted";
@@ -335,10 +323,8 @@ export async function executeAgentTurn(
   let resultsObserved = 0;
 
   /**
-   * Submitting makes this prompt the running turn only when nothing else can
-   * have taken that place: no turn of the CLI's own is pending, and no result
-   * has passed since the submission was made. A result in that window may have
-   * ended a turn this prompt was folded into.
+   * A pending turn of the CLI's own, or a result that passed while the submission was in
+   * flight, may have taken this prompt's place.
    */
   const noteSubmissionAccepted = (resultsIntervened: boolean): void => {
     noteAgentHasPrompt();
@@ -386,17 +372,10 @@ export async function executeAgentTurn(
   };
 
   /**
-   * The two events ShipIt already reads as a turn the CLI began for itself, the
-   * ones `beginRearm` answers to. This matters only until the prompt is
-   * submitted, which is when it is read: that is what decides whether the prompt
-   * goes in behind a turn of the CLI's own. Afterwards the two are
-   * indistinguishable from the prompt's own turn — a background task notifies
-   * mid-turn, and a queued prompt's output looks exactly like a CLI-started
-   * turn's — and neither reading would be safe, which is why a queued prompt
-   * never acknowledges rather than guessing.
-   *
-   * Not read on a process this prompt spawned: it exists for this prompt alone,
-   * and its first output can race the proxied submission.
+   * A turn the CLI began for itself makes a prompt that goes in behind it "queued". That is
+   * decided when the submission is accepted; afterwards these events look the same as the
+   * prompt's own turn. Not recorded on a process this prompt spawned, whose first output can
+   * race the proxied submission.
    */
   const noteCliStartedTurn = (): void => {
     if (input.reuseExistingAgent !== true) return;
@@ -460,22 +439,14 @@ export async function executeAgentTurn(
   };
 
   /**
-   * The mirror of `notePromptDelivered` (planning#609). `ownTurn` is the same reading both
-   * use: "unsubmitted" is the state no submission ever left, so the takes this prompt
-   * carries were never read by any agent.
+   * The mirror of `notePromptDelivered` (planning#609): puts back the takes of a prompt whose
+   * submission was not confirmed. Idempotent, because the `done` handler also calls it before
+   * the drain.
    *
-   * Idempotent, and called from more than one point in the terminal sequence, because the
-   * earliest safe moment differs by path — see the `done` handler for why the drain must
-   * not go first.
-   *
-   * **At-least-once, in two known cases.** A proxied submission can land after settlement,
-   * and the dispatched no-result retry starts its successor from `onNoResultExit` and then
-   * still settles this attempt (the `handled` return sits inside the `try`, so the
-   * `finally` runs) — so an attempt whose submission never resolved reparks while its
-   * successor carries the same prompt. Both repark a take that is read after all, and both
-   * cost a repeated notice rather than a lost one. Closing them would need a fourth
-   * signalling channel to tell a successor-started `true` from a gave-up `true`, and the
-   * gave-up one MUST still repark, so the ambiguity cannot simply be assumed away.
+   * At-least-once: a proxied submission can land after settlement, and the no-result retry
+   * settles this attempt after its successor started with the same prompt. Both repeat a
+   * notice rather than lose one. A retry that gave up returns the same `true` as one that
+   * started a successor, and it must still repark.
    */
   const reparkUnsubmittedPrompt = (): void => {
     if (ownTurn !== "unsubmitted") return;
@@ -596,11 +567,11 @@ export async function executeAgentTurn(
   // what holds it.
   forgetHeldTurn(deps.answerHold, input);
   if (input.automatic !== true && !input.adopt) {
-    publishAnswerHold(deps.answerHold, deps.listenerDeps, sessionId, false);
+    if (!input.keepsAnswerHold) publishAnswerHold(deps.answerHold, deps.listenerDeps, sessionId, false);
     // A Stop pressed while this turn set up is the user's last word; a retry of it counts too.
     if (!(runner && stoppedByUser(runner))) reopenStoppedOrFinishedRun();
     // req 4 — what the hold kept runs after this turn, from the queue it waits in now.
-    if (runner) requeueHeldTurns(runner);
+    if (runner && !input.keepsAnswerHold) requeueHeldTurns(runner);
   }
   retireRewindUndo(deps.listenerDeps.chatHistoryManager, sessionId);
   if (runner) {
@@ -618,6 +589,10 @@ export async function executeAgentTurn(
   let thisTurnEpoch = runner?.turnEpoch;
   const turnIsCurrent = (): boolean =>
     !runner || thisTurnEpoch === undefined || runner.turnEpoch === thisTurnEpoch;
+
+  const userRepliedInTurn = (): boolean =>
+    runner?.steeredMessages.some((s) =>
+      s.delivered && s.automatic !== true && !sentBeforeReleaseCard(runner, s.sendOrder)) ?? false;
 
   const persistGuard: { done: boolean; rowId?: number } = input.persistGuard ?? { done: false };
   const persistUserMessageOnce = (sid: string): boolean => {
@@ -785,6 +760,7 @@ export async function executeAgentTurn(
       reuseExistingAgent: false,
       emitUserEcho: false,
       continuesTurn: true,
+      keepsAnswerHold: !userRepliedInTurn(),
       persistGuard,
     });
     return true;
@@ -858,6 +834,7 @@ export async function executeAgentTurn(
       reuseExistingAgent: false,
       emitUserEcho: false,
       continuesTurn: true,
+      keepsAnswerHold: !userRepliedInTurn(),
       persistGuard,
     });
   };
@@ -1088,7 +1065,8 @@ export async function executeAgentTurn(
       statusUpdated: runner?.statusUpdated ?? false,
       // Not `wasInterrupted`: that also latches on a user stop, and a stopped turn did the
       // session's work, so req 38 asks it for the card like any other (docs/303 plan.md).
-      awaitingAnswer: runner?.awaitingUserAnswer ?? false,
+      // docs/322 req 9 — read from the text: the card is posted after the drain.
+      awaitingAnswer: (runner?.awaitingUserAnswer ?? false) || endsOnReleaseProposal(turnText()),
       // Not `receivedResult`: adoption keeps that from the predecessor on purpose, and a
       // crashed adopted turn produced no result of its own to judge.
       receivedResult: sawOwnResult,
@@ -1104,7 +1082,7 @@ export async function executeAgentTurn(
     // write into, leaves the hold to whatever the user does next.
     if (facts.awaitingAnswer) {
       publishAnswerHold(deps.answerHold, deps.listenerDeps, sessionId, true);
-    } else if (runner?.steeredMessages.some((s) => s.delivered && s.automatic !== true)) {
+    } else if (runner && userRepliedInTurn()) {
       // req 3 — the agent read a reply of the user's inside an automatic turn. After a Stop the
       // held turns wait for the user's next turn.
       const released = publishAnswerHold(deps.answerHold, deps.listenerDeps, sessionId, false);
@@ -1526,6 +1504,10 @@ export async function executeAgentTurn(
         return;
       }
       try {
+        // Codex can send its last text after the result, so settlement did not see the proposal.
+        if (turnIsCurrent() && !turnFacts?.awaitingAnswer && endsOnReleaseProposal(turnText())) {
+          publishAnswerHold(deps.answerHold, deps.listenerDeps, sessionId, true);
+        }
         await deps.postTurnReleaseFlow(sessionId, runner.sessionDir, turnText(), emit);
       } catch (err) {
         console.error("[turn] release flow failed:", err);
@@ -1783,33 +1765,18 @@ export async function executeAgentTurn(
       if (empty) tellEmptyTurn(empty, event);
       else if (!resultIsTheAgentsOwn(event)) noteTransientProviderError(event.error);
     }
-    // Anything riding this prompt is delivered here, and must not be delivered
-    // in `settleTurn`: a turn can settle without its prompt having been read, and
-    // a resident's listeners are discarded by the next reuse. Every condition holds the
-    // notice back rather than proves delivery, which is the safe direction
-    // (docs/299-agent-settings-access plan.md → And a notice on the next turn).
+    // Acknowledge here and not in `settleTurn`: a turn can settle without its prompt having
+    // been read, and the next reuse discards a resident's listeners. Each condition holds the
+    // notice back when in doubt (docs/299-agent-settings-access, plan.md, "And a notice on the
+    // next turn").
     //
-    // `answersThisPrompt` is the whole of the "is this result mine" question,
-    // and it is asked of the turns this executor watched begin rather than of
-    // flags describing what is happening now. Both orderings of the woken-turn
-    // defect defeated the latter, in opposite directions: a wake AFTER a failed
-    // dispatched turn, and a wake already in flight when the prompt was
-    // submitted, which no "am I serving an adopted turn" flag can see because by
-    // then the prompt has been submitted and nothing is being adopted.
-    // requirements.md records a woken turn as carrying no notice and waiting for
-    // the next dispatched one; attributing its result elsewhere is what would
-    // make that untrue.
+    // `wasSuperseded` is a condition of its own: a displaced process can still emit this
+    // prompt's result. Its notice then stays unacknowledged for the next turn that can carry one.
+    // Failover and the quota retry do not set it; their new executor acknowledges its own
+    // submission.
     //
-    // `wasSuperseded` stays a condition of its own, because a retired process
-    // emits a result for a prompt that IS its own after a successor took the
-    // agent slot, and this turn is then settled `interrupted` with its work
-    // discarded. Acknowledging there spends the receipt on a turn whose output
-    // nobody reads, and the successor — which carries the same notice — has none
-    // left to settle. The failover and quota-retry paths do NOT set the flag,
-    // deliberately: those re-dispatch the same prompt on a new executor, which
-    // records its own submission and acknowledges that.
-    // A prompt that the CLI never read delivered nothing that rode it (planning#222), and neither
-    // did a turn that ended with no model call (docs/354-session-timers req 20).
+    // A prompt the CLI never read delivered nothing that rode it (planning#222), and neither
+    // did a turn with no model call (docs/354-session-timers req 20).
     if (
       answersThisPrompt && !exhausted && !wasSuperseded
       && resultIsTheAgentsOwn(event) && empty !== "prompt-not-echoed"
@@ -1969,13 +1936,10 @@ export async function executeAgentTurn(
       }
 
       if (useStreaming) {
-        // Crash paths need a commit even with no queued turn and no agent_result. Only
-        // while this turn still owns the runner, though: a successor started during this
-        // turn's post-turn sequence — a drained entry, or the docs/303 status nudge — has
-        // already claimed `running`, and clearing it here reports that live turn as idle
-        // and lets the enforcer reclaim its runner (invariant 5). `tryDrain` below has
-        // carried the same guard all along. A successor still in setup has not moved the
-        // epoch, hence `turnInSetup`, as in the one-shot branch below.
+        // A crash needs a commit even with nothing queued. Clear `running` only while this turn
+        // owns the runner: a successor started during the post-turn sequence may hold it, and
+        // clearing it lets the enforcer reclaim a live turn's runner (invariant 5). A successor
+        // still in setup has not moved the epoch, hence `turnInSetup`.
         if (runner && turnIsCurrent() && !turnInSetup(runner)) runner.running = false;
         await postTurnStep("drain", tryDrain);
         await postTurnStep("finished-sse", broadcastFinishedIfIdle);
@@ -2121,8 +2085,6 @@ export async function executeAgentTurn(
     } else {
       if (input.deliveryId !== undefined) agent.setDeliveryId?.(input.deliveryId);
       if (maintenanceTurn) agent.markSilentCompaction?.();
-      // docs/303 req 15 — the worker reports it back, so a restart mid-nudge adopts a turn
-      // that still knows it is one and is not nudged again.
       const paramsBegan = Date.now();
       const runParams = await deps.buildRunParams(
         sessionId,

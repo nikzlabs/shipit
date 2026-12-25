@@ -146,20 +146,14 @@ export function informingWakeMissed(outcome: TurnOutcome): boolean {
  * with nothing having run, and a resident streaming turn settles no turn at all.
  */
 export interface NoticeDelivery {
-  /** Idempotent: a turn may reach this point once, and must not need to. */
+  /** Idempotent. */
   delivered(): void;
 }
 
 /**
- * One-shot state a prompt TOOK at composition, put back when no attempt of the turn ever
- * submitted that prompt (planning#609).
- *
- * The mirror of {@link NoticeDelivery}, and needed for the same reason: a take spent at
- * composition belongs to the agent that reads it, not to the turn that asked. Where a
- * notice delivery writes a take off once the agent answered, a repark restores one the
- * agent was never asked about — and a turn ends that way routinely, because
- * `prepareAgentEnv` refuses a spent account before the prompt is submitted and the error
- * tells the user to send the message again.
+ * Puts back one-shot state that a prompt took at composition, when an attempt settles without a
+ * confirmed submission of that prompt: for example, when `prepareAgentEnv` refuses a spent account
+ * (planning#609; docs/299-agent-settings-access plan.md → The same lifecycle, read the other way).
  */
 export interface PromptRepark {
   /** Idempotent: a turn can reach this point from more than one path. */
@@ -186,14 +180,9 @@ export function createPromptRepark(label: string, restore: () => void): PromptRe
 }
 
 /**
- * The takes a turn's composition has made, and who is answerable for them.
- *
- * Composition performs its takes one at a time and only then hands the prompt to
- * `executeAgentTurn`, so for that whole window nothing else can put them back — and
- * composition can fail in it, on an image written to disk or on any read of a database
- * shutdown has closed under it. The ledger is what closes that window: every take is
- * registered as it is made, the executor becomes answerable at `handOver()`, and until
- * then a throw anywhere in composition hands all of them back.
+ * The takes made while a turn's prompt is composed. Until `handOver()`, a failure in composition must
+ * put them all back; after it, the executor decides, because it tracks whether the submission is confirmed
+ * (docs/299-agent-settings-access plan.md → The same lifecycle, read the other way).
  */
 export interface PromptTakeLedger {
   readonly reparks: readonly PromptRepark[];
@@ -270,12 +259,6 @@ export function settleDroppedQueueEntries(queue: QueuedMessage[], reason: string
   }
 }
 
-/**
- * A runner can let go of a started turn with no terminal agent event: it is disposed, or
- * the worker reports no agent. The turn's sender is told here, for a turn that `dispatch`
- * started and for one that a drain started. A turn that produced its result is
- * interrupted, never dropped as if it had not run.
- */
 /** How to stop each live `settleWhenRunnerLetsGo` watch, keyed by its callback. */
 const letGoWatches = new WeakMap<(outcome: TurnOutcome) => void, () => boolean>();
 
@@ -290,6 +273,12 @@ export function stopLetGoWatch(callback: ((outcome: TurnOutcome) => void) | unde
   return stop ? stop() : true;
 }
 
+/**
+ * A runner can let go of a started turn with no terminal agent event: it is disposed, or
+ * the worker reports no agent. The turn's sender is told here, for a turn that `dispatch`
+ * started and for one that a drain started. A turn that produced its result is
+ * interrupted, never dropped as if it had not run.
+ */
 export function settleWhenRunnerLetsGo<
   T extends { text: string; deliveryId?: string; onTurnComplete?: (outcome: TurnOutcome) => void },
 >(

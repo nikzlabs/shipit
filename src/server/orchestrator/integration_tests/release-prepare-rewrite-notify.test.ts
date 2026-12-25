@@ -16,6 +16,7 @@ import type { DatabaseManager } from "../../shared/database.js";
 import { SessionManager } from "../sessions.js";
 import { ChatHistoryManager } from "../chat-history.js";
 import { UsageManager } from "../usage.js";
+import { RepoStore } from "../repo-store.js";
 import type { CredentialStore } from "../credential-store.js";
 import { PLUGIN_SKILL_MARKER, PLUGIN_SKILL_MARKER_ID } from "../../shared/plugin-skill-marker.js";
 
@@ -27,6 +28,7 @@ let dbManager: DatabaseManager;
 let port: number;
 let credentialStore: CredentialStore;
 let githubAuth: StubGitHubAuthManager;
+const REPO_URL = "https://github.com/owner/repo";
 
 beforeEach(async () => {
   dbManager = createTestDatabaseManager();
@@ -35,6 +37,9 @@ beforeEach(async () => {
   credentialStore = createTestCredentialStore(tmpDir);
   githubAuth = new StubGitHubAuthManager();
   await githubAuth.setToken("test-token");
+  const repoStore = new RepoStore(dbManager);
+  repoStore.add(REPO_URL);
+  repoStore.setTrusted(REPO_URL, true);
 
   app = await buildApp({
     credentialStore,
@@ -48,6 +53,7 @@ beforeEach(async () => {
     authManager: new StubAuthManager() as never,
     githubAuthManager: githubAuth as never,
     sessionManager: new SessionManager(dbManager),
+    repoStore,
     chatHistoryManager: new ChatHistoryManager(dbManager),
     usageManager: new UsageManager(dbManager),
     serveStatic: false,
@@ -61,6 +67,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  app.releaseStatusPoller?.destroy();
   dbManager.close();
   client.close();
   await app.close();
@@ -230,5 +237,94 @@ describe("Integration: release prepare and ShipIt's plugin-skill copies", () => 
     }).toString().trim();
     expect(head).toBe("release/0.2.1");
     expect(prepare).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Integration: a proposed prerelease waits for the user (docs/322 req 9)", () => {
+  async function startRcTurn(): Promise<{ sessionId: string; claude: FakeClaudeProcess }> {
+    const { sessionId, sessionDir } = await createSession();
+    setupRemoteWithStable(sessionDir);
+    const before = latestClaude!;
+    client.send({ type: "send_message", text: "cut an rc", sessionId });
+    const claude = await waitForClaude(() => latestClaude, before);
+    claude.initSession("test-session-1");
+    app.sessionManager.setRemoteUrl(sessionId, REPO_URL);
+    return { sessionId, claude };
+  }
+
+  async function prepare(sessionId: string): Promise<void> {
+    const res = await postPrepare(sessionId, { prerelease: true });
+    expect(res.status, res.body.error).toBe(200);
+  }
+
+  async function settle(sessionId: string, claude: FakeClaudeProcess): Promise<void> {
+    claude.finish("test-session-1");
+    await vi.waitFor(() => expect(app.runnerRegistry.get(sessionId)!.agentBusy).toBe(false), 5000);
+  }
+
+  /** A message of the user's that the agent reads inside the running turn. */
+  async function steer(sessionId: string, claude: FakeClaudeProcess, text: string): Promise<void> {
+    const runner = app.runnerRegistry.get(sessionId)!;
+    const index = runner.steeredMessages.length;
+    client.send({ type: "send_message", text, sessionId });
+    await vi.waitFor(() => expect(runner.steeredMessages).toHaveLength(index + 1), 5000);
+    claude.emit("event", {
+      type: "user",
+      isReplay: true,
+      message: { content: [{ type: "text", text: runner.steeredMessages[index].assembledPrompt }] },
+    });
+    expect(runner.steeredMessages[index].delivered).toBe(true);
+  }
+
+  const waiting = (sessionId: string) => app.sessionManager.isAwaitingAnswer(sessionId);
+
+  it("marks the session when the command only proposed the rc", async () => {
+    const { sessionId, claude } = await startRcTurn();
+    await prepare(sessionId);
+    expect(app.releaseStatusPoller?.getStatus(sessionId)?.phase).toBe("proposed");
+    await settle(sessionId, claude);
+    expect(waiting(sessionId)).toBe(true);
+  });
+
+  it("takes a reply the agent read in the same turn as the answer, and an earlier message not", async () => {
+    credentialStore.setLiveSteering(true);
+    const { sessionId, claude } = await startRcTurn();
+    await steer(sessionId, claude, "use the next patch version");
+    await prepare(sessionId);
+    await settle(sessionId, claude);
+    expect(waiting(sessionId)).toBe(true);
+
+    client.send({ type: "send_message", text: "propose it again", sessionId });
+    const second = await waitForClaude(() => latestClaude, claude);
+    second.initSession("test-session-1");
+    await prepare(sessionId);
+    await steer(sessionId, second, "Cancel the rc release");
+    await settle(sessionId, second);
+    expect(waiting(sessionId)).toBe(false);
+  });
+
+  it("does not take a message sent before the card as the answer when ShipIt handles it after the card", async () => {
+    credentialStore.setLiveSteering(true);
+    const { sessionId, claude } = await startRcTurn();
+    const runner = app.runnerRegistry.get(sessionId)!;
+    let release = (): void => {};
+    const verified = new Promise<boolean>((resolve) => { release = () => resolve(true); });
+    const verify = vi.spyOn(runner, "verifyRunningState").mockReturnValue(verified);
+    const steered = steer(sessionId, claude, "use the next patch version");
+    await vi.waitFor(() => expect(verify).toHaveBeenCalled(), 5000);
+    await prepare(sessionId);
+    release();
+    await steered;
+    await settle(sessionId, claude);
+    expect(waiting(sessionId)).toBe(true);
+  });
+
+  it("marks it when the card arrives after the turn ended", async () => {
+    const { sessionId, claude } = await startRcTurn();
+    await settle(sessionId, claude);
+    const decide = vi.spyOn(app.scheduleRunner, "decideRunFinished");
+    await prepare(sessionId);
+    expect(waiting(sessionId)).toBe(true);
+    expect(decide).toHaveBeenCalledWith(sessionId);
   });
 });

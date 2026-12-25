@@ -48,14 +48,9 @@ function ensureActiveAgentAuthenticated(ctx: FullCtx): boolean {
 }
 
 /**
- * docs/299 req 12 — a checklist the user has acted on collapses with its turn,
- * so the acceptance of the composed message is what records the submission. The
- * client sends no separate "I submitted" frame: its socket write proves only
- * that bytes left the browser, and this handler can still refuse the message.
- *
- * `persistCardTransition`, not a bare database write: a checklist submitted
- * while its own turn is still running would otherwise be undone by the next
- * turn rebuild (`chat-card-persistence.ts`).
+ * docs/299-collapsed-turns req 12. Accepting the message records the submission, because this
+ * handler can still refuse what the browser sent. `persistCardTransition`, not a bare database
+ * write: while the card's own turn runs, the next turn rebuild would undo that write.
  */
 export function recordActionChecklistSubmission(
   ctx: Pick<FullCtx, "getActiveAppSessionId" | "chatHistoryManager">,
@@ -78,12 +73,8 @@ export function recordActionChecklistSubmission(
 }
 
 /**
- * docs/303 req 17 — a taken offer stays on the card, greyed, so the mark belongs
- * with the acceptance of the message the user composed from it.
- *
- * Synchronous, like the action-card half: the acceptance points sit on paths
- * that must not wait on a serialized write. `takeOfferedActions` serializes per
- * session by itself, so chaining is enough and the order of two submits holds.
+ * docs/303-session-status-card req 17. Not awaited, because the acceptance points must not wait for
+ * a write; `takeOfferedActions` serializes per session, so submits keep their order.
  */
 export function recordSessionStatusOffersTaken(
   ctx: Pick<FullCtx, "getActiveAppSessionId" | "sessionManager">,
@@ -169,15 +160,9 @@ export async function handleSendMessage(
     return;
   }
 
-  /**
-   * planning#575 — from here the handler reads turn state and eventually claims
-   * it, across awaits. Take the gate before the first read so sends decide in
-   * arrival order, and release it in a `finally` so no refusal below can strand
-   * the session. No target session means no turn can be claimed at all: that
-   * send is refused inside.
-   */
   // Before the gate, which can wait: a Stop tells what was sent before it by this order.
   const sendOrder = nextSendOrder();
+  // planning#575 — take the gate before the first read of turn state, so sends decide in arrival order.
   const releaseTurnClaim = await acquireSendGate(targetSessionId);
   try {
     await decideAndRunSend(ctx, msg, { images, isCompactRequest, compactParsed, nativeCommand, releaseTurnClaim, sendOrder });
@@ -216,12 +201,9 @@ async function decideAndRunSend(
   if (runnerForQueue) runnerForQueue.assertCanDispatch();
 
   /**
-   * docs/299 req 12 — call this at each point the message has been ACCEPTED:
-   * the steer, the queue and the ordinary dispatch. There is no single point
-   * they share, and recording earlier would hide a checklist whose message was
-   * then refused (an unresolvable attachment, a workspace that has gone away).
-   * It is idempotent, and a path that forgets it fails safe — the card stays
-   * visible, which is requirement 12's default.
+   * docs/299-collapsed-turns req 12 — call at each point where the message is accepted: the steer,
+   * the queue and the ordinary dispatch share none. An earlier call would record a checklist
+   * as submitted, or an offer as taken, for a message that was then refused.
    */
   const checklistAccepted = () => {
     if (msg.actionChecklistCardId && runnerForQueue) {
@@ -290,8 +272,8 @@ async function decideAndRunSend(
       const liveSteering = ctx.credentialStore.getLiveSteering();
       const streamingActive = runnerForQueue.isStreamingActive;
 
-      // A newer message does not pass an earlier one that still waits: the queue keeps the
-      // order, and the delivery gives both to the turn (`deliverWaitingMessages`).
+      // A newer message joins the queue behind one that still waits, and the delivery takes
+      // them in queue order (`deliverWaitingMessages`).
       if (!heldByMerge && !nativeCommand && !userMessageWaits(runnerForQueue) && shouldSteerMessage({
         steeringCapable,
         liveSteering,
@@ -437,12 +419,9 @@ async function decideAndRunSend(
     }
     // Another viewer can change network mode and rebuild the container before this send.
     await settleNetworkModeWrites(effectiveSessionId);
-    // docs/295 — for the SAME session this is bookkeeping, not a viewer
-    // arrival: the eligibility answer it would push is about to be invalidated
-    // by this very message, and it lands on the composer while the turn runs.
-    // A send that MOVES this socket to another session is a genuine arrival at
-    // that session — suppressing there would leave the destination's controls
-    // unseeded until some other emitter ran.
+    // docs/295-compact-context-on-merge — a send in the same session is not a viewer arrival, and
+    // this message makes the eligibility answer stale. A send that moves this socket to another
+    // session is an arrival, and its controls need the signal.
     await ctx.activateSession(effectiveSessionId, {
       skipResetEligibleSignal: effectiveSessionId === previousSessionId,
     });
@@ -537,10 +516,6 @@ async function decideAndRunSend(
 
   const uploadPaths = uploadRefs?.map((u) => u.path);
 
-  // Past every refusal on this path: attachments resolved, session and
-  // workspace checked. What follows queues or dispatches the message — and the
-  // queue itself can still refuse it, so each branch accepts after its own
-  // dispatch has been taken.
   // The last turn's commit can still be open. Wait rather than queue behind it: the message
   // keeps the typed path and its own turn.
   await turnCommitSettled(resolveRunner(ctx));
@@ -618,6 +593,7 @@ function refuseArchived(ctx: FullCtx, sessionId: string): boolean {
 }
 
 export async function handleAnswerQuestion(ctx: FullCtx, msg: WsAnswerQuestion): Promise<void> {
+  const sendOrder = nextSendOrder();
   const answerText = msg.text?.trim()
     ? msg.text
     : Object.values(msg.answers).join(", ");
@@ -654,6 +630,7 @@ export async function handleAnswerQuestion(ctx: FullCtx, msg: WsAnswerQuestion):
     deliveryId: undefined,
     dictated: msg.dictated,
     clientRequestId: msg.requestId,
+    sendOrder,
   });
 
   // docs/329-user-steers-every-turn — an answer is a message from the user. A hold keeps it,

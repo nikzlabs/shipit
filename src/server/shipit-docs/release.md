@@ -162,10 +162,13 @@ When the user asks to cut/tag/publish a release:
 ```
 
 ShipIt shows a **release lifecycle card** with **Confirm & publish** / **Cancel**.
-The user confirms there, or replies "yes, ship it" in chat. **Do not bump,
+The user confirms there, or replies "yes, ship it" in chat. Until they reply, the session
+is marked as waiting for them and ShipIt holds automatic turns, as for a question
+(`/shipit-docs/wiki/chat.md` → *When you need the user*). **Do not bump,
 commit, tag, open a PR, or push in the proposal turn.**
 
-**The marker is the only thing that raises that card**, and on a repo that
+**For a final release the marker is the only thing that raises that card** (for an
+rc, `shipit release prepare --prerelease` raises it), and on a repo that
 publishes authored notes it raises nothing until the draft exists — step 4 is a
 precondition, not a courtesy. No marker carries a `notes` field: the card links
 to the draft file, so what the user confirms is what will actually publish.

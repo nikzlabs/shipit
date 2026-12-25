@@ -3,18 +3,8 @@ import type { SettingsProposalPhase } from "./types/domain-types/chat.js";
 
 /**
  * What a proposal phase means and what the agent does about it
- * (docs/299-agent-settings-access req 8).
- *
- * Here rather than beside either reader because **two** surfaces report a phase
- * and they must not drift: the next-turn notice
- * (`orchestrator/services/settings-outcome-notice.ts`) and the read the notice
- * sends the agent to, `shipit settings get` — where `lastProposal` is the
- * authority for what became of a card. A dismissed proposal the notice named and
- * the read did not render is the defect this table exists to make impossible;
- * `shipit-docs/settings.md` tabulates the same ten phases for the agent.
- *
- * The notice sees only the resolved ones. The read sees all ten, because a card
- * still in front of the user is exactly what stops the agent posting another.
+ * (docs/299-agent-settings-access req 8). Shared by the next-turn notice and `shipit
+ * settings get` so they cannot drift; `shipit-docs/settings.md` tabulates the same phases.
  */
 export interface ProposalPhaseGuidance {
   /** How ShipIt names the phase when it reports it. */
@@ -65,13 +55,7 @@ export const PROPOSAL_PHASE_GUIDANCE: Record<SettingsProposalPhase, ProposalPhas
   },
 };
 
-/**
- * The phase's headline, falling back to the STORED string for a phase this build
- * does not know — flattened, because that fallback is the one path here that
- * puts persisted text on a line (`Last proposal: …`, planning#577). The phase is
- * typed as a union and read back from SQLite with a cast, so the type says it is
- * one of ten and the row is whatever a restore or a migration left there.
- */
+/** An unknown phase can come from a restored row, so the stored text is flattened (planning#577). */
 export function proposalPhaseHeadline(phase: string): Rendered {
   const known = PROPOSAL_PHASE_GUIDANCE[phase as SettingsProposalPhase]?.headline;
   return renderOwn(known ?? phase.toUpperCase());

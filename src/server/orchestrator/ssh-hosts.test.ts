@@ -37,11 +37,8 @@ function haveSshKeygen(): boolean {
 }
 
 /**
- * `ssh-keygen -e` is the load OpenSSH's own identity loader performs, and it is
- * the assertion that matters here. An earlier version of this test used
- * `ssh-keygen -l`, which accepts an `authorized_keys` line — so it passed while
- * the provisioned `IdentityFile` was one OpenSSH refuses outright, and the
- * feature could not authenticate at all.
+ * `-e` loads the file as OpenSSH's identity loader does. `-l` also accepts an `authorized_keys`
+ * line, so it cannot catch a wrong `IdentityFile`.
  */
 function loadsAsAnIdentity(line: string): { ok: boolean; error: string } {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ssh-host-"));
@@ -65,16 +62,12 @@ describe("generateSshHostKey", () => {
     expect(key.fingerprint).toBe(fingerprintOf(key.publicKeyBlob));
   });
 
-  // The whole feature rests on this: with `IdentitiesOnly yes`, a file OpenSSH
-  // cannot load leaves the session with no identity to offer.
   it("produces an identity line OpenSSH's own loader accepts", () => {
     if (!haveSshKeygen()) return;
     const key = generateSshHostKey("shipit-prod");
     expect(loadsAsAnIdentity(key.identityLine)).toEqual({ ok: true, error: "" });
   });
 
-  // Guards the bug directly: provisioning the server-side line as the identity
-  // file is what broke authentication, and `ssh-keygen -l` could not see it.
   it("and the authorized_keys line is NOT one, which is why they are separate", () => {
     if (!haveSshKeygen()) return;
     const key = generateSshHostKey("shipit-prod");

@@ -1,14 +1,5 @@
-/**
- * A force-push must never move a remote branch strictly backwards.
- *
- * Reproduces the shape of the 2026-09-21 `main` rewind: a session clone taken
- * while `main` was at an older tip still holds that exact commit as its local
- * `main` (no fetch advances a local branch), so any path that resolves a
- * force-push target to `main` republishes it and deletes every merge since.
- * `--force-with-lease` cannot catch it — `forcePush` reads its expected SHA
- * from the live remote moments before pushing, so the lease is satisfied by
- * construction.
- */
+// A force-push must not move a remote branch strictly backwards unless the caller sets
+// `allowRewind`; see `refuseRewindingForcePush` in git.ts.
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import fs from "node:fs";
 import os from "node:os";

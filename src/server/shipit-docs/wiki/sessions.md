@@ -231,8 +231,8 @@ conversation, so the agent still has it after its process restarts.
 ## Attention, and turning it off
 
 A session needs attention when it has **stopped** and wants something: an answer
-to a question, a failing check, a workspace it cannot commit to. A question, or
-a plan waiting for approval, is flagged as soon as the agent stops, whatever else
+to a question, a failing check, a workspace it cannot commit to. A question, a
+plan waiting for approval, or a release waiting for confirmation is flagged as soon as the agent stops, whatever else
 is still going: running checks, armed auto-merge, background tasks, or an
 automatic fix, which waits for the answer. Two cases that look like attention and
 are not:
@@ -281,8 +281,8 @@ pinning does not.
 hides because of the resolved-session cap, is *done*. About 10 minutes after
 it became done, ShipIt stops its agent container and its whole Compose stack,
 whatever the memory budget says — also while the user has it open. A pin,
-**Keep preview running**, a broken workspace, a question that waits for the
-user's answer, an agent working in it (a turn or background work) or a spawned
+**Keep preview running**, a broken workspace, a question or a release proposal that
+waits for the user's answer, an agent working in it (a turn or background work) or a spawned
 session that is not done makes a session not done. Any other merged session moves
 under **Recently resolved** at once, also when the user has it open; when the merge happens during one of its turns, it moves there
 when the agent stops working. A message sent after the merge makes it active
@@ -520,9 +520,9 @@ button beside the "Needs you" button in the sidebar header, there while the user
 has a schedule or a run, opens the **Scheduled** view: the same grouped list,
 for runs only, with finished runs under **Recently resolved**. A run that needs
 the user is in "Needs you" too. A run is *finished* when nothing is left for the
-user: no question waiting, no manual step, no open pull request, no armed timer,
+user: no question or release proposal waiting, no manual step, no open pull request, no armed timer,
 and no error at its end. So in a run, anything the user must decide has to be asked as a
-question; a request written only in a message is filed away with the finished
+question, or for a release, proposed; a request written only in a message is filed away with the finished
 runs.
 
 **Inside a run**, the top of the chat says *Started by schedule …*, with **Open

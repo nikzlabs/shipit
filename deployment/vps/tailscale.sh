@@ -22,7 +22,6 @@ PREVIEW_HOST_FILE="/opt/shipit/.tailnet-preview-host"
 
 ACCESS_URL_FILE="${SHIPIT_ACCESS_URL_FILE:-}"
 
-# --- Terminal colors (only when stdout is a TTY) ----------------------------
 if [ -t 1 ]; then
   C_BANNER=$'\033[1;33m'   # bold yellow — the closing banner
   C_PASTE=$'\033[0;32m'    # green       — the URL itself
@@ -64,7 +63,6 @@ if ! docker run --rm --network none --cap-add NET_ADMIN \
   exit 1
 fi
 
-# --- Install Tailscale ------------------------------------------------------
 if command -v tailscale &>/dev/null; then
   echo "==> Tailscale already installed, skipping install."
 else
@@ -79,7 +77,6 @@ else
   systemctl start tailscaled
 fi
 
-# --- Authenticate -----------------------------------------------------------
 # Do not let MagicDNS replace public DNS inside Docker containers.
 if tailscale ip -4 &>/dev/null; then
   echo "==> Tailscale is already authenticated; keeping its existing hostname."
@@ -107,14 +104,12 @@ fi
 # Tailscale Serve cannot carry preview subdomains.
 tailscale serve reset 2>/dev/null || true
 
-# --- Install socat (TCP forwarder, Host-preserving) -------------------------
 if ! command -v socat &>/dev/null; then
   echo "==> Installing socat (tailnet forwarder)..."
   apt-get update -qq
   apt-get install -y -qq socat
 fi
 
-# --- Port preflight ----------------------------------------------------------
 # Test the bind itself because wildcard listeners are not clear from `ss` output.
 port_is_free() {
   local ip="$1" port="$2" rc=0
@@ -188,7 +183,6 @@ if ! port_is_free "$TS_IP" "$LISTEN_PORT"; then
   echo "    To pick the port yourself: SHIPIT_TAILSCALE_PORT=<port> (re-run this script)"
 fi
 
-# --- Forwarder: supervisor loop, tailnet IP :LISTEN_PORT -> 127.0.0.1:4123 ---
 # Poll the live tailnet IP and bind only to it.
 echo "==> Installing tailnet forwarder supervisor (${LISTEN_PORT} -> 127.0.0.1:${BACKEND_PORT})..."
 cat > "$FORWARD_WRAPPER" <<EOF
@@ -269,7 +263,6 @@ systemctl daemon-reload
 systemctl enable --now shipit-tailscale-preview.service
 systemctl restart shipit-tailscale-preview.service
 
-# --- Verify the forwarder really bound --------------------------------------
 # The supervisor can remain active while socat fails, so find our exact process.
 forwarder_is_listening() {
   pgrep -f "TCP-LISTEN:${LISTEN_PORT},bind=${TS_IP}," >/dev/null 2>&1
@@ -298,7 +291,6 @@ if [ "$FORWARDER_UP" != "1" ]; then
   exit 1
 fi
 
-# --- Output -----------------------------------------------------------------
 # Prefer MagicDNS for the app; sslip.io supplies wildcard preview DNS.
 SSLIP_HOST="${TS_IP//./-}.sslip.io"
 PORT_SUFFIX=""

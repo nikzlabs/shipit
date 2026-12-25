@@ -4,11 +4,7 @@
 // test ID or label that an entry names, change the entry here;
 // `selectors.test.ts` fails while an entry no longer appears in `src/client`.
 
-// Every selector the demo driver touches, in one place — docs/296 plan §4.
-//
-// A UI rename is one edit here. Prefer `data-testid` where the client has one;
-// the rest are aria-labels and visible text, with the source file named so the
-// next reader can check the markup. Playwright locator syntax throughout.
+// Playwright locator syntax. Prefer `data-testid` where the client has one.
 
 export const SELECTORS = {
   /** Composer textarea — `MessageInput.tsx` (`data-chat-input`, no testid). */
@@ -78,8 +74,7 @@ export const SELECTORS = {
    * Where the merge controls live: inside the header at desktop widths
    * (`OpenPhase.tsx` renders `PrMergeActions` there); the separate actions row
    * below the header exists only on mobile (`actionsRowShown = isMobile && …`),
-   * which no storyboard viewport is. Measured on the demo instance 2026-09-16:
-   * `header + div` was the changed-docs strip, and the button was never found.
+   * which no storyboard viewport is.
    */
   prCardMergeScope: 'div:has(> div > button[aria-label="Search conversation"])',
   /** PR lifecycle card state — `PrStateBadge.tsx` puts the state in `title`; scoped to the header above. */

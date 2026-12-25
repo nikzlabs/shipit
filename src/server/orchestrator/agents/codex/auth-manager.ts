@@ -56,13 +56,7 @@ export const VERIFICATION_URL_PATTERN = /https:\/\/auth\.openai\.com\/codex\/dev
 
 export const USER_CODE_PATTERN = /\b([A-Z0-9]{4}-[A-Z0-9]{5})\b/;
 
-/**
- * The same shape, every occurrence, for taking the code back OUT of the CLI
- * output the diagnostics panel shows. Matching the pattern rather than the one
- * code this flow detected is deliberate: detection needs the URL *and* the code,
- * so a CLI that prints them the other way round would relay the code's line
- * before there was anything to compare it against.
- */
+// Every match, not only the detected code: detection needs the URL and the code, and the CLI can print the code first.
 const USER_CODE_EVERY_OCCURRENCE = new RegExp(USER_CODE_PATTERN.source, "g");
 
 /** No whitespace, ever: a URL matches up to the first space, so a spaced marker
@@ -238,23 +232,9 @@ export class CodexAuthManager extends EventEmitter<AgentAuthManagerEvents> imple
   }
 
   /**
-   * What the panel in Settings shows, and the only record a failed sign-in
-   * leaves the user: the CLI's own words.
-   *
-   * **The three steps are a composition ORDER, not three passes.** Terminal
-   * escapes come off first, so an escape sitting inside the code cannot hide its
-   * shape; the known secret is removed next, while it is still intact; the
-   * generic rules run last, over text that no longer contains it. Every other
-   * order has a hole — redacting before the strip loses the `\b` the pattern
-   * needs, and redacting after the generic rules asks an exact match to
-   * recognise a string those rules may already have rewritten (measured on the
-   * Antigravity manager, whose long submitted code came out as
-   * `4/[redacted].private-tail`).
-   */
-  /**
-   * Everything this manager prints about the CLI goes through here, not only
-   * what the panel shows: a credential kept off the screen and written to the
-   * orchestrator's log is still a credential in a log.
+   * For CLI text in the panel and in the orchestrator's log, which must not hold a credential either.
+   * Order matters: strip escapes first, because one can hide the code's shape; then remove the code,
+   * because the generic rules can rewrite it; then apply those rules.
    */
   private redacted(text: string): string {
     return sanitizeAuthDiagnostic(
@@ -365,8 +345,7 @@ export class CodexAuthManager extends EventEmitter<AgentAuthManagerEvents> imple
         },
       );
     } catch (err) {
-      // Redacted everywhere it goes: the panel's copy was, the failure card's
-      // and the terminal's were not, and a spawn error quotes what it was given.
+      // Redact before any use: a spawn error can quote what it was given.
       const msg = this.redacted(err instanceof Error ? err.message : String(err));
       console.warn("[codex-auth] Failed to spawn codex login:", msg);
       this.emitDiagnosticLog("error", "shipit", `Could not spawn the Codex CLI: ${msg}`);
@@ -391,13 +370,7 @@ export class CodexAuthManager extends EventEmitter<AgentAuthManagerEvents> imple
     });
     this.relay = relay;
 
-    /**
-     * The liveness guard is taken ONCE here rather than inside each consumer. A
-     * cancelled run keeps draining — `cancel()` detaches `close` and `error`,
-     * never `data` — and by then `this.proc` may be the NEXT account's process,
-     * so unguarded output lands on that account's panel and its expired
-     * challenge is replayed as that account's code.
-     */
+    // A cancelled run keeps draining `data`, and `this.proc` may by then be the next account's process.
     const consume = (source: AgentAuthLogSource, chunk: Buffer): void => {
       if (this.proc !== proc) return;
       const text = chunk.toString("utf-8");
@@ -418,9 +391,7 @@ export class CodexAuthManager extends EventEmitter<AgentAuthManagerEvents> imple
 
     proc.on("close", (code) => {
       console.log("[codex-auth] Process exited with code", code);
-      // Guard first: the old handler nulled `this.proc`, `lastPendingEvent` and
-      // the timeout before asking whether this process was still the live one,
-      // so a late close tore down whatever flow had replaced it.
+      // Guard first: a late close must not tear down the flow that replaced this one.
       if (this.proc !== proc) return;
       this.proc = null;
       relay.flush();

@@ -75,14 +75,9 @@ function sampleTree(root: ProcessIdentity): Map<number, { startTime: number; tic
 }
 
 /**
- * Per-process deltas, never a difference of totals. A tree's population changes between
- * samples, and a process that exits takes its whole LIFETIME tick count out of the second
- * total — a departing GPU process with hours on it swamps the CPU its siblings burned
- * during the window, so a busy tree reads as settled. A process present in both samples
- * contributes its delta; one that appeared contributes all of its ticks, which it can
- * only have accrued inside the window. One that vanished contributes nothing, because
- * nothing here can say how much of its lifetime fell inside the window — that undercounts
- * and so errs toward keeping a browser, never toward killing a live one.
+ * Per-process deltas, not a difference of totals: an exiting process would take its
+ * lifetime ticks out of the second total and make a busy tree read as settled. A vanished
+ * process counts as zero, which errs toward keeping the browser.
  */
 export function ticksBurned(
   before: Map<number, { startTime: number; ticks: number }>,
@@ -97,14 +92,9 @@ export function ticksBurned(
 }
 
 /**
- * Browsers this worker's agent opened through the built-in Playwright MCP server, found
- * by walking down from ourselves. A browser the user's own project launched has a test
- * runner for a parent rather than the MCP server, and is not ours to touch.
- *
- * Matched on the binary name we exec, so the two move together — but it is a substring
- * of a command line, not proof of identity: a project runner invoked through a path that
- * happens to contain the name would match. A browser already orphaned onto pid 1 is
- * invisible to the walk, and stays docs/289's problem rather than this one's.
+ * Browsers under our own Playwright MCP server; one the user's project launched has
+ * another parent. A command-line substring match, not proof of identity. A browser
+ * orphaned onto pid 1 is not found (docs/289-agent-process-tree-teardown).
  */
 export function findManagedBrowsers(): ProcessIdentity[] {
   const found: ProcessIdentity[] = [];

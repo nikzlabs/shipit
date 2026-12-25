@@ -76,20 +76,10 @@ export function formatFileContext(files: FileAttachment[]): string {
 }
 
 /**
- * Read an attachment, refusing anything that is not a regular file.
- *
- * `fs.readFile` opens before it reads, and opening a FIFO with no writer never
- * returns — no timeout, no error, a wedged handler and one libuv thread fewer
- * for the whole process. A workspace holds whatever the agent put in it, and
- * attachment resolution runs inside the window that decides which message
- * claims the turn (planning#575), so one such path would wedge every later send
- * to the session.
- *
- * Checking the path and then reading it would resolve the path twice, leaving a
- * window for the thing at that path to become a FIFO in between. So: open once
- * with `O_NONBLOCK` — which returns a handle for a FIFO instead of waiting for a
- * writer — judge THAT handle, and read through it. A symlink still reads when
- * the file it reaches is inside `root`.
+ * Read an attachment, refusing anything that is not a regular file. A plain open of a FIFO with
+ * no writer never returns and would wedge every later send to the session (planning#575). So
+ * open once without blocking and judge that handle; a separate path check would leave a race.
+ * A symlink still reads when the file it reaches is inside `root`.
  */
 async function readRegularFile(
   root: string,
@@ -233,7 +223,6 @@ export async function resolveUploadRefs(
     const ext = path.extname(ref.path).toLowerCase();
     const imageMime = IMAGE_EXT_TO_MIME[ext];
 
-    // The binary branch never opens the upload, so it is the one that does not read.
     const uploadRefusal = (refusal: "missing" | "not-regular" | "outside") =>
       ({
         files: [], images: [], imageHostPaths: [],

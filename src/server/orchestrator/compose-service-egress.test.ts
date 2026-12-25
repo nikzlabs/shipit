@@ -188,7 +188,7 @@ describe("containComposeServices", () => {
     expect(launchProxy).not.toHaveBeenCalled();
   });
 
-  it("removes the paused service when containment setup fails", async () => {
+  it("stops the paused service when containment setup fails", async () => {
     const events: string[] = [];
     const { docker, container } = fakeDocker(events);
     installFirewall.mockRejectedValueOnce(new Error("iptables failed"));
@@ -386,7 +386,7 @@ describe("containComposeServices", () => {
     expect(container.stop).toHaveBeenCalled();
   });
 
-  it("ignores the exact stale unpause error after Compose replaces the service", async () => {
+  it("ignores an unpause failure on a container that Compose has already replaced", async () => {
     const events: string[] = [];
     const { docker, container } = fakeDocker(events);
     const oldResolver = { remove: vi.fn(async () => undefined) };
@@ -655,7 +655,7 @@ describe("containComposeServices", () => {
     expect(container.stop).toHaveBeenCalledWith({ t: 0 });
   });
 
-  it("removes a service left paused by an interrupted containment pass", async () => {
+  it("stops a service left paused by an interrupted containment pass", async () => {
     const events: string[] = [];
     const { docker, container } = fakeDocker(events);
     container.inspect.mockResolvedValueOnce({ State: { Paused: true } });

@@ -337,7 +337,7 @@ describe("parsePrNode — the rollup covers checks that the page does not list",
   });
 });
 
-describe("parseConversation (docs/133 Phase 4)", () => {
+describe("parseConversation (docs/133)", () => {
   it("parses issue comments and review threads when present", () => {
     const { issueComments, reviewThreads } = parseConversation(
       makeGraphQLPrNode(CONVERSATION_OVERRIDES) as never,
@@ -387,7 +387,7 @@ describe("parseConversation (docs/133 Phase 4)", () => {
   });
 });
 
-describe("prStatusEqual conversation comparison (docs/133 Phase 4)", () => {
+describe("prStatusEqual conversation comparison (docs/133)", () => {
   const base = parsePrNode(makeGraphQLPrNode(CONVERSATION_OVERRIDES) as never, "s1");
 
   it("detects a draft flip", () => {
@@ -438,7 +438,7 @@ describe("prStatusEqual conversation comparison (docs/133 Phase 4)", () => {
   });
 });
 
-describe("buildPrStatusQuery (docs/155 Phase 1)", () => {
+describe("buildPrStatusQuery (docs/155-pr-poll-query-scoping)", () => {
   it("emits a bulk pullRequests connection with light fields only", () => {
     const query = buildPrStatusQuery({ first: 7 });
     expect(query).toContain("pullRequests(first: 7, states: [OPEN]");
@@ -476,7 +476,7 @@ describe("buildPrStatusQuery (docs/155 Phase 1)", () => {
   });
 });
 
-describe("extractFocusedPrNodes (docs/155 Phase 1)", () => {
+describe("extractFocusedPrNodes (docs/155-pr-poll-query-scoping)", () => {
   it("returns an empty map when the response has no focused aliases", () => {
     const result = { data: { repository: { pullRequests: { nodes: [] } } } };
     expect(extractFocusedPrNodes(result).size).toBe(0);
@@ -631,7 +631,7 @@ describe("PrStatusPoller", () => {
     }));
   });
 
-  it("emits a focused alias only for the active-PR-tab session (docs/155 Phase 1b)", async () => {
+  it("emits a focused alias only for the active-PR-tab session", async () => {
     const graphqlResult = {
       data: { repository: { pullRequests: { nodes: [makeGraphQLPrNode(CONVERSATION_OVERRIDES)] } } },
     };
@@ -664,7 +664,7 @@ describe("PrStatusPoller", () => {
     expect(settledQuery).not.toContain("reviewThreads");
   });
 
-  it("caps bulk first:N to tracked-session count with a discovery floor (docs/155 Phase 1a)", async () => {
+  it("caps bulk first:N to tracked-session count with a discovery floor", async () => {
     githubAuth = makeGitHubAuth({ data: { repository: { pullRequests: { nodes: [] } } } });
     sessionManager = makeSessionManager([
       { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
@@ -679,7 +679,7 @@ describe("PrStatusPoller", () => {
     expect(query).toMatch(/pullRequests\(first: 5, states: \[OPEN\]/);
   });
 
-  it("scales bulk first:N up with tracked-session count (docs/155 Phase 1a)", async () => {
+  it("scales bulk first:N up with tracked-session count", async () => {
     githubAuth = makeGitHubAuth({ data: { repository: { pullRequests: { nodes: [] } } } });
     const sessions = Array.from({ length: 10 }, (_, i) => ({
       id: `s${i}`,
@@ -697,7 +697,7 @@ describe("PrStatusPoller", () => {
     expect(query).toMatch(/pullRequests\(first: 10, states: \[OPEN\]/);
   });
 
-  it("caps bulk first:N at 30 even when tracked sessions exceed it (docs/155 Phase 1a)", async () => {
+  it("caps bulk first:N at 30 even when tracked sessions exceed it", async () => {
     githubAuth = makeGitHubAuth({ data: { repository: { pullRequests: { nodes: [] } } } });
     const sessions = Array.from({ length: 50 }, (_, i) => ({
       id: `s${i}`,
@@ -715,7 +715,7 @@ describe("PrStatusPoller", () => {
     expect(query).toMatch(/pullRequests\(first: 30, states: \[OPEN\]/);
   });
 
-  it("aliases every tracked session's known PR by number for coverage (discovery fix)", async () => {
+  it("aliases the known open PRs of tracked sessions by number for coverage", async () => {
     githubAuth = makeGitHubAuth({
       data: {
         repository: {
@@ -745,7 +745,7 @@ describe("PrStatusPoller", () => {
     expect(secondQuery).toContain("pullRequest(number: 43)");
   });
 
-  it("surfaces a tracked open PR via its coverage alias when it falls outside the bulk window (discovery fix)", async () => {
+  it("surfaces a tracked open PR via its coverage alias when it falls outside the bulk window", async () => {
     githubAuth = makeGitHubAuth({
       data: { repository: { pullRequests: { nodes: [makeGraphQLPrNode()] } } },
     });
@@ -791,7 +791,7 @@ describe("PrStatusPoller", () => {
     }));
   });
 
-  it("does not surface a merged PR through its coverage alias — merged detection still owns terminal state (discovery fix)", async () => {
+  it("does not surface a merged PR through its coverage alias — merged detection still owns terminal state", async () => {
     githubAuth = makeGitHubAuth({
       data: { repository: { pullRequests: { nodes: [makeGraphQLPrNode()] } } },
     });
@@ -1098,7 +1098,7 @@ describe("PrStatusPoller", () => {
     });
   });
 
-  it("preserves cached conversation when the PR tab loses focus mid-cycle (docs/155 Phase 1b)", async () => {
+  it("preserves cached conversation when the PR tab loses focus mid-cycle", async () => {
     const heavyNode = makeGraphQLPrNode(CONVERSATION_OVERRIDES);
     const lightNode = makeGraphQLPrNode();
 
@@ -1244,10 +1244,8 @@ describe("PrStatusPoller", () => {
   });
 
   it("keeps polling a repo's other sessions when one session's checkout has been disk-evicted", async () => {
-    // The disk janitor reclaims an idle session's tree (`diskTier: "evicted"`),
-    // and `new GitManager(<absent dir>)` throws GitConstructError SYNCHRONOUSLY.
-    // Unguarded, that throw escaped `pollRepo`'s per-session loop: every session
-    // after the evicted one on the same repo lost its broadcast, on every tick.
+    // An evicted checkout makes the GitManager constructor throw synchronously; the
+    // repo's other sessions must still be polled.
     githubAuth = makeGitHubAuth({
       data: {
         repository: {
@@ -1289,10 +1287,6 @@ describe("PrStatusPoller", () => {
       ]),
     }));
 
-    // A forced refresh triggered BY the live session must not reject either —
-    // that rejection is what printed `Error on session-activated refresh <live>`
-    // while carrying the *evicted* session's baseDir, and sent debugging after
-    // the wrong session.
     await expect(poller.forceRefreshSession("live")).resolves.toBeUndefined();
 
     // Self-heals: once the checkout is back, the next poll picks the local
@@ -1674,10 +1668,7 @@ describe("PrStatusPoller", () => {
     });
 
     it("holds an armed merge when the archived session's checkout is gone from disk", async () => {
-      // Archive deletes a repo-backed checkout while leaving the managed merge
-      // armed, so the poller has no local branch reading to check the remote
-      // against. Merging on that silence can ship a branch short of the
-      // session's last commits.
+      // With no checkout on disk, the poller cannot rule out unpushed commits.
       vi.useFakeTimers();
       const githubAuth = makeGitHubAuth({
         data: { repository: { pullRequests: { nodes: [makeGraphQLPrNode()] } } },
@@ -1708,11 +1699,7 @@ describe("PrStatusPoller", () => {
     });
 
     it("holds an armed merge when a live checkout cannot answer for the branch", async () => {
-      // The clone is on disk and git works — it just cannot compare the branch
-      // with the remote: HEAD is detached here, and a different branch checked
-      // out or a missing tracking ref reads the same way. All of them clear on a
-      // later poll, so holding costs one interval; merging on the silence can
-      // ship the branch without its last commits, which nothing undoes.
+      // HEAD is detached, so the branch cannot be compared with the remote.
       vi.useFakeTimers();
       const githubAuth = makeGitHubAuth({
         data: { repository: { pullRequests: { nodes: [makeGraphQLPrNode()] } } },
@@ -1749,11 +1736,7 @@ describe("PrStatusPoller", () => {
     });
 
     it("holds an armed merge when the pre-merge fetch fails, though local refs say in-sync", async () => {
-      // The merge-time reading exists because a tracking ref can be stale. A
-      // failed fetch is silent, so without `requireFetch` the helper answers
-      // "in-sync" from exactly those stale refs and the gate waves it through —
-      // and the fetch tends to fail for the same reason a push did, which is
-      // how a branch reaches GitHub short of its last commits.
+      // Without `requireFetch`, a failed fetch would read as "in-sync" from stale tracking refs.
       vi.useFakeTimers();
       const githubAuth = makeGitHubAuth({
         data: { repository: { pullRequests: { nodes: [makeGraphQLPrNode()] } } },

@@ -159,7 +159,7 @@ Preview containers (`buildPreviewMounts()`) currently receive the same `INTERNAL
 | `container-lifecycle.test.ts` | Remove tests for `writeGitOverride()`, `removeGitOverride()`, shared repo mount logic. |
 | `worktree-sessions.test.ts` | Major rewrite — fork, list worktrees, archive worktree, merge worktree tests all change. Rename to `clone-sessions.test.ts`. |
 | `warm-sessions.test.ts` | Update warm session creation from worktree add to clone. Update `.git` file check to `.git/` directory check. |
-| `http-phase3.test.ts` | Update fork and merge test cases. |
+| `http-history-and-repo-creation.test.ts` | Update fork and merge test cases. |
 | `http-reads.test.ts` | Update `/api/sessions/:id/worktrees` test (endpoint may be renamed or repurposed). |
 | `repos.test.ts` | Update worktree-from-nonexistent-repo test. |
 | `pr-merge.test.ts` | Update `setWorktreeInfo()` call. |

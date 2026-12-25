@@ -491,12 +491,7 @@ export const GLOBAL_SETTINGS = {
     propose: { kind: "yes" },
   }),
 
-  /*
-    Leads the Instructions tab, above the two boxes. Its own disclosure — the
-    built-in text, which is not a setting — is a `rowNote` and so renders
-    beneath it wherever it sits; slice 3 put the toggle last only because
-    `rowNotes` did not exist yet and a section note renders above its rows.
-  */
+  // Declaration order places this above the two instruction boxes.
   "instructions.agentInstructionsEnabled": defineSetting({
     key: "instructions.agentInstructionsEnabled",
     tab: "instructions",

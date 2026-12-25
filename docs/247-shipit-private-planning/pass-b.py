@@ -191,8 +191,7 @@ def main():
         if dry:
             continue
 
-        # partially written. Everything after it was never touched, so this read
-
+        # The first issue of a resumed run may be partly posted: skip comments already there.
         already = set()
         if first_of_run:
             first_of_run = False
