@@ -272,6 +272,27 @@ describe("rebase flow: API + WS events", () => {
     expect(completeMsg).toMatchObject({ type: "rebase_complete" });
   });
 
+  it("keeps commits that somebody else pushed, and tells the user in the banner and the transcript", { timeout: 20_000 }, async () => {
+    await githubAuth.setToken("test-token");
+    const { sessionId, sessionDir } = await createSession();
+    setupDivergence(sessionDir, { conflicting: false });
+    const other = path.join(tmpDir, "other");
+    execSync(`git clone --branch feature "$(git remote get-url origin)" ${other}`, { cwd: sessionDir, stdio: "pipe" });
+    execSync("git -c user.name=Other -c user.email=other@test.com commit --allow-empty -m theirs && git push", {
+      cwd: other, stdio: "pipe",
+    });
+    const theirs = execSync("git rev-parse HEAD", { cwd: other }).toString();
+
+    expect((await postRebase(sessionId, "main")).status).toBe(200);
+
+    const aborted = await waitForMessage("rebase_aborted", 8_000);
+    expect(aborted).toMatchObject({ reason: expect.stringContaining("commits that this session does not have") });
+    expect(execSync("git ls-remote origin refs/heads/feature", { cwd: sessionDir }).toString().split("\t")[0])
+      .toBe(theirs.trim());
+    expect(app.chatHistoryManager.load(sessionId).map((m) => m.text).join("\n"))
+      .toContain("commits that this session does not have");
+  });
+
   it("clean rebase — the next user turn's prompt carries the sync notice, once", { timeout: 25_000 }, async () => {
     await githubAuth.setToken("test-token");
     const { sessionId, sessionDir } = await createSession();

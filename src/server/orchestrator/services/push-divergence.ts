@@ -11,6 +11,7 @@ export interface PushDivergenceGit {
   aheadBehind(ref: string): Promise<{ ahead: number; behind: number } | null>;
   mergeBase(ref1: string, ref2: string): Promise<string | null>;
   commitSubjects(range: string, maxCount?: number): Promise<CommitRef[]>;
+  branchHasContained(branch: string, sha: string): Promise<boolean>;
 }
 
 export interface UnmeasuredDivergence {
@@ -29,6 +30,8 @@ export interface MeasuredDivergence {
   sharedBase: boolean;
   remoteOnly: CommitRef[];
   remoteOnlyTruncated: boolean;
+  /** The local branch contained the remote head at some time, so a sync may replace it. */
+  remoteHeadKnown: boolean;
   refreshed: boolean;
 }
 
@@ -105,7 +108,9 @@ export async function measurePushDivergence(
   }
 
   let remoteOnly: CommitRef[] = [];
+  let remoteHeadKnown = true;
   if (counts.behind > 0) {
+    remoteHeadKnown = await git.branchHasContained(branch, ref).catch(() => false);
     try {
       remoteOnly = await git.commitSubjects(`HEAD..${ref}`, MAX_NAMED_COMMITS);
     } catch {
@@ -122,6 +127,7 @@ export async function measurePushDivergence(
     sharedBase,
     remoteOnly,
     remoteOnlyTruncated: counts.behind > remoteOnly.length,
+    remoteHeadKnown,
     refreshed,
   };
 }
@@ -148,10 +154,10 @@ function nameCommits(d: MeasuredDivergence): string {
 }
 
 export function baseRebaseIsSafe(d: PushDivergence): boolean {
-  if (!d.measured) return false;
+  if (!d.measured || !d.refreshed) return false;
   if (!d.sharedBase) return false;
   if (d.behind === 0) return true;
-  return d.ahead > 0;
+  return d.ahead > 0 && d.remoteHeadKnown;
 }
 
 // Fixed text: commit subjects, git errors and branch names are not ShipIt's, and this heads the

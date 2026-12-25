@@ -16,6 +16,7 @@ function fakeGit(overrides: Partial<PushDivergenceGit> = {}): PushDivergenceGit 
     aheadBehind: vi.fn(async () => ({ ahead: 0, behind: 0 })),
     mergeBase: vi.fn(async () => "abc1234"),
     commitSubjects: vi.fn(async () => []),
+    branchHasContained: vi.fn(async () => true),
     ...overrides,
   };
 }
@@ -30,6 +31,7 @@ function shape(over: Partial<Extract<PushDivergence, { measured: true }>> = {}) 
     sharedBase: true,
     remoteOnly: [],
     remoteOnlyTruncated: false,
+    remoteHeadKnown: true,
     refreshed: true,
     ...over,
   };
@@ -97,6 +99,17 @@ describe("measurePushDivergence", () => {
       }))),
     });
     expect(await measurePushDivergence(git)).toMatchObject({ remoteOnlyTruncated: true });
+  });
+
+  it.each([
+    ["had them once", async () => true, true],
+    ["never had them", async () => false, false],
+    ["cannot be read", async () => { throw new Error("bad object"); }, false],
+  ])("knows whether the session had the remote head when it %s", async (_name, contained, known) => {
+    const branchHasContained = vi.fn(contained);
+    const git = fakeGit({ aheadBehind: vi.fn(async () => ({ ahead: 1, behind: 1 })), branchHasContained });
+    expect(await measurePushDivergence(git)).toMatchObject({ remoteHeadKnown: known });
+    expect(branchHasContained).toHaveBeenCalledWith("shipit/feature", "refs/remotes/origin/shipit/feature");
   });
 
   it("does not list remote commits when there are none", async () => {
@@ -234,6 +247,14 @@ describe("baseRebaseIsSafe — may the client's one-click rebase banner be armed
 
   it("refuses the 2026-08-30 shape, where the remote holds the only copy", () => {
     expect(baseRebaseIsSafe(shape({ ahead: 0, behind: 1 }))).toBe(false);
+  });
+
+  it("refuses remote commits that this session never had, which the sync would refuse too", () => {
+    expect(baseRebaseIsSafe(shape({ ahead: 3, behind: 2, remoteHeadKnown: false }))).toBe(false);
+  });
+
+  it("fails closed when the remote could not be refreshed", () => {
+    expect(baseRebaseIsSafe(shape({ ahead: 3, behind: 0, refreshed: false }))).toBe(false);
   });
 
   it("refuses unrelated histories", () => {

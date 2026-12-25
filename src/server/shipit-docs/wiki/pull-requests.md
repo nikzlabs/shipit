@@ -212,14 +212,16 @@ conflicts…*.
 Settings → Advanced offers *"Auto-resolve conflicts when the base branch
 moves"*, which starts exactly that flow by itself whenever the session is idle,
 up to three attempts. When it gives up, the card says so and offers **Retry**.
-It does not replace commits on the pull request's branch that this session never
-had, for example a push by somebody else: the card then says so, and you pull
-those commits into the session before the user retries. The **Resolve conflicts**
-button does not make this check.
 **Auto-resolve conflicts** on the pull request's **⋮** menu pauses it for **this
 session only**, and appears only when the workspace setting is on. While it is
 paused, no new attempt starts, the Retry banner is hidden, and **Resolve
 conflicts** still works by hand.
+
+None of these rebases, **Resolve conflicts**, **Sync** and **Update branch**
+included, replaces commits on the pull request's branch that this session never
+had, for example a push by somebody else. ShipIt then does not
+rebase or push, and says so; pull those commits into the session (`git pull --rebase origin <branch>`),
+and the user can try again.
 
 Two related things a user will ask about:
 
@@ -233,7 +235,8 @@ Two related things a user will ask about:
   they send goes into it. If they press **Stop** in it, ShipIt aborts the
   rebase and the branch stays as it was, as when the turn fails.
 - If a push is refused because the branch has fallen behind, ShipIt says so
-  above the composer and offers **Update branch**, which is the same rebase.
+  above the composer and offers **Update branch**, which is the same rebase. It
+  does not offer it when the branch on GitHub has commits this session never had.
 
 ## Merging
 

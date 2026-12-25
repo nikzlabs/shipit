@@ -457,7 +457,7 @@ describe("rebase-driver: runRebaseFlow", () => {
     runner.on("message", (m: WsServerMessage) => messages.push(m));
 
     const forcePushSpy = vi
-      .spyOn(git, "forcePush")
+      .spyOn(git, "forcePushWithLease")
       .mockRejectedValue(new Error("simulated push failure: connection refused"));
 
     try {
@@ -2369,6 +2369,90 @@ describe("rebase-driver: nikzlabs/shipit#2751 auto-resolve against a busy reside
     expect(remoteHead(workDir, "feature")).toBe(await git.getHeadHash());
   });
 
+  describe("a manual sync", () => {
+    const resolves = (during?: () => void) => () => new FakeRebaseAgent((cwd) => {
+      during?.();
+      fs.writeFileSync(path.join(cwd, "shared.txt"), "merged\n");
+      return "resolved";
+    }) as unknown as AgentProcess;
+
+    function manualSync() {
+      const session = conflictedSession();
+      const { git, workDir, runner, captured } = session;
+      const bareDir = execSync("git remote get-url origin", { cwd: workDir }).toString().trim();
+      const deps = { ...attemptDeps(git, runner, captured), recordSyncCard: true, userStarted: true };
+      return { ...session, bareDir, deps };
+    }
+
+    it("does not overwrite commits that somebody else pushed to the branch, and says so", async () => {
+      const { git, workDir, bareDir, captured, deps } = manualSync();
+      const theirs = pushFromElsewhere(bareDir, "other", "feature", "theirs.txt");
+      const headBefore = await git.getHeadHash();
+
+      await expect(runFlow({ ...deps, agentFactory: resolves() }, "main")).rejects.toThrow("does not have");
+
+      expect(remoteHead(workDir, "feature")).toBe(theirs);
+      expect(await git.getHeadHash()).toBe(headBefore);
+      expect(captured.map((m) => m.text)).toEqual([expect.stringContaining("Sync with `main` did not start")]);
+    });
+
+    it("syncs once those commits are pulled in", async () => {
+      const { git, workDir, bareDir, deps } = manualSync();
+      const theirs = pushFromElsewhere(bareDir, "other", "feature", "theirs.txt");
+      execSync("git pull --rebase origin feature", { cwd: workDir, stdio: "pipe" });
+
+      const result = await runFlow({ ...deps, agentFactory: resolves() }, "main");
+
+      expect(result).toMatchObject({ status: "conflicts_resolved", forcePushed: true });
+      expect(remoteHead(workDir, "feature")).toBe(await git.getHeadHash());
+      expect(remoteHead(workDir, "feature")).not.toBe(theirs);
+      expect(fs.existsSync(path.join(workDir, "theirs.txt"))).toBe(true);
+    });
+
+    it("does not overwrite commits that arrive while the agent resolves", async () => {
+      const { workDir, bareDir, captured, deps } = manualSync();
+      let theirs = "";
+      const agentFactory = resolves(() => { theirs = pushFromElsewhere(bareDir, "other", "feature", "theirs.txt"); });
+
+      const result = await runFlow({ ...deps, agentFactory }, "main");
+
+      expect(theirs).not.toBe("");
+      expect(remoteHead(workDir, "feature")).toBe(theirs);
+      expect(result).toMatchObject({ forcePushed: false });
+      expect(captured.map((m) => m.text)).toContainEqual(expect.stringContaining("was not pushed"));
+    });
+
+    it("still replaces commits that the session itself rewrote", async () => {
+      const { git, workDir, deps } = manualSync();
+      execSync("git commit --amend -m 'Feature change, reworded'", { cwd: workDir, stdio: "pipe" });
+
+      const result = await runFlow({ ...deps, agentFactory: resolves() }, "main");
+
+      expect(result).toMatchObject({ forcePushed: true });
+      expect(remoteHead(workDir, "feature")).toBe(await git.getHeadHash());
+    });
+
+    it("still publishes a branch that was deleted on the remote", async () => {
+      const { git, workDir, bareDir, deps } = manualSync();
+      execSync("git update-ref -d refs/heads/feature", { cwd: bareDir, stdio: "pipe" });
+
+      const result = await runFlow({ ...deps, agentFactory: resolves() }, "main");
+
+      expect(result).toMatchObject({ forcePushed: true });
+      expect(remoteHead(workDir, "feature")).toBe(await git.getHeadHash());
+    });
+
+    it("still brings in new base commits when the session is on the base branch itself", async () => {
+      const { git, workDir, deps } = manualSync();
+      execSync("git checkout main", { cwd: workDir, stdio: "pipe" });
+
+      const result = await runFlow(deps, "main");
+
+      expect(result).toMatchObject({ status: "rebased", forcePushed: false });
+      expect(await git.getHeadHash()).toBe(remoteHead(workDir, "main"));
+    });
+  });
+
   it("an idle agent with no background work still resolves the conflict", async () => {
     const { git, workDir, runner, captured } = conflictedSession();
     const deps = {
@@ -3216,7 +3300,7 @@ describe("rebase-driver: planning#556 the runner is held across the rebase's pub
     runner: SessionRunner,
     onStep: (at: string) => void,
   ): void {
-    const wrap = (name: "rebase" | "stageAll" | "rebaseContinue" | "forcePush"): void => {
+    const wrap = (name: "rebase" | "stageAll" | "rebaseContinue" | "forcePushWithLease"): void => {
       const orig = git[name].bind(git) as (...args: unknown[]) => Promise<unknown>;
       (git as unknown as Record<string, unknown>)[name] = async (...args: unknown[]) => {
         expect(runner.running, `runner.running at ${name}`).toBe(false);
@@ -3227,7 +3311,7 @@ describe("rebase-driver: planning#556 the runner is held across the rebase's pub
     wrap("rebase");
     wrap("stageAll");
     wrap("rebaseContinue");
-    wrap("forcePush");
+    wrap("forcePushWithLease");
   }
 
   it("agentBusy stays true at every step of the segment, and only drops while a turn runs", async () => {
@@ -3271,7 +3355,7 @@ describe("rebase-driver: planning#556 the runner is held across the rebase's pub
     }, "main");
 
     expect(result.status).toBe("conflicts_resolved");
-    expect(Object.keys(busyAt).sort()).toEqual(["forcePush", "rebase", "rebaseContinue", "stageAll"]);
+    expect(Object.keys(busyAt).sort()).toEqual(["forcePushWithLease", "rebase", "rebaseContinue", "stageAll"]);
     for (const [at, busy] of Object.entries(busyAt)) {
       expect(busy, `agentBusy at ${at}`).toBe(true);
     }
@@ -3310,7 +3394,7 @@ describe("rebase-driver: planning#556 the runner is held across the rebase's pub
 
     expect(result.status).toBe("conflicts_resolved");
     expect(runner.disposed).toBe(false);
-    expect(declinedAt.sort()).toEqual(["forcePush", "rebase", "rebaseContinue", "stageAll"]);
+    expect(declinedAt.sort()).toEqual(["forcePushWithLease", "rebase", "rebaseContinue", "stageAll"]);
   });
 
   it("an over-budget idle-enforcer pass mid-publication leaves the container alone", async () => {
@@ -3425,7 +3509,7 @@ describe("rebase-driver: planning#556 leases that a neighbour can invalidate", (
     };
 
     const busyAt: Record<string, boolean> = {};
-    for (const name of ["stageAll", "rebaseContinue", "forcePush"] as const) {
+    for (const name of ["stageAll", "rebaseContinue", "forcePushWithLease"] as const) {
       const orig = git[name].bind(git) as (...args: unknown[]) => Promise<unknown>;
       (git as unknown as Record<string, unknown>)[name] = async (...args: unknown[]) => {
         busyAt[name] = runner.agentBusy;
@@ -3448,7 +3532,7 @@ describe("rebase-driver: planning#556 leases that a neighbour can invalidate", (
 
     expect(result.status).toBe("conflicts_resolved");
     expect(aged).toBe(true);
-    expect(busyAt).toEqual({ stageAll: true, rebaseContinue: true, forcePush: true });
+    expect(busyAt).toEqual({ stageAll: true, rebaseContinue: true, forcePushWithLease: true });
   });
 
   it("the auto-resolve timeout holds the runner across its own teardown", async () => {
@@ -3531,10 +3615,10 @@ describe("rebase-driver: planning#556 leases that a neighbour can invalidate", (
     };
 
     let busyAtPush: boolean | null = null;
-    const origPush = git.forcePush.bind(git);
-    git.forcePush = async () => {
+    const origPush = git.forcePushWithLease.bind(git);
+    git.forcePushWithLease = async (...args) => {
       busyAtPush = runner.agentBusy;
-      const message = await origPush();
+      const message = await origPush(...args);
       // Age it again so the teardown below starts on an expired lease too.
       vi.setSystemTime(Date.now() + POST_TURN_HOLD_MAX_MS + 1_000);
       return message;
@@ -3614,7 +3698,7 @@ describe("rebase-driver: the flow releases its own hold, not one that changed ha
 
   /** The push is a non-turn step of the flow — the incident's window. */
   function duringTheFlow(git: GitManager, inject: () => void): void {
-    vi.spyOn(git, "forcePush").mockImplementation(async () => {
+    vi.spyOn(git, "forcePushWithLease").mockImplementation(async () => {
       inject();
       return "pushed";
     });
@@ -4835,9 +4919,9 @@ describe("docs/343-agent-merge-cancel-notice: a pending merge request follows Sh
     execSync("git add -A && git commit -m 'Their push' && git push", { cwd: other, stdio: "pipe" });
     const theirs = head(other);
 
-    const result = await runFlow(flowDeps(workDir, git, []), "main");
+    await expect(runFlow(flowDeps(workDir, git, []), "main")).rejects.toThrow("does not have");
 
-    expect(result).toMatchObject({ forcePushed: false });
+    expect(head(workDir)).toBe(before);
     expect(head(bareDir, "feature")).toBe(theirs);
     expect(claims.get("s1")).toMatchObject({ expectedSha: before });
   });
