@@ -84,7 +84,7 @@ function pipRequirementInputs(args: string[]): string[] | null {
 }
 
 /**
- * With `workspaceDir`, a pnpm repo's custom list, which replaces the defaults, always gains
+ * With `workspaceDir`, a pnpm repo's non-empty custom list, which replaces the defaults, gains
  * `pnpm-workspace.yaml`: it holds the build approvals (docs/276-shared-package-cache-integrity section 5).
  */
 export function resolveDepsHashInputs(

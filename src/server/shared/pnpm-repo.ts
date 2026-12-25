@@ -82,7 +82,8 @@ export interface DeclaredPnpm {
 
 /**
  * Corepack also selects from `devEngines.packageManager` when there is no top-level
- * `packageManager`. Only an exact version there selects anything; corepack refuses a range.
+ * `packageManager`. This reads only a version that starts with a number; corepack 0.36 also
+ * accepts a range such as `^10.0.0`, which this misses.
  */
 export function declaredPnpmFromManifest(manifest: unknown): DeclaredPnpm | null {
   const pkg = asRecord(manifest);
