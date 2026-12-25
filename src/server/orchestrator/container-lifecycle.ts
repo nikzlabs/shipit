@@ -674,8 +674,8 @@ export async function createContainer(
   if (config.pnpmStoreDir && !ensurePnpmStoreDir(config.pnpmStoreDir)) {
     console.warn(
       `[containers] could not hand pnpm store ${config.pnpmStoreDir} to the session-worker uid; ` +
-        `skipping the shared-store mount for ${config.sessionId} — pnpm will use its own ` +
-        `per-session store (slower, still correct)`,
+        `${config.sessionId} starts without the mount of its private pnpm store, so pnpm will ` +
+        `choose the store location itself`,
     );
     config = { ...config, pnpmStoreDir: undefined };
   }

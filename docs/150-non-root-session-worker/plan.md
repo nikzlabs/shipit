@@ -1109,5 +1109,5 @@ belongs to the old configuration, which was uncontained on every surface for its
 whole life, and forcing recreation at rediscovery would kill a live session's
 container to repair a config the operator has already fixed. Archiving or
 resetting those sessions retires them; a fresh container gets the corrected uid,
-and the handoff sentinel is UID-stamped (`entrypoint.sh:75`) so it re-chowns
+and the handoff marker carries the uid (`.shipit-uid-*`, `entrypoint.sh`) so it re-chowns
 once on creation.
