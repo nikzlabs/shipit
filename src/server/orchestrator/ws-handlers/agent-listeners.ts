@@ -58,7 +58,7 @@ import { recordAgentGoal } from "../services/agent-goal.js";
 export { buildTurnMessages, persistTurnInProgress } from "../chat-card-persistence.js";
 
 export { extractToolResults, stampToolDurations, stampToolUseStartTimes } from "./agent-event-normalizer.js";
-export { recordSteeredMessage, requeueUndeliveredSteers } from "./agent-message-builder.js";
+export { recordSteeredMessage, requeueUndeliveredSteers, saveAttemptOutput } from "./agent-message-builder.js";
 export { normalizeAgentUsageLimitError } from "./agent-rate-limits.js";
 
 export interface AgentListenerDeps {
@@ -613,7 +613,9 @@ export function wireAgentListeners(
 
     const isInternalStreamCompletion =
       event.type === "agent_assistant" && event.isStreamCompletion;
-    if (!isInternalStreamCompletion) {
+    // The page ends its spinner on a result, and recovery has not ended the turn.
+    const endsNoTurn = event.type === "agent_result" && opts.isRecoveringAuth?.() === true;
+    if (!isInternalStreamCompletion && !endsNoTurn) {
       // Keep full bodies for persistence; only results persist synchronously in this tick.
       const wireEvent = projectAgentEventForWire(ownerSessionId, event, (id) => toolTracker.getToolName(id));
       emitToViewers({ type: "agent_event", sessionId: ownerSessionId, event: wireEvent });
@@ -953,6 +955,9 @@ export function wireAgentListeners(
         });
       }
 
+      // Recovery decides how the turn ends; its output is saved with it.
+      if (opts.isRecoveringAuth?.()) return;
+
       // Remove undelivered steers before finalization; queued turns will persist them.
       if (runner) requeueUndeliveredSteers(runner, emitToViewers);
 
@@ -1059,7 +1064,6 @@ export function wireAgentListeners(
     // As for `done`: ending the turn here would start the queued turn, which recovery would then stop.
     if (opts.isRecoveringAuth?.()) {
       console.warn(`[agent] process error during auth recovery for ${opts.capturedSessionId}: ${err.message}`);
-      if (runner) requeueUndeliveredSteers(runner, emitToViewers);
       return;
     }
     if (opts.willRetryOnQuotaError?.(err) === true) return;

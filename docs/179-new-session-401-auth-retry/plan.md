@@ -519,8 +519,18 @@ When the heal fails, `settleTurnWithoutRedispatch` surfaces the notice **before*
 drain: the drain can start a queued turn, and a notice that follows that turn's prompt
 stands in the wrong place and ends the spinner of a turn that runs. The "stopped" signals
 stay after the drain, and are skipped when a turn runs by then. While recovery owns the
-turn, a process `error` from the killed agent is only logged, as its `done` is ignored: the
-error path would drain the queue, and recovery would then end the turn that started.
+turn, a process `error` or an `agent_result` from the killed agent does not end it, as its
+`done` does not: either would drain the queue, and recovery would then end the turn that
+started.
+
+A force-kill during the heal works as Stop does during a setup: it is recorded, and the turn
+keeps its claim on the runner until recovery ends it. No other turn can start in between, and
+the killed prompt is not submitted again. The worker answers "No agent running" to such a kill,
+because the failed sign-in already killed the process.
+
+Wherever an attempt's output is saved, a message its agent never read goes back to the queue
+(`saveAttemptOutput`), with the permission mode it was sent with. A turn adopted after an orchestrator restart is not re-dispatched
+either, because its prompt is not known.
 
 ## Key files
 

@@ -149,6 +149,7 @@ export function trySteerDispatch(
   const clientRequestId = recordSteeredMessage(runner, opts.text, {
     assembledPrompt: agentText,
     ...(opts.bestEffortSteer ? { bestEffort: true } : {}),
+    ...(opts.permissionMode !== undefined ? { permissionMode: opts.permissionMode } : {}),
     ...(opts.agentInterface ? { agentInterface: opts.agentInterface } : {}),
     ...(opts.messageOrigin ? { messageOrigin: opts.messageOrigin } : {}),
     ...(opts.automatic ? { automatic: true } : {}),
@@ -297,6 +298,7 @@ function recordDelivered(
     uploadPaths: prepared.uploadPaths,
     assembledPrompt: prepared.prompt,
     clientRequestId: queueEntryId(entry),
+    ...(entry.permissionMode !== undefined ? { permissionMode: entry.permissionMode } : {}),
     ...(entry.sendOrder !== undefined ? { sendOrder: entry.sendOrder } : {}),
     ...(entry.steeredDispatch ? { steeredDispatch: true } : {}),
   });

@@ -11,11 +11,13 @@ import {
   scheduleInterruptCommit,
   type PostInterruptCommitDeps,
 } from "./post-interrupt-commit.js";
-import { currentTurnPhase, noteUserStop } from "../turn-stop-request.js";
+import { currentTurnPhase, noteUserStop, requestStopDuringSetup, turnInSetup } from "../turn-stop-request.js";
 import { returnQueueOnStop } from "../queue-return.js";
 import { stopCompactionContinuation } from "./agent-compaction-stop.js";
 import { takeSessionHold } from "../session-hold.js";
 
+/** The worker's 404 answer to `/agent/kill` (agent-controller.ts). */
+const NO_AGENT_RUNNING = "No agent running";
 const RECOVERY_WORKER_TIMEOUT_MS = 3000;
 const RESTART_READY_TIMEOUT_MS = 8000;
 const RESTART_FLUSH_TIMEOUT_MS = 10000;
@@ -73,20 +75,29 @@ export async function killAgent(
   if (opts.stoppedByUser) returnQueueOnStop(runner);
   const killedEpoch = runner.turnEpoch;
   const killedPhase = currentTurnPhase(runner);
+  const victim = runner.getAgent();
+  // As for Stop: a turn that sets up, or whose sign-in is under repair, ends itself. Its claim
+  // stays until then, so that no other turn starts beside it. Its epoch can move meanwhile.
+  const turnEndsItself = (): boolean =>
+    opts.stoppedByUser === true && runner.running && currentTurnPhase(runner) === killedPhase && turnInSetup(runner);
 
   if (runner.killAgentOnWorker) {
     try {
       await runner.killAgentOnWorker({ timeoutMs: RECOVERY_WORKER_TIMEOUT_MS });
     } catch (err) {
-      throw new ServiceError(
-        502,
-        `Worker unreachable — try Restart agent container. (${(err as Error).message})`,
-      );
+      const nothingToKill = (err as Error).message === NO_AGENT_RUNNING;
+      if (!nothingToKill || !turnEndsItself()) {
+        throw new ServiceError(
+          502,
+          `Worker unreachable — try Restart agent container. (${(err as Error).message})`,
+        );
+      }
+      // A resident whose exit was missed: the turn must not wait for it.
+      if (runner.getAgent() === victim) runner.setAgent(null);
     }
   } else {
-    const agent = runner.getAgent();
-    if (!agent) return { killed: false, noop: true };
-    agent.kill();
+    if (!victim && !turnEndsItself()) return { killed: false, noop: true };
+    victim?.kill();
     runner.setAgent(null);
   }
 
@@ -95,6 +106,10 @@ export async function killAgent(
   // Worker acknowledgement does not guarantee a later agent_done event. A turn that started
   // while the kill was awaited — a drained message, a requested compaction, even one still in
   // setup — is not the one killed.
+  if (turnEndsItself()) {
+    requestStopDuringSetup(runner);
+    return { killed: true, noop: false };
+  }
   if (runner.turnEpoch === killedEpoch && currentTurnPhase(runner) === killedPhase) runner.running = false;
 
   if (deps.postInterruptCommitDeps) {

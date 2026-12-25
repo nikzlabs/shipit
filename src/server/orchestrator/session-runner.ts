@@ -127,6 +127,8 @@ export interface SteeredMessage {
   delivered?: boolean;
   /** Without an ack, this steer is removed and NOT re-queued (`bestEffortSteer`). */
   bestEffort?: boolean;
+  /** The mode it was sent with, which a re-queued steer keeps. */
+  permissionMode?: PermissionMode;
   /** planning#691 — the bubble's id, which a re-queued steer keeps. */
   clientRequestId?: string;
   /** planning#691 — see `requeueInSendOrder`. */

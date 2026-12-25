@@ -4,6 +4,7 @@ import { SessionRunner } from "../session-runner.js";
 import type { SystemTurnDeps } from "../session-runner.js";
 import type { AgentId } from "../../shared/types.js";
 import { ProviderRouteUnavailableError } from "../provider-route-preflight.js";
+import { recordSteeredMessage } from "../ws-handlers/agent-message-builder.js";
 import { testDispatch } from "./dispatch-test-helpers.js";
 import { allRefusedMessage } from "../turn-executor.js";
 import { buildAccountFailoverNote, buildParkedFailoverNotice } from "../account-failover-note.js";
@@ -171,6 +172,23 @@ describe("same-turn quota failover (docs/150-multiple-provider-subscriptions req
     agents[1]!.emit("done", 0);
     await waitFor(() => !runner.running, "turn finished");
 
+    runner.dispose({ force: true });
+  });
+
+  it("queues a message the refused agent never read, when the refusal is a process error", async () => {
+    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
+    const agents: FakeAgent[] = [];
+    const { deps } = makeDeps(agents);
+    runner.setSystemTurnDeps(deps);
+    runner.dispatch(testDispatch({ text: "do work" }));
+    await waitFor(() => agents[0]?.run.mock.calls.length === 1, "first agent run");
+    recordSteeredMessage(runner, "unread", { assembledPrompt: "unread" });
+
+    agents[0]!.emit("error", new Error(QUOTA_ERROR));
+    await waitFor(() => agents[1]?.run.mock.calls.length === 1, "retry agent run");
+
+    expect(runPrompts(agents)[1]).toContain("do work");
+    expect(runner.messageQueue.map((m) => m.text)).toEqual(["unread"]);
     runner.dispose({ force: true });
   });
 
