@@ -103,6 +103,20 @@ describe("handleAgentEvent — card carrier message is never a merge target (pla
     expect(messages).toHaveLength(1);
     expect(messages[0].text).toBe("Hello world");
   });
+
+  it("keeps a sub-agent's activity when a later call merges into its row", () => {
+    const task = { type: "tool_use" as const, id: "task-1", name: "Task", input: {} };
+    const nested = [{ kind: "assistant" as const, parentToolUseId: "task-1", text: "", toolUse: [] }];
+    const row: ChatMessage = { role: "assistant", text: "", streaming: true, toolUse: [task], subagentEvents: nested };
+
+    useSessionStore.setState({ messages: [row] });
+    handleAgentEvent(ctx, assistantEvent("", [{ id: "task-2", name: "Task", input: {} }]));
+    expect(useSessionStore.getState().messages).toMatchObject([{ toolUse: [{ id: "task-1" }, { id: "task-2" }], subagentEvents: nested }]);
+
+    useSessionStore.setState({ messages: [{ ...row, toolResults: [{ toolUseId: "task-1", content: "report" }] }] });
+    handleAgentEvent(ctx, assistantEvent("", [{ id: "plan", name: "ExitPlanMode", input: {} }]));
+    expect(useSessionStore.getState().messages).toMatchObject([{ toolUse: [{ id: "task-1" }, { id: "plan" }], subagentEvents: nested }]);
+  });
 });
 
 describe("the 1 MB client cap is fetchable, not a dead end (docs/244)", () => {

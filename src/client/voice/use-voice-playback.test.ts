@@ -45,7 +45,7 @@ describe("useVoicePlayback", () => {
       durationMs: 0,
       errorMessage: null,
     });
-    useSettingsStore.setState({ ttsVoice: "alloy", ttsSpeed: 1 });
+    useSettingsStore.setState({ ttsProvider: "openai", ttsVoice: "alloy", ttsSpeed: 1 });
 
     playSpy = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
     pauseSpy = vi.fn<() => void>();
@@ -117,8 +117,108 @@ describe("useVoicePlayback", () => {
 
     expect(result.current.state).toBe("error");
     expect(result.current.errorMessage).toMatch(/couldn't play/i);
-    expect(result.current.playingTurnId).toBeNull();
+    expect(result.current.playingTurnId).toBe("t-error");
     expect(playSpy).not.toHaveBeenCalled();
+  });
+
+  it("keeps the turn when the request or the audio element fails, so the turn can offer Retry", async () => {
+    const { result } = renderHook(() => useVoicePlayback());
+
+    fetchMock.mockRejectedValueOnce(new Error("offline"));
+    await act(async () => { await result.current.play("t-net", "hello"); });
+    expect(result.current).toMatchObject({ state: "error", playingTurnId: "t-net" });
+
+    playSpy.mockRejectedValueOnce(new Error("cannot decode"));
+    await act(async () => { await result.current.play("t-el", "hello"); });
+    expect(result.current).toMatchObject({ state: "error", playingTurnId: "t-el" });
+
+    await act(async () => { await result.current.play("t-el", "hello"); });
+    expect(result.current).toMatchObject({ state: "playing", playingTurnId: "t-el", errorMessage: null });
+  });
+
+  it("returns a blocked autoplay to tap-to-play, and reports a block after a press", async () => {
+    const { result } = renderHook(() => useVoicePlayback());
+    playSpy.mockRejectedValue(new DOMException("blocked", "NotAllowedError"));
+
+    await act(async () => { await result.current.play("note", "hello", { autoplay: true }); });
+    expect(result.current).toMatchObject({ state: "idle", playingTurnId: null });
+
+    await act(async () => { await result.current.play("note", "hello"); });
+    expect(result.current).toMatchObject({ state: "error", playingTurnId: "note" });
+  });
+
+  const lateFailures: [string, (settle: { resolve: (r: Response) => void; reject: (e: Error) => void }) => void][] = [
+    ["a 500", (s) => { s.resolve(emptyResponse(500)); }],
+    ["a 204", (s) => { s.resolve(emptyResponse(204)); }],
+    ["a network failure", (s) => { s.reject(new Error("offline")); }],
+  ];
+
+  it.each(lateFailures)("ignores %s of a superseded turn, whether the newer one plays or still loads", async (_name, settle) => {
+    const { result } = renderHook(() => useVoicePlayback());
+    const pending: { resolve: (r: Response) => void; reject: (e: Error) => void }[] = [];
+    fetchMock.mockImplementation(() => new Promise<Response>((resolve, reject) => { pending.push({ resolve, reject }); }));
+
+    act(() => { void result.current.play("A1", `alpha ${_name}`); });
+    act(() => { void result.current.play("B1", `beta ${_name}`); });
+    act(() => { settle(pending[0]); });
+    await flushMicrotasks();
+    expect(result.current).toMatchObject({ state: "loading", playingTurnId: "B1" });
+    act(() => { pending[1].resolve(audioBlobResponse()); });
+    await flushMicrotasks();
+    expect(result.current).toMatchObject({ state: "playing", playingTurnId: "B1" });
+
+    act(() => { void result.current.play("A2", `gamma ${_name}`); });
+    act(() => { void result.current.play("B1", `beta ${_name}`); });
+    await flushMicrotasks();
+    act(() => { settle(pending[2]); });
+    await flushMicrotasks();
+    expect(result.current).toMatchObject({ state: "playing", playingTurnId: "B1" });
+  });
+
+  it("does not stop the newer audio when the superseded element's play() rejects", async () => {
+    const { result } = renderHook(() => useVoicePlayback());
+    let rejectA: (e: Error) => void = () => {};
+    playSpy.mockImplementationOnce(() => new Promise<void>((_resolve, reject) => { rejectA = reject; }));
+
+    act(() => { void result.current.play("el-A", "alpha"); });
+    await flushMicrotasks();
+    await act(async () => { await result.current.play("el-B", "beta"); });
+    const pauses = pauseSpy.mock.calls.length;
+
+    act(() => { rejectA(new DOMException("interrupted by pause()", "AbortError")); });
+    await flushMicrotasks();
+
+    expect(result.current).toMatchObject({ state: "playing", playingTurnId: "el-B" });
+    expect(pauseSpy).toHaveBeenCalledTimes(pauses);
+  });
+
+  it("plays a turn once when it is requested again before it loaded", async () => {
+    const { result } = renderHook(() => useVoicePlayback());
+    const pending: ((r: Response) => void)[] = [];
+    fetchMock.mockImplementation(() => new Promise<Response>((resolve) => { pending.push(resolve); }));
+
+    act(() => { void result.current.play("twice", "hello"); });
+    act(() => { void result.current.play("twice", "hello"); });
+    act(() => { for (const resolve of pending) resolve(audioBlobResponse()); });
+    await flushMicrotasks();
+
+    expect(playSpy).toHaveBeenCalledTimes(1);
+    expect(result.current).toMatchObject({ state: "playing", playingTurnId: "twice" });
+  });
+
+  it("does not replay old audio when the text under the same turn id changed", async () => {
+    const { result } = renderHook(() => useVoicePlayback());
+    await act(async () => { await result.current.play("same-id", "before the rewind"); });
+    await act(async () => { await result.current.play("same-id", "after the rewind"); });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks for speed 1 when the stored speed is one the provider refuses", async () => {
+    useSettingsStore.setState({ ttsProvider: "elevenlabs", ttsSpeed: 1.5 });
+    const { result } = renderHook(() => useVoicePlayback());
+    await act(async () => { await result.current.play("t-speed", "hello"); });
+    const request = fetchMock.mock.calls[0][1] as RequestInit;
+    expect(JSON.parse(request.body as string)).toMatchObject({ provider: "elevenlabs", speed: 1 });
   });
 
   it("supersedes an in-flight play of turn A when turn B is requested", async () => {

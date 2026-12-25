@@ -7,7 +7,7 @@ import { CaretDownIcon, CaretUpIcon } from "@phosphor-icons/react";
 import { Button } from "../ui/button.js";
 import { ICON_SIZE } from "../../design-tokens.js";
 import type { SearchMatch } from "../../hooks/useSearch.js";
-import { buildVisualElements, type VisualElement } from "../visual-elements.js";
+import { buildVisualElements, hasCardContent, type VisualElement } from "../visual-elements.js";
 import { RewindPoint, type RewindGapAction } from "../RewindPoint.js";
 import type { IssueRuleProposalAction } from "../IssueRuleProposalCard.js";
 import type { ScheduleProposalAction } from "../ScheduleProposalCard.js";
@@ -213,27 +213,29 @@ export function MessageList({
     const map = new Map<number, string>();
     if (!voicePlaybackEnabled) return map;
     let runStart = -1;                                                       
-    const flush = (lastAssistantIdx: number) => {
-      if (lastAssistantIdx < 0 || runStart < 0) return;
-      const last = messages[lastAssistantIdx];
-      if (last.streaming) return;                                          
-      const prose = extractTurnProse(messages.slice(runStart, lastAssistantIdx + 1));
-      if (prose && hasSpeakableProse(prose)) map.set(lastAssistantIdx, prose);
+    // The last row that draws a text bubble: a card or a tool-only row has no place for the button.
+    let lastBubble = -1;
+    let streaming = false;
+    const flush = (end: number) => {
+      if (lastBubble < 0 || streaming) return;
+      const prose = extractTurnProse(messages.slice(runStart, end));
+      if (prose && hasSpeakableProse(prose)) map.set(lastBubble, prose);
     };
-    let lastAssistantIdx = -1;
     for (let i = 0; i < messages.length; i++) {
       const m = messages[i];
       const isProseAssistant = m.role === "assistant" && !m.isError && !m.notice;
       if (isProseAssistant) {
         if (runStart < 0) runStart = i;
-        lastAssistantIdx = i;
+        if (m.streaming) streaming = true;
+        if (m.text.trim() && !m.rolledBack && !hasCardContent(m)) lastBubble = i;
       } else if (m.role === "user") {
-        flush(lastAssistantIdx);
+        flush(i);
         runStart = -1;
-        lastAssistantIdx = -1;
+        lastBubble = -1;
+        streaming = false;
       }
     }
-    flush(lastAssistantIdx);
+    flush(messages.length);
     return map;
   }, [messages, voicePlaybackEnabled]);
 

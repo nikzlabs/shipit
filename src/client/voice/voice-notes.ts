@@ -77,7 +77,7 @@ export function autoplayVoiceNote(
   maybeChime(nowMs);
   lastNoteAt = nowMs;
 
-  void usePlaybackStore.getState().play(note.id, note.headline);
+  void usePlaybackStore.getState().play(note.id, note.headline, { autoplay: true });
   return true;
 }
 
