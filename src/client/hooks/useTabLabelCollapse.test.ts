@@ -40,8 +40,7 @@ describe("useTabLabelCollapse", () => {
     expect(bar.dataset.collapsed).toBe("false");
   });
 
-  // long after the hook's parent mounted. A callback ref must measure on every
-  // attach — a stale effect keyed on a stable signature would never re-run.
+  // On mobile the bar attaches long after the hook mounts.
   it("measures on every (re)attach, not just the first mount", () => {
     const { result } = renderHook(() => useTabLabelCollapse("sig"));
     const bar = makeBar(500, 300);

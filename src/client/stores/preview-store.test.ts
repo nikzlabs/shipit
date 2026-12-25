@@ -105,8 +105,6 @@ describe("preview-store device viewport", () => {
 
     it("restores from memory even when an accidental defaults snapshot exists (cold load)", () => {
       usePreviewStore.getState().setDevicePreset(findPresetById("pixel-9"));
-
-      // session exists by the time restoreSession runs. The memory must win.
       usePreviewStore.setState({ devicePreset: null, isLandscape: false, customSize: null });
       usePreviewStore.getState().snapshotSession("session-a");
       usePreviewStore.getState().restoreSession("session-a");

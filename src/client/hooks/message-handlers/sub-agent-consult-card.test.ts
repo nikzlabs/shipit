@@ -7,19 +7,8 @@ import { deriveSubagentRuns } from "../../utils/subagent-runs.js";
 import type { HandlerContext } from "./types.js";
 import type { WsAgentEvent, WsSubAgentConsultCard, WsSubAgentSpawn } from "../../../server/shared/types.js";
 
-/**
- * docs/144 + docs/220 — the "Consulted Codex" card must never flash-then-vanish.
- *
- * It is a mid-turn, side-channel transcript card emitted from the HTTP
- * `runSubAgent` path while the parent agent is BLOCKED on the `shipit agent run`
- * Bash call. That makes it the same hazard class as the permission card fixed in
- * 2e585cb0 (turn-event replay overlap), but with an extra wrinkle no other card
- * has: it is immediately followed by the Bash *tool_result* for the very command
- * that produced it, which the `agent_tool_result` handler merges into the card's
- * carrier message. 2e585cb0 only added permission-card coverage, so this locks in
- * the consult card across all three surfaces it must survive: live, a mid-turn
- * reconnect (streaming card + replayed pre-card event), and a full reload.
- */
+// The card arrives while the parent is blocked on `shipit agent run`, so that command's
+// `tool_result` follows it directly.
 
 const ctx: HandlerContext = { terminalRef: { current: null }, queuedMessageStash: new Map() };
 
@@ -76,8 +65,7 @@ describe("consult card survival (docs/144, docs/220)", () => {
     handleSubAgentConsultCard(ctx, consultCardEvent);
     expect(cardVisible()).toBe(true);
 
-    // terminal transcript entry and must come through untouched. (It used to
-
+    // The card is a finished entry: the tool result must not merge into it.
     handleAgentEvent(ctx, toolResultEvent("bash-1", "Favorite: Strong and specific."));
     expect(cardVisible()).toBe(true);
     const messages = useSessionStore.getState().messages;

@@ -211,9 +211,6 @@ describe("parseShipitLink — the render form (req 1)", () => {
 });
 
 describe("parseShipitLink — shipit-render written after the fragment", () => {
-
-  // scrolled to a heading that cannot exist and a Preview pointer handed the
-
   it("reads the form from the fragment's own query, on both schemes", () => {
     expect(ok(parseShipitLink("shipit-preview://web/reqs#req-7?shipit-render=button")).render)
       .toBe("button");

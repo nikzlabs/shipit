@@ -1,11 +1,4 @@
-/**
- * #2325 — a service message names its session, and the browser holds only one
- * session's services. A late message from a closing socket must not put another
- * session's names and PORTS into the active session: those ports are routing
- * keys, so a foreign row selected in the preview pane asks this session's
- * manager for a number that belongs somewhere else.
- */
-
+// #2325: see session-scope.ts.
 import { describe, it, expect, beforeEach, vi, afterEach } from "vitest";
 import { useSessionStore } from "../../stores/session-store.js";
 import { usePreviewStore } from "../../stores/preview-store.js";
@@ -91,9 +84,6 @@ describe("service messages are scoped to their session", () => {
   });
 
   it("does not clear the next session's startup overlay from a delayed callback", () => {
-
-    // enough to switch sessions, and the dispatch-time guard cannot see a
-
     vi.useFakeTimers();
     usePreviewStore.setState({
       startupSteps: [{ stepId: "dev_server", status: "running", logLines: [] }],

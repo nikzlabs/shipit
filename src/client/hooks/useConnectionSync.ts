@@ -17,18 +17,9 @@ export function useConnectionSync(params: {
   const historyLoaded = useSessionStore((s) => s.historyLoaded);
 
   /**
-   * A history load is on the wire right now. This is re-entrancy protection
-   * only — "does the transcript have its baseline" is answered by the store's
-   * `historyLoaded`, never by a hook-local latch.
-   *
-   * It used to be that latch ("a load has been issued for this connection"),
-   * cleared only on a `closed`/`connecting` status transition. That made the
-   * store flag and the hook disagree about the same fact: any path that
-   * lowered the flag without changing the socket — `resumeSessionInternal`
-   * resuming the session already on screen, which "All Sessions" does because
-   * it renders every row as non-current — found the latch still raised, so no
-   * load was ever issued and `useMessageHandler` queued the transcript
-   * forever.
+   * Re-entrancy guard only. Whether the transcript has its baseline is the store's
+   * `historyLoaded`; a second latch here would miss paths that lower it without moving the
+   * socket.
    */
   const historyLoadInFlightRef = useRef(false);
   /**
@@ -79,7 +70,7 @@ export function useConnectionSync(params: {
     });
   }, []);
 
-  // eslint-disable-next-line no-restricted-syntax -- existing usage; see above
+  // eslint-disable-next-line no-restricted-syntax -- existing usage
   useEffect(() => {
     if (status === "open" && !historyLoaded && !historyLoadInFlightRef.current && useSessionStore.getState().sessionId) {
       historyLoadInFlightRef.current = true;
@@ -104,9 +95,7 @@ export function useConnectionSync(params: {
 
           if (hydrateGenerationRef.current === attempt) {
             historyLoadInFlightRef.current = false;
-
-            // raised. Clearing a ref renders nothing, so the effect would never
-
+            // A ref change renders nothing, so bump state to re-run the effect.
             if (loaded && !useSessionStore.getState().historyLoaded) {
               setHydrateAttempt((n) => n + 1);
             }
@@ -125,7 +114,7 @@ export function useConnectionSync(params: {
         }
       })();
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- `onSessionConnect` is re-created each render (see above)
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `onSessionConnect` is re-created each render
   }, [status, historyLoaded, hydrateAttempt, send]);
 
   // eslint-disable-next-line no-restricted-syntax -- existing usage; status-transition-keyed
@@ -140,25 +129,18 @@ export function useConnectionSync(params: {
     }
   }, [status, send]);
 
-  // cannot survive the gap. Keyed on `status` alone so it fires once per
-
-  // eslint-disable-next-line no-restricted-syntax -- existing usage; status-transition-keyed, see above
+  // Keyed on `status` alone, so that it fires once per transition.
+  // eslint-disable-next-line no-restricted-syntax -- existing usage; status-transition-keyed
   useEffect(() => {
     if (status === "closed" || status === "connecting") {
-
-      // next open must be free to issue its own rather than wait on a request
-
+      // Release the old load's guard, so the next open can load if it must. The old answer may
+      // still install first.
       hydrateGenerationRef.current += 1;
       historyLoadInFlightRef.current = false;
 
       useSessionStore.getState().setHistoryLoaded(false);
-
-      // It's emit-only (never persisted), driven live by `compaction_status`.
-
-      // `running:false` we missed because the container died mid-reconnect —
-
+      // Live-only state: its end event may have been missed while disconnected.
       useSessionStore.getState().setCompacting(false);
-
       useSessionStore.setState({ subAgentSpawns: {} });
     }
   }, [status]);

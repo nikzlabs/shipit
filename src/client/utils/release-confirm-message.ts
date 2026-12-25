@@ -1,30 +1,7 @@
 /**
- * release-confirm-message — the pure builder for the chat message ShipIt injects
- * when the user clicks "Confirm & publish" on a `ReleaseLifecycleCard` (docs/171,
- * docs/214).
- *
- * This message is **card-injected**, not hand-typed. So — mirroring
- * `action-checklist-message.ts` — it leads with an explicit provenance marker
- * (`[Release card → Confirm & publish]`) and frames the body as *intent* ("the
- * user approved publishing this version") rather than a literal command. The
- * agent must treat it as a directive to release THIS version while applying its
- * own judgment about the current repo state, not as a verbatim string to obey.
- *
- * Why the framing matters: the wording is mechanism-aware, and a `release-branch`
- * repo (ShipIt's own — `shipit.yaml` `release.mechanism: release-branch`) is
- * released by merging a version-bump PR into the maintenance branch, with CI
- * deriving the tag on merge. In *steady state* the agent must not push a tag (a
- * hand-pushed tag collides with CI). But during a **cold start** the documented
- * remedy is a one-time tag-path bootstrap — which the card already flags via its
- * auto-publish/cold-start warning. An absolute "never push a tag" string would
- * directly contradict that remedy, so we phrase the safety intent as "let CI tag
- * on merge — but re-check the card's warning first" instead of an absolute. Every
- * other mechanism (`tag-triggered`, the platform default — plus `brokered`/
- * unknown, which fall through to the same wording) is released by the agent
- * pushing the tag itself.
- *
- * Kept as a pure function (no React, no store) so the per-mechanism branching is
- * trivially unit-tested, mirroring `action-checklist-message.ts`.
+ * The chat message that "Confirm & publish" sends (docs/171, docs/214). For release-branch
+ * repositories CI tags on merge, but do not forbid tagging outright: a release branch without
+ * that workflow can need one tag pushed by hand.
  */
 
 import type { ReleaseMechanism } from "../../server/shared/types.js";

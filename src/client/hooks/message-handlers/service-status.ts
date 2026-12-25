@@ -22,9 +22,7 @@ export const handleServiceStatus: Handler<WsServiceStatus> = (_ctx, data) => {
       preview.setStartupStep({ stepId: "dev_server", status: "running" });
     } else if (data.status === "running" && devStep.status !== "complete") {
       preview.setStartupStep({ stepId: "dev_server", status: "complete" });
-
-      // server (review finding). The dispatch-time guard cannot cover a delayed
-
+      // Re-check when it fires: 800 ms is long enough to switch sessions.
       setTimeout(() => {
         if (isForeignSession(data.sessionId)) return;
         usePreviewStore.getState().clearStartupSteps();

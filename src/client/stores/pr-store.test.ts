@@ -77,9 +77,6 @@ describe("pr-store", () => {
       expect(usePrStore.getState().cardBySession.s1?.phase).toBe("merged");
     });
 
-    // docs/202 — a re-armed card carries `previousMergedPr` and MUST override
-
-    // independently — re-arm broadcasts no destructive removal to race it).
     it("lets a re-armed card carrying previousMergedPr replace a merged card", () => {
       usePrStore.getState().updateCard("s1", makeCard("merged"));
       usePrStore.getState().updateCard(
@@ -103,8 +100,6 @@ describe("pr-store", () => {
       );
       expect(usePrStore.getState().cardBySession.s1?.phase).toBe("creating");
     });
-
-    // it would race this card across transports). Without mirroring that clear,
 
     it("retires the stale poller status when a re-armed card lands", () => {
       usePrStore.setState({ statusBySession: { s1: makePrStatus({ prState: "merged" }) } });
@@ -150,7 +145,6 @@ describe("pr-store", () => {
     });
   });
 
-  // notableFiles-only patch that must NOT disturb the poller-owned card fields.
   describe("setNotableFiles", () => {
     it("patches the strip slice without touching the card's phase/pr/checks", () => {
       usePrStore.getState().updateCard(
@@ -185,9 +179,6 @@ describe("pr-store", () => {
     });
 
     it("stores the strip even before a card exists (race-proof viewer re-seed)", () => {
-
-      // arrive on independent sockets with no ordering guarantee — the patch must
-
       usePrStore.getState().setNotableFiles("s1", [
         { path: "docs/a/plan.md", label: "A", kind: "doc", status: "M" },
       ]);
@@ -617,8 +608,6 @@ describe("pr-store", () => {
     });
   });
 
-  // these hold the rule even when that observation never lands — the case that
-
   describe("selectActiveAutoMerge", () => {
     const armed = { enabled: true, mergeMethod: "squash" as const };
 
@@ -682,15 +671,11 @@ describe("pr-store", () => {
 
     it("keeps a fresh pre-arm made from a merged card", () => {
       usePrStore.getState().applyPrStatusUpdates([makePrStatus({ prState: "merged" })]);
-
-      // dead PR's arming and must survive.
       usePrStore.setState({ autoMergeBySession: { s1: armed } });
 
       expect(selectActiveAutoMerge(usePrStore.getState(), "s1")).toEqual(armed);
     });
   });
-
-  // response that lands after the terminal update must not write the arming
 
   describe("toggleAutoMerge write-back races", () => {
     it("drops the arming when the PR went terminal during the round-trip", async () => {

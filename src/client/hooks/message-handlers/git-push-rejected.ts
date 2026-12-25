@@ -5,9 +5,7 @@ import type { Handler } from "./types.js";
 export const handleGitPushRejected: Handler<WsGitPushRejected> = (_ctx, _data) => {
   const git = useGitStore.getState();
 
-  // A rejection can race with the rebase flow's progress events. The rebase
-  // banner already owns the surface while that flow is active, so do not arm a
-
+  // The rebase banner owns the surface while a rebase is active.
   if (git.rebaseStatus !== "idle") return;
 
   git.setPushRejected(true);

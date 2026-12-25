@@ -113,8 +113,6 @@ export function hasTrackedSiblingIn(index: DocIndex, path: string): boolean {
   const dir = dirOf(path);
   if (dir === "") return false;
   const inDir = index.trackedCountByDir.get(dir) ?? 0;
-
-  // path the index has never seen contributes nothing to the count.
   return inDir - (index.trackedPaths.has(path) ? 1 : 0) > 0;
 }
 

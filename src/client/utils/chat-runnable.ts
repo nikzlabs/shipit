@@ -1,35 +1,13 @@
 /**
- * "Can this install run a turn?" — one answer for every surface that cares.
- *
- * docs/257 (reqs 3, 8, 10). Two surfaces read this fact and they must never
- * disagree: the composer, which is disabled as a whole and says why while the
- * install cannot run anything (req 3), and the empty-session starter prompts,
- * which are hidden in that state because a chip *seeds* the composer rather
- * than sending — so a chip over a dead input would leave the user holding an
- * unsendable message with the explanation gone (req 10). Both read the same
- * expression from here rather than two expressions that happen to agree today.
- *
- * The fact itself is computed on the server (`services/settings.ts`
- * → `computeCanRunTurns`) and arrives on `GET /api/bootstrap` and every
- * `agent_list` SSE. Nothing in this module re-derives it from `agentList`.
+ * docs/257-onboarding-non-blocking: whether this install can run a turn. The server computes it
+ * (`computeCanRunTurns`); do not derive it again from `agentList`. Starter prompts must read it
+ * too, because a chip fills an input that could not send.
  */
 
 import { useSettingsStore } from "../stores/settings-store.js";
 import { useUiStore } from "../stores/ui-store.js";
 
-/**
- * The placeholder a composer shows when the install has no runnable provider
- * (req 3). Three properties, all load-bearing:
- *
- * - **It names no location.** The same string serves while the onboarding panel
- *   is on screen (phase 2, where the ask sits directly above the input) and
- *   long after onboarding, when the answer is Settings. "In Settings" is wrong
- *   in the first case; "above" is wrong in the second.
- * - **Its verb and noun match the control to find** — docs/252's Settings
- *   surface is "Model providers" and its action is "Add a model provider".
- * - **It says what is blocked, not what is broken.** The composer is the only
- *   disabled thing; everything else works, so this is an instruction.
- */
+// Names no location: it shows both beside the onboarding panel and long after it.
 export const NO_RUNNABLE_SERVICE_REASON = "Add a model provider to start chatting";
 
 export function chatDisabledReason(state: {
@@ -70,21 +48,10 @@ export function starterPromptsAllowed(state: {
 }
 
 /**
- * docs/257 req 9 — whether the harness-onboarding panel takes the chat pane.
- *
- * **Three clauses, and the middle one is the only one about onboarding itself.**
- *
- * - `bootstrapLoaded`, because the store's pre-bootstrap default is "never
- *   completed" — without it a set-up install paints one frame of setup panel
- *   over its own conversation.
- * - `harnessOnboardingCompletedAt == null` — the historical condition. Not
- *   `!canRunTurns`: a user who completed onboarding and later removed every
- *   credential is not a new user and does not get the panel back (req 9). They
- *   get the disabled composer's placeholder, which says what to do.
- * - `!githubGateUp` — **not decoration.** On a fresh install both onboarding
- *   halves are unfinished at once, so without this clause the panel would mount
- *   *behind* the GitHub gate's backdrop. The two are not naturally exclusive;
- *   this is what makes them so.
+ * docs/257-onboarding-non-blocking req 9. Uses the stamp, not `!canRunTurns`: removing every
+ * credential does not make a new user. The GitHub gate would cover the panel.
+ * Before bootstrap the stamp reads "never completed", so without `bootstrapLoaded` a configured
+ * install would show one frame of the panel.
  */
 export function harnessOnboardingPanelVisible(state: {
   bootstrapLoaded: boolean;

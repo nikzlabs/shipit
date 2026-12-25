@@ -124,8 +124,7 @@ export function useResizablePanel(
     [minFraction, storageKey]
   );
 
-  // (session switch, mobile drawer close) cannot leave userSelect: none welded
-
+  // Cleanup also runs on a mid-drag unmount, so <body> never keeps `userSelect: none`.
   // eslint-disable-next-line no-restricted-syntax -- DOM sync during drag
   useEffect(() => {
     if (!isDragging) return;

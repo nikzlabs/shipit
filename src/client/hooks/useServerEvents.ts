@@ -108,42 +108,11 @@ function failureCopy(
 }
 
 /**
- * SSE hook for global push events — session list, repo updates, auth, activity dots.
- * Always active (home page and session page). Replaces WS broadcasts for global state.
- *
- * Mobile resilience: when the tab is backgrounded (user switches apps), the OS
- * often silently terminates the underlying TCP connection. Native EventSource
- * keeps `readyState === OPEN` and never fires `error`, so its built-in
- * auto-reconnect never triggers and PR/CI status updates stop arriving — the
- * UI shows stale data until the user reloads the page. We force a fresh
- * connection whenever the app returns to the foreground; the server re-sends its
- * snapshot (PR statuses, sessions, repos — see `/api/events` initial-state
- * writes) so the UI catches up immediately.
- *
- * That foreground signal must be the SAME set the WebSocket listens for, on the
- * same terms — hence the shared `useForegroundSignal`, not a second hand-rolled
- * listener set — and NOT `visibilitychange` alone. A standalone-PWA app-switch
- * or a bfcache restore surfaces as `pageshow`/`focus` with `visibilitychange`
- * either absent or already delivered while the page was frozen, so a
- * visibility-only trigger misses the resume the
- * WebSocket recovers from. That asymmetry is directly visible in the product:
- * the chat reconnects and looks healthy while every *cross-session* surface fed
- * only by SSE — the sidebar's PR / CI indicators above all, since
- * `/api/bootstrap` carries no PR state and nothing else re-fetches it — stays
- * frozen at its pre-background values until a full page reload.
- *
- * Restart resilience: native EventSource auto-reconnect only covers *network*
- * errors. Per the HTML spec, a response that is not `200 text/event-stream`
- * **fails the connection permanently** — readyState goes to CLOSED and the
- * browser never retries. That is exactly what an orchestrator restart produces:
- * while the container is being replaced, the ingress (cloudflared) answers with
- * a 502 HTML error page, so any retry landing inside that window kills the
- * stream for the lifetime of the page. The WebSocket has its own backoff loop
- * and comes back, so the app *looks* connected while SSE is silently dead — and
- * because the post-update page reload is driven by the `system_info` build id
- * delivered on SSE *connect*, the tab never reloads onto the new client bundle
- * (it also strands the session list, PR status and version badge). So we own the
- * retry: on CLOSED we reconnect with backoff instead of giving up.
+ * Global push events, for every page.
+ * Reopens on foreground through `useForegroundSignal`, the same set as the WebSocket, because a
+ * killed mobile stream still reads OPEN; the server then re-sends its snapshot.
+ * Retries with backoff on CLOSED, because `EventSource` never retries a response that is not
+ * `200 text/event-stream`, and an orchestrator restart behind the ingress produces one.
  */
 export function useServerEvents(): void {
   const eventSourceRef = useRef<EventSource | null>(null);
@@ -204,8 +173,7 @@ export function useServerEvents(): void {
         return next;
       });
 
-      // either, so without this the "Working…" indicator never appears even though
-
+      // A system-initiated turn has no client send to set `isLoading`.
       if (data.sessionId === store.sessionId) {
         store.setIsLoading(true);
         if (data.activity) store.setActivity({ label: data.activity });
@@ -234,31 +202,26 @@ export function useServerEvents(): void {
       };
       useSessionStore.getState().setActiveRunnerSessions(() => new Set(data.sessionIds));
 
-      // session cannot tell a replacement from its first observation, and a
-      // `/new` viewer usually has none because its first snapshot predates the
-
+      // The recovery path for a viewer whose runner was replaced while its stream was down.
       if (data.runnerIncarnations) {
         useSessionStore.getState().noteRunnerIncarnations(data.runnerIncarnations);
       }
     });
 
-    // re-read, so two surfaces over one value cannot disagree — including across
-
+    // Makes the composer and the Session settings dialog read the mode again.
     es.addEventListener("session_egress_changed", (e: MessageEvent) => {
       const data = JSON.parse(e.data as string) as { sessionId: string };
       notifySessionNetworkModeChanged(data.sessionId);
     });
 
-    // (a full container teardown, the idle enforcer's tier 2), never for the
-
+    // Sent only where previews really stop, never for an agent restart that keeps them serving.
     es.addEventListener("session_previews_stopped", (e: MessageEvent) => {
       const data = JSON.parse(e.data as string) as { sessionId: string };
       notifyPreviewsStopped(data.sessionId);
     });
 
-    // next reconnect" into "recovers now", and losing it costs latency, never
-    // correctness. Session-scoped and merged, so it cannot drop what it does not
-
+    // This event reattaches a viewer even when no earlier generation is known; the
+    // `active_runners` snapshot needs one to see the change.
     es.addEventListener("runner_replaced", (e: MessageEvent) => {
       const data = JSON.parse(e.data as string) as { sessionId: string; incarnation: number };
       useSessionStore
@@ -281,8 +244,7 @@ export function useServerEvents(): void {
       if (Array.isArray(data.awaitingPermissionSessionIds)) {
         store.setAwaitingPermissionSessions(() => new Set(data.awaitingPermissionSessionIds));
 
-        // the tab was away must lose its marker rather than keep a stale one.
-
+        // The snapshot replaces the set, so a session that drained its tasks loses its marker.
         store.setBackgroundTaskSessions(
           () => new Map((data.backgroundTaskSessionIds ?? []).map((id) => [id, []])),
         );
@@ -340,13 +302,9 @@ export function useServerEvents(): void {
         loginId: data.loginId,
         accountId: data.accountId,
         verificationUri: data.details.verificationUri,
-
-        // the shapes actually differ by — the backend's identity never was.
         ...(data.details.kind === "device-code" ? { userCode: data.details.userCode } : {}),
       });
       useSettingsStore.getState().setProviderAccountAuthError(data.loginId, data.accountId, null);
-
-      // that reports no diagnostics never records one, so this is a no-op for it
 
       const currentAttemptId =
         useSettingsStore.getState().authDiagnostics[data.accountId]?.attemptId;
@@ -401,8 +359,7 @@ export function useServerEvents(): void {
         useSettingsStore.getState().setProviderAccountAuthError(data.loginId, data.accountId, failure);
         useSettingsStore.getState().finishAuthDiagnostics(data.accountId, "failed", failure);
       }
-      // The re-sign-in toast is per login flow, because only a flow that can
-
+      // Absent copy means no toast.
       const expiryToast = data.reason === "revoked" || data.reason === "missing_credentials"
         ? copy?.expiry?.[data.reason]
         : undefined;
@@ -507,14 +464,9 @@ export function useServerEvents(): void {
           reasoning?: { label: string; options: { value: string; label: string }[] };
           skillInvocationPrefix?: string;
         }[];
-
-        // server-side. Optional because an older server omits it; in that case
-
+        // Resolved server-side; absent means an older server, so keep the bootstrap value.
         canRunTurns?: boolean;
-
-        // news" (not stamped yet, or an older server), never "cleared" — the
-        // server never clears it, so ignoring an absent field cannot strand a
-
+        // Absent means no news, never "cleared".
         harnessOnboardingCompletedAt?: string;
 
         reviewers?: ReviewerSlotView[];
@@ -543,13 +495,7 @@ export function useServerEvents(): void {
       if (data.roles) {
         useSettingsStore.getState().setRoles(data.roles);
       }
-      /*
-        The pin is `services.nonTurnModel`'s declared value, so it goes into the
-        record like any generated row (docs/308 slice 6b). Named here rather than
-        hydrated from the declarations: this is the agent list, not the settings
-        payload, and it carries a handful of derived settings on purpose — so an
-        absent field is "not in this event", never "the value is gone".
-      */
+      /* An absent field means "not in this event", never "the value is gone". */
       if (data.nonTurnModel !== undefined) {
         useSettingsStore.getState().setSettingValue("services.nonTurnModel", data.nonTurnModel);
       }
@@ -580,12 +526,8 @@ export function useServerEvents(): void {
       adoptModelList(data.modelList);
       useUiStore.getState().setAgentList(agents);
 
-      // on a Codex-only install. Persisting matters because the per-session WS
-
-      // Both directions, because a credential coming back is delivered on this
-
-      // runs first — a harness that can be handed back is never also a harness
-
+      // Persist the redirect, because the WebSocket connect reads the saved seed (docs/142).
+      // The restore runs first: a credential can come back on this same event.
       const activeAgentId = useUiStore.getState().activeAgentId;
       const parked = getParkedHarness();
       const restoreTo = resolveParkedRestore(agents, parked);
@@ -605,19 +547,14 @@ export function useServerEvents(): void {
       }
       const redirect = resolveAuthedSelection(agents, activeAgentId, getSavedModelId());
       if (redirect) {
-
-        // user never chose, which on Codex's recovery would be restored and
-
-        // writes — still runs unconditionally, because that is C4's job and it
-
+        // Gate the park on the seed, not on `activeAgentId`, which follows the session being
+        // viewed.
         const seedAgentId = newSessionAgentId(agents);
         const seedModelId = getSavedModelId();
         const displacesSeed =
           redirect.agentId !== seedAgentId
           || (!!redirect.modelId && redirect.modelId !== seedModelId);
-
-        // second redirect must not overwrite the user's own choice with the
-
+        // Do not overwrite an existing park: it holds the user's own choice.
         if (displacesSeed && !parked) {
           const saved = getSavedModelSelection();
           saveParkedHarness({
@@ -661,20 +598,16 @@ export function useServerEvents(): void {
       useSettingsStore.getState().setProviderAccounts(data.accounts);
     });
 
-    // above; the two are separate events because they have separate writers
-
     es.addEventListener("credential_routes", (e: MessageEvent) => {
       const data = JSON.parse(e.data as string) as { routes: CredentialRoute[] };
       useSettingsStore.getState().setCredentialRoutes(data.routes);
     });
 
-    // so a background tab that never opened Settings doesn't fetch.
     es.addEventListener("egress_settings", (e: MessageEvent) => {
       const data = JSON.parse(e.data as string) as EgressSettings;
       const store = useEgressStore.getState();
-
-      // that `Inherit` resolves to. A surface showing a value it never updates
-
+      // The global fields always apply, because the composer shows them; the rest is fetched
+      // only when Settings was opened.
       useEgressStore.setState({
         globalEnabled: data.globalEnabled,
         enforcementActive: data.enforcementActive,
@@ -687,15 +620,8 @@ export function useServerEvents(): void {
       void store.refresh().catch(() => {});
     });
 
-    /*
-      A setting moved — here, in another tab, or through the shared apply layer
-      on the server (docs/299-agent-settings-access). The event names the keys
-      and carries no values: the settings payload is large and partly computed,
-      so re-reading it is both simpler and the only way to pick up what a write
-      derived. An editor with unsaved edits keeps its draft — the drafts live in
-      component state, which this does not touch — and says the underlying value
-      changed.
-    */
+    /* The event carries keys only, so read the settings again. An editor with unsaved edits
+       keeps its draft (docs/299-agent-settings-access). */
     es.addEventListener("settings_changed", (e: MessageEvent) => {
       const data = JSON.parse(e.data as string) as { keys?: string[] };
       void refreshGlobalSettings().catch((err: unknown) => {
@@ -797,9 +723,8 @@ export function useServerEvents(): void {
         return next;
       });
 
-      // precisely because it has just disposed the runner the WS path needs, so
-      // the health strip's explanation would otherwise never render for the one
-
+      // The global stream is the only path here: the enforcer has disposed the runner that the
+      // WebSocket needs.
       if (
         (data.reason === "agent-reclaimed" || data.reason === "memory-pressure")
         && useSessionStore.getState().sessionId === data.sessionId
@@ -854,16 +779,9 @@ export function useServerEvents(): void {
       void schedules.load();
       void schedules.reloadRuns();
       void useIssueRuleStore.getState().load();
-      /*
-        The recovery refetch (docs/299 → Apply goes through a shared layer). A
-        broadcast does not reach a viewer that was away, and hanging the catch-up
-        off chat-history hydration is not enough: that path needs an active
-        session, while the Settings dialog can be open on the home screen. So it
-        hangs off THIS connection's recovery — the global one — which is the only
-        signal every viewer gets.
-
-        Not on the first open: the bootstrap fetch has just read the same values.
-      */
+      /* A broadcast does not reach a viewer that was away. The refetch belongs on this
+         connection, because the Settings dialog can be open with no session. Not on the first
+         open: bootstrap reads the same values. */
       if (!hasConnectedRef.current) {
         hasConnectedRef.current = true;
         return;
@@ -889,9 +807,7 @@ export function useServerEvents(): void {
     };
 
     es.onerror = () => {
-
-      // was *failed*, which the browser never retries: a non-200 / non-
-
+      // CLOSED means the browser will not retry (non-200 or wrong content type).
       if (es.readyState !== EventSource.CLOSED) return;
       const attempt = reconnectAttemptRef.current;
       reconnectAttemptRef.current = attempt + 1;
@@ -913,9 +829,6 @@ export function useServerEvents(): void {
     };
   }, [connectAttempt]);
 
-  // for a (never-firing) error event. Closing the previous EventSource and
-
-  // channels can never drift apart on that question again.
   useForegroundSignal({
     onForeground: () => {
       reconnectAttemptRef.current = 0;

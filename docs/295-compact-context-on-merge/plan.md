@@ -169,7 +169,7 @@ message — req 5 says it applies to that one message. So `sendUserTurn`
 (`client/utils/send-user-turn.ts`) owns the frame, the intent and its
 consumption together, and is the **only** place a `send_message` frame is built;
 a guard test fails the build if that literal appears in any other client file.
-A producer that starts no turn calls `sendControlFrame` — a named export a
+A producer that starts no turn calls `sendGoalControlFrame` — a named export a
 reviewer can enumerate, not a comment anyone can copy. The consumption happens
 only on a send that reached the wire, so a refused one leaves the user's choice
 where they can still see it. Only an opt-out is carried: absent and `true` both
@@ -584,7 +584,7 @@ compact (reqs 10, 11).
 | `client/stores/pr-store.ts`, `client/utils/local-storage.ts` | `mergeContinueOptOutBySession` and its durable mirror: the reset untick outlives the composer. |
 | `orchestrator/sessions.ts`, `shared/database.ts`, `api-routes-github.ts`, `route-registry.ts` | `compact_after_merge_off`, `POST /pr/compact-after-merge`, and the value on `session_details`: the compaction choice, kept for the session (reqs 5, 16). |
 | `client/stores/session-store.ts`, `client/components/PrStatusControls.tsx`, `PrActionsMenu.tsx` | `compactAfterMergeEnabled`, `pendingCompactAfterMerge`, the ordered `setCompactAfterMerge`, and the menu's **Compact after merge** switch (req 16). |
-| `client/utils/send-user-turn.ts` | `sendUserTurn` / `sendControlFrame` — the ONLY place a `send_message` frame is built. |
+| `client/utils/send-user-turn.ts` | `sendUserTurn` / `sendGoalControlFrame` — the ONLY place a `send_message` frame is built. |
 | `client/utils/merge-continue-intent.ts` | Read, consume, the cross-tab sync, and `compactRunsBeforeTurn`. |
 | `client/utils/predicted-queue.ts` | The predicted queue row and every exit from it; `send-user-message.ts` writes it, and `message-queued` / `queue-updated` / `system-user-message` / `message-steered` / `error` reconcile it. |
 | `client/components/QueueIndicator.tsx` | Cancel controls only for rows the server has acknowledged. |

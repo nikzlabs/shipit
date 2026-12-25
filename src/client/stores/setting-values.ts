@@ -34,12 +34,7 @@ export const GENERATED_TABS: readonly SettingTab[] =
   ["advanced", "network", "instructions", "git", "voice", "integrations", "keyboard",
    "services", "roles", "project-deployments", "project-secrets", "project-preview", "project-appearance"];
 
-/**
- * The stores `saveSetting` can write. The three payload stores share
- * `PUT /api/settings` and differ only in the field the declaration's `wire`
- * names, which is why the writer dispatches on the payload/non-payload split
- * rather than on each kind.
- */
+/** The stores `saveSetting` can write. */
 const WRITABLE_STORES: ReadonlySet<string> = new Set([
   "credential-store", "system-prompt-file", "git-config", "browser", "own-route",
 ]);
@@ -68,13 +63,8 @@ function hasControl(declaration: AnySettingDeclaration): boolean {
 }
 
 /**
- * How a value kind is written to and read back from `localStorage`.
- *
- * **Keeping the storage key is necessary and not sufficient** (req 9, P17).
- * `localStorage` holds strings, and a value type reads anything that is not
- * already its own shape as the default — `bool.read("true")` is the default, not
- * `true` — so handing stored text straight to `type.read()` would silently reset
- * every browser boolean the user had ever set.
+ * `localStorage` holds text, and a boolean `type.read()` on text gives the default, which would
+ * reset every saved boolean.
  */
 interface BrowserCodec {
   decode(raw: string, declaration: AnySettingDeclaration): unknown;
@@ -105,15 +95,8 @@ const BROWSER_CODECS: Partial<Record<SettingValueKind, BrowserCodec>> = {
 };
 
 /**
- * A declaration the renderer produces a row for.
- *
- * A declaration naming a `component` qualifies whatever its value kind, its
- * address and its store: what the control table has no control for is exactly
- * what a component is for (req 3), and a component that owns an addressed
- * declaration renders it per item rather than as a row (P11) — which is the
- * whole of "the renderer must not treat an addressed declaration as a standalone
- * row". Without a component, an addressed declaration belongs to a panel and is
- * skipped here.
+ * On a generated tab, a declaration with a `component` gets a row; an addressed one without it
+ * belongs to a panel.
  */
 export function isGeneratedRow(declaration: AnySettingDeclaration): boolean {
   if (!GENERATED_TABS.includes(declaration.tab)) return false;
@@ -122,30 +105,16 @@ export function isGeneratedRow(declaration: AnySettingDeclaration): boolean {
 }
 
 /**
- * Whether the shared reader and writer can hold this setting's value.
- *
- * A component may be named by a declaration they cannot — `voice.providerKey` is
- * addressed by a provider and its write carries a second body field, so the list
- * that owns it writes its own request, as a panel does (plan.md → The shape).
- * What that must not do is put a value in the record: nothing would ever hydrate
- * it, and the reader prefers the record over the named field (P1, P18).
+ * False for a component whose write is its own, such as `voice.providerKey`: nothing would
+ * hydrate a value recorded for it.
  */
 function sharedValue(declaration: AnySettingDeclaration): boolean {
   return WRITABLE_STORES.has(declaration.store.kind) && storable(declaration);
 }
 
 /**
- * Whether the record has anything to hold for this setting.
- *
- * Two stores answer no. A **browser** value needs a codec for its kind: without
- * one a browser enum would render, change on screen and write nothing at all —
- * `writeBrowserValue` has no codec to encode it with, and the next reload would
- * answer the default (P17). And a **write-only own route** stores its value
- * without ever answering it, so there is no read to pair with the write: the
- * record would hold the declared default for ever while
- * `refreshOwnRouteSettings` asked a path with no GET on every settings refresh.
- * A credential the user pastes is that shape, and what its component shows is
- * the connection rather than the value (slice 5).
+ * False for a browser kind with no codec, and for a write-only route, whose value no read could
+ * ever fill.
  */
 function storable(declaration: AnySettingDeclaration): boolean {
   const { store } = declaration;
@@ -162,14 +131,8 @@ const RECORDED_SETTINGS: readonly AnySettingDeclaration[] =
   GENERATED_SETTINGS.filter(sharedValue);
 
 /**
- * What the record holds, fixed rather than grown on first write.
- *
- * A setting outside it is read through its named store field, and that field is
- * what its own hydration still writes — so recording a value for it on a save
- * would leave the record holding a value the next hydration never corrects, and
- * the reader preferring it (P1, P18). It is also narrower than the ROWS: a
- * component may own a declaration the shared value machinery cannot hold, and a
- * per-provider key or a write-only credential must not enter the record.
+ * Fixed, not grown on first write: no hydration corrects a value recorded outside this set, and
+ * the reader would prefer it.
  */
 const RECORD_KEYS: ReadonlySet<string> = new Set(RECORDED_SETTINGS.map((d) => d.key));
 
@@ -178,13 +141,8 @@ export function recordHolds(key: string): boolean {
 }
 
 /**
- * Two values are the same value.
- *
- * `===` is enough for every scalar a row holds; a composite — the git identity's
- * name and email — is compared by its rendered form, because an edited one is a
- * fresh object on every keystroke and would otherwise always look changed. Both
- * sides are built by this client or read from the settings payload, so their
- * fields are written in one order.
+ * Compares composites as JSON, which is safe because both sides write their fields in one
+ * order.
  */
 export function sameSettingValue(a: unknown, b: unknown): boolean {
   if (a === b) return true;
@@ -201,19 +159,8 @@ export function ownRouteOf(declaration: AnySettingDeclaration): OwnRouteStore | 
 export const SETTINGS_PATH = "/api/settings";
 
 /**
- * The request that stores one setting's value, built from its declaration alone.
- *
- * The settings payload takes every value it carries under the declaration's
- * `wire` — the credential store, an instructions file and the git config all
- * reach it through the same PUT. A setting the payload does not carry takes the
- * method, the path and the body field its own store names (P2): the declarations
- * that use it post different body shapes, so a route string could not have
- * produced any of their payloads.
- *
- * It lives here rather than beside the writer because a **component** builds one
- * too. The shared writers discard the response, and a connection's answer is
- * exactly what its card has to show — the GitHub account, the teams a Linear
- * token reaches. What such a component must still not do is name the path.
+ * The request that stores one setting, built from its declaration. Exported for components that
+ * need the response; they must not name the path themselves.
  */
 export function settingRequest(
   declaration: AnySettingDeclaration,

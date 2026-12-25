@@ -86,8 +86,6 @@ describe("openShipitLink — preview (req 2, req 8)", () => {
   it("does not touch the panel when the destination cannot be resolved", () => {
     usePreviewStore.setState({ services: [] });
     openShipitLink(link("shipit-preview://web/x"));
-    // Resolve first, then reveal: a failure must not replace what the user was
-
     expect(useUiStore.getState().rightTab).toBe("files");
   });
 

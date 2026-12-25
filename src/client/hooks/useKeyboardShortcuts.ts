@@ -30,6 +30,6 @@ export function useKeyboardShortcuts(params: {
     }
   });
 
-  // Note: the agent is intentionally NOT cancellable via the Escape key. Escape
-
+  // Escape deliberately does not cancel the agent: it fires regardless of focus, so a stray
+  // press would end a turn.
 }

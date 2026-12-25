@@ -128,10 +128,8 @@ export const useGitStore = create<GitState>((set) => ({
   },
 
   resetBranchToBase: async (sessionId) => {
-    // A merged branch must be reset, not rebased: squash and merge commits make
-
-    // same safety gate as the agent-driven reset and synchronously settles the
-
+    // A merged branch must be reset, not rebased: after a squash merge, a rebase conflicts with
+    // its own shipped commits.
     set({ rebaseStatus: "in_progress", pushRejected: false, rebaseError: null });
     try {
       const res = await fetch(`/api/sessions/${sessionId}/branch/reset-to-base`, {

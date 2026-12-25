@@ -1,21 +1,6 @@
 /**
- * `crypto.randomUUID()` is a **secure-context-only** API. On a page served over
- * plain HTTP from anything other than `localhost` — a LAN IP, a Tailscale name,
- * a bare hostname behind a non-TLS reverse proxy — `window.crypto` still exists
- * but `randomUUID` is `undefined`.
- *
- * That broke every send on such a deployment. `sendUserMessage` mints its
- * request id *before* dispatching, so the `TypeError` aborted the send while
- * `MessageInput.handleSubmit` — which does not await `onSend` — went on to clear
- * the textarea: the composer emptied and nothing else happened. No bubble, no
- * spinner, no error banner; the only trace was an "Uncaught (in promise)
- * TypeError: crypto.randomUUID is not a function" in the browser console. It
- * reproduced on every `http://` deployment and on none of the localhost ones,
- * which is why it read as "only this one instance is broken".
- *
- * These ids are correlation handles (request ids, optimistic comment keys) —
- * they must be unique within one browser tab, never unguessable — so the
- * fallback's weaker randomness costs nothing.
+ * `crypto.randomUUID` is undefined in an insecure context, such as plain HTTP to a LAN address,
+ * so fall back. Never use these ids where they must be unguessable.
  */
 export function randomId(): string {
   const c: Crypto | undefined = typeof crypto !== "undefined" ? crypto : undefined;

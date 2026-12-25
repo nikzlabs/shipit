@@ -86,7 +86,7 @@ export function QuickCaptureOverlay({
   const lastQuickSessionRepo = useMemo(() => {
     const saved = getSavedQuickSessionRepo();
     return saved && repos.some((r) => r.url === saved) ? saved : undefined;
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- `open` is unreferenced by design — it re-reads a non-reactive localStorage value on each opening (see above)
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `open` is unreferenced by design — it re-reads a non-reactive localStorage value on each opening
   }, [repos, open]);
   const defaultRepoUrl = lastQuickSessionRepo ?? activeSessionRepo ?? activeRepoUrl ?? repos[0]?.url;
   const effectiveRepoUrl = selectedRepoUrl ?? defaultRepoUrl;

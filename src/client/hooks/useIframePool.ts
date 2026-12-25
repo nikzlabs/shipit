@@ -61,10 +61,7 @@ export interface IframePool {
  * keep their iframes mounted so re-attach is instant. LRU eviction past
  * {@link MAX_IFRAME_SLOTS} is the *only* thing that drops a slot — nothing
  * else may evict on its own, because a dropped iframe is a reload the user
- * sees as their preview resetting. (A merged PR used to prune its session's
- * background slot; it bought nothing — container reclamation is driven by
- * viewers and agent turns, not by a mounted iframe — and reliably destroyed
- * exactly the preview the user came back to.)
+ * sees as their preview resetting.
  *
  * There are exactly three documented exceptions, and all are cases where the
  * retained document is already forfeit rather than judgements about when a
@@ -92,17 +89,7 @@ export interface IframePool {
  *    slot, the visible one included, whose browser permissions changed. A
  *    browser applies them only when a frame loads.
  *
- * Every drop goes through {@link IframePool.dropSlot}, which is also what LRU
- * eviction uses, so there is one removal routine and three narrow exceptions —
- * not a second eviction policy. No other caller: for every other purpose a
- * dropped slot is the destroyed preview the paragraph above forbids. In
- * particular, note what the reverted prune got wrong — it fired on PR merge,
- * which says nothing at all about whether the preview is still being served.
- *
- * The hook exposes the pool data structures and the mutation operations
- * (`promoteSlot`, `setSlot`, `dropSlot`). Consumers own the rendering — they
- * read `slots`/`slotOrder` and render the iframes themselves. `createdSlotsRef`
- * is shared with `usePreviewSlot` so it can tell a first visit from a revisit.
+ * Every drop goes through {@link IframePool.dropSlot}. Add no other reason.
  */
 export function useIframePool(): IframePool {
   const [slots, setSlots] = useState<Map<string, IframeSlot>>(new Map());

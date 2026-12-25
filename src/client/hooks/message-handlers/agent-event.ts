@@ -20,33 +20,10 @@ function safeCutAt(text: string, max: number): number {
 }
 
 /**
- * Cap a JSON content-block array by shortening the TEXT inside it, leaving the
- * array itself valid JSON.
- *
- * An MCP result — a Playwright screenshot above all — is a
- * `JSON.stringify`'d array of `{type:"text"}` / `{type:"image"}` blocks, and it
- * is what `parseContentForImages` (`ToolResult.tsx`) re-parses to draw the
- * image. Being stringified it is ONE line of possibly megabytes, so the raw cap
- * below cuts it mid-array: the JSON no longer parses, the parse returns null,
- * and the tool-call modal renders the whole thing — base64 and all — as a wall
- * of raw JSON instead of the screenshot. That is the exact failure
- * `transcript-projection.ts`'s `projectBlockArray` was written to avoid on the
- * serve path ("a block array must never be sliced as a raw string"); the client
- * cap kept doing it, so every result the projection deliberately leaves inline
- * — a nested subagent's screenshot, most of all — degraded that way once its
- * base64 crossed the cap.
- *
- * Image blocks are kept WHOLE rather than counted against the budget. There is
- * nothing to substitute them with here: the `/images/:hash` URL the projection
- * uses is backed by the persisted row, and a nested result has no committed row
- * yet. So the choice is the image or nothing, and holding a screenshot the
- * transcript is about to draw is the point of having it. The bound this gives
- * up is recovered on the next history load, where the projection replaces the
- * payload with that URL.
- *
- * Returns undefined when `content` isn't a content-block array, leaving the raw
- * cap to handle it — an ordinary JSON payload from a tool that happens to
- * return an array is bounded exactly as before.
+ * Caps only the text inside a JSON content-block array: a raw cut breaks the JSON, and the
+ * modal then draws base64 as text. Images stay whole, because a nested result has no committed
+ * row to fetch from; the next history load bounds them. Returns `undefined` when `content` is
+ * not a content-block array.
  */
 function capContentBlocks(content: string, cap: number): { content: string; textRemoved: boolean; totalLines: number } | undefined {
   if (!content.startsWith("[")) return undefined;
@@ -87,13 +64,6 @@ function capContentBlocks(content: string, cap: number): { content: string; text
   if (!isContentBlocks) return undefined;
   return { content: JSON.stringify(capped), textRemoved, totalLines };
 }
-
-/**
- * Name of the tool that produced `toolUseId`, searched over the transcript the
- * result is about to be attached to. Needed to tell a body that must ship whole
- * from an ordinary result, since the tool_result block itself carries only the
- * id.
- */
 
 function indexOfToolUse(messages: ChatMessage[], toolUseId: string): number {
   for (let i = messages.length - 1; i >= 0; i--) {
@@ -170,9 +140,6 @@ export const handleAgentEvent: Handler<WsAgentEvent> = (_ctx, data) => {
     if (!parentToolUseId && (textBlocks || toolUseBlocks.length > 0)) {
       session.setMessages((prev) => {
         const last = prev[prev.length - 1];
-
-        // system notice is a terminal transcript entry, never a streaming-text
-
         const lastIsTerminal = !!last && isTerminalTranscriptEntry(last);
         const canMerge = last?.role === "assistant" && last.streaming && !lastIsTerminal
           && !(last.toolResults && last.toolResults.length > 0);
@@ -226,12 +193,8 @@ export const handleAgentEvent: Handler<WsAgentEvent> = (_ctx, data) => {
           content = JSON.stringify(rawContent);
         }
 
-        // projection leaves inline — and what to do differs per class, because
-
-        //     precisely because the transcript renders it whole with no expand
-
-        //   - Everything else is capped AND marked, because a top-level result
-
+        // A nested result has no committed row to fetch from, so a capped one gets no fetch
+        // marker; a nested final report or `AskUserQuestion` answer ships whole.
         const toolName = toolNameForResult(session.messages, block.tool_use_id as string);
         const isNested = typeof (event as { parentToolUseId?: string }).parentToolUseId === "string";
         const shipsWhole = shipsResultBodyWhole(toolName)
@@ -302,9 +265,6 @@ export const handleAgentEvent: Handler<WsAgentEvent> = (_ctx, data) => {
     session.setMessages((prev) =>
       prev.map((m) => {
         const closeStreaming = m.role === "assistant" && m.streaming;
-
-        // must drop it too. `inProgress` is set by `loadSessionHistory` and by
-
         if (!closeStreaming && !m.inProgress) return m;
         return { ...m, ...(closeStreaming ? { streaming: false } : {}), inProgress: false };
       })

@@ -40,8 +40,7 @@ function reportUnopenable(message: string): void {
  * cannot be opened says why rather than doing nothing.
  */
 export function openShipitLink(link: ShipitLink, owningSession?: string | null): void {
-  // The pointer was rendered in one session's transcript and must not act on
-
+  // A transcript's pointer acts only while its own session is active.
   if (owningSession && owningSession !== useSessionStore.getState().sessionId) return;
 
   if (link.kind === "invalid") {
@@ -92,8 +91,7 @@ function openPreviewLink(link: Extract<ShipitLink, { kind: "preview" }>): void {
   }
 
   const preview = usePreviewStore.getState();
-  // Exact match against the *declared* services, never a prefix or fuzzy one:
-
+  // Exact match only, never a prefix.
   const service = preview.services.find((s) => s.name === link.service);
   if (!service) {
     reportUnopenable(`This project declares no service named "${link.service}".`);
@@ -116,6 +114,7 @@ function openPreviewLink(link: Extract<ShipitLink, { kind: "preview" }>): void {
     startedAt: Date.now(),
   });
 
-  // chosen port isn't among the running ones, so it cannot be set up front.
+  // Select the port of a running service now; `usePreviewLinkIntent` selects a stopped one when
+  // it starts.
   if (service.status === "running") preview.setSelectedPort(service.port);
 }

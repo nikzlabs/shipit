@@ -42,8 +42,6 @@ describe("deriveCiDisplay", () => {
   });
 
   it("retires the grace-forced pending once its deadline passes", () => {
-
-    // client must be able to expire it without a server round-trip.
     const checks = {
       state: "pending" as const,
       total: 0,

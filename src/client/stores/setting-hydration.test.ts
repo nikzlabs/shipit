@@ -4,8 +4,7 @@
  *
  * The cases are enumerated FROM the catalogue, because that is what the claim
  * is: a row declared tomorrow is hydrated the day it is declared, with no edit
- * in this file or any other. Slice 1 left this open — a new row saved correctly
- * and came back as its default after a reload.
+ * in this file or any other.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

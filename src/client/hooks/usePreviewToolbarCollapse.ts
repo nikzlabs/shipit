@@ -61,10 +61,8 @@ export function resolveCollapseStage(
   while (stage < maxStage) {
     const { overflows, addressWidth, addressTruncated } = probe();
 
-    // load-bearing. Truncation alone is not starvation: a genuinely long URL
-
-    // stage for nothing. Width alone is not starvation either, because a short
-
+    // Both halves matter: a long URL can be truncated and still wide enough, and a short path
+    // is narrow without being truncated.
     const starved =
       addressTruncated && addressWidth !== null && addressWidth < addressMin - 0.5;
     if (!overflows && !starved) break;
@@ -112,8 +110,7 @@ export function usePreviewToolbarCollapse(
       addressMin,
       (stage) => applyStage(el, stage),
       () => {
-
-        // measured but never painted, so there is no flicker.
+        // Forces a reflow, so each pass sees the stage just applied; nothing is painted.
         const overflows = el.scrollWidth > el.clientWidth + 1;
         const address = el.querySelector<HTMLElement>(`[${ADDRESS_MEASURE_ATTR}]`);
         return {

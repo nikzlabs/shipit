@@ -1,5 +1,3 @@
-
-
 import type { SendPayload } from "../components/MessageInput/MessageInput.js";
 import { useSessionStore } from "../stores/session-store.js";
 import { useSettingsStore } from "../stores/settings-store.js";
@@ -64,13 +62,9 @@ export function runSend(deps: SendDeps, payload: SendPayload): boolean {
       activity: "Reviewing...",
       dispatch: (frame) => send(frame),
     });
-    // docs/293 req 4 — the frame never left the browser. `sendUserMessage` has
-
-    // in a moment, which they cannot do if the composer emptied itself behind
-
+    // A refused send clears nothing and does not navigate, so the user can retry
+    // (docs/293-send-with-attachments req 4).
     if (!reviewSent) return false;
-
-    // line is here rather than above the dispatch because a refused send has to
 
     if (isNewSessionRoute) {
 
@@ -113,8 +107,7 @@ export function runSend(deps: SendDeps, payload: SendPayload): boolean {
       void navigate(`/session/${currentSessionId}`, { replace: true });
     }
 
-    // pin the user to that session, and the ref must not follow them into an
-
+    // The issue ref belongs only to the session it was picked for.
     const pendingIssue = useSessionStore.getState().pendingIssueRef;
     const issueRef =
       pendingIssue?.sessionId === currentSessionId ? pendingIssue.ref : undefined;

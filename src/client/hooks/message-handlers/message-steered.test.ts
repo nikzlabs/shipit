@@ -44,8 +44,6 @@ describe("handleMessageSteered (planning#691: matched by id)", () => {
   });
 
   it("keeps two messages with the same text as two bubbles", () => {
-    // The earlier message is the last user bubble and has the same text; the old
-    // text match took it for the steer and drew nothing.
     useSessionStore.setState({
       messages: [
         { role: "user", text: "do the thing", clientRequestId: "r0" },

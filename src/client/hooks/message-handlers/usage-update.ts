@@ -4,9 +4,7 @@ import { useSessionStore } from "../../stores/session-store.js";
 import type { Handler } from "./types.js";
 
 export const handleUsageUpdate: Handler<WsUsageUpdate> = (_ctx, data) => {
-
-  // token pair) — so a message naming a DIFFERENT session must not be applied
-
+  // These fields are session-less globals for the session on screen (planning#482).
   if (data.sessionId !== useSessionStore.getState().sessionId) return;
   const ui = useUiStore.getState();
   const update = data;
@@ -18,9 +16,7 @@ export const handleUsageUpdate: Handler<WsUsageUpdate> = (_ctx, data) => {
     totalDurationMs: update.totalDurationMs,
     turnCount: update.turnCount,
   });
-
-  // this message on its own (docs/144) never had a reading to contribute
-
+  // Never sets `contextTokens`: nothing here measures current occupancy (planning#482).
   ui.setCumulativeTokens(
     update.cumulativeInputTokens ?? 0,
     update.cumulativeOutputTokens ?? 0,

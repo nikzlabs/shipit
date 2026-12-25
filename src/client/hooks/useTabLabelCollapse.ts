@@ -1,31 +1,10 @@
 import { useCallback, useLayoutEffect, useRef, type RefCallback } from "react";
 
 /**
- * Drives the right-panel tab bar's icon-only collapse by measuring *real*
- * overflow rather than a fixed width breakpoint, so the threshold adapts to
- * however many tabs happen to be visible (Preview/Present/PR/Host all come and
- * go). The hook owns a `data-collapsed` attribute on the bar imperatively; the
- * Tab labels hide via `group-data-[collapsed=true]/tabs:hidden`.
- *
- * Measurement trick: before reading `scrollWidth` we force `data-collapsed`
- * back to "false" so the labels are laid out, read the intrinsic width, then
- * set the real value. Reading `scrollWidth` forces a synchronous reflow, so the
- * intermediate expanded state is measured but never painted — no flicker. The
- * `flex-1` spacer in the bar shrinks to zero first, so `scrollWidth` only
- * exceeds `clientWidth` once the tabs themselves genuinely don't fit.
- *
- * Returns a **callback ref**, not a RefObject. This matters on mobile: the
- * right panel is mounted lazily (only while the Workspace tab is active), so a
- * `useEffect`/`useLayoutEffect` keyed on a stable dependency would run once at
- * the *parent's* mount — while the bar isn't in the tree and `ref.current` is
- * null — set up nothing, and never re-run when the bar later attaches. The bar
- * then stayed un-measured and the labels never collapsed (they just overflowed
- * off-screen). A callback ref fires exactly on attach/detach, so the
- * ResizeObserver is wired the moment the bar mounts regardless of when that is.
- *
- * `signature` must change whenever the set of visible tabs changes: a
- * width-only ResizeObserver won't fire when the panel keeps its width but a tab
- * appears or disappears, so we re-measure when the signature changes.
+ * Sets `data-collapsed` on the tab bar when the labels do not fit. The labels are laid out
+ * before measuring, so the result does not depend on the current state.
+ * A callback ref, because on mobile the bar mounts later than this hook. Change `signature`
+ * with the visible tabs: a ResizeObserver does not fire when only the content changes.
  */
 export function useTabLabelCollapse(signature: string): RefCallback<HTMLElement> {
   const elRef = useRef<HTMLElement | null>(null);

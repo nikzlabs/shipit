@@ -248,8 +248,6 @@ describe("computeAttentionReason", () => {
     it.each(["merged", "closed"] as const)(
       "stays silent on a %s PR still carrying an auto-merge error",
       (prState) => {
-
-        // anything to block must not keep the session flagged.
         expect(
           computeAttentionReason(
             inputs({

@@ -1,26 +1,8 @@
 /**
- * useCiDisplay — the single derivation of "what should the CI surfaces show?"
- *
- * Every CI surface (inline card indicator, PR detail panel, sidebar dot, merge
- * button gating) reads through this so they can't disagree about whether a PR
- * is still waiting on CI.
- *
- * The interesting case is `state: "pending"` with `total: 0`. That is not a
- * real GitHub reading — it's the poller's grace override for "the repo runs CI
- * but no check has registered for this head yet" (`CiGraceTracker`). The
- * override carries a deadline (`checks.graceUntil`); past it, an empty check
- * set is **terminal**, not transitional, and must render as such.
- *
- * Expiring it here rather than waiting for the server to re-broadcast is what
- * makes the spinner bounded. Grace expiry is only *observed* on a poll, and
- * polling pauses when the last viewer detaches (`PollingGlobalGate`) — so a
- * summary persisted just before the gate closed is rehydrated on the next page
- * load as a pending state the server won't revisit until a poll happens to
- * run. That is the "CI indicator spins forever" report (nikzlabs/shipit#1730).
- *
- * `deriveCiDisplay` is pure (testable, usable outside React); `useCiDisplay`
- * wraps it with a timer that re-renders exactly once at the deadline so a card
- * left open across the transition flips without user interaction.
+ * Every CI surface must read through this, so that they agree. `pending` with `total: 0` is the
+ * poller's grace override (`CiGraceTracker`), not a GitHub reading. The client expires it at
+ * `graceUntil` itself, because polling can pause with no viewers and a persisted pending state
+ * could otherwise spin forever (nikzlabs/shipit#1730).
  */
 
 // eslint-disable-next-line no-restricted-imports -- useEffect: setTimeout subscription with cleanup, armed at the grace deadline so an open card retires its spinner on time (browser-timer escape hatch)

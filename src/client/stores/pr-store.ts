@@ -86,14 +86,7 @@ export interface PrCardState {
     reason?: string;
     error?: { code: string; message: string; settingsUrl: string };
     /**
-     * Which pull request this arming belongs to — client-side provenance, never
-     * sent by the server. An arming is armed per PR (docs/077), so this is what
-     * lets `selectActiveAutoMerge` tell a DEAD arming (its PR merged) from a
-     * live pre-arm for the NEXT one, which looks identical otherwise.
-     *
-     * Stamped when the arming arrives on an open PR's summary, or when the user
-     * toggles it while a PR is open. Left `undefined` for a pre-arm — armed
-     * before any PR exists, or from a merged/closed card for the next one.
+     * Client-only: the PR this arming belongs to. `undefined` means a pre-arm for the next PR.
      */
     armedForPrNumber?: number;
   };
@@ -130,28 +123,14 @@ interface PrState {
 
   autoMergeBySession: Record<string, NonNullable<PrCardState["autoMerge"]>>;
   /**
-   * docs/205/210 — sessionId → notable files (docs + allowlisted config +
-   * images) changed across the whole PR, for the collapsible changed-docs strip.
-   *
-   * Kept in its OWN map rather than on the card because it's git-derived and
-   * arrives on a different cadence/transport than the poller-driven card: at PR
-   * creation and on each post-turn commit (`pr_notable_files`), plus a re-seed
-   * when a viewer (re)connects (route-registry's `activateSession`). The poller's
-   * `pr_status` snapshot — which rebuilds the card on reload/session-switch —
-   * carries none of this, so holding it on the card meant a rebuild dropped the
-   * doc chips until the next turn. A standalone slice survives card rebuilds and
-   * doesn't depend on the card existing yet when a patch lands (the two travel on
-   * independent sockets, with no ordering guarantee on first paint).
+   * Not on the card, because a poller rebuild of the card would drop it, and a patch can arrive
+   * before the card does (docs/210).
    */
   notableFilesBySession: Record<string, NotableFileChange[]>;
 
   /**
-   * docs/218 — per-session "is this session reset-eligible right now?" signal
-   * (merged + branch untouched since the merge + clean tree). Pushed transiently
-   * via `reset_eligible` WS on session activation and post-turn. Drives the
-   * composer's "start from the latest base" control visibility (ANDed with the
-   * `autoResetMergedBranch` setting). Transient — never persisted; recomputed on
-   * each (re)connect, so a stale value self-heals.
+   * docs/218: whether the server offers a post-merge reset. Never persisted; the server works
+   * it out again when the session is activated.
    */
   resetEligibleBySession: Record<string, boolean>;
   /**
@@ -161,14 +140,9 @@ interface PrState {
   compactionSpentBySession: Record<string, boolean>;
 
   /**
-   * docs/218 + docs/295 — which of the two merge-continue controls the user has
-   * unticked for the message being composed in each session. Holds only the
-   * opt-outs; an absent session (or control) is ticked, the documented default.
-   *
-   * Store state rather than composer state because it must outlive the
-   * composer, which remounts on a reconnect and on a session switch. Mirrored to
-   * localStorage so it outlives a reload too, as the draft text and the draft
-   * upload chips are; a session missing here falls back to the stored value.
+   * docs/218, docs/295: the merge-continue controls the user unticked. Holds opt-outs only.
+   * In the store because the composer remounts; a session missing here falls back to
+   * localStorage.
    */
   mergeContinueOptOutBySession: Record<string, MergeContinueOptOut>;
 
@@ -311,8 +285,7 @@ export const usePrStore = create<PrState>((set, get) => ({
         nextStatus[update.sessionId] = update;
         const isTerminal = update.prState === "merged" || update.prState === "closed";
         if (isTerminal) {
-
-          // PR on this session inherits an arming the user never gave it.
+          // A terminal summary carries no `autoMerge`, so clear the arming from `prState`.
           // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
           delete nextAutoMerge[update.sessionId];
         } else if (update.autoMerge) {
@@ -342,9 +315,6 @@ export const usePrStore = create<PrState>((set, get) => ({
               deletions: update.deletions,
               files: update.files,
             },
-
-            // (see the clear above), so a terminal card must not resurrect it
-
             autoMerge: undefined,
 
             issueComments: update.issueComments ?? existing?.issueComments,
@@ -392,19 +362,15 @@ export const usePrStore = create<PrState>((set, get) => ({
     set((state) => {
       const existing = state.cardBySession[sessionId];
 
-      // PR). It MUST be allowed to replace the stale terminal card, and order-
-
-      // would race this card across transports), so this override is the sole
-
+      // Only a re-armed card (`previousMergedPr`, docs/202) may take a terminal card back to a
+      // live phase.
       if (existing && (existing.phase === "merged" || existing.phase === "closed") &&
           card.phase !== "merged" && card.phase !== "closed" &&
           !card.previousMergedPr) {
         return state;
       }
 
-      // `lastKnown` *silently* (broadcasting `pr_status { removals }` would race
-
-      // silent clear here converges without the racy removal.
+      // The server clears its status silently on a re-arm, so drop the stale one here.
       const reArmed = Boolean(card.previousMergedPr) && card.phase !== "merged" && card.phase !== "closed";
       let nextStatus = state.statusBySession;
       if (reArmed && state.statusBySession[sessionId]) {
@@ -483,11 +449,8 @@ export const usePrStore = create<PrState>((set, get) => ({
 
   clearMergeContinueOptOut: (sessionId) => {
     saveMergeContinueOptOut(sessionId, {});
-    // Writes an EMPTY entry rather than dropping the key. After a reload the
-    // store has nothing for this session and the composer reads the opt-out
-    // straight from localStorage, so dropping the key left both its subscribed
-    // value and its memo key unchanged — the untick then governed every later
-    // message too. An entry that exists is what makes the store authoritative.
+    // Write an empty entry, not none: after a reload the untick is only in localStorage, and
+    // the composer's memo sees no change when a missing entry stays missing.
     set((state) => ({
       mergeContinueOptOutBySession: { ...state.mergeContinueOptOutBySession, [sessionId]: {} },
     }));
@@ -997,9 +960,7 @@ export const usePrStore = create<PrState>((set, get) => ({
           enabled: data.enabled,
           mergeMethod: data.mergeMethod,
           managed: data.managed,
-
-          // managed-because-live arming would flash the repo-misconfiguration
-
+          // Taken from the response, so the tooltip does not flash the misconfiguration text.
           managedReason: data.managedReason,
           reason: data.reason,
 
@@ -1089,24 +1050,9 @@ function livePrNumber(state: PrState, sessionId: string): number | undefined {
 }
 
 /**
- * The auto-merge arming that can still act on this session — the arming for the
- * PR that is currently open, or a pre-arm waiting for the next PR to exist.
- *
- * Every surface that renders "auto-merge is on" (sidebar badge, PR overflow
- * toggle, open card, detail panel) reads THIS rather than the raw maps, so the
- * rule that an arming dies with its pull request (docs/077) holds by
- * construction instead of depending on the terminal `pr_status` update being
- * observed. Missing that one event used to strand the toggle ON forever.
- *
- * Provenance, not phase, is what decides: hiding every arming on a terminal card
- * would also hide a deliberate pre-arm for the NEXT PR, which is a real flow (a
- * merged session picking up new work never passes back through `ready` when
- * auto-create-PR is on — `pr-lifecycle.ts` goes creating → open). So an arming
- * stamped for a PR that is no longer the live one is dead; an unstamped one is a
- * pre-arm and survives.
- *
- * Returns `undefined` — never a fresh object — so the zustand subscription
- * stays reference-stable.
+ * Use this, not the raw maps: a stamped arming dies with its PR, while an unstamped one is a
+ * pre-arm for the next PR (docs/077). Do not decide by phase, which would hide that pre-arm.
+ * Returns existing references, so subscriptions stay stable.
  */
 export function selectActiveAutoMerge(
   state: PrState,

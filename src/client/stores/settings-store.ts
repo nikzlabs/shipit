@@ -40,14 +40,7 @@ export interface ProviderAccountAuth {
 }
 
 /**
- * docs/150-multiple-provider-subscriptions req 16 — key for the per-account sign-in maps below.
- *
- * Sign-in state used to live in a single slot, which was only ever correct
- * because exactly one account could be connecting at a time. Once every
- * account (including the first) connects through its own row, two rows can be
- * mid-challenge simultaneously — and a single slot silently shows account B's
- * device code on account A's row. Keying by provider *and* account id keeps
- * each row's challenge, error, and completion independent.
+ * Keyed by account as well as provider, so that each row shows its own challenge and error.
  */
 export function providerAccountAuthKey(loginId: LoginIntegrationId, accountId: string): string {
   return `${loginId}:${accountId}`;
@@ -58,12 +51,7 @@ function withKey<T>(map: Record<string, T>, key: string, value: T | null): Recor
   return { ...map, [key]: value };
 }
 
-/**
- * One line of a sign-in's record, for **any** harness — the panel and these
- * types carried a `claude` prefix until every other harness's login needed the
- * same panel. `level` and `source` are taken from the wire message rather than
- * restated, so a new source on the server cannot silently fail to arrive here.
- */
+/** One line of a sign-in's record, for any harness. */
 export interface AuthDiagnosticEntry {
   attemptId: string;
   timestamp: string;
@@ -100,75 +88,33 @@ export interface ProviderAccountNotice {
 
 interface SettingsState {
   /**
-   * docs/308-data-driven-settings — every generated row's value, keyed by
-   * `SettingKey`, hydrated from the settings payload by `wire` and from
-   * `localStorage` by `localStorageKey`.
-   *
-   * The named fields below are a view over it: {@link SettingsState.setSettingValue}
-   * writes both, and every setter for a generated setting goes through it, so
-   * the two cannot disagree (inventory.md P1, P18).
+   * The value of each generated row that `recordHolds` accepts, by `SettingKey`
+   * (docs/308-data-driven-settings); a project value belongs to one repository and is not here.
+   * The named fields below are a view over it: write both through `setSettingValue`.
    */
   settingValues: Record<string, unknown>;
   /**
-   * docs/308-data-driven-settings — what the user has typed into an
-   * explicit-commit row and not saved yet, keyed by `SettingKey`.
-   *
-   * It lives beside the values rather than inside the control because the Save
-   * that commits it is not the control's: one button commits every edited row
-   * on its tab in a single write, which is what the catalogue's own
-   * `instructions.commit` exclusion says the instruction boxes do.
-   *
-   * A draft exists from the first keystroke until the write carrying it lands or
-   * the dialog closes, and is never dropped for looking unchanged — so a box
-   * that was typed in always shows what was typed. `seed` is the stored value it
-   * started from, and it is what says whether a value that moved underneath the
-   * dialog moved because of somebody else (inventory.md P14).
+   * Unsaved text of explicit-commit rows, by `SettingKey`. Here, not in the control, because
+   * one Save commits a tab's shared drafts; a component that owns its write saves its own.
+   * `seed` is the stored value the draft started from; it shows whether someone else changed
+   * the value since.
    */
   settingDrafts: Record<string, SettingDraft>;
   /**
-   * docs/257 req 8 — whether this install can actually run a turn, as computed
-   * by the server (`computeCanRunTurns`). Never re-derived here from
-   * `agentList`: the composer, the starter-prompts gate and (from phase 2) the
-   * onboarding panel must read one fact, and a second derivation in the browser
-   * is exactly how they come to disagree.
-   *
-   * Hydrated from `GET /api/bootstrap` and pushed on every `agent_list` SSE.
-   * The `false` default is only ever read before bootstrap lands, which is why
-   * consumers gate on `bootstrapLoaded` (see `utils/chat-runnable.ts`) rather
-   * than trusting it — a pre-bootstrap `false` would otherwise flash a disabled
-   * composer at an install that is perfectly runnable.
+   * Computed by the server and replaced whole from bootstrap and `agent_list`, as are
+   * `harnessOnboardingCompletedAt`, `nonTurnModelResolved`, `backgroundWorkModels`, `reviewers`
+   * and `roles`; never derive these here.
+   * False until bootstrap or `agent_list` lands, so gate on `bootstrapLoaded`.
    */
   canRunTurns: boolean;
   /**
-   * docs/257 req 9 — when harness onboarding was first completed (ISO), or
-   * `null` for never.
-   *
-   * The onboarding panel's presence is this being `null` (and the GitHub gate
-   * not being up). It is a HISTORICAL fact, computed and persisted server-side:
-   * removing every credential later leaves it set, so the panel does not come
-   * back for a user who is not new. Hydrated from `GET /api/bootstrap` and
-   * pushed on every `agent_list` SSE.
+   * When harness onboarding was first completed, or `null` for never. A historical fact:
+   * removing every credential later leaves it set (docs/257-onboarding-non-blocking req 9).
    */
   harnessOnboardingCompletedAt: string | null;
   /**
-   * docs/257 req 5 — a CARD-level result or failure for one provider's
-   * accounts, keyed by provider.
-   *
-   * **In the store rather than in component state, because every notice that
-   * lands here outlives the thing that produced it.** Three cases, and each one
-   * would be lost in local state:
-   *
-   *  - A refused *duplicate* account arrives as an `agent_auth_failed` SSE, and
-   *    a handler outside React has no other channel into a component it does
-   *    not render (docs/150-multiple-provider-subscriptions req 22).
-   *  - A **successful** disconnect of the LAST account removes the account, and
-   *    `ServicesPanel` then stops rendering that service's card entirely — so a
-   *    notice held in the card's own state unmounts in the same commit that
-   *    sets it, and the user never learns which sessions were stranded. The
-   *    panel keeps a card mounted while it has a notice to show, which is what
-   *    makes this durable rather than merely relocated.
-   *  - A failover cutoff is flushed from an **unmount cleanup**, where the
-   *    component's state and setters are already gone.
+   * A result or failure for one provider's card. In the store because some writers are outside
+   * the card: the `agent_auth_failed` handler, and a cutoff saved while the card unmounts.
    */
   providerAccountNotices: Partial<Record<LoginIntegrationId, ProviderAccountNotice>>;
   /**
@@ -240,32 +186,17 @@ interface SettingsState {
 
   authDiagnostics: Record<string, AuthDiagnostics>;
   /**
-   * Which accounts' output buffers the user has opened, keyed by account id.
-   *
-   * Here rather than left to the `<details>` element because the disclosure is
-   * rendered by two different components across one sign-in — the waiting panel
-   * and then the challenge — so the element itself is destroyed and rebuilt at
-   * the moment the code arrives. Uncontrolled, the buffer a user had open
-   * snapped shut under them, and the panel jumped by the height of it.
+   * Which accounts' output buffers are open. Not left to `<details>`, because the panel is
+   * replaced by another when the code arrives.
    */
   authOutputOpen: Record<string, boolean>;
   providerAccounts: CredentialRoute[];
 
   credentialRoutes: CredentialRoute[];
 
-  /**
-   * The pin itself, which is `services.nonTurnModel`'s declared value — so this
-   * field is a view over the record and is written only by `setSettingValue`
-   * (docs/308 slice 6b, inventory.md P1). Its resolution below is not a setting
-   * and keeps a setter of its own.
-   */
+  /** A view over the record: written only by `setSettingValue`. */
   nonTurnModel: { serviceId: string; billingMode: "sub" | "key"; modelId: string } | null;
-  /**
-   * docs/252 phase 7 (req 9) — what non-turn work resolves to right now, pin or
-   * no pin, plus the derived harness. Computed server-side so the client never
-   * re-derives req 9's rule and drifts from what actually runs. `null` when
-   * nothing on this install is runnable.
-   */
+  /** What background work resolves to now, pin or no pin. `null` when nothing is runnable. */
   nonTurnModelResolved:
     | {
         serviceId: string;
@@ -281,45 +212,15 @@ interface SettingsState {
       }
     | null;
   /**
-   * docs/299 req 3 — what the background-work selector may offer.
-   *
-   * NOT `eligibleModelsOf(agentList)`, and that is the whole point of the field:
-   * that list is the union over installed harnesses, so a model provider
-   * reachable only by a direct call is missing from it however well the server
-   * resolves one. Computed server-side from the same search the resolver runs,
-   * hydrated from `GET /api/bootstrap` and pushed on every `agent_list` SSE — so
-   * adding a credential fills the picker in an open Settings tab rather than on
-   * the next reload.
+   * Not `eligibleModelsOf(agentList)`: that lacks a model provider that is reachable only by a
+   * direct call.
    */
   backgroundWorkModels: EligibleModelOption[];
-  /**
-   * docs/261 phase 3 (reqs 1, 5, 8) — both reviewer slots, in the user's order,
-   * each labelled pinned or auto-configured and carrying what it resolves to.
-   *
-   * Computed server-side and never re-derived here. Which harness runs a model,
-   * which level it reviews at, and which of the two slots is furthest from the
-   * implementer are reqs 3/4/5's rules; a second implementation in the browser
-   * would let the Reviewer tab promise something other than what reviews.
-   *
-   * Hydrated from `GET /api/bootstrap` and pushed on every `agent_list` SSE —
-   * that second channel is req 8's re-derivation made visible: adding a service
-   * has to improve an auto-configured reviewer while the tab is open, not on
-   * the next reload. Empty only before bootstrap lands.
-   */
+  /** Both reviewer slots, in the user's order. Empty only before bootstrap lands. */
   reviewers: ReviewerSlotView[];
   /**
-   * docs/264 phase 2 (req 5) — every agent role this install has, sorted by
-   * name, each carrying what it resolves to or why it cannot run.
-   *
-   * Resolved server-side and never re-derived here, for the reason `reviewers`
-   * is: which harness can carry a model and which levels it declares are
-   * catalogue rules, and a second implementation in the browser is how the
-   * Settings screen starts promising something other than what runs.
-   *
-   * Hydrated from `GET /api/bootstrap` and pushed on every `agent_list` SSE —
-   * that second channel is what makes a role go `disconnected` in an open tab
-   * when its service loses its credential, rather than on the next reload.
-   * Empty only before bootstrap lands: the reviewer is always among them.
+   * Every agent role, sorted by name, with what it resolves to or why it cannot run; what an
+   * auto role resolves to is in `reviewers`.
    */
   roles: RoleView[];
 
@@ -365,22 +266,9 @@ interface SettingsState {
 
   setNonTurnModelResolved: (resolved: SettingsState["nonTurnModelResolved"]) => void;
   setBackgroundWorkModels: (models: EligibleModelOption[]) => void;
-  /**
-   * docs/261 phase 3 — replace both reviewer slots with the server's answer.
-   *
-   * Whole-array replacement rather than a per-slot merge, and deliberately so:
-   * the two slots are resolved together (slot 2 is ranked against slot 1), so a
-   * partial update could leave the tab showing a pair the server never
-   * produced.
-   */
+  /** Replaces the whole array, because the slots are resolved together. */
   setReviewers: (reviewers: ReviewerSlotView[]) => void;
-  /**
-   * docs/264 phase 2 — replace the whole role list.
-   *
-   * Whole-array replacement, like {@link SettingsState.setReviewers}: the server
-   * resolves every role together against one credential snapshot, so a per-role
-   * merge could leave the tab showing a set the server never produced.
-   */
+  /** Replaces the whole array, because the roles are resolved together. */
   setRoles: (roles: RoleView[]) => void;
 
   setProviderAccountAuth: (loginId: LoginIntegrationId, accountId: string, auth: ProviderAccountAuth | null) => void;
@@ -525,13 +413,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     })),
 
   /**
-   * What a successful write does to the drafts it carried.
-   *
-   * A draft still holding the value that was sent is **done** and goes. One the
-   * user has typed in since — a save is a round trip, and typing does not stop
-   * for it — is their unsaved work and stays; its seed advances to what is now
-   * stored, because this write is the user's own and not the outside change the
-   * seed exists to detect.
+   * Drops each draft that still holds the sent value. One typed in since stays, and its seed
+   * advances, because this write was the user's own.
    */
   settleSettingDrafts: (committed) =>
     set((state) => {
@@ -605,8 +488,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   finishAuthDiagnostics: (accountId, status, message) =>
     set((state) => {
       const current = state.authDiagnostics[accountId];
-
-      // that never ran a challenge.
+      // Without a progress or log event there is no record to finish.
       if (!current) return {};
       return {
         authDiagnostics: {

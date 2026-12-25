@@ -9,23 +9,9 @@ import { resumeSessionInternal } from "../stores/actions/session-actions.js";
 import { __resetHistoryCache } from "../utils/session-data.js";
 
 /**
- * Hydration ordering over the REAL hook composition — `useSessionWebSocket` +
- * `useConnectionSync` + `useMessageHandler`, in App's order — because every bug
- * here lives in the seam between them and none of it reproduces in a hook
- * tested alone.
- *
- * `historyLoaded` is the ordering guard that makes the attach-time
- * `turn_snapshot` land ON TOP of the `GET /history` baseline rather than under
- * it: `useMessageHandler` queues the snapshot only while the flag is false.
- * Losing that ordering is what produced "switch away mid-turn, switch back, and
- * part of the running turn is gone until a reload".
- *
- * One rule holds the whole file together: **the store flag is the single source
- * of truth for whether the transcript has its baseline, and hydration keys on
- * it.** Each test pins a sequence that a plausible simplification would break —
- * a socket that never changes status, a resume that never moves the socket, a
- * load still running after it raised the flag, an open that needs no load, and
- * the stale-`"open"` render at the start of an ordinary switch.
+ * The three hooks composed in App's order, because these bugs live between them.
+ * `historyLoaded` keeps the attach-time `turn_snapshot` on top of the history baseline, and
+ * hydration keys on that flag.
  */
 
 class FakeWebSocket {
@@ -184,20 +170,8 @@ describe("transcript hydration across session switches and reconnects", () => {
     });
   });
 
-  /**
-   * planning#467 asked whether a validated `304` opens a live transcript-
-   * truncation window: the cached payload holds only persisted rows, and
-   * re-installing it wholesale wipes everything the running turn has streamed
-   * since its last boundary.
-   *
-   * It does not, and the reason is the same `historyLoaded` gate the rest of
-   * this file is about — nothing specific to the `304`. The reconnect lowers
-   * the flag, `useMessageHandler` queues the attach snapshot behind it, the
-   * install raises it, and the drain then replaces the in-progress rows with
-   * the snapshot's. Pinned END-TO-END on the cached path because the reasoning
-   * spans four files and the `304` reaches the install by a different route,
-   * so neither the store test nor a hook tested alone can fail on a break here.
-   */
+  // planning#467: the cached payload holds only persisted rows, and the queued snapshot then
+  // restores the running turn's tail.
   it("restores the running turn's tail after a reconnect whose history load answered 304", async () => {
     historyEtag = '"v1"';
     useSessionStore.getState().setSessionId("A");
@@ -251,20 +225,8 @@ describe("transcript hydration across session switches and reconnects", () => {
     });
   });
 
-  /**
-   * The counterpart hazard: the baseline being lowered by something that does
-   * NOT move the socket. Hydration has to be keyed on the flag itself, or the
-   * transcript sits cleared with every incoming event queued behind a load that
-   * is never issued.
-   *
-   * Driven by lowering the flag directly rather than through a resume of the
-   * session already on screen, which is what this used to do: that resume is now
-   * a no-op (planning#467 — it destroyed a running turn's tail with no attach
-   * coming to restore it, see the test below), so it can no longer stand in for
-   * "something lowered the flag". The property is unchanged and still live — a
-   * switch that begins while the socket is already connecting lowers the flag
-   * with `setStatus("connecting")` a no-op, which is the first test in this file.
-   */
+  // Hydration must key on the flag itself, or a flag lowered without moving the socket leaves
+  // live events queued.
   it("re-issues the history load whenever the baseline is lowered without moving the socket", async () => {
     useSessionStore.getState().setSessionId("A");
     renderHook(({ id }: { id: string }) => useConnectionStack(id), {
@@ -284,23 +246,8 @@ describe("transcript hydration across session switches and reconnects", () => {
     expect(useSessionStore.getState().messages.map((m) => m.text)).toEqual(["A baseline"]);
   });
 
-  /**
-   * planning#467, found by review — the ONE path where the running turn's tail
-   * is genuinely lost, and the reason it is not a `304` problem.
-   *
-   * Every other entry into `loadSessionHistory` is preceded by an attach, so a
-   * `turn_snapshot` follows the install and restores whatever the payload did
-   * not carry. A resume of the session ALREADY ON SCREEN is the exception: the
-   * session id does not change, so `useSessionWebSocket`'s memoized URL does not
-   * change, so no socket is built and the server never attaches. Nothing is
-   * coming to repair the install — and `resumeSessionInternal` has already
-   * cleared the transcript by then, so it is the CLEAR that loses the tail, not
-   * the install. Skipping the install would not have saved it.
-   *
-   * So the reset is skipped when the session is already the current one. There
-   * is nothing for it to do there: the stores it clears belong to the session
-   * being resumed.
-   */
+  // planning#467: the session id does not change, so no socket is built and no attach comes to
+  // repair a cleared transcript.
   it("keeps the running turn's unpersisted tail when the session already on screen is resumed", async () => {
     useSessionStore.getState().setSessionId("A");
     renderHook(({ id }: { id: string }) => useConnectionStack(id), {
@@ -324,13 +271,8 @@ describe("transcript hydration across session switches and reconnects", () => {
       .toEqual(["persisted", "streamed since"]);
   });
 
-  /**
-   * The same snapshot-under-history loss, reached WITHOUT a session switch: a
-   * plain reconnect whose old history response resolves while the replacement
-   * socket is still connecting. The transcript then already has its baseline,
-   * so the reconnect must not issue a second destructive load underneath the
-   * snapshot the new attach is about to deliver.
-   */
+  // The transcript already has its baseline, so the reconnect must not load again underneath
+  // the coming snapshot.
   it("keeps the attach snapshot when a reconnect's old history response landed first", async () => {
     useSessionStore.getState().setSessionId("A");
     const { result } = renderHook(({ id }: { id: string }) => useConnectionStack(id), {
@@ -417,15 +359,8 @@ describe("transcript hydration across session switches and reconnects", () => {
     expect(useSessionStore.getState().pendingWsMessage).toBeUndefined();
   });
 
-  /**
-   * An ordinary switch from an open socket must issue exactly one load for the
-   * incoming session. `status` is React state, so the render that changes the
-   * socket URL still carries the OUTGOING socket's `"open"` — and hydration now
-   * keys on `historyLoaded`, which `resumeSessionInternal` lowers in that same
-   * render. `useWebSocket` reporting `"connecting"` for a URL it has not opened
-   * yet is what keeps that stale render from starting a doomed second load (and
-   * a second round of `onSessionConnect` hydration with it).
-   */
+  // The render that changes the URL still carries the outgoing socket's "open", which must not
+  // start a second load.
   it("issues exactly one history load for an ordinary switch from an open socket", async () => {
     useSessionStore.getState().setSessionId("A");
     const { rerender } = renderHook(({ id }: { id: string }) => useConnectionStack(id), {

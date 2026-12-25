@@ -26,14 +26,7 @@ export function overrideFromMode(mode: NetworkMode): boolean | null {
   return null;
 }
 
-/**
- * docs/285 — the network options, in ONE set of words.
- *
- * The dialog said "Inherit global" while the composer would have said "Inherit
- * workspace", and one value must not have two names. "Workspace" won because it
- * is what the product calls the setting everywhere else (Settings → Network);
- * "global" named nothing the user can point at.
- */
+/** One set of words for every surface that shows the mode. */
 export const NETWORK_MODE_LABEL: Record<NetworkMode, string> = {
   inherit: "Inherit workspace",
   contained: "Contained",
@@ -47,18 +40,8 @@ export function resolvesToContained(mode: NetworkMode, globalEnabled: boolean): 
 }
 
 /**
- * docs/285 — the enforcement warning, naming the CASE and its remediation.
- * `null` when there is nothing to warn about.
- *
- * `enforcementActive: false` covers two deployments whose consequences point in
- * OPPOSITE directions — enforcement switched off means a contained session runs
- * **open**, a missing sidecar image means it **will not start** — so a warning
- * built on the boolean either overstates one case or hedges into telling the
- * user nothing they can act on. Both surfaces read this, so they cannot drift
- * into saying different things about one deployment.
- *
- * Callers show it only while the session resolves to Contained: an Open session
- * is not claiming protection, so there is no gap between claim and reality.
+ * `null` means nothing to warn about. `disabled` runs open; `no-sidecar` does not start. Show
+ * it only while the session resolves to Contained.
  */
 export function enforcementWarning(status: EgressEnforcementStatus): string | null {
   if (status === "disabled") {
@@ -70,13 +53,7 @@ export function enforcementWarning(status: EgressEnforcementStatus): string | nu
   return null;
 }
 
-/**
- * Per-session mutation revision, bumped by every write from every surface.
- *
- * Module-level rather than per-component precisely because the ordering problem
- * is BETWEEN components: two component-local counters would each be internally
- * consistent and jointly meaningless.
- */
+/** Bumped by every write; module-level because it orders writes between components. */
 const revisions = new Map<string, number>();
 const listeners = new Set<(sessionId: string) => void>();
 
@@ -190,8 +167,8 @@ export function useSessionNetworkMode(sessionId: string | null): SessionNetworkM
     [applySettings],
   );
 
-  // req 8 — the state resets with the session, so a pick never carries over to
-
+  // docs/285-network-mode-at-session-creation req 8: the state resets with the session, so a
+  // pick never carries over.
   // eslint-disable-next-line no-restricted-syntax -- external system sync: read the session's mode when it changes
   useEffect(() => {
     setModeState("inherit");
@@ -245,22 +222,17 @@ export function useSessionNetworkMode(sessionId: string | null): SessionNetworkM
           applySettings(settings);
         } catch (err) {
           console.error("[session-network-mode] failed to write the session's mode:", err);
-
-          // older write that SUCCEEDED never advanced it, so a newer failure
-
-          // in every interleaving, and cannot drift.
-
+          // Re-read instead of reverting: an older write may have succeeded, so any remembered
+          // value can be wrong.
           if (currentRevision(sessionId) === revision && mountedSession.current === sessionId) {
             await refresh(sessionId);
           }
         } finally {
           writesInFlight.current -= 1;
           endWrite();
-
-          // Both halves are load-bearing, and each replaced a wrong rule. Asking
-
-          // order, because the last write to settle is routinely not the one whose
-
+          // Open the barrier only when no write is in flight and the server reported the shown
+          // value. Re-read first, because the server applies writes in arrival order, not issue
+          // order.
           if (writesInFlight.current === 0 && mountedSession.current === sessionId) {
 
             const fresh = await refresh(sessionId);

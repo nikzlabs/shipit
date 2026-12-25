@@ -240,7 +240,6 @@ describe("usePreviewErrors", () => {
 
     const removedMessageCall = removeSpy.mock.calls.find((c) => c[0] === "message");
     expect(removedMessageCall).toBeDefined();
-    // The migration to useEventListener must remove the exact listener it added.
     expect(removedMessageCall![1]).toBe(addedMessageCall![1]);
 
     addSpy.mockRestore();

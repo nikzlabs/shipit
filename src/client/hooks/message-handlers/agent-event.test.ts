@@ -28,11 +28,6 @@ beforeEach(() => {
 });
 
 describe("handleAgentEvent — card carrier message is never a merge target (planning#114)", () => {
-
-  // buffered pre-card `agent_assistant` replayed on switch/reconnect must NOT
-
-  // the agent stopped). The card must survive, and the replayed event appends
-
   it("does not drop permissionPrompt when a streaming agent_assistant follows the card", () => {
     const cardMsg: ChatMessage = {
       role: "assistant",
@@ -81,7 +76,6 @@ describe("handleAgentEvent — card carrier message is never a merge target (pla
     expect(messages[1].notice).toBeUndefined();
   });
 
-  // a standalone tool arriving on the heels of a notice must not merge either.
   it("does not fold a standalone tool call into a streaming notice row", () => {
     useSessionStore.setState({
       messages: [{
@@ -112,17 +106,6 @@ describe("handleAgentEvent — card carrier message is never a merge target (pla
 });
 
 describe("the 1 MB client cap is fetchable, not a dead end (docs/244)", () => {
-  /**
-   * The cap is a backstop for the classes the serve-path projection leaves
-   * inline, and what it does depends on whether the clipped body can be got
-   * back. Three cases, and getting any of them wrong is a visible bug:
-   *
-   *   - a subagent FINAL REPORT is never capped (nothing renders an expand
-   *     affordance for it, so clipping it destroys it);
-   *   - a NESTED result is capped but not marked (its row isn't committed yet,
-   *     so a fetch marker would promise a 404);
-   *   - an ordinary result is capped AND marked, and the fetch resolves.
-   */
   const resultEvent = (content: string, opts: { id?: string; parent?: string } = {}): WsAgentEvent => ({
     type: "agent_event",
     event: {
@@ -154,8 +137,6 @@ describe("the 1 MB client cap is fetchable, not a dead end (docs/244)", () => {
     const result = resultFor("tu-big");
     expect(result).toBeTruthy();
     expect(result!.truncated).toBe(true);
-    // The label must describe the WHOLE body, not the clipped prefix — a count
-
     expect(result!.totalLines).toBe(30_000);
     expect(result!.content.length).toBeLessThanOrEqual(CLIENT_CONTENT_CAP);
     expect(huge.startsWith(result!.content)).toBe(true);
@@ -182,8 +163,6 @@ describe("the 1 MB client cap is fetchable, not a dead end (docs/244)", () => {
   });
 
   it("prefers the server's markers over the cap's when both are present", () => {
-    // A server-sliced result arrives well under the cap, so the cap must not
-
     const event = {
       type: "agent_event",
       event: {
@@ -227,14 +206,8 @@ describe("what the cap must NOT do (docs/244 round-3)", () => {
   } as unknown as WsAgentEvent);
 
   for (const parentTool of ["Task", "Agent"]) {
-    /**
-     * docs/109 req 7/8 — this used to assert the opposite ("never caps a final
-     * report, however big"), because the card rendered it whole with no expand
-     * affordance and no fetch. It now clamps behind a *Show the full report*
-     * modal, so a TOP-LEVEL report is capped like anything else — and marked,
-     * because a top-level row is committed in the same tick as its emit and the
-     * modal's fetch resolves against it.
-     */
+    // docs/109-subagent-transparency reqs 7, 8: the full-report modal can fetch a top-level
+    // report, so it is capped and marked.
     it(`caps a top-level ${parentTool} final report and marks it fetchable`, () => {
       handleAgentEvent(ctx, assistantEvent("", [{ id: "tu-task", name: parentTool, input: { prompt: "audit" } }]));
       handleAgentEvent(ctx, resultEvent("tu-task", overCap));
@@ -278,21 +251,8 @@ describe("what the cap must NOT do (docs/244 round-3)", () => {
 });
 
 describe("the cap never breaks an MCP content-block array (docs/244)", () => {
-  /**
-   * A Playwright screenshot arrives as a `JSON.stringify`'d array of
-   * `{type:"text"}` / `{type:"image"}` blocks, which `parseContentForImages`
-   * re-parses to draw the image. It is ONE line, so the raw cap used to cut it
-   * mid-array — the JSON stopped parsing, the parse returned null, and the
-   * tool-call modal drew the whole payload, base64 included, as a wall of raw
-   * JSON where the screenshot should be.
-   *
-   * The serve-path projection substitutes an `/images/:hash` URL and never has
-   * this problem; what reaches the cap is the class the projection deliberately
-   * leaves inline — a nested subagent's screenshot above all, since nothing
-   * strips it until its row is committed. So this is exercised at the nesting
-   * the bug was reported at, and asserted through the same function the modal
-   * calls.
-   */
+  // A nested screenshot reaches the cap inline, so check that the modal's parser can still read
+  // it.
   const bigScreenshot = JSON.stringify([
     { type: "text", text: "### Result\n- [Screenshot of viewport](../tmp/.playwright-mcp/page.png)" },
     { type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw0KGgo".concat("A".repeat(CLIENT_CONTENT_CAP + 400_000)) } },
@@ -362,8 +322,6 @@ describe("the cap never breaks an MCP content-block array (docs/244)", () => {
   });
 
   it("leaves a non-content-block JSON array on the raw cap", () => {
-
-    // shorten, so the structural path must decline and the byte bound stand.
     const data = JSON.stringify(Array.from({ length: 40_000 }, (_, i) => ({ id: i, value: "z".repeat(40) })));
     expect(data.length).toBeGreaterThan(CLIENT_CONTENT_CAP);
     handleAgentEvent(ctx, assistantEvent("", [{ id: "tu-json", name: "Bash", input: { command: "cat data.json" } }]));
@@ -387,27 +345,8 @@ describe("a subagent's subagent (docs/244 round-4)", () => {
       .flatMap((m) => [...(m.toolResults ?? []), ...(m.subagentEvents ?? []).flatMap((e) => e.kind === "tool_result" ? e.toolResults : [])])
       .find((r) => r.toolUseId === id);
 
-  /**
-   * The overlap case that slipped through round 3: an INNER Task's result is
-   * simultaneously a nested result (it carries `parentToolUseId`) and a
-   * subagent final report (its own tool is a Task). The two rules disagree —
-   * "cap nested results" vs "ship a final report whole" — and the final report
-   * rule has to win.
-   *
-   * docs/109 did NOT change this case, though it changed the reason. A
-   * top-level report is now capped, because the *Show the full report* modal
-   * can fetch the rest from the persisted row. A nested result's row is not
-   * written until the next top-level boundary, so live there is nothing to
-   * fetch: capping it here would destroy the tail with no affordance to get it
-   * back, and marking it would promise a 404. Shipping it whole is the only
-   * option that loses nothing — the history path bounds it properly on the next
-   * load.
-   *
-   * The bug was that the inner Task's `tool_use` lives in the parent's
-   * `subagentEvents`, not in `message.toolUse`, so the name lookup returned
-   * `undefined` and the result took the ordinary nested branch. The earlier
-   * nested test never recorded an inner tool use, so it passed throughout.
-   */
+  // An inner Task's report ships whole: its row is not committed yet, so there is nothing to
+  // fetch. Its `tool_use` lives in the parent's `subagentEvents`, not in `toolUse`.
   it("never caps an inner Task's final report", () => {
 
     handleAgentEvent(ctx, assistantEvent("", [{ id: "outer", name: "Task", input: { prompt: "audit" } }]));
@@ -463,9 +402,6 @@ describe("a subagent's subagent (docs/244 round-4)", () => {
 });
 
 describe("a tool result routes to the message that issued the call", () => {
-
-  // row was always right, so only a page RELOAD repaired it. It must be right
-
   const resultEvent = (id: string, content: string): WsAgentEvent => ({
     type: "agent_event",
     event: {

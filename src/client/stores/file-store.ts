@@ -16,9 +16,7 @@ export function markUploadDeleted(path: string) {
   set.add(path);
   localStorage.setItem(DELETED_UPLOADS_KEY, JSON.stringify([...set]));
 }
-
-// undone delete) must supersede any stale tombstone for its path — otherwise
-
+// A re-upload can reuse the path, so its old tombstone must go.
 export function clearUploadTombstone(path: string) {
   const set = getDeletedUploads();
   if (!set.delete(path)) return;
@@ -115,18 +113,9 @@ const initialState = {
 };
 
 /**
- * docs/293 req 3 — the bytes behind each upload chip that has not landed on the
- * server yet, so "Retry" can re-POST them and a remounted composer can resume an
- * upload it did not start.
- *
- * This lives beside the store, NOT inside `useFileUpload`, because the two have
- * different lifetimes and that difference was a defect: the chips are store
- * state, while a hook is remounted whenever the layout crosses the mobile
- * breakpoint (`AppLayout` swaps component trees) — leaving a chip on screen whose
- * bytes had gone, so Retry deleted the attachment and a deferred upload sat at
- * "uploading" forever. Keyed by upload-item id, cleared by exactly the store
- * actions that drop the chips, so it can neither go stale nor outlive what is on
- * screen.
+ * docs/293-send-with-attachments req 3: the bytes of each upload that has not landed, by
+ * upload-item id. Kept here, not in `useFileUpload`: the hook remounts at the mobile breakpoint
+ * and the chips do not.
  */
 const uploadBytes = new Map<string, File>();
 
@@ -165,17 +154,8 @@ export function hasActiveUploads(): boolean {
 }
 
 /**
- * Uploads the user explicitly dismissed while they were still in flight.
- *
- * docs/294 req 7 — the completion handler has to know WHY a chip is missing, and
- * the chip list cannot tell it: `switchSession` clears every chip, so "gone"
- * means both "the user removed it" and "the user went elsewhere". Inferring it
- * from the current session id fails in both directions — A→B→A restores the
- * session without restoring the chip (so a live upload was deleted), and
- * Remove-then-switch loses the removal (so a dismissed attachment came back).
- * Recording the intent against the upload's own id is the only thing that
- * survives both journeys. NOT cleared on session switch, for exactly that
- * reason.
+ * docs/294-upload-hydration-races req 7: a missing chip can mean that the user removed it or
+ * that they switched away, so record the removal by upload id. Not cleared on a session switch.
  */
 const dismissedUploads = new Set<string>();
 
@@ -192,23 +172,10 @@ export function forgetUploadDismissal(id: string): void {
 }
 
 /**
- * docs/294 — the two counters that tell `hydrateUploads` whether its answer is
- * still true by the time it arrives.
- *
- * `uploadsChangeSeq` moves whenever the set of files on the server changes from
- * this client (an upload lands, a file is deleted). A listing requested before
- * such a change describes a world that no longer exists, and applying it left
- * the panel showing a set of files that is not the one on disk.
- *
- * It is keyed BY SESSION, and that is load-bearing rather than tidy: a session's
- * uploads go on completing after the user has switched away, and a global
- * counter let those completions invalidate the *new* session's perfectly
- * current listing — four of them in a row would exhaust the retry chain and
- * leave the new session's panel empty.
- *
- * `hydrateSeq` identifies the newest hydration. An older one must not apply its
- * answer over a newer one's, and must not refetch either: the newer request is
- * already doing that.
+ * `uploadsChangeSeq` moves when this client changes the files on the server, so an older
+ * listing is stale. Keyed by session, because uploads of a session the user left must not
+ * invalidate the current listing (docs/294-upload-hydration-races).
+ * Only the hydration that holds the newest `hydrateSeq` may apply its answer or refetch.
  */
 const uploadsChangeSeq = new Map<string, number>();
 let hydrateSeq = 0;
@@ -220,10 +187,8 @@ export function noteUploadsChanged(sessionId: string): void {
 }
 
 /**
- * Forget every pending upload: its bytes, and the record that a request is
- * running for it. Called when the chips themselves are dropped (a session
- * switch), where an in-flight request has nothing left to update and an id with
- * no chip can never be resumed — so keeping either would only leak.
+ * For a session switch: the chips are gone, so their bytes and upload records could never be
+ * used again.
  */
 export function forgetPendingUploads(): void {
   uploadBytes.clear();
@@ -280,28 +245,22 @@ export const useFileStore = create<FileState>((set, get) => ({
   },
 
   hydrateUploads: async (sessionId, attempt = 0) => {
-
-    // is no longer current must not get that authority.
     const seq = ++hydrateSeq;
     const changeAtStart = uploadsChangeSeq.get(sessionId) ?? 0;
-    // docs/294 req 1 — a mutation that is still UNRESOLVED cannot have bumped
-    // the counter yet, so the counter alone cannot see this overlap. A listing
-
+    // docs/294-upload-hydration-races req 1: an upload still in flight has not bumped the
+    // counter yet.
     const mutatingAtStart = hasActiveUploads();
     try {
       const res = await fetch(`/api/sessions/${sessionId}/files/uploads`);
       if (!res.ok) return;
       const data = (await res.json()) as { files: UploadedFile[] };
 
-      // req 3 — a newer hydration owns the store now. Drop this one, and do NOT
-
+      // A newer hydration owns the store: do not apply, and do not refetch.
       if (seq !== hydrateSeq) return;
 
       if (useSessionStore.getState().sessionId !== sessionId) return;
-      // req 1 — the listing predates a change this client made, so it cannot
-
-      // policy beyond this) so a session churning uploads cannot spin the
-
+      // The listing may predate a change by this client. The refetches are bounded, so constant
+      // uploads cannot spin the loop.
       if (
         (uploadsChangeSeq.get(sessionId) ?? 0) !== changeAtStart
         || mutatingAtStart
@@ -324,13 +283,8 @@ export const useFileStore = create<FileState>((set, get) => ({
         if (deletedPaths.size > 0) localStorage.setItem(DELETED_UPLOADS_KEY, JSON.stringify([...deletedPaths]));
         else clearDeletedUploads();
       }
-
-      // already-sent file is pruned here and never shown as a chip.
-
-      // docs/294 req 4 — it deliberately does NOT prune a path merely because
-
-      // deleted out of shared localStorage, and the counters below cannot see
-
+      // docs/294-upload-hydration-races req 4: do not prune a draft path only because the
+      // listing lacks it, since another tab may have added it.
       const sentPaths = new Set<string>();
       for (const msg of useSessionStore.getState().messages) {
         if (msg.role !== "user") continue;
@@ -347,9 +301,8 @@ export const useFileStore = create<FileState>((set, get) => ({
       if (draftChanged) saveDraftUploads(sessionId, [...draftSet]);
 
       set((state) => {
-
-        // path yet) must not be wiped. Everything else is rebuilt from disk,
-
+        // A pending upload may not be on disk yet, so keep it; the rest is rebuilt from the
+        // listing.
         const pendingInMemory = state.sessionUploads.filter((u) => u.pending);
         const pendingPaths = new Set(
           pendingInMemory.map((u) => u.path).filter((p): p is string => Boolean(p)),

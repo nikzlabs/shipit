@@ -11,28 +11,9 @@ import type { AgentId } from "../../server/shared/types.js";
 import type { AgentOption, ModelChoice } from "../agent-types.js";
 
 /**
- * **A harness pick has to move the model seed, or it is not a pick.**
- *
- * The harness a new session is created on is derived FROM the saved model
- * (`newSessionAgentId`, docs/142: the model is the single source of truth). So a
- * control that writes only `vibe-agent-id` is outvoted by the unchanged
- * `vibe-model-id` the moment anything re-derives — and `useUiStore.reset()`
- * re-derives on every new session and every session switch. The pick survives
- * exactly as long as the page stays put, which is why the failure reads as "the
- * dropdown switched back on its own" rather than as a dropdown that never
- * worked.
- *
- * docs/166 fixed this for Quick Capture, whose creation params carry the model
- * directly. The composer looked exempt — it sends `set_agent`, and the server
- * re-resolves THAT SESSION's model (`conformSelectionToAgent`) — but the server
- * never touches the browser's global seed, so the next session derived the old
- * harness again. One rule now serves both, because a third copy is how the two
- * would drift apart on exactly the models this exists for.
- *
- * The in-session half is deliberately NOT duplicated here: `set_agent` remains
- * the only thing that moves a live session's model, so the server stays the sole
- * authority on what a session runs. This moves the SEED — the answer to "what
- * will the next session be created on".
+ * A new session's harness is derived from the saved model (docs/142), so a harness pick must
+ * move the model seed too, or the next reset undoes it. This moves the seed only; `set_agent`
+ * moves a live session's model.
  */
 
 export interface CurrentSeed {
@@ -42,18 +23,9 @@ export interface CurrentSeed {
 }
 
 /**
- * The row a harness switch should land on: **the same model wherever the new
- * harness offers it**, and its first row only when it does not.
- *
- * A harness switch is not a model switch. The models that make this matter are
- * precisely the ones both harnesses run — DeepSeek, GLM, anything through a
- * gateway — so dropping to `rows[0]` whenever the harness changes would change
- * the model in the one case the user is least expecting it to.
- *
- * The same `(service, billing mode)` is preferred over the same id elsewhere, so
- * the switch cannot silently re-bill an identical id through another service
- * (docs/252 req 11). `rows[0]` is the last resort and is what the model picker
- * itself falls back to, so the trigger, the menu and the created session agree.
+ * Keeps the same model wherever the new harness offers it, else takes the first row. Prefers
+ * the same service and billing mode, because another service bills the model differently
+ * (docs/252-custom-models req 11).
  */
 export function modelRowAfterHarnessPick(
   rows: ModelChoice[],
@@ -75,13 +47,9 @@ export function modelRowAfterHarnessPick(
 }
 
 /**
- * Persist a deliberate harness pick: the harness AND the model seed that has to
- * agree with it. Returns the model id now seeded, or `undefined` when the
- * harness offers no row to seed (its auth gate should have refused the pick).
- *
- * Clears the parked selection, because this is the user speaking: a pick made
- * while their usual harness is unreachable must not be undone when it comes back
- * (see `ParkedHarness` in `local-storage.ts`).
+ * Saves the harness and a matching model seed, and clears the parked selection, because a
+ * deliberate pick must not be undone. Returns the seeded model id, or `undefined` when the
+ * harness offers none.
  */
 export function persistHarnessPick(opts: {
   agentId: AgentId;
@@ -93,9 +61,7 @@ export function persistHarnessPick(opts: {
   const saved = getSavedModelSelection();
   const modelId = opts.current?.modelId ?? getSavedModelId();
 
-  // session model — must not have the slot's service attached to a model it was
-  // never about, or "prefer the same group" would prefer a group the model is
-
+  // Attach the saved service only when the saved selection is for this same model.
   const group =
     opts.current?.serviceId !== undefined
       ? { serviceId: opts.current.serviceId, billingMode: opts.current.billingMode }
@@ -121,8 +87,7 @@ export function persistHarnessPick(opts: {
   } else {
     saveModelId(next.modelId);
   }
-  // `saveModelSelection` REFUSES a triple this build's catalogue cannot place,
-
+  // `saveModelSelection` refuses a triple the catalogue cannot place; save by id alone then.
   if (getSavedModelId() !== next.modelId) saveModelId(next.modelId);
   return next.modelId;
 }

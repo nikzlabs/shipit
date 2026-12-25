@@ -11,24 +11,7 @@ import { useUiStore } from "../stores/ui-store.js";
  * over (docs/258 req 12): start the named service if it isn't running, then
  * select its port.
  *
- * **Why this lives in `App`.** `start_service` is a WebSocket message and the
- * socket is held by `App`, which threads `send` down as props. A markdown link's
- * click handler is nowhere near it, and a module-level `send` singleton would be
- * a new global for one call site — so the click records a destination in the
- * store and this hook, mounted where the socket already is, acts on it.
- *
- * **The port must be reselected when the service reaches `running`.** This is
- * the part that does not fall out for free. `selectedPort` is derived from the
- * session's remembered target and holds a port only while that target's service
- * is actually running (planning#478), so selecting a stopped service's port up
- * front is undone by the next reconcile. In a session where service A is already
- * running and the pointer targets stopped service B, the panel would therefore
- * stay on A after B starts. `selectedPort` is a view of the present, never
- * durable pending state, so the intent selects its own port explicitly — which
- * is also what records B as the session's target from then on.
- *
- * Navigating the slot itself belongs to `PreviewFrame`, which owns the iframe
- * pool; this hook stops once the right port is selected.
+ * A click on a stopped service records only the intent, so its port is selected at `running`.
  */
 export function usePreviewLinkIntent(
   sessionId: string | undefined,
@@ -37,18 +20,11 @@ export function usePreviewLinkIntent(
   const intent = usePreviewStore((s) => s.previewLinkIntent);
   const services = usePreviewStore((s) => s.services);
   /**
-   * Services this feature has asked to start, by name — the one durable fact
-   * the flow needs, and the thing that tells req 12's case apart from req 10's:
-   * a service sitting in `error` that we have NOT asked about is simply not
-   * running (so start it), while one that reaches `error` after our request is
-   * a start that failed (so report it).
+   * Services we asked to start. An `error` after our request is a failure to report; an `error`
+   * before it is a service to start.
    *
-   * A ref rather than a field on the intent, deliberately. Writing it to the
-   * store would re-run this effect with the service status unchanged — still
-   * `stopped`, because the server has not answered yet — and the "did it take?"
-   * branch would fire against its own write every single time. It also survives
-   * a second click replacing the intent, which is what stops two rapid clicks
-   * on one stopped service from sending two starts.
+   * A ref, because a store write would re-run the effect before the server answers. It outlives
+   * the intent, so a second click does not send a second start.
    */
   const startRequested = useRef<Set<string>>(new Set());
 
@@ -57,14 +33,13 @@ export function usePreviewLinkIntent(
     if (!intent) return;
     const store = usePreviewStore.getState();
 
-    // `sessionId`, so this check cannot be delegated to them.
     if (!sessionId || intent.sessionId !== sessionId) {
       store.clearPreviewLinkIntent(intent.clickId);
       return;
     }
 
-    // it, a service that never starts would leave the destination armed, and
-
+    // Silent, because expiry is not a failure detector: it stops an old pointer from firing
+    // later.
     if (Date.now() - intent.startedAt > PREVIEW_LINK_INTENT_TTL_MS) {
       store.clearPreviewLinkIntent(intent.clickId);
       return;
@@ -83,10 +58,9 @@ export function usePreviewLinkIntent(
       return;
     }
 
-    // is the point: a click arriving during a start must not queue a second one.
+    // Wait, so that a click during a start does not queue a second one.
     if (service.status === "starting") return;
 
-    // user holding a link that can never work again.
     if (!startRequested.current.has(service.name)) {
       if (!send({ type: "start_service", name: intent.service })) {
         fail(store, intent.clickId, "That link can't be opened — this session isn't connected.");
@@ -96,8 +70,8 @@ export function usePreviewLinkIntent(
       return;
     }
 
-    // in the moment before the server answers, and a start that quietly never
-
+    // `stopped` after our request is not a failure: it is also the status before the server
+    // answers.
     if (service.status === "error") {
       startRequested.current.delete(service.name);
       fail(store, intent.clickId, `Service "${intent.service}" failed to start.`);

@@ -1,5 +1,3 @@
-
-
 import { describe, it, expect } from "vitest";
 import {
   chatDisabledReason,
@@ -73,9 +71,6 @@ describe("harnessOnboardingPanelVisible (req 9)", () => {
   });
 
   it("is suppressed while the GitHub gate is up", () => {
-
-    // earlier draft asserted the two were never on screen together and shipped
-
     expect(harnessOnboardingPanelVisible({ ...base, githubGateUp: true })).toBe(false);
   });
 
@@ -95,8 +90,6 @@ describe("harnessOnboardingPanelVisible (req 9)", () => {
   });
 
   it("shows nothing before bootstrap has answered", () => {
-    // The store's pre-bootstrap default is "never completed", so without this a
-
     expect(harnessOnboardingPanelVisible({ ...base, bootstrapLoaded: false })).toBe(false);
   });
 });

@@ -37,15 +37,8 @@ export interface ManagedServiceState {
 }
 
 /**
- * A destination a `shipit-preview://` pointer asked for, held until the panel
- * can actually go there (req 2, req 12).
- *
- * **Deliberately not `previewPaths`.** That map means *"the last path this page
- * reported about itself"* and a live page writes to it at any time through the
- * injected `path` message (`PreviewFrame.tsx`). A document still on screen
- * during a pending start or navigation would therefore overwrite the
- * destination before it was ever used: the queued destination and the observed
- * location are two different facts and must not share a slot.
+ * Where a `shipit-preview://` link asked to go, held until the panel can go there. Not in
+ * `previewPaths`: the live page writes to that map and would overwrite the destination.
  */
 export interface PreviewLinkIntent {
 
@@ -64,12 +57,7 @@ export interface PreviewLinkIntent {
   startedAt: number;
 }
 
-/**
- * How long an unfulfilled intent stays live. Not a failure detector (req 10 is
- * best effort): it stops an intent for a service that never starts from firing
- * minutes later, when the user has since selected that port by hand and would be
- * yanked to a destination they no longer remember asking for.
- */
+/** Stops an intent for a service that never starts from moving the user minutes later. */
 export const PREVIEW_LINK_INTENT_TTL_MS = 120_000;
 
 /**
@@ -131,16 +119,9 @@ const MAX_STARTUP_STEP_LOG_LINES = 50;
 const DEDUP_WINDOW_MS = 1000;
 
 /**
- * Per-session state that gets snapshotted on session switch.
- *
- * The device-viewport choice is deliberately NOT here (docs/278): it lives in
- * `viewportMemory`, written through on every mutation and localStorage-backed,
- * so it survives a page reload — which this in-memory snapshot cannot. The
- * same now goes for which preview the pane is on (`previewTargetMemory`,
- * planning#478): a snapshotted `selectedPort` is a port, and a port can change
- * hands or stop existing while a session sits off screen, so it was never a
- * safe thing to restore. The rest of the snapshot is transport state the server
- * re-sends anyway.
+ * Snapshotted on a session switch. The viewport (`viewportMemory`) and the target
+ * (`previewTargetMemory`) are not here, because both must survive a reload. Never snapshot
+ * `selectedPort`: a port can change hands while the session is off screen (planning#478).
  */
 export interface SessionPreviewSnapshot {
   status: PreviewStatus | null;
@@ -321,27 +302,10 @@ interface PreviewTargetInputs {
 }
 
 /**
- * Decide which preview the pane is on, and what to remember about it.
- *
- * The pane must never change service on its own (planning#478). Two things used
- * to make it do exactly that, and both are the same defect — the pane's identity
- * was a *port*, derived fresh from whatever was running:
- *
- * - `selectedPort` was cleared whenever the chosen port was not among the
- *   running ones, so a session switch that found the container reclaimed (or
- *   the service merely restarting) forgot the choice permanently.
- * - With no choice recorded, the pane followed `status.port` — the server's
- *   *first running* preview service. A second service starting, or the first
- *   one restarting, silently moved the pane to a different app.
- *
- * So the session's target is remembered **by service name**, and it is recorded
- * for whatever the pane is showing — a pin the user never had to make. A
- * remembered service that is not running right now keeps the pane: a declared
- * service keeps its port while stopped, so the pane holds that port and waits
- * for the service to come back rather than showing a different app.
- *
- * `write`: `undefined` leaves the memory alone, `null` deletes the entry, an
- * object replaces it.
+ * The pane does not leave a stopped service on its own (planning#478): the target is remembered
+ * by service name and waited for while it has a port, until a non-empty list no longer names
+ * it.
+ * `write`: `undefined` keeps the memory, `null` deletes the entry.
  */
 function resolvePreviewTarget(
   state: PreviewTargetInputs,
@@ -351,8 +315,7 @@ function resolvePreviewTarget(
   const status = deriveEffectivePreviewStatus(state.status, state.services, sessionId);
   let entry = sessionId ? state.previewTargetMemory[sessionId] : undefined;
 
-  // rather than falling back forever to a name that will never come back. An
-
+  // An empty list is not authoritative: it is also the state before `service_list` arrives.
   const forget =
     !!entry?.service &&
     state.services.length > 0 &&
@@ -361,8 +324,6 @@ function resolvePreviewTarget(
 
   if (entry?.service) {
     const svc = state.services.find((s) => s.name === entry?.service);
-
-    // is the one case with nothing to wait on; it cannot be pinned in the first
 
     return { selectedPort: svc ? svc.port ?? null : entry.port };
   }
@@ -406,14 +367,8 @@ function loadServicesDrawerExpanded(): boolean {
 }
 
 /**
- * Whether the Services drawer is open right now.
- *
- * While a preview runs, the saved preference decides. While none runs, the
- * drawer is the only place to start one — so it opens itself whatever the
- * preference says, because making the user press a "Show services" button first
- * is a step with no decision in it — which is why that button no longer exists.
- * A hand collapse still wins, and holds until a preview starts
- * (`servicesDrawerIdleCollapsed`); the drawer's own caret undoes it.
+ * While a preview runs, the saved preference decides. While none runs, the drawer opens itself,
+ * because its start controls are there, unless the user collapsed it by hand.
  */
 export function isServicesDrawerOpen(opts: {
   previewRunning: boolean;
@@ -483,8 +438,6 @@ const initialState = {
   previewPaths: loadPreviewPaths(),
   viewportMemory: loadViewportMemory(),
   previewTargetMemory: loadPreviewTargetMemory(),
-  // Ephemeral state — never persisted into a session snapshot.
-
   selectedPort: null as number | null,
   servicesDrawerIdleCollapsed: false,
   previewLinkIntent: null as PreviewLinkIntent | null,
@@ -653,8 +606,6 @@ export const usePreviewStore = create<PreviewState>((set, get) => ({
   setServices: (services) => {
     set({ services, composeError: null, composeNotConfigured: false });
 
-    // or has come back — so the pane's target is re-derived here, never left to
-
     get().reconcilePreviewTarget();
   },
 
@@ -694,12 +645,8 @@ export const usePreviewStore = create<PreviewState>((set, get) => ({
 
   restoreSession: (sessionId) => {
     const snap = get().sessionSnapshots[sessionId];
-    // The viewport is resolved from `viewportMemory` in BOTH branches, never
-
-    // would never fire.
+    // From `viewportMemory`, not the snapshot: a snapshot can hold only defaults.
     const viewport = viewportStateFromEntry(get().viewportMemory[sessionId]);
-
-    // it (docs/258) — it is never part of the restored snapshot.
 
     if (snap) {
       set({ ...snap, ...viewport, selectedPort: null, previewLinkIntent: null });
@@ -717,7 +664,7 @@ export const usePreviewStore = create<PreviewState>((set, get) => ({
     set((state) => {
       if (state.previewPaths[slotKey] === value) return state;
 
-      // must not age out while an untouched one survives.
+      // Insert last: eviction drops the oldest entry.
       const { [slotKey]: _dropped, ...rest } = state.previewPaths;
       const entries = Object.entries(rest);
       const kept = entries.length >= MAX_REMEMBERED_PATHS
@@ -738,8 +685,8 @@ export const usePreviewStore = create<PreviewState>((set, get) => ({
       previewPaths: state.previewPaths,
 
       viewportMemory: state.viewportMemory,
-      // Ditto — and load-bearing for planning#478: `reset()` runs on the way to
-
+      // Must survive too, or the next visit pins the pane to whatever service is running
+      // (planning#478).
       previewTargetMemory: state.previewTargetMemory,
     }));
   },
@@ -764,7 +711,7 @@ export const usePreviewStore = create<PreviewState>((set, get) => ({
     )),
 }));
 
-// kills, where `pagehide` may never fire. Flushing twice is idempotent.
+// `pagehide` may not fire on mobile, so also flush when hidden.
 if (typeof window !== "undefined") {
   window.addEventListener("pagehide", flushViewportMemoryNow);
   document.addEventListener("visibilitychange", () => {

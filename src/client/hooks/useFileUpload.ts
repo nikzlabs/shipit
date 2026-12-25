@@ -1,5 +1,3 @@
-
-
 // eslint-disable-next-line no-restricted-imports -- useEffect: resume uploads when sessionId becomes available
 import { useCallback, useEffect } from "react";
 import { useShallow } from "zustand/react/shallow";
@@ -45,8 +43,7 @@ export async function deleteUploadFromServer(sessionId: string, uploadPath: stri
     );
     if (!res.ok) {
       console.warn(`[upload] DELETE ${uploadPath} failed: ${res.status} ${res.statusText}`);
-      // A definite refusal changed nothing, so it must NOT spend a listing's
-
+      // A refusal changed nothing, so it must not spend a listing's refetch budget.
       return;
     }
 
@@ -86,9 +83,8 @@ export function useFileUpload(sessionId: string | undefined) {
       for (let i = 0; i < items.length; i++) {
         const uploaded = data.files[i];
         if (uploaded) {
-
-          // cleared every chip when they went elsewhere. The chip list cannot
-
+          // A missing chip can also mean a session switch, so read the recorded dismissal
+          // (docs/294-upload-hydration-races req 7).
           if (wasUploadDismissed(items[i].id)) {
             releaseUploadBytes(items[i].id);
             forgetUploadDismissal(items[i].id);
@@ -105,8 +101,6 @@ export function useFileUpload(sessionId: string | undefined) {
           }
 
           clearUploadTombstone(uploaded.path);
-
-          // left here after the file is sent never resurrects a chip.
           addDraftUpload(sid, uploaded.path);
           st.updateSessionUpload(items[i].id, {
             status: "ready",
@@ -173,26 +167,10 @@ export function useFileUpload(sessionId: string | undefined) {
   );
 
   /**
-   * Start (or restart) the POST for every chip that still reads "uploading" and
-   * still has its bytes. This is one pass rather than two because the two cases
-   * it covers are the same state seen from different angles:
-   *
-   *   - a session did not exist when the file was attached (the /{slug}/new view
-   *     before claimSession resolves), and now it does;
-   *   - THIS hook was remounted before the POST was ever started, so the queue
-   *     that would have started it belonged to a hook that no longer exists.
-   *     Crossing the mobile breakpoint does that (`AppLayout` swaps component
-   *     trees), and the chip was left at "uploading" forever with docs/293 req 1
-   *     barring Send.
-   *
-   * Deriving the work from store state instead of a hook-local queue is what
-   * makes the second case heal itself: a remounted hook re-derives it.
-   *
-   * `isUploadActive` is what keeps that from becoming a duplicate-upload bug.
-   * Unmounting does NOT cancel an in-flight `fetch` — it runs to completion and
-   * still writes to the store — so a chip mid-upload has an owner even though its
-   * hook is gone, and must not be restarted. The same check absorbs React
-   * StrictMode's double-invoked mount effect.
+   * Starts every chip still "uploading" with retained bytes: attached before the session
+   * existed, or its hook was remounted before the POST. Unmounting does not cancel a running
+   * fetch, so `isUploadActive` prevents a second upload; it also absorbs StrictMode's double
+   * mount.
    */
   // eslint-disable-next-line no-restricted-syntax -- resumes uploads owned by a hook instance that no longer exists
   useEffect(() => {

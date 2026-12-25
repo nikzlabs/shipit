@@ -1,5 +1,3 @@
-
-
 // eslint-disable-next-line no-restricted-imports -- useEffect: one-shot draft load tied to (session, file) identity
 import { useEffect, useMemo, useCallback, useState } from "react";
 import { useFileReviewStore } from "../stores/file-review-store.js";
@@ -90,8 +88,7 @@ export function useFileReviewControls({
   const sendDraft = useFileReviewStore((s) => s.sendDraft);
   const discardEmptyDraft = useFileReviewStore((s) => s.discardEmptyDraft);
 
-  // Only workspace-relative paths are addressable by the review API; kind must
-
+  // Reviews are offered only for workspace-relative paths.
   const reviewable =
     !!sessionId && !!filePath && isRepoReviewablePath(filePath) && supportsKindReview(kind);
 
@@ -174,8 +171,7 @@ export function useFileReviewControls({
       setSending(false);
     }
     if (!result) {
-
-      // success — no card, no message, and a review that was never sent.
+      // Closing here would look like success for a review that was never sent.
       setSendError("Couldn't send the review. Check your connection and try again.");
       return;
     }

@@ -7,7 +7,8 @@ export function newSessionAgentId(agents: AgentOption[]): AgentId {
   const model = getSavedModelId();
   const savedAgentId = getSavedAgentId();
 
-  // turn cannot start.
+  // Prefer the saved harness only if it can run the model; otherwise the first turn cannot
+  // start. It is also the fallback when no harness is known for the model.
   const saved = agents.find((a) => a.id === savedAgentId);
   if (model && saved?.installed && saved.hasRunnableModels && saved.models.includes(model)) {
     return savedAgentId;

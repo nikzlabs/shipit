@@ -115,9 +115,6 @@ describe("useMessageHandler", () => {
   });
 
   it("queues a user-message echo until HTTP history has loaded", async () => {
-
-    // bubble is wiped by the load that follows — the same "my message never
-
     const event: WsServerMessage = {
       type: "system_user_message",
       sessionId: "session-1",

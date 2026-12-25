@@ -119,14 +119,7 @@ type MessageHandlerMap = {
   [T in WsMessageType]?: Handler<WsMessageForType<T>>;
 };
 
-/**
- * Dispatcher map from WS message `type` to its dedicated handler.
- *
- * Messages whose handlers live elsewhere (delivered via SSE / `useServerEvents`,
- * or intentionally ignored on the client) are simply absent from the map; the
- * dispatcher call site does an optional-chained lookup so missing types are
- * a no-op rather than an error.
- */
+/** Types handled only over SSE, or ignored by the client, are absent. */
 const messageHandlers: MessageHandlerMap = {
   action_checklist_card: handleActionChecklistCard,
   action_checklist_update: handleActionChecklistUpdate,
@@ -305,26 +298,11 @@ export const TRANSCRIPT_CARD_UPDATES: ReadonlySet<WsMessageType> = new Set<WsMes
 ]);
 
 /**
- * Message types whose `sessionId` names the session that OWNS the chat
- * transcript they belong to — cards, notices, and the transient chips that sit
- * beside them. The client keeps exactly one transcript in memory (the active
- * session's `messages` array), so applying one of these for any other session
- * writes it into the wrong scrollback.
- *
- * That is not hypothetical: the per-session WS is keyed off the *route*
- * (`urlSessionId`) while every handler writes through the *store*
- * (`useSessionStore.sessionId`). Those two agree in the steady state but not
- * across every switch/fork/claim transition, and a card arriving inside that
- * window used to land in whichever session was active — the symptom this set
- * exists to prevent. Cross-session messages that legitimately describe *other*
- * sessions (`session_status` sidebar dots, `pr_lifecycle_update`,
- * `reset_eligible`, `usage_update`, `session_forked`, `rewind_restored`, …) are
- * deliberately absent — they are keyed by their own `sessionId` inside their
- * stores and must keep flowing.
- *
- * Dropping (rather than re-routing) is correct: every one of these is either
- * persisted in the owning session's chat history — so switching to that session
- * rehydrates it — or transient live activity that is meaningless once stale.
+ * Types whose `sessionId` names the owner of the transcript. The socket follows the route while
+ * handlers write to the store, so the two can differ during a session switch.
+ * Dropping a foreign message is safe: the owner's history rehydrates a card, and a live signal
+ * is stale. Messages that describe other sessions (`session_status`, `pr_lifecycle_update`,
+ * `reset_eligible`) must stay out.
  */
 const TRANSCRIPT_SCOPED_MESSAGES: ReadonlySet<WsMessageType> = new Set<WsMessageType>([
   ...TRANSCRIPT_CARD_ARRIVALS,
