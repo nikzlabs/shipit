@@ -2148,7 +2148,8 @@ export async function executeAgentTurn(
         await postTurnStep("release-queued", () => { releaseQueuedTurn(runner); });
       }
       // Stopped background jobs sent a notification, which supersedes this; their report wakes the agent.
-      await postTurnStep("continuation", runContinuation);
+      // No await without one: who waits for this turn to settle expects its hold to be gone.
+      if (continuationPending) await postTurnStep("continuation", runContinuation);
     } finally {
       settleTurn(turnNoResult(`agent process exited (code ${code}) without settling the turn`));
       if (!errorPathOwnsHold) releasePostTurn();
