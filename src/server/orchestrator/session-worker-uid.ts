@@ -20,8 +20,8 @@ export class ReservedWorkerUidError extends Error {
           ? "the DNS lock"
           : "the :443 SNI redirect"} in contained sessions. Set SHIPIT_SESSION_WORKER_UID to a ` +
         `non-root UID outside ${RESERVED_EGRESS_UIDS.join("/")} (the deployment files use 1000). ` +
-        `Ownership follows on its own: the entrypoint's handoff sentinel is UID-stamped ` +
-        `(docker/session-worker/entrypoint.sh:75), so each session re-chowns once the next time ` +
+        `Ownership follows on its own: the entrypoint's handoff marker (.shipit-uid-*, ` +
+        `docker/session-worker/entrypoint.sh) carries the UID, so each session re-chowns once the next time ` +
         `its container is CREATED. Containers already running under ${uid} are adopted as-is on ` +
         `restart and keep that UID — archive or reset those sessions to retire them.`,
     );
