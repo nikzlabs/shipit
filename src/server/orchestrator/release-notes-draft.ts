@@ -24,12 +24,8 @@ export async function readDraftNotes(dir: string): Promise<string | null> {
 }
 
 /**
- * Whether this repo publishes authored notes at all, read from the checkout.
- *
- * `prepare` asks the sharper question — whether the workflow on the ref the
- * release *ships* reads them — because `--pick`/`--from` decide which workflow
- * runs. At propose time no payload has been chosen, so this is the question
- * that can be answered, and it is the grep the agent is told to run.
+ * Reads the checkout, because at propose time no payload ref is chosen yet. `prepare` checks the
+ * payload ref instead (`workflowPublishesAuthoredNotes`).
  */
 export async function repoPublishesAuthoredNotes(dir: string): Promise<boolean> {
   try {

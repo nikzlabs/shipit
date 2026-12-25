@@ -2430,7 +2430,7 @@ services:
     expect(fs.existsSync(serviceEnvFile(dir, "test-session", "db"))).toBe(false);
   });
 
-  it("does nothing when no secretsLoader is provided", async () => {
+  it("writes an env file without values when no secretsLoader is provided", async () => {
     const dir = setup();
     writeCompose(dir, `
 services:
@@ -5478,8 +5478,6 @@ describe("ServiceManager service-lifecycle resilience (docs/121)", () => {
     expect(second).not.toBe(first);
   });
 
-  // docs/332: the re-arm replaced a poll, so an unattachable follower would otherwise leave a
-  // 2-second timer running for ever on a session nobody is watching.
   it("re-attaches a follower that dies on its own, without a poll", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     vi.useFakeTimers();
@@ -5500,6 +5498,8 @@ describe("ServiceManager service-lifecycle resilience (docs/121)", () => {
     expect(second).not.toBe(first);
   });
 
+  // Without the bound, a follower that cannot attach would keep a 2-second timer on an idle session
+  // (docs/332-event-driven-service-status).
   it("gives up re-arming a follower that never attaches, rather than retrying for ever", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     vi.useFakeTimers();
