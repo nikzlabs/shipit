@@ -253,7 +253,7 @@ resolve_harnesses() {
   fi
 }
 
-# An omitted egress answer keeps containment enabled.
+# An omitted egress answer keeps containment enabled, or the opt-out that an earlier install saved.
 EGRESS_ANSWER=""
 egress_answer_valid() {
   case "$1" in
@@ -364,7 +364,8 @@ Options
 Answers (set before the command; an answered question is not asked)
   SHIPIT_HARNESSES   which agent CLIs to install, comma-separated
   SHIPIT_EGRESS      on|off — asked only if this machine cannot contain the
-                     agent network. Unset keeps containment ON.
+                     agent network. Unset keeps containment ON, or an
+                     opt-out saved by an earlier install; "on" ends that.
 
 Other settings
   SHIPIT_HOME        where to install (default ~/.shipit)
@@ -526,10 +527,23 @@ disable_egress_containment() {
   shipit_persist_env SESSION_EGRESS_ENFORCE 0
 }
 
+# What the next start would read: an earlier install can have saved the opt-out.
+egress_opted_out() {
+  [ "$(shipit_load_env_file >/dev/null 2>&1; printf '%s' "${SESSION_EGRESS_ENFORCE:-}")" = "0" ]
+}
+
 echo "==> Checking agent egress containment support..."
 # Probe NET_ADMIN inside a disposable network namespace.
 if docker run --rm --cap-add NET_ADMIN alpine sh -c 'ip link set lo down' >/dev/null 2>&1; then
-  echo "    Agent egress containment: enabled (default-deny allowlist)."
+  if [ "$EGRESS_ANSWER" = "on" ] && egress_opted_out; then
+    shipit_persist_env SESSION_EGRESS_ENFORCE 1
+  fi
+  if egress_opted_out; then
+    echo "    Agent egress containment: DISABLED by SESSION_EGRESS_ENFORCE=0 (in $SHIPIT_ENV_FILE or this shell)."
+    echo "    This host can run it. To turn it on, re-run with SHIPIT_EGRESS=on."
+  else
+    echo "    Agent egress containment: enabled (default-deny allowlist)."
+  fi
 elif [ "$EGRESS_ANSWER" = "off" ]; then
   disable_egress_containment
   echo "    Egress containment DISABLED (SHIPIT_EGRESS=off). Sessions will run with UNRESTRICTED outbound network."

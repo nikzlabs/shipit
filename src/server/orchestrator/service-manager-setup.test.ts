@@ -657,6 +657,58 @@ describe("applyShipitConfigChange", () => {
     );
   });
 
+  it("reports an invalid shipit.yaml at setup, and clears the report once the file is valid", () => {
+    expectInvalidShipitConfig(() => {
+      writeConfig("compose: [not, a, path]\n");
+    });
+    const runner = makeRunner();
+    const deps = makeDeps("");
+
+    setupServiceManager(runner, deps);
+
+    expect(deps.composeWarnings.get("s1")).toContain("shipit.yaml is invalid");
+    expect(runner.emitMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "compose_error", sessionId: "s1", message: deps.composeWarnings.get("s1") }),
+    );
+
+    writeConfig("agent:\n  install: npm ci\n");
+    applyShipitConfigChange(runner, deps);
+    expect(deps.composeWarnings.has("s1")).toBe(false);
+    expect(runner.emitMessage).toHaveBeenCalledWith({ type: "compose_error", sessionId: "s1", message: "" });
+  });
+
+  it.each(["compose: other.yml\n", "agent:\n  install: npm ci\n"])("applies a corrected shipit.yaml to a stack retained while it was invalid: %j", (corrected) => {
+    expectInvalidShipitConfig(() => {
+      writeConfig("compose: [not, a, path]\n");
+    });
+    const runner = makeRunner();
+    const mgr = Object.assign(makeFakeManager(), { on: vi.fn(), setSecretsLoader: vi.fn(), getServices: () => [] });
+    const deps = makeLiveDeps(mgr);
+    setupServiceManager(runner, deps);
+    expect(runner.setServiceManager).not.toHaveBeenCalled();
+    expect(deps.composeWarnings.get("s1")).toContain("shipit.yaml is invalid");
+
+    // Unreadable reads as empty, and must not count as the correction.
+    fs.rmSync(path.join(tmpDir, "shipit.yaml"));
+    fs.mkdirSync(path.join(tmpDir, "shipit.yaml"));
+    applyShipitConfigChange(runner, deps);
+    expect(deps.serviceManagers.has("s1")).toBe(true);
+    fs.rmdirSync(path.join(tmpDir, "shipit.yaml"));
+
+    writeConfig(corrected);
+    applyShipitConfigChange(runner, deps);
+    if (corrected.startsWith("compose")) {
+      expect(runner.setServiceManager).toHaveBeenCalledWith(mgr);
+      expect(mgr.composeFile).toBe("other.yml");
+      applyShipitConfigChange(runner, deps);
+      expect(runner.setServiceManager).toHaveBeenCalledTimes(1);
+    } else {
+      expect(deps.serviceManagers.has("s1")).toBe(false);
+      expect(mgr.stop).toHaveBeenCalled();
+    }
+    expect(deps.composeWarnings.has("s1")).toBe(false);
+  });
+
   it("falls back to full setup when no ServiceManager exists yet", () => {
     writeConfig("agent:\n  install: npm ci\n");
     const runner = makeRunner();

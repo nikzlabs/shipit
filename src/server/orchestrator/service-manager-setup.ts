@@ -731,6 +731,9 @@ export interface ServiceSetupDeps {
   }) => Promise<DepDirPublishOutcome[]>;
 }
 
+/** Runners whose setup met an invalid shipit.yaml: a stack retained for the session is not adopted yet. */
+const setupRefused = new WeakSet<SessionRunnerInterface>();
+
 export function setupServiceManager(
   runner: SessionRunnerInterface,
   deps: ServiceSetupDeps,
@@ -759,7 +762,13 @@ export function setupServiceManager(
   let shipitConfig;
   try {
     shipitConfig = resolveShipitConfig(workspaceDir);
-  } catch {
+  } catch (err) {
+    console.warn(`[compose:${runner.sessionId}] shipit.yaml is invalid — install and Compose setup skipped`);
+    const message = `shipit.yaml is invalid — no install or service was started:\n${getErrorMessage(err)}`;
+    composeWarnings.set(runner.sessionId, message);
+    runner.emitMessage({ type: "compose_error", sessionId: runner.sessionId, message });
+    runner.on("disposed", () => composeWarnings.delete(runner.sessionId));
+    setupRefused.add(runner);
     return;
   }
 
@@ -879,6 +888,7 @@ export function setupServiceManager(
   }
   composeNotConfigured.delete(runner.sessionId);
 
+  setupRefused.delete(runner);
   const existing = serviceManagers.get(runner.sessionId);
   if (existing) {
     const containServicesFn = containerManager?.isNetworkIsolated(runner.sessionId)
@@ -1092,6 +1102,8 @@ export function applyShipitConfigChange(
     setupServiceManager(runner, deps);
     return;
   }
+  // Adopts the retained stack; the steps below then bring it to the corrected file.
+  if (setupRefused.has(runner)) setupServiceManager(runner, deps);
 
   const session = sessionManager.get(runner.sessionId);
   const workspaceDir = session?.workspaceDir ?? runner.sessionDir;

@@ -87,6 +87,7 @@ function previewRequest(
       (res) => {
         const chunks: Buffer[] = [];
         res.on("data", (c: Buffer) => chunks.push(c));
+        res.on("error", reject);
         res.on("end", () => resolve({
           status: res.statusCode ?? 0,
           headers: res.headers,
@@ -99,6 +100,72 @@ function previewRequest(
     req.end();
   });
 }
+
+describe("preview proxy — a dev server that dies during a response", () => {
+  async function startDyingUpstream(contentType: string, opts: { deaths?: number } = {}): Promise<number> {
+    let deathsLeft = opts.deaths ?? Infinity;
+    const server = http.createServer((_req, res) => {
+      const body = "<html><head></head><body>whole</body></html>";
+      res.writeHead(200, { "Content-Type": contentType, "Content-Length": body.length });
+      if (deathsLeft-- <= 0) { res.end(body); return; }
+      res.write(body.slice(0, 10));
+      setTimeout(() => res.socket?.destroy(), 20);
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    teardown.push(() => new Promise<void>((resolve) => { server.close(() => resolve()); }));
+    return (server.address() as AddressInfo).port;
+  }
+
+  it("answers a page with the connecting page", async () => {
+    const port = await startDyingUpstream("text/html");
+    const res = await previewRequest(await startProxy({ connectRetryMs: 0 }), port);
+    expect(res.status).toBe(503);
+    expect(res.body).toContain("Connecting to the dev server");
+  });
+
+  it("serves the page when the server is back within the retry window", async () => {
+    const port = await startDyingUpstream("text/html", { deaths: 1 });
+    const res = await previewRequest(await startProxy(), port);
+    expect(res.status).toBe(200);
+    expect(res.body).toContain("<body>whole</body>");
+  });
+
+  it.each(["text/javascript", "text/event-stream"])("ends a chunked %s response as a failed load after a reset", async (type) => {
+    const server = http.createServer((_req, res) => {
+      res.writeHead(200, { "Content-Type": type });
+      res.write("data: part\n\n");
+      setTimeout(() => res.socket!.resetAndDestroy(), 50);
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    teardown.push(() => new Promise<void>((resolve) => { server.close(() => resolve()); }));
+    const { port } = server.address() as AddressInfo;
+    await expect(previewRequest(await startProxy({ connectRetryMs: 0 }), port, { accept: "*/*" }))
+      .rejects.toThrow("aborted");
+  });
+
+  it("retries a page once for one reset", async () => {
+    let requests = 0;
+    const server = http.createServer((_req, res) => {
+      requests++;
+      res.writeHead(200, { "Content-Type": "text/html" });
+      if (requests > 1) { res.end("<html><head></head><body>whole</body></html>"); return; }
+      res.write("<html>");
+      setTimeout(() => res.socket!.resetAndDestroy(), 50);
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    teardown.push(() => new Promise<void>((resolve) => { server.close(() => resolve()); }));
+    const res = await previewRequest(await startProxy(), (server.address() as AddressInfo).port);
+    expect(res.status).toBe(200);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(requests).toBe(2);
+  });
+
+  it("ends an asset as a failed load", async () => {
+    const port = await startDyingUpstream("text/javascript");
+    await expect(previewRequest(await startProxy({ connectRetryMs: 0 }), port, { accept: "*/*" }))
+      .rejects.toThrow("aborted");
+  });
+});
 
 describe("preview proxy — connect retry", () => {
   it("serves the app when the dev server comes up after the request", async () => {

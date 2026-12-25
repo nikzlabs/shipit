@@ -887,7 +887,7 @@ export async function registerRoutes(
           });
         }
         const warning = composeWarnings.get(runner.sessionId);
-        if (warning && !mgr) {
+        if (warning && !mgr?.startError) {
           send({
             type: "compose_error",
             sessionId: runner.sessionId,

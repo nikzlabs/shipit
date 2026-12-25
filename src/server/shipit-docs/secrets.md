@@ -278,7 +278,8 @@ Saving a secret in the UI:
    file change and recreates the affected containers.
 
 No manual restart is needed. Manual services that the user explicitly
-started are not auto-restarted.
+started are not auto-restarted. A service that waits for `agent.install`, or
+that did not start because it failed, gets the new value when it starts.
 
 ## Optional vs required
 

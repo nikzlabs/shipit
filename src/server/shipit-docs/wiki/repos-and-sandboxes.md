@@ -307,7 +307,8 @@ What follows from the design, and answers most of what users ask:
   the values in, so its banner says that instead and has no **Configure**.
 - **Saving applies immediately.** ShipIt rewrites the env files and recreates
   the affected containers; nobody has to restart anything. A service the user
-  started by hand is left alone.
+  started by hand is left alone, and one that waits for the install gets the
+  value when it starts.
 - **A name nothing declares is injected nowhere.** It is stored, and that is
   all. Two kinds of thing declare a name: a compose service's
   `x-shipit-secrets`, which you write, and a **plugin** the project uses, which

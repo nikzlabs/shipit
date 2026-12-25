@@ -59,6 +59,8 @@ answers matter more than the rest:
   containment sidecar. Answering `off` there means a prompt-injected agent could
   send credentials out. Leaving it unanswered keeps containment **on** — an
   agent cannot switch it off by omitting the question, and you should not try.
+  A later run keeps an opt-out that was saved, and says so; `SHIPIT_EGRESS=on`
+  ends it on a host that can run the sidecar.
 
 **3. Run the install with the answers as variables.** It is the same command
 everyone else uses; an answered question is simply never asked.
