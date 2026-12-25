@@ -52,7 +52,6 @@ export function useAppBootstrap(params: {
   useMessageHandler({
     lastMessage,
     drainMessages,
-    send,
     terminalRef,
   });
 

@@ -20,7 +20,6 @@ function pickMimeType(): string | undefined {
 export interface CaptureResult {
   blob: Blob;
   mimeType: string;
-  durationMs: number;
 }
 
 export interface ActiveCapture {
@@ -65,7 +64,6 @@ export async function startCapture(): Promise<ActiveCapture> {
     ? new MediaRecorder(stream, { mimeType })
     : new MediaRecorder(stream);
   const chunks: Blob[] = [];
-  const startedAt = Date.now();
   let stopped = false;
 
   recorder.addEventListener("dataavailable", (e) => {
@@ -91,7 +89,7 @@ export async function startCapture(): Promise<ActiveCapture> {
             reject(new Error("No audio captured"));
             return;
           }
-          resolve({ blob, mimeType: type, durationMs: Date.now() - startedAt });
+          resolve({ blob, mimeType: type });
         });
         try {
           recorder.stop();

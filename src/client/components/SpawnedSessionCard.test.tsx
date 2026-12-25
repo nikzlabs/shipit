@@ -29,7 +29,6 @@ const BASE_PROPS = {
   childSessionId: "child-1",
   title: "Port API to TypeScript",
   branch: "port-api-ts",
-  spawnedAt: "2026-01-01T00:00:00Z",
 };
 
 beforeEach(() => {
@@ -122,12 +121,11 @@ describe("SpawnedSessionCard", () => {
 
   it("omits the branch line when no branch is supplied", () => {
     seedSessions([mkSession({ id: "child-1" })]);
-    const { childSessionId, title, spawnedAt } = BASE_PROPS;
+    const { childSessionId, title } = BASE_PROPS;
     render(
       <SpawnedSessionCard
         childSessionId={childSessionId}
         title={title}
-        spawnedAt={spawnedAt}
       />,
     );
     expect(screen.queryByText("port-api-ts")).not.toBeInTheDocument();

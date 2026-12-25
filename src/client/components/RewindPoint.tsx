@@ -22,7 +22,6 @@ export type RewindGapAction = RewindAtGapAction;
 interface RewindPointProps {
   gapPosition: number;
   currentState?: boolean;
-  disabled?: boolean;
 
   turnRunning?: boolean;
 
@@ -85,7 +84,6 @@ function titleFor(action: RewindGapAction): string {
 export function RewindPoint({
   gapPosition,
   currentState = false,
-  disabled = false,
   turnRunning = false,
   align = "center",
   defaultSessionName,
@@ -110,12 +108,11 @@ export function RewindPoint({
 
   const requestPreviews = (open: boolean) => {
     setMenuOpen(open);
-    if (!open || disabled) return;
+    if (!open) return;
     for (const action of availableActions) onRequestPreview?.(gapPosition, action);
   };
 
   const chooseAction = (action: RewindGapAction) => {
-    if (disabled) return;
     if (action === "chat") {
       onRewind(gapPosition, "chat");
       return;
@@ -133,7 +130,6 @@ export function RewindPoint({
 
   const confirmDisabled = pendingAction === "fork" && sessionName.trim().length === 0;
 
-  const interactive = !disabled;
   const justify = align === "left" ? "justify-start" : align === "right" ? "justify-end" : "justify-center";
 
   const bottomMargin = align === "right" ? "-mb-0.75" : "";
@@ -148,18 +144,13 @@ export function RewindPoint({
         <DropdownMenuTrigger asChild>
           <button
             type="button"
-            disabled={disabled}
-            className={`flex h-full w-8 items-center justify-center focus:outline-none ${interactive ? "cursor-pointer" : "pointer-events-none"}`}
-            title={disabled ? "Wait for the current turn to finish" : currentState ? "Fork current state" : forkOnly ? "Fork as new session" : "Rewind options"}
+            className="flex h-full w-8 cursor-pointer items-center justify-center focus:outline-none"
+            title={currentState ? "Fork current state" : forkOnly ? "Fork as new session" : "Rewind options"}
             aria-label={currentState ? "Fork current state" : forkOnly ? "Fork as new session" : "Rewind options"}
           >
             <span
               aria-hidden="true"
-              className={`h-0.5 w-[18px] rounded-full bg-(--color-border-secondary) transition-[width,opacity] duration-150 ${
-                interactive
-                  ? "opacity-40 group-hover/rewind:w-6 group-hover/rewind:opacity-90 group-focus-within/rewind:opacity-90 group-data-[menu-open=true]/rewind:w-6 group-data-[menu-open=true]/rewind:opacity-90"
-                  : "opacity-20"
-              }`}
+              className="h-0.5 w-[18px] rounded-full bg-(--color-border-secondary) transition-[width,opacity] duration-150 opacity-40 group-hover/rewind:w-6 group-hover/rewind:opacity-90 group-focus-within/rewind:opacity-90 group-data-[menu-open=true]/rewind:w-6 group-data-[menu-open=true]/rewind:opacity-90"
             />
           </button>
         </DropdownMenuTrigger>

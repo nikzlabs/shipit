@@ -1,8 +1,8 @@
 import { cn } from "../utils/cn.js";
 
-export const BRAND_ACCENT = "#f0506e";
+const BRAND_ACCENT = "#f0506e";
 
-export type LogoSize = "md" | "lg";
+type LogoSize = "md" | "lg";
 
 const SIZES: Record<LogoSize, { icon: string; text: string; gap: string }> = {
   md: {

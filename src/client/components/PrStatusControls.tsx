@@ -159,14 +159,14 @@ function ManagedMergeInfo({
   );
 }
 
-export function useAutoFixPaused(sessionId: string): boolean {
+function useAutoFixPaused(sessionId: string): boolean {
   return useSessionStore(
     (s) => s.sessions.find((sess) => sess.id === sessionId)?.autoFixCiPaused ?? false,
   );
 }
 
 /** Why auto-fix will not start a fix turn for this session: paused here, or off for the workspace. */
-export type AutoFixHalt = "paused" | "off";
+type AutoFixHalt = "paused" | "off";
 
 export function useAutoFixHalt(sessionId: string): AutoFixHalt | undefined {
   const enabled = useSettingsStore((s) => s.autoFixCi);

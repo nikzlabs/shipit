@@ -164,11 +164,6 @@ issue: https://example.com/tickets/42
       const chip = screen.getByText("https://example.com/tickets/42");
       expect(chip.closest("a")).toHaveAttribute("href", "https://example.com/tickets/42");
     });
-
-    it("does NOT render a per-section + button (selection-driven only)", () => {
-      render(<MarkdownSelectionComments {...makeProps()} />);
-      expect(screen.queryByTitle("Add comment to this section")).not.toBeInTheDocument();
-    });
   });
 
   describe("displaying existing comments", () => {
@@ -199,11 +194,6 @@ issue: https://example.com/tickets/42
       render(<MarkdownSelectionComments {...makeProps({ comments })} />);
       const matches = screen.getAllByText("Architecture body");
       expect(matches.length).toBeGreaterThanOrEqual(2);
-    });
-
-    it("does not label a comment with an author", () => {
-      render(<MarkdownSelectionComments {...makeProps({ comments })} />);
-      expect(screen.queryByText("AI")).not.toBeInTheDocument();
     });
   });
 

@@ -22,7 +22,7 @@ All HTTP endpoints are prefixed with `/api`. Session-scoped routes use `:id` to 
 |--------|------|---------|
 | GET | `/api/sessions/:id/history` | Chat messages, commits, file tree, threads, active thread |
 | GET | `/api/sessions/:id/files` | Workspace file tree |
-| GET | `/api/sessions/:id/files/*path` | File content (query `?tree=true` to include file tree) |
+| GET | `/api/sessions/:id/files/*path` | File content |
 | GET | `/api/sessions/:id/docs` | List markdown docs in workspace |
 | GET | `/api/sessions/:id/docs/*path` | Markdown doc content |
 | GET | `/api/sessions/:id/git/log` | Git commit history |
@@ -146,7 +146,6 @@ The WebSocket at `/ws` handles operations that require streaming, per-connection
 | `file_content` | `path`, `content`, `isBinary?` | File content |
 | `git_log` | `commits[]` | Git commit history |
 | `git_committed` | `hash`, `message` | New auto-commit |
-| `turn_diff` | `fromCommit`, `toCommit`, `files[]`, `stats` | Code diff for a turn |
 | **Auth** | | |
 | `auth_required` | `url?` | OAuth URL for authentication |
 | `auth_complete` | — | OAuth flow finished |
@@ -162,7 +161,6 @@ The WebSocket at `/ws` handles operations that require streaming, per-connection
 | **Settings & agents** | | |
 | `global_settings` | `gitIdentity`, `systemPrompt`, `agents[]`, `defaultAgentId` | All global settings |
 | `agent_list` | `agents[]`, `defaultAgentId` | Available agents |
-| `template_applied` | `templateId`, `name` | Template applied |
 | `feature_list` | `features[]` | Feature flags |
 | **Threads** | | |
 | `thread_list` | `threads[]`, `activeThreadId` | All threads with checkpoints |

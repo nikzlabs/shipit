@@ -81,7 +81,6 @@ function useConnectionStack(sessionId: string) {
   useMessageHandler({
     lastMessage: ws.lastMessage,
     drainMessages: ws.drainMessages,
-    send: ws.send as never,
     terminalRef,
   });
   return ws;

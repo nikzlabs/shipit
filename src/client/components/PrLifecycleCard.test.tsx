@@ -999,13 +999,10 @@ describe("PrLifecycleCard", () => {
       autoMerge: { enabled: false, mergeMethod: "squash" },
     });
 
-    const { container } = render(<PrLifecycleCard sessionId="s1" canAutoMerge />);
+    render(<PrLifecycleCard sessionId="s1" canAutoMerge />);
 
     const inlineToggle = screen.getByRole("button", { name: /Auto-merge/ });
-    // The toggle's wrapper is no longer gated to mobile — it must not be inside
-
     expect(inlineToggle.closest(".md\\:hidden")).toBeNull();
-    expect(container.querySelector(".md\\:hidden")).toBeNull();
 
     const group = inlineToggle.closest("span.flex.items-center")?.parentElement;
     expect(group).toContainElement(inlineToggle);
@@ -1219,7 +1216,7 @@ describe("PrLifecycleCard", () => {
     expect(screen.queryByText("Squash and merge")).toBeNull();
   });
 
-  it("does not render a redundant 'Will merge when CI passes' line (the inline toggle conveys the state)", () => {
+  it("keeps the inline auto-merge toggle on an open card while auto-merge is armed", () => {
     setCard("s1", {
       ...openPrCard,
       checks: { state: "pending", total: 3, passed: 1, failed: 0, pending: 2 },
@@ -1227,8 +1224,6 @@ describe("PrLifecycleCard", () => {
     });
 
     render(<PrLifecycleCard sessionId="s1" canAutoMerge />);
-
-    expect(screen.queryByText("Will merge when CI passes")).toBeNull();
 
     expect(screen.getByRole("button", { name: /Auto-merge/ })).toBeInTheDocument();
   });

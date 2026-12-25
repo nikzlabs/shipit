@@ -97,10 +97,6 @@ export interface SendPayload {
 
   deferredFiles: File[];
 
-  resetMergedBranch?: boolean;
-
-  compactContext?: boolean;
-
   dictated?: boolean;
 }
 

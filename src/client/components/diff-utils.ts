@@ -15,7 +15,7 @@ export interface FileTreeNode {
   status?: FileDiff["status"];
 }
 
-export function sumStats(node: FileTreeNode): void {
+function sumStats(node: FileTreeNode): void {
   if (!node.children) return;
   node.insertions = 0;
   node.deletions = 0;
@@ -26,7 +26,7 @@ export function sumStats(node: FileTreeNode): void {
   }
 }
 
-export function collapse(nodes: FileTreeNode[]): FileTreeNode[] {
+function collapse(nodes: FileTreeNode[]): FileTreeNode[] {
   return nodes.map((node) => {
     if (node.children) {
       node.children = collapse(node.children);

@@ -3,7 +3,6 @@
 import { useSessionStore } from "../stores/session-store.js";
 import { useUiStore } from "../stores/ui-store.js";
 import { randomId } from "./random-id.js";
-import type { ApiError } from "../hooks/useApi.js";
 import type { AgentInterfaceProvenance } from "../../server/shared/agent-interface-sdk/protocol.js";
 import { consumeMergeContinueIntent, mergeContinueFrameFields } from "./merge-continue-intent.js";
 
@@ -83,5 +82,3 @@ export async function dispatchAgentMessage(opts: DispatchAgentMessageOptions): P
     throw err;
   }
 }
-
-export type { ApiError };

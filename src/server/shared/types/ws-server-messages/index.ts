@@ -145,8 +145,6 @@ import type {
   WsError,
   WsPong,
   WsGlobalSettings,
-  WsTemplateApplied,
-  WsTurnDiff,
   WsSubscriptionLimits,
 } from "./misc.js";
 
@@ -228,7 +226,6 @@ export type WsServerMessage =
   | WsUsageStats
   | WsUsageUpdate
   | WsTurnUsageUpdate
-  | WsTemplateApplied
   | WsGlobalSettings
   | WsSubAgentSpawn
   | WsSubagentReportUpdate
@@ -256,7 +253,6 @@ export type WsServerMessage =
   | WsSecretBlockStatus
   | WsSessionDetails
   | WsFullResetComplete
-  | WsTurnDiff
   | WsSessionStatus
   | WsBackgroundTasks
   | WsSessionAgentStarted

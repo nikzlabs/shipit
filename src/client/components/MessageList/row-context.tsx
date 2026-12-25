@@ -1,5 +1,4 @@
 import { createContext, useContext, useMemo, useRef, type ReactNode } from "react";
-import type { ChatMessage } from "./types.js";
 import type { AnswerQuestionFn } from "../AskUserQuestion.js";
 import type { RewindGapAction } from "../RewindPoint.js";
 import type { IssueRuleProposalAction } from "../IssueRuleProposalCard.js";
@@ -23,9 +22,6 @@ import type { AgentInterfaceProvenance } from "../../../server/shared/agent-inte
  * Those are all referentially stable while unchanged, so they cost nothing.
  */
 export interface RowHandlers {
-  /** The live transcript. Rows read siblings from it; they never take it as a prop. */
-  messages: ChatMessage[];
-
   findPlanContent: (exitPlanMsgIndex: number) => string | undefined;
   onAnswerQuestion?: AnswerQuestionFn;
   onSendFollowUp?: (text: string, options?: { actionChecklistCardId?: string }) => boolean;
@@ -59,7 +55,7 @@ export interface RowHandlers {
   onRewindAtGap?: (gapPosition: number, action: RewindGapAction, sessionName?: string) => void;
 }
 
-type CallbackKey = Exclude<keyof RowHandlers, "messages" | "findPlanContent">;
+type CallbackKey = Exclude<keyof RowHandlers, "findPlanContent">;
 
 // A Record, so TypeScript refuses a missing key: one left out reads as
 // `undefined` in every row and its card silently drops the click — which is how
@@ -122,7 +118,6 @@ export function RowHandlersProvider({ value, children }: { value: RowHandlers; c
   const stable = useMemo<RowHandlers>(() => {
     const wrappers = {} as Record<CallbackKey, (...args: unknown[]) => unknown>;
     const target: Record<string, unknown> = {
-      get messages() { return ref.current.messages; },
       findPlanContent: (i: number) => ref.current.findPlanContent(i),
     };
     for (const key of CALLBACK_KEYS) {

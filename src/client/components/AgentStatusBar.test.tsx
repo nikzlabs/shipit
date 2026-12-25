@@ -16,7 +16,7 @@ describe("AgentStatusBar", () => {
   });
 
   it("renders the activity label when provided", () => {
-    render(<AgentStatusBar activity={{ label: "Editing src/foo.ts", tool: "Edit" }} />);
+    render(<AgentStatusBar activity={{ label: "Editing src/foo.ts" }} />);
     expect(screen.getByText("Editing src/foo.ts")).toBeInTheDocument();
   });
 

@@ -11,7 +11,6 @@ interface RebaseConflict {
 interface GitState {
   commits: GitCommit[];
   identityNeeded: boolean;
-  lastCommitPair: { from: string; to: string } | null;
   turnDiff: TurnDiffData | null;
   diffDialogOpen: boolean;
   diffDialogTitle: string | undefined;
@@ -24,7 +23,6 @@ interface GitState {
   setCommits: (commits: GitCommit[]) => void;
   prependCommit: (commit: GitCommit) => void;
   setIdentityNeeded: (needed: boolean) => void;
-  setLastCommitPair: (pair: { from: string; to: string } | null) => void;
   setTurnDiff: (diff: TurnDiffData | null) => void;
   openDiffDialog: (title?: string) => void;
   closeDiffDialog: () => void;
@@ -45,7 +43,6 @@ interface GitState {
 const initialState = {
   commits: [] as GitCommit[],
   identityNeeded: false,
-  lastCommitPair: null as { from: string; to: string } | null,
   turnDiff: null as TurnDiffData | null,
   diffDialogOpen: false,
   diffDialogTitle: undefined as string | undefined,
@@ -64,8 +61,6 @@ export const useGitStore = create<GitState>((set) => ({
     set((state) => ({ commits: [commit, ...state.commits] })),
 
   setIdentityNeeded: (needed) => set({ identityNeeded: needed }),
-
-  setLastCommitPair: (pair) => set({ lastCommitPair: pair }),
 
   setTurnDiff: (diff) => set({ turnDiff: diff }),
 

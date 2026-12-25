@@ -129,7 +129,7 @@ below. What remains on a subagent row is per-step text, which is small.
 
 ### One thing that must never be truncated
 
-* **The subagent final report.** `findSubagentFinalReport` reads it from the
+* **The subagent final report.** `nativeRun` (`subagent-runs.ts`) reads it from the
   *parent's* `toolResults` and renders it in full as markdown
   (`SubagentCall.tsx:50, 132`) with no expand affordance. Exempt by parent tool
   name (`SUBAGENT_TOOLS`).

@@ -20,12 +20,11 @@ import type {
   SshHostKeyScanFailureKind,
 } from "../../server/shared/types.js";
 
-const SCAN_FAILURE_TEXT: Record<SshHostKeyScanFailureKind, string> = {
+const SCAN_FAILURE_TEXT: Record<Exclude<SshHostKeyScanFailureKind, "endpoint-changed">, string> = {
   "no-answer": "nothing answered there",
   timeout: "the check timed out",
   "scan-failed": "ShipIt could not run the check",
   "unsupported-type": "ShipIt cannot check that key type",
-  "endpoint-changed": "the destination was edited mid-check",
 };
 
 function headline(card: SshHostKeyCardData): string {

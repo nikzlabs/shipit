@@ -22,7 +22,6 @@ interface FileCommentState {
   editComment: (sessionId: string, commentId: string, text: string) => void;
   deleteComment: (sessionId: string, commentId: string) => void;
   clearComments: (sessionId: string) => void;
-  getCommentsForFile: (sessionId: string, filePath: string) => LineComment[];
   getAllComments: (sessionId: string) => LineComment[];
   getCommentCount: (sessionId: string) => number;
 }
@@ -72,10 +71,6 @@ export const useCommentStore = create<FileCommentState>((set, get) => ({
       saveToStorage(rest);
       return { commentsBySession: rest };
     });
-  },
-
-  getCommentsForFile: (sessionId, filePath) => {
-    return (get().commentsBySession[sessionId] ?? []).filter((c) => c.filePath === filePath);
   },
 
   getAllComments: (sessionId) => {

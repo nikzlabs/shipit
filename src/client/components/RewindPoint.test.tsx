@@ -30,14 +30,6 @@ describe("RewindPoint", () => {
     expect(screen.getByRole("button", { name: "Rewind options" })).not.toBeDisabled();
   });
 
-  // it must still fully gate the control and surface the wait tooltip).
-  it("fully disables the control when disabled", () => {
-    renderPoint({ disabled: true, turnRunning: true });
-    const button = screen.getByRole("button", { name: "Fork as new session" });
-    expect(button).toBeDisabled();
-    expect(button.title).toBe("Wait for the current turn to finish");
-  });
-
   // docs/007-threads-checkpoints reqs 6, 9 — the server says why the agent cannot rewind its
   // conversation in place, and the menu shows it on the disabled item, which names fork.
   it("disables a chat rewind the agent cannot make and shows why", () => {

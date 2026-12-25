@@ -5,7 +5,7 @@ import { useFileUpload } from "../../../hooks/useFileUpload.js";
 import type { UploadItem } from "../../../hooks/useFileUpload.js";
 import type { UploadRef } from "../../../../server/shared/types.js";
 
-export interface UploadBackend {
+interface UploadBackend {
   isOverlay: boolean;
 
   localFiles: File[];

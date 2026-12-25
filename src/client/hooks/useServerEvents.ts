@@ -353,7 +353,6 @@ export function useServerEvents(): void {
       if (currentAttemptId) {
         useSettingsStore.getState().setAuthProgress(data.accountId, {
           attemptId: currentAttemptId,
-          phase: "waiting_for_code",
           message: AUTH_COPY[data.loginId]?.pendingDiagnostic
             ?? "Authentication link received.",
         });
@@ -427,17 +426,13 @@ export function useServerEvents(): void {
         loginId: LoginIntegrationId;
         accountId?: string;
         attemptId: string;
-        phase: "starting" | "waiting_for_cli" | "skipping_setup" | "waiting_for_url" | "waiting_for_code" | "checking_credentials" | "complete" | "failed";
         message: string;
-        elapsedMs?: number;
       };
 
       if (!data.accountId) return;
       useSettingsStore.getState().setAuthProgress(data.accountId, {
         attemptId: data.attemptId,
-        phase: data.phase,
         message: data.message,
-        ...(data.elapsedMs !== undefined ? { elapsedMs: data.elapsedMs } : {}),
       });
     });
 

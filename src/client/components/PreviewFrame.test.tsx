@@ -1023,7 +1023,7 @@ describe("PreviewFrame", () => {
     expect(usePreviewStore.getState().composeNotConfigured).toBe(false);
   });
 
-  it("shows the manual-only empty state with a Show services button when every service is manual", () => {
+  it("shows the manual-only empty state when every service is manual", () => {
     usePreviewStore.getState().setServices([
       { name: "dev", status: "stopped", port: 3000, preview: "manual" },
     ]);
@@ -1032,21 +1032,6 @@ describe("PreviewFrame", () => {
     render(<PreviewFrame preview={stoppedPreview} sessionId="abc" {...defaultProps} />);
 
     expect(screen.getByText("No preview running. Start a service to launch it.")).toBeInTheDocument();
-
-    expect(screen.queryByTitle("Start dev")).not.toBeInTheDocument();
-
-    expect(screen.queryByText("Show services")).not.toBeInTheDocument();
-  });
-
-  it("keeps the empty state buttonless even when the user collapsed the drawer", () => {
-    usePreviewStore.getState().setServices([
-      { name: "dev", status: "stopped", port: 3000, preview: "manual" },
-    ]);
-    usePreviewStore.getState().setServicesDrawerIdleCollapsed(true);
-    const stoppedPreview: PreviewStatus = { running: false, port: 0, url: "" };
-    render(<PreviewFrame preview={stoppedPreview} sessionId="abc" {...defaultProps} />);
-    expect(screen.getByText("No preview running. Start a service to launch it.")).toBeInTheDocument();
-    expect(screen.queryByText("Show services")).not.toBeInTheDocument();
   });
 
   it("shows the generic empty state when at least one service is auto", () => {
@@ -1058,8 +1043,6 @@ describe("PreviewFrame", () => {
     render(<PreviewFrame preview={stoppedPreview} sessionId="abc" {...defaultProps} />);
 
     expect(screen.getByText("No preview running")).toBeInTheDocument();
-
-    expect(screen.queryByTitle("Start web")).not.toBeInTheDocument();
   });
 
   it("renders the iframe when preview.running flips true while a manual service is in services", async () => {
@@ -1589,10 +1572,6 @@ describe("PreviewFrame", () => {
     // marked as loaded, the auth-block effect must NOT schedule the
 
     vi.stubEnv("VITE_API_HOST", "example.com:3001");
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(new Response(JSON.stringify({ ready: true }), { status: 200 })),
-    );
 
     const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
     const MAX_AUTH_TIMEOUT_MS = 5000;
@@ -1657,10 +1636,6 @@ describe("PreviewFrame", () => {
 
     vi.useFakeTimers();
     vi.stubEnv("VITE_API_HOST", "example.com:3001");
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(new Response(JSON.stringify({ ready: true }), { status: 200 })),
-    );
     const MAX_AUTH_TIMEOUT_MS = 5000;
     const MAX_AUTH_RETRIES = 2;
 

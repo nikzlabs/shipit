@@ -123,11 +123,9 @@ export function useCompactConversation(
     update();
     document.addEventListener("selectionchange", update);
     document.addEventListener("focusin", update);
-    document.addEventListener("focusout", update);
     return () => {
       document.removeEventListener("selectionchange", update);
       document.removeEventListener("focusin", update);
-      document.removeEventListener("focusout", update);
     };
   }, [containerRef, enabled]);
 

@@ -50,7 +50,7 @@ function ChangedDocsToggle({ expanded, onToggle }: { expanded: boolean; onToggle
   );
 }
 
-export interface PrLifecycleCardProps {
+interface PrLifecycleCardProps {
   sessionId: string;
   onOpenDetails?: () => void;
 
@@ -152,7 +152,7 @@ export function PrLifecycleCard({
       {card.phase === "closed" && (
         <TerminalPhase card={card} sessionId={sessionId} text={`PR #${card.pr?.number} closed`} />
       )}
-      {card.phase === "error" && <ErrorPhase card={card} sessionId={sessionId} onCreatePr={onCreatePr} />}
+      {card.phase === "error" && <ErrorPhase card={card} onCreatePr={onCreatePr} />}
     </>
   ) : (
 

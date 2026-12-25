@@ -1,7 +1,6 @@
 import type { AgentId } from "../agent-types.js";
 import type { EligibleModel } from "../../agent-registry.js";
 import type { PermissionMode } from "../attachment-types.js";
-import type { FileDiff } from "../domain-types.js";
 import type { SubscriptionLimitsMap } from "../usage-limits-types.js";
 
 /**
@@ -47,20 +46,6 @@ export interface WsGlobalSettings {
   enableSubAgents?: boolean;
   /** docs/303 — gates the status card, the nudge and which action tool the agent has. */
   sessionStatusCard?: boolean;
-}
-
-export interface WsTemplateApplied {
-  type: "template_applied";
-  templateId: string;
-  name: string;
-}
-
-export interface WsTurnDiff {
-  type: "turn_diff";
-  fromCommit: string;
-  toCommit: string;
-  files: FileDiff[];
-  stats: { totalInsertions: number; totalDeletions: number; filesChanged: number };
 }
 
 /** Complete SSE snapshot; replace the client's map. */

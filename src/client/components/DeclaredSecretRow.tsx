@@ -11,7 +11,7 @@ export function isPlatformProvided(requirement: DeclaredSecretState): boolean {
   );
 }
 
-export interface DeclaredSecretRowProps {
+interface DeclaredSecretRowProps {
   requirement: DeclaredSecretState;
   value: string;
   /** A value is stored but never sent to the browser; blank input keeps it. */

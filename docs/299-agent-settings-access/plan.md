@@ -85,8 +85,8 @@ the same guarantee.
 |---|---|
 | the payload, its validation and the store accessor | derived from the declaration |
 | `shipit settings list` / `get` | derived: the read projects the registry |
-| a global boolean's control **and its save** | derived: `<DeclaredToggle settingKey="…" />` is the whole of it |
-| the **browser store field** a global boolean lives in | detected — it is hand-written and read across the app, so a declaration whose `wire` field or `set<Wire>` setter is missing drops out of `DeclaredBooleanKey`, and binding a control to it without supplying the two props is a compile error naming the setting |
+| a global boolean's control **and its save** | derived: `GeneratedToggle` (`declared-controls.tsx`) renders the declaration and saves through `useSetting` |
+| the **browser store field** a global boolean lives in | neither — it is hand-written, and `setSettingValue` mirrors a value into it only when the store has a field with the `wire` name |
 | a **reader** for a setting a panel of its own owns | detected — a reader is per-owner code and cannot be generated; `BespokeSettingKey` makes a missing one a missing property |
 | a **stored field** nobody declared | detected — `MCP_SERVER_FIELD_SETTINGS`, `ROLE_FIELD_SETTINGS` / `ROLE_PARAMS_FIELD_SETTINGS` |
 | a **control** nobody declared, or one naming another tab's declaration | was detected by the coverage walk. Since docs/308 slice 8 it is **impossible** for a generated row and **unchecked** for a panel's own controls — see *The residual guard* |

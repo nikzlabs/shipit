@@ -45,7 +45,6 @@ interface FileReviewState {
 
   historyByKey: Record<string, FileReview[]>;
 
-  loadingByKey: Record<string, boolean>;
   /**
    * True while an unsaved comment editor is open for the (session, file) —
    * the add-comment input or an in-place edit of an existing comment. Purely
@@ -103,10 +102,6 @@ interface FileReviewState {
   ) => Promise<SentDraftPayload | null>;
 
   discardEmptyDraft: (sessionId: string, filePath: string) => Promise<void>;
-
-  getDraft: (sessionId: string, filePath: string) => FileReview | null;
-  getHistory: (sessionId: string, filePath: string) => FileReview[];
-  isComposing: (sessionId: string, filePath: string) => boolean;
 }
 
 type SetState = StoreApi<FileReviewState>["setState"];
@@ -197,7 +192,6 @@ async function addComment(
 export const useFileReviewStore = create<FileReviewState>((set, get) => ({
   draftByKey: {},
   historyByKey: {},
-  loadingByKey: {},
   composingByKey: {},
 
   setComposing: (sessionId, filePath, owner, composing) => {
@@ -210,7 +204,6 @@ export const useFileReviewStore = create<FileReviewState>((set, get) => ({
 
   load: async (sessionId, filePath) => {
     const key = makeKey(sessionId, filePath);
-    set((s) => ({ loadingByKey: { ...s.loadingByKey, [key]: true } }));
     const start = startFetch(key);
     try {
       const list = await request<{ reviews: FileReview[] }>(
@@ -238,8 +231,6 @@ export const useFileReviewStore = create<FileReviewState>((set, get) => ({
     } catch (err) {
       console.error("[file-review-store] load failed:", err);
       return null;
-    } finally {
-      set((s) => ({ loadingByKey: { ...s.loadingByKey, [key]: false } }));
     }
   },
 
@@ -349,17 +340,5 @@ export const useFileReviewStore = create<FileReviewState>((set, get) => ({
     noteLocalChange(key);
     // Another view may have recreated the draft meanwhile; clear only the one deleted.
     set((s) => (s.draftByKey[key]?.id === draft.id ? { draftByKey: { ...s.draftByKey, [key]: null } } : s));
-  },
-
-  getDraft: (sessionId, filePath) => {
-    return get().draftByKey[makeKey(sessionId, filePath)] ?? null;
-  },
-
-  getHistory: (sessionId, filePath) => {
-    return get().historyByKey[makeKey(sessionId, filePath)] ?? [];
-  },
-
-  isComposing: (sessionId, filePath) => {
-    return (get().composingByKey[makeKey(sessionId, filePath)]?.length ?? 0) > 0;
   },
 }));

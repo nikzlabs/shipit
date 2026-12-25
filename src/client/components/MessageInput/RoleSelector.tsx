@@ -99,9 +99,9 @@ export const ROLE_PILL_CLASS =
  * genuinely transient case — a composer disabled mid-turn — because that state
  * ends.
  */
-export const ROLE_PILL_LOCKED_CLASS = `${ROLE_PILL_BASE} cursor-default`;
+const ROLE_PILL_LOCKED_CLASS = `${ROLE_PILL_BASE} cursor-default`;
 
-export const ROLE_MARK_CLASS =
+const ROLE_MARK_CLASS =
   `items-center gap-1.5 rounded-lg p-1.5 text-xs font-medium text-(--color-text-tertiary) `
   + `transition-colors hover:bg-(--color-bg-hover) hover:text-(--color-text-secondary) `
   + `disabled:cursor-not-allowed disabled:opacity-50 ${INSET_FOCUS_RING}`;

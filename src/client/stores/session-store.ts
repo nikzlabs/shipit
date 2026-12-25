@@ -85,7 +85,6 @@ interface SessionState {
   armedItems: ArmedItem[];
   /** Counts the changes of the list, so that an older one of a history load is told apart. */
   armedItemsRevision: number;
-  selectedRepoUrl: string | null;
   creatingRepo: boolean;
   sessions: SessionListRow[];
   /** By session id; not on the rows, which every tab receives again on each change. */
@@ -201,7 +200,6 @@ interface SessionState {
   setMessages: (
     messages: ChatMessage[] | ((prev: ChatMessage[]) => ChatMessage[]),
   ) => void;
-  updateLastMessage: (updater: (msg: ChatMessage) => ChatMessage) => void;
   setIsLoading: (loading: boolean) => void;
   setActivity: (activity: StreamingActivity | undefined) => void;
   setCompacting: (compacting: boolean) => void;
@@ -245,7 +243,6 @@ interface SessionState {
   setMuted: (sessionId: string, muted: boolean) => Promise<void>;
 
   reorderPins: (remoteUrl: string, ids: string[]) => Promise<void>;
-  setSelectedRepoUrl: (url: string | null) => void;
   setCreatingRepo: (creating: boolean) => void;
   setActiveRunnerSessions: (
     updater: (prev: Set<string>) => Set<string>,
@@ -312,8 +309,6 @@ interface SessionState {
   createOpsSession: (targetSessionId?: string) => Promise<string | null>;
 
   createSandboxSession: (capabilities: SessionCapabilities) => Promise<string | null>;
-
-  getChildren: (parentSessionId: string) => SessionListRow[];
 }
 
 const initialResettableState = {
@@ -324,7 +319,6 @@ const initialResettableState = {
   subAgentSpawns: {},
   armedItems: [] as ArmedItem[],
   armedItemsRevision: 0,
-  selectedRepoUrl: null as string | null,
   creatingRepo: false,
   queuedMessages: [] as QueuedMessageEntry[],
   rewindPreviews: {} as Record<string, WsRewindPreview>,
@@ -420,14 +414,6 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       messages:
         typeof messages === "function" ? messages(state.messages) : messages,
     })),
-
-  updateLastMessage: (updater) =>
-    set((state) => {
-      if (state.messages.length === 0) return state;
-      const updated = [...state.messages];
-      updated[updated.length - 1] = updater(updated[updated.length - 1]);
-      return { messages: updated };
-    }),
 
   setIsLoading: (isLoading) => set({ isLoading }),
 
@@ -700,8 +686,6 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     }
   },
 
-  setSelectedRepoUrl: (selectedRepoUrl) => set({ selectedRepoUrl }),
-
   setCreatingRepo: (creatingRepo) => set({ creatingRepo }),
 
   setActiveRunnerSessions: (updater) =>
@@ -956,7 +940,4 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       return null;
     }
   },
-
-  getChildren: (parentSessionId) =>
-    get().sessions.filter((s) => s.parentSessionId === parentSessionId),
 }));

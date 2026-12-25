@@ -80,6 +80,14 @@ function lineComment(id: string, line = 1, text = "x"): ReviewComment {
   return { id, kind: "line", line, text };
 }
 
+function storedDraft(filePath: string): FileReview | null | undefined {
+  return useFileReviewStore.getState().draftByKey[`s1::${filePath}`];
+}
+
+function storedHistory(filePath: string): FileReview[] {
+  return useFileReviewStore.getState().historyByKey[`s1::${filePath}`] ?? [];
+}
+
 const originalFetch = globalThis.fetch;
 
 describe("file-review-store", () => {
@@ -88,7 +96,6 @@ describe("file-review-store", () => {
     useFileReviewStore.setState({
       draftByKey: {},
       historyByKey: {},
-      loadingByKey: {},
     });
   });
 
@@ -108,8 +115,8 @@ describe("file-review-store", () => {
 
     const result = await useFileReviewStore.getState().load("s1", "plan.md");
     expect(result?.id).toBe("d1");
-    expect(useFileReviewStore.getState().getDraft("s1", "plan.md")?.id).toBe("d1");
-    expect(useFileReviewStore.getState().getHistory("s1", "plan.md").map((r) => r.id)).toEqual(["s0"]);
+    expect(storedDraft("plan.md")?.id).toBe("d1");
+    expect(storedHistory("plan.md").map((r) => r.id)).toEqual(["s0"]);
   });
 
   it("addSelectionComment() appends to draft locally after successful POST", async () => {
@@ -130,7 +137,7 @@ describe("file-review-store", () => {
       "hello",
     );
     expect(comment?.id).toBe("c1");
-    expect(useFileReviewStore.getState().getDraft("s1", "plan.md")?.comments).toHaveLength(1);
+    expect(storedDraft("plan.md")?.comments).toHaveLength(1);
   });
 
   it("addLineComment() appends to a code draft", async () => {
@@ -144,7 +151,7 @@ describe("file-review-store", () => {
     await useFileReviewStore.getState().load("s1", "src/foo.ts");
     const c = await useFileReviewStore.getState().addLineComment("s1", "src/foo.ts", 5, "fix");
     expect(c?.id).toBe("c1");
-    expect(useFileReviewStore.getState().getDraft("s1", "src/foo.ts")?.comments).toHaveLength(1);
+    expect(storedDraft("src/foo.ts")?.comments).toHaveLength(1);
   });
 
   it("editComment() updates the local comment text", async () => {
@@ -157,7 +164,7 @@ describe("file-review-store", () => {
 
     await useFileReviewStore.getState().load("s1", "plan.md");
     await useFileReviewStore.getState().editComment("s1", "plan.md", "c1", "new");
-    expect(useFileReviewStore.getState().getDraft("s1", "plan.md")?.comments[0].text).toBe("new");
+    expect(storedDraft("plan.md")?.comments[0].text).toBe("new");
   });
 
   it("deleteComment() removes the local comment", async () => {
@@ -170,7 +177,7 @@ describe("file-review-store", () => {
 
     await useFileReviewStore.getState().load("s1", "plan.md");
     await useFileReviewStore.getState().deleteComment("s1", "plan.md", "c1");
-    const comments = useFileReviewStore.getState().getDraft("s1", "plan.md")?.comments ?? [];
+    const comments = storedDraft("plan.md")?.comments ?? [];
     expect(comments.map((c) => c.id)).toEqual(["c2"]);
   });
 
@@ -191,8 +198,8 @@ describe("file-review-store", () => {
     expect(result?.prompt).toContain("I've reviewed plan.md");
     expect(result?.filePath).toBe("plan.md");
     expect(result?.commentCount).toBe(1);
-    expect(useFileReviewStore.getState().getDraft("s1", "plan.md")).toBeNull();
-    expect(useFileReviewStore.getState().getHistory("s1", "plan.md")[0]?.id).toBe("d6");
+    expect(storedDraft("plan.md")).toBeNull();
+    expect(storedHistory("plan.md")[0]?.id).toBe("d6");
   });
 
   it("sendDraft() puts the note in the send request body", async () => {
@@ -211,7 +218,7 @@ describe("file-review-store", () => {
 
     const send = fake.calls.find((c) => c.url.endsWith("/send"));
     expect(send?.body).toEqual({ note: "keep the structure" });
-    expect(useFileReviewStore.getState().getHistory("s1", "plan.md")[0]?.note)
+    expect(storedHistory("plan.md")[0]?.note)
       .toBe("keep the structure");
   });
 
@@ -239,7 +246,7 @@ describe("file-review-store", () => {
     await useFileReviewStore.getState().load("s1", "plan.md");
     await useFileReviewStore.getState().discardEmptyDraft("s1", "plan.md");
     expect(fake.calls.find((c) => c.method === "DELETE" && c.url.endsWith("/d9"))).toBeDefined();
-    expect(useFileReviewStore.getState().getDraft("s1", "plan.md")).toBeNull();
+    expect(storedDraft("plan.md")).toBeNull();
   });
 
   it("discardEmptyDraft() leaves drafts with comments alone", async () => {
@@ -252,7 +259,7 @@ describe("file-review-store", () => {
     await useFileReviewStore.getState().load("s1", "plan.md");
     await useFileReviewStore.getState().discardEmptyDraft("s1", "plan.md");
     expect(fake.calls.find((c) => c.method === "DELETE")).toBeUndefined();
-    expect(useFileReviewStore.getState().getDraft("s1", "plan.md")?.id).toBe("d10");
+    expect(storedDraft("plan.md")?.id).toBe("d10");
   });
 
   it("addSelectionComment() creates a draft when there is none, then saves the comment", async () => {
@@ -265,8 +272,8 @@ describe("file-review-store", () => {
       "s1", "plan.md", "anchored text", "", "", "hello",
     );
     expect(comment?.id).toBe("c1");
-    expect(useFileReviewStore.getState().getDraft("s1", "plan.md")?.id).toBe("d11");
-    expect(useFileReviewStore.getState().getDraft("s1", "plan.md")?.comments.map((c) => c.id)).toEqual(["c1"]);
+    expect(storedDraft("plan.md")?.id).toBe("d11");
+    expect(storedDraft("plan.md")?.comments.map((c) => c.id)).toEqual(["c1"]);
   });
 
   it("addLineComment() recreates a draft deleted on the server (404) and retries once", async () => {
@@ -281,7 +288,7 @@ describe("file-review-store", () => {
     await useFileReviewStore.getState().load("s1", "src/foo.ts");
     const comment = await useFileReviewStore.getState().addLineComment("s1", "src/foo.ts", 5, "fix");
     expect(comment?.id).toBe("c1");
-    const draft = useFileReviewStore.getState().getDraft("s1", "src/foo.ts");
+    const draft = storedDraft("src/foo.ts");
     expect(draft?.id).toBe("d-new");
     expect(draft?.comments.map((c) => c.id)).toEqual(["c1"]);
   });
@@ -310,7 +317,7 @@ describe("file-review-store", () => {
 
     await useFileReviewStore.getState().load("s1", "plan.md");
     await useFileReviewStore.getState().discardEmptyDraft("s1", "plan.md");
-    const draft = useFileReviewStore.getState().getDraft("s1", "plan.md");
+    const draft = storedDraft("plan.md");
     expect(draft?.id).toBe("d13");
     expect(draft?.comments.map((c) => c.id)).toEqual(["c1"]);
   });
@@ -330,7 +337,7 @@ describe("file-review-store", () => {
 
     await useFileReviewStore.getState().load("s1", "plan.md");
     await useFileReviewStore.getState().sendDraft("s1", "plan.md");
-    expect(useFileReviewStore.getState().getDraft("s1", "plan.md")?.id).toBe("d19");
+    expect(storedDraft("plan.md")?.id).toBe("d19");
   });
 
   it("editComment() keeps a comment another view added while the edit was in flight", async () => {
@@ -348,7 +355,7 @@ describe("file-review-store", () => {
 
     await useFileReviewStore.getState().load("s1", "plan.md");
     await useFileReviewStore.getState().editComment("s1", "plan.md", "c1", "new");
-    const comments = useFileReviewStore.getState().getDraft("s1", "plan.md")?.comments ?? [];
+    const comments = storedDraft("plan.md")?.comments ?? [];
     expect(comments.map((c) => [c.id, c.text])).toEqual([["c1", "new"], ["c2", "x"]]);
   });
 
@@ -367,7 +374,7 @@ describe("file-review-store", () => {
 
     await useFileReviewStore.getState().load("s1", "plan.md");
     await useFileReviewStore.getState().deleteComment("s1", "plan.md", "c1");
-    expect(useFileReviewStore.getState().getDraft("s1", "plan.md")?.comments.map((c) => c.id)).toEqual(["c2"]);
+    expect(storedDraft("plan.md")?.comments.map((c) => c.id)).toEqual(["c2"]);
   });
 
   it("addSelectionComment() leaves a newer draft alone when its response arrives late", async () => {
@@ -384,7 +391,7 @@ describe("file-review-store", () => {
 
     await useFileReviewStore.getState().load("s1", "plan.md");
     await useFileReviewStore.getState().addSelectionComment("s1", "plan.md", "anchored text", "", "", "x");
-    const draft = useFileReviewStore.getState().getDraft("s1", "plan.md");
+    const draft = storedDraft("plan.md");
     expect(draft?.id).toBe("d23");
     expect(draft?.comments.map((c) => c.id)).toEqual(["c9"]);
   });
@@ -398,7 +405,7 @@ describe("file-review-store", () => {
 
     await useFileReviewStore.getState().load("s1", "plan.md");
     await useFileReviewStore.getState().discardEmptyDraft("s1", "plan.md");
-    expect(useFileReviewStore.getState().getDraft("s1", "plan.md")?.id).toBe("d16");
+    expect(storedDraft("plan.md")?.id).toBe("d16");
   });
 
   it("load() publishes the draft fetched after history, so it is the newest copy", async () => {
@@ -425,7 +432,7 @@ describe("file-review-store", () => {
 
     await useFileReviewStore.getState().load("s1", "plan.md");
     await useFileReviewStore.getState().discardEmptyDraft("s1", "plan.md");
-    expect(useFileReviewStore.getState().getDraft("s1", "plan.md")?.id).toBe("d15");
+    expect(storedDraft("plan.md")?.id).toBe("d15");
   });
 
   it("editComment() resolves false when the save fails, and true when it succeeds", async () => {
@@ -439,7 +446,7 @@ describe("file-review-store", () => {
 
     await useFileReviewStore.getState().load("s1", "plan.md");
     expect(await useFileReviewStore.getState().editComment("s1", "plan.md", "c1", "new")).toBe(false);
-    expect(useFileReviewStore.getState().getDraft("s1", "plan.md")?.comments[0].text).toBe("old");
+    expect(storedDraft("plan.md")?.comments[0].text).toBe("old");
     fail = false;
     expect(await useFileReviewStore.getState().editComment("s1", "plan.md", "c1", "new")).toBe(true);
   });
@@ -464,7 +471,7 @@ describe("file-review-store", () => {
     release(makeDraft({ id: "d30" }));
     await reloading;
 
-    expect(useFileReviewStore.getState().getDraft("s1", "plan.md")?.comments.map((c) => c.id)).toEqual(["c1"]);
+    expect(storedDraft("plan.md")?.comments.map((c) => c.id)).toEqual(["c1"]);
   });
 
   it("load() does not bring back a draft that was sent while its request was in flight", async () => {
@@ -488,8 +495,8 @@ describe("file-review-store", () => {
     release(makeDraft({ id: "d32", comments: [selectionComment("c1")] }));
     await reloading;
 
-    expect(useFileReviewStore.getState().getDraft("s1", "plan.md")).toBeNull();
-    expect(useFileReviewStore.getState().getHistory("s1", "plan.md").map((r) => r.id)).toEqual(["d32"]);
+    expect(storedDraft("plan.md")).toBeNull();
+    expect(storedHistory("plan.md").map((r) => r.id)).toEqual(["d32"]);
   });
 
   it("load() still applies the fetched history when a comment was added meanwhile", async () => {
@@ -513,8 +520,8 @@ describe("file-review-store", () => {
     release(makeDraft({ id: "d33" }));
     await reloading;
 
-    expect(useFileReviewStore.getState().getHistory("s1", "plan.md").map((r) => r.id)).toEqual(["s9"]);
-    expect(useFileReviewStore.getState().getDraft("s1", "plan.md")?.comments.map((c) => c.id)).toEqual(["c1"]);
+    expect(storedHistory("plan.md").map((r) => r.id)).toEqual(["s9"]);
+    expect(storedDraft("plan.md")?.comments.map((c) => c.id)).toEqual(["c1"]);
   });
 
   it("an add that had to create a draft keeps a comment another add saved meanwhile", async () => {
@@ -538,7 +545,7 @@ describe("file-review-store", () => {
     release(makeDraft({ id: "d40" }));
     await addingA;
 
-    expect(useFileReviewStore.getState().getDraft("s1", "plan.md")?.comments.map((c) => c.id)).toEqual(["cB", "cA"]);
+    expect(storedDraft("plan.md")?.comments.map((c) => c.id)).toEqual(["cB", "cA"]);
   });
 
   it("an older load() finishing last does not overwrite a newer one", async () => {
@@ -559,7 +566,7 @@ describe("file-review-store", () => {
     releaseFirst(makeDraft({ id: "d41" }));
     await older;
 
-    expect(useFileReviewStore.getState().getDraft("s1", "plan.md")?.comments.map((c) => c.id)).toEqual(["c7"]);
+    expect(storedDraft("plan.md")?.comments.map((c) => c.id)).toEqual(["c7"]);
   });
 
   it("load() takes the fetched draft when nothing changed locally meanwhile", async () => {
@@ -571,7 +578,7 @@ describe("file-review-store", () => {
 
     await useFileReviewStore.getState().load("s1", "plan.md");
     await useFileReviewStore.getState().load("s1", "plan.md");
-    expect(useFileReviewStore.getState().getDraft("s1", "plan.md")?.comments.map((c) => c.id)).toEqual(["c7"]);
+    expect(storedDraft("plan.md")?.comments.map((c) => c.id)).toEqual(["c7"]);
   });
 
   it("isolates state between (session, file) pairs", async () => {
@@ -587,7 +594,7 @@ describe("file-review-store", () => {
 
     await useFileReviewStore.getState().load("s1", "a.md");
     await useFileReviewStore.getState().load("s1", "b.md");
-    expect(useFileReviewStore.getState().getDraft("s1", "a.md")?.id).toBe("da");
-    expect(useFileReviewStore.getState().getDraft("s1", "b.md")?.id).toBe("db");
+    expect(storedDraft("a.md")?.id).toBe("da");
+    expect(storedDraft("b.md")?.id).toBe("db");
   });
 });

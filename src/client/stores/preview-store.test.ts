@@ -172,7 +172,7 @@ describe("preview-store device viewport", () => {
       expect(usePreviewStore.getState().devicePreset).toBeNull();
       expect(usePreviewStore.getState().isLandscape).toBe(false);
       expect(usePreviewStore.getState().customSize).toBeNull();
-      expect(usePreviewStore.getState().getSnapshot("session-a")).toBeUndefined();
+      expect(usePreviewStore.getState().sessionSnapshots["session-a"]).toBeUndefined();
     });
   });
 });

@@ -54,11 +54,6 @@ describe("handleBackgroundTasks (docs/235)", () => {
     expect(s.activity).toEqual({ label: "Waiting for: npm test" });
   });
 
-  it("leaves `tool` unset so the tool spinner doesn't imply a live tool call", () => {
-    handleBackgroundTasks(ctx, tasks());
-    expect(useSessionStore.getState().activity?.tool).toBeUndefined();
-  });
-
   it("clears the status bar once no tasks remain and no turn is running", () => {
     handleBackgroundTasks(ctx, tasks());
     handleBackgroundTasks(ctx, tasks({ count: 0, descriptions: [] }));
@@ -92,16 +87,16 @@ describe("handleBackgroundTasks (docs/235)", () => {
     useSessionStore.setState({
       activeRunnerSessions: new Set(["s1"]),
       isLoading: true,
-      activity: { label: "Thinking...", tool: "Bash" },
+      activity: { label: "Thinking..." },
     });
 
     handleBackgroundTasks(ctx, tasks());
-    expect(useSessionStore.getState().activity).toEqual({ label: "Thinking...", tool: "Bash" });
+    expect(useSessionStore.getState().activity).toEqual({ label: "Thinking..." });
 
     handleBackgroundTasks(ctx, tasks({ count: 0, descriptions: [] }));
     const s = useSessionStore.getState();
     expect(s.isLoading).toBe(true);
-    expect(s.activity).toEqual({ label: "Thinking...", tool: "Bash" });
+    expect(s.activity).toEqual({ label: "Thinking..." });
   });
 
   it("tracks background tasks for a session that is not the active one", () => {

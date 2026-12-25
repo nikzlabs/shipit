@@ -78,7 +78,7 @@ export function saveSidebarView(view: SidebarView): void {
 }
 
 const VALID_RIGHT_TABS = ["preview", "docs", "issues", "files", "plugins", "terminal", "history", "pr", "host", "present"] as const;
-export type SavedRightTab = typeof VALID_RIGHT_TABS[number];
+type SavedRightTab = typeof VALID_RIGHT_TABS[number];
 
 export function getSavedRightTab(): SavedRightTab {
   try {
@@ -901,5 +901,5 @@ export function saveIncludeDone(includeDone: boolean): void {
   }
 }
 
-export { SIDEBAR_COLLAPSED_KEY, SIDEBAR_VIEW_KEY, RIGHT_TAB_KEY, AGENT_PREFERENCE_KEY, MODEL_PREFERENCE_KEY, ACTIVE_REPO_KEY, LAST_QUICK_SESSION_REPO_KEY, COLLAPSED_REPOS_KEY, COLLAPSED_PARENTS_KEY, ISSUE_FILTERS_KEY, ISSUE_INCLUDE_DONE_KEY };
+export { SIDEBAR_COLLAPSED_KEY, AGENT_PREFERENCE_KEY, LAST_QUICK_SESSION_REPO_KEY, ISSUE_FILTERS_KEY };
 

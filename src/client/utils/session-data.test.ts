@@ -452,8 +452,6 @@ describe("loadSessionHistory — background-task hydration", () => {
     const state = useSessionStore.getState();
     expect(state.isLoading).toBe(true);
     expect(state.activity?.label).toBe("Waiting for: npm test");
-
-    expect(state.activity?.tool).toBeUndefined();
     expect(state.backgroundTaskSessions.get("bg-sess")).toEqual(["npm test"]);
   });
 

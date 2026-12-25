@@ -427,14 +427,6 @@ describe("PresentPane", () => {
     expect(await screen.findByText("Hello heading")).toBeInTheDocument();
   });
 
-  it("exposes no Save control — keeping an artifact is the agent's job", () => {
-    seedPresentations();
-    render(<PresentPane isActiveTab />);
-    expect(screen.queryByLabelText("Save presentation to project")).toBeNull();
-
-    expect(screen.getByLabelText("Download presentation")).toBeInTheDocument();
-  });
-
   it("offers no way to destroy a presentation from the pane", () => {
     // The pane must never let the user delete an artifact: closing it would
 

@@ -22,7 +22,7 @@ import { Button } from "./ui/button.js";
 import { useSessionStore } from "../stores/session-store.js";
 import { useRepoTrust } from "../hooks/useRepoTrust.js";
 
-export interface RepoSessionProposalCardProps {
+interface RepoSessionProposalCardProps {
   card: RepoSessionProposalCardData;
   /**
    * Rejects if the start could not be requested; the card then shows why.

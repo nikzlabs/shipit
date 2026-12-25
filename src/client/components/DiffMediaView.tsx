@@ -49,7 +49,7 @@ function MediaSplit({
   );
 }
 
-export function missingPaneLabel(file: FileDiff, side: "old" | "new"): string {
+function missingPaneLabel(file: FileDiff, side: "old" | "new"): string {
   if (side === "old" && file.status === "added") return "(added — no previous version)";
   if (side === "new" && file.status === "deleted") return "(deleted)";
   return file.lfs ? "(Git LFS content unavailable)" : "(preview unavailable)";

@@ -32,7 +32,7 @@
 // eslint-disable-next-line no-restricted-imports -- the one sanctioned addEventListener/cleanup useEffect wrapper (browser API subscription); see module docstring
 import { useEffect, useRef } from "react";
 
-export type EventTargetLike = Window | Document | HTMLElement | EventTarget | null | undefined;
+type EventTargetLike = Window | Document | HTMLElement | EventTarget | null | undefined;
 
 /**
  * Subscribe `handler` to `type` on `target` for the lifetime of the component.
@@ -108,7 +108,7 @@ export function useEventListener(
   }, [target, type, capture, once, passive, signal]);
 }
 
-export interface EventListenerSpec {
+interface EventListenerSpec {
   target: EventTargetLike;
   type: string;
   handler: (event: Event) => void;

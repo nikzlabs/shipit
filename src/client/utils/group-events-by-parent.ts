@@ -30,13 +30,6 @@ export function groupEventsByParent(events: SubagentEvent[] | undefined): Map<st
   return out;
 }
 
-export function findSubagentFinalReport(
-  parentToolId: string,
-  parentToolResults: ToolResultBlock[] | undefined,
-): ToolResultBlock | undefined {
-  return parentToolResults?.find((r) => r.toolUseId === parentToolId);
-}
-
 /**
  * Report parsing moved to `server/shared/subagent-report.ts` when the report
  * stopped shipping whole (docs/109 requirement 8): the projection has to

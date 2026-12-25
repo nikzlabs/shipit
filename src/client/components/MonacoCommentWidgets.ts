@@ -81,7 +81,6 @@ export interface CommentWidgetManager {
 
 interface ViewZoneEntry {
   id: string;
-  line: number;
   commentId?: string;
   domNode: HTMLDivElement;
 
@@ -529,7 +528,7 @@ export function createCommentWidgetManager(
 
       Math.min(220, 68 + replies.length * 42),
     );
-    commentZones.push({ id, line: afterLineNumber, commentId: comment.id, domNode, stopMeasuring });
+    commentZones.push({ id, commentId: comment.id, domNode, stopMeasuring });
   }
 
   function createInputZone(line: number): void {

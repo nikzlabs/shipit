@@ -94,7 +94,6 @@ export function renderMessageCard(msg: ChatMessage, cb: MessageCardCallbacks): R
             childSessionId={msg.forkChild.childSessionId}
             title={msg.forkChild.title}
             branch={msg.forkChild.branch}
-            spawnedAt={new Date().toISOString()}
             {...(cb.onResumeSession ? { onOpen: cb.onResumeSession } : {})}
           />
         </div>
@@ -110,7 +109,6 @@ export function renderMessageCard(msg: ChatMessage, cb: MessageCardCallbacks): R
             childSessionId={msg.spawnedSession.childSessionId}
             title={msg.spawnedSession.title}
             {...(msg.spawnedSession.branch ? { branch: msg.spawnedSession.branch } : {})}
-            spawnedAt={msg.spawnedSession.spawnedAt}
             {...(msg.spawnedSession.shipitFix ? { shipitFix: msg.spawnedSession.shipitFix } : {})}
             {...(cb.onResumeSession ? { onOpen: cb.onResumeSession } : {})}
           />
@@ -481,7 +479,6 @@ export function renderMessageCard(msg: ChatMessage, cb: MessageCardCallbacks): R
             statusCode={msg.spawnFailed.statusCode}
             {...(msg.spawnFailed.promptPreview ? { promptPreview: msg.spawnFailed.promptPreview } : {})}
             {...(msg.spawnFailed.shipitSource ? { shipitSource: true } : {})}
-            failedAt={msg.spawnFailed.failedAt}
           />
         </div>
       </div>

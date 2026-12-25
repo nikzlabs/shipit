@@ -73,7 +73,7 @@ describe("useServerEvents — settings changed elsewhere", () => {
       json: () => Promise.resolve(BOOTSTRAP),
     });
     vi.stubGlobal("fetch", fetchMock);
-    useSettingsStore.setState({ enableSubAgents: true, sessionStatusCard: false, memoryBudgetMb: null });
+    useSettingsStore.setState({ enableSubAgents: true, sessionStatusCard: false });
   });
 
   afterEach(() => {
@@ -92,7 +92,7 @@ describe("useServerEvents — settings changed elsewhere", () => {
     await vi.waitFor(() => {
       expect(useSettingsStore.getState().enableSubAgents).toBe(false);
     });
-    expect(useSettingsStore.getState().memoryBudgetMb).toBe(8192);
+    expect(useSettingsStore.getState().settingValues["advanced.memoryBudgetMb"]).toBe(8192);
     // docs/303 — the card is drawn from this store value, so a setting the
     // refresh does not apply leaves the feature off in a viewer that stayed open.
     expect(useSettingsStore.getState().sessionStatusCard).toBe(true);

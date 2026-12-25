@@ -8,7 +8,6 @@ import {
   CheckCircleIcon,
   XCircleIcon, SealCheckIcon,
   ArrowSquareOutIcon,
-  GlobeIcon,
   ProhibitIcon,
   FileTextIcon,
 } from "@phosphor-icons/react";
@@ -23,7 +22,6 @@ import type {
   ReleaseStatusSummary,
   ReleaseChecksSummary,
   ReleaseMechanism,
-  GitHubDeploymentStatus,
 } from "../../server/shared/types.js";
 
 export interface ReleaseLifecycleCardProps {
@@ -64,27 +62,6 @@ function GateIndicator({ checks }: { checks?: ReleaseChecksSummary }) {
     >
       <Spinner size={ICON_SIZE.SM} /> Gate running
     </span>
-  );
-}
-
-function DeploymentRow({ deployments }: { deployments?: GitHubDeploymentStatus[] }) {
-  if (!deployments || deployments.length === 0) return null;
-  return (
-    <div className="mt-1 space-y-0.5">
-      {deployments.map((d, i) => (
-        <div key={`${d.environment}-${i}`} className="text-xs flex items-center gap-1 text-(--color-text-secondary)">
-          <GlobeIcon size={ICON_SIZE.XS} />
-          {d.environmentUrl ? (
-            <a href={d.environmentUrl} target="_blank" rel="noopener noreferrer" className="hover:underline">
-              {d.environment}
-            </a>
-          ) : (
-            <span>{d.environment}</span>
-          )}
-          <span className="text-(--color-text-tertiary)">— {d.state}</span>
-        </div>
-      ))}
-    </div>
   );
 }
 
@@ -230,7 +207,6 @@ export function ReleaseLifecycleCard({ card, onConfirm, onCancel }: ReleaseLifec
       </div>
 
       <NotesDraftLink draftPath={card.notesDraftPath} />
-      <DeploymentRow deployments={card.deployments} />
 
       <div className="mt-3 flex items-center gap-2">
         <Button

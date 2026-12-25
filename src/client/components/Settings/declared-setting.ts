@@ -31,44 +31,12 @@ import { settingOf } from "./setting-copy.js";
 import {
   isPayloadDeclaration,
   type AnySettingDeclaration,
-  type GlobalSettingKey,
-  type GlobalSettingsCatalogue,
   type OwnRouteStore,
   type SettingKey,
   type SettingTab,
-  type SettingValue,
 } from "../../../server/shared/settings-catalogue/index.js";
 
 type Settings = ReturnType<typeof useSettingsStore.getState>;
-
-/** The `GlobalSettings` / `PUT /api/settings` field a declaration names. */
-type WireOf<K extends GlobalSettingKey> =
-  GlobalSettingsCatalogue[K] extends { readonly wire: infer W extends string } ? W : never;
-
-/**
- * A declared boolean the browser store already holds under its wire name.
- *
- * Both clauses have to hold, because the rest of the app still reads the value
- * through that field — it is a view over the record (inventory.md P1). It used
- * to demand a `set<Wire>` setter beside it as well; that was a proxy for
- * "something hydrates this field", and hydration now walks the declarations
- * (`stores/setting-hydration.ts`) rather than calling a setter per setting.
- */
-type DerivableBoolean<K extends GlobalSettingKey> =
-  GlobalSettingsCatalogue[K]["store"] extends { readonly kind: "credential-store" }
-    ? SettingValue<GlobalSettingsCatalogue[K]> extends boolean
-      ? WireOf<K> extends keyof Settings
-        ? Settings[WireOf<K>] extends boolean
-          ? K
-          : never
-        : never
-      : never
-    : never;
-
-/** Every declared boolean whose read and write this module can produce on its own. */
-export type DeclaredBooleanKey = {
-  [K in GlobalSettingKey]: DerivableBoolean<K>;
-}[GlobalSettingKey];
 
 /**
  * A setting's current value: the record, and nothing else.
@@ -336,15 +304,6 @@ export async function commitSettings(
     console.error(`[settings] committing ${entries.map(([key]) => key).join(", ")} failed:`, err);
     return false;
   }
-}
-
-/** {@link useSetting} for a control that is a switch, so the value is a boolean. */
-export function useDeclaredBoolean(key: DeclaredBooleanKey): {
-  value: boolean;
-  set: (next: boolean) => Promise<boolean>;
-} {
-  const { value, set } = useSetting(key);
-  return { value: value === true, set };
 }
 
 /** Test seam: the in-flight bookkeeping is process-wide and outlives a render. */

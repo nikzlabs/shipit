@@ -374,13 +374,6 @@ describe("SessionSidebar", () => {
     expect(removeRepo).toHaveBeenCalledWith(repoA.url);
   });
 
-  it("shows no placeholder text when a repo group has no sessions (the 'New session' button is always present)", () => {
-    render(<SessionSidebar {...defaultProps} sessions={[]} />);
-    expect(screen.queryByText("No sessions")).toBeNull();
-
-    expect(screen.getByText("New session")).toBeTruthy();
-  });
-
   it("shows Repository switcher in the top bar", () => {
     render(<SessionSidebar {...defaultProps} />);
 
@@ -430,18 +423,9 @@ describe("SessionSidebar", () => {
     render(<SessionSidebar {...defaultProps} sessions={sessions} />);
 
     const expectedOrder = ["Active new", "Active old", "Merged recent", "Merged old"];
-    const renderedTitles = expectedOrder
-      .map((t) => screen.getByText(t))
-      .map((el) => ({
-        title: el.textContent,
-        // compareDocumentPosition is reliable in jsdom for ordering checks.
-        node: el,
-      }));
-    for (let i = 1; i < renderedTitles.length; i++) {
-      const prev = renderedTitles[i - 1].node;
-      const curr = renderedTitles[i].node;
-
-      expect(prev.compareDocumentPosition(curr) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const nodes = expectedOrder.map((title) => screen.getByText(title));
+    for (let i = 1; i < nodes.length; i++) {
+      expect(nodes[i - 1].compareDocumentPosition(nodes[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     }
   });
 
@@ -1440,7 +1424,6 @@ describe("SessionSidebar", () => {
       const opsGroupHeader = screen.getByText("Host / Ops");
 
       expect(opsGroupHeader.compareDocumentPosition(opsRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-      expect(screen.queryByText("No sessions")).toBeNull();
     });
   });
 

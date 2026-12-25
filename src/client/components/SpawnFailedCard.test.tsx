@@ -8,7 +8,6 @@ const BASE_PROPS = {
   statusCode: 429,
   title: "Port API to TypeScript",
   promptPreview: "Port the REST API to TypeScript",
-  failedAt: "2026-01-01T00:00:00Z",
 };
 
 afterEach(cleanup);

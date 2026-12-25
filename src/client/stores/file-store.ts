@@ -33,12 +33,7 @@ interface FileState {
   tree: FileTreeNode[];
   /** The session's /persist files; node paths are absolute (`/persist/notes.md`). */
   persistTree: FileTreeNode[];
-  viewingFile: string | null;
-  viewingFileContent: string | null;
-  viewingFileBinary: boolean;
   docFiles: DocEntry[];
-  selectedDoc: string | null;
-  docContent: string | null;
 
   skills: SkillInfo[];
 
@@ -64,13 +59,6 @@ interface FileState {
   editError: string | null;
 
   setTree: (tree: FileTreeNode[], persistTree?: FileTreeNode[]) => void;
-  setViewingFile: (path: string | null) => void;
-  closeViewer: () => void;
-  setDocFiles: (files: DocEntry[]) => void;
-  selectDoc: (file: string | null) => void;
-  setDocContent: (content: string | null) => void;
-  setViewingFileContent: (content: string | null) => void;
-  setViewingFileBinary: (binary: boolean) => void;
   reset: () => void;
 
   addSessionUploads: (items: UploadItem[]) => void;
@@ -90,11 +78,7 @@ interface FileState {
   saveEditor: (sessionId: string) => Promise<void>;
 
   fetchTree: (sessionId: string) => Promise<void>;
-  fetchFile: (sessionId: string, filePath: string) => Promise<void>;
-  fetchFileWithTree: (sessionId: string, filePath: string) => Promise<void>;
-  refreshFileContent: (sessionId: string, filePath: string) => Promise<void>;
   fetchDocs: (sessionId: string) => Promise<void>;
-  fetchDoc: (sessionId: string, filePath: string) => Promise<void>;
   fetchSkills: (sessionId: string, agentId?: string) => Promise<void>;
 }
 
@@ -110,12 +94,7 @@ let skillsRequest = 0;
 const initialState = {
   tree: [] as FileTreeNode[],
   persistTree: [] as FileTreeNode[],
-  viewingFile: null as string | null,
-  viewingFileContent: null as string | null,
-  viewingFileBinary: false,
   docFiles: [] as DocEntry[],
-  selectedDoc: null as string | null,
-  docContent: null as string | null,
   skills: [] as SkillInfo[],
   sessionUploads: [] as UploadItem[],
   previewFile: null as string | null,
@@ -262,21 +241,6 @@ export const useFileStore = create<FileState>((set, get) => ({
   ...initialState,
 
   setTree: (tree, persistTree) => set(persistTree ? { tree, persistTree } : { tree }),
-
-  setViewingFile: (path) => set({ viewingFile: path }),
-
-  closeViewer: () =>
-    set({ viewingFile: null, viewingFileContent: null, viewingFileBinary: false }),
-
-  setDocFiles: (files) => set({ docFiles: files }),
-
-  selectDoc: (file) => set({ selectedDoc: file }),
-
-  setDocContent: (content) => set({ docContent: content }),
-
-  setViewingFileContent: (content) => set({ viewingFileContent: content }),
-
-  setViewingFileBinary: (binary) => set({ viewingFileBinary: binary }),
 
   reset: () => {
     forgetPendingUploads();
@@ -604,34 +568,6 @@ export const useFileStore = create<FileState>((set, get) => ({
     set({ tree, persistTree: persist ?? [] });
   },
 
-  fetchFile: async (sessionId, filePath) => {
-    set({ viewingFile: filePath, viewingFileContent: null, viewingFileBinary: false });
-    const res = await fetch(`/api/sessions/${sessionId}/files/${sessionFileUrlPath(filePath)}`);
-    if (!res.ok) {
-      throw new Error(`Failed to fetch file: ${res.status}`);
-    }
-    const data = await res.json() as { content: string | null; isBinary: boolean };
-    set({ viewingFileContent: data.content, viewingFileBinary: data.isBinary });
-  },
-
-  fetchFileWithTree: async (sessionId, filePath) => {
-    const res = await fetch(`/api/sessions/${sessionId}/files/${sessionFileUrlPath(filePath)}?tree=true`);
-    if (!res.ok) {
-      throw new Error(`Failed to fetch file with tree: ${res.status}`);
-    }
-    const data = await res.json() as { tree: FileTreeNode[]; persist?: FileTreeNode[]; content: string | null; isBinary?: boolean };
-    set({ tree: data.tree, persistTree: data.persist ?? [], viewingFileContent: data.content, viewingFileBinary: data.isBinary ?? false });
-  },
-
-  refreshFileContent: async (sessionId, filePath) => {
-    const res = await fetch(`/api/sessions/${sessionId}/files/${sessionFileUrlPath(filePath)}`);
-    if (!res.ok) {
-      throw new Error(`Failed to refresh file content: ${res.status}`);
-    }
-    const data = await res.json() as { content: string | null; isBinary?: boolean };
-    set({ viewingFileContent: data.content, viewingFileBinary: data.isBinary ?? false });
-  },
-
   fetchDocs: async (sessionId) => {
     const request = ++docsRequest;
     const res = await fetch(`/api/sessions/${sessionId}/docs`);
@@ -641,16 +577,6 @@ export const useFileStore = create<FileState>((set, get) => ({
     const { docs } = await res.json() as { docs: DocEntry[] };
     if (request !== docsRequest || useSessionStore.getState().sessionId !== sessionId) return;
     set({ docFiles: docs });
-  },
-
-  fetchDoc: async (sessionId, filePath) => {
-    set({ selectedDoc: filePath, docContent: null });
-    const res = await fetch(`/api/sessions/${sessionId}/docs/${sessionFileUrlPath(filePath)}`);
-    if (!res.ok) {
-      throw new Error(`Failed to fetch doc: ${res.status}`);
-    }
-    const { content } = await res.json() as { content: string | null };
-    set({ docContent: content });
   },
 
   fetchSkills: async (sessionId, agentId) => {

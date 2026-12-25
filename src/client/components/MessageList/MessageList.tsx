@@ -349,7 +349,6 @@ export function MessageList({
   // Per-row values the row cannot derive without `messages` (which it never
 
   const rowHandlers: RowHandlers = {
-    messages,
     findPlanContent,
     onAnswerQuestion,
     onSendFollowUp,

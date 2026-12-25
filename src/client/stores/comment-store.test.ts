@@ -80,17 +80,6 @@ describe("comment-store", () => {
     });
   });
 
-  describe("getCommentsForFile", () => {
-    it("returns only comments matching the filePath", () => {
-      useCommentStore.getState().addLineComment("s1", "a.ts", 1, "x");
-      useCommentStore.getState().addLineComment("s1", "b.ts", 2, "y");
-      useCommentStore.getState().addLineComment("s1", "a.ts", 3, "z");
-      const aComments = useCommentStore.getState().getCommentsForFile("s1", "a.ts");
-      expect(aComments).toHaveLength(2);
-      expect(aComments.every((c) => c.filePath === "a.ts")).toBe(true);
-    });
-  });
-
   describe("session isolation", () => {
     it("comments from one session do not leak into another", () => {
       useCommentStore.getState().addLineComment("s1", "a.ts", 1, "s1");

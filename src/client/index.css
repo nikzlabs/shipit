@@ -41,8 +41,6 @@
 
 :root {
   --duration-fast: 150ms;
-  --duration-normal: 200ms;
-  --duration-slow: 1s;
   --ease-default: ease;
   --ease-out: ease-out;
   --ease-in: ease-in;
@@ -695,10 +693,6 @@ html, body {
   width: 8px;
   cursor: col-resize;
   flex-shrink: 0;
-}
-
-.resize-handle--active {
-  cursor: col-resize;
 }
 
 .search-highlight {

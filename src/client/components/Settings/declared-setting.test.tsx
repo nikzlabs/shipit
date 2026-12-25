@@ -15,7 +15,6 @@ import { DeclaredToggle } from "./declared.js";
 import {
   resetDeclaredSaves,
   saveSetting,
-  type DeclaredBooleanKey,
 } from "./declared-setting.js";
 import { useSettingsStore } from "../../stores/settings-store.js";
 import { hydrateSettingValues } from "../../stores/setting-hydration.js";
@@ -24,15 +23,12 @@ import {
   GLOBAL_SETTINGS,
   findSetting,
   type AnyPayloadDeclaration,
+  type SettingKey,
 } from "../../../server/shared/settings-catalogue/index.js";
 
-/**
- * Every declared boolean the global payload stores — the runtime twin of
- * `DeclaredBooleanKey`, which the type system computes from the same two facts.
- */
+/** Every declared boolean the global payload stores and the store mirrors under its wire name. */
 const DERIVED = (Object.values(GLOBAL_SETTINGS) as AnyPayloadDeclaration[]).filter(
-  // The third clause is the type's `WireOf<K> extends keyof Settings`: a boolean
-  // whose named field the store no longer holds is read from the record alone,
+  // A boolean whose named field the store no longer holds is read from the record alone,
   // which is what happens to a setting once its tab's last reader of that field
   // is gone.
   (d) => d.store.kind === "credential-store" && d.type.kind === "bool"
@@ -65,7 +61,7 @@ describe("a declared boolean saves itself", () => {
   });
 
   for (const declaration of DERIVED) {
-    const key = declaration.key as DeclaredBooleanKey;
+    const key = declaration.key as SettingKey;
     const wire = declaration.wire;
 
     it(`writes ${key} to the browser store and to its declared payload field`, async () => {
@@ -110,7 +106,7 @@ describe("a declared boolean saves itself", () => {
  * each save in turn never has two in flight, and passes with the defect present.
  */
 describe("two saves of one setting that overlap", () => {
-  const KEY = "advanced.enableSubAgents" as DeclaredBooleanKey;
+  const KEY = "advanced.enableSubAgents" as SettingKey;
   const WIRE = "enableSubAgents";
 
   /** A fetch whose responses are settled by hand, in whatever order the test wants. */
@@ -175,25 +171,8 @@ describe("two saves of one setting that overlap", () => {
   });
 });
 
-describe("a toggle given no wiring is still a working control", () => {
-  it("renders the declared value and saves the change", async () => {
-    const before = storeValue("enableSubAgents");
-    render(<DeclaredToggle settingKey="advanced.enableSubAgents" />);
-
-    const control = screen.getByRole("switch", {
-      name: GLOBAL_SETTINGS["advanced.enableSubAgents"].label,
-    });
-    expect(control).toHaveAttribute("aria-checked", String(before));
-
-    await userEvent.click(control);
-
-    expect(storeValue("enableSubAgents")).toBe(!before);
-    expect(control).toHaveAttribute("aria-checked", String(!before));
-    const [, init] = fetchMock.mock.calls[0] as [string, { body: string }];
-    expect(JSON.parse(init.body)).toEqual({ enableSubAgents: !before });
-  });
-
-  it("still takes wiring of its own, for a value the server does not hold", async () => {
+describe("DeclaredToggle", () => {
+  it("uses the wiring it is given, for a value the server does not hold", async () => {
     const onToggle = vi.fn();
     // A browser-local value: there is no payload field to derive, so the two
     // props stay, and supplying them must not reach `PUT /api/settings`.

@@ -92,7 +92,7 @@ export function useAppViewportHeight(): void {
   ]);
 }
 
-export function syncAppViewportHeight(): void {
+function syncAppViewportHeight(): void {
   if (typeof window === "undefined") return;
   const height = window.innerHeight;
 

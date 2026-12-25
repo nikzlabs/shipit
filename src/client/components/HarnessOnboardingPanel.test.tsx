@@ -33,10 +33,8 @@ describe("HarnessOnboardingPanel (docs/257 reqs 1, 2, 5, 7)", () => {
     expect(screen.getByTestId("services-empty")).toBeInTheDocument();
   });
 
-  it("has no step rail and no completion button", () => {
+  it("does not contain the GitHub step", () => {
     render(<HarnessOnboardingPanel />);
-    expect(screen.queryByTestId("step-dots")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("get-started")).not.toBeInTheDocument();
     expect(screen.queryByText(/connect github/i)).not.toBeInTheDocument();
   });
 

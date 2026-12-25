@@ -21,7 +21,7 @@ export interface IssueStatusRef {
 }
 
 // Fixed hues keep priorities distinct when themes retint semantic colors.
-export const PRIORITY_DOT_COLOR: Record<IssuePriorityLevel, string> = {
+const PRIORITY_DOT_COLOR: Record<IssuePriorityLevel, string> = {
   urgent: "#ef4444",
   high: "#f59e0b",
   medium: "#3b82f6",

@@ -11,7 +11,6 @@ export function ErrorPhase({
   onCreatePr,
 }: {
   card: PrCardState;
-  sessionId: string;
   onCreatePr?: () => void;
 }) {
   const setSettingsTab = useUiStore((s) => s.setSettingsTab);

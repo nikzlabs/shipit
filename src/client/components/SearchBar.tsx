@@ -1,4 +1,3 @@
-import { useRef } from "react";
 import { CaretUpIcon, CaretDownIcon, XIcon } from "@phosphor-icons/react";
 import { ICON_SIZE } from "../design-tokens.js";
 import { Button } from "./ui/button.js";
@@ -21,8 +20,6 @@ export function SearchBar({
   onPrev: () => void;
   onClose: () => void;
 }) {
-  const inputRef = useRef<HTMLInputElement>(null);
-
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Escape") {
       onClose();
@@ -38,7 +35,6 @@ export function SearchBar({
   return (
     <div className="flex items-center gap-2 px-4 py-2 bg-(--color-bg-secondary) border-b border-(--color-border-primary)">
       <input
-        ref={inputRef}
         autoFocus
         type="text"
         value={query}

@@ -3,7 +3,7 @@ import { ICON_SIZE } from "../design-tokens.js";
 import { Button } from "./ui/button.js";
 import { useSessionStore } from "../stores/session-store.js";
 
-export interface ChildMergedCardProps {
+interface ChildMergedCardProps {
   childSessionId: string;
   childTitle: string;
   branch?: string;

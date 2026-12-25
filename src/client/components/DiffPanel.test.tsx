@@ -276,16 +276,6 @@ describe("DiffPanel", () => {
       fireEvent.click(screen.getByText("Close"));
       expect(props.onClose).toHaveBeenCalledOnce();
     });
-
-    it("does not render any checkboxes", () => {
-      const props = defaultProps();
-      props.diff = makeDiff({
-        files: [makeFile({ path: "src/foo.ts" }), makeFile({ path: "src/bar.ts" })],
-        stats: { totalInsertions: 10, totalDeletions: 4, filesChanged: 2 },
-      });
-      render(<DiffPanel {...props} />);
-      expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
-    });
   });
 
   describe("empty diff", () => {

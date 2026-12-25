@@ -62,7 +62,7 @@ export function SessionSidebar({
   mobile = false,
   onClose,
 }: SessionSidebarProps) {
-  const { width, isDragging, onMouseDown } = useSidebarResize();
+  const { width, onMouseDown } = useSidebarResize();
 
   const isTouch = useMediaQuery("(pointer: coarse)");
 
@@ -668,7 +668,7 @@ export function SessionSidebar({
     {!mobile && (
       <div
         onMouseDown={onMouseDown}
-        className={`resize-handle shrink-0 -ml-2 ${isDragging ? "resize-handle--active" : ""}`}
+        className="resize-handle shrink-0 -ml-2"
       />
     )}
     {/* Repo-removal confirmation (Radix portals, so placement here is fine) */}

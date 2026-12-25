@@ -21,8 +21,6 @@ export interface SpawnFailedCardProps {
   promptPreview?: string;
 
   shipitSource?: boolean;
-
-  failedAt?: string;
 }
 
 function headlineForReason(

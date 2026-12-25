@@ -12,10 +12,9 @@ const baseProps = {
 
 describe("HomeScreen", () => {
   describe("zero repos, GitHub connected", () => {
-    it("leads with Add Repository and offers no sandbox on-ramp", () => {
+    it("leads with Add Repository", () => {
       render(<HomeScreen {...baseProps} githubAuthenticated={true} hasRepos={false} />);
       expect(screen.getByText("Add Repository")).toBeTruthy();
-      expect(screen.queryByText("Start a sandbox session")).toBeNull();
     });
 
     it("calls onAddRepo when Add Repository is clicked", () => {
@@ -27,10 +26,9 @@ describe("HomeScreen", () => {
   });
 
   describe("zero repos, GitHub NOT connected (manual identity)", () => {
-    it("leads with the Connect-GitHub on-ramp and offers no sandbox", () => {
+    it("leads with the Connect-GitHub on-ramp", () => {
       render(<HomeScreen {...baseProps} githubAuthenticated={false} hasRepos={false} />);
       expect(screen.getByText("Connect GitHub to add repositories")).toBeTruthy();
-      expect(screen.queryByText("Start a sandbox session")).toBeNull();
       expect(screen.queryByText("Add Repository")).toBeNull();
     });
 

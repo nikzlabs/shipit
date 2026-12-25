@@ -17,7 +17,7 @@ function seed(mb: number | null): void {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
-  useSettingsStore.setState({ settingValues: initialSettingValues(), memoryBudgetMb: null });
+  useSettingsStore.setState({ settingValues: initialSettingValues() });
   useUiStore.getState().setDockerMemory(null as never);
   useUiStore.getState().setToast(null);
   resetDeclaredSaves();
