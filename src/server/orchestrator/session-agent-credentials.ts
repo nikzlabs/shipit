@@ -127,7 +127,6 @@ export function ensureSessionAccountCredentials(
 ): "match" | "provisioned" | "adopted" | "replaced" {
   const recorded = requireSessionAccountMarker(credentialsRoot, sessionId)[agentId];
   if (recorded === accountId) {
-    // OpenCode needs an access-only ChatGPT projection in a private XDG home.
     if (isOpenCodeHarness(agentId)) provisionOpenCodeAccount(providerAccountCredentialRoot(credentialsRoot, agentId, accountId), perSessionCredentialsDir(credentialsRoot, sessionId), accountId, undefined, agentId);
     return "match";
   }
@@ -175,7 +174,6 @@ export function revokeSessionProviderCredentials(
   sessionId: string,
   agentId: AgentId,
 ): void {
-  // OpenCode needs an access-only ChatGPT projection in a private XDG home.
   if (isOpenCodeHarness(agentId)) {
     revokeOpenCodeAccount(perSessionCredentialsDir(credentialsRoot, sessionId), undefined, agentId);
     clearSessionAccountMarker(credentialsRoot, sessionId, agentId);
@@ -209,12 +207,7 @@ function removeProviderSubtreeForReplacement(sessionDir: string, rel: string): v
   prunePreserving(target, preserved.map((sub) => sub.split("/")));
 }
 
-/**
- * A preserved entry may be a PATH, not just a name: Antigravity keeps its token
- * beside its conversation state inside `antigravity-cli/`, so the two are only
- * separable one level deeper. A single-component entry behaves exactly as
- * before — the whole directory is kept.
- */
+// A preserved entry can be a path: Antigravity keeps its token beside its conversation state in `antigravity-cli/`.
 function prunePreserving(dir: string, keep: string[][]): void {
   for (const entry of fs.readdirSync(dir)) {
     const matching = keep.filter((segments) => segments[0] === entry);

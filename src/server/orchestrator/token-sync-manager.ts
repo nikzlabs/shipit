@@ -119,7 +119,7 @@ export const TOKEN_FRESHNESS: Partial<Record<AgentId, (file: string) => number |
 };
 
 // Unknown freshness does not mean absence: preserve credentials the reader cannot order.
-export type TokenFreshnessReading =
+type TokenFreshnessReading =
   | { kind: "ordered"; at: number }
   | { kind: "unorderable" }
   | { kind: "absent" };
@@ -181,7 +181,7 @@ const UNORDERABLE_HINT =
   + "which is what a renamed field or a changed encoding looks like — re-check the reader "
   + "against a REAL captured credential file (docs/266-harness-integration-recipe)";
 
-export interface SyncTokenInOptions {
+interface SyncTokenInOptions {
   // Set false under a live CLI: subtree replacement briefly removes its credentials.
   repairLeakedSubtrees?: boolean;
 }
@@ -760,7 +760,7 @@ export function syncAgentTokenBack(
   syncAgentTokenBackToRoot(credentialsRoot, sessionId, agentId, credentialsRoot);
 }
 
-export interface ProviderTokenWriteBackOptions {
+interface ProviderTokenWriteBackOptions {
   // Only the session's resolved turn route can repair a missing account marker.
   sessionOwnRoute?: boolean;
 }

@@ -108,8 +108,6 @@ describe("provisionSessionSshFromGrant", () => {
     expect(fs.readFileSync(path.join(sshDir, "known_hosts"), "utf8")).toContain(key.blob);
   });
 
-  // A `.pub` left behind after a grant is removed would keep `ssh <alias>`
-  // looking configured, so the rewrite is total rather than a patch.
   it("removes what a previous grant left behind", () => {
     const hosts = [host("a", "prod"), host("b", "staging")];
     provision(hosts, ["a", "b"]);
@@ -127,8 +125,6 @@ describe("provisionSessionSshFromGrant", () => {
     expect(fs.readFileSync(path.join(sshDir, "known_hosts"), "utf8")).toBe("");
   });
 
-  // It runs at every turn, so an unchanged grant must not rewrite anything —
-  // a rewrite re-chowns the credentials subtree each time.
   it("touches nothing when the grant has not changed", () => {
     const hosts = [host("a", "prod")];
     provision(hosts, ["a"]);
@@ -141,11 +137,6 @@ describe("provisionSessionSshFromGrant", () => {
     }
   });
 
-  /**
-   * It runs inside a turn's environment preparation. A throw there would fail
-   * the turn over a feature the session may not even use, so every read is
-   * inside the guard too — not just the filesystem write.
-   */
   it("does not throw when the store cannot answer", () => {
     const broken = {
       credentialsDir: root,
@@ -167,12 +158,6 @@ describe("provisionSessionSshFromGrant", () => {
     expect(fs.readFileSync(path.join(sshDir, "known_hosts"), "utf8")).toContain(key.blob);
   });
 
-  /**
-   * `~/.ssh` is inside the subtree the container mounts, so the agent owns it
-   * and can replace any of it with a symlink. Provisioning runs as the
-   * orchestrator and both writes AND deletes in there — pointed out of the
-   * subtree, its sweep would remove another session's credentials.
-   */
   it("refuses to follow a symlink planted where the directory should be", () => {
     const outside = path.join(root, "sessions");
     fs.mkdirSync(path.join(outside, "OTHER-SESSION"), { recursive: true });

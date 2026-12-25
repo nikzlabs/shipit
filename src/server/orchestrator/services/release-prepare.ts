@@ -398,21 +398,10 @@ async function prepareFinalRelease(
     throw new ServiceError(409, wrongBasePrMessage(headBranch, releaseBranch, existing.number, existing.base, false));
   }
 
-  /*
-    A release whose workflow publishes authored notes never publishes GitHub's
-    generated per-PR list (docs/309 req 6), so notes are a precondition there
-    rather than an extra. Gated on the workflow the release will actually run,
-    not unconditionally: a repo that never adopted the flow must stay
-    releasable (req 9), and a `--pick` hotfix onto a maintenance branch still
-    carrying the old workflow would otherwise commit notes nothing publishes.
-
-    Enforced before the branch is touched — refusing after the checkout would
-    leave the session on a rewritten tree for a mistake one file fixes.
-
-    Re-running prepare resets this branch to the release branch and rebuilds it,
-    and the draft is gone once a previous run consumed it — so with no draft the
-    notes already on the pushed branch are what the release keeps.
-  */
+  // Notes are required only when the workflow that this release ships publishes them
+  // (docs/309-agent-authored-release-notes req 6, 9). Checked before the checkout, so a refusal leaves
+  // the tree alone. A successful run consumes the draft, so a re-run without one keeps the notes on the
+  // pushed branch.
   const payloadRef = await resolvePayloadRef(git, args.from, releaseBranch, remoteBranches);
   const notesPublished = await workflowPublishesAuthoredNotes(git, payloadRef);
   const notesBody = draftNotes ?? (await git.showFileAtRef(`origin/${headBranch}`, notesRelPath(tag)));
@@ -662,7 +651,10 @@ function notesRelPath(tag: string): string {
   return path.join(NOTES_DIR, `${tag}.md`);
 }
 
-/** The ref whose tree the release ships — and so whose workflow will run. Mirrors the branch selection below. */
+/**
+ * The ref whose release workflow is checked before the checkout. Mirrors the branch selection in
+ * `prepareFinalRelease`; with `--pick` it is the maintenance branch, before the picks are applied.
+ */
 async function resolvePayloadRef(
   git: GitManager,
   from: string | undefined,

@@ -354,9 +354,8 @@ export function adoptExistingServiceManager(
         try {
           await containerManager.connectToNetwork(runner.sessionId, networkName);
         } catch (err) {
-          // Every `up` joins again (ServiceManager.joinSessionNetwork), so a network no service has
-          // created yet is not a stack failure — reporting it filled the preview pane of every
-          // all-manual project with a Docker Compose error.
+          // The start of the first service joins again (`ServiceManager.joinSessionNetwork`), so a
+          // network that no service has created yet is not a stack failure.
           if (!sessionNetworkMissing(err, networkName)) throw err;
           console.log(
             `[network:${runner.sessionId}] ${networkName} does not exist yet ` +
@@ -493,7 +492,6 @@ function createSecretsLoader(
   };
 }
 
-/** Shared construction for activation and warm pre-start; callers attach listeners and start. */
 export interface SessionNetworkJoiner {
   connectToNetwork(sessionId: string, networkName: string): Promise<void>;
   dockerClient: {
@@ -820,9 +818,8 @@ export function setupServiceManager(
     const s = session;
     void (async () => {
       const res = await p;
-      // Read the clock HERE, not after the publish: for pnpm the publish builds a base in its own
-      // container, so charging its minutes to `install_ms` would make the one line req 7 is judged
-      // from report an install that never happened.
+      // Read the clock before the publish: for pnpm the publish builds a base, and that time is not
+      // install time.
       const installDurationMs = Date.now() - installStartedAt;
       // Unverified completion cannot certify a shared dependency base.
       if (res.unverified) return;
