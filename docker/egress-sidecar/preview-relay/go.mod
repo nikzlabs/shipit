@@ -1,11 +1,11 @@
 module shipit/preview-relay
 
-go 1.24.0
+go 1.26.0
 
 require (
 	github.com/pion/logging v0.2.4
 	github.com/pion/turn/v5 v5.1.4
-	golang.org/x/sys v0.41.0
+	golang.org/x/sys v0.51.0
 )
 
 require (
