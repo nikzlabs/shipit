@@ -396,6 +396,18 @@ describe("PresentPane", () => {
     textarea.remove();
   });
 
+  it("keeps the gallery open on an Escape that a menu or dialog already handled", () => {
+    seedPresentations();
+    usePresentStore.getState().setGalleryOpen(true);
+    render(<PresentPane isActiveTab />);
+    const handled = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    handled.preventDefault();
+    fireEvent(document.body, handled);
+    expect(usePresentStore.getState().galleryOpen).toBe(true);
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(usePresentStore.getState().galleryOpen).toBe(false);
+  });
+
   it("toggles the thumbnail gallery from the header and closes it on tile select", () => {
     seedPresentations();
     render(<PresentPane isActiveTab />);

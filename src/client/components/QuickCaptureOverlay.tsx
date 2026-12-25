@@ -136,7 +136,8 @@ export function QuickCaptureOverlay({
   };
 
   useEventListener(open ? window : null, "keydown", (e) => {
-    if (e.key === "Escape" && !isImeKeydown(e)) {
+    // An Escape that an open menu already handled closes only that menu.
+    if (e.key === "Escape" && !e.defaultPrevented && !isImeKeydown(e)) {
       e.preventDefault();
       close();
     }
