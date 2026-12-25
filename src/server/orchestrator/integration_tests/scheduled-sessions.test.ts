@@ -275,8 +275,7 @@ describe("Integration: scheduled runs", () => {
 });
 
 describe("Integration: recovery after a restart", () => {
-  // A restart's startup pass reads the real clock; on any later day it would claim that
-  // day's 09:00 slot and start an agent of its own.
+  // The file-level hook sets the date to 08:00; these tests restart at 09:01, just after the 09:00 slot.
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"], now: at("2026-10-07T09:01:00Z"), shouldAdvanceTime: true });
   });

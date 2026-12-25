@@ -1100,10 +1100,7 @@ describe("ServicePoller — no cadence, one follow-up per pending condition (doc
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  // An exited container is re-read on every reconcile, deliberately. Three review rounds produced
-  // four distinct defects from trying to remember its exit — a container id outlives the run that
-  // produced it, so no key is sound — and the cost it saved is one socket request per exited
-  // container per five minutes, with no process spawn. Correctness wins that trade.
+  // Deliberate: a container id outlives its run, so a remembered exit could belong to an earlier one.
   it("re-reads an exited container every time, rather than remembering a verdict", async () => {
     const svc: PollerService = { name: "web", preview: "auto", status: "running" };
     const { poller, inspected } = listingPoller(

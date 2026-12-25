@@ -174,22 +174,18 @@ function isWaitingUserMessage(entry: QueuedMessage): boolean {
   return entry.execution === "interactive" && entry.automatic !== true;
 }
 
-/**
- * Not a command of the harness: steered text is not read as one, so a command keeps its turn
- * (docs/299-native-command-prompt). It still waits in the user's order, so nothing passes it.
- */
+/** A command keeps its own turn (see `mayBeHarnessCommand`), and the user's later messages wait behind it. */
 function isSteerableUserMessage(entry: QueuedMessage): boolean {
   return !isCompactCommand(entry.text)
     && parseGoalCommand(entry.text) === null
     && !mayBeHarnessCommand(entry.text);
 }
 
-/** A newer message of the user's must not pass one that still waits; see `deliverWaitingMessages`. */
+/** If so, a newer message of the user's joins the queue instead of steering directly; see `deliverWaitingMessages`. */
 export function userMessageWaits(runner: Pick<SessionRunnerInterface, "messageQueue">): boolean {
   return runner.messageQueue.some(isWaitingUserMessage);
 }
 
-/** What a delivery reads: the steering inputs, and the history it saves the steer to. */
 export type SteerDeliveryDeps = Pick<SystemTurnDeps, "steerInputs"> & {
   listenerDeps: Pick<SystemTurnDeps["listenerDeps"], "chatHistoryManager">;
 };
@@ -201,14 +197,12 @@ const delivering = new WeakMap<object, object | undefined>();
 const unprepared = new WeakSet<QueuedMessage>();
 
 /**
- * docs/329-user-steers-every-turn req 2 — the agent now has the prompt of the turn that
- * started, so what the user sent while no agent could read it goes into that turn, in the
- * order it was sent. One entry at a time: the preparation awaits, and the turn can end, be
- * stopped or be replaced meanwhile, so the steer is decided again before each write.
- *
- * One delivery runs for a turn attempt, because the next message must wait for the agent's
- * answer to the one before it. A call while it runs adds nothing: the loop reads the queue
- * again before each message.
+ * docs/329-user-steers-every-turn req 2 — once the agent has the turn's prompt, gives the turn,
+ * in queue order, what the user sent while no agent could read it. A message whose preparation returns
+ * an error stays in the queue, and later steerable messages can pass it.
+ * Preparation awaits, so the steer is decided again before each write.
+ * One delivery runs at a time per turn attempt: each message waits until the submission of the one before settles.
+ * A second call meanwhile adds nothing, because the loop reads the queue again before each message.
  */
 export async function deliverWaitingMessages(
   runner: SessionRunnerInterface,

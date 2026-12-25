@@ -183,7 +183,7 @@ async function drainMessages(timeoutMs = 2500): Promise<WsServerMessage[]> {
   return messages;
 }
 
-describe("agent-driven PR creation (Phase 2)", () => {
+describe("agent-driven PR creation", () => {
   it(
     "agent system prompt unconditionally nudges `gh pr create`",
     { timeout: 15_000 },
@@ -793,7 +793,7 @@ describe("repo-aware PR brokering (docs/211)", () => {
   );
 
   it(
-    "repo-bound session ignores a cwd override (behavior UNCHANGED)",
+    "repo-bound session ignores a cwd override",
     { timeout: 15_000 },
     async () => {
       await githubAuth.setToken("test-token");
@@ -1861,7 +1861,7 @@ describe("repo-aware PR brokering (docs/211)", () => {
   );
 
   it(
-    "a sandbox merge no longer proceeds when the check read FAILS",
+    "a sandbox merge refuses when the check read fails",
     { timeout: 15_000 },
     async () => {
       await githubAuth.setToken("test-token");

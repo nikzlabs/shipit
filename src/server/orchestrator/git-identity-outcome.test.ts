@@ -3,16 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-/**
- * `setGitIdentity` makes two `git config` calls, so it has three answers and not
- * two (docs/299-agent-settings-access, plan.md → "Saved" has to mean saved). The
- * one that matters is `partial`: the name can land and the email throw, and
- * `git config` cannot prove a rollback would succeed either — so claiming
- * "nothing changed" there would be exactly the false report this removes.
- *
- * The second call is made to fail while the first runs for real, so the name is
- * genuinely on disk when `partial` is claimed.
- */
+// Only the chosen call fails. For `partial`, the name write runs for real, so the name is on disk.
 
 const control = vi.hoisted(() => ({
   failOnCall: 0,

@@ -47,9 +47,9 @@ export interface CleanupContainerDeps {
 
 /**
  * One container per install, holding no repository and no resident harness
- * process (docs/299 req 8). It is never stopped, so a sweep that treats an id
- * the session store has never heard of as abandoned takes it; those sweeps ask
- * `isShipItOwnSession` (`shipit-own-sessions.ts`) instead.
+ * process. Idle reclaim does not take it (docs/299-direct-provider-calls req 8). The session store
+ * has no row for it, so a sweep that reads a missing row as abandonment must also ask
+ * `isShipItOwnSession` (`shipit-own-sessions.ts`).
  *
  * It talks to the worker directly rather than through `spawnSubAgent`, which
  * lives on a session runner this container does not have.
@@ -61,11 +61,9 @@ export class CleanupContainerManager implements BackgroundHarnessRunner {
   private retryTimer: NodeJS.Timeout | null = null;
   private lastFailure: string | null = null;
   /**
-   * The adopted container's id, until a run inside it succeeds. Keyed by id and
-   * not a flag: a container this process *created* is not provisional, and a
-   * flag outlives the container it described — an adopted container that dies
-   * before any run succeeds is recreated, and the flag would condemn the
-   * replacement on its first ordinary failure.
+   * The adopted container's id, until a run inside it succeeds. An id and not a
+   * flag: a flag would outlive the adopted container and condemn a replacement that
+   * this process created on its first failed run.
    */
   private adoptedUnverifiedId: string | null = null;
   /** Spawns awaiting the worker right now; a replacement waits for zero. */
@@ -106,11 +104,9 @@ export class CleanupContainerManager implements BackgroundHarnessRunner {
   }
 
   /**
-   * The one path from "the container is gone" to a recreate. A `die` event and
-   * the liveness checks that catch a missed one all land here, so recovery
-   * cannot depend on which of them noticed. The create deadline is left alone:
-   * the death time may be unknown, but the last create time is not, and that is
-   * what `reviveSoon` paces against.
+   * The `die` event and the liveness checks both come here to recreate a gone
+   * container. The create deadline stays as it is: the last create time is known even
+   * when the death time is not, and `reviveSoon` paces against it.
    */
   private noteContainerGone(): void {
     if (this.stopped) return;
@@ -122,10 +118,9 @@ export class CleanupContainerManager implements BackgroundHarnessRunner {
   }
 
   /**
-   * Keep trying, because req 8 is about the container being up *before* the next
-   * dictation — leaving it to the next request is exactly the container start
-   * the requirement forbids. Capped so a host that cannot start containers at
-   * all stops retrying and lets the next request report the real reason.
+   * Retries without waiting for a request, because the next dictation must not pay
+   * for a container start (req 8). Capped, so that a host that cannot start
+   * containers stops retrying and the next request reports the reason.
    */
   private reviveSoon(): void {
     if (this.stopped || this.retryTimer) return;
@@ -177,14 +172,12 @@ export class CleanupContainerManager implements BackgroundHarnessRunner {
   }
 
   /**
-   * Nothing else adopts this container: `rediscoverContainers` walks the session
-   * store, which has no row for its id. Without this, `create()` rebuilds a
-   * survivor — it force-removes whatever holds the container name — and the
-   * first dictation after a restart pays the start req 8 forbids.
+   * Nothing else adopts this container: `rediscoverContainers` takes only ids from
+   * the session store. `create()` would force-remove a survivor, and the first
+   * dictation after a restart would pay for a container start (req 8).
    *
-   * Only an exact build match is adopted, because this container is never
-   * stopped: anything else would carry another orchestrator's worker, and the
-   * configuration it was created with, for the life of the install.
+   * Only an exact build match: idle reclaim does not take this container, so another
+   * build's worker and configuration could stay in use for as long as it runs.
    */
   private async adoptSurvivor(): Promise<SessionContainer | null> {
     try {
@@ -336,17 +329,12 @@ export class CleanupContainerManager implements BackgroundHarnessRunner {
   }
 
   /**
-   * Adoption is settled by a run that **succeeded**, and by nothing weaker. A
-   * worker whose harness cannot reach the provider still answers the spawn —
-   * HTTP 200 carrying `status: "error"` or `"timeout"`
-   * (`session/agent-controller.ts`) — so a reply is not evidence, and a
-   * container wedged that way would otherwise mark itself verified on its first
-   * failure and stay wedged for the life of the install. `"cancelled"` is not
-   * evidence either: a blackholed egress answers nothing, so the caller's
-   * deadline is what ends the run (req 9).
+   * Only a successful run settles adoption. A worker whose harness cannot reach the
+   * provider still answers HTTP 200 with a failed run, and `cancelled` can mean that
+   * blackholed egress answered nothing until the caller's deadline (req 9).
    *
-   * Synchronous, so a success cannot be overtaken by a concurrent failure, and
-   * so a failing dictation does not wait for a container teardown it started.
+   * Synchronous, so that a concurrent failure cannot overtake a success, and so that
+   * a failing dictation does not wait for a container teardown.
    */
   private noteRunOutcome(sc: SessionContainer, outcome: SubAgentRunResult): void {
     if (this.adoptedUnverifiedId !== sc.id || this.stopped) return;
@@ -363,10 +351,8 @@ export class CleanupContainerManager implements BackgroundHarnessRunner {
   }
 
   /**
-   * A `die` event missed during a Docker event-stream gap would otherwise leave
-   * the manager pointed at a dead container for the rest of the process: the
-   * missing-container reconciler walks runners and this container has none. Run
-   * when the gap closes, and when a request finds the worker unreachable.
+   * For a `die` event missed in a Docker event-stream gap: the missing-container
+   * reconciler walks runners, and this container has none.
    */
   private async forgetIfGone(sc: SessionContainer): Promise<void> {
     try {
@@ -384,24 +370,18 @@ export class CleanupContainerManager implements BackgroundHarnessRunner {
   }
 
   /**
-   * Adoption is provisional. "Running", under the build this orchestrator made,
-   * does not establish that the worker still runs a cleanup or that its egress
-   * sidecars outlived the gap — and nothing repairs that later, because a wedged
-   * container stays running for ever and `forgetIfGone` only acts on death. So
-   * the first failed run against an adopted container replaces it rather than
-   * trusting it again. Once, so a container that has cleaned a transcript is not
-   * torn down by an unrelated failure.
+   * Adoption is provisional: "running" does not show that the worker can still run
+   * a cleanup or that its egress sidecars survived, and `forgetIfGone` acts only on
+   * a container that stopped. After one successful run a failure no longer replaces it.
    */
   private async replaceUnverifiedAdoption(sc: SessionContainer): Promise<void> {
     if (this.adoptedUnverifiedId !== sc.id || this.stopped) return;
     this.adoptedUnverifiedId = null;
     if (this.deps.containerManager.get(CLEANUP_CONTAINER_SESSION_ID)?.id !== sc.id) return;
-    // Hold the acquisition lock across the whole replacement, and take it before
-    // the first await. `destroyContainer` leaves the entry reading "stopping"
-    // across several Docker calls (`container-lifecycle.ts:966`), so a dictation
-    // arriving inside that window would start a *second* teardown — which then
-    // reaps this one's replacement: the session-wide resource cleanup and the
-    // final `containers.delete` are both unconditional (`:993`, `:1016`).
+    // Take the lock before the first await: `destroyContainer` keeps the entry
+    // tracked as "stopping" while it awaits Docker, and a second teardown started
+    // in that window would run its session-wide resource cleanup on this one's
+    // replacement.
     if (this.ensuring) return;
     console.warn("[cleanup-container] the adopted container did not clean a transcript — replacing it");
     this.ensuring = this.destroyAndRebuild().finally(() => { this.ensuring = null; });

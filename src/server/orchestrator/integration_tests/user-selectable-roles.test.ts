@@ -380,12 +380,6 @@ describe("Integration: user-selectable roles (docs/272)", () => {
     again.close();
   });
 
-  /*
-    The connect handler's own reconciliation is the one path that takes a role off
-    a session nobody touched, and the tests below pin what it may and may not do.
-    The one that is easy to miss is the last: a clear that stands has to be
-    recorded as a clear, or the stale URL simply arrives again.
-  */
   it("does not unname a role that pinned no level when the browser seeds one (reqs 2, 13)", async () => {
     const first = await TestClient.connect(port, undefined, {
       role: "quick take",

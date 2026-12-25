@@ -19,11 +19,7 @@ import { toolsOffRefusal } from "../shared/agent-tools-off.js";
 /** Cleanup prompts are one paragraph of tidied transcript, not a report. */
 export const BACKGROUND_HARNESS_MAX_OUTPUT_CHARS = 8_000;
 
-/**
- * A caller with a deadline of its own passes it; this is what the run gets when
- * nobody says, and it is deliberately not the worker transport's 10-second
- * default, which would cut a measured 3-4.5 s one-shot far too close.
- */
+/** The default when the caller sets no deadline; a one-shot was measured at 3-4.5 s. */
 export const BACKGROUND_HARNESS_TIMEOUT_MS = 30_000;
 
 export interface BackgroundHarnessRun {
@@ -57,12 +53,8 @@ export interface BackgroundHarnessRunner {
 }
 
 /**
- * Answer a harness with no measured tools-off configuration here, where the run
- * still costs nothing. The adapter already fails closed on one
- * (`agent-tools-off.ts`), so this is not the safety net — it is what stops the
- * cleanup container being created, and a spawn home provisioned, for a run that
- * cannot happen, and what turns the refusal into an ordinary failed result
- * instead of an adapter error event.
+ * Refuses a harness that cannot run with its tools off before the caller creates a container or a spawn
+ * home for the run. The adapter refuses it too (`agent-tools-off.ts`).
  */
 export function refuseIfToolsStayOn(
   harnessId: AgentId,
@@ -124,11 +116,8 @@ export interface LocalBackgroundHarnessDeps {
 }
 
 /**
- * `RUNTIME_MODE=local` has no container manager (`app-lifecycle.ts`), so there
- * is no cleanup container to spawn into. Run the same adapter from the
- * orchestrator instead — the one session-independent harness invocation ShipIt
- * already has, and the one that keeps the result parsing, routing and process
- * teardown identical to the container path.
+ * `RUNTIME_MODE=local` has no container manager and so no cleanup container, so the same adapter runs
+ * in the orchestrator.
  */
 export class LocalBackgroundHarnessRunner implements BackgroundHarnessRunner {
   constructor(private readonly deps: LocalBackgroundHarnessDeps) {}

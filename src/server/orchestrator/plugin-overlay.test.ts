@@ -282,7 +282,7 @@ describe("buildPluginOverlaySpec with shared dependency bases", () => {
     ]);
   });
 
-  it("is byte-identical to the pre-req-28 spec when nothing is pinned", () => {
+  it("treats an empty base list like an omitted one", () => {
     expect(buildPluginOverlaySpec({ ...base, depBases: [] }))
       .toEqual(buildPluginOverlaySpec(base));
   });

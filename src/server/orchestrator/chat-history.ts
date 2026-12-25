@@ -1127,7 +1127,6 @@ export class ChatHistoryManager {
     return null;
   }
 
-  /** docs/299 — the card rides inside the existing `action_checklist` JSON, so no migration. */
   updateActionChecklistCard(
     sessionId: string,
     cardId: string,

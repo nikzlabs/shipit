@@ -66,21 +66,15 @@ export interface NonTurnDirectTarget extends NonTurnTargetCommon {
 }
 
 /**
- * A union on `execution` rather than an always-present `harnessId`, so the
- * compiler names every consumer that assumed a harness ran the work (docs/299
- * req 2). A direct target carries no harness id at all, which is also what
- * keeps usage honest: "ran directly" must not collapse into "metered".
+ * A union, so the compiler finds a consumer that assumes a harness ran the work. A direct target has
+ * no harness id, and that must not read as metered usage (docs/299-direct-provider-calls req 7).
  */
 export type NonTurnTarget = NonTurnHarnessTarget | NonTurnDirectTarget;
 
 /**
- * Why a pinned selection cannot run background work, answered where the search
- * happened rather than guessed by each caller. The three ask different things
- * of the user: a credential that is gone is theirs to add back, a sign-in that
- * failed is theirs to reconnect, and a selection no carrier can run as
- * background work is not repaired in Settings at all — a Google pin carried
- * only by Antigravity, which refuses a tools-off run, is that last case
- * (docs/299-direct-provider-calls req 3, `agent-tools-off.ts`).
+ * Each cause asks something different of the user: `credential_gone`, add the credential back;
+ * `credential_unusable`, reconnect the sign-in; `no_background_carrier`, no credential repair helps,
+ * as with a Google pin carried only by Antigravity, which refuses a tools-off run (`agent-tools-off.ts`).
  */
 export type NonTurnUnavailableCause =
   | "credential_gone"
@@ -148,11 +142,8 @@ export type NonTurnRunner =
   | { execution: "direct"; selection: ModelSelection; call: DirectCallTarget; apiKey?: string };
 
 /**
- * A direct call where the credential permits one, and no harness row for the
- * same model (docs/299-direct-provider-calls req 3). A harness can reach that model too, but for
- * background work it is slower, needs a container and arrives at the same
- * place. The capability itself is the catalogue's answer — `resolveDirectCall`
- * — never re-derived from the billing mode or from how the credential arrived.
+ * A direct call replaces the harness row for the same model (docs/299-direct-provider-calls req 3).
+ * Whether a credential permits one comes from `resolveDirectCall`, never from the billing mode.
  */
 export function runnerForNonTurnSelection(
   selection: ModelSelection,
@@ -166,13 +157,8 @@ export function runnerForNonTurnSelection(
 }
 
 /**
- * Background work runs a harness one-shot with its tools off, so a harness with
- * no measured way to do that cannot carry it — and must not be offered, rather
- * than refused once the user has chosen it (`agent-tools-off.ts`).
- *
- * Filtered here and NOT in `harnessesForSelection`, which the reviewer and the
- * role resolver share: those run an ordinary turn with tools live, where the
- * refusal says nothing about whether the harness can do the work.
+ * Skips a harness that cannot run with its tools off. Filtered here and not in `harnessesForSelection`,
+ * which the reviewer and the role resolver share: they run with tools live.
  */
 function backgroundWorkHarnessFor(
   selection: ModelSelection,
@@ -268,19 +254,10 @@ export function firstEligibleNonTurnSelection(
 }
 
 /**
- * Every triple background work can run on this install — a direct call where
- * the credential permits one, a harness where it does not (docs/299 req 3).
- *
- * The selector cannot reuse `eligibleModelsOf(agentList)`: that is the union
- * over INSTALLED harnesses, so a model provider reachable only by a direct call
- * is invisible there however well the resolver answers. Built from the same
- * `runnerForNonTurnSelection` the resolver uses, so the options offered and the
- * thing that runs cannot disagree — including req 3's "only that call": one
- * triple is one row, and which execution it gets is the resolver's answer, not
- * a second row for the user to choose between.
- *
- * Eligibility only: no `directKeyFor`, so a provider whose key is configured is
- * offered without reading the secret.
+ * Uses `runnerForNonTurnSelection`, as the resolver does, so the options match what can run: one row
+ * per triple. `eligibleModelsOf` covers installed harnesses only, so it misses a provider that only a
+ * direct call reaches.
+ * `directKeyFor` is omitted on purpose: a provider is offered without reading its secret here.
  */
 export function backgroundWorkOptions(
   credentials: readonly ConfiguredCredential[],
@@ -386,14 +363,8 @@ function pinUnavailable(
 }
 
 /**
- * A credential the user still has is never reported as gone. Since background
- * work skips a harness that cannot run with its tools off, a pin whose
- * credential is present and whose harness is installed can fail here too, and
- * telling that user to repair a credential sends them to fix nothing.
- *
- * Absence from the configured list is not enough to say "gone" either: it drops
- * an account whose sign-in failed (`listConfiguredCredentials`), and that
- * account is still there to be reconnected.
+ * A configured credential is not gone: its harness may be unable to run with its tools off.
+ * Absence from the list does not mean gone either: `listConfiguredCredentials` drops a failed sign-in.
  */
 function unavailableCause(
   deps: NonTurnModelDeps,

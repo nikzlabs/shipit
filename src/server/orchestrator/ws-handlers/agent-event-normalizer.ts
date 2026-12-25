@@ -40,11 +40,8 @@ export function stampToolDurations(
 }
 
 /**
- * Stamps each `tool_use` block with the wall-clock time the orchestrator first
- * saw it, so the tool-call dialog can say when the call happened. It shares
- * `startTimes` with `stampToolDurations`, which makes the stamp idempotent: a
- * block re-emitted by a streaming delta keeps the first observation, and the
- * shown time and the shown duration always describe the same instant.
+ * Shares `startTimes` with `stampToolDurations`: a repeat without a stamp gets the recorded start, and
+ * a missing duration is measured from it.
  */
 export function stampToolUseStartTimes(
   event: AgentEvent,
@@ -59,10 +56,7 @@ export function stampToolUseStartTimes(
     const block = b as Record<string, unknown>;
     if (block.type !== "tool_use" || typeof block.id !== "string") return b;
     if (typeof block.startedAt === "string") {
-      // An adapter that stamps its own time owns the instant, so seed the
-      // duration map from it — otherwise a later unstamped repeat of the same
-      // block would record a different start and the dialog would show a
-      // duration measured from an instant its own time field contradicts.
+      // An adapter's own stamp is kept. It seeds the map only if no start is recorded yet.
       const parsed = Date.parse(block.startedAt);
       if (!Number.isNaN(parsed) && !startTimes.has(block.id)) startTimes.set(block.id, parsed);
       return b;

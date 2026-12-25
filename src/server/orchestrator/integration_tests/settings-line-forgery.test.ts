@@ -9,17 +9,11 @@ import { runShim, type ShimIO } from "../../session/agent-shim/shipit.js";
 
 /**
  * A stored value cannot forge a line of the agent's settings output
- * (planning#577, docs/299-agent-settings-access req 2).
+ * (planning#577, docs/299-agent-settings-access/plan.md).
  *
- * The other tests of this rule check one end or the other. This one runs the
- * whole path — a stored value, the real read, the real shim — because the defect
- * only exists where those meet: `shipit settings list` and `get` are a
- * line-oriented format an LLM parses, and every part of the pipeline is correct
- * in isolation while a newline inside a value turns into a line of its own.
- *
- * It lives in `integration_tests/` because it is the one place an orchestrator
- * test may import the session shim (eslint.config.js: everywhere else the two
- * layers may not see each other).
+ * Runs stored value -> real read -> real shim, because a newline in a value
+ * becomes a forged line only where they meet. It lives in `integration_tests/`
+ * because eslint.config.js lets no other orchestrator code import the session shim.
  */
 
 /** Two lines a forged value would want to be. Neither is ShipIt's to emit here. */
@@ -126,11 +120,8 @@ describe("a stored value cannot forge a line of `shipit settings` output", () =>
       via: "string",
       label: "A key",
       isPrimary: true,
-      // Malformed persisted data, which is the only way to get here: no dialog
-      // writes this, and `credential-store.ts` casts what it parses without
-      // validating the field, so a restore or a migration can leave it. The
-      // output boundary has to hold on its own — the note is the door beside
-      // the value, and it used to interpolate this straight into a line.
+      // `credential-store.ts` casts what it parses without validating this field, so a
+      // restore or a migration can leave malformed data in it.
       status: `expired\n${FORGED_ROW}\n${FORGED_FIELD}` as never,
       createdAt: now,
       updatedAt: now,
@@ -160,9 +151,7 @@ describe("a stored value cannot forge a line of `shipit settings` output", () =>
     expect(notes[0]).not.toMatch(/[\n\r\u0085\u2028\u2029]/);
     expect(notes[0]).toContain("expired");
 
-    // The index carries no item notes at all, so the same poison reaches no row
-    // there either — asserted rather than assumed, since `list` is the output
-    // whose whole format is one line per setting.
+    // The index carries no item notes, so the same poison must reach no row there.
     const index = await listSettingsForAgent(fx.deps.read, fx.sessionId);
     const listed = (await shim(index, ["settings", "list"])).split("\n");
     expect(listed).not.toContain(FORGED_ROW);
@@ -170,11 +159,8 @@ describe("a stored value cannot forge a line of `shipit settings` output", () =>
   });
 
   it("does not let a stored PROPOSAL's own metadata forge a second field", async () => {
-    // Same prerequisite as a malformed credential status: ShipIt writes an
-    // ISO timestamp here, and the row is read back from SQLite with a cast, so
-    // a restore or a migration decides what is actually in the column. `get`
-    // puts it on the `Last proposal:` line, which is the field an agent reads
-    // to decide whether the user has already dealt with a change.
+    // The row is read back from SQLite with a cast, so a restore or a migration can leave
+    // malformed data in this column, and `get` prints it on the line below `Last proposal:`.
     fx.proposals.create({
       cardId: "set-real",
       sessionId: fx.sessionId,
@@ -202,9 +188,8 @@ describe("a stored value cannot forge a line of `shipit settings` output", () =>
   });
 
   it("does not let a PHASE this build does not know echo itself onto a line", async () => {
-    // `phase` is typed as one of ten and read back from SQLite with a cast, and
-    // the headline falls back to the stored string for a phase this build does
-    // not know — which is the sensible fallback and was also a raw echo.
+    // `phase` is read back from SQLite with a cast, and the headline falls back to the stored
+    // string for a phase this build does not know.
     fx.proposals.create({
       cardId: "set-phase",
       sessionId: fx.sessionId,
@@ -230,10 +215,7 @@ describe("a stored value cannot forge a line of `shipit settings` output", () =>
   });
 
   it("escapes a line separator in --json, which JSON.stringify leaves as itself", async () => {
-    // `value` carries the prose raw — it is the machine-readable half — and
-    // `JSON.stringify` escapes the C0 controls and stops there, so U+2028 in a
-    // stored value put a real line break in the agent's stdout while `display`,
-    // beside it in the same document, was correctly escaped.
+    // JSON.stringify does not escape U+2028, so the shim has to.
     const separated = `Be helpful.\u2028${FORGED_FIELD}`;
     await writeGlobalSystemPrompt(fx.tmpDir, separated);
 

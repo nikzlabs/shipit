@@ -7,13 +7,8 @@ import { perSessionCredentialsDir } from "./session-credentials.js";
 import { AGENT_TOKEN_FILES } from "./token-sync-manager.js";
 import { ANTIGRAVITY_TOKEN_REL } from "../shared/antigravity-home.js";
 
-/**
- * Antigravity keeps its OAuth token BESIDE its conversation state, inside
- * `antigravity-cli/`. Every other harness separates them one level up, so the
- * two helpers this exercises both had to learn a deeper path — and the risk of
- * that change is that it quietly alters behaviour for the four harnesses that
- * were already correct.
- */
+// Antigravity keeps its token beside its conversation state inside `antigravity-cli/`, so the two
+// separate only one level deeper.
 describe("revoking an account whose token sits beside its state", () => {
   let root: string;
   const sid = "session-antigravity-revoke";
@@ -57,11 +52,7 @@ describe("revoking an account whose token sits beside its state", () => {
     expect(fs.existsSync(settings)).toBe(false);
   });
 
-  /**
-   * The regression guard for the four harnesses that were already correct: a
-   * single-component preserved entry must still preserve the WHOLE directory,
-   * exactly as the old bare-name match did.
-   */
+  // A single-component preserved entry keeps the whole directory.
   it.each([
     ["claude", ".claude", "projects", ".credentials.json"],
     ["codex", ".codex", "sessions", "auth.json"],

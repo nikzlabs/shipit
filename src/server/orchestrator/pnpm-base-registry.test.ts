@@ -303,9 +303,6 @@ describe("stageVerifiedRegistry", () => {
   });
 
   it("names a package with an install-time script as the prune set, and stages it anyway", async () => {
-    // planning#604: such a package used to cost the whole candidate its base. It is now staged
-    // and built like any other — the builder prunes it out of the finished tree, so the retained
-    // packages' links are still generated against the whole lockfile.
     const reg = fakeRegistry([LEFT_PAD, SCOPED]);
     publishTarball(
       "@types/node@20.11.0",

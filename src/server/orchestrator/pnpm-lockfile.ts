@@ -39,9 +39,10 @@ export interface PnpmImporterSpecifier {
 }
 
 /**
- * One `patchedDependencies` entry. `hash` is the sha256 of the patch file's bytes — measured
- * 2026-09-21 on pnpm 12.5.1, which appends it to the package key as `(patch_hash=<hash>)` and
- * refuses a `--frozen-lockfile` install whose committed patch hashes to anything else.
+ * One `patchedDependencies` entry. `hash` is the sha256 of the patch text with CRLF normalized to
+ * LF — measured 2026-09-21 on pnpm 12.5.1, which appends it to the package key as
+ * `(patch_hash=<hash>)` and refuses a `--frozen-lockfile` install whose committed patch hashes to
+ * anything else.
  *
  * pnpm 12 records the hash alone; a lockfile written by pnpm <= 11 records
  * `{hash, path}`. The path is deliberately not read: pnpm 12 takes patch paths from
@@ -65,7 +66,7 @@ export interface ParsedPnpmLock {
   importers: PnpmImporterSpecifier[];
   /** `patchedDependencies`, which is what the frozen install reconciles the committed patches against. */
   patchedDependencies: PnpmLockPatch[];
-  /** Importer directories, so the builder stages every workspace manifest the lockfile names. */
+  /** Importer directories: checked for escapes from the repo, and filtered out of `pendingBuilds`. */
   importerDirs: string[];
   /** Every `snapshots:` dependency edge target, which is where a transitive link shows up. */
   snapshotEdges: { from: string; name: string; resolved: string }[];
@@ -74,8 +75,9 @@ export interface ParsedPnpmLock {
 export class PnpmLockParseError extends Error {}
 
 /**
- * Split a lockfile key into name and version. Peer-dependency suffixes (`(react@18.2.0)`) and
- * an appended `_patchHash` are part of the key pnpm writes, not of the published version.
+ * Split a lockfile key into name and version. Parenthesized suffixes, for peers
+ * (`(react@18.2.0)`) and patches (`(patch_hash=<hash>)`), are part of the key pnpm writes, not of
+ * the published version.
  */
 export function splitLockKey(key: string): { name: string; version: string } | null {
   const withoutPeers = key.replace(/\(.*\)$/, "");

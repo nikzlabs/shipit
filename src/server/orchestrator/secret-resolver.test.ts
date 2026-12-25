@@ -527,7 +527,7 @@ describe("Docker-secrets mode delivers values verbatim (planning#625)", () => {
   });
 });
 
-describe("resolveSecrets — Phase 2 extended syntax", () => {
+describe("resolveSecrets — requirement metadata", () => {
   it("flags missing-required secrets via missingRequiredByService", () => {
     const services: ComposeService[] = [
       {
@@ -638,7 +638,7 @@ describe("resolveSecrets — Phase 2 extended syntax", () => {
   });
 });
 
-describe("resolveSecrets — Phase 3 agent injection", () => {
+describe("resolveSecrets — agent values", () => {
   it("collects values for entries marked agent: true", () => {
     const services: ComposeService[] = [
       {
@@ -851,7 +851,7 @@ describe("resolveSecrets — source: platform:* no longer forwarded (docs/184)",
   });
 });
 
-describe("perServiceValues (Phase 1 follow-up)", () => {
+describe("resolveSecrets — perServiceValues", () => {
   it("captures resolved key-value pairs per service", () => {
     const services: ComposeService[] = [
       { name: "web", secrets: ["STRIPE_KEY"] },
@@ -877,7 +877,7 @@ describe("perServiceValues (Phase 1 follow-up)", () => {
   });
 });
 
-describe("writeIsolatedSecretFiles (Phase 1 follow-up)", () => {
+describe("writeIsolatedSecretFiles", () => {
   let tmpDir: string;
 
   function setup() {
@@ -951,7 +951,7 @@ describe("writeIsolatedSecretFiles (Phase 1 follow-up)", () => {
   });
 });
 
-describe("composeSecretFilePath (Phase 1 follow-up)", () => {
+describe("composeSecretFilePath", () => {
   it("uses hostDir when provided (orchestrator-in-container)", () => {
     expect(composeSecretFilePath({
       rootDir: "/internal/secrets",

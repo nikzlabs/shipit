@@ -267,8 +267,7 @@ async function runDispatchedTurnInner(
       )
     : undefined;
   // The ledger covers setup failing before the executor takes over — past that point the
-  // executor reparks, because it is the one that knows whether the prompt was ever
-  // submitted (planning#609).
+  // executor reparks, because it tracks whether the submission is confirmed (planning#609).
   takes.add(reset?.repark);
 
   // planning#703 — after the last await of the setup, so nothing can come between this and the
@@ -295,16 +294,10 @@ async function runDispatchedTurnInner(
     ? ""
     : buildBugOutcomeNotice(deps.consumeBugOutcomes?.(runner.sessionId) ?? []);
 
-  // A card outcome is NOT consumed here (docs/299 req 8): the receipt rides
-  // the turn and is settled by it, so a turn that never reaches the agent leaves
-  // the outcome for the next one.
-  //
-  // It rides an automatic turn too — a CI fix, a conflict resolution, a wake —
-  // because req 8 says "the next turn" and names no kind. Only compaction is
-  // left out, and not as this feature's carve-out: compaction carries NO prefix
-  // at all (the pending notice, the bug outcome and the dependency gap are all
-  // excluded above), because its prompt is an instruction to summarise and its
-  // result replaces the context a notice would have been read in.
+  // Read, not consumed (docs/299-agent-settings-access req 8): a turn that never reaches the agent leaves
+  // the outcome for the next one. Automatic turns carry it too, because req 8 covers the next turn that
+  // can read a prompt. A native command is delivered alone, and compaction carries no notice, because
+  // its result replaces the context the notice would be read in.
   const cardOutcomes = isCompactRequest || nativeCommand
     ? []
     : deps.cardOutcomeNotices?.(runner.sessionId) ?? [];

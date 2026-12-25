@@ -15,16 +15,8 @@ import { testDispatch } from "./integration_tests/dispatch-test-helpers.js";
 import { buildAccountFailoverNote } from "./account-failover-note.js";
 
 /**
- * docs/303 req 35 — a turn is submitted more than once, and the prompt it was given the
- * first time is a snapshot. A quota failover, an auth heal and the lost-conversation
- * recovery all re-enter `executeAgentTurn` with that same string, so the retried attempt
- * used to read the card as it stood BEFORE the failed attempt's work: the `session_status`
- * write the tool had reported as saved was gone from it, and an offer the user's submit
- * had already taken was printed as still outstanding, payload and all. The agent then
- * redid work it had finished, and the user was told about it twice.
- *
- * The stored card was never wrong — `sessions.session_status` held the newer write and the
- * `takenAt` throughout. Only what reached the agent had rewound.
+ * docs/303-session-status-card req 35: a quota failover and an auth heal re-enter `executeAgentTurn`
+ * with the same prompt string, so the card block in it must be refreshed for each attempt.
  */
 
 interface FakeAgent extends EventEmitter {

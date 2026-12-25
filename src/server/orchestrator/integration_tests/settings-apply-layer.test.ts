@@ -23,19 +23,9 @@ import {
 } from "./test-helpers.js";
 
 /**
- * Every settings write goes through the shared layer, and the layer raises one
- * broadcast for all of them (docs/299-agent-settings-access, plan.md → Apply
- * goes through a shared layer).
- *
- * The broadcast is NEW work rather than something the routes already did:
- * `saveGlobalSettings` broadcast nothing at all, and the dialog only got away
- * with it because each toggle writes its own browser store before the PUT. So a
- * write no viewer hears about is the defect these assert against, which is why
- * they are keyed on the SSE event and not on any one route's response body.
- *
- * The egress case is the layer's other reason to exist: the route did three
- * things the store's `addHost` does not, and a second caller that reached for
- * the store inherited none of them.
+ * docs/299-agent-settings-access, plan.md → Apply goes through a shared layer. The layer raises
+ * `settings_changed`; a write no viewer hears about is the defect, so most tests here assert that
+ * event and not only the response.
  */
 
 interface SseFrame { event: string; data: Record<string, unknown> }
@@ -171,9 +161,7 @@ describe("the shared settings apply layer", () => {
   });
 
   it("does the egress route's WHOLE act for a built-in default: unsuppress, not a duplicate row", async () => {
-    // The row-level `addHost` the store exposes would add a second entry and
-    // leave the default suppressed — the exact gap that made the route's
-    // behaviour uninheritable by a second caller.
+    // `addHost` alone would add a duplicate row and leave the default suppressed.
     egressAllowlistStore.suppressDefault("openrouter.ai");
     expect(egressAllowlistStore.listSuppressedDefaults()).toContain("openrouter.ai");
 
@@ -243,9 +231,7 @@ describe("the shared settings apply layer", () => {
   });
 
   it("answers 500 rather than 200 when a write did not land", async () => {
-    // The shipped routes got this for free — a store error threw and Fastify
-    // answered 500. The layer turns that throw into an outcome, so a route that
-    // ignored it would answer 200 for a write that never happened.
+    // The layer reports a store failure as an outcome, so the route must map it to 500.
     vi.spyOn(console, "error").mockImplementation(() => {});
     const failing = vi.spyOn(fs, "renameSync").mockImplementation(() => {
       throw new Error("EROFS: read-only file system");

@@ -80,10 +80,8 @@ export function releaseResidentOnSpawnChange(
 }
 
 /**
- * docs/303 req 21 — a resident spawned with the other value of the setting holds
- * the wrong tool list and the wrong prompt for this turn, so it is retired and
- * the turn spawns fresh. The value each session was spawned with is recorded in
- * `session-status-spawn-record.ts`, at the one place it is decided.
+ * docs/303-session-status-card req 21: the tool list and the prompt are fixed at spawn, so a changed
+ * setting needs a new process.
  */
 export function releaseResidentOnStatusCardChange(
   runner: SessionRunnerInterface | null | undefined,
@@ -110,13 +108,10 @@ export function releaseResidentOnStatusCardChange(
 }
 
 /**
- * docs/303 req 21 — the setting can only change through a running orchestrator,
- * so the toggle itself is where every session is brought in line: each idle
- * resident is retired, and the turn after spawns with the other tool list and
- * the other prompt. A resident whose session is mid-turn is left alone and is
- * caught by `releaseResidentOnStatusCardChange` when that session's next
- * interactive turn starts. This covers a resident adopted after a restart too,
- * which has no recorded spawn value to compare.
+ * docs/303-session-status-card req 21: retires the idle residents when the setting changes. That
+ * includes an adopted one with no recorded spawn value, which `releaseResidentOnStatusCardChange`
+ * skips. A resident that is mid-turn or has background work is left for that check at a later turn;
+ * killing a process mid-turn would lose the turn.
  */
 export function releaseResidentsOnStatusCardToggle(
   registry: {
@@ -141,8 +136,6 @@ export function releaseResidentsOnStatusCardToggle(
 }
 
 function releaseResidentForToggle(runner: SessionRunnerInterface): boolean {
-  // Killing a process mid-turn would lose the turn; that session waits for its
-  // next turn, where the recorded spawn value is compared instead.
   if (runner.running) return false;
   if (runner.backgroundWorkDescriptions.length > 0) return false;
   const resident = resolveResidentToRetire(runner);

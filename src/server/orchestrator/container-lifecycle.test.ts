@@ -364,12 +364,7 @@ describe("buildEnv", () => {
       .toBe(false);
   });
 
-  /**
-   * docs/305 — harness-agnostic by construction: all five adapters and the
-   * terminal spread the worker's environment into what they spawn, so putting
-   * the socket here is the whole integration. Nothing per-harness exists to
-   * break, which is exactly why this one line has to stay.
-   */
+  // docs/305-ssh-hosts: this one variable is the whole integration; there is no per-harness hook.
   it("sets SSH_AUTH_SOCK, so every harness's shell tool and the terminal inherit it", () => {
     const env = buildEnv(baseConfig(), "/workspace", 9100, undefined, undefined);
     expect(env).toContain("SSH_AUTH_SOCK=/run/shipit/ssh-agent.sock");
@@ -390,13 +385,8 @@ describe("buildEnv", () => {
     expect(env.filter((e) => e.startsWith("PNPM_STORE_DIR="))).toHaveLength(0);
   });
 
-  /**
-   * docs/276 H1 — a shared `index-v5` is install-time RCE between sessions of one
-   * repo: rewrite a cached packument's `dist.integrity` to content placed at its own
-   * hash and the next session runs the attacker's postinstall. The cache root is
-   * per-session for that reason; the worker links `content-v2` back to the shared
-   * store, which is self-verifying and keeps the download saving.
-   */
+  // docs/276-shared-package-cache-integrity H1: a shared npm index would let one session choose the
+  // package bytes that another session installs.
   it("points npm's cache at the per-session state dir, never at the shared dep cache", () => {
     const config = baseConfig({ depCacheDir: "/workspace/dep-cache/abc123" });
     const env = buildEnv(config, "/workspace", 9100, undefined, undefined);
@@ -404,12 +394,7 @@ describe("buildEnv", () => {
     expect(env.some((e) => e.startsWith("npm_config_cache=") && e.includes("/dep-cache"))).toBe(false);
   });
 
-  /**
-   * The two halves are set in different processes, so drift between them is the
-   * realistic failure: the worker would prepare a layout npm never looks at, and
-   * every install would quietly go private. Drive the worker's side with the
-   * orchestrator's own value rather than a literal.
-   */
+  // The two halves are set in different processes, so drive the worker with the orchestrator's own value.
   it("hands the worker a cache path it prepares the split for", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "npm-cache-wiring-"));
     try {
@@ -479,10 +464,8 @@ describe("buildEnv", () => {
     expect(env).toContain("PNPM_CONFIG_PACKAGE_IMPORT_METHOD=copy");
   });
 
-  // Measured 2026-09-21: two non-default layouts can still hardlink into a session's own private
-  // store (a `virtualStoreDir` on the store's mount; a dropped store mount, where pnpm 10 resolves
-  // its default to `/workspace/.pnpm-store`). Neither can ever have a base, and both are
-  // session-private, so forcing a copy there would cost ext4 disk and protect nothing.
+  // The layouts where pnpm can hardlink have no base and a private store, so a forced copy there would
+  // cost ext4 disk and protect nothing.
   it("leaves the pnpm >= 11 import method alone when no verified base is mounted", () => {
     const config = baseConfig({ pnpmStoreDir: "/workspace/sessions/s1/overlay/pnpm-store" });
     const env = buildEnv(config, "/workspace", 9100, undefined, undefined);
@@ -1391,12 +1374,6 @@ describe("prepareOverlayDirs (planning#147)", () => {
     expect(fs.existsSync(spec.orchDirs!.workdir)).toBe(true);
   });
 
-  /**
-   * Generation 0 is the empty cold base every session may create; a PUBLISHED generation is the
-   * publisher's to write. Recreating a swept one here would hand the session an empty tree that
-   * reads as a base hit — the install then has a matching marker and a base with nothing in it
-   * (docs/276-shared-package-cache-integrity section 5).
-   */
   it("creates generation 0's lowerdir but never a published generation's", () => {
     delete process.env.SHIPIT_SESSION_WORKER_UID;
     const err = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -1542,12 +1519,8 @@ describe("prepareOverlayDirs (planning#147)", () => {
     expect(fs.statSync(spec.orchDirs!.upperdir).mode & 0o020).toBe(0o020);
   });
 
-  /**
-   * planning#606: over a verified base pnpm's unconditional `.bin` chmod lands on lower files the
-   * session does not own, so each executable target is pre-copied into the upper. Seed-once is the
-   * load-bearing half — within a generation the upper is REUSED across container restarts, and a
-   * second seed would put the base's copy back over the agent's own edit (docs/276 req 11).
-   */
+  // planning#606: container restarts reuse the upper within a generation, so a later start must not put
+  // the base's copy back over the agent's own edit (docs/276-shared-package-cache-integrity req 11).
   describe("seeding a verified pnpm base's executable targets", () => {
     function verifiedSpec(root: string, hash: string, generation: number): DepDirOverlaySpec {
       const spec = makeSpec(root, hash, generation);
@@ -1663,11 +1636,8 @@ describe("ensurePnpmStoreDir (planning#2286; private per session — docs/276)",
     expect(fs.existsSync(storeDir)).toBe(true);
   });
 
-  /**
-   * The store index is what H2/H4 rewrite, so this store must be reachable by exactly one
-   * session. Group write is how the SHARED store was made usable, and carrying it over would
-   * leave every session able to poison every other one's index — the hole, not the fix.
-   */
+  // Another session that can write this store can poison its content or its index
+  // (docs/276-shared-package-cache-integrity H2, H4).
   it("seals the store to its own session: 0700, no group or other access", () => {
     if (selfUid === undefined) return;
     process.env.SHIPIT_SESSION_WORKER_UID = String(selfUid);
@@ -1693,12 +1663,7 @@ describe("ensurePnpmStoreDir (planning#2286; private per session — docs/276)",
     spy.mockRestore();
   });
 
-  /**
-   * Per-session uids (docs/270) mean the owner has to come from the STORE'S OWN PATH — one global
-   * worker uid would seal every session's store to the same identity, which is the sharing this
-   * change exists to end. The stub gives two sessions two different uids, which the real resolver
-   * cannot be made to do on a test host that is not root.
-   */
+  // The stub supplies two uids, because a test host that is not root cannot make the real resolver do so.
   it("seals each store to the identity resolved from its own path, not one global uid", () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pnpm-store-"));
     const asked: string[] = [];

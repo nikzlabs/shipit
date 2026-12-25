@@ -1710,7 +1710,7 @@ describe("runDiskJanitor", () => {
 
     const sessionsRoot = path.join(tmpDir, "sessions");
     // The cleanup container's directory is live under a bind mount and has no
-    // session row, so "untracked" reads exactly like goneId here (docs/299 req 8).
+    // session row, so "untracked" reads exactly like goneId here (docs/299-direct-provider-calls req 8).
     for (const id of [liveId, evictedLiveId, archivedId, goneId, CLEANUP_CONTAINER_SESSION_ID]) {
       const dir = path.join(sessionsRoot, id, "logs");
       fs.mkdirSync(dir, { recursive: true });

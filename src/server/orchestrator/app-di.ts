@@ -355,11 +355,7 @@ export async function initializeManagers(deps: AppDeps): Promise<ManagerSet> {
   console.log(`[server] Agent CLIs detected: ${installedStr}`);
   console.log(`[server] Agent auth status: ${authStr}`);
 
-  // The background-work pin, for an install whose credentials were already there
-  // — adopted from the environment above, or predating the setting. It needs the
-  // probed registry, so it cannot run before `detect()`. The other seeding
-  // moment is a credential or account change (`seedAndBuildAgentListPayload`);
-  // reading the settings is not one of them (planning#578).
+  // After `detect()`: seeding the background-work model needs to know which harnesses are installed.
   seedNonTurnModel(credentialStore, agentRegistry);
 
   const defaultAgentId: AgentId = deps.defaultAgentId

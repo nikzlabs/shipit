@@ -9,8 +9,7 @@
  * process can reach, which no fake can reproduce. The app is built with
  * `trustOwnContainerLoopback: false` to exercise the production denial that test
  * mode would otherwise disable (the single-container dev stack trusts its own
- * loopback — see the guard). Before the fix every PROBE wrote a secret; the hole
- * was open.
+ * loopback — see the guard).
  */
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import fs from "node:fs";
@@ -91,7 +90,6 @@ describe("planning#668: a git payload cannot reach the API over the orchestrator
       credentialStore: new CredentialStore(tmpDir),
       workspaceDir: tmpDir,
       serveStatic: false,
-      // Force the production denial that test mode would otherwise disable.
       trustOwnContainerLoopback: false,
     });
     await app.listen({ port: 0, host: "0.0.0.0" });

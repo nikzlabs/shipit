@@ -2,8 +2,8 @@
  * A Stop pressed while a turn is still setting up has no started process to signal: the
  * agent may not be chosen yet, or it is a resident whose listeners the new turn has not
  * wired. So Stop is recorded against the runner, and the turn honours it before it
- * submits the prompt. A runner with no record here is treated as submitted, which keeps
- * the old signal-the-process behaviour for any path that does not report its phase.
+ * submits the prompt. A runner with no record here is treated as submitted, so for a path
+ * that does not report its phase, Stop signals the process.
  */
 interface TurnPhase {
   submitted: boolean;

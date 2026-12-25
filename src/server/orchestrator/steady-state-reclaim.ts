@@ -421,12 +421,10 @@ async function sweepOrphanedOverlayBases(
   let removed = 0;
   for (const entry of entries) {
     const scopeDir = path.join(dir, entry);
-    // Under this scope's own lock no selection can claim and no publish can advance the pointer, so
-    // the two readings taken here cover each other IN THIS ORDER: claims first, then Docker. A
-    // claim is released only once its container exists, so a generation not claimed at the first
-    // reading had a visible container before that, and the sample taken after still sees it.
-    // Reading Docker first loses exactly the container that came up in between — the claim's whole
-    // lifetime can fall between two readings taken that way (review, 2026-09-21).
+    // Under this scope's lock no selection can claim and no publish can advance the pointer, so a
+    // generation unclaimed here stays unclaimed. Read claims BEFORE Docker: a successful creation
+    // releases its claim only once its container is visible, so the later sample sees it. The
+    // reverse order misses a container that came up between the two readings.
     removed += await withScopeLock(entry, async () => {
       const claims = liveOverlayBaseClaims();
       const guarded = new Set([...seenGenKeys, ...claims]);
@@ -470,7 +468,7 @@ async function sweepOrphanedOverlayBases(
 interface BaseSweepCandidate {
   path: string;
   label: string;
-  /** Null for the whole-scope candidate, which no single generation key describes. */
+  /** Null for a `.tmp-` publish copy and for the whole-scope candidate. */
   genKey: string | null;
   /** The whole-scope candidate is withheld if ANY generation of the scope is mounted. */
   mountedKeysBlock?: boolean;

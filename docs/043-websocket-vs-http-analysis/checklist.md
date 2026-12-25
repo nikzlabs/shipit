@@ -148,7 +148,7 @@ Analysis complete — see `plan.md` Tier 3 section for detailed rationale on eac
 
 ### Phase 3 integration tests
 
-- [x] Add HTTP route tests for Phase 3 endpoints (19 tests) — `src/server/integration_tests/http-phase3.test.ts`
+- [x] Add HTTP route tests for Phase 3 endpoints (19 tests) — `src/server/integration_tests/http-history-and-repo-creation.test.ts`
 - [x] All 1533 tests pass, lint clean, typecheck clean
 - [x] Migrate existing WS integration tests to use HTTP endpoints (completed in Phase 4)
 

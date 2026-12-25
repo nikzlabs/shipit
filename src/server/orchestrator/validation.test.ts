@@ -85,13 +85,7 @@ describe("imageAttachmentRefusal (planning#460)", () => {
   });
 });
 
-/**
- * planning#575 — attachment resolution runs inside the window that decides
- * whether a message claims the turn, and that window is now serialised per
- * session. `fs.readFile` opens before it reads, and opening a FIFO with no
- * writer never returns: without this refusal one attachment wedges every later
- * send to the session, and costs the process a libuv thread permanently.
- */
+// planning#575 — a blocking open of a FIFO with no writer never returns.
 describe("attachment resolution refuses what cannot be read", () => {
   /** Rejects rather than hanging, so a regression is a named failure in seconds. */
   async function within<T>(work: Promise<T>, what: string): Promise<T> {

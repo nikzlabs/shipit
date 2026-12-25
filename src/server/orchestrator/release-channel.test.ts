@@ -57,15 +57,12 @@ describe("release-channel", () => {
     expect(await readChannel(file)).toBe("stable");
   });
 
-  describe("absent versus unreadable (docs/299-agent-settings-access req 1)", () => {
+  describe("absent versus unreadable (docs/299-agent-settings-access/plan.md)", () => {
     it("answers the default channel for an absent file", async () => {
       expect(await readChannelOutcome(file)).toEqual({ ok: true, channel: "edge" });
     });
 
     it("says it could not tell for an unreadable file, never the default channel", async () => {
-      // The default is a real channel, so an install tracking `stable` whose
-      // channel file became unreadable READ as `edge` — a made-up value the
-      // agent states to the user as fact.
       await writeChannel("stable", file);
       await chmod(file, 0o000);
       try {

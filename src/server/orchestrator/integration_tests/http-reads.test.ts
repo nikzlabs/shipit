@@ -21,7 +21,7 @@ import { DatabaseManager } from "../../shared/database.js";
 import { GitHubAuthManager } from "../github-auth.js";
 import { CredentialStore } from "../credential-store.js";
 
-describe("Integration: Phase 1 GET endpoints", () => {
+describe("Integration: HTTP GET endpoints", () => {
   let app: FastifyInstance;
   let tmpDir: string;
   let sessionManager: SessionManager;
