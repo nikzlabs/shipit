@@ -54,13 +54,16 @@ export function wireAuthRequiredHandler(
         ? credentialSetAsideMessage(failurePolicy)
         : AGENT_NOT_AUTHENTICATED_MESSAGE;
 
-    const persistAuthErrorRow = (): void => {
+    let errorSurfaced = false;
+    const surfaceAuthError = (): void => {
+      if (errorSurfaced) return;
+      errorSurfaced = true;
       if (!runner || !turnSessionId) {
         emitToViewers({ type: "error", message });
         return;
       }
       const { ws, persisted } = buildErrorRow(turnSessionId, message);
-      // A failed heal settles first, so a queued turn may own the runner by now.
+      // Another turn can have taken the runner while the heal was in flight.
       if (runner.turnEpoch !== failingTurnEpoch) {
         emitToViewers(ws);
         deps.chatHistoryManager.append(turnSessionId, persisted);
@@ -72,7 +75,7 @@ export function wireAuthRequiredHandler(
       emitChatCard(runner, ws, persisted, { chatHistoryManager: deps.chatHistoryManager, sessionId: turnSessionId });
     };
 
-    const surfaceReauth = (): void => {
+    const surfaceReauth = ({ queueDrained }: { queueDrained: boolean }): void => {
       console.log(
         failurePolicy.stopsOnFailure
           ? `[server] key-authenticated turn failed auth (${failurePolicy.serviceId ?? "unknown service"}); `
@@ -93,13 +96,15 @@ export function wireAuthRequiredHandler(
       if (failedRouteId && opts.getCapturedRouteKind?.() === "reserved") {
         deps.markCredentialRouteAuthFailed?.(failedRouteId);
       }
-      persistAuthErrorRow();
+      surfaceAuthError();
       // A vendor's OAuth refresher cannot repair another service's key or subscription.
       if (failingAgentId && !failurePolicy.stopsOnFailure && failurePolicy.vendorOwnedRecovery) {
         const failedAccountId = opts.getCapturedRouteKind?.() === "account" ? failedRouteId : undefined;
         if (failedAccountId) deps.onAgentAuthRequired?.(failingAgentId, failedAccountId);
         else deps.onAgentAuthRequired?.(failingAgentId);
       }
+      // A newer turn runs by now. After a rejected recovery, `running` alone can be the ended turn's own.
+      if (runner?.running && (queueDrained || runner.turnEpoch !== failingTurnEpoch)) return;
       if (runner && turnSessionId) {
         emitToViewers({
           type: "session_status",
@@ -128,17 +133,17 @@ export function wireAuthRequiredHandler(
 
     if (willRecover && opts.recoverAuth) {
       // eslint-disable-next-line no-restricted-syntax -- intentional fire-and-forget in a sync event handler
-      void opts.recoverAuth().then(
+      void opts.recoverAuth(surfaceAuthError).then(
         (handled) => {
-          if (!handled) surfaceReauth();
+          if (!handled) surfaceReauth({ queueDrained: true });
         },
         (err: unknown) => {
           console.error("[server] docs/179 auth recovery rejected unexpectedly:", err);
-          surfaceReauth();
+          surfaceReauth({ queueDrained: false });
         },
       );
       return;
     }
-    surfaceReauth();
+    surfaceReauth({ queueDrained: false });
   });
 }

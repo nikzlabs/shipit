@@ -515,6 +515,13 @@ turn legitimately ends without an `agent_result`, and the listener has already
 written the actionable persisted explanation. Emitting the generic one beside
 it would show two errors live and one after a reload.
 
+When the heal fails, `settleTurnWithoutRedispatch` surfaces the notice **before** the
+drain: the drain can start a queued turn, and a notice that follows that turn's prompt
+stands in the wrong place and ends the spinner of a turn that runs. The "stopped" signals
+stay after the drain, and are skipped when a turn runs by then. While recovery owns the
+turn, a process `error` from the killed agent is only logged, as its `done` is ignored: the
+error path would drain the queue, and recovery would then end the turn that started.
+
 ## Key files
 
 ### 2026-08-02 incident follow-up — rejected resume and retry transcript durability

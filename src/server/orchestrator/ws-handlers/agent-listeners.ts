@@ -132,7 +132,9 @@ export interface WireListenersOpts {
   /** Claims recovery synchronously, before killing the process can trigger teardown. */
   willRecoverAuth?: () => boolean;
   /** true means handled, including adopted turns healed without redispatch. */
-  recoverAuth?: () => Promise<boolean>;
+  recoverAuth?: (surfaceFailure: () => void) => Promise<boolean>;
+  /** True from the moment recovery owns this process's teardown. */
+  isRecoveringAuth?: () => boolean;
   /** The CLI could not resume the stored conversation and is exiting; the card is posted. */
   onConversationNotFound?: () => void;
   /** docs/007 req 5 — this turn's conversation id was stored: the session keeps that conversation. */
@@ -1048,6 +1050,12 @@ export function wireAgentListeners(
       console.warn(
         `[agent] stale process error ignored for ${opts.capturedSessionId} — a newer turn owns the session (${err.message})`,
       );
+      return;
+    }
+    // As for `done`: ending the turn here would start the queued turn, which recovery would then stop.
+    if (opts.isRecoveringAuth?.()) {
+      console.warn(`[agent] process error during auth recovery for ${opts.capturedSessionId}: ${err.message}`);
+      if (runner) requeueUndeliveredSteers(runner, emitToViewers);
       return;
     }
     if (opts.willRetryOnQuotaError?.(err) === true) return;

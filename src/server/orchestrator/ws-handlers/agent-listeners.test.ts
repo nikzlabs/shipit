@@ -992,6 +992,20 @@ describe("wireAgentListeners", () => {
       expect(err?.message).toContain("Settings");
     });
 
+    it("reports the turn as stopped when recovery rejects before it settled the turn", async () => {
+      const { agent, runner, emitted, d } = wireAuth({
+        willRecoverAuth: () => true,
+        recoverAuth: vi.fn().mockRejectedValue(new Error("route lookup failed")),
+      });
+
+      agent.emit("auth_required");
+      await tick();
+
+      expect(emitted).toContainEqual(expect.objectContaining({ type: "session_status", running: false }));
+      expect(d.sseBroadcast).toHaveBeenCalledWith("session_agent_finished", { sessionId: "session-1" });
+      runner.dispose({ force: true });
+    });
+
     it("surfaces a re-auth error when no recovery hooks are wired", async () => {
       const { agent, killSpy, runner, emitted } = wireAuth({});
 

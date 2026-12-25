@@ -77,7 +77,7 @@ describe("a turn's rows are saved once, however many terminal events end it (pla
       agent.emit("auth_required");
       agent.emit("done", 0);
     }],
-  ])("an error replayed to a viewer names its saved row: %s", async (_name, opts: { healFails?: boolean; queued?: boolean }, fail) => {
+  ])("an error is saved once, and a replay of it names its row: %s", async (_name, opts: { healFails?: boolean; queued?: boolean }, fail) => {
     const { runner, agent, agents, history } = await startTurn(opts);
     if (opts.queued) runner.dispatch(testDispatch({ text: "next message" }));
     fail(agent);
@@ -88,7 +88,8 @@ describe("a turn's rows are saved once, however many terminal events end it (pla
     const replayed = runner.getTurnEventBuffer().slice(runner.lastPersistedBufferIndex).filter((m) => m.type === "error");
     const saved = history.load("s1").filter((m) => m.isError);
     expect(saved.map((m) => m.noticeId)).toEqual([expect.any(String)]);
-    expect(replayed.map((event) => event.id)).toEqual(saved.map((m) => m.noticeId));
+    // The error came before the queued turn, so that turn's events do not hold it.
+    expect(replayed.map((event) => event.id)).toEqual(opts.queued ? [] : saved.map((m) => m.noticeId));
     runner.dispose({ force: true });
   });
 

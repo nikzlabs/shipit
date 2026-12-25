@@ -624,6 +624,7 @@ export async function executeAgentTurn(
   };
 
   let automaticRecoveryInProgress = false;
+  let authRecoveryFailed = false;
   // The listener already posted the card; a retry would fail the same way.
   let conversationNotFound = false;
   const recoveryRetryUsed = input.recoveryRetryUsed ?? input.isAuthRetry ?? false;
@@ -643,13 +644,27 @@ export async function executeAgentTurn(
       if (!runner) return;
       finalizeTurnRows(deps.listenerDeps.chatHistoryManager, runner, sessionId, { skipEmpty: true });
     });
+  // The error listener stood down for recovery, so the outcome it records is recorded here.
+  const noteErrorInFailedRecovery = (): Promise<void> =>
+    postTurnStep("auth-error-outcome", () => {
+      agentErrored = true;
+      if (!runner || maintenanceTurn) return;
+      runner.lastTurnErrored = true;
+      deps.listenerDeps.sessionManager.setLastTurnErrored(sessionId, true);
+    });
   // Recovery owns teardown after done stands down. Adoption must finish handing over its guards.
-  const settleTurnWithoutRedispatch = async (): Promise<void> => {
+  const settleTurnWithoutRedispatch = async (surfaceFailure?: () => void): Promise<void> => {
     await settleHandovers();
+    if (surfaceFailure) {
+      authRecoveryFailed = true;
+      if (lastAgentError) await noteErrorInFailedRecovery();
+    }
     settleTurnFacts();
     holdPostTurn();
     try {
       if (runner) runner.running = false;
+      // Before the drain: the queued turn it starts must follow this turn's error.
+      if (surfaceFailure) await postTurnStep("auth-error", surfaceFailure);
       await postTurnStep("drain", tryDrain);
       await postTurnStep("commit", runCommitAndPr);
       await postTurnStep("finished", emitFinishedIfIdle);
@@ -659,7 +674,20 @@ export async function executeAgentTurn(
       releasePostTurn();
     }
   };
-  const recoverAuth = async (): Promise<boolean> => {
+  const recoverAuth = async (surfaceFailure: () => void): Promise<boolean> => {
+    try {
+      return await attemptAuthRecovery(surfaceFailure);
+    } catch (err) {
+      if (!turnIsCurrent()) throw err;
+      // `done` and `error` stood down for recovery, so nothing else ends this turn.
+      console.error(`[turn] auth recovery failed for ${sessionId}:`, err);
+      recordTurnEnd("errored", "The agent's account could not authenticate.");
+      await finalizeAttemptOutput();
+      await settleTurnWithoutRedispatch(surfaceFailure);
+      return false;
+    }
+  };
+  const attemptAuthRecovery = async (surfaceFailure: () => void): Promise<boolean> => {
     let healed: boolean;
     try {
       // Heal this process's account. Force refresh: a revoked token can still have future expiry.
@@ -723,7 +751,7 @@ export async function executeAgentTurn(
       recordTurnEnd("errored", "The agent's account could not authenticate.");
       // The settle can start a queued turn, which would take over these rows (planning#645).
       await finalizeAttemptOutput();
-      await settleTurnWithoutRedispatch();
+      await settleTurnWithoutRedispatch(surfaceFailure);
       return false;
     }
     // An adopted turn does not own input.prompt. Heal it, but never rerun its predecessor.
@@ -1116,7 +1144,10 @@ export async function executeAgentTurn(
   deps.listenerDeps.sseBroadcast("session_list", { sessions: deps.listenerDeps.sessionManager.list() });
 
   // Before the listeners below, so `onError` can read the error that ended the turn.
-  agent.on("error", (err: Error) => { lastAgentError = err; });
+  agent.on("error", (err: Error) => {
+    lastAgentError = err;
+    if (authRecoveryFailed && turnIsCurrent()) void noteErrorInFailedRecovery();
+  });
   // Also before them (docs/235 §9): a stopped process still sends a task notification, and
   // the listeners below adopt that as a new turn, which starts a new Stop record.
   let userStopSeen = false;
@@ -1133,6 +1164,7 @@ export async function executeAgentTurn(
     getCapturedRoutePolicy: capturedRoutePolicy,
     isServingAdoptedTurn: () => servingCliStartedTurn(),
     ...(canRecoverAuth ? { willRecoverAuth, recoverAuth } : {}),
+    isRecoveringAuth: () => automaticRecoveryInProgress,
     willRetryOnQuotaError,
     // No kill: the CLI exits by itself, and a kill can drop the `done` that ends the turn.
     onConversationNotFound: () => { conversationNotFound = true; },
