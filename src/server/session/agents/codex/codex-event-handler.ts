@@ -435,7 +435,7 @@ export class CodexEventHandler {
           input = item.arguments;
         } else if (item.arguments) {
           try {
-            input = JSON.parse(item.arguments) as Record<string, unknown>;
+            input = (JSON.parse(item.arguments) as Record<string, unknown> | null) ?? {};
           } catch {
             input = { raw: item.arguments };
           }
