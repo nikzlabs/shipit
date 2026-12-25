@@ -1,5 +1,5 @@
 // eslint-disable-next-line no-restricted-imports -- useEffect: consume prefill text from external store on mount
-import { useState, useRef, useCallback, useEffect, useMemo } from "react";
+import { useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo } from "react";
 import { useEventListener } from "../../hooks/useEventListener.js";
 import {
   compactAfterMergeEnabled,
@@ -27,6 +27,7 @@ import { WithTooltip } from "../ui/tooltip.js";
 import { MicButton } from "../MicButton.js";
 import { MobileRecordingOverlay } from "../MobileRecordingOverlay.js";
 import { useVoiceInput } from "../../voice/use-voice-input.js";
+import { deliverTranscript, registerComposer } from "../../voice/draft-transcripts.js";
 import { spliceTranscript } from "../../voice/insert-transcript.js";
 import { useSettingsStore } from "../../stores/settings-store.js";
 import { useKeybinding } from "../../keybindings/use-keybinding.js";
@@ -247,9 +248,10 @@ export function MessageInput({
 
   const settingsLocked = isLoading || (disabled && !!sessionId);
   const [text, setText] = useState("");
-  // The returned messages are placed against the text as it is now, outside an updater.
+  // Returned messages and transcripts are placed against the text as it is now, outside an updater.
+  // Not written during render: a discarded render can hold another draft's text.
   const textRef = useRef(text);
-  textRef.current = text;
+  useLayoutEffect(() => { textRef.current = text; });
 
   // The reveal is keyed by scope and role name, so it never carries over to another role or
   // session.
@@ -396,6 +398,10 @@ export function MessageInput({
   const voiceHotkeyModeB = useKeybinding("voice-mode-b");
   const quickCaptureAutoMic = useUiStore((s) => s.quickCaptureAutoMic);
 
+  // Keyed on the draft, not the session: the new-session view claims its
+  // session while the user may already be dictating, and `focusKey` holds
+  // still through that claim. The overlay never switches under itself.
+  const voiceDraftKey = isOverlay ? "overlay" : (focusKey ?? sessionId);
   const voice = useVoiceInput({
     // Hiding the mic is not enough for an inert composer: the hook also registers global
     // push-to-talk listeners.
@@ -404,10 +410,8 @@ export function MessageInput({
     cleanup: cleanupEnabled,
     language: voiceLanguage || undefined,
     sttProvider,
-    // Keyed on the draft, not the session: the new-session view claims its
-    // session while the user may already be dictating, and `focusKey` holds
-    // still through that claim. The overlay never switches under itself.
-    sessionId: isOverlay ? "overlay" : (focusKey ?? sessionId),
+    sessionId: voiceDraftKey,
+    onOrphanTranscript: isOverlay ? undefined : deliverTranscript,
   });
 
   const { onTranscript, cancelRecording } = voice;
@@ -417,29 +421,41 @@ export function MessageInput({
     if (next.trim() === "") setDraftDictated(false);
   }, []);
 
+  const insertTranscript = useCallback((transcript: string) => {
+    const ta = textareaRef.current;
+    const res = spliceTranscript({
+      value: textRef.current,
+      selectionStart: ta?.selectionStart,
+      selectionEnd: ta?.selectionEnd,
+      transcript,
+    });
+    textRef.current = res.value;
+    setDraftDictated(true);
+    setText(res.value);
+    // Saved now, because the composer can unmount before it renders this text.
+    if (!isOverlay && focusKey) saveDraftMessage(focusKey, res.value);
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(res.cursor, res.cursor);
+      }
+    });
+  }, [isOverlay, focusKey]);
+
+  // A layout effect, so that the registered draft is always the one on screen.
+  useLayoutEffect(() => {
+    if (isOverlay || voiceDraftKey === undefined) return;
+    return registerComposer(voiceDraftKey, insertTranscript);
+  }, [isOverlay, voiceDraftKey, insertTranscript]);
+
   // eslint-disable-next-line no-restricted-syntax -- transcript subscription with cleanup
   useEffect(() => {
-    return onTranscript((transcript) => {
-      const ta = textareaRef.current;
-      setDraftDictated(true);
-      setText((prev) => {
-        const res = spliceTranscript({
-          value: prev,
-          selectionStart: ta?.selectionStart,
-          selectionEnd: ta?.selectionEnd,
-          transcript,
-        });
-        requestAnimationFrame(() => {
-          const el = textareaRef.current;
-          if (el) {
-            el.focus();
-            el.setSelectionRange(res.cursor, res.cursor);
-          }
-        });
-        return res.value;
-      });
+    return onTranscript((transcript, origin) => {
+      if (isOverlay || origin?.draftKey === undefined) insertTranscript(transcript);
+      else deliverTranscript(transcript, origin);
     });
-  }, [onTranscript]);
+  }, [onTranscript, isOverlay, insertTranscript]);
 
   // eslint-disable-next-line no-restricted-syntax -- abort an external capture when the composer dies under it
   useEffect(() => {

@@ -48,7 +48,10 @@ export function PresentInlineCard({ card, onAgentInterfaceMessage }: PresentInli
 
   const kind = kindFromMimeType(card.mimeType, card.filePath);
 
-  const missing = !entry;
+  // The revision whose file is gone; a re-present makes a new one.
+  const [goneRevision, setGoneRevision] = useState<string | null>(null);
+  const revision = entry && `${sessionId}:${entry.presentId}@${entry.createdAt}`;
+  const missing = !entry || (content === undefined && goneRevision === revision);
   // Both channels out of the frame are gated on the card being on screen: an
   // artifact scrolled far up the transcript is not a surface the user is
   // looking at, so it may neither message the agent nor move their workspace.
@@ -57,10 +60,12 @@ export function PresentInlineCard({ card, onAgentInterfaceMessage }: PresentInli
 
   // eslint-disable-next-line no-restricted-syntax -- lazy content fetch keyed on visibility
   useEffect(() => {
-    if (onScreen && sessionId && entry && content === undefined) {
-      void loadPresentContent(sessionId, card.presentId);
-    }
-  }, [onScreen, sessionId, entry, content, card.presentId]);
+    if (!onScreen || !sessionId || !revision || content !== undefined) return;
+    const load = async () => {
+      if (await loadPresentContent(sessionId, card.presentId) === "gone") setGoneRevision(revision);
+    };
+    void load();
+  }, [onScreen, sessionId, entry, revision, content, card.presentId]);
 
   // eslint-disable-next-line no-restricted-syntax -- IntersectionObserver subscription with cleanup
   useEffect(() => {

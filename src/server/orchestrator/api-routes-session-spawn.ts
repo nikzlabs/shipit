@@ -234,7 +234,8 @@ export async function registerSessionSpawnRoutes(
     } catch (err) {
       const message = getErrorMessage(err);
       if (/not found|no longer on disk/i.test(message)) {
-        reply.code(404).send({ error: message });
+        const gone = /no longer on disk|Presentation not found/.test(message);
+        reply.code(404).send({ error: message, ...(gone ? { code: "artifact_gone" } : {}) });
         return;
       }
       reply.code(500).send({ error: `Failed to fetch presentation: ${message}` });

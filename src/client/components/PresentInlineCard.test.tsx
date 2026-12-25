@@ -126,6 +126,82 @@ describe("PresentInlineCard", () => {
     );
   });
 
+  describe("when the file cannot be read", () => {
+    function answerContent(status: number, body: object) {
+      useSessionStore.setState({ sessionId: "s1" });
+      const fetchMock = vi.fn(async (_url: string) => new Response(JSON.stringify(body), { status }));
+      vi.stubGlobal("fetch", fetchMock);
+      return fetchMock;
+    }
+    const gone = { error: "Presentation file is no longer on disk", code: "artifact_gone" };
+    const settle = () => act(async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); });
+
+    it("says that the artifact is no longer available, and asks once", async () => {
+      const fetchMock = answerContent(404, gone);
+      render(<PresentInlineCard card={seedArtifact()} />);
+      expect(await screen.findByText(/no longer available/i)).toBeTruthy();
+      expect(screen.queryByText(/loading artifact/i)).toBeNull();
+      await settle();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("tells every card of the same artifact that shares the request", async () => {
+      const fetchMock = answerContent(404, gone);
+      const c = seedArtifact();
+      render(<><PresentInlineCard card={c} /><PresentInlineCard card={c} /></>);
+      await settle();
+      expect(screen.getAllByText(/no longer available/i)).toHaveLength(2);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("shows a re-presented file again", async () => {
+      answerContent(404, gone);
+      render(<PresentInlineCard card={seedArtifact()} />);
+      await screen.findByText(/no longer available/i);
+
+      answerContent(200, { content: "<h1>back</h1>" });
+      const { content: _content, ...entry } = usePresentStore.getState().presentations[0]!;
+      act(() => usePresentStore.getState().addOrReplace({ ...entry, createdAt: "2026-08-23T00:00:00.000Z" }));
+      await vi.waitFor(() =>
+        expect(document.querySelector("iframe")?.getAttribute("srcdoc")).toContain("back"));
+    });
+
+    it("ignores a late answer for an older revision", async () => {
+      useSessionStore.setState({ sessionId: "s1" });
+      const answers: ((res: Response) => void)[] = [];
+      vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { answers.push(resolve); })));
+      render(<PresentInlineCard card={seedArtifact()} />);
+      const { content: _content, ...entry } = usePresentStore.getState().presentations[0]!;
+      act(() => usePresentStore.getState().addOrReplace({ ...entry, createdAt: "2026-08-23T00:00:00.000Z" }));
+      expect(answers).toHaveLength(2);
+
+      answers[1]!(new Response(JSON.stringify(gone), { status: 404 }));
+      await screen.findByText(/no longer available/i);
+      answers[0]!(new Response(JSON.stringify({ content: "<h1>old</h1>" })));
+      await settle();
+      expect(screen.getByText(/no longer available/i)).toBeTruthy();
+      expect(document.querySelector("iframe")).toBeNull();
+    });
+
+    it("does not replace what the Present tab refreshed during the request", async () => {
+      useSessionStore.setState({ sessionId: "s1" });
+      let respond!: (res: Response) => void;
+      vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { respond = resolve; })));
+      render(<PresentInlineCard card={seedArtifact()} />);
+      act(() => usePresentStore.getState().setContent(PRESENT_ID, "<h1>refreshed</h1>"));
+      respond(new Response(JSON.stringify({ content: "<h1>older</h1>" })));
+      await settle();
+      expect(document.querySelector("iframe")?.getAttribute("srcdoc")).toContain("refreshed");
+    });
+
+    it("keeps waiting on a failure that can pass", async () => {
+      answerContent(404, { error: "Session is not active" });
+      render(<PresentInlineCard card={seedArtifact()} />);
+      await settle();
+      expect(screen.getByText(/loading artifact/i)).toBeTruthy();
+    });
+  });
+
   describe("pointers the artifact itself carries (req 14)", () => {
     it("opens the Preview for a pointer the inline frame reports", () => {
       usePreviewStore.setState({

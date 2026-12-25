@@ -1612,6 +1612,51 @@ describe("PreviewFrame", () => {
     }
   });
 
+  it("checks a loaded page for an auth block again after a manual refresh", async () => {
+    vi.useFakeTimers();
+    vi.stubEnv("VITE_API_HOST", "example.com:3001");
+    const expire = () => act(async () => { await vi.advanceTimersByTimeAsync(5_001); });
+    try {
+      const preview: PreviewStatus = { running: true, port: 3000, url: "/preview/session-a/3000/", source: "detected" };
+      render(<PreviewFrame preview={preview} sessionId="session-a" {...defaultProps} />);
+      const iframe = screen.getByTitle<HTMLIFrameElement>("Live Preview");
+      const report = (data: object) => act(() => {
+        window.dispatchEvent(new MessageEvent("message", {
+          data: { source: "shipit-preview", ...data }, source: iframe.contentWindow,
+        }));
+      });
+      report({ type: "loaded" });
+      report({ type: "path", path: "/deep?x=1" });
+      const post = vi.spyOn(iframe.contentWindow!, "postMessage");
+      const srcSetter = vi.fn();
+      Object.defineProperty(iframe, "src", { set: srcSetter, configurable: true });
+
+      fireEvent.click(screen.getByTitle("Refresh preview"));
+      expect(post).toHaveBeenCalledWith({ source: "shipit-toolbar", type: "reload" }, "*");
+      expect(srcSetter).not.toHaveBeenCalled();
+
+      // The sign-in page of a proxy cannot take the reload message, so a retry must load the page itself.
+      await expire();
+      expect(srcSetter).toHaveBeenLastCalledWith(expect.stringMatching(/\/deep\?x=1$/));
+      await expire();
+      await expire();
+      expect(screen.getByText("Preview authentication required")).toBeInTheDocument();
+
+      srcSetter.mockClear();
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      expect(srcSetter).toHaveBeenCalledTimes(1);
+      await expire();
+      expect(srcSetter).toHaveBeenCalledTimes(2);
+      report({ type: "loaded" });
+      await expire();
+      expect(srcSetter).toHaveBeenCalledTimes(2);
+      expect(screen.queryByText("Preview authentication required")).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+    }
+  });
+
   describe("waiting for its own service", () => {
     const WEB = { name: "web", status: "running" as const, port: 3000, preview: "auto" as const };
     const API_STOPPED = { name: "api", status: "stopped" as const, port: 4000, preview: "auto" as const };
