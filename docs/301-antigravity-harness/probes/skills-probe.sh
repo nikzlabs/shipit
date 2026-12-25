@@ -36,7 +36,7 @@ echo "exit=$?"
 grep -o '"status":"[A-Z_]*"' "$OUT/skills.ndjson" | tail -1
 grep -o '"response":"[^"]*"' "$OUT/skills.ndjson" | tail -1
 [ -s "$OUT/skills.stderr" ] && head -c 400 "$OUT/skills.stderr"
-# Evidence the reviewer asked for: the CLI's own log lines about rules/skills for this run.
+# The CLI's own log lines about rules and skills for this run.
 { echo "# CLI log lines (run started $before UTC), model $MODEL, no plugin installed"; grep -h "user_rules\|rules\|skill\|GEMINI.md\|AGENTS.md\|CLAUDE.md" "$HOME1"/.gemini/antigravity-cli/log/*.log 2>/dev/null | grep -v "Migration\|builtin" | cut -c1-240; } >"$OUT/skills-cli-log.txt"
 C=$(grep -o '"conversation_id":"[^"]*"' "$OUT/skills.ndjson" | head -1 | cut -d'"' -f4)
 cp "$HOME1/.gemini/antigravity-cli/brain/$C/.system_generated/logs/transcript_full.jsonl" "$OUT/skills-transcript_full.jsonl" 2>/dev/null

@@ -165,8 +165,7 @@ no credential. Each finding cites its capture.
   Pro has no `medium` — *"gemini-3.1-pro has no \"medium\" effort (available:
   low, high)"* — which is what `ModelDef.reasoningEfforts` narrows. Because the
   flag is mandatory, a turn that arrives with no effort still needs one; the
-  adapter falls back to `high`, the one level every offered model accepts and
-  the same value as `REVIEWER_DEFAULT_EFFORT`, so the two cannot disagree.
+  adapter falls back to `high`, which every offered model accepts.
 - **The CLI makes a second, unselected model call per run**
   (`endpoint-redirect.ndjson`): every print run also POSTs to
   `gemini-3.1-flash-lite-preview` with a "conversation title generator" system

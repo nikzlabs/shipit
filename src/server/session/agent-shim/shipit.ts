@@ -567,14 +567,7 @@ See /shipit-docs/sessions.md for the full reference, including allowed
 flags and the list of intentionally-rejected operations
 (\`shipit session delete\`, \`shipit source edit\`, cross-repo spawns, etc.).`;
 
-/**
- * A subcommand names a handler, or it names nothing.
- *
- * A plain index also finds what a subcommand INHERITS: `shipit settings
- * __proto__` resolved `Object.prototype`, which is truthy, so the dispatcher
- * called it and the TypeError went to the process's last-resort sink rather
- * than to the command's own "unsupported subcommand" answer (planning#537).
- */
+/** Own keys only: a plain index also resolves inherited names such as `__proto__` (planning#537). */
 function handlerFor<T>(table: Record<string, T>, sub: string): T | undefined {
   return Object.hasOwn(table, sub) ? table[sub] : undefined;
 }
@@ -590,15 +583,7 @@ export interface RunDeps {
 // Require a file or stdin to avoid shell expansion of prompt content.
 export const INLINE_PROMPT_FLAGS = ["-p", "--prompt", "-m", "--message"];
 
-/**
- * What the ORCHESTRATOR said, and nothing else.
- *
- * Kept apart from the note below it because the two have opposite provenance: a
- * caller that puts the error on one line has to flatten this half and must NOT
- * split it — splitting a server message on its newlines is what turns a forged
- * `\n` inside it into a line of its own (planning#537) — while the note is this
- * file's own text and its paragraph break is authored.
- */
+/** The orchestrator's text only. It is untrusted: flatten it, never split it on newlines (planning#537). */
 export function serverErrorMessage(
   res: { status: number; body: Record<string, unknown> },
   fallback: string,
@@ -765,12 +750,7 @@ const RELEASE_HANDLERS: Record<
   prepare: handleReleasePrepare,
 };
 
-/**
- * The settings handlers take {@link SettingsDeps}, not {@link RunDeps}: they are
- * handed a printer that accepts only rendered text and no raw {@link ShimIO} at
- * all, so no code path in that module can put an unrendered string on one of its
- * lines (planning#537, `settings-out.ts`).
- */
+/** {@link SettingsDeps} has no raw {@link ShimIO}, so these handlers can print only rendered text (`settings-out.ts`). */
 const SETTINGS_HANDLERS: Record<
   string,
   (args: string[], deps: SettingsDeps) => Promise<void>

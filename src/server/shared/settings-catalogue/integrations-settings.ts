@@ -23,7 +23,7 @@ import { bool, collection, enumOf, numeric, secretBag, text } from "./value-type
  * global scalars; everything here belongs to a panel of its own.
  *
  * **The MCP entries are why a projection is an allowlist.** One entry takes
- * arbitrary `args`, `env`, `headers` and a URL (`services/mcp.ts:49`, `:63`), so
+ * arbitrary `args`, `env`, `headers` and a URL (`validateMcpServerConfig`), so
  * a token lives in a field called `args` and a field-name deny-list cannot
  * work. What a server emits is its name, its transport, whether it is enabled
  * and its URL's host — each from the declaration that owns that field, and
@@ -36,9 +36,7 @@ import { bool, collection, enumOf, numeric, secretBag, text } from "./value-type
  * req 11), so the tiering docs/201 gave this tab is expressed here rather than
  * in `SettingsIntegrations.tsx`: credentials ShipIt brokers, then the
  * destinations it brokers keys for, then the servers the user brings their own
- * credentials to. The MCP block was first in this file and is last now, because
- * leaving it there would have rendered "runs with whatever credentials you
- * provide" above the brokered connections.
+ * credentials to.
  */
 
 const MCP_ADDRESS = itemAddress("an MCP server name");
@@ -109,20 +107,9 @@ export const INTEGRATIONS_SETTINGS = {
    * Adding one is not proposable — it is only useful once the user has installed
    * its public line on the server, which ShipIt cannot do.
    *
-   * **The destination form's four boxes are four settings.** They were an
-   * `action` exclusion — "nothing is stored until Add destination is pressed,
-   * and the collection is what carries the policy" — which was false of three of
-   * them: the collection carries labels only, while the address, the user and
-   * the port are persisted (`api-routes-ssh.ts`) and shown back on the row. The
-   * same four boxes now edit a destination in place (docs/305 req 14), so each
-   * one has TWO writes behind it, and `HostFields` renders them once for both.
-   *
-   * **Each refusal below is about the edit, since that is the write a card could
-   * otherwise carry.** They are not one reason repeated: `address` and `user`
-   * decide which account on which machine must hold the public line, which is
-   * the user's act somewhere ShipIt cannot reach; `port` and `label` need no act
-   * outside ShipIt and are refused because a card cannot show what the change
-   * actually does.
+   * Each field has two writes behind it, the add and the in-place edit
+   * (docs/305-ssh-hosts req 14); `HostFields` renders both. Each refusal below is
+   * about the edit, since that is the write a card could otherwise carry.
    *
    * **A read answers with the destinations THIS session is granted, and the
    * registry is not readable from a session at all.** `api-container-guard.ts`
@@ -194,10 +181,8 @@ export const INTEGRATIONS_SETTINGS = {
     // but the alias every granted session types is DERIVED from this name, and
     // numbered when it collides with another, so a card reading
     // `prod → Prod Server` cannot show that `ssh prod` becomes `ssh prod-server`
-    // — or `prod-server-2`. The same reason `mcp.servers[].name` is refused, and
-    // `alsoChanges` is not the answer to it: that names a stored value changing
-    // beside the one asked for, while an alias is computed per granted session
-    // in `ssh-provision.ts` and is a different string in each of them.
+    // — or `prod-server-2`. `alsoChanges` cannot name it either: the alias is
+    // computed per granted session (`ssh-provision.ts`).
     propose: { kind: "no", reason: "unsafe_to_display" },
   }),
 
@@ -273,14 +258,9 @@ export const INTEGRATIONS_SETTINGS = {
     // DISCARDS the recorded server host key (`credential-store.ts`
     // → `updateSshHost`), so the next connection verifies the server again and
     // can be refused when the orchestrator cannot observe that key there
-    // (docs/305-ssh-hosts req 13). `2222 → 22` shows none of that, which is why
-    // req 14 makes the DIALOG say it before the change is saved — a warning
-    // beside the boxes that a proposal card has no equivalent of.
-    //
-    // `alsoChanges` could name the key being forgotten, since that IS a stored
-    // value moving. It cannot name the part that matters: whether the next
-    // connection succeeds is decided later, by a scan of the new endpoint that
-    // no card can run at the moment the user clicks.
+    // (docs/305-ssh-hosts req 13). The dialog says so before the change is saved
+    // (req 14); a card has no such warning, and cannot say whether the next
+    // connection will succeed.
     propose: { kind: "no", reason: "unsafe_to_display" },
   }),
 
@@ -509,15 +489,7 @@ export const INTEGRATIONS_SETTINGS = {
  */
 interface NotASetting { readonly notASetting: string }
 
-/**
- * The one declaration a stored field may name: its own.
- *
- * Naming *any* declaration would leave the loophole open — a new field mapped to
- * `mcp.servers[].command` would compile, which is the same "bound to something
- * that exists" pass the DOM walk gives. The key has to be derived from the field
- * name, so the only way to account for a new field is to declare it under that
- * name or to explain why it is not a setting.
- */
+/** Only the declaration named after the field, so a new field cannot be mapped to an unrelated one. */
 type DeclarationForField<C extends string, F extends string> =
   `${C}[].${F}` extends keyof typeof INTEGRATIONS_SETTINGS ? `${C}[].${F}` : never;
 
@@ -529,14 +501,6 @@ type DeclarationForField<C extends string, F extends string> =
  * makes it a compile error rather than a test: keyed by `keyof McpServerConfig`,
  * a field added to `mcp-types.ts` fails here until it is either declared or
  * explained, whatever the dialog renders.
- *
- * The gap was not hypothetical. `setup` — a pre-start command for non-npm stdio
- * servers, designed in `docs/088-mcp-integration/plan.md:405` — was accepted by
- * the stored type and by `validateMcpServerConfig` from that integration onwards
- * and read by nothing for as long. It is deleted rather than declared, because a
- * stored value with no effect is not a setting to report; if the feature is
- * wanted, docs/088 still holds the design and re-adding the field will fail here
- * until it is declared.
  */
 export const MCP_SERVER_FIELD_SETTINGS: {
   [F in keyof McpStdioServerConfig | keyof McpHttpServerConfig]:
@@ -557,11 +521,8 @@ export const MCP_SERVER_FIELD_SETTINGS: {
  * The same map for a stored SSH destination, keyed by `keyof SshHostPublic` —
  * the shape every read path returns.
  *
- * It exists because these fields went undeclared for weeks: the
- * add-a-destination form is not rendered until somebody presses a button, so
- * nothing that reads the dialog could have found them. This map depends on
- * nothing being rendered — a field added to `SshHostPublic` is a compile error
- * here until it is declared or explained.
+ * A field added to `SshHostPublic` is a compile error here until it is declared
+ * or explained, whether or not the dialog renders it.
  *
  * Most of this destination is ShipIt's own: the id, the key material and the
  * fingerprints are generated or observed, and none is a value anyone sets.

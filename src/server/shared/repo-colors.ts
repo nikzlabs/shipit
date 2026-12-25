@@ -24,7 +24,8 @@ export function isValidRepoColorIndex(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 0 && value < REPO_COLOR_COUNT;
 }
 
-// Farthest-point order across both themes; regenerate with repo-palette.test.ts.
+// Farthest-point order across both themes; recompute it when the palette changes
+// (metric and check in client/repo-palette.test.ts).
 export const REPO_COLOR_ASSIGNMENT_ORDER = [
   6, 12, 3, 9, 1, 4, 10, 5, 15, 8, 11, 2, 14, 0, 13, 7,
 ] as const;

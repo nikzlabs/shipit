@@ -557,11 +557,6 @@ export class SessionWorker {
     return address;
   }
 
-  /**
-   * The socket is best-effort: a worker that cannot open it must still serve
-   * turns. `ssh` then fails with "no such identity", which is the same failure
-   * as an ungranted destination and says so in the agent's own output.
-   */
   private orchestratorClient(): OrchestratorClient | null {
     try {
       return this._createOrchestratorClient ? this._createOrchestratorClient() : new OrchestratorClientImpl();
@@ -582,6 +577,7 @@ export class SessionWorker {
     }
   }
 
+  // Best-effort: a worker that cannot open the socket must still serve turns.
   private async startSshAgentSocket(): Promise<void> {
     const socketPath = process.env.SSH_AUTH_SOCK;
     if (!socketPath) return;

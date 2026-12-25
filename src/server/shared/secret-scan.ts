@@ -58,7 +58,7 @@ export const SECRET_RULES: SecretRule[] = [
 
 const INLINE_ALLOW_MARKERS = ["gitleaks:allow", "shipit:allow-secret"];
 
-// Mirror in .gitleaks.toml. Basename matches or broad docs exemptions permit bypasses.
+// Basename matches or broad docs exemptions permit bypasses.
 const ALLOWLIST_PATH_PATTERNS: RegExp[] = [
   /^src\/server\/shared\/secret-scan\.ts$/,
   /^src\/server\/shared\/secret-scan\.test\.ts$/,

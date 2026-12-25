@@ -68,16 +68,9 @@ function offends(seg) {
     if (rest.includes("-b") || rest.includes("-B")) {
       return "`git checkout -b` creates a new branch";
     }
-    // `git checkout main` moves off the session branch exactly as `git switch
-    // main` does, and used to pass while `switch` was refused. It matters more
-    // than the asymmetry suggests: a workspace left on the base branch aims
-    // ShipIt's own pull-request force-push at that branch, and a session
-    // clone's copy of it is frozen at clone time.
-    //
-    // Only the unambiguous branch form is judged. A pathspec restore — `git
-    // checkout .`, `-- <path>`, `-p`, or any operand that could name a file —
-    // is ordinary work, and refusing it would cost more than this catches.
-    // `-p` does not switch branches at all, whatever operand follows it.
+    // `git checkout main` leaves the session branch as `git switch main` does, and a
+    // workspace left on the base branch aims ShipIt's PR force-push at it. Only the
+    // unambiguous branch form is judged: pathspec restores and `-p` are ordinary work.
     if (
       !rest.includes("--")
       && !rest.some((t) => t === "-p" || t === "--patch")
@@ -204,16 +197,9 @@ function offendsDestructive(seg) {
   return null;
 }
 
-// A `pgrep -f` test that can only ever be true. The Bash tool runs a command
-// as `bash -c '<the whole command>'`, so every literal in it is part of the
-// command line of the process running it, and `pgrep -f` matches full command
-// lines. What this judges is the test alone — not a loop's control flow, and
-// not whether there is a loop at all. This first shipped scoped to `until` /
-// `while` conditions, on the reasoning that a one-shot listing "costs one
-// extra line of output". That reasoning was wrong and an incident refuted it:
-// `pgrep -f` exits 0 and `pgrep -fc` counts 1 when the job has finished, so a
-// bare liveness check returns a wrong answer with nothing to notice, and the
-// agent reported a test suite as still running minutes after it ended.
+// The Bash tool runs a command as `bash -c '<the whole command>'`, so a `pgrep -f`
+// literal always matches its own shell. One-shot checks are judged too, not only
+// loops: a finished job still reads as running.
 
 /**
  * Options that cannot change whether the calling shell is among the matches.
@@ -640,26 +626,11 @@ function fullMatchInvocations(tokens) {
 const NOT_A_LITERAL = /[\\^$.|?*+()[\]{}`]/;
 
 /**
- * Whether the pattern is certainly present in the command line this command
- * will run under. Two facts make a substring test SOUND where compiling the
- * pattern was not: the harness embeds the command text in the process's argv,
- * and a metacharacter-free ERE matches exactly its own characters. So a literal
- * found in the text will be found by the real `pgrep`.
- *
- * Everything else is declined rather than approximated. Judging patterns as
- * regexes meant reimplementing POSIX ERE in a JS `RegExp` and being wrong in
- * the expensive direction — `[[:digit:]]+` read as a character set matched the
- * pattern's own text and refused a correct command; `^…` was tested against a
- * string that, unlike the real argv, began where the agent's text began. It
- * also meant compiling a pattern under a timeout so `a(a+)+$` could not stall
- * the hook. None of that exists now: a pattern carrying `^`, `$`, `[`, `(`, a
- * backslash, a backtick or a `$`-expansion is simply not judged, which costs
- * misses and cannot cost a refusal.
- *
- * The cost is real and worth naming: `pgrep -f '(myjob|other)'` does match its
- * own text, and is no longer judged. That is the trade — three review rounds
- * hunting for false refusals found about five each while patterns were compiled,
- * and every incident this rule exists for used a plain literal.
+ * Whether the pattern is certainly in the command line this command runs under.
+ * A substring test is sound: the harness puts the command text in the process's
+ * argv, and an ERE without metacharacters matches only itself. Do not compile
+ * other patterns: approximating POSIX ERE in JS refused correct commands. So
+ * `^x` and `(a|b)` are not judged; a miss is acceptable, a false refusal is not.
  */
 function certainlyInOwnCommand(pattern, line) {
   if (!pattern || NOT_A_LITERAL.test(pattern)) return false;

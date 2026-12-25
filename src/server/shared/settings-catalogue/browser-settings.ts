@@ -5,32 +5,16 @@ import { bool, collection, enumOf, numeric, text } from "./value-types.js";
 import { VOICE_NOTES_ORDER } from "./voice-settings.js";
 
 /**
- * The part of both dialogs that lives in `localStorage`
- * (`client/utils/local-storage.ts`), declared so that req 5 holds: a setting a
- * dialog shows and this feature cannot reach is still named, with the reason.
- *
- * **These are named and explained, nothing more.** Read and propose both refuse
- * with `browser_local`, and the read says *set in the browser; ShipIt's server
- * does not hold this value* — the honest limitation, not a gap to paper over.
- * Two shapes were tried and dropped in design: per-viewer snapshots, which give
- * "this browser" no server-side meaning with two open, and a browser-side apply,
- * which has no baseline and would need a grant protocol with a tab that can
- * close (plan.md → Browser-local settings).
- *
- * A `type` is still declared, because `get` may say what shape the value has
- * even when it may not say what the value is.
+ * Dialog settings held in `localStorage`, declared so they are still named with a reason
+ * (docs/299-agent-settings-access req 5; plan.md → Browser-local settings). Read and
+ * propose refuse with `browser_local`; the declared `type` lets `get` describe the
+ * value's shape.
  */
 
 const BROWSER_LOCAL = withheld("browser_local");
 const NOT_PROPOSABLE = { kind: "no", reason: "browser_local" } as const;
 
-/**
- * The languages the Voice tab offers for dictation. Declared rather than written
- * in `Settings/tabs/VoiceTab.tsx`, because a static option set is part of the
- * setting and `get` is the detail of a setting whatever the setting is (req 1).
- * Being browser-local withholds the current SELECTION; it says nothing about the
- * choices, which are ShipIt's own copy.
- */
+/** Offered by the Voice tab; `get` lists the choices although the current selection is withheld. */
 const DICTATION_LANGUAGES = [
   { value: "", label: "Auto (browser locale)" },
   { value: "en", label: "English" },

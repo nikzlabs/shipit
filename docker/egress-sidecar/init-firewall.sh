@@ -42,7 +42,6 @@ if [[ "$POLICY" == "open" ]]; then
   EGRESS_ALLOWED_HOSTS="" EGRESS_ALLOWED_CIDRS="" EGRESS_DNS_RESOLVER_UID="" EGRESS_PROXY_UID=""
 fi
 
-# --- 1. Resolve allowed hostnames (before deny) ----------------------------
 ips=()
 resolve_dir="$(mktemp -d)"
 resolve_pids=()
@@ -108,7 +107,6 @@ done
 # Test seam for the bounded resolver. Production never sets this value.
 [[ "${EGRESS_RESOLVE_ONLY:-0}" == "1" ]] && exit 0
 
-# --- 2. Build the ipsets ----------------------------------------------------
 # DROP while the chains are rebuilt, so a reinstall never runs without the block.
 iptables -P OUTPUT DROP
 ip6tables -P OUTPUT DROP 2>/dev/null || true
@@ -131,7 +129,6 @@ if [[ "$POLICY" == "contained" ]]; then
   for cidr in ${EGRESS_ALLOWED_CIDRS:-}; do add_member "$cidr"; done
 fi
 
-# --- 3. The local block -------------------------------------------------------
 # SHIPIT-LOCAL drops the host and gateways first, then accepts what this
 # container needs on ShipIt's networks; allow-subnet.sh inserts later drops at
 # its top and appends accepts.
@@ -186,7 +183,6 @@ install_block_v6() {
   for range in $BLOCK_V6; do ip6tables -A "$BLOCK_CHAIN" -d "$range" -j DROP || return 1; done
 }
 
-# --- 4. Install OUTPUT rules ------------------------------------------------
 # Tier B redirects Docker DNS to the controlled in-netns resolver.
 DNS_UID="${EGRESS_DNS_RESOLVER_UID:-}"
 DOCKER_DNS=127.0.0.11
@@ -266,7 +262,6 @@ install_v4
 install_v6
 log "$POLICY OUTPUT policy installed (${#ssh_lines[@]} SSH destination address(es))"
 
-# --- 4b. Force Docker DNS through the controlled resolver ------------------
 # Insert before Docker's 127.0.0.11 DNAT rules and exclude the resolver UID.
 install_dns_redirect() {
   while iptables -t nat -D OUTPUT -d "$DOCKER_DNS" -p udp --dport 53 -m owner ! --uid-owner "$DNS_UID" -j REDIRECT --to-ports 53 2>/dev/null; do :; done
@@ -279,7 +274,6 @@ if [[ -n "$DNS_UID" ]]; then
   log "Tier B DNS redirect installed ($DOCKER_DNS:53 → in-netns resolver 127.0.0.1:53)"
 fi
 
-# --- 4c. Redirect HTTPS to the SNI proxy -----------------------------------
 # External-to-loopback redirects require route_localnet in the agent netns.
 install_sni_redirect() {
   local rl
@@ -293,7 +287,6 @@ if [[ -n "$PROXY_UID" ]]; then
   log "Tier C SNI redirect installed (:443 → in-netns proxy 127.0.0.1:$PROXY_PORT)"
 fi
 
-# --- 5. Fail-closed self-test ----------------------------------------------
 # A dropped UDP send fails at once with EPERM (a dropped TCP connect only
 # hangs), and a namespace with no route fails with ENETUNREACH; a silent send
 # means the datagram left.

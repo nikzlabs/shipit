@@ -232,17 +232,26 @@ describe.skipIf(!IMAGE || !PEER || !MODULES || !LIVEKIT)("LiveKit in a preview",
   }, 120_000);
 
   interface Result { data: string; frames: number; relay: string[]; error?: string }
-  const open = async (host: string, from = browser): Promise<{ page: Page; read: () => Promise<Result> }> => {
+  interface Opened { page: Page; load: () => Promise<unknown>; read: () => Promise<Result | undefined> }
+  const open = async (host: string, from = browser): Promise<Opened> => {
     const page = await from.newPage();
     page.on("console", (message) => console.log(`[page] ${message.text()}`));
     // Chrome ends a load when the machine gets a network interface, as it does for a new container.
-    await vi.waitFor(async () => page.goto(`http://${SESSION}--3000.${host}:${shipitPort}/`), { timeout: 20_000, interval: 1_000 });
-    return { page, read: () => page.evaluate<Result>("window.result") };
+    const load = () => vi.waitFor(async () => page.goto(`http://${SESSION}--3000.${host}:${shipitPort}/`), { timeout: 20_000, interval: 1_000 });
+    await load();
+    return { page, load, read: () => page.evaluate<Result | undefined>("window.result") };
   };
 
-  const expectMedia = async (read: () => Promise<Result>, used: RegExp): Promise<void> => {
+  const expectMedia = async ({ load, read }: Opened, used: RegExp): Promise<void> => {
     await vi.waitFor(async () => {
-      const result = await read();
+      let result = await read();
+      // The page connects once, and its WebSocket can end with the network change above.
+      if (!result || result.error?.includes("could not establish signal connection")) {
+        console.log(`loading the page again: ${result?.error ?? "it has no app"}`);
+        await load();
+        result = await read();
+      }
+      if (!result) throw new Error("the page has no app");
       expect(result.error).toBeUndefined();
       expect(result.data).toBe("hello");
       expect(result.frames).toBeGreaterThan(20);
@@ -254,11 +263,11 @@ describe.skipIf(!IMAGE || !PEER || !MODULES || !LIVEKIT)("LiveKit in a preview",
     ["at an address of this machine, over UDP", () => `${hostAddress.replaceAll(".", "-")}.sslip.io`, /^relay\/udp$/],
     ["on localhost, over what the browser takes", () => "localhost", /^relay\/(udp|tcp)$/],
   ])("sends video and data %s", async (_name, host, used) => {
-    const { page, read } = await open(host());
+    const opened = await open(host());
     try {
-      await expectMedia(read, used);
+      await expectMedia(opened, used);
     } finally {
-      await page.close();
+      await opened.page.close();
     }
   }, 90_000);
 
@@ -266,8 +275,7 @@ describe.skipIf(!IMAGE || !PEER || !MODULES || !LIVEKIT)("LiveKit in a preview",
     const policy = "disable_non_proxied_udp";
     const strict = await launch(`--webrtc-ip-handling-policy=${policy}`, `--force-webrtc-ip-handling-policy=${policy}`);
     try {
-      const { read } = await open("localhost", strict);
-      await expectMedia(read, /^relay\/tcp$/);
+      await expectMedia(await open("localhost", strict), /^relay\/tcp$/);
     } finally {
       await strict.close();
     }
@@ -277,8 +285,8 @@ describe.skipIf(!IMAGE || !PEER || !MODULES || !LIVEKIT)("LiveKit in a preview",
     marked = false;
     const { page, read } = await open("localhost");
     try {
-      await vi.waitFor(async () => { expect((await read()).error).toContain("could not establish pc connection"); }, { timeout: 60_000, interval: 500 });
-      expect((await read()).frames).toBe(0);
+      await vi.waitFor(async () => { expect((await read())?.error).toContain("could not establish pc connection"); }, { timeout: 60_000, interval: 500 });
+      expect((await read())?.frames).toBe(0);
     } finally {
       await page.close();
     }

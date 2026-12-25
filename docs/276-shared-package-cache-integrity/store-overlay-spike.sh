@@ -23,8 +23,8 @@
 #   - store-upper copy-up (index.db + any poisoned blob), NOT the copied
 #     node_modules tree, which is reported separately and is the req-10 cost;
 #   - base-hit vs new-package install cost;
-#   - incremental overlay overhead vs a plain-store COPY install (this is NOT
-#     the transition from today's hardlink installs — both sides copy here).
+#   - install time and per-session disk of the overlay COPY install vs today's
+#     HARDLINK install (sections 6 and 6b).
 #
 # Usage: ./store-overlay-spike.sh
 set -uo pipefail
@@ -222,7 +222,7 @@ if [ -n "$(mp 'find /mp/scale-store -name index.db 2>/dev/null')" ]; then
   printf "    %-44s min %ss  %s\n" "design COPY on overlay (link count $ovl)" "$ovmin" "$(echo "$ov" | sed 's/.*TIMES=//')"
   { [ "$hll" -gt 1 ] 2>/dev/null && [ "$ovl" = 1 ] 2>/dev/null; } && pass "baseline is genuinely hardlinked (>1) and the design copies (1) — a valid req-7 comparison" || warn "link counts unexpected (hl=$hll copy=$ovl) — comparison may be invalid"
   awk -v a=$hlmin -v b=$ovmin "BEGIN{if(a>0)printf \"    overlay-copy / hardlink (min install): %.2fx\n\", b/a}"
-  warn "install timed INSIDE the container (no spawn). ext4 has no reflink, so copy is a full copy; on a reflink fs the copy is near-free. This is the honest req-7 baseline the earlier single-shot lacked."
+  warn "install timed INSIDE the container (no spawn). ext4 has no reflink, so copy is a full copy; on a reflink fs the copy is near-free."
 else warn "scale-store missing — skipping req 7 timing"; fi
 
 hdr "6b. Req 10 — per-session ALLOCATED disk: today's hardlink vs overlay copy (scale set; du -sB1 = allocated bytes)"

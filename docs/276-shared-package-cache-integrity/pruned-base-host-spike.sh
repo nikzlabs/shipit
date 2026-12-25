@@ -82,7 +82,6 @@ echo "    docker $(docker version -f '{{.Server.Version}}')  kernel $(uname -r)"
 echo "    builder pnpm $(docker run --rm $BUILDER_IMG pnpm --version)  session pnpm $(docker run --rm $SESSION_IMG pnpm --version)"
 echo "    volume fs $(docker run --rm -v "$VOL":/v "$SESSION_IMG" stat -f -c %T /v)  base owner root:$GID (g+rw), session uids $UID1/$UID2"
 
-# ---------------------------------------------------------------------------------- 1. the base
 hdr "1. Build the base the way the builder does: whole tree, --ignore-scripts"
 build_base(){ # $1 dir  $2 dependency json
   docker run --rm -v "$MP":/mp "$BUILDER_IMG" bash -c "
@@ -109,7 +108,6 @@ n=$(tr '\n' ' ' < /tmp/pb.native); echo "    $n"
 r=$(build_base lean "$SCRIPTLESS"); echo "    lean base: $r"
 [ "$(field "$r" RC)" = 0 ] || { fail "the lean base failed to build"; exit 1; }
 
-# ---------------------------------------------------------------------------------- 2. the prune
 hdr "2. The shipped prune over the built tree"
 # A copy, so cell 3's control can consume the UNPRUNED tree the builder produced.
 mp "cp -a /mp/full /mp/pruned"
@@ -209,7 +207,6 @@ in_session(){ # $1 name, $2 uid, $3 script, $4 overlay(1|0)
 # Loads the addon, rather than only requiring the package: `require` succeeds with no binding.
 LOADS="node -e \"const D=require('$NATIVE_PKG'); const d=new D(':memory:'); d.prepare('select 1 as x').get();\" >/dev/null 2>&1 && echo yes || echo no"
 
-# ------------------------------------------------------------------- 3. control: an UNPRUNED base
 hdr "3. CONTROL: the same base UNPRUNED, which is what a v2 base is"
 new_session ctl "$UID1" full ""
 r=$(in_session ctl "$UID1" "
@@ -220,7 +217,6 @@ echo "    $r"
   && pass "planning#604's defect reproduces: the install exits 0 and the addon does NOT load" \
   || fail "the control did not reproduce; every cell below would pass for free: $r"
 
-# ------------------------------------------------------------------------- 4. the pruned base
 hdr "4. PRUNED: the session's own bare install as its own uid"
 new_session live "$UID1" pruned ""
 T0=$(date +%s%N)
@@ -244,7 +240,6 @@ echo "$r" | grep '|'; l=$(echo "$r" | grep '^RC='); echo "    $l   ${LIVE_MS}ms"
 
 LIVE_UP=$(sz "/mp/live-up"); LIVE_ST=$(sz "/mp/live-store")
 
-# ------------------------------------------------------------------------ 5. add and rebuild
 hdr "5. pnpm add and pnpm rebuild over the pruned base"
 r=$(in_session live "$UID1" "
   pnpm --store-dir /workspace/.pnpm-store add $ADD_PKG >/tmp/a.log 2>&1; ADD=\$?
@@ -258,7 +253,6 @@ echo "    $r"
 [ "$(field "$r" LOADS)" = yes ] && pass "and the addon still loads afterwards" || fail "the rebuild broke the addon"
 [ "$(field "$r" EPERM)" = 0 ] && pass "no EPERM in either log" || fail "an EPERM remains: $r"
 
-# ------------------------------------------------------------------------------ 6. the cost
 hdr "6. Cost: pruned base vs a base hit vs no base"
 new_session hit "$UID1" lean ""
 T0=$(date +%s%N)
@@ -287,7 +281,6 @@ printf '    %-22s %12s %12s %10s\n' "no base at all" "$(kib "$NONE_TREE")" "$(ki
   && pass "a pruned base costs less than no base ($(kib "$LIVE_UP") vs $(kib "$NONE_TREE"))" \
   || fail "the pruned base costs as much as no base, so it buys nothing"
 
-# ------------------------------------------------------------------------------ 7. isolation
 hdr "7. Isolation"
 [ "$(tree_sum "$PRUNED_NM")" = "$BASE_SUM0" ] && pass "the base tree is byte-unchanged" \
   || fail "a session wrote into the shared base"

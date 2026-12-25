@@ -6,7 +6,7 @@
 # brokered and the caller-depth guard sees depth 0), and feeds it the verbatim
 # output of composeReviewMessage(path, { mode: "role" }).
 #
-#   ./run-review-probe.sh <label> <prompt-file>
+#   ./review-probe.sh <label> <prompt-file>
 #
 # Outputs: <label>.ndjson, <label>.stderr, <label>.meta
 

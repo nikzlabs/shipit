@@ -1248,7 +1248,7 @@ describe("shipit session message", () => {
     expect(JSON.parse(json.stdout)).toEqual(response.body);
   });
 
-  it("surfaces the 404 refusal verbatim, including the way out", async () => {
+  it("replaces a 404 with the not-a-direct-child refusal and the way out", async () => {
     const { run } = makeRunner();
     const out = await run(
       ["session", "message", "ses_other", "-m", "x"],
@@ -1324,7 +1324,7 @@ describe("shipit session wait", () => {
     expect(out.stdout).toContain("timed-out:  true");
   });
 
-  it("--json --timeout exits non-zero on timeout", async () => {
+  it("--json exits non-zero on timeout", async () => {
     const { run } = makeRunner();
     const out = await run(
       ["session", "wait", "ses_a", "--json"],
@@ -1343,7 +1343,7 @@ describe("shipit session wait", () => {
     expect(JSON.parse(out.stdout)).toMatchObject({ timedOut: true });
   });
 
-  it("surfaces the 404 refusal verbatim, including the way out", async () => {
+  it("replaces a 404 with the not-a-direct-child refusal and the way out", async () => {
     const { run } = makeRunner();
     const out = await run(
       ["session", "wait", "ses_other"],
@@ -2040,7 +2040,7 @@ describe("shipit session report", () => {
     expect(out.calls).toHaveLength(0);
   });
 
-  it("reads the body from --body-file - (stdin-style file path)", async () => {
+  it("reads the body from --body-file", async () => {
     const file = await promptFile("Long finding with `backticks` and $(literal) intact.\n");
     const { run } = makeRunner();
     const out = await run(["session", "report", "--body-file", file], {
@@ -2608,7 +2608,7 @@ describe("shipit issue", () => {
     expect(out.calls[0].path).toContain("id=42");
   });
 
-  it("list --repo targets a repository the session doesn't own", async () => {
+  it("list --tracker targets a repository the session doesn't own", async () => {
     const { run } = makeRunner();
     const out = await run(["issue", "list", "--tracker", "planning"], {
       "GET /agent-ops/issue/list": { status: 200, body: { tracker: { id: "github:acme/planning" }, issues: [] } },

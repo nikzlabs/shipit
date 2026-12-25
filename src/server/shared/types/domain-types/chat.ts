@@ -120,16 +120,10 @@ export interface SettingsProposalTarget {
 export type SettingsProposalOperation = "set" | "add" | "remove";
 
 /**
- * `pending` → `dismissed`, or `pending` → `applying` → one terminal answer.
- *
- * The terminal set is deliberately wider than applied/failed: three shipped
- * writers cannot prove what they did (`CredentialStore.save` logs and returns
- * void, `setGitIdentity` is two `git config` calls, `writeGlobalSystemPrompt`
- * swallows its unlink error), so `failed` is reserved for a writer that verified
- * nothing changed, `partial` for a multi-write operation that half landed, and
- * `uncertain` for a writer that cannot say. `unknown` is a card found mid-apply
- * after a restart: it is never retried, because the side effect may already have
- * run.
+ * `pending` → `dismissed`, or `pending` → `applying` → one terminal answer. `failed` means
+ * verified that nothing changed, `partial` that a multi-write operation half landed, and
+ * `uncertain` that the writer cannot say. `unknown` is a card found mid-apply after a
+ * restart; it is never retried, because the side effect may already have run.
  */
 export type SettingsProposalPhase =
   | "pending"

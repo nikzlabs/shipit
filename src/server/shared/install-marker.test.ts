@@ -141,11 +141,6 @@ describe("install-marker — matching (content-key OR path, docs/197)", () => {
   });
 });
 
-/**
- * docs/276-shared-package-cache-integrity section 5: a pnpm session must run its own install over
- * the unbuilt verified base, so a same-commit change to its build approvals cannot be allowed to
- * skip it. The commit path is exactly what cannot see that change.
- */
 describe("install-marker — requireDepsHash (pnpm, docs/276 section 5)", () => {
   const marker = makeMarker(STAMP, "t");
   const pnpm = { requireDepsHash: true };

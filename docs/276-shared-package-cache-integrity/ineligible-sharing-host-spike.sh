@@ -96,8 +96,8 @@ r=$(cat /tmp/is.base); echo "    $r"
 
 BUILD_ID=$(mp "grep -o '$BUILD_PKG@[0-9.]*' /mp/base/proj/node_modules/.modules.yaml | head -1")
 [ -n "$BUILD_ID" ] && pass "the base records the build as pending: $BUILD_ID" || { fail "no pendingBuilds entry"; exit 1; }
-# The chmod target set, computed the way the orchestrator would: every `bin` entry of every
-# package in the finished tree. This is both cell 5's seed list and its cost.
+# The chmod target set: cell 5's seed list and its cost. An early rule: the shipped seeder also
+# walks `directories.bin` recursively (overlay-bin-seed.ts).
 mp "cat > /mp/binlist.js <<'EOF'
 const fs=require('fs'),path=require('path'),root='/mp/base/proj/node_modules';
 const out=new Set();

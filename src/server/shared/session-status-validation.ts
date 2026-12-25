@@ -33,11 +33,6 @@ export const MAX_NEEDS_YOU_ITEMS = 10;
  * field clears; `lastTurn` clears by being omitted, for the reason req 31 gives.
  */
 export interface ValidatedSessionStatus {
-  /**
-   * The exception: `lastTurn` is NOT a delta. An accepted call that omits it
-   * clears the stored line (req 31), so `undefined` here means "no line", not
-   * "leave the stored one".
-   */
   lastTurn?: string;
   status?: string;
   needsYou?: string[];

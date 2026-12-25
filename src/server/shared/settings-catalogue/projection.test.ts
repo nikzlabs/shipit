@@ -35,17 +35,7 @@ const MCP_FIXTURE: Record<string, unknown> = {
   "mcp.servers[].connection": { connected: true, needsReconnect: false, issuer: `https://login.example.com/${TOKEN}` },
 };
 
-/**
- * A name the user could store that carries a credential.
- *
- * **This is what the fixtures were blind to.** Every one of them planted the
- * token in a field's VALUE, so a projection that emitted a NAME unchanged passed
- * the whole suite — and `project.secrets` did exactly that, in the index, in
- * every item's address, in text and in `--json`, because an item's address is
- * projected through its collection. Nothing stops the user storing this: the
- * secrets route takes any string as a key and a role name is checked only for
- * being non-blank and short enough.
- */
+/** A storable name that carries a credential: neither the secrets route nor the role name check stops a URL. */
 const CREDENTIAL_NAME = `https://user:${TOKEN}@host.example.com/path?token=${TOKEN}`; // gitleaks:allow
 
 /**

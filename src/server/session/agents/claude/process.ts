@@ -461,7 +461,6 @@ export class ClaudeProcess extends EventEmitter {
   }
 }
 
-// Open stdin keeps the CLI alive across turns; result ends a turn, done ends the process.
 const SET_MCP_SERVERS_TIMEOUT_MS = 15_000;
 
 interface McpSetServersResponse {
@@ -470,6 +469,7 @@ interface McpSetServersResponse {
   response?: { errors?: Record<string, unknown> };
 }
 
+// Open stdin keeps the CLI alive across turns; result ends a turn, done ends the process.
 export class StreamingClaudeProcess extends EventEmitter {
   private proc: ChildProcess | null = null;
 

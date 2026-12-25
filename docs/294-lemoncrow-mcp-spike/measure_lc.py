@@ -4,8 +4,8 @@ against ripwire's `--for` map and a grep-and-read baseline, on the same six task
 
 Tasks, gold sets, keywords and tokenizer are inherited from
 docs/291-ripwire-context-map/measure.py so the arms are comparable (tiktoken
-o200k_base, a proxy for Claude's non-public tokenizer). The SCORING is not
-inherited — see the `score` block below for what changed and why.
+o200k_base, a proxy for Claude's non-public tokenizer). The SCORING differs:
+"surfaced" is a path named anywhere, "positioned" a path with a line number.
 
 What this measures: LOCATING and ORIENTING, at FILE granularity. It does not
 measure whether the line pointed at is the right line, it does not measure
@@ -80,10 +80,6 @@ def expand_braces(text: str) -> str:
         return " ".join(prefix + part.strip() for part in inner.split(","))
     return _BRACE.sub(sub, text)
 
-# The criterion is identical; the extraction has to be per-format, because the
-
-# never whether the line it points at is the right line.
-
 _RW_ROW = re.compile(r"<[dh]\b[^>]*>")
 _RW_LINE = re.compile(r'\bl="\d+"')
 _RW_PATH = re.compile(r'\bp="([^"]+)"')
@@ -153,18 +149,14 @@ for t in TASKS:
     lc_tokens = toks(lc_out)
     lc_recall, lc_located = score(lc_out, t["gold"], "lc")
 
-    # The "and nothing else" is the load-bearing part. An earlier version chose
-
-    # had never mentioned (`post-turn-hold.ts` on the auto-push task) using
-
-    # because ripwire ships no reader and a Claude agent's next move is `Read`.
-
+    # Follow up only on paths the arm itself surfaced; taking them from the gold set would
+    # repair a miss no agent could repair. ripwire ships no reader, so its follow-up is a
+    # whole-file read.
     def followup_targets(out: str, positioned_region: str) -> list[str]:
         full = expand_braces(out)
         return [g for g in t["gold"] if g in full and g not in positioned_region]
 
-    # because a batched response does not say which file each part came from
-
+    # One call per target: a batched response does not say which file each part came from.
     lc_fu_targets = followup_targets(lc_out, lc_positioned_region(lc_out))
     lc_followup, lc_landed = 0, 0
     for g in lc_fu_targets:

@@ -209,29 +209,13 @@ export const ROLES_SETTINGS = {
 
 export type RolesSettingKey = keyof typeof ROLES_SETTINGS;
 
-/**
- * The one declaration a stored role field may name: its own.
- *
- * Naming *any* declaration is the pass the DOM walk already gives — a control
- * bound to something that exists — and it is the loophole this map is here to
- * close. Deriving the key from the field name means the only way to account for
- * a new field is to declare it under that name, or to say in prose why it is one
- * of the two other things below.
- */
+/** Only the declaration named after the field, so a new field cannot be mapped to an unrelated one. */
 type DeclarationForRoleField<F extends string> =
   `roles[].${F}` extends RolesSettingKey ? `roles[].${F}` : never;
 
 /**
- * The only two declarations a stored field may be *part of* — an enumerated
- * allowlist, not "any key in the family".
- *
- * Admitting every `RolesSettingKey` here left the loophole open one step further
- * along: a new field could name `{ partOf: "roles[].description" }` and pass, and
- * a control bound to that same declaration passes the DOM walk, so the field
- * would ship undeclared exactly as before. Both entries are aggregates rather
- * than fields — `roles[].model` is a three-part tuple, `roles[].harness` is the
- * stored `harnessId` under the name the user picks — so widening the list is a
- * deliberate edit with a claim attached, which is what `reason` records.
+ * The two aggregate declarations a stored field may be part of. Do not widen this to
+ * `RolesSettingKey`: a new field could then name an unrelated declaration.
  */
 type RoleAggregateSettingKey = "roles[].model" | "roles[].harness";
 
@@ -261,12 +245,7 @@ interface NotARoleSetting {
   readonly notASetting: string;
 }
 
-/**
- * What a stored field may be, OTHER than the declaration named for it. The bare
- * `RolesSettingKey` is deliberately absent: admitting it would let a field name
- * any declaration in the family, which is the "mapped to something that exists"
- * pass this map exists to refuse.
- */
+/** What a stored field may be, other than the declaration named for it. */
 export type RoleFieldMapping = PartOfRoleSetting | NestedRoleFields | NotARoleSetting;
 
 /**
