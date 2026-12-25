@@ -30,6 +30,12 @@ export const INTERRUPT_COMMIT_FALLBACK_DELAY_MS = 2000;
 // Call sites spread this instead of listing fields: a missing `scheduleAutoPush` can leave the
 // commit unpushed. Empty when a required dependency is absent, which makes the commit optional.
 export function postInterruptCommitDepsFrom(
+  deps: PostInterruptCommitDeps,
+): { postInterruptCommitDeps: PostInterruptCommitDeps };
+export function postInterruptCommitDepsFrom(
+  deps: Partial<PostInterruptCommitDeps> & { prStatusPoller?: PrStatusPoller },
+): { postInterruptCommitDeps: PostInterruptCommitDeps } | Record<string, never>;
+export function postInterruptCommitDepsFrom(
   deps: Partial<PostInterruptCommitDeps> & { prStatusPoller?: PrStatusPoller },
 ): { postInterruptCommitDeps: PostInterruptCommitDeps } | Record<string, never> {
   const {
