@@ -513,7 +513,7 @@ describe("ComposeCli — container-topology bracket", () => {
     const cli = new ComposeCli({
       sessionId: SID,
       workspaceDir: "/workspace",
-      composeQuery: vi.fn(async () => ""),
+      composeQuery: vi.fn(async (args: string[]) => (args[0] === "ps" ? "abc123def456\t\n" : "")),
       confined: confinedVia(vi.fn(async () => {
         observed.push(open);
         attempt++;
@@ -548,6 +548,51 @@ describe("ComposeCli — container-topology bracket", () => {
     const { cli, openWhileRunning } = makeCli(false);
     await expect(cli.up(["web"], START)).resolves.toBeUndefined();
     expect(openWhileRunning).toEqual([0]);
+  });
+});
+
+describe("ComposeCli — container-name conflict recovery", () => {
+  const HOLDER = "abc123def456";
+
+  /** `listed` is what Docker returns for the id under this session's project label. */
+  function conflicted(listed: string) {
+    let attempts = 0;
+    const calls: string[][] = [];
+    const cli = new ComposeCli({
+      sessionId: SID,
+      workspaceDir: "/workspace",
+      composeQuery: async (args) => {
+        calls.push(args);
+        return args[0] === "ps" ? listed : "";
+      },
+      confined: confinedVia(async () => {
+        attempts++;
+        if (attempts === 1) {
+          throw new Error(`Conflict. The container name "/my-db" is already in use by container "${HOLDER}".`);
+        }
+      }),
+    });
+    return { cli, calls, attempts: () => attempts, removed: () => calls.filter((args) => args[0] === "rm") };
+  }
+
+  it("removes this session's own stale service container and retries", async () => {
+    const { cli, calls, attempts, removed } = conflicted(`${HOLDER}\t\n`);
+    await cli.up(["db"], START);
+    expect(removed()).toEqual([["rm", "-f", HOLDER]]);
+    expect(attempts()).toBe(2);
+    const ps = calls.find((args) => args[0] === "ps");
+    expect(ps).toContain(`id=${HOLDER}`);
+    expect(ps).toContain(`label=com.docker.compose.project=shipit-${SID.slice(0, 12)}`);
+  });
+
+  it.each([
+    ["a container outside this session's project", ""],
+    ["the session's own namespace holder", `${HOLDER}\tdb\n`],
+  ])("leaves %s in place and reports the conflict", async (_what, listed) => {
+    const { cli, attempts, removed } = conflicted(listed);
+    await expect(cli.up(["db"], START)).rejects.toThrow(/already in use by container/);
+    expect(removed()).toEqual([]);
+    expect(attempts()).toBe(1);
   });
 });
 

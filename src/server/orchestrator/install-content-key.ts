@@ -4,6 +4,7 @@ import { resolveDepsHashInputs } from "../shared/deps-hash.js";
 import { sameCommands } from "../shared/install-marker.js";
 import type { AgentConfig } from "../shared/shipit-config.js";
 import { sessionSharedStateDir, sessionStateDirForWorkspace } from "./session-state-dir.js";
+import { readTreeFile, writeTreeFile } from "../shared/session-tree.js";
 
 // Persist outside the clone to suppress repeat notices across container recreation.
 export const CONTENT_KEY_OFF_FILE = ".install-not-content-keyed";
@@ -27,7 +28,7 @@ function sharedStateDirFor(workspaceDir: string): string {
 
 export function reportedContentKeyOff(workspaceDir: string): string[] | null {
   try {
-    const raw = fs.readFileSync(path.join(sharedStateDirFor(workspaceDir), CONTENT_KEY_OFF_FILE), "utf8");
+    const raw = readTreeFile(sharedStateDirFor(workspaceDir), CONTENT_KEY_OFF_FILE).toString("utf8");
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed) || !parsed.every((c) => typeof c === "string")) return null;
     return parsed;
@@ -38,9 +39,7 @@ export function reportedContentKeyOff(workspaceDir: string): string[] | null {
 
 function recordContentKeyOff(workspaceDir: string, commands: string[]): void {
   try {
-    const dir = sharedStateDirFor(workspaceDir);
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, CONTENT_KEY_OFF_FILE), JSON.stringify(commands));
+    writeTreeFile(sharedStateDirFor(workspaceDir), CONTENT_KEY_OFF_FILE, JSON.stringify(commands), 0o644);
   } catch {
     /* Reporting must not fail setup. */
   }

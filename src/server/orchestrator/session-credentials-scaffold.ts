@@ -1,9 +1,10 @@
-import { randomUUID } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import type { AgentId } from "../shared/types/agent-types.js";
 import { GLOBAL_CREDENTIAL_FILENAME, writeContainerGitConfig } from "./git-config.js";
-import { chownTreeToSessionWorker, sealDirMode } from "./session-worker-uid.js";
+import { chownToSessionWorker, chownTreeToSessionWorker, sealDirMode } from "./session-worker-uid.js";
+import { clearNonDirectories, copyFileIntoTree, copyIntoTree, readTreeText, writeTreeFile } from "../shared/session-tree.js";
 
 export const SESSION_CREDENTIALS_SUBDIR = "sessions";
 
@@ -33,7 +34,16 @@ export function agentCredentialDirs(agentId: AgentId): readonly string[] {
 // Generated, never copied: the orchestrator's .gitconfig can contain a token-bearing helper.
 export function writeSessionGitConfig(credentialsRoot: string, sessionId: string): void {
   const dir = perSessionCredentialsDir(credentialsRoot, sessionId);
-  writeContainerGitConfig(path.join(dir, ".gitconfig"));
+  // git writes this file by its path, so it is built where the session cannot reach it.
+  const staging = fs.mkdtempSync(path.join(os.tmpdir(), "shipit-gitconfig-"));
+  try {
+    const built = path.join(staging, ".gitconfig");
+    writeContainerGitConfig(built);
+    copyFileIntoTree(built, dir, ".gitconfig");
+  } finally {
+    fs.rmSync(staging, { recursive: true, force: true });
+  }
+  chownToSessionWorker(path.join(dir, ".gitconfig"));
 }
 
 export function perSessionCredentialsDir(credentialsRoot: string, sessionId: string): string {
@@ -54,6 +64,11 @@ export function chownSessionCredentialsTree(credentialsRoot: string, sessionId: 
 // Token write-back uses this account identity; rotating token bytes cannot identify it.
 const SESSION_ACCOUNT_MARKER = ".shipit-provider-accounts.json";
 
+// The session can edit the records that name its account, and the id becomes a directory name.
+export function isAccountDirName(id: string): boolean {
+  return /^[A-Za-z0-9._-]+$/.test(id) && id !== "." && id !== "..";
+}
+
 function isAgentId(key: string): key is AgentId {
   return Object.hasOwn(AGENT_CREDENTIAL_PATHS, key);
 }
@@ -62,13 +77,15 @@ export function readSessionAccountMarker(
   credentialsRoot: string,
   sessionId: string,
 ): Partial<Record<AgentId, string>> {
-  const file = path.join(perSessionCredentialsDir(credentialsRoot, sessionId), SESSION_ACCOUNT_MARKER);
+  const dir = perSessionCredentialsDir(credentialsRoot, sessionId);
+  const raw = readTreeText(dir, SESSION_ACCOUNT_MARKER);
+  if (raw === null) return {};
   try {
-    const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as unknown;
+    const parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== "object") return {};
     const out: Partial<Record<AgentId, string>> = {};
     for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
-      if (isAgentId(key) && typeof value === "string") out[key] = value;
+      if (isAgentId(key) && typeof value === "string" && isAccountDirName(value)) out[key] = value;
     }
     return out;
   } catch {
@@ -92,17 +109,13 @@ export function writeSessionAccountMarker(
     current[agentId] = accountId;
   }
   // Atomic replacement prevents a partial read from discarding a token rotation.
-  const file = path.join(dir, SESSION_ACCOUNT_MARKER);
-  const tmp = `${file}.tmp-${process.pid}-${randomUUID()}`;
-  fs.writeFileSync(tmp, JSON.stringify(current));
-  fs.renameSync(tmp, file);
+  writeTreeFile(dir, SESSION_ACCOUNT_MARKER, JSON.stringify(current));
 }
 
 export function perSessionCredentialsSubpath(sessionId: string): string {
   return path.posix.join(SESSION_CREDENTIALS_SUBDIR, sessionId);
 }
 
-// Only the leaf is checked; credential paths must have real parent directories.
 function materializeCredentialDestination(dest: string): void {
   const stat = fs.lstatSync(dest, { throwIfNoEntry: false });
   if (!stat?.isSymbolicLink()) return;
@@ -125,19 +138,17 @@ export function copyCredentialPath(
   destRoot: string,
   rel: string,
   exclude: readonly string[] = [],
+  /** Where the credentials go below `destRoot`, which must be a directory the session cannot replace. */
+  destPrefix = "",
 ): void {
   const src = path.join(srcRoot, rel);
   if (!fs.existsSync(src)) return;
-  const dest = path.join(destRoot, rel);
-  materializeCredentialDestination(dest);
+  const destRel = path.join(destPrefix, rel);
+  clearNonDirectories(destRoot, path.dirname(destRel));
+  materializeCredentialDestination(path.join(destRoot, destRel));
   const excluded = new Set(exclude.map((sub) => path.join(src, sub)));
   // Absolute source links would resolve to different files inside the session's subpath mount.
-  fs.cpSync(src, dest, {
-    recursive: true,
-    force: true,
-    dereference: true,
-    filter: (source) => !excluded.has(source),
-  });
+  copyIntoTree(src, destRoot, destRel, (source) => !excluded.has(source));
 }
 
 export function ensureSessionCredentialsScaffold(credentialsRoot: string, sessionId: string): void {

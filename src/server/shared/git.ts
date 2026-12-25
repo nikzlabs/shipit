@@ -19,6 +19,7 @@ import {
 } from "./git-remote-credential.js";
 import { gitSpawnOverridesForTree, projectHooksAllowed } from "./git-tree-uid.js";
 import { LfsUploadError, pushLfsObjects } from "./git-lfs-push.js";
+import { appendTreeFile, readTreeFile, writeTreeFile } from "./session-tree.js";
 
 export interface GitManagerOptions {
   resolveRemoteCredential?: GitRemoteCredentialResolver;
@@ -37,21 +38,37 @@ export function ensureWorkspaceGitExcluded(repoDir: string): void {
   ensureGitExcluded(repoDir, [".pnpm-store/", ".claude/worktrees/"]);
 }
 
-export function ensureGitExcluded(repoDir: string, entries: readonly string[]): boolean {
-  const excludePath = path.join(repoDir, ".git", "info", "exclude");
+const EXCLUDE_FILE = path.join(".git", "info", "exclude");
+
+/** Empty when absent. Throws for a file that is refused, which must not be written over. */
+function readExcludeFile(repoDir: string): string {
   try {
-    let contents = "";
-    try {
-      contents = fs.readFileSync(excludePath, "utf-8");
-    } catch {
-      // Create info/exclude if absent.
-    }
+    return readTreeFile(repoDir, EXCLUDE_FILE).toString("utf-8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return "";
+    throw err;
+  }
+}
+
+/** The content goes to the agent, so a conflicted link must not bring in a file from elsewhere. */
+function readConflictedFile(repoDir: string, file: string): string {
+  try {
+    return readTreeFile(repoDir, file).toString("utf-8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== undefined) throw err;
+    return "";
+  }
+}
+
+export function ensureGitExcluded(repoDir: string, entries: readonly string[]): boolean {
+  const excludePath = path.join(repoDir, EXCLUDE_FILE);
+  try {
+    const contents = readExcludeFile(repoDir);
     const present = new Set(contents.split("\n").map((line) => line.trim()));
     const missing = entries.filter((entry) => !present.has(entry));
     if (missing.length === 0) return true;
-    fs.mkdirSync(path.dirname(excludePath), { recursive: true });
     const sep = contents.length > 0 && !contents.endsWith("\n") ? "\n" : "";
-    fs.appendFileSync(excludePath, `${sep}${missing.join("\n")}\n`);
+    appendTreeFile(repoDir, EXCLUDE_FILE, `${sep}${missing.join("\n")}\n`);
     return true;
   } catch (err) {
     console.warn(
@@ -70,14 +87,9 @@ export function ensureGitExcludedBlock(
 ): boolean {
   const begin = `# BEGIN ${blockName} (managed by ShipIt — do not edit)`;
   const end = `# END ${blockName}`;
-  const excludePath = path.join(repoDir, ".git", "info", "exclude");
+  const excludePath = path.join(repoDir, EXCLUDE_FILE);
   try {
-    let contents = "";
-    try {
-      contents = fs.readFileSync(excludePath, "utf-8");
-    } catch {
-      // Create info/exclude if absent.
-    }
+    const contents = readExcludeFile(repoDir);
     const lines = contents.split("\n");
     const from = lines.indexOf(begin);
     // An orphan BEGIN must not swallow user rules: remove only that marker.
@@ -89,11 +101,8 @@ export function ensureGitExcludedBlock(
     const next = [...trimTrailingBlanks(kept), ...block].join("\n");
     const normalized = next.endsWith("\n") || next === "" ? next : `${next}\n`;
     if (normalized === contents) return true;
-    fs.mkdirSync(path.dirname(excludePath), { recursive: true });
     // Atomic replacement keeps an interrupted write from losing ignore rules.
-    const tmp = `${excludePath}.shipit-tmp-${process.pid}`;
-    fs.writeFileSync(tmp, normalized);
-    fs.renameSync(tmp, excludePath);
+    writeTreeFile(repoDir, EXCLUDE_FILE, normalized, 0o644);
     return true;
   } catch (err) {
     console.warn(
@@ -1035,7 +1044,7 @@ export class GitManager {
         const dir = await this.git.revparse(["--show-toplevel"]);
         const conflicts = status.conflicted.map((file) => ({
           path: file,
-          content: fs.readFileSync(path.join(dir.trim(), file), "utf-8"),
+          content: readConflictedFile(dir.trim(), file),
         }));
         console.log(
           `[git] Rebase onto ${onto} stopped with ${conflicts.length} conflicted file(s):`,
@@ -1063,7 +1072,7 @@ export class GitManager {
         const dir = await this.git.revparse(["--show-toplevel"]);
         const conflicts = status.conflicted.map((file) => ({
           path: file,
-          content: fs.readFileSync(path.join(dir.trim(), file), "utf-8"),
+          content: readConflictedFile(dir.trim(), file),
         }));
         console.log(
           `[git] Rebase continue stopped with ${conflicts.length} conflicted file(s):`,

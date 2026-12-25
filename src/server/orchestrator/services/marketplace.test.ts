@@ -282,6 +282,31 @@ describe("services/marketplace (docs/149)", () => {
       expect(fs.readFileSync(path.join(handDir, "SKILL.md"), "utf-8")).toMatch(/mine/);
     });
 
+    it("installs nothing when the skills directory is outside the workspace", async () => {
+      const workspace = path.join(tmp, "ws-outside");
+      const git = await initRepo(workspace);
+      const outside = path.join(tmp, "outside-skills");
+      fs.mkdirSync(outside);
+      fs.mkdirSync(path.join(workspace, ".claude"));
+      fs.symlinkSync(outside, path.join(workspace, ".claude", "skills"));
+
+      await expect(
+        withWorkspaceLock(workspace, async () =>
+          installPlugin({
+            workspaceDir: workspace,
+            agentId: "claude",
+            marketplaceId: "test-catalog",
+            pluginName: PLUGIN_NAME,
+            cacheRoot,
+            store,
+            git,
+            agentRegistry,
+          }),
+        ),
+      ).rejects.toMatchObject({ statusCode: 409 });
+      expect(fs.readdirSync(outside)).toEqual([]);
+    });
+
     it("refuses install when the directory already has a marker (already installed)", async () => {
       const workspace = path.join(tmp, "ws3");
       const git = await initRepo(workspace);

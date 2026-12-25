@@ -8,8 +8,10 @@ import {
   writeOpenCodeAccount,
   removeOpenCodeAccount,
   OPENCODE_ACCOUNT_MARKER,
+  OPENCODE_STATE_READY,
 } from "../shared/opencode-account.js";
 import type { OpenCodeHarnessId } from "../shared/opencode-harness.js";
+import { clearNonDirectories, clearNonFile, readTreeText } from "../shared/session-tree.js";
 
 const MARKER = OPENCODE_ACCOUNT_MARKER;
 interface Binding {
@@ -24,15 +26,33 @@ interface SourceWatch {
 }
 const sources = new Map<string, SourceWatch>();
 
-function currentBinding(binding: Binding): boolean {
+function readBinding(dataHome: string): Binding | null {
+  const raw = readTreeText(dataHome, MARKER);
+  if (raw === null) return null;
   try {
-    const record = JSON.parse(
-      fs.readFileSync(path.join(binding.dataHome, MARKER), "utf8"),
-    ) as Binding;
-    return record.id === binding.id;
+    return JSON.parse(raw) as Binding | null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+function currentBinding(binding: Binding): boolean {
+  return readBinding(binding.dataHome)?.id === binding.id;
+}
+
+/** A session can write its home, so a link in the way is removed before anything goes through it. */
+function dataHomeWithin(home: string, harness: OpenCodeHarnessId): string {
+  const dataHome = openCodeAccountHome(home, harness);
+  clearNonDirectories(home, path.relative(home, path.join(dataHome, "opencode")));
+  return dataHome;
+}
+
+/** `ensureOpenCodeAccountHome` opens these by path, to carry an older database over. */
+function clearOpenCodeStateLinks(home: string, dataHome: string): void {
+  for (const name of ["opencode.db", "opencode.db-wal", "opencode.db-shm"]) {
+    clearNonFile(home, path.join(".local", "share", "opencode", name));
+  }
+  clearNonFile(home, path.relative(home, path.join(dataHome, OPENCODE_STATE_READY)));
 }
 
 function updateBinding(sourceRoot: string, binding: Binding): void {
@@ -66,6 +86,11 @@ export function provisionOpenCodeAccount(
       fs.readFileSync(path.join(sourceRoot, ".codex", "auth.json"), "utf8"),
     ),
   );
+  if (xdgHome === undefined) {
+    const within = dataHomeWithin(home, harness);
+    // OpenCode 2 never reads version 1's state.
+    if (harness === "opencode") clearOpenCodeStateLinks(home, within);
+  }
   const dataHome = xdgHome ?? ensureOpenCodeAccountHome(home, harness);
   fs.mkdirSync(dataHome, { recursive: true });
   const binding: Binding = {
@@ -144,15 +169,9 @@ function restoreOpenCodeAccountFor(
   sourceForAccount: (accountId: string) => string,
   harness: OpenCodeHarnessId,
 ): void {
-  const dataHome = openCodeAccountHome(home, harness);
-  let binding: Binding;
-  try {
-    binding = JSON.parse(
-      fs.readFileSync(path.join(dataHome, MARKER), "utf8"),
-    ) as Binding;
-  } catch {
-    return;
-  }
+  const dataHome = dataHomeWithin(home, harness);
+  const binding = readBinding(dataHome);
+  if (!binding) return;
   if (
     binding.dataHome !== dataHome ||
     typeof binding.accountId !== "string" ||
@@ -172,7 +191,7 @@ function restoreOpenCodeAccountFor(
 
 /** Invalidate provenance first so a delayed source event cannot restore auth. */
 export function revokeOpenCodeAccount(home: string, xdgHome?: string, harness: OpenCodeHarnessId = "opencode"): void {
-  const dataHome = xdgHome ?? openCodeAccountHome(home, harness);
+  const dataHome = xdgHome ?? dataHomeWithin(home, harness);
   fs.rmSync(path.join(dataHome, MARKER), { force: true });
   removeOpenCodeAccount(dataHome);
   for (const [root, source] of sources) {

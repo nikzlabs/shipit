@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { resolveShipitConfig } from "./shipit-config.js";
+import { readTreeFile } from "./session-tree.js";
 
 /**
  * Which package manager a checkout uses, decided from the checkout alone. It lives in `shared/`
@@ -16,7 +17,7 @@ export const PNPM_WORKSPACE_FILE = "pnpm-workspace.yaml";
 
 function readManifest(workspaceDir: string): unknown {
   try {
-    return JSON.parse(fs.readFileSync(path.join(workspaceDir, "package.json"), "utf-8"));
+    return JSON.parse(readTreeFile(workspaceDir, "package.json").toString("utf-8"));
   } catch {
     return null;
   }

@@ -300,7 +300,8 @@ describe("planning#495 — a blanked Claude credential holds nothing to protect"
   });
 
   it("declares a blanked spawn home safe to delete without quarantining an empty file", () => {
-    const spawnHome = path.join(root, "spawn-home");
+    const homeRel = path.join("sub-agent-homes", "spawn");
+    const spawnHome = path.join(perSessionCredentialsDir(root, sid), homeRel);
     for (const rel of AGENT_TOKEN_FILES.claude ?? []) {
       const file = path.join(spawnHome, rel);
       fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -309,7 +310,7 @@ describe("planning#495 — a blanked Claude credential holds nothing to protect"
       fs.mkdirSync(path.dirname(target), { recursive: true });
       fs.writeFileSync(target, LIVE);
     }
-    expect(syncSubAgentSpawnHomeTokenBack(root, sid, spawnHome, "claude")).toBe(true);
+    expect(syncSubAgentSpawnHomeTokenBack(root, sid, homeRel, "claude")).toBe(true);
     for (const rel of AGENT_TOKEN_FILES.claude ?? []) {
       expect(fs.readFileSync(path.join(root, rel), "utf-8")).toBe(LIVE);
     }
@@ -361,11 +362,12 @@ describe("a missing account source is not refilled from a replica", () => {
 
   it("does not publish a sub-agent's spawn home to such an account, and lets the home go", () => {
     const source = emptiedAccountSource();
-    const spawnHome = path.join(root, "spawn-home");
+    const homeRel = path.join("sub-agent-homes", "spawn");
+    const spawnHome = path.join(perSessionCredentialsDir(root, sid), homeRel);
     writeReplica(spawnHome);
     vi.spyOn(console, "warn").mockImplementation(() => {});
 
-    expect(syncSubAgentSpawnHomeTokenBack(root, sid, spawnHome, "claude", accountId)).toBe(true);
+    expect(syncSubAgentSpawnHomeTokenBack(root, sid, homeRel, "claude", accountId)).toBe(true);
 
     expect(fs.existsSync(source)).toBe(false);
   });

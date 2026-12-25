@@ -14,9 +14,11 @@ fi
 
 ALLOW_PUBLIC_UNAUTHENTICATED="${SHIPIT_ALLOW_PUBLIC_UNAUTHENTICATED:-}"
 ZERO_TRUST_REQUIRED=false
+# Set while the tunnel still serves an earlier domain, which its own Access application covers.
+OLD_DOMAIN_PROTECTED=false
 
 stop_public_tunnel_after_failed_zero_trust() {
-  if [ "$ZERO_TRUST_REQUIRED" != "true" ] || [ "$ZERO_TRUST_DONE" = "true" ]; then
+  if [ "$ZERO_TRUST_REQUIRED" != "true" ] || [ "$ZERO_TRUST_DONE" = "true" ] || [ "$OLD_DOMAIN_PROTECTED" = "true" ]; then
     return
   fi
 
@@ -69,6 +71,7 @@ ask_or_env() {
   fi
 }
 
+SAVED_DOMAIN="$DOMAIN"
 if [ -n "${SHIPIT_CF_DOMAIN:-}" ]; then
   DOMAIN="$SHIPIT_CF_DOMAIN"
   echo "  Domain: $DOMAIN (from the environment)"
@@ -87,6 +90,12 @@ else
     echo "Error: domain is required" >&2
     exit 1
   fi
+fi
+
+# The Access application covers only the domain it was made for.
+if [ "$DOMAIN" != "$SAVED_DOMAIN" ] && [ "$ZERO_TRUST_DONE" = "true" ]; then
+  OLD_DOMAIN_PROTECTED=true
+  ZERO_TRUST_DONE=""
 fi
 
 CF_API_TOKEN=""
@@ -148,13 +157,16 @@ else
   fi
 fi
 
-mkdir -p "$(dirname "$CONFIG_FILE")"
-cat > "$CONFIG_FILE" <<EOC
+# Until the new domain has its Access application, the old one stays the saved one.
+if [ "$ZERO_TRUST_REQUIRED" != "true" ] || [ "$OLD_DOMAIN_PROTECTED" != "true" ]; then
+  mkdir -p "$(dirname "$CONFIG_FILE")"
+  cat > "$CONFIG_FILE" <<EOC
 DOMAIN="$DOMAIN"
 REPO_URL="$REPO_URL"
 ZERO_TRUST_DONE="${ZERO_TRUST_DONE:-}"
 EOC
-chmod 600 "$CONFIG_FILE"
+  chmod 600 "$CONFIG_FILE"
+fi
 
 # Cloudflare's apt repository, not a one-off .deb: the .deb never updates itself,
 # and a security fix must reach existing hosts through a rerun or apt upgrade.

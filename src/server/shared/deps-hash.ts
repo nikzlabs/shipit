@@ -1,8 +1,7 @@
 import crypto from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
 
 import { isPnpmRepo, PNPM_WORKSPACE_FILE } from "./pnpm-repo.js";
+import { readTreeFile } from "./session-tree.js";
 
 /** Unknown commands return null: a reinstall is safer than reusing stale output. */
 export function depInputsForCommand(command: string): string[] | null {
@@ -126,7 +125,7 @@ export function computeDepsHash(workspaceDir: string, inputs: string[]): string 
   for (const rel of [...inputs].sort()) {
     let bytes: Buffer;
     try {
-      bytes = fs.readFileSync(path.join(workspaceDir, rel));
+      bytes = readTreeFile(workspaceDir, rel);
     } catch {
       continue;
     }
@@ -160,7 +159,7 @@ const INSTALL_LIFECYCLE_SCRIPTS = [
 export function hasInstallLifecycleScript(checkoutDir: string): boolean {
   let pkg: unknown;
   try {
-    pkg = JSON.parse(fs.readFileSync(path.join(checkoutDir, "package.json"), "utf-8"));
+    pkg = JSON.parse(readTreeFile(checkoutDir, "package.json").toString("utf-8"));
   } catch {
     return false;
   }

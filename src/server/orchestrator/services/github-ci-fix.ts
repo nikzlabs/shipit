@@ -1,4 +1,3 @@
-import fs from "node:fs";
 import {
   sessionStateDirForWorkspace,
   sessionSharedStateDir,
@@ -19,6 +18,7 @@ import { prepareSessionAgentEnvironment } from "../session-agent-env.js";
 import { ServiceError } from "./types.js";
 import { chownToSessionWorker, chownTreeToSessionWorker } from "../session-worker-uid.js";
 import { prepareDispatch, type PreparedDispatch } from "../prepared-dispatch.js";
+import { withTreeDir, writeTreeFile } from "../../shared/session-tree.js";
 
 export async function fetchCIFailureLogs(
   githubAuth: GitHubAuthManager,
@@ -28,12 +28,10 @@ export async function fetchCIFailureLogs(
   sessionDir?: string,
 ): Promise<CIFailureLog[]> {
   // Keep logs outside the repository, on the worker's state mount.
-  const logDir = sessionDir
-    ? path.join(sessionSharedStateDir(sessionStateDirForWorkspace(sessionDir)), CI_LOGS_SUBDIR)
-    : null;
-  if (logDir) {
-    fs.mkdirSync(logDir, { recursive: true });
-    chownTreeToSessionWorker(logDir);
+  const sharedState = sessionDir ? sessionSharedStateDir(sessionStateDirForWorkspace(sessionDir)) : null;
+  if (sharedState) {
+    withTreeDir(sharedState, CI_LOGS_SUBDIR, () => true, { create: true, replace: true });
+    chownTreeToSessionWorker(path.join(sharedState, CI_LOGS_SUBDIR));
   }
 
   const logs: CIFailureLog[] = [];
@@ -50,13 +48,12 @@ export async function fetchCIFailureLogs(
 
     const cleanLog = stripCILogBloat(fullLog);
     let logFilePath: string | undefined;
-    if (logDir && cleanLog) {
+    if (sharedState && cleanLog) {
       // Re-fetching the same run must reuse its path, so it does not look like a new failure.
       const safeName = check.name.replace(/[^a-zA-Z0-9_-]/g, "_");
       const fileName = `${safeName}-${check.databaseId}.log`;
-      const absPath = path.join(logDir, fileName);
-      fs.writeFileSync(absPath, cleanLog, "utf-8");
-      chownToSessionWorker(absPath);
+      writeTreeFile(sharedState, path.join(CI_LOGS_SUBDIR, fileName), cleanLog, 0o644);
+      chownToSessionWorker(path.join(sharedState, CI_LOGS_SUBDIR, fileName));
       logFilePath = `${CONTAINER_SESSION_STATE_DIR}/${CI_LOGS_SUBDIR}/${fileName}`;
     }
     const errorLines = extractErrorLines(cleanLog);

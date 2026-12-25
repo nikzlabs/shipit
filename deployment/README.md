@@ -412,6 +412,8 @@ The Cloudflare setup script requires Zero Trust by default before it routes `shi
 
 The script will ask for these values and create a self-hosted Access application covering `shipit.example.com` and `*.shipit.example.com`, with an allow policy for your email or email domain.
 
+To change the domain, run the script again and enter the new one. The Access application covers only the domain it was made for, so the script asks for the API token again and sets up Zero Trust for the new domain before it routes it. If that fails, the old domain keeps working.
+
 If Zero Trust setup fails or you leave the API token blank, the script exits before configuring public Cloudflare Tunnel ingress. For deliberate testing or when another access layer already protects the hostname, you can opt out explicitly:
 
 ```bash

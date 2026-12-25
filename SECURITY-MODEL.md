@@ -397,6 +397,13 @@ Sessions are independent all the way down:
   chat history, and per-session in-memory runner state (message queue, terminal buffer,
   event stream). There is no shared mutable session state that one session can use to
   observe another.
+- **ShipIt's own work in a session's tree stays in that tree.** A session can write its credential
+  subtree, its checkout and its shared state, so it decides what every name in them is. The
+  orchestrator can reach every session, so what it does there on a session's behalf must not read,
+  write or delete outside that session, and must not stop the orchestrator. Between sessions this
+  boundary must hold against a hostile agent; inside its own tree an agent is not limited.
+  `src/server/shared/session-tree.ts` holds the operations that keep to it; new orchestrator code
+  that touches such a tree uses them.
 - **One relay for live video serves several sessions (docs/352).** While a project marks a WebRTC
   media server, ShipIt runs a TURN relay in a container of its own, on every network of a session
   with such a server. A session's password opens only UDP to its own marked servers. Three layers hold

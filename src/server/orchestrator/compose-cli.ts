@@ -225,10 +225,15 @@ export class ComposeCli {
   }
 
   /** Whether the service has a container, in any state. */
-  async hasContainer(service: string): Promise<boolean> {
+  hasContainer(service: string): Promise<boolean> {
+    return this.projectHolds(`label=${COMPOSE_SERVICE_LABEL}=${service}`);
+  }
+
+  /** Whether a container that `filter` selects is this project's, and no namespace holder. */
+  private async projectHolds(filter: string): Promise<boolean> {
     const out = await this.query(
       [
-        "ps", "-a", ...this.projectFilter(), "--filter", `label=${COMPOSE_SERVICE_LABEL}=${service}`,
+        "ps", "-a", ...this.projectFilter(), "--filter", filter,
         "--format", `{{.ID}}\t{{.Label "${COMPOSE_NETNS_HOLDER_LABEL}"}}`,
       ],
       this.workspaceDir,
@@ -417,10 +422,18 @@ export class ComposeCli {
   private async clearUpBlocker(err: Error): Promise<UpRecovery> {
     const conflictId = extractConflictContainerId(err.message);
     if (conflictId) {
-      console.warn(
-        `[compose:${this.sessionId}] Container-name conflict; removing ${conflictId.slice(0, 12)} and retrying`,
-      );
       try {
+        // A project's `container_name` can be the name of any container on the host.
+        if (!await this.projectHolds(`id=${conflictId}`)) {
+          console.warn(
+            `[compose:${this.sessionId}] Container-name conflict with ${conflictId.slice(0, 12)}, `
+            + "which is not a service of this session; leaving it in place",
+          );
+          return "none";
+        }
+        console.warn(
+          `[compose:${this.sessionId}] Container-name conflict; removing ${conflictId.slice(0, 12)} and retrying`,
+        );
         await this.query(["rm", "-f", conflictId], this.workspaceDir);
       } catch {
         return "none";

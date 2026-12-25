@@ -10,6 +10,7 @@ import {
   renderSshConfig,
 } from "./ssh-provision.js";
 import { generateSshHostKey } from "./ssh-hosts.js";
+import { FIFO_WAIT_MS, msWithFifoAt } from "../shared/fifo-test-helpers.js";
 import { fakeEd25519ServerKey } from "./ssh-test-helpers.js";
 import type { SshHostPublic } from "../shared/types.js";
 
@@ -197,6 +198,16 @@ describe("provisionSessionSshFromGrant", () => {
 
     expect(fs.readFileSync(decoy, "utf8")).toBe("untouched");
     expect(fs.readFileSync(path.join(sshDir, "config"), "utf8")).toContain("Host staging");
+  });
+
+  it.each(["config", "known_hosts"])("replaces %s when it is not a regular file, without waiting on it", (name) => {
+    provision([], []);
+    fs.rmSync(path.join(sshDir, name));
+
+    const ms = msWithFifoAt(path.join(sshDir, name), () => { provision([], []); });
+
+    expect(ms).toBeLessThan(FIFO_WAIT_MS);
+    expect(fs.lstatSync(path.join(sshDir, name)).isFile()).toBe(true);
   });
 
   /**

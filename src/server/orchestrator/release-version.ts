@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { ReleaseBumpType } from "../shared/types/release-types.js";
+import { readTreeFile } from "../shared/session-tree.js";
 
 export interface SemVer {
   major: number;
@@ -75,9 +76,13 @@ export function parsePackageJsonVersion(raw: string): string | null {
   }
 }
 
-export function readPackageJsonVersion(dir: string): string | null {
+function readSource(root: string, file: string): string {
+  return readTreeFile(root, path.relative(root, file)).toString("utf8");
+}
+
+export function readPackageJsonVersion(dir: string, root = dir): string | null {
   try {
-    return parsePackageJsonVersion(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
+    return parsePackageJsonVersion(readSource(root, path.join(dir, "package.json")));
   } catch {
     return null;
   }
@@ -90,9 +95,9 @@ export function parseCargoTomlVersion(raw: string): string | null {
   return m ? (m[1]?.trim() ?? null) : null;
 }
 
-export function readCargoTomlVersion(dir: string): string | null {
+export function readCargoTomlVersion(dir: string, root = dir): string | null {
   try {
-    return parseCargoTomlVersion(fs.readFileSync(path.join(dir, "Cargo.toml"), "utf8"));
+    return parseCargoTomlVersion(readSource(root, path.join(dir, "Cargo.toml")));
   } catch {
     return null;
   }
@@ -108,9 +113,9 @@ export function parsePyprojectVersion(raw: string): string | null {
   return null;
 }
 
-export function readPyprojectVersion(dir: string): string | null {
+export function readPyprojectVersion(dir: string, root = dir): string | null {
   try {
-    return parsePyprojectVersion(fs.readFileSync(path.join(dir, "pyproject.toml"), "utf8"));
+    return parsePyprojectVersion(readSource(root, path.join(dir, "pyproject.toml")));
   } catch {
     return null;
   }
@@ -121,9 +126,9 @@ export function parseVersionFile(raw: string): string | null {
   return line || null;
 }
 
-export function readVersionFile(dir: string): string | null {
+export function readVersionFile(dir: string, root = dir): string | null {
   try {
-    return parseVersionFile(fs.readFileSync(path.join(dir, "VERSION"), "utf8"));
+    return parseVersionFile(readSource(root, path.join(dir, "VERSION")));
   } catch {
     return null;
   }
@@ -201,11 +206,11 @@ function rewriteTomlVersion(raw: string, sectionRes: RegExp[], newVersion: strin
   return null;
 }
 
-function bumpNodeLockfile(pkgPath: string, newVersion: string): void {
+function bumpNodeLockfile(root: string, pkgPath: string, newVersion: string): void {
   const lockPath = path.join(path.dirname(pkgPath), "package-lock.json");
   let raw: string;
   try {
-    raw = fs.readFileSync(lockPath, "utf8");
+    raw = readSource(root, lockPath);
   } catch {
     return;
   }
@@ -222,14 +227,19 @@ function bumpNodeLockfile(pkgPath: string, newVersion: string): void {
   }
 }
 
-export function writeVersionToSource(detected: DetectedVersionSource, newVersion: string): void {
+/** `root` is the checkout, which a file or its link must not leave. */
+export function writeVersionToSource(
+  detected: DetectedVersionSource,
+  newVersion: string,
+  root = path.dirname(detected.path ?? ""),
+): void {
   if (detected.source === "tag") {
     throw new Error("Cannot write a version to a tag-only source — release-branch needs a version file.");
   }
   if (!detected.path) {
     throw new Error(`Version source ${detected.source} has no file path to write to.`);
   }
-  const raw = fs.readFileSync(detected.path, "utf8");
+  const raw = readSource(root, detected.path);
 
   let next: string | null;
   switch (detected.source) {
@@ -260,6 +270,6 @@ export function writeVersionToSource(detected: DetectedVersionSource, newVersion
   fs.writeFileSync(detected.path, next, "utf8");
 
   if (detected.source === "package.json") {
-    bumpNodeLockfile(detected.path, newVersion);
+    bumpNodeLockfile(root, detected.path, newVersion);
   }
 }

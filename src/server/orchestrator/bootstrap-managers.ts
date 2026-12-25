@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { withTreeDir } from "../shared/session-tree.js";
 import { perSessionCredentialsDir } from "./session-credentials-scaffold.js";
 import { restoreOpenCodeAccount } from "./openai-account-delivery.js";
 import { accountCredentialHarness, accountOwnerHarness } from "./provider-account-manager.js";
@@ -1073,10 +1074,10 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
       const home = perSessionCredentialsDir(credentialsDir, session.id);
       const sourceForAccount = (id: string) => providerAccountManager.resolveCredentialRoot("codex", id);
       restoreOpenCodeAccount(home, sourceForAccount);
-      const spawns = path.join(home, "sub-agent-homes");
-      if (fs.existsSync(spawns)) {
-        for (const entry of fs.readdirSync(spawns, { withFileTypes: true })) {
-          if (entry.isDirectory()) restoreOpenCodeAccount(path.join(spawns, entry.name), sourceForAccount);
+      const spawns = withTreeDir(home, "sub-agent-homes", (dir) => fs.readdirSync(dir, { withFileTypes: true })) ?? [];
+      for (const entry of spawns) {
+        if (entry.isDirectory()) {
+          restoreOpenCodeAccount(path.join(home, "sub-agent-homes", entry.name), sourceForAccount);
         }
       }
     }

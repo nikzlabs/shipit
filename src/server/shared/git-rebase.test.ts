@@ -144,6 +144,24 @@ describe("GitManager: rebase operations", () => {
     }
   });
 
+  it("gives no content for a conflicted link that leaves the checkout", async () => {
+    const { git, workDir, bareDir } = await setupRepoWithRemote(tmpDir);
+    fs.writeFileSync(path.join(tmpDir, "one"), "outside one");
+    fs.writeFileSync(path.join(tmpDir, "two"), "outside two");
+    execSync("git checkout -b feature-branch", { cwd: workDir, stdio: "pipe" });
+    fs.symlinkSync("../one", path.join(workDir, "link"));
+    execSync("git add -A && git commit -m 'Feature link'", { cwd: workDir, stdio: "pipe" });
+
+    const tempClone = path.join(tmpDir, "temp-clone-link");
+    execSync(`git clone ${bareDir} ${tempClone}`, { stdio: "pipe" });
+    fs.symlinkSync("../two", path.join(tempClone, "link"));
+    execSync("git add -A && git commit -m 'Upstream link' && git push", { cwd: tempClone, stdio: "pipe" });
+    execSync("git fetch origin", { cwd: workDir, stdio: "pipe" });
+
+    const result = await git.rebase("origin/main");
+    expect(result).toMatchObject({ status: "conflicts", conflicts: [{ path: "link", content: "" }] });
+  });
+
   it("rebase continue after resolution completes cleanly", async () => {
     const { git, workDir, bareDir } = await setupRepoWithRemote(tmpDir);
 

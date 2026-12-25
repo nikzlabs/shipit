@@ -1,5 +1,3 @@
-import fs from "node:fs";
-import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import type { ReleaseMechanism } from "./types/release-types.js";
 import { normalizeLinearTeamKey, parseOwnerRepo } from "./tracker-id.js";
@@ -8,6 +6,7 @@ import { declaredTrackerKey } from "./declared-tracker.js";
 import type { PluginExport, PluginReposConfig } from "./plugin-repos.js";
 import { EMPTY_PLUGIN_REPOS, parsePluginExports, parsePluginRepos } from "./plugin-repos.js";
 import { mcpServerNameError, parseServiceMcpPath } from "./service-mcp.js";
+import { readTreeFile } from "./session-tree.js";
 
 export interface AgentConfig {
   install: string[];
@@ -691,13 +690,11 @@ export function parseShipitConfigText(content: string): ShipitConfig {
 }
 
 export function resolveShipitConfig(dir: string): ShipitConfig {
-  const yamlPath = path.join(dir, "shipit.yaml");
-
   let config: ShipitConfig;
 
   let content: string | undefined;
   try {
-    content = fs.readFileSync(yamlPath, "utf-8");
+    content = readTreeFile(dir, "shipit.yaml").toString("utf-8");
   } catch {
     config = {
       agent: { ...AGENT_DEFAULTS, install: [] },

@@ -1051,13 +1051,17 @@ describe("session-credentials", () => {
     fs.mkdirSync(orphan, { recursive: true });
     fs.writeFileSync(path.join(orphan, "orphaned.jsonl"), resumableJsonl("orphaned"));
 
-    const reads = vi.spyOn(fs, "readFileSync");
+    // ShipIt reads session files through a descriptor, so the name is known only while it is open.
+    const readFiles: string[] = [];
+    const readFileSync = fs.readFileSync.bind(fs) as (...args: unknown[]) => unknown;
+    const reads = vi.spyOn(fs, "readFileSync").mockImplementation(((file: unknown, ...rest: unknown[]) => {
+      readFiles.push(fs.realpathSync(typeof file === "number" ? `/proc/self/fd/${file}` : String(file)));
+      return readFileSync(file, ...rest);
+    }) as typeof fs.readFileSync);
     try {
       syncProviderAccountTokenIn(root, sid, "claude", "claude-default");
-      const conversationReads = reads.mock.calls
-        .map(([file]) => String(file))
-        .filter((file) => file.endsWith(".jsonl"));
-      expect(conversationReads).toEqual([]);
+      expect(readFiles.some((file) => file.endsWith(".credentials.json"))).toBe(true);
+      expect(readFiles.filter((file) => file.endsWith(".jsonl"))).toEqual([]);
     } finally {
       reads.mockRestore();
     }

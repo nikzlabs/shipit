@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { Dirent } from "node:fs";
+import { constants, type Dirent } from "node:fs";
 import { markerClaimsOwnership, PLUGIN_SKILL_MARKER } from "./plugin-skill-marker.js";
 import type { SkillInfo } from "./types.js";
 
@@ -15,7 +15,8 @@ export function frontmatterField(fm: string, key: string): string | undefined {
 
 async function sniff(fullPath: string): Promise<string | undefined> {
   try {
-    const handle = await fs.open(fullPath, "r");
+    // The session writes this file, and opening a FIFO without O_NONBLOCK never returns.
+    const handle = await fs.open(fullPath, constants.O_RDONLY | constants.O_NONBLOCK);
     try {
       const buf = Buffer.alloc(1024);
       const { bytesRead } = await handle.read(buf, 0, 1024, 0);

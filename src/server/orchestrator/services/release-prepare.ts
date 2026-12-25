@@ -1,5 +1,5 @@
 import path from "node:path";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import type { GitManager } from "../../shared/git.js";
 import { restoreLfsAfterTreeRewrite } from "../git-lfs.js";
 import type { GitHubAuthManager } from "../github-auth.js";
@@ -36,6 +36,7 @@ import {
   type DetectedVersionSource,
   type VersionSourceType,
 } from "../release-version.js";
+import { writeTreeFile } from "../../shared/session-tree.js";
 
 const BUMP_TRAILER = "Shipit-Release-Version";
 
@@ -84,10 +85,10 @@ function resolveSource(dir: string, versionSourcePath?: string): DetectedVersion
     let source: VersionSourceType;
     let version: string | null;
     switch (base) {
-      case "package.json": source = "package.json"; version = readPackageJsonVersion(fileDir); break;
-      case "Cargo.toml": source = "Cargo.toml"; version = readCargoTomlVersion(fileDir); break;
-      case "pyproject.toml": source = "pyproject.toml"; version = readPyprojectVersion(fileDir); break;
-      case "VERSION": source = "VERSION"; version = readVersionFile(fileDir); break;
+      case "package.json": source = "package.json"; version = readPackageJsonVersion(fileDir, dir); break;
+      case "Cargo.toml": source = "Cargo.toml"; version = readCargoTomlVersion(fileDir, dir); break;
+      case "pyproject.toml": source = "pyproject.toml"; version = readPyprojectVersion(fileDir, dir); break;
+      case "VERSION": source = "VERSION"; version = readVersionFile(fileDir, dir); break;
       default:
         throw new ServiceError(
           400,
@@ -512,10 +513,10 @@ async function prepareFinalRelease(
     }
   }
 
-  writeVersionToSource(detected, version);
+  writeVersionToSource(detected, version, args.dir);
   const relPath = path.relative(args.dir, detected.path!);
   const lockRel = detected.source === "package.json" ? path.join(path.dirname(relPath), "package-lock.json") : null;
-  const notesRel = notesBody?.trim() ? await writeNotesFile(args.dir, tag, notesBody) : null;
+  const notesRel = notesBody?.trim() ? writeNotesFile(args.dir, tag, notesBody) : null;
 
   const message = `Release ${tag}\n\n${BUMP_TRAILER}: ${version}`;
   const commitHash = await git.commitPaths(
@@ -673,10 +674,9 @@ async function resolvePayloadRef(
   return `origin/${await git.getDefaultBranch()}`;
 }
 
-async function writeNotesFile(dir: string, tag: string, body: string): Promise<string> {
+function writeNotesFile(dir: string, tag: string, body: string): string {
   const rel = notesRelPath(tag);
-  await mkdir(path.join(dir, NOTES_DIR), { recursive: true });
-  await writeFile(path.join(dir, rel), `${body.trimEnd()}\n`, "utf-8");
+  writeTreeFile(dir, rel, `${body.trimEnd()}\n`, 0o644);
   return rel;
 }
 

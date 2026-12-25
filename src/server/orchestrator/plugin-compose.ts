@@ -42,6 +42,7 @@ import {
   type ComposeService,
 } from "./compose-generator.js";
 import { chownToSessionWorker } from "./session-worker-uid.js";
+import { readTreeFile } from "../shared/session-tree.js";
 
 export interface PluginFragmentService {
   name: string;
@@ -132,7 +133,7 @@ export function collectPluginFragments(
 
     let parsed: ParsedFragmentService[];
     try {
-      parsed = parsePluginFragment(path.join(snapshot.root, exported.compose), opts.containEgress);
+      parsed = parsePluginFragment(path.join(snapshot.root, exported.compose), opts.containEgress, snapshot.root);
     } catch (err) {
       addIssue(repoName, `\`${use.alias}\`: ${message(err)}`);
       continue;
@@ -380,10 +381,11 @@ interface ParsedFragmentService {
 export function parsePluginFragment(
   fragmentPath: string,
   containEgress: boolean,
+  root = path.dirname(fragmentPath),
 ): ParsedFragmentService[] {
   let content: string;
   try {
-    content = fs.readFileSync(fragmentPath, "utf-8");
+    content = readTreeFile(root, path.relative(root, fragmentPath)).toString("utf-8");
   } catch {
     throw new PluginFragmentError(
       `its compose fragment could not be read (\`${path.basename(fragmentPath)}\`).`,

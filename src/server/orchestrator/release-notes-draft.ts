@@ -5,8 +5,7 @@
  * them (req 6), the plan route warns the agent that the draft is missing, and
  * the propose card is withheld until it exists (req 10).
  */
-import path from "node:path";
-import { readFile } from "node:fs/promises";
+import { readFileWithinRoot } from "./session-file-open.js";
 import { yamlPublishesAuthoredNotes } from "./release-autopublish-check.js";
 
 /** Gitignored: a tracked draft would trip the clean-tree check the user's edit lands in front of, and would not survive the checkout onto the release branch. */
@@ -17,7 +16,7 @@ const WORKFLOW_PATH = ".github/workflows/release.yml";
 /** Read before any branch work: a checkout must never be what decides whether the user's text survives. Blank is absent, matching CI's `grep -q '[^[:space:]]'`. */
 export async function readDraftNotes(dir: string): Promise<string | null> {
   try {
-    const body = await readFile(path.join(dir, NOTES_DRAFT_FILE), "utf-8");
+    const body = (await readFileWithinRoot(dir, NOTES_DRAFT_FILE)).toString("utf-8");
     return body.trim() ? body : null;
   } catch {
     return null;
@@ -34,7 +33,7 @@ export async function readDraftNotes(dir: string): Promise<string | null> {
  */
 export async function repoPublishesAuthoredNotes(dir: string): Promise<boolean> {
   try {
-    return yamlPublishesAuthoredNotes(await readFile(path.join(dir, WORKFLOW_PATH), "utf-8"));
+    return yamlPublishesAuthoredNotes((await readFileWithinRoot(dir, WORKFLOW_PATH)).toString("utf-8"));
   } catch {
     return false;
   }

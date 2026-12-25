@@ -6,7 +6,7 @@ import { opencode2Roots, type OpenCodeHarnessId } from "./opencode-harness.js";
 
 export const OPENCODE_MANAGED_DIR = ".local/share/opencode/shipit-data";
 export const OPENCODE_ACCOUNT_MARKER = ".shipit-openai-account.json";
-const MIGRATED = ".shipit-state-ready";
+export const OPENCODE_STATE_READY = ".shipit-state-ready";
 
 export interface OpenCodeAccountToken {
   type: "oauth";
@@ -90,7 +90,7 @@ export function ensureManagedOpenCodeData(
 ): string {
   const dataHome = managedOpenCodeDataHome(home);
   const dest = path.join(dataHome, "opencode");
-  const marker = path.join(dataHome, MIGRATED);
+  const marker = path.join(dataHome, OPENCODE_STATE_READY);
   if (fs.existsSync(marker)) return dataHome;
   fs.mkdirSync(dest, { recursive: true });
   const old = path.join(sourceHome, ".local", "share", "opencode");

@@ -50,13 +50,16 @@ function sinceOf(args: string[]): string | null {
 describe("ServiceManager log-follower replay window (#2426)", () => {
   let tmpDir: string | undefined;
   let storeRoot: string | undefined;
+  let logStore: InstanceType<typeof LogStore> | undefined;
 
-  afterEach(() => {
+  afterEach(async () => {
+    // Log writes are queued; one that lands during the delete makes it fail.
+    await logStore?.drain();
     spawnCalls.length = 0;
     procs.length = 0;
     if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
     if (storeRoot) fs.rmSync(storeRoot, { recursive: true, force: true });
-    tmpDir = storeRoot = undefined;
+    tmpDir = storeRoot = logStore = undefined;
     vi.restoreAllMocks();
   });
 
@@ -67,7 +70,7 @@ describe("ServiceManager log-follower replay window (#2426)", () => {
     fs.mkdirSync(workspaceDir, { recursive: true });
     fs.writeFileSync(path.join(workspaceDir, "docker-compose.yml"), MANUAL_COMPOSE);
 
-    const logStore = new LogStore(storeRoot);
+    const store = logStore = new LogStore(storeRoot);
     const mgr = testServiceManager({
       sessionId: "test-session",
       workspaceDir,
@@ -81,9 +84,9 @@ describe("ServiceManager log-follower replay window (#2426)", () => {
         return "";
       },
       pollIntervalMs: 0,
-      logStore,
+      logStore: store,
     });
-    return { mgr, logStore };
+    return { mgr, logStore: store };
   }
 
   async function seedChannel(logStore: InstanceType<typeof LogStore>): Promise<void> {
@@ -239,7 +242,7 @@ describe("ServiceManager log-follower replay window (#2426)", () => {
       fs.mkdirSync(workspaceDir, { recursive: true });
       fs.writeFileSync(path.join(workspaceDir, "docker-compose.yml"), compose.replace("image: node:20", "build: ."));
       onBuild = onUp = onPoll = () => Promise.resolve();
-      const logStore = new LogStore(storeRoot);
+      logStore = new LogStore(storeRoot);
       await seedChannel(logStore);
       return testServiceManager({
         sessionId: "test-session",

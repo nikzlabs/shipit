@@ -276,6 +276,25 @@ describe("writeVersionToSource", () => {
     expect(detectVersionSource(dir)?.version).toBe("1.3.0");
   });
 
+  it("follows a version file's link inside the checkout, and none that leaves it", () => {
+    const nested = path.join(dir, "checkout", "packages", "app");
+    fs.mkdirSync(nested, { recursive: true });
+    const checkout = path.join(dir, "checkout");
+    fs.writeFileSync(path.join(checkout, "VERSION"), "1.2.3\n");
+    fs.symlinkSync("../../VERSION", path.join(nested, "VERSION"));
+    expect(readVersionFile(nested, checkout)).toBe("1.2.3");
+    const detected = { source: "VERSION" as const, path: path.join(nested, "VERSION"), version: "1.2.3" };
+    writeVersionToSource(detected, "1.3.0", checkout);
+    expect(fs.readFileSync(path.join(checkout, "VERSION"), "utf8")).toBe("1.3.0\n");
+
+    fs.rmSync(path.join(checkout, "VERSION"));
+    fs.writeFileSync(path.join(dir, "VERSION"), "9.9.9\n");
+    fs.symlinkSync("../VERSION", path.join(checkout, "VERSION"));
+    expect(readVersionFile(nested, checkout)).toBeNull();
+    expect(() => { writeVersionToSource(detected, "1.3.0", checkout); }).toThrow();
+    expect(fs.readFileSync(path.join(dir, "VERSION"), "utf8")).toBe("9.9.9\n");
+  });
+
   it("does not touch a nested dependency version in package.json", () => {
     const file = path.join(dir, "package.json");
     fs.writeFileSync(file, JSON.stringify({ version: "1.0.0", dependencies: { foo: "9.9.9" } }, null, 2));

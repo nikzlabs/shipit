@@ -1,4 +1,3 @@
-import fs from "node:fs/promises";
 import path from "node:path";
 import type { FileReviewStore } from "../review-store.js";
 import type {
@@ -7,6 +6,7 @@ import type {
   ReviewComment,
   SelectionReviewComment,
 } from "../../shared/types.js";
+import { readFileWithinRoot } from "../session-file-open.js";
 import { ServiceError } from "./types.js";
 
 interface ReanchoredSplit {
@@ -74,7 +74,7 @@ async function readFileSafe(workspaceDir: string, filePath: string): Promise<str
     throw new ServiceError(400, "Invalid file path");
   }
   try {
-    return await fs.readFile(fullPath, "utf-8");
+    return (await readFileWithinRoot(workspaceDir, filePath)).toString("utf-8");
   } catch {
     return null;
   }
