@@ -1,5 +1,5 @@
 // Keep push work session-keyed so runner disposal cannot cancel it.
-import type { GitManager } from "../../shared/git.js";
+import { SecretPushRefusedError, type GitManager } from "../../shared/git.js";
 import { LfsUploadError } from "../../shared/git-lfs-push.js";
 import type { LogSource } from "../../shared/types.js";
 import type { PersistedMessage } from "../chat-history.js";
@@ -299,6 +299,11 @@ export function createAutoPushScheduler(deps: AutoPushDeps): AutoPushScheduler {
         console.error(`[auto-push] ${sessionId}: could not bump the PR poller's cadence:`, notifyErr);
       }
     } catch (err) {
+      // Before the text checks: a file name in it can match one of them.
+      if (err instanceof SecretPushRefusedError) {
+        report(sessionId, err.message);
+        return;
+      }
       const failure = classifyPushFailure(err);
       console.error(
         `[auto-push] ${sessionId}: push failed [${failure}]: ${getErrorMessage(err)}`,

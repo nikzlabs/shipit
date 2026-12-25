@@ -32,6 +32,14 @@ describe("formatSecretScanNotice", () => {
     expect(msg).toContain("`a.env`");
   });
 
+  it("says that a committed secret needs its commit rewritten, not a later fix", () => {
+    const msg = formatSecretScanNotice([finding()], { committed: true });
+    expect(msg).toContain("Blocked push");
+    expect(msg).toContain("src/config.ts:11");
+    expect(msg).toContain("must be rewritten");
+    expect(msg).not.toContain("still in your working tree");
+  });
+
   it("throws on an empty finding list (caller must guard)", () => {
     expect(() => formatSecretScanNotice([])).toThrow();
   });

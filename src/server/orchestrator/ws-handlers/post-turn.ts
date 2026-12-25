@@ -9,7 +9,7 @@ import {
   formatMergedPushAgentNotice,
   formatMergedPushNotice,
 } from "../services/merged-push-guard.js";
-import { scanDiffForSecrets } from "../../shared/secret-scan.js";
+import type { SecretFinding } from "../../shared/secret-scan.js";
 import { emitNoticePostTurn } from "../chat-card-persistence.js";
 import {
   formatUnreadableWorkspaceNotice,
@@ -174,6 +174,19 @@ export async function postTurnCommit(
     ctx.sseBroadcast?.("session_list", { sessions: ctx.sessionManager.list() });
   }
 
+  /** `null` when it could not be read; the push then decides, and refuses what it cannot scan. */
+  async function scanUnpublished(
+    git: ReturnType<AppCtx["createGitManager"]>,
+  ): Promise<SecretFinding[] | null> {
+    try {
+      const branch = await git.currentBranchOrNull();
+      return branch ? await git.scanUnpublishedCommits(branch) : null;
+    } catch (err) {
+      console.warn(`[git] could not scan the unpushed commits of ${opts.sessionId ?? "(no session)"}:`, err);
+      return null;
+    }
+  }
+
   async function commitInLock(): Promise<string | null> {
     const git = ctx.createGitManager(opts.sessionDir);
     // Read before the clear below: a turn that tidied the working tree retires
@@ -203,7 +216,15 @@ export async function postTurnCommit(
         "warn",
       );
     }
-    if (secretFindings.length > 0 && opts.sessionId) {
+    const currentHeadHash = commitHash || await git.getHeadHash();
+    const headMoved = Boolean(commitHash)
+      || Boolean(opts.turnStartHeadHash && currentHeadHash && currentHeadHash !== opts.turnStartHeadHash);
+    // The auto-commit scan never sees a commit that the agent made, and one that was refused stays
+    // in the branch until it is rewritten, whatever later turns commit on top of it.
+    const unpublishedFindings = headMoved || secretBlockedAtEntry ? await scanUnpublished(git) : [];
+    const pushHeld = unpublishedFindings !== null && unpublishedFindings.length > 0;
+    const blockedBy = secretFindings.length > 0 ? secretFindings : unpublishedFindings ?? [];
+    if (blockedBy.length > 0 && opts.sessionId) {
       recordSecretBlock(
         {
           sessionId: opts.sessionId,
@@ -212,13 +233,15 @@ export async function postTurnCommit(
           emit: opts.emit,
           runner: opts.runner,
         },
-        secretFindings,
+        blockedBy,
+        { committed: secretFindings.length === 0 },
       );
     }
     // These early returns skip scanning; they cannot clear an existing secret block.
     if (
       opts.sessionId
       && secretFindings.length === 0
+      && unpublishedFindings?.length === 0
       && conflictedFiles.length === 0
       && !rebaseInProgress
       && unreadable?.kind !== "blocked"
@@ -251,34 +274,8 @@ export async function postTurnCommit(
       );
     }
     if (!commitHash) {
-      const currentHeadHash = await git.getHeadHash();
-      if (
-        opts.turnStartHeadHash &&
-        currentHeadHash &&
-        currentHeadHash !== opts.turnStartHeadHash
-      ) {
-        // Scan agent-made additions; rewritten history is excluded to avoid flagging replayed commits.
-        const addedOnTop = await git.isAncestor(opts.turnStartHeadHash, currentHeadHash);
-        if (addedOnTop) {
-          const findings = scanDiffForSecrets(
-            await git.diffRange(opts.turnStartHeadHash, currentHeadHash),
-          );
-          if (findings.length > 0) {
-            if (opts.sessionId) {
-              recordSecretBlock(
-                {
-                  sessionId: opts.sessionId,
-                  sessionManager: ctx.sessionManager,
-                  chatHistory: ctx.chatHistoryManager,
-                  emit: opts.emit,
-                  runner: opts.runner,
-                },
-                findings,
-              );
-            }
-            return null;
-          }
-        }
+      if (pushHeld) return null;
+      if (headMoved) {
         await pushUnlessMerged(git, currentHeadHash);
         return null;
       }
@@ -296,7 +293,7 @@ export async function postTurnCommit(
     }
 
     opts.emit({ type: "git_committed", hash: commitHash, message: firstLine });
-    await pushUnlessMerged(git, commitHash);
+    if (!pushHeld) await pushUnlessMerged(git, commitHash);
 
     if (opts.sessionId && parentHash) {
       // The result handler retries this link if final history rows do not exist yet.

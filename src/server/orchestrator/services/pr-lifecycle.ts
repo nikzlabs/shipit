@@ -78,7 +78,9 @@ export async function emitPrLifecycleAfterCommit(args: {
     }
 
     const shouldAutoCreate = deps.credentialStore.getAutoCreatePr()
-      && deps.githubAuthManager.authenticated;
+      && deps.githubAuthManager.authenticated
+      // Creating it pushes the branch, which a secret block forbids.
+      && !session.secretBlock;
 
     if (shouldAutoCreate) {
       emit({

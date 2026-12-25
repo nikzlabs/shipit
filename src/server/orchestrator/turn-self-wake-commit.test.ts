@@ -135,7 +135,7 @@ describe("post-turn flow for a self-woken turn", () => {
 
   function makeRealCommitTurn() {
     const gitManager = new GitManager(repoDir);
-    const diffRange = vi.spyOn(gitManager, "diffRange");
+    const scan = vi.spyOn(gitManager, "scanUnpublishedCommits");
     const scheduleAutoPush = vi.fn();
     const ctx = {
       createGitManager: () => gitManager,
@@ -167,7 +167,7 @@ describe("post-turn flow for a self-woken turn", () => {
         ...(args.deferPushArm ? { deferPushArm: args.deferPushArm } : {}),
       });
     };
-    return { commitTurn, gitManager, diffRange, scheduleAutoPush, headsSeen };
+    return { commitTurn, gitManager, scan, scheduleAutoPush, headsSeen };
   }
 
   async function runFirstStreamingTurn(opts?: {
@@ -2162,7 +2162,7 @@ describe("post-turn flow for a self-woken turn", () => {
     });
     const agent = makeFakeAgent(() => fs.writeFileSync(filePath, "turn-1 work\n"));
 
-    const { commitTurn, gitManager, diffRange, scheduleAutoPush, headsSeen } = makeRealCommitTurn();
+    const { commitTurn, gitManager, scan, scheduleAutoPush, headsSeen } = makeRealCommitTurn();
 
     let settledTurns = 0;
     runner.on("idle", () => { settledTurns += 1; });
@@ -2205,7 +2205,7 @@ describe("post-turn flow for a self-woken turn", () => {
     const headAfterTurn1 = gitOut("rev-parse", "HEAD").trim();
     expect(headAfterTurn1).not.toBe(headBeforeTurn1);
     expect(scheduleAutoPush).toHaveBeenCalledTimes(1);
-    diffRange.mockClear();
+    scan.mockClear();
 
     await selfWake(agent);
     expect(runner.running).toBe(true);
@@ -2217,7 +2217,7 @@ describe("post-turn flow for a self-woken turn", () => {
     await waitFor(() => headsSeen.length === 2, "wake turn reached the commit");
     await waitFor(() => settledTurns === 2, "wake turn post-turn flow settled");
 
-    expect(diffRange).not.toHaveBeenCalled();
+    expect(scan).not.toHaveBeenCalled();
     expect(scheduleAutoPush).toHaveBeenCalledTimes(1);
     expect(commitSubjects()).toHaveLength(2);
     expect(headsSeen).toEqual([headBeforeTurn1, headAfterTurn1]);
@@ -2233,7 +2233,7 @@ describe("post-turn flow for a self-woken turn", () => {
       defaultAgentId: "claude" as AgentId,
     });
     const agent = makeFakeAgent(() => fs.writeFileSync(filePath, "turn-1 work\n"));
-    const { commitTurn, gitManager, diffRange, scheduleAutoPush, headsSeen } = makeRealCommitTurn();
+    const { commitTurn, gitManager, scan, scheduleAutoPush, headsSeen } = makeRealCommitTurn();
     const headsRead: (string | null)[] = [];
 
     let releasePrFlow: () => void = () => {};
@@ -2312,7 +2312,7 @@ describe("post-turn flow for a self-woken turn", () => {
     expect(headsRead).toEqual([predecessorCommit]);
     expect(headsSeen[1]).toBe(predecessorCommit);
     expect(headsSeen[1]).not.toBe(adoptedCommit);
-    expect(diffRange).toHaveBeenCalledWith(predecessorCommit, adoptedCommit);
+    expect(scan).toHaveBeenCalledTimes(2);
     expect(scheduleAutoPush).toHaveBeenCalledTimes(2);
 
     runner.dispose({ force: true });

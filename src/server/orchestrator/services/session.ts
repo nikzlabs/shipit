@@ -383,11 +383,21 @@ async function restoreSessionWorkspaceImpl(
   }
 
   const evicted = session.diskTier === "evicted";
-  const gitDir = path.join(session.workspaceDir, ".git");
-  // eslint-disable-next-line no-restricted-syntax -- stat existence-check idiom (matches the rest of this codebase)
-  const workspacePresent = await fs.stat(gitDir).then((s) => s.isDirectory(), () => false);
+  const checkout = await checkoutState(session.workspaceDir);
 
-  if (workspacePresent) {
+  if (checkout === "unknown") {
+    throw new ServiceError(500, "ShipIt could not read the session's workspace, so it left the files as they are.");
+  }
+  // Only an eviction has confirmed that the files are on the remote; otherwise this is the one copy.
+  if (checkout === "no-repository" && !evicted) {
+    console.warn(
+      `[restoreSessionWorkspace] ${sessionId}: ${session.workspaceDir} holds files but no repository;`
+      + " opening it as it is instead of replacing it with a clone",
+    );
+    return false;
+  }
+
+  if (checkout === "repository") {
     // `git fetch` advances `refs/remotes/origin/*` and never a local branch, so an
     // existing clone's local `main` is frozen at clone time — and publishing that ref
     // is what rewound a user's base branch (docs/312-base-branch-push-protection).
@@ -895,7 +905,7 @@ export async function markMergedAndPruneExcess(
       if (githubAuthManager?.authenticated) {
         await cacheGit.setRemoteUrl(session.remoteUrl);
       }
-      await cacheGit.deleteBranch(session.branch);
+      await cacheGit.deleteBranch(session.branch, session.mergedHeadSha);
     } catch (err) {
       console.warn(
         `[server] Branch cleanup failed for merged session ${sessionId} (branch ${session.branch}):`,

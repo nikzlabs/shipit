@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -11,6 +11,16 @@ import { DatabaseManager } from "../../shared/database.js";
 import { createTestDatabaseManager, StubGitHubAuthManager } from "../integration_tests/test-helpers.js";
 import type { GitHubAuthManager } from "../github-auth.js";
 import type { RepoStore } from "../repo-store.js";
+
+const unreadable = vi.hoisted(() => ({ path: null as string | null }));
+vi.mock("../checkout-durability.js", async (load) => {
+  // eslint-disable-next-line no-restricted-syntax -- Vitest partial-module mock typing
+  const real = await load<typeof import("../checkout-durability.js")>();
+  return {
+    ...real,
+    pathState: (p: string) => p === unreadable.path ? Promise.resolve("unknown" as const) : real.pathState(p),
+  };
+});
 
 let tmpDir: string;
 let seedDir: string;
@@ -213,6 +223,68 @@ describe("restoreSessionWorkspace (planning#181)", () => {
 
     expect(restored).toBe(false);
     expect(sessionManager.get(id)?.diskTier).toBe("hot");
+  });
+
+  describe("a checkout whose repository cannot be used", () => {
+    async function hotSessionWithUnsavedFile(id: string): Promise<string> {
+      const workspaceDir = path.join(tmpDir, id);
+      await createRepoGit(cacheDir).cloneFromCache(workspaceDir, remoteUrl);
+      fs.writeFileSync(path.join(workspaceDir, "UNSAVED.txt"), "only here");
+      sessionManager.track(id, "Unsaved", workspaceDir);
+      sessionManager.setRemoteUrl(id, remoteUrl);
+      return workspaceDir;
+    }
+    const restore = (id: string): Promise<boolean> => restoreSessionWorkspace(
+      sessionManager, createRepoGit, () => cacheDir, githubAuthManager, repoStore, id,
+    );
+
+    it("keeps the files when the repository is gone, and opens the session on them", async () => {
+      const workspaceDir = await hotSessionWithUnsavedFile("sess-no-git");
+      fs.rmSync(path.join(workspaceDir, ".git"), { recursive: true, force: true });
+
+      expect(await restore("sess-no-git")).toBe(false);
+      expect(fs.readFileSync(path.join(workspaceDir, "UNSAVED.txt"), "utf8")).toBe("only here");
+    });
+
+    it("keeps the files and reports a failure when the repository cannot be read", async () => {
+      const workspaceDir = await hotSessionWithUnsavedFile("sess-eio");
+      unreadable.path = path.join(workspaceDir, ".git");
+      try {
+        await expect(restore("sess-eio")).rejects.toBeInstanceOf(ServiceError);
+      } finally {
+        unreadable.path = null;
+      }
+      expect(fs.existsSync(path.join(workspaceDir, "UNSAVED.txt"))).toBe(true);
+      expect(await restore("sess-eio")).toBe(false);
+    });
+
+    it("keeps a repository path that is a broken link", async () => {
+      const workspaceDir = await hotSessionWithUnsavedFile("sess-link");
+      const gitDir = path.join(workspaceDir, ".git");
+      fs.rmSync(gitDir, { recursive: true, force: true });
+      fs.symlinkSync(".git", gitDir);
+
+      await restore("sess-link").catch(() => undefined);
+      expect(fs.existsSync(path.join(workspaceDir, "UNSAVED.txt"))).toBe(true);
+    });
+
+    it("still replaces an empty directory, and what an eviction left behind", async () => {
+      const empty = path.join(tmpDir, "sess-empty");
+      fs.mkdirSync(empty);
+      sessionManager.track("sess-empty", "Empty", empty);
+      sessionManager.setRemoteUrl("sess-empty", remoteUrl);
+      expect(await restore("sess-empty")).toBe(true);
+      expect(fs.existsSync(path.join(empty, "README.md"))).toBe(true);
+
+      const remnant = path.join(tmpDir, "sess-remnant");
+      fs.mkdirSync(remnant);
+      fs.writeFileSync(path.join(remnant, "left.txt"), "already pushed");
+      sessionManager.track("sess-remnant", "Remnant", remnant);
+      sessionManager.setRemoteUrl("sess-remnant", remoteUrl);
+      dbManager.db.prepare("UPDATE sessions SET disk_tier = 'evicted' WHERE id = ?").run("sess-remnant");
+      expect(await restore("sess-remnant")).toBe(true);
+      expect(fs.existsSync(path.join(remnant, "README.md"))).toBe(true);
+    });
   });
 
   it("de-dupes concurrent restores onto one clone (no rm/clone race)", async () => {

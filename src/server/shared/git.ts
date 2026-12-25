@@ -170,6 +170,20 @@ export interface ForcePushOptions {
   allowRewind?: boolean;
 }
 
+/** ShipIt's refusal to publish a commit that holds a likely credential (docs/213). */
+export class SecretPushRefusedError extends Error {
+  constructor(readonly findings: SecretFinding[]) {
+    const where = findings
+      .map((f) => `${f.line ? `${f.file}:${f.line}` : f.file} — ${f.description} (${f.redacted})`)
+      .join("; ");
+    super(
+      `Not pushed: a commit on this branch that is not on the remote holds a likely secret: ${where}. `
+      + "A later commit that removes it is not enough; the commit that adds it must be rewritten.",
+    );
+    this.name = "SecretPushRefusedError";
+  }
+}
+
 export function assertPlainBranchName(branch: string): void {
   const bad =
     !branch?.trim()
@@ -579,13 +593,31 @@ export class GitManager {
     }
   }
 
-  // New-commit scanners must establish that from is an ancestor of to.
-  async diffRange(from: string, to: string): Promise<string> {
-    try {
-      return await this.git.diff([`${from}..${to}`]);
-    } catch {
-      return "";
-    }
+  /**
+   * The likely secrets that pushing `branch` would publish, commit by commit: a secret that a
+   * later commit removes is still in the history. A commit that the remote branch already holds
+   * under another SHA is skipped, so a rebase of published work is not refused.
+   */
+  async scanUnpublishedCommits(branch: string, remote = "origin"): Promise<SecretFinding[]> {
+    const ref = `refs/heads/${branch}`;
+    const tracking = `refs/remotes/${remote}/${branch}`;
+    const range = await this.getRefHash(tracking)
+      ? [
+          "--cherry-pick", "--right-only", `${tracking}...${ref}`,
+          "--not", `--exclude=${remote}/${branch}`, `--remotes=${remote}`,
+        ]
+      : [ref, "--not", `--remotes=${remote}`];
+    return scanDiffForSecrets(await this.git.raw([
+      "log", "--patch", "--format=", "--no-color", "--no-ext-diff", "--no-textconv",
+      "--diff-merges=remerge", ...range, "--",
+    ]));
+  }
+
+  private async refuseUnpublishedSecrets(remote: string, branch: string): Promise<void> {
+    // Git's own error names a branch that does not exist.
+    if (!(await this.getRefHash(`refs/heads/${branch}`))) return;
+    const findings = await this.scanUnpublishedCommits(branch, remote);
+    if (findings.length > 0) throw new SecretPushRefusedError(findings);
   }
 
   async log(maxCount = 50): Promise<GitCommitInfo[]> {
@@ -660,6 +692,7 @@ export class GitManager {
   async push(remote = "origin", branch?: string): Promise<string> {
     const currentBranch = branch ?? (await this.getCurrentBranch());
     assertPlainBranchName(currentBranch);
+    await this.refuseUnpublishedSecrets(remote, currentBranch);
     const credential = await this.remoteCredential(remote, { lfsHost: true });
     await this.uploadLfsObjects(credential, remote, currentBranch);
     await this.gitWith(withoutLfsHost(credential)).push(remote, currentBranch, ["--set-upstream"]);
@@ -1179,6 +1212,7 @@ export class GitManager {
     if (expectedRemoteSha && !opts?.allowRewind) {
       await this.refuseRewindingForcePush(remote, branch, expectedRemoteSha);
     }
+    await this.refuseUnpublishedSecrets(remote, branch);
     const args = expectedRemoteSha
       ? [`--force-with-lease=${branch}:${expectedRemoteSha}`, "--set-upstream"]
       : ["--set-upstream"];

@@ -188,8 +188,8 @@ round-trips beyond a single `git diff --cached`. It does not stall a turn.
   `redactSecretsInText`, `isAllowlistedPath`, inline-allow markers.
 - `src/server/shared/git.ts` — `GitManager.autoCommit` runs the scan on the
   staged diff and refuses the commit on a finding (also scrubs the commit
-  message); `commitPaths` runs the same guard; `stagedDiff()` / `diffRange()`
-  helpers; `AutoCommitResult.secretFindings`.
+  message); `commitPaths` runs the same guard; `scanUnpublishedCommits()` guards
+  every push; `AutoCommitResult.secretFindings`.
 - `src/server/orchestrator/services/secret-scan-notice.ts` —
   `formatSecretScanNotice` builds the redacted, persisted warning text.
 - `src/server/orchestrator/services/secret-block.ts` — **the owner of the block
@@ -275,15 +275,20 @@ A Codex review (planning#171) surfaced additional vectors, now closed:
 - **Anchored allowlist.** `ALLOWLIST_PATH_PATTERNS` is anchored to EXACT
   repo-relative paths, not a basename match — a stray `secret-scan.test.ts`
   elsewhere (or in a user repo) can't bypass the scan.
-- **Agent self-commits (moved HEAD).** When the agent moves HEAD itself this turn
-  (its own `git commit`), `autoCommit` makes no commit but post-turn auto-pushes
-  the moved HEAD — content `autoCommit` never scanned. `post-turn.ts` now scans
-  the added commits (`git.diffRange`) before that push and refuses on a finding.
-  It only does so when HEAD is a pure ADDITION (`turnStartHead` is an ancestor of
-  HEAD); a rewritten history (rebase/amend/reset) skips the scan, because those
-  commits replay pre-existing history and re-flagging them would false-block a
-  legitimate rebase. The refused commit stays local (never pushed); the agent
-  must amend/scrub it. (GitHub push protection, if enabled, is a further net here.)
+- **Commits that ShipIt did not make, and commits it refused (req 1).** The
+  staged-diff scan covers only ShipIt's own commits. `GitManager.push` and the
+  force-pushes therefore scan every commit they would publish, one by one
+  (`scanUnpublishedCommits`), and throw `SecretPushRefusedError` on a finding. It
+  is the one place that every branch push by ShipIt goes through: auto-push, pull
+  request creation, merge, sync, and the push before a checkout is deleted. A
+  commit that is already on the remote is not scanned, and neither is a rebased
+  copy of one with the same patch, so rebasing published work is not refused. A scan that cannot run refuses the push.
+  `post-turn.ts` runs the same scan when HEAD moved or a block stands, so the
+  block stays until no unpushed commit holds the secret. Such a block is marked
+  `committed`: the notice, the banner and the remediation prompt
+  (`secret-block-committed-remediation.md`) then say that the commit must be
+  rewritten, because a later commit that removes the secret leaves it in the
+  history. For a false positive, the allow marker must be in that commit.
 - **Agent-driven PR after a refusal.** `flushPendingTurnCommit` returns a typed
   `secretBlocked`; `agentCreatePr` aborts with a 422 when the just-made edit was
   refused for a secret, instead of silently opening/updating the PR from the
