@@ -20,7 +20,15 @@ export const AUTO_RESOLVE_DEFER_BACKGROUND_WORK = "agent_background_work";
 export const AUTO_RESOLVE_BACKGROUND_WORK_COOLDOWN_MS = 15 * 60 * 1000;
 
 export type AutoResolveResult =
-  | { outcome: "success"; forcePushed: boolean; didWork: true }
+  | { outcome: "success"; forcePushed: false; didWork: true }
+  | {
+    outcome: "success";
+    forcePushed: true;
+    /** Null when git could not name it; the push is then protected by the settle window only. */
+    pushedHeadSha: string | null;
+    pushedBaseSha: string | null;
+    didWork: true;
+  }
   | { outcome: "error"; lastError: string; didWork: true }
   | { outcome: "deferred"; lastError?: string; didWork: false; suppressEmit?: boolean };
 
@@ -246,6 +254,12 @@ export class AutoConflictResolveManager extends AutoRemediationManager<ConflictS
         // GitHub can attach the old verdict to the new SHA; preserve budget while it settles.
         state.settleUntil = this.now() + AUTO_RESOLVE_SETTLE_MS;
         state.nextEligibleAt = state.settleUntil;
+        delete state.postPushSettledHeadSha;
+        delete state.postPushSettledBaseSha;
+        if (result.pushedHeadSha && result.pushedBaseSha) {
+          state.postPushSettledHeadSha = result.pushedHeadSha;
+          state.postPushSettledBaseSha = result.pushedBaseSha;
+        }
         emitForcePushed = true;
         pushed = true;
       } else {

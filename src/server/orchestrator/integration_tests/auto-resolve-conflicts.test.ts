@@ -363,7 +363,7 @@ describe("auto-resolve-conflicts integration", () => {
         attempts++;
         return attempts === 1
           ? { outcome: "error", lastError: "boom", didWork: true }
-          : { outcome: "success", forcePushed: true, didWork: true };
+          : { outcome: "success", forcePushed: true, pushedHeadSha: "sha-2", pushedBaseSha: "base-1", didWork: true };
       });
       const poll = (headSha: string) =>
         manager.handleTransition(sessionId, makeConflictingSummary(sessionId), "main", headSha, "base-1");
@@ -420,7 +420,7 @@ describe("auto-resolve-conflicts integration", () => {
         received.push(opts ?? {});
         if (received.length > 1) return { outcome: "error", lastError: "boom", didWork: true };
         await firstDone;
-        return { outcome: "success", forcePushed: true, didWork: true };
+        return { outcome: "success", forcePushed: true, pushedHeadSha: "sha-2", pushedBaseSha: "base-1", didWork: true };
       });
       const conflicting = makeConflictingSummary(sessionId);
       const poll = (headSha: string, summary = conflicting, baseSha = "base-1") =>

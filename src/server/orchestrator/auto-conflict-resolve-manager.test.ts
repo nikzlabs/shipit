@@ -11,6 +11,7 @@ import {
   type AutoResolveResult,
   type RebaseAndResolveCb,
 } from "./auto-conflict-resolve-manager.js";
+import { RemediationArbiter } from "./auto-remediation-arbiter.js";
 import type { PrStatusSummary } from "../shared/types/github-types.js";
 import type { SessionRunnerInterface } from "./session-runner.js";
 
@@ -96,7 +97,12 @@ function recordingCb(
   return cb as RecordingCb;
 }
 
+const PUSHED: AutoResolveResult = {
+  outcome: "success", forcePushed: true, pushedHeadSha: "sha2", pushedBaseSha: "base1", didWork: true,
+};
+
 function makeFixture(opts?: {
+  arbiter?: RemediationArbiter;
   enabled?: boolean;
   cb?: RecordingCb;
   paused?: boolean;
@@ -107,14 +113,14 @@ function makeFixture(opts?: {
   let paused = opts?.paused ?? false;
   let runner: RunnerStub | undefined = makeRunner(false);
   const changes: string[] = [];
-  const cb = opts?.cb ?? recordingCb(() => ({ outcome: "success", forcePushed: true, didWork: true }));
+  const cb = opts?.cb ?? recordingCb(() => PUSHED);
   const manager = new AutoConflictResolveManager(
     (id) => changes.push(id),
     (() => runner as unknown as SessionRunnerInterface | undefined),
     () => enabled,
     cb,
     () => time,
-    undefined,
+    opts?.arbiter,
     opts?.ensureRunner as ((id: string) => Promise<SessionRunnerInterface | undefined>) | undefined,
     undefined,
     () => !paused,
@@ -387,7 +393,7 @@ describe("AutoConflictResolveManager", () => {
     fx.setEnabled(false);
     await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
     expect(fx.cb.count).toBe(1);
-    resolveCb({ outcome: "success", forcePushed: true, didWork: true });
+    resolveCb(PUSHED);
     await tick();
     expect(fx.manager.get("s1")?.status).toBe("idle");
     expect(fx.manager.get("s1")?.attemptCount).toBe(1);
@@ -626,6 +632,191 @@ describe("AutoConflictResolveManager", () => {
     expect(fx.manager.get("s1")?.lastHeadSha).toBe("sha2");
   });
 
+  it("settle: another person's push inside the window is not taken for ours", async () => {
+    let result: AutoResolveResult = { outcome: "error", lastError: "boom", didWork: true };
+    fx = makeFixture({ cb: recordingCb(() => result) });
+    const poll = (head: string) =>
+      fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", head, "base1");
+    for (let i = 1; i <= MAX_AUTO_RESOLVE_ATTEMPTS; i++) {
+      if (i === MAX_AUTO_RESOLVE_ATTEMPTS) result = PUSHED;
+      await poll("sha1");
+      await tick();
+      if (i < MAX_AUTO_RESOLVE_ATTEMPTS) fx.advance(AUTO_RESOLVE_COOLDOWN_MS + 1);
+    }
+    expect(fx.cb.count).toBe(MAX_AUTO_RESOLVE_ATTEMPTS);
+
+    await poll("sha-theirs");
+    await tick();
+    expect(fx.cb.count).toBe(MAX_AUTO_RESOLVE_ATTEMPTS);
+    fx.advance(AUTO_RESOLVE_SETTLE_MS + 1);
+    await poll("sha-theirs");
+    await tick();
+    expect(fx.cb.count).toBe(MAX_AUTO_RESOLVE_ATTEMPTS + 1);
+    expect(fx.manager.get("s1")?.attemptCount).toBe(1);
+  });
+
+  it("settle: a base that moved before the first poll of the pushed head is not taken for the settled one", async () => {
+    const poll = (head: string, base: string) =>
+      fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", head, base);
+    await poll("sha1", "base1");
+    await tick();
+    await poll("sha2", "base2");
+    await tick();
+    expect(fx.cb.count).toBe(1);
+    fx.advance(AUTO_RESOLVE_SETTLE_MS + 1);
+    await poll("sha2", "base2");
+    await tick();
+    expect(fx.cb.count).toBe(2);
+  });
+
+  it("settle: a poll that still reports the base from before the push does not re-fire", async () => {
+    const poll = (head: string, base: string) =>
+      fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", head, base);
+    await poll("sha1", "base0");
+    await tick();
+    await poll("sha2", "base0");
+    await tick();
+    fx.advance(AUTO_RESOLVE_SETTLE_MS + 1);
+    await poll("sha2", "base1");
+    await tick();
+    expect(fx.cb.count).toBe(1);
+    expect(fx.manager.get("s1")?.attemptCount).toBe(1);
+  });
+
+  it("settle: without a known base the pushed head is not suppressed for ever", async () => {
+    fx = makeFixture({ cb: recordingCb(() => ({ ...PUSHED, pushedBaseSha: null })) });
+    const poll = () =>
+      fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha2", "base2");
+    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1", "base1");
+    await tick();
+    await poll();
+    fx.advance(AUTO_RESOLVE_SETTLE_MS + 1);
+    await poll();
+    await tick();
+    expect(fx.cb.count).toBe(2);
+  });
+
+  it("settle: the pushed head is known as ours when its first poll comes after the window", async () => {
+    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1", "base1");
+    await tick();
+    fx.advance(AUTO_RESOLVE_SETTLE_MS + 1);
+    await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha2", "base1");
+    await tick();
+    expect(fx.cb.count).toBe(1);
+    expect(fx.manager.get("s1")?.attemptCount).toBe(1);
+  });
+
+  describe("a branch restored to the commit an attempt started from", () => {
+    const poll = (mergeable: "conflicting" | "mergeable" | "unknown", head: string, byUser = false) =>
+      fx.manager.handleTransition("s1", makeSummary({ mergeable }), "main", head, "base1", { byUser });
+
+    beforeEach(async () => {
+      fx = makeFixture({ arbiter: new RemediationArbiter() });
+      await poll("conflicting", "sha1");
+      await tick();
+      expect(fx.cb.count).toBe(1);
+    });
+
+    it.each(["mergeable", "unknown", "conflicting"] as const)(
+      "is resolved again after the pushed head was polled as %s", async (verdict) => {
+        await poll(verdict, "sha2");
+        fx.advance(AUTO_RESOLVE_SETTLE_MS + 1);
+        await poll("conflicting", "sha1");
+        await tick();
+        expect(fx.cb.count).toBe(2);
+      },
+    );
+
+    it("is resolved again when the pushed head was polled only before the attempt was written back", async () => {
+      let finish: (r: AutoResolveResult) => void = () => { /* set below */ };
+      fx = makeFixture({
+        arbiter: new RemediationArbiter(),
+        cb: recordingCb(() => new Promise<AutoResolveResult>((resolve) => { finish = resolve; })),
+      });
+      await poll("conflicting", "sha1");
+      await poll("conflicting", "sha2");
+      finish(PUSHED);
+      await tick();
+      fx.advance(AUTO_RESOLVE_SETTLE_MS + 1);
+      await poll("conflicting", "sha1");
+      await tick();
+      expect(fx.cb.count).toBe(2);
+    });
+
+    it("does not fire on idle from the old verdict once the pushed head is polled as unknown", async () => {
+      await poll("conflicting", "sha1");
+      fx.advance(AUTO_RESOLVE_SETTLE_MS + 1);
+      await poll("conflicting", "sha1");
+      expect(fx.manager.get("s1")?.status).toBe("deferred");
+      await poll("unknown", "sha2");
+      await fx.manager.onRunnerIdle("s1");
+      await tick();
+      expect(fx.cb.count).toBe(1);
+    });
+
+    it("does not report a third successful attempt as exhausted on idle", async () => {
+      let result: AutoResolveResult = { outcome: "error", lastError: "boom", didWork: true };
+      fx = makeFixture({ arbiter: new RemediationArbiter(), cb: recordingCb(() => result) });
+      for (let i = 1; i <= MAX_AUTO_RESOLVE_ATTEMPTS; i++) {
+        if (i === MAX_AUTO_RESOLVE_ATTEMPTS) result = PUSHED;
+        await poll("conflicting", "sha1");
+        await tick();
+        fx.advance(AUTO_RESOLVE_COOLDOWN_MS + 1);
+      }
+      await poll("conflicting", "sha1");
+      await fx.manager.onRunnerIdle("s1");
+      expect(fx.manager.get("s1")?.status).toBe("deferred");
+      await poll("conflicting", "sha-theirs");
+      await tick();
+      expect(fx.cb.count).toBe(MAX_AUTO_RESOLVE_ATTEMPTS + 1);
+    });
+
+    it("gets a new budget when the third attempt pushed and its head was polled only as unknown", async () => {
+      let result: AutoResolveResult = { outcome: "error", lastError: "boom", didWork: true };
+      fx = makeFixture({ arbiter: new RemediationArbiter(), cb: recordingCb(() => result) });
+      for (let i = 1; i <= MAX_AUTO_RESOLVE_ATTEMPTS; i++) {
+        if (i === MAX_AUTO_RESOLVE_ATTEMPTS) result = PUSHED;
+        await poll("conflicting", "sha1");
+        await tick();
+        fx.advance(AUTO_RESOLVE_COOLDOWN_MS + 1);
+      }
+      await poll("unknown", "sha2");
+      await poll("conflicting", "sha1");
+      await tick();
+      expect(fx.cb.count).toBe(MAX_AUTO_RESOLVE_ATTEMPTS + 1);
+      expect(fx.manager.get("s1")?.attemptCount).toBe(1);
+    });
+
+    it("fires for a Retry that waited for the attempt that pushed, when only the old head is polled", async () => {
+      let finish: (r: AutoResolveResult) => void = () => { /* set below */ };
+      fx = makeFixture({
+        arbiter: new RemediationArbiter(),
+        cb: recordingCb(() => new Promise<AutoResolveResult>((resolve) => { finish = resolve; })),
+      });
+      await poll("conflicting", "sha1");
+      await poll("mergeable", "sha1");
+      await poll("conflicting", "sha1");
+      await poll("conflicting", "sha1", true);
+      finish(PUSHED);
+      await tick();
+      fx.advance(AUTO_RESOLVE_SETTLE_MS + 1);
+      await poll("conflicting", "sha1");
+      await tick();
+      expect(fx.cb.count).toBe(2);
+    });
+
+    it("fires for a Retry even when no poll saw the pushed head", async () => {
+      fx.advance(AUTO_RESOLVE_SETTLE_MS + 1);
+      await poll("conflicting", "sha1");
+      await tick();
+      expect(fx.cb.count).toBe(1);
+      fx.manager.resetForUserActivity("s1");
+      await poll("conflicting", "sha1", true);
+      await tick();
+      expect(fx.cb.count).toBe(2);
+    });
+  });
+
   it("settle: resetForUserActivity clears the settle window", async () => {
     await fx.manager.handleTransition("s1", makeSummary({ mergeable: "conflicting" }), "main", "sha1");
     await tick();
@@ -765,7 +956,7 @@ describe("AutoConflictResolveManager — a question holds it (docs/322)", () => 
     const received: { byUser?: boolean }[] = [];
     const cb: RebaseAndResolveCb = async (_s, _b, opts) => {
       received.push(opts ?? {});
-      return { outcome: "success", forcePushed: true, didWork: true };
+      return PUSHED;
     };
     const manager = new AutoConflictResolveManager(
       () => {},
@@ -798,7 +989,7 @@ describe("AutoConflictResolveManager — a question holds it (docs/322)", () => 
       () => true,
       async (_s, _b, opts) => {
         received.push(opts ?? {});
-        return { outcome: "success", forcePushed: true, didWork: true };
+        return PUSHED;
       },
       () => 1_000_000,
       undefined,

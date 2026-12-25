@@ -11,6 +11,7 @@ export interface RemediationState {
   nextEligibleAt?: number;
   pendingReset?: boolean;
   settleUntil?: number;
+  /** The head our own push published and the base it contains: a conflict reported for this pair is stale. */
   postPushSettledHeadSha?: string;
   postPushSettledBaseSha?: string;
   /** docs/322 — a Retry the user clicked that had to wait; the attempt stays theirs. */
@@ -136,8 +137,21 @@ export abstract class AutoRemediationManager<TSignal> {
     headSha: string,
     opts: FireOptions = {},
   ): Promise<void> {
+    this.cfg.arbiter?.observeHead(sessionId, headSha);
+
     const kind = this.classify(signal);
-    if (kind === "ignore") return;
+    if (kind === "ignore") {
+      // A deferral belongs to the verdict on its own head; the next idle must not fire it.
+      const waiting = this.states.get(sessionId);
+      if (!waiting || !headSha || headSha === waiting.lastHeadSha) return;
+      if (waiting.status === "deferred") {
+        waiting.status = "idle";
+        this.onChange(sessionId);
+      }
+      // Seen, so that a later return to the old head counts as a new head.
+      if (headSha === waiting.postPushSettledHeadSha) waiting.lastHeadSha = headSha;
+      return;
+    }
 
     if (kind === "fire" && this.isStaleFire(sessionId, signal)) return;
 
@@ -178,18 +192,22 @@ export abstract class AutoRemediationManager<TSignal> {
     if (state.status === "exhausted") return;
     if (opts.byUser) state.byUser = true;
     const byUser = state.byUser === true;
+    if (byUser) this.cfg.arbiter?.forgetActedHead(sessionId);
+    const settling = state.settleUntil !== undefined && this.now() < state.settleUntil;
 
     // Our own push must not reset the budget while GitHub still serves a stale verdict.
-    if (state.lastHeadSha && headSha && headSha !== state.lastHeadSha) {
-      const settling = state.settleUntil !== undefined && this.now() < state.settleUntil;
-      if (!settling) {
-        this.clearBudget(state);
-        state.status = "idle";
+    if (
+      state.lastHeadSha && headSha && headSha !== state.lastHeadSha
+      && headSha !== state.postPushSettledHeadSha
+    ) {
+      if (settling) {
+        // New work gets a new budget, but GitHub can attach the old verdict to this head too.
+        state.attemptCount = 0;
+        delete state.lastError;
       } else {
-        state.postPushSettledHeadSha = headSha;
-        const baseSha = this.signalBaseSha(signal);
-        if (baseSha) state.postPushSettledBaseSha = baseSha;
+        this.clearBudget(state);
       }
+      state.status = "idle";
     }
     state.lastHeadSha = headSha;
 
@@ -203,9 +221,9 @@ export abstract class AutoRemediationManager<TSignal> {
       state.postPushSettledHeadSha !== undefined
       && headSha === state.postPushSettledHeadSha
     ) {
-      const expectedBaseSha = state.postPushSettledBaseSha;
       const currentBaseSha = this.signalBaseSha(signal);
-      if (!expectedBaseSha || !currentBaseSha || currentBaseSha === expectedBaseSha) {
+      // Inside the window another base can also be the one from before the push.
+      if (settling || !currentBaseSha || currentBaseSha === state.postPushSettledBaseSha) {
         // A deferral left by a poll of the old head would re-fire on the next idle.
         if (state.status === "deferred") {
           state.status = "idle";
@@ -285,6 +303,8 @@ export abstract class AutoRemediationManager<TSignal> {
       return;
     }
 
+    // Before the budget check: after a push that landed, a full budget is not a failure.
+    if (this.cfg.arbiter?.shouldSuppress(sessionId, state.lastHeadSha)) return;
     if (state.attemptCount >= this.cfg.maxAttempts) {
       state.status = "exhausted";
       this.onChange(sessionId);
