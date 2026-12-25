@@ -236,7 +236,11 @@ Two related things a user will ask about:
   rebase and the branch stays as it was, as when the turn fails.
 - If a push is refused because the branch has fallen behind, ShipIt says so
   above the composer and offers **Update branch**, which is the same rebase. It
-  does not offer it when the branch on GitHub has commits this session never had.
+  does not offer it when the branch on GitHub has commits this session never had,
+  or when GitHub is only ahead of the session.
+  When the session only rewrote commits it had already pushed (an amend, for
+  example) and the base did not move, the button publishes the rewritten
+  commits; ShipIt never does that by itself.
 
 ## Merging
 

@@ -134,6 +134,7 @@ export interface ApiDeps {
   /** Confined reads of a session's project compose file (docs/318-compose-remaining-escapes). */
   projectComposeAccess?: (sessionId: string, workspaceDir: string) => ProjectComposeAccess;
   cancelAutoPush?: (sessionId: string) => void;
+  onBranchPublished?: (sessionId: string) => void;
   scheduleAutoPush?: (git: GitManager, sessionId?: string) => void;
   chatHistoryManager: ChatHistoryManager;
   authManager: AuthManager;

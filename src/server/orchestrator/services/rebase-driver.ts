@@ -78,6 +78,8 @@ export interface RebaseDriverDeps {
   /** docs/322 — the user started this flow (Sync, or Retry on the resolver), so its turns are theirs. */
   userStarted?: boolean;
   prStatusPoller?: RebasePrStatusPoller | null;
+  /** Called after a push, so that the auto-push scheduler reports a later divergence again. */
+  onBranchPublished?: ((sessionId: string) => void) | undefined;
   /** Manual sync only. Hand over the push arm before later commit bookkeeping can throw. */
   commitPendingWork?: (
     deferPushArm: (arm: () => void) => void,
@@ -566,7 +568,7 @@ async function prepareWorkspaceForRebase(
 class RemoteBranchRefusal extends Error {}
 
 /** The remote head that the push may replace; null when none is known, which makes it a plain push. */
-async function replaceableRemoteHead(git: GitManager, baseRef: string): Promise<string | null> {
+async function replaceableRemoteHead(git: GitManager, baseRef?: string): Promise<string | null> {
   const branch = await git.currentBranchOrNull();
   if (!branch) throw new RemoteBranchRefusal("this session's checkout is not on a branch");
   // Not the tracking ref, which can outlive a branch that was deleted on the remote.
@@ -912,6 +914,7 @@ async function tryForcePush(
     const message = await git.forcePushWithLease("origin", branch, expectedRemoteSha);
     runner.emitMessage({ type: "github_push_result", success: true, message, branch });
     notifyPrStatusPollerOfPush(deps);
+    deps.onBranchPublished?.(runner.sessionId);
     return "pushed";
   } catch (err) {
     const errMsg = getErrorMessage(err);
@@ -938,6 +941,10 @@ async function tryForcePush(
           : `Force push failed (${failure}): ${errMsg}`;
       runner.emitMessage({ type: "github_push_result", success: false, message: text });
       runner.emitMessage(agentLogAppend("server", text));
+      persistSyncNotice(
+        deps,
+        `The sync with \`${baseBranch}\` finished in this session, but the branch was not pushed. ${summarizeGitError(text)}`,
+      );
     }
     return "not-pushed";
   }
@@ -965,10 +972,16 @@ async function pushIfAheadOfRemote(
     // Verify the named ref really is the checked-out commit before pushing it.
     if ((await git.getRefHash(branch)) !== localHead) return "not-pushed";
     const remoteHead = await git.getRefHash(`origin/${branch}`);
-    if (!remoteHead || remoteHead === localHead) return "not-pushed";
-    if (!(await git.isAncestor(remoteHead, "HEAD"))) return "not-pushed";
-    return await tryForcePush(deps, baseBranch, remoteHead);
+    if (remoteHead === localHead) return "not-pushed";
+    if (remoteHead && (await git.isAncestor(remoteHead, "HEAD"))) return await tryForcePush(deps, baseBranch, remoteHead);
+    if (!deps.recordSyncCard) return "not-pushed";
+    const replaceable = await replaceableRemoteHead(git);
+    if (!replaceable && !remoteHead) return "not-pushed";
+    // Without a commit of its own, this branch only moved back, and a push would only delete commits.
+    if (replaceable && (await git.isAncestor("HEAD", replaceable))) return "not-pushed";
+    return await tryForcePush(deps, baseBranch, replaceable);
   } catch (err) {
+    if (err instanceof RemoteBranchRefusal) throw refuseSync(deps, baseBranch, `${err.message}.`);
     console.error("[rebase] up-to-date push check failed:", getErrorMessage(err));
     return "not-pushed";
   }

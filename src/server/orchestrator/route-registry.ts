@@ -284,6 +284,7 @@ export async function registerRoutes(
     quotaContinuation: quotaContinuationManager,
     kickDiskEscalation,
     cancelAutoPush: (sessionId: string) => autoPushScheduler.cancel(sessionId),
+    onBranchPublished: autoPushScheduler.branchPublished,
     scheduleAutoPush: (git: GitManager, sessionId?: string) => autoPushScheduler.schedule(git, sessionId),
     repoStore,
     createGitManager,

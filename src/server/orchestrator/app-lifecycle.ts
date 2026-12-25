@@ -921,6 +921,7 @@ export function createPrStatusPoller(
           prStatusPoller: pollerHolder.current,
           ...(drainQueueForSession ? { drainQueue: () => drainQueueForSession(sessionId) } : {}),
           ...(opts?.byUser ? { userStarted: true } : {}),
+          ...(autoPushScheduler ? { onBranchPublished: autoPushScheduler.branchPublished } : {}),
           ...(agentMergeClaims ? { agentMergeClaims } : {}),
         },
         baseBranch,
