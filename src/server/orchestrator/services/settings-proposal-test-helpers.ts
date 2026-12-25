@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { AgentInfo } from "../../shared/agent-registry.js";
-import type { WsServerMessage } from "../../shared/types.js";
+import type { VersionInfo, WsServerMessage } from "../../shared/types.js";
 import { DatabaseManager } from "../../shared/database.js";
 import { ChatHistoryManager } from "../chat-history.js";
 import { CredentialStore } from "../credential-store.js";
@@ -55,6 +55,7 @@ export interface ProposalFixture {
 }
 
 export const FIXTURE_SESSION = "sess-1";
+export const FIXTURE_VERSION: VersionInfo = { channel: "stable", version: "v1.0.0", commit: "abc1234" };
 
 function fakeRunner(emitted: WsServerMessage[]): SessionRunnerInterface {
   const buffer: WsServerMessage[] = [];
@@ -106,6 +107,7 @@ export function proposalFixture(opts: FixtureOptions = {}): ProposalFixture {
   const deps = settingsProposalDeps({
     sseBroadcast: (event, data) => broadcasts.push({ event, data }),
     workspaceDir: tmpDir,
+    version: FIXTURE_VERSION,
     // Enough of the registry for a settings SAVE, which builds the agent list
     // and picks a preview agent on its way out; `list` alone gets a save as far
     // as an "uncertain" outcome that has nothing to do with the write.

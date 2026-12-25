@@ -1,4 +1,4 @@
-import type { WsServerMessage, LogSource } from "../../shared/types.js";
+import type { WsServerMessage, LogSource, VersionInfo } from "../../shared/types.js";
 import type { GitManager } from "../../shared/git.js";
 import type { SessionManager } from "../sessions.js";
 import type { ChatHistoryManager } from "../chat-history.js";
@@ -92,6 +92,7 @@ export interface AppCtx {
   // is the whole act each settings route does — so the stores those writes
   // reach have to be here too (docs/299-agent-settings-access req 4).
   settingsProposals?: SettingsProposalStore;
+  version: VersionInfo;
   /** So a turn carries the outcome notice of a schedule proposal (docs/324-scheduled-sessions req 9). */
   scheduleProposals?: ScheduleProposalStore;
   scheduleNotesRequests?: ScheduleNotesRequestStore;

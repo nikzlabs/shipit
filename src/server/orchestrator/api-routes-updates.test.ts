@@ -15,7 +15,7 @@ const credentialStore = { getUpdateNotice: () => undefined } as never;
 
 async function get() {
   const app = Fastify();
-  await registerUpdateRoutes(app, { sseBroadcast: () => {}, credentialStore });
+  await registerUpdateRoutes(app, { sseBroadcast: () => {}, credentialStore, version: undefined });
   const res = await app.inject({ method: "GET", url: "/api/updates/channel" });
   await app.close();
   return res;

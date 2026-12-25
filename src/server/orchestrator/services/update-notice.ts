@@ -24,6 +24,21 @@ export interface UpdateNoticeDeps {
   now?: () => number;
 }
 
+export interface UpdateNoticeSource {
+  sseBroadcast: (event: string, data: unknown) => void;
+  credentialStore: UpdateNoticeStore;
+  /** Required, so no caller can forget it: without it the record of the running build is missed. */
+  version: VersionInfo | undefined;
+}
+
+export function updateNoticeDeps(source: UpdateNoticeSource): UpdateNoticeDeps {
+  return {
+    store: source.credentialStore,
+    anchor: versionAnchor(source.version),
+    broadcast: (notice: UpdateNotice | null) => source.sseBroadcast("update_notice", notice),
+  };
+}
+
 /**
  * What "the version we are running" means for the record. The commit is the
  * running image's, not the checkout's (`build-id.ts`), so a half-finished

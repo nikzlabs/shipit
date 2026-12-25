@@ -1,5 +1,5 @@
 import type { AgentRegistry } from "../../shared/agent-registry.js";
-import type { EgressEnforcementStatus } from "../../shared/types.js";
+import type { EgressEnforcementStatus, VersionInfo } from "../../shared/types.js";
 import type { AgentMergeClaimStore } from "../agent-merge-claims.js";
 import type { ChatHistoryManager } from "../chat-history.js";
 import type { CredentialStore } from "../credential-store.js";
@@ -22,6 +22,8 @@ import type { SettingsProposeDeps } from "./settings-propose.js";
 export interface SettingsProposalSource {
   sseBroadcast: (event: string, data: unknown) => void;
   workspaceDir: string;
+  /** The running build, for the update notice's anchor (docs/304-daily-update-banner). */
+  version: VersionInfo | undefined;
   agentRegistry: AgentRegistry;
   sessionManager: SessionManager;
   chatHistoryManager: ChatHistoryManager;
@@ -70,6 +72,7 @@ function assemble(src: SettingsProposalSource, proposals: SettingsProposalStore)
     },
     operations: {
       sseBroadcast: src.sseBroadcast,
+      version: src.version,
       appWorkspaceDir: src.workspaceDir,
       agentRegistry: src.agentRegistry,
       credentialStore: src.credentialStore,

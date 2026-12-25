@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Fastify from "fastify";
 import { registerUpdateRoutes } from "../api-routes-updates.js";
-import { versionAnchor } from "./update-notice.js";
-import { proposalFixture, type ProposalFixture } from "./settings-proposal-test-helpers.js";
+import { checkUpdatesAndRecord, updateNoticeDeps, versionAnchor } from "./update-notice.js";
+import { FIXTURE_VERSION, proposalFixture, type ProposalFixture } from "./settings-proposal-test-helpers.js";
 import { proposeSettingChange } from "./settings-propose.js";
 import { resolveSettingsProposal } from "./settings-decision.js";
 import type * as UpdatesModule from "./updates.js";
@@ -87,6 +87,64 @@ describe("switching the release channel", () => {
     expect(card.phase).toBe("applied");
     expect(card.outcomeDetail).toBeUndefined();
   });
+
+  describe("the update notice of the old channel", () => {
+    const anchor = versionAnchor(FIXTURE_VERSION);
+    const notices = () => fx.broadcasts.filter((b) => b.event === "update_notice").map((b) => b.data);
+
+    beforeEach(() => {
+      fx.credentialStore.setUpdateNotice({
+        anchor,
+        lastCheckedAt: new Date().toISOString(),
+        result: { available: true, latestVersion: "v9.9.9" },
+      });
+    });
+
+    it("is replaced by what the check under the new channel found", async () => {
+      updates.checkForUpdates.mockResolvedValue({ available: false, isDowngrade: false, latestVersion: "main @ abc" });
+
+      await decideChannel();
+
+      const result = { available: false, latestVersion: "main @ abc" };
+      expect(notices()).toEqual([null, { ...result, dismissed: false }]);
+      expect(fx.credentialStore.getUpdateNotice(anchor)?.result).toEqual(result);
+    });
+
+    it("is dropped when that check fails", async () => {
+      updates.checkForUpdates.mockRejectedValue(new ServiceError(503, "Failed to fetch updates"));
+
+      await decideChannel();
+
+      expect(notices()).toEqual([null]);
+      expect(fx.credentialStore.getUpdateNotice(anchor)?.result).toBeUndefined();
+    });
+
+    it("is dropped when a check of the old channel ends during the write", async () => {
+      const old = { available: true, isDowngrade: false, latestVersion: "v9.9.9" } as UpdatesModule.UpdateStatus;
+      updates.writeReleaseChannel.mockImplementation(async (channel: string) => {
+        await checkUpdatesAndRecord({
+          ...updateNoticeDeps({ ...fx.deps.operations, credentialStore: fx.credentialStore }),
+          checkUpdates: () => Promise.resolve(old),
+        });
+        fx.setReleaseChannel(channel);
+      });
+      updates.checkForUpdates.mockRejectedValue(new ServiceError(503, "Failed to fetch updates"));
+
+      await decideChannel();
+
+      expect(notices().at(-1)).toBeNull();
+      expect(fx.credentialStore.getUpdateNotice(anchor)?.result).toBeUndefined();
+    });
+
+    it("stays when the write is refused", async () => {
+      updates.writeReleaseChannel.mockRejectedValue(new ServiceError(503, "Host repo not available"));
+
+      await decideChannel();
+
+      expect(notices()).toEqual([]);
+      expect(fx.credentialStore.getUpdateNotice(anchor)?.result?.latestVersion).toBe("v9.9.9");
+    });
+  });
 });
 
 describe("POST /api/updates/channel, which answers with an update status", () => {
@@ -95,7 +153,9 @@ describe("POST /api/updates/channel, which answers with an update status", () =>
       new ServiceError(503, "Failed to fetch updates: could not resolve github.com"),
     );
     const app = Fastify();
-    await registerUpdateRoutes(app, { sseBroadcast: () => {}, credentialStore: fx.credentialStore });
+    await registerUpdateRoutes(app, {
+      sseBroadcast: () => {}, credentialStore: fx.credentialStore, version: undefined,
+    });
 
     const res = await app.inject({
       method: "POST",
@@ -109,8 +169,26 @@ describe("POST /api/updates/channel, which answers with an update status", () =>
     expect(res.json().channel).toBe("edge");
     expect(res.json().checkError).toContain("Failed to fetch updates");
     expect(updates.writeReleaseChannel).toHaveBeenCalledWith("edge");
-    // A check that did not run records nothing: the banner keeps saying nothing
-    // is known until the next one succeeds.
     expect(fx.credentialStore.getUpdateNotice(versionAnchor(undefined))?.result).toBeUndefined();
+  });
+
+  it("fetches once and records what it found", async () => {
+    updates.checkForUpdates.mockResolvedValue({ available: true, isDowngrade: false, latestVersion: "v2.0.0" });
+    const app = Fastify();
+    await registerUpdateRoutes(app, {
+      sseBroadcast: () => {}, credentialStore: fx.credentialStore, version: FIXTURE_VERSION,
+    });
+
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/updates/channel",
+      payload: { channel: "edge" },
+    });
+    await app.close();
+
+    expect(res.json().latestVersion).toBe("v2.0.0");
+    expect(updates.checkForUpdates).toHaveBeenCalledTimes(1);
+    expect(fx.credentialStore.getUpdateNotice(versionAnchor(FIXTURE_VERSION))?.result)
+      .toEqual({ available: true, latestVersion: "v2.0.0" });
   });
 });

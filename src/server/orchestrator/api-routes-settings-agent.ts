@@ -77,7 +77,7 @@ export async function registerAgentSettingsRoutes(
         reply.code(400).send({ error: "key is required" });
         return;
       }
-      const proposeDeps = settingsProposalDeps(deps);
+      const proposeDeps = settingsProposalDeps({ ...deps, version: deps.version });
       if (!proposeDeps) {
         reply.code(503).send({ error: "This install cannot post settings proposals." });
         return;

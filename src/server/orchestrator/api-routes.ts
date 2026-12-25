@@ -275,7 +275,7 @@ export async function registerApiRoutes(
   await registerUpdateRoutes(app, {
     credentialStore: deps.credentialStore,
     sseBroadcast: deps.sseBroadcast,
-    ...(deps.version ? { version: deps.version } : {}),
+    version: deps.version,
   });
   await registerAgentRoutes(app, deps);
   await registerAgentSettingsRoutes(app, deps);

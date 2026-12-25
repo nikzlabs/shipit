@@ -1,34 +1,17 @@
 import type { FastifyInstance } from "fastify";
 import { requestRestart, requestUpdate } from "./services/updates.js";
 import { applyReleaseChannel } from "./services/settings-apply.js";
-import type { SettingsBroadcastDeps } from "./services/settings-apply.js";
 import {
   checkUpdatesAndRecord,
   dismissUpdateNotice,
-  invalidateUpdateResult,
-  versionAnchor,
-  type UpdateNoticeDeps,
+  updateNoticeDeps,
+  type UpdateNoticeSource,
 } from "./services/update-notice.js";
 import { readChannelOutcome } from "./release-channel.js";
-import type { CredentialStore } from "./credential-store.js";
-import type { UpdateNotice, VersionInfo } from "../shared/types.js";
 import { ServiceError } from "./services/types.js";
 import { getErrorMessage } from "./validation.js";
 
-export interface UpdateRoutesDeps extends SettingsBroadcastDeps {
-  credentialStore: CredentialStore;
-  version?: VersionInfo;
-}
-
-function updateNoticeDeps(deps: UpdateRoutesDeps): UpdateNoticeDeps {
-  return {
-    store: deps.credentialStore,
-    anchor: versionAnchor(deps.version),
-    broadcast: (notice: UpdateNotice | null) => deps.sseBroadcast("update_notice", notice),
-  };
-}
-
-export async function registerUpdateRoutes(app: FastifyInstance, deps: UpdateRoutesDeps): Promise<void> {
+export async function registerUpdateRoutes(app: FastifyInstance, deps: UpdateNoticeSource): Promise<void> {
   app.post("/api/updates/check", async (_request, reply) => {
     try {
       // Records the day's check and refreshes the banner, so a manual check and
@@ -70,12 +53,6 @@ export async function registerUpdateRoutes(app: FastifyInstance, deps: UpdateRou
       return;
     }
     try {
-      // The old channel's answer is dropped before the switch, not after it: a
-      // write or check that then fails leaves viewers told nothing is known —
-      // which the next check repairs — rather than showing the other channel's
-      // update as if it were this one's (docs/304).
-      const noticeDeps = updateNoticeDeps(deps);
-      invalidateUpdateResult(noticeDeps);
       const { status, outcome, checkError } = await applyReleaseChannel(deps, channel);
       if (outcome.status !== "applied") {
         reply.code(500).send({ error: outcome.detail ?? "Failed to set channel", outcome });
@@ -87,9 +64,6 @@ export async function registerUpdateRoutes(app: FastifyInstance, deps: UpdateRou
       if (!status) {
         return { channel, checkError: getErrorMessage(checkError ?? "the check did not run") };
       }
-      // That write ran its own check under the new channel; record it rather
-      // than paying for a second fetch.
-      await checkUpdatesAndRecord({ ...noticeDeps, checkUpdates: () => Promise.resolve(status) });
       return status;
     } catch (err) {
       if (err instanceof ServiceError) {

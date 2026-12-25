@@ -29,6 +29,8 @@ describe("an install request that joins a running install", () => {
 
   afterEach(async () => {
     if (app) {
+      // A test that failed before its release must not leave the install held.
+      if (root) fs.writeFileSync(path.join(root, "release"), "");
       await waitIdle(app);
       await app.close();
     }
@@ -109,19 +111,24 @@ describe("an install request that joins a running install", () => {
       },
       markerCommit: (): string | null =>
         parseMarker(fs.readFileSync(path.join(stateDir, INSTALL_MARKER_FILE), "utf8"))?.sourceCommit ?? null,
+      release: (): void => fs.writeFileSync(path.join(root!, "release"), ""),
       waitIdle: () => waitIdle(server),
     };
   }
 
-  const SLOW_OK = "echo run >> ../runs.log && sleep 0.4";
-  const SLOW_FAIL = "echo run >> ../runs.log && sleep 0.4 && exit 3";
+  // Runs until `release()`, so a join cannot arrive too late on a slow machine. A child of the
+  // install's shell: it outlives a stop and closes the output late, as a real install's children do.
+  const HOLD = "sh -c 'while [ -d ../state ] && [ ! -f ../release ]; do sleep 0.02; done'";
+  const HELD_OK = `echo run >> ../runs.log && ${HOLD} && true`;
+  const HELD_FAIL = `echo run >> ../runs.log && ${HOLD} && exit 3`;
 
   it("installs again for a joiner whose workspace moved during the install, and reports once", async () => {
-    const w = setup({ command: SLOW_OK });
+    const w = setup({ command: HELD_OK });
     expect(await w.post()).toEqual({ started: true });
     await w.untilRuns(1);
     const moved = w.moveTo("app.txt", "v2\n");
     expect(await w.post()).toEqual({ started: true, joined: true });
+    w.release();
 
     expect(await w.waitIdle()).toEqual({ ok: true });
     expect(w.runs()).toBe(2);
@@ -131,12 +138,13 @@ describe("an install request that joins a running install", () => {
 
   it("reports the joiner's success when only the install for the tree before failed", async () => {
     // Each run logs its own exit status, decided before the line is written.
-    const w = setup({ command: "test ! -f broken.txt; r=$?; echo run $r >> ../runs.log; sleep 0.4; exit $r" });
+    const w = setup({ command: `test ! -f broken.txt; r=$?; echo run $r >> ../runs.log; ${HOLD}; exit $r` });
     w.moveTo("broken.txt", "x\n");
     expect(await w.post()).toEqual({ started: true });
     await w.untilRuns(1);
     w.remove("broken.txt");
     expect(await w.post()).toEqual({ started: true, joined: true });
+    w.release();
 
     expect(await w.waitIdle()).toEqual({ ok: true });
     expect(w.runLines()).toEqual(["run 1", "run 0"]);
@@ -144,13 +152,13 @@ describe("an install request that joins a running install", () => {
   });
 
   it("after a stop, neither installs for the dropped join nor reports over the next install", async () => {
-    const w = setup({ command: SLOW_OK });
+    const w = setup({ command: HELD_OK });
     expect(await w.post()).toEqual({ started: true });
     await w.untilRuns(1);
     w.moveTo("app.txt", "v2\n");
     expect(await w.post()).toEqual({ started: true, joined: true });
     w.controller.stop();
-    expect(await w.post("echo next >> ../runs.log && sleep 0.8")).toEqual({ started: true });
+    expect(await w.post("echo next >> ../runs.log && touch ../release && sleep 0.8")).toEqual({ started: true });
 
     expect(await w.waitIdle()).toEqual({ ok: true });
     expect(w.runLines()).toEqual(["run", "next"]);
@@ -158,9 +166,10 @@ describe("an install request that joins a running install", () => {
   });
 
   it("installs the joiner's own commands when they differ", async () => {
-    const w = setup({ command: SLOW_OK });
+    const w = setup({ command: HELD_OK });
     expect(await w.post()).toEqual({ started: true });
     expect(await w.post("echo second >> ../runs.log")).toEqual({ started: true, joined: true });
+    w.release();
 
     expect(await w.waitIdle()).toEqual({ ok: true });
     expect(w.runs()).toBe(2);
@@ -177,29 +186,32 @@ describe("an install request that joins a running install", () => {
   });
 
   it("installs once for a joiner on the same tree", async () => {
-    const w = setup({ command: SLOW_OK });
+    const w = setup({ command: HELD_OK });
     expect(await w.post()).toEqual({ started: true });
     expect(await w.post()).toEqual({ started: true, joined: true });
+    w.release();
 
     expect(await w.waitIdle()).toEqual({ ok: true });
     expect(w.runs()).toBe(1);
   });
 
   it("installs once when the content key covers the move", async () => {
-    const w = setup({ command: SLOW_OK, installInputs: ["deps.txt"] });
+    const w = setup({ command: HELD_OK, installInputs: ["deps.txt"] });
     expect(await w.post()).toEqual({ started: true });
     w.moveTo("app.txt", "v2\n");
     expect(await w.post()).toEqual({ started: true, joined: true });
+    w.release();
 
     expect(await w.waitIdle()).toEqual({ ok: true });
     expect(w.runs()).toBe(1);
   });
 
   it("installs again after a failed install for the tree before", async () => {
-    const w = setup({ command: SLOW_FAIL });
+    const w = setup({ command: HELD_FAIL });
     expect(await w.post()).toEqual({ started: true });
     w.moveTo("deps.txt", "a\nb\n");
     expect(await w.post()).toEqual({ started: true, joined: true });
+    w.release();
 
     expect(await w.waitIdle()).toMatchObject({ ok: false });
     expect(w.runs()).toBe(2);
