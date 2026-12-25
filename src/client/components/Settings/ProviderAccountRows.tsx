@@ -680,6 +680,7 @@ export function ProviderAccountRows({
                     autoFocus
                     value={draftLabels[account.id] ?? account.label}
                     onChange={(e) => setDraftLabels((current) => ({ ...current, [account.id]: e.target.value }))}
+                    data-escape-cancels
                     onKeyDown={(e) => {
                       if (e.key === "Enter") void saveLabel(account);
                       if (e.key === "Escape") cancelRename(account.id);

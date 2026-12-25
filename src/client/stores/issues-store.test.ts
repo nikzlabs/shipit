@@ -649,6 +649,106 @@ describe("issues-store warmTrackers retries while declarations are unreadable", 
   });
 });
 
+describe("issues-store answers that outlived what they were asked for", () => {
+  const issueA = makeIssue({ id: "12", title: "A's 12" });
+  const issueB = makeIssue({ id: "12", title: "B's 12" });
+
+  function deferredFetch() {
+    const pending: ((body: unknown, status?: number) => void)[] = [];
+    globalThis.fetch = vi.fn(() => new Promise<Response>((resolve) => {
+      pending.push((body, status = 200) => resolve(new Response(JSON.stringify(body), { status })));
+    })) as unknown as typeof fetch;
+    return pending;
+  }
+
+  beforeEach(() => {
+    useIssuesStore.getState().reset();
+    useIssuesStore.setState({ repoScope: "repo-a", activeTracker: "github", includeDone: false });
+  });
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    vi.restoreAllMocks();
+    useIssuesStore.getState().reset();
+    useIssuesStore.setState({ repoScope: null, includeDone: false });
+    localStorage.clear();
+  });
+
+  it("keeps the new repository's list when the previous one's answers last", async () => {
+    const pending = deferredFetch();
+    const forA = useIssuesStore.getState().fetchIssues();
+    useIssuesStore.getState().setRepoScope("repo-b");
+    const forB = useIssuesStore.getState().fetchIssues();
+    pending[1]({ issues: [issueB] });
+    await forB;
+    pending[0]({ issues: [issueA] });
+    await forA;
+    expect(useIssuesStore.getState().issuesByTracker.github).toEqual([issueB]);
+  });
+
+  it("stays loading when the previous repository's answer lands before the new one is asked", async () => {
+    const pending = deferredFetch();
+    const forA = useIssuesStore.getState().fetchIssues();
+    useIssuesStore.getState().setRepoScope("repo-b");
+    pending[0]({ error: "nope" }, 502);
+    await forA;
+    expect(useIssuesStore.getState()).toMatchObject({ loading: true, error: null, issuesByTracker: {} });
+  });
+
+  it("shows the set last asked for when 'Show done' is toggled twice", async () => {
+    const pending = deferredFetch();
+    useIssuesStore.getState().toggleIncludeDone();
+    useIssuesStore.getState().toggleIncludeDone();
+    pending[1]({ issues: [issueB] });
+    pending[0]({ issues: [issueA, issueB] });
+    await vi.waitFor(() => expect(useIssuesStore.getState().loading).toBe(false));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(useIssuesStore.getState().issuesByTracker.github).toEqual([issueB]);
+  });
+
+  it("drops labels of the previous repository", async () => {
+    const pending = deferredFetch();
+    const forA = useIssuesStore.getState().fetchLabels();
+    useIssuesStore.getState().setRepoScope("repo-b");
+    pending[0]({ labels: [{ name: "a-only" }] });
+    await forA;
+    expect(useIssuesStore.getState().labelsByTracker).toEqual({});
+  });
+
+  it("does not patch the new repository's issue with the result of a write to the previous one's", async () => {
+    const pending = deferredFetch();
+    const write = useIssuesStore.getState().setIssueStatus("github", issueA, "Done");
+    useIssuesStore.getState().setRepoScope("repo-b");
+    useIssuesStore.setState({ issuesByTracker: { github: [issueB] }, detail: issueB });
+    pending[0]({ issue: issueA });
+    await expect(write).resolves.toBeNull();
+    expect(useIssuesStore.getState().issuesByTracker.github).toEqual([issueB]);
+    expect(useIssuesStore.getState().detail).toEqual(issueB);
+  });
+});
+
+describe("issues-store saved filters", () => {
+  afterEach(() => {
+    useIssuesStore.getState().reset();
+    useIssuesStore.setState({ repoScope: null });
+    localStorage.clear();
+  });
+
+  it("survive the first scoping after a page load", () => {
+    useIssuesStore.setState({ repoScope: null });
+    useIssuesStore.getState().togglePriority("urgent");
+    useIssuesStore.getState().setRepoScope("https://github.com/acme/app.git");
+    expect(useIssuesStore.getState().filters.priorities).toEqual(new Set(["urgent"]));
+    expect(localStorage.getItem("shipit-issue-filters")).toContain("urgent");
+  });
+
+  it("are cleared when one repository replaces another", () => {
+    useIssuesStore.setState({ repoScope: "https://github.com/acme/app.git" });
+    useIssuesStore.getState().togglePriority("urgent");
+    useIssuesStore.getState().setRepoScope("https://github.com/acme/other.git");
+    expect(useIssuesStore.getState().filters.priorities.size).toBe(0);
+  });
+});
+
 // planning#327, docs/248-declared-issue-trackers req 11: an undeclared destination fails
 // closed.
 describe("issues-store repo scoping (planning#327)", () => {

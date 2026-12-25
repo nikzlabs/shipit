@@ -590,6 +590,7 @@ function StringCredentialRow({
           autoFocus
           value={draftLabel}
           onChange={(e) => setDraftLabel(e.target.value)}
+          data-escape-cancels
           onKeyDown={(e) => {
             if (e.key === "Enter") commitRename();
             if (e.key === "Escape") setRenaming(false);
@@ -607,6 +608,7 @@ function StringCredentialRow({
             type="password"
             value={value}
             onChange={(e) => setValue(e.target.value)}
+            data-escape-cancels
             onKeyDown={(e) => { if (e.key === "Escape") setReplacing(false); }}
             placeholder="Paste the new key"
             aria-label={`New credential for ${route.label}`}

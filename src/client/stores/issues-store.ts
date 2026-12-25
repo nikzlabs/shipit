@@ -291,6 +291,7 @@ const WARM_RETRY_DELAYS_MS = [500, 1000, 2000, 4000, 8000, 15000, 30000];
 let warmGeneration = 0;
 
 // Only the newest read may land: an id can repeat in another repository, and an issue can be reopened.
+let issuesRequest = 0;
 let detailRequest = 0;
 let commentsRequest = 0;
 
@@ -355,20 +356,21 @@ export const useIssuesStore = create<IssuesState>((set, get) => ({
       filters: pruneFilters(state.filters, state.issuesByTracker[id] ?? []),
     })),
 
-  setRepoScope: (repoUrl) =>
-    set((state) =>
-      state.repoScope === repoUrl
-        ? state
-        : {
-            repoScope: repoUrl,
+  setRepoScope: (repoUrl) => {
+    if (get().repoScope === repoUrl) return;
+    issuesRequest++;
+    set((state) => ({
+      repoScope: repoUrl,
 
-            trackers: [],
-            infoByTracker: {},
-            ...clearedRepoState(),
+      trackers: [],
+      infoByTracker: {},
+      ...clearedRepoState(),
+      // The first scope after a page load replaces no repository, so the saved filters stay.
+      ...(state.repoScope === null ? { filters: state.filters } : {}),
 
-            loading: true,
-          },
-    ),
+      loading: true,
+    }));
+  },
 
   fetchTrackers: async () => {
     try {
@@ -439,6 +441,7 @@ export const useIssuesStore = create<IssuesState>((set, get) => ({
 
   fetchIssues: async (trackerId) => {
     const id = trackerId ?? get().activeTracker;
+    const request = ++issuesRequest;
     set({ loading: true, error: null });
     try {
       const includeDone = get().includeDone ? "&includeDone=true" : "";
@@ -450,6 +453,7 @@ export const useIssuesStore = create<IssuesState>((set, get) => ({
         },
       );
       const body = (await res.json().catch(() => ({}))) as Partial<ListIssuesResult> & { error?: string };
+      if (request !== issuesRequest) return;
       if (!res.ok) {
         set({ loading: false, error: body.error ?? `Failed to load issues (${res.status})` });
         return;
@@ -474,12 +478,14 @@ export const useIssuesStore = create<IssuesState>((set, get) => ({
         };
       });
     } catch (err) {
+      if (request !== issuesRequest) return;
       set({ loading: false, error: err instanceof Error ? err.message : String(err) });
     }
   },
 
   fetchLabels: async (trackerId) => {
     const id = trackerId ?? get().activeTracker;
+    const { repoScope } = get();
     try {
       const params = sessionIdParam();
       const res = await fetch(
@@ -488,6 +494,7 @@ export const useIssuesStore = create<IssuesState>((set, get) => ({
       );
       if (!res.ok) return;
       const body = (await res.json().catch(() => ({}))) as Partial<ListLabelsResult>;
+      if (get().repoScope !== repoScope) return;
       const labels = body.labels ?? [];
       set((state) => ({ labelsByTracker: { ...state.labelsByTracker, [id]: labels } }));
     } catch (err) {
@@ -682,6 +689,7 @@ async function applyIssueMutation(
 
   payload: Record<string, string | string[]>,
 ): Promise<string | null> {
+  const { repoScope } = useIssuesStore.getState();
   try {
     const sessionId = useSessionStore.getState().sessionId;
     const res = await fetch(endpoint, {
@@ -693,6 +701,7 @@ async function applyIssueMutation(
     if (!res.ok || !data.issue) {
       return data.error ?? `Request failed (${res.status})`;
     }
+    if (useIssuesStore.getState().repoScope !== repoScope) return null;
     const updated = data.issue;
     useIssuesStore.setState((state) => {
       const list = state.issuesByTracker[tracker];

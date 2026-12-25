@@ -110,7 +110,7 @@ DialogOverlay.displayName = DialogPrimitive.Overlay.displayName;
 const DialogContent = forwardRef<
   ComponentRef<typeof DialogPrimitive.Content>,
   ComponentPropsWithoutRef<typeof DialogPrimitive.Content>
->(({ className, children, ...props }, ref) => (
+>(({ className, children, onEscapeKeyDown, ...props }, ref) => (
   <DialogPortal>
     <DialogOverlay />
     <DialogPrimitive.Content
@@ -126,6 +126,11 @@ const DialogContent = forwardRef<
         "data-[state=closed]:animate-out data-[state=closed]:fade-out-0",
         className,
       )}
+      onEscapeKeyDown={(e) => {
+        onEscapeKeyDown?.(e);
+        // An inline edit that Escape cancels keeps the dialog around it open.
+        if (e.target instanceof Element && e.target.closest("[data-escape-cancels]")) e.preventDefault();
+      }}
       {...props}
     >
       {children}

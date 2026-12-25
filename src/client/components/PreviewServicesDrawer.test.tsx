@@ -179,6 +179,45 @@ describe("PreviewServicesDrawer", () => {
     expect(props.send).toHaveBeenCalledWith({ type: "start_service", name: "web" });
   });
 
+  describe("a pending restart belongs to one stop of one session", () => {
+    const start = { type: "start_service", name: "web" };
+    const web = (status: ManagedServiceState["status"]) => [svc({ name: "web", port: 3000, status })];
+
+    function restartInSession(sessionId: string) {
+      const props = { ...baseProps(), sessionId };
+      const view = render(<PreviewServicesDrawer services={web("running")} {...props} />);
+      fireEvent.click(screen.getByRole("button", { name: "Expand services" }));
+      fireEvent.click(screen.getByRole("button", { name: "Restart web" }));
+      return { props, ...view };
+    }
+
+    it("does not start the same-named service of another session, and still starts its own", () => {
+      const { props, rerender } = restartInSession("a");
+      const sendB = vi.fn();
+      rerender(<PreviewServicesDrawer services={web("stopped")} {...props} sessionId="b" send={sendB} />);
+      expect(sendB).not.toHaveBeenCalledWith(start);
+
+      const sendA = vi.fn();
+      rerender(<PreviewServicesDrawer services={web("stopped")} {...props} sessionId="a" send={sendA} />);
+      expect(sendA).toHaveBeenCalledWith(start);
+    });
+
+    it("is dropped when the stop fails", () => {
+      const { props, rerender } = restartInSession("a");
+      rerender(<PreviewServicesDrawer services={web("error")} {...props} />);
+      rerender(<PreviewServicesDrawer services={web("running")} {...props} />);
+      rerender(<PreviewServicesDrawer services={web("stopped")} {...props} />);
+      expect(props.send).not.toHaveBeenCalledWith(start);
+    });
+
+    it("is dropped when the user presses Stop", () => {
+      const { props, rerender } = restartInSession("a");
+      fireEvent.click(screen.getByRole("button", { name: "Stop web" }));
+      rerender(<PreviewServicesDrawer services={web("stopped")} {...props} />);
+      expect(props.send).not.toHaveBeenCalledWith(start);
+    });
+  });
+
   it("'Stop all' stops every running/starting service", () => {
     const props = baseProps();
     const services = [

@@ -255,7 +255,7 @@ export function PreviewServicesDrawer({
   services,
   sessionId,
   active,
-  send,
+  send: sendToSession,
   onSendToAgent,
   onSelectPreviewPort,
   previewRunning,
@@ -298,22 +298,30 @@ export function PreviewServicesDrawer({
 
   // Starting now would race the container that is still stopping, so start once it reports
   // stopped.
+  // Keyed by session too: this drawer stays mounted across a session switch.
   const restartPendingRef = useRef<Set<string>>(new Set());
+  const restartKey = useCallback((name: string) => `${sessionId ?? ""}\u0000${name}`, [sessionId]);
+  const send = useCallback((msg: WsClientMessage) => {
+    if (msg.type === "start_service" || msg.type === "stop_service") {
+      restartPendingRef.current.delete(restartKey(msg.name));
+    }
+    sendToSession(msg);
+  }, [sendToSession, restartKey]);
   const handleRestart = useCallback((name: string) => {
-    restartPendingRef.current.add(name);
     send({ type: "stop_service", name });
-  }, [send]);
+    restartPendingRef.current.add(restartKey(name));
+  }, [send, restartKey]);
 
   // eslint-disable-next-line no-restricted-syntax -- reacts to the async service-status stream
   useEffect(() => {
     if (restartPendingRef.current.size === 0) return;
     for (const svc of services) {
-      if (restartPendingRef.current.has(svc.name) && svc.status === "stopped") {
-        restartPendingRef.current.delete(svc.name);
-        send({ type: "start_service", name: svc.name });
-      }
+      if (!restartPendingRef.current.has(restartKey(svc.name))) continue;
+      if (svc.status === "stopped") send({ type: "start_service", name: svc.name });
+      // The stop failed, so a later stop is not this restart's.
+      else if (svc.status === "error") restartPendingRef.current.delete(restartKey(svc.name));
     }
-  }, [services, send]);
+  }, [services, send, restartKey]);
 
   const handleAskFix = useCallback((svc: ManagedServiceState) => {
     onSendToAgent(svc.name, svc.status, svc.error ?? "");

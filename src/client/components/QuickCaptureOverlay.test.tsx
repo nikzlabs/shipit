@@ -3,6 +3,7 @@ import { act, render, screen, cleanup, fireEvent, waitFor } from "@testing-libra
 import type { ComponentProps } from "react";
 import { QuickCaptureOverlay } from "./QuickCaptureOverlay.js";
 import type { MessageInput } from "./MessageInput.js";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./ui/dropdown-menu.js";
 import { useUiStore } from "../stores/ui-store.js";
 import { useRepoStore } from "../stores/repo-store.js";
 import { useSessionStore } from "../stores/session-store.js";
@@ -81,6 +82,33 @@ function dismiss() {
 }
 
 const LAST_QUICK_SESSION_REPO_KEY = "shipit-last-quick-session-repo";
+
+describe("QuickCaptureOverlay — Escape", () => {
+  afterEach(() => {
+    cleanup();
+    useUiStore.setState({ quickCaptureOpen: false });
+  });
+
+  it("closes only an open menu, and then the overlay", async () => {
+    openOverlay();
+    render(
+      <>
+        <QuickCaptureOverlay onAddRepo={vi.fn()} />
+        <DropdownMenu>
+          <DropdownMenuTrigger>Model</DropdownMenuTrigger>
+          <DropdownMenuContent><DropdownMenuItem>One</DropdownMenuItem></DropdownMenuContent>
+        </DropdownMenu>
+      </>,
+    );
+    fireEvent.keyDown(screen.getByText("Model"), { key: "Enter" });
+    fireEvent.keyDown(await screen.findByRole("menuitem", { name: "One" }), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("menuitem")).toBeNull());
+    expect(useUiStore.getState().quickCaptureOpen).toBe(true);
+
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(useUiStore.getState().quickCaptureOpen).toBe(false);
+  });
+});
 
 describe("QuickCaptureOverlay", () => {
   beforeEach(() => {

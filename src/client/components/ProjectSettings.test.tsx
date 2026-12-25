@@ -127,7 +127,7 @@ describe("ProjectSettings", () => {
     const onClose = vi.fn();
     render(<ProjectSettings {...defaultProps} onClose={onClose} />);
     await userEvent.keyboard("{Escape}");
-    expect(onClose).toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("calls onClose on close button (x) click", async () => {

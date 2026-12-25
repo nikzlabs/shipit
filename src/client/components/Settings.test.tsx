@@ -92,6 +92,40 @@ describe("Settings", () => {
     expect(onClose).toHaveBeenCalled();
   });
 
+  describe("Escape on something nested in Settings", () => {
+    function openWithKey() {
+      const now = Date.now();
+      useSettingsStore.getState().setCredentialRoutes([{
+        id: "cred_1", serviceId: "deepseek", billingMode: "key", via: "string",
+        label: "DS", isPrimary: true, status: "ready", createdAt: now, updatedAt: now,
+      }]);
+      const onClose = vi.fn();
+      render(<Settings {...defaultProps} onClose={onClose} />);
+      return onClose;
+    }
+
+    it("closes only the menu, and then Settings, once", async () => {
+      const onClose = openWithKey();
+      await userEvent.click(screen.getByLabelText("Manage DS"));
+      await screen.findByRole("menu");
+      await userEvent.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+      expect(onClose).not.toHaveBeenCalled();
+
+      await userEvent.keyboard("{Escape}");
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(["rename", "replace"])("cancels only the %s field", async (action) => {
+      const onClose = openWithKey();
+      await userEvent.click(screen.getByLabelText("Manage DS"));
+      await userEvent.click(await screen.findByTestId(`credential-${action}-cred_1`));
+      await userEvent.type(await screen.findByTestId(`credential-${action}-input-cred_1`), "x{Escape}");
+      expect(screen.queryByTestId(`credential-${action}-input-cred_1`)).toBeNull();
+      expect(onClose).not.toHaveBeenCalled();
+    });
+  });
+
   it("calls onClose on close button (x) click", async () => {
     const onClose = vi.fn();
     render(<Settings {...defaultProps} onClose={onClose} />);

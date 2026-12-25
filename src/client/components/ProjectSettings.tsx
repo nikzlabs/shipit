@@ -36,18 +36,10 @@ export function ProjectSettings({
   const repoUrl = useProjectRepoUrl();
   const [activeTab, setActiveTab] = useState<Tab>(initialTab);
 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      onClose();
-    }
-  };
-
   return (
     <Dialog open onOpenChange={(isOpen) => { if (!isOpen) onClose(); }}>
       <DialogContent
         className="rounded-lg border-(--color-border-secondary) max-w-2xl w-full md:mx-4 flex flex-col md:h-120 max-md:h-full"
-        onKeyDown={handleKeyDown}
       >
         {/* Header — pr leaves room for the dialog's corner close button */}
         <div className="flex items-center px-5 py-4 pr-12 border-b border-(--color-border-secondary)">
