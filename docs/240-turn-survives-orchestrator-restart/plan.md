@@ -386,15 +386,19 @@ time is not followed at all. A turn on a worker older than planning#639 that
 the CLI started on its own still reports `turnActive: false`, so no attempt
 finds it (§6, "Older workers").
 
-## Known limit: a turn longer than the replay buffer
+## A turn longer than the replay buffer
 
-The worker's ring buffer holds 5000 events. A turn that outruns it can only be
-replayed from its tail, and its earliest rows are unrecoverable — the adoption
-logs `PARTIAL replay — buffer starts at <seq>` when `oldestSseSeq` has passed
-`turnStartSseSeq`. This is still a strict improvement: before the fix such a
-turn was lost *entirely* (and then deleted from history by the next turn's
-`replaceInProgress`). Raising the capacity, or persisting the tail differently,
-is the follow-up if this shows up in practice.
+The worker's ring buffer holds 5000 events, so a longer turn is replayed only from its middle; the
+adoption logs `PARTIAL replay — buffer starts at <seq>`. So the replay does not rebuild what the
+saved rows hold. Each save stores the last worker event it covers (`in_progress_seq` in
+`transcript_revisions`), and `handleReplay` puts the saved agent rows back at that event
+(`groupsFromRows`): only later events add to them. The anchors of cards and steers count the same
+rows. When the rows were rebuilt from the partial replay alone, the earlier ones were deleted, and
+the anchors pointed past the end: every card moved behind each new row, and each save rewrote the
+whole turn.
+
+**Known limits:** events that left the buffer after the last save are lost. Rows without a usable
+`in_progress_seq`, such as those of a build before it, are still replaced by what is replayed.
 
 `turnStartHeadHash` is also unavailable for an adopted turn (the process that
 knew it is gone), so `postTurnCommit` skips the "branch tip moved with a clean

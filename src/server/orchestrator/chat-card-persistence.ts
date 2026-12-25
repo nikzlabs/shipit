@@ -11,7 +11,7 @@ import type { PersistedMessage } from "./chat-history.js";
 import { markMessagesCommitted, type CommittedBodyIds } from "./transcript-projection.js";
 
 export interface InProgressPersister {
-  replaceInProgress(sessionId: string, messages: PersistedMessage[]): void;
+  replaceInProgress(sessionId: string, messages: PersistedMessage[], workerSeq?: number): void;
   append(sessionId: string, message: PersistedMessage): unknown;
   hasInProgress?(sessionId: string): boolean;
 }
@@ -187,12 +187,12 @@ export function finalizeCutOffTurnRows(
 /** False when nothing was saved; `lastPersistedBufferIndex` must then stay where it is. */
 export function persistTurnInProgress(
   chatHistoryManager: Pick<InProgressPersister, "replaceInProgress">,
-  runner: TurnRows & { committedBodyIds?: CommittedBodyIds; replaying?: boolean },
+  runner: TurnRows & { committedBodyIds?: CommittedBodyIds; replaying?: boolean; rowsWorkerSeq?: number | undefined },
   sessionId: string,
 ): boolean {
   if (turnRowsFinalized(runner) || runner.replaying) return false;
   const messages = turnMessages(runner, { inProgress: true });
-  chatHistoryManager.replaceInProgress(sessionId, messages);
+  chatHistoryManager.replaceInProgress(sessionId, messages, runner.rowsWorkerSeq);
   // Mark the written snapshot, not live groups that can keep accumulating content.
   if (runner.committedBodyIds) markMessagesCommitted(runner.committedBodyIds, messages);
   return true;
@@ -217,6 +217,17 @@ export function recordedCardsFromRows(rows: PersistedMessage[]): RecordedChatCar
     cards.push({ afterGroupIndex: groups, message });
   }
   return cards;
+}
+
+/** The agent rows, likewise, for a replay that adds to them. */
+export function groupsFromRows(rows: PersistedMessage[]): ChatMessageGroup[] {
+  return rows.filter((row) => row.role === "assistant" && isAgentRow(row)).map((row) => ({
+    text: row.text,
+    toolUse: [...(row.toolUse ?? [])],
+    ...(row.toolResults ? { toolResults: row.toolResults } : {}),
+    ...(row.subagentEvents ? { subagentEvents: row.subagentEvents } : {}),
+    ...(row.agentMessageId !== undefined ? { agentMessageId: row.agentMessageId } : {}),
+  }));
 }
 
 /**

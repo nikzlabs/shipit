@@ -1490,6 +1490,11 @@ const MIGRATIONS: Migration[] = [
     if (columns.some((c) => c.name === "clone_error")) return;
     db.exec("ALTER TABLE repos ADD COLUMN clone_error TEXT");
   },
+  (db) => {
+    const columns = db.prepare("PRAGMA table_info(transcript_revisions)").all() as { name: string }[];
+    if (columns.some((c) => c.name === "in_progress_seq")) return;
+    db.exec("ALTER TABLE transcript_revisions ADD COLUMN in_progress_seq INTEGER");
+  },
 ];
 
 /** Guard tests that rewind user_version and replay later migrations. */
