@@ -102,8 +102,8 @@ import { ServiceError } from "./types.js";
  *
  * **`domains` is a superset of what the write takes.** The decision handler
  * holds them across its baseline check and the write, so the nested acquisition
- * inside `settings-apply.ts` may name no other domain. Payload operations derive
- * both from the same patch builder.
+ * inside `settings-apply.ts` may name no other domain. Payload operations get
+ * theirs from `domainsOfSave`.
  *
  * A declared-proposable setting with no operation here is refused at propose time,
  * by name.
