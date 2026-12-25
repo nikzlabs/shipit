@@ -185,7 +185,7 @@ round-trips beyond a single `git diff --cached`. It does not stall a turn.
 
 - `src/server/shared/secret-scan.ts` — the detector and **single source of truth
   for patterns**: `SECRET_RULES`, `scanDiffForSecrets`,
-  `scanCommitMessagesForSecrets`, `redactSecret`,
+  `scanCommitMessageForSecrets`, `redactSecret`,
   `redactSecretsInText`, `isAllowlistedPath`, inline-allow markers.
 - `src/server/shared/git.ts` — `GitManager.autoCommit` runs the scan on the
   staged diff and refuses the commit on a finding (also scrubs the commit
@@ -288,7 +288,7 @@ A Codex review (planning#171) surfaced additional vectors, now closed:
   commit that is already on the remote is not scanned, and neither is a rebased
   copy of one with the same patch, so rebasing published work is not refused. The
   scan also reads the message of each unpublished commit and reports a finding as
-  `(commit message)`; only a message that the remote branch already holds unchanged
+  `(commit message)` with the commit's id; only a message that the remote branch already holds unchanged
   is accepted. The allow marker works on a message line too. A scan that cannot run refuses the push.
   `post-turn.ts` runs the same scan when HEAD moved or a block stands, so the
   block stays until no unpushed commit holds the secret. Such a block is marked

@@ -114,6 +114,32 @@ describe("GitManager push — docs/213 secret-scan guard on unpublished commits"
     expect(await remoteHas(BRANCH)).toBe(false);
   });
 
+  it("names each commit whose message holds a secret, whatever log encoding is configured", async () => {
+    await commit("a.txt", "a\n", `first ${FAKE_PAT}`);
+    const first = await git.getHeadHash();
+    await commit("b.txt", "b\n", `second ${FAKE_PAT}`);
+    const second = await git.getHeadHash();
+    await simpleGit(workspace).addConfig("i18n.logOutputEncoding", "UTF-16LE");
+
+    const findings = await git.scanUnpublishedCommits(BRANCH);
+
+    expect(findings).toHaveLength(2);
+    expect(findings[0].description).toContain(second!.slice(0, 12));
+    expect(findings[1].description).toContain(first!.slice(0, 12));
+  });
+
+  it("refuses the push when the messages could not be read in full", async () => {
+    await commit("a.txt", "a\n", "clean");
+    const raw = (git as unknown as { git: { raw: (args: string[]) => Promise<string> } }).git;
+    const read = raw.raw.bind(raw);
+    vi.spyOn(raw, "raw").mockImplementation(async (args) => {
+      const out = await read(args);
+      return args.includes("--no-patch") ? out.slice(0, out.lastIndexOf("\0")) : out;
+    });
+    await expect(git.push("origin", BRANCH)).rejects.toThrow(/Could not read the messages/);
+    expect(await remoteHas(BRANCH)).toBe(false);
+  });
+
   it("pushes a commit whose message line carries the allow marker", async () => {
     await commit("a.txt", "a\n", `first\n\nsample ${FAKE_PAT} gitleaks:allow`);
     await git.push("origin", BRANCH);

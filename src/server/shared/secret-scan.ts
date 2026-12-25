@@ -110,14 +110,14 @@ function scanLine(content: string): { rule: SecretRule; match: string }[] {
   return out;
 }
 
-export function scanCommitMessagesForSecrets(messages: string[]): SecretFinding[] {
+export function scanCommitMessageForSecrets(sha: string, message: string): SecretFinding[] {
   const findings = new Map<string, SecretFinding>();
-  for (const line of messages.flatMap((message) => message.split("\n"))) {
+  for (const line of message.split("\n")) {
     for (const { rule, match } of scanLine(line)) {
       const redacted = redactSecret(match);
       findings.set(`${rule.id}|${redacted}`, {
         rule: rule.id,
-        description: `${rule.description} — in a commit message`,
+        description: `${rule.description} — in the message of commit ${sha.slice(0, 12)}`,
         file: "(commit message)",
         redacted,
       });

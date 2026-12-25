@@ -3,7 +3,7 @@ import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import {
-  scanCommitMessagesForSecrets, scanDiffForSecrets, redactSecretsInText, type SecretFinding,
+  scanCommitMessageForSecrets, scanDiffForSecrets, redactSecretsInText, type SecretFinding,
 } from "./secret-scan.js";
 import {
   safeSimpleGit,
@@ -623,23 +623,29 @@ export class GitManager {
         "--diff-merges=combined", ...commits.slice(i, i + SCAN_COMMITS_PER_CALL), "--",
       ]);
     }
-    let messages = (await this.commitMessages(unpublished))
-      .filter((message) => scanCommitMessagesForSecrets([message]).length > 0);
-    if (messages.length > 0 && hasTracking) {
-      const published = new Set(await this.commitMessages(await listed(tracking, "--not", ref)));
-      messages = messages.filter((message) => !published.has(message));
+    let flagged = (await this.commitMessages(unpublished))
+      .map(({ sha, message }) => ({ message, findings: scanCommitMessageForSecrets(sha, message) }))
+      .filter(({ findings }) => findings.length > 0);
+    if (flagged.length > 0 && hasTracking) {
+      const onRemote = await this.commitMessages(await listed(tracking, "--not", ref));
+      const published = new Set(onRemote.map(({ message }) => message));
+      flagged = flagged.filter(({ message }) => !published.has(message));
     }
-    return [...scanDiffForSecrets(patches), ...scanCommitMessagesForSecrets(messages)];
+    return [...scanDiffForSecrets(patches), ...flagged.flatMap(({ findings }) => findings)];
   }
 
-  private async commitMessages(commits: string[]): Promise<string[]> {
-    const messages: string[] = [];
+  private async commitMessages(commits: string[]): Promise<{ sha: string; message: string }[]> {
+    const messages: { sha: string; message: string }[] = [];
     for (let i = 0; i < commits.length; i += SCAN_COMMITS_PER_CALL) {
+      const batch = commits.slice(i, i + SCAN_COMMITS_PER_CALL);
       const out = await this.git.raw([
-        "log", "--no-walk=unsorted", "--no-patch", "--format=%x00%B%x00", "--no-color",
-        ...commits.slice(i, i + SCAN_COMMITS_PER_CALL), "--",
+        "log", "--no-walk=unsorted", "--no-patch", "--encoding=UTF-8", "--format=%x00%H%x00%B%x00", "--no-color", ...batch, "--",
       ]);
-      messages.push(...out.split("\0").filter((_, index) => index % 2 === 1));
+      const fields = out.split("\0");
+      if (fields.length !== 3 * batch.length + 1 || batch.some((sha, n) => fields[3 * n + 1] !== sha)) {
+        throw new Error("Could not read the messages of the unpublished commits.");
+      }
+      messages.push(...batch.map((sha, n) => ({ sha, message: fields[3 * n + 2] })));
     }
     return messages;
   }
