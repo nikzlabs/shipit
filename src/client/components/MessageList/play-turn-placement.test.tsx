@@ -39,10 +39,42 @@ describe("where a turn's Play button is drawn", () => {
     expect(screen.queryByTestId("play-turn")).toBeNull();
   });
 
+  it("treats a steered turn as one turn: no button while it runs, one when it is done", () => {
+    const steered = (streaming: boolean): ChatMessage[] => [
+      user, { role: "assistant", text: "Earlier." },
+      user, { role: "assistant", text: "Before the steer." }, { ...user, steered: true }, { ...reply, streaming },
+    ];
+    const places = () => screen.getAllByTestId("play-turn").map((el) => el.closest("[data-compact-content]")?.textContent);
+    const { rerender } = render(<MessageList messages={steered(true).slice(0, -1)} isLoading />);
+    expect(places()).toEqual([expect.stringContaining("Earlier.")]);
+    rerender(<MessageList messages={steered(true)} isLoading />);
+    expect(places()).toEqual([expect.stringContaining("Earlier.")]);
+    // A background task keeps `isLoading` on after the turn finished.
+    rerender(<MessageList messages={steered(false)} isLoading />);
+    expect(places()).toEqual([expect.stringContaining("Earlier."), expect.stringContaining("Done.")]);
+  });
+
+  it("does not offer to resume the reply that a rewind replaced on the same row", () => {
+    useSessionStore.setState({ sessionId: "one" });
+    usePlaybackStore.setState({ state: "paused", playingTurnId: "one:1:Done." });
+    const { rerender } = render(<MessageList messages={[user, reply]} isLoading={false} />);
+    expect(screen.getByTestId("play-turn")).toHaveAttribute("data-state", "paused");
+    rerender(<MessageList messages={[user, { role: "assistant", text: "Done differently." }]} isLoading={false} />);
+    expect(screen.getByTestId("play-turn")).toHaveAttribute("data-state", "idle");
+  });
+
+  it("keeps showing playback when the turn's commit is linked", () => {
+    useSessionStore.setState({ sessionId: "one" });
+    usePlaybackStore.setState({ state: "playing", playingTurnId: "one:1:Done." });
+    const { rerender } = render(<MessageList messages={[user, reply]} isLoading={false} />);
+    rerender(<MessageList messages={[user, { ...reply, commitHash: "abc" }]} isLoading={false} />);
+    expect(screen.getByTestId("play-turn")).toHaveAttribute("data-state", "playing");
+  });
+
   it("does not show one session's playback on the same row of another session", () => {
     useSessionStore.setState({ sessionId: "one" });
     const { unmount } = render(<MessageList messages={[user, reply]} isLoading={false} />);
-    usePlaybackStore.setState({ state: "error", playingTurnId: "one:turn-1" });
+    usePlaybackStore.setState({ state: "error", playingTurnId: "one:1:Done." });
     unmount();
 
     render(<MessageList messages={[user, reply]} isLoading={false} />);

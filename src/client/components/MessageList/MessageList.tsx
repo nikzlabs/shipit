@@ -21,6 +21,7 @@ import { useSettingsStore } from "../../stores/settings-store.js";
 import { usePrStore } from "../../stores/pr-store.js";
 import { ChatQuoteReply } from "../ChatQuoteReply.js";
 import { SessionStatusCard } from "../SessionStatusCard.js";
+import { startsTurn } from "../../utils/subagent-runs.js";
 import { extractTurnProse, hasSpeakableProse } from "../../voice/extract-turn-prose.js";
 
 import type { ChatMessage } from "./types.js";
@@ -228,14 +229,15 @@ export function MessageList({
         if (runStart < 0) runStart = i;
         if (m.streaming) streaming = true;
         if (m.text.trim() && !m.rolledBack && !hasCardContent(m)) lastBubble = i;
-      } else if (m.role === "user") {
+      } else if (startsTurn(m)) {
         flush(i);
         runStart = -1;
         lastBubble = -1;
         streaming = false;
       }
     }
-    flush(messages.length);
+    // A steer at the end still waits for its reply.
+    if (messages.at(-1)?.role !== "user") flush(messages.length);
     return map;
   }, [messages, voicePlaybackEnabled]);
 

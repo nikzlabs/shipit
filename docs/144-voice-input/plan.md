@@ -911,7 +911,7 @@ There is exactly one `HTMLAudioElement` in the app at a time, owned by
 the playback store. `play(turnId, text)`:
 
 1. If a different turn is already playing, stops it and frees the element.
-2. Looks up the cached blob URL keyed by `(turnId, text, voice, speed)` in
+2. Looks up the cached blob URL keyed by `(turnId, voice, speed)` in
    the store; if present, reuses it (instant replay without a fetch).
 3. Otherwise opens `POST /api/voice/speak`, wraps the response in a
    `MediaSource`, attaches it to a new `Audio`, starts playback.

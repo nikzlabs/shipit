@@ -132,8 +132,27 @@ describe("useVoicePlayback", () => {
     await act(async () => { await result.current.play("t-el", "hello"); });
     expect(result.current).toMatchObject({ state: "error", playingTurnId: "t-el" });
 
+    // Retry must fetch again: the cached audio is what could not be decoded.
+    const requests = fetchMock.mock.calls.length;
     await act(async () => { await result.current.play("t-el", "hello"); });
     expect(result.current).toMatchObject({ state: "playing", playingTurnId: "t-el", errorMessage: null });
+    expect(fetchMock).toHaveBeenCalledTimes(requests + 1);
+  });
+
+  it("shows an error when a resume fails, but not when a pause interrupts it", async () => {
+    const { result } = renderHook(() => useVoicePlayback());
+    await act(async () => { await result.current.play("t-resume", "hello"); });
+
+    act(() => { result.current.pause(); });
+    playSpy.mockRejectedValueOnce(new DOMException("interrupted by pause()", "AbortError"));
+    act(() => { result.current.resume(); result.current.pause(); });
+    await flushMicrotasks();
+    expect(result.current).toMatchObject({ state: "paused", playingTurnId: "t-resume" });
+
+    playSpy.mockRejectedValueOnce(new Error("device lost"));
+    act(() => { result.current.resume(); });
+    await flushMicrotasks();
+    expect(result.current).toMatchObject({ state: "error", playingTurnId: "t-resume" });
   });
 
   it("returns a blocked autoplay to tap-to-play, and reports a block after a press", async () => {
@@ -158,21 +177,21 @@ describe("useVoicePlayback", () => {
     const pending: { resolve: (r: Response) => void; reject: (e: Error) => void }[] = [];
     fetchMock.mockImplementation(() => new Promise<Response>((resolve, reject) => { pending.push({ resolve, reject }); }));
 
-    act(() => { void result.current.play("A1", `alpha ${_name}`); });
-    act(() => { void result.current.play("B1", `beta ${_name}`); });
+    act(() => { void result.current.play(`A1 ${_name}`, `alpha ${_name}`); });
+    act(() => { void result.current.play(`B1 ${_name}`, `beta ${_name}`); });
     act(() => { settle(pending[0]); });
     await flushMicrotasks();
-    expect(result.current).toMatchObject({ state: "loading", playingTurnId: "B1" });
+    expect(result.current).toMatchObject({ state: "loading", playingTurnId: `B1 ${_name}` });
     act(() => { pending[1].resolve(audioBlobResponse()); });
     await flushMicrotasks();
-    expect(result.current).toMatchObject({ state: "playing", playingTurnId: "B1" });
+    expect(result.current).toMatchObject({ state: "playing", playingTurnId: `B1 ${_name}` });
 
-    act(() => { void result.current.play("A2", `gamma ${_name}`); });
-    act(() => { void result.current.play("B1", `beta ${_name}`); });
+    act(() => { void result.current.play(`A2 ${_name}`, `gamma ${_name}`); });
+    act(() => { void result.current.play(`B1 ${_name}`, `beta ${_name}`); });
     await flushMicrotasks();
     act(() => { settle(pending[2]); });
     await flushMicrotasks();
-    expect(result.current).toMatchObject({ state: "playing", playingTurnId: "B1" });
+    expect(result.current).toMatchObject({ state: "playing", playingTurnId: `B1 ${_name}` });
   });
 
   it("does not stop the newer audio when the superseded element's play() rejects", async () => {
@@ -204,13 +223,7 @@ describe("useVoicePlayback", () => {
 
     expect(playSpy).toHaveBeenCalledTimes(1);
     expect(result.current).toMatchObject({ state: "playing", playingTurnId: "twice" });
-  });
-
-  it("does not replay old audio when the text under the same turn id changed", async () => {
-    const { result } = renderHook(() => useVoicePlayback());
-    await act(async () => { await result.current.play("same-id", "before the rewind"); });
-    await act(async () => { await result.current.play("same-id", "after the rewind"); });
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(URL.createObjectURL)).toHaveBeenCalledTimes(1);
   });
 
   it("asks for speed 1 when the stored speed is one the provider refuses", async () => {

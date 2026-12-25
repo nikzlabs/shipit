@@ -4,7 +4,7 @@
  * Owns the single `HTMLAudioElement` invariant: at most one turn plays at
  * a time, backed by one audio element. Pressing Play on a new turn stops
  * and frees the previous one. Synthesized audio blobs are cached per
- * `(turnId, text, voice, speed)` so re-pressing Play is instant and doesn't
+ * `(turnId, voice, speed)` so re-pressing Play is instant and doesn't
  * re-hit the TTS endpoint.
  */
 
@@ -34,8 +34,8 @@ const blobCache = new Map<string, string>();
 
 const MAX_CACHED_BLOBS = 32;
 
-function cacheKey(turnId: string, text: string, voice: string, speed: number): string {
-  return JSON.stringify([turnId, text, voice, speed]);
+function cacheKey(turnId: string, voice: string, speed: number): string {
+  return `${turnId}:${voice}:${speed}`;
 }
 
 function rememberBlobUrl(key: string, url: string): void {
@@ -47,6 +47,12 @@ function rememberBlobUrl(key: string, url: string): void {
     if (stale) URL.revokeObjectURL(stale);
     blobCache.delete(oldestKey);
   }
+}
+
+function forgetBlobUrl(key: string): void {
+  const url = blobCache.get(key);
+  if (url) URL.revokeObjectURL(url);
+  blobCache.delete(key);
 }
 
 export const usePlaybackStore = create<PlaybackStore>((set, get) => {
@@ -61,7 +67,7 @@ export const usePlaybackStore = create<PlaybackStore>((set, get) => {
     }
   }
 
-  function attachListeners(el: HTMLAudioElement): void {
+  function attachListeners(el: HTMLAudioElement, key: string): void {
     el.onloadedmetadata = () => {
       set({ durationMs: Number.isFinite(el.duration) ? el.duration * 1000 : 0 });
     };
@@ -73,6 +79,7 @@ export const usePlaybackStore = create<PlaybackStore>((set, get) => {
       set({ state: "idle", playingTurnId: null, positionMs: 0 });
     };
     el.onerror = () => {
+      forgetBlobUrl(key);
       teardownAudio();
       set({ state: "error", errorMessage: "Playback failed" });
     };
@@ -95,7 +102,7 @@ export const usePlaybackStore = create<PlaybackStore>((set, get) => {
       teardownAudio();
       set({ state: "loading", playingTurnId: turnId, positionMs: 0, durationMs: 0, errorMessage: null });
 
-      const key = cacheKey(turnId, text, `${ttsProvider}:${ttsVoice}`, ttsSpeed);
+      const key = cacheKey(turnId, `${ttsProvider}:${ttsVoice}`, ttsSpeed);
       let url = blobCache.get(key);
       if (url) {
 
@@ -123,6 +130,7 @@ export const usePlaybackStore = create<PlaybackStore>((set, get) => {
             return;
           }
           const blob = await res.blob();
+          if (superseded()) return;
           url = URL.createObjectURL(blob);
           rememberBlobUrl(key, url);
         } catch (err) {
@@ -132,11 +140,9 @@ export const usePlaybackStore = create<PlaybackStore>((set, get) => {
         }
       }
 
-      if (superseded()) return;
-
       const el = new Audio(url);
       audioEl = el;
-      attachListeners(el);
+      attachListeners(el, key);
       try {
         await el.play();
         if (!superseded()) set({ state: "playing" });
@@ -144,7 +150,9 @@ export const usePlaybackStore = create<PlaybackStore>((set, get) => {
         if (superseded()) return;
         console.error("Audio play() rejected", err);
         teardownAudio();
-        if (opts?.autoplay && err instanceof DOMException && err.name === "NotAllowedError") {
+        const blocked = err instanceof DOMException && err.name === "NotAllowedError";
+        if (!blocked) forgetBlobUrl(key);
+        if (blocked && opts?.autoplay) {
           set({ state: "idle", playingTurnId: null });
           return;
         }
@@ -161,8 +169,15 @@ export const usePlaybackStore = create<PlaybackStore>((set, get) => {
 
     resume: () => {
       if (audioEl && get().state === "paused") {
-        void audioEl.play();
+        const el = audioEl;
         set({ state: "playing" });
+        el.play().catch((err: unknown) => {
+          // `pause()` rejects a pending play() with an AbortError.
+          if (audioEl !== el || (err instanceof DOMException && err.name === "AbortError")) return;
+          console.error("Audio play() rejected", err);
+          teardownAudio();
+          set({ state: "error", errorMessage: "Couldn't play — try again" });
+        });
       }
     },
 

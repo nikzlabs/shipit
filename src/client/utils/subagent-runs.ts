@@ -167,6 +167,11 @@ function consultRun(card: SubAgentConsultCard): ConsultSubagentRun {
   };
 }
 
+/** Whether this row starts a turn, rather than joining the running one or waiting behind it. */
+export function startsTurn(m: ChatMessage): boolean {
+  return m.role === "user" && !m.queued && !m.steered && !m.inProgress;
+}
+
 /**
  * Every sub-agent of the session, in the order they appeared, read from the
  * same persisted history the transcript loads — so the list survives a reload
@@ -186,7 +191,7 @@ export function deriveSubagentRuns(
 ): SubagentRun[] {
   let lastUserIndex = -1;
   messages.forEach((m, i) => {
-    if (m.role === "user" && !m.queued && !m.steered && !m.inProgress) lastUserIndex = i;
+    if (startsTurn(m)) lastUserIndex = i;
   });
 
   const runs: SubagentRun[] = [];
