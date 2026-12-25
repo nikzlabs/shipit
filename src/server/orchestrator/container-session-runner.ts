@@ -7,7 +7,7 @@ import { CONTAINER_WORKSPACE_DIR } from "../shared/fs-constants.js";
 import type { PresentStateEntry } from "../shared/types/ws-server-messages.js";
 import type { AgentGoalCommand, AgentGoalCommandResult, WorkerAgentGoalBody, WorkerResidentSpawn } from "../shared/types/agent-types.js";
 import type { PresentStore } from "./present-store.js";
-import { countRestored, emitChatCard, persistTurnInProgress, savedBeforeReplay, type InProgressPersister } from "./chat-card-persistence.js";
+import { countRestored, emitChatCard, groupsFromRows, persistTurnInProgress, savedBeforeReplay, type InProgressPersister } from "./chat-card-persistence.js";
 import type { PersistedMessage } from "./chat-history.js";
 import type { SessionRunnerInterface, SessionRunnerEvents, QueuedMessage, SystemTurnDeps, AnswerHoldStore, ChatMessageGroup, SteeredMessage, RecordedChatCard, DispatchAdmission } from "./session-runner.js";
 import type { SessionHold } from "./session-hold.js";
@@ -121,6 +121,9 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
   // The worker's last event when it reported the adopted turn, and the events up to it so far.
   private _replayEndSeq = 0;
   private _replay: SSEEvent[] = [];
+  // The last event in `unreplayedRows`, and the last one handled here.
+  private _unreplayedRowsSeq: number | undefined;
+  private _handledSeq: number | undefined;
   private _lastTurnErrored = false;
   private _guardedUnavailable = false;
   readonly awaitingPermissionIds = new Set<string>();
@@ -956,7 +959,7 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
       ...(status.silentCompaction === true ? { silentCompaction: true } : {}),
     }, status.resident);
     if (!adopted) return false;
-    if (status.latestSseSeq > turnStartSeq) this.keepSavedRowsUntilReplayed(status.latestSseSeq);
+    if (status.latestSseSeq > turnStartSeq) this.keepSavedRowsUntilReplayed(turnStartSeq, status.latestSseSeq);
     await adopted;
     return true;
   }
@@ -983,10 +986,15 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
 
   // The replay is handled in one go: its first save would otherwise replace the turn's saved rows
   // with its first events, and a turn that ended then would keep only those.
-  private keepSavedRowsUntilReplayed(replayEndSeq: number): void {
+  private keepSavedRowsUntilReplayed(turnStartSeq: number, replayEndSeq: number): void {
     try {
-      const rows = this._systemTurnDeps?.listenerDeps.chatHistoryManager.loadInProgress(this.sessionId) ?? [];
+      const history = this._systemTurnDeps?.listenerDeps.chatHistoryManager;
+      const rows = history?.loadInProgress(this.sessionId) ?? [];
       if (rows.length === 0) return;
+      const savedSeq = history?.inProgressSeq(this.sessionId);
+      // Out of range, it does not count this worker's events of this turn.
+      this._unreplayedRowsSeq =
+        savedSeq !== undefined && savedSeq > turnStartSeq && savedSeq <= replayEndSeq ? savedSeq : undefined;
       this.unreplayedRows = rows;
       this._replayEndSeq = replayEndSeq;
       this._replay = [];
@@ -1918,9 +1926,25 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
     const held = countRestored(savedRows);
     const steersBefore = this.steeredMessages.length;
     const cardsBefore = this.recordedCards.length;
+    // The worker keeps only its last events, so the saved rows, not the replay, stand for what they hold.
+    let savedSeq = this._unreplayedRowsSeq;
+    const savedGroups = groupsFromRows(savedRows);
+    const continueSavedRows = (): void => {
+      savedSeq = undefined;
+      if (this.turnEpoch !== epoch) return;
+      this.chatMessageGroups = savedGroups;
+    };
+    // Exact once the replay has an event of the main agent; until then, the rows say if the last group is open.
+    if (savedSeq !== undefined) this.needsNewMessageGroup = !!savedGroups.at(-1)?.toolResults?.length;
     // One save at the end: a save per replayed tool result would rewrite the turn each time.
     this.replaying = true;
-    for (const event of replay) this.handleSSEEvent(event);
+    for (const event of replay) {
+      if (savedSeq !== undefined && event.seq! > savedSeq) continueSavedRows();
+      this.handleSSEEvent(event);
+    }
+    if (savedSeq !== undefined) continueSavedRows();
+    // The stream can lose held events, but what they said is in the rows.
+    if ((this._handledSeq ?? 0) < (this._unreplayedRowsSeq ?? 0)) this._handledSeq = this._unreplayedRowsSeq;
     this.replaying = false;
     this.unreplayedRows = undefined;
     if (!this._isRunning) return;
@@ -1943,7 +1967,13 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
     }
   }
 
+  /** The last worker event that a save of the turn's rows holds now; before the replay, it writes the earlier process's rows back. */
+  get rowsWorkerSeq(): number | undefined {
+    return this.unreplayedRows ? this._unreplayedRowsSeq : this._handledSeq;
+  }
+
   private handleSSEEvent(event: SSEEvent): void {
+    this._handledSeq = event.seq ?? this._handledSeq;
     try {
       const data = JSON.parse(event.data) as Record<string, unknown>;
       this.sse.markActivity();
