@@ -154,7 +154,7 @@ describe("Integration: live steering (docs/140)", () => {
     const claude = await waitForClaude(() => lastClaude);
     claude.initSession("steer-reject-session");
 
-    client.send({ type: "send_message", text: "Steer me", sessionId: client.sessionId });
+    client.send({ type: "send_message", text: "Steer me", permissionMode: "plan", sessionId: client.sessionId });
     await drainUntil(client, (m) => m.type === "message_steered");
 
     const runner = (app as any).runnerRegistry.get(client.sessionId);
@@ -166,7 +166,7 @@ describe("Integration: live steering (docs/140)", () => {
     expect(queued).toMatchObject({ type: "message_queued", text: "Steer me" });
 
     expect(runner.steeredMessages.length).toBe(0);
-    expect(runner.messageQueue.map((m: { text: string }) => m.text)).toContain("Steer me");
+    expect(runner.messageQueue).toContainEqual(expect.objectContaining({ text: "Steer me", permissionMode: "plan" }));
 
     client.close();
   });

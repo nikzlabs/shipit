@@ -339,6 +339,7 @@ async function decideAndRunSend(
               files: historyFiles,
               uploadPaths: steerUploadPaths,
               assembledPrompt: steerPrompt,
+              ...(msg.permissionMode !== undefined ? { permissionMode: msg.permissionMode } : {}),
               ...(msg.requestId ? { clientRequestId: msg.requestId } : {}),
               sendOrder,
             });

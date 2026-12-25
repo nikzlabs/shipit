@@ -7,6 +7,7 @@ import {
   credentialFailureStopMessage,
   credentialSetAsideMessage,
 } from "../credential-failure-policy.js";
+import { saveAttemptOutput } from "./agent-message-builder.js";
 import { UNKNOWN_RESET_LOCKOUT_MS } from "./agent-rate-limits.js";
 import type { AgentListenerDeps, WireListenersOpts } from "./agent-listeners.js";
 
@@ -71,6 +72,7 @@ export function wireAuthRequiredHandler(
       }
       // Flush partial output before the error; the executor skips auth-path finalization.
       // The turn's rows are final after this, so the error row is appended after them.
+      saveAttemptOutput(runner, deps.chatHistoryManager, turnSessionId);
       finalizeTurnRows(deps.chatHistoryManager, runner, turnSessionId);
       emitChatCard(runner, ws, persisted, { chatHistoryManager: deps.chatHistoryManager, sessionId: turnSessionId });
     };
