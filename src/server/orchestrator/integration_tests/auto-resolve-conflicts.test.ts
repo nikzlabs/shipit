@@ -68,7 +68,7 @@ afterEach(async () => {
   dbManager.close();
   client.close();
   await app.close();
-  fs.rmSync(tmpDir, { recursive: true, force: true });
+  fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 
 async function createSession(): Promise<{ sessionId: string; sessionDir: string }> {
