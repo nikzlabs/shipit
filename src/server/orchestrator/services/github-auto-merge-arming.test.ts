@@ -513,14 +513,84 @@ describe("turning auto-merge off reaches a merge that GitHub holds", () => {
 
   it("but not a pull request that refused it", async () => {
     const s = setup({ status: summary() });
+    s.manager.syncNative("s1", undefined);
     s.enableAutoMerge.mockResolvedValueOnce({ success: false, message: "not allowed" });
     await toggleAutoMerge(s.githubAuth, s.poller, "s1", true);
     await toggleAutoMerge(s.githubAuth, s.poller, "s1", false);
     expect(s.disableAutoMerge).not.toHaveBeenCalled();
   });
 
-  it("but leaves GitHub alone for a merge that only ShipIt holds", async () => {
+  it("before the first poll after a restart, and records that it is off", async () => {
+    const s = setup({ status: summary() });
+    await toggleAutoMerge(s.githubAuth, s.poller, "s1", false);
+    s.manager.syncNative("s1", { mergeMethod: "squash", pr: { owner: "o", repo: "r", number: 42 } });
+    expect(s.manager.get("s1")?.enabled).toBe(false);
+  });
+
+  it("after the user turned it on in ShipIt before the first poll found it", async () => {
     const s = setup({ status: summary(), liveRunner: true });
+    await toggleAutoMerge(s.githubAuth, s.poller, "s1", true);
+    s.manager.syncNative("s1", { mergeMethod: "squash", pr: { owner: "o", repo: "r", number: 42 } });
+    expect(s.manager.get("s1")?.managed).toBe(true);
+    await toggleAutoMerge(s.githubAuth, s.poller, "s1", false);
+    expect(s.disableAutoMerge).toHaveBeenCalledWith("o", "r", 42);
+  });
+
+  it.each([
+    ["on and off", false],
+    ["a merge method, on and off", true],
+  ])("after %s in a live session, all before the first poll", async (_what, pickMethod) => {
+    const s = setup({ status: summary(), liveRunner: true });
+    if (pickMethod) await updateMergeMethod(s.githubAuth, s.poller, "s1", "rebase");
+    await toggleAutoMerge(s.githubAuth, s.poller, "s1", true);
+    await toggleAutoMerge(s.githubAuth, s.poller, "s1", false);
+    expect(s.disableAutoMerge).toHaveBeenCalledWith("o", "r", 42);
+  });
+
+  it.each([true, false])("and ShipIt does not merge while GitHub is asked (GitHub agrees: %s)", async (success) => {
+    const s = setup({ status: summary(), liveRunner: true });
+    await toggleAutoMerge(s.githubAuth, s.poller, "s1", true);
+    let managedMeanwhile: boolean | undefined;
+    s.disableAutoMerge.mockImplementationOnce(async () => {
+      managedMeanwhile = s.manager.get("s1")?.managed;
+      return { success, message: "" };
+    });
+    const setManaged = vi.spyOn(s.poller, "setAutoMergeManaged");
+    await Promise.allSettled([toggleAutoMerge(s.githubAuth, s.poller, "s1", false)]);
+    expect(managedMeanwhile).toBe(false);
+    expect(s.manager.get("s1")).toMatchObject({ enabled: !success, managed: !success });
+    if (!success) {
+      expect(s.manager.get("s1")?.managedReason).toBe("session-live");
+      expect(setManaged).toHaveBeenCalled();
+    }
+  });
+
+  it("after GitHub failed while it was turned on before the first poll", async () => {
+    const s = setup({ status: summary() });
+    s.enableAutoMerge.mockResolvedValueOnce({ success: false, message: "Failed to fetch PR details" });
+    await toggleAutoMerge(s.githubAuth, s.poller, "s1", true);
+    await toggleAutoMerge(s.githubAuth, s.poller, "s1", false);
+    expect(s.disableAutoMerge).toHaveBeenCalledWith("o", "r", 42);
+  });
+
+  it("also when the user picked a merge method before the first poll", async () => {
+    const s = setup({ status: summary() });
+    await updateMergeMethod(s.githubAuth, s.poller, "s1", "rebase");
+    s.manager.syncNative("s1", { mergeMethod: "squash", pr: { owner: "o", repo: "r", number: 42 } });
+    expect(s.manager.get("s1")).toMatchObject({ enabled: true, mergeMethod: "squash" });
+  });
+
+  it("and ShipIt does not take over a merge that it only read from GitHub", async () => {
+    const s = setup({ status: summary(), liveRunner: true });
+    s.manager.syncNative("s1", { mergeMethod: "squash", pr: { owner: "o", repo: "r", number: 42 } });
+    await activatePendingAutoMergeForPr(s.githubAuth, s.poller, "s1", PR_URL, 42);
+    expect(s.manager.get("s1")?.managed).toBeFalsy();
+  });
+
+  it.each([false, true])("but leaves GitHub alone for a merge that only ShipIt holds (method picked first: %s)", async (pickMethod) => {
+    const s = setup({ status: summary(), liveRunner: true });
+    if (pickMethod) await updateMergeMethod(s.githubAuth, s.poller, "s1", "rebase");
+    s.manager.syncNative("s1", undefined);
     await toggleAutoMerge(s.githubAuth, s.poller, "s1", true);
     await toggleAutoMerge(s.githubAuth, s.poller, "s1", false);
     expect(s.disableAutoMerge).not.toHaveBeenCalled();

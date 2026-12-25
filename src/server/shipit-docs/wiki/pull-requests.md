@@ -266,6 +266,8 @@ the branch has not reached GitHub yet, or because GitHub refused native
 auto-merge, which needs branch protection. An ⓘ beside the switch says which.
 When GitHub holds the auto-merge and does not turn it off, the switch stays on
 and a message says so.
+After ShipIt restarts, the switch shows the auto-merge that GitHub still holds.
+One that ShipIt was to perform itself is off after a restart.
 When a pull request has **no checks at all** and auto-merge is armed, the card
 warns in as many words that it will merge as soon as it is mergeable.
 

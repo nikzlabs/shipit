@@ -1574,7 +1574,8 @@ async function applyPendingAutoMerge(
   prNumber: number,
 ): Promise<void> {
   const autoMergeState = prStatusPoller.getAutoMergeState(sessionId);
-  if (!autoMergeState?.enabled) return;
+  // What GitHub already holds is not a request to arm this PR.
+  if (!autoMergeState?.enabled || autoMergeState.followsGitHub) return;
 
   const resolved = parseRepoFromPrUrl(prUrl);
   if (!resolved) return;
@@ -1664,7 +1665,21 @@ async function applyAutoMergeToggle(
 
   if (!enabled) {
     const nativePr = nativeAutoMergePr(prStatusPoller, sessionId);
-    if (nativePr) await disarmNativeAutoMerge(githubAuth, prStatusPoller, sessionId, nativePr);
+    if (nativePr) {
+      const state = prStatusPoller.getAutoMergeState(sessionId);
+      const managed = state?.managed;
+      // ShipIt must not merge by itself while GitHub is asked.
+      if (state && managed) state.managed = false;
+      try {
+        await disarmNativeAutoMerge(githubAuth, prStatusPoller, sessionId, nativePr);
+      } catch (err) {
+        // The setter also restarts polling, which can have stopped meanwhile.
+        if (managed && prStatusPoller.getAutoMergeState(sessionId) === state) {
+          prStatusPoller.setAutoMergeManaged(sessionId, true, state);
+        }
+        throw err;
+      }
+    }
   }
 
   const prStatus = prStatusPoller.getStatus(sessionId);
@@ -1686,27 +1701,34 @@ async function applyAutoMergeToggle(
   const mergeMethod = autoMergeState?.mergeMethod ?? "squash";
 
   if (enabled) {
+    const pr = { owner, repo, number: prStatus.prNumber };
+    // Without a state no poll has read GitHub yet, so it can still hold an auto-merge from before a restart.
+    const unreadPr = autoMergeState ? undefined : pr;
+    const takeOver = () => {
+      const state = prStatusPoller.setAutoMergeEnabled(sessionId, true);
+      state.nativePr ??= unreadPr;
+    };
     if (prStatusPoller.hasLiveRunner(sessionId)) {
-      prStatusPoller.setAutoMergeEnabled(sessionId, true);
+      takeOver();
       prStatusPoller.setAutoMergeManaged(sessionId, true, { managedReason: "session-live" });
       return { enabled: true, mergeMethod, managed: true, managedReason: "session-live" };
     }
 
     // Hold the merge until the remote branch includes this session's work.
     if (branchIsUnsynced(prStatusPoller, sessionId)) {
-      prStatusPoller.setAutoMergeEnabled(sessionId, true);
+      takeOver();
       prStatusPoller.setAutoMergeManaged(sessionId, true, { managedReason: "branch-unsynced" });
       return { enabled: true, mergeMethod, managed: true, managedReason: "branch-unsynced" };
     }
 
-    const result = await armNativeAutoMerge(githubAuth, { owner, repo, number: prStatus.prNumber }, mergeMethod);
+    const result = await armNativeAutoMerge(githubAuth, pr, mergeMethod);
 
     if (prWentTerminalDuringCall(prStatusPoller, sessionId, prStatus.prNumber)) {
       return { enabled: false, mergeMethod };
     }
 
     const state = prStatusPoller.setAutoMergeEnabled(sessionId, true);
-    state.nativePr = result.nativePr ?? state.nativePr;
+    state.nativePr = result.nativePr ?? state.nativePr ?? unreadPr;
     if (!result.success) {
       const settingsUrl = `https://github.com/${owner}/${repo}/settings`;
 
@@ -1723,7 +1745,7 @@ async function applyAutoMergeToggle(
     return { enabled: true, mergeMethod };
   } else {
     // A merged PR has no state left, and this must not create one.
-    if (autoMergeState) prStatusPoller.setAutoMergeEnabled(sessionId, false);
+    if (autoMergeState || !prWentTerminalDuringCall(prStatusPoller, sessionId, prStatus.prNumber)) prStatusPoller.setAutoMergeEnabled(sessionId, false);
     return { enabled: false, mergeMethod };
   }
 }
@@ -1739,7 +1761,10 @@ async function applyMergeMethod(
   const native = autoMergeState?.enabled && !autoMergeState.managed;
   const pr = native ? nativeAutoMergePr(prStatusPoller, sessionId) : undefined;
   if (!pr) {
+    const unreadPr = autoMergeState ? undefined : nativeAutoMergePr(prStatusPoller, sessionId);
     prStatusPoller.setMergeMethod(sessionId, method);
+    const state = prStatusPoller.getAutoMergeState(sessionId);
+    if (state && unreadPr) state.nativePr = unreadPr;
     return { mergeMethod: method };
   }
 
@@ -1749,6 +1774,8 @@ async function applyMergeMethod(
 
   // A session that became live must move from native to managed merging.
   if (prStatusPoller.hasLiveRunner(sessionId)) {
+    // A poll can have read GitHub as off since the call above.
+    prStatusPoller.setAutoMergeEnabled(sessionId, true);
     prStatusPoller.setAutoMergeManaged(sessionId, true, { managedReason: "session-live" });
     return { mergeMethod: method };
   }
