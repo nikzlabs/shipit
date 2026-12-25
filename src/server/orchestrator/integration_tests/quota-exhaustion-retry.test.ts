@@ -8,6 +8,8 @@ import { testDispatch } from "./dispatch-test-helpers.js";
 import { allRefusedMessage } from "../turn-executor.js";
 import { buildAccountFailoverNote, buildParkedFailoverNotice } from "../account-failover-note.js";
 import type { TurnOutcome } from "../turn-settlement.js";
+import { SessionManager } from "../sessions.js";
+import { createTestDatabaseManager } from "./test-helpers.js";
 
 interface FakeAgent extends EventEmitter {
   run: ReturnType<typeof vi.fn>;
@@ -170,6 +172,64 @@ describe("same-turn quota failover (docs/150-multiple-provider-subscriptions req
     await waitFor(() => !runner.running, "turn finished");
 
     runner.dispose({ force: true });
+  });
+
+  it("keeps the mark of a release card the first attempt raised (docs/322 req 9)", async () => {
+    const dbManager = createTestDatabaseManager();
+    const answerHold = new SessionManager(dbManager);
+    answerHold.track("s1");
+    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
+    const agents: FakeAgent[] = [];
+    const { deps } = makeDeps(agents);
+    runner.setSystemTurnDeps({ ...deps, answerHold });
+
+    runner.dispatch(testDispatch({ text: "cut an rc" }));
+    await waitFor(() => agents.length === 1 && agents[0]!.run.mock.calls.length === 1, "first agent run");
+    // What the release/prepare route does when it proposes an rc.
+    answerHold.setAwaitingAnswer("s1", true);
+    runner.dispatch(testDispatch({ text: "CI failed: fix it.", automatic: true }), { whenBusy: "queue" });
+    expect(answerHold.heldTurns("s1")).toHaveLength(1);
+    agents[0]!.emit("event", { type: "agent_result", error: QUOTA_ERROR, sessionId: "agent-sid" });
+
+    await waitFor(() => agents.length === 2 && agents[1]!.run.mock.calls.length === 1, "retry agent run");
+    expect(runner.queueLength).toBe(0);
+    expect(answerHold.heldTurns("s1")).toHaveLength(1);
+    agents[1]!.emit("event", { type: "agent_result", status: "success", sessionId: "agent-sid" });
+    agents[1]!.emit("done", 0);
+    await waitFor(() => !runner.running, "turn finished");
+    expect(answerHold.isAwaitingAnswer("s1")).toBe(true);
+
+    // This time the agent read the user's reply to the card before the account ran out.
+    runner.dispatch(testDispatch({ text: "cut another rc" }));
+    await waitFor(() => agents.length === 3 && agents[2]!.run.mock.calls.length === 1, "second turn's agent");
+    answerHold.setAwaitingAnswer("s1", true);
+    runner.steeredMessages = [{ afterGroupIndex: 0, text: "Cancel the rc", delivered: true }];
+    agents[2]!.emit("event", { type: "agent_result", error: QUOTA_ERROR, sessionId: "agent-sid" });
+    await waitFor(() => agents.length === 4 && agents[3]!.run.mock.calls.length === 1, "its retry");
+    expect(answerHold.isAwaitingAnswer("s1")).toBe(false);
+
+    runner.dispose({ force: true });
+    dbManager.close();
+  });
+
+  it("keeps the mark of a release card through a retry of an attempt without output (docs/322 req 9)", async () => {
+    const dbManager = createTestDatabaseManager();
+    const answerHold = new SessionManager(dbManager);
+    answerHold.track("s1");
+    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
+    const agents: FakeAgent[] = [];
+    const { deps } = makeDeps(agents);
+    runner.setSystemTurnDeps({ ...deps, answerHold });
+
+    runner.dispatch(testDispatch({ text: "cut an rc" }));
+    await waitFor(() => agents.length === 1 && agents[0]!.run.mock.calls.length === 1, "first agent run");
+    answerHold.setAwaitingAnswer("s1", true);
+    agents[0]!.emit("done", 1);
+    await waitFor(() => agents.length === 2 && agents[1]!.run.mock.calls.length === 1, "retry agent run");
+    expect(answerHold.isAwaitingAnswer("s1")).toBe(true);
+
+    runner.dispose({ force: true });
+    dbManager.close();
   });
 
   it("tries each account once, then fails with the ledger-built all-refused report (docs/260-turn-level-account-routing reqs 6, 12)", async () => {

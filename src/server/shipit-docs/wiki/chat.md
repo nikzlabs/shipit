@@ -255,13 +255,14 @@ not happen.
 
 ## When you need the user
 
-Three things stop and wait for an answer, and they look different on purpose.
+Four things stop and wait for an answer, and they look different on purpose.
 
 | Card | Appears when | The user can |
 |---|---|---|
 | **Permission needed** | A tool call needs approval — never for Claude in Auto mode | **Approve**, **Deny**, or **Approve & remember** — the last only when the request names a file, and it then allows that file for the rest of the session. **Show details**, where the call has more to show than the one-line summary, expands it in full. ShipIt sets no deadline, but the agent can stop waiting — Claude Code gives up on an unanswered prompt after 30 minutes, and Stop ends it too. The card then reads **Denied** and the session no longer asks for attention. When the call ended before anyone answered, and not by the user's Stop, the card adds a line that says so, such as "Nobody answered in 30 min" |
 | **A question** | You call `AskUserQuestion` | Pick an option, tick several where the question allows it, or choose **Other** and type — with a mic on that field where voice input is on. Answering starts a turn. An answer given while a different turn runs goes to that turn as a message, or to the queue |
 | **Plan ready** | You end plan mode with `ExitPlanMode` — the card hangs off that tool call, so plan-shaped prose alone does not produce one | Accept, accept guarded, or suggest changes (above) |
+| **Release proposed** | You propose a release ([pull-requests.md](pull-requests.md)) | **Confirm & publish** or **Cancel** |
 
 A permission prompt counts as you still working, so the session is not "waiting
 on the user" in the sidebar's sense and cannot be muted — see
@@ -276,16 +277,16 @@ turn after two minutes, so that you can stop that subagent or change the work.
 `/shipit-docs/environment.md` ("Writes that wait for the user's approval") says
 which writes raise a prompt and when the line comes.
 
-While a question card or a plan card waits, ShipIt starts **no automatic turn**
-in the session, with one exception for messages (below): no CI auto-fix, no automatic conflict resolution, no merge
+While a question card, a plan card or a release proposal waits, ShipIt starts **no automatic turn**
+in the session, except an idle compaction and the inbox turn (below): no CI auto-fix, no automatic conflict resolution, no merge
 notice, finished consult or preview auto-fix. They wait, and run after the
 user's reply turn ends — unless that turn ends on a new question. A message
-from another session — a child's report, a parent's message, a child PR notice —
-is the exception: it goes to the inbox, and ShipIt starts the short inbox turn
+from another session — a child's report, a parent's message, a child PR notice — or
+a comment on an issue the session is attached to goes to the inbox, and ShipIt starts the short inbox turn
 while the question waits. That turn is not the user's reply, so the hold stays
 on. Read the messages, do not do the work that needs the answer, and ask the
-question again (or present the plan again) if you still need the answer. The
-waiting card stays the last thing in the chat, below that turn. When a newer
+question again (or present the plan or the release proposal again) if you still need the answer. The
+waiting question or plan card stays the last thing in the chat, below that turn. When a newer
 question or plan card follows it, the older card turns read-only, with an
 "Asked again below" label. ShipIt starts one such turn for
 each new batch of messages while the question waits. The hold and the held turns are saved, so a stopped or
