@@ -435,6 +435,19 @@ describe("post-turn flow for a self-woken turn", () => {
       h.runner.dispose({ force: true });
     });
 
+    it("records the mode the cut turn ran in, which the killed process no longer tells", async () => {
+      const recordStandDown = vi.fn(() => ({ continues: false }));
+      const { h } = await cutAdoptedTurnShort({ recordStandDown }, (turn) => {
+        turn.runner.setAgent(turn.agent as never);
+        turn.runner.appliedPermissionMode = "plan";
+      });
+      await waitFor(() => recordStandDown.mock.calls.length === 1, "stand-down recorded");
+      expect(recordStandDown).toHaveBeenCalledWith({
+        sessionId: "s1", agentId: "claude", cause: "auth", permissionMode: "plan",
+      });
+      h.runner.dispose({ force: true });
+    });
+
     // The manager keeps the session and resumes it itself (docs/306-quota-continuation req 3).
     it("does not ask for a message when no credential is free to continue now", async () => {
       const continueAfterStandDown = vi.fn(async () => {});
@@ -2496,6 +2509,31 @@ describe("post-turn flow for a self-woken turn", () => {
     expect(commitSubjects().slice(0, 4)).toEqual(["Work D", "Work C", "Work B", "Work A"]);
     expect(gitOut("status", "--porcelain")).toBe("");
 
+    h.runner.dispose({ force: true });
+  });
+
+  it("records the mode of the turn that failed, not of one that started while its result waited", async () => {
+    let releasePr: () => void = () => {};
+    const parked = new Promise<void>((r) => { releasePr = r; });
+    const recordTransientProviderError = vi.fn();
+    const postTurnPrFlow = vi.fn(async () => { await parked; });
+    const h = await runFirstStreamingTurn({
+      onRun: () => fs.writeFileSync(path.join(repoDir, "file.txt"), "work A\n"),
+      extraDeps: { postTurnPrFlow, recordTransientProviderError },
+    });
+    h.runner.setAgent(h.agent as never);
+    h.agent.emit("event", { type: "agent_result", status: "success", sessionId: "agent-sid" });
+    await waitFor(() => postTurnPrFlow.mock.calls.length === 1, "first turn in its PR flow");
+
+    h.runner.appliedPermissionMode = "plan";
+    h.agent.emit("event", { type: "agent_self_wake", taskId: "bg-1", status: "completed" });
+    h.agent.emit("event", { type: "agent_result", status: "error", error: "API Error: 503 Service Unavailable" });
+    h.runner.appliedPermissionMode = undefined;
+    h.agent.emit("event", { type: "agent_init", agentId: "claude", sessionId: "agent-sid", tools: [] });
+    releasePr();
+
+    await waitFor(() => recordTransientProviderError.mock.calls.length === 1, "provider error recorded");
+    expect(recordTransientProviderError.mock.calls[0]![0]).toMatchObject({ permissionMode: "plan" });
     h.runner.dispose({ force: true });
   });
 

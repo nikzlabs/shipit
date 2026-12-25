@@ -55,6 +55,10 @@ in auto — with no command safety check at all**, as do the turns after it. So 
 the user asks whether their commands are being checked, look for that notice
 rather than answering from the control's label.
 
+When ShipIt itself continues a turn that a quota limit, a renewed sign-in or a
+temporary provider error stopped, the new turn runs in the mode the stopped one
+ran in. To change it, the user picks a mode and sends a message.
+
 In Plan mode your plan arrives as a card with **Accept & Execute**, **Accept in
 Guarded Mode** (only where the harness has a guarded mode) and **Suggest
 Changes**, which opens a text field. Accepting moves the session out of plan

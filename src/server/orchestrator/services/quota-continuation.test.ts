@@ -663,6 +663,45 @@ describe("quota continuation", () => {
     vi.useRealTimers();
   });
 
+  it.each(["plan", "guarded"] as const)("continues in the %s mode of the stopped turn, also after a restart", async (permissionMode) => {
+    const h = makeHarness();
+    const before = new QuotaContinuationManager(h.deps);
+    before.recordStandDown({ sessionId: "s1", agentId: "claude", cause: "auth", permissionMode });
+    before.stop();
+    const restarted = new QuotaContinuationManager(h.deps);
+    await restarted.sweep();
+    expect(h.dispatch.mock.calls[0]![0]).toMatchObject({ permissionMode });
+    restarted.stop();
+  });
+
+  it("keeps the mode when every credential refuses the continuation for quota", async () => {
+    vi.useFakeTimers({ now: Date.parse("2026-10-11T16:00:00.000Z") });
+    const h = makeHarness();
+    const manager = new QuotaContinuationManager(h.deps);
+    manager.recordStandDown({ sessionId: "s1", agentId: "claude", permissionMode: "plan" });
+    await manager.sweep();
+    const first = h.dispatch.mock.calls[0]![0] as { onTurnComplete?: (o: TurnOutcome) => void };
+    first.onTurnComplete?.(turnQuotaRefused(["2026-10-11T17:00:00.000Z"]));
+    vi.setSystemTime(Date.parse("2026-10-11T18:00:00.000Z"));
+    await manager.sweep();
+    expect(h.dispatch).toHaveBeenCalledTimes(2);
+    expect(h.dispatch.mock.calls[1]![0]).toMatchObject({ permissionMode: "plan" });
+    manager.stop();
+    vi.useRealTimers();
+  });
+
+  it("gives a refused wake, which had no turn, no mode", async () => {
+    vi.useFakeTimers({ now: Date.parse("2026-10-11T16:00:00.000Z") });
+    const h = makeHarness();
+    const manager = new QuotaContinuationManager(h.deps);
+    manager.recordRefusedWake({ sessionId: "s1", resetsAt: ["2026-10-11T17:00:00.000Z"] });
+    vi.setSystemTime(Date.parse("2026-10-11T18:00:00.000Z"));
+    await manager.sweep();
+    expect((h.dispatch.mock.calls[0]![0] as { permissionMode?: string }).permissionMode).toBeUndefined();
+    manager.stop();
+    vi.useRealTimers();
+  });
+
   it("leaves the continuation to the sweep while a drained turn is still in setup", async () => {
     const h = makeHarness();
     const manager = new QuotaContinuationManager(h.deps);

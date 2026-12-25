@@ -888,12 +888,28 @@ export async function executeAgentTurn(
     };
   };
 
+  // For the continuation. It can differ from `input`: a steer and the agent itself can change it.
+  const modeNow = (): PermissionMode | undefined =>
+    runner?.getAgent() === agent ? runner.appliedPermissionMode : input.permissionMode;
+  // The runner forgets the mode when the process leaves its slot, so these run before the
+  // listeners that empty the slot.
+  let modeAtFailure = input.permissionMode;
+  const noteModeAtFailure = (): void => {
+    if (runner?.getAgent() === agent) modeAtFailure = runner.appliedPermissionMode;
+  };
+  agent.on("error", noteModeAtFailure);
+  agent.on("auth_required", noteModeAtFailure);
+  agent.on("done", noteModeAtFailure);
+  const withMode = (mode: PermissionMode | undefined): { permissionMode?: PermissionMode } =>
+    (mode ? { permissionMode: mode } : {});
+
   // At most one automatic continuation per stand-down; the wake runs after this turn's teardown.
   let continuationPending = false;
 
   // A declined retry still needs an explanation, and quota text must not become a commit subject.
   const retireOnSpentAccount = (opts: {
     summaryIsTheNotice: boolean;
+    permissionMode: PermissionMode | undefined;
     /** Error path only: the result path's bench is stamped by the listener. */
     benchUntil?: number;
   }): void => {
@@ -920,6 +936,7 @@ export async function executeAgentTurn(
       sessionId,
       agentId,
       ...(routeId ? { benchedRouteId: routeId } : {}),
+      ...withMode(opts.permissionMode),
     }).continues === true;
     const outcomeLog = continuationPending
       ? "the account is benched and ShipIt is continuing the work on another credential"
@@ -952,7 +969,7 @@ export async function executeAgentTurn(
       return;
     }
     continuationPending =
-      deps.recordStandDown?.({ sessionId, agentId, cause: "auth" }).continues === true;
+      deps.recordStandDown?.({ sessionId, agentId, cause: "auth", ...withMode(modeAtFailure) }).continues === true;
     // A continuation is a new turn, which records how it ends.
     if (!continuationPending) {
       recordTurnEnd("errored", "A sign-in renewal stopped the agent partway through its work.");
@@ -981,7 +998,7 @@ export async function executeAgentTurn(
 
   // docs/342-transient-provider-retry — never the auth path: this only records a later continuation.
   let transientErrorNoted = false;
-  const noteTransientProviderError = (errorText: string | undefined): void => {
+  const noteTransientProviderError = (errorText: string | undefined, permissionMode: PermissionMode | undefined): void => {
     if (transientErrorNoted || maintenanceTurn || input.compact === true || sawAuthRequired) return;
     if (!turnIsCurrent() || (runner && (runner.wasInterrupted || stoppedByUser(runner)))) return;
     // A queued message continues the session anyway, and would cancel the continuation.
@@ -990,7 +1007,9 @@ export async function executeAgentTurn(
     if (!kind || !deps.recordTransientProviderError) return;
     transientErrorNoted = true;
     try {
-      deps.recordTransientProviderError({ sessionId, agentId, kind, deliveryId: input.deliveryId });
+      deps.recordTransientProviderError({
+        sessionId, agentId, kind, deliveryId: input.deliveryId, ...withMode(permissionMode),
+      });
     } catch (err) {
       console.error(`[turn] recording the temporary provider error of ${sessionId} failed:`, err);
     }
@@ -1017,6 +1036,7 @@ export async function executeAgentTurn(
       try {
         retireOnSpentAccount({
           summaryIsTheNotice: false,
+          permissionMode: modeAtFailure,
           benchUntil: exhaustionLockoutUntil(exhausted),
         });
       } catch (standDownErr) {
@@ -1187,7 +1207,7 @@ export async function executeAgentTurn(
       }
       if (!quota) {
         const message = lastAgentError?.message;
-        noteTransientProviderError(transientProviderErrorKind(message) ? message : stderrProviderError);
+        noteTransientProviderError(transientProviderErrorKind(message) ? message : stderrProviderError, modeAtFailure);
       }
       settleTurnFacts();
       holdPostTurn();
@@ -1676,11 +1696,12 @@ export async function executeAgentTurn(
     // it may do then: the notices of the prompt are acknowledged only by `answersThisPrompt`.
     const settlesThisTurn = answersThisPrompt
       || (input.reuseExistingAgent !== true && input.adopt !== true && resultsObserved === 1);
+    const endedMode = modeNow();
     if (rearmInFlight === null && gatedResults === 0) {
       // Capture before an await lets adoption reset the live summary.
       if (runner && resultTurnSummary === null) resultTurnSummary = runner.turnSummary;
       snapshotTurnText();
-      await handleResult(event, answersThisPrompt, settlesThisTurn);
+      await handleResult(event, answersThisPrompt, settlesThisTurn, endedMode);
       return;
     }
     // A handover ends at whatever turn is current then, which may already be a later one.
@@ -1699,7 +1720,7 @@ export async function executeAgentTurn(
       thisTurnEpoch = endedEpoch;
       resultTurnSummary ??= endedSummary;
       resultTurnText ??= endedText;
-      await handleResult(event, answersThisPrompt, settlesThisTurn);
+      await handleResult(event, answersThisPrompt, settlesThisTurn, endedMode);
     } finally {
       gatedResults -= 1;
       openGate();
@@ -1767,6 +1788,7 @@ export async function executeAgentTurn(
     event: Extract<AgentEvent, { type: "agent_result" }>,
     answersThisPrompt: boolean,
     settlesThisTurn: boolean,
+    endedMode: PermissionMode | undefined,
   ): Promise<void> => {
     receivedResult = true;
     sawOwnResult = true;
@@ -1794,14 +1816,14 @@ export async function executeAgentTurn(
       // Read before the stand-down, which clears a summary that is only the refusal.
       const refusal = (event.error ?? runner?.turnSummary ?? "").slice(0, 400);
       await postTurnStep("quota-stand-down", () => {
-        retireOnSpentAccount({ summaryIsTheNotice: !event.error });
+        retireOnSpentAccount({ summaryIsTheNotice: !event.error, permissionMode: endedMode });
       });
       if (!continuationPending) recordTurnEnd("quota-refused", refusal);
     } else {
       empty = settlesThisTurn ? emptyTurnReason(event) : null;
       recordTurnEnd(resultIsTheAgentsOwn(event) ? "ok" : "errored", event.error, empty ?? undefined);
       if (empty) tellEmptyTurn(empty, event);
-      else if (!resultIsTheAgentsOwn(event)) noteTransientProviderError(event.error);
+      else if (!resultIsTheAgentsOwn(event)) noteTransientProviderError(event.error, endedMode);
     }
     // Acknowledge here and not in `settleTurn`: a turn can settle without its prompt having
     // been read, and the next reuse discards a resident's listeners. Each condition holds the
