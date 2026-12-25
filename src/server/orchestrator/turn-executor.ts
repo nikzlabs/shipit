@@ -87,7 +87,7 @@ import { formatSecretScanNotice } from "./services/secret-scan-notice.js";
 import { formatUnreadableWorkspaceNotice } from "./services/unreadable-workspace-notice.js";
 import { formatCommitHookNotice } from "./services/commit-hook-notice.js";
 import { sessionAutoCommitAllowed } from "./services/auto-commit-gate.js";
-import { emitChatCard, emitNoticeInTurn, emitNoticePostTurn, finalizeTurnRows, recordedCardsFromRows, steersFromRows } from "./chat-card-persistence.js";
+import { buildErrorRow, emitChatCard, emitNoticeInTurn, emitNoticePostTurn, finalizeTurnRows, recordedCardsFromRows, steersFromRows } from "./chat-card-persistence.js";
 import { denyAbandonedPermissionCards } from "./permission-cards.js";
 import { TURN_COMPLETED, resultIsTheAgentsOwn, turnDropped, turnErrored, turnInterrupted, turnNoResult, turnQuotaRefused, type EmptyTurnReason, type NoticeDelivery, type PromptRepark, type TurnOutcome } from "./turn-settlement.js";
 import type { AgentInterfaceProvenance } from "../shared/agent-interface-sdk/protocol.js";
@@ -1898,12 +1898,8 @@ export async function executeAgentTurn(
         const message = detail ? `${base}: ${detail}` : base;
         await postTurnStep("no-result-row", () => {
           if (runner) {
-            emitChatCard(
-              runner,
-              { type: "error", message, sessionId },
-              { role: "assistant", text: `Error: ${message}`, isError: true },
-              { chatHistoryManager: deps.listenerDeps.chatHistoryManager, sessionId },
-            );
+            const { ws, persisted } = buildErrorRow(sessionId, message);
+            emitChatCard(runner, ws, persisted, { chatHistoryManager: deps.listenerDeps.chatHistoryManager, sessionId });
           } else {
             emit({ type: "error", message });
           }

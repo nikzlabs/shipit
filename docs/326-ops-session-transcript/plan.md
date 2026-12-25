@@ -222,9 +222,10 @@ second protection: `redactStage1` stays linear without it.
   asked for.
 
 `--since` / `--until` filter on the row's `created_at`. That is the time ShipIt
-**inserted** the row. A turn's rows are deleted and inserted again each time
-the turn is persisted (`replaceInProgress`; `finalizeInProgress` then only
-clears a flag — verified at `chat-card-persistence.ts` and `chat-history.ts`),
+**inserted** the row. A running turn's rows keep that time from save to save, but
+all are deleted and inserted again when something else wrote to the transcript
+in between (`rewriteTurnRows`; `finalizeInProgress` only clears a flag —
+verified at `chat-history.ts`),
 and a rewind of the chat inserts again every row that it keeps
 (`saveMessages`, verified at `rollback-handlers.ts`). An in-place update of a
 row does not move it: a card that changes state (`UPDATE_SQL` does not set

@@ -143,8 +143,8 @@ self-woken turn, which it reports with `selfWakeActive` and not `turnActive` (§
 
 The pre-restart orchestrator wrote the turn's partial rows as `in_progress=1`
 (that is what every tool-result boundary writes). The listener's `agent_result`
-handler calls `replaceInProgress`, which **deletes every in-progress row** before
-writing the rebuilt turn. So a replayed turn lands in history exactly once no
+handler calls `replaceInProgress`, which **replaces every in-progress row** with
+the rebuilt turn. So a replayed turn lands in history exactly once no
 matter how much of it was already persisted before the crash, and the guarantee is
 the same one that already protects an interrupted turn.
 

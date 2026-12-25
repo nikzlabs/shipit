@@ -16,6 +16,8 @@ export interface WsError {
   sessionId?: string;
   /** Correlates rejection with the client's optimistic user bubble. */
   requestId?: string;
+  /** Shared with the persisted row (its `noticeId`) for replay deduplication. */
+  id?: string;
 }
 
 /** Complete SSE snapshot; replace the client's map. */

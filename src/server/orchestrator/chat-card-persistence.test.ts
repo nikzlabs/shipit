@@ -1,10 +1,11 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { buildTurnMessages, emitChatCard, recordChatCard, recordedCardsFromRows, updateRecordedCard, persistCardTransition, persistTurnInProgress, finalizeTurnRows, emitNoticeInTurn, emitNoticePostTurn } from "./chat-card-persistence.js";
 import type { SessionRunnerInterface } from "./session-runner.js";
 import { ChatHistoryManager, type PersistedMessage } from "./chat-history.js";
 import { DatabaseManager } from "../shared/database.js";
 import type { WsServerMessage } from "../shared/types.js";
 import { createCommittedBodyIds } from "./transcript-projection.js";
+import { recordSteeredMessage } from "./ws-handlers/agent-message-builder.js";
 
 function fakeRunner(groups: { text: string; toolUse: unknown[] }[] = []): {
   runner: SessionRunnerInterface;
@@ -450,4 +451,175 @@ describe("chat-card-persistence", () => {
     expect(appended).toHaveLength(1);
     expect(appended[0].message).toMatchObject({ notice: true, noticeLevel: "warn", noticeId: ws.id, text: "Unresolved merge conflict." });
   });
+});
+
+describe("saving a running turn writes only what changed", () => {
+  type Group = SessionRunnerInterface["chatMessageGroups"][number];
+  const bash = (id: string) => ({ type: "tool_use" as const, id, name: "Bash", input: { command: id } });
+  const group = (id: string): Group => ({ text: `step ${id}`, toolUse: [bash(id)], toolResults: [{ toolUseId: id, content: `out ${id}` }] });
+  const consult = (cardId: string, status: "pending" | "success"): PersistedMessage => ({
+    role: "assistant",
+    text: "",
+    subAgentConsult: { cardId, spawnId: cardId, subAgentId: "codex", status, createdAt: "2026-12-25T00:00:00.000Z" },
+  });
+  const notice = (noticeId: string): PersistedMessage => ({ role: "assistant", text: noticeId, notice: true, noticeLevel: "info", noticeId });
+  const savedTexts = (history: ChatHistoryManager) => history.load("s1").map((m) => m.text);
+
+  it("writes one row per tool result, and one more to finalize it", () => {
+    const { runner } = fakeRunner();
+    const history = new ChatHistoryManager(new DatabaseManager(":memory:"));
+    const results = 1500;
+    // SQL triggers advance the revision once per row written.
+    for (let i = 0; i < results; i++) {
+      runner.chatMessageGroups.push(group(`t${i}`));
+      persistTurnInProgress(history, runner, "s1");
+    }
+    expect(history.transcriptRevision("s1")).toBe(results);
+
+    finalizeTurnRows(history, runner, "s1");
+    expect(history.transcriptRevision("s1")).toBe(2 * results);
+    expect(history.hasInProgress("s1")).toBe(false);
+    expect(history.load("s1").map((m) => m.toolResults?.[0].content)).toEqual(
+      Array.from({ length: results }, (_, i) => `out t${i}`),
+    );
+  }, 30_000);
+
+  it("saves a tool call added in place to a group that is already saved", () => {
+    const { runner } = fakeRunner([group("t1")]);
+    const history = new ChatHistoryManager(new DatabaseManager(":memory:"));
+    persistTurnInProgress(history, runner, "s1");
+    runner.chatMessageGroups[0].toolUse.push(bash("t2"));
+    persistTurnInProgress(history, runner, "s1");
+    expect(history.load("s1")[0].toolUse?.map((use) => use.id)).toEqual(["t1", "t2"]);
+  });
+
+  it("undoes a write that went around the turn, and keeps the turn after a row added meanwhile", () => {
+    const { runner } = fakeRunner([group("t1")]);
+    const db = new DatabaseManager(":memory:");
+    const history = new ChatHistoryManager(db);
+    persistTurnInProgress(history, runner, "s1");
+    db.db.prepare("UPDATE messages SET content = 'patched' WHERE session_id = 's1'").run();
+    history.append("s1", { role: "user", text: "final row" });
+    persistTurnInProgress(history, runner, "s1");
+    expect(savedTexts(history)).toEqual(["final row", "step t1"]);
+  });
+
+  it("writes the same rows again after a failed save", () => {
+    const { runner } = fakeRunner([group("t1")]);
+    const db = new DatabaseManager(":memory:");
+    const history = new ChatHistoryManager(db);
+    persistTurnInProgress(history, runner, "s1");
+    db.db.exec("CREATE TRIGGER refuse BEFORE INSERT ON messages WHEN NEW.content = 'step t3' BEGIN SELECT RAISE(ABORT, 'refused'); END");
+    runner.chatMessageGroups[0].text = "step t1, more";
+    runner.chatMessageGroups.push(group("t2"), group("t3"));
+    expect(() => { persistTurnInProgress(history, runner, "s1"); }).toThrow("refused");
+    expect(savedTexts(history)).toEqual(["step t1"]);
+    expect(runner.committedBodyIds.toolInputs.has("t2")).toBe(false);
+
+    db.db.exec("DROP TRIGGER refuse");
+    persistTurnInProgress(history, runner, "s1");
+    expect(savedTexts(history)).toEqual(["step t1, more", "step t2", "step t3"]);
+  });
+
+  it("counts a card's event as saved only when the card was saved", () => {
+    const { runner } = fakeRunner([group("t1")]);
+    const history = new ChatHistoryManager(new DatabaseManager(":memory:"));
+    const setPhase = (status: "success" | "error") => persistCardTransition(
+      runner, { chatHistoryManager: history, sessionId: "s1" },
+      (m) => m.subAgentConsult?.cardId === "c1",
+      (m) => ({ ...m, subAgentConsult: { ...m.subAgentConsult!, status } }),
+      () => undefined,
+    );
+    emitNoticeInTurn(runner, "s1", "before", history);
+    expect(runner.lastPersistedBufferIndex).toBe(1);
+    runner.replaying = true;
+    emitChatCard(runner, { type: "error", message: "event" }, consult("c1", "pending"), { chatHistoryManager: history, sessionId: "s1" });
+    setPhase("error");
+    expect(runner.lastPersistedBufferIndex).toBe(1);
+
+    runner.replaying = false;
+    setPhase("success");
+    expect(runner.lastPersistedBufferIndex).toBe(2);
+    expect(history.listSubAgentConsultCards("s1").map((c) => c.status)).toEqual(["success"]);
+  });
+
+  it("saves the turn after a transaction around a save rolled back", () => {
+    const { runner } = fakeRunner([group("t1")]);
+    const db = new DatabaseManager(":memory:");
+    const history = new ChatHistoryManager(db);
+    persistTurnInProgress(history, runner, "s1");
+    runner.chatMessageGroups.push(group("t2"));
+    expect(() => {
+      db.db.transaction(() => {
+        persistTurnInProgress(history, runner, "s1");
+        throw new Error("outer");
+      })();
+    }).toThrow("outer");
+    // Brings the revision back to the one the lost save reached.
+    history.append("s1", { role: "user", text: "final row" });
+    persistTurnInProgress(history, runner, "s1");
+    expect(savedTexts(history)).toEqual(["final row", "step t1", "step t2"]);
+  });
+
+  it("leaves the transcript that a full rewrite of the turn leaves", () => {
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    let seed = 1;
+    const random = (n: number) => {
+      seed = (seed * 48271) % 2147483647;
+      return seed % n;
+    };
+    for (let round = 0; round < 30; round++) {
+      const { runner } = fakeRunner();
+      const turn = runner as unknown as { turnEpoch: number };
+      turn.turnEpoch = 0;
+      const incremental = new ChatHistoryManager(new DatabaseManager(":memory:"));
+      const rewrittenDb = new DatabaseManager(":memory:");
+      // A new manager has no memory of an earlier save, so it rewrites the turn whole.
+      const rewritten = () => new ChatHistoryManager(rewrittenDb);
+      const both = (write: (history: ChatHistoryManager) => void) => { write(incremental); write(rewritten()); };
+      // An earlier turn can have saved the same card; one turn never holds it twice.
+      const recordOnce = (card: PersistedMessage) => {
+        const idOf = (m: PersistedMessage) => m.noticeId ?? m.subAgentConsult?.cardId;
+        if (!runner.recordedCards.some((c) => idOf(c.message) === idOf(card))) recordChatCard(runner, card);
+      };
+      const steps: ((n: number) => void)[] = [
+        (n) => { runner.chatMessageGroups.push(group(`t${n}`)); },
+        (n) => { runner.chatMessageGroups.at(-1)?.toolUse.push(bash(`t${n}`)); },
+        (n) => {
+          const last = runner.chatMessageGroups.at(-1);
+          if (last) last.toolResults = [...(last.toolResults ?? []), { toolUseId: `t${n}`, content: "late" }];
+        },
+        (n) => {
+          const parent = runner.chatMessageGroups.at(random(3));
+          if (parent) parent.subagentEvents = [...(parent.subagentEvents ?? []), { kind: "assistant", parentToolUseId: "p", text: `sub ${n}`, toolUse: [] }];
+        },
+        (n) => { recordSteeredMessage(runner, `steer ${n}`); },
+        () => { runner.steeredMessages = runner.steeredMessages.slice(0, -1); },
+        () => { recordOnce(notice(`notice-${random(4)}`)); },
+        () => { recordOnce(consult(`consult-${random(4)}`, "pending")); },
+        () => { updateRecordedCard(runner, (m) => m.subAgentConsult?.status === "pending", (m) => consult(m.subAgentConsult!.cardId, "success")); },
+        () => { runner.recordedCards = runner.recordedCards.filter((_, i) => i !== random(3)); },
+        (n) => { both((history) => { history.append("s1", { role: "assistant", text: `final ${n}` }); }); },
+        () => { const id = `consult-${random(4)}`; both((history) => { history.updateSubAgentConsultCard("s1", id, { status: "success" }); }); },
+        () => {
+          const epoch = turn.turnEpoch;
+          both((history) => {
+            turn.turnEpoch = epoch + 1;
+            finalizeTurnRows(history, runner, "s1");
+            (runner as unknown as { finalizedTurnEpoch?: number }).finalizedTurnEpoch = undefined;
+          });
+          runner.chatMessageGroups = [];
+          runner.steeredMessages = [];
+          runner.recordedCards = [];
+        },
+      ];
+      for (let n = 0; n < 60; n++) {
+        const step = random(steps.length);
+        steps[step](n);
+        both((history) => { persistTurnInProgress(history, runner, "s1"); });
+        expect(incremental.load("s1"), `round ${round}, step ${n} (${step})`).toEqual(rewritten().load("s1"));
+      }
+    }
+    vi.restoreAllMocks();
+  }, 30_000);
 });

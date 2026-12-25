@@ -290,6 +290,46 @@ function likeEscape(value: string): string {
   return value.replace(/[\\%_]/g, (ch) => `\\${ch}`);
 }
 
+interface SavedTurnRow {
+  /** Null when a finalized notice or consult row already stands for the message. */
+  id: number | null;
+  message: PersistedMessage;
+}
+
+interface SavedTurn {
+  rows: SavedTurnRow[];
+  revision: number;
+}
+
+/** Copies the arrays too: a running turn adds tool calls to its last group's array in place. */
+function snapshotContent(message: PersistedMessage): PersistedMessage {
+  const copy: Record<string, unknown> = { ...message };
+  for (const key in copy) {
+    const value = copy[key];
+    if (Array.isArray(value)) copy[key] = value.slice();
+  }
+  return copy as unknown as PersistedMessage;
+}
+
+function sameItems(a: unknown, b: unknown): boolean {
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+/** By reference: what a message or its arrays hold is replaced, never edited in place. */
+function sameContent(a: PersistedMessage, b: PersistedMessage): boolean {
+  const left = a as unknown as Record<string, unknown>;
+  const right = b as unknown as Record<string, unknown>;
+  for (const key in right) {
+    if (left[key] !== right[key] && key !== "inProgress" && !sameItems(left[key], right[key])) return false;
+  }
+  for (const key in left) {
+    if (right[key] === undefined && left[key] !== undefined && key !== "inProgress") return false;
+  }
+  return true;
+}
+
 export class ChatHistoryManager {
   private db;
   private stmtInsert;
@@ -321,6 +361,8 @@ export class ChatHistoryManager {
   private stmtTranscriptRevision;
   // Sessions whose in-progress rows this process has written (docs/240-turn-survives-orchestrator-restart).
   private readonly inProgressWrittenHere = new Set<string>();
+  // The rows of each running turn as last written, with the transcript revision of that write.
+  private readonly savedTurnRows = new Map<string, SavedTurn>();
 
   constructor(dbManager: DatabaseManager) {
     this.db = dbManager.db;
@@ -543,8 +585,9 @@ export class ChatHistoryManager {
   }
 
   append(sessionId: string, message: PersistedMessage): number {
+    const id = this.stmtInsert.run(this.toRow(sessionId, message)).lastInsertRowid as number;
     if (message.inProgress) this.inProgressWrittenHere.add(sessionId);
-    return this.stmtInsert.run(this.toRow(sessionId, message)).lastInsertRowid as number;
+    return id;
   }
 
   load(sessionId: string): PersistedMessage[] {
@@ -1111,13 +1154,13 @@ export class ChatHistoryManager {
   }
 
   saveMessages(sessionId: string, messages: PersistedMessage[]): void {
-    if (messages.some((m) => m.inProgress)) this.inProgressWrittenHere.add(sessionId);
     this.db.transaction(() => {
       this.stmtDeleteBySession.run(sessionId);
       for (const msg of messages) {
         this.stmtInsert.run(this.toRow(sessionId, msg));
       }
     })();
+    if (messages.some((m) => m.inProgress)) this.inProgressWrittenHere.add(sessionId);
   }
 
   markRolledBackFromIndex(sessionId: string, gapPosition: number, codeRollbackHash: string): number[] {
@@ -1210,44 +1253,100 @@ export class ChatHistoryManager {
     this.stmtDeleteInPlaceSnapshots.run(sessionId);
   }
 
-  /** Preserve consults absent from the rebuild; deduplicate finalized notices and consults. */
+  /**
+   * Make `messages` the turn's saved rows. Writes only what differs from the last call, so a long
+   * turn costs one row per tool result (docs/191-card-persist-on-emit).
+   */
   replaceInProgress(sessionId: string, messages: PersistedMessage[]): void {
+    const saved = this.savedTurnRows.get(sessionId);
+    // A save that throws leaves nothing to compare with, so the next one rewrites the turn.
+    this.savedTurnRows.delete(sessionId);
+    const written = this.db.transaction(() => ({
+      rows: this.updateChangedTurnRows(sessionId, messages, saved) ?? this.rewriteTurnRows(sessionId, messages),
+      revision: this.transcriptRevision(sessionId),
+    }))();
+    // Only now: after a failed save, the in-progress rows are still those of an earlier process.
     this.inProgressWrittenHere.add(sessionId);
-    this.db.transaction(() => {
-      const batchCardIds = new Set<string>();
-      for (const msg of messages) {
-        if (msg.subAgentConsult) batchCardIds.add(msg.subAgentConsult.cardId);
-      }
-      this.preserveOrphanedConsultRows(sessionId, batchCardIds);
+    // An outer transaction could still roll these rows back.
+    if (this.db.inTransaction) return;
+    if (messages.length > 0 && messages.every((m) => m.inProgress)) this.savedTurnRows.set(sessionId, written);
+  }
 
-      this.stmtDeleteInProgress.run(sessionId);
-      let finalizedNoticeIds: Set<string> | null = null;
-      let finalizedConsults: Map<string, { id: number; card: SubAgentConsultCard }> | null = null;
-      for (const msg of messages) {
-        if (msg.noticeId) {
-          finalizedNoticeIds ??= new Set(
-            (this.db.prepare(
-              "SELECT notice_id FROM messages WHERE session_id = ? AND notice_id IS NOT NULL AND in_progress = 0",
-            ).all(sessionId) as { notice_id: string }[]).map((r) => r.notice_id),
-          );
-          if (finalizedNoticeIds.has(msg.noticeId)) continue;
-        }
-        if (msg.subAgentConsult) {
-          finalizedConsults ??= this.loadFinalizedConsultRows(sessionId);
-          const existing = finalizedConsults.get(msg.subAgentConsult.cardId);
-          if (existing) {
-            if (existing.card.status !== "pending" && msg.subAgentConsult.status === "pending") {
-              // A stale snapshot must not replace a completed result.
-              continue;
-            }
-            // Reinsert at the batch position so a fixed row id cannot reorder the card.
-            this.stmtDeleteRowById.run(existing.id);
-            finalizedConsults.delete(msg.subAgentConsult.cardId);
-          }
-        }
-        this.stmtInsert.run(this.toRow(sessionId, msg));
+  /** Null, with nothing written, when only a full rewrite gives the right rows. */
+  private updateChangedTurnRows(
+    sessionId: string,
+    messages: PersistedMessage[],
+    saved: SavedTurn | undefined,
+  ): SavedTurnRow[] | null {
+    // Any other write to the transcript can have changed these rows, or put one after them.
+    if (saved?.revision !== this.transcriptRevision(sessionId)) return null;
+
+    const unchanged = saved.rows.map((row, i) => i < messages.length && sameContent(row.message, messages[i]));
+    // The full rewrite decides what a consult or a notice that moved, left or changed does to its other row.
+    const needsRewrite = saved.rows.some(({ id, message }, i) => {
+      if (unchanged[i]) return false;
+      const next = messages.at(i);
+      return id === null
+        || message.subAgentConsult?.cardId !== next?.subAgentConsult?.cardId
+        || message.noticeId !== next?.noticeId;
+    });
+    if (needsRewrite) return null;
+
+    const insert = this.turnRowInserter(sessionId);
+    const rows = messages.map((message, i): SavedTurnRow => {
+      if (i >= saved.rows.length) return insert(message);
+      const row = saved.rows[i];
+      if (!unchanged[i]) {
+        this.stmtUpdate.run({ ...this.toRow(sessionId, message), id: row.id });
+        return { id: row.id, message: snapshotContent(message) };
       }
-    })();
+      if (!message.inProgress && row.id !== null) this.stmtFinalizeRowById.run(row.id);
+      return row;
+    });
+    for (const row of saved.rows.slice(messages.length)) this.stmtDeleteRowById.run(row.id);
+    return rows;
+  }
+
+  /** Preserve consults absent from the rebuild; deduplicate finalized notices and consults. */
+  private rewriteTurnRows(sessionId: string, messages: PersistedMessage[]): SavedTurnRow[] {
+    const batchCardIds = new Set<string>();
+    for (const msg of messages) {
+      if (msg.subAgentConsult) batchCardIds.add(msg.subAgentConsult.cardId);
+    }
+    this.preserveOrphanedConsultRows(sessionId, batchCardIds);
+
+    this.stmtDeleteInProgress.run(sessionId);
+    return messages.map(this.turnRowInserter(sessionId));
+  }
+
+  private turnRowInserter(sessionId: string): (msg: PersistedMessage) => SavedTurnRow {
+    let finalizedNoticeIds: Set<string> | null = null;
+    let finalizedConsults: Map<string, { id: number; card: SubAgentConsultCard }> | null = null;
+    return (msg) => {
+      const message = snapshotContent(msg);
+      if (msg.noticeId) {
+        finalizedNoticeIds ??= new Set(
+          (this.db.prepare(
+            "SELECT notice_id FROM messages WHERE session_id = ? AND notice_id IS NOT NULL AND in_progress = 0",
+          ).all(sessionId) as { notice_id: string }[]).map((r) => r.notice_id),
+        );
+        if (finalizedNoticeIds.has(msg.noticeId)) return { id: null, message };
+      }
+      if (msg.subAgentConsult) {
+        finalizedConsults ??= this.loadFinalizedConsultRows(sessionId);
+        const existing = finalizedConsults.get(msg.subAgentConsult.cardId);
+        if (existing) {
+          if (existing.card.status !== "pending" && msg.subAgentConsult.status === "pending") {
+            // A stale snapshot must not replace a completed result.
+            return { id: null, message };
+          }
+          // Reinsert at the batch position so a fixed row id cannot reorder the card.
+          this.stmtDeleteRowById.run(existing.id);
+          finalizedConsults.delete(msg.subAgentConsult.cardId);
+        }
+      }
+      return { id: this.stmtInsert.run(this.toRow(sessionId, msg)).lastInsertRowid as number, message };
+    };
   }
 
   /** Finalize only cards absent from the batch; the rebuild restores the others in order. */
@@ -1290,6 +1389,7 @@ export class ChatHistoryManager {
   }
 
   finalizeInProgress(sessionId: string): void {
+    this.savedTurnRows.delete(sessionId);
     this.stmtFinalizeInProgress.run(sessionId);
   }
 
@@ -1301,6 +1401,7 @@ export class ChatHistoryManager {
   }
 
   delete(sessionId: string): boolean {
+    this.savedTurnRows.delete(sessionId);
     const result = this.stmtDeleteBySession.run(sessionId);
     return result.changes > 0;
   }

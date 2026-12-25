@@ -66,7 +66,7 @@ the DB**, since the wait reads only the DB:
 
 `listSubAgentConsultCards` reads `SELECT … WHERE session_id = ?` with **no
 `in_progress` filter** (`chat-history.ts:472`), so it observes the transition on
-both paths. `replaceInProgress` wraps its delete+reinsert in a transaction, so a
+both paths. `replaceInProgress` wraps its writes in a transaction, so a
 poll can never observe a torn intermediate state.
 
 Shape of the loop:
