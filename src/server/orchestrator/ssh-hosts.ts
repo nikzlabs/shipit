@@ -1,17 +1,11 @@
 /**
- * Key material and signature handling for SSH host destinations
- * (docs/305-ssh-hosts).
+ * Keys and signatures for SSH host destinations (docs/305-ssh-hosts). Orchestrator-side, because the
+ * private half never leaves it. A `session-bind@openssh.com` signature proves that the server holds the
+ * supplied host key; a scan, or a pin that a scan confirmed, ties that key to the destination
+ * (`services/ssh.ts`).
  *
- * Three jobs, all orchestrator-side because the private half never leaves it:
- * generate a destination's ed25519 key and derive the `authorized_keys` line
- * the user installs; sign a userauth request with it; and verify the *server's*
- * `session-bind@openssh.com` signature, which is what proves the connection
- * being authenticated really reached the pinned host.
- *
- * Node cannot parse SSH key formats, so the conversions from an SSH public-key
- * blob to a `KeyObject` are done here by hand. Import of an existing private key
- * is out of scope for the same reason (requirements.md req 5): Node cannot read
- * the OpenSSH private-key container at all.
+ * Node cannot parse SSH key formats, so the public-key conversions are done here by hand. There is no
+ * import of a private key (req 5); Node cannot read the OpenSSH private-key container either.
  */
 
 import crypto from "node:crypto";
@@ -32,11 +26,9 @@ export interface GeneratedSshKey {
   /** base64 of the SSH public-key blob. */
   publicKeyBlob: string;
   /**
-   * The CLIENT's public-key file: `ssh-ed25519 <blob> <comment>` and nothing
-   * else. This is what `IdentityFile` names, and it must stay bare — OpenSSH's
-   * identity loader parses the first field as the key type, so an
-   * `authorized_keys` options prefix makes it fail with "error in libcrypto"
-   * and, under `IdentitiesOnly yes`, leaves the session with no usable identity.
+   * The CLIENT's public-key file, which `IdentityFile` names. It must stay bare: OpenSSH's identity
+   * loader rejects an `authorized_keys` options prefix, and under `IdentitiesOnly yes` the session
+   * then has no usable identity.
    */
   identityLine: string;
   /** What the user installs on the SERVER: the same key, with restrictions. */
@@ -44,12 +36,7 @@ export interface GeneratedSshKey {
   fingerprint: string;
 }
 
-/**
- * The restrictions ShipIt prints with the line the user installs on the server.
- * They are advisory — the server enforces them, and a user who edits them out
- * gets what they asked for. They belong ONLY on that line: `authorized_keys`
- * options are not part of a client public-key file.
- */
+/** Advisory: the user's server enforces them. A client public-key file takes no such options. */
 export const AUTHORIZED_KEYS_RESTRICTIONS =
   "no-agent-forwarding,no-port-forwarding,no-X11-forwarding";
 
@@ -114,11 +101,8 @@ export function parseSessionBind(payload: Buffer): SessionBind | null {
 export const USERAUTH_PUBLICKEY = "publickey";
 
 /**
- * OpenSSH 8.9+ prefers this over plain `publickey` whenever the server
- * advertises it, which every sshd of that vintage does. It appends the server's
- * host key to the signed request, binding the signature to the host as well as
- * the session — so it is the form a modern connection actually uses, and
- * refusing it means refusing to authenticate at all.
+ * OpenSSH 8.9+ prefers this form when the server advertises it, so refusing it refuses modern
+ * connections. The signed request includes the server's host key, which binds it to that key.
  */
 export const USERAUTH_PUBLICKEY_HOSTBOUND = "publickey-hostbound-v00@openssh.com";
 
@@ -172,9 +156,8 @@ export function parseUserauthRequest(data: Buffer): UserauthRequest | null {
 }
 
 /**
- * Verify the server's signature over the session identifier with the host key
- * it presented. A valid one needs the server's host *private* key, so the agent
- * cannot forge it and a relay through another machine cannot produce it.
+ * Verify the signature over the session identifier with the supplied host key. A valid one needs that
+ * key's *private* half, but does not show that the key belongs to the destination.
  */
 export function verifyHostKeySignature(bind: SessionBind): boolean {
   let key: crypto.KeyObject;
@@ -283,13 +266,9 @@ function derInteger(value: Buffer): Buffer {
 }
 
 /**
- * Whether a destination address is an IP literal (req 12). It decides which
- * half of the egress policy the destination lands in: a name is resolved and
- * pinned by the Tier B resolver, while a literal issues no DNS query at all and
- * has to enter the firewall's CIDR input instead.
- *
- * Shares the firewall's own validator, so an address this accepts is one the
- * ipset will take.
+ * An IP literal causes no DNS query, so the resolver cannot pin it; the contained policy admits it
+ * through the firewall's CIDR input instead (docs/305-ssh-hosts req 12). Uses the firewall's own validator, so that its CIDR
+ * filter keeps what this accepts.
  */
 export function isIpLiteral(address: string): boolean {
   return isValidIp(address.trim());

@@ -122,8 +122,8 @@ export interface SessionCpuSizing {
  * A ceiling on the CPU time ONE session may consume — not a reservation, and not a cap on how many
  * processes it spawns: enough concurrent sessions still saturate the host. Its job is to stop a
  * single container holding every core, which is what left the orchestrator unschedulable (docs/229).
- * `reserveCores` shapes that ceiling; the orchestrator's actual priority comes from the cgroup
- * weight below, not from subtracting cores here.
+ * `reserveCores` shapes that ceiling; the orchestrator's actual priority comes from its own
+ * `cpu_shares` against `SESSION_CPU_SHARES`, not from subtracting cores here.
  */
 export function deriveSessionCpuSizing(): SessionCpuSizing {
   const hostCores = Math.max(1, os.cpus().length);

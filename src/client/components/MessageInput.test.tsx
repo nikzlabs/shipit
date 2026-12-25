@@ -292,7 +292,6 @@ describe("MessageInput", () => {
       await new Promise((r) => requestAnimationFrame(() => r(undefined)));
       await new Promise((r) => requestAnimationFrame(() => r(undefined)));
 
-      // iframe, because the steal immediately followed a load event.
       expect(focusSpy).toHaveBeenCalled();
 
       delete (document as unknown as Record<string, unknown>).activeElement;
@@ -300,9 +299,6 @@ describe("MessageInput", () => {
     });
 
     it("does NOT reclaim focus when the user moves into an iframe (no recent load)", async () => {
-
-      // recent iframe LOAD event; with no load, the move is intentional and we leave
-
       render(<MessageInput onSend={vi.fn().mockReturnValue(true)} disabled={false} />);
       const textarea = screen.getByPlaceholderText("Describe what to build... (type @ to attach files)") as HTMLTextAreaElement;
       const focusSpy = vi.spyOn(textarea, "focus");
@@ -315,8 +311,6 @@ describe("MessageInput", () => {
 
       await new Promise((r) => requestAnimationFrame(() => r(undefined)));
       await new Promise((r) => requestAnimationFrame(() => r(undefined)));
-
-      // Reclaim must NOT fire — focus stays in the iframe so the right-side surface
 
       expect(focusSpy).not.toHaveBeenCalled();
 
@@ -470,10 +464,6 @@ describe("MessageInput", () => {
     });
 
     it("preserves typed text while focusKey is held stable across re-renders (new-session graduation)", () => {
-
-      // seconds after mount and sets sessionId in the store. App.tsx must
-
-      // must NOT clear the textarea on re-render, even when other props change.
       const { rerender } = render(
         <MessageInput onSend={vi.fn().mockReturnValue(true)} disabled={true} focusKey="new" />,
       );
@@ -715,22 +705,12 @@ describe("MessageInput", () => {
       fireEvent.click(screen.getByTestId("reset-merged-branch-control")); // untick
       typeAndSend();
 
-      // The offer belongs to the merge, not to the message, and declining is an
-      // answer to it. This used to keep the signal, on the reasoning that no
-      // reset would run — which left the control standing and reset the branch
-      // on the NEXT message instead.
+      // The offer belongs to the merge, and declining also answers it.
       expect(usePrStore.getState().resetEligibleBySession.s1).toBeUndefined();
       expect(screen.queryByTestId("reset-merged-branch-control")).not.toBeInTheDocument();
     });
 
-    /**
-     * A control command answers nothing, so it must not hide the offer.
-     * `runSend` reports `/goal clear` as accepted, but it starts no continuation
-     * — the server skips the whole reset hook — and nothing would recompute
-     * eligibility afterwards, so the user would be left unable to re-tick a
-     * choice nothing had spent. The untick itself already has this exclusion.
-     * Found by review.
-     */
+    /** No turn is certain to follow `/goal`, so a hidden offer might never come back. */
     it("does not hide the offer for a control command that answers nothing", () => {
       usePrStore.setState({ resetEligibleBySession: { s1: true } });
       useSettingsStore.setState({ autoResetMergedBranch: true });
@@ -746,10 +726,8 @@ describe("MessageInput", () => {
     });
 
     it("keeps the untick when eligibility flickers between the untick and the send", () => {
-      // docs/295 — the sibling control has the identical shape, so it had the
-      // identical defect: an eligibility answer arriving in between re-ticked
-      // it, and a send made while the control was away carried no intent at
-      // all — which the server reads as "follow the setting", i.e. reset.
+      // `computeResetEligibility` fails closed, so eligibility can flicker while the user
+      // drafts.
       usePrStore.setState({ resetEligibleBySession: { s1: true } });
       useSettingsStore.setState({ autoResetMergedBranch: true });
       const onSend = vi.fn().mockReturnValue(true);
@@ -850,14 +828,6 @@ describe("MessageInput", () => {
       fireEvent.click(screen.getByLabelText("Send message"));
     };
 
-    /**
-     * The server's own signal, not a raw `setState`.
-     *
-     * The distinction is the whole point of the incident below: the composer
-     * ALSO writes `resetEligibleBySession` (the optimistic hide on a ticked
-     * send), so a test that pokes the map directly cannot tell the two writers
-     * apart — and the tick state must react to neither.
-     */
     /** What the composer actually produces now: the user's choice, in the store. */
     const optOut = (sessionId = "s1") =>
       usePrStore.getState().mergeContinueOptOutBySession[sessionId] ?? {};
@@ -882,6 +852,7 @@ describe("MessageInput", () => {
       serverDetails("s2", false);
     });
 
+    /** The server's signal, not a raw `setState`: the composer writes the same map itself. */
     const serverSaysEligible = (eligible: boolean, sessionId = "s1") => {
       act(() => {
         handleResetEligible(
@@ -986,11 +957,7 @@ describe("MessageInput", () => {
       expect(screen.queryByTestId("compact-context-control")).not.toBeInTheDocument();
       expect(screen.queryByTestId("reset-merged-branch-control")).not.toBeInTheDocument();
 
-      // Hiding them must not throw the choice away. This asserts the STORE,
-      // which is as far as the composer reaches: it hands `onSend` a payload
-      // without the flags, and `sendUserTurn` reads the store to build the
-      // frame (guarded in `send-user-turn.test.ts`). What would be lost here is
-      // the record itself, and it survives.
+      // The store is the composer's output here; `sendUserTurn` builds the frame from it.
       typeAndSend();
       expect(onSend).toHaveBeenCalled();
       expect(compactOff()).toBe(true);
@@ -1071,8 +1038,7 @@ describe("MessageInput", () => {
     it("re-ticks the reset after a send, and keeps the compaction choice for the next merge (req 5)", () => {
       usePrStore.setState({ resetEligibleBySession: { s1: true } });
       useSettingsStore.setState({ autoResetMergedBranch: true });
-      // Must report the send as ACCEPTED: the re-tick sits after the refusal
-
+      // The send must be accepted, or the controls stay up.
       renderComposer(vi.fn(() => true));
 
       fireEvent.click(screen.getByTestId("reset-merged-branch-control"));
@@ -1080,11 +1046,8 @@ describe("MessageInput", () => {
       typeAndSend();
       expect(optOut()).toEqual({ reset: true });
       expect(compactOff()).toBe(true);
-      // The send spends the reset untick (`sendUserTurn`, tested there); the
-      // composer's job is to show that immediately, without a re-render trigger
-      // of its own. docs/218 req 6 ends this merge's offer, so the server's
-      // signal for the NEXT merge is what brings the controls back: the reset
-      // re-ticked, the compaction as the user left it.
+      // `sendUserTurn` spends the reset untick (tested there); the next merge's signal brings
+      // the controls back.
       act(() => {
         usePrStore.getState().clearMergeContinueOptOut("s1");
         usePrStore.setState({ resetEligibleBySession: { s1: true } });
@@ -1119,19 +1082,8 @@ describe("MessageInput", () => {
     });
 
     /**
-     * An eligibility answer landing between the untick and the send.
-     *
-     * Several server paths recompute eligibility between turns — activation,
-     * post-turn, merge-detected, the debounced file-change recompute, and two
-     * direct emitters — and `computeResetEligibility` fails closed, so a git
-     * read that throws answers `false` for a session that is perfectly
-     * eligible. The composer re-armed on the control's visibility, so that
-     * `false` re-ticked the box; and if `true` had not arrived back by the time
-     * the user pressed Send, the frame omitted `compactContext` altogether,
-     * which falls back to the global setting. The choice now lives on the
-     * session row (req 5), which no eligibility answer touches.
-     *
-     * Both shapes are below. The user's choice must survive each.
+     * Eligibility is recomputed between turns and fails closed, so it can go false after the
+     * untick. The choice must survive.
      */
     describe("an eligibility answer between the untick and the send", () => {
       it("keeps the untick when eligibility flickers false and back to true", () => {
@@ -1139,10 +1091,6 @@ describe("MessageInput", () => {
         useSettingsStore.setState({ autoResetMergedBranch: true });
         const onSend = renderComposer();
         fireEvent.click(screen.getByTestId("compact-context-control")); // untick
-        // A recompute fails closed, then the next one succeeds. Nothing the
-        // user did, and nothing they can see. (Injected here: the test proves
-        // the composer's response to the signal, not that any given production
-        // incident produced one.)
         serverSaysEligible(false);
         serverSaysEligible(true);
         typeAndSend();
@@ -1226,8 +1174,6 @@ describe("MessageInput", () => {
       unmount();
       render(composer);
 
-      // What the user sees on the rebuilt composer: their text is back, and so
-      // is their choice. Before this fix only the first of those was true.
       const restored = screen.getByPlaceholderText(
         "Describe what to build... (type @ to attach files)",
       ) as HTMLTextAreaElement;
@@ -1243,9 +1189,6 @@ describe("MessageInput", () => {
       usePrStore.setState({ resetEligibleBySession: { s1: true } });
       useSettingsStore.setState({ autoResetMergedBranch: true });
       renderComposer();
-      // Untick BOTH, so the still-ticked reset does not optimistically clear
-      // eligibility and take the row off screen — this test is about the row
-      // still being there, with the user's choice on it.
       fireEvent.click(screen.getByTestId("reset-merged-branch-control"));
       fireEvent.click(screen.getByTestId("compact-context-control"));
       await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
@@ -1260,11 +1203,8 @@ describe("MessageInput", () => {
       expect(screen.getByTestId("compact-context-control")).toHaveAttribute("aria-pressed", "false");
       expect(screen.getByTestId("reset-merged-branch-control")).toHaveAttribute("aria-pressed", "false");
       expect(getSavedMergeContinueOptOut("s1")).toEqual({ reset: true });
-      // …and the reset untick applies to THAT message only (docs/218). Clearing
-      // has to reach the mounted composer even though the opt-out came only from
-      // localStorage: dropping the storage key alone left the restored value on
-      // screen and the untick went on governing every later message in the
-      // session. The compaction choice is the session's, so it stays.
+      // Clearing must reach the mounted composer even when the opt-out came from
+      // localStorage. The compaction choice belongs to the session, so it stays.
       act(() => { usePrStore.getState().clearMergeContinueOptOut("s1"); });
       expect(screen.getByTestId("reset-merged-branch-control")).toHaveAttribute("aria-pressed", "true");
       expect(screen.getByTestId("compact-context-control")).toHaveAttribute("aria-pressed", "false");
@@ -1365,8 +1305,7 @@ describe("MessageInput", () => {
       const send = screen.getByTestId("send-button");
       const group = document.querySelector(".overflow-hidden.min-w-0");
       expect(group).not.toBeNull();
-      // Send is a SIBLING of the group, never inside it — that, and `shrink-0`,
-
+      // Send is a sibling of the clipping group, never inside it.
       expect(group!.contains(send)).toBe(false);
       expect(send.className).toContain("shrink-0");
     });
@@ -1394,9 +1333,7 @@ describe("MessageInput", () => {
     });
 
     it("pins the wide row's actions too, clipping its labels instead (req 1, req 8)", () => {
-
-      // way, rather than the left, because in THIS row the mic is on the left
-
+      // In the wide row the mic is on the left, so both ends are pinned and the middle clips.
       useSettingsStore.setState({ voiceInputEnabled: true });
       renderComposer(760, { isLoading: true, onInterrupt: vi.fn(), liveSteeringActive: true });
       const group = screen.getByTestId("wide-row-clip-group");
@@ -1420,24 +1357,12 @@ describe("MessageInput", () => {
     });
 
     /**
-     * The clipping groups above are what makes this a guard rather than a style
-     * preference: their content box hugs the buttons, so ANY focus indicator
-     * painted outside a control's border box — the UA's own outline, or a
-     * non-inset Tailwind `ring-*` — is shaved off on all four sides, and the
-     * control reads as having a broken selected state. It is silent to every
-     * other test here, because the markup is correct and only the paint is wrong.
-     *
-     * Asserted on the whole row, not only on the controls the group currently
-     * contains: which of them sit inside it is a layout detail that has already
-     * changed once (req 3 moved four of them into one anchor), and a row where
-     * one button's ring is a different shape from its neighbours' is its own
-     * defect.
+     * The clipping groups cut any focus ring painted outside a control's border box, so every
+     * toolbar control needs an inset ring.
      */
     it("draws every toolbar control's focus ring inside its border box", () => {
       const inset = INSET_FOCUS_RING.split(" ");
-
-      // Reasoning is absent from this list because the fixture's agent has no
-
+      // This agent has no reasoning options, so there is no reasoning trigger.
       renderComposer(760, { permissionMode: "guarded" });
       for (const id of [
         "context-dial",

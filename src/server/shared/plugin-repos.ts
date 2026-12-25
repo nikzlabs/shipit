@@ -306,7 +306,7 @@ function parseRepoEntry(entry: unknown, index: number, warnings: string[]): Decl
   const branch = optionalTrimmedString(entry.branch, `plugins.repos[${index}].branch`, warnings);
   const pin = optionalTrimmedString(entry.pin, `plugins.repos[${index}].pin`, warnings);
   if (branch === false || pin === false) return null;
-  if (branch && pin) return drop("`branch` and `pin` are mutually exclusive (req 8)");
+  if (branch && pin) return drop("`branch` and `pin` are mutually exclusive");
 
   if (repoStr.toLowerCase() === "self") {
     if (branch || pin) return drop("`repo: self` takes no `branch`/`pin` — the live working tree has no tracked version");

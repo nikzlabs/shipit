@@ -28,42 +28,32 @@ import { splitLockKey } from "./pnpm-lockfile.js";
 
 /**
  * Builds the verified pnpm `node_modules` base in a dedicated container
- * (docs/276-shared-package-cache-integrity plan.md section 5, "Build — canonical by
- * construction"; reqs 1, 3, 6).
+ * (docs/276-shared-package-cache-integrity plan.md section 5; reqs 1, 3, 6).
  *
- * The container has **no network**, no workspace and an explicit known configuration. Its
- * private store is populated inside the sandbox from the orchestrator's already-verified
- * tarballs, served by a loopback registry that exists only for the fetch phase; the build
- * itself then runs `--offline` with no registry reachable at all. pnpm generates the tree,
- * every symlink, every `.bin` shim and the state files, so none of that needs a second
- * implementation and none of it carries anything from a session.
+ * The container has **no network** and no session workspace. The fetch phase fills a private store
+ * from a loopback registry over tarballs that the orchestrator verified; the published tree comes
+ * from an `--offline` install.
  *
- * The whole lockfile is built; the packages carrying an install-time build are then PRUNED out
- * of the finished tree and out of its carried lockfile (`pnpm-base-prune.ts`), so the session's
- * own install re-imports and builds exactly those as its own uid. A prune that cannot be
- * verified fails the build rather than publishing a partly-pruned tree.
+ * Packages with an install-time build are pruned from the finished tree (`pnpm-base-prune.ts`). The
+ * session's own install re-imports those it selects and runs the builds it allows as its own uid. A
+ * prune that cannot be verified fails the build rather than publishing a partly-pruned tree.
  */
 
 export const PNPM_BUILDER_LABEL = "shipit-pnpm-base-build";
 const PNPM_BUILDER_SUBDIR = "pnpm-base-build";
 
 /**
- * This orchestrator PROCESS, on the container and on the work dir it nests every run under. It is
- * what lets the boot reaper tell a previous process's leftovers from a build THIS process has
- * already started: the reaper is launched un-awaited (`startup-monitors.ts`) and does its pnpm
- * sweep after paced plugin cleanup, so a restored session can finish its install and be building by
- * the time it runs. Random rather than the pid, which a restarted orchestrator container reuses.
+ * Marks the container and the work dir of this orchestrator PROCESS. The boot reaper is not awaited
+ * (`startup-monitors.ts`), so it must tell a previous process's leftovers from a build that this
+ * process has started. Random, not the pid, which a restarted orchestrator container reuses.
  */
 export const PNPM_BUILDER_RUN_LABEL = "shipit-pnpm-base-build-run";
 const BUILDER_RUN_ID = crypto.randomUUID();
 
 /**
- * The builder's project and store paths are the SESSION's own container paths, not paths of
- * the builder's choosing. pnpm records `storeDir` in `node_modules/.modules.yaml` and the
- * publish preserves it, so a base built at any other path is a base the consuming session
- * reads as a store mismatch — it reinstalls, or refuses, instead of hitting the warm tree
- * (FINDINGS.md, "the private store must sit at the same container path the base was built
- * with"). `/build` holds only what the session never sees.
+ * These must equal the SESSION's own container paths: pnpm records `storeDir` in
+ * `node_modules/.modules.yaml`, and a session with another store path reinstalls or refuses the base
+ * (docs/276-shared-package-cache-integrity/FINDINGS.md). `/build` holds what the session never sees.
  */
 export const BUILD_PROJECT_DIR = CONTAINER_WORKSPACE_PATH;
 export const BUILD_STORE_DIR = PNPM_STORE_CONTAINER_PATH;
@@ -76,11 +66,10 @@ const BUILD_REGISTRY_PORT = 4873;
 export const BUILD_REGISTRY_URL = `http://127.0.0.1:${BUILD_REGISTRY_PORT}/`;
 
 /**
- * The pinned pnpm the image bakes. Invoked by PATH rather than through corepack's shim, and
- * with pnpm's own version management off — measured 2026-09-21 that BOTH are needed: a repo
- * whose `package.json` pins `packageManager: pnpm@10.28.2` switches the corepack shim AND
- * makes the pinned binary self-switch, and only `manage-package-manager-versions=false` stops
- * the second half.
+ * The pinned pnpm the image bakes, invoked by path to bypass corepack's shim. The path alone does not
+ * stop a repo's `packageManager` from choosing the version: the pinned binary switches itself unless
+ * pnpm's own version management is off (`builderEnv`;
+ * docs/276-shared-package-cache-integrity/FINDINGS.md).
  */
 export const BUILDER_PNPM_BIN = "/opt/pnpm/bin/pnpm";
 
@@ -135,15 +124,12 @@ export type PnpmBaseBuildOutcome =
   | { status: "published"; outcome: PublishOutcome; generation: number | null };
 
 /**
- * A build runs for minutes and every session's install can trigger one, so admission is decided
- * here rather than at a call site: one build per scope, and a ceiling across scopes because each
- * builder container is memory-capped at `BUILD_MEMORY_BYTES` and several at once is what the host
- * feels. Over either bound the trigger SKIPS rather than queues — the next session's install
- * triggers again, so a skipped commit is built shortly after rather than never, while a queue
- * would hold work for a commit that has since moved on.
+ * One build per scope, and a ceiling across scopes because each builder container can use
+ * `BUILD_MEMORY_BYTES`. Over either bound the trigger SKIPS rather than queues: a later session's
+ * install triggers again, while a queue would hold work for a commit that has moved on.
  *
- * One orchestrator owns every operation on a scope (`overlay-base.ts`, `withScopeLock`), so an
- * in-process set is the whole boundary.
+ * An in-process set is enough, because one orchestrator owns every operation on a scope
+ * (`overlay-base.ts`, `withScopeLock`).
  */
 const buildsInFlight = new Set<string>();
 export const MAX_CONCURRENT_PNPM_BASE_BUILDS = 2;
@@ -161,9 +147,8 @@ const EVERY_PACKAGE_BUILDS: PnpmIneligible = {
 };
 
 /**
- * The loopback registry the fetch phase reads. It is a static file server over the tarballs
- * the orchestrator already verified: it authenticates nothing and does not need to, because a
- * tarball only reaches `tarballs/` after three digests agreed (`pnpm-base-registry.ts`).
+ * A static file server over the verified tarballs. It authenticates nothing: a tarball reaches
+ * `tarballs/` only after three digests agreed (`pnpm-base-registry.ts`).
  */
 export const BUILD_REGISTRY_SERVER = `import http from "node:http";
 import fs from "node:fs";
@@ -251,8 +236,7 @@ done`,
     // the inputs — or the binary — the other phase then uses to produce the published tree.
     `${pnpm} fetch --ignore-scripts --ignore-pnpmfile --registry ${paths.registryUrl}`,
     "kill $registry_pid 2>/dev/null || true",
-    // The published tree must come from the offline install alone, not from what the fetch
-    // phase laid down while the loopback registry was still up.
+    // The published tree must come from the offline install alone.
     "rm -rf node_modules",
     `${pnpm} install --offline --frozen-lockfile --ignore-scripts --ignore-pnpmfile --registry http://127.0.0.1:1/`,
     `test -d "${paths.projectDir}/node_modules"`,
@@ -274,10 +258,8 @@ export function builderEnv(homeDir: string = BUILD_HOME_DIR): string[] {
     `XDG_STATE_HOME=${homeDir}/state`,
     "npm_config_userconfig=/dev/null",
     "npm_config_globalconfig=/dev/null",
-    // Three separate switches, because a repo's `packageManager` field reaches the builder by
-    // three routes (all measured 2026-09-21): corepack's shim honours it, an explicitly
-    // versioned corepack invocation does not, and the pinned binary invoked directly
-    // self-switches unless pnpm's own version management is off.
+    // By default, a repo's `packageManager` field switches both the pinned binary and corepack's shim
+    // (docs/276-shared-package-cache-integrity/FINDINGS.md).
     "PNPM_CONFIG_MANAGE_PACKAGE_MANAGER_VERSIONS=false",
     "COREPACK_ENABLE_PROJECT_SPEC=0",
     "COREPACK_ENABLE_AUTO_PIN=0",
@@ -422,9 +404,8 @@ export async function buildVerifiedPnpmBase(
       );
     }
 
-    // Read AFTER the prune, over exactly the tree the publish takes. A pruned package is still
-    // named in `pendingBuilds` — the prune does not rewrite `.modules.yaml` — and that is the
-    // session's own build to run, so it is excluded here rather than left to fail the publish.
+    // Read AFTER the prune, over the tree the publish takes. The prune does not rewrite
+    // `.modules.yaml`, so it still names pruned packages; those builds are the session's to run.
     const pending = readPendingBuilds(
       snapshotDir,
       staged.lock.importerDirs,
@@ -464,20 +445,13 @@ export async function buildVerifiedPnpmBase(
 }
 
 /**
- * pnpm's own answer to "does anything in this tree still have to build", read off the tree the
- * publish is about to take.
+ * What pnpm records as still to build in the tree that the publish is about to take. The tarball
+ * scan (`pnpm-base-registry.ts`) cannot see an install script that a committed patch adds, and the
+ * `--ignore-scripts` install exits 0 with that package unbuilt; the session cannot build it over a
+ * read-only base (planning#604).
  *
- * The install-time-build scan runs over the staged TARBALLS (`pnpm-base-registry.ts`) and its
- * verdict is pruned out of the tree, so what is left here is what the tarballs did not show: a
- * committed patch can add a `postinstall` to the package it patches, and measured 2026-09-21
- * the offline `--ignore-scripts` install then exits 0 with the package unbuilt and named in
- * `pendingBuilds`. Publishing that base hands the consuming session a build it must run against
- * a read-only lowerdir (planning#604), so anything pending that the prune did not remove fails
- * the build.
- *
- * A tree that cannot be shown to have nothing pending must not become one assumed to have
- * nothing pending, so an absent or unreadable `.modules.yaml` fails the build too. The repo's
- * OWN lifecycle scripts are not the builder's business and are filtered; see below.
+ * An absent or unreadable `.modules.yaml` fails the build too: it does not show that
+ * nothing is pending.
  */
 type PendingBuilds =
   | { kind: "none" }
@@ -503,15 +477,11 @@ export function readPendingBuilds(
   if (!Array.isArray(pending)) {
     return { kind: "unreadable", detail: ".modules.yaml records no pendingBuilds list" };
   }
-  // pnpm defers the PROJECT's own lifecycle scripts here too, as bare importer ids — measured
-  // 2026-09-21: a repo with scriptless dependencies and a root `postinstall` records `["."]`.
-  // Those are the session's to run and the builder's to ignore (plan.md section 5), so counting
-  // them would take a base off a repo that is eligible today. A dependency id is always
-  // `name@version`, never a bare directory, so the importer list separates the two exactly.
+  // pnpm also lists the repo's own lifecycle scripts here, as bare importer ids such as `.`. Those
+  // are the session's to run, so an entry that equals an importer id is ignored.
   const importers = new Set(importerDirs);
-  // A pruned package is no longer IN the tree, so its entry here describes a build the session
-  // will run over its own copy. The key is canonicalized because pnpm records a peer-qualified
-  // id, while the prune set is `name@version`.
+  // The build of a pruned package is the session's to run. The key is canonicalized because pnpm
+  // records a peer-qualified id, while the prune set is `name@version`.
   const packages = pending
     .map((p) => String(p))
     .filter((p) => !importers.has(p))
@@ -530,10 +500,9 @@ function pendingBuildsDetail(pending: Exclude<PendingBuilds, { kind: "none" }>):
 }
 
 /**
- * Boot only: these belong to a previous orchestrator process — of THIS stack. The builder's
- * timeout and its `finally` both live in the orchestrator, so a crash between creating the
- * container and finishing the build strands both the container and its work dir with nothing
- * left to reclaim them.
+ * Boot only; skips the builds of this process. The container sweep covers one stack when `stackName`
+ * is set and the whole Docker host otherwise. The build's timeout and cleanup run in the orchestrator,
+ * so a crash during a build strands its container and work dir.
  */
 export async function reapOrphanPnpmBaseBuilds(
   docker: Docker,

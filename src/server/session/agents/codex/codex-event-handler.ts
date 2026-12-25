@@ -239,14 +239,9 @@ export class CodexEventHandler {
       case "configWarning": {
         const text = formatCodexConfigWarning(params);
         if (!text) break;
-        // Logged unconditionally, so a second veto naming a DIFFERENT setting
-        // survives the once-per-process transcript notice below.
+        // Log every warning: the transcript notice is once per process, so a second veto must survive here.
         this.ctx.emitLog("server", text);
-        // A veto of one of the sandbox settings is a different class from the
-        // rest: the others report a condition the user can read and fix in
-        // their own config, this one says a policy layer ShipIt cannot reach
-        // overruled the setting that keeps Codex's sandbox off. So it also gets
-        // the transcript.
+        // Only a sandbox veto reaches the transcript: a policy ShipIt cannot reach overruled its setting.
         if (isSandboxVeto(text)) this.noticeOnce("veto", sandboxVetoNotice(text));
         break;
       }
@@ -571,12 +566,7 @@ export class CodexEventHandler {
     });
   }
 
-  /**
-   * Diagnose output from a tool call that FAILED. Only from a failed one: the
-   * agent reads and greps files for a living, so scanning every result would
-   * have fired on any turn that so much as `cat`s this repo's own source — and
-   * burnt the once-only notice while doing it.
-   */
+  // Failed calls only: agents read files that quote this error, and a match would use up the once-only notice.
   private checkBubblewrap(output: string, parentToolUseId?: string): void {
     if (!isBubblewrapFailure(output)) return;
     if (this.sandboxNotices.has("bwrap")) return;
@@ -584,20 +574,8 @@ export class CodexEventHandler {
     this.noticeOnce("bwrap", BUBBLEWRAP_NOTICE, parentToolUseId);
   }
 
-  /**
-   * Put a sandbox diagnosis in the TRANSCRIPT, at most once per key per
-   * process — the condition holds for the whole session, so restating it on
-   * every tool call adds noise to an already repetitive failure. Logging is the
-   * caller's, precisely so this deduplication cannot swallow a log line: two
-   * vetoes naming different settings are two distinct facts that both belong
-   * in the log, however many explanations they warrant.
-   *
-   * An `agent_assistant` text block, not just a log: a log is what this session
-   * already had and nobody could connect to the symptom. It is also the
-   * cheapest PERSISTED surface (CLAUDE.md — transcript content must be
-   * persisted), captured by `buildTurnMessages` with no new message field,
-   * column or rehydration path.
-   */
+  // Once per key per process, as an `agent_assistant` text block so that it is persisted.
+  // The caller logs, so this deduplication cannot drop a log line.
   private noticeOnce(key: string, text: string, parentToolUseId?: string): void {
     if (this.sandboxNotices.has(key)) return;
     this.sandboxNotices.add(key);

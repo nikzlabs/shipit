@@ -30,7 +30,8 @@ export function queueSnapshot(queue: readonly QueuedMessage[]): WsQueueRow[] {
 /**
  * Puts back a message whose steer the agent did not take, in front of every entry sent after
  * it: a correction the user sent later must not run before the message it corrects. An entry
- * with no send order is never passed. Returns the one-based position.
+ * with no send order does not count as sent later, so the message goes before the first entry
+ * known to be sent after it. Returns the one-based position.
  */
 export function requeueInSendOrder(
   runner: Pick<SessionRunnerInterface, "enqueue" | "messageQueue">,

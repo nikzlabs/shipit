@@ -1,41 +1,9 @@
 /**
- * docs/272-user-selectable-roles — **the composer's role control.**
- *
- * A role is a complete unit the user configured once — a harness, a model, a
- * reasoning level and standing instructions (docs/264). Until now only an agent
- * could start one. This is the control that lets the user start one themselves.
- *
- * **It replaces rather than adds** (req 5). When a role is selected the harness,
- * model and reasoning selectors come out of the row and the role's name stands
- * where they were: those three are what the role is *made of*, and restating
- * them tells the user nothing they did not just decide. So a row showing a role
- * is SHORTER than today's, which is what keeps this compatible with docs/260's
- * clipping group rather than adding to the width pressure it manages.
- *
- * **The mark appears only once the user has a role** (req 16), and with no label
- * beside it. That is only legible because the same mark identifies roles in
- * Settings, where they are created and where it is met with its name — neither
- * half works without the other. `BaseballCapIcon` is the mark; it was chosen by
- * rendering it against every neighbour in the row (the permission mode's
- * `FastForward`, `Robot`, `Sparkle`, `Brain`) rather than in isolation, which is
- * what killed the six earlier candidates.
- *
- * **Clicking the name opens the list of roles** (req 14), because every other
- * control in this row opens what it chooses between and the role is not the one
- * exception. The parameters it set are reached from *inside* that list, through
- * "Adjust parameters…", and changing one of them leaves the role (req 15).
- *
- * **"No role" is the first entry in that list** (req 18). Changing a parameter
- * leaves a role by changing what the session runs on, and that cannot express
- * the case the user actually has: keep what the role set, drop the brief it
- * carries. It is also the only way back to a plain session once a role has been
- * selected, since the selection is remembered for the next one (req 12).
- *
- * **The session's first turn locks the choice of role and nothing else** (req 4).
- * The control keeps opening; what it offers there is "Adjust parameters…" and no
- * roles. The parameters are never *shown* on the row unasked, before the lock or
- * after it — a role exists to make the row shorter, and a row that grows back at
- * the first turn only makes that shortening temporary.
+ * The composer's role control (docs/272-user-selectable-roles). A selected role replaces the
+ * harness, model and reasoning selectors (req 5); its parameters are reached from inside its
+ * menu (reqs 14, 15).
+ * The first turn locks the choice of role; model and reasoning stay adjustable (req 4). The
+ * mark appears only once the user has a role (req 16).
  */
 
 import { useMemo } from "react";
@@ -60,21 +28,8 @@ export const ROLE_LOCKED_REASON =
   + "The model and reasoning level it set stay changeable.";
 
 /**
- * **The one appearance of "a role is in force"**, worn by both layouts.
- *
- * It exists as a constant for the reason `PICKER_TRIGGER_CLASS` does, and it was
- * added for the same reason that one was: the two had already drifted. The wide
- * row followed the approved prototype's tinted pill while the narrow anchor
- * inherited docs/260's plain settings control, so the same state wore two faces
- * depending on how wide the composer happened to be.
- *
- * Deliberately **appearance only** — colour, radius, padding, type. Layout
- * belongs to each call site, because the two genuinely differ there and must:
- * the wide row's control is `shrink-0`, while the narrow anchor is the row's one
- * elastic item and has to truncate before anything else is clipped (docs/260
- * req 8). Folding that in here would make one of them wrong.
- *
- * Guarded by a test asserting both triggers carry this string.
+ * The one look of "a role is in force", worn by the wide row and the narrow anchor.
+ * Appearance only: the two differ in layout, so layout belongs to each call site.
  */
 const ROLE_PILL_BASE =
   `items-center gap-1.5 rounded-full bg-(--color-accent-subtle) px-2.5 py-1 text-xs font-medium `
@@ -85,19 +40,8 @@ export const ROLE_PILL_CLASS =
   + `disabled:opacity-50`;
 
 /**
- * The same pill once the session has locked it (req 4) — **at full contrast.**
- *
- * A locked role is not a control the user must wait to use; it is the READOUT of
- * what this session runs on, and it is that for the rest of the session's life.
- * Wearing `disabled:opacity-50` — which it did, because `locked` was passed
- * straight to the button's `disabled` — put the one permanent fact on the row at
- * half the contrast of every transient one, and it was reported as unreadable.
- *
- * `disabled:*` is therefore absent rather than overridden: the button still
- * carries the `disabled` attribute (nothing to press), and the dimming that
- * attribute normally brings is what does not apply. Dimming stays for the
- * genuinely transient case — a composer disabled mid-turn — because that state
- * ends.
+ * A locked role is the readout of what the session runs on, not a control to wait for, so it
+ * is not dimmed.
  */
 const ROLE_PILL_LOCKED_CLASS = `${ROLE_PILL_BASE} cursor-default`;
 
@@ -135,18 +79,9 @@ function roleDetail(role: RoleView): string | undefined {
 }
 
 /**
- * The roles a user may pick, and whether there are any at all.
- *
- * Shared with the narrow layout's settings menu so the two cannot disagree about
- * which roles exist or which of them can run — the same reason the harness and
- * model pickers export their state.
- *
- * **The reviewer is filtered out here, once.** It resolves its params per run
- * against whatever produced the work, so a session the user starts themselves
- * gives that rule nothing to measure (req 10). It is also why `hasRoles` is not
- * `roles.length > 0`: the reviewer exists on every install, including one where
- * nobody has configured anything, so counting it would make req 16's condition
- * permanently true and the rule dead on arrival.
+ * The roles a user may pick, shared with the narrow layout's menu. The reviewer is left out
+ * of `roles` and `hasRoles`: it exists on every install, and it resolves its params against
+ * other work (req 10).
  */
 export function useRolePickerState(): {
   roles: RoleView[];
@@ -195,33 +130,10 @@ export function RoleSelector({
 
   if (roles.length === 0 && !selectedRole) return null;
 
-  /*
-    req 4 + req 15 — **the lock takes the choice of role, and leaves the route to
-    what that role set.**
-
-    So a locked control still opens, and behind it there is exactly one thing:
-    "Adjust parameters…". No roles are listed, because the server refuses
-    `set_role` on a pinned session and a menu of unchoosable rows is a lie of a
-    second kind. Once the parameters have been asked for, `onAdjustParameters`
-    goes away, the menu would be empty, and the pill goes back to being a plain
-    readout — a caret is drawn where a click opens something and nowhere else.
-
-    That "nowhere else" is not decoration. `Picker.tsx` records the mechanism:
-    Radix binds the trigger on `pointerdown`, so a *disabled* button under a
-    `DropdownMenuTrigger` still opens its menu. A locked control that must not
-    open therefore cannot express it as a state on the trigger — the menu has to
-    be ABSENT, which is what the second branch below does.
-
-    The same mechanism means `disabled` (a turn running) does not stop THIS
-    branch opening either, and that is left alone: what is behind it changes
-    nothing, since revealing the parameters is a look rather than a setting, and
-    the pickers it reveals are themselves inert until the turn ends. The unlocked
-    trigger below has behaved this way since it shipped, so the two agree.
-
-    With no role in force there is nothing to read out either — the mark's whole
-    job is to offer the list (req 16) — so the control goes rather than sitting
-    there inert.
-  */
+  /* A locked control offers "Adjust parameters…" and no roles, because the server refuses
+     `set_role` on a pinned session (reqs 4, 15).
+     Once that is used, the menu must be absent: only the child button would be disabled, and
+     Radix's own `pointerdown` handler would still open the menu. */
   if (locked) {
     if (!selectedRole) return null;
     if (onAdjustParameters) {
@@ -335,9 +247,7 @@ export function RoleSelector({
               label={role.name}
               {...(detail ? { detail } : {})}
               selected={role.name === selectedRole}
-
-              // reads as a fault in ShipIt; a role that says why it cannot run
-
+              // Shown with its reason rather than hidden (req 9).
               disabled={Boolean(unavailable)}
               onSelect={() => onSelectRole(role.name)}
               testId={`role-option-${role.name}`}

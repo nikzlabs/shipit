@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { PresentRegistry, derivePresentId } from "./present-registry.js";
+import { derivePresentId } from "../shared/present-file.js";
+import { PresentRegistry } from "./present-registry.js";
 
 function meta(presentId: string, over: Partial<Parameters<PresentRegistry["put"]>[1]> = {}) {
   return {

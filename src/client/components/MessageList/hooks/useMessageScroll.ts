@@ -6,23 +6,15 @@ import { describeMatch, locateMatch, paintCurrentMatch, scrollToCenter } from ".
 
 const BOTTOM_THRESHOLD_PX = 40;
 
-// this many consecutive frames (layout settled), or until the safety cap.
 const STABLE_FRAMES = 3;
 const MAX_SCROLL_SETTLE_MS = 1000;
 
 const GESTURE_GRACE_MS = 400;
 
 /**
- * planning#595 — how long a session goes on being "opening" after its
- * conversation first renders. See `openUntilRef`.
- *
- * Measured rather than picked: in the dogfood instance, over a 900-message
- * transcript with a 1,094px status card, the layout effect's pin landed at
- * 79,714 of a real 84,075 and the `content-visibility` groups finished growing
- * 760ms later. 1.5s clears that with room for a slower machine, and it is short
- * enough that the reader is still reading rather than acting. Any real gesture
- * ends the hold at once, so this is the bound on the case where the reader does
- * nothing at all.
+ * How long a session goes on opening after its conversation first renders (see
+ * `openUntilRef`). `content-visibility` groups were measured to grow for up to 760ms; a
+ * reader's own scroll ends the hold at once.
  */
 const OPENING_HOLD_MS = 1500;
 
@@ -43,36 +35,19 @@ function hasActiveSelectionInside(container: HTMLElement | null): boolean {
   );
 }
 
-// settle loop's safety cap unreachable and leave every gesture grace window
-
+// Never a constant fallback: a frozen clock would disable the settle loop's cap and hold
+// every grace window open.
 function now(): number {
   return typeof performance !== "undefined" ? performance.now() : Date.now();
 }
 
 /**
- * Has the user got hold of the scroll right now?
- *
- * `autoScrollRef` cannot answer this. It only flips once the user crosses
- * BOTTOM_THRESHOLD_PX, and a SLOW drag — a thumb walking back through the
- * transcript on a phone — stays inside that band for many frames. Every
- * auto-scroll path fires during those frames, so a slow scroll got dragged back
- * to the bottom while a fast flick, which leaves the band within a single frame,
- * did not. A live gesture is authoritative over all of them — "we must never
- * fight a user's scroll" has to hold before the threshold is crossed, not only
- * after.
- *
- * Mobile makes that band wider than it looks, which is why the threshold cannot
- * be the whole answer. The address bar collapses as the user scrolls, and that
- * GROWS the container's `clientHeight` — so `scrollHeight - scrollTop -
- * clientHeight` shrinks with no scrolling and no content growth at all. A user
- * who had deliberately moved 60px clear of the bottom lands back inside the
- * threshold, re-arming auto-follow at a position they chose. The same resize
- * reaches the observer, which cannot tell it apart from the transcript growing.
- * Widening BOTTOM_THRESHOLD_PX would not have helped: the address bar moves the
- * boundary by its own height, whatever we set it to.
- *
- * Takes refs rather than closing over them so it can sit at module scope, out of
- * the `[]`-dependency effect's reach.
+ * Whether the user has hold of the scroll right now. A live gesture stops the ordinary
+ * auto-follow; the opening of a session and a forced follow can still override it.
+ * `autoScrollRef` cannot answer this: it flips only past `BOTTOM_THRESHOLD_PX`, which a slow
+ * drag does not cross for many frames. On mobile, a collapsing address bar also grows
+ * `clientHeight`, so a reader clear of the bottom can fall back inside any threshold. The
+ * observer cannot tell that resize from a growing transcript.
  */
 function userIsDriving(dragging: { current: boolean }, lastGestureAt: { current: number }): boolean {
   return dragging.current || now() - lastGestureAt.current < GESTURE_GRACE_MS;
@@ -146,8 +121,6 @@ export function useMessageScroll(
 
   const cancelSettleRef = useRef<(() => void) | null>(null);
 
-  // event land? `-Infinity` so a freshly-mounted hook is never inside the grace
-
   const touchDraggingRef = useRef(false);
   const lastGestureAtRef = useRef(-Infinity);
 
@@ -155,50 +128,22 @@ export function useMessageScroll(
   const prMergedRef = useRef(prMerged);
 
   /**
-   * planning#595 — until when is the session still OPENING?
-   *
-   * `Infinity` from a displayed-session change and from mount, since the
-   * loading gap lasts as long as the history does; `OPENING_HOLD_MS` past the
-   * commit that first puts a conversation on screen; `-Infinity` once the
-   * reader has taken the scroll — with the one exception that the commit which
-   * first puts the conversation on screen RE-ARMS it (`conversationShownRef`).
-   *
-   * An open needs its own state because landing at the end is not one act: the
-   * layout effect's pin measures a `content-visibility` ESTIMATE of a
-   * conversation that has not painted, and the corrections that close the gap
-   * arrive hundreds of milliseconds later and are individually conditional. A
-   * deadline rather than "the height settled", because a group sits at its
-   * estimate for some frames and then jumps, so a settled height is not
-   * evidence of a finished layout. Numbers and the rest of the rationale:
-   * docs/303-session-status-card/plan.md.
-   *
-   * **One rule ends it: the view is at a position this hook did not write**
-   * (`pinnedTopRef`) — so a scrollbar drag, a PageDown, a wheel and a touch
-   * drag all reach it through the same test. A gesture that moves nothing is
-   * not the reader taking the view, which is why the position decides and the
-   * gesture does not. A position taken in the loading GAP reaches it too and
-   * ends the open there and then; what it does not do is survive the
-   * conversation arriving, which re-arms (`conversationShownRef`).
-   *
-   * A text SELECTION is neither suspended nor cleared here: it stands every
-   * pinning path down during an open as at any other moment. Only the session
-   * switch clears one, because the conversation it was made in has gone.
+   * The session is opening until this time: `Infinity` through the loading gap,
+   * `OPENING_HOLD_MS` after the conversation first renders, `-Infinity` once the view is at a
+   * position this hook did not write (`pinnedTopRef`).
+   * A deadline, because a settled height is not evidence of a finished layout. The position
+   * decides, not the gesture: a gesture that moves nothing does not take the view. A text
+   * selection still stands every pinning path down.
+   * Reasoning: docs/303-session-status-card/plan.md.
    */
   const openUntilRef = useRef(Infinity);
   const isOpening = () => now() < openUntilRef.current;
 
   /**
-   * planning#595, third report — has this open's conversation been on screen?
-   *
-   * Until it has, the container holds the status card and nothing else, so a
-   * scroll there cannot be the reader choosing where in a conversation to be:
-   * there is no conversation to choose a position in. The commit that first
-   * renders the rows therefore RE-ARMS the open rather than merely starting its
-   * deadline, discarding a gap scroll and the gesture state and follow flag it
-   * left. The gap is not EXEMPT from the scroll rule — a session that never
-   * gets a conversation would then be pinned to its card's end for as long as
-   * it is displayed, with no arrival to discard the hold. Reasoning and the
-   * measurements: docs/303-session-status-card/plan.md.
+   * Whether this open's conversation has been on screen. The commit that first renders the
+   * rows re-arms the open and discards a scroll made in the loading gap. The gap is not
+   * exempt from the scroll rule: a session that never gets a conversation would then stay
+   * pinned to its card's end.
    */
   const conversationShownRef = useRef(false);
 
@@ -212,19 +157,11 @@ export function useMessageScroll(
   const renderedCountRef = useRef(0);
 
   /**
-   * The scroll position this hook itself last wrote, so a `scroll` event can be
-   * told from the reader's. Read back from the container rather than assumed,
-   * because `scrollTop` is clamped to the scrollable range and is fractional on
-   * a scaled display.
-   *
-   * It is a coordinate, not proof of ownership. The browser moves the view
-   * too — clamping when content shrinks, and scroll anchoring when it grows
-   * above the viewport — and those read as the reader's and end the open early.
-   * Both normally land at or near the bottom, where auto-follow stays on and the
-   * observer goes on correcting, so the cost is a shortened hold rather than a
-   * stranded view. `-1` once any other position has been reported. Nothing here
-   * touches anything but refs and the argument, so the `[]`-dependency effect
-   * may hold the first render's copy.
+   * The scroll position this hook last wrote, to tell its own `scroll` events from the
+   * reader's. Read back from the container, because `scrollTop` is clamped and can be
+   * fractional. `-1` once any other position is reported.
+   * It is a coordinate, not proof of ownership: clamping and scroll anchoring also move the
+   * view, and then the open ends early.
    */
   const pinnedTopRef = useRef(-1);
   const pin = (container: HTMLElement) => {
@@ -232,7 +169,6 @@ export function useMessageScroll(
     pinnedTopRef.current = container.scrollTop;
   };
 
-  // scroll take authoritative control — we must never fight a user's scroll.
   // eslint-disable-next-line no-restricted-syntax -- existing usage
   useEffect(() => {
     const container = containerRef.current;
@@ -266,10 +202,7 @@ export function useMessageScroll(
       if (!near) cancelSettleRef.current?.();
     };
 
-    // `wheel`/`touchmove` fire only from genuine user input — never from a
-
-    // never overridden, and stamp the gesture so the OTHER two auto-scroll paths
-
+    // These events fire only from user input, never from our own pin.
     const handleManualScroll = () => {
       // Deliberately does NOT end the open: a gesture that moved nothing is not
       // the reader taking the view, and the scroll it does produce ends it
@@ -278,8 +211,7 @@ export function useMessageScroll(
       cancelSettleRef.current?.();
     };
 
-    // no end event, so a sticky flag set here would never clear and would suppress
-
+    // `wheel` has no end event, so only touch may set the sticky flag.
     const handleTouchMove = () => {
       touchDraggingRef.current = true;
       handleManualScroll();
@@ -297,11 +229,7 @@ export function useMessageScroll(
     container.addEventListener("touchend", handleTouchEnd, { passive: true });
     container.addEventListener("touchcancel", handleTouchEnd, { passive: true });
 
-    // when it paints, which the container's own box never reflects, so watching
-
-    // produce, so `handleScroll` never sees a position stranded by our own pin
-    // and never mistakes it for the user scrolling away.
-
+    // The content is observed too: the container's own box does not change when a row paints.
     const observer = typeof ResizeObserver !== "undefined"
       ? new ResizeObserver(() => {
           // During the open this is the correction that closes the estimate, so
@@ -332,25 +260,12 @@ export function useMessageScroll(
 
   useLayoutEffect(() => {
     /**
-     * planning#595 — a session that opens lands at the end of its conversation,
-     * whatever the reader had done to the PREVIOUS one.
-     *
-     * These refs describe one reader in one transcript, and the hook is never
-     * remounted across a switch. Left alone they carry the outgoing reader's
-     * position in: `autoScrollRef` false makes this effect bail AND the
-     * observer decline, so nothing pins the incoming transcript. The clamp that
-     * used to repair that by accident needs a scroll position to clamp from,
-     * and the status card is content the transcript's clearing does not remove
-     * — it renders from the session record — so the loading view stays
-     * scrollable as far as the card is tall and no clamp happens. Measured both
-     * ways; docs/303-session-status-card/plan.md has the numbers.
-     *
-     * Keyed on the session's identity rather than on observing the switch, so a
-     * viewer that misses an intermediate render still resets (docs/095) — and
-     * done HERE rather than during render, because a deferred render can be
-     * abandoned: these refs drive listeners that are live on the transcript
-     * still displayed, and writing them from a render that never commits pins
-     * the OUTGOING session to its bottom under a reader who did not ask for it.
+     * A session that opens lands at the end of its conversation, whatever the reader did in
+     * the previous one: the hook is never remounted across a switch, so these refs would
+     * carry the old reader's position in.
+     * Keyed on the session's identity, so a viewer that misses a render still resets. Reset
+     * here, not in render: an abandoned deferred render would write refs that drive the
+     * transcript still on screen.
      */
     if (shownSessionRef.current !== sessionId) {
       shownSessionRef.current = sessionId;
@@ -362,14 +277,8 @@ export function useMessageScroll(
       touchDraggingRef.current = false;
       lastGestureAtRef.current = -Infinity;
       previousMessageCountRef.current = 0;
-      // And the reader's SELECTION, which every pinning path stands down for.
-      // Clearing the transcript does not end one: the card keeps its DOM across
-      // the switch, so a selection made inside it is still inside the container
-      // afterwards and would hold the incoming conversation off its end for as
-      // long as it lasts. A click normally collapses a selection, which is why
-      // this only shows up when the session is opened without one — the back
-      // button, a keyboard switch, a link. It belongs to a conversation that is
-      // no longer on screen either way.
+      // The status card keeps its DOM across the switch, so a selection in it would survive
+      // and hold the new conversation off its end.
       if (hasActiveSelectionInside(containerRef.current)) {
         window.getSelection()?.removeAllRanges();
       }
@@ -378,14 +287,8 @@ export function useMessageScroll(
     const previousMessageCount = previousMessageCountRef.current;
     previousMessageCountRef.current = messages.length;
     const latestMessage = messages[messages.length - 1];
-    // `previousMessageCount > 0` is what separates an APPEND from the arrival of
-    // a whole history. Without it, hydrating a conversation whose last row
-    // happens to be a user message reads as "the reader has just sent
-    // something" — and that exception is the strongest one there is: it
-    // overrides the follow flag AND clears the gesture state. So opening a
-    // session that is mid-turn, before its first reply, threw a reader who had
-    // scrolled the loading card back to the end. Found in review of
-    // planning#595; the hydration/append confusion is older.
+    // `previousMessageCount > 0`: the arrival of a history that ends in a user message is a
+    // hydration, not an append, and must not override the reader's scroll.
     const appendedUserMessage = previousMessageCount > 0
       && messages.length > previousMessageCount
       && latestMessage?.role === "user";
@@ -443,10 +346,7 @@ export function useMessageScroll(
     const cancel = scheduleScrollToBottom(container, () => {
       const latestContainer = containerRef.current;
       if (latestContainer !== container) return false;
-      // A selection stands this loop down like every other pinning path. It
-      // never did, which is how a loop already running could walk content out
-      // from under a selection made after it started — found in review, and
-      // covered by `useMessageScroll.test.tsx`.
+      // A selection stops this loop like every other pinning path.
       if (hasActiveSelectionInside(container)) return false;
       if (userIsDriving(touchDraggingRef, lastGestureAtRef)) return false;
       return autoScrollRef.current;
@@ -558,24 +458,11 @@ export function useMessageScroll(
     && !searchJumpedRef.current, []);
 
   /**
-   * docs/303-session-status-card req 30 — whether the status card returning to
-   * the end of the conversation must keep the reader's row where it is.
-   *
-   * It asks the container, not `autoScrollRef`. The flag is deliberately sticky
-   * — an appended user message sets it true and pins, so that the settle loop
-   * can keep pinning while a tall row paints — and a dispatched turn's own user
-   * row goes through that path too. So it can read true while the view sits
-   * thousands of pixels above the bottom, and the card's move changes no
-   * height, so no ResizeObserver corrects it: the reader's row would simply
-   * jump by the card's height. Near the bottom nothing is needed, since the
-   * move leaves `scrollHeight` alone.
-   *
-   * A live text SELECTION is not a reason to stand down, unlike the auto-scroll
-   * paths: those would move content the user is holding still, while this one
-   * cancels a displacement they did not ask for — a selection below the card is
-   * exactly what the card's departure drags out from under the cursor. A live
-   * scroll GESTURE still is: writing `scrollTop` into a fling fights it, and a
-   * reader mid-fling is not holding a row.
+   * Whether the status card's return to the end must keep the reader's row where it is
+   * (docs/303-session-status-card req 30).
+   * It asks the container, not `autoScrollRef`: the flag is sticky, so it can be true far
+   * above the bottom. It ignores a text selection on purpose, because this cancels a
+   * displacement the reader did not ask for. A live gesture still stands it down.
    */
   const canPreserveAcrossCardMove = useCallback(() => {
     const container = containerRef.current;

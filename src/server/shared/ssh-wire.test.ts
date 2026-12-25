@@ -29,8 +29,6 @@ describe("ssh-wire", () => {
     expect(r.atEnd).toBe(true);
   });
 
-  // The bytes come from a process the agent controls; a short read that returned
-  // a truncated field would be a field the signer then checks against nothing.
   it("throws rather than returning a short field", () => {
     expect(() => new SshReader(Buffer.from([0, 0, 0])).readUint32()).toThrow(/truncated/);
     expect(() => new SshReader(Buffer.from([0, 0, 0, 9, 1])).readString()).toThrow(/truncated/);

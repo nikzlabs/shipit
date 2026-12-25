@@ -126,9 +126,7 @@ describe("createContainer — the applied egress exclusion it records", () => {
   });
 
   it("records no sealing where enforcement installs no firewall at all", async () => {
-    // SESSION_EGRESS_ENFORCE=0: the config resolves sealed and nothing applies
-    // it, so the container reaches everything. Recording the resolved value
-    // would describe a policy that was never installed.
+    // SESSION_EGRESS_ENFORCE=0
     const sc = await createWith(SEALED, { egressEnforce: false } as Partial<LifecycleDeps>);
 
     expect(installEgressFirewall).not.toHaveBeenCalled();

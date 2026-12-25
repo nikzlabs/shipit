@@ -1,10 +1,3 @@
-/**
- * The auto-resolve callback builds a GitManager on the session's checkout. That
- * construction throws SYNCHRONOUSLY when the directory is absent, and the disk
- * janitor evicts an idle session's checkout as a matter of routine — so the
- * rejection has to be answered here, not by the manager's catch-all, which
- * records an "error" and spends one of only three attempts.
- */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import fs from "node:fs";
 import os from "node:os";

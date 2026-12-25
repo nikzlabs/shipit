@@ -98,9 +98,6 @@ export class AgentController {
   // adopts a silent compaction as the maintenance it is.
   private turnSilentCompaction = false;
 
-  // docs/303 req 15 — likewise turn-scoped: a restarted orchestrator reads it back from
-  // /agent/status, so the adopted turn settles as the nudge it is and is not nudged twice.
-
   private turnActive = false;
   private turnStartSseSeq = 0;
   // Set while the active turn is one the CLI started on its own (planning#639).

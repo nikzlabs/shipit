@@ -39,11 +39,9 @@ import { ServiceRequestQueue } from "./service-request-queue.js";
 import { serviceRequestTimeoutMs, serviceTimeoutMessage } from "./service-request-timeouts.js";
 import { SseBroadcaster } from "./sse-broadcaster.js";
 import type { SseClient, WorkerSSEEvent } from "./sse-broadcaster.js";
-import { PresentRegistry, derivePresentId } from "./present-registry.js";
-import {
-  registerPresentFilesRoutes,
-  inferPresentMimeType,
-} from "./present-view.js";
+import { derivePresentId, inferPresentMimeType } from "../shared/present-file.js";
+import { PresentRegistry, type PresentMeta } from "./present-registry.js";
+import { registerPresentFilesRoutes } from "./present-view.js";
 import { McpConfigController } from "./mcp-config-controller.js";
 import { AgentController, type WorkerAgentFactory } from "./agent-controller.js";
 import { TerminalController } from "./terminal-controller.js";
@@ -394,6 +392,69 @@ export class SessionWorker {
     );
   }
 
+  private async presentFile(input: {
+    file?: string;
+    mimeType?: string;
+    title?: string;
+    inline?: boolean;
+  }): Promise<Omit<PresentMeta, "resolvedPath"> | { error: string }> {
+    const { file, mimeType, title, inline } = input;
+    if (typeof file !== "string" || file.length === 0) {
+      return { error: "file is required and must be a path string" };
+    }
+    const resolvedPath = path.isAbsolute(file)
+      ? file
+      : path.resolve(this.workspaceDir, file);
+    const overrideMime =
+      typeof mimeType === "string" && mimeType.length > 0 ? mimeType : undefined;
+    const resolvedMime =
+      overrideMime ?? (inferPresentMimeType(resolvedPath) || "text/plain");
+
+    try {
+      await fsp.access(resolvedPath, fs.constants.R_OK);
+    } catch (err) {
+      return { error: `Could not read file "${file}": ${getErrorMessage(err)}` };
+    }
+
+    const resolvedTitle =
+      typeof title === "string" && title.length > 0 ? title : undefined;
+    const sessionId = process.env.SESSION_ID ?? "";
+
+    const presentId = derivePresentId(sessionId, resolvedPath);
+    const createdAt = new Date().toISOString();
+    const meta = this.presentRegistry.put(presentId, {
+      resolvedPath,
+      filePath: file,
+      mimeType: resolvedMime,
+      createdAt,
+      ...(resolvedTitle !== undefined ? { title: resolvedTitle } : {}),
+      ...(inline === true ? { inline: true } : {}),
+    });
+
+    this.broadcastSSE({
+      type: "present_content",
+      data: {
+        sessionId,
+        presentId,
+        mimeType: meta.mimeType,
+        ...(meta.title !== undefined ? { title: meta.title } : {}),
+        filePath: meta.filePath,
+        createdAt: meta.createdAt,
+        ...(meta.inline ? { inline: true } : {}),
+        // The orchestrator saves this path to restore the registry after worker recreation.
+        resolvedPath: meta.resolvedPath,
+      },
+    });
+
+    const { resolvedPath: _resolvedPath, ...entry } = meta;
+    return entry;
+  }
+
+  private removePresentation(presentId: string): void {
+    this.presentRegistry.delete(presentId);
+    this.broadcastSSE({ type: "present_cleared", data: { sessionId: process.env.SESSION_ID ?? "", presentId } });
+  }
+
   private registerPresentEndpoints(app: FastifyInstance): void {
     app.post<{
       Body: {
@@ -403,58 +464,17 @@ export class SessionWorker {
         inline?: boolean;
       };
     }>("/agent-ops/present/submit", async (request, reply) => {
-      const { file, mimeType, title, inline } = request.body ?? {};
-      if (typeof file !== "string" || file.length === 0) {
-        return reply.code(400).send({ error: "file is required and must be a path string" });
-      }
-      const resolvedPath = path.isAbsolute(file)
-        ? file
-        : path.resolve(this.workspaceDir, file);
-      const overrideMime =
-        typeof mimeType === "string" && mimeType.length > 0 ? mimeType : undefined;
-      const resolvedMime =
-        overrideMime ?? (inferPresentMimeType(resolvedPath) || "text/plain");
+      const result = await this.presentFile(request.body ?? {});
+      if ("error" in result) return reply.code(400).send(result);
+      const viewUrl = `http://127.0.0.1:${this.port}/present-files/${result.presentId}`;
+      return { presentId: result.presentId, status: "presented", viewUrl };
+    });
 
-      try {
-        await fsp.access(resolvedPath, fs.constants.R_OK);
-      } catch (err) {
-        return reply.code(400).send({
-          error: `Could not read file "${file}": ${getErrorMessage(err)}`,
-        });
-      }
-
-      const resolvedTitle =
-        typeof title === "string" && title.length > 0 ? title : undefined;
-      const sessionId = process.env.SESSION_ID ?? "";
-
-      const presentId = derivePresentId(sessionId, resolvedPath);
-      const createdAt = new Date().toISOString();
-      const meta = this.presentRegistry.put(presentId, {
-        resolvedPath,
-        filePath: file,
-        mimeType: resolvedMime,
-        createdAt,
-        ...(resolvedTitle !== undefined ? { title: resolvedTitle } : {}),
-        ...(inline === true ? { inline: true } : {}),
-      });
-
-      this.broadcastSSE({
-        type: "present_content",
-        data: {
-          sessionId,
-          presentId,
-          mimeType: meta.mimeType,
-          ...(meta.title !== undefined ? { title: meta.title } : {}),
-          filePath: meta.filePath,
-          createdAt: meta.createdAt,
-          ...(meta.inline ? { inline: true } : {}),
-          // The orchestrator saves this path to restore the registry after worker recreation.
-          resolvedPath: meta.resolvedPath,
-        },
-      });
-
-      const viewUrl = `http://127.0.0.1:${this.port}/present-files/${presentId}`;
-      return { presentId, status: "presented", viewUrl };
+    // The user's own open. /agent-ops is loopback-only, so the orchestrator needs its own route.
+    app.post<{ Body: { file?: string; title?: string } }>("/present/submit", async (request, reply) => {
+      const { file, title } = request.body ?? {};
+      const result = await this.presentFile({ file, title });
+      return "error" in result ? reply.code(400).send(result) : result;
     });
 
     // The registry can lag the orchestrator's list after a restart, so always broadcast.
@@ -466,9 +486,17 @@ export class SessionWorker {
       const sessionId = process.env.SESSION_ID ?? "";
       // Same derivation as submit, so one call can never remove a second entry.
       const resolvedPath = path.isAbsolute(file) ? file : path.resolve(this.workspaceDir, file);
-      const presentId = derivePresentId(sessionId, resolvedPath);
-      this.presentRegistry.delete(presentId);
-      this.broadcastSSE({ type: "present_cleared", data: { sessionId, presentId } });
+      this.removePresentation(derivePresentId(sessionId, resolvedPath));
+      return { status: "removed" };
+    });
+
+    // The user's own removal, for the reason /present/submit exists.
+    app.post<{ Body: { presentId?: string } }>("/present/remove", async (request, reply) => {
+      const presentId = request.body?.presentId;
+      if (typeof presentId !== "string" || presentId.length === 0) {
+        return reply.code(400).send({ error: "presentId is required" });
+      }
+      this.removePresentation(presentId);
       return { status: "removed" };
     });
 
@@ -557,11 +585,6 @@ export class SessionWorker {
     return address;
   }
 
-  /**
-   * The socket is best-effort: a worker that cannot open it must still serve
-   * turns. `ssh` then fails with "no such identity", which is the same failure
-   * as an ungranted destination and says so in the agent's own output.
-   */
   private orchestratorClient(): OrchestratorClient | null {
     try {
       return this._createOrchestratorClient ? this._createOrchestratorClient() : new OrchestratorClientImpl();
@@ -582,6 +605,7 @@ export class SessionWorker {
     }
   }
 
+  // Best-effort: a worker that cannot open the socket must still serve turns.
   private async startSshAgentSocket(): Promise<void> {
     const socketPath = process.env.SSH_AUTH_SOCK;
     if (!socketPath) return;

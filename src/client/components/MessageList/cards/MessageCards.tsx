@@ -77,13 +77,8 @@ export interface MessageCardCallbacks {
 }
 
 /**
- * Renders the inline transcript card for a card-carrying message, or `null` if
- * the message has no card field (in which case `MessageList` falls through to the
- * normal bubble path). The check order is load-bearing and preserved verbatim
- * from the old monolithic `MessageList.tsx` render switch — no behavior change.
- *
- * The caller anchors each card with `key={i}` (a wrapping `Fragment`), so these
- * branches no longer carry their own keys.
+ * The inline card for a card-carrying message, or `null` when it has none. The check order is
+ * load-bearing.
  */
 export function renderMessageCard(msg: ChatMessage, cb: MessageCardCallbacks): React.ReactNode {
   if (msg.forkChild) {
@@ -176,8 +171,6 @@ export function renderMessageCard(msg: ChatMessage, cb: MessageCardCallbacks): R
       </div>
     );
   }
-
-  // on the row (the card collapses to one muted line), never its removal, so a
 
   if (msg.nonTurnFailure && cb.sessionId) {
     return (
@@ -324,7 +317,7 @@ export function renderMessageCard(msg: ChatMessage, cb: MessageCardCallbacks): R
     );
   }
 
-  // in place. Wider than the other cards because an artifact needs room to read.
+  // Wider than the other cards because an artifact needs room to read.
   if (msg.presentInline) {
     return (
       <div className="flex justify-start">

@@ -13,9 +13,8 @@ import { splitLockKey } from "./pnpm-lockfile.js";
  * The builder installs `--ignore-scripts`, so such a package lands unbuilt — and the session's
  * own install over a read-only base can neither build it nor chmod it. Pruning it makes the
  * base a tree that is complete *except* for those packages; the session's install re-imports
- * precisely them into its private store and runs their scripts as its own uid. Which packages
- * those are is `scanTarballForBuildTriggers`' verdict, read off the digest-verified tarballs —
- * the same verdict that used to refuse the candidate outright.
+ * those it selects into its private store and runs the scripts it allows as its own uid. Which packages
+ * those are is `scanTarballForBuildTriggers`' verdict, read off the digest-verified tarballs.
  *
  * **Pruning the carried lockfile is the load-bearing half, not tidying.** A hole in the tree
  * alone is repaired only under `--frozen-lockfile`: a bare `pnpm install` compares the carried
@@ -44,11 +43,9 @@ const BIN_DIR = ".bin";
  * session whose checkout is older than the build (a container restart, a session that gains the
  * overlay later) gets "Already up to date" with a hole in its tree.
  *
- * Measured 2026-09-21 on pnpm 12.5.1 (`pruned-base-spike.sh` cell G), both ways: with the file
- * present and the mtimes stale, a bare install over a pruned tree reports "Already up to date"
- * in 1 ms and repairs nothing; with the same tree and the same mtimes and the file removed, it
- * re-imports. Matched by prefix, because the name carries a state version pnpm has already
- * bumped once.
+ * Measured both ways (docs/276-shared-package-cache-integrity FINDINGS.md, "pnpm's carried install
+ * state hides the prune"): with the file removed, the same install re-imports. Matched by prefix,
+ * because the name carries a state version.
  */
 const INSTALL_STATE_PREFIX = ".pnpm-workspace-state";
 
@@ -86,10 +83,9 @@ function isRecord(v: unknown): v is Record<string, unknown> {
  *
  * This is the second of two signals, and it exists because the first one can be wrong: pnpm names
  * the directory from the lockfile key, while `packageIdentity` reads the installed manifest — and
- * an admitted `patchedDependencies` patch can rewrite that manifest's `name` or `version`. Found
- * by independent review 2026-09-21: with only the manifest read, a patched `esbuild@0.21.5` lost
- * its lockfile entries and KEPT its directory, unbuilt, and the verification agreed with the
- * removal because both used the same parser.
+ * an admitted `patchedDependencies` patch can rewrite that manifest's `name` or `version`. With the
+ * manifest alone, the prune would remove the lockfile entries of such a package and keep its
+ * directory, unbuilt, and the verification would pass, because it uses the same matcher.
  *
  * Deliberately conservative. pnpm mangles the name — `/` becomes `+`, peer suffixes become `_`
  * separators, and a long one is truncated and hashed — so anything that does not parse cleanly
@@ -179,10 +175,8 @@ function virtualStore(depDir: string): Map<string, StoreEntry> {
 }
 
 /**
- * Whether a virtual-store directory holds a package the prune removes, by EITHER signal. A
- * directory matched on its name alone is one whose installed manifest disagrees with the lockfile
- * key pnpm named it from — a patched manifest — and leaving it is how a build-bearing package
- * survives a prune that reported success.
+ * Whether a virtual-store directory holds a package the prune removes, by EITHER signal: the
+ * directory name can still match when a patch rewrote the manifest (`directoryIdentity`).
  */
 function entryMatches(entry: StoreEntry, targets: ReadonlySet<string>): { name: string; version: string } | null {
   for (const id of [entry.manifest, entry.declared]) {
@@ -228,10 +222,8 @@ function readCarriedLock(depDir: string): Record<string, unknown> {
 }
 
 /**
- * Every reference is carried as fields, never as a joined path. Both halves can contain a `/` —
- * a lockfile key for a scoped package, an importer directory for a workspace member — so a
- * joined string cannot be taken apart again. Splitting one is how the first draft silently
- * rewrote nothing for a workspace (`pruned-base-spike.sh` cell B).
+ * Kept as fields: a lockfile key and an importer directory can both contain a `/`, so a joined string
+ * cannot be split again.
  */
 interface LockKeyRef {
   section: string;

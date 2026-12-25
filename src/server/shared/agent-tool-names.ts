@@ -98,11 +98,9 @@ export const GROK_TOOL_NAMES = [
   "write",
 ] as const;
 
-// The 57 names in the CLI's own `init.tools`, captured on 1.2.2
-// (docs/301-antigravity-harness/probes/flash-test.ndjson). MCP servers do not
-// appear here: every MCP call goes through the `call_mcp_tool` wrapper.
-// `init.tools` on 1.5.16, plus the names its model-facing tools stream under that
-// `init.tools` omits (read_file, write_file, edit_file, update_steps, swarm).
+// `init.tools` on 1.5.16, plus the names its model-facing tools stream under that it
+// omits (read_file, write_file, edit_file, update_steps, swarm). MCP calls all go through
+// `call_mcp_tool`.
 export const ANTIGRAVITY_TOOL_NAMES = [
   "ask_custom_permission",
   "ask_permission",

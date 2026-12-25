@@ -11,7 +11,7 @@ function makeAuthStub(
 }
 
 describe("ClaudeLimitsProvider", () => {
-  it("starts unfetchable; canFetch flips true once setRateLimits lands", async () => {
+  it("without account routes or an API refresh, has no route or snapshot until setRateLimits lands", async () => {
     const provider = new ClaudeLimitsProvider({
       authManager: makeAuthStub({ token: "tok", source: "file", expiresAt: null, plan: "Max 20x" }),
     });

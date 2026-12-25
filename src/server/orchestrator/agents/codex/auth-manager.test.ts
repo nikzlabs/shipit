@@ -497,13 +497,6 @@ describe("CodexAuthManager / account-scoped (docs/150)", () => {
   });
 });
 
-/**
- * The sign-in diagnostics panel in Settings renders whatever a manager reports,
- * for any harness. This one reported nothing: a `codex login` that failed left
- * the user `codex login exited with code 1`, while the CLI's own explanation
- * went to the orchestrator log, truncated at 500 characters, where no user can
- * read it.
- */
 describe("what the Codex sign-in reports to the panel", () => {
   const URL = "https://auth.openai.com/codex/device";
   const settle = () => new Promise((r) => setImmediate(r));
@@ -543,11 +536,6 @@ describe("what the Codex sign-in reports to the panel", () => {
     expect(cli[0]?.attemptId).toBeTruthy();
   });
 
-  /**
-   * `codex login` writes to both streams, so a stderr line is ordinary progress
-   * and not a failure. The source says which stream; the level must not claim
-   * the line was an error.
-   */
   it("labels stderr by its stream without levelling it an error", async () => {
     const { proc, logs } = startWithDiagnostics();
     emitStdout(proc.stderr, "Opening your browser…\n");
@@ -558,12 +546,6 @@ describe("what the Codex sign-in reports to the panel", () => {
     expect(line?.level).toBe("info");
   });
 
-  /**
-   * The heart of it: every redaction protecting this panel is a whole-STRING
-   * rule, so relaying a chunk at a time defeats them. A device code split
-   * anywhere stops matching the pattern that removes it, and a URL split inside
-   * its query string leaves the second half looking like ordinary text.
-   */
   it("redacts a device code the CLI's output split across two chunks", async () => {
     const { proc, logs, panel } = startWithDiagnostics();
     emitStdout(proc.stdout, "   K8RE");
@@ -589,12 +571,6 @@ describe("what the Codex sign-in reports to the panel", () => {
     expect(panel(), "leaked the link's query string").not.toContain("private-grant");
   });
 
-  /**
-   * The marker is substituted into the line the URL rule then has to match, so
-   * it must contain no whitespace: a URL ends at the first space, and a spaced
-   * marker inside a link truncates what the sanitizer sees, publishing every
-   * query parameter after the code in the clear.
-   */
   it("does not let the code's removal expose the query parameters after it", async () => {
     const { proc, panel } = startWithDiagnostics();
     emitStdout(proc.stdout, `   ${URL}?user_code=K8RE-8MIGC&device_code=private-grant\n`);
@@ -604,17 +580,7 @@ describe("what the Codex sign-in reports to the panel", () => {
     expect(panel()).not.toContain("K8RE-8MIGC");
   });
 
-  /**
-   * The order is the guarantee, not the three steps. An escape sequence sitting
-   * INSIDE the code hides its shape from the pattern, so the strip has to come
-   * first — and the code has to go before the generic rules, which may rewrite
-   * the text it sits in.
-   *
-   * Driven through the spawn failure rather than the CLI's output on purpose:
-   * that is the one path to the emitter that does NOT pass the relay, so it is
-   * where the emitter's own strip is the only thing standing between an escape
-   * and the panel. Everything the CLI prints arrives already stripped.
-   */
+  // A spawn failure does not pass the relay, so its text is not stripped before `redacted()`.
   it("removes a code an escape sequence is sitting in the middle of", () => {
     const failingSpawn: SpawnFn = () => {
       throw new Error("spawn failed near K8RE\x1b[0m-8MIGC");
@@ -630,17 +596,7 @@ describe("what the Codex sign-in reports to the panel", () => {
     expect(panel).toContain("[code-redacted]");
   });
 
-  /**
-   * The escape sequence can straddle a chunk boundary, and each half is
-   * unrecognisable alone — so `\x1b[90m` stays glued to the text, `m` is a word
-   * character, and the `\b` the code pattern needs is gone.
-   *
-   * **This is an end-to-end guard, not a one-line one.** Two layers stop it
-   * independently — the relay strips ANSI off the assembled line, and the
-   * redaction runs after the sanitizer rather than before — so it goes red only
-   * when BOTH are lost. Each layer has its own single-line guard elsewhere; this
-   * pins the property the user actually has.
-   */
+  // Two layers cover this: the strip in the relay and the strip in `redacted()`. Losing only one keeps it green.
   it("redacts a code an ANSI sequence split across two chunks would have exposed", async () => {
     const { proc, panel } = startWithDiagnostics();
     emitStdout(proc.stdout, "   \x1b[9");
@@ -651,11 +607,6 @@ describe("what the Codex sign-in reports to the panel", () => {
     expect(panel()).toContain("[code-redacted]");
   });
 
-  /**
-   * A CLI that hangs part-way through its last sentence is exactly the failure
-   * whose explanation has no newline after it — and the timeout path kills the
-   * process with `killProc`, which detaches the `close` handler that flushes.
-   */
   it("flushes the unterminated final line when the flow times out", async () => {
     const { proc, spawnFn } = makeSpawn();
     const mgr = new CodexAuthManager({ spawn: spawnFn, checkAuthFile: () => false, timeoutMs: 20 });
@@ -689,10 +640,6 @@ describe("what the Codex sign-in reports to the panel", () => {
     expect(panel()).toContain("Error: your account is not eligible.");
   });
 
-  /**
-   * The one line that says which branch the exit took. It was on the terminal
-   * only, which the user cannot read — and a failure is exactly when they need it.
-   */
   it("puts the line that explains the ending in the panel, not only the terminal", async () => {
     const { proc, logs } = startWithDiagnostics();
     proc.emit("close", 1);
@@ -703,11 +650,6 @@ describe("what the Codex sign-in reports to the panel", () => {
     expect(ending?.message).toContain("credentials=absent");
   });
 
-  /**
-   * The terminal used to get each CHUNK, redacted on its own — which is half a
-   * secret when the split fell inside one, and `console.log` has no relay behind
-   * it to put the halves back together. The panel was clean the whole time.
-   */
   it("logs the relayed line, never the chunk it arrived in", async () => {
     const written: string[] = [];
     const spy = vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
@@ -728,11 +670,6 @@ describe("what the Codex sign-in reports to the panel", () => {
     expect(output.some((line) => line.includes("Waiting for confirmation"))).toBe(true);
   });
 
-  /**
-   * `cancel()` detaches `close`, so the flush that path does never runs — and a
-   * CLI that stopped part-way through its last sentence is exactly the failure
-   * the user is cancelling to read about.
-   */
   it("flushes the unterminated final line when the sign-in is cancelled", async () => {
     const { mgr, proc, panel } = startWithDiagnostics();
     emitStdout(proc.stdout, "Error: your account is not eligible.");
@@ -743,12 +680,6 @@ describe("what the Codex sign-in reports to the panel", () => {
     expect(panel()).toContain("Error: your account is not eligible.");
   });
 
-  /**
-   * A cancelled run keeps draining — `cancel()` detaches `close` and `error`,
-   * never `data` — and by then the manager may be running the NEXT account's
-   * flow, so unguarded output lands on that account's panel and its expired
-   * challenge is replayed as that account's code.
-   */
   it("ignores a cancelled run's output instead of charging it to the next account", async () => {
     const { procs, spawnFn } = makeSpawnPerCall();
     const mgr = new CodexAuthManager({ spawn: spawnFn, checkAuthFile: () => false });
@@ -759,10 +690,7 @@ describe("what the Codex sign-in reports to the panel", () => {
     mgr.on("log", (p) => logs.push(p));
     mgr.on("pending", (ev) => pending.push(ev));
 
-    // Both halves of the guard: every kill path clears `this.proc` BEFORE the
-    // signal, so a dead run is already foreign whether or not a successor
-    // exists — the identity compared is the process object, which a cancel
-    // cannot leave stale the way an un-advanced generation counter can.
+    // `cancel()` clears `this.proc`, so the run is already stale before a successor starts.
     mgr.cancel();
     emitStdout(stale.stdout, `stale line\n${URL}\nK8RE-8MIGC\n`);
     await settle();

@@ -247,8 +247,7 @@ jobs:
           # file. That is the one named gap (docs/309 req 6a): it reaches no
           # install automatically — the stable channel resolves the latest FINAL
           # tag — so its body is never what anyone reads to decide whether to
-          # update. A final release cannot reach here: the gate before the tag
-          # already failed the job.
+          # update.
           if [ "$PRERELEASE" = "true" ]; then
             echo "No $NOTES_PATH at $TAG — prerelease, publishing generated notes."
             gh release create "$TAG" \

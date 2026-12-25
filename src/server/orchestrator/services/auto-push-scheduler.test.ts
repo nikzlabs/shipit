@@ -490,7 +490,7 @@ describe("auto-push scheduler — a push that cannot happen is never silent", ()
     expect(runner.endPostTurnWork).toHaveBeenCalledTimes(1);
   });
 
-  it("splits the GH008 report too, and its authored half is now a whole line", async () => {
+  it("keeps git's text out of the ops-safe GH008 line", async () => {
     const deps = makeDeps();
     createAutoPushScheduler(deps).schedule(
       fakeGit({

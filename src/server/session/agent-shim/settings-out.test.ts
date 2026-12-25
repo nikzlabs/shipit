@@ -3,24 +3,8 @@ import { renderLine } from "../../shared/settings-catalogue/rendered.js";
 import { serverErrorLines, settingsDeps, type SettingsOut } from "./settings-out.js";
 import type { ShimIO } from "./shim-common.js";
 
-/**
- * The boundary itself, rather than any one message that crosses it
- * (planning#537).
- *
- * Three fixes for this bug class each guarded the path in front of them — stored
- * values, then item notes, then service-built refusals — and each left the next
- * one open, because the shim was free to print a plain string from anywhere.
- * The two `@ts-expect-error` assertions below are what replaces that. They are
- * checked by `npm run typecheck` (an expect-error that stops being an error is
- * itself a build failure), and what they say, exactly, is: a message nobody
- * minted cannot be printed, and there is no output channel here besides the
- * printer.
- *
- * What they do NOT say is that the class is closed. Splitting an ingested
- * message on its own newlines and minting the pieces satisfies both assertions
- * and forges lines all the same; that one stays an authoring rule, and
- * `serverErrorLines` is the helper that keeps a relay error away from it.
- */
+// `npm run typecheck` enforces the `@ts-expect-error` lines: only `Rendered` text can be
+// printed, and no raw IO is reachable (planning#537).
 describe("the settings printer", () => {
   function runDeps(): Parameters<typeof settingsDeps>[0] {
     const io: ShimIO = { stdout: () => {}, stderr: () => {}, exit: () => {} };

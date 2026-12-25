@@ -18,7 +18,6 @@ ok() { echo "ok:   $*"; }
 echo "=== base image ==="
 echo "alpine $(cat /etc/alpine-release)"
 
-# --- Packages --------------------------------------------------------------
 echo
 echo "=== apk packages ==="
 for p in iptables ip6tables ipset bind-tools curl bash dnsmasq; do
@@ -50,7 +49,6 @@ else
   fail "dnsmasq was built WITHOUT ipset support — Tier B's ipset= directives will not load"
 fi
 
-# --- Dedicated UIDs --------------------------------------------------------
 # Firewall owner matches require both name-to-UID and UID-to-name checks.
 echo
 echo "=== dedicated uids ==="
@@ -74,7 +72,6 @@ check_uid() {
 check_uid egressdns "$RESOLVER_UID"
 check_uid egressproxy "$PROXY_UID"
 
-# --- Tier C proxy binary ---------------------------------------------------
 # Run as the production UID; startup also checks static binary compatibility.
 echo
 echo "=== sni-proxy (as uid $PROXY_UID) ==="
@@ -102,7 +99,6 @@ else
 fi
 killall sni-proxy 2>/dev/null || true
 
-# --- Shell syntax ----------------------------------------------------------
 echo
 echo "=== script syntax ($(bash --version | head -1)) ==="
 for s in init-firewall.sh run-resolver.sh allow-subnet.sh probe-firewall.sh relay-firewall.sh; do

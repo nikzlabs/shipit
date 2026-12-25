@@ -32,7 +32,7 @@ import { initGlobalGitConfig, getGitIdentity, setGitIdentity } from "../git-conf
 import { AgentRegistry } from "../../shared/agent-registry.js";
 import { readSessionAccountMarker, writeSessionAccountMarker } from "../session-credentials.js";
 
-describe("Integration: Phase 2 HTTP mutation endpoints", () => {
+describe("Integration: HTTP mutation endpoints", () => {
   let app: FastifyInstance;
   let tmpDir: string;
   let sessionManager: SessionManager;
@@ -1213,7 +1213,7 @@ describe("Integration: Phase 2 HTTP mutation endpoints", () => {
   });
 });
 
-describe("Integration: Phase 2 HTTP agent mutations", () => {
+describe("Integration: HTTP agent mutations", () => {
   let app: FastifyInstance;
   let tmpDir: string;
   let savedOpenAIKey: string | undefined;

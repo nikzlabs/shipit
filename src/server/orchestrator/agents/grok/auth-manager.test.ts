@@ -317,13 +317,6 @@ describe("reading a scope-keyed auth.json", () => {
   });
 });
 
-/**
- * The sign-in diagnostics panel in Settings renders whatever a manager reports,
- * for any harness. This one reported nothing: a `grok login` that failed left
- * the user `grok login exited with code 1`, while the CLI's own explanation
- * went to the orchestrator log, truncated at 500 characters, where no user can
- * read it.
- */
 describe("what the Grok sign-in reports to the panel", () => {
   const URL = "https://accounts.x.ai/oauth2/device";
   const settle = () => new Promise((r) => setImmediate(r));
@@ -352,11 +345,7 @@ describe("what the Grok sign-in reports to the panel", () => {
     return { proc, mgr, logs, progress, panel: () => logs.map((l) => l.message).join("\n") };
   }
 
-  /**
-   * The terminal used to get each CHUNK, redacted on its own — which is half a
-   * secret when the split fell inside one, and `console.log` has no relay behind
-   * it to put the halves back together. The panel was clean the whole time.
-   */
+  /** A chunk redacted alone can still hold half a secret. */
   it("logs the relayed line, never the chunk it arrived in", async () => {
     const written: string[] = [];
     const spy = vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
@@ -496,10 +485,6 @@ describe("what the Grok sign-in reports to the panel", () => {
     expect(panel()).toContain("Error: this account cannot use Grok Build.");
   });
 
-  /**
-   * The one line that says which branch the exit took. It was on the terminal
-   * only, which the user cannot read — and a failure is exactly when they need it.
-   */
   it("puts the line that explains the ending in the panel, not only the terminal", async () => {
     const { proc, logs } = startWithDiagnostics();
     proc.emit("close", 1);
@@ -526,10 +511,8 @@ describe("what the Grok sign-in reports to the panel", () => {
     mgr.on("log", (p) => logs.push(p));
     mgr.on("pending", (details) => pending.push(details));
 
-    // Both halves of the guard: every kill path clears `this.proc` BEFORE the
-    // signal, so a dead run is already foreign whether or not a successor
-    // exists — the identity compared is the process object, which a cancel
-    // cannot leave stale the way an un-advanced generation counter can.
+    // `cancel()` and `killProc()` clear `this.proc` before the signal, so a dead
+    // run's output is foreign with or without a successor.
     mgr.cancel();
     emit(stale.stderr, REAL_STDERR);
     await settle();

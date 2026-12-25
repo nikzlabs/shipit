@@ -1178,7 +1178,7 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
     expect(child?.model).toBe("claude-opus-5");
   });
 
-  it("lets a child name a COMPLETE target, which it could not do before", { timeout: 15_000 }, async () => {
+  it("lets a child name a complete target", { timeout: 15_000 }, async () => {
     seedPinnedRole("unused");
     const parentId = await createParentSession();
     const res = await app.inject({
@@ -1260,7 +1260,7 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
     expect(takeTelemetryLines()).toEqual([expect.stringContaining(" agent=codex ")]);
   });
 
-  it("does NOT refuse a partial call over a parent — the refusal narrowed (req 16)", { timeout: 15_000 }, async () => {
+  it("accepts a partial override and inherits the rest from the parent (req 16)", { timeout: 15_000 }, async () => {
     const parentId = await createParentSession();
     sessionManager.setModel(parentId, "claude-opus-4-7");
     const res = await app.inject({

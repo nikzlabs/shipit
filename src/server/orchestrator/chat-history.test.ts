@@ -471,7 +471,7 @@ describe("ChatHistoryManager", () => {
       },
     });
 
-    it("(a) persists a bug-report card so it replays on session attach", () => {
+    it("persists a bug-report card so it replays on session attach", () => {
       const mgr = new ChatHistoryManager(dbManager);
       const msg = draftCard("bug-card-1");
       mgr.append("sess-1", msg);
@@ -480,7 +480,7 @@ describe("ChatHistoryManager", () => {
       expect(loaded[0].bugReport).toEqual(msg.bugReport);
     });
 
-    it("(b) updateBugReportCard flips a card to filed with its issue link", () => {
+    it("updateBugReportCard flips a card to filed with its issue link", () => {
       const mgr = new ChatHistoryManager(dbManager);
       mgr.append("sess-1", { role: "user", text: "report this" });
       mgr.append("sess-1", draftCard("bug-card-1"));
@@ -499,7 +499,7 @@ describe("ChatHistoryManager", () => {
       expect(card?.title).toBe("Preview won't reload");
     });
 
-    it("(d) updateBugReportCard records a failure as an editable draft", () => {
+    it("updateBugReportCard records a failure as an editable draft", () => {
       const mgr = new ChatHistoryManager(dbManager);
       mgr.append("sess-1", draftCard("bug-card-1"));
 
@@ -993,6 +993,21 @@ describe("ChatHistoryManager", () => {
 
       expect(mgr.load("inherited")[0]?.inProgress).toBeUndefined();
       expect(mgr.load("rewritten")[0]?.inProgress).toBe(true);
+    });
+
+    it("finalizes an earlier process's rows after every write of this process failed", () => {
+      new ChatHistoryManager(dbManager).replaceInProgress("s1", [{ role: "assistant", text: "earlier turn", inProgress: true }]);
+      dbManager.db.exec("CREATE TRIGGER refuse BEFORE INSERT ON messages BEGIN SELECT RAISE(ABORT, 'refused'); END");
+      const mgr = new ChatHistoryManager(dbManager);
+      const row: PersistedMessage = { role: "assistant", text: "new turn", inProgress: true };
+      expect(() => { mgr.replaceInProgress("s1", [row]); }).toThrow("refused");
+      expect(() => { mgr.append("s1", row); }).toThrow("refused");
+      expect(() => { mgr.saveMessages("s1", [row]); }).toThrow("refused");
+      dbManager.db.exec("DROP TRIGGER refuse");
+
+      mgr.finalizeInheritedInProgress("s1");
+      mgr.replaceInProgress("s1", [row]);
+      expect(mgr.load("s1").map((m) => m.text)).toEqual(["earlier turn", "new turn"]);
     });
 
     it("lists each session that has in-progress rows once", () => {

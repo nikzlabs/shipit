@@ -1,5 +1,3 @@
-
-
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 import type { VoiceInputApi } from "../voice/use-voice-input.js";
@@ -114,9 +112,7 @@ describe("MessageInput disabledReason (docs/257 req 3)", () => {
     rerender(<MessageInput {...props} />);
     expect(screen.getByTestId("harness-trigger")).not.toBeDisabled();
     expect(screen.getByTestId("reasoning-trigger")).not.toBeDisabled();
-
-    // 14 answers it: a picker with no options never opens, so with no runnable
-
+    // With no runnable models the model picker has no options, so it stays disabled.
     expect(screen.getByTestId("model-trigger")).toBeDisabled();
   });
 
@@ -168,8 +164,6 @@ describe("MessageInput disabledReason (docs/257 req 3)", () => {
   });
 
   it("renders the textarea empty so a retained draft cannot hide the reason", () => {
-
-    // the user cannot send, sitting on top of the explanation of why.
     localStorage.setItem(`${DRAFT_KEY_PREFIX}session-1`, "half-written thought");
     render(
       <MessageInput
@@ -203,9 +197,6 @@ describe("MessageInput disabledReason (docs/257 req 3)", () => {
   });
 
   it("turns the voice hook off, not just the mic button", () => {
-
-    // cannot be sent. This asserts the mechanism, since the listeners are
-
     useSettingsStore.setState({ voiceInputEnabled: true });
     render(<MessageInput onSend={vi.fn().mockReturnValue(true)} disabled={false} disabledReason={REASON} />);
     expect(voiceOptions.at(-1)?.enabled).toBe(false);

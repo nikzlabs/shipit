@@ -25,8 +25,7 @@ function tomlStringArray(values: string[]): string {
 // Config also disables updates for children that do not inherit the CLI flag.
 export function renderGrokConfigToml(servers: Record<string, GrokMcpServer>): string {
   const lines: string[] = [
-    "# Written per turn by ShipIt (docs/274). Do not edit — it is replaced on",
-    "# every turn and restored to its previous contents afterwards.",
+    "# Written per turn by ShipIt (docs/274) into a throwaway GROK_HOME; edits are lost.",
     "",
     "[cli]",
     "auto_update = false",

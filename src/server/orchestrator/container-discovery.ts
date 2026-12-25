@@ -324,7 +324,7 @@ export async function cleanupOrphanContainers(
       const sessionId = containerInfo.Labels?.[CONTAINER_SESSION_ID_LABEL];
       // An id the session store has never heard of is not proof of an orphan;
       // ShipIt labels its own containers with ids it holds no row for. Guarded
-      // here rather than in each caller's active set (docs/299 req 8).
+      // here rather than in each caller's active set (docs/299-direct-provider-calls req 8).
       if (sessionId && isShipItOwnSession(sessionId)) continue;
       if (sessionId && !activeSessionIds.has(sessionId)) {
         try {
@@ -358,7 +358,7 @@ export async function cleanupOrphanContainers(
 
 const PARENT_SESSION_LABEL = "shipit-parent-session";
 
-/** Stack-scoped for the reason on `stackLabelFilters`; `cleanupOrphanContainers` always was. */
+/** Stack-scoped for the reason on `stackLabelFilters`. */
 export async function cleanupOrphanComposeResources(
   docker: Docker,
   activeSessionIds: Set<string>,

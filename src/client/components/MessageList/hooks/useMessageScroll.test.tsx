@@ -19,7 +19,8 @@ let observedTargets: Element[] = [];
 
 let clock = 0;
 
-// tests below fail rather than passing on a notification it would never receive.
+// Notifies only observers that watch the content element, so a hook that forgets to observe
+// it fails.
 function growContent(): void {
   const content = document.querySelector('[data-testid="content"]');
   act(() => {
@@ -29,7 +30,6 @@ function growContent(): void {
   });
 }
 
-// the content — a resize the hook cannot tell apart from the transcript growing.
 function resizeContainer(): void {
   const scroller = document.querySelector('[data-testid="scroller"]');
   act(() => {
@@ -230,7 +230,6 @@ describe("useMessageScroll", () => {
       },
     });
 
-    // re-pin already stands down here, and why the observer must too.
     vi.spyOn(window, "getSelection").mockReturnValue({
       isCollapsed: false,
       anchorNode: view.getByTestId("content"),
@@ -331,7 +330,6 @@ describe("useMessageScroll", () => {
   it("stops the in-flight settle loop the instant the user wheels — even within the near-bottom band", () => {
     const height = 2000;
 
-    // true: only the explicit wheel gesture (not the threshold) must stop us.
     let scrollTop = height - 500 - 20;                                           
 
     const view = render(<Harness messages={[]} />);
@@ -362,9 +360,6 @@ describe("useMessageScroll", () => {
     expect(scrollTop).toBe(1480);
     expect(rafQueue.length).toBe(0);
   });
-
-  // A slow drag is the case the near-bottom threshold cannot cover: the thumb
-  // stays inside the 40px band for many frames, so `autoScrollRef` never flips
 
   describe("a gesture in progress outranks auto-follow", () => {
     function mountAtBottom(): { view: ReturnType<typeof render>; div: HTMLElement; state: { height: number; scrollTop: number } } {
@@ -438,7 +433,6 @@ describe("useMessageScroll", () => {
 
     it("stands down for a trackpad scroll too, which reports `wheel` and never `touchmove`", () => {
 
-      // sticky flag would never clear — and rides the timestamp grace alone.
       const { view, div, state } = mountAtBottom();
 
       act(() => {
@@ -474,8 +468,6 @@ describe("useMessageScroll", () => {
     });
 
     it("terminates a settle loop that was already running when the gesture began", () => {
-      // The other ordering: the gesture starts BEFORE the loop in the tests above.
-
       let height = 100;
       let scrollTop = 0;
 
@@ -749,8 +741,6 @@ describe("useMessageScroll — search jump settles (planning#491)", () => {
     act(() => { view.rerender(<MatchHarness match={{ messageIndex: 3, start: 0, length: 4 }} />); });
 
     expect(calls).toHaveLength(1);
-
-    // over the next few frames. Each change must re-centre, or the match ends up
 
     for (const h of [4000, 7000, 7000, 7000, 7000]) {
       setHeight(h);

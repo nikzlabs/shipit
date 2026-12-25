@@ -96,7 +96,6 @@ describe("ComposerSettingsMenu", () => {
     });
 
     it("names both the model and what it opens, for a screen reader (req 9)", () => {
-
       renderMenu();
       const label = screen.getByTestId("composer-settings-trigger").getAttribute("aria-label");
       expect(label).toContain("Opus 5");
@@ -104,7 +103,6 @@ describe("ComposerSettingsMenu", () => {
     });
 
     it("can shrink and truncate, so the buttons beside it never move (req 8)", () => {
-
       renderMenu();
       const trigger = screen.getByTestId("composer-settings-trigger");
       expect(trigger.className).toContain("min-w-0");
@@ -216,7 +214,6 @@ describe("ComposerSettingsMenu", () => {
 describe("ComposerSettingsMenu — no one-row root (docs/285 req 9)", () => {
   it("opens straight onto the role list when Role is all the root would hold", async () => {
     const user = userEvent.setup();
-
     renderMenu({ onRoleChange: vi.fn(), sessionRoleName: "reviewer", roleParamsRevealed: false });
     await user.click(screen.getByTestId("composer-settings-trigger"));
 
@@ -226,22 +223,19 @@ describe("ComposerSettingsMenu — no one-row root (docs/285 req 9)", () => {
 
   it("starts the sheet at the first role, with no header-shaped gap above it", async () => {
     const user = userEvent.setup();
-    // Same shape as above — the header is dropped because there is no root
-    // behind the list. The separator that divided the two must go with it: on
-
+    // Without its header, a leftover separator would render as an empty band at the top of
+    // the sheet.
     renderMenu({ onRoleChange: vi.fn(), sessionRoleName: "reviewer", roleParamsRevealed: false });
     await user.click(screen.getByTestId("composer-settings-trigger"));
     const menu = screen.getByTestId("composer-settings-menu");
     const first = menu.firstElementChild;
     expect(first).not.toBeNull();
     expect(first!.getAttribute("role")).not.toBe("separator");
-
     expect(menu.querySelectorAll("[role='separator']")).toHaveLength(1);
   });
 
   it("keeps the root when there is more than one row on it", async () => {
     const user = userEvent.setup();
-
     renderMenu({ onRoleChange: vi.fn(), sessionRoleName: "reviewer", roleParamsRevealed: true });
     await user.click(screen.getByTestId("composer-settings-trigger"));
     expect(screen.getByTestId("composer-settings-row-model")).toBeInTheDocument();

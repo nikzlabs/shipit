@@ -322,8 +322,6 @@ describe("prepareOverlaySpecs — the pnpm consumer gates (docs/276 section 5)",
     return dir;
   }
 
-  // planning#606's repair: the seed makes the base's executable targets chmod-able by the session,
-  // so an eligible pnpm checkout mounts its verified base again.
   it("mounts the verified base for a pnpm checkout that HAS a lockfile", async () => {
     const workspaceDir = await pnpmWorkspace({ lockfile: true });
     const stateDir = verifiedStateDir(3);
@@ -338,8 +336,6 @@ describe("prepareOverlaySpecs — the pnpm consumer gates (docs/276 section 5)",
     expect(specs.map((s) => [s.scopeHash, s.generation])).toEqual([[pnpmScopeHash(), 3]]);
   });
 
-  // The gate is the package manager's, not the overlay's: the same state dir and pointer shape
-  // still mount for an npm checkout, so an empty answer above cannot be the fixture being inert.
   it("leaves an npm checkout with a published pointer mounting its base", async () => {
     const workspaceDir = await makeWorkspace();
     const scopeHash = overlayScopeHash(SESSION.remoteUrl!, overlayRuntimeKey(), "node_modules");

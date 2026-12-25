@@ -43,8 +43,6 @@ fail() {
   exit 1
 }
 
-# --- deSEC -------------------------------------------------------------------
-
 # desec <method> <path> [json]: sets DESEC_STATUS (000 without an answer) and DESEC_BODY.
 # deSEC takes two changes a second, so a refusal for that is tried again.
 # The token goes in over stdin, so it never shows in the process list.
@@ -195,8 +193,6 @@ warn_earlier_tokens() {
   echo "    every token named '$(token_label)' but the newest one." >&2
 }
 
-# --- Questions ---------------------------------------------------------------
-
 confirm() {
   local reply=""
   [ -t 0 ] || return 1
@@ -297,8 +293,6 @@ require_tools() {
   fi
 }
 
-# --- Certificate -------------------------------------------------------------
-
 # Prints the path of the pinned lego. A failed download falls back to an installed one.
 ensure_lego() {
   local arch sum tmp bin="$TOOLS_DIR/lego-$LEGO_VERSION" old
@@ -369,8 +363,6 @@ update_certificate() {
   fi
 }
 
-# --- Status ------------------------------------------------------------------
-
 cert_date() {
   local value
   value="$(openssl x509 -noout "$1" <<<"$SERVED" 2>/dev/null)" || return 1
@@ -407,8 +399,6 @@ write_status() {
   printf '%s\n' "$next" > "$STATUS_FILE.new" && chmod 644 "$STATUS_FILE.new" \
     && mv -f "$STATUS_FILE.new" "$STATUS_FILE"
 }
-
-# --- Serving -----------------------------------------------------------------
 
 tailnet_ip() { timeout 10 tailscale ip -4 2>/dev/null | head -n1; }
 
@@ -565,8 +555,6 @@ serve() {
     sleep 10 & wait $!
   done
 }
-
-# --- Commands ----------------------------------------------------------------
 
 # Prints what listens on the port already; nothing when it is free.
 port_holder() {

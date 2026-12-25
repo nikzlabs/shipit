@@ -21,14 +21,8 @@ import { CredentialStore } from "../credential-store.js";
 import { initGlobalGitConfig, setGitIdentity } from "../git-config.js";
 import type { CredentialRoute } from "../../shared/types.js";
 
-/**
- * Adopting the OpenAI voice key as a model-provider credential
- * (docs/299-direct-provider-calls req 5). Phase 4b moved cleanup onto the
- * background-work choice, which cannot see a key stored for speech — so an
- * install whose only OpenAI key is the voice one had working cleanup before the
- * feature and none after it, which the requirements' preservation preamble does
- * not allow.
- */
+// The background-work choice cannot see a key stored for speech, so cleanup can use that key only after
+// it is adopted.
 describe("Integration: voice-key adoption over HTTP (docs/299-direct-provider-calls req 5)", () => {
   let app: FastifyInstance;
   let tmpDir: string;

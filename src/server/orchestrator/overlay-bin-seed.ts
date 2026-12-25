@@ -62,17 +62,10 @@ interface PackageManifest {
 /**
  * The executable targets of one package directory, as paths relative to it.
  *
- * Read off the shims pnpm 12.5.1 actually writes, not off the manifest spec. What that shows:
- * `directories.bin` is enumerated **recursively** (a file four levels down gets its own shim), an
- * empty-string `bin` falls through to it, an empty-object `bin` does not, and a non-empty `bin`
- * takes precedence over it.
- *
- * This takes the **union** anyway — `bin` and every file under `directories.bin`, always. The
- * asymmetry is the reason: a target pnpm links and this misses stays in the foreign-owned lower and
- * `pnpm add` EPERMs on it, while a file pnpm never touches costs one byte-identical copy of a
- * script. So the precedence rules above are worth knowing and not worth encoding — each one is a
- * place a future pnpm could change and take the defect with it. The recursion is NOT optional in
- * the same way: dropping it loses targets pnpm does link.
+ * Takes the union of `bin` and the files under `directories.bin` instead of pnpm's precedence rules: a
+ * missed target makes `pnpm add` fail with EPERM, and an extra one costs one copied file. The walk is
+ * recursive because pnpm links nested files too (docs/276-shared-package-cache-integrity plan.md,
+ * "Sharing for ineligible repos").
  */
 export function packageBinTargets(pkgDir: string): string[] {
   let manifest: PackageManifest;
@@ -332,17 +325,11 @@ function publish(args: {
 }
 
 /**
- * Seed a freshly created upper once, and record it in a marker beside the upper so the decision is
- * idempotent and inspectable.
+ * Seeds an upper once per base generation. The upper is reused across container restarts, so the marker
+ * beside it keeps a later start from seeding over the agent's edits; `publish` also never replaces an
+ * entry. The marker is in the generation's directory, so the next generation is seeded again.
  *
- * Seed-once is the whole point: `prepareOverlayDirs` resets an upper only when the base generation
- * is superseded, so WITHIN a generation the upper is reused across container restarts and
- * re-seeding would put the base's copy back over the agent's own edit (req 11 inverted). A rotation
- * deletes the generation directory, marker included, so the next generation seeds again. The
- * never-replace rule in `publish` is the second, independent guarantee of the same thing.
- *
- * A run that could not copy everything leaves NO marker, so the next start retries the entries that
- * are still missing rather than declaring a partial seed done.
+ * A run that could not copy everything writes no marker, so the next start retries.
  */
 export function seedOverlayBinTargetsOnce(
   spec: DepDirOverlaySpec,

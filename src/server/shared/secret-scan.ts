@@ -58,7 +58,7 @@ export const SECRET_RULES: SecretRule[] = [
 
 const INLINE_ALLOW_MARKERS = ["gitleaks:allow", "shipit:allow-secret"];
 
-// Mirror in .gitleaks.toml. Basename matches or broad docs exemptions permit bypasses.
+// Basename matches or broad docs exemptions permit bypasses.
 const ALLOWLIST_PATH_PATTERNS: RegExp[] = [
   /^src\/server\/shared\/secret-scan\.ts$/,
   /^src\/server\/shared\/secret-scan\.test\.ts$/,
@@ -108,6 +108,22 @@ function scanLine(content: string): { rule: SecretRule; match: string }[] {
     }
   }
   return out;
+}
+
+export function scanCommitMessageForSecrets(sha: string, message: string): SecretFinding[] {
+  const findings = new Map<string, SecretFinding>();
+  for (const line of message.split("\n")) {
+    for (const { rule, match } of scanLine(line)) {
+      const redacted = redactSecret(match);
+      findings.set(`${rule.id}|${redacted}`, {
+        rule: rule.id,
+        description: `${rule.description} — in the message of commit ${sha.slice(0, 12)}`,
+        file: "(commit message)",
+        redacted,
+      });
+    }
+  }
+  return [...findings.values()];
 }
 
 export function scanDiffForSecrets(diff: string): SecretFinding[] {

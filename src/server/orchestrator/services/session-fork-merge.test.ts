@@ -249,12 +249,7 @@ describe("session-fork-merge: forkSession base-branch inheritance", () => {
     return { result, rows };
   }
 
-  /**
-   * The fork is the only path that takes its branch name from the caller, and its
-   * clone has no local `main` to collide with — so `checkout -b main` succeeds and
-   * leaves the new session aimed at the base (docs/312-base-branch-push-protection
-   * req 1). Refused before the clone, so no workspace is left behind either.
-   */
+  // docs/312-base-branch-push-protection req 8
   it("refuses to fork onto the repository's default branch", async () => {
     const { bareDir, parentDir } = setupParentOnFeatureBranch("main");
     const sessionsRoot = path.join(path.dirname(parentDir), "sessions");
@@ -267,12 +262,7 @@ describe("session-fork-merge: forkSession base-branch inheritance", () => {
     expect(fs.existsSync(sessionsRoot) && fs.readdirSync(sessionsRoot).length > 0).toBe(false);
   });
 
-  /**
-   * An older fork's own `origin/HEAD` can point at its parent's feature branch —
-   * the reason `inheritOriginHead` prefers the bare cache. The guard must read the
-   * same authoritative source, or a fork named `main` slips past a check that the
-   * very next step then corrects.
-   */
+  // An older fork's own origin/HEAD can point at its parent's feature branch.
   it("refuses the default branch even when the parent's own origin/HEAD is wrong", async () => {
     const { bareDir, parentDir } = setupParentOnFeatureBranch("main");
     execSync("git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/shipit/parent-desc", {
@@ -601,7 +591,7 @@ describe("session-fork-merge: forkSession reports unresolved LFS content (planni
       cwd: result.session.workspaceDir, encoding: "utf8",
     });
 
-    expect(warnings.join("\n")).toContain("Could not refresh");
+    expect(warnings.join("\n")).toContain("could not fetch the latest branches");
     expect(refs).toContain("refs/remotes/origin/main");
     expect(refs).not.toContain("shipit/parent-desc");
   });

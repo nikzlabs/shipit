@@ -59,27 +59,8 @@ function setRoles(roles: RoleView[]) {
 }
 
 async function openRoleMenu() {
-  /*
-    **Let any scheduled textarea focus run BEFORE opening the menu.**
-
-    `MessageInput` focuses its textarea from a `requestAnimationFrame` whenever
-    `focusKey` changes — on first mount and on every session switch
-    (`MessageInput.tsx`, "Auto-focus textarea on mount and on session change").
-    Radix closes a dropdown as soon as focus leaves it, so a frame callback still
-    pending when the menu opens closes the menu again a few milliseconds later.
-
-    In CI that surfaced as "found `role-selector-menu`, could not find
-    `role-option-triage`" — the container outliving its rows by the moment Radix
-    takes to unmount them. It passed locally only because the synchronous
-    `getByTestId` ran before the frame callback did; the ordering was never
-    guaranteed. The `waitFor` below makes the same failure deterministic, which is
-    how this was finally pinned down: without this drain, two tests here fail
-    every run.
-
-    An rAF queued here runs after any already queued, so awaiting one means
-    "whatever focus was scheduled has now happened" — no timer constant to guess,
-    and it stays correct if the component changes how it schedules.
-  */
+  // Let MessageInput's scheduled autofocus frame run first: focus leaving an open Radix menu
+  // closes it.
   await new Promise((resolve) => {
     requestAnimationFrame(() => resolve(null));
   });
@@ -89,30 +70,14 @@ async function openRoleMenu() {
     setTimeout(resolve, 0);
   });
 
-  // click sequence can race focus work when the full client suite runs.
+  // pointerDown, not userEvent.click: the click sequence races focus work under load.
   fireEvent.pointerDown(screen.getByTestId("role-selector-trigger"), {
     button: 0,
     ctrlKey: false,
     pointerType: "mouse",
   });
   const menu = await screen.findByTestId("role-selector-menu", {}, { timeout: 2000 });
-  /*
-    **Wait for the menu to be POPULATED, not merely mounted.**
-
-    The container carrying `role-selector-menu` and the rows inside it are not
-    guaranteed to be queryable in the same tick, and callers go straight from
-    here to `getByTestId("role-option-…")` / `role-adjust-parameters`. In CI this
-    failed as "found `role-selector-menu`, could not find `role-option-triage`" —
-    the container present with its rows absent, on a run of the full 16k-test
-    suite.
-
-    Kept alongside the focus drain above rather than replaced by it: the drain
-    fixes the cause we found, and this asserts the property the callers actually
-    depend on. It cannot hide a real fault — a menu that never populates still
-    fails, just with an honest timeout instead of a race — and it is what turns
-    a regression in the drain back into a deterministic failure rather than a
-    once-per-few-thousand-runs flake.
-  */
+  // The menu container can mount before its rows.
   await waitFor(() => {
     expect(menu.querySelector('[role="menuitem"]')).not.toBeNull();
   });
@@ -256,8 +221,6 @@ describe("RoleSelector (wide row)", () => {
 
   describe("No role (req 18)", () => {
     it("offers it in the list, and calls back with nothing selected", async () => {
-
-      // cannot express: keep what the role set, drop the brief it carries.
       const onSelectRole = vi.fn();
       render(
         <RoleSelector roles={[DEEP_DIVE]} selectedRole="deep dive" onSelectRole={onSelectRole} />,
@@ -388,9 +351,6 @@ describe("one appearance for 'a role is in force' (docs/272 req 5)", () => {
 
     renderMenu({ onRoleChange: vi.fn(), sessionRoleName: "deep dive" });
     const narrow = screen.getByTestId("composer-settings-trigger").className;
-
-    // is on both. What differs is layout, which is each call site's own and must
-
     for (const cls of ROLE_PILL_CLASS.split(/\s+/).filter(Boolean)) {
       expect(narrow, `narrow anchor is missing "${cls}"`).toContain(cls);
       expect(wide, `wide control is missing "${cls}"`).toContain(cls);
@@ -624,22 +584,7 @@ describe("the composer before a session is active (docs/272 reqs 5, 12)", () => 
 });
 
 describe("a locked role keeps the ROUTE to the parameters (docs/272 reqs 4, 5, 15)", () => {
-  /*
-    Two opposite bugs, one row. First: a locked role had no menu at all, and
-    "Adjust parameters…" lives inside that menu — so a session started on a role
-    lost its model and reasoning controls at the first turn and never got them
-    back, while an identical hand-configured session kept both. Then the repair
-    (`roleParamsRevealed || roleLocked`) put all three controls on the row
-    unconditionally, which grows the row a role exists to shorten, at the first
-    turn, uninvited.
-
-    What is asserted here is the door: the pill opens, offers the parameters and
-    no roles, and the row stays short until the user asks.
-
-    Rendered through `MessageInput` rather than the pickers directly, because the
-    condition under test is the composer's own (`roleParamsRevealed`), and it is
-    the single place both layouts read.
-  */
+  // Rendered through `MessageInput`: `roleParamsRevealed` is the composer's own state.
   beforeEach(() => {
     useSessionStore.setState({
       sessionId: SESSION_ID,
@@ -923,9 +868,7 @@ describe("ComposerSettingsMenu — the role row (docs/272 req 15)", () => {
       />,
     );
     await userEvent.click(screen.getByTestId("composer-settings-trigger"));
-
-    // menu. "No role" is absent because the choice is locked, not because the
-    // panel was never reached.
+    // "No role" is absent because the choice is locked.
     expect(screen.getByTestId("composer-settings-role-locked")).toBeInTheDocument();
     expect(screen.queryByTestId("composer-settings-role-none")).toBeNull();
   });

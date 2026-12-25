@@ -466,7 +466,7 @@ describe("preparePlugins — a generation belongs to the repository the declarat
   });
 });
 
-describe("preparePlugins — stale links (review finding)", () => {
+describe("preparePlugins — stale links", () => {
   it("removes a link for a repo the declaration no longer names", () => {
     declare();
     publishGeneration("tools", "a".repeat(40), PROBE_MANIFEST);

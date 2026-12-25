@@ -7,11 +7,7 @@
  * so every check lives in the orchestrator's signer. This is routing
  * convenience, not a boundary.
  *
- * Three messages are answered and everything else gets `SSH_AGENT_FAILURE`:
- * REQUEST_IDENTITIES, the `session-bind@openssh.com` extension (held for the
- * life of the connection, one per `ssh` process), and SIGN_REQUEST (relayed with
- * that bind). Refusing the rest is what keeps `ssh-add -d`, key loading, and
- * lock/unlock from reaching a store the agent must not touch.
+ * All other messages fail, so key loading, deletion and locking never reach a store.
  */
 
 import fs from "node:fs";
@@ -51,12 +47,7 @@ export interface SshAgentSocketDeps {
 
 export class SshAgentSocket {
   private server: net.Server | null = null;
-  /**
-   * `server.close()` stops accepting but WAITS for open connections, and an
-   * `ssh` session can hold one open for as long as it likes — so without this
-   * the worker's shutdown, which awaits `stop()` before closing its HTTP
-   * server, would hang on an idle agent connection.
-   */
+  // `server.close()` waits for open connections, so `stop()` must destroy them.
   private readonly open = new Set<net.Socket>();
 
   constructor(private readonly deps: SshAgentSocketDeps) {}

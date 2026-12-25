@@ -39,26 +39,8 @@ function defaultSessionNameFor(value: string): string {
 }
 
 /**
- * planning#491 — how many rows share one `content-visibility: auto` element.
- *
- * Chrome keeps an internal IntersectionObserver for every such element, and its
- * per-frame cost scales with how many there are. Measured on the REAL component
- * over 803 messages (`scripts/fixtures/transcript-highlight-probe.*` at
- * `?turns=400`), two runs each, one-per-row against one-per-20:
- *
- *   while an indicator animates   56.2 ms/s   ->  10.0 / 10.2 ms/s
- *   6 s full-transcript scroll    482/501 ms  ->  339 / 346 ms
- *   first paint                   no systematic difference
- *
- * The animating row is the big one, and it is not what the issue was filed for:
- * every scheduled frame runs the intersection pass over every element carrying
- * containment, so this pays back once per frame. (A synthetic fixture predicted
- * 7-11x on scroll; the real component gives ~30%, because a real scroll is
- * dominated by rendering rich rows rather than by intersections.)
- *
- * 50 measured slightly better again on the synthetic sweep, and 20 is the
- * conservative pick: a group is the unit that gets skipped, so a smaller one
- * wastes less layout when only part of it is off screen.
+ * Rows that share one `content-visibility: auto` element. Chrome's per-frame cost grows with
+ * the number of such elements; 20 is a measured balance (docs/265-transcript-render-cost).
  */
 const ROWS_PER_GROUP = 20;
 
@@ -272,9 +254,7 @@ export function MessageList({
   }, [messages]);
 
   const matchesByMessage = useMemo(() => {
-
-    // us a fresh empty array cannot invalidate every row. `useSearch` no longer
-
+    // One shared empty map: a fresh one would invalidate every memoized row.
     if (!searchMatches || searchMatches.length === 0) return NO_MATCHES_BY_MESSAGE;
     const map = new Map<number, SearchMatch[]>();
     for (const m of searchMatches) {
@@ -338,15 +318,12 @@ export function MessageList({
     );
   };
 
-  // input to the computation, never a reason to redo it.
   const previousElementsRef = useRef<VisualElement[]>([]);
   const visualElements = useMemo(() => {
     const next = buildVisualElements(messages, previousElementsRef.current);
     previousElementsRef.current = next;
     return next;
   }, [messages]);
-
-  // Per-row values the row cannot derive without `messages` (which it never
 
   const rowHandlers: RowHandlers = {
     findPlanContent,
@@ -374,8 +351,8 @@ export function MessageList({
     onRewindAtGap,
   };
 
-  // planning#375 — every row is a memoized `TranscriptRow`. This loop must
-
+  // Every row is a memoized `TranscriptRow`, so pass it only referentially stable props
+  // (planning#375).
   const compact = useCompactConversation(messages, deferred.sessionId, compactConversation, visualElements, matchesByMessage, containerRef);
   // docs/303 req 32 — a card the user answers is never inside a row group: it
   // gets a container of its own, keyed by its tool, so that moving the pending
@@ -415,8 +392,7 @@ export function MessageList({
     const showsSomething = !view.hidden || emptyTurnNote || !!rollbackHash || gapBefore || !!closes;
     return {
       key,
-      // planning#491 — a row that can MOVE within the list must not be allowed
-
+      // The task panel moves within the list, so it must not define a group boundary.
       movable: el.kind === "task-panel",
       visible: showsSomething,
       node: (
@@ -504,8 +480,8 @@ export function MessageList({
     return index < 0 ? null : index;
   }, [turnAnchor, visualElements]);
 
-  // FRONT, and that is the load-bearing detail. A row that changes group changes
-
+  // Row groups are counted from the front, so that an append never moves a placed row to
+  // another parent and remounts it.
   const pendingAnswerIndex = useMemo(
     () => pendingAnswerElementIndex(visualElements, messages),
     [visualElements, messages],
@@ -518,15 +494,8 @@ export function MessageList({
 
   const flow: ReactNode[] = [];
   let anchorsSeen = 0;
-  // Which chunk of `ROWS_PER_GROUP` rows the open group belongs to, and which
-  // piece of it: the status card's anchor and an answer card both split a chunk,
-  // and a chunk can be split more than once. The chunk is tracked rather than
-  // recomputed at each flush because a split landing exactly on a boundary opens
-  // the next chunk's first piece, and a movable row can then sit in it — so
-  // `anchorsSeen % ROWS_PER_GROUP === 0` no longer means "no group of this chunk
-  // has been opened yet", and taking it to mean that emitted two groups under
-  // one key. The suffix names the piece, so removing a split re-parents only the
-  // rows in the pieces after it and leaves every later chunk alone.
+  // Tracked, not derived from `anchorsSeen`: a movable row after a split on a chunk boundary
+  // still belongs to the previous chunk, and deriving it emitted two groups under one key.
   let chunkIndex = -1;
   let chunkPiece = 0;
   let current: { key: string; visible: number; children: ReactNode[] } | null = null;
@@ -628,27 +597,11 @@ export function MessageList({
       tabIndex={-1}
       className="flex-1 min-h-0 overflow-y-auto flex flex-col px-3 sm:px-6 py-3 sm:py-4 focus:outline-none"
     >
-    {/* The messages live in their own element rather than directly in the
-        scroll container, so that one ResizeObserver on it reports every change
-        in the transcript's height — the scroll container's own box never
-        changes when its content grows. `useMessageScroll` uses that to stay
-        pinned to the bottom while a message paints; see the hook. The spacing
-        and content-visibility utilities move with the messages, so the elements
-        they apply to are unchanged.
-
-        planning#491 — `content-visibility: auto` sits on GROUPS of rows (see
-        `ROWS_PER_GROUP`), not on every row, so the spacing has to be declared in
-        both places: within a group for the rows in it, and here for the gap
-        between one group and the next. Both are the same value, so a group
-        boundary is invisible. */}
-    {/* docs/303-session-status-card req 43 — `mt-auto` inside the flex-column
-        scroller pushes the content to the BOTTOM while it is shorter than the
-        viewport, so the status card sits immediately above the composer on a
-        short conversation and in the loading gap, and does not jump down when
-        the rows land. Once the content overflows there is no free space, the
-        auto margin resolves to 0, and this is an ordinary top-anchored
-        scroller — which is why it is `mt-auto` on the item rather than
-        `justify-end` on the container, whose overflow is unreachable. */}
+    {/* Its own element, so that one ResizeObserver sees every height change of the
+        transcript. The spacing is declared here and on each row group, and both values must
+        stay equal. */}
+    {/* `mt-auto` keeps a short conversation at the bottom (docs/303-session-status-card req
+        43). Not `justify-end` on the scroller: that makes the overflow unreachable. */}
     <div
       ref={contentRef}
       className="mt-auto space-y-3 sm:space-y-2"

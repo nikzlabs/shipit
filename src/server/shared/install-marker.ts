@@ -47,12 +47,10 @@ export function parseMarker(raw: string): InstallMarker | null {
 
 export interface MarkerMatchOptions {
   /**
-   * Requires the dependency content hash to match, rather than accepting a same-commit marker.
-   * Set for pnpm: the verified base is published UNBUILT and every session runs its own install to
-   * build what it approves, so a same-commit change to the approval file (`pnpm-workspace.yaml`)
-   * must reinstall rather than skip — commit alone cannot see it
-   * (docs/276-shared-package-cache-integrity section 5). A repo whose install commands yield no
-   * content hash therefore reinstalls on every start, which is the safe direction.
+   * For pnpm: the shared base is published unbuilt, so a same-commit change to the build
+   * approvals must reinstall, and the commit alone cannot show it
+   * (docs/276-shared-package-cache-integrity section 5). Without a content hash every start
+   * reinstalls, which is the safe direction.
    */
   requireDepsHash?: boolean;
   /**

@@ -1,13 +1,7 @@
 // @vitest-environment jsdom
 // @vitest-environment-options { "url": "http://11111111-1111-1111-1111-111111111111--3000.shipit--443.example.com:8080/app" }
 
-/**
- * The sibling origin is this page's own host with the **preview** port segment
- * replaced. A looser `.*--(\d+)\.` matches greedily, so a deployment host that
- * itself contains `--<digits>.` would have *its* label rewritten instead — and
- * the origin check cannot catch that, because it compares the result against
- * the same wrongly built origin.
- */
+// The deployment host itself contains `--<digits>.`; see `hostParts` in bootstrap.ts.
 
 import { describe, expect, it, beforeEach } from "vitest";
 import { EMBED_RESOLVER_SOURCE } from "./bootstrap.js";

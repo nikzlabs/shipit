@@ -133,15 +133,6 @@ export interface ChatMessage {
   };
 
   subagentEvents?: SubagentEvent[];
-  /**
-   * docs/117 Phase 2 — when set, this message renders a `SpawnedSessionCard`
-   * inline in the parent's chat. Populated from `session_spawned` WS events
-   * (and, eventually, from chat-history reload). The card surfaces the
-   * child's title, branch, and an "Open" button that switches the active
-   * session. We deliberately do not persist this in v1: the child is also
-   * visible in the sidebar via the existing `session_list` broadcast, which
-   * survives reload, so a missing card after refresh is not data-loss.
-   */
   spawnedSession?: {
     childSessionId: string;
     title: string;
@@ -188,17 +179,7 @@ export interface ChatMessage {
     body: string;
     createdAt: string;
   };
-  /**
-   * docs/252 phase 7 (req 9) — when set, this message renders the dismissible
-   * notice that ShipIt's non-turn work (naming this session, writing its
-   * pull-request description) failed. The surrounding operation completed with
-   * a fallback; this says which service broke.
-   *
-   * Populated from `non_turn_failure_card` WS events and from persisted
-   * history. `dismissedAt` is state on the row rather than the card's absence,
-   * so a dismissed notice stays in the scrollback as a quiet record instead of
-   * making a recurring failure look like it never happened.
-   */
+  /** `dismissedAt` is kept on the row, so a dismissed notice stays in the scrollback. */
   nonTurnFailure?: {
     cardId: string;
     purpose: "session-naming" | "pr-description";
@@ -234,12 +215,7 @@ export interface ChatMessage {
   };
 
   aiReview?: AiReviewCard;
-  /**
-   * docs/163 — when set, this message renders a `VoiceNoteCard` inline in the
-   * chat. Populated from `voice_note` WS events. Carries only the ear-shaped
-   * headline (never the turn body); the card plays it via the shared
-   * playback-store keyed by the synthetic `id`.
-   */
+  /** Only the ear-shaped headline, never the turn body. */
   voiceNote?: {
     id: string;
     headline: string;
@@ -299,13 +275,7 @@ export interface ChatMessage {
 
   subAgentConsult?: SubAgentConsultCardData;
   /**
-   * docs/207 / planning#155 — when set, this message renders an `ActionChecklistCard`
-   * inline (a button for one proposed action, a checklist for 2+). The card has
-   * no lifecycle and no store, so both the live `action_checklist_card` WS
-   * handler and a history rehydration carry the full payload on the message; the
-   * component renders straight from it. The only post-submit visual change (the
-   * transient "Submitted · N sent" ack) is client-only component state, never
-   * persisted — so on reload the card returns to its original definition.
+   * The first accepted submission persists `submittedAt`, but does not lock the checklist.
    */
   actionChecklist?: ActionChecklistCardData;
 
@@ -326,11 +296,8 @@ export interface ChatMessage {
   /** docs/305 req 9 — the pinned server host key, or a refused mismatch. */
   sshHostKey?: SshHostKeyCardData;
   /**
-   * docs/299-agent-settings-access req 4 — a ShipIt setting the agent proposes
-   * changing. The setting does not move until the user clicks, and every phase
-   * from `pending` to a terminal answer rides on this field: there is no client
-   * store, so the card renders identically live and after a reload, and the
-   * server is the only thing that ever moves it on.
+   * Every phase rides on this field; there is no client store (docs/299-agent-settings-access
+   * req 4).
    */
   settingsProposal?: SettingsProposalCardData;
 

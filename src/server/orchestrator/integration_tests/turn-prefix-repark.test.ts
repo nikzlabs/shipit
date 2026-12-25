@@ -29,10 +29,9 @@ import {
  * that says "send this message again" — so the user walks straight back into the hole the
  * dead turn dug. The takes belong to the agent that reads them, not to the turn that asked.
  *
- * The interactive composition site (`ws-handlers/agent-execution.ts`) had no repark at all,
- * and `dispatched-turn.ts` latched "delivered" before the executor, so it covered only a
- * failure in the pre-executor setup. Both now hand the takes to `executeAgentTurn`, which
- * is the one that knows whether the prompt was ever submitted.
+ * A turn that ends without submitting the prompt must put them back. `executeAgentTurn` does that,
+ * because it knows whether the prompt was submitted; the composition site does it when composition
+ * itself throws.
  */
 describe("Integration: one-shot prefix takes survive a turn that never reaches an agent", () => {
   let app: FastifyInstance;
@@ -132,9 +131,7 @@ describe("Integration: one-shot prefix takes survive a turn that never reaches a
     seedRole(sessionId);
     sessionManager.setPendingAgentNotice(sessionId, NOTICE);
 
-    // The first attempt cannot start its process, so composition's takes were spent on an
-    // agent that read nothing. This is the shape of every failure inside the executor —
-    // `prepareAgentEnv` refusing a spent account is the one the report came from.
+    // The spawn fails after composition spent the takes, so no agent read them.
     failNextRun = true;
     client.send({ type: "send_message", text: "Now add the rate limiter" });
     const died = await waitForClaude(() => lastClaude);
@@ -143,7 +140,7 @@ describe("Integration: one-shot prefix takes survive a turn that never reaches a
     expect(died.lastPrompt).toContain(NOTICE);
     expect(died.lastPrompt).toContain(ROLE_PROMPT);
 
-    // Both takes are back in the store, where the next composition looks for them.
+    // The role take is back; the resend below proves that the notice is too.
     expect(sessionManager.get(sessionId)?.originRoleName).toBeUndefined();
 
     client.send({ type: "send_message", text: "Now add the rate limiter" });
@@ -165,10 +162,8 @@ describe("Integration: one-shot prefix takes survive a turn that never reaches a
     seedRole(sessionId);
     sessionManager.setPendingAgentNotice(sessionId, NOTICE);
 
-    // The role take is the LAST of the three, and it writes to SQLite — which shutdown can
-    // close under a turn. A throw there is a throw inside composition: the notice and the
-    // reset prefix are already spent, no executor exists yet, and none ever will, so
-    // nothing downstream of composition can put them back.
+    // The role take is the last of the three, so a throw there leaves the earlier takes spent, with no
+    // executor yet to put them back.
     failRoleWrite = true;
 
     client.send({ type: "send_message", text: "Now add the rate limiter" });

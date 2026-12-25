@@ -1,5 +1,3 @@
-
-
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 import { MessageInput } from "./MessageInput.js";
@@ -189,8 +187,6 @@ describe("/compact is a command, not a message (docs/294 reqs 5-6)", () => {
   });
 
   it("does not mistake an ordinary message for the command", () => {
-
-    // must still carry and clear its attachment.
     const onSend = vi.fn().mockReturnValue(true);
     seedUpload({ status: "ready" });
     render(<MessageInput onSend={onSend} disabled={false} />);
@@ -208,9 +204,8 @@ describe("/compact is a command, not a message (docs/294 reqs 5-6)", () => {
 
 describe("/compact on the quick-capture overlay (docs/294 reqs 5-6)", () => {
   it("is refused, so the attachment neither travels nor is destroyed", () => {
-
-    // cannot satisfy both — and a brand-new session has nothing to compact.
-
+    // The overlay unmounts on send, so it cannot both send `/compact` and keep the
+    // attachment.
     const onSend = vi.fn().mockReturnValue(true);
     render(<MessageInput surface="overlay" onSend={onSend} disabled={false} />);
     const textarea = screen.getByRole("textbox");
@@ -249,8 +244,6 @@ describe("/compact on the quick-capture overlay (docs/294 reqs 5-6)", () => {
 });
 
 describe("A refused send keeps what it would have sent (docs/293 req 4)", () => {
-
-  // message that was never sent, and the toast said nothing about that.
   beforeEach(() => {
     usePrStore.setState({ resetEligibleBySession: {} });
     useSettingsStore.setState({ autoResetMergedBranch: true });
@@ -278,9 +271,7 @@ describe("A refused send keeps what it would have sent (docs/293 req 4)", () => 
   });
 
   it("keeps the reset-to-base control up on a refused send", () => {
-    // The optimistic clear runs on the way out because the turn is about to
-
-    // which, with no turn, it never would.
+    // No turn follows a refused send, so nothing is certain to bring a hidden control back.
     usePrStore.setState({ resetEligibleBySession: { s1: true } });
     render(<MessageInput onSend={() => false} disabled={false} sessionId="s1" />);
     expect(screen.getByTestId("reset-merged-branch-control")).toBeInTheDocument();

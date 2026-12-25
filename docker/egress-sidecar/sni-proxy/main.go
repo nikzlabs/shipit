@@ -11,8 +11,8 @@
 //	EGRESS_PROXY_DECISION_TOKEN  credential for the decision query (planning#371), sent as the
 //	                             X-Shipit-Egress-Token header. Unset → the header is omitted,
 //	                             which the orchestrator accepts only from the agent container.
-//	EGRESS_PROXY_IDENTITY_RULES  optional JSON identity rules, for example:
-//	                               {"host":".s3.amazonaws.com","identities":["my-bucket"]}
+//	EGRESS_PROXY_IDENTITY_RULES  optional JSON array of identity rules, for example:
+//	                               [{"host":".s3.amazonaws.com","identities":["my-bucket"]}]
 //	                             identities are SNI prefixes; "" permits the unscoped apex.
 package main
 

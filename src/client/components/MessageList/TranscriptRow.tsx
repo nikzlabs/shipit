@@ -30,29 +30,11 @@ const ORIGIN_LABEL: Record<NonNullable<ChatMessage["messageOrigin"]>["relation"]
 };
 
 /**
- * One row of the transcript, memoized (planning#375).
- *
- * Every prop here is referentially STABLE while the row's content is unchanged
- * — that is the whole contract, and it is what lets `memo` bail out. During a
- * streaming turn only the last row's `anchor` changes, so React skips the
- * subtree of every other row instead of re-rendering ~2,000 of them at a
- * measured 92 ms per update.
- *
- * Two props carry the change signal between them:
- *
- *   - `el` — reused object-for-object by `buildVisualElements` when the element
- *     would draw the same thing (see `reuseUnchanged`);
- *   - `anchor` — `messages[elementMessageIndex(el)]`, the message this row hangs
- *     off. It is the catch-all: any edit to that message replaces the object, so
- *     the row redraws even for a change no `el` field reflects (`subagentEvents`
- *     arriving, a tool result landing, text growing).
- *
- * Everything volatile-but-meaningless — the callbacks, the `messages` array —
- * is read through `useRowHandlers()`, whose identity never changes and whose
- * callbacks are permanent wrappers forwarding to the latest ones. That is what
- * makes it safe to hand them to a child during render from a row that may never
- * render again. Do not turn one of those into a prop without reading
- * `row-context.tsx` first.
+ * Every prop must stay referentially stable while the row's content is unchanged, or the memo
+ * fails for the whole transcript.
+ * `el` is reused through `reuseUnchanged`. `anchor` is the message the row hangs off and the
+ * catch-all change signal: any edit to that message replaces it.
+ * Callbacks go through `useRowHandlers()`; read `row-context.tsx` before you make one a prop.
  */
 export interface TranscriptRowProps {
   el: VisualElement;
@@ -217,9 +199,6 @@ function TranscriptRowInner({
         } ${
           msg.role === "user"
             ? `rounded-lg px-4 py-3 break-words min-w-0 ${
-
-                // row) guarantees it never exceeds the column — so long
-
                 hasCodeBlocks ? "w-[min(32rem,100%)]" : "max-w-full"
               }`
             : "w-full min-w-0"
@@ -271,9 +250,8 @@ function TranscriptRowInner({
           />
         )}
         {useMarkdown ? (
-
-          // bodies, comments, reviews, subagent reports) and must not be
-
+          // In message bubbles, `shipitLinks` only for assistant prose that is no error or
+          // notice: a pointer can offer a button that starts a Compose service.
           <MarkdownContent text={msg.text} shipitLinks />
         ) : hasCodeBlocks ? (
           segments.map((seg) => {

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { EventEmitter } from "node:events";
-import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { access, mkdtemp, writeFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { AgentProcess, AgentProcessEvents, AgentId, AgentRunParams } from "../../shared/types.js";
@@ -402,6 +402,45 @@ describe("Integration: present persistence across container restart", () => {
 
     runnerB.dispose({ force: true });
     await b.worker.stop();
+  });
+
+  it("presents and removes a file for the user, and keeps the title the agent gave it", async () => {
+    const { worker, url } = await startWorker();
+    const runner = makeRunner(url);
+    const messages: WsServerMessage[] = [];
+    runner.on("message", (m: WsServerMessage) => messages.push(m));
+    await new Promise((r) => setTimeout(r, 200));
+    try {
+      await writeFile(path.join(work, "plan.md"), "# Plan", "utf8");
+      const entry = await runner.presentFile("plan.md");
+      expect(entry).toMatchObject({ filePath: "plan.md", mimeType: "text/markdown" });
+      expect(entry).not.toHaveProperty("resolvedPath");
+      await waitFor(() => presentStore.list("restart-session").length === 1, 3000, "persisted");
+      // Identical createdAt is what makes the broadcast a replay for the client that asked.
+      expect(messages).toContainEqual({ type: "present_content", sessionId: "restart-session", ...entry });
+      expect((await runner.proxyPresentRaw(entry.presentId)).content).toBe("# Plan");
+
+      const titled = path.join(work, "titled.md");
+      await writeFile(titled, "# Titled", "utf8");
+      await fetch(`${url}/agent-ops/present/submit`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ file: titled, title: "The plan" }),
+      });
+      await waitFor(() => presentStore.list("restart-session").length === 2, 3000, "titled persisted");
+      expect((await runner.presentFile(titled)).title).toBe("The plan");
+
+      await runner.removePresentation(entry.presentId);
+      await waitFor(() => presentStore.list("restart-session").length === 1, 3000, "removed");
+      expect(messages).toContainEqual({ type: "present_cleared", sessionId: "restart-session", presentId: entry.presentId });
+      await expect(runner.proxyPresentRaw(entry.presentId)).rejects.toThrow();
+      await access(path.join(work, "plan.md"));
+
+      await expect(runner.presentFile("missing.md")).rejects.toThrow(/Could not read file/);
+    } finally {
+      runner.dispose({ force: true });
+      await worker.stop();
+    }
   });
 
   it("surfaces a graceful error when the source file is gone after restart", async () => {

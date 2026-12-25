@@ -73,12 +73,7 @@ export interface TierAEgressInputs {
 }
 
 export interface TierAInputOpts extends FetchCidrsOpts {
-  /**
-   * docs/305 — per-session CIDRs derived from durable SSH grants. They belong in
-   * the firewall's INPUT rather than in a later `ipset add`, because
-   * `init-firewall.sh:68` destroys and rebuilds the sets whenever the firewall
-   * reinstalls; a grant applied only to the running namespace would vanish.
-   */
+  /** Per-session SSH CIDRs; see `ResolvedEgressConfig.extraCidrs` for why they are input. */
   extraCidrs?: readonly string[];
 }
 

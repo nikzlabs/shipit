@@ -101,9 +101,6 @@ describe("SshAgentSocket", () => {
     conn.close();
   });
 
-  // The bind is what proves a real key exchange to the signer, and `ssh` sends
-  // it once per process — so it has to be held for the life of THIS connection
-  // and relayed with every sign request on it.
   it("holds the session bind per connection and relays it with each signature", async () => {
     const conn = open();
     const bindPayload = Buffer.from("bind-bytes");
@@ -174,11 +171,6 @@ describe("SshAgentSocket", () => {
     conn.close();
   });
 
-  /**
-   * Everything else gets SSH_AGENT_FAILURE. That is what keeps key loading,
-   * deletion, and lock/unlock from reaching a store the agent must not touch —
-   * the socket answers three messages and no more.
-   */
   it.each([
     ["ADD_IDENTITY", 17],
     ["REMOVE_IDENTITY", 18],
@@ -224,11 +216,6 @@ describe("SshAgentSocket", () => {
     await closed;
   });
 
-  /**
-   * `SessionWorker.stop()` awaits this before closing its HTTP server, and
-   * `server.close()` waits for open connections — so an `ssh` session holding
-   * one open would stall shutdown indefinitely.
-   */
   it("stops promptly with a connection still open", async () => {
     const conn = open();
     await conn.send(sshByte(SSH_AGENTC_REQUEST_IDENTITIES));

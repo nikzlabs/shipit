@@ -40,7 +40,7 @@ export interface HostSessionTranscriptEntry {
   /** 1-based place in the stored transcript. */
   position: number;
   /**
-   * When ShipIt inserted the row. A turn's rows are inserted again as the turn advances, and a
+   * When ShipIt inserted the row. A turn's rows can be inserted again while it runs, and a
    * chat rewind inserts the kept rows again; an update in place (a card that changes, a
    * code-only rewind) does not move it.
    */

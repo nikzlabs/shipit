@@ -1,21 +1,9 @@
 /**
- * Embedding a Compose service by name (docs/313-embedded-preview-services),
- * and reporting a click on a `shipit-preview://` link out to ShipIt
- * (docs/258-agent-authored-links req 16).
+ * Injected by the preview proxy. It rewrites `shipit-preview://` iframe srcs in the live
+ * DOM, never the page's markup (docs/313-embedded-preview-services), and reports link
+ * clicks to ShipIt (docs/258-agent-authored-links req 16).
  *
- * `shipit-preview://<service>/<path>` works as a link because ShipIt's own code
- * resolves it on a click it observed. As an `<iframe src>` it is resolved by the
- * **browser**, inside a document ShipIt did not author, at parse time — and a
- * browser cannot resolve an unregistered scheme in `src` at all. So the address
- * has to become a real URL before the browser is asked to load it, and the only
- * code that runs in a previewed document is what the proxy injects there.
- *
- * This script is that injection. It rewrites the **live DOM**, never the page's
- * markup bytes: an iframe a framework creates later is rewritten exactly as a
- * literal tag in the source is (req 9), and ShipIt never parses or re-serialises
- * a document it does not own.
- *
- * Keep it dependency-free — the serialized body runs outside the ShipIt bundle.
+ * Keep it dependency-free: the serialized body runs outside the ShipIt bundle.
  */
 function installShipItEmbedResolver(): void {
   const scheme = "shipit-preview:";
@@ -72,15 +60,9 @@ function installShipItEmbedResolver(): void {
   };
 
   /**
-   * Drop ShipIt's own presentation knob wherever it appears. It selects how a
-   * *pointer* looks and means nothing in an embed, so leaving it in would hand
-   * the framed page a parameter that is not the author's
-   * (docs/258-agent-authored-links req 11) - which that feature's parser reads
-   * on either side of the `#` for the same reason.
-   *
-   * Only the `?` that introduced the parameter goes with it. A fragment's own
-   * query is otherwise left byte-for-byte, because `#/items?focus=7` is a hash
-   * router's URL and belongs to the page.
+   * Drops ShipIt's own presentation parameter, which means nothing in an embed
+   * (docs/258-agent-authored-links req 11). A fragment's other query stays byte-for-byte:
+   * `#/items?focus=7` is a hash router's URL.
    */
   const stripRenderParam = (section: string): string => {
     const queryAt = section.indexOf("?");
@@ -95,12 +77,7 @@ function installShipItEmbedResolver(): void {
     return `${section.slice(0, queryAt)}${rebuilt}`;
   };
 
-  /**
-   * Split on the FIRST `#`, then strip the parameter from each side. Splitting
-   * is what makes the two sides behave alike: reading `indexOf("?")` across the
-   * whole address finds the fragment's `?` when there is no query before it, so
-   * the same address was stripped or kept depending on what stood beside it.
-   */
+  /** Split on the first `#` so a `?` in the fragment is not read as the query. */
   const stripRender = (target: string): string => {
     const hashAt = target.indexOf("#");
     if (hashAt < 0) return stripRenderParam(target);
@@ -174,13 +151,7 @@ function installShipItEmbedResolver(): void {
     return { url: resolved.href, service };
   };
 
-  /**
-   * Ask ShipIt to start the service this embed names (req 5). The page never
-   * decides: it says what it wants, and ShipIt applies the status check, the
-   * active-and-visible gate and the cooldown. An embed nested inside another
-   * embed posts to the embedding page rather than to ShipIt, so nothing starts —
-   * which is the intended dead end.
-   */
+  /** The page only asks (req 5); ShipIt applies the status, visibility and cooldown gates. */
   const requestStart = (service: string): void => {
     if (startRequested.has(service)) return;
     startRequested.add(service);
@@ -233,12 +204,7 @@ function installShipItEmbedResolver(): void {
   const isIframe = (element: Element): boolean =>
     element.tagName?.toLowerCase() === "iframe";
 
-  /**
-   * The iframe test lives HERE and not only in `scan`, because the attribute
-   * branch of the mutation observer reaches any element whose `src` changed -
-   * an image given a shipit-preview src after insertion would otherwise be
-   * rewritten and would request a service start.
-   */
+  /** Checked here too: the attribute observer reaches any element whose `src` changed. */
   const rewrite = (element: Element): void => {
     if (!isIframe(element)) return;
     const href = element.getAttribute("src");
@@ -353,12 +319,8 @@ function escapeAttribute(value: string): string {
 }
 
 /**
- * The service→port map rides as an **attribute**, not as a value baked into the
- * script body, and that is load-bearing: `allowPreviewBootstrapInCsp` permits
- * ShipIt's injected scripts under a page's own CSP by `sha256` of the script's
- * *content*, computed once at module load. A per-session map in the body would
- * vary the content per response and so the hash with it. A CSP hash does not
- * cover attributes, so this keeps the body constant and the hash list correct.
+ * The map is an attribute so the script body stays constant: `allowPreviewBootstrapInCsp`
+ * permits it by the hash of its content, computed once at module load.
  */
 export function buildEmbedResolverScript(ports: Record<string, number>): string {
   const attribute = escapeAttribute(JSON.stringify(ports));

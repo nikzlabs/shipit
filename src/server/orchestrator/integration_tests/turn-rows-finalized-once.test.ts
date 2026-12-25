@@ -71,6 +71,27 @@ describe("a turn's rows are saved once, however many terminal events end it (pla
     runner.dispose({ force: true });
   });
 
+  it.each([
+    ["sign-in is refused", {}, (agent: FakeAgent) => { agent.emit("auth_required"); }],
+    ["the heal fails and a queued turn runs", { healFails: true, queued: true }, (agent: FakeAgent) => {
+      agent.emit("auth_required");
+      agent.emit("done", 0);
+    }],
+  ])("an error replayed to a viewer names its saved row: %s", async (_name, opts: { healFails?: boolean; queued?: boolean }, fail) => {
+    const { runner, agent, agents, history } = await startTurn(opts);
+    if (opts.queued) runner.dispatch(testDispatch({ text: "next message" }));
+    fail(agent);
+    await waitForTurn(() => history.load("s1").some((m) => m.isError), "error row");
+    if (opts.queued) await waitForTurn(() => agents[1]?.run.mock.calls.length === 1, "queued turn run");
+    for (let i = 0; i < 20; i++) await flushTurn();
+
+    const replayed = runner.getTurnEventBuffer().slice(runner.lastPersistedBufferIndex).filter((m) => m.type === "error");
+    const saved = history.load("s1").filter((m) => m.isError);
+    expect(saved.map((m) => m.noticeId)).toEqual([expect.any(String)]);
+    expect(replayed.map((event) => event.id)).toEqual(saved.map((m) => m.noticeId));
+    runner.dispose({ force: true });
+  });
+
   it("a card is saved once when the killed agent reports a process error before the failed heal surfaces", async () => {
     const { runner, agent, history } = await startTurn({ healFails: true });
     postCard(runner, history);

@@ -66,9 +66,7 @@ describe("postJson — a call whose amount can no longer be read", () => {
     expect(err.usage).toBeUndefined();
   });
 
-  // Measured: with the headers already received, the abort rejects the body read
-  // instead. Before this, that rejection escaped as a raw AbortError and reached
-  // no failure path at all.
+  // Once the headers have arrived, an abort rejects the body read instead of the fetch.
   it("marks an abort that fired while the body was still arriving", async () => {
     const controller = new AbortController();
     const fetchImpl = (async () => {

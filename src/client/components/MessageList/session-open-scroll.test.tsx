@@ -8,46 +8,15 @@ import { usePrStore } from "../../stores/pr-store.js";
 import type { SessionInfo, SessionStatus } from "../../../server/shared/types.js";
 
 /**
- * planning#595 — opening a session lands at the END of its conversation.
- *
- * The defect this guards was not in any one helper, so neither is the guard: it
- * mounts the real `MessageList`, walks the real open sequence (the outgoing
- * transcript, the loading gap in which only the status card is on screen, then
- * the incoming transcript) and asserts where the view ends up.
- *
- * ## The fake layout, and what it can fail on
- *
- * jsdom has no layout, so `scrollHeight` is modelled — but modelled FROM THE
- * RENDERED DOM (rows present x ROW_H, plus the card's height when the card is
- * rendered), never from a number the test hands over. That is the crux of the
- * bug: the card renders from the session record rather than the transcript, so
- * it is still on screen when the messages are gone, and its height is how far
- * the loading view can be scrolled.
- *
- * `scrollTop` is a real accessor that clamps to the scrollable range and, when
- * the clamp moves it, dispatches `scroll` — the browser behaviour the shipped
- * code depended on by accident for its repair. Without it every case would be
- * red and the fixture would prove nothing about WHICH ones were broken; the
- * "left far down" case below is here to hold that honest, because it passes
- * with or without the fix.
- *
- * What it cannot fail on, so that nobody reads more into a green run than it
- * says: the `ResizeObserver` correction (jsdom has none, so a stub stands in,
- * fired where the browser fires it — but on the test's timing, not Chrome's);
- * real text measurement and layout growth; an interrupted deferred render;
- * and the search-match scroll. Those were measured live in the dogfood
- * instance instead, and the numbers are in the PR.
- *
- * **What these cases distinguish has since narrowed, and this is the honest
- * statement of it.** When they were written, removing the follow flag, either
- * gesture ref or the selection clearing each turned one red. The second pass on
- * planning#595 added an "opening" state whose `ResizeObserver` branch now pins
- * through an open regardless of the follow flag and a stale gesture stamp — so
- * it covers for those removals a frame later, and only the selection clearing
- * still fails a case here on its own. The resets are kept because the open's
- * invariant rests on them: it holds only while the follow flag is true across a
- * switch, which is what the reset makes so. `session-open-settle.test.tsx` is
- * where the opening state's own parts are each held red.
+ * Opening a session lands at the END of its conversation (planning#595).
+ * jsdom has no layout, so `scrollHeight` is modelled from the rendered rows plus the status
+ * card, which stays on screen in the loading gap. The setter clamps `scrollTop`, and
+ * `settleFrame` fires `scroll` when shrinking content moves it.
+ * Not covered: real layout, interrupted deferred renders, the search-match scroll and
+ * `ResizeObserver` timing. Removing the reset of the follow flag or of a gesture ref on a switch no longer
+ * fails a case here, because the opening state covers for it; `session-open-settle.test.tsx`
+ * holds that state.
+ * Reasoning: docs/303-session-status-card/plan.md.
  */
 
 const VIEWPORT = 625;

@@ -754,14 +754,8 @@ const MIGRATIONS: Migration[] = [
           ON CONFLICT(session_id) DO UPDATE SET revision = transcript_revisions.revision + 1;
       END;
 
-      -- A row that changes owner LEAVES one session as much as it joins another,
-      -- and the UPDATE trigger above speaks only for the session it arrives in.
-      -- No path in the repository reassigns \`session_id\` today; the guarantee
-      -- this counter advertises is for the ones written later — a repair
-      -- migration that merges two sessions, a fork that moves rows instead of
-      -- copying them — and the old owner's clients would otherwise hold a
-      -- validator that is still "valid" for a transcript missing a row.
-      -- \`WHEN\` keeps it free on every ordinary update.
+      -- The UPDATE trigger bumps only the new owner; a reassigned row must also
+      -- invalidate the transcript of the session it left.
       CREATE TRIGGER IF NOT EXISTS messages_revision_reassign AFTER UPDATE OF session_id ON messages
         WHEN OLD.session_id <> NEW.session_id
       BEGIN
@@ -936,8 +930,7 @@ const MIGRATIONS: Migration[] = [
         ON settings_proposals(setting_key, repo_url, item, created_at);
     `);
   },
-  // docs/303 — the cross-repository session proposal card. Appended after the
-  // docs/299 migrations, which deployed installs have already run.
+  // docs/303 — the cross-repository session proposal card.
   (db) => {
     const columns = db.prepare("PRAGMA table_info(messages)").all() as { name: string }[];
     if (columns.some((c) => c.name === "repo_session_proposal")) return;

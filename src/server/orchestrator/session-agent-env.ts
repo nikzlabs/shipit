@@ -360,7 +360,6 @@ export async function prepareSessionAgentEnvironment(
   const credentialAgentId = selectedRoute?.kind === "account" ? accountCredentialHarness(agentId, routeServiceId) : agentId;
 
   // Refresh the source account before creating its cross-harness projection.
-  // OpenCode needs an access-only ChatGPT projection in a private XDG home.
   if (isTurn && isOpenCodeHarness(agentId)) {
     if (isLocalRuntime()) ensureOpenCodeAccountHome(perSessionCredentialsDir(deps.credentialsDir, sessionId), agentId, agentHome());
     if (selectedRoute?.kind === "account" && credentialAgentId !== agentId) {

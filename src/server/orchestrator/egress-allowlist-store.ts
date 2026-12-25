@@ -36,15 +36,9 @@ export class EgressAllowlistStore {
   }
 
   /**
-   * Matches on the NORMALIZED row, not on the stored string. A row written
-   * before `normalizeHost` stripped every trailing dot is stored as `a.test.`
-   * while every reader — the settings read included — normalizes it again and
-   * shows `a.test`, so an exact SQL match would leave the row behind and report
-   * that the address named nothing (docs/299-agent-settings-access req 1). Rows
-   * that normalize alike are the same host, so removing all of them is right —
-   * and in ONE transaction, because a delete that throws after an earlier one
-   * committed leaves the host half off the list while the caller reports
-   * `failed` over it (planning#537).
+   * Matches the normalized row: older rows may keep a trailing dot that readers strip
+   * (docs/299-agent-settings-access plan.md, `normalizeHost`). One transaction, so a failure removes nothing
+   * (planning#537).
    */
   removeHost(scope: string, host: string): boolean {
     const h = normalizeEntry(host);
@@ -60,19 +54,9 @@ export class EgressAllowlistStore {
   }
 
   /**
-   * Take a host off the GLOBAL list: delete every explicit row for it AND, when
-   * it is one of the shipped defaults, record the suppression — in ONE
-   * transaction. Answers whether anything was written.
-   *
-   * Both, never one or the other: a host can be a shipped default and an
-   * explicit row at once, and suppressing the default alone leaves the row
-   * effective and advertised again as the user's own.
-   *
-   * One transaction because two writes that can half-land leave the caller with
-   * no honest outcome. A delete that commits and a suppression that throws is
-   * reported `failed` — "ShipIt verified that nothing changed" — with the user's
-   * row already gone (docs/299-agent-settings-access, plan.md → "Saved" has to
-   * mean saved; planning#537). SQLite's rollback is what makes that claim true.
+   * Deletes the explicit row and suppresses the shipped default, since a host can be both.
+   * One transaction, so a failure reported as "nothing changed" is true (planning#537).
+   * Returns whether anything was written.
    */
   removeGlobalHost(host: string): boolean {
     return this.db.transaction(() => {

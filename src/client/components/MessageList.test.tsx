@@ -1300,8 +1300,6 @@ describe("MessageList", () => {
     });
   });
 
-  // existed because the old `marked` + `dangerouslySetInnerHTML` pipeline
-
   describe("streaming-selection stability (react-markdown)", () => {
     it("preserves the existing paragraph text node when a streaming token is appended", () => {
       const { container, rerender } = render(
@@ -1632,8 +1630,6 @@ describe("MessageList", () => {
     });
   });
 
-  // streaming after the prompt) used to be disabled because the question's
-
   describe("AskUserQuestion clickability", () => {
     const askToolInput = {
       questions: [
@@ -1690,9 +1686,6 @@ describe("MessageList", () => {
     });
 
     it("renders the answered state (and ignores clicks) when the tool has a result", () => {
-
-      // answered. The component must read it and render the answered
-      // state; clicks must not re-fire onAnswerQuestion.
       const onAnswerQuestion = vi.fn();
       const messages: ChatMessage[] = [
         msg("user", "Help me decide"),
@@ -1713,8 +1706,6 @@ describe("MessageList", () => {
       expect(onAnswerQuestion).not.toHaveBeenCalled();
     });
   });
-
-  // planning#80 — the spawned-session card's "Open" button must route through the
 
   describe("spawned-session card open wiring", () => {
     function seedChild(id: string): void {

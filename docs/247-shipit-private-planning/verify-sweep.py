@@ -41,8 +41,7 @@ if len(set(mapping.values())) != len(mapping):
     sys.exit("mapping has duplicate destination numbers")
 
 MD_LINK = re.compile(r"\[([^\]]*)\]\((https://linear\.app/[^/\s]+/issue/(SHI-\d+)[^\s)]*)\)")
-# A markdown autolink `<https://…>` loses its angle brackets too, because
-
+# `<planning#166>` is not a valid autolink, so the sweep drops the angle brackets with the URL.
 ANGLE = re.compile(r"<https://linear\.app/[^/\s]+/issue/(SHI-\d+)[^\s>]*>")
 URL = re.compile(r"""https://linear\.app/[^/\s]+/issue/(SHI-\d+)[^\s)"'`<>\],]*""")
 NAME = re.compile(r"(?<![A-Za-z0-9_])roadmap#(SHI-\d+)(?![A-Za-z0-9_])")

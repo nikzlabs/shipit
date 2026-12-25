@@ -6,9 +6,8 @@ LOCATING and ORIENTING, not the cost of fully understanding a change. An agent
 using ripwire still reads the bodies of files it actually edits. The claim this
 supports is about the search phase only.
 
-The baseline is deliberately generous: ONE grep with a well-chosen keyword, then
-reading only the gold files. A real agent greps several times and reads files that
-turn out to be irrelevant, so the baseline here is a FLOOR, not an average.
+The baseline is a reference point, not a floor: one grep plus whole-file reads of
+the gold files (oracle file selection, but no ranged reads).
 """
 import subprocess, json, os
 import tiktoken

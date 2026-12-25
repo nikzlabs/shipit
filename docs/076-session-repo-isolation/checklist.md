@@ -69,7 +69,7 @@
 - [x] Update `container-lifecycle.test.ts` — remove `writeGitOverride`, `removeGitOverride` tests
 - [x] Update `worktree-sessions.test.ts` — fork, list, archive, merge tests updated for clone architecture
 - [x] Update `warm-sessions.test.ts` — worktree add → clone; updated repo-cache path
-- [x] Update `http-phase3.test.ts` — fork and merge test comments
+- [x] Update `http-history-and-repo-creation.test.ts` — fork and merge test comments
 - [x] Update `http-reads.test.ts` — worktree endpoint test comments
 - [x] Update `repos.test.ts` — worktree reference comments
 - [x] Update `pr-merge.test.ts` — `setWorktreeInfo()` → `setBranch()` call

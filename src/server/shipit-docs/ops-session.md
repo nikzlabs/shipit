@@ -217,11 +217,13 @@ dropped unless the session was created as an ops session.
   - **Time.** `--since` / `--until` take an ISO-8601 instant or an age (`90s`,
     `30m`, `2h`, `3d`). A value that cannot be parsed, or an empty one, is
     rejected. They filter on `stored`: the time ShipIt inserted the stored row.
-    That is not always the time the message was said. The assistant messages of
-    one turn are inserted again each time the turn advances, so those of a
-    finished turn all carry about the time the turn ended. A rewind of the chat
-    inserts again every message that it keeps; a rewind of the code only does
-    not move the times, and neither does a later change to a card. Where a
+    That is not always the time the message was said. A row of a turn keeps the
+    time it was first saved while the turn advances, but another write to the
+    transcript in that time (a row added outside the turn, a restart of ShipIt)
+    can insert all rows of the turn so far again, and a message the user sends
+    into the turn can take the time of a card it now stands before. A rewind of the chat inserts
+    again every message that it keeps; a rewind of the code only does not move
+    the times, and neither does a later change to a card. Where a
     tool call has a `started` time, or a card has a time field (`createdAt`,
     `spawnedAt`, `failedAt`), that time is nearer to the event.
   - **Cuts.** A text longer than 4,000 characters is cut in the middle, with

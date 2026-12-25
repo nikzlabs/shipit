@@ -8,6 +8,8 @@ import type { Handler } from "./types.js";
 
 export const handleError: Handler<WsError> = (_ctx, data) => {
   const session = useSessionStore.getState();
+  // A reconnect replays an error that the loaded history already holds; a later turn can run by then.
+  if (data.id && session.messages.some((m) => m.noticeId === data.id)) return;
   session.setIsLoading(false);
   session.setActivity(undefined);
   // An error ends the send a predicted row was waiting on, and MOST refusals
@@ -28,7 +30,13 @@ export const handleError: Handler<WsError> = (_ctx, data) => {
     );
     return [
       ...updated,
-      { role: "assistant", text: `Error: ${data.message}`, streaming: false, isError: true },
+      {
+        role: "assistant",
+        text: `Error: ${data.message}`,
+        streaming: false,
+        isError: true,
+        ...(data.id ? { noticeId: data.id } : {}),
+      },
     ];
   });
   if (data.code === "repository_untrusted" && data.requestId) {

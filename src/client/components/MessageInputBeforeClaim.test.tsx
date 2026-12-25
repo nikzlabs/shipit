@@ -1,20 +1,7 @@
 /**
- * docs/291-composer-before-claim reqs 1, 2 — **the settings controls work before
- * the session exists.**
- *
- * The reported failure: starting a session in a repository with no warm session
- * ready left the role control dead for the whole claim — a cold clone, so tens of
- * seconds — because the composer's `disabled` on `/{repo}/new` was literally "the
- * claim has not landed" and all four selectors read it.
- *
- * The distinction each test below pins is that `disabled` means two different
- * things depending on whether a session is bound. With one, a pick has to reach
- * that session's socket and a closed socket rightly bars it. Without one, the pick
- * is a seed applied from the connect URL, so it is delivered by being made.
- *
- * Rendered through `MessageInput` rather than the pickers directly, because the
- * condition under test (`settingsLocked`) is the composer's own and is the single
- * place both layouts read.
+ * docs/291-composer-before-claim reqs 1, 2: `disabled` means two things. With a session
+ * bound, a pick needs that session's socket, so it is barred. Without one, the pick is a seed
+ * for the connect URL, so it stays available while the claim runs.
  */
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import { render, screen, cleanup } from "@testing-library/react";
@@ -115,8 +102,6 @@ describe("the composer's settings before a session exists", () => {
   });
 
   it("offers the harness and model in the same window (req 2)", () => {
-    // They are what "Adjust parameters…" opens, so they cannot be dead while the
-
     renderComposer({ disabled: true });
     expect(screen.getByTestId("harness-trigger")).not.toBeDisabled();
     expect(screen.getByTestId("model-trigger")).not.toBeDisabled();

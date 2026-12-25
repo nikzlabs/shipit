@@ -67,14 +67,9 @@ function isSane(raw: string, cleaned: string): CleanupErrorCode | null {
 }
 
 /**
- * The deadline is the orchestrator's own and is enforced by racing the run,
- * never by trusting whatever runs the work to answer
- * (docs/299-direct-provider-calls req 9). Passing a timeout downstream bounds
- * nothing: the worker's spawn transport defaults to 35 minutes and aborting it
- * does not cancel the spawn. So on the deadline this
- * returns the raw transcript at once and does NOT await the run — it only
- * signals it to cancel, which the cleanup container does by spawn id, leaving
- * every other request in that shared container alone.
+ * Enforces the deadline here by racing the run, because a timeout passed downstream does not bound it
+ * (docs/299-direct-provider-calls req 9). At the deadline it signals the run to cancel and returns the
+ * raw transcript without waiting for the run.
  */
 export async function cleanTranscript(
   raw: string,

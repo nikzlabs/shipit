@@ -11,7 +11,8 @@
 #   B  a true base hit chmods nothing.
 #   C  `pnpm add` over a base hit chmods BASE files (the req 9 exposure).
 #   D  an edit inside a base package plus an install chmods nothing (req 11 is safe).
-#   E  a hole in the base tree alone is NOT refilled — pnpm reports "Already up to date".
+#   E  a hole in the base tree alone is refilled only under --frozen-lockfile; a bare install
+#      reports "Already up to date".
 #   F  pruning the tree AND the carried `.pnpm/lock.yaml` gives a TARGETED re-import, and the
 #      pruned package's install script RUNS.
 #   G  `--ignore-pnpmfile` suppresses a `.pnpmfile.mjs` body and hook.

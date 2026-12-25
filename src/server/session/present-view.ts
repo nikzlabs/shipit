@@ -9,34 +9,6 @@ export interface RenderedPresentDocument {
   body: string | Buffer;
 }
 
-export function inferPresentMimeType(filePath: string): string {
-  const ext = /\.([a-z0-9]+)$/.exec(filePath.toLowerCase())?.[1];
-  switch (ext) {
-    case "html":
-    case "htm":
-      return "text/html";
-    case "svg":
-      return "image/svg+xml";
-    case "md":
-    case "markdown":
-      return "text/markdown";
-    case "png":
-      return "image/png";
-    case "jpg":
-    case "jpeg":
-      return "image/jpeg";
-    case "gif":
-      return "image/gif";
-    case "webp":
-      return "image/webp";
-    case "txt":
-    case "text":
-      return "text/plain";
-    default:
-      return "";
-  }
-}
-
 export function isBinaryPresentMime(mimeType: string): boolean {
   const lower = mimeType.toLowerCase();
   return lower.startsWith("image/") && lower !== "image/svg+xml";

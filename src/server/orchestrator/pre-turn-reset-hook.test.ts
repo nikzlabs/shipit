@@ -335,12 +335,7 @@ describe("applyPreTurnReset — the branch did not move", () => {
     expect(h.emitted).toContainEqual({ type: "reset_eligible", sessionId: "s1", eligible: false });
   });
 
-  /**
-   * The anchor needs only `mergedAt`, which the skip above already proves is
-   * set — so this path is unreachable. It is asserted because the alternative
-   * to shouting is dropping the user's choice in silence: without a recorded
-   * decline the offer returns on the next message and resets their branch.
-   */
+  // The anchor needs only `mergedAt`; without a recorded decline the offer returns on the next message.
   it("records a decline even for a session with no merged head sha", async () => {
     const noAnchor = makeSession();
     delete noAnchor.mergedHeadSha;

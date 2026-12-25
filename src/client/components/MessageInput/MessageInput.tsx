@@ -223,8 +223,8 @@ export function MessageInput({
 }) {
   const isMobile = useIsMobile();
 
-  // case a media query cannot see and the reported bug. `useNarrowContainer`
-
+  // Measured on the composer, not the window: the chat panel is a draggable split
+  // (docs/260-composer-toolbar-layout reqs 2, 3).
   const composerRef = useRef<HTMLDivElement>(null);
   const narrowComposer = useNarrowContainer(composerRef, COMPOSER_NARROW_PX);
 
@@ -251,14 +251,14 @@ export function MessageInput({
   const textRef = useRef(text);
   textRef.current = text;
 
-  // folds the parameters away again, while switching sessions cannot carry an
-
+  // The reveal is keyed by scope and role name, so it never carries over to another role or
+  // session.
   const { roles, hasRoles } = useRolePickerState();
   const roleRevealScope = sessionId ?? focusKey ?? surface;
   const [revealedRoleByScope, setRevealedRoleByScope] = useState<Record<string, string>>({});
 
-  // localStorage because React cannot subscribe to localStorage, and initialised
-
+  // Before a session is active no row names its role, so the saved seed is what the control
+  // shows.
   const [pendingRole, setPendingRole] = useState<string | undefined>(() => getSavedRoleName());
 
   // The seed may name a role this session never took — it is chosen for the NEXT
@@ -277,7 +277,9 @@ export function MessageInput({
   };
   const roleView = roles.find((r) => r.name === roleInForce);
 
-  // bump is needed because localStorage is not something React can subscribe to.
+  // A role can arrive from the saved slot on a page load, so its parameters are written to
+  // the pickers' seeds here too. The bump is needed because React cannot subscribe to
+  // localStorage.
   const [, noteSeedWrite] = useState(0);
   // eslint-disable-next-line no-restricted-syntax -- reconciles an external store (localStorage) the pickers read during render; there is nothing else to subscribe to
   useEffect(() => {
@@ -285,8 +287,8 @@ export function MessageInput({
     if (applyRoleSeeds(roleView)) noteSeedWrite((n) => n + 1);
   }, [roleInForce, hasActiveSession, roleView]);
 
-  // controls at the first turn and never got them back — while an identical
-
+  // `roleLocked` is not a condition here: the lock takes the choice of role, and the
+  // parameters stay behind the user's own act.
   const roleParamsRevealed =
     !roleInForce || revealedRoleByScope[roleRevealScope] === roleInForce;
   const revealRoleParameters = () => {
@@ -350,30 +352,13 @@ export function MessageInput({
   ));
 
   /**
-   * The reset control's tick state, and why it is not component state.
-   *
-   * It was two `useState(true)` flags re-armed by an effect keyed on the
-   * control becoming visible, and each half could silently discard an untick
-   * the user was still looking at. The visibility is not an episode boundary
-   * and is not under the user's control: several server paths recompute
-   * eligibility between turns (including a debounced file-change recompute),
-   * and `computeResetEligibility` fails closed, so a git read that throws
-   * answers `false` for an eligible session. One such `false` re-ticks the box
-   * on the way back to `true`, and a send made while the control is away used
-   * to omit the field entirely. And the composer is remounted by more than a
-   * reload — `AppLayout` swaps a Fragment for a `div` across the mobile
-   * breakpoint, and App drops the composer whenever `showHomeScreen` turns
-   * true — through all of which the draft text and the chips came back from
-   * their stores while this one checkbox silently did not.
-   *
-   * So the untick belongs to the message being drafted and lives as long as
-   * that draft does — in the store, mirrored to localStorage, keyed by session
-   * — and only the send it was made for clears it (req 5). Nothing keys on a
-   * transition. Read through the store, falling back to the durable mirror for
-   * the reload case where localStorage is the only record.
-   *
-   * The compaction control is the session's kept choice instead (docs/295 req
-   * 5), saved on the server, which the PR card menu also writes (req 16).
+   * The reset untick belongs to the draft: it is stored per session and mirrored to
+   * localStorage, and only the send it was made for clears it
+   * (docs/218-auto-reset-merged-branch-on-continue). It must not be component state or follow
+   * the control's visibility, because eligibility flickers between turns and the composer
+   * remounts.
+   * The compaction choice is the session's, saved on the server
+   * (docs/295-compact-context-on-merge req 5).
    */
   const storedOptOut = usePrStore((s) => (sessionId ? s.mergeContinueOptOutBySession[sessionId] : undefined));
   const mergeOptOut = useMemo(
@@ -412,8 +397,8 @@ export function MessageInput({
   const quickCaptureAutoMic = useUiStore((s) => s.quickCaptureAutoMic);
 
   const voice = useVoiceInput({
-
-    // and splice the transcript into a draft that cannot be sent.
+    // Hiding the mic is not enough for an inert composer: the hook also registers global
+    // push-to-talk listeners.
     enabled: voiceInputEnabled && !inert,
     hotkey: isOverlay ? voiceHotkeyModeB : voiceHotkeyModeA,
     cleanup: cleanupEnabled,
@@ -465,8 +450,8 @@ export function MessageInput({
   useEffect(() => {
     if (!isOverlay) return;
 
-    // auto-arms the mic. On an install that cannot run a turn that would start
-
+    // The voice hotkey can open this overlay on an install that cannot run a turn. Clear the
+    // flag either way.
     if (quickCaptureAutoMic && voiceInputEnabled) {
       if (!inert) voice.startRecording();
       useUiStore.getState().setQuickCaptureAutoMic(false);
@@ -516,8 +501,8 @@ export function MessageInput({
     if (surface === "overlay") return undefined;
     const consume = (quote: string | undefined) => {
       if (!quote) return;
-
-      // would leave the user with a quote they cannot see, send, or undo.
+      // Appending to an invisible draft would leave a quote the user cannot see, send or
+      // undo.
       if (inert) return;
       useSessionStore.getState().setQuoteReplyText(undefined);
       setText((prev) => {
@@ -564,8 +549,8 @@ export function MessageInput({
     });
   }, [surface, inert, sessionId, focusKey, onAddFile, onReturnedTaken]);
 
-  // session switch). The ref is intentionally seeded with `undefined` (not `focusKey`)
-
+  // Seeded with `undefined`, so that the first `focusKey` counts as a change and gets the
+  // desktop autofocus.
   const prevFocusKeyRef = useRef<string | undefined>(undefined);
   if (surface === "chat" && focusKey && focusKey !== prevFocusKeyRef.current) {
     prevFocusKeyRef.current = focusKey;
@@ -577,16 +562,14 @@ export function MessageInput({
     }
   }
 
-  // it cannot race the underlying chat composer, but it still needs to focus
-
+  // The path above skips the overlay, which focuses its own textarea on every viewport.
   // eslint-disable-next-line no-restricted-syntax -- overlay mount autofocus
   useEffect(() => {
     if (surface !== "overlay") return;
     requestAnimationFrame(() => textareaRef.current?.focus());
   }, [surface]);
 
-  // EVERY other focus loss is the user's own doing and must be left alone:
-
+  // Only a focus steal by a loading iframe is reclaimed; every other blur is the user's own.
   const lastIframeLoadRef = useRef(0);
   useEventListener(document, "load", (e) => {
     const target = e.target as Element | null;
@@ -647,8 +630,7 @@ export function MessageInput({
 
   const handleSubmit = () => {
     const trimmed = text.trim();
-    // `sendBlocked` covers every bar, and it must be re-read HERE and not only
-
+    // Re-checked here because Enter bypasses the disabled button.
     if (sendBlocked) return;
 
     const isCompact = isCompactCommand(trimmed);
@@ -660,32 +642,18 @@ export function MessageInput({
       deferredFiles: isCompact || !isOverlay ? [] : localFiles,
       ...(draftDictated ? { dictated: true } : {}),
     };
-    // docs/293 req 4 — the parent may refuse a send it never dispatched:
-
-    // were lost for a send that never happened — an attachment dropped without
-
+    // A refused send keeps the draft and attachments (docs/293-send-with-attachments req 4).
     if (!onSend(payload)) return;
 
-    // docs/218 req 6 — either answer ends the offer, so the optimistic hide no
-    // longer depends on which one it was: ticked resets the branch, unticked is
-    // recorded as declined for this merge. It used to be `&& resetChecked`,
-    // which is why an unticked send left both controls standing.
-    //
-    // A control command answers nothing: the server skips the whole reset hook
-    // for `/compact` and for a `/goal` that rides the turn, and a `/goal` that
-    // does not ride one starts no turn at all — so hiding the controls here
-    // would leave the user unable to re-tick a choice nothing had spent. Same
-    // exclusion the untick itself already has, for the same reason. Predicting
-    // nothing is safe in only one direction: a control that lingers is
-    // corrected by the post-turn recompute, one that vanished wrongly is not.
+    // Hide the offer at once on either answer (docs/218-auto-reset-merged-branch-on-continue
+    // req 6); the server may offer it again if the reset fails. `/compact` and `/goal` must
+    // not hide it, because no turn is certain to follow and bring it back.
     const startsContinuation = !isCompact && !isGoalCommand(trimmed);
     if (showResetControl && sessionId && startsContinuation) {
       usePrStore.getState().setResetEligible(sessionId, false);
     }
-    // NOT cleared here. `sendUserTurn` spends the untick when the frame goes,
-    // and only then — a `/goal` submitted from this composer starts no turn and
-    // carries no intent, so clearing on every accepted submit spent a choice
-    // the user had made for their next real message.
+    // The untick is not cleared here: `sendUserTurn` spends it on an accepted dispatch, also
+    // one stashed for a reconnect. A control-mode `/goal` leaves it unspent.
     setText("");
     setDraftDictated(false);
 
@@ -756,8 +724,7 @@ export function MessageInput({
 
   const handleCommandSelect = useCallback(
     (commandName: string) => {
-      // Commands are ShipIt constructs — always `/`-prefixed (never the skill
-
+      // Commands always use `/`, never the skill token prefix.
       const cursorPos = textareaRef.current?.selectionStart ?? text.length;
       const newText = `/${commandName}${text.slice(cursorPos)}`;
       setText(newText);
@@ -823,8 +790,6 @@ export function MessageInput({
 
   const handlePaste = useCallback(
     (e: React.ClipboardEvent) => {
-      // docs/257 req 3 — attaching to a message that cannot be sent is the same
-
       if (inert) return;
       const items = e.clipboardData.items;
       const imageFiles: File[] = [];
@@ -921,7 +886,6 @@ export function MessageInput({
       onDragOver={handleDragOver}
       onDrop={handleDrop}
     >
-      {/* Drop zone overlay */}
       {isDragging && (
         <div className="absolute inset-0 z-10 flex items-center justify-center bg-(--color-accent)/10 border-2 border-dashed border-(--color-accent) rounded-lg pointer-events-none">
           <span className="text-(--color-accent) text-sm font-medium">Drop files here</span>
@@ -931,7 +895,6 @@ export function MessageInput({
       <Popover open={showAutoComplete || showSkillMenu} modal={false}>
       <PopoverAnchor asChild>
       <div className="relative">
-        {/* Hidden file input */}
         <input
           ref={fileInputRef}
           type="file"
@@ -941,7 +904,6 @@ export function MessageInput({
           data-testid="file-input"
         />
 
-        {/* Unified input box */}
         <div className="flex flex-col rounded-xl bg-(--color-bg-secondary) border border-(--color-border-secondary) focus-within:border-(--color-accent)/80 focus-within:ring-1 focus-within:ring-(--color-accent)/80">
           {/* docs/218 — "start from the latest base" control. Lives INSIDE the
               border as the top row (placement B) — same containment as the
@@ -975,13 +937,8 @@ export function MessageInput({
                   </span>
                 </span>
               </button>
-              {/* docs/295 — subordinate to the row above: one line, no description.
-                  Its own top padding, not the reset row's bottom padding: the two
-                  buttons abut, so the apparent breathing room above this checkbox
-                  used to be a live hit target for the OTHER control, and a
-                  near-miss silently unticked the branch reset while the tick the
-                  user was aiming at stayed on. Same total gap, split between the
-                  rows it looks like. */}
+              {/* The padding is split between the two rows: they abut, so all of it on the
+                  row above would make a near-miss untick the other control. */}
               {showCompactControl && (
                 <button
                   type="button"
@@ -1031,7 +988,6 @@ export function MessageInput({
             </div>
           )}
 
-          {/* Textarea — full width on top */}
           {/* docs/257 req 3 — while `disabledReason` is set the textarea renders
               EMPTY and disabled, with the reason as its placeholder. Empty
               because the value is controlled: a per-session draft or a
@@ -1057,9 +1013,9 @@ export function MessageInput({
 
           {/* ── Narrow toolbar row (docs/260) ──────────────────────────────
               Below 700px of the COMPOSER's own width — not the window's — the
-              permission mode, harness, model and reasoning controls leave the
-              row and live behind `ComposerSettingsMenu`, whose anchor carries
-              the model name (req 3, 4, 6).
+              harness, model and reasoning controls leave the row and live behind
+              `ComposerSettingsMenu`, whose anchor carries the active role or the model
+              (docs/260-composer-toolbar-layout reqs 3, 4, 6).
 
               The overflow guarantee (req 1) is structural, not arithmetic:
               mic/stop/send sit OUTSIDE the clipping group and are `shrink-0`,
@@ -1083,22 +1039,11 @@ export function MessageInput({
                   </button>
                 </WithTooltip>
 
-                {/* docs/285 reqs 5, 6 — mode AND network access, in one control, on
-                    every viewport. It is offered here and nowhere else: the
-                    settings menu below no longer carries a Mode row, so there is
-                    one place to change one setting.
-
-                    docs/260 req 19 previously gave the mode back to this row
-                    only in the desktop quick-capture overlay, on the reasoning
-                    that a surface which starts a session and sends its first
-                    message in one act needs it most. That reasoning now applies
-                    everywhere, because the network mode has exactly the same
-                    "decided before the first turn" character.
-
-                    Placed before the settings anchor rather than after it because
-                    the anchor is the group's one elastic item: req 8's clipping
-                    depends on it being last, so it truncates before anything is
-                    cut at the mic's edge. */}
+                {/* Permission mode and network access share this control and are absent from
+                    the settings menu (docs/285-network-mode-at-session-creation reqs 5, 6).
+                    It precedes the settings anchor, the group's one elastic item, which only
+                    the fixed context ring may follow (docs/260-composer-toolbar-layout reqs
+                    7, 8). */}
                 {(onPermissionModeChange ?? network) && (
                   <div className="flex shrink-0 items-center">
                     <PermissionModeSelector
@@ -1299,27 +1244,9 @@ export function MessageInput({
                 selector on mobile (50). */}
             <div className="flex-1" style={{ order: isMobile ? 50 : 40 }} />
 
-            {/* Context dial — per-turn breakdown popover (105). The dial is now
-             * also the cost surface: its trigger shows running session cost
-             * and its popover row opens the usage modal. The standalone cost
-             * pill was removed to eliminate a stale-vs-authoritative
-             * discrepancy between the two. */}
-            {/* docs/260-composer-toolbar-layout req 1 / req 8 — the wide row's clipping group. The four
-                labelled controls (dial, harness, model, reasoning) sit inside a
-                `min-w-0 overflow-hidden` box so that when the row runs out of
-                width their LABELS are cut, instead of the row overflowing and
-                carrying Send off the right edge — which is what shipped, and
-                what still happened between 700 and ~808px after the compact row
-                was added below 700.
-
-                Note this clips the MIDDLE, not the left, which is the difference
-                from the compact row: in the wide layout the mic sits on the far
-                left, and req 1 protects the mic as well as Stop and Send. So
-                both ends are pinned and the labels in between give way.
-
-                The children keep no `order` of their own — their DOM order is
-                already the order both layouts asked for — and the group takes
-                the order the first of them used to have. */}
+            {/* The wide row's clipping group: labels are cut here, so the mic and Send stay
+                outside it and are never pushed off the row (docs/260-composer-toolbar-layout
+                reqs 1, 8). */}
             <div
               className="flex min-w-0 items-center gap-1 overflow-hidden"
               style={{ order: isMobile ? 30 : 50 }}

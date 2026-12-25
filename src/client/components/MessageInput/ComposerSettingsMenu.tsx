@@ -38,21 +38,19 @@ import type { AgentOption, ModelChoice } from "../../agent-types.js";
 import type { ModelInfo } from "../../utils/model-info.js";
 
 /**
- * docs/260 — the composer's single settings control, used when the composer is
- * narrower than 700px (req 3). Permission mode, harness, model and reasoning all
- * live behind it, and the anchor carries the current model's name (req 4, req 6).
+ * The composer's single settings control below 700px (docs/260-composer-toolbar-layout req
+ * 3). Harness, model and reasoning all live behind it, and the anchor carries the active role
+ * or the current model (reqs 4, 6).
  *
  * **Drill-down, not Radix submenus.** One menu body swaps between a root list and
  * one panel at a time, with a back header. Radix's `Sub` primitives anchor a
  * second floating menu to the side on hover, which is the wrong interaction on
  * touch — where this layout lives most of the time. Two levels rather than one
- * flat list because the menu has to survive catalogue growth (req 11): the root
- * stays four rows however many models or reasoning levels a harness offers.
+ * flat list because the menu has to survive catalogue growth (req 11): the root does not grow
+ * with the number of models or levels.
  *
- * docs/285 — the permission mode is NOT behind this anchor at all any more. It
- * moved to the composer row's own control, alongside network access, on every
- * viewport (reqs 5, 6). docs/260 req 12's "the anchor never reacts to the mode"
- * is therefore moot rather than upheld: there is no mode here to react to.
+ * Permission mode is not here: the composer row's own control carries it
+ * (docs/285-network-mode-at-session-creation reqs 5, 6).
  */
 
 type Panel = "root" | "harness" | "model" | "reasoning" | "role";
@@ -82,8 +80,7 @@ function RootRow({
         e.preventDefault();
         onSelect?.();
       }}
-      // A row with nothing to open is inert, and must SAY so: without this it
-
+      // A row with nothing to open must announce itself as inert.
       aria-disabled={onSelect ? undefined : true}
       className={`px-3 py-2 text-sm ${onSelect ? "" : "cursor-default opacity-60"}`}
       data-testid={testId}
@@ -237,18 +234,8 @@ export function ComposerSettingsMenu({
   const roleRowOpens =
     !pickersLocked && (!roleLocked || (!!sessionRoleName && !roleParamsRevealed));
   /**
-   * docs/285 req 9 — the root must never be a level that exists only to lead
-   * somewhere else.
-   *
-   * Under a role with its parameters folded away, removing the Mode row leaves
-   * exactly one row on the root: Role, whose only job is to open the role panel.
-   * Deleting the row was necessary and not sufficient — the user still traverses
-   * the nesting. So when Role is all that would be there, the menu opens ONTO the
-   * role list and the root is skipped entirely.
-   *
-   * Not "under a role": under the *shape* where nothing else is offered. A role
-   * whose parameters have been revealed has four rows and a real root, and a
-   * session with no role but a locked picker set is not this case either.
+   * docs/285-network-mode-at-session-creation req 9: when Role is the only root row and it
+   * can open, open straight onto the role list.
    */
   const rootIsRoleAlone = showRole && !showParams && roleRowOpens;
   /**
@@ -279,8 +266,6 @@ export function ComposerSettingsMenu({
   // `displayName` is never empty — it answers "loading" and "nothing to pick"
   // itself, so this layout cannot label the second one as the first.
   const modelName = model.displayName;
-
-  // docs/260 req 4 gave the anchor the model name because the model was the most
 
   const anchorName = sessionRoleName ?? modelName;
 
@@ -340,15 +325,6 @@ export function ComposerSettingsMenu({
       >
         {activePanel === "root" && (
           <>
-            {/* docs/285 req 9 — the Mode row is GONE, on every viewport. The
-                composer row carries the permission mode itself now (alongside
-                network access, in one control), and a row here as well would be
-                a second place to change one setting.
-
-                Removing it is what collapses the nesting this menu had under a
-                role: the root used to exist to hold Mode and Role, so a session
-                running as a role opened onto a two-row panel whose only purpose
-                was to lead somewhere else. */}
             {showRole && (
               <RootRow
                 testId="composer-settings-row-role"
@@ -481,8 +457,7 @@ export function ComposerSettingsMenu({
                 <ChoiceRow
                   testId="composer-settings-role-adjust"
                   label="Adjust parameters…"
-
-                  // level would hide the one consequence the user cannot undo.
+                  // Names the harness because it pins irreversibly at the first message.
                   description="Show the harness, model and level this role set"
                   isCurrent={false}
                   keepOpen

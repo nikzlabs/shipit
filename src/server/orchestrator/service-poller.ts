@@ -403,13 +403,9 @@ export class ServicePoller {
   }
 
   /**
-   * A service container's exit, from the Docker event that reported it. The event is the only
-   * source for the exit code and the OOM flag: a listing carries neither, and a container with a
-   * restart policy is replaced before any listing could observe that it exited at all.
-   *
-   * The caller follows this with a refresh. That refresh is NEWER, so if Docker has already
-   * restarted the container its verdict wins and supersedes what this scheduled — which is correct,
-   * because the service really is up again.
+   * A service container's exit, from the Docker event that reported it. An Engine listing has no exit
+   * code, and a container with a restart policy can run again before a listing shows its exit.
+   * The caller refreshes afterwards; that newer listing wins if the container runs again.
    */
   applyServiceExit(serviceName: string, info: ServiceExit): void {
     if (!this.getService(serviceName)) return;
@@ -515,10 +511,9 @@ export class ServicePoller {
   }
 
   /**
-   * The missing-container and docker-unreachable rules each need a SECOND look once their grace
-   * window has passed, and no Docker event announces a container that is merely still absent. A
-   * cadence used to supply that look; now one refresh is armed per pending condition, so a healthy
-   * session holds no timer at all.
+   * A rule with a grace window needs a second look, and no Docker event announces a container that is
+   * still absent. So a pending condition arms a follow-up refresh; with none pending, no follow-up
+   * timer is held.
    */
   requestFollowUp(delayMs: number): void {
     const at = Date.now() + Math.max(delayMs, 0);
@@ -608,10 +603,9 @@ export class ServicePoller {
   }
 
   /**
-   * Addresses and exits for the listed containers, resolved WITHOUT publishing any of them: the
-   * caller checks for a newer exit or a stop first (`pollOnce`). A source that reports addresses
-   * itself (the Engine API) spares every running container an `inspect`, which is where this
-   * poller's measured CPU went; an exit still needs one, for what the listing omits.
+   * Resolves addresses and exits WITHOUT publishing them: `pollOnce` first checks for a newer exit or
+   * a stop. If the source reports addresses (the Engine API), a running container is inspected only
+   * after a network repair, and an exited one when its exit code is missing or 137.
    */
   private async resolveContainers(
     listed: { name: string; state: string; container: PollerContainer }[],

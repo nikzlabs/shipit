@@ -2,6 +2,8 @@ import type { ProviderRouteKind } from "../shared/types/domain-types/provider.js
 import { EventEmitter } from "node:events";
 import type { AgentProcess, AgentId, AgentEvent, AgentRunParams, WorkerAgentStartBody, WorkerAgentStatus } from "../shared/types.js";
 import type { WsServerMessage, WsQueueRow, ClaudeContentBlockToolUse, SkillInfo, PermissionMode, PermissionDecision } from "../shared/types.js";
+import path from "node:path";
+import { CONTAINER_WORKSPACE_DIR } from "../shared/fs-constants.js";
 import type { PresentStateEntry } from "../shared/types/ws-server-messages.js";
 import type { AgentGoalCommand, AgentGoalCommandResult, WorkerAgentGoalBody, WorkerResidentSpawn } from "../shared/types/agent-types.js";
 import type { PresentStore } from "./present-store.js";
@@ -1329,6 +1331,34 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
     }
   }
 
+  /** Present a file at the user's request. Without a title the worker would clear the one the agent gave. */
+  async presentFile(file: string): Promise<PresentStateEntry> {
+    await this._workerReady;
+    const resolvedPath = path.posix.resolve(CONTAINER_WORKSPACE_DIR, file);
+    const title = this._presentStore?.list(this.sessionId).find((p) => p.resolvedPath === resolvedPath)?.title;
+    return await this.postPresent("/present/submit", {
+      file,
+      ...(title !== undefined ? { title } : {}),
+    }) as PresentStateEntry;
+  }
+
+  async removePresentation(presentId: string): Promise<void> {
+    await this._workerReady;
+    await this.postPresent("/present/remove", { presentId });
+  }
+
+  private async postPresent(route: string, body: Record<string, string>): Promise<unknown> {
+    try {
+      return await workerPost(this.workerUrl, route, body);
+    } catch (err) {
+      // A worker from an older image has no such route; Fastify answers 404 "Not Found".
+      if (err instanceof Error && err.message === "Not Found") {
+        throw new Error("this session's container predates this feature; it updates when ShipIt next replaces the container", { cause: err });
+      }
+      throw err;
+    }
+  }
+
   private async startWorkerResources(): Promise<void> {
     await this._workerReady;
     if (this._disposed) { console.log(`[container-runner:${this.sessionId}] Disposed before worker ready`); return; }
@@ -1905,8 +1935,8 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
     try {
       const history = this._systemTurnDeps?.listenerDeps.chatHistoryManager;
       if (!history) return;
-      persistTurnInProgress(history, this, this.sessionId);
-      this.lastPersistedBufferIndex = this.getTurnEventBuffer().length;
+      const saved = persistTurnInProgress(history, this, this.sessionId);
+      if (saved) this.lastPersistedBufferIndex = this.getTurnEventBuffer().length;
     } catch (err) {
       console.error(`[container-runner:${this.sessionId}] saving the replayed turn failed:`, err);
     }
