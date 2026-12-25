@@ -481,7 +481,7 @@ describe("UsageManager — cost-source discriminator", () => {
     expect(mgr.record("s", 3.0, 1000)).toBeCloseTo(1.0);
   });
 
-  it("defaults to per-turn for a sub-agent consult — today's behaviour, unchanged", () => {
+  it("defaults to per-turn for a sub-agent consult", () => {
     const mgr = new UsageManager(dbManager);
     expect(mgr.record("s", 0.3, 500, 1, 1, { subAgentId: "codex" })).toBeCloseTo(0.3);
     expect(mgr.record("s", 0.3, 500, 1, 1, { subAgentId: "codex" })).toBeCloseTo(0.3);

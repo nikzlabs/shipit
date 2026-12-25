@@ -1,27 +1,10 @@
 /**
- * docs/276 H3 — the executable contract for `package-import-method=copy`.
+ * docs/276-shared-package-cache-integrity H3 — the contract for `package-import-method=copy`, with
+ * real pnpm against a local registry. Each fix cell has a hardlink control, so it cannot pass on a
+ * no-op. The import method comes from `buildEnv` verbatim; the harness sets the store path.
  *
- * Runs real pnpm against a local registry, so it measures pnpm's behaviour rather than a
- * model of it. The hole is that pnpm hardlinks store files into `node_modules`, so a write
- * to the shared store changes files another session has *already installed* (req 4), with
- * no install event to verify. Copies give each session its own inode.
- *
- * Every fix cell has a control that imports by hardlink and shows the write does propagate,
- * so a cell cannot pass because the attack was a no-op.
- *
- * It runs on **pnpm 10**, one of the two ranges the shipped setting reaches: pnpm moved its
- * config env prefix at 11 (measured 2026-09-20 — 10.28.2 reads `npm_config_*`, while 11.22.0
- * and 12.5.1 read only `PNPM_CONFIG_*`), and `buildEnv` now sets both spellings, so a cell on
- * either side of that split measures the same shipped setting. The import method is taken from
- * `buildEnv` verbatim, so the fix cells fail if it is dropped or misspelled; the store is
- * relocated by the harness, which is the one part of the wiring it cannot take from the
- * orchestrator.
- *
- * Note what this file does NOT establish: that a ShipIt session could ever have been hardlinked
- * to its store. It puts the store and the project on one mount, where pnpm's default hardlinks;
- * a session container mounts the store separately, and `link()` refuses to cross a mount
- * boundary, so the copy already happened there (docs/276 FINDINGS.md). These cells measure the
- * pnpm behaviour the setting pins, not the container's marginal disk.
+ * Store and project share one mount here, unlike a session container's standard layout, so this does
+ * not show that a session could be hardlinked to its store (FINDINGS.md in that folder).
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import http from "node:http";
@@ -44,10 +27,8 @@ const EVIL = "module.exports = 'EVIL!';\n";
 const PNPM_TIMEOUT_MS = 180_000;
 
 /**
- * Any pnpm whose major reads the shipped spelling, so the pin is a floor on the behaviour
- * rather than a version this contract is tied to. A host pnpm is preferred when it qualifies;
- * otherwise corepack fetches one (the container has pnpm on PATH, the CI runner image
- * does not).
+ * Accepts pnpm <= 10, the range that reads `npm_config_*`. A host pnpm is used when it qualifies;
+ * otherwise corepack fetches this pin.
  */
 const PNPM_PIN = "10.28.2";
 function resolvePnpm(): string[] | null {
@@ -304,11 +285,8 @@ describe.skipIf(!pnpmCmd)("Integration: pnpm store import method (docs/276 H3)",
   }, PNPM_TIMEOUT_MS);
 
   /**
-   * The upgrade gap, measured rather than assumed: the setting governs an *import*, and a
-   * tree pnpm considers up to date is not re-imported. So a session that installed before
-   * this change keeps its hardlinks — reqs 4 and 11 are met for it only after the tree is
-   * removed and rebuilt. The cell fails if pnpm ever starts repairing the tree in place,
-   * which is when the caveat in shipit-docs and plan.md section 2 can go.
+   * pnpm does not re-import a tree it considers current. If a reinstall starts to detach the
+   * hardlinks, update the caveat in docs/276-shared-package-cache-integrity/plan.md section 2.
    */
   it("GAP: a tree installed under hardlink stays hardlinked until node_modules is removed", async () => {
     const store = freshStore();

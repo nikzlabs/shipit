@@ -1067,9 +1067,7 @@ describe("joinSessionNetworkEndpoints", () => {
   });
 });
 
-// A session that had a verified base can become one with no overlay at all — a selection gate
-// stops choosing its scope. That is where clearing the set stopped being reported: a Compose
-// service preserved across the restart kept mounting an overlay the new agent does not have.
+// A selection gate can stop choosing the session's scope, which leaves it with no overlay.
 describe("applyOverlayDepDirsForSession — clearing a set the services still hold", () => {
   function deps(provisioned: { depDir: string; volumeName: string }[] | null) {
     return {

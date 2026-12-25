@@ -184,11 +184,8 @@ describe("a resolved settings proposal reaches the agent's next turn", () => {
   });
 
   /*
-    req 8 says "the next turn" and names no kind of turn, so the next one ShipIt
-    runs by itself — an auto CI fix, a conflict resolution, a wake — carries the
-    outcome as an ordinary turn does. It used to be excluded at both call sites,
-    which left the outcome waiting for a later ordinary turn that may be hours
-    away and may never come.
+    req 8 says "the next turn", so the next one ShipIt runs by itself — an auto CI
+    fix, a conflict resolution, a wake — carries the outcome as an ordinary turn does.
   */
   it("rides an automatic turn ShipIt runs by itself", async () => {
     postAndResolve("set-a", "dismissed");
@@ -217,8 +214,7 @@ describe("a resolved settings proposal reaches the agent's next turn", () => {
     taken the agent slot — the turn is settled `interrupted` and its work
     discarded. Acknowledging there spends the receipt on a turn whose output
     nobody reads, and the successor, which carries the same notice, has nothing
-    left to settle. Reachable for an ordinary turn too; it became reachable for
-    an automatic one the moment those started carrying the notice.
+    left to settle. Reachable for an ordinary turn too.
   */
   it("acknowledges nothing when a newer turn took the slot first", async () => {
     postAndResolve("set-a", "applied");
@@ -697,16 +693,11 @@ describe("a resident streaming turn, which settles no turn of its own", () => {
   });
 
   /*
-    The same window, with the CLI absorbing the steered prompt into the turn it
-    had already woken for — one result covering both. The replay is the harness
-    saying it has read this exact prompt, so the notice did reach the agent and
-    withholding it here would repeat a reminder requirement 8 exists to prevent.
-  */
-  /*
-    The absorbed prompt again, without the replay that would have said so, and
-    with the combined turn failing. The prompt's own state is left awaiting a
-    result that will never come — so a LATER wake has to be recorded as a turn of
-    its own, or its result spends a receipt for a prompt two turns behind it.
+    The CLI absorbs the steered prompt into the turn it woke for, without the
+    replay that would have said so, and the combined turn fails. The prompt's
+    own state is left awaiting a result that will never come — so a LATER wake has
+    to be recorded as a turn of its own, or its result spends a receipt for a
+    prompt two turns behind it.
   */
   it("does not let a later wake settle a prompt absorbed into a failed turn", async () => {
     const { release } = await dispatchIntoPreparationWindow();
@@ -737,6 +728,8 @@ describe("a resident streaming turn, which settles no turn of its own", () => {
     expect(proposals.listUnnotifiedResolved(SESSION)).toHaveLength(1);
   });
 
+  // One result can cover the woken turn and the steered prompt; the replay shows that the CLI read
+  // this exact prompt, so its outcome is acknowledged.
   it("acknowledges when the CLI replays the prompt into a turn it had woken for", async () => {
     const { release } = await dispatchIntoPreparationWindow();
 

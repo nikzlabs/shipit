@@ -517,11 +517,6 @@ describe("AuthManager / auth diagnostics", () => {
     mgr.kill();
   });
 
-  /**
-   * A pty echoes what is written to it, so the pasted code comes back on the
-   * CLI's own output — which the diagnostics panel shows. The sanitizer's
-   * long-secret rule catches a long code and nothing guarantees the code is one.
-   */
   it("keeps the pasted code out of the CLI output the pty echoes back", () => {
     const mgr = new AuthManager();
     const logs: { source: string; message: string }[] = [];
@@ -540,11 +535,6 @@ describe("AuthManager / auth diagnostics", () => {
     mgr.kill();
   });
 
-  /**
-   * A chunk boundary lands wherever the pty buffer says, and every rule that
-   * protects this panel is a whole-string rule. Relaying a line at a time is
-   * what makes any of them apply — the code redaction is only one of them.
-   */
   it.each([
     {
       name: "a link's query string",
@@ -570,14 +560,7 @@ describe("AuthManager / auth diagnostics", () => {
     mgr.kill();
   });
 
-  /**
-   * A chunk boundary is not the only break in the stream: the CLI wraps its own
-   * output at the width ShipIt spawned it with, newline included — a capture of
-   * this login at 80 columns breaks the link across three lines — so a whole
-   * line is still half a secret. Taking the width back from the spawn call is
-   * the property under test: a relay unwrapping at a different number is the
-   * same defect.
-   */
+  // Width comes from the spawn call: the relay must unwrap at the same number.
   it("redacts a link the CLI wrapped at the width it was spawned with", () => {
     const mgr = new AuthManager();
     const logs: { message: string }[] = [];
@@ -601,11 +584,6 @@ describe("AuthManager / auth diagnostics", () => {
     mgr.kill();
   });
 
-  /**
-   * A held line is held because it might be half a secret, and cancelling is
-   * when the user most wants to read why. `kill()` is the only path left that
-   * can drain it — the exit callback runs on a process that has been detached.
-   */
   it("relays a held line when the login is cancelled", () => {
     const mgr = new AuthManager();
     const logs: { message: string }[] = [];
@@ -623,11 +601,6 @@ describe("AuthManager / auth diagnostics", () => {
     expect(logs.map((l) => l.message).join("")).toContain("could not reach");
   });
 
-  /**
-   * The credential poll's timeout ends the attempt without killing the process,
-   * so nothing else drains the relay — and what it holds is the CLI's last word
-   * on why the credentials never arrived.
-   */
   it("flushes what the CLI last printed when the credential poll times out", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "shipit-claude-poll-"));
     try {
@@ -647,11 +620,6 @@ describe("AuthManager / auth diagnostics", () => {
     }
   });
 
-  /**
-   * The flush publishes whatever the CLI had printed, and mid-echo that is the
-   * first half of the code — which no whole-code match recognises. It reaches
-   * the `[auth output]` log as well as the panel, from the same string.
-   */
   it("keeps a half-echoed code out of what cancelling flushes", () => {
     const mgr = new AuthManager();
     const logs: { message: string }[] = [];
@@ -672,11 +640,6 @@ describe("AuthManager / auth diagnostics", () => {
     expect(panel).toContain("[code-redacted]");
   });
 
-  /**
-   * A pty colours its echo, so an escape sequence can land inside the code, and
-   * split across two chunks neither half is recognisable — which is why chunks
-   * are buffered raw and the escapes are stripped off the assembled line.
-   */
   it("keeps the code out when an escape sequence splits its echo", () => {
     const mgr = new AuthManager();
     const logs: { source: string; message: string }[] = [];
@@ -695,10 +658,6 @@ describe("AuthManager / auth diagnostics", () => {
     mgr.kill();
   });
 
-  /**
-   * The Claude CLI is a TUI, so a code can arrive as two frames. Neither half
-   * matches what was submitted; only the assembled line does.
-   */
   it("keeps the pasted code out when the echo is split across two chunks", () => {
     const mgr = new AuthManager();
     const logs: { source: string; message: string }[] = [];
@@ -720,10 +679,6 @@ describe("AuthManager / auth diagnostics", () => {
     mgr.kill();
   });
 
-  /**
-   * Only the latest code used to be remembered, so a second submission stripped
-   * the first one's protection off output still sitting in the line buffer.
-   */
   it("keeps redacting a code the user has already replaced", () => {
     const mgr = new AuthManager();
     const logs: { source: string; message: string }[] = [];
@@ -743,11 +698,6 @@ describe("AuthManager / auth diagnostics", () => {
     mgr.kill();
   });
 
-  /**
-   * A torn-down login keeps draining. The exit callback already checked the
-   * flow generation; the data callback did not, so the old run's output landed
-   * on the new attempt and its expired link became that attempt's challenge.
-   */
   it("ignores a superseded login process's output", () => {
     const mgr = new AuthManager();
     const logs: { source: string; message: string }[] = [];
@@ -767,10 +717,6 @@ describe("AuthManager / auth diagnostics", () => {
     mgr.kill();
   });
 
-  /**
-   * Cancelling is not restarting: nothing supersedes the flow, so the guard has
-   * to move when the process is killed as well. A cancelled pty keeps draining.
-   */
   it("ignores a cancelled login process's output", () => {
     const mgr = new AuthManager();
     const logs: { source: string; message: string }[] = [];
@@ -789,10 +735,6 @@ describe("AuthManager / auth diagnostics", () => {
     expect(pending, "replayed the cancelled run's link").toEqual([]);
   });
 
-  /**
-   * The panel's redaction has to cover the orchestrator's log too: the same
-   * chunk was being printed raw next to the sanitized line it produced.
-   */
   it("logs the sanitized line rather than the raw chunk", () => {
     const mgr = new AuthManager();
     const logged: string[] = [];
@@ -805,8 +747,7 @@ describe("AuthManager / auth diagnostics", () => {
       "Browser didn't open?\nhttps://claude.ai/oauth/authorize?code=true&state=super-secret-state\n",
     );
 
-    // Every line this manager prints, not only the relayed one: the URL
-    // detection printed its own unsanitized copy beside the clean one.
+    // Covers all `console.log` calls of the sign-in, not only the relayed line.
     expect(logged.join("\n"), "printed the link's query string to the server log")
       .not.toContain("super-secret-state");
     spy.mockRestore();

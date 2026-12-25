@@ -18,13 +18,8 @@ export async function registerSessionStatusRoutes(
   app: FastifyInstance,
   deps: ApiDeps,
 ): Promise<void> {
-  /**
-   * docs/303 req 48 — the agent fetches the card in full. A READ: it writes nothing,
-   * touches neither `fresh` nor `writeSeq`, and does not set the turn's `statusUpdated`,
-   * so reading the card never answers the update the turn owes. The per-turn block keeps
-   * its cap (req 35); this is what makes the cap survivable, since a card can grow past
-   * any cap and an offer whose payload was withheld cannot be repeated in a replacement.
-   */
+  // docs/303-session-status-card req 48: a read. It must not touch `fresh`, `writeSeq` or the turn's
+  // `statusUpdated`, so it does not count as the update the turn owes.
   app.get<{ Params: { sessionId: string } }>(
     "/api/sessions/:sessionId/session-status",
     { config: { containerAccessible: true } },
@@ -94,9 +89,8 @@ export async function registerSessionStatusRoutes(
     async (request, reply: FastifyReply) => {
       const { sessionId } = request.params;
 
-      // docs/303 req 21 — with the setting off nothing changes from today, so a
-      // resident spawned before a toggle must not write a card the user cannot
-      // see. The mirror of the refusal `propose-actions` gives while it is on.
+      // docs/303-session-status-card req 21: a resident spawned before the toggle must not write a card
+      // the user cannot see. `api-routes-propose-actions.ts` refuses the opposite case.
       if (!deps.credentialStore.getSessionStatusCard()) {
         reply.code(409).send({
           error:
@@ -168,10 +162,8 @@ export async function registerSessionStatusRoutes(
         deps.scheduleRunner?.decideRunFinished(sessionId);
       }
 
-      // req 12 — the turn asked for the card, so the settlement step must not
-      // nudge for it, whether or not the call changed anything. A turn reset
-      // during the awaits means this call belongs to a turn that is gone: the
-      // card is still right, but a successor must not inherit its credit.
+      // req 12: the call counts as the update even if it changed nothing, but only for the turn that
+      // made it: a successor turn can start during the awaits above.
       if ((runner.turnEpoch ?? 0) === turnEpoch) runner.statusUpdated = true;
 
       return {

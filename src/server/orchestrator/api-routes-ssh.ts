@@ -77,11 +77,6 @@ interface SshGrantDeps {
   credentialsDir?: string;
 }
 
-/**
- * Write `~/.ssh` for one session from its current grant. Called on a grant edit
- * AND whenever a destination changes under a session that holds it, so a
- * recorded host key or a new address reaches `known_hosts` without a restart.
- */
 function reprovisionSessionSsh(deps: SshGrantDeps, sessionId: string): void {
   if (!deps.credentialsDir) return;
   provisionSessionSshFromGrant(
@@ -94,7 +89,6 @@ function reprovisionSessionSsh(deps: SshGrantDeps, sessionId: string): void {
   );
 }
 
-/** Every session currently granted a destination, for a registry-side change. */
 function sessionsGranted(deps: SshGrantDeps, hostId: string): string[] {
   return deps.sessionManager
     .listAll()
@@ -307,12 +301,7 @@ export async function registerSshRoutes(app: FastifyInstance, deps: ApiDeps): Pr
   );
 }
 
-/**
- * A grant change moves the session's egress allowlist (a hostname) and CIDR set
- * (an IP literal), both of which are derived from the durable grant at container
- * creation. This applies the same change to the running container so the
- * destination is reachable without a restart.
- */
+// Tries to apply a grant change to the running container without a restart. A failure is only logged.
 async function reconcileSessionEgress(deps: SshGrantDeps, sessionId: string): Promise<void> {
   try {
     await deps.containerManager?.reloadEgress(sessionId);

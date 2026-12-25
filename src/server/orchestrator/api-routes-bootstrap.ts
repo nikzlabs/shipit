@@ -83,8 +83,6 @@ export async function registerBootstrapRoutes(
     });
   };
 
-  // The layer owns the whole credential write, so its two required side effects
-  // are supplied once here rather than remembered at four call sites.
   const credentialApplyDeps = {
     sseBroadcast: deps.sseBroadcast,
     credentialStore: deps.credentialStore,
@@ -118,9 +116,7 @@ export async function registerBootstrapRoutes(
     async (request, reply) => {
       try {
         const { identity, outcome } = await applyGitIdentity(deps, request.body.name, request.body.email);
-        // A half-written identity is not a saved one: the name can land and the
-        // email throw, and answering 200 would report a change that did not
-        // happen (docs/299 → "Saved" has to mean saved).
+        // The name can be saved and the email fail; that is not a saved identity (docs/299-agent-settings-access).
         if (outcome.status !== "applied") {
           reply.code(500).send({ error: outcome.detail ?? "Failed to set git identity", outcome });
           return;
@@ -173,11 +169,8 @@ export async function registerBootstrapRoutes(
           ...(request.body.reviewers !== undefined ? { reviewers: request.body.reviewers } : {}),
           ...(request.body.roles !== undefined ? { roles: request.body.roles } : {}),
         });
-        // A save touches the credential store, the instructions files and the
-        // git config, and any of the three can fail on its own. Answering 200
-        // for a save that partly landed is the defect docs/299 ("Saved" has to
-        // mean saved) removes — so the settings still come back, because they
-        // say what actually persisted, but the status says not to trust it.
+        // Part of a save can fail: return the settings as read after it, but not as a 200
+        // (docs/299-agent-settings-access).
         if (outcome.status !== "applied") {
           reply.code(500).send({
             error: outcome.detail ?? "Failed to save settings",
@@ -257,16 +250,8 @@ export async function registerBootstrapRoutes(
     },
   );
 
-  /*
-    The Voice tab's adoption offer (docs/299-direct-provider-calls req 5). It
-    sits with the other credential writes because that is what it is: the
-    browser cannot POST the key to `/api/credential-routes` itself, since a
-    voice key is never sent back to it.
-
-    `propagateCredentialChange` is what seeds background work onto the new
-    credential — through `seedAndBuildAgentListPayload`, which writes only when
-    nothing is set. Nothing here chooses a model for the user.
-  */
+  // The browser never gets a voice key back, so it cannot POST the key to `/api/credential-routes`
+  // itself (docs/144-voice-input/plan.md).
   app.post<{ Body: { provider?: string } }>(
     "/api/credential-routes/adopt-voice-key",
     async (request, reply) => {

@@ -755,7 +755,6 @@ export class SessionManager {
     ).run(id);
   }
 
-  // docs/306-quota-continuation — QuotaContinuationManager's registry.
   setIssueClaim(id: string, claim: SessionIssueClaim | null): void {
     this.db.prepare("UPDATE sessions SET issue_claim = ? WHERE id = ?")
       .run(claim ? JSON.stringify(claim) : null, id);
@@ -778,6 +777,7 @@ export class SessionManager {
     });
   }
 
+  // docs/306-quota-continuation — QuotaContinuationManager's registry.
   setQuotaResume(id: string, resume: SessionQuotaResume | null): void {
     this.db.prepare("UPDATE sessions SET quota_resume = ? WHERE id = ?")
       .run(resume ? JSON.stringify(resume) : null, id);

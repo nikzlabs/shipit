@@ -126,11 +126,8 @@ const CLAUDE_CREDENTIAL_FILES = [".credentials.json", "credentials.json", "auth.
 const CODE_PASTE_TRIGGER = /paste\s*code\s*here(?:\s*if\s*prompted)?/i;
 
 /**
- * The pty width the login runs at. **The relay unwraps at the same number**, so
- * the two must stay one constant: Ink wraps its own output to this width, and
- * the OAuth link is longer than any width worth spawning — a capture of a real
- * login at 80 columns breaks it across three lines — so a secret split at the
- * wrap is only half-redacted unless the relay puts the line back together.
+ * The spawn and the relay must share this width: a secret the CLI wraps is redacted in full only after
+ * the relay joins its lines again.
  */
 const LOGIN_COLS = 200;
 
@@ -253,13 +250,6 @@ export class AuthManager extends EventEmitter<ClaudeAuthManagerEvents> implement
     return withoutSubmittedCodes(text, this.submittedCodes);
   }
 
-  /**
-   * Whole lines, from the shared relay every harness uses — the reasoning is in
-   * `createCliLineRelay`. Claude needs it most: its CLI is an Ink TUI, so a
-   * frame boundary lands wherever the redraw says, and a link, a token, an
-   * echoed code or an escape sequence split across two of them walks straight
-   * through a chunk-at-a-time sanitize.
-   */
   private newRelay(): CliLineRelay {
     return createCliLineRelay(
       (source, line) => {
@@ -273,11 +263,9 @@ export class AuthManager extends EventEmitter<ClaudeAuthManagerEvents> implement
   }
 
   /**
-   * **Escapes first, then the known code, then the generic rules.** An escape
-   * inside the echoed code defeats an exact match until it is stripped, and a
-   * generic rule run first rewrites the code's middle, after which no exact
-   * match recognises the rest. Everything this manager prints goes through
-   * here, the terminal included: a credential in a log is still a credential.
+   * CLI output must go through here before a diagnostic line or the server log shows it. The order matters: an
+   * escape can split the submitted code, and the generic rules can rewrite part of it, so that it no
+   * longer matches.
    */
   private redacted(text: string): string {
     return sanitizeAuthDiagnostic(this.withoutSubmittedCode(stripAnsi(text)));
@@ -443,9 +431,7 @@ export class AuthManager extends EventEmitter<ClaudeAuthManagerEvents> implement
     this.proc.onExit(() => clearTimeout(watchdog));
 
     this.proc.onData((data: string) => {
-      // The exit callback checks this and the data callback did not: a torn-down
-      // login keeps draining, so its output was relayed under the new attempt's
-      // scope and its expired link could be replayed as that attempt's challenge.
+      // A replaced or cancelled login keeps draining; its output must not count as a later attempt's.
       if (generation !== this.flowGeneration) return;
       const cleaned = stripAnsi(data);
       this.outputBuffer += cleaned;
@@ -665,9 +651,7 @@ export class AuthManager extends EventEmitter<ClaudeAuthManagerEvents> implement
     // record of why they cancelled, and no other path drains it.
     this.relay.flush();
     this.claimTerminalOutcome();
-    // A killed pty keeps draining, and the generation is what both callbacks
-    // test: without this, a cancelled run's output still reached the panel and
-    // its expired link could be replayed as the next attempt's challenge.
+    // A killed pty keeps draining; this makes its data and exit callbacks ignore it.
     this.flowGeneration++;
     if (this.wizardTimer) {
       clearTimeout(this.wizardTimer);

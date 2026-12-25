@@ -52,22 +52,14 @@ export const PLUGIN_INSTALL_NETWORK = "shipit-plugin-install";
 const PLUGIN_INSTALL_LABEL = "shipit-plugin-install";
 const DEFAULT_PLUGIN_INSTALL_TIMEOUT_MS = 10 * 60_000;
 
-// planning#603 — docs/276 section 1 at plugin scope. `_cacache/index-v5` is forgeable
-// resolution data: a plugin's own install scripts run here with write access to the
-// download cache, so they can rewrite a cached packument's `dist.integrity` to content
-// they placed at its own valid hash, set `hasInstallScript`, and have the NEXT install of
-// that plugin run their postinstall — for another session, with the network up, because
-// npm serves a fresh cache entry without asking the registry. So the index is private to
-// one install container and dies with it, while `content-v2` stays shared: cacache
-// re-hashes content on every read, so no one can make npm install bytes of their choosing
-// through it.
+// planning#603: a plugin's own install scripts can write the shared download cache, and npm's
+// `_cacache/index-v5` there is forgeable, so a forged entry could run code in a later install.
+// So the index lives in a private cache, reset before each install job; only `content-v2`,
+// which cacache re-hashes on every read, is shared
+// (docs/276-shared-package-cache-integrity section 1).
 //
-// The private cache is a directory of this generation's work dir, reset before every
-// install job — not a tmpfs. npm puts far more than the index under its cache root
-// (`_npx` trees, git-dependency checkouts and their preparation installs), so a RAM-backed
-// root would both cap that at the tmpfs size and charge it against the container's memory
-// limit, and Docker mounts a tmpfs `noexec` unless told otherwise, which would break
-// running anything `npx` installed there.
+// Not a tmpfs: npm keeps whole dependency trees under its cache root, and Docker charges a
+// tmpfs to the container's memory and mounts it `noexec` by default.
 export const PLUGIN_NPM_CACHE_DIR = "/plugin-npm-cache";
 const PLUGIN_NPM_CACHE_SUBDIR = "npm-cache";
 
@@ -102,12 +94,9 @@ export function installCommands(exportsList: readonly PluginExport[]): InstallCo
 }
 
 /**
- * The shell the install container runs. With a download cache it also splits npm's
- * `_cacache`: the private root is a tmpfs, and its `content-v2` is a **symlink** to the
- * shared store rather than a mount, because `npm cache clean --force` is an `rm -rf` of
- * the cache root — through a mount that deletes the shared store and then fails `EBUSY`,
- * while it merely unlinks a symlink (docs/276 section 1). Both halves name the shared
- * paths through `shared/npm-cache.ts` so they cannot drift from the session-side split.
+ * The shell the install container runs. With a download cache it links the private cache's
+ * `content-v2` to the shared store. A symlink, not a mount: `npm cache clean --force` would
+ * delete the shared store through a mount (docs/276-shared-package-cache-integrity section 1).
  */
 export function pluginInstallCommand(command: string, shareNpmContent: boolean): string {
   const steps = [`mkdir -p ${PLUGIN_TOOLCHAIN_DIRS.join(" ")}`];
@@ -512,11 +501,7 @@ function pluginNpmCacheDir(deps: PluginInstallDeps, job: PluginInstallJob): stri
   );
 }
 
-/**
- * Discard the previous install's npm resolution index. This is what bounds a forged
- * packument to the job that wrote it: it is not enough that the cache is not the *shared*
- * one, because a later install of this same plugin lands in this same directory.
- */
+/** A re-install of the same generation reuses this directory, so a forged packument must not survive in it. */
 function resetPluginNpmCache(deps: PluginInstallDeps, job: PluginInstallJob): void {
   const dir = pluginNpmCacheDir(deps, job);
   fs.rmSync(dir, { recursive: true, force: true });

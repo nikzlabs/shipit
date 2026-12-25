@@ -71,10 +71,8 @@ interface RecordedTurnExtra {
   requests?: readonly AgentRequestUsage[];
   subAgentId?: string;
   /**
-   * Background work — session naming, pull-request descriptions, voice cleanup.
-   * It has its own context window and is never one of the session's turns, so it
-   * is classified here rather than inferred from a harness id: a direct provider
-   * call runs the same work with no harness to name (docs/299 req 7).
+   * Work that is never one of the session's turns: session naming, pull-request text, voice cleanup.
+   * Flagged here because a direct provider call has no harness id (docs/299-direct-provider-calls req 7).
    */
   backgroundWork?: boolean;
   credentialRouteId?: string;
@@ -239,8 +237,7 @@ export class UsageManager {
       )
     `);
     // Consults and background work route independently and must not change the
-    // session's account notice. Background work is named by its own column: a
-    // direct provider call has no harness id to leave in `sub_agent_id`.
+    // session's account notice.
     this.stmtLastRoute = this.db.prepare(`
       SELECT credential_route_id FROM usage_turns
       WHERE session_id = ? AND sub_agent_id IS NULL AND background_work = 0
@@ -432,8 +429,7 @@ export class UsageManager {
     const out: TurnUsage[] = [];
     for (const r of rows) {
       // Consults and background work have separate context windows and must not
-      // affect the session dial. Background work is excluded by its own column,
-      // not by the harness id it may not have (docs/299 req 7).
+      // affect the session dial.
       if (r.sub_agent_id !== null || r.background_work === 1) continue;
       if (r.input_tokens === null && r.output_tokens === null) continue;
       const turn: TurnUsage = {

@@ -40,12 +40,6 @@ import type { StoredGlobalSettings, StoredSettingsOf } from "../../shared/settin
 /**
  * docs/299-agent-settings-access req 7 — a setting added to the catalogue and
  * nowhere else is described, typed and round-trips through the settings route.
- *
- * The half req 7 also asks for — that the same setting is readable BY THE AGENT,
- * carrying its description — is not executable yet: `shipit settings list` / `get`
- * and the agent-ops relay are a later slice. What holds structurally today is
- * that the agent's view will be a projection of this registry, so there is no
- * second place for a declaration to be missing from.
  */
 
 type Assert<T extends true> = T;
@@ -173,9 +167,7 @@ describe("Integration: settings derive from the catalogue (docs/299 req 7)", () 
   });
 
   it("writes nothing when the save is rejected", async () => {
-    // The shipped save wrote each block as it reached it, so a 400 from a later
-    // block left an earlier toggle on. Enabling auto-fix CI is not something a
-    // failed request may do.
+    // A rejected request must not enable auto-fix CI.
     const res = await app.inject({
       method: "PUT",
       url: "/api/settings",
@@ -188,8 +180,7 @@ describe("Integration: settings derive from the catalogue (docs/299 req 7)", () 
     expect(credentialsFile().probeSetting).toBeUndefined();
   });
 
-  // Declared validation is stricter than the hand-written chain it replaced; the
-  // two inputs a client can actually produce keep the answer they always gave.
+  // A client can send both inputs below, and both still mean unset.
   it("still clears the memory budget for a value that means unset", async () => {
     await app.inject({ method: "PUT", url: "/api/settings", payload: { memoryBudgetMb: 8192 } });
     const res = await app.inject({
@@ -323,10 +314,7 @@ describe("Integration: settings derive from the catalogue (docs/299 req 7)", () 
     expect(toggles).toEqual([true, false]);
   });
 
-  // planning#537 — the store rolls a failed disk write back, so the save is
-  // correctly reported as failed. The hooks ran anyway: idle resident agents
-  // were retired and the stored status cards scheduled to go stale, for a
-  // setting the same response says did not move.
+  // planning#537: a setting whose write was rolled back must run no save hook.
   it("runs no save hook when the store rolled the write back", async () => {
     const stale: string[] = [];
     const toggles: boolean[] = [];
@@ -363,10 +351,8 @@ describe("Integration: settings derive from the catalogue (docs/299 req 7)", () 
   });
 
   it("writes each declared setting to the field its declaration names", async () => {
-    // This cannot catch a mis-spelled field on its own — the read follows the
-    // same spelling and round-trips fine. It catches a field two declarations
-    // share; the fixture in `credential-store.test.ts` is what pins the spelling
-    // against the keys shipped installs already wrote.
+    // This cannot catch a mis-spelled field, because the read uses the same spelling. The
+    // fixture in `credential-store.test.ts` pins the spelling of the fields it lists.
     for (const declaration of payloadDeclarations()) {
       if (declaration.store.kind !== "credential-store") continue;
       if (declaration.type.kind !== "bool") continue;

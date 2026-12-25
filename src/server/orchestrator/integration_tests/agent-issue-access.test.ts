@@ -413,7 +413,7 @@ describe("Integration: agent issue access (docs/175)", () => {
     });
   });
 
-  it("accepts `issue create` and brokers it to the create route (docs/187 — no longer human-gated)", async () => {
+  it("brokers `issue create` to the create route (docs/187)", async () => {
     // No runner is attached; a parsed write reaches the route's activity guard.
     const { stderr, exitCode } = await runIssueShim(["issue", "create", "--title", "x", "--tracker", "planning"]);
     expect(stderr).not.toContain("does not support");
@@ -528,7 +528,7 @@ describe("Integration: agent issue access (docs/175)", () => {
       expect((JSON.parse(stdout) as { title: string }).title).toBe("An open issue");
     });
 
-    it("rejects `--repo`, which no longer exists", async () => {
+    it("rejects `--repo` as an unsupported flag", async () => {
       const { stderr, exitCode } = await runIssueShim([
         "issue", "list", "--repo", "acme/planning",
       ]);

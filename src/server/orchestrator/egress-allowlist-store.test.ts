@@ -36,7 +36,7 @@ describe("EgressAllowlistStore", () => {
       // The settings read normalizes the stored row AGAIN on the way out
       // (`buildEffectiveAllowlist`), so a stripping pass that is not idempotent
       // advertises an address this store no longer holds
-      // (docs/299-agent-settings-access req 1).
+      // (docs/299-agent-settings-access plan.md, `normalizeHost`).
       store.addHost(EGRESS_GLOBAL_SCOPE, "review-example.test..");
       const [stored] = store.listHosts(EGRESS_GLOBAL_SCOPE);
 

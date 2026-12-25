@@ -92,9 +92,7 @@ function tokenExistsAt(home: string): boolean {
  * **`signal` is a number on every exit, and `0` means "not signalled".** node-pty
  * reports a normal exit as `{exitCode, signal: 0}` — never `undefined` — and a
  * SIGTERM as `{exitCode: 0, signal: 15}` (both measured, 2026-09-16,
- * probes/signin-exit-shape.md). Testing `signal === undefined` therefore made
- * the success branch unreachable in production while every injected fake, which
- * omitted the field, kept it green.
+ * probes/signin-exit-shape.md).
  */
 function wasSignalled(signal?: number): boolean {
   return typeof signal === "number" && signal !== 0;
@@ -115,9 +113,7 @@ function jwtPayload(jwt: unknown): Record<string, unknown> | null {
 /**
  * A real sign-in writes `{auth_method, token: {…}}` — the credential fields sit
  * one level down, under `token` (captured 2026-09-14 from a `consumer`
- * sign-in). Reading only the top level made freshness `null` for every real
- * token, so nothing about an Antigravity credential was ever orderable and a
- * refreshed one could not be recognized as newer and synced back.
+ * sign-in).
  */
 function credentialFields(obj: Record<string, unknown>): Record<string, unknown> {
   const nested = obj.token;
@@ -155,13 +151,8 @@ export function readAntigravityTokenFreshnessFile(file: string): number | null {
 }
 
 /**
- * The preview is free, so the row carries no plan name (docs/274 honest absence)
- * — and a `consumer` sign-in carries no identity either: the captured file holds
- * only `access_token` (opaque, not a JWT), `refresh_token`, `token_type` and
- * `expiry`, with no `id_token` to name the account. So this returns null for the
- * one auth method that has been observed, and the account row shows no email.
- * Kept because the reader is right for a file that does carry one, and a
- * business sign-in has not been seen.
+ * Returns null for a `consumer` sign-in, the one auth method observed: its token file has no
+ * `id_token`. Kept for a file that does carry one. The preview is free, so there is no plan name.
  */
 export function extractAntigravityIdentity(
   raw: Record<string, unknown>,
@@ -175,15 +166,8 @@ export function extractAntigravityIdentity(
 }
 
 /**
- * The sign-in runs on a PTY, and that is not cosmetic: the CLI decides whether
- * it may start an interactive login by asking whether stdin is a CHARACTER
- * DEVICE, not whether a real terminal exists. On a pipe it logs
- * `not logged in and no controlling terminal` and exits with
- * `Error: authentication required. Run 'antigravity' to log in, then retry.`
- * — and a pipe is exactly what ShipIt must use to deliver the pasted code, so
- * the flow could never complete. Measured on 1.1.27 by varying stdin alone
- * (docs/301-antigravity-harness/probes/signin-stdin-shape.md). The Claude
- * manager spawns on a pty for the same family of reasons.
+ * Must be a pty: the CLI starts an interactive login only when stdin is a character device, and
+ * ShipIt must write the pasted code to it (docs/301-antigravity-harness/probes/signin-stdin-shape.md).
  */
 export interface SignInProcess {
   onData: (cb: (data: string) => void) => void;
@@ -272,10 +256,8 @@ export class AntigravityAuthManager
   }
 
   /**
-   * What the panel in Settings shows, and the only record a failed sign-in
-   * leaves: the CLI's own words. The sanitizer keeps a URL's origin and drops
-   * its query string, so the sign-in link arrives here as a statement that it
-   * was printed — the usable link is the challenge's button, one layer up.
+   * What the panel in Settings shows. The sanitizer drops a URL's query string, so the usable
+   * sign-in link is in the `pending` challenge and not here.
    */
   private emitDiagnosticLog(
     level: AgentAuthLogLevel,
@@ -336,7 +318,7 @@ export class AntigravityAuthManager
       const message = err instanceof Error ? err.message : String(err);
       console.warn("[antigravity-auth] could not spawn the sign-in run:", this.redacted(message));
       this.emitDiagnosticLog("error", "shipit", `Could not spawn the Antigravity CLI: ${message}`);
-      // The panel's copy is redacted; the failure card's was not.
+      // The failure card shows this message, so it is redacted too.
       this.fail("error", this.redacted(message));
       return;
     }
@@ -345,8 +327,7 @@ export class AntigravityAuthManager
     this.emitProgress("waiting_for_url", "Waiting for the Antigravity CLI to print a sign-in link.");
     // A pty merges the two streams, so this buffer is also what req 4's error
     // sentence is read from.
-    // Whole lines, from the shared relay: the reason is in `createCliLineRelay`,
-    // and the same boundary already cost the link itself once (`handleOutput`).
+    // Whole lines, from the shared relay: the reason is in `createCliLineRelay`.
     const relay = createCliLineRelay(
       (source, line) => {
         if (line.trim()) this.emitDiagnosticLog("info", source, line.trim());
@@ -386,38 +367,21 @@ export class AntigravityAuthManager
         + ` refusal=${String(refusal !== undefined)}`;
       console.log(`[antigravity-auth] ${ending}`);
       this.emitDiagnosticLog("info", "shipit", ending);
-      /**
-       * **A sentence from the CLI outranks the token; past that, the token
-       * outranks the exit code.**
-       *
-       * The refusal has to win because an eligibility check runs AFTER the
-       * exchange: an ineligible account gets a perfectly good token and then
-       * `Error: Eligibility check failed…`, and calling that connected discards
-       * the only explanation the user will get (req 4) to leave an account whose
-       * every turn fails.
-       *
-       * The token has to outrank the exit code because the sign-in rides a print
-       * run: a prompt that fails for its own reasons — quota, a blocked host —
-       * exits non-zero over a credential that is fine, and failing there strands
-       * a user who cannot connect a working account no matter how often they
-       * retry. Reasoned, not observed: no probe has captured that exit
-       * (probes/signin-exit-shape.md).
-       *
-       * A killed run is neither — node-pty reports SIGTERM as `exitCode: 0`, so
-       * cancelling a flow on a home holding an OLD token would otherwise
-       * announce a sign-in that never happened.
-       */
+      // The refusal wins over the token, and a new token wins over the exit code.
+      // The eligibility check runs after the token is written, so a refused account can have a
+      // good token (req 4).
+      // The print run can fail for its own reasons over a good credential (reasoned, not measured:
+      // probes/signin-exit-shape.md).
+      // A signalled run never completes: node-pty reports SIGTERM as exit code 0, and an old token may be
+      // on disk.
       if (refusal === undefined && !wasSignalled(signal) && (wrote || (exitCode === 0 && now !== null))) {
         if (!this.claimTerminal()) return;
         this.emit("complete");
         this.clearActiveScope();
         return;
       }
-      // **req 4 is about which sentence the user gets, not about publishing it
-      // unread.** Its own example comes through these rules byte for byte —
-      // the guard test pins that with the sentence from requirements.md — and
-      // what they take out is a credential the CLI quoted back, which reached
-      // `failed.message` whole while the panel's copy of it was clean.
+      // The CLI may quote a credential back, so the refusal is redacted too. Google's eligibility
+      // sentence must still pass unchanged (req 4; pinned in `auth-manager.test.ts`).
       this.fail(
         "error",
         refusal === undefined
@@ -443,11 +407,8 @@ export class AntigravityAuthManager
   }
 
   /**
-   * Match against the ACCUMULATED output, and only once the URL is terminated by
-   * whitespace: a stderr chunk boundary lands wherever the pipe buffer says, so
-   * matching a single chunk emits a truncated link (split mid-query-string) or
-   * none at all (split inside the host). The user pastes a code against that
-   * link, so a truncated one wastes the CLI's 60-second window.
+   * Match the accumulated output, and only a terminated URL: a chunk can end inside the link, and a
+   * truncated link wastes the CLI's 60-second window.
    */
   private handleOutput(text: string): void {
     if (this.lastPendingDetails) return;
@@ -465,11 +426,9 @@ export class AntigravityAuthManager
   }
 
   /**
-   * **Escapes first, then the known code, then the generic rules.** An escape
-   * inside the echoed code defeats an exact match until it is stripped, and a
-   * generic rule run first rewrites the code's middle, after which no exact
-   * match recognises the rest. Everything this manager prints goes through
-   * here, the terminal included: a credential in a log is still a credential.
+   * Escapes first, then the known code, then the generic rules: an escape inside the code defeats the
+   * exact match, and a generic rule that runs first can rewrite part of the code. CLI and error text goes
+   * through here before a diagnostic line, a failure message or the server log shows it.
    */
   private redacted(text: string): string {
     return sanitizeAuthDiagnostic(this.withoutSubmittedCode(stripAnsi(text)));
@@ -533,10 +492,7 @@ export class AntigravityAuthManager
 
   kill(): void {
     this.clearTimeout();
-    // Before the process is detached, because the exit callback that would
-    // otherwise flush is gated on it: a cancelled run's held line — the one the
-    // relay is holding precisely because it might be half a secret — was
-    // dropped, and it is the user's only record of why they cancelled.
+    // Flush before the detach: the exit callback ignores a detached process, so the held line would be lost.
     this.relay?.flush();
     this.relay = null;
     const proc = this.proc;

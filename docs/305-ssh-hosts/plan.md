@@ -263,7 +263,7 @@ Two things do not work today and are implementation items here:
   whose address is an IP literal (req 12) is therefore *derived from the durable grant* into
   the firewall's `EGRESS_ALLOWED_CIDRS` input on every container creation (today fed by
   GitHub's ranges only, `egress-firewall-install.ts:78`) and reconciled live on a grant edit.
-  A one-time `ipset add` is not enough: `init-firewall.sh:68` destroys and rebuilds the sets
+  A one-time `ipset add` is not enough: `init-firewall.sh` destroys and rebuilds the sets
   whenever the firewall reinstalls, so a grant applied only to the running namespace would
   vanish on recreation.
 

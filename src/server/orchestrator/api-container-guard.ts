@@ -55,11 +55,8 @@ export function isLoopbackAddress(ip: string): boolean {
   return ip === "::1" || ip.startsWith("127.");
 }
 
-// Read FRESH from the process's own netns (the orchestrator's), never cached: the
-// orchestrator joins session networks at runtime (service-manager-setup.ts), so a
-// snapshot would miss the addresses it gains and reopen the bridge-IP pivot. It is
-// a local syscall, and the git child shares this exact namespace, so these are
-// precisely the addresses it could aim at. Loopback is handled separately.
+// Never cache: the orchestrator joins session networks at runtime (service-manager-setup.ts),
+// and a stale snapshot would let the git child in through a bridge IP it misses.
 export function orchestratorOwnAddresses(): string[] {
   const out: string[] = [];
   for (const addrs of Object.values(os.networkInterfaces())) {
@@ -160,10 +157,6 @@ function createCallerCheck(
   const { containerManager } = deps;
   const ownAddresses = deps.ownAddresses ?? orchestratorOwnAddresses;
 
-  // planning#668 req 16: refuse a request from inside the orchestrator's own netns
-  // — a git subprocess running repo-controlled hooks/filters/config. Read the
-  // address set fresh each time, since the orchestrator joins session networks at
-  // runtime. A real caller never sources from the orchestrator itself.
   const isOrchestratorOwnAddress = (ip: string): boolean => {
     if (isLoopbackAddress(ip)) return true;
     for (const addr of ownAddresses()) {

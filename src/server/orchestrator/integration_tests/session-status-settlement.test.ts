@@ -23,10 +23,9 @@ import {
 } from "./test-helpers.js";
 
 /**
- * docs/303 req 11–15, 21, 38 — the whole path in one tree: a turn settles, the card is
- * marked stale at once, the ask rides the NEXT turn's prompt, and the tool call that
- * turn makes takes the card back to current. Each slice tested its own files; this is
- * what none of them could see.
+ * docs/303-session-status-card req 11–15, 21, 38: an ordinary work turn that settles without a
+ * card update marks the card stale, the ask goes in the next turn's prompt, and a status-tool call
+ * in that turn makes the card current again.
  */
 describe("Integration: the status-card settlement and its ask (docs/303)", () => {
   let app: FastifyInstance;
@@ -112,10 +111,8 @@ describe("Integration: the status-card settlement and its ask (docs/303)", () =>
   const runnerFor = (sessionId: string) => app.runnerRegistry.get(sessionId);
 
   /**
-   * Some tests stand behind two complete turn set-ups before the step they are really
-   * about, and the default 5s proved too tight for that on a loaded CI run (one flake per
-   * full suite). The waits are on conditions, not on the clock, so a longer deadline costs
-   * nothing when the box is quick.
+   * The 5 s default of `waitFor` is too short for some waits on a loaded CI run. As a test timeout,
+   * this is lower than the project's 30 s default.
    */
   const SLOW_CI_MS = 20_000;
 
@@ -233,11 +230,8 @@ describe("Integration: the status-card settlement and its ask (docs/303)", () =>
   });
 
   /**
-   * planning#594 — Nik: "'Context compacted' event shouldn't require a nudge". Reproduced
-   * here before the fix: a `/compact` the user types is an ordinary interactive turn, so
-   * the `silent` exemption (which covers only ShipIt's own pre-turn compaction) missed it
-   * and the card was both marked stale and asked about, beside the "Context compacted"
-   * card. req 36 replaces that exemption with what the turn did.
+   * planning#594: a `/compact` that the user types does no work of its own, so it neither asks
+   * nor marks the card stale.
    */
   it("neither asks nor marks stale after a compaction the user asked for (req 36)", async () => {
     const client = await TestClient.connect(port);
@@ -372,12 +366,8 @@ describe("Integration: the status-card settlement and its ask (docs/303)", () =>
     });
 
     /**
-     * req 34 / planning#589, and req 38's half of it. Nik steered an agent that was
-     * waiting on background work and got a nudge turn instead of his message, because the
-     * nudge was a system turn that retires the resident process holding it. The ask is now
-     * a line in the next prompt, so what req 34 protected is protected by the ask not
-     * being a turn — and the miss it used to drop, which is the drift report's largest
-     * text-only shape, is recorded instead of lost.
+     * planning#589: a steered turn records the ask and keeps the resident process that holds the
+     * user's message.
      */
     for (const closingText of [false, true]) {
       const label = closingText
@@ -570,7 +560,6 @@ describe("Integration: the status-card settlement and its ask (docs/303)", () =>
 
       client.send({ type: "send_message", text: "Do the billing routes" });
       const agent = await waitForClaude(() => lastClaude);
-      // The nudge turn used to be what asked for the first card; this block replaces it.
       expect(agent.lastPrompt).toContain("no status card yet");
       expect(agent.lastPrompt).toContain("Do the billing routes");
 

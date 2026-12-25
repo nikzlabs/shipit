@@ -117,7 +117,7 @@ describe("connectToNetwork — re-open preview egress after rediscover (GH #1509
     expect(allowEgressToSubnets).not.toHaveBeenCalled();
   });
 
-  it("no punch when no egress config resolver and enforcement on falls back to contained=true", async () => {
+  it("punches the hole when enforcement is on, boot containment is unknown and there is no egress config resolver", async () => {
     const { manager } = await buildRediscoveredManager(undefined);
     await manager.connectToNetwork(SESSION_ID, COMPOSE_NETWORK);
     expect(allowEgressToSubnets).toHaveBeenCalledTimes(1);

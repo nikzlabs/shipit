@@ -56,22 +56,11 @@ async function classifyInspectedTree(
 }
 
 /**
- * The read-only half of the durability question: what, if anything, is wrong with
- * this checkout that inspecting it can see — without committing, pushing, or
- * touching a single byte.
+ * What inspection alone can find wrong with a checkout. Read-only, because session activation calls
+ * it, and opening a session must not commit or push (docs/298-broken-workspace-visibility).
  *
- * docs/298-broken-workspace-visibility — session activation asks this so a broken
- * checkout is marked while the user is sitting in it, which `ensureCheckoutDurable`
- * could never be used for: that one *repairs* durability, so calling it on
- * activation would commit and push a user's work merely because they opened a tab.
- * Both callers share one classifier, so there is still one evaluator of the
- * question (req 2).
- *
- * What it cannot decide: `secret` needs `autoCommit`'s scan and both
- * `blocked-by-push` causes need a push attempt. `unreadable` it decides only
- * *partly* — `git status` reports an omitted directory but an unreadable FILE
- * looks merely modified, and only `git add` fails on it. A caller that acts on
- * the absence of a block must account for all three.
+ * `null` does not mean durable: it cannot see secrets or push failures, and it misses an unreadable
+ * FILE, which `git status` reports as modified.
  */
 export async function inspectCheckoutBlock(git: GitManager): Promise<EvictBlockReason | null> {
   return await classifyInspectedTree(git, await git.inspectWorkingTree());
@@ -103,10 +92,8 @@ async function ensureBranchTipOnOrigin(git: GitManager): Promise<CheckoutDurabil
   if (!branch) return { state: "blocked-by-push", cause: "detached-head" };
 
   if (!(await tipIsOnOrigin(git, branch))) {
-    // Refusing here is the safe answer, not a lesser one: "not durable" keeps the
-    // checkout instead of deleting it, so the commits survive locally rather than
-    // being published onto a shared branch (docs/312-base-branch-push-protection
-    // req 7).
+    // Refusing keeps the checkout, so the commits survive locally instead of going onto a shared
+    // branch (docs/312-base-branch-push-protection req 7).
     const refusal = await findSharedBranchRefusal(git, branch, undefined, { requireVerifiedDefault: true });
     if (refusal) return { state: "blocked-by-push", cause: "shared-branch", message: refusal.message };
     try {
@@ -123,14 +110,10 @@ async function ensureBranchTipOnOrigin(git: GitManager): Promise<CheckoutDurabil
 }
 
 /**
- * Make a checkout safe to delete — commit what is uncommitted, push what is unpushed
- * — and report whether that succeeded.
- *
- * Every caller that deletes a session's checkout must clear this first. The disk
- * janitor's eviction pass and user-initiated archiving are two paths to the same
- * irreversible act, and a second implementation of this rule would drift silently
- * into data loss. Errors are left to the caller: git failing to answer at all is a
- * different situation from git answering "not durable".
+ * Commits what is uncommitted, pushes what is unpushed, and reports whether the checkout is now safe
+ * to delete. Clear this before you delete a session's checkout: a second implementation of the rule
+ * could drift into data loss. A failed push returns `blocked-by-push`; other git errors can throw,
+ * and then the caller must keep the checkout too.
  */
 export async function ensureCheckoutDurable(
   git: GitManager,

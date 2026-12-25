@@ -44,8 +44,8 @@ export interface OverlayPublishDeps {
   extract?: (stream: Readable, destDir: string) => Promise<void>;
   tmpRoot?: string;
   /**
-   * Builds and publishes the verified pnpm base (`buildVerifiedPnpmBase`). Absent — no Docker —
-   * means a pnpm repo gets no base and installs privately, exactly as it did before the trigger.
+   * Builds and publishes the verified pnpm base (`buildVerifiedPnpmBase`). Absent without Docker: a pnpm
+   * repo then gets no base and installs privately.
    */
   buildPnpmBase?: (req: PnpmBaseBuildRequest) => Promise<PnpmBaseBuildOutcome>;
 }
@@ -243,9 +243,8 @@ export async function publishDepDirOverlayBases(
  * committed inputs, never pulled from the session's `node_modules`
  * (docs/276-shared-package-cache-integrity plan.md section 5; reqs 1, 3, 6).
  *
- * The trigger is docs/183's, unchanged — a successful declared install on the default branch —
- * and nothing here can fail that install (req 9): every path that cannot produce a base reports
- * an outcome and leaves the session with its own private tree.
+ * The trigger is a successful declared install, or one skipped on its marker, while the workspace HEAD
+ * is the default-branch commit. Nothing here can fail that install (req 9).
  */
 async function publishVerifiedPnpmBase(
   args: OverlayPublishArgs,
@@ -265,7 +264,6 @@ async function publishVerifiedPnpmBase(
     return valid.map((d) => ({ depDir: d, outcome: "skipped-ineligible" as const, detail }));
   }
 
-  // No builder wired (no Docker): a pnpm repo installs privately, exactly as it did before.
   const build = deps.buildPnpmBase;
   if (!build) return [];
   if (!args.installOk) return [{ depDir, outcome: "skipped-ineligible" }];

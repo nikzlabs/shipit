@@ -124,14 +124,9 @@ export interface UnarchivePrStatusPoller {
 }
 
 /**
- * Restoring replaces the checkout with a fresh clone on a new branch, which is fine
- * when everything is on the remote and destroys the session's work when it is not —
- * and "not" is exactly the state archiving keeps a checkout for.
- *
- * So: push what can be pushed, and answer whether the clone may be replaced. A `false`
- * sends the caller down the in-place path instead, which keeps the existing checkout
- * and every commit in it. Refusing the restore outright is not an option — it would
- * leave a session that can be neither opened nor cleaned up.
+ * Commits and pushes what it can, then answers whether a fresh clone may replace the checkout.
+ * `false` means restore in place, which keeps the checkout and its commits. Refusing the restore is
+ * not an option: the session could then be neither opened nor cleaned up.
  */
 async function checkoutIsReplaceable(
   session: SessionInfo,
@@ -166,15 +161,9 @@ async function checkoutIsReplaceable(
 }
 
 /**
- * Restore onto the checkout that is already there, and touch no git state the session
- * could still be using.
- *
- * The reason this path exists is that the repository holds state nothing else does, so
- * "helpfully" starting a new branch here is the one move guaranteed to damage it:
- * `git checkout -b` clears `MERGE_HEAD` and the rest of the branch state, which turns
- * an unfinished merge into an unabortable tree of conflicted files, and a branch
- * created mid-rebase abandons the rebase. The session opens exactly as it was left;
- * finishing or discarding that work is the user's call, not ours.
+ * Restores onto the checkout that is already there. Never create a branch here: `git checkout -b`
+ * clears MERGE_HEAD, so an unfinished merge can no longer be aborted, and a branch created mid-rebase
+ * abandons the rebase. To finish or discard that work is the user's decision.
  */
 async function restoreInPlace(
   workspaceDir: string,
@@ -623,16 +612,13 @@ async function checkoutState(
 }
 
 /**
- * Archiving and restoring are user actions waiting on an HTTP response, so the git work
- * they do is bounded. Work still running when this expires is not cancelled — git has
- * no cancellation to offer here — but it is bounded in its own right: the checkout is
- * kept either way, so nothing is deleted underneath it, and git's own `index.lock`
- * serializes the only step that writes (a straggler auto-commit fails rather than
- * interleaving with a later one).
+ * Bounds how long an archive or restore request waits for git. Work that is still running is not
+ * cancelled, so the checkout is kept. That work can overlap later git work: `index.lock` covers single
+ * index writes, not a whole auto-commit.
  */
 const DURABILITY_TIMEOUT_MS = 20_000;
 
-// Bounds the wait without cancelling the git work, which has no cancellation to offer.
+// Bounds the wait without cancelling the work.
 // The loser is left with a handler so a later rejection is not unhandled.
 function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -655,22 +641,13 @@ const RETAINED_SUFFIX =
   + "the files rather than deleting work that is on no remote.";
 
 /**
- * Archiving deletes a repo-backed checkout because the bare cache plus the unarchive
- * flow re-create it — but that only recovers what reached the REMOTE. Commits that were
- * never pushed exist nowhere else, which is why the disk janitor's eviction pass refuses
- * to evict on them (`blocked-by-push`). Run the same check here, from the same helper.
+ * Returns `undefined` when the checkout may be deleted, or the reason it was kept. A new clone recovers
+ * only what reached the remote, so this asks the same check as the disk janitor's eviction pass.
  *
- * Returns `undefined` when the checkout may be deleted, or the reason it was kept. The
- * retained checkout stays at disk tier `light`, so the janitor's eviction pass revisits
- * it and reclaims the space on its own once the branch can be pushed.
+ * A tree git refuses to commit counts as not durable too: an unresolved merge holds MERGE_HEAD, which
+ * can be local commits that a push of the current branch would not save.
  *
- * "Cannot be made durable" is read exactly as the eviction pass reads it, with no
- * exception for a tree git refuses to commit. It is tempting to treat uncommittable
- * changes as the user's to lose — but that state is rarely only working-tree changes:
- * an unresolved merge holds `MERGE_HEAD`, whose side of the merge is routinely local
- * commits that pushing the current branch would not save. The safe reading is the
- * simple one, and it is resolvable now: restoring the session hands the checkout back
- * untouched, so the user can finish or discard the work and archive again.
+ * A retained checkout stays at disk tier `light`, so the eviction pass can reclaim it later, once it is durable.
  */
 async function retainOrReclaimCheckout(
   session: SessionInfo,

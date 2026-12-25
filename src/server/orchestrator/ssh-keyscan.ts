@@ -38,11 +38,8 @@ export interface SshHostKeyScanTarget {
 export type SshHostKeyScanner = (target: SshHostKeyScanTarget) => Promise<SshHostKeyScanResult>;
 
 /**
- * `ssh-keyscan -t` names a key *family*, not a blob type, so `ssh-ed25519` has
- * to become `ed25519`. OpenSSH 9.x happens to accept both, older ones do not.
- * An unmappable type never reaches here in practice — the bind's host-key
- * signature has already verified, and that only succeeds for these three — but
- * it is refused rather than passed through, since this value came off the wire.
+ * `-t` names a key family, so `ssh-ed25519` becomes `ed25519`: older OpenSSH rejects the blob
+ * type. The value came off the wire, so an unmappable one is refused.
  */
 function keyscanType(blobType: string): string | undefined {
   if (blobType === "ssh-ed25519") return "ed25519";
@@ -51,11 +48,7 @@ function keyscanType(blobType: string): string | undefined {
   return undefined;
 }
 
-/**
- * Each answer line is `<host> <keytype> <base64 blob>`; comments start with `#`
- * and normally go to stderr anyway. Only the blob is returned — the caller
- * compares it byte for byte against the key the session presented.
- */
+/** Returns the blobs; an answer line is `<host> <keytype> <base64 blob>`, a comment starts with `#`. */
 export function parseKeyscanOutput(stdout: string): string[] {
   const keys: string[] = [];
   for (const line of stdout.split("\n")) {

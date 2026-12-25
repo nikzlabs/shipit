@@ -389,7 +389,7 @@ export class MergeWatchManager {
         deliveryId,
         ...(promptShown ? { promptShown: true } : {}),
       });
-      // Delivered marks the dispatch, not the turn; say which one this was.
+      // A dispatch does not mark the watch delivered, so log a wake that has not started a turn.
       if (handle.admitted !== "started") {
         console.log(
           `[merge-watch] the wake for ${sessionId} was ${handle.admitted}; no turn has started on it yet`,

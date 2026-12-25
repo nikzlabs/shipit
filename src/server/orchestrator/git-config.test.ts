@@ -726,7 +726,7 @@ describe("git-config: GitHub SSH→HTTPS rewrite (docs/200)", () => {
   });
 });
 
-describe("git-config: reading the identity (docs/299-agent-settings-access req 1)", () => {
+describe("git-config: reading the identity (docs/299-agent-settings-access/plan.md)", () => {
   let tmpDir: string;
   let origGitConfigGlobal: string | undefined;
   let origGitConfigSystem: string | undefined;
@@ -758,10 +758,7 @@ describe("git-config: reading the identity (docs/299-agent-settings-access req 1
   });
 
   it("keeps a half-set identity's set half, rather than collapsing it to nothing", () => {
-    // Two different half-set states must not read alike: the agent would report
-    // an unset name that is set, and `settings-baseline` would hash both to the
-    // same revision — so a name changing under an unset email would read as no
-    // change and let an older proposal overwrite it.
+    // `settings-baseline` hashes this, so two half-set states must differ.
     execSync(`git config --global user.name Ada`);
     expect(readGitIdentity()).toEqual({ ok: true, identity: { name: "Ada", email: "" } });
     execSync(`git config --global user.name Grace`);
@@ -771,10 +768,7 @@ describe("git-config: reading the identity (docs/299-agent-settings-access req 1
   });
 
   it("says it could not tell when the config is unreadable, never `no identity`", () => {
-    // git exits 1 for an unset key AND for a config it cannot open, so the exit
-    // status alone collapses the two. The agent states what it reads to the user
-    // as fact, so "no git identity" for a config ShipIt could not open is a
-    // made-up default reported as the truth.
+    // git exits 1 for an unset key and for an unreadable config alike.
     setGitIdentity("Ada", "ada@example.com");
     fs.chmodSync(process.env.GIT_CONFIG_GLOBAL!, 0o000);
     try {

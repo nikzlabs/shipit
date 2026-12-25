@@ -610,13 +610,6 @@ describe("POST /api/voice/transcribe", () => {
 });
 
 describe("Voice-note webhook config (docs/163)", () => {
-  /*
-    The write and the read are one address (docs/308-data-driven-settings
-    inventory.md P2): the dialog POSTs both halves to this path and reads the url
-    back from a GET of the same path, under the same field name. Nothing answers
-    the token — that is what `configuredOnly` means, and a route that returned it
-    would be the one place the browser could read it back.
-  */
   it("stores the webhook on POST and echoes the stored url, never the token", async () => {
     const { app, credentialStore } = await buildApp();
     const res = await app.inject({
@@ -661,12 +654,6 @@ describe("Voice-note webhook config (docs/163)", () => {
     await app.close();
   });
 
-  /*
-    The webhook is a declared row now, read back on the `settings_changed`
-    refresh — so a write that stayed silent would reach no browser but the one
-    that made it. The tab used to re-read the status on mount, which covered
-    less: it needed somebody to leave the Voice tab and come back.
-  */
   it("tells every viewer the webhook moved, on both the write and the removal", async () => {
     const credentialStore = makeCredentialStore();
     const { app, broadcasts } = await buildApp({ credentialStore });

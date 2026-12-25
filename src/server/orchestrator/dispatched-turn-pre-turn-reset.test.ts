@@ -116,9 +116,7 @@ describe("dispatched turn — pre-turn merged-branch reset (planning#333)", () =
     runner.setSystemTurnDeps(deps);
     const outcome = await runner.dispatch(testDispatch({ text: "keep going" })).settled;
 
-    // The executor never ran, so its own repark cannot fire. Reparking only the notice
-    // here — which is all this path used to do — spends the branch reset and the role
-    // brief on a turn that never composed a process, let alone a prompt.
+    // The executor never ran, so its own repark cannot fire.
     expect(outcome.status).toBe("errored");
     expect(reparked.sort()).toEqual(["notice", "reset", "role"]);
   });
@@ -146,8 +144,6 @@ describe("dispatched turn — pre-turn merged-branch reset (planning#333)", () =
     runner.setSystemTurnDeps(deps);
     const outcome = await runner.dispatch(testDispatch({ text: "now add the rate limiter" })).settled;
 
-    // The latch this path used to close before `executeAgentTurn` left both takes lost
-    // here: the setup succeeded, so the caller's finally read the prompt as delivered.
     expect(outcome.errored).toBe(true);
     expect(reparked.sort()).toEqual(["[System] Your branch was reset to origin/main.", "reset"]);
   });

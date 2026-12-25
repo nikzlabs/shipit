@@ -28,12 +28,8 @@ import {
 } from "./test-helpers.js";
 
 /**
- * Boot is one of the two moments a background-work pin is written — the other is
- * a credential or account change (planning#578). It matters on its own because
- * an install can reach a running orchestrator with credentials and no pin
- * without anyone touching Settings: they came from the environment, or they
- * predate the setting. Before this, the first *read* of the settings payload
- * covered that case, which is what made a read write.
+ * Boot must seed the pin itself: credentials can come from the environment or
+ * predate the setting (planning#578).
  */
 
 let app: FastifyInstance | undefined;
@@ -98,13 +94,7 @@ describe("the background-work pin is seeded at boot", () => {
     expect(store.getNonTurnModel()).toBeUndefined();
   });
 
-  /*
-    The other seeding moment, over a real route. Boot leaves this install
-    unseeded because it has nothing eligible, so the pin here can only come from
-    the credential write — which is what docs/252-custom-models req 9 asks for:
-    the first service configured fills the setting in, without waiting for a
-    restart or for anyone to read the settings.
-  */
+  // docs/252-custom-models req 9: the first service configured fills the setting in.
   it("pins on the credential write that first makes something eligible", async () => {
     const store = await bootWith(() => {});
     expect(store.getNonTurnModel()).toBeUndefined();

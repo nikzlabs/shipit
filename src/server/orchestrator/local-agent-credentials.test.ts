@@ -131,7 +131,7 @@ describe("linkAgentHomeToCredentials", () => {
     expect(fs.existsSync(path.join(home, ".claude"))).toBe(false);
   });
 
-  it("covers Codex's own subtree, which failed identically", () => {
+  it("links Codex's own subtree", () => {
     const root = seedAccount("codex", ACCOUNT_A, { ".codex/auth.json": '{"token":"c"}' });
 
     expect(

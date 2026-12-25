@@ -2,17 +2,7 @@ import { stripAnsi } from "../../shared/strip-ansi.js";
 import type { LoginIntegrationId } from "../../shared/catalogue/types.js";
 import type { AgentAuthPhase } from "../../shared/types/ws-server-messages.js";
 
-/**
- * The record of one sign-in, as the panel in Settings shows it.
- *
- * **Harness-neutral, and it lives beside `agent-auth-base.ts` for that reason.**
- * It was `agents/claude/auth-diagnostics.ts`, with `loginId` pinned to the
- * `"anthropic-oauth"` literal and a `claude_*` source union — so every other
- * harness's sign-in could report nothing, and a failing Antigravity login left
- * the user with one summary sentence and no way to see what the CLI said. The
- * SSE layer was already generic (`app-lifecycle.ts` forwards `progress` and
- * `log` from every manager in `authManagers`); only these types were not.
- */
+/** The record of one sign-in, shown in Settings; not tied to one harness. */
 
 export type AgentAuthLogLevel = "debug" | "info" | "warn" | "error";
 
@@ -39,15 +29,9 @@ export interface AgentAuthLogPayload {
 }
 
 /**
- * Turns a CLI's stream chunks into whole LINES, one tail per source.
- *
- * **Every redaction protecting this panel is a whole-string rule**, so relaying
- * a chunk at a time defeats all of them: a sign-in URL split at `&sta` / `te=…`
- * leaves the second half looking like ordinary text, and a device code split
- * anywhere stops matching the pattern that removes it. stdout and stderr break
- * at independent points, so each carries its own tail, and {@link
- * CliLineRelay.flush} drains them where a CLI's last line — a prompt, or the
- * sentence explaining a failure — has no newline at all.
+ * Turns a CLI's stream chunks into whole lines, because the redaction rules match whole
+ * strings: a secret split at a chunk boundary would pass them. Each source has its own
+ * tail, since stdout and stderr break at independent points.
  */
 export interface CliLineRelay {
   push(source: AgentAuthLogSource, chunk: string): void;
@@ -57,16 +41,10 @@ export interface CliLineRelay {
 
 export interface CliLineRelayOptions {
   /**
-   * The terminal width the CLI was spawned at, for a CLI spawned on a pty.
-   *
-   * A CLI reads this width and breaks its own output at it, newline included,
-   * so a link arrives as `…authorize?sta` + `te=private-state-value…` and no
-   * whole-string rule recognises half a secret. Keep this and the spawn's
-   * `cols` in one constant per manager; omit it for a CLI on a pipe, which has
-   * no terminal to wrap at.
-   *
-   * **A full-width line is only PROBABLY continued by the next one**, and what
-   * the guess misses and costs is in docs/301-antigravity-harness/plan.md.
+   * The terminal width of a CLI spawned on a pty, equal to the spawn's `cols`. The CLI
+   * breaks its output there, newline included, so a line can hold half a secret. Omit it
+   * for a CLI on a pipe. A full-width line is only probably continued by the next one;
+   * docs/301-antigravity-harness/plan.md has what the guess costs.
    */
   wrapWidth?: number;
 }
@@ -75,11 +53,8 @@ export interface CliLineRelayOptions {
 const MAX_BUFFERED_LINE = 64 * 1024;
 
 /**
- * The same, for lines joined as one wrapped block. Far lower, because a join
- * aggregates unrelated rows where the line cap only ever held one line, and the
- * sanitizer is quadratic in places: 64 KiB in one call cost 5.6 s of the thread
- * that serves the UI. 8 KiB is still an order of magnitude above the longest
- * wrapped block a sign-in prints.
+ * The same, for lines joined as one wrapped block: far above the longest block a sign-in
+ * prints, and low because a join aggregates unrelated rows.
  */
 const MAX_JOINED_LINE = 8 * 1024;
 
@@ -94,14 +69,9 @@ interface SourceState {
 }
 
 /**
- * **A cap withholds; it never publishes a fragment.**
- *
- * The first shape of this published what it had accumulated and carried the
- * tail forward, which review reproduced as a leak from the other side: the
- * fragment published at the break can itself be the first half of a secret, and
- * nothing retracts it afterwards. Any bound has that property, so the bound
- * drops instead — and it keeps dropping until a line arrives that does not fill
- * the width, because the lines between are the rest of the same block.
+ * A cap withholds the block: a published fragment can be half a secret, and nothing
+ * retracts it. Dropping goes on through the next non-empty line that does not fill the
+ * width (or a flush), because the lines before it are the same block.
  */
 function withheldNotice(characters: number): string {
   return `[${characters} characters of unbroken CLI output withheld: no line break to redact them against]`;
@@ -111,9 +81,6 @@ export function createCliLineRelay(
   onLine: (source: AgentAuthLogSource, line: string) => void,
   opts: CliLineRelayOptions = {},
 ): CliLineRelay {
-  // Per source: stdout and stderr break at independent points, so one shared
-  // buffer would splice a half-line from one stream onto a half-line from the
-  // other, and a block withheld on one would swallow the other's output.
   const sources = new Map<AgentAuthLogSource, SourceState>();
   const stateOf = (source: AgentAuthLogSource): SourceState => {
     const existing = sources.get(source);
@@ -136,11 +103,9 @@ export function createCliLineRelay(
   };
 
   /**
-   * **ANSI comes off the assembled line, never the chunk.** An escape sequence
-   * split across chunks (`\x1b[9` + `0mCODE…`) is unrecognisable to each half,
-   * so a per-chunk strip leaves `\x1b[90m` glued to the text — and `m` is a word
-   * character, so the `\b` a redaction pattern needs is gone. Stripping is also
-   * what makes the width comparison count what the terminal counted.
+   * Strip the assembled line, not the chunk: an escape split across chunks is unrecognisable
+   * in each half, and its leftover `m` removes the `\b` a redaction pattern needs. The width
+   * check also needs the stripped length.
    */
   const accept = (source: AgentAuthLogSource, line: string): void => {
     const state = stateOf(source);
@@ -213,44 +178,25 @@ export function createCliLineRelay(
 
 const URL_PATTERN = /https?:\/\/[^\s"'<>]+/gi;
 /**
- * **The lengths are what keep this linear.** Unbounded, the local part rescans
- * every suffix of a long run that never reaches an `@` — 65 KiB of `a.a.a…`
- * cost 5.2 s in one call, on the thread that serves the UI. The bounds are RFC
- * 5321's (64 for the local part, 255 for the domain), so no address that could
- * be delivered is missed, and a local part longer than that is a long secret,
- * which {@link LONG_SECRET_PATTERN} removes.
+ * The lengths keep this linear: unbounded, a long run with no `@` rescans every suffix.
+ * They are RFC 5321's, 64 for the local part and 255 for the domain, here up to its last dot.
  */
 const EMAIL_PATTERN = /\b[A-Z0-9._%+-]{1,64}@[A-Z0-9.-]{1,255}\.[A-Z]{2,}\b/gi;
 const SECRET_KEYS =
   "access[_-]?token|refresh[_-]?token|auth[_-]?token|id[_-]?token|api[_-]?key|client[_-]?secret|code_verifier|code_challenge|state|session|ticket|jwt|bearer";
 /**
- * The key may be quoted and the separator may be a colon, because a CLI that
- * prints a credential usually prints the JSON it came in. The value's OPENING
- * quote counts as part of the separator, so a value whose closing quote has not
- * been printed yet — what a flush publishes mid-write — is still an assignment;
- * {@link QUOTED_TOKEN_ASSIGNMENT_PATTERN} needs both quotes and runs first. The quote after the
- * key is optional and the value's is not part of the value, so this covers
- * `access_token=…`, `access_token: …` and `"access_token": …`; a value in
- * quotes is {@link QUOTED_TOKEN_ASSIGNMENT_PATTERN}, whose match ends at the
- * closing quote instead of at whitespace.
- *
- * The separator is re-emitted rather than normalized to `=`: a line the user is
- * reading to work out what the CLI said should still look like what it said.
+ * The key may be quoted and the separator may be a colon, as in JSON. The value's opening
+ * quote counts as separator, so a value whose closing quote has not arrived is redacted up to
+ * its first whitespace, quote, comma or semicolon. {@link QUOTED_TOKEN_ASSIGNMENT_PATTERN}
+ * takes complete quoted values and runs first.
  */
 const TOKEN_ASSIGNMENT_PATTERN = new RegExp(
   `\\b(${SECRET_KEYS})\\b(["']?\\s*[:=]\\s*["']?)([^\\s"',;]+)`,
   "gi",
 );
 /**
- * `{"access_token":"short.secret/value"}` passed through every rule unchanged:
- * the assignment rule's value cannot start with a quote, and a value under 32
- * characters is below the long-secret threshold.
- *
- * **A quoted value ends at ITS OWN quote, and nothing else.** Excluding both
- * quote characters let `"short'private/secret"` through whole and cut
- * `"short\"private/secret"` in half, publishing the tail; the escape form is
- * why `\\.` is an alternative rather than a character class. The key's quote is
- * optional because `access_token="…"` is the same assignment.
+ * A quoted value ends only at its own unescaped quote: it can hold the other quote
+ * character, or an escaped one. The key's quote is optional.
  */
 const QUOTED_TOKEN_ASSIGNMENT_PATTERN = new RegExp(
   `(["']?)\\b(${SECRET_KEYS})\\b\\1(\\s*[:=]\\s*)(["'])(?:\\\\.|(?!\\4)[^\\\\])*\\4`,
@@ -337,21 +283,11 @@ const MIN_PARTIAL_CODE = 8;
 const CODE_MARKER = "[code-redacted]";
 
 /**
- * Take the authorization codes ShipIt submitted out of text the CLI produced.
- *
- * A pty echoes what is written to it and a CLI can quote a rejected code back,
- * so the panel and the failure message both see it; the long-secret rule would
- * probably catch it, and "probably" is not good enough for a credential.
- *
- * Three properties, each a reproduced leak rather than a precaution: **longest
- * code first**, because replacing `4/short` before `4/short.private/long`
- * leaves the longer one's tail with nothing to match it; **whitespace tolerated
- * between characters**, because a wrap can fall inside the code and the refusal
- * text is read unwrapped; and **a trailing prefix goes too**, because a flush
- * publishes what the CLI had printed so far, which can be half an echoed code.
- *
- * The marker carries no whitespace: a URL match ends at the first space, so a
- * spaced marker inside a link truncates the redaction that follows it.
+ * Take the authorization codes ShipIt submitted out of text the CLI produced: a pty echoes
+ * them, and a CLI can quote a rejected one back. Longest code first, or a shorter one that
+ * starts it leaves its tail behind. A code up to {@link MAX_CODE_PATTERN} also matches
+ * across a wrap. A trailing prefix of at least {@link MIN_PARTIAL_CODE} non-whitespace characters
+ * goes too, because a flush can publish half an echo.
  */
 export function withoutSubmittedCodes(text: string, codes: readonly string[]): string {
   let out = text;
@@ -366,20 +302,14 @@ export function withoutSubmittedCodes(text: string, codes: readonly string[]): s
 }
 
 /**
- * **A submitted code is caller input, and a pattern built from it is unbounded
- * unless something bounds it.** An 8 KiB "code" built a regex that Node refuses
- * with a stack-overflow `SyntaxError` — thrown out of the redaction, carrying
- * the generated pattern, and therefore the code, into the HTTP error. Past this
- * length the exact string is taken out instead: nothing that long is a code, so
- * the wrap tolerance is worth less than not throwing.
+ * A submitted code is caller input: Node refuses a pattern built from a very long one, with
+ * an error that carries the code. A longer code is taken out as an exact string instead.
  */
 const MAX_CODE_PATTERN = 512;
 
 /**
- * **The `\s*` joins go between NON-whitespace characters only.** Built from the
- * code as submitted, a code holding 16 spaces took 10 s on one line: each `\s*`
- * could match the same spaces many ways. Dropping the code's own whitespace
- * matches the same text and pins every `\s*` with the literal after it.
+ * `\s*` goes only between the code's non-whitespace characters. Beside the code's own
+ * whitespace it can match the same spaces many ways: 16 spaces took 10 s on one line.
  */
 function wrappedCodePattern(code: string): RegExp {
   const chars = compactCharacters(code);
@@ -414,13 +344,8 @@ function withoutTrailingPrefix(text: string, code: string): string {
 }
 
 /**
- * What to log when a credential file will not parse.
- *
- * **A parse error quotes the bytes it tripped over, and in a credential file
- * those bytes are the credential** — Node answers a half-written token file
- * with `Unexpected token 'y', ..."ss_token":ya29.secre"... is not valid JSON`
- * (measured on 24.15.0). Every harness logs this failure the same way, so every
- * harness had the same line.
+ * What to log when a credential file will not parse. A parse error can quote the bytes it
+ * tripped over, and in a credential file those bytes can be the credential.
  */
 export function credentialParseFailure(err: unknown): string {
   const message = err instanceof Error ? err.message : String(err);

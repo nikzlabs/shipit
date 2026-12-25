@@ -112,11 +112,6 @@ describe("buildTierAEgressInputs", () => {
     expect(inputs.cidrs).toContain("140.82.112.0/20");
   });
 
-  /**
-   * docs/305 — an IP-literal SSH destination has to be in the firewall's INPUT,
-   * not applied afterwards: `init-firewall.sh` rebuilds the ipsets on every
-   * reinstall, so a one-off `ipset add` would vanish on container recreation.
-   */
   it("carries per-session SSH CIDRs into the input alongside GitHub's", async () => {
     const inputs = await buildTierAEgressInputs({
       fetchImpl: (async () => jsonResponse({ api: ["140.82.112.0/20"] })) as unknown as typeof fetch,

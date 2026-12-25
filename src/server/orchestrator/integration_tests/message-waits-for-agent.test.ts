@@ -368,7 +368,7 @@ describe("Integration: a message waits only for an agent that can read it", () =
     client.close();
   });
 
-  it("queues an answer while ShipIt holds the session, where it refused it before", async () => {
+  it("queues an answer while ShipIt holds the session", async () => {
     const client = await TestClient.connect(port);
     await client.receive();
     const { runner, resident } = await finishedFirstTurn(client);

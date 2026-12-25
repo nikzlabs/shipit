@@ -215,9 +215,10 @@ async function runHeldPluginCommand(
       mountErrors.push(message(err));
     }
   };
-  // Every import mounts the project's tree; a self import mounts the same tree twice.
-  // Read-only under a tracked import, so a third-party plugin gets no writable handle on the
-  // tree the agent's own processes load code from (#2302 review); self IS the project.
+  // Where the session's overlay dep dirs are nested; a self import mounts the project's tree twice.
+  // Under a tracked import `/project` itself is writable, but these mounts are read-only: a third-party
+  // plugin must not write the dependencies the agent's own processes load. A self import IS the project,
+  // so its mounts are writable.
   const workspaceTreeTargets: { target: string; readOnly: boolean }[] = [
     { target: CONTAINER_PROJECT_DIR, readOnly: pinned !== null },
   ];

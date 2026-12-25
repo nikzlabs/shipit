@@ -1,14 +1,9 @@
 import { DirectCallError, type DirectCallUsage } from "./types.js";
 
 /**
- * NOT a budget, and deliberately not derived from anything a caller asked for.
- * The parameter is required on these APIs so a number must be sent; this one is
- * a stop for an unattended runaway and nothing else. Some vendors bill
- * reasoning against this same cap even when the request never asked for
- * thinking, so a cap sized to the answer failed the whole call instead of
- * shortening it — what bounds an answer is each caller's own check on the text
- * that comes back. Why it is not re-derived:
- * docs/299-direct-provider-calls plan.md, "The output budget".
+ * A stop for a runaway call, not a budget. The Anthropic API requires a number, so the adapters send
+ * this one. Some vendors bill reasoning against it, so never size it to the expected answer. See
+ * docs/299-direct-provider-calls plan.md, "The output budget, and why it is not re-derived".
  */
 export const MAX_OUTPUT_TOKENS = 32_000;
 

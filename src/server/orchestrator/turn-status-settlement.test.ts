@@ -221,11 +221,6 @@ describe("settleTurnFacts and the status-card ask (docs/303 req 11–15, 38)", (
     h.runner.dispose({ force: true });
   });
 
-  /*
-    req 38 — the gate that swallowed a steered turn (req 34) was there because the nudge
-    was a system turn that would retire the resident process holding the unread message.
-    The ask is a line in a prompt, so it preempts nothing and the miss is not dropped.
-  */
   it("asks a turn a message reached after it started, and starts nothing (req 34, 38)", async () => {
     const h = harness({ card: { ...seeded }, streaming: true });
 
@@ -240,10 +235,6 @@ describe("settleTurnFacts and the status-card ask (docs/303 req 11–15, 38)", (
     h.runner.dispose({ force: true });
   });
 
-  /*
-    The other gate that dropped a miss silently: a system turn is refused outright while
-    the resident CLI has background work, and the refusal logged nothing.
-  */
   it("asks a turn whose resident agent has background work in flight (req 38)", async () => {
     const h = harness({ card: { ...seeded }, streaming: true });
 
@@ -257,11 +248,7 @@ describe("settleTurnFacts and the status-card ask (docs/303 req 11–15, 38)", (
     h.runner.dispose({ force: true });
   });
 
-  /*
-    A stop is not a crash: the turn did the session's work. Staged the way a stop really
-    ends — the process exits with no `agent_result` — because a test that emits one is
-    passing on the ordinary path and would not fail if the stop were read as a crash.
-  */
+  // No `agent_result` is emitted: with one, the turn would take the ordinary path and not test the stop.
   it("asks a turn the user stopped, which produces no result of its own (req 38)", async () => {
     const h = harness({ card: { ...seeded } });
 

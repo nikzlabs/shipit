@@ -319,13 +319,8 @@ export class CredentialStore {
   }
 
   /**
-   * Write through a temporary file and rename over the target.
-   *
-   * The rename is what makes a failed save provable (docs/299 → "Saved" has to
-   * mean saved): the old file is untouched until one atomic step replaces it, so
-   * nothing that throws — a short write, a refused `chmod`, a full disk — can
-   * leave the new contents on disk while `save()` reports that nothing changed.
-   * Writing in place could, and did: `chmod` runs AFTER the bytes are written.
+   * Rename over the target, so a failed write never leaves new contents on disk while `save()` reports
+   * `failed` (docs/299-agent-settings-access). An in-place write could: `chmod` runs after the bytes are written.
    */
   private writeToDisk(): void {
     const dir = path.dirname(this.filePath);
@@ -350,15 +345,8 @@ export class CredentialStore {
   }
 
   /**
-   * Persist the mutation the caller has already made in memory, or undo it.
-   *
-   * A value reported saved that vanishes at the next restart is a lie nothing
-   * downstream can detect, so a failed write rolls the store back to what is
-   * actually on disk and says `failed` (docs/299-agent-settings-access →
-   * "Saved" has to mean saved). Rolling back to the last persisted serialization
-   * rather than to a per-call snapshot is what keeps every one of the callers
-   * unchanged: each mutates and calls this immediately, so the two states differ
-   * by exactly the write that failed.
+   * Persist the mutation the caller made in memory, or roll back to the last serialization on disk and
+   * report `failed`. Call it right after the mutation: a rollback also drops any other unsaved change.
    */
   private save(): ApplyOutcome {
     let outcome: ApplyOutcome;
@@ -377,17 +365,9 @@ export class CredentialStore {
   }
 
   /**
-   * Run a group of mutations as one reported write. Every setter inside saves
-   * exactly as it does today; this collects whether each of those saves reached
-   * disk, so a caller may say `applied` only when they all did — and hears
-   * `partial` when an earlier write landed and a later one was rolled back.
-   *
-   * **Synchronous mutations only, and an async one is refused rather than
-   * mis-reported.** The report is closed when `mutate` returns, so an `await`
-   * inside would have the group answer `applied` before its own writes ran —
-   * and would count an unrelated write from elsewhere in the process while it
-   * was suspended. Both are ways to report something that never happened, which
-   * is the one thing this must not do.
+   * Run a group of mutations as one reported write: `partial` when an earlier save landed and a later
+   * one was rolled back. Synchronous only, and an async `mutate` throws: the report closes when it
+   * returns, so a save after an `await` would not be counted.
    */
   transact<T>(mutate: () => T): { value: T; outcome: ApplyOutcome } {
     const outer = this.writeReport;

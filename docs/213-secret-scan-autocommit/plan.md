@@ -184,7 +184,8 @@ round-trips beyond a single `git diff --cached`. It does not stall a turn.
 ## Key files
 
 - `src/server/shared/secret-scan.ts` — the detector and **single source of truth
-  for patterns**: `SECRET_RULES`, `scanDiffForSecrets`, `redactSecret`,
+  for patterns**: `SECRET_RULES`, `scanDiffForSecrets`,
+  `scanCommitMessageForSecrets`, `redactSecret`,
   `redactSecretsInText`, `isAllowlistedPath`, inline-allow markers.
 - `src/server/shared/git.ts` — `GitManager.autoCommit` runs the scan on the
   staged diff and refuses the commit on a finding (also scrubs the commit
@@ -255,7 +256,8 @@ the rest:
 - `src/server/shared/git-secret-scan.test.ts` — real-git temp-repo: commit refused
   + tree preserved on a finding, commits once the secret is removed, untracked
   file caught via `git add -A`, commit-message scrub, `commitPaths` refusal,
-  inline `gitleaks:allow` honored.
+  inline `gitleaks:allow` honored; pushes refused for a secret in an unpublished
+  commit's patch or message.
 - `src/server/orchestrator/services/secret-scan-notice.test.ts` — notice content,
   no raw-token echo, pluralization, empty-guard.
 
@@ -284,7 +286,10 @@ A Codex review (planning#171) surfaced additional vectors, now closed:
   push before a checkout is deleted. Of a merge, only a line that is new to every
   parent counts. A
   commit that is already on the remote is not scanned, and neither is a rebased
-  copy of one with the same patch, so rebasing published work is not refused. A scan that cannot run refuses the push.
+  copy of one with the same patch, so rebasing published work is not refused. The
+  scan also reads the message of each unpublished commit and reports a finding as
+  `(commit message)` with the commit's id; only a message that the remote branch already holds unchanged
+  is accepted. The allow marker works on a message line too. A scan that cannot run refuses the push.
   `post-turn.ts` runs the same scan when HEAD moved or a block stands, so the
   block stays until no unpushed commit holds the secret. Such a block is marked
   `committed`: the notice, the banner and the remediation prompt

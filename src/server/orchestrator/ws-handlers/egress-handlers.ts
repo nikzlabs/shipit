@@ -28,24 +28,11 @@ export async function handleEgressDecision(ctx: EgressCtx, msg: WsEgressDecision
   if (msg.action === "allow-once" || msg.action === "add") {
     allowEgressHost(sessionId, host);
   }
-  // "add" means the host was added to the durable list. A write that did not
-  // land leaves the live grant in place and nothing else, so the card says
-  // `allowed-once` — which is exactly what happened, rather than a promise the
-  // next container start would break.
+  // A failed durable write leaves only the live grant, so the card then says `allowed-once`.
   let added = msg.action === "add";
   if (msg.action === "add") {
-    // The card writes a GLOBAL host, so it goes through the shared layer for the
-    // same three things the route gets — the built-in default is unsuppressed
-    // rather than duplicated, the broadcast runs, and the write is serialized
-    // against the Network tab writing the same list (docs/299 → Apply goes
-    // through a shared layer). The live reload stays here and is the card's own:
-    // a global add reloads nothing, but this one session's services must pick
-    // the host up now, because the user granted it mid-turn.
     const store = ctx.egressAllowlistStore;
     if (store) {
-      // Awaited, so the durable row is in place before the card is resolved:
-      // the phase says the host was added, and it must not be able to say so
-      // ahead of the write.
       const written = await applyEgressHostAdd(
         { sseBroadcast: ctx.sseBroadcast, egressAllowlistStore: store, credentialStore: ctx.credentialStore },
         EGRESS_GLOBAL_SCOPE,
@@ -58,6 +45,7 @@ export async function handleEgressDecision(ctx: EgressCtx, msg: WsEgressDecision
     } else {
       added = false;
     }
+    // Adding a global host reloads no session, but this one must pick the host up mid-turn.
     void ctx.containerManager?.reloadEgress(sessionId).catch((error: unknown) => {
       const message = `Allowlist saved, but running services were stopped because policy refresh failed: ${error instanceof Error ? error.message : String(error)}`;
       ctx.broadcastLog("server", `[compose] Stack error: ${message}`);

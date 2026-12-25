@@ -119,7 +119,7 @@ describe("Integration: Session clones", () => {
     client.close();
   });
 
-  it("archive_session cleans up clone when archiving child session", async () => {
+  it("archiving a forked session with no remote keeps its workspace", async () => {
     const client = await TestClient.connect(port);
     await client.receive();
 

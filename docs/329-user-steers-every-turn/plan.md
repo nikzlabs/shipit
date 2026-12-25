@@ -370,9 +370,9 @@ and a refused steer went to the end of the queue.
   adds the attachments to a bubble of that id that has none.
 - **The user's order.** An entry takes a send order when it is first queued,
   and a steer when it is written; a delivered entry keeps its own. A refused
-  steer goes back in front of every entry sent after it. A held turn is saved
-  without its send order (the counter is per process), so it comes back without
-  one and a refused steer does not pass it.
+  steer goes back in front of the first entry known to be sent after it. A held
+  turn is saved without its send order (the counter is per process), so it comes
+  back without one and does not count as sent later.
 - A cancel of a queued message updates the strip of every viewer, not only
   the one that cancelled.
 

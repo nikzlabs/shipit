@@ -73,25 +73,15 @@ export const EGRESS_LIFELINE_ALLOWLIST: readonly string[] = [
   "auth.x.ai",
   "cli-chat-proxy.grok.com",
   "generativelanguage.googleapis.com",
-  // Antigravity's Google sign-in, its token exchange, and the backend its
-  // account mode calls. A real account turn (2026-09-14, 1.1.27) sent BOTH
-  // `loadCodeAssist` and `streamGenerateContent` to the `daily-` host, and the
-  // bare one appeared nowhere; the bare one is kept because it is in the pinned
-  // binary's compiled hosts and another account or version may reach it.
+  // Antigravity: Google sign-in, token exchange and the account-mode backend. A measured account turn
+  // used the `daily-` host; the bare host stays because it is compiled into the pinned binary, and
+  // another account or version may use it.
   "accounts.google.com",
   "oauth2.googleapis.com",
-  // The eligibility check the CLI runs AFTER the token exchange
-  // (`/oauth2/v2/userinfo`). Missing, every sign-in wrote a good token and then
-  // failed on `Eligibility check failed: … lookup www.googleapis.com …:
-  // server misbehaving` — a refusal outranks the token, correctly, so the
-  // account never connected (observed in the dogfood, 2026-09-16).
+  // Antigravity's eligibility check, which runs after the token exchange; sign-in fails without it.
   "www.googleapis.com",
-  // The same eligibility check then fetches the account's profile PICTURE, and
-  // Google serves it from a numbered shard (`lh3`…`lh6`) chosen per account, so
-  // this is the domain and not one host. Missing, a signed-in account failed
-  // every TURN with `Eligibility check failed: failed to get profile picture:
-  // … lookup lh3.googleusercontent.com … server misbehaving` (observed in the
-  // dogfood, 2026-09-16, after www.googleapis.com was allowed).
+  // The same check fetches the profile picture. Google picks the `lhN` shard per account, so allow the
+  // domain.
   ".googleusercontent.com",
   "daily-cloudcode-pa.googleapis.com",
   "cloudcode-pa.googleapis.com",
@@ -114,7 +104,7 @@ export function sandboxLifelineBase(opts: { git: boolean }): string[] {
 /**
  * Every trailing dot, not one: readers normalize an already-stored value AGAIN,
  * so a pass that is not idempotent advertises an address the store does not hold
- * (docs/299-agent-settings-access req 1).
+ * (docs/299-agent-settings-access plan.md, `normalizeHost`).
  */
 export function normalizeHost(host: string): string {
   let h = host.trim().toLowerCase();
@@ -262,10 +252,9 @@ export interface ResolvedEgressConfig {
   contained: boolean;
   extraHosts: string[];
   /**
-   * docs/305 — addresses that never produce a DNS query, so the Tier B
-   * resolver's `ipset` pinning cannot admit them. They go into the firewall's
-   * CIDR input at every container creation, never as a one-off `ipset add`:
-   * `init-firewall.sh:68` rebuilds the sets whenever the firewall reinstalls.
+   * Addresses that issue no DNS query, so the resolver cannot admit them. Under the contained
+   * policy they go into the firewall's CIDR input and not into a one-off `ipset add`:
+   * `init-firewall.sh` rebuilds its sets when the firewall is reinstalled (docs/305-ssh-hosts).
    */
   extraCidrs?: string[];
   /**
