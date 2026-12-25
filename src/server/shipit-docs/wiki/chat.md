@@ -463,7 +463,9 @@ commit like any other.
 
 **The Present tab** renders a self-contained file — a diagram, a mockup, a
 chart, a rendered document — with no dev server. Write the file, then call
-`present`; `/shipit-docs/present.md` is the full reference. The conditions worth
+`present`; `/shipit-docs/present.md` is the full reference. The user
+can also put a document there without you: **Present** in the header of the
+document viewer, which always opens the tab. For what you present, the conditions worth
 knowing, because users ask: **the Present tab only exists once the session has
 at least one artifact**, and ShipIt takes the user to it exactly once — when the
 session's *very first* artifact arrives and it is not inline. Everything after

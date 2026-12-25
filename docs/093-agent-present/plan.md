@@ -5,6 +5,19 @@ description: Let the agent display visual artifacts (HTML, SVG, charts, markdown
 
 # Agent Present — lightweight content display without full preview
 
+> **Update (the user presents a document):** the file viewer dialog covers the
+> chat and the session list, so a markdown file opened in it has a **Present**
+> button that moves it to the Present tab. `openInPresent`
+> (`client/utils/open-in-present.ts`) calls `POST /api/sessions/:id/present`,
+> then `ContainerSessionRunner.presentFile`, then the worker's `POST
+> /present/submit`. That route shares `presentFile` with the agent's
+> `/agent-ops/present/submit`, which the orchestrator cannot call because
+> `/agent-ops` is loopback-only. The entry is the same kind the agent makes: same
+> path identity, same row, same broadcast. The response carries the entry too, so
+> the client does not wait for the WebSocket; the broadcast has the same
+> `createdAt` and is a replay. A title the agent gave the file is kept. Local
+> mode has no Present tab, so it has no button.
+
 > **Update (agent removal):** the agent can take one artifact out of the tab
 > with the `unpresent` MCP tool (`mcp-tools/unpresent.ts`), passing the path it
 > presented. The worker's `POST /agent-ops/present/remove` derives the id the

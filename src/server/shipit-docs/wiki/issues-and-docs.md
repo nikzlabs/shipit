@@ -399,6 +399,14 @@ document chip on the pull-request card — opens without it. Like the issue
 button it prefills the composer rather than sending, with a prompt asking for
 the plan to be read and implemented.
 
+The dialog covers the chat and the session list. **Present**, in the viewer's
+header, moves the document to the **Present tab** instead, so the user can read
+and comment on it beside the chat. The document belongs to its session: the user
+can switch to another session, and finds it in the tab when they come back. The
+button is on markdown files, wherever they were opened from. Saved draft
+comments come along; while a comment is still open in its editor, the button is
+disabled.
+
 ## Commenting on a selection inside a document
 
 This is how the user marks up a design doc without writing a paragraph of chat

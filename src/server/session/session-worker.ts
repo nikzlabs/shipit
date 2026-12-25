@@ -39,7 +39,7 @@ import { ServiceRequestQueue } from "./service-request-queue.js";
 import { serviceRequestTimeoutMs, serviceTimeoutMessage } from "./service-request-timeouts.js";
 import { SseBroadcaster } from "./sse-broadcaster.js";
 import type { SseClient, WorkerSSEEvent } from "./sse-broadcaster.js";
-import { PresentRegistry, derivePresentId } from "./present-registry.js";
+import { PresentRegistry, derivePresentId, type PresentMeta } from "./present-registry.js";
 import {
   registerPresentFilesRoutes,
   inferPresentMimeType,
@@ -394,6 +394,64 @@ export class SessionWorker {
     );
   }
 
+  private async presentFile(input: {
+    file?: string;
+    mimeType?: string;
+    title?: string;
+    inline?: boolean;
+  }): Promise<Omit<PresentMeta, "resolvedPath"> | { error: string }> {
+    const { file, mimeType, title, inline } = input;
+    if (typeof file !== "string" || file.length === 0) {
+      return { error: "file is required and must be a path string" };
+    }
+    const resolvedPath = path.isAbsolute(file)
+      ? file
+      : path.resolve(this.workspaceDir, file);
+    const overrideMime =
+      typeof mimeType === "string" && mimeType.length > 0 ? mimeType : undefined;
+    const resolvedMime =
+      overrideMime ?? (inferPresentMimeType(resolvedPath) || "text/plain");
+
+    try {
+      await fsp.access(resolvedPath, fs.constants.R_OK);
+    } catch (err) {
+      return { error: `Could not read file "${file}": ${getErrorMessage(err)}` };
+    }
+
+    const resolvedTitle =
+      typeof title === "string" && title.length > 0 ? title : undefined;
+    const sessionId = process.env.SESSION_ID ?? "";
+
+    const presentId = derivePresentId(sessionId, resolvedPath);
+    const createdAt = new Date().toISOString();
+    const meta = this.presentRegistry.put(presentId, {
+      resolvedPath,
+      filePath: file,
+      mimeType: resolvedMime,
+      createdAt,
+      ...(resolvedTitle !== undefined ? { title: resolvedTitle } : {}),
+      ...(inline === true ? { inline: true } : {}),
+    });
+
+    this.broadcastSSE({
+      type: "present_content",
+      data: {
+        sessionId,
+        presentId,
+        mimeType: meta.mimeType,
+        ...(meta.title !== undefined ? { title: meta.title } : {}),
+        filePath: meta.filePath,
+        createdAt: meta.createdAt,
+        ...(meta.inline ? { inline: true } : {}),
+        // The orchestrator saves this path to restore the registry after worker recreation.
+        resolvedPath: meta.resolvedPath,
+      },
+    });
+
+    const { resolvedPath: _resolvedPath, ...entry } = meta;
+    return entry;
+  }
+
   private registerPresentEndpoints(app: FastifyInstance): void {
     app.post<{
       Body: {
@@ -403,58 +461,17 @@ export class SessionWorker {
         inline?: boolean;
       };
     }>("/agent-ops/present/submit", async (request, reply) => {
-      const { file, mimeType, title, inline } = request.body ?? {};
-      if (typeof file !== "string" || file.length === 0) {
-        return reply.code(400).send({ error: "file is required and must be a path string" });
-      }
-      const resolvedPath = path.isAbsolute(file)
-        ? file
-        : path.resolve(this.workspaceDir, file);
-      const overrideMime =
-        typeof mimeType === "string" && mimeType.length > 0 ? mimeType : undefined;
-      const resolvedMime =
-        overrideMime ?? (inferPresentMimeType(resolvedPath) || "text/plain");
+      const result = await this.presentFile(request.body ?? {});
+      if ("error" in result) return reply.code(400).send(result);
+      const viewUrl = `http://127.0.0.1:${this.port}/present-files/${result.presentId}`;
+      return { presentId: result.presentId, status: "presented", viewUrl };
+    });
 
-      try {
-        await fsp.access(resolvedPath, fs.constants.R_OK);
-      } catch (err) {
-        return reply.code(400).send({
-          error: `Could not read file "${file}": ${getErrorMessage(err)}`,
-        });
-      }
-
-      const resolvedTitle =
-        typeof title === "string" && title.length > 0 ? title : undefined;
-      const sessionId = process.env.SESSION_ID ?? "";
-
-      const presentId = derivePresentId(sessionId, resolvedPath);
-      const createdAt = new Date().toISOString();
-      const meta = this.presentRegistry.put(presentId, {
-        resolvedPath,
-        filePath: file,
-        mimeType: resolvedMime,
-        createdAt,
-        ...(resolvedTitle !== undefined ? { title: resolvedTitle } : {}),
-        ...(inline === true ? { inline: true } : {}),
-      });
-
-      this.broadcastSSE({
-        type: "present_content",
-        data: {
-          sessionId,
-          presentId,
-          mimeType: meta.mimeType,
-          ...(meta.title !== undefined ? { title: meta.title } : {}),
-          filePath: meta.filePath,
-          createdAt: meta.createdAt,
-          ...(meta.inline ? { inline: true } : {}),
-          // The orchestrator saves this path to restore the registry after worker recreation.
-          resolvedPath: meta.resolvedPath,
-        },
-      });
-
-      const viewUrl = `http://127.0.0.1:${this.port}/present-files/${presentId}`;
-      return { presentId, status: "presented", viewUrl };
+    // The user's own open. /agent-ops is loopback-only, so the orchestrator needs its own route.
+    app.post<{ Body: { file?: string; title?: string } }>("/present/submit", async (request, reply) => {
+      const { file, title } = request.body ?? {};
+      const result = await this.presentFile({ file, title });
+      return "error" in result ? reply.code(400).send(result) : result;
     });
 
     // The registry can lag the orchestrator's list after a restart, so always broadcast.

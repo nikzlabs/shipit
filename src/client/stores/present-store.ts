@@ -133,6 +133,8 @@ export const usePresentStore = create<PresentState>((set) => ({
         const isReplay = prior.createdAt === p.createdAt;
         const next = [...s.presentations];
         next[idx] = toEntry(p, isReplay ? prior.content : undefined);
+        // The user may have moved on since the first delivery.
+        if (isReplay) return { presentations: next };
         rememberActive(p.presentId);
         return {
           presentations: next,

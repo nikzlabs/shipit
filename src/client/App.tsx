@@ -52,6 +52,7 @@ import { useApi } from "./hooks/useApi.js";
 import { formatErrorForMessage, PREVIEW_SETUP_PROMPT } from "./components/PreviewFrame.js";
 import { MessageInput, type SendPayload } from "./components/MessageInput.js";
 import { sendUserTurn } from "./utils/send-user-turn.js";
+import { openInPresent } from "./utils/open-in-present.js";
 import {
   consumeMergeContinueIntent,
   mergeContinueFrameFields,
@@ -1916,6 +1917,7 @@ export default function App() {
             onClose={() => useFileStore.getState().closePreview()}
             onSendComments={handleFileSendComments}
             onAskAgentReview={handleAskAgentReview}
+            onOpenInPresent={isLocalMode ? undefined : openInPresent}
           />
         )}
         {editFile && (

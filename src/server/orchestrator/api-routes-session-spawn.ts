@@ -160,6 +160,37 @@ export async function registerSessionSpawnRoutes(
     return { worktrees: listWorktrees(sessionManager, request.params.id) };
   });
 
+  app.post<{
+    Params: { id: string };
+    Body: { file?: string };
+  }>("/api/sessions/:id/present", async (request, reply) => {
+    const file = request.body?.file;
+    if (typeof file !== "string" || file.length === 0) {
+      reply.code(400).send({ error: "file is required" });
+      return;
+    }
+    if (!sessionManager.get(request.params.id)) {
+      reply.code(404).send({ error: "Session not found" });
+      return;
+    }
+    const runner = deps.runnerRegistry.get(request.params.id);
+    if (!runner) {
+      reply.code(404).send({ error: "Session is not active" });
+      return;
+    }
+    const presenter = runner as { presentFile?: (file: string) => Promise<unknown> };
+    if (typeof presenter.presentFile !== "function") {
+      reply.code(501).send({ error: "The Present tab is not supported on this runner" });
+      return;
+    }
+    try {
+      return await presenter.presentFile(file);
+    } catch (err) {
+      const message = getErrorMessage(err);
+      reply.code(message.startsWith("Could not read file") ? 404 : 500).send({ error: message });
+    }
+  });
+
   app.get<{
     Params: { id: string; presentId: string };
   }>("/api/sessions/:id/present/:presentId/content", async (request, reply) => {

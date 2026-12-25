@@ -2,6 +2,8 @@ import type { ProviderRouteKind } from "../shared/types/domain-types/provider.js
 import { EventEmitter } from "node:events";
 import type { AgentProcess, AgentId, AgentEvent, AgentRunParams, WorkerAgentStartBody, WorkerAgentStatus } from "../shared/types.js";
 import type { WsServerMessage, WsQueueRow, ClaudeContentBlockToolUse, SkillInfo, PermissionMode, PermissionDecision } from "../shared/types.js";
+import path from "node:path";
+import { CONTAINER_WORKSPACE_DIR } from "../shared/fs-constants.js";
 import type { PresentStateEntry } from "../shared/types/ws-server-messages.js";
 import type { AgentGoalCommand, AgentGoalCommandResult, WorkerAgentGoalBody, WorkerResidentSpawn } from "../shared/types/agent-types.js";
 import type { PresentStore } from "./present-store.js";
@@ -1326,6 +1328,25 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
         ...(record.title !== undefined ? { title: record.title } : {}),
       });
       return await read();
+    }
+  }
+
+  /** Present a file at the user's request. Without a title the worker would clear the one the agent gave. */
+  async presentFile(file: string): Promise<PresentStateEntry> {
+    await this._workerReady;
+    const resolvedPath = path.posix.resolve(CONTAINER_WORKSPACE_DIR, file);
+    const title = this._presentStore?.list(this.sessionId).find((p) => p.resolvedPath === resolvedPath)?.title;
+    try {
+      return await workerPost(this.workerUrl, "/present/submit", {
+        file,
+        ...(title !== undefined ? { title } : {}),
+      }) as PresentStateEntry;
+    } catch (err) {
+      // A worker from an older image has no such route; Fastify answers 404 "Not Found".
+      if (err instanceof Error && err.message === "Not Found") {
+        throw new Error("this session's container predates this feature; it updates when ShipIt next replaces the container", { cause: err });
+      }
+      throw err;
     }
   }
 
