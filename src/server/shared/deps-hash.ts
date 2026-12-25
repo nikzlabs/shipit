@@ -84,11 +84,8 @@ function pipRequirementInputs(args: string[]): string[] | null {
 }
 
 /**
- * `workspaceDir` opts into the pnpm rule: `pnpm-workspace.yaml` must always be in the hash for a
- * pnpm repo, because it carries the build approvals (`allowBuilds`/`onlyBuiltDependencies`) and the
- * marker now requires the content hash for pnpm (docs/276-shared-package-cache-integrity section 5).
- * The default input list already includes it; a custom `installInputs` replaces the list wholesale,
- * so the approval file could otherwise be absent from the hash entirely.
+ * With `workspaceDir`, a pnpm repo's custom list, which replaces the defaults, always gains
+ * `pnpm-workspace.yaml`: it holds the build approvals (docs/276-shared-package-cache-integrity section 5).
  */
 export function resolveDepsHashInputs(
   installCommands: string[],
@@ -97,9 +94,8 @@ export function resolveDepsHashInputs(
 ): string[] | null {
   if (installInputs !== null) {
     if (
-      // An explicit empty list turns content-keying OFF. Adding the approval file to it would
-      // turn it back on with that file as the ONLY input, so a later lockfile change under a
-      // different commit would hash equal and skip an install it needed (review, 2026-09-21).
+      // An empty list turns content-keying off. Adding the file would turn it back on with that
+      // file as the only input, and skip an install that a lockfile change needs.
       installInputs.length > 0 &&
       workspaceDir !== undefined &&
       !installInputs.includes(PNPM_WORKSPACE_FILE) &&

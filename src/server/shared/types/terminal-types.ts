@@ -1,13 +1,3 @@
-import type { EventEmitter } from "node:events";
-
-export interface TerminalProcess extends EventEmitter {
-  start(cwd: string, cols?: number, rows?: number): void;
-  write(data: string): void;
-  resize(cols: number, rows: number): void;
-  kill(): void;
-  readonly running: boolean;
-}
-
 export interface WsTerminalStart {
   type: "terminal_start";
   cols?: number;

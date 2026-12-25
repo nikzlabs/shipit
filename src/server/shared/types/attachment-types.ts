@@ -11,8 +11,6 @@ export interface FileAttachment {
   /** Workspace-relative path. */
   path: string;
   content: string;
-  startLine?: number;
-  endLine?: number;
 }
 
 // ShipIt "guarded" maps to Claude CLI "auto"; ShipIt "auto" bypasses its classifier.

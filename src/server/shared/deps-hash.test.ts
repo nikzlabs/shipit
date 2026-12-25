@@ -105,12 +105,6 @@ describe("resolveDepsHashInputs — override vs default vs fallback", () => {
   });
 });
 
-/**
- * docs/276-shared-package-cache-integrity section 5: the pnpm install marker now requires the
- * content hash, and `pnpm-workspace.yaml` is where the build approvals live — so it has to be IN
- * that hash. The default list already carries it; a custom `installInputs` replaces the list
- * wholesale, which is how the approval file could be absent from the hash entirely.
- */
 describe("resolveDepsHashInputs — pnpm-workspace.yaml is never droppable (docs/276 section 5)", () => {
   let dir: string;
   beforeEach(() => {
@@ -138,12 +132,6 @@ describe("resolveDepsHashInputs — pnpm-workspace.yaml is never droppable (docs
     expect(resolveDepsHashInputs(["pnpm run setup"], inputs, dir)).toEqual(inputs);
   });
 
-  /**
-   * `install-inputs: []` is the explicit opt-out from content-keying. Adding the approval file to
-   * it would turn keying back ON with that file as the only input — and with the pnpm marker
-   * requiring the content hash, an unchanged approval file would then skip an install that a
-   * lockfile change under a different commit genuinely needed (review, 2026-09-21).
-   */
   it("respects an explicit empty install-inputs, rather than making it approvals-only", () => {
     pnpmRepo();
     fs.writeFileSync(path.join(dir, "pnpm-workspace.yaml"), "onlyBuiltDependencies: []\n");

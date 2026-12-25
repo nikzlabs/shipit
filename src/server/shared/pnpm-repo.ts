@@ -67,16 +67,10 @@ export function hasPnpmLockfile(workspaceDir: string): boolean {
 }
 
 /**
- * pnpm resolves its store as `<storeDir>/v<N>` and records that resolved path in
- * `node_modules/.modules.yaml`. A consumer whose `N` differs from the one the base was built with
- * does not fail — it **recreates the whole `node_modules`** and re-downloads, which over an overlay
- * means whiteouting the entire base and installing privately on top, the opposite of reqs 7 and 10.
- *
- * Measured 2026-09-21 against the pinned builder (pnpm 12.4.1, store `v11`), one scriptless
- * dependency, empty consumer store at the recorded path: pnpm **10.28.2** (store `v10`) printed
- * "Recreating node_modules" and downloaded; pnpm **11.22.0** and **12.5.1** (store `v11`) hit the
- * base with no recreate and no download. pnpm 12 also accepts a pnpm-10 `lockfileVersion: '9.0'`
- * under `--frozen-lockfile`, so such a repo IS otherwise eligible — which is why this gate exists.
+ * pnpm records its resolved store path (`<storeDir>/v<N>`) in `node_modules/.modules.yaml`. A
+ * pnpm whose `N` differs from the base's (`v11`) does not fail: it recreates all of
+ * `node_modules`, which whiteouts the base. pnpm 12 accepts a pnpm-10 lockfile, so nothing else
+ * rejects such a repo (measured, docs/276-shared-package-cache-integrity FINDINGS.md).
  */
 export const MIN_VERIFIED_BASE_PNPM_MAJOR = 11;
 
@@ -87,13 +81,8 @@ export interface DeclaredPnpm {
 }
 
 /**
- * The pnpm corepack will select for a manifest, which is **two** fields, not one. Measured
- * 2026-09-21 on corepack 0.34.6: with no top-level `packageManager`, a
- * `devEngines.packageManager` of `{name: "pnpm", version: "10.28.2"}` selects pnpm 10.28.2 — so
- * reading `packageManager` alone misses a repo the gate exists for. Two more measured shapes need
- * no handling: the two fields disagreeing makes corepack refuse to run any pnpm at all, and a
- * `devEngines` semver RANGE is refused as "expected a semver version", so only an exact version
- * ever selects anything.
+ * Corepack also selects from `devEngines.packageManager` when there is no top-level
+ * `packageManager`. Only an exact version there selects anything; corepack refuses a range.
  */
 export function declaredPnpmFromManifest(manifest: unknown): DeclaredPnpm | null {
   const pkg = asRecord(manifest);

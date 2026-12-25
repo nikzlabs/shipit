@@ -164,20 +164,10 @@ export type UnreadableWorkspace =
   | { kind: "omitted"; detail: string }
   | { kind: "blocked"; detail: string };
 
-/**
- * Every push here names ONE branch, never a refspec — and a refspec reaching
- * `git push` is a force with no flag to find: `+main:main` does everything
- * `--force` does, through the ordinary push method, past every guard that
- * inspects only the force-pushing path. `POST /api/sessions/:id/git/push`
- * forwards a caller-supplied `branch` straight through, so this is reachable
- * from outside and is checked at the primitive rather than at that one route.
- */
 export interface ForcePushOptions {
   /**
-   * Publish a branch that is moving strictly backwards. Only a caller that has
-   * verified the target is the session's OWN branch may set it — a reset onto
-   * the base legitimately drops commits above that base, and that is the one
-   * rewind ShipIt performs on purpose. It does not relax `assertPlainBranchName`.
+   * Lets the branch move strictly backwards. Set it only after verifying that the target is the
+   * session's own branch, for a reset onto the base.
    */
   allowRewind?: boolean;
 }
@@ -196,6 +186,10 @@ export class SecretPushRefusedError extends Error {
   }
 }
 
+/**
+ * A refspec such as `+main:main` forces without a flag, and `POST /api/sessions/:id/git/push`
+ * forwards a caller-supplied branch, so branch pushes check the name here.
+ */
 export function assertPlainBranchName(branch: string): void {
   const bad =
     !branch?.trim()
@@ -1197,23 +1191,9 @@ export class GitManager {
   }
 
   /**
-   * A force-push that only DISCARDS remote commits — the pushed commit is a
-   * proper ancestor of the remote tip, so the ref moves strictly backwards and
-   * nothing replaces what it drops.
-   *
-   * No caller intends this. Every legitimate force-push here republishes a
-   * rewritten branch (rebase, reset-onto-base, release prepare), which leaves
-   * the old remote tip on a diverged history rather than ahead of the new one;
-   * a fast-forward is not a force at all. A pure rewind is what a *stale* local
-   * ref produces, and the lease cannot catch it: `forcePush` reads its expected
-   * SHA from the live remote seconds earlier, so the lease is satisfied by
-   * construction and the push lands silently.
-   *
-   * That is not hypothetical. A session clone's local `main` is frozen at clone
-   * time and no fetch advances it, so any path that resolves a force-push
-   * target to `main` publishes a base branch as it stood hours ago, deleting
-   * every merge since — while GitHub still reports those pull requests merged,
-   * because it records the merge on the PR and not from the branch's contents.
+   * Refuses a push whose commit is a proper ancestor of the remote tip. Only a stale local ref
+   * produces that by accident, and the lease cannot catch it: `forcePush` reads its expected SHA
+   * from the live remote (docs/312-base-branch-push-protection).
    */
   private async refuseRewindingForcePush(
     remote: string,

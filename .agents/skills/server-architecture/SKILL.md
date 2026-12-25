@@ -205,7 +205,7 @@ All types live in `src/server/shared/types/`:
 | `agent-types.ts` | `AgentProcess`, `AgentEvent`, `AgentCapabilities` |
 | `deployment-types.ts` | `GitHubDeploymentStatus` |
 | `github-types.ts` | `WsGitHubPushResult`, `WsPrLifecycleUpdate`, … (GitHub WS server messages) |
-| `terminal-types.ts` | `TerminalProcess`, `WsTerminalStart`, … |
+| `terminal-types.ts` | `WsTerminalStart`, `WsTerminalInput`, … |
 | `usage-types.ts` | `TurnUsage`, `SessionUsage`, `WeeklyUsage` |
 | `attachment-types.ts` | `ImageAttachment`, `FileContextRef` |
 

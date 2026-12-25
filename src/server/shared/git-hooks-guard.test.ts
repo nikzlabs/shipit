@@ -183,14 +183,11 @@ describe("git hooks guard", () => {
     await git.createBranchFrom("moved-base", "HEAD");
     write("other.txt", "other");
     await git.autoCommit("other");
-    const movedBase = await git.getHeadHash();
 
-    await git.renameBranch("feature", "feature");
     plantHooks(tmpDir);
     const rebased = await git.rebase("feature");
 
     expect(rebased.status).toBe("clean");
-    expect(movedBase).toBeTruthy();
     expect(firedHooks()).toEqual([]);
   });
 
