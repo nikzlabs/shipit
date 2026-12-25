@@ -601,7 +601,7 @@ describe("session-fork-merge: forkSession reports unresolved LFS content (planni
       cwd: result.session.workspaceDir, encoding: "utf8",
     });
 
-    expect(warnings.join("\n")).toContain("Could not refresh");
+    expect(warnings.join("\n")).toContain("could not fetch the latest branches");
     expect(refs).toContain("refs/remotes/origin/main");
     expect(refs).not.toContain("shipit/parent-desc");
   });

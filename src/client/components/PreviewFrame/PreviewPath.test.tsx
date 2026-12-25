@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, screen, cleanup, fireEvent } from "@testing-library/react";
 import { PreviewPath } from "./PreviewPath.js";
 
 afterEach(() => {
@@ -85,14 +85,14 @@ describe("PreviewPath", () => {
   });
 
   it("confirms the copy, then returns to the idle icon", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.useFakeTimers();
     stubClipboard();
     render(<PreviewPath path="/settings" fullUrl="http://h/settings" />);
-    fireEvent.click(screen.getByRole("button"));
-    const check = await screen.findByTestId("preview-path-copied");
-    expect(check).toBeInTheDocument();
-    vi.advanceTimersByTime(1500);
-    await waitFor(() => expect(screen.queryByTestId("preview-path-copied")).not.toBeInTheDocument());
+    // The awaited act also runs the effect that starts the timer, before the clock moves.
+    await act(async () => { fireEvent.click(screen.getByRole("button")); });
+    expect(screen.getByTestId("preview-path-copied")).toBeInTheDocument();
+    act(() => { vi.advanceTimersByTime(1500); });
+    expect(screen.queryByTestId("preview-path-copied")).not.toBeInTheDocument();
     vi.useRealTimers();
   });
 
