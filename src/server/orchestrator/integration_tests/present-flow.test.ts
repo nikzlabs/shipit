@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { EventEmitter } from "node:events";
-import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { access, mkdtemp, writeFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { AgentProcess, AgentProcessEvents, AgentId, AgentRunParams } from "../../shared/types.js";
@@ -404,7 +404,7 @@ describe("Integration: present persistence across container restart", () => {
     await b.worker.stop();
   });
 
-  it("presents a file for the user, and keeps the title the agent gave it", async () => {
+  it("presents and removes a file for the user, and keeps the title the agent gave it", async () => {
     const { worker, url } = await startWorker();
     const runner = makeRunner(url);
     const messages: WsServerMessage[] = [];
@@ -429,6 +429,12 @@ describe("Integration: present persistence across container restart", () => {
       });
       await waitFor(() => presentStore.list("restart-session").length === 2, 3000, "titled persisted");
       expect((await runner.presentFile(titled)).title).toBe("The plan");
+
+      await runner.removePresentation(entry.presentId);
+      await waitFor(() => presentStore.list("restart-session").length === 1, 3000, "removed");
+      expect(messages).toContainEqual({ type: "present_cleared", sessionId: "restart-session", presentId: entry.presentId });
+      await expect(runner.proxyPresentRaw(entry.presentId)).rejects.toThrow();
+      await access(path.join(work, "plan.md"));
 
       await expect(runner.presentFile("missing.md")).rejects.toThrow(/Could not read file/);
     } finally {

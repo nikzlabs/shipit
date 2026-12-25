@@ -191,6 +191,31 @@ export async function registerSessionSpawnRoutes(
     }
   });
 
+  app.delete<{
+    Params: { id: string; presentId: string };
+  }>("/api/sessions/:id/present/:presentId", async (request, reply) => {
+    if (!sessionManager.get(request.params.id)) {
+      reply.code(404).send({ error: "Session not found" });
+      return;
+    }
+    const runner = deps.runnerRegistry.get(request.params.id);
+    if (!runner) {
+      reply.code(404).send({ error: "Session is not active" });
+      return;
+    }
+    const presenter = runner as { removePresentation?: (presentId: string) => Promise<void> };
+    if (typeof presenter.removePresentation !== "function") {
+      reply.code(501).send({ error: "The Present tab is not supported on this runner" });
+      return;
+    }
+    try {
+      await presenter.removePresentation(request.params.presentId);
+      return { ok: true };
+    } catch (err) {
+      reply.code(500).send({ error: getErrorMessage(err) });
+    }
+  });
+
   app.get<{
     Params: { id: string; presentId: string };
   }>("/api/sessions/:id/present/:presentId/content", async (request, reply) => {

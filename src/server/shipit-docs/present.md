@@ -38,7 +38,8 @@ body at all ([github.md](github.md)), so present them and describe the change in
 words in the PR body.
 
 The user can add a markdown file to the tab too, with **Present** in the document
-viewer. So the tab can hold entries that you did not present.
+viewer, and remove any entry with the trash button in the tab's header. So the
+tab can hold entries that you did not present, and miss ones that you did.
 
 ## Removing an artifact — `unpresent`
 

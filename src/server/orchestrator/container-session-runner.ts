@@ -1336,11 +1336,20 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
     await this._workerReady;
     const resolvedPath = path.posix.resolve(CONTAINER_WORKSPACE_DIR, file);
     const title = this._presentStore?.list(this.sessionId).find((p) => p.resolvedPath === resolvedPath)?.title;
+    return await this.postPresent("/present/submit", {
+      file,
+      ...(title !== undefined ? { title } : {}),
+    }) as PresentStateEntry;
+  }
+
+  async removePresentation(presentId: string): Promise<void> {
+    await this._workerReady;
+    await this.postPresent("/present/remove", { presentId });
+  }
+
+  private async postPresent(route: string, body: Record<string, string>): Promise<unknown> {
     try {
-      return await workerPost(this.workerUrl, "/present/submit", {
-        file,
-        ...(title !== undefined ? { title } : {}),
-      }) as PresentStateEntry;
+      return await workerPost(this.workerUrl, route, body);
     } catch (err) {
       // A worker from an older image has no such route; Fastify answers 404 "Not Found".
       if (err instanceof Error && err.message === "Not Found") {

@@ -18,6 +18,12 @@ description: Let the agent display visual artifacts (HTML, SVG, charts, markdown
 > `createdAt` and is a replay. A title the agent gave the file is kept. Local
 > mode has no Present tab, so it has no button.
 
+> **Update (the user removes an entry):** the tab's header has a trash button.
+> It calls `DELETE /api/sessions/:id/present/:presentId`, then the worker's
+> `POST /present/remove`, which does what `unpresent` does. The earlier ✕ was
+> dropped because it read as "close the panel" and lost the only copy. Now the
+> file stays on disk, and the icon and its label say what happens.
+
 > **Update (agent removal):** the agent can take one artifact out of the tab
 > with the `unpresent` MCP tool (`mcp-tools/unpresent.ts`), passing the path it
 > presented. The worker's `POST /agent-ops/present/remove` derives the id the
@@ -348,7 +354,7 @@ Presentations get their own **"Present" tab** in the right panel, alongside Prev
 
 - **Tab appears** on first `present_content` message in the session. Auto-switches to it.
 - **Badge** shows count: `Present (3)` when there are multiple presentations and the tab isn't focused.
-- **Tab hides** when the list empties (server-driven clear/eviction) and there's nothing to show — there is no user-facing dismiss.
+- **Tab hides** when the list empties (server-driven clear/eviction) and there's nothing to show — or the user removed the last entry.
 - **Session switch** clears presentations and hides the tab.
 
 ---
@@ -384,7 +390,7 @@ The preview pane maintains an **ordered list of presentations** for the session,
 1. **New presentation** — appended to the list, auto-selected (user sees it immediately)
 2. **Revision** — agent passes `replaceId` referencing a previous `presentId`. Replaces that entry in-place, no new slot. If omitted, it's a new entry.
 3. **Navigation** — `◀ ▶` arrows or `2/3` indicator let the user flip between presentations. Keyboard shortcuts (←/→) when pane is focused.
-4. **No user-facing dismiss** — the pane deliberately has **no** close/✕ button. Presentations are ephemeral (not persisted) and the chat card's "View" button re-opens one by looking it up in the store via `focusById`; a manual dismiss removed the only copy and stranded that card with no way back (especially on mobile, where the ✕ reads as "close the panel"). The user navigates away from the Present tab via the tab system / mobile tab bar, which leaves the store intact.
+4. **No user-facing dismiss** (superseded by the trash button, see the top banner) — the pane deliberately has **no** close/✕ button. Presentations are ephemeral (not persisted) and the chat card's "View" button re-opens one by looking it up in the store via `focusById`; a manual dismiss removed the only copy and stranded that card with no way back (especially on mobile, where the ✕ reads as "close the panel"). The user navigates away from the Present tab via the tab system / mobile tab bar, which leaves the store intact.
 5. **Clear all** — `present_cleared` message wipes the entire list (e.g., on session switch), or with a `presentId` drops one entry (today only the agent's `unpresent`; originally a revision superseding an old id).
 6. **No artifact-size or entry-count caps, no eviction** — a presentation always shows, no matter how large, and the carousel keeps every artifact of the session. The server retains no bytes (metadata-only `PresentRegistry`; bytes read from disk on demand), so there is nothing to cap. The earlier `PresentBuffer` limits (1 MB per artifact → outright rejection; ~20 entries → silent eviction of the oldest) made the UX worse and were a way an artifact could vanish, so they're gone. See the serve-from-disk banner at the top.
 

@@ -452,6 +452,11 @@ export class SessionWorker {
     return entry;
   }
 
+  private removePresentation(presentId: string): void {
+    this.presentRegistry.delete(presentId);
+    this.broadcastSSE({ type: "present_cleared", data: { sessionId: process.env.SESSION_ID ?? "", presentId } });
+  }
+
   private registerPresentEndpoints(app: FastifyInstance): void {
     app.post<{
       Body: {
@@ -483,9 +488,17 @@ export class SessionWorker {
       const sessionId = process.env.SESSION_ID ?? "";
       // Same derivation as submit, so one call can never remove a second entry.
       const resolvedPath = path.isAbsolute(file) ? file : path.resolve(this.workspaceDir, file);
-      const presentId = derivePresentId(sessionId, resolvedPath);
-      this.presentRegistry.delete(presentId);
-      this.broadcastSSE({ type: "present_cleared", data: { sessionId, presentId } });
+      this.removePresentation(derivePresentId(sessionId, resolvedPath));
+      return { status: "removed" };
+    });
+
+    // The user's own removal, for the reason /present/submit exists.
+    app.post<{ Body: { presentId?: string } }>("/present/remove", async (request, reply) => {
+      const presentId = request.body?.presentId;
+      if (typeof presentId !== "string" || presentId.length === 0) {
+        return reply.code(400).send({ error: "presentId is required" });
+      }
+      this.removePresentation(presentId);
       return { status: "removed" };
     });
 

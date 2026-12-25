@@ -16,7 +16,7 @@ import {
   createTestDatabaseManager,
 } from "./test-helpers.js";
 
-describe("Integration: POST /api/sessions/:id/present", () => {
+describe("Integration: the user's own Present tab routes", () => {
   let app: FastifyInstance;
   let tmpDir: string;
   let dbManager: DatabaseManager;
@@ -67,6 +67,14 @@ describe("Integration: POST /api/sessions/:id/present", () => {
     const res = await present(sessionId, { file: "x.md" });
     expect(res.statusCode).toBe(404);
     expect(res.json<{ error: string }>().error).toContain("Could not read file");
+  });
+
+  it("removes an entry by its id", async () => {
+    const removePresentation = vi.fn(async (_id: string) => {});
+    useRunner({ removePresentation });
+    const res = await app.inject({ method: "DELETE", url: `/api/sessions/${sessionId}/present/pres_1` });
+    expect(res.statusCode).toBe(200);
+    expect(removePresentation).toHaveBeenCalledExactlyOnceWith("pres_1");
   });
 
   it("refuses a missing file, an unknown session, and a runner with no Present tab", async () => {
