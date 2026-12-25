@@ -19,7 +19,6 @@ import { SETTING_TAB_LABELS } from "../../../server/shared/settings-catalogue/in
 
 const mobileTabClass = "max-md:w-auto max-md:whitespace-nowrap max-md:rounded-md max-md:px-3 max-md:py-1.5 max-md:text-xs";
 
-/** Every tab this dialog renders, in order. */
 const SETTINGS_TABS = ["services", "roles", "schedules", "integrations", "git", "instructions", "skills", "keyboard", "voice", "network", "advanced"] as const;
 
 type Tab = (typeof SETTINGS_TABS)[number];
@@ -68,14 +67,12 @@ export function Settings({
         data-testid="settings-backdrop"
         onKeyDown={handleKeyDown}
       >
-        {/* Header */}
         <div className="flex items-center px-5 py-4 border-b border-(--color-border-secondary)">
           <DialogTitle className="text-lg font-semibold">Settings</DialogTitle>
         </div>
 
         {/* Body: sidebar tabs + content (vertical sidebar on desktop, horizontal scroll strip on mobile) */}
         <Tabs value={activeTab} onValueChange={(v) => { setActiveTab(v as Tab); }} className="flex max-md:flex-col flex-1 min-h-0" orientation="vertical">
-          {/* Tab list — vertical sidebar on desktop, horizontal scroll on mobile */}
           <TabsList className="md:w-40 md:shrink-0 md:min-h-0 md:overflow-y-auto md:border-r md:py-2 max-md:flex-row max-md:overflow-x-auto max-md:border-b max-md:px-2 max-md:py-1.5 max-md:gap-1 max-md:shrink-0 border-(--color-border-secondary)">
             {SETTINGS_TABS.map((tab) => (
               <TabsTrigger key={tab} value={tab} data-testid={`settings-tab-${tab}`} className={mobileTabClass}>
@@ -84,7 +81,6 @@ export function Settings({
             ))}
           </TabsList>
 
-          {/* Right content area */}
           <TabsContent value="instructions">
             <InstructionsTab />
           </TabsContent>

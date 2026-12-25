@@ -10,10 +10,8 @@ import { globalSystemPromptPath, writeGlobalSystemPrompt } from "../global-syste
 import { applyEgressHostRemove } from "./settings-apply.js";
 
 /**
- * "Saved" has to mean saved (docs/299-agent-settings-access, plan.md). Two of
- * the three shipped writers that could not say whether they worked; the git
- * identity is the third and is in `git-identity-outcome.test.ts`, which needs a
- * module mock this file must not impose on the other two.
+ * "Saved" has to mean saved (docs/299-agent-settings-access, plan.md). The git identity
+ * writer is in `git-identity-outcome.test.ts`, which needs a module mock.
  */
 
 const dirs: string[] = [];

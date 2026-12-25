@@ -201,6 +201,28 @@ describe("RepoGit bare-cache fetch advances HEAD", () => {
   });
 });
 
+describe("RepoGit.deleteBranch", () => {
+  it("deletes a branch only while it holds the expected commit", async () => {
+    const cacheDir = path.join(tmpDir, "cache-delete");
+    fs.mkdirSync(cacheDir);
+    const cache = createRepoGit(cacheDir);
+    await cache.cloneBare(remoteUrl);
+    const remoteGit = (...args: string[]): string => execFileSync("git", args, { cwd: remoteDir, encoding: "utf8" }).trim();
+    const merged = remoteGit("rev-parse", "main");
+    const later = remoteGit(
+      "-c", "user.email=t@example.com", "-c", "user.name=T", "commit-tree", "-p", merged, "-m", "later", "main^{tree}",
+    );
+    remoteGit("branch", "shipit/moved", later);
+    remoteGit("branch", "shipit/merged", merged);
+
+    await expect(cache.deleteBranch("shipit/moved", merged)).rejects.toThrow(/stale info/);
+    await cache.deleteBranch("shipit/merged", merged);
+    await cache.deleteBranch("shipit/merged", merged);
+
+    expect(remoteGit("branch", "--list", "shipit/*", "--format=%(refname:short)")).toBe("shipit/moved");
+  });
+});
+
 describe("the bare cache is made ShipIt's own before git touches it", () => {
   it("fetchCache checks the cache it is about to write refs into", async () => {
     const cacheDir = path.join(tmpDir, "cache-gate-fetch");

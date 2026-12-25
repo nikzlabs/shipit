@@ -30,11 +30,8 @@ export interface DeclaredSettingWrite {
 }
 
 /**
- * A reader that could not tell throws here rather than answering with the
- * declared default, so `readStoredGlobalSettings` can report THAT setting
- * unreadable (docs/299-agent-settings-access req 1). The two file-backed stores
- * used to swallow their own failures, and an `EACCES` on an existing
- * instructions file read as *no instructions*.
+ * Throws when a store cannot be read, so the caller reports that setting unreadable
+ * instead of showing its default (docs/299-agent-settings-access req 1).
  */
 async function readDeclared(
   declaration: Declaration,

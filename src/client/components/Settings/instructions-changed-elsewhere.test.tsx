@@ -75,16 +75,8 @@ describe("the instructions editor, when the stored value moves underneath it", (
     expect(box("Your Instructions")).toHaveValue("Be brief. Always.");
   });
 
-  /*
-    A box that has been typed in keeps showing what was typed, even when that
-    happens to be what it started from — and the next edit still works.
-
-    Dropping the draft there looked tidier and lost keystrokes: the dropped
-    draft left its seed behind, so after the stored value moved, the following
-    edit was compared against a value nobody was looking at and vanished. A
-    draft now lives from the first keystroke until the write that carries it
-    lands, or until the dialog closes.
-  */
+  // A draft equal to its seed is still a draft: dropping it left a stale seed and lost the
+  // next edit.
   it("keeps what was typed after a revert, and keeps taking edits", () => {
     openInstructions({ [USER]: "Be brief." });
     fireEvent.change(box("Your Instructions"), { target: { value: "Be brief. Always." } });

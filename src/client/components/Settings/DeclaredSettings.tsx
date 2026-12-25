@@ -1,14 +1,6 @@
 /**
- * The generated half of a settings tab (docs/308-data-driven-settings
- * plan.md → The renderer).
- *
- * Which rows a tab has, in what order and under which heading all come from the
- * catalogue, and a control receives a `SettingKey` and nothing else — it never
- * names a stored field, builds a payload or chooses a route.
- *
- * A tab is still a React component: content that is not a setting stays
- * hand-placed around this block, and `notes` carries prose belonging to a
- * section rather than to any one declaration (inventory.md P12).
+ * The generated half of a settings tab: rows, order and headings come from the catalogue
+ * (docs/308-data-driven-settings).
  */
 
 import { Fragment, type ReactNode } from "react";
@@ -24,21 +16,8 @@ import { DeclaredCommit } from "./DeclaredCommit.js";
 import { SETTING_COMPONENTS } from "./components/registry.js";
 
 /**
- * What one declaration renders: its component where it names one, otherwise the
- * control its value kind gets.
- *
- * **A component is rendered once, however many declarations name it** — at the
- * first of them, so its place is still a declaration's place (req 11). The voice
- * webhook decided that: one URL and one token are one credential saved by one
- * button, so a second render would be a second Save writing the same request.
- * The same rule puts the TTS provider, voice and speed in one control, which is
- * what lets changing the provider repair the other two (inventory.md P3, P7).
- *
- * A component that owns several declarations names them itself rather than
- * reading them off a list, because it has to know which is which: a positional
- * `[provider, voice, speed]` would be decided by catalogue order in another
- * file. So the prop stays the one key a single-setting component needs, and a
- * component that does not need it takes no props at all.
+ * A component is rendered once, at the first declaration naming it: two renders would be two
+ * Saves over one credential.
  */
 export function controlFor(declaration: AnySettingDeclaration): ReactNode {
   const key = declaration.key as SettingKey;
@@ -97,15 +76,7 @@ export function DeclaredSettings({
   tab: SettingTab;
   /** Prose a section carries, keyed by section name. */
   notes?: Readonly<Record<string, ReactNode>>;
-  /**
-   * Derived status belonging to one row, keyed by setting key and rendered
-   * beneath that row's control (inventory.md P12).
-   *
-   * A section `note` renders above its rows, which is the wrong place for a line
-   * that reports on the row above it — the Voice tab has two, the key a provider
-   * still needs and whether transcript cleanup can run at all. Slice 3 found the
-   * same limit with one user and left it; this is the second and third.
-   */
+  /** Status for one row, keyed by setting key and rendered beneath its control. */
   rowNotes?: Readonly<Record<string, ReactNode>>;
 }) {
   const groups = groupsOf(tab);

@@ -53,7 +53,7 @@ export type { SettingsReadDeps };
  *
  * Its VALUE comes from wherever that setting is stored. The payload settings
  * read as one bulk read of the stored half; everything else needs a reader —
- * two `own-route` ones below, and one per owner in `settings-store-readers.ts`
+ * the `own-route` ones below, and one per owner in `settings-store-readers.ts`
  * for the panels that own their own storage. A declaration with no reader
  * reports that ShipIt could not read it rather than passing off the declared
  * default as the live value, which is the one failure worth a whole guard test:
@@ -126,11 +126,9 @@ export interface SettingProposeView {
 }
 
 /**
- * What identifies one instance of a setting. `list` says a setting is per-item;
- * `get` is where the items themselves belong (req 1: the index, then the detail
- * of one), and so is a `full` list (req 13). The index never grows an entry per
- * item — its length must not depend on how many roles or MCP servers someone
- * happens to have.
+ * What identifies one instance of a setting. The index never grows an entry per item, so
+ * its length does not depend on how many roles or MCP servers exist; the instances are
+ * in `get` (req 1) and in a `full` list (req 13).
  */
 export interface SettingAddressView {
   kind: SettingAddress["kind"];
@@ -187,15 +185,10 @@ export interface SettingIndexEntry {
 
 /**
  * What the user last did about this setting, from any session
- * (docs/299-agent-settings-access req 8, plan.md → How the agent learns the
- * outcome). What somebody did about a setting is a fact about the setting, not
- * about the session that asked.
+ * (docs/299-agent-settings-access req 8; plan.md, How the agent learns the outcome).
  *
- * It is ONE record, deliberately: a dismissal followed by another session's
- * proposal leaves only the latter, so this is not a durable veto and must not be
- * read as one. A `pending` card does not stop a second proposal either —
- * reporting it is enough, because a card nothing expires would otherwise be an
- * indefinite veto from a session the user has forgotten.
+ * One record only: another session's later proposal replaces a dismissal, so this is not
+ * a durable veto. A `pending` card does not stop a second proposal either.
  */
 export interface SettingProposalSummary {
   cardId: Rendered;
@@ -273,16 +266,9 @@ function oneLine(text: string): string {
 }
 
 /**
- * A key or tab name the CALLER supplied, echoed back so its error says which
- * one it means.
- *
- * This is reflected input, not a stored value: `key` and `tab` arrive on the
- * agent's own query string, so nothing ShipIt persists can reach here and req 2
- * — "reading a setting never exposes secret material" — is not engaged. What it
- * is engaged by is presentation: an unbounded echo with newlines in it garbles
- * the CLI output and the transcript. So it is flattened and capped, exactly as
- * a proposal's `--reason` is (plan.md → `--reason` is untrusted), and for the
- * same reason: hygiene, not a secret defence. The projections are that.
+ * A key or tab name the caller supplied, echoed back in an error. It is reflected input,
+ * never a stored value, so flattening and the cap are presentation hygiene and not a
+ * secret defence.
  */
 const SUPPLIED_ECHO_MAX = 80;
 
@@ -346,24 +332,9 @@ export const OWN_ROUTE_READERS: Record<OwnRouteSettingKey, OwnRouteReader> = {
           reason: "read_failed",
           note: renderOwn("This install has no egress allowlist store, so the containment setting cannot be read."),
         },
-  /*
-    The two webhook halves moved here from `BESPOKE_READERS` when their store
-    became an address the dialog can write through
-    (docs/308-data-driven-settings). The read is the same one it always was —
-    the stored url and token, straight from the credential store — because
-    requirement 8 holds the agent's view unchanged: `configured_only` is what
-    reduces either to whether it is set.
-  */
   "voice.webhook.url": (deps) => voiceWebhook(deps, (webhook) => webhook?.url ?? null),
   "voice.webhook.token": (deps) => voiceWebhook(deps, (webhook) => webhook?.token ?? null),
-  /*
-    The two pasted-token connections moved here from `BESPOKE_READERS` when
-    their store became the address that writes them (docs/308 slice 5). The
-    read is the same one it always was — the stored token, straight from the
-    credential store — because requirement 8 holds the agent's view unchanged:
-    `configured_only` is what reduces either to whether it is set. Their paths
-    are `writeOnly`, which is about the BROWSER's read and says nothing here.
-  */
+  // Their paths are `writeOnly`, which is about the browser's read, not this one.
   "integrations.github.connection": (deps) =>
     storedCredential(deps, (store) => store.getGithubToken()),
   "integrations.linear.credential": (deps) =>
@@ -482,18 +453,12 @@ function enforcementStatus(deps: SettingsReadDeps): EgressEnforcementStatus {
 }
 
 /**
- * What an install-wide enforcement status does to a containment question, or
- * `null` when it decides nothing and the session's own state does.
+ * What an install-wide enforcement status does to a containment question, or `null` when
+ * the session's own state decides.
  *
- * The two statuses are NOT interchangeable, and treating them as one was wrong
- * in the case req 3 exists for. `disabled` (`SESSION_EGRESS_ENFORCE=0`) means
- * egress limits are off, so no session gets an allowlist whatever the setting
- * says; where the host can run the sidecar, every session still gets the local
- * block (docs/319-api-reach-through-host). `no-sidecar` means enforcement is ON
- * with no sidecar image, and a session that resolves contained **throws and
- * refuses to start** (`container-lifecycle.ts:747`) — so the setting is not
- * irrelevant, it is the thing blocking the container, and turning it off is what
- * unblocks it.
+ * `disabled` contains nothing, though the local block can still apply
+ * (docs/319-api-reach-through-host). `no-sidecar` makes a contained session refuse to
+ * start (`container-lifecycle.ts`), so the setting is a blocker, not irrelevant.
  */
 function enforcementDisabledEffect(
   deps: SettingsReadDeps,
@@ -529,14 +494,8 @@ const NO_SIDECAR_REFUSAL =
   + "session run.";
 
 /**
- * The refusal, as a suffix on whatever else is true.
- *
- * It is a suffix and never a branch of its own because it answers a DIFFERENT
- * question from the rest of the probe: those say what is true of the session
- * now — a container's start-time topology, a per-session override, a capability
- * it cannot change — and this says what its next start does. Both can be true at
- * once, and the first version of this fix returned early on the refusal and so
- * dropped the sandbox, override and running-container answers.
+ * A suffix, never a branch: it says what the next start does, while the rest of the probe
+ * says what is true now, and both can hold.
  */
 function startupRefusal(deps: SettingsReadDeps, contained: boolean): string {
   return contained && enforcementStatus(deps) === "no-sidecar" ? NO_SIDECAR_REFUSAL : "";
@@ -587,17 +546,12 @@ function runningContainmentEffect(
 }
 
 /**
- * "Saved, applies after a restart" is a false promise for a sandbox whose
- * containment is already fixed, which is exactly the case the user is
- * unblocking — so containment is resolved against what is running rather than
- * inferred from whether a reload ran (plan.md → Saved is not effective).
+ * Resolved against what is running, not inferred from whether a reload ran
+ * (plan.md, Saved is not effective).
  *
- * **Which setting DECIDES this session's containment is a question about the
- * stored capability**, and that is why this probe reads it from `resolveEgress`:
- * `sandboxLifelineEgressConfig` intercepts a network-off sandbox at every
- * resolution, so the global setting is irrelevant to it now and at every future
- * start. What the stored capability cannot answer is what the container in front
- * of the user is doing, so that answer rides along instead of being dropped.
+ * The stored capability decides which setting applies, now and at every start, because
+ * `sandboxLifelineEgressConfig` contains a network-off sandbox whatever the global
+ * setting says. What the running container does is a separate answer, so it is appended.
  */
 function egressContainmentEffect(deps: SettingsReadDeps, sessionId: string): SettingEffect {
   const disabled = enforcementDisabledEffect(deps, "this setting changes nothing");
@@ -636,36 +590,14 @@ function egressContainmentEffect(deps: SettingsReadDeps, sessionId: string): Set
 }
 
 /**
- * The allowlist is read once, when a session's container is built, so a
- * running container keeps the list it started with — and a session nothing
- * contains is not restricted by it at all. Saying `live` here would promise the
- * user their newly added host is reachable from the session they are asking
- * about, which is the case they are asking about.
+ * `resolveEgress` answers for the NEXT start; `egressContainedAtStart` and
+ * `egressUserHostsExcluded` say what the running container enforces. A global host add
+ * reloads no session by itself, so it reaches one at its next start, or when something
+ * else reloads that session's policy (plan.md, Saved is not effective).
  *
- * **Whether the allowlist applies is a fact about the RUNNING container**, and
- * `resolveEgress` answers for the next start (plan.md → Saved is not effective).
- * Reading containment off the resolver alone told a session that switched global
- * containment off mid-life that *its network access does not depend on the
- * allowlist* — while its container was still contained and still enforcing it.
- * That is req 3's exact failure: the surface that exists to explain a blocker
- * describing a state that is not the one blocking. So containment is resolved
- * the way the adjacent probe resolves it, against what is running.
- *
- * **The session's network capability splits into two questions here, and they
- * have two different sources.** Whether a change to this list can EVER reach the
- * session is the next start's capability, because a global host add reloads
- * nothing live (`services/settings-apply.ts` → `applyEgressHostAdd`) and the
- * next container start resolves the capability afresh. Whether the list is
- * shutting the session out NOW is `egressUserHostsExcluded`, the exclusion the
- * container's applied egress config carries: revoking a sandbox's network
- * capability leaves the container as it was, so the resolver says a session is
- * sealed while it is still reaching every host it started with.
- *
- * That record, and not the session's stored capabilities, because the two
- * diverge twice over: `app-lifecycle.ts` snapshots the capabilities BEFORE
- * creation resolves egress, and `reloadEgress` re-applies the current policy to
- * a running container afterwards. It is written at both of those moments, so it
- * describes what the container is enforcing rather than what someone asked for.
+ * The stored capabilities cannot stand in for `egressUserHostsExcluded`:
+ * `app-lifecycle.ts` snapshots them before creation resolves egress, and `reloadEgress`
+ * re-applies the current policy to a running container.
  */
 function egressAllowlistEffect(deps: SettingsReadDeps, sessionId: string): SettingEffect {
   const disabled = enforcementDisabledEffect(deps, "the allowlist restricts nothing");
@@ -679,14 +611,7 @@ function egressAllowlistEffect(deps: SettingsReadDeps, sessionId: string): Setti
   }
   const config = deps.containerManager?.resolveEgress(sessionId);
   const contained = config?.contained ?? store.resolveContained(sessionId);
-  /*
-    The refusal is a suffix here for the same reason it is on the containment
-    probe: it answers what the NEXT start does, and a container that was already
-    running when the sidecar image went away keeps the firewall and the
-    allowlist it started with. `container-lifecycle.ts:747` governs creation,
-    not an existing container, so "this changes nothing until it can run" would
-    be wrong for exactly that session.
-  */
+  // A suffix, as on the containment probe: it governs the next start, not a running container.
   const blocked = startupRefusal(deps, contained);
   const container = deps.containerManager?.get(sessionId);
   const running = container?.status === "running";
@@ -697,10 +622,7 @@ function egressAllowlistEffect(deps: SettingsReadDeps, sessionId: string): Setti
   // has no firewall for the reloaded sidecars to act through.
   const excludedNow = running ? container?.egressUserHostsExcluded : undefined;
   if (config?.userHostsExcluded) {
-    // "Adds nothing", never "no host here is reachable": the lifeline base is a
-    // SUBSET of this list's shipped defaults, so `.anthropic.com` is on the list
-    // and is reachable from a sealed session. What is true is that nothing added
-    // here widens it.
+    // "Adds nothing", never "no host here is reachable": see `ADDS_NOTHING`.
     if (excludedNow === true || !running) {
       return alsoSay({
         state: "excluded",
@@ -717,10 +639,8 @@ function egressAllowlistEffect(deps: SettingsReadDeps, sessionId: string): Setti
     }, blocked);
   }
   if (excludedNow === true) {
-    // The mirror image: the capability was granted after this container's policy
-    // was applied, so it is still sealed to ShipIt's own lifeline hosts. The list
-    // is not empty to it — a lifeline host is on the list too — it just adds
-    // nothing, which is the claim the user can act on.
+    // The capability was granted after this container's policy was applied, so the
+    // container is still sealed to ShipIt's own lifeline hosts.
     const now = `This session's container is running under its network capability switched off, so ${ADDS_NOTHING}`;
     return alsoSay(
       contained
@@ -1360,23 +1280,9 @@ function summarize(row: SettingsProposalRow | null): SettingProposalSummary | un
 /**
  * What a proposal card can carry, where the dialog's box takes more (req 9).
  *
- * The limits answer a different question from the dialog's and are allowed to
- * differ: typing 50,000 characters of your own instructions is not the same act
- * as approving 50,000 characters somebody else wrote. Reporting them is what
- * stops the agent composing a value it can only discover is unproposable by
- * being refused — req 9 asks for the bounds to be known BEFORE the value is
- * written, so a bound enforced and not disclosed is the requirement half met.
- *
- * **There are two of them, and the second is the one an agent gets wrong.**
- * `settings-propose.ts` refuses a prose change on characters PER SIDE and on
- * lines COMBINED — the two versions added together, not each — so 600 lines
- * replaced by 601 is refused at 1,201 lines while both versions sit far inside
- * the character bound. Each is disclosed only where it can bind before the
- * setting's own declared `maxLength` does: the character bound where the
- * declaration allows more than a card carries, and the line bound where the
- * declaration allows enough characters to reach it (a side of N characters is
- * at most N + 1 lines, so the two sides can only pass the bound once
- * 2N + 2 exceeds it).
+ * Characters are bounded per side, lines across both sides. Each bound is disclosed only
+ * where it binds before the setting's declared `maxLength`: N characters are at most
+ * N + 1 lines, so two sides can pass the line bound once 2N + 2 exceeds it.
  */
 interface ProposeCardBounds {
   maxLength?: number;

@@ -40,12 +40,7 @@ import { DirectCallError, directCallForStyle, type DirectCallUsage } from "../di
 
 const NON_TURN_SPAWN_TIMEOUT_MS = 3 * 60_000;
 
-/**
- * A direct call is one HTTP request with no CLI to boot and no container to
- * start, so it gets a far shorter budget than the harness spawn above. This is
- * not req 9's end-to-end deadline, which docs/299 phase 4 owns for voice
- * cleanup; it is the transport timeout for this one request.
- */
+// One HTTP request with no CLI or container to boot, so far shorter than the spawn budget.
 const NON_TURN_DIRECT_TIMEOUT_MS = 60_000;
 
 const NON_TURN_MAX_OUTPUT_CHARS = 8_000;
@@ -189,12 +184,8 @@ const FALLBACK_TEXT: Record<NonTurnCardPurpose, string> = {
   "pr-description": "The pull request got a generic description.",
 };
 
-/**
- * The notice's sentence comes from the cause the resolver reported, never from
- * the caller. A fixed string stating a cause nothing checked sent users whose
- * credential was working to Settings to repair it — which is the damaging half,
- * since there is nothing there to fix (docs/299-direct-provider-calls req 3).
- */
+// Worded by the resolver's cause, so a working credential is never reported as broken
+// (docs/299-direct-provider-calls req 3).
 const UNAVAILABLE_DETAIL: Record<NonTurnUnavailableCause, string> = {
   credential_gone:
     "ShipIt no longer has a credential for it. Add one under Model providers,"
@@ -382,16 +373,7 @@ export type NonTurnOutcome =
   | { ok: true; text: string }
   | { ok: false; detail: string };
 
-/**
- * Background work as a direct provider call, and the usage it spent (docs/299
- * reqs 2 and 7). The call and the recording are one entry point, because a
- * caller that had to remember the second half eventually would not.
- *
- * A null session id is install-level spend. No harness id is written, and the
- * service and billing mode come from the *selection*, so a direct call on a
- * subscription stays subscription usage with an at-API-rates comparison rather
- * than becoming metered spend.
- */
+// Call and usage recording are one entry point so that no caller can forget the second half.
 export async function runNonTurnDirect(
   deps: Pick<NonTurnWorkDeps, "usageManager" | "fetchImpl">,
   args: {

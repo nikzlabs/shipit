@@ -144,13 +144,11 @@ export function RoleEditor({
 
   const trimmedName = name.trim();
 
-  // thing the editor knows is that an unnamed role cannot be saved.
   const canSave = !busy && (reserved || (!!trimmedName && !!params));
 
   const submit = () => {
     if (!canSave) return;
 
-    // role itself, and its name is the one that cannot change (req 2).
     onSave(role?.reserved ? role.name : name, {
       ...(role ? { previousName: role.name } : {}),
       description,
@@ -203,13 +201,8 @@ export function RoleEditor({
             </Field>
           )}
 
-          {/*
-            docs/264 req 19 — the hint names the READER, not just the field. The
-            description is the one thing the agent reads to decide which role an
-            unnamed request means and how much its prompt has to spell out, and a
-            user who thinks it is a label for themselves writes "The thorough
-            one" instead of something either job can be done from.
-          */}
+          {/* The description must address the agent, which chooses a role by it
+              (docs/264-agent-roles req 19). */}
           <Field settingKey="roles[].description" optional>
             <input
               type="text"
@@ -282,27 +275,8 @@ export function RoleEditor({
                   busy={busy}
                   onChange={changeHarness}
                 />
-                {/*
-                  The level's options come from the harness the ROLE names, not
-                  from a derived one — the whole reason req 6 makes the harness
-                  part of a role.
-
-                  **"Default" leads the list, exactly as it does in the
-                  composer.** It is a level the user picks, not a blank: the role
-                  stores no level and the harness runs at its own. Offering a
-                  different option set here from the one the same knob shows
-                  beside the message box was the inconsistency this fixes
-                  (docs/264 req 1's resolved question).
-
-                  A harness this install no longer has declares nothing, so the
-                  stored level is shown as text rather than as a menu of one
-                  wrong answer — but Default still reads as "Default" there,
-                  since it needs no harness to mean what it means.
-                */}
-                {/* docs/274 req 14 — the levels this role's SELECTION honours, not
-                    the harness's vocabulary. `validateRoleParams` refuses a level
-                    a selection does not honour, so offering the vocabulary here
-                    renders options the save then rejects. */}
+                {/* Without an available harness or levels to offer, the current level is
+                    shown as text. */}
                 {harness?.reasoning && roleLevels.length > 0 ? (
                   <Picker
                     label={levelLabel(roleLevels, params.reasoningEffort)}
@@ -492,9 +466,6 @@ function initialParams(
 ): DraftParams | undefined {
   if (role?.params.kind === "pinned") {
     const { harnessId, serviceId, billingMode, modelId, reasoningEffort } = role.params;
-
-    // refuses outright ("must be a non-empty string, or omitted for Default").
-
     return { harnessId, serviceId, billingMode, modelId, reasoningEffort };
   }
   if (role) return undefined;                                                    
@@ -519,9 +490,7 @@ function effortFor(
   selection?: ModelSelection,
 ): string | undefined {
   if (current === undefined) return undefined;
-
-  // row does not honour must drop to Default, exactly as a level the new harness
-
+  // A level the new selection does not honour drops to Default.
   const options = selection
     ? reasoningOptionsFor(harnessId as AgentId, selection)
     : (harnesses.find((h) => h.id === harnessId)?.reasoning?.options ?? []);

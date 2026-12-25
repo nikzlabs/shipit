@@ -875,15 +875,15 @@ permanently `stale`.
 **A reader reads the store the declaration names, which is not always the
 obvious one.** An MCP server's arguments, environment and headers hold `$secret:`
 references and the panel writes one for every key row even where the user left
-the value blank (`McpServerSettings/utils/payload.ts:45`), so the config alone
+the value blank (`McpServerSettings/utils/payload.ts`), so the config alone
 says a name exists and not that the server can start. `configured` there means
 every reference resolves, because one that does not omits the server from the
-turn entirely (`session/mcp-resolve.ts:41`); the count of unresolved ones rides
+turn entirely (`session/mcp-resolve.ts`); the count of unresolved ones rides
 with the item.
 
 **The list of fields is the resolver's, not the ones that look secret.**
 `resolveMcpServer` substitutes a stdio server's `args` and `env` and an HTTP
-one's `headers` (`session/mcp-resolve.ts:30`, `:31`, `:37`) — a provider's token
+one's `headers` (`session/mcp-resolve.ts`) — a provider's token
 is routinely passed as an argument, which is why `mcp.servers[].args` is a
 `secretBag` in the first place, and sending `args` through the plain
 configured-only projection made the read answer `{configured: true}` about a
@@ -900,13 +900,14 @@ answers for the two shapes the MCP panel writes and ShipIt keeps the value of �
 for, a key row the user left blank, stays a definite answer. Every other
 reference resolves in the worker out of an environment the orchestrator cannot
 see: the pushed set is a Compose secrets snapshot this read has no handle on, and
-the worker AUGMENTS its `process.env` rather than replacing it, so the
-container's own variables resolve too. Calling such a reference missing states a
-blocker the server does not have, so the read says it cannot tell instead.
+the worker resolves against its own `process.env` plus the credentials it holds
+(`credentialLookupEnv`), so the container's own variables resolve too. Calling
+such a reference missing states a blocker the server does not have, so the read
+says it cannot tell instead.
 
 **Even the definite answer is a judgement, not a guarantee**, and the code says
 so rather than claiming a prefix nobody else may use: project secrets merge over
-account values reserving no prefix (`service-secrets-resolver.ts:179`), so a
+account values reserving no prefix (`service-secrets-resolver.ts`), so a
 project secret named `mcp__demo__TOKEN` would resolve while this read calls it
 blank. What makes answering right anyway is which case is real — the panel writes
 that name for every key row, blank or not.
@@ -939,7 +940,7 @@ session's network capability is what must change); **uncertain**.
 is irrelevant.** The enforcement status has three values and only one of them
 means nothing is decided: `disabled` (`SESSION_EGRESS_ENFORCE=0`) installs no
 firewall, so the setting really does change nothing. `no-sidecar` is enforcement
-ON with no sidecar image, and `container-lifecycle.ts:747` **throws rather than
+ON with no sidecar image, and `container-lifecycle.ts` **throws rather than
 start a contained session** — so the setting is not irrelevant, it is what is
 blocking the container, and req 3 is precisely the requirement that the read say
 so. `detail` therefore carries either why a value is not live **or** what its
@@ -1046,7 +1047,7 @@ answer: a sandbox read would stop at "your network capability must change" when
 granting it still leaves global containment on, and a container already running
 when the sidecar image went away would be told it cannot run. That container
 keeps the firewall and the allowlist it started with;
-`container-lifecycle.ts:747` governs creation, not an existing container.
+`container-lifecycle.ts` governs creation, not an existing container.
 
 **And a `live` detail has to survive the CLI.** `shipit settings list` marks only
 the settings that are *not* live, and `get` printed "In effect: yes" and dropped

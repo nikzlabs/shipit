@@ -263,6 +263,8 @@ export interface SessionSecretBlock {
   at: string;
   /** Bounds remediation so a persistent secret cannot cause endless agent turns. */
   notifyCount: number;
+  /** The secret is in an unpushed commit, so work is committed but not pushed. */
+  committed?: boolean;
 }
 
 /**

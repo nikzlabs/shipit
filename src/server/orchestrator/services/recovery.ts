@@ -348,20 +348,10 @@ export async function restartAgent(
     }
   }
 
-  // Flush before the dispose, not after: `runPostInterruptCommit` opens with
-  // `if (runner.disposed) return`, so a restart had no commit-or-push flush at
-  // all and left the killed turn's edits sitting in the working tree until a
-  // later turn's `git add -A` swept them up under the wrong summary.
-  //
-  // Skipped when the ordinary terminal sequence is already running: that flow is
-  // memoized and arms its own push, and a second one would order its arm against
-  // itself only — arming while the PR flow is mid-push is the non-fast-forward
-  // rejection CLAUDE.md's post-turn section describes.
-  //
-  // Bounded, because the restart button must not hang on a slow GitHub round
-  // trip. A flush that overruns keeps running; `runPostInterruptCommit` re-reads
-  // `disposed` inside the workspace lock, so a late one cannot commit across the
-  // replacement's edits, and the push is session-keyed so it survives disposal.
+  // Before the dispose: `runPostInterruptCommit` does nothing on a disposed runner. Skipped while the
+  // ordinary post-turn sequence runs, which arms its own push; a second one could race the PR flow's
+  // push (docs/307-branch-ahead-self-heal, section 4). Bounded so the restart cannot hang; a late
+  // flush re-reads `disposed` inside the workspace lock, and its push is session-keyed.
   if (runner && !runner.postTurnWorkInFlight && deps.postInterruptCommitDeps) {
     try {
       await withTimeout(

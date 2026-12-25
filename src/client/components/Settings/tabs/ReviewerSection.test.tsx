@@ -8,13 +8,8 @@ import type { AgentOption } from "../../../agent-types.js";
 import type { ReviewerSlotView } from "../../../../server/shared/types/agent-types.js";
 
 /**
- * docs/261 phase 3 (reqs 1, 5, 8) — what the Reviewer tab has to make visible.
- *
- * Req 8 is the demanding one and it is a UI requirement, not a storage one: for
- * each reviewer the tab says whether it is **auto-configured or pinned** and
- * **what it currently resolves to**, so a reviewer that changed because a
- * service was added is legible rather than surprising. The tests below are
- * mostly that sentence, split up.
+ * docs/261 reqs 1, 5, 8: each slot shows whether it is auto or pinned, and what it resolves
+ * to.
  */
 
 const agents: AgentOption[] = [
@@ -42,7 +37,6 @@ const agents: AgentOption[] = [
         canonicalModelKey: "claude-sonnet-5",
       },
       {
-
         serviceId: "openrouter",
         serviceName: "OpenRouter",
         billingMode: "key",
@@ -74,8 +68,6 @@ const agents: AgentOption[] = [
     installed: true,
     hasRunnableModels: true,
     models: ["deepseek-v4"],
-
-    // (req 3), so this must not become a second row the user picks between.
     eligibleModels: [
       {
         serviceId: "deepseek",
@@ -96,7 +88,6 @@ const agents: AgentOption[] = [
     },
   },
   {
-
     id: "grok",
     name: "Grok Build",
     installed: true,
@@ -163,8 +154,6 @@ function okFetch(reviewers: ReviewerSlotView[] = []) {
 
 beforeEach(() => {
   useSettingsStore.getState().setReviewers([]);
-
-  // *previous* test's toast — the assertion that must not be blind.
   useUiStore.getState().setToast(null);
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -184,9 +173,6 @@ describe("ReviewerSection", () => {
 
     expect(resolution).toContain("Claude Code");
     expect(resolution).toContain("High");
-
-    // this the "what it resolves to" check passes over a resolution that cannot
-
     expect(screen.getByTestId("reviewer-mode-pill-first").textContent).toBe("Subscription");
   });
 
@@ -292,8 +278,7 @@ describe("ReviewerSection", () => {
     const answered: ReviewerSlotView[] = [
       autoSlot("first", {
         source: "pinned",
-        // Sent `high` with the model; stored `medium`, because the newly
-
+        // Sent `high`; the server stored `medium`.
         pin: {
           serviceId: "openrouter",
           billingMode: "key",
@@ -409,12 +394,8 @@ describe("ReviewerSection", () => {
     expect(screen.getAllByTestId("reviewer-model-option-first-deepseek-v4")).toHaveLength(1);
   });
 
-  /**
-   * Pinning is atomic (req 8), and this is the model half of it. The level is
-   * deliberately omitted from the patch: the new model may resolve on a
-   * different harness with a different level set, and deriving that here is the
-   * client-side re-derivation req 8 rules out. The server completes the tuple.
-   */
+  // The level is omitted because the new model may run on another harness; the server fills
+  // it in.
   it("pins the whole triple when the model changes, leaving the level to the server", async () => {
     const user = userEvent.setup();
     const fetchMock = okFetch();
@@ -433,11 +414,6 @@ describe("ReviewerSection", () => {
     });
   });
 
-  /**
-   * The level half of the same rule: editing the reasoning pins the model too,
-   * so a slot can never end up half-pinned — a pinned level over a model that
-   * silently re-derives when a service is added.
-   */
   it("pins the model alongside the level when only the reasoning changes", async () => {
     const user = userEvent.setup();
     const fetchMock = okFetch();
@@ -460,18 +436,8 @@ describe("ReviewerSection", () => {
     });
   });
 
-  /**
-   * The levels offered are the DERIVED harness's, not the other one's — asked of
-   * the real catalogue rather than of this file's `agents` fixture.
-   *
-   * Since planning#435 the menu reads `reasoningOptionsFor(harness, selection)`,
-   * because the harness vocabulary alone over-promises: grok declares four
-   * levels and honours none of them on a key-billed row (docs/274 req 14). A
-   * fixture cannot answer that question, and one that disagrees with the
-   * catalogue would assert something ShipIt does not do — so the distinguishing
-   * levels below are real ones. Codex has `minimal`, while Claude does not;
-   * both now offer `max`.
-   */
+  // Levels come from the real catalogue, not the `agents` fixture: Codex has `minimal`,
+  // Claude does not.
   it("offers the derived harness's own reasoning levels", async () => {
     const user = userEvent.setup();
     useSettingsStore.getState().setReviewers([
@@ -742,8 +708,6 @@ describe("ReviewerSection", () => {
       .toContain("Subscription");
     expect(screen.getByTestId("reviewer-first-service-option-deepseek:key").textContent)
       .toContain("API key");
-
-    // rows because the fixture's four harnesses reach four `(service, mode)`
 
     expect(screen.getAllByTestId(/^reviewer-first-service-option-/)).toHaveLength(4);
     expect(screen.getByTestId("reviewer-first-service-option-xai:key").textContent)

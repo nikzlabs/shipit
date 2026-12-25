@@ -6,31 +6,12 @@ import { DeclaredSettings } from "./Settings/DeclaredSettings.js";
 import { useSetting } from "./Settings/declared-setting.js";
 
 /**
- * Settings → Network — "Network egress" (docs/172 / planning#92).
- *
- * A **global-only** first-class allowlist editor: the default-on containment
- * toggle and the *global* effective allowlist with provenance. Both are
- * generated from their declarations (docs/308-data-driven-settings slices 2 and
- * 6) — the toggle as an ordinary row, the allowlist as the component
- * `network.egress.hosts` names — so this file is what is left over: the
- * heading, the explanation, and the enforcement warning.
- *
- * The one per-*session* egress control — the containment override (Inherit /
- * Contained / Open) — deliberately lives on the session's own menu in the
- * sidebar (Session settings → `SessionSettingsDialog.tsx`), not in this global
- * dialog. (The blocked-egress card's "Add to allowlist" persists to the
- * *global* scope, so it shows up in this editor too.) Egress is a
- * container-start choice, so the copy states changes apply on the next restart.
+ * Settings → Network. Global only; the per-session override lives in `SessionSettingsDialog`.
  */
 export function SettingsEgress() {
   const loaded = useEgressStore((s) => s.loaded);
   const enforcementActive = useEgressStore((s) => s.enforcementActive);
-  /*
-    The warning is about the toggle right above it, so it reads the same value
-    the toggle does — the setting's own, rather than this panel's copy of it in
-    the allowlist view. The two agree, and reading one of them means they cannot
-    disagree for the round trip after a change.
-  */
+  // Read the setting itself, not the allowlist copy, so the warning cannot lag the toggle.
   const contained = useSetting("network.egressContained").value === true;
 
   const showEnforcementWarning = loaded && contained && !enforcementActive;

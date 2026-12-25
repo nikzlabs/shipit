@@ -34,7 +34,6 @@ const CHILD: Partial<SessionInfo> = {
   lastUsedAt: "2026-08-14T10:00:00.000Z",
 };
 
-// The runner's agent is reconciled on the wake path now: `wake-session.test.ts`.
 describe("sendChildMessage — which child may get a message (docs/233-child-session-report)", () => {
   it("rejects a resolved child before it stores a message for it", async () => {
     const inbox = stubInbox();

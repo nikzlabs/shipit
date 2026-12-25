@@ -177,9 +177,6 @@ describe("the Instructions tab's Save", () => {
     expect(screen.queryByTestId(`setting-changed-elsewhere-${USER}`)).not.toBeInTheDocument();
   });
 
-  // Nothing sequences two commits of the same setting, so the button is the
-  // thing that stops them overlapping: out-of-order responses would otherwise
-  // leave the record on the older value with the server holding the newer.
   it("refuses a second commit while the first is in flight", async () => {
     let answer = () => {};
     fetchMock.mockReturnValue(new Promise((resolve) => {

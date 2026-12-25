@@ -2,10 +2,7 @@
  * The GitHub credential row (docs/308-data-driven-settings inventory.md P2, P10,
  * P13, req 3).
  *
- * Its declaration carries the address that stores the token, so this names no
- * path and no payload field. What keeps it a component rather than a generated
- * control is the plan's slice 5 note: the write's answer is used, removing is a
- * second address, and what the card shows is the account rather than the value.
+ * A component because the write's answer is used and removal has its own address.
  */
 
 import { useState } from "react";
@@ -26,13 +23,7 @@ export function GitHubConnection({ settingKey }: { settingKey: SettingKey }) {
 
   const connected = status.authenticated;
 
-  /*
-    The repositories come back with the token and are what the Add Repository
-    dialog lists until a search replaces them, so they are seeded here rather
-    than left for a second request nobody makes. `false` is the form's signal to
-    say the token was refused, which the dialog used to swallow: its caller
-    returned `undefined` whatever happened.
-  */
+  // Seeds the Add Repository list; `false` makes the form report a refused token.
   const connect = async (token: string): Promise<boolean> => {
     setConnecting(true);
     try {
@@ -45,12 +36,7 @@ export function GitHubConnection({ settingKey }: { settingKey: SettingKey }) {
     }
   };
 
-  /*
-    A refused logout used to fail silently — the card simply stayed connected
-    with nothing said — and the status line is the only thing the user has,
-    because the token is never read back. The store action leaves the status
-    alone when the route refuses, so the card stays truthful and says why.
-  */
+  // `gitHubLogout` leaves the status alone when refused, so the card stays truthful.
   const disconnect = () => {
     if (!confirmingLogout) {
       setConfirmingLogout(true);

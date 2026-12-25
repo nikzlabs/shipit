@@ -200,7 +200,7 @@ describe("takeOfferedActions", () => {
     expect(stored.actions[1].takenAt).toBeDefined();
   });
 
-  it("does not move writeSeq: the, turnSeq: 0 user acted, the agent did not write", async () => {
+  it("does not move writeSeq: the user acted, the agent did not write", async () => {
     const { d, card } = await seededCard();
     await takeOfferedActions(d, "s1", [card.actions[0].offerId]);
     expect(d.sessionManager.get("s1")!.sessionStatus!.writeSeq).toBe(card.writeSeq);
@@ -293,8 +293,6 @@ describe("runStatusExclusive", () => {
     expect(order).toEqual(["a:start", "other", "a:end", "b:start", "b:end"]);
   });
 
-  // The helper test above proves the lock works; this proves each service uses
-  // it. Bypassing the wrappers leaves these assertions passing otherwise.
   it("holds every service entry point behind the session's lock", async () => {
     const { d, card } = await seededCard();
     let release = () => {};
@@ -366,11 +364,6 @@ describe("shouldCarryStatusNudge (docs/303 req 12–15, 38)", () => {
     });
   }
 
-  /*
-    req 38 — the gates below existed because the nudge spent a turn and retired the
-    resident process. The ask now rides the next turn's prompt, so each of these is a
-    miss that gets asked about instead of one that was dropped.
-  */
   it("asks about a turn a message reached after it started (req 34's shape)", () => {
     expect(shouldCarryStatusNudge(plainTurn())).toBe(true);
   });
@@ -721,13 +714,7 @@ describe("formatSessionStatusCardFull (docs/303 req 48)", () => {
     expect(stale).toContain("`replaceActions: true`");
   });
 
-  /**
-   * The promise of req 48, exercised rather than asserted about: take what the fetch
-   * printed, drop one offer, send the rest back — and the kept ones must keep their
-   * identity. The values are block-shaped on purpose: an independent review showed two
-   * different offers rendering IDENTICALLY in the readable listing, so this round-trips
-   * through the copyable JSON the fetch ends with, which is what the agent is told to use.
-   */
+  // Block-shaped values are ambiguous in the readable listing, so this round-trips through the JSON (req 48).
   it("round-trips through its JSON: a replacement drops one and keeps the rest exactly", async () => {
     const sessions = fakeSessions();
     sessions.track("s1");

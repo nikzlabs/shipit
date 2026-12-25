@@ -1,36 +1,6 @@
 /**
- * docs/264 phase 2 (reqs 5, 8, 9, 17, 18) — **Settings is the only way a role is
- * created.**
- *
- * Choosing a role's params means choosing among the services, models, harnesses
- * and levels *this install* offers, and the UI is the only surface that can show
- * that set (req 5). So this is where roles come from.
- *
- * **docs/308-data-driven-settings slice 6b made it the component `roles` and
- * `reviewers` both name**, so the Roles tab is the scroll container and nothing
- * else. One component for two declarations rather than two: the roles list and
- * the reviewer's metadata open the same {@link RoleEditor} through the same
- * write, so a second registered component would be a second mount site for one
- * dialog. It keeps the writer its operations need — create, rename, remove, pin —
- * which is what requirement 3 asks of a panel.
- *
- * **Two parts, not one list**, and the split is honest rather than untidy. Every
- * other role is one pinned tuple, while the reviewer's params are docs/261's
- * **two ranked candidate slots** (req 2) — no single row of controls can
- * configure that, and the reviewer can be neither renamed nor deleted. So the
- * pinned roles come first as a list, and the Reviewer follows in its own section
- * with the two slot cards exactly as docs/261 ships them — the roles a user
- * creates lead, and the one special case sits after them. Uniformity holds where
- * it is true (one store, one lookup, one refusal) and stops at the screen.
- *
- * **A row is a summary, never a control** (req 17): the name, what it is for, and
- * what it resolves to, plus open and delete. Editing all of it happens in the
- * {@link RoleEditor}, in one write.
- *
- * **Nothing is optimistic.** The server resolves every role against one
- * credential snapshot and the response replaces the list — a local guess would
- * have to reimplement which harness can carry which model, which is exactly the
- * second implementation this feature keeps out of the browser.
+ * The roles and reviewers panels (docs/264-agent-roles, docs/308-data-driven-settings).
+ * Nothing is optimistic: the server resolves every role, and its response replaces the list.
  */
 
 import { useState } from "react";
@@ -53,13 +23,8 @@ import { RoleEditor } from "../roles/RoleEditor.js";
 import type { RoleView, RoleWrite } from "../../../../server/shared/types/agent-types.js";
 
 /**
- * Re-read the roles from the server.
- *
- * Used only after an ambiguous write failure — a dropped connection cannot say
- * whether the server committed — exactly as `ReviewerSection` does. Failing
- * quietly is right: this runs behind an error the user can already see, and a
- * second message about the reconciliation would name a symptom rather than a
- * cause.
+ * After a failed write, because the server may have saved it. Silent, because the write error
+ * is already shown.
  */
 async function refetchRoles(): Promise<void> {
   try {
@@ -123,11 +88,8 @@ export function RolesSettings() {
       <section className="flex flex-col gap-3">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
-            {/* docs/272-user-selectable-roles req 16 — the SAME mark the composer shows, beside
-                the word it stands for. That is the whole reason it is here: in
-                the composer the mark is unlabelled, and a mark nobody has seen
-                is a puzzle. Roles are created here, so this is where a user
-                meets it with its name — neither half of the rule works alone. */}
+            {/* The composer shows this mark without its name, so the name is given here
+                (docs/272-user-selectable-roles req 16). */}
             <h3
               className="flex items-center gap-1.5 text-sm font-medium text-(--color-text-primary)"
             >
@@ -199,8 +161,7 @@ export function RolesSettings() {
 
       {editing && (
         <RoleEditor
-          // Remounts on target change, so the draft never carries a previous
-
+          // Remounts on target change, so a draft never carries over to another role.
           key={editing.role?.name ?? "__new__"}
           role={editing.role}
           agentList={agentList}

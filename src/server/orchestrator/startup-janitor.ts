@@ -573,7 +573,7 @@ function reclaimSharedTrees(stateDir: string): number {
 
 interface ShipitRefsConnection {
   pageInfo: { hasNextPage: boolean; endCursor: string | null };
-  nodes: { name: string }[];
+  nodes: { name: string; target: { oid: string } | null }[];
 }
 
 interface ShipitRefsQueryResult {
@@ -586,7 +586,7 @@ interface ShipitRefsQueryResult {
 
 interface ShipitPrStatesConnection {
   pageInfo: { hasNextPage: boolean; endCursor: string | null };
-  nodes: { state: "OPEN" | "MERGED"; headRefName: string }[];
+  nodes: { state: "OPEN" | "MERGED"; headRefName: string; headRefOid: string; isCrossRepository: boolean }[];
 }
 
 interface ShipitPrStatesQueryResult {
@@ -641,7 +641,7 @@ async function sweepOrphanMergedBranches(
     const parsed = parseGitHubRemote(repo.url);
     if (!parsed) continue;
 
-    let branches: { shortName: string; states: string[] }[];
+    let branches: ShipitBranch[];
     try {
       branches = await fetchShipitBranchesWithPrStates(
         githubAuthManager, parsed.owner, parsed.repo,
@@ -694,9 +694,8 @@ async function sweepOrphanMergedBranches(
     const eligible = branches.filter((b) => {
       const fullName = `shipit/${b.shortName}`;
       if (liveBranches.has(fullName)) return false;
-      const hasMerged = b.states.includes("MERGED");
-      const hasOpen = b.states.includes("OPEN");
-      return hasMerged && !hasOpen;
+      // A tip past the merged commit is work that no pull request holds.
+      return b.mergedHeads.has(b.tip) && !b.hasOpen;
     });
 
     if (branches.length > 0) {
@@ -713,7 +712,7 @@ async function sweepOrphanMergedBranches(
 
       try {
         await sleep(paceMs);
-        await git.deleteBranch(fullName);
+        await git.deleteBranch(fullName, branch.tip);
         removed += 1;
       } catch (err) {
         const message = getMessage(err);
@@ -733,25 +732,32 @@ async function sweepOrphanMergedBranches(
   return removed;
 }
 
+interface ShipitBranch {
+  shortName: string;
+  tip: string;
+  hasOpen: boolean;
+  mergedHeads: ReadonlySet<string>;
+}
+
 // Join from the PR side: Ref.associatedPullRequests has omitted merged PRs in production.
 async function fetchShipitBranchesWithPrStates(
   githubAuthManager: GitHubAuthManager,
   owner: string,
   repo: string,
-): Promise<{ shortName: string; states: string[] }[]> {
+): Promise<ShipitBranch[]> {
   // Ref names are relative to refs/heads/shipit/; PR headRefName includes shipit/.
   const refsQuery = /* GraphQL */ `
     query ShipitBranchRefs($owner: String!, $repo: String!, $cursor: String) {
       repository(owner: $owner, name: $repo) {
         refs(refPrefix: "refs/heads/shipit/", first: 100, after: $cursor) {
           pageInfo { hasNextPage endCursor }
-          nodes { name }
+          nodes { name target { oid } }
         }
       }
     }
   `;
 
-  const branchNames: string[] = [];
+  const branches: { name: string; tip: string }[] = [];
   let cursor: string | null = null;
   for (let page = 0; page < 50; page += 1) {
     const result: ShipitRefsQueryResult | null = await githubAuthManager.graphqlQuery(
@@ -759,7 +765,9 @@ async function fetchShipitBranchesWithPrStates(
     );
     const refs: ShipitRefsConnection | null | undefined = result?.data?.repository?.refs;
     if (!refs) break;
-    for (const node of refs.nodes) branchNames.push(node.name);
+    for (const node of refs.nodes) {
+      if (node.target) branches.push({ name: node.name, tip: node.target.oid });
+    }
     if (!refs.pageInfo.hasNextPage) break;
     cursor = refs.pageInfo.endCursor;
     if (!cursor) break;
@@ -770,13 +778,13 @@ async function fetchShipitBranchesWithPrStates(
       repository(owner: $owner, name: $repo) {
         pullRequests(states: [OPEN, MERGED], first: 100, after: $cursor) {
           pageInfo { hasNextPage endCursor }
-          nodes { state headRefName }
+          nodes { state headRefName headRefOid isCrossRepository }
         }
       }
     }
   `;
 
-  const prStatesByHead = new Map<string, Set<string>>();
+  const prsByHead = new Map<string, { hasOpen: boolean; mergedHeads: Set<string> }>();
   cursor = null;
   let readToEnd = false;
   for (let page = 0; page < 50; page += 1) {
@@ -786,12 +794,15 @@ async function fetchShipitBranchesWithPrStates(
     const prs: ShipitPrStatesConnection | null | undefined = result?.data?.repository?.pullRequests;
     if (!prs) break;
     for (const node of prs.nodes) {
-      let set = prStatesByHead.get(node.headRefName);
-      if (!set) {
-        set = new Set();
-        prStatesByHead.set(node.headRefName, set);
+      // A fork's branch can have the same name.
+      if (node.isCrossRepository) continue;
+      let entry = prsByHead.get(node.headRefName);
+      if (!entry) {
+        entry = { hasOpen: false, mergedHeads: new Set() };
+        prsByHead.set(node.headRefName, entry);
       }
-      set.add(node.state);
+      if (node.state === "OPEN") entry.hasOpen = true;
+      else entry.mergedHeads.add(node.headRefOid);
     }
     if (!prs.pageInfo.hasNextPage) {
       readToEnd = true;
@@ -801,14 +812,19 @@ async function fetchShipitBranchesWithPrStates(
     if (!cursor) break;
   }
   // A branch is deleted for having no open pull request, and a page not read can hold one.
-  if (branchNames.length > 0 && !readToEnd) {
+  if (branches.length > 0 && !readToEnd) {
     throw new Error("the list of pull requests could not be read to its end");
   }
 
-  return branchNames.map((shortName) => ({
-    shortName,
-    states: Array.from(prStatesByHead.get(`shipit/${shortName}`) ?? []),
-  }));
+  return branches.map(({ name, tip }) => {
+    const prs = prsByHead.get(`shipit/${name}`);
+    return {
+      shortName: name,
+      tip,
+      hasOpen: prs?.hasOpen ?? false,
+      mergedHeads: prs?.mergedHeads ?? new Set<string>(),
+    };
+  });
 }
 
 // Archive fallback when the runner was already disposed and cannot remove its volumes.

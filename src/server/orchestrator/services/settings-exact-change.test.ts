@@ -14,17 +14,7 @@ import { nonTurnModelSeedCandidate } from "./settings.js";
 import { ServiceError } from "./types.js";
 import { proposalFixture, type ProposalFixture } from "./settings-proposal-test-helpers.js";
 
-/**
- * A card names the exact change the click applies
- * (docs/299-agent-settings-access req 4).
- *
- * Not the click gate — `settings-decision.test.ts` owns that — but the other
- * half of the requirement: that what the card displays is what the store ends
- * up holding. Two shipped proposals showed one thing and stored another, and
- * the defences here are prospective first (the value is normalised before it is
- * displayed, a change that cannot be shown truthfully is refused) with the
- * store's own read-back as the last word.
- */
+/** What the card displays is what the store ends up holding (docs/299-agent-settings-access req 4). */
 
 let fx: ProposalFixture;
 
@@ -151,9 +141,8 @@ describe("a clear the install would immediately undo", () => {
 
     const message = await refusal({ key: PIN, valueText: "null", reason: "let ShipIt choose" });
 
-    // The save hook reseeds the pin the moment the clear is stored, and so does
-    // every build of the settings payload — so "not set" is not a state this
-    // setting can be left in, and a card is not the place to find that out.
+    // The save hook reseeds the pin as soon as the clear is stored, so "not set" is not a
+    // reachable state.
     expect(message).toContain("does not leave it unset");
     expect(fx.credentialStore.getNonTurnModel()).toEqual(seeded);
   });
@@ -199,12 +188,7 @@ describe("a writer that drops an empty value", () => {
   const EFFORT = "roles[].reasoningEffort";
   const ROLE = "deep-dive";
 
-  /**
-   * A pinned role on whatever this catalogue offers a reasoning level for.
-   * Naming a model and a level here would make an unrelated catalogue edit —
-   * a retired model, a harness that stops offering a level — fail a test about
-   * an empty string.
-   */
+  /** Found in the catalogue, so a retired model or level does not fail this test. */
   function pinRole(level?: string) {
     for (const harness of allHarnesses()) {
       for (const service of allServices()) {
@@ -256,10 +240,7 @@ describe("a writer that drops an empty value", () => {
   });
 
   it("still names a stored level no harness offers, rather than hiding it as unset", async () => {
-    // The normalisation is about the EMPTY string and nothing else. Reading a
-    // stale level back as "not set" would tell the user the field is clear
-    // while the role is stranded on a level nothing honours — and would leave
-    // the clear that fixes it refused as "already not set".
+    // Only the EMPTY string reads as unset; a stale level must stay visible and clearable.
     pinRole("ultra-stale");
 
     const entry = await getSettingForAgent(fx.deps.read, fx.sessionId, EFFORT);

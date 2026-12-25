@@ -111,7 +111,7 @@ describe("confineGitDiscovery", () => {
     const before = outerState();
     const cache = new RepoGit(emptyCache, CREDENTIAL);
 
-    await expect(cache.deleteBranch("main")).rejects.toThrow(/not a git repository/);
+    await expect(cache.deleteBranch("main", "0".repeat(40))).rejects.toThrow(/not a git repository/);
 
     expect(outerState()).toEqual(before);
   });

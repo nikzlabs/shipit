@@ -65,28 +65,16 @@ export interface ResetSkipInfo extends ResetSkip {
 const NOT_MOVED: ResetOutcome = { moved: false };
 
 /**
- * docs/218 req 6 — which merge a decline belongs to.
- *
- * `mergedAt` leads because it is the only thing present on EVERY merged session:
- * `computeResetBlocker` calls a session eligible whenever HEAD is contained in
- * `origin/<base>`, with no anchor at all, so an identity that needed
- * `mergedHeadSha` would silently fail to record the decline for exactly those
- * sessions — and they would be offered again on the next message. `markMerged`
- * writes it once per merge (`AND merged_at IS NULL`) and `clearMerged` nulls it,
- * so it changes with the merge; the head is appended because a second-resolution
- * timestamp alone is a weak identity.
+ * docs/218-auto-reset-merged-branch-on-continue req 6: the merge's identity. `mergedAt` leads because
+ * it is set on every merged session; `mergedHeadSha` can be missing, and two merges can share a head.
+ * The head is appended because older rows hold `mergedAt` with only second resolution.
  */
 export function mergeContinueAnchor(session: SessionInfo | undefined): string | undefined {
   if (!session?.mergedAt) return undefined;
   return `${session.mergedAt}|${session.mergedHeadSha ?? ""}`;
 }
 
-/**
- * The user already answered this merge's offer. Deliberately NOT part of
- * `computeResetBlocker`: that is the *safety* gate, shared with
- * `resetBranchToBaseExplicit`, and `shipit branch reset-to-base` must still work
- * after a decline. This is the separate question of whether to make the offer.
- */
+/** Not part of `computeResetBlocker`: `shipit branch reset-to-base` must still work after a decline. */
 export function declinedThisMerge(session: SessionInfo | undefined): boolean {
   const anchor = mergeContinueAnchor(session);
   return anchor !== undefined && session?.mergeContinueDeclinedAnchor === anchor;
@@ -100,12 +88,9 @@ const ALREADY_DECLINED: ResetSkip = {
 };
 
 /**
- * docs/218 req 6 — this merge's compaction offer is spent: a message started the
- * compaction, or unticked it. A reset that does not move the branch leaves the
- * session merged, clean and on `mergedHeadSha`, which is exactly the eligible
- * state, so without this the next message compacted again. It says nothing about
- * the reset: that stays offered, with its own control, until it moves the branch
- * or the user unticks it.
+ * docs/218-auto-reset-merged-branch-on-continue reqs 6-7: this merge's compaction offer is spent,
+ * because a message started the compaction or unticked it; the reset stays on offer. A compaction whose reset does not move the branch leaves the session
+ * eligible, so without this the next message would compact again.
  */
 export function compactedThisMerge(session: SessionInfo | undefined): boolean {
   const anchor = mergeContinueAnchor(session);
@@ -640,15 +625,8 @@ export async function checkResetPreconditions(
       detail: `HEAD is on '${branch}', not the session branch '${session.branch}'`,
     };
   }
-  /*
-    Matching `session.branch` is not proof of ownership, and neither is the
-    absence of a recorded branch a reason to assume it: the check above passed
-    on ANY branch when `session.branch` was falsy, and a headless session takes
-    an explicit branch name while a fork takes a caller-supplied one. What the
-    reset actually needs to know is narrower — it ends in a force-push that is
-    allowed to REWIND, so the one branch it must never resolve to is a shared
-    one. Ask that directly rather than inferring it from the recorded name.
-  */
+  // The reset ends in a force-push that may rewind, so it must never target a shared branch, whatever
+  // `session.branch` says or when it is unset (docs/312-base-branch-push-protection).
   if (await findSharedBranchRefusal(git, branch)) {
     return {
       clause: "wrong-branch",

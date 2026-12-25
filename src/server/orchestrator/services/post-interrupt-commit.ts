@@ -27,15 +27,8 @@ export interface PostInterruptCommitDeps {
 // Allow pending writes time to finish before committing partial work.
 export const INTERRUPT_COMMIT_FALLBACK_DELAY_MS = 2000;
 
-/**
- * Build the whole dependency set in one place.
- *
- * Every call site had assembled it by hand and every one of them had left
- * `scheduleAutoPush` out, so an interrupted turn committed and then never
- * pushed — one of the ways a branch ends up permanently ahead of its remote.
- * Spread the result: it is empty when the poller is absent, which is what
- * makes the commit optional without making the push forgettable.
- */
+// Call sites spread this instead of listing fields: a missing `scheduleAutoPush` can leave the
+// commit unpushed. Empty when a required dependency is absent, which makes the commit optional.
 export function postInterruptCommitDepsFrom(
   deps: Partial<PostInterruptCommitDeps> & { prStatusPoller?: PrStatusPoller },
 ): { postInterruptCommitDeps: PostInterruptCommitDeps } | Record<string, never> {

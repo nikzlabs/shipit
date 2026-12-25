@@ -28,6 +28,7 @@ export interface GitManagerOptions {
 
 const DEFAULT_WORKSPACE_DIR = "/workspace";
 const STDERR_TAIL_LIMIT = 8192;
+const SCAN_COMMITS_PER_CALL = 500;
 
 // pnpm can relocate its store to the workspace mountpoint despite store-dir config.
 // Claude's worktree tools create agent worktrees under .claude/worktrees/, which
@@ -168,6 +169,20 @@ export interface ForcePushOptions {
    * rewind ShipIt performs on purpose. It does not relax `assertPlainBranchName`.
    */
   allowRewind?: boolean;
+}
+
+/** ShipIt's refusal to publish a commit that holds a likely credential (docs/213). */
+export class SecretPushRefusedError extends Error {
+  constructor(readonly findings: SecretFinding[]) {
+    const where = findings
+      .map((f) => `${f.line ? `${f.file}:${f.line}` : f.file} — ${f.description} (${f.redacted})`)
+      .join("; ");
+    super(
+      `Not pushed: a commit that is not on the remote holds a likely secret: ${where}. `
+      + "A later commit that removes it is not enough; the commit that adds it must be rewritten.",
+    );
+    this.name = "SecretPushRefusedError";
+  }
 }
 
 export function assertPlainBranchName(branch: string): void {
@@ -579,12 +594,54 @@ export class GitManager {
     }
   }
 
-  // New-commit scanners must establish that from is an ancestor of to.
-  async diffRange(from: string, to: string): Promise<string> {
+  /**
+   * The likely secrets that publishing `ref` would add to the remote, commit by commit: the
+   * history keeps what a later commit removes. A commit that `branch` already holds on the
+   * remote under another SHA is skipped, so a rebase of published work is not refused.
+   */
+  async scanUnpublishedCommits(
+    branch: string | null, remote = "origin", ref = `refs/heads/${branch ?? ""}`,
+  ): Promise<SecretFinding[]> {
+    const listed = async (...args: string[]): Promise<string[]> =>
+      (await this.git.raw(["rev-list", ...args, "--"])).split("\n").filter(Boolean);
+    const tracking = `refs/remotes/${remote}/${branch ?? ""}`;
+    let commits = await listed(ref, "--not", `--remotes=${remote}`);
+    if (commits.length > 0 && branch && await this.getRefHash(tracking)) {
+      const notRebased = new Set(await listed("--cherry-pick", "--right-only", `${tracking}...${ref}`));
+      commits = commits.filter((sha) => notRebased.has(sha));
+    }
+    let patches = "";
+    for (let i = 0; i < commits.length; i += SCAN_COMMITS_PER_CALL) {
+      patches += await this.git.raw([
+        "log", "--no-walk=unsorted", "--patch", "--format=", "--no-color", "--no-ext-diff", "--no-textconv",
+        "--diff-merges=combined", ...commits.slice(i, i + SCAN_COMMITS_PER_CALL), "--",
+      ]);
+    }
+    return scanDiffForSecrets(patches);
+  }
+
+  /**
+   * Scan what `branch` holds now and push exactly that commit, so that a commit made in between
+   * is not published unscanned. Called last, because a turn can commit during the LFS upload.
+   */
+  private async pushScannedCommit(
+    credential: GitRemoteCredential | null, remote: string, branch: string, args: string[],
+  ): Promise<void> {
+    const git = this.gitWith(withoutLfsHost(credential));
+    const ref = `refs/heads/${branch}`;
+    // Unlike rev-parse, this tells a missing branch from a failed read. It also lists branches below the name.
+    const listed = await this.git.raw(["for-each-ref", "--format=%(objectname) %(refname)", ref]);
+    const sha = listed.split("\n").find((line) => line.endsWith(` ${ref}`))?.split(" ")[0];
+    if (!sha) throw new Error(`error: src refspec ${branch} does not match any`);
+    const findings = await this.scanUnpublishedCommits(branch, remote, sha);
+    if (findings.length > 0) throw new SecretPushRefusedError(findings);
+    await git.push(remote, `${sha}:${ref}`, args);
+    // --set-upstream does nothing for a commit id.
     try {
-      return await this.git.diff([`${from}..${to}`]);
-    } catch {
-      return "";
+      await this.git.raw(["config", `branch.${branch}.remote`, remote]);
+      await this.git.raw(["config", `branch.${branch}.merge`, ref]);
+    } catch (err) {
+      console.warn(`[git] pushed ${branch}, but could not record its upstream:`, String(err));
     }
   }
 
@@ -662,7 +719,7 @@ export class GitManager {
     assertPlainBranchName(currentBranch);
     const credential = await this.remoteCredential(remote, { lfsHost: true });
     await this.uploadLfsObjects(credential, remote, currentBranch);
-    await this.gitWith(withoutLfsHost(credential)).push(remote, currentBranch, ["--set-upstream"]);
+    await this.pushScannedCommit(credential, remote, currentBranch, []);
     const msg = `Pushed to ${remote}/${currentBranch}`;
     console.log("[git]", msg);
     return msg;
@@ -1124,7 +1181,8 @@ export class GitManager {
     branch: string,
     expectedRemoteSha: string,
   ): Promise<void> {
-    const local = await this.getRefHash(branch);
+    // A tag of the same name would win over a bare branch name.
+    const local = await this.getRefHash(`refs/heads/${branch}`);
     if (!local || local === expectedRemoteSha) return;
 
     // The tip is read with `ls-remote`, which transfers no objects — so on a
@@ -1180,11 +1238,11 @@ export class GitManager {
       await this.refuseRewindingForcePush(remote, branch, expectedRemoteSha);
     }
     const args = expectedRemoteSha
-      ? [`--force-with-lease=${branch}:${expectedRemoteSha}`, "--set-upstream"]
-      : ["--set-upstream"];
+      ? [`--force-with-lease=${branch}:${expectedRemoteSha}`]
+      : [];
     const credential = await this.remoteCredential(remote, { lfsHost: true });
     await this.uploadLfsObjects(credential, remote, branch);
-    await this.gitWith(withoutLfsHost(credential)).push(remote, branch, args);
+    await this.pushScannedCommit(credential, remote, branch, args);
     const msg = `Force pushed to ${remote}/${branch}`;
     console.log("[git]", msg);
     return msg;
@@ -1293,13 +1351,20 @@ export class GitManager {
   }
 
   async createAndPushTag(tag: string, message: string, remote = "origin", ref?: string): Promise<void> {
-    const args = ["tag", "-a", tag, "-m", message, ...(ref ? [ref] : [])];
+    const sha = (await this.git.revparse([`${ref ?? "HEAD"}^{commit}`])).trim();
+    const findings = await this.scanUnpublishedCommits(null, remote, sha);
+    if (findings.length > 0) throw new SecretPushRefusedError(findings);
+    const args = ["tag", "-a", tag, "-m", message, sha];
     await this.git.raw(args);
     try {
+      const tagObject = (await this.git.revparse([`refs/tags/${tag}`])).trim();
+      if ((await this.git.revparse([`${tagObject}^{commit}`])).trim() !== sha) {
+        throw new Error(`Tag ${tag} was moved while ShipIt created it; nothing was pushed.`);
+      }
       const credential = await this.remoteCredential(remote, { lfsHost: true });
       // An rc tag can name a commit no branch push has published.
       await this.uploadLfsObjects(credential, remote, tag);
-      await this.gitWith(withoutLfsHost(credential)).push(remote, tag);
+      await this.gitWith(withoutLfsHost(credential)).push(remote, `${tagObject}:refs/tags/${tag}`);
     } catch (err) {
       // A tag left behind fails the retry at creation, and the planner skips to the next rc.
       try {

@@ -394,3 +394,22 @@ describe("sandbox diagnostics", () => {
     expect(logs[0].text).toContain("Invalid configuration");
   });
 });
+
+describe("tool call input", () => {
+  it.each([
+    ["the JSON value null", null],
+    ["null as JSON text", "null"],
+  ])("is an empty object when the arguments are %s", (_case, args) => {
+    const { handler, events } = makeHandler();
+    handler.handleNotification({
+      method: "item/started",
+      params: { item: { id: "m1", type: "mcpToolCall", server: "probe", tool: "snap", arguments: args } },
+    });
+    expect(events).toEqual([
+      expect.objectContaining({
+        type: "agent_assistant",
+        content: [expect.objectContaining({ type: "tool_use", id: "m1", input: {} })],
+      }),
+    ]);
+  });
+});

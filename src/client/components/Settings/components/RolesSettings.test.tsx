@@ -11,18 +11,8 @@ import type { RoleView } from "../../../../server/shared/types/agent-types.js";
  * docs/264 phase 2 (reqs 1, 2, 5, 6, 8, 9, 17, 18) — what the Settings surface
  * has to make true.
  *
- * The demanding ones are req 6 and the unresolved view, and both are places a
- * picker-based UI goes wrong by default:
- *
- *  - **req 6** — a model carried by TWO harnesses needs a real picker, because
- *    nothing else can say which harness the role means. The fixture below has
- *    one (`deepseek-v4`, on both installed agents) and one that is single-harness
- *    (`claude-opus-5`), so the two branches are pinned against each other rather
- *    than against a hand-waved "some model".
- *  - **the unresolved role** — with no eligible row to match, a resolution-only
- *    list would either drop the row or silently show the first available value.
- *    It has to render the RAW stored tuple and keep both controls, or a role
- *    whose model was retired can never be repaired.
+ * `deepseek-flash` is on both harnesses and `claude-opus-5` on one, so both harness branches are
+ * covered.
  */
 
 const agents: AgentOption[] = [
@@ -179,27 +169,8 @@ describe("RolesSettings — the list", () => {
     expect(screen.queryByTestId("role-editor-model-trigger")).toBeNull();
   });
 
-  /**
-   * A role row states its harness flat — "running on Claude Code" — and that is
-   * CORRECT here, which is the opposite of the reviewer row's answer to the same
-   * sentence. The two look identical and are not the same claim:
-   *
-   *  - A reviewer slot pins `(service, billing mode, model)` only. Its harness is
-   *    derived (docs/261 req 3) implementer-independently for the Settings view
-   *    and re-derived at review time against `avoidHarnessId`, so the view is a
-   *    prediction and is worded as one.
-   *  - A **pinned role** stores `harnessId` outright, and `resolveRoleByName`'s
-   *    pinned branch takes the role's harness verbatim — `implementer` is read
-   *    only where the ranking runs, which a pinned role never reaches. So this
-   *    row reports what the user chose and what will run.
-   *
-   * The reserved `reviewer` role carries no `resolved` at all (its params are
-   * docs/261's two ranked slots), so it never renders this line either way.
-   *
-   * This test exists because the resemblance already misled a reader into
-   * proposing the reviewer row's fix here too. Qualifying this harness would say
-   * a stored parameter might not apply, which is false and undoes docs/264-agent-roles req 6.
-   */
+  // Unlike a reviewer slot, a pinned role stores its harness (docs/264-agent-roles req 6), so
+  // the row must not qualify it as a prediction.
   it("states a pinned role's harness flat — it is stored, not derived", () => {
     useSettingsStore.getState().setRoles([REVIEWER, pinnedRole()]);
     render(<RolesSettings />);

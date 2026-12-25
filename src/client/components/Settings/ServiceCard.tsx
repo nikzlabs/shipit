@@ -1,43 +1,7 @@
 /**
- * docs/252 — the **one** card Settings → Model providers is built from.
- *
- * Before this, the list rendered two different things: string-delivered
- * credentials got a bordered card with a service name and a billing-mode pill,
- * while an account-backed subscription (Anthropic, OpenAI) got a bare,
- * borderless `ProviderAccountsCard` sitting *outside* the card list and titled
- * after the *harness* vendor ("Claude subscriptions"). Two components, two
- * visual languages, one list — which is what read as "elements from the old
- * system and from the new system".
- *
- * So the chrome lives here and nowhere else, and both bodies are children of
- * it. The card is deliberately dumb: it owns the border, the header (avatar,
- * service name, billing-mode pill, credential count), the model chips and the
- * shaded routing band, and it owns no credential logic at all. Which rows go
- * inside, and what the routing band contains, is the caller's.
- *
- * **It has no header action.** It carried one — "Add account" on an
- * account-backed card, "Add another" on a key one — until docs/252 req 17 made
- * the panel's "Add a service" the single way in. What is left is a card that
- * shows and manages what exists.
- *
- * The header names the **service** (`Anthropic`), never the harness that
- * happens to drive it (`Claude`). A credential belongs to a service; the
- * harness is a separate axis this feature exists to stop conflating with it.
- *
- * **One header line and the credentials — nothing else** (docs/252 req 19).
- * Measured at 470px, the Anthropic subscription card was 272px holding 39px of
- * credential, and the DeepSeek key card 148px holding the same 39px. What filled
- * the rest was a description sentence, an account empty-state box, a sentence
- * about environment variables and a row of model-id chips that grows with the
- * catalogue — none of it saying anything about *this* install. Two of those are
- * deleted at the caller; the two this component owned are gone from here:
- *
- * - The `description` prop. "Connect one or more subscriptions. ShipIt fails
- *   over between them when one runs out." is stated by the routing band, which
- *   appears exactly when there is something to route between; "Metered — no
- *   quota to report" is the **API key** pill, one control to the left.
- * - The chip row, which is **moved rather than deleted**: it becomes the
- *   `N models` control in the top-right corner, naming them on hover.
+ * Chrome shared by every credential card in Settings → Model providers
+ * (docs/252-custom-models). It names the service, never the harness, and holds no credential
+ * logic.
  */
 
 import type { ReactNode } from "react";
@@ -46,8 +10,6 @@ import { Badge } from "../ui/badge.js";
 import { WithTooltip } from "../ui/tooltip.js";
 import { BillingModePill, MODE_LABEL } from "../BillingModePill.js";
 import type { BillingMode, ServiceDef } from "../../../server/shared/catalogue/index.js";
-
-// the same statement about the same pair. Re-exported because this module was
 
 export { MODE_LABEL };
 
@@ -63,26 +25,6 @@ function ServiceAvatar({ service }: { service: ServiceDef }) {
   );
 }
 
-/**
- * **The model list, reachable without occupying the card** (docs/252 req 19,
- * the human's own placement: "a 'models' chip or icon, maybe on the right top
- * corner").
- *
- * The ids were a wrapped row of monospace chips under the credentials — the one
- * element on the card that grows with ShipIt's catalogue rather than with the
- * user's setup, so an eight-model service spent three lines saying something
- * the user reads once and then never again. The count is what is worth a glance.
- *
- * **The names are no longer a hover** (req 23). This carried a tooltip listing
- * the raw ids, which said less than it appeared to: no label, no window, no
- * price, and no word about which harness could drive any of them — and only for
- * a service already configured, since an unconfigured one has no card to hover.
- * The control now opens {@link SupportedModelsDialog} at this service, which
- * answers all of that in one place; the tooltip says what pressing it does
- * rather than duplicating a shorter version of the answer.
- *
- * `type="button"` keeps it out of any enclosing form.
- */
 function ModelsControl({
   count,
   serviceName,
@@ -132,25 +74,15 @@ export function ServiceCard({
   modelCount: number;
 
   onShowModels: () => void;
-  /**
-   * The shaded band under the body.
-   *
-   * It lost its `routingTitle` with the compaction, and the string did not go
-   * with it: "How ShipIt picks between these accounts" is now the segmented
-   * control's own accessible name (`role="radiogroup"`, in `CredentialRouting`)
-   * rather than a line of uppercase above it. It is deliberately **not** a
-   * tooltip — a tooltip needs a hoverable trigger of its own, the two segments
-   * fill the group's box, so every hover would land on a segment and the
-   * group's tooltip would either never open or fight the one that does.
-   */
+  /** The shaded band under the body. */
   routing?: ReactNode;
   children: ReactNode;
   testId: string;
 }) {
   return (
     <div
-      // `shrink-0` is load-bearing, not decoration. The panel is a
-
+      // Keep `shrink-0`: the panel is a flex column, and `overflow-hidden` would let the card
+      // collapse.
       className="shrink-0 overflow-hidden rounded-md border border-(--color-border-secondary)"
       data-testid={testId}
     >

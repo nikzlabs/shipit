@@ -7,7 +7,7 @@ import {
   type AutoPushDeps,
 } from "./auto-push-scheduler.js";
 import { DIVERGED_PUSH_AGENT_NOTICE } from "./push-divergence.js";
-import type { GitManager } from "../../shared/git.js";
+import { SecretPushRefusedError, type GitManager } from "../../shared/git.js";
 import { LfsUploadError } from "../../shared/git-lfs-push.js";
 import type { SessionRunnerInterface } from "../session-runner.js";
 import { isOpsSafeLine } from "./host-session-logs.js";
@@ -439,6 +439,18 @@ describe("auto-push scheduler — a push that cannot happen is never silent", ()
       "server",
       expect.stringContaining("remote hung up"),
     );
+  });
+
+  it("records a push refused for a secret in ShipIt's own words, whatever the file is named", async () => {
+    const deps = makeDeps();
+    const refusal = new SecretPushRefusedError([
+      { rule: "github-pat", description: "GitHub token", file: ".github/workflows/ci.yml", line: 3, redacted: "ghp_…" },
+    ]);
+    createAutoPushScheduler(deps).schedule(fakeGit({ push: vi.fn(async () => { throw refusal; }) }), "s1");
+
+    await fireDebounce();
+
+    expect(deps.broadcastLog.mock.calls).toEqual([["s1", "server", refusal.message]]);
   });
 
   it("records a diverged branch in the session log even with no runner attached", async () => {

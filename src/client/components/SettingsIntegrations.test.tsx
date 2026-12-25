@@ -1,12 +1,3 @@
-/**
- * The Integrations tab's shape (docs/201), now that all of it is generated from
- * the declarations (docs/308-data-driven-settings slices 5 and 6).
- *
- * What is asserted here is the TAB: which sections it has, in what order, and
- * that every panel on it is placed by its own declaration rather than by the tab
- * file. What each connection does lives beside its component.
- */
-
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import { render, screen, cleanup, waitFor } from "@testing-library/react";
 import { SettingsIntegrations } from "./SettingsIntegrations.js";
@@ -77,11 +68,6 @@ describe("SettingsIntegrations (docs/201)", () => {
     expect(screen.getAllByText("Managed by ShipIt").length).toBeGreaterThanOrEqual(2);
   });
 
-  /*
-    It led this tab for one release, above the GitHub connection it depends on.
-    It is on Advanced → Automation now, and its req 4 visibility — the row is
-    shown whether or not GitHub is connected — is asserted where it renders.
-  */
   it("does not carry the auto-create-PR row, which moved to Advanced", () => {
     render(<SettingsIntegrations />);
     expect(screen.queryByRole("switch", {

@@ -60,13 +60,8 @@ export interface StoredItem {
   /** This declaration's field, for this instance. Stored, never projected. */
   readonly raw: unknown;
   /**
-   * ShipIt-derived sentences about this instance; never any of its value.
-   *
-   * {@link Rendered}, because a note is a LINE of the agent's output like every
-   * other (planning#577): `get` prints one per line under the instance it
-   * belongs to. The sentences are ShipIt's own, but the facts inside them are
-   * not always — a credential route's stored `status` was interpolated into one
-   * — so the type carries the guarantee rather than each note's author.
+   * One line of output each, never any of the value. {@link Rendered}, because a
+   * note can carry a stored fact (planning#577).
    */
   readonly notes?: readonly Rendered[];
 }
@@ -88,11 +83,7 @@ export type StoreReader = (ctx: StoreReadContext, cache: StoreReadCache) => Stor
 
 const NO_CREDENTIAL_STORE = "This install has no credential store, so ShipIt cannot read this value.";
 
-/**
- * One pass over each owner's store per read. `list` asks 42 readers across
- * eight owners and several share a source — the role views alone resolve every
- * role against the catalogue and the configured credentials.
- */
+/** One pass over each owner's store per read, because several readers share a source. */
 export class StoreReadCache {
   private readonly memo = new Map<string, unknown>();
 
@@ -219,12 +210,7 @@ function items(list: StoredItem[]): StoredRead {
   return { kind: "items", items: list };
 }
 
-/**
- * Minted here rather than at each call site: this is the only constructor of the
- * variant, so every reason a reader gives leaves through one door and a new
- * reader cannot add a raw one. `renderOwn` flattens rather than trusting its
- * caller, so a note that ever carries a stored fact is safe by construction.
- */
+/** The only constructor of the variant, so no reader can return a raw reason. */
 function unreadable(note: string): StoredRead {
   return { kind: "unreadable", note: renderOwn(note) };
 }
@@ -232,8 +218,6 @@ function unreadable(note: string): StoredRead {
 function needsCredentialStore(ctx: StoreReadContext): StoredRead | null {
   return ctx.deps.credentialStore ? null : unreadable(NO_CREDENTIAL_STORE);
 }
-
-// Roles ---------------------------------------------------------------------
 
 function roleNote(role: RoleView): Rendered[] {
   if (role.params.kind === "auto") {
@@ -288,8 +272,6 @@ function rolePinnedSelection(role: RoleView): unknown {
   return { serviceId, billingMode, modelId };
 }
 
-// Reviewer slots ------------------------------------------------------------
-
 function reviewerNote(slot: ReviewerSlotView): Rendered[] {
   switch (slot.unavailableReason) {
     case "pin_unavailable":
@@ -330,8 +312,6 @@ function reviewerItems(
   );
 }
 
-// Credential routing --------------------------------------------------------
-
 function modeItems(
   ctx: StoreReadContext,
   cache: StoreReadCache,
@@ -348,15 +328,7 @@ function modeItems(
   );
 }
 
-/**
- * The one note in this file whose sentence carries something STORED, and the
- * reason the whole notes path is branded (planning#577). `status` is typed as a
- * union and stored as whatever a restore or a migration left there —
- * `credential-store.ts` casts parsed data without validating the field — so the
- * value goes through the value mint, which quotes it and escapes anything that
- * could start a line of its own. The status is what an agent repeats to the
- * user, so it is emitted rather than withheld.
- */
+/** `status` is cast from stored data without validation, so it goes through `renderValue` (planning#577). */
 function routeStatusNote(route: CredentialRoute): Rendered[] {
   if (route.status === "ready") return [];
   return [renderOwn(`ShipIt records this credential as ${renderValue(route.status)}.`)];
@@ -404,8 +376,6 @@ function accountItems(
   );
 }
 
-// MCP -----------------------------------------------------------------------
-
 function mcpItems(
   ctx: StoreReadContext,
   cache: StoreReadCache,
@@ -443,51 +413,23 @@ const ENTRIES = { one: "entry", many: "entries" };
 const ARGUMENTS = { one: "argument", many: "arguments" };
 
 /**
- * The two shapes the MCP panel writes and ShipIt keeps the value of:
- * `mcp__<server>__<KEY>` (`validateMcpSecrets` requires that prefix) and
- * `MCP_PLATFORM_<SOURCE>` from an OAuth flow. Absent here, the likely truth is
- * the one the panel produces — a key row left blank — so this read answers.
- *
- * **Not an ownership claim, and it cannot be one.** A project secret may carry
- * either name and reaches the worker ahead of the account values
- * (`service-secrets-resolver.ts:179` merges project over account, reserving no
- * prefix), so a definite answer here is a judgement about which case is real,
- * not a guarantee. Every OTHER name is not even that: it resolves out of an
- * environment the orchestrator cannot see at all — a Compose snapshot this read
- * has no handle on, plus whatever the container already had, since the worker
- * AUGMENTS its `process.env` rather than replacing it (`session-worker.ts:277`).
+ * The two names ShipIt stores values under. A judgement, not an ownership claim: a
+ * project secret may use either name, and it wins over the account value. Any other
+ * name resolves in the session's environment, which this read cannot see.
  */
 function shipItStoresReference(envKey: string): boolean {
   return envKey.startsWith("mcp__") || envKey.startsWith("MCP_PLATFORM_");
 }
 
 /**
- * A field read against the secrets it REFERS to and not against the config
- * alone. The config holds `$secret:` references, and the panel writes one for
- * every key row even where the user left the value blank
- * (`client/components/McpServerSettings/utils/payload.ts:45`) — so a field that
- * looks configured is exactly the state an agent is asked to diagnose. One
- * unresolved reference anywhere omits the whole server from the turn
- * (`session/mcp-resolve.ts:41`), so a partly-set field is reported as not
- * configured, with a count of how many are missing. The count is ShipIt's own;
- * the keys are the user's and stay out.
+ * The panel writes a `$secret:` reference even for a blank value, and one unresolved
+ * reference omits the whole server (`session/mcp-resolve.ts`), so a partly-set field
+ * reads as not configured. `command`, `url` and `npmPackage` are not substituted, so
+ * a reference there is literal text.
  *
- * **Three fields carry references, not two.** `resolveMcpServer` substitutes a
- * stdio server's `args` and `env` and an HTTP one's `headers`
- * (`session/mcp-resolve.ts:30`, `:31`, `:37`); `command`, `url` and `npmPackage`
- * are not, so a reference in one of them is literal text and blocks nothing.
- *
- * **A reference ShipIt does not store is not a blocker it may report.** This
- * read cannot see the worker's environment (see {@link shipItStoresReference}),
- * so calling such a reference missing states a blocker the server does not have.
- * It says it cannot tell instead, and leans to `configured`, because of the two
- * ways to be wrong about an unknown this is the one that does not send the user
- * to set something already set.
- *
- * The two counts are independent and BOTH notes are emitted: a field carrying a
- * blank key row and a reference to the session's environment has two different
- * things wrong with it, and counting them in one branch drops whichever came
- * second. plan.md → *A reader reads the store the declaration names*.
+ * A reference ShipIt does not store is reported as unknown, never as a blocker, and
+ * leaves the field configured. Both notes can apply. The notes count the entries and
+ * never name the user's keys.
  */
 function mcpReferences(
   ctx: StoreReadContext,
@@ -556,19 +498,9 @@ function mcpReferringItems(
   );
 }
 
-// SSH destinations ----------------------------------------------------------
-
 /**
- * **The destinations granted to THIS session, never the registry**
- * (docs/305-ssh-hosts). `api-container-guard.ts` hard-denies `/api/ssh-hosts` to
- * every container because "a container has no business … reading the list", and
- * the settings routes are container-accessible — so reading the whole registry
- * here would be that decision undone through another door. `listSshIdentities`
- * scopes the same way, and a granted destination's address, user and port are
- * already in the session's own `~/.ssh/config`.
- *
- * Not cached: a grant is a handful of rows read from memory, unlike the role
- * views a cache entry exists for.
+ * The session's grants, never the registry: containers are denied `/api/ssh-hosts`
+ * but can call the settings routes (docs/305-ssh-hosts).
  */
 function sessionSshHosts(ctx: StoreReadContext): SshHostPublic[] {
   const credentialStore = ctx.deps.credentialStore;
@@ -580,13 +512,9 @@ function sessionSshHosts(ctx: StoreReadContext): SshHostPublic[] {
 }
 
 /**
- * One field of each granted destination. `SshHostPublic` is the only shape any
- * read path produces, so the private key has no field here to be read by
- * accident (req 3).
- *
- * A session with no grant gets no items, and no count of what it did not get:
- * "4 more destinations" is the enumeration the guard denies, one step weaker.
- * What says why is the collection's own description, which every read carries.
+ * One field of each granted destination; `SshHostPublic` has no private key
+ * (docs/305-ssh-hosts req 3). A session with no grant gets no items and no count of
+ * what it did not get, since a count also reveals the registry.
  */
 function sshItems(
   ctx: StoreReadContext,
@@ -604,8 +532,6 @@ function sshItems(
     })),
   );
 }
-
-// Project -------------------------------------------------------------------
 
 /**
  * A per-repository read never resolves a repository the agent supplies: the
@@ -660,20 +586,10 @@ function secretItems(
 }
 
 /**
- * A reader for every declaration a panel of its own owns, keyed by declaration
- * key rather than by owner.
- *
- * **The key set is DERIVED from the catalogue, not restated here**
- * (`BespokeSettingKey`, docs/299-agent-settings-access req 7). A reader table
- * keyed independently would be a second registry — the eighth place this
- * feature exists to remove — and a declaration added without an entry would
- * simply report itself unreadable forever. With the key type derived, that
- * omission is a missing property at compile time, and a reader for a setting
- * nobody declared is an unknown one. {@link bespokeReader} is how a caller
- * holding a plain string looks one up.
+ * Keyed by a type derived from the catalogue (docs/299-agent-settings-access req 7),
+ * so a declaration without a reader is a compile error.
  */
 export const BESPOKE_READERS: Record<BespokeSettingKey, StoreReader> = {
-  // Roles.
   "roles": (ctx, cache) => {
     const missing = needsCredentialStore(ctx);
     return missing ?? value(cache.roles());
@@ -688,7 +604,6 @@ export const BESPOKE_READERS: Record<BespokeSettingKey, StoreReader> = {
   "roles[].description": (ctx, cache) => roleItems(ctx, cache, (role) => role.description ?? ""),
   "roles[].prompt": (ctx, cache) => roleItems(ctx, cache, (role) => role.prompt ?? ""),
 
-  // Reviewer slots.
   "reviewers": (ctx, cache) => {
     const missing = needsCredentialStore(ctx);
     return missing ?? value(cache.reviewerSlots());
@@ -701,7 +616,6 @@ export const BESPOKE_READERS: Record<BespokeSettingKey, StoreReader> = {
   "reviewers[].reasoningEffort": (ctx, cache) =>
     reviewerItems(ctx, cache, (slot) => slot.pin?.reasoningEffort ?? null),
 
-  // Credential routing.
   "services.credentials": (ctx, cache) =>
     modeItems(ctx, cache, (pair) =>
       cache
@@ -723,7 +637,6 @@ export const BESPOKE_READERS: Record<BespokeSettingKey, StoreReader> = {
   "services.credentials[].secret": (ctx, cache) =>
     routeItems(ctx, cache, (route) => ctx.deps.credentialStore?.getCredentialSecret(route.id) ?? null),
 
-  // Provider accounts.
   "services.providerAccounts": (ctx, cache) => {
     if (!ctx.deps.providerAccountManager) {
       return unreadable("This install has no provider accounts, so ShipIt cannot read this value.");
@@ -746,7 +659,6 @@ export const BESPOKE_READERS: Record<BespokeSettingKey, StoreReader> = {
   "services.providerAccounts[].label": (ctx, cache) =>
     accountItems(ctx, cache, (account) => account.label),
 
-  // MCP.
   "mcp.servers": (ctx, cache) => {
     const missing = needsCredentialStore(ctx);
     return missing ?? value(cache.mcpServers());
@@ -802,7 +714,6 @@ export const BESPOKE_READERS: Record<BespokeSettingKey, StoreReader> = {
   "integrations.sshHosts[].user": (ctx) => sshItems(ctx, (host) => host.user),
   "integrations.sshHosts[].port": (ctx) => sshItems(ctx, (host) => host.port),
 
-  // The global egress allowlist.
   "network.egress.hosts": (ctx, cache) =>
     ctx.deps.egressAllowlistStore
       ? value(cache.globalAllowlist())
@@ -820,7 +731,6 @@ export const BESPOKE_READERS: Record<BespokeSettingKey, StoreReader> = {
         )
       : unreadable("This install has no egress allowlist store, so ShipIt cannot read this value."),
 
-  // Voice credentials.
   "voice.providerKey": (ctx) => {
     const credentialStore = ctx.deps.credentialStore;
     if (!credentialStore) return unreadable(NO_CREDENTIAL_STORE);
@@ -832,7 +742,6 @@ export const BESPOKE_READERS: Record<BespokeSettingKey, StoreReader> = {
     );
   },
 
-  // Project Settings.
   "project.allowAgentMerge": (ctx) => repoField(ctx, (repo) => repo.allowAgentMerge ?? false),
   "project.allowDockerSocket": (ctx) => repoField(ctx, (repo) => repo.allowDockerSocket ?? false),
   "project.previewCamera": (ctx) => repoField(ctx, (repo) => repo.allowPreviewCamera ?? false),

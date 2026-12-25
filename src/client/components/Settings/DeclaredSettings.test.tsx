@@ -112,13 +112,6 @@ describe("the Advanced tab's rows come from the declarations", () => {
     }
   });
 
-  /*
-    It sat on Integrations, inside the GitHub card, and then led that tab. It is
-    Automation's first row now: everything in that group is ShipIt acting on a
-    pull request unasked, and the group reads in the order a PR lives — opened,
-    checks fixed, conflicts resolved, branch reset after the merge. Its req 4
-    visibility comes with the move: nothing on this tab is behind a connection.
-  */
   it("opens Automation with auto-create-PR, which the Integrations tab used to carry", () => {
     render(<DeclaredSettings tab="advanced" />);
     const group = screen.getByRole("region", { name: "Automation" });
@@ -142,11 +135,6 @@ describe("the Advanced tab's rows come from the declarations", () => {
     expect(within(group).getByText("Only when you are away.")).toBeInTheDocument();
   });
 
-  /*
-    Derived status belonging to ONE row, which a section note cannot carry
-    because it renders above the rows (inventory.md P12, found with one user in
-    slice 3 and two more here). What it must land beneath is the row it is about.
-  */
   it("places a row's own status after that row, where a section's prose goes before it", () => {
     const declaration = findSetting("advanced.autoFixCi")!;
     render(
@@ -168,14 +156,6 @@ describe("the Advanced tab's rows come from the declarations", () => {
   });
 });
 
-/**
- * Which control a choice gets, decided by the declaration alone (req 5).
- *
- * A card carries an option's own sentence, so an option set that declares
- * descriptions gets cards and one that does not gets a select. Written against
- * the rule rather than against the two settings that happen to exemplify it
- * today: the branch is what a new enum inherits.
- */
 describe("a choice is cards or a select, by what its options declare", () => {
   const ENUMS = GENERATED_SETTINGS.filter((d) => d.type.kind === "enum" && !d.component);
 
@@ -282,17 +262,7 @@ describe("a generated row writes where its declaration says", () => {
   }
 });
 
-/**
- * Two lists have to agree: `setting-values.ts` decides which declarations become
- * rows, and the control table decides what a row looks like. A declaration the
- * first admits and the second has no control for renders nothing at all — the
- * row is simply missing, which is what P18 forbids and what no other test here
- * can fail on, because each of those names the rows it expects.
- *
- * It asks the renderer directly rather than looking at rendered DOM: requirement
- * 12 gives up the walk rather than narrowing it, and what is in question is
- * which control a declaration gets, not what that control puts on screen.
- */
+// A declaration the reader admits but the control table lacks would render nothing.
 describe("every generated row has a control", () => {
   it("finds one for each declaration the reader admits", () => {
     for (const declaration of GENERATED_SETTINGS) {
@@ -401,16 +371,7 @@ describe("a short text row", () => {
   });
 });
 
-/**
- * The Save a draft-holding row needs is the RENDERER's, and no tab file places
- * one (req 1). Rendering the block ALONE is what says so: there is no tab file
- * on screen to have supplied it, and the tabs are taken from the catalogue
- * rather than named here, so a prompt row declared on a third tab tomorrow is
- * checked the day it is declared. What that cannot distinguish is a renderer
- * that hard-codes today's two tabs, since the derived list IS those two: the
- * dogfood run in the pull request, which declared a prompt row on Advanced and
- * watched the Save appear, is the evidence for that half.
- */
+// Rendered without a tab file, so the renderer must supply the Save.
 describe("the Save a tab's drafts need", () => {
   const commit = () => screen.queryByRole("button", { name: "Save" });
   const OWN_ROWS = GENERATED_SETTINGS.filter(
@@ -440,13 +401,6 @@ describe("the Save a tab's drafts need", () => {
   });
 });
 
-/**
- * The Instructions tab: prose over the one store whose values are prose.
- *
- * **The store is what makes it a textarea** — the design rejected a
- * `presentation: "multiline"` field because `system-prompt-file` already says
- * it, and this is that rule at the control.
- */
 describe("the instruction boxes", () => {
   const BOXES = ["instructions.userInstructions", "instructions.opsInstructions"] as const;
 
@@ -478,12 +432,6 @@ describe("the instruction boxes", () => {
     expect(screen.getByText("System prompt is too long (max 50,000 characters)")).toBeInTheDocument();
   });
 
-  /*
-    The toggle beside them is an ordinary declared boolean, so it needs nothing
-    of its own — but the tab has to actually render it, and above both boxes.
-    Slice 3 put it last because its disclosure was a section note, which renders
-    above its rows; the disclosure is a `rowNote` now and follows the row.
-  */
   it("leads the tab with the built-in instructions toggle, above both boxes", () => {
     render(<DeclaredSettings tab="instructions" />);
 
@@ -580,13 +528,6 @@ describe("a row stored behind a route of its own", () => {
   });
 });
 
-/**
- * The Integrations tab (slices 5 and 6): two credential rows and two list
- * panels, all placed and headed by the catalogue.
- *
- * The two panels carry no `section`, so they share the tab's unheaded group —
- * the `null` below — and each renders its own declared label as its heading.
- */
 describe("the Integrations tab's rows", () => {
   it("renders them in declaration order, under their declared sections", () => {
     const { container } = render(<DeclaredSettings tab="integrations" />);
@@ -598,15 +539,6 @@ describe("the Integrations tab's rows", () => {
   });
 });
 
-/**
- * A panel is a component like any other (slice 6): the renderer places it where
- * its collection's declaration is, and a declaration a panel repeats per item
- * stays skipped.
- *
- * What makes this worth asserting beyond "every generated row has a control" is
- * that a panel's own writer is not the shared one, so nothing else here would
- * notice a collection that stopped being a row at all.
- */
 describe("a collection panel", () => {
   it.each([
     ["network", "settings-egress-host-input"],
@@ -630,15 +562,7 @@ describe("a collection panel", () => {
   });
 });
 
-/**
- * The Services tab (slice 6b): the panel that five declarations name, then the
- * background-work pin.
- *
- * **That order is stated, not inherited.** `services.nonTurnModel` is a payload
- * setting in `global-settings.ts`, the registry's first source, so declaration
- * order alone puts it above the providers it draws from — which is the defect
- * the `order` on it corrects. Remove that one field and this test fails.
- */
+// `services.nonTurnModel` needs its `order`: declaration order alone would put it first.
 describe("the Services tab's rows", () => {
   it("leads with the providers panel and follows with the background-work pin", () => {
     const { container } = render(<DeclaredSettings tab="services" />);
@@ -649,14 +573,6 @@ describe("the Services tab's rows", () => {
       .toBe(true);
   });
 
-  /*
-    Every declaration naming this panel is ADDRESSED — the credentials and the
-    routing controls exist per (service, billing mode), the accounts per provider
-    — and none belongs to a collection that would place the panel instead. So
-    each names it and is deduplicated against the first, exactly as
-    `mcp.oauthProvider` is against `mcp.servers`; one render per declaration would
-    be five copies of one credential list.
-  */
   it("renders one panel however many of its declarations name it", () => {
     const naming = GENERATED_SETTINGS.filter(
       (d) => d.tab === "services" && d.component === "services-panel",
@@ -669,16 +585,7 @@ describe("the Services tab's rows", () => {
   });
 });
 
-/**
- * Project Settings (slice 7, req 10) — the second dialog, and the one place
- * where "a generated row" and "a value the record holds" come apart for every
- * row on a tab.
- *
- * All five declarations are addressed by REPOSITORY, so each names a component
- * and none of them is written by the shared writer: the record is keyed by
- * setting alone, and a repo-scoped value in it would be the previous
- * repository's the moment the dialog is opened for another one.
- */
+// Repo-scoped values must not enter the record: it is keyed by setting alone.
 describe("Project Settings' rows", () => {
   beforeEach(() => {
     // The secrets panel reads its stored names before it renders a row, and a
@@ -719,12 +626,7 @@ describe("Project Settings' rows", () => {
     expect(await screen.findByTestId("secrets-tab")).toBeInTheDocument();
   });
 
-  /*
-    The tab's one row is the collection. Its two item fields name no component,
-    because the collection is what places the panel and the renderer skips an
-    addressed declaration that names none (P11) — naming one on an item field
-    would claim a second row for a panel that renders once.
-  */
+  // An item field must not name the panel component: that would claim a second row for it.
   it("renders a row for the collection and none for its item fields", async () => {
     render(<DeclaredSettings tab="project-secrets" />);
     await screen.findByTestId("secrets-tab");

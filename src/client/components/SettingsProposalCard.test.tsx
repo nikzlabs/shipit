@@ -34,12 +34,6 @@ describe("SettingsProposalCard — pending", () => {
     expect(screen.getByTestId("settings-proposal-to")).toHaveTextContent("on");
   });
 
-  /**
-   * One setting exists once per role, per MCP server, per allowlist entry. Two
-   * cards proposing opposite changes to different servers would otherwise read
-   * identically, leaving the agent's own reason as the only thing telling them
-   * apart.
-   */
   it("names the instance an item-addressed proposal is about", () => {
     render(<SettingsProposalCard card={card({
       target: { key: "mcp.servers[].enabled", item: "notion" },
@@ -56,12 +50,8 @@ describe("SettingsProposalCard — pending", () => {
     expect(screen.queryByText(/·\s*\S/)).not.toBeInTheDocument();
   });
 
-  /**
-   * One operation can rewrite more than the field it is named after — picking a
-   * role's model re-derives the harness and drops a level the new selection does
-   * not offer. Those land on the same click, so the user has to be able to see
-   * them before pressing it (docs/299-agent-settings-access req 4).
-   */
+  // One click can write further fields, so the user must see them first
+  // (docs/299-agent-settings-access req 4).
   it("shows every further field the same click would write", () => {
     render(<SettingsProposalCard card={card({
       target: { key: "roles[].model", item: "deep-dive" },
@@ -107,12 +97,6 @@ describe("SettingsProposalCard — pending", () => {
     ...over,
   });
 
-  /**
-   * A prose value gets a third shape in place of the two chips
-   * (docs/299-agent-settings-access req 9): the card says a change is proposed
-   * and how big it is, and the change itself is read in a dialog. Pages of the
-   * user's own text do not belong in the scrollback.
-   */
   it("keeps a prose change out of the transcript, summarising it instead", () => {
     render(<SettingsProposalCard card={prose()} />);
 
@@ -213,11 +197,6 @@ describe("SettingsProposalCard — pending", () => {
     expect(region.className).toContain("overflow-auto");
   });
 
-  /**
-   * Colour and a `+`/`−` glyph are the whole distinction on screen, and the
-   * glyph is `aria-hidden`. Without a label, a reader hears both versions of a
-   * replaced line and nothing saying which one Apply writes.
-   */
   it("says which lines are added and removed, for a reader that gets no colour", () => {
     render(<SettingsProposalCard card={prose({
       textChange: {
