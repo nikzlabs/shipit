@@ -502,7 +502,7 @@ export function createRunnerRegistry(
             agentId: AgentId;
             kind: TransientProviderErrorKind;
             deliveryId?: string | undefined;
-          }) => { getQuotaContinuation()?.recordTransientProviderError(args); },
+          }) => getQuotaContinuation()?.recordTransientProviderError(args) ?? false,
         } : {}),
         ...(runRequestedRestart ? { runRequestedRestart } : {}),
         ...(runRequestedCompaction ? { runRequestedCompaction } : {}),

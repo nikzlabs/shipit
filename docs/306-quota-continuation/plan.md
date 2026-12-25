@@ -60,6 +60,14 @@ path has no result to work from here, and without a bench the notice's "ShipIt
 has set that account aside" would be false and the continuation could land
 straight back on the spent credential.
 
+**A turn adopted after an orchestrator restart stands down too** (`input.adopt`,
+docs/240-turn-survives-orchestrator-restart). Its prompt died with the process that sent it, so
+the ordinary failover only put a new, never started process in the runner. An idle compaction
+adopted this way is benched but not continued: it has no work left. A continued turn that
+carries a delivery settles as `interrupted`, so that a merge watch does not send it again, and its
+end is recorded as an error, not as a refusal, so that a schedule or an issue rule does not read a
+failed start.
+
 **The stamp sits behind the stand-down's two gates, not in front of them.** A
 "no" from `quotaRetryAllowed()` has two causes — a CLI-started turn, and a
 metered key — and only the first is this feature's. Stamping before the gates
@@ -533,9 +541,8 @@ implementation and re-running.
   automatic turn's error row does not ask to send the message again; a
   `promptShown` dispatch adds no user row and no echo, and the agent still gets
   the prompt.
-- `credential-failure-retry.test.ts` — unchanged, and load-bearing for the error
-  path: *"does not fail over from an adapter error on a metered key"* is what
-  keeps the new bench stamp behind the stand-down's gates. Every test importing
+- `credential-failure-retry.test.ts` — load-bearing for the error path:
+  *"does not fail over from an adapter error on a metered key"* is what keeps the new bench stamp behind the stand-down's gates. Every test importing
   `turn-executor.ts` was run, not only the affected set the dev-loop selector
   offered.
 

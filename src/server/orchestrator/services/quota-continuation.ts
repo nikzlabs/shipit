@@ -140,7 +140,7 @@ export class QuotaContinuationManager {
   /**
    * docs/342-transient-provider-retry — a temporary provider error ended a turn of this session.
    * With the setting on, records a continuation after the next wait and tells the user; past
-   * the last wait, tells the user ShipIt stopped. Never touches a credential (req 5).
+   * the last wait, tells the user ShipIt stopped and returns false. Never touches a credential (req 5).
    */
   recordTransientProviderError(args: {
     sessionId: string;
@@ -149,10 +149,10 @@ export class QuotaContinuationManager {
     /** The ended turn's delivery id: a continuation's own failure counts on from it. */
     deliveryId?: string | undefined;
     permissionMode?: PermissionMode;
-  }): void {
-    if (this.deps.transientRetryEnabled?.() !== true) return;
+  }): boolean {
+    if (this.deps.transientRetryEnabled?.() !== true) return false;
     const session = this.deps.sessionManager.get(args.sessionId);
-    if (!session || isArchived(session)) return;
+    if (!session || isArchived(session)) return false;
     const retry = transientRetryOf(args.deliveryId) + 1;
     const what = TRANSIENT_ERROR_WORDS[args.kind];
     const delay = TRANSIENT_RETRY_DELAYS_MS[retry - 1];
@@ -165,7 +165,7 @@ export class QuotaContinuationManager {
         + "automatically, so it stops trying. Send a message to continue.",
         "warn",
       );
-      return;
+      return false;
     }
     const notBefore = new Date(Date.now() + delay);
     this.setResume(args.sessionId, {
@@ -189,6 +189,7 @@ export class QuotaContinuationManager {
       + `(attempt ${retry} of ${TRANSIENT_RETRY_DELAYS_MS.length}). Send a message to continue now instead.`,
       "info",
     );
+    return true;
   }
 
   /** docs/342-transient-provider-retry req 4 — the user's Stop. True when a continuation was waiting. */
