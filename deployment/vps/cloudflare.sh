@@ -157,8 +157,7 @@ else
   fi
 fi
 
-# Until the new domain has its Access application, the old one stays the saved one.
-if [ "$ZERO_TRUST_REQUIRED" != "true" ] || [ "$OLD_DOMAIN_PROTECTED" != "true" ]; then
+save_config() {
   mkdir -p "$(dirname "$CONFIG_FILE")"
   cat > "$CONFIG_FILE" <<EOC
 DOMAIN="$DOMAIN"
@@ -166,6 +165,14 @@ REPO_URL="$REPO_URL"
 ZERO_TRUST_DONE="${ZERO_TRUST_DONE:-}"
 EOC
   chmod 600 "$CONFIG_FILE"
+}
+
+# Until a changed domain has its DNS route, the tunnel serves the old one, which stays the saved one.
+DOMAIN_CHANGED=false
+if [ -n "$SAVED_DOMAIN" ] && [ "$DOMAIN" != "$SAVED_DOMAIN" ]; then
+  DOMAIN_CHANGED=true
+else
+  save_config
 fi
 
 # Cloudflare's apt repository, not a one-off .deb: the .deb never updates itself,
@@ -276,13 +283,41 @@ if [ -n "${CF_API_TOKEN:-}" ]; then
 
   echo "    Created policy: $POLICY_ID"
   ZERO_TRUST_DONE="true"
-  cat > "$CONFIG_FILE" <<EOC
-DOMAIN="$DOMAIN"
-REPO_URL="$REPO_URL"
-ZERO_TRUST_DONE="true"
-EOC
-  chmod 600 "$CONFIG_FILE"
+  if [ "$DOMAIN_CHANGED" != "true" ]; then
+    save_config
+  fi
 fi
+
+# cloudflared succeeds for a record that already leads to this tunnel, so "already exists" means one
+# that leads elsewhere. That is the user's own, but a changed domain must not take over the tunnel
+# from one that works. Any other failure stops the run.
+route_dns() {
+  local output
+  if output=$(cloudflared tunnel route dns "$TUNNEL_NAME" "$1" 2>&1); then
+    echo "$output"
+    return
+  fi
+  echo "$output" >&2
+  if [[ "$output" == *"record with that host already exists"* ]]; then
+    if [ "$DOMAIN_CHANGED" = "true" ]; then
+      echo "Error: $1 already has a DNS record that does not lead to this tunnel, so $SAVED_DOMAIN stays in use." >&2
+      echo "Delete that record in the Cloudflare dashboard and rerun this script." >&2
+      exit 1
+    fi
+    echo "WARNING: $1 already has a DNS record that does not lead to this tunnel; leaving it in place." >&2
+    echo "Unless it reaches ShipIt another way, delete it in the Cloudflare dashboard and rerun this script." >&2
+    return
+  fi
+  echo "Error: could not set up the DNS route for $1. The tunnel configuration was not changed." >&2
+  echo "Fix the cause above and rerun this script." >&2
+  exit 1
+}
+
+# Before the tunnel configuration: a failure here must leave a running tunnel as it is.
+echo "==> Setting up DNS routes..."
+route_dns "$DOMAIN"
+route_dns "*.$DOMAIN"
+save_config
 
 echo "==> Configuring tunnel..."
 mkdir -p /etc/cloudflared
@@ -297,10 +332,6 @@ ingress:
     service: http://localhost:4123
   - service: http_status:404
 EOL
-
-echo "==> Setting up DNS routes..."
-cloudflared tunnel route dns "$TUNNEL_NAME" "$DOMAIN" || true
-cloudflared tunnel route dns "$TUNNEL_NAME" "*.$DOMAIN" || true
 
 if ufw status 2>/dev/null | grep -q "Status: active"; then
   echo "==> Firewall already configured, skipping."

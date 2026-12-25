@@ -123,8 +123,11 @@ describe("session-tree", () => {
     fs.writeFileSync(path.join(root, "to", "both"), "to");
     fs.symlinkSync("../../outside", path.join(root, "from", "dir"));
     fs.symlinkSync("../../outside/file", path.join(root, "from", "link"));
-    expect(mergeWithinTree(root, "from", "to")).toBe(true);
+    expect(() => mergeWithinTree(root, "from", "to")).toThrow(/is a link/);
     expect(fs.readdirSync(path.join(root, "to")).sort()).toEqual(["both", "new"]);
+    fs.rmSync(path.join(root, "from", "dir"));
+    fs.rmSync(path.join(root, "from", "link"));
+    expect(mergeWithinTree(root, "from", "to")).toBe(true);
     expect(fs.readFileSync(path.join(root, "to", "both"), "utf8")).toBe("to");
     expect(mergeWithinTree(root, "none", "to")).toBe(false);
 

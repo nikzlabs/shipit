@@ -16,7 +16,7 @@ import {
   ensureSessionAccountCredentials,
   provisionAgentCredentials,
   provisionRepoMemory,
-  readSessionAccountMarker,
+  requireSessionAccountMarker,
   readSessionResidentRoute,
   syncAgentTokenIn,
   syncProviderAccountTokenIn,
@@ -586,7 +586,7 @@ export function repushSessionAgentToken(
 ): void {
   if (!(runner instanceof ContainerSessionRunner)) return;
   try {
-    const markers = readSessionAccountMarker(args.deps.credentialsDir, args.sessionId);
+    const markers = requireSessionAccountMarker(args.deps.credentialsDir, args.sessionId);
     const residentId = runner.residentRoute?.kind === "account" ? runner.residentRoute.id : undefined;
     // docs/340 — an OpenCode turn on a Claude account holds Claude's files under Claude's marker.
     const claudeHeld = isOpenCodeHarness(args.agentId) && residentId !== undefined && markers.claude === residentId;
@@ -616,13 +616,15 @@ export function finalizeSessionAgentEnvironment(
   if (!residentAgentAlive) stopTokenWriteBackWatch(args.sessionId);
   if (!(runner instanceof ContainerSessionRunner)) return;
   const session = args.deps.sessionManager.get(args.sessionId);
-  // Use the turn's captured route or the disk marker, never the mutable session row.
-  const markerAccountId = readSessionAccountMarker(args.deps.credentialsDir, args.sessionId)[args.agentId];
-  const route = args.capturedRoute
-    ?? (markerAccountId
-      ? { providerRouteKind: "account" as const, providerRouteId: markerAccountId }
-      : undefined);
   try {
+    // Use the turn's captured route or the disk marker, never the mutable session row.
+    const markerAccountId = args.capturedRoute
+      ? undefined
+      : requireSessionAccountMarker(args.deps.credentialsDir, args.sessionId)[args.agentId];
+    const route = args.capturedRoute
+      ?? (markerAccountId
+        ? { providerRouteKind: "account" as const, providerRouteId: markerAccountId }
+        : undefined);
     if (route?.providerRouteKind === "account" && route.providerRouteId) {
       const serviceId = args.deps.credentialStore.getCredentialRoute(route.providerRouteId)?.serviceId;
       syncProviderAccountTokenBack(

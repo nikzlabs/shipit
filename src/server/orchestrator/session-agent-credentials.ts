@@ -24,6 +24,7 @@ import {
   isAccountDirName,
   perSessionCredentialsDir,
   readSessionAccountMarker,
+  requireSessionAccountMarker,
   writeSessionAccountMarker,
   writeSessionGitConfig,
 } from "./session-credentials-scaffold.js";
@@ -50,6 +51,8 @@ export function provisionProviderAccountCredentials(
   agentId: AgentId,
   accountId: string,
 ): void {
+  // Read before the credentials are replaced: a failed read after it would leave them under the earlier account's name.
+  const record = requireSessionAccountMarker(credentialsRoot, sessionId);
   // OpenCode needs an access-only ChatGPT projection in a private XDG home.
   if (isOpenCodeHarness(agentId)) {
     provisionOpenCodeAccount(providerAccountCredentialRoot(credentialsRoot, agentId, accountId), perSessionCredentialsDir(credentialsRoot, sessionId), accountId, undefined, agentId);
@@ -63,10 +66,10 @@ export function provisionProviderAccountCredentials(
       true,
     );
   }
-  writeSessionAccountMarker(credentialsRoot, sessionId, agentId, accountId);
+  writeSessionAccountMarker(credentialsRoot, sessionId, agentId, accountId, record);
 }
 
-export { readSessionAccountMarker, writeSessionAccountMarker };
+export { readSessionAccountMarker, requireSessionAccountMarker, writeSessionAccountMarker };
 
 // Recovery reads the last spawn's route; the account marker describes only files on disk.
 const SESSION_RESIDENT_ROUTE = ".shipit-resident-route.json";
@@ -122,14 +125,15 @@ export function ensureSessionAccountCredentials(
   agentId: AgentId,
   accountId: string,
 ): "match" | "provisioned" | "adopted" | "replaced" {
-  const recorded = readSessionAccountMarker(credentialsRoot, sessionId)[agentId];
+  const recorded = requireSessionAccountMarker(credentialsRoot, sessionId)[agentId];
   if (recorded === accountId) {
     // OpenCode needs an access-only ChatGPT projection in a private XDG home.
     if (isOpenCodeHarness(agentId)) provisionOpenCodeAccount(providerAccountCredentialRoot(credentialsRoot, agentId, accountId), perSessionCredentialsDir(credentialsRoot, sessionId), accountId, undefined, agentId);
     return "match";
   }
   const sessionDir = perSessionCredentialsDir(credentialsRoot, sessionId);
-  const sessionToken = readFirstTokenFile(sessionDir, agentId);
+  // A switch replaces the token of the recorded account, so only an unrecorded one is read.
+  const sessionToken = recorded === undefined ? readFirstTokenFile(sessionDir, agentId) : null;
   if (recorded === undefined && sessionToken === null) {
     provisionProviderAccountCredentials(credentialsRoot, sessionId, agentId, accountId);
     return "provisioned";
@@ -150,10 +154,20 @@ export function ensureSessionAccountCredentials(
 
 function readFirstTokenFile(root: string, agentId: AgentId): string | null {
   for (const rel of AGENT_TOKEN_FILES[agentId] ?? []) {
-    const token = readTreeText(root, rel);
+    // Throws for a token that cannot be read: a caller that took it for none would overwrite it.
+    const token = withTreeFile(root, rel, (file) => fs.readFileSync(file, "utf8"));
     if (token !== null) return token;
   }
   return null;
+}
+
+/** The credentials are already gone; a sign-out goes on to the other sessions when the record cannot be changed. */
+function clearSessionAccountMarker(credentialsRoot: string, sessionId: string, agentId: AgentId): void {
+  try {
+    writeSessionAccountMarker(credentialsRoot, sessionId, agentId, null);
+  } catch (err) {
+    console.warn(`[session-credentials] could not clear the recorded ${agentId} account of ${sessionId}:`, err);
+  }
 }
 
 export function revokeSessionProviderCredentials(
@@ -164,7 +178,7 @@ export function revokeSessionProviderCredentials(
   // OpenCode needs an access-only ChatGPT projection in a private XDG home.
   if (isOpenCodeHarness(agentId)) {
     revokeOpenCodeAccount(perSessionCredentialsDir(credentialsRoot, sessionId), undefined, agentId);
-    writeSessionAccountMarker(credentialsRoot, sessionId, agentId, null);
+    clearSessionAccountMarker(credentialsRoot, sessionId, agentId);
     return;
   }
   const dir = perSessionCredentialsDir(credentialsRoot, sessionId);
@@ -173,7 +187,7 @@ export function revokeSessionProviderCredentials(
     removeProviderSubtreeForReplacement(dir, rel);
   }
   // A stale marker would skip reprovisioning on the next turn.
-  writeSessionAccountMarker(credentialsRoot, sessionId, agentId, null);
+  clearSessionAccountMarker(credentialsRoot, sessionId, agentId);
 }
 
 // Preserve conversation state when replacing credentials, including unknown agent subtrees.
@@ -293,7 +307,7 @@ export function removeSubAgentCredentials(
       // Retry cleanup on the next provision.
     }
   }
-  writeSessionAccountMarker(credentialsRoot, sessionId, subAgentId, null);
+  clearSessionAccountMarker(credentialsRoot, sessionId, subAgentId);
 }
 
 export function subAgentSpawnHomeDir(
