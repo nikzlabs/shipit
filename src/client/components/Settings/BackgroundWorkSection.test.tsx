@@ -192,9 +192,12 @@ describe("BackgroundWorkSection", () => {
       .toContain("Subscription");
   });
 
-  it("lists only the chosen service's models", async () => {
+  it.each([
+    ["nothing pinned", null],
+    ["a pinned model", { serviceId: "deepseek", billingMode: "key", modelId: "deepseek-flash" } as const],
+  ])("lists only the chosen service's models with %s", async (_state, pinned) => {
     const user = userEvent.setup();
-    seed(null, RESOLVED_FLASH);
+    seed(pinned, RESOLVED_FLASH);
 
     renderSection();
     await user.click(screen.getByTestId("background-work-model"));

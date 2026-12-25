@@ -16,6 +16,11 @@ describe("GitHubGate", () => {
     expect(screen.getByTestId("github-token-form")).toBeInTheDocument();
   });
 
+  it("does not contain the provider sign-in rows", () => {
+    render(<GitHubGate {...defaultProps()} />);
+    expect(screen.queryByTestId("provider-account-rows-claude")).not.toBeInTheDocument();
+  });
+
   it("blocks the product — it is a fixed overlay with a backdrop", () => {
     const { container } = render(<GitHubGate {...defaultProps()} />);
     const backdrop = container.firstElementChild!;

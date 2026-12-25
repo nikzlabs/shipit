@@ -1032,6 +1032,7 @@ describe("PreviewFrame", () => {
     render(<PreviewFrame preview={stoppedPreview} sessionId="abc" {...defaultProps} />);
 
     expect(screen.getByText("No preview running. Start a service to launch it.")).toBeInTheDocument();
+    expect(screen.queryByTitle("Start dev")).not.toBeInTheDocument();
   });
 
   it("shows the generic empty state when at least one service is auto", () => {
@@ -1043,6 +1044,7 @@ describe("PreviewFrame", () => {
     render(<PreviewFrame preview={stoppedPreview} sessionId="abc" {...defaultProps} />);
 
     expect(screen.getByText("No preview running")).toBeInTheDocument();
+    expect(screen.queryByTitle("Start web")).not.toBeInTheDocument();
   });
 
   it("renders the iframe when preview.running flips true while a manual service is in services", async () => {

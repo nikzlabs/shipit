@@ -2021,6 +2021,17 @@ describe("the dialog holds one height (docs/252-custom-models req 26)", () => {
 });
 
 describe("the compact service card (docs/252 req 19)", () => {
+  it("drops the per-card description prose", () => {
+    useSettingsStore.getState().setCredentialRoutes([
+      route({ id: "cred_k", serviceId: "deepseek", billingMode: "key", via: "string" }),
+    ]);
+    renderPanel();
+    const card = screen.getByTestId("service-card-deepseek:key");
+
+    expect(card).not.toHaveTextContent(/Metered — no quota to report/);
+    expect(card).not.toHaveTextContent(/ShipIt fails over between them/);
+  });
+
   it("moves the model ids into a corner control rather than a chip row", async () => {
     useSettingsStore.getState().setCredentialRoutes([
       route({ id: "cred_k", serviceId: "deepseek", billingMode: "key", via: "string" }),
@@ -2090,6 +2101,24 @@ describe("the OpenCode Go billing hazard (docs/272 req 6)", () => {
 });
 
 describe("the xAI subscription's weekly pool (planning#454)", () => {
+  it("prints no absence notice on the subscription card, because there is a reader", () => {
+    useSettingsStore.getState().setProviderAccounts([
+      route({ id: "acct_xai", serviceId: "xai", billingMode: "sub", via: "account", label: "nik@x" }),
+    ]);
+    renderPanel();
+    expect(screen.getByTestId("service-card-xai:sub")).toBeInTheDocument();
+    expect(screen.queryByTestId("mode-notice-xai:sub")).not.toBeInTheDocument();
+  });
+
+  it("says nothing on the metered xAI key card, which promises no allowance", () => {
+    useSettingsStore.getState().setCredentialRoutes([
+      route({ id: "cred_xai", serviceId: "xai", billingMode: "key", via: "string" }),
+    ]);
+    renderPanel();
+    expect(screen.getByTestId("service-card-xai:key")).toBeInTheDocument();
+    expect(screen.queryByTestId("mode-notice-xai:key")).not.toBeInTheDocument();
+  });
+
   it("shows the weekly figure on the account row, and no empty short window", () => {
     useSettingsStore.getState().setProviderAccounts([
       route({ id: "acct_xai", serviceId: "xai", billingMode: "sub", via: "account", label: "nik@x" }),

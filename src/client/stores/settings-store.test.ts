@@ -1,4 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
+import { renderHook } from "@testing-library/react";
+import { useKeybinding } from "../keybindings/use-keybinding.js";
 import { useSettingsStore } from "./settings-store.js";
 import { getSavedPermissionModeBySession } from "../utils/local-storage.js";
 
@@ -74,9 +76,10 @@ describe("settings-store keybindings (docs/180)", () => {
     expect(JSON.parse(localStorage.getItem("shipit-keybindings")!)).toEqual({ "new-session": "mod+shift+k" });
   });
 
-  it("resetKeybinding drops the override", () => {
+  it("resetKeybinding drops the override, so the default binding applies again", () => {
     useSettingsStore.getState().setKeybinding("new-session", "mod+shift+k");
     useSettingsStore.getState().resetKeybinding("new-session");
+    expect(renderHook(() => useKeybinding("new-session")).result.current).toBe("mod+shift+o");
     expect(useSettingsStore.getState().keybindings["new-session"]).toBeUndefined();
   });
 });
