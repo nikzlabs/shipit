@@ -47,26 +47,11 @@ function sessionIdParam(): string {
   return id ? `sessionId=${encodeURIComponent(id)}` : "";
 }
 
-/**
- * docs/248 — the reference-resolution context, derived from the tracker list the
- * store already fetched for the sub-tabs. The browser never sees `shipit.yaml`,
- * so this list IS its view of the declarations: `TrackerInfo` carries the
- * declared `name`, the destination `id`, the backend `kind`, and the backend's
- * own identity in `binding.key` — everything `resolveIssueRef` matches on. That
- * is why the resolver reads from here rather than adding a second fetch.
- */
 export function trackerDestinations(): TrackerDestination[] {
   return toTrackerDestinations(useIssuesStore.getState().trackers);
 }
 
-/**
- * The same projection, over a tracker list the caller already holds. Split out
- * for the one resolver that runs at **render** time rather than in a click
- * handler — the inline `IssueBadge` (docs/207, planning#325), which subscribes to the
- * store's `trackers` array and must derive its destinations inside a `useMemo`.
- * Calling {@link trackerDestinations} from a zustand selector would mint a new
- * array on every store read and defeat the snapshot cache.
- */
+/** Mints a new array: call it in a `useMemo` or a handler, never in a zustand selector. */
 export function toTrackerDestinations(trackers: TrackerInfo[]): TrackerDestination[] {
   return trackers.map((t) => ({
     id: t.id,
@@ -116,16 +101,6 @@ export interface OpenIssueRef {
   anchorCommentId?: string;
 }
 
-/**
- * Issues-tab store (docs/170). Per-tracker issue lists, fetched on tab open and
- * via a manual refresh button — no background poller in v1. Mirrors the
- * docs-list model (HTTP fetch + manual reload) rather than an SSE feed: the
- * issue list is repo/workspace-scoped reference data, not per-session stream.
- *
- * docs/189 adds the master-detail layer: `selected`/`detail` drive the inline
- * single-issue view that the list rows AND the agent's chat cards open, so a
- * user never leaves ShipIt to read an issue.
- */
 interface IssuesState {
 
   trackers: TrackerInfo[];
@@ -176,38 +151,17 @@ interface IssuesState {
 
   setActiveTracker: (id: TrackerId) => void;
   /**
-   * Point the store at the repository the active session belongs to (planning#327).
-   * A no-op while the repository is unchanged — switching between two sessions
-   * of the same repository keeps the open issue and the loaded lists, which are
-   * still valid there. On a *change* it drops everything scoped to the previous
-   * repository, including the declared-tracker list itself: what the incoming
-   * repository declares is unknown until `fetchTrackers` lands, and docs/248
-   * req 11 says an undeclared destination fails closed, so the honest render for
-   * that window is "nothing declared yet" rather than the previous repository's
-   * trackers and its open issue.
-   *
-   * This is the *synchronous* half of the rule, and it exists for the window
-   * alone: {@link IssuesState.fetchTrackers} is the authoritative check, but it
-   * costs a round-trip, and leaving the previous repository's issue rendered
-   * across it is the bug in miniature. `fetchTrackers` remains load-bearing for
-   * what this can't see — the declared set is read from the session's own
-   * workspace, so two sessions on one repository can differ (a branch that
-   * edits `shipit.yaml`), and an edit changes it with no switch at all.
+   * Drops the declarations, lists and open issue of the previous repository on a change;
+   * `activeTracker` stays and is checked against the new declarations. Until `fetchTrackers`
+   * answers, nothing is declared (docs/248-declared-issue-trackers req 11). `fetchTrackers`
+   * still has to check, because a branch can edit `shipit.yaml`.
    */
   setRepoScope: (repoUrl: string | null) => void;
 
   fetchTrackers: () => Promise<boolean>;
   /**
-   * `fetchTrackers`, plus a bounded background retry for as long as the server
-   * reports the declarations aren't readable yet
-   * ({@link IssuesState.declarationsPending}). Resolves on the first answer, so
-   * it substitutes for `fetchTrackers` at every call site without adding a wait.
-   *
-   * This is what the session-change warm-up calls instead of a bare
-   * `fetchTrackers`: one shot lands in the window where a disk-evicted session
-   * is still being re-cloned, and the empty answer it gets is then cached until
-   * the user opens the Issues tab. Only a *pending* answer retries — a
-   * repository that genuinely declares nothing answers once and never loops.
+   * `fetchTrackers`, plus a bounded background retry while `declarationsPending`. Resolves on
+   * the first answer.
    */
   warmTrackers: () => Promise<void>;
   /** An open issue survives a session change; its docs come from the session's own files. */
@@ -345,7 +299,7 @@ function sleep(ms: number): Promise<void> {
 }
 
 function declarationScope(get: () => IssuesState): string {
-  return `${useSessionStore.getState().sessionId ?? ""} ${get().repoScope ?? ""}`;
+  return `${useSessionStore.getState().sessionId ?? ""}\u0000${get().repoScope ?? ""}`;
 }
 
 async function retryUntilReadable(get: () => IssuesState, generation: number): Promise<void> {

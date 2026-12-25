@@ -40,8 +40,7 @@ export function useMessageHandler(params: {
   const sessionId = useSessionStore((s) => s.sessionId);
   const historyLoaded = useSessionStore((s) => s.historyLoaded);
 
-  // The queued-message stash must survive re-renders so a `queue_updated`
-
+  // Survives re-renders: `queue_updated` looks up what `message_queued` stashed.
   const queuedMessageStashRef = useRef(createQueuedMessageStash());
   const pendingAgentEventsRef = useRef<WsServerMessage[]>([]);
   const pendingSessionIdRef = useRef<string | undefined>(sessionId);

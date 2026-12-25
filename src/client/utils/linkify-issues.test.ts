@@ -36,8 +36,6 @@ function links(tree: Nodes): { url: string; text: string }[] {
 const ISSUE = (key: string) => ({ url: `${ISSUE_LINK_SCHEME}${key}`, text: key });
 
 describe("remarkLinkifyIssues", () => {
-  // planning#325 — docs/248-declared-issue-trackers req 10's name form. The badge must cover the WHOLE
-
   it("wraps a name form carrying a Linear key, prefix included", () => {
     expect(links(run("Fixed in roadmap#SHI-319 today"))).toEqual([ISSUE("roadmap#SHI-319")]);
   });
@@ -117,8 +115,6 @@ describe("remarkLinkifyIssues", () => {
   });
 
   it("matches key-shaped noise too (the team-key gate at render filters these)", () => {
-    // The plugin is intentionally liberal — `GPT-4`/`UTF-8` parse as candidates;
-
     expect(links(run("GPT-4 and UTF-8")).map((l) => l.text)).toEqual(["GPT-4", "UTF-8"]);
   });
 });

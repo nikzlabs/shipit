@@ -64,8 +64,6 @@ describe("usePreviewLinkIntent — starting a stopped service (req 12)", () => {
   });
 
   it("starts a service already sitting in error, rather than refusing it (req 12)", () => {
-
-    // to start. Refusing would leave a link that can never work again.
     const send = vi.fn(() => true);
     usePreviewStore.setState({
       services: [{ ...WEB, status: "error" }],
@@ -112,7 +110,6 @@ describe("usePreviewLinkIntent — starting a stopped service (req 12)", () => {
 describe("usePreviewLinkIntent — selecting the intent's own port", () => {
   it("selects the target's port when it reaches running, not whatever else is up", () => {
 
-    // unless Compose ordering happens to put B first.
     usePreviewStore.setState({
       services: [API_RUNNING, WEB],
       previewLinkIntent: intent(),

@@ -25,9 +25,6 @@ describe("resolveAuthedSelection", () => {
   });
 
   it("redirects to the only authed agent on a Codex-only install (fresh: no saved model)", () => {
-
-    // only Codex is authed. Must redirect AND carry Codex's default model so the
-
     const agents = [claude({ hasRunnableModels: false }), codex()];
     expect(resolveAuthedSelection(agents, "claude", undefined)).toEqual({
       agentId: "codex",

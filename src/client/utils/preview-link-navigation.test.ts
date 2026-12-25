@@ -37,8 +37,6 @@ describe("resolvePointerNavigation", () => {
   });
 
   it("refuses a destination that resolves off the preview origin", () => {
-    // The parser rejects these already; this is the second check, because what
-
     expect(resolvePointerNavigation("//evil.example/x", SLOT, undefined))
       .toEqual({ kind: "outside-preview" });
     expect(resolvePointerNavigation("https://evil.example/x", SLOT, undefined))
@@ -51,8 +49,6 @@ describe("resolvePointerNavigation", () => {
   });
 
   it("ignores a reported path that is not on the preview origin", () => {
-    // `sanitizePreviewPath` should never store one, so this can only mean the
-
     expect(resolvePointerNavigation("/x", SLOT, "https://evil.example/x").kind).toBe("navigate");
   });
 });

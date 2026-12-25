@@ -3,25 +3,8 @@ import { useSessionStore } from "../../stores/session-store.js";
 import type { Handler } from "./types.js";
 
 /**
- * docs/144 — the persisted sub-agent consult card. Two deliveries share this
- * handler (planning#280):
- *
- *  - **at spawn**, `status: "pending"` — the durable in-flight record. Appended
- *    inline at the call site, so a backgrounded consult survives the session
- *    switch that wipes the transient `sub_agent_spawn` spinner.
- *  - **at completion**, the SAME `cardId` with a terminal status — patched into
- *    the existing message in place rather than appended, so the transcript shows
- *    one card that transitions instead of two.
- *
- * Idempotent by card id: the card is both persisted to chat history and buffered
- * into the turn-event log, so a reconnect can deliver it twice (once from
- * `loadSessionHistory`, once from the buffer replay). An in-place patch with an
- * identical payload is a no-op, so that idempotency still holds — including
- * against the persisted copy `loadSessionHistory` rehydrates, so the card never
- * double-renders on reload.
- *
- * The transient spinner is cleared only on a TERMINAL card; a pending card means
- * the consult is still in flight.
+ * docs/144, planning#280: sent as `pending` at spawn and again with the same `cardId` at the
+ * end, so it patches in place. That also makes a reconnect replay harmless.
  */
 export const handleSubAgentConsultCard: Handler<WsSubAgentConsultCard> = (_ctx, data) => {
   const session = useSessionStore.getState();

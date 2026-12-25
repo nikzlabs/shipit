@@ -6,27 +6,9 @@ import { saveRoleName } from "../../utils/local-storage.js";
 import type { Handler } from "./types.js";
 
 /**
- * docs/252 phase 4 (req 4) — the server's authoritative answer to a `set_model`
- * or `set_agent`.
- *
- * Two things happen, and the first is the one that fixes a visible bug: the
- * session row is updated in place, so the picker's checkmark lands on the
- * `(service, billing mode)` the session is ACTUALLY on. The composer's
- * optimistic pick is a triple, but nothing else refreshes the session list after
- * a selection change — so before this, picking the same model id on a different
- * service left the checkmark on the old group until an unrelated session-list
- * refresh happened to arrive.
- *
- * Second, when the server moved something the user did not pick — a harness
- * switch conforming the model, its billing group, or the reasoning effort — the
- * single sentence it composed is shown as a toast. A toast rather than a
- * transcript card on purpose: this is feedback on a control the user just
- * operated, and the state it reports is the composer's own, re-read from the
- * session row on every load. Nothing here belongs in the scrollback.
- *
- * Applied by session id, never to "the active session": the update is safe to
- * apply for any session in the list, while the toast is only shown for the one
- * the user is looking at.
+ * The server's authoritative answer to `set_model` or `set_agent` (docs/252). Applied by
+ * session id. The toast is only for the session on screen, and is not transcript content
+ * because the row carries the state.
  */
 export const handleModelSelectionChanged: Handler<WsModelSelectionChanged> = (_ctx, data) => {
   const session = useSessionStore.getState();
@@ -50,10 +32,8 @@ export const handleModelSelectionChanged: Handler<WsModelSelectionChanged> = (_c
     ),
   );
 
-  // Before the first turn, persist both role selection and role removal — but
-  // only the user's own. A clear ShipIt decided (`roleAutoCleared`) is not a
-  // selection, and writing it here deleted the role the user starts every new
-  // session on (docs/272 req 12) because one session's parameters had to move.
+  // A clear ShipIt decided (`roleAutoCleared`) is not the user's choice, so it must not change
+  // the new-session default.
   const started = !!useSessionStore
     .getState()
     .sessions.find((s) => s.id === data.sessionId)?.agentPinned;

@@ -20,8 +20,6 @@ const session = (overrides: Partial<SessionInfo> & { id: string }): SessionInfo 
 
 describe("useAttentionSessions", () => {
   it("returns the sessions whose ball is in the user's court", () => {
-
-    // which this hook must not second-guess (req 9).
     useSessionStore.setState({ activeRunnerSessions: new Set(["running"]) });
     const sessions = [session({ id: "idle" }), session({ id: "running" })];
 
@@ -31,8 +29,6 @@ describe("useAttentionSessions", () => {
   });
 
   it("excludes archived, user-archived and warm sessions", () => {
-    // An archived row carries no marker in the first view, so it must not be in
-
     const sessions = [
       session({ id: "live" }),
       session({ id: "archived", archived: true }),

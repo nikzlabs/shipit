@@ -143,12 +143,6 @@ describe("compactRunsBeforeTurn", () => {
   });
 });
 
-/**
- * The flicker this replaces: the message was rendered as an ordinary bubble,
- * the server spent a git read and a PR re-verification deciding, and the bubble
- * then collapsed into the queue strip. Nothing about the message had changed —
- * only what the UI knew — so the first state was never true.
- */
 describe("a send that a compaction will run ahead of", () => {
   it("opens in the queue strip and never as a transcript bubble", () => {
     offeringCompaction();
@@ -266,13 +260,7 @@ describe("a send that a compaction will run ahead of", () => {
     ]);
   });
 
-  /**
-   * `runCompactionAhead` emits `message_queued` before the compaction starts,
-   * and the turn executor then clears the event buffer — so a tab that
-   * reconnects mid-compaction gets the queue SNAPSHOT and never that message.
-   * The snapshot used to replace the predicted row outright, which threw away
-   * the composed bubble before it reached the stash.
-   */
+  // A tab that reconnects mid-compaction gets only the snapshot, never `message_queued`.
   it("keeps the composed message when only a queue snapshot confirms the row", () => {
     offeringCompaction();
     sendUserTurn({

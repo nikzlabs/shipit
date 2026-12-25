@@ -52,8 +52,8 @@ describe("useDevicePixelRatio", () => {
     act(() => { mm.fire(); });
 
     expect(result.current).toBe(2);
-
-    // longer matches, so a move back to 1× would never be noticed.
+    // The old query no longer matches, so without a new one a move from 2x to 3x would go
+    // unnoticed.
     expect(mm.queries).toEqual(["(resolution: 1dppx)", "(resolution: 2dppx)"]);
   });
 });

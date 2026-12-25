@@ -22,8 +22,7 @@ export function resolvePointerNavigation(
   try {
     const origin = new URL(slotUrl).origin;
     const destination = new URL(targetPath, slotUrl);
-
-    // because what follows is an iframe navigation.
+    // Second check after the parser, because the result navigates an iframe.
     if (destination.origin !== origin) return { kind: "outside-preview" };
 
     const current = reportedPath ? new URL(reportedPath, slotUrl) : new URL(slotUrl);

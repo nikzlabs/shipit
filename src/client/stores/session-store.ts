@@ -22,14 +22,9 @@ export interface SubAgentSpawnChip {
 }
 
 /**
- * A row in the queue strip above the composer.
- *
- * `requestId` and `bubble` are set on a **predicted** entry only — one this
- * browser added at send time because a compaction is about to run ahead of the
- * message (`utils/predicted-queue.ts`). A server-authoritative entry carries
- * neither, which is what tells the two apart. It carries `id` instead: the
- * `clientRequestId` of the message's bubble, which for a predicted entry is its
- * `requestId`.
+ * A row in the queue strip. `requestId` and `bubble` exist only on a predicted entry, which
+ * this browser added at send time (`utils/predicted-queue.ts`). A server entry has `id`
+ * instead: the `clientRequestId` of the message.
  */
 export interface QueuedMessageEntry {
   text: string;
@@ -73,13 +68,7 @@ interface SessionState {
    * agent status bar says instead of the current activity.
    */
   compacting: boolean;
-  /**
-   * docs/144 — transient sub-agent spawn chips keyed by spawnId. Set from
-   * `sub_agent_spawn` WS messages; "Asking Codex…" while in flight, replaced by
-   * "Consulted Codex · 47s · $0.03" on return. Status only, never persisted —
-   * resets on reload/switch (the sub-agent's output reaches the user through the
-   * primary's own voice).
-   */
+  /** docs/144: sub-agent spawns in flight, by spawnId. */
   subAgentSpawns: Record<string, SubAgentSpawnChip>;
   /** docs/354-session-timers — what the agent armed in this session, as the server last sent it. */
   armedItems: ArmedItem[];
@@ -92,54 +81,24 @@ interface SessionState {
   /** docs/295-compact-context-on-merge req 5 — a compaction choice clicked and not yet saved, by session. */
   pendingCompactAfterMerge: Record<string, boolean>;
   /**
-   * docs/252 phase 4 — how many times the server has answered a selection change
-   * for a session, keyed by session id.
-   *
-   * The composer picks OPTIMISTICALLY, and the obvious clear signal — "the
-   * session row now matches my pick" — cannot fire when the server REFUSED the
-   * pick, because the row is then exactly what it was. Without a separate
-   * signal the picker sits on a selection the session is not on, indefinitely
-   * and invisibly (a same-id cross-service pick changes nothing else on screen).
-   * A counter says "the server has answered", which is true of both outcomes.
+   * Counts the server's answers to a selection change, by session. A refused pick leaves the
+   * session row unchanged, so the row alone cannot end the optimistic pick (docs/252).
    */
   modelSelectionEcho: Record<string, number>;
   activeRunnerSessions: Set<string>;
-  /**
-   * docs/285 — which runner GENERATION each session is on, as the server last
-   * reported it. Bumped server-side whenever a session's runner is created, so a
-   * value that moves means the runner this tab is attached to has been replaced
-   * (a network-mode rebuild, a Rescue).
-   *
-   * It matters because disposal leaves the viewer's socket open with no
-   * listeners on the other end: a tab that was watching when the container was
-   * rebuilt receives nothing at all, forever, with no error to notice.
-   */
+  /** docs/285: the runner generation of each session, as the server last sent it. */
   runnerIncarnations: Record<string, number>;
   /**
-   * docs/285 — bumped when the ACTIVE session's runner generation moved, so this
-   * tab's WebSocket reattaches to the replacement.
-   *
-   * A counter rather than a boolean because the same thing can happen twice, and
-   * the second occurrence has to be distinguishable from the first.
+   * docs/285: bumped when the active session's runner was replaced, so that its WebSocket
+   * attaches again; the old socket stays open but silent.
    */
   staleRunnerNonce: number;
 
   awaitingPermissionSessions: Set<string>;
   /**
-   * docs/235 — sessions holding outstanding agent-initiated background tasks,
-   * mapped to those tasks' descriptions (empty when the descriptions aren't
-   * known — the SSE reconnect snapshot carries ids only).
-   *
-   * Deliberately SEPARATE from `activeRunnerSessions` rather than folded into
-   * it: consumers of that set (`PrStatusControls`, `SpawnedSessionCard`,
-   * `useAttentionNotifications`) read it as "a turn is in flight", so widening
-   * it would silently change PR-action gating as a side effect. Sites that
-   * should treat the two alike OR them explicitly.
-   *
-   * A Map rather than a Set of ids because the chat status line names the work
-   * ("Waiting for: npm test"), and that line is restored at *turn end* — by
-   * which point the `background_tasks` message that carried the descriptions is
-   * long gone. Keeping them here means the marker and its label can't drift.
+   * docs/235: sessions with background tasks, mapped to the task descriptions (empty when not
+   * known). Do not fold into `activeRunnerSessions`, which its readers take as "a turn is in
+   * flight". Keeps the descriptions because the status line is restored from them at turn end.
    */
   backgroundTaskSessions: Map<string, string[]>;
   queuedMessages: QueuedMessageEntry[];
@@ -150,14 +109,8 @@ interface SessionState {
 
   prefillText: string | undefined;
   /**
-   * planning#322 — the issue the Issues tab's "Start session" seeded this session
-   * with, waiting to ride along with the first message. It is NOT the prefill
-   * text's twin: the text is consumed by the composer immediately and may then
-   * be edited or discarded, while this stays until the message is actually
-   * sent, which is the moment the server can act on it (branch pin + `→
-   * started`). Scoped by `sessionId` because prefilling doesn't stop the user
-   * from switching sessions first — the send only attaches the ref when the
-   * session it was seeded for is the one being sent to.
+   * planning#322: the issue this session was seeded with. Stays until the message is sent, and
+   * only a send to that session attaches it.
    */
   pendingIssueRef: { sessionId: string; ref: IssueRef } | undefined;
 
@@ -291,11 +244,8 @@ interface SessionState {
   allSessions: SessionListRow[];
   allSessionsDialogOpen: boolean;
   /**
-   * Repo the dialog opens filtered to, when it was opened FROM a repo (the
-   * sidebar's "View All Sessions"). `undefined` means "no repo was named" and
-   * the dialog falls back to the current session's repo. Carried here rather
-   * than read off the active session because the two differ exactly when it
-   * matters — opening the menu on repo B while a session of repo A is current.
+   * The repository the dialog was opened from, which can differ from the active session's;
+   * `undefined` falls back to that one.
    */
   allSessionsDialogRepoUrl: string | undefined;
   setAllSessionsDialogOpen: (open: boolean, repoUrl?: string) => void;
@@ -596,8 +546,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         ),
       }));
 
-    // dialog may not be in `sessions` at all, and a revert must restore its
-
+    // An archived row is only in `allSessions`.
     const prev = (get().sessions.find((s) => s.id === sessionId)
       ?? get().allSessions.find((s) => s.id === sessionId))?.keepPreviewRunning ?? false;
     patch(enabled);
@@ -793,8 +742,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   reset: () => set(initialResettableState),
 
   setAllSessionsDialogOpen: (allSessionsDialogOpen, allSessionsDialogRepoUrl) =>
-
-    // open never inherits the previous one's repo.
+    // An omitted repoUrl clears the previous one.
     set({ allSessionsDialogOpen, allSessionsDialogRepoUrl }),
 
   fetchAllSessions: async () => {
@@ -910,9 +858,6 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       const data = (await res.json()) as { session?: { id: string }; seedPrompt?: string };
       const id = data.session?.id;
       if (!id) return null;
-
-      // already typed (no race with container boot — this is a plain draft, not
-
       if (data.seedPrompt) saveDraftMessage(id, data.seedPrompt);
       await get().refreshSessions();
       return id;

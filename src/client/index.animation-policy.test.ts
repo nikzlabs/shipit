@@ -1,36 +1,9 @@
 /**
- * docs/265 — what an infinite CSS animation is allowed to be.
- *
- * ONE RULE: an infinite animation may animate `opacity`, and nothing else.
- *
- * A live IntersectionObserver target — ShipIt always has some — makes Chrome
- * recompute intersections through the full main-thread rendering lifecycle. A
- * `transform` animation moves geometry, so every frame it produces drags that
- * lifecycle behind it; an `opacity` animation moves none, so it produces the
- * same compositor frames and wakes the main thread not at all. Measured A/B on
- * identical pages — re-run with `node scripts/measure-spinner-cost.mjs`:
- *
- *   transform, steps(10)        10 main frames/s,  6.0 ms/s
- *   transform, linear           60 main frames/s, 27.8 ms/s
- *   opacity,   linear            0 main frames/s,  2.0 ms/s
- *
- * So the rule needs no step-rate band: smooth opacity is cheaper than the
- * stepped transform the previous rule prescribed.
- *
- * Cheap is not the same as smooth, and this file only enforces cheap. An
- * opacity animation can still be a visibly stepped one — the first spinner
- * built under this rule was — so what the user sees is measured separately, in
- * `components/Spinner.smoothness.test.ts`.
- *
- * The rule this replaced allowed a stepped `transform`, and that was wrong
- * twice: a 10 fps spinner is visibly choppy, and steps() did not even hold the
- * rate, because step boundaries run from each animation own start time. Twelve
- * stepped transforms mounted 7 ms apart measured 49.8 main frames/s against 10
- * for one. Opacity has no such union problem — twelve unaligned smooth opacity
- * animations still measure 0.
- *
- * A finite animation is exempt: it stops, so it costs nothing in the steady
- * state, and it is the only way to animate a property this rule forbids.
+ * docs/265-transcript-render-cost: an infinite CSS animation may animate `opacity` and nothing
+ * else. With a live IntersectionObserver, any geometry animation costs a full main-thread
+ * rendering pass per frame (`node scripts/measure-spinner-cost.mjs`). Finite animations are
+ * exempt, because they stop. components/Spinner.smoothness.test.ts checks how smooth the arc
+ * looks.
  */
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
@@ -98,8 +71,7 @@ function unboundedAnimations(): Reference[] {
   for (const { path: file, text } of cssFiles) {
 
     for (const m of text.matchAll(/(?:animation|--animate-[\w-]+)\s*:\s*([^;{}]+)[;}]/g)) {
-
-      // `cubic-bezier(0.4, 0, 0.6, 1)` do not chop a declaration into nonsense.
+      // Split on top-level commas only, so `cubic-bezier(0.4, 0, 0.6, 1)` stays whole.
       let depth = 0;
       let current = "";
       const parts: string[] = [];
@@ -130,8 +102,7 @@ function scanComponents(dir: string): string[] {
       if (!/\.tsx?$/.test(entry.name)) continue;
 
       if (entry.name === "index.animation-policy.test.ts") continue;
-      // Comments stripped: the files that explain the rule must be able to name
-
+      // Comments are stripped so that files may name the banned utilities.
       const body = fs.readFileSync(full, "utf8")
         .replace(/\/\*[\s\S]*?\*\//g, "")
         .replace(/(^|\s)\/\/.*$/gm, "$1");
@@ -161,9 +132,6 @@ describe("infinite animation stays cheap", () => {
   });
 
   it("can read the properties out of a @keyframes block", () => {
-
-    // keyframes this file must be able to REJECT, so reading them correctly is
-
     expect(keyframeProperties("spin")).toEqual(["transform"]);
     expect(keyframeProperties("preview-art-march")).toContain("stroke-dashoffset");
   });
@@ -179,15 +147,9 @@ describe("infinite animation stays cheap", () => {
   });
 
   it("treats a finite animation as exempt and an uncounted one as unbounded", () => {
-
-    // scene states `9` iterations and must be exempt; the spinner states no
-    // count at all and must NOT be. Without this, an exemption that swallowed
-
     const unbounded = unboundedAnimations().map((a) => a.keyframes);
     expect(unbounded).not.toContain("twinkle");
     expect(unbounded).not.toContain("preview-art-march");
-
-    // default — the exemption must not require an explicit `1`.
     expect(unbounded).not.toContain("preview-line-flash");
     expect(unbounded).toContain("spoke-0");
   });
@@ -203,8 +165,6 @@ describe("infinite animation stays cheap", () => {
   });
 
   it("does not step its unbounded animations", () => {
-    // The inverse of the rule this file used to enforce, and it is here because
-
     for (const { decl } of unboundedAnimations()) {
       expect(decl, `\`${decl}\` is stepped. Stepping an opacity animation saves `
         + `nothing (it already costs 0 main-thread frames/s) and makes it choppy.`)

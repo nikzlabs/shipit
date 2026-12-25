@@ -126,23 +126,9 @@ describe("cross-tab sync", () => {
 });
 
 /**
- * The drift guard.
- *
- * The first version of this scanned for `type: "send_message"` and accepted a
- * nearby builder call or an exemption comment. A review took it apart: split
- * literals, `type: someConstant` and different quoting all escaped it, and its
- * backward window let one frame's exemption silently cover the frame written
- * below it. A guard that can be walked past by accident is worse than none,
- * because it is cited as proof.
- *
- * So the rule is now structural rather than textual: the frame literal may
- * exist in exactly ONE non-test file, `send-user-turn.ts`, which owns the frame,
- * the intent and its consumption together. A producer that starts no turn calls
- * `sendGoalControlFrame`, whose signature takes a goal command and cannot send
- * an ordinary message — so the single exemption is enforced by a type, not by a
- * comment anyone can copy. It matches construction (`type:` + the discriminant)
- * and not comparisons. A frame assembled through a variable still escapes it;
- * that is a deliberate diff, not the accident this guards.
+ * Only send-user-turn.ts may build a `send_message` frame, so that no producer can omit the
+ * post-merge intent. A frame that starts no turn goes through its `sendGoalControlFrame`. A
+ * frame built through a variable escapes this check.
  */
 const FRAME_OWNER = "utils/send-user-turn.ts";
 
@@ -172,10 +158,7 @@ describe("only one file builds a `send_message` frame", () => {
   });
 
   it("has no other file building one", () => {
-    // CONSTRUCTION only — `type:` followed by the discriminant. A comparison
-    // (`msg.type === "send_message"`) reads a frame rather than building one and
-    // is none of this guard's business; flagging it would make the guard a
-    // nuisance, and a nuisance guard gets deleted or worked around.
+    // Construction only (`type:`): a comparison reads a frame and is allowed.
     const builders = sources
       .filter((f) => /type\s*:\s*["'`]send_message["'`]/.test(code(f)))
       .map((f) => path.relative(clientDir, f))
@@ -184,7 +167,7 @@ describe("only one file builds a `send_message` frame", () => {
       builders,
       `A \`send_message\` frame may only be built in ${FRAME_OWNER}, which applies the `
       + "post-merge per-send intent and spends it on delivery. Call `sendUserTurn` (a turn) "
-      + `or \`sendControlFrame\` (starts no turn) instead. Offending files: ${builders.join(", ")}`,
+      + `or \`sendGoalControlFrame\` (starts no turn) instead. Offending files: ${builders.join(", ")}`,
     ).toEqual([]);
   });
 });

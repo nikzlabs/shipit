@@ -31,10 +31,6 @@ describe("runner incarnations (docs/285)", () => {
   beforeEach(() => reset("s1"));
 
   it("treats a LIVE replacement as authoritative with no prior generation", () => {
-    // The case that was silently excluded. A `/new` viewer has never seen an
-
-    // the sessions a network-mode rebuild replaces were the ones that never
-
     useSessionStore.getState().noteRunnerIncarnations({ s1: 2 }, { merge: true, live: true });
     expect(nonce()).toBe(1);
   });
@@ -47,13 +43,11 @@ describe("runner incarnations (docs/285)", () => {
   });
 
   it("does not reconnect on a SNAPSHOT with no prior generation", () => {
-
     useSessionStore.getState().noteRunnerIncarnations({ s1: 3 });
     expect(nonce()).toBe(0);
   });
 
   it("ignores a snapshot that goes BACKWARDS", () => {
-
     useSessionStore.getState().noteRunnerIncarnations({ s1: 5 });
     useSessionStore.getState().noteRunnerIncarnations({ s1: 2 });
     expect(nonce()).toBe(0);

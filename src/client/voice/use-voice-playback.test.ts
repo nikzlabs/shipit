@@ -4,7 +4,7 @@ import { useVoicePlayback } from "./use-voice-playback.js";
 import { usePlaybackStore } from "./playback-store.js";
 import { useSettingsStore } from "../stores/settings-store.js";
 
-// stubs `new Audio().play()` rejects and the store would never reach
+// jsdom does not implement media playback, so `play()` and `pause()` are stubbed.
 
 let playSpy: ReturnType<typeof vi.fn<() => Promise<void>>>;
 let pauseSpy: ReturnType<typeof vi.fn<() => void>>;
@@ -156,7 +156,6 @@ describe("useVoicePlayback", () => {
   it("bounds the blob cache and revokes evicted object URLs", async () => {
     const { result } = renderHook(() => useVoicePlayback());
 
-    // creates an object URL, so the oldest must be revoked as we overflow.
     const N = 40;
     for (let i = 0; i < N; i++) {
       await act(async () => { await result.current.play(`evict-${i}`, `text ${i}`); });

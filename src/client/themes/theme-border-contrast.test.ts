@@ -4,57 +4,22 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 /**
- * `--color-border-primary` is the panel-divider token (see the `design-language`
- * skill), and a divider has to be visible against BOTH surfaces it separates —
- * the panel it belongs to (`--color-bg-primary`) and the panel on the other side
- * of it, which is very often `--color-bg-secondary`.
- *
- * Only the first of those was ever checked. The result was that all 18 themes
- * passed a casual eye on a Retina display, where a 1px CSS border paints as two
- * physical pixels, and 17 of them failed on an ordinary 1x display, where it
- * paints as one. Solarized was the extreme case: `--color-border-primary` and
- * `--color-bg-secondary` were the same value (`#073642`), so the divider between
- * the chat panel and the preview panel did not exist at any pixel ratio.
- *
- * This test pins both directions so the bg-secondary side cannot rot again while
- * the bg-primary side still looks fine.
+ * `--color-border-primary` is the panel divider, so it must be visible against both surfaces it
+ * separates. In Solarized it once equalled `--color-bg-secondary`.
  */
 
 const THEME_DIR = path.dirname(fileURLToPath(import.meta.url));
 
 /**
- * The agreed floor. It is deliberately far below the WCAG 3:1 non-text minimum:
- * a divider is a decorative separator rather than a UI control that must be
- * identified, and dragging every theme to 3:1 would turn ShipIt's panels into
- * hard-ruled boxes.
- *
- * 1.25 rather than a higher number is a scope decision as much as a visual one.
- * At 1.40 the raised divider collided with `--color-border-secondary`, which
- * would have forced that token up in 15 themes — and despite its "input borders"
- * label it is used ~280 times, overwhelmingly on dialogs, sheets, settings panels
- * and cards rather than on the ~5 form controls. Fixing an invisible divider is
- * not a reason to restyle every dialog border in the product. 1.25 clears the
- * divider without touching the other token at all.
- *
- * Raising it later is a design decision, not a correctness one — regenerate the
- * mock and re-derive every value, rather than editing this number alone.
+ * Below the WCAG 3:1 minimum on purpose: a divider is decorative. Raising it is a design
+ * decision, because higher values collide with `--color-border-secondary`.
  */
 const MIN_CONTRAST = 1.25;
 
 /**
- * How far `--color-border-secondary` must stay from `--color-border-primary`.
- *
- * This guards a *collision*, not the original ramp. Four components render a
- * `border-primary` edge that becomes `border-secondary` on hover — PresentGallery,
- * ServiceList, PreviewPath, SubagentReport — and when the two values converge the
- * hover still fires and produces no visible change. An earlier 1.40 attempt drove
- * that separation to 1.0028 in the light theme, which is the failure this pins.
- *
- * Be honest about what raising the divider costs: the tightest theme shipped 1.19
- * before this change and grok-light now sits at 1.1034. So the ramp is narrower,
- * just nowhere near collapsed. The constant sits just under that binding case on
- * purpose — any further narrowing in any theme fails this test rather than
- * quietly eroding the hover affordance a second time.
+ * PresentGallery and ServiceList show hover by moving from `border-primary` to
+ * `border-secondary`, so the two must differ. Set just under the tightest theme (grok-light,
+ * about 1.10).
  */
 const MIN_TOKEN_SEPARATION = 1.1;
 
@@ -118,16 +83,6 @@ describe("theme border contrast", () => {
     ).toBeGreaterThanOrEqual(MIN_CONTRAST);
   });
 
-  /**
-   * Raising the divider token pushed it into the input-border token's range and
-   * silently flattened a distinction four components rely on: PresentGallery,
-   * ServiceList, PreviewPath and SubagentReport all render a `border-primary`
-   * edge that becomes `border-secondary` on hover. When the two values converge,
-   * that hover state still fires and produces no visible change.
-   *
-   * Every theme shipped a separation of at least 1.18 before this was noticed,
-   * so the ramp is intentional, not incidental.
-   */
   it.each(themeFiles)("%s keeps the input border distinct from the divider", (file) => {
     const css = fs.readFileSync(path.join(THEME_DIR, file), "utf8");
     const divider = readToken(css, "border-primary");

@@ -8,47 +8,20 @@ const SETTLE_MS = 300;
  * Keeps `--app-height` (the app shell's height, see index.css) pinned to the
  * *measured* viewport instead of trusting the CSS `dvh` unit alone.
  *
- * Why this exists: the shell is `height: var(--app-height)` with
- * `html, body { overflow: hidden }`, so anything below the shell's bottom edge
- * is not merely off-screen — it is **unreachable**, with no scroll to recover
- * it. The mobile tab bar (Chat / Workspace / Sessions / New) is the last child
- * of that shell, so a viewport height that over-reports by even a few dozen
- * pixels strands the app's primary navigation with no way back.
+ * The shell is this tall with `overflow: hidden` on the document, so a height that over-reports
+ * leaves the mobile tab bar unreachable, with no scroll to recover it. An installed PWA can
+ * resume with a stale `dvh`.
  *
- * That is what an installed PWA can do after it resumes from an
- * externally-opened window (tapping "open preview in a new tab" hands off to an
- * in-app browser / Custom Tab; dismissing it returns to the PWA). The resume
- * does not reliably re-resolve `dvh` — the shell keeps the height it had before
- * the hand-off, the tab bar sits below the fold, and `overflow: hidden` means
- * the user cannot scroll down to it.
+ * A pixel snapshot, unlike `dvh`, never corrects itself, and `innerHeight` can be stale at the
+ * event too (webkit.org/b/281063), so it is taken again after `SETTLE_MS`.
  *
- * **This trades a live CSS unit for a snapshot, so the snapshot has to be
- * re-taken aggressively.** Once we write a pixel value it stops tracking
- * anything on its own; a single measurement at the wrong moment would freeze
- * the exact staleness we set out to fix. Hence `SETTLE_MS` above, and hence the
- * breadth of the trigger list below. Known WebKit bugs report `innerHeight`
- * going stale *alongside* `dvh` (e.g. webkit.org/b/281063) — where that happens
- * no client-side measurement can help on the first read, and re-measuring after
- * the window settles is the only lever we have.
+ * Measure `window.innerHeight`, not `visualViewport.height`: the latter would collapse the
+ * shell around the iOS keyboard.
  *
- * `window.innerHeight` — the layout viewport — is deliberately the measurement,
- * NOT `visualViewport.height`. It is the direct analogue of `dvh`, so binding to
- * it changes nothing about how the shell behaves when the soft keyboard opens
- * (Chrome's `interactive-widget=resizes-content` shrinks the layout viewport and
- * the shell follows, as it did before; iOS leaves it alone and the shell stays
- * put, as it did before). Using `visualViewport` would newly collapse the shell
- * around the iOS keyboard — a different change, not this fix.
- *
- * The scroll reset covers the sibling failure: the viewport can be parked below
- * the top of the document with the tab bar pushed out of view, and
- * `overflow: hidden` leaves no way to scroll back. WebKit does this both by
- * scrolling the root to reveal a focused input (even under `overflow: hidden`)
- * and by panning the *visual* viewport while `scrollY` stays 0
- * (webkit.org/b/311821), so both are checked. It is suppressed in the two cases
- * where the offset is someone's deliberate state rather than a glitch: a
- * pinch-zoomed viewport (the pan is the user's) and a focused editable (the
- * offset is the soft keyboard doing its job — undoing it would scroll the caret
- * back under the keyboard mid-typing).
+ * The scroll reset covers a viewport parked below the top. WebKit does that by scrolling the
+ * root and by panning the visual viewport while `scrollY` stays 0 (webkit.org/b/311821), so
+ * both are checked. It is skipped while the page is pinch-zoomed or an editable has focus,
+ * because then the offset is wanted.
  */
 export function useAppViewportHeight(): void {
 

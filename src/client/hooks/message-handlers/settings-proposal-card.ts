@@ -3,15 +3,8 @@ import { useSessionStore } from "../../stores/session-store.js";
 import type { Handler } from "./types.js";
 
 /**
- * docs/299-agent-settings-access req 4 — the settings proposal card.
- *
- * Idempotent by `cardId`, because the same card arrives twice by design: it is
- * persisted in chat history AND buffered in the turn-event log, so a reconnect
- * replays it over a transcript that already loaded it. Appending on the replay
- * would show the user two copies of one proposal, each with its own Apply.
- *
- * There is no store to keep in step. The whole card rides on the message, so a
- * phase change is a patch of that row and nothing else.
+ * docs/299-agent-settings-access req 4. Idempotent by `cardId`: a reconnect replays the card
+ * over loaded history.
  */
 export const handleSettingsProposalCard: Handler<WsSettingsProposalCard> = (_ctx, data) => {
   const session = useSessionStore.getState();

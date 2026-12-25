@@ -42,8 +42,6 @@ describe("useIframePool", () => {
   });
 
   it("dropSlot removes the slot from everything the pool tracks", () => {
-    // planning#394: the ownership drop must clean exactly what LRU eviction
-
     const { result } = renderHook(() => useIframePool());
     createSlot(result.current, "session-a:3000");
     createSlot(result.current, "session-a:5173");
@@ -127,8 +125,6 @@ describe("dropSessionSlots", () => {
   });
 
   it("cleans up everything dropSlot cleans up, so a revisit rebuilds the iframe", () => {
-
-    // and the iframe is never actually recreated — planning#394).
     const { result } = renderHook(() => useIframePool());
     createSlot(result.current, "session-a:3000");
 

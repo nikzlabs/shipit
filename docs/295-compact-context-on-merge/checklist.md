@@ -68,7 +68,7 @@ Design: [plan.md](./plan.md). Requirements: [requirements.md](./requirements.md)
       the action-card path carry an untick and never clear it.
 - [x] `send-user-turn.ts` is the only file that builds a `send_message` frame; a
       guard fails the build on any other. A non-turn frame calls
-      `sendControlFrame`, a named export rather than a comment.
+      `sendGoalControlFrame`, a named export rather than a comment.
 - [x] The HTTP dispatch path (`POST /agent/dispatch`) carries and spends it for
       the four ShipIt buttons that use it; a CI auto-fix and an agent-interface
       continuation keep req 13.

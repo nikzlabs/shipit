@@ -46,8 +46,6 @@ type MobilePanel = "chat" | "preview";
 type SettingsTab =
 
   | "services"
-  // docs/261 — the two configured reviewers. Directly after Services because it
-
   | "roles"
   | "schedules"
   | "integrations"
@@ -310,17 +308,10 @@ export const useUiStore = create<UiState>((set) => ({
       contextTokens: 0,
       cumulativeInputTokens: 0,
       cumulativeOutputTokens: 0,
-      // docs/252 — back to the seed, because this field is SYNCED TO THE
-
-      // filters `warm = 0`), so the composer has a bound session it cannot see
-
-      // an internal sync must never move the global "new session default".
+      // docs/252: back to the seed. This field follows the bound session, and that sync must
+      // not move the new-session default.
       activeAgentId: newSessionAgentId(s.agentList),
-
-      // a new session's first thing to look at is its conversation, never the
-
-      // (Unlike rightTab, which is the desktop tab and is intentionally
-
+      // A session opens on its conversation; `rightTab` (desktop) is kept on purpose.
       mobilePanel: "chat" as MobilePanel,
     })),
 

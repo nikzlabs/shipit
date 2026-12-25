@@ -19,10 +19,7 @@ function buildSubdomainUrl(
   sessionId: string,
   port: number,
   apiHost: string,
-  // Protocol for the preview origin. Defaults to the page's protocol, but the
-  // Tailscale sslip override (docs/216) passes "http:" explicitly because the
-  // sslip host has no TLS cert. Must not blindly inherit window.location.protocol
-
+  // The sslip override (docs/216) passes "http:": that host has no TLS cert.
   protocol: string = window.location.protocol,
 ): string | null {
 
@@ -172,8 +169,8 @@ export function usePreviewSlot(params: UsePreviewSlotParams): void {
 
     if (waitingForService) return;
 
-    // Both owners must be known: `undefined` on either side is a transient
-
+    // An undefined owner is not an ownership change: the list may not have loaded, or a local
+    // preview has no service row.
     const existing = getSlot(activeSlotKey);
     if (
       existing?.service !== undefined &&

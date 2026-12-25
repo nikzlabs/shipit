@@ -42,10 +42,6 @@ function declarationOf(key: string): AnySettingDeclaration {
 /**
  * Each key's saved value written the way it is already on disk, both ways round.
  *
- * The four kinds below the booleans are slice 4's: a choice and a line of text
- * were written by `saveString` and read by `getSavedString`, and the speed was
- * written by `String(value)` and parsed back with `Number`. `stored` is exactly
- * what those wrote.
  */
 const SAVED: readonly { key: string; storageKey: string; stored: string; value: unknown }[] = [
   { key: "advanced.compactConversation", storageKey: "shipit-compact-conversation", stored: "true", value: true },
@@ -202,15 +198,7 @@ describe("the record covers the settings the converted tabs generate", () => {
     ]);
   });
 
-  /*
-    Slice 7 — the three Project Settings tabs are generated, and not one of
-    their rows is in the record. Every declaration on them is addressed by
-    REPOSITORY, and this record is keyed by setting alone: a value in it would
-    be the previous repository's the moment the dialog is opened for another,
-    under a reader that prefers the record to everything else. So each of them
-    reads and writes through the repositories store, as `voice.providerKey`
-    does through the list that owns it.
-  */
+  // A project value belongs to one repository, and the record is keyed by setting alone.
   it("generates every project row and holds a value for none of them", () => {
     const project = ALL_SETTINGS.filter((d) => d.tab.startsWith("project-"));
     const rows = project.filter((d) => isGeneratedRow(d)).map((d) => d.key);
@@ -272,12 +260,6 @@ describe("the record covers the settings the converted tabs generate", () => {
     expect(GENERATED_SETTINGS).toContain(declaration);
   });
 
-  /*
-    A collection panel, since slice 6: the collection names its component and is
-    a row, while the field the panel repeats per item names none and stays out.
-    Neither enters the RECORD — a bespoke store is one the shared writer cannot
-    reach — so membership of the rows is wider than membership of the record.
-  */
   it("takes in a collection that names a panel, without holding its value", () => {
     const keys = GENERATED_SETTINGS.map((d) => d.key);
     expect(keys).toContain("network.egress.hosts");
@@ -323,20 +305,8 @@ describe("the request a declaration names", () => {
   });
 });
 
-/**
- * A credential the dialog writes and never reads back (slice 5).
- *
- * Its address STORES the value and answers no GET, so the record has nothing to
- * hold for it: a value seeded there would be the declared default for ever,
- * preferred by the reader over the named field, while `refreshOwnRouteSettings`
- * asked a path that can only 404 — on every settings refresh, not once. It is
- * still a ROW, because its declaration names a component, which is the same
- * split `voice.providerKey` has: membership of the record is narrower than
- * membership of the rows.
- *
- * **`emits: configuredOnly()` is not what says this.** That is the agent's
- * projection, and `voice.webhook.url` carries it while being read back in full.
- */
+// The address answers no GET, so a recorded value would stay the declared default. `emits:
+// configuredOnly()` does not say this: `voice.webhook.url` has it and is read back.
 describe("an address that only stores", () => {
   const WRITE_ONLY = GENERATED_SETTINGS.filter((d) => ownRouteOf(d)?.writeOnly);
 
@@ -368,20 +338,8 @@ describe("an address that only stores", () => {
   });
 });
 
-/*
-  Written against the rule rather than against today's catalogue: no browser enum
-  is declared yet, and the first one arrives with the voice settings in slice 4 —
-  by which time a row that renders, changes on screen and writes nothing would
-  already have shipped.
-*/
 describe("a browser value the store cannot spell", () => {
-  /*
-    A composite: the control table has one, so the fixture reaches the codec gate
-    rather than stopping at "no control for this kind" — which is what the first
-    cut of this test did, leaving the gate itself unexercised. `localStorage`
-    holds strings and nothing encodes a name-and-email pair, so a row that
-    rendered would change on screen and store nothing.
-  */
+  // A composite, because it has a control: the fixture must reach the codec check.
   const browserComposite = {
     ...declarationOf("git.identity"),
     key: "advanced.somethingPaired",

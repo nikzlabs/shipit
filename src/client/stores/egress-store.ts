@@ -90,7 +90,7 @@ export const useEgressStore = create<EgressState>((set, get) => ({
       });
     } catch (err) {
 
-      // warning nor claims protection this store cannot see.
+      // Keep the defaults: this value only describes a setting, it gates nothing.
       console.error("[egress] failed to read the workspace default:", err);
     }
   },
@@ -100,10 +100,8 @@ export const useEgressStore = create<EgressState>((set, get) => ({
   },
 
   /**
-   * Add a host, and report what it took effect on (planning#376). The route
-   * answers with `grant` — which surfaces are live now and which keep the old
-   * allowlist until they restart — because the two scopes behave differently
-   * and the editor said nothing at all after a successful add.
+   * Resolves with which surfaces the grant reached now and which need a restart (planning#376),
+   * or `null` for an empty host or an answer without a `grant`.
    */
   addHost: async (host) => {
     const trimmed = host.trim();

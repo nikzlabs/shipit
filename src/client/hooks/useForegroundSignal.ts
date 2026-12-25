@@ -14,13 +14,7 @@
  * signal.** It also fires whenever focus returns from an iframe to the
  * top-level document — and the preview iframe does exactly that on every load,
  * after which `MessageInput` deliberately reclaims focus to the textarea
- * (an involuntary load-time steal), firing `focus` again. With `focus` wired
- * straight to "reconnect", each preview reload tore down a perfectly healthy
- * socket, and the coalesce window below turned the storm into exactly one
- * forced reconnect per second on BOTH channels. Every one of those re-ran the
- * whole attach burst (`loadSessionHistory`, uploads, skills, docs, compose and
- * `preview_status` replay) — the preview flicker — while the composer flipped
- * disabled/enabled with the socket status.
+ * (an involuntary load-time steal), firing `focus` again.
  *
  * So the events are split by what they actually prove:
  *
@@ -40,15 +34,11 @@
  *    iframe case is suppressed. Verified in a real browser: an iframe click
  *    fires the parent's `blur` with `hasFocus=true`, `activeElement=IFRAME`.
  *
- * Suppressing only the *provably* internal case is deliberate — it is the one
- * ordering that fails safe. Every unclassifiable focus still reconnects, which
- * is the old behaviour, so a browser that reports this differently costs a
- * redundant reconnect rather than a socket stranded dead. That matters because
- * the desktop path this listener uniquely covers — the user works in another
- * application (the browser window is still *visible*, so no
- * `visibilitychange`), the machine sleeps or the network moves under a
- * half-open socket, and the return surfaces as `focus` alone — has no other
- * signal behind it.
+ * An internal return is ignored; an unexplained focus reconnects only when the connection is
+ * already gone. The desktop path this listener uniquely covers — the user works in another
+ * application (the browser window is still *visible*, so no `visibilitychange`), the machine
+ * sleeps or the network moves under a half-open socket, and the return surfaces as `focus`
+ * alone — has no other signal behind it.
  */
 
 import { useRef } from "react";
@@ -160,8 +150,6 @@ export function useForegroundSignal({
     const priorBlur = lastBlurRef.current;
     lastBlurRef.current = "none";
 
-    // `MessageInput` took it back). The page never went anywhere and the
-
     if (priorBlur === "internal") return;
 
     if (priorBlur === "external") {
@@ -176,8 +164,7 @@ export function useForegroundSignal({
   const win = enabled ? window : null;
   useEventListeners([
     { target: doc, type: "visibilitychange", handler: handleVisibilityChange },
-    // Evidence-only: these mark a real background transition but never
-
+    // Evidence only: these never reconnect on their own.
     { target: win, type: "pagehide", handler: markBackgrounded },
     { target: doc, type: "freeze", handler: markBackgrounded },
     { target: win, type: "blur", handler: handleBlur },

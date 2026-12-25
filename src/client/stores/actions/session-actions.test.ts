@@ -159,14 +159,8 @@ describe("resumeSessionInternal", () => {
     expect(useSessionStore.getState().compacting).toBe(false);
   });
 
-  /**
-   * `historyLoaded` says "the transcript on screen has its `GET /history`
-   * baseline". This function clears the transcript, so it must clear that too:
-   * `useMessageHandler` queues the attach-time `turn_snapshot` only while the
-   * flag is false, which is what makes the snapshot land ON TOP of the baseline
-   * instead of being overwritten by it. Carrying the outgoing session's `true`
-   * into the incoming one erased the running turn's tail until a reload.
-   */
+  // `useMessageHandler` queues the attach-time `turn_snapshot` only while this flag is false,
+  // so a carried-over `true` loses the running turn's tail.
   it("clears historyLoaded so the incoming session's attach snapshot is queued behind its history", () => {
     useSessionStore.setState({ sessionId: "session-a", historyLoaded: true });
 
@@ -196,7 +190,6 @@ describe("resumeSessionInternal", () => {
     expect(useUiStore.getState().mobilePanel).toBe("chat");
   });
 
-  // session a tab its repository never declared.
   it("drops the plugin declarations on switch", () => {
     useSessionStore.setState({ sessionId: "session-a" });
     usePluginReposStore.setState({
@@ -322,9 +315,6 @@ describe("discardHeldFirstMessage", () => {
   });
 
   it("leaves everything alone when nothing is held", () => {
-
-    // to give back. It must not clear a spinner belonging to a turn that is
-
     useSessionStore.setState({ pendingWsMessage: undefined } as never);
     discardHeldFirstMessage("Your message wasn't sent.");
     const state = useSessionStore.getState();

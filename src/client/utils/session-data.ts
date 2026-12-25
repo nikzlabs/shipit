@@ -132,78 +132,21 @@ interface BootstrapResponse {
 }
 
 /**
- * Monotonic id of the most recently *issued* history load. A response may only
- * be applied if no later load has been issued since — "last request wins",
- * not "last response wins".
- *
- * Without this, more than one load can be in flight at once and the responses
- * can land out of order, because nothing cancels a load when the connection it
- * was issued for is replaced. A window reactivation is the common way in:
- * `useWebSocket` force-reconnects on foreground, so a load issued for the
- * outgoing socket is still in flight when the incoming socket opens and issues
- * its own. When the stale one lands last it does two destructive things:
- *
- *   1. `setMessages` rewinds the transcript to the DB snapshot it read. For a
- *      running turn the DB only holds rows up to the last tool-result boundary,
- *      so everything the turn produced since — text, tool calls, cards — is
- *      wiped. Live events only append after that, so the hole never heals; a
- *      reload repairs it because the DB itself was fine. That is the reported
- *      "messages disappeared on reactivation, reload brought them back".
- *   2. `setHistoryLoaded(true)` fires mid-reconnect, which breaks the ordering
- *      invariant `turn_snapshot` depends on (`useMessageHandler` queues the
- *      snapshot only while history is *not* loaded, so it lands on top of the
- *      baseline). A snapshot dispatched immediately instead applies its
- *      replace-filter against whatever the transcript happens to hold.
- *
- * Scoping by session id alone doesn't catch either — both loads are for the
- * same session.
+ * Last request wins. Two loads for one session can overlap on a reconnect, and a stale answer
+ * would rewind the live transcript and set `historyLoaded` too early.
  */
 let historyLoadSeq = 0;
 
 /**
- * The load `historyLoadSeq` currently names, so issuing a newer one can CANCEL
- * it rather than merely discard its answer (planning#375).
- *
- * `historyLoadSeq` alone makes a superseded response harmless, not free: the
- * body is still streamed to the browser and still `JSON.parse`d before the
- * guard above drops it. A DevTools trace of a foreground reconnect caught the
- * cost — two `/history` requests 480 ms apart, **2.67 MB each**, one of them
- * downloaded and parsed purely to be thrown away, on a main thread that was
- * already the bottleneck.
- *
- * Aborting, rather than having the new caller AWAIT the in-flight one: the
- * whole reason a second load exists is that the socket the first was issued for
- * is gone (see the `closed`/`connecting` branch of `useConnectionSync`, which
- * deliberately frees the next open to issue its own). Chaining the fresh load
- * onto a request whose connection is dead would hang the transcript behind a
- * fetch that may never settle — the failure the seq guard was written to avoid,
- * re-introduced from the other side.
- *
- * The seq guard stays regardless: `abort()` races a response that is already
- * being applied, and it is the guard — not the cancellation — that makes
- * out-of-order application impossible.
+ * Lets a newer load abort the older one, which saves its download. Abort, do not await it:
+ * its connection may be dead. `historyLoadSeq` still decides, because an abort can lose the
+ * race.
  */
 let inFlightHistoryLoad: { seq: number; controller: AbortController } | null = null;
 
 /**
- * Parsed `/history` responses, keyed by session, with the ETag they arrived
- * under (planning#375).
- *
- * The user moves between sessions constantly and each move re-downloaded the
- * whole conversation — 2.67 MB in the traced session. With this, a switch back
- * sends `If-None-Match`, gets a `304`, and reuses the parsed object: no
- * transfer, no `JSON.parse`, no re-materialising thousands of message objects.
- *
- * Correctness is the server's, not ours: a `304` is a positive statement that
- * nothing changed, and we never decide for ourselves that a cached transcript is
- * still good. The tag is no longer a hash of the body (planning#324 — the server
- * cannot afford to build megabytes to discover it has nothing to send); it is
- * composed from the session's transcript revision, the other payload sources,
- * and a wire-shape version. Same guarantee, arrived at without the build.
- *
- * Bounded because a transcript is megabytes and a long day touches many
- * sessions. `Map` iterates in insertion order, so the oldest entry is the first
- * key — re-inserting on every hit keeps the bound honest (LRU, not FIFO).
+ * Parsed `/history` answers by session, with their ETag. Used only on a `304`, so the server
+ * decides that nothing changed. LRU, and bounded because a transcript is megabytes.
  */
 const HISTORY_CACHE_LIMIT = 6;
 
@@ -277,36 +220,8 @@ async function fetchFileTree(sessionId: string, signal: AbortSignal): Promise<Fi
 }
 
 /**
- * Turn the payload's rows into the transcript's `ChatMessage[]`, reusing the
- * previous materialization of the SAME cached payload (planning#467).
- *
- * The install itself is unconditional and stays that way — see
- * `loadSessionHistory`. What this removes is its *cost*, which was the whole of
- * the complaint: `data.messages.map(...)` allocated a fresh `ChatMessage` for
- * every row on every load, and `TranscriptRow` takes its message as the `anchor`
- * prop — "the row's catch-all change signal". A fresh object per row is a memo
- * miss per row, so every history load re-rendered the entire transcript: the
- * measured **92 ms at ~2,000 rows** that planning#375's memo work exists to
- * avoid (`transcript-row-memo.test.tsx`, `visual-elements.ts:reuseUnchanged`).
- * A foreground reconnect pays it on every alt-tab, and planning#324's cheap
- * validator made those reconnects *more* frequent, not fewer.
- *
- * On a `304` the payload object is the one already in the cache, so the rows it
- * produces are a pure function of an object we have already mapped. Memoizing
- * that map returns the identical array of identical rows, which means:
- * `useSessionStore`'s `messages` selector sees an `Object.is`-equal value and
- * does not re-render at all, and where it must (a switch-back, which cleared the
- * array) every row still bails out of its memo.
- *
- * Doing it this way rather than skipping the install keeps every guarantee the
- * install carries — the switch-back baseline restore, wiping client-only rows
- * such as `useConnectionSync`'s "connection lost" notice — and adds no state
- * whose validity depends on every future `setMessages` caller behaving.
- *
- * The one thing it does assume is what the client already does everywhere: rows
- * are treated as immutable (every handler rebuilds with `{...m}`). A row mutated
- * in place would now persist into the next install instead of being discarded by
- * a re-map.
+ * The same cached payload returns the same row objects, so memoized rows do not re-render on a
+ * reconnect (docs/281-history-install-cost). Relies on rows being treated as immutable.
  */
 function materializeTranscript(data: HistoryResponse, entry: HistoryCacheEntry | undefined): ChatMessage[] {
   if (entry?.materialized) return entry.materialized;
@@ -320,30 +235,9 @@ function materializeTranscript(data: HistoryResponse, entry: HistoryCacheEntry |
 }
 
 /**
- * Rehydrate the four authoritative card stores from the persisted rows
- * (docs/164 bug-report, docs/193 permission, docs/172 egress-prompt,
- * docs/177 issue-write).
- *
- * This runs on EVERY completed load, a `200` and a `304` alike, and must never
- * be conditioned on the transcript having changed (planning#467). The seeds are
- * not a consequence of installing the transcript; they are the correction for a
- * *different* channel. On every attach the orchestrator replays the turn-event
- * buffer, and that replay deliberately skips only `agent_event`, `turn_snapshot`,
- * `log_append`, the terminal messages and `background_tasks`
- * (`route-registry.ts:1112`) — card messages go through. A replayed card lands
- * via its store's non-clobbering `upsertCard`, i.e. as a fresh draft/pending
- * entry, and only this authoritative seed restores the persisted phase.
- *
- * So "the transcript is unchanged" says nothing about what the replay just wrote
- * into the card stores. Skipping the seed because the body was cached is exactly
- * what made a filed bug report render as an editable draft and a resolved
- * permission re-offer Approve/Deny — the closed PR #2536's failure mode, and the
- * one thing planning#467 rules out by name.
- *
- * The reverse order converges too: a replay landing *after* the seed is a no-op
- * against an existing entry, which is why `upsertCard` never overwrites.
- *
- * Guard test: "re-seeds the card stores on a 304 over a replay-created draft".
+ * Runs on every completed load, a `304` included; never make it depend on a changed transcript.
+ * On attach the server replays card messages; one that is missing here lands in its initial
+ * state, and only this seed restores the persisted phase (planning#467).
  */
 function seedCardStoresFromHistory(messages: HistoryResponse["messages"]): void {
 
@@ -387,7 +281,7 @@ export async function loadSessionHistory(sessionId: string): Promise<void> {
 
   let cacheEntry: HistoryCacheEntry | undefined;
 
-  // an unreachable file tree must never cost the user their transcript.
+  // A failed file tree must not cost the user the transcript.
   const treePromise = fetchFileTree(sessionId, controller.signal).catch(() => null);
   try {
     const cached = historyCache.get(sessionId);
@@ -398,17 +292,11 @@ export async function loadSessionHistory(sessionId: string): Promise<void> {
       ...(cached ? { headers: { "If-None-Match": cached.etag } } : {}),
     });
     if (res.status === 304 && cached) {
-
-      // (`api-routes-session-spawn.ts`), so the cached object cannot be staler
-
       data = cached.data;
       cacheEntry = cached;
       touch(historyCache, sessionId);
     } else {
       data = await res.json() as HistoryResponse;
-
-      // double). Never cache without a tag — the tag is the only thing that
-
       const etag = res.headers?.get("etag");
       if (etag) cacheEntry = remember(historyCache, sessionId, etag, data);
     }
@@ -419,8 +307,6 @@ export async function loadSessionHistory(sessionId: string): Promise<void> {
   } finally {
     if (inFlightHistoryLoad?.seq === seq) inFlightHistoryLoad = null;
   }
-  // Still the newest load for this session? A superseded response must not
-
   const isStillActiveSession = () =>
     historyLoadSeq === seq && useSessionStore.getState().sessionId === sessionId;
   if (!isStillActiveSession()) {
@@ -428,26 +314,8 @@ export async function loadSessionHistory(sessionId: string): Promise<void> {
   }
   const session = useSessionStore.getState();
   /**
-   * Install the persisted transcript, unconditionally (planning#467).
-   *
-   * It is a wholesale replace, and during a running turn the payload is a
-   * SUBSET of what is on screen: the in-memory array also holds everything the
-   * turn has streamed since its last persist boundary. That gap is closed by
-   * construction, not by luck. `historyLoaded` is false for the whole of this
-   * load — `useConnectionSync` lowers it on the `closed`/`connecting`
-   * transition, `resumeSessionInternal` lowers it on a switch — and
-   * `useMessageHandler` queues `turn_snapshot` (with `agent_event` and
-   * `sub_agent_spawn`) for exactly as long as it stays false. The attach sends
-   * a fresh snapshot whenever the runner is running
-   * (`route-registry.ts:attachToRunner`), `setHistoryLoaded(true)` below is
-   * strictly after this line, and the queue drains on that flag — so the
-   * snapshot always lands ON TOP of this baseline and its replace-filter
-   * (`turn-snapshot.ts`) restores the live tail whichever order the two
-   * arrived in on the wire.
-   *
-   * So there is no truncation window here, and none specific to the `304`.
-   * Guards: `useMessageHandler.test.ts`, `useConnectionSync.session-switch.test.tsx`,
-   * and the ordering test in this file's suite.
+   * Always replaces, also on a `304` (planning#467). `turn_snapshot` is queued until
+   * `setHistoryLoaded(true)` below, so the running turn's tail lands on top.
    */
   session.setMessages(materializeTranscript(data, cacheEntry));
 
@@ -482,26 +350,14 @@ export async function loadSessionHistory(sessionId: string): Promise<void> {
   useGitStore.getState().setCommits(data.commits);
 
   /**
-   * The context-dial fields are single-slot globals describing the session ON
-   * SCREEN, so they are written here — synchronously, still inside the
-   * `isStillActiveSession()` check above — and never after an `await`.
-   *
-   * They used to sit below `await treePromise`, which is a second suspension
-   * point the guard does not cover: by then the load has already cleared
-   * `inFlightHistoryLoad` (the `finally` above), so a switch that starts in
-   * that window has nothing to abort and the outgoing session's continuation
-   * resumes and overwrites the incoming session's model, context window and
-   * spend. The user-visible symptom was a dial naming the previous session's
-   * model and max context beside the current session's token count — the count
-   * being scoped and self-correcting (`turn_usage_update` carries a
-   * `sessionId`), while the model had no later writer to fix it.
+   * These globals describe the session on screen. Write them before the next `await`, because
+   * the active-session check above does not cover later writes.
    */
   const ui = useUiStore.getState();
   if (data.turnUsage) {
     session.setTurnUsageForSession(sessionId, data.turnUsage);
 
-    // put there — a session that has never completed a turn occupies nothing,
-
+    // A session without a completed turn occupies nothing.
     ui.setContextTokens(
       data.turnUsage.length > 0
         ? turnContextTokens(data.turnUsage[data.turnUsage.length - 1])
@@ -526,7 +382,7 @@ export async function loadSessionHistory(sessionId: string): Promise<void> {
     data.cumulativeOutputTokens ?? 0,
   );
 
-  // for a session the user has already left cannot overwrite the current one.
+  // Checked again after the await: the user may have left this session.
   const listing = await treePromise;
   if (listing && isStillActiveSession()) useFileStore.getState().setTree(listing.tree, listing.persist);
 
@@ -624,16 +480,10 @@ function applyGlobalSettings(settings: BootstrapResponse["settings"]): void {
     useGitStore.getState().setIdentityNeeded(true);
   }
 
-  // `settings`, so a new one has to be wired by hand or it silently never
-
-  // "cannot run" is the safe reading. The SSE event is an incremental push,
-
-  // server old enough to omit the field cannot serve a client new enough to
-
+  // An absent field means nothing can run.
   useSettingsStore.getState().setCanRunTurns(data.settings.canRunTurns ?? false);
 
-  // the authoritative full snapshot, so an absent field means "never completed"
-
+  // An absent date means "never completed".
   useSettingsStore.getState()
     .setHarnessOnboardingCompletedAt(data.settings.harnessOnboardingCompletedAt ?? null);
   useSettingsStore.getState().setHasSystemPrompt(data.settings.systemPrompt.length > 0);

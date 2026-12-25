@@ -6,20 +6,9 @@ import { REPO_COLOR_ASSIGNMENT_ORDER, REPO_COLOR_COUNT } from "../server/shared/
 import { groupBandFill } from "./components/SessionSidebar/SessionGroup.js";
 
 /**
- * docs/254-repo-group-separation req 9 — the repo-identity palette must not be mistakable for the
- * sidebar's status colors, in ANY theme.
- *
- * This is a guard test rather than a review note because the failure is silent
- * and easy to reintroduce: an earlier draft of the palette shipped an entry
- * seven units away from Codex Light's PR violet, i.e. visually identical to the
- * PR badge sitting a few pixels to its right on every session row. Nothing
- * about that is visible in a diff — you have to compare against fourteen
- * themes' tokens to see it. So the comparison lives here.
- *
- * Distances use a cheap "redmean" approximation of perceptual difference. The
- * absolute numbers aren't meaningful on their own; the thresholds were picked
- * by measuring the collision that shipped (7) against pairs that read as
- * clearly different (60+), and then leaving headroom.
+ * docs/254-repo-group-separation req 9: in no theme may a palette entry be mistaken for a
+ * status color. The distance is a "redmean" approximation; the thresholds sit between a
+ * collision that shipped (7) and pairs that read as clearly different (60+).
  */
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
@@ -109,8 +98,7 @@ describe("docs/254 — repo palette vs status colors", () => {
       .map((f) => f.replace(/\.css$/, ""));
     // Every theme this test calls dark must actually exist…
     for (const t of DARK_THEMES) expect(shipped).toContain(t);
-    // …and every shipped theme must be classified one way or the other, so a
-
+    // …and every shipped theme must be classified one way or the other.
     const css = fs.readFileSync(cssPath, "utf8");
     const darkVariant = css.slice(css.indexOf("@custom-variant dark"), css.indexOf("\n", css.indexOf("@custom-variant dark")));
     for (const t of shipped) {
@@ -163,24 +151,9 @@ describe("docs/254 — repo palette vs status colors", () => {
 });
 
 /**
- * docs/254 — colors are handed out SPREAD, not in palette order.
- *
- * The palette is laid out as a hue wheel because that is what the picker grid
- * wants, and `pickRepoColorIndex` originally walked it in index order — so a
- * workspace's first three repos got Clay, Ochre and Mustard, three adjacent
- * warm ochres. Every entry passed the mutual-distinguishability test above (all
- * 16 are ≥44 apart), which is the point: "no two entries are identical" does
- * not give you "the ones actually in use look different", and only the second
- * one is visible to a user with three repos.
- *
- * So the property under test is about the ORDER, and it is stated the way the
- * user experiences it: as each repo is added, how far is its color from the
- * closest color already on screen? Walking the palette in order that bottoms
- * out at 53 by the third repo; the assignment order holds 95+ through the
- * fourth and degrades gracefully after.
- *
- * Thresholds are deliberately well under what the current order achieves — this
- * guards against a regression to sequential assignment, not against a retune.
+ * docs/254-repo-group-separation: the colors in actual use must look different, which the
+ * pairwise test above does not show, so this tests the assignment ORDER. The thresholds are
+ * well under what the order achieves, so a retune passes and a return to index order fails.
  */
 describe("docs/254 — assignment order spreads the palette", () => {
   const palette = readPalette();
@@ -212,7 +185,6 @@ describe("docs/254 — assignment order spreads the palette", () => {
     }
   });
 
-  // palette is retuned — whatever the hues become, spread must beat sequential.
   it("beats walking the palette in index order", () => {
     const sequential = nearestOnArrival(Array.from({ length: REPO_COLOR_COUNT }, (_, i) => i));
     const spread = nearestOnArrival(REPO_COLOR_ASSIGNMENT_ORDER);
@@ -225,32 +197,11 @@ describe("docs/254 — assignment order spreads the palette", () => {
 });
 
 /**
- * docs/254 — the header band's WEIGHT.
- *
- * The band shipped as `--color-bg-tertiary`, picked to maximize contrast. That
- * reads correctly on a dark theme (the token is lighter than the rail, so the
- * header looks gently raised) and wrong on a light one (it is *darker* than
- * every session row, so the headers outweigh their own content and a collapsed
- * group becomes a slab). Nothing caught it: the value is a single shared token,
- * and the defect only exists in one of the two surface directions.
- *
- * So the ceilings below are deliberately asymmetric — that asymmetry IS the
- * finding. A dark-hue-over-light-rail band reads heavier than a
- * light-hue-over-dark-rail band at the same contrast ratio, so light themes get
- * far less headroom. The light ceiling is set below the value that shipped and
- * looked wrong (Claude Light's `bg-tertiary`, 1.25), so reverting to a neutral
- * fill fails here rather than in someone's eyes.
- *
- * WHAT THIS DOES NOT ESTABLISH (raised in the Codex review of PR #2045). Every
- * measurement here is band-against-RAIL. It is tempting to read that as "the
- * header never outweighs its own rows", and it is not the same claim: the rows'
- * own highlight (`--color-bg-secondary`) varies far more across themes than the
- * band does — from 1.045 (`light`) to 1.155 (`solarized`) against the rail — so
- * band-under-row holds in Claude Light (1.108 < 1.120) and Solarized Light but
- * NOT in `light`, `codex-light`, `cool-light` or `warm-light`, where the band
- * sits a hair above a very weak row highlight. Asserting band < row would fail
- * on four shipped themes today, so it isn't the rule; these are aesthetic
- * regression guardrails, not a proof that no visually heavy result can pass.
+ * docs/254-repo-group-separation: the weight of the header band. The light ceiling is lower,
+ * because a dark hue on a light rail reads heavier than the reverse at one contrast ratio; it
+ * sits below the 1.25 that shipped and looked wrong.
+ * This measures band against rail, not band against row highlight: in some light themes the
+ * band is slightly heavier than its rows.
  */
 describe("docs/254 — header band weight", () => {
   const MIN_SEPARATION = 1.04;                                                        
@@ -321,8 +272,7 @@ describe("docs/254 — header band weight", () => {
     expect(groupBandFill("#123456").startsWith("color-mix(in srgb,")).toBe(true);
   });
 
-  // The band is only opaque because BOTH color-mix inputs are. `color-mix` does
-
+  // The band is opaque only because both `color-mix` inputs are.
   it("feeds the band only opaque colors, in every theme", () => {
     const opaque = /^#[0-9a-fA-F]{6}$/;
     for (const surface of ["light", "dark"] as const) {

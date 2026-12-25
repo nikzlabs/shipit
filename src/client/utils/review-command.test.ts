@@ -31,7 +31,6 @@ describe("resolveReviewRequest", () => {
     subAgentsEnabled: true,
   };
 
-  // with a message that was never sent. None of the three had a test.
   it("refuses with no session", () => {
     expect(resolveReviewRequest({ ...ready, sessionId: null })).toEqual({
       ok: false,

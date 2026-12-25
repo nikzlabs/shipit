@@ -34,8 +34,6 @@ describe("handleUsageUpdate (docs/252 req 16)", () => {
   });
 
   it("carries the per-service split live, not just the totals", () => {
-
-    // because the fetch-on-open refreshes all-session stats only.
     handleUsageUpdate(ctx, update());
     const usage = useUiStore.getState().currentSessionUsage!;
     expect(usage.groups).toEqual([planGroup]);

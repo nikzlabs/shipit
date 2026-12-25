@@ -122,28 +122,9 @@ export function saveAgentId(agentId: AgentId): void {
 }
 
 /**
- * The harness selection an auth redirect took away from the user, kept so it can
- * be handed back.
- *
- * `resolveAuthedSelection` redirects the picker off a harness with no usable
- * credential and PERSISTS the redirect, because the seed is what the next
- * session is created from (see that file). The redirect was one-way: it
- * overwrote `vibe-agent-id` and `vibe-model-id` in place, so a Claude account
- * that went `auth_failed` for a few minutes — which `ClaudeOAuthRefresher`
- * classifies optimistically and `markProviderAccountReauthenticated` exists to
- * undo — silently and permanently moved every future session to Codex. The user
- * was never told, and nothing could tell afterwards which harness they had
- * chosen.
- *
- * So the displaced selection is parked here first. Two rules keep it honest:
- *
- * - **Only a FORCED move parks.** A deliberate pick writes the seed through
- *   `persistHarnessPick` / the model picker, both of which CLEAR the park — a
- *   user who chooses Codex while Claude is down means it, and must not be
- *   yanked back when Claude recovers.
- * - **Only the first forced move parks.** A second redirect while something is
- *   already parked would overwrite the user's own choice with the machine's, so
- *   the park is written only when empty.
+ * The selection an auth redirect displaced, kept so that it can be restored. Only a forced move
+ * parks, and only when nothing is parked yet; a deliberate pick clears it, so a recovery never
+ * overrides the user.
  */
 export interface ParkedHarness {
   agentId: AgentId;
@@ -215,8 +196,6 @@ function writeRawModelPreference(value: string | undefined): void {
 export function getSavedModelSelection(): ModelSelection | undefined {
   const raw = readRawModelPreference();
   const parsed = parseSelection(raw);
-
-  // (rather than at every reader) is what keeps the invariant "a selection names
 
   if (parsed) return selectionExists(parsed) ? parsed : undefined;
   const migrated = resolveModelSelection(raw);
@@ -567,8 +546,7 @@ export function saveCollapsedResolved(collapsed: Set<string>): void {
   } catch { /* ignore */ }
 }
 
-// are hidden by DEFAULT (absence = collapsed), because a big feature can spawn
-
+// Resolved children are hidden by default, so this stores the parents whose children are shown.
 const EXPANDED_RESOLVED_CHILDREN_KEY = "shipit-expanded-resolved-children";
 
 export function getSavedExpandedResolvedChildren(): Set<string> {
@@ -813,8 +791,6 @@ export function saveIssueFilters(filters: IssueFilters): void {
   }
 }
 
-// prefs are validated field-by-field on read so a malformed/old blob can never
-
 const ISSUE_SORT_KEY = "shipit-issue-sort";
 const ISSUE_COLLAPSED_KEY = "shipit-issue-collapsed";
 
@@ -880,8 +856,6 @@ export function saveIssueCollapsed(collapsed: Record<string, boolean>): void {
     // localStorage may be unavailable
   }
 }
-
-// facets because it's a fetch-scope control (re-fetches with a wider state set),
 
 const ISSUE_INCLUDE_DONE_KEY = "shipit-issue-include-done";
 

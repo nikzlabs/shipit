@@ -16,12 +16,6 @@ beforeEach(() => {
   localStorage.clear();
 });
 
-/**
- * The defect these guard is the second shape of the same bug. Routing every
- * producer through a shared *builder* made the action-card path carry the
- * untick — and then never spend it, so one untick governed every later message.
- * Reading the intent and consuming it have to be one act.
- */
 describe("sendUserTurn (docs/218 + docs/295)", () => {
   it("carries both unticks, spends the reset one, and keeps the session's compaction choice", () => {
     untick("s1");

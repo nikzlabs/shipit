@@ -1,32 +1,6 @@
 /**
- * Shared browser event-listener hooks (docs/227, planning#216).
- *
- * Centralizes the `target.addEventListener(type, fn)` /
- * `target.removeEventListener(type, fn)` pair that several client hooks
- * hand-roll inside their own `useEffect` (useNotification, useConnectionSync,
- * useServerEvents, use-voice-input, useKeyboardShortcuts). Folding it into one
- * primitive does two things:
- *
- *  1. **Makes cleanup correct by construction.** The add and the remove use the
- *     SAME listener reference, so the cleanup actually detaches what mount
- *     attached. The deferred sketch in docs/225 got this wrong — it called
- *     `removeEventListener(event, () => {})` with a *fresh* closure, and because
- *     `removeEventListener` matches by reference + capture flag, a brand-new
- *     arrow matches nothing and removes nothing (silent leak + double-fire after
- *     a remount). Here the cleanup closes over the exact `listener` const that
- *     `addEventListener` received, so they always pair up.
- *
- *  2. **Stops inline handlers from churning the subscription.** The latest
- *     `handler` is stored in a ref that is refreshed on every render; the bound
- *     `listener` is a stable wrapper that reads `handlerRef.current`. So passing
- *     a fresh inline arrow each render does NOT re-run the effect — the
- *     subscription rebinds only when the `target`, `type`, or capture flag
- *     actually change. This is the "latest-callback ref" (a.k.a. useEvent)
- *     pattern.
- *
- * This is the single place in the client allowed to wrap `addEventListener` in
- * a `useEffect`; the eslint-disable for the `useEffect` restriction lives here
- * once, with this justification, instead of being copy-pasted at every site.
+ * Shared event-listener hooks (docs/227). The latest handler is read from a ref, so an inline
+ * arrow never rebinds the listener; only the target, the type or the options do.
  */
 
 // eslint-disable-next-line no-restricted-imports -- the one sanctioned addEventListener/cleanup useEffect wrapper (browser API subscription); see module docstring
@@ -84,8 +58,6 @@ export function useEventListener(
   handler: (event: Event) => void,
   options?: boolean | AddEventListenerOptions,
 ): void {
-
-  // non-memoized handler never forces the effect to re-run.
   const handlerRef = useRef(handler);
   handlerRef.current = handler;
 
@@ -103,8 +75,7 @@ export function useEventListener(
 
       target.removeEventListener(type, listener, { capture });
     };
-    // handler is intentionally NOT a dep — it lives in handlerRef. Rebind only
-
+    // `handler` is intentionally NOT a dep: it lives in `handlerRef`.
   }, [target, type, capture, once, passive, signal]);
 }
 
@@ -148,7 +119,6 @@ export function useEventListeners(specs: EventListenerSpec[]): void {
         spec.target?.removeEventListener(spec.type, listener, { capture });
       }
     };
-
     // handlers ride `specsRef`, so a handler swap intentionally does not re-bind.
   }, [key]);
 }
@@ -170,8 +140,7 @@ function normalizeOptions(options?: boolean | AddEventListenerOptions): {
   };
 }
 
-// id each on first use, so the common ambient-target case never spuriously
-
+// Targets are compared by identity, through a per-object id.
 const objectIds = new WeakMap<object, number>();
 let nextObjectId = 0;
 function identityKey(obj: EventTargetLike | AbortSignal): string {

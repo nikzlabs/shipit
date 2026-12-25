@@ -11,16 +11,8 @@ export interface UseWebSocketReturn {
    * handed to an OPEN socket, `false` if the send was dropped (socket absent,
    * connecting, closing, closed, or `ws.send` threw).
    *
-   * Callers MUST NOT assume delivery: a `void` return here is what let the
-   * action-checklist card render "Submitted · N sent" for a frame that never
-   * left the browser. Anything that shows the user a confirmation has to gate
-   * it on this boolean (see `sendUserMessage`).
-   *
-   * Caveat — `true` means "written to an OPEN socket", not "the server got it".
-   * A backgrounded mobile socket can read OPEN while the OS has already killed
-   * the connection, so the bytes vanish silently. Closing that hole needs a
-   * server-side ack keyed on `requestId`; this boolean only guarantees the ack
-   * can never outrun the wire.
+   * `true` means written to an OPEN socket, not received: a killed mobile socket can still read
+   * OPEN. Gate any confirmation shown to the user on it (see `sendUserMessage`).
    */
   send: (data: unknown) => boolean;
 
@@ -55,9 +47,8 @@ export const AWAY_LIMIT_MS = 60_000;
 export const PROBE_TIMEOUT_MS = 2000;
 
 /**
- * How long a handshake may be in flight before a foreground retry may tear it
- * down (docs/311 req 6). A cellular handshake routinely outlives the old 300 ms
- * retry, which restarted the connection it was waiting for.
+ * A foreground retry may replace a handshake only after this long; a cellular one is slow
+ * (docs/311-foreground-grace-window req 6).
  */
 export const STALLED_HANDSHAKE_MS = 3000;
 
@@ -104,7 +95,7 @@ export function useWebSocket(url: string | null): UseWebSocketReturn {
   }, []);
 
   /**
-   * Ask the socket whether it is still there (docs/311 req 5).
+   * Ask the socket whether it is still there (docs/311-foreground-grace-window req 5).
    *
    * `readyState` cannot answer: a mobile OS kills a backgrounded connection
    * without telling the JS layer, leaving it `OPEN` forever. Nor can a protocol
@@ -160,7 +151,7 @@ export function useWebSocket(url: string | null): UseWebSocketReturn {
 
   /**
    * Give the socket up once the page has been hidden for the whole away limit
-   * (docs/311 req 4).
+   * (docs/311-foreground-grace-window req 4).
    *
    * An attached viewer is what keeps PR and CI polling running for every
    * tracked session and what makes the session's container ineligible for
@@ -194,8 +185,7 @@ export function useWebSocket(url: string | null): UseWebSocketReturn {
   useEffect(() => {
     openedUrlRef.current = url;
 
-    // until after this hook has torn down the old socket. Never let an
-
+    // Undrained events from the old session must not render in the new one.
     messageQueueRef.current = [];
     setLastMessage(null);
 
@@ -279,13 +269,8 @@ export function useWebSocket(url: string | null): UseWebSocketReturn {
   }, [url, connectAttempt, armHiddenRelease, clearForegroundRetryTimers, settleProbe]);
 
   const send = useCallback((data: unknown): boolean => {
-    // A socket under a liveness probe has not yet shown it is alive, and this
-    // boolean is what a caller shows the user a confirmation on (docs/311
-    // req 5). Writing to it would turn "the OS killed this socket while you
-    // were away" from a refusal the composer keeps your text through into a
-    // message that silently vanishes. The wait is one round trip, not the
-    // probe's timeout — and before this it was a whole handshake, because the
-    // socket was replaced on every return.
+    // Refuse while a probe is open: the socket may be dead, and the caller would show a false
+    // confirmation (docs/311-foreground-grace-window req 5).
     if (probeRef.current) return false;
     if (wsRef.current?.readyState !== WebSocket.OPEN) return false;
     try {
@@ -315,7 +300,7 @@ export function useWebSocket(url: string | null): UseWebSocketReturn {
    * A handshake young enough that replacing it would only restart it. The
    * foreground retries exist for a socket stuck in `CONNECTING` forever with no
    * `close` — a radio that never finished waking — and that is the only thing
-   * they may act on (docs/311 req 6).
+   * they may act on (docs/311-foreground-grace-window req 6).
    */
   const handshakeIsYoung = useCallback(
     () =>
@@ -339,13 +324,8 @@ export function useWebSocket(url: string | null): UseWebSocketReturn {
   }, [clearForegroundRetryTimers, handshakeIsYoung, openFreshSocket]);
 
   /**
-   * Returning to the app used to replace the socket every time, however brief
-   * the switch away — which is what put a "Reconnecting" banner on an alt-tab
-   * and left a returning mobile user unable to send (docs/311 req 1, req 2).
-   *
-   * A socket the page was only briefly away from is kept if it can prove it is
-   * alive, and replaced if it cannot. Keeping it leaves `status` at `open`
-   * throughout, so there is no banner, no history refetch and no attach burst.
+   * Keep a socket after a short absence if it answers a probe, so `status` stays `open`: no
+   * banner and no refetch (docs/311-foreground-grace-window reqs 1, 2).
    */
   const reconnectForForeground = useCallback(({ awayMs }: ForegroundResume) => {
     clearHiddenReleaseTimer();
@@ -373,8 +353,6 @@ export function useWebSocket(url: string | null): UseWebSocketReturn {
       forceFreshSocket();
     })();
   }, [clearForegroundRetryTimers, clearHiddenReleaseTimer, forceFreshSocket, probeSocket, settleProbe]);
-
-  // why a bare window `focus` must NOT tear this socket down; see its docstring.
 
   useForegroundSignal({
     enabled: Boolean(url),

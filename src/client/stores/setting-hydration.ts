@@ -6,10 +6,6 @@
  * anyone maintains: the settings payload carries a row's value under its `wire`,
  * and a row the payload does not carry is read from its own route, at the path
  * and under the field its store names (inventory.md P2).
- *
- * That is the half slice 1 left open. Before this, a new generated row had a
- * working control and a working write, and a reload showed its default until
- * `global-settings.ts`, `session-data.ts` and `App.tsx` each named it too.
  */
 
 import { OWN_ROUTE_SETTINGS, GENERATED_SETTINGS, ownRouteOf } from "./setting-values.js";
@@ -20,16 +16,8 @@ import type {
 } from "../../server/shared/settings-catalogue/index.js";
 
 /**
- * Apply a settings payload to every generated row it carries.
- *
- * A field the payload omits is left alone rather than reset: the payload omits
- * what it has no value for, and `undefined` is not one.
- *
- * **Unless the declaration says the omission IS the value** (slice 6b). A
- * declaration marked `omitWhenNull` is one whose payload field is dropped rather
- * than sent as null, so in a WHOLE payload an absent field means null and
- * nothing else — leaving the record alone would keep showing a background-work
- * pin the server has stopped holding.
+ * An omitted field is left alone, except for an `omitWhenNull` row, where it means null. So
+ * pass a whole payload only.
  */
 export function hydrateSettingValues(payload: Readonly<Record<string, unknown>>): void {
   const { setSettingValue } = useSettingsStore.getState();
@@ -46,21 +34,9 @@ export function hydrateSettingValues(payload: Readonly<Record<string, unknown>>)
 const READS = new Map<string, number>();
 
 /**
- * Read the generated rows the settings payload does not carry, from their own
- * routes.
- *
- * A failed read leaves the last value in place: a row showing the value ShipIt
- * last knew beats one that resets itself to a declared default the install may
- * not be on.
- *
- * **Two answers are refused, and neither guard covers the other's case.** An
- * answer that is not the NEWEST read's for that address moves nothing: two
- * reads overlap whenever `settings_changed` arrives while one is out, and left
- * unordered the older one writes its stale value AND makes the newer answer
- * look superseded by the guard beside it. And an answer fetched before the
- * record moved is discarded, because a write is not a read and the sequence
- * cannot see one — a save the user just made would otherwise be undone by an
- * answer older than the click.
+ * Reads the rows that the settings payload does not carry. A failed read keeps the last value.
+ * An answer is dropped when a newer read of that address started, or when the record moved
+ * meanwhile: the read sequence cannot see a save.
  */
 export async function refreshOwnRouteSettings(): Promise<void> {
   const byPath = new Map<string, AnySettingDeclaration[]>();

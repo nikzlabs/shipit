@@ -166,26 +166,9 @@ interface RenderSplit {
 }
 
 /**
- * Resolve the render form from **either** query position, and hand back what
- * remains of each for the page.
- *
- * `shipit-render` is ShipIt's own name, so it is honoured — and stripped —
- * wherever it appears in the address, not only in the query string a URL parser
- * would call the query. Agents write it *after* the fragment often enough
- * (`…/reqs.html#req-7?shipit-render=button`) that reading only the canonical
- * position failed twice over, silently: the requested form was lost, and the
- * fragment kept the parameter — so a Present pointer scrolled to a heading that
- * cannot exist, and a Preview pointer handed the page ShipIt's own knob inside
- * `location.hash`, which req 11 forbids in the query and means equally there.
- *
- * This is extraction, not repair. The parser stays a gate: a fragment's own `?`
- * is left alone, because `#/items?focus=7` is a hash router's URL and belongs to
- * the page byte-for-byte. Only the `?` that existed solely to introduce
- * `shipit-render` goes with it.
- *
- * The parameter in **both** positions is the same malformed pointer a repeat
- * within one query is, for the same reason: which one the author meant is
- * unknowable, and picking either would honour a form nobody asked for.
+ * Honours and strips `shipit-render` in the query or after the fragment, because agents often
+ * write it there. Any other `?` in a fragment stays byte for byte: `#/items?focus=7` is a hash
+ * router's URL. The parameter in both positions is an error, like a repeat within one query.
  */
 function resolveRender(query: string, fragment: string): RenderSplit | { error: string } {
   const fromQuery = extractRenderParam(query);
@@ -274,8 +257,6 @@ function parsePreview(rest: string): ShipitLink {
   if (service === "") return invalid("the address names no service", render);
   if (service.length > MAX_SERVICE_LENGTH) return invalid("the service name is too long", render);
   if (!SERVICE_NAME_RE.test(service)) {
-
-    // a service name and never a port, so either is a malformed pointer.
     return invalid(`"${service}" is not a valid service name`, render);
   }
 

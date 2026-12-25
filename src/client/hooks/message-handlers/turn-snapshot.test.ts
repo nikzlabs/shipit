@@ -48,8 +48,6 @@ describe("turn_snapshot handler", () => {
   });
 
   it("corrects a history baseline that ran AHEAD of the snapshot", () => {
-    // The other ordering: the history read landed after a persist the attach
-
     useSessionStore.setState({
       messages: [
         { role: "user", text: "Do the thing" },
@@ -80,9 +78,6 @@ describe("turn_snapshot handler", () => {
   });
 
   it("never marks a trailing notice row streaming, so live text can't fold into it", () => {
-
-    // is complete when emitted and never written to incrementally, so it must
-
     handleTurnSnapshot(ctx, snapshot([
       { role: "assistant", text: "Claude2 reached your usage cutoff — continuing this session on Claude1.", notice: true, noticeLevel: "warn", noticeId: "failover-1" },
     ]));
@@ -128,7 +123,6 @@ describe("turn_snapshot — the replace-filter is scoped to the running turn", (
       ] as ChatMessage[],
     });
 
-    // (`finalizeInProgress`); the client must drop it too.
     handleAgentEvent(ctx, {
       type: "agent_event",
       event: { type: "agent_result" },

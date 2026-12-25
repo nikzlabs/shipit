@@ -1,5 +1,3 @@
-
-
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import { StrictMode } from "react";
 import { renderHook, act, waitFor } from "@testing-library/react";
@@ -493,8 +491,7 @@ describe("useFileUpload — why a chip is missing (docs/294 req 7)", () => {
 
 describe("useFileUpload — a listing taken across an open upload (docs/294 req 1)", () => {
   it("does not leave two rows for one file", async () => {
-    // The counter cannot see this overlap: an UNRESOLVED mutation has not
-
+    // The change counter cannot see this overlap: an unresolved upload has not bumped it yet.
     let listings = 0;
     let releasePost: (() => void) | undefined;
     const postGate = new Promise<void>((r) => { releasePost = r; });

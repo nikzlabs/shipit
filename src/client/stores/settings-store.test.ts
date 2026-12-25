@@ -19,8 +19,6 @@ describe("settings-store permission mode", () => {
   });
 
   it("scopes per-session toggles so they do not leak between sessions", () => {
-
-    // into plan mode. Session B must remain on "auto".
     useSettingsStore.getState().setPermissionMode("session-a", "plan");
     expect(useSettingsStore.getState().getPermissionMode("session-a")).toBe("plan");
     expect(useSettingsStore.getState().getPermissionMode("session-b")).toBe("auto");
@@ -40,16 +38,12 @@ describe("settings-store permission mode", () => {
   });
 
   it("does not persist the GLOBAL default across reloads", () => {
-
-    // (sessionId=undefined) must NOT touch the persisted per-session map.
     useSettingsStore.getState().setPermissionMode(undefined, "plan");
     expect(localStorage.getItem("vibe-permission-mode")).toBeNull();
     expect(getSavedPermissionModeBySession()).toEqual({});
   });
 
   it("persists per-session mode so it survives a reload", () => {
-    // Regression (plan-mode desync): a per-session toggle must be persisted so a
-
     useSettingsStore.getState().setPermissionMode("session-a", "plan");
 
     expect(getSavedPermissionModeBySession()).toEqual({ "session-a": "plan" });

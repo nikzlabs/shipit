@@ -39,16 +39,7 @@ let fetchGeneration = 0;
 
 export type PluginHostGrantScope = "session" | "global";
 
-/**
- * req 12 — what one repository's refresh did, as the card reports it.
- *
- * A narrow re-statement of the route's row rather than the server type, the way
- * `shipit plugin refresh` already re-states it in the shim: this is a wire
- * shape, and both readers of it want only the four facts a person is told.
- * `failed` also carries a request that never produced a row at all (a 400, a
- * dropped connection) — from the user's side those are the same event, and
- * silence is the one outcome the button must never have.
- */
+/** What one repository's refresh did. `failed` also covers a request that produced no row. */
 export interface PluginRepoRefreshOutcome {
   repo: string;
   kind: "activated" | "reinstalled" | "unchanged" | "failed";
@@ -87,31 +78,11 @@ export const usePluginReposStore = create<PluginReposState>((set, get) => ({
   },
 
   /**
-   * req 24's affordance: add a plugin's declared host to the user's egress
-   * allowlist, for this session or for the whole ShipIt instance.
-   *
-   * It posts to the **existing** egress route (docs/172 / docs/263) rather than
-   * to anything plugin-shaped — req 24 is explicit that a plugin declaration
-   * never widens reach by itself, so the grant has to be the same user act, on
-   * the same allowlist, that a user without plugins performs. That route is
-   * denied to session containers (no `containerAccessible`), so no plugin
-   * service, companion CLI or agent can call it. What that does NOT cover is
-   * any page the user's browser loads, which today's API cannot tell from the
-   * user — planning#370, and see `shared/plugin-hosts.ts`.
-   *
-   * The snapshot is refetched afterwards **on every outcome, including a
-   * failed one**: `POST /api/egress/hosts` answers 503 for "saved, but the live
-   * refresh failed closed", so the host may be allowed even when the call
-   * reports failure, and a card left naming a gap the user has closed is the
-   * bug the credentials row already fixed by refetching after "Add key…".
-   *
-   * It resolves with the route's `grant` — what the add actually took effect on
-   * (planning#376). The two scopes diverge sharply (a session add is live
-   * everywhere at once; a global one reaches only containers started from now
-   * on), so the row states the outcome afterwards instead of the button
-   * predicting it in a tooltip nobody could reach after clicking. For a global
-   * add the session travels as a REPORTING hint — the entry still lands at
-   * instance scope; the id only says which session's surfaces to report on.
+   * A plugin declaration never widens reach by itself (docs/262-plugins req 24). The egress
+   * route refuses session containers and untrusted browser origins (planning#370), but it
+   * cannot tell a click from other code on an allowed origin. Refetches after a failed grant
+   * too: a 503 can mean "saved but not live". For a global add, the session is only a reporting
+   * hint.
    */
   allowHost: async (host: string, scope: PluginHostGrantScope) => {
     const sessionId = get().forSessionId;
@@ -136,21 +107,8 @@ export const usePluginReposStore = create<PluginReposState>((set, get) => ({
   },
 
   /**
-   * req 12 — the USER's half of "the user or the agent can request a plugin
-   * refresh", on the same route `shipit plugin refresh` uses.
-   *
-   * One route, deliberately: refresh is generation activation, and the
-   * properties req 15 needs — install before publish, an atomic swap, a failure
-   * leaving the prior generation whole and live — belong to that round rather
-   * than to whoever asked for it. A browser-only second path would be a second
-   * mechanism to keep coherent with the first.
-   *
-   * Always resolves, never throws: the caller is a button, and every way this
-   * can end is something to tell the person who pressed it. The snapshot is
-   * refetched on EVERY outcome including a failed one, because a refresh that
-   * failed still changes the card (the activation attempt's error becomes an
-   * issue row, and the status becomes `degraded`) — the same reason `allowHost`
-   * refetches in a `finally`.
+   * Same route as `shipit plugin refresh`, so that there is one activation path. Never throws,
+   * and refetches on failure too, because a failed refresh changes the card.
    */
   refreshRepo: async (repoName: string) => {
     const sessionId = get().forSessionId;
@@ -175,8 +133,7 @@ export const usePluginReposStore = create<PluginReposState>((set, get) => ({
         return { repo: repoName, kind: "failed", commit: null, detail };
       }
       const row = Array.isArray(body.rows) ? (body.rows[0] as Record<string, unknown> | undefined) : undefined;
-
-      // user cannot act on, so it is reported rather than rendered as success.
+      // An answer without a row is reported as a failure, not shown as success.
       if (!row) {
         return {
           repo: repoName,
@@ -265,22 +222,8 @@ export function pluginsTabVisible(snapshot: PluginReposSnapshot | null): boolean
 }
 
 /**
- * The warn dot (plan §3): parse warnings, per-repo issues, an unsatisfied
- * plugin credential (req 23) and a declared host the session may not reach
- * (req 24) all count; the v0 `declared` (mechanics-not-built-yet) status
- * deliberately does not.
- *
- * A missing key or an unallowed host belongs on the dot for the reason the dot
- * exists: the plugin cannot do its job until the user acts, and a closed tab
- * may hide information but never a problem. Req 24 asks for exactly that —
- * wiring a plugin that calls external APIs should be "a known, guided
- * onboarding step rather than a surprise or a guessing game", which a gap
- * nobody is told about is not.
- *
- * An **optional** name is the one gap that does not (reqs 23, 24), by the same
- * reasoning read the other way: the plugin CAN do its job, so there is nothing
- * the user must act on, and a dot that never clears however much they set is a
- * dot they stop reading. The card still shows it, with its affordance.
+ * Whether something needs the user. Optional gaps do not count, because the plugin works
+ * without them; neither does the `declared` status.
  */
 export function pluginsAttention(snapshot: PluginReposSnapshot | null): boolean {
   if (!snapshot) return false;
@@ -289,13 +232,8 @@ export function pluginsAttention(snapshot: PluginReposSnapshot | null): boolean 
     snapshot.repos.some(
       (r) =>
         r.issues.length > 0 ||
-
-        // `credentials` nor `hosts` on its use entries; a stale shape must not
-
+        // An older server may omit `credentials` and `hosts`.
         r.uses.some((u) => (u.credentials ?? []).some((c) => !c.satisfied && !c.optional)) ||
-
-        // including the two no grant closes (planning#383): a plugin that cannot
-
         r.uses.some((u) => (u.hosts ?? []).some((h) => h.reach !== "allowed" && !h.optional)),
     )
   );

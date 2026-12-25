@@ -155,7 +155,6 @@ describe("useWebSocket", () => {
     expect(ws.send).not.toHaveBeenCalled();
   });
 
-  // that never left the browser. `send` now reports what it actually did.
   it("reports true only when the bytes went to an OPEN socket", () => {
     const { result } = renderHook(() => useWebSocket("ws://test"));
     const ws = latestWs();
@@ -228,8 +227,7 @@ describe("useWebSocket", () => {
   });
 
   it("reports connecting for a URL whose socket has not been opened yet", () => {
-    // Recorded per render, because the stale value is only observable DURING
-
+    // Recorded per render: after `rerender()` the effect has already corrected the status.
     const seen: string[] = [];
     const { result, rerender } = renderHook(
       ({ url }) => {
@@ -441,7 +439,6 @@ describe("useWebSocket", () => {
     expect(connectingSocket.closed).toBe(false);
   });
 
-  // returning from another window still has to establish that, but by asking.
   it("probes rather than replaces when focus returns from another window", async () => {
     renderHook(() => useWebSocket("ws://test"));
     act(() => latestWs().simulateOpen());
@@ -542,7 +539,6 @@ describe("useWebSocket", () => {
     expect(FakeWebSocket.instances.length).toBe(countBefore + 1);
   });
 
-  // never fires it, so it is safe evidence that the resume is real.
   it("probes on focus after pagehide", () => {
     renderHook(() => useWebSocket("ws://test"));
     act(() => latestWs().simulateOpen());
@@ -675,7 +671,6 @@ describe("useWebSocket", () => {
     const handshake = latestWs();
     expect(handshake.readyState).toBe(FakeWebSocket.CONNECTING);
 
-    // The retry that used to fire here killed the handshake in flight.
     void act(() => vi.advanceTimersByTime(STALLED_HANDSHAKE_MS - 1));
     expect(FakeWebSocket.instances.length).toBe(countBefore + 1);
     expect(handshake.closed).toBe(false);

@@ -1,4 +1,3 @@
-
 :root,
 .light {
 
@@ -38,10 +37,7 @@
   --color-pr: #7c3aed;
   --color-pr-subtle: rgba(124, 58, 237, 0.1);
   --color-pr-border: rgba(124, 58, 237, 0.3);
-  /* docs/211 — sandbox accent for light surfaces: teal-800 for text contrast on
-     light tints (the bright :root-era teal-400 read too pale). This is also the
-     base default; dark themes override to teal-400 in index.css. See the cascade
-     note there — the override MUST live on the dark-theme classes, not :root. */
+  /* docs/211: base for all light themes; dark themes override it in index.css. */
   --color-sandbox: #115e59;
   --color-sandbox-subtle: rgba(45, 212, 191, 0.15);
   --color-sandbox-border: rgba(45, 212, 191, 0.3);

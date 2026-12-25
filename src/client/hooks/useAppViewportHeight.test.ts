@@ -65,8 +65,6 @@ describe("useAppViewportHeight", () => {
   });
 
   it("re-measures after the window settles, not only at the instant of the event", () => {
-
-    // pixel snapshot, unlike `dvh`, never corrects itself.
     vi.useFakeTimers();
     try {
       renderHook(() => useAppViewportHeight());

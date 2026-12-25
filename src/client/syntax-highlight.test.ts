@@ -49,9 +49,6 @@ describe("the auto-detect subset", () => {
   });
 
   it("is the registered set minus exactly those three", () => {
-
-    // registered set but forgotten here would never be detected. This is what
-
     const expected = HIGHLIGHT_LANGUAGES.filter((n) => !["c", "cpp", "csharp"].includes(n));
     expect([...AUTO_DETECT.LANGUAGES].sort()).toEqual([...expected].sort());
   });
@@ -64,9 +61,6 @@ describe("the auto-detect subset", () => {
   });
 
   it("colors unlabelled C as something else rather than leaving it plain", () => {
-
-    // un-highlighted — worth asserting because the opposite is the intuitive
-
     const c = "static int handle(struct conn *c, size_t n) {\n  if (!c) return -EINVAL;\n  return 0;\n}\n";
     const html = highlightCode(c, null);
     expect(html).not.toBeNull();
@@ -92,10 +86,8 @@ describe("the auto-detect size cap", () => {
   });
 
   it("guesses at prose below the cap without freezing the frame", () => {
-
-    // concurrently on a contended runner. A ratio cannot drift that way,
-    // because load slows the control by the same factor it slows the subject.
-
+    // A ratio, not a time limit: load on a shared runner slows the control and the subject
+    // alike.
     const code = pathologicalProse(AUTO_DETECT.MAX_CHARS - 500);
     highlightCode("warm up the regex compiler", null);
 

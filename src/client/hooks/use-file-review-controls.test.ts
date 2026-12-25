@@ -353,8 +353,6 @@ describe("useFileReviewControls — discardEmptyDraftNow", () => {
       });
     });
 
-    // The stale-captured callback must still reach the store. Pre-checking its
-
     act(() => { captured(); });
     expect(discardEmptyDraft).toHaveBeenCalledWith("sess_1", "docs/x.md");
   });

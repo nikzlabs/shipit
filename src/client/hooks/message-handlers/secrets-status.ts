@@ -7,8 +7,7 @@ export const handleSecretsStatus: Handler<WsSecretsStatus> = (_ctx, data) => {
     declared: data.declared,
     missingByService: data.missingByService,
     missingRequired: data.missingRequired,
-    // docs/262 req 23 — grouped per plugin; `?? []` because an older server
-
+    // An older server sends no plugin groups.
     plugins: data.plugins ?? [],
   });
 };

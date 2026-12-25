@@ -5,16 +5,7 @@ import { useQuickCaptureHotkey } from "./useQuickCaptureHotkey.js";
 import { useKeybinding } from "../keybindings/use-keybinding.js";
 import { useUiStore } from "../stores/ui-store.js";
 
-/**
- * App-level keyboard wiring: the shortcuts overlay + new-session chord
- * (`useKeyboardShortcuts`), the text quick-capture hotkey, and the voice
- * quick-capture hotkey (docs/144 Mode B — opens the overlay AND auto-starts the
- * mic, only when voice input is enabled), plus the chat-search chord.
- *
- * The resolved chords (`quickCaptureHotkey`, `voiceHotkeyModeB`) and
- * `voiceInputEnabled` are passed in so their `useKeybinding`/store selectors
- * stay at their original positions in App (preserving effect ordering).
- */
+/** docs/144 Mode B: the voice hotkey opens quick capture and starts the mic. */
 export function useAppKeyboardShortcuts(params: {
   setShortcutsOpen: Dispatch<SetStateAction<boolean>>;
   handleNewSessionShortcut: () => void;
@@ -40,7 +31,7 @@ export function useAppKeyboardShortcuts(params: {
     useUiStore.getState().setQuickCaptureOpen(true, true);
   });
 
-  // second-modifier matcher because it must fire while the user is typing.
+  // Uses the second-modifier matcher because it must fire while the user is typing.
   const attentionViewChord = useKeybinding("toggle-attention-view");
   useQuickCaptureHotkey(attentionViewChord, () => {
     useUiStore.getState().toggleSidebarView();

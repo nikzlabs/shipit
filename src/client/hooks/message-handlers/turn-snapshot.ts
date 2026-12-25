@@ -9,11 +9,7 @@ export const handleTurnSnapshot: Handler<WsTurnSnapshot> = (_ctx, data) => {
     ...(m as unknown as ChatMessage),
 
     inProgress: true,
-
-    // A system notice is the exception: it is complete when emitted and is never
-
-    // `agent-event.ts` refuses that merge, but a row that is never written to
-
+    // A notice is complete when emitted, also as the last row of the snapshot.
     streaming: i === data.messages.length - 1 && m.notice !== true,
   }));
   session.setMessages((prev) => [...prev.filter((m) => !m.inProgress), ...snapshot]);
