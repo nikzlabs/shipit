@@ -108,6 +108,20 @@ describe("a turn's rows are saved once, however many terminal events end it (pla
     runner.dispose({ force: true });
   });
 
+  it("a process error that reaches viewers names its saved row", async () => {
+    const { runner, agent, history } = await startTurn();
+    const errors: WsServerMessage[] = [];
+    runner.on("message", (m: WsServerMessage) => { if (m.type === "error") errors.push(m); });
+
+    agent.emit("error", new Error("worker gone"));
+    await settle(runner);
+
+    const saved = history.load("s1").filter((m) => m.isError);
+    expect(saved).toMatchObject([{ text: "Error: worker gone", noticeId: expect.any(String) }]);
+    expect(errors).toMatchObject([{ message: "Agent process error: worker gone", id: saved[0].noticeId }]);
+    runner.dispose({ force: true });
+  });
+
   it("a tool result that arrives after the result does not save the turn again", async () => {
     const { runner, agent, history } = await startTurn();
     agent.emit("event", { type: "agent_assistant", content: [{ type: "text", text: "Partial output" }] });

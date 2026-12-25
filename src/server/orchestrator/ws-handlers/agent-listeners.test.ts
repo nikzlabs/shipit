@@ -895,6 +895,7 @@ describe("wireAgentListeners", () => {
         role: "assistant",
         text: blocked.message,
         isError: true,
+        noticeId: expect.any(String),
       });
       expect(runner.running).toBe(false);
       expect(runner.lastTurnErrored).toBe(true);
@@ -914,6 +915,7 @@ describe("wireAgentListeners", () => {
         role: "assistant",
         text: "Error: spawn ENOENT",
         isError: true,
+        noticeId: expect.any(String),
       });
       runner.dispose({ force: true });
     });

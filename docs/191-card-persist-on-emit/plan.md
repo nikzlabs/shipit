@@ -117,7 +117,9 @@ a newer turn owns the runner.
 An error row that is appended after the final rows is still in the turn's event
 buffer, so a reconnect replays its `error` event to a page that already loaded the
 row. `buildErrorRow` gives both one id, as `buildSystemNotice` does for a notice,
-and the page drops the second.
+and the page drops the second. The id also makes the page hold an error that
+arrives while its history loads, as it holds cards: the history can have been read
+before the row was saved, and would wipe an error that is already on screen.
 
 Late assistant text after a result, in the same turn (Codex), is not saved on a
 plain exit, and was not saved before this change either. Only an error after it

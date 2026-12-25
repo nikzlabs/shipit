@@ -8,10 +8,11 @@ import type { Handler } from "./types.js";
 
 export const handleError: Handler<WsError> = (_ctx, data) => {
   const session = useSessionStore.getState();
-  // A reconnect replays an error that the loaded history already holds; a later turn can run by then.
-  if (data.id && session.messages.some((m) => m.noticeId === data.id)) return;
+  // Also for a replayed error: the replayed prompt before it turned the spinner on.
   session.setIsLoading(false);
   session.setActivity(undefined);
+  // A reconnect replays an error that the loaded history already holds; a later turn can run by then.
+  if (data.id && session.messages.some((m) => m.noticeId === data.id)) return;
   // An error ends the send a predicted row was waiting on, and MOST refusals
   // carry no request id to correlate with — an unresolvable attachment, an
   // absent workspace, a refused agent. Put the message back in the transcript,
