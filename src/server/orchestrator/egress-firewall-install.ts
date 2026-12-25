@@ -3,7 +3,6 @@ import {
   EGRESS_TIER_A_RESOLVE_HOSTS,
   EGRESS_GITHUB_CIDRS_FALLBACK,
   parseGitHubMetaCidrs,
-  buildIpsetMembers,
   isValidCidr,
   isValidIp,
 } from "./egress-firewall.js";
@@ -55,7 +54,7 @@ export async function fetchGitHubMetaCidrs(opts: FetchCidrsOpts = {}): Promise<s
     const res = await doFetch(GITHUB_META_URL, { signal: AbortSignal.timeout(META_FETCH_TIMEOUT_MS) });
     if (!res.ok) throw new Error(`meta HTTP ${res.status}`);
     const json: unknown = await res.json();
-    const cidrs = buildIpsetMembers({ cidrs: parseGitHubMetaCidrs(json) });
+    const cidrs = parseGitHubMetaCidrs(json).sort();
     if (cidrs.length === 0) throw new Error("meta returned no usable CIDRs");
     cidrCache = { at: now(), cidrs };
     return cidrs;

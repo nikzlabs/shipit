@@ -55,8 +55,6 @@ export const CODING_VOCABULARY: readonly string[] = [
   "ShipIt",
 ];
 
-export const WHISPER_BIAS_PROMPT = CODING_VOCABULARY.join(", ");
-
 export const DEEPGRAM_KEYWORDS: readonly string[] = Array.from(
   new Set(CODING_VOCABULARY.flatMap((term) => term.split(/\s+/))),
 );

@@ -10,9 +10,9 @@ import type { SessionInbox } from "./services/session-inbox.js";
 import type { RecentChange, RecentComment, Tracker } from "./trackers/index.js";
 import { getErrorMessage } from "./validation.js";
 
-export const ISSUE_WATCH_TICK_MS = 30_000;
+const ISSUE_WATCH_TICK_MS = 30_000;
 /** Req 8 — an issue with nothing newer for this long is acted on. */
-export const QUIET_MS = 60_000;
+const QUIET_MS = 60_000;
 /** Read again from before the cursor: a tracker can list a change later than its time says. */
 const CURSOR_OVERLAP_MS = 60_000;
 const FIRST_RETRY_MS = 60_000;

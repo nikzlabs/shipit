@@ -1,6 +1,6 @@
 import type { ProviderRouteKind } from "../shared/types/domain-types/provider.js";
 import { EventEmitter } from "node:events";
-import type { AgentProcess, AgentId, AgentEvent, AgentRunParams, TerminalProcess, WorkerAgentStartBody, WorkerAgentStatus } from "../shared/types.js";
+import type { AgentProcess, AgentId, AgentEvent, AgentRunParams, WorkerAgentStartBody, WorkerAgentStatus } from "../shared/types.js";
 import type { WsServerMessage, WsQueueRow, ClaudeContentBlockToolUse, SkillInfo, PermissionMode, PermissionDecision } from "../shared/types.js";
 import type { PresentStateEntry } from "../shared/types/ws-server-messages.js";
 import type { AgentGoalCommand, AgentGoalCommandResult, WorkerAgentGoalBody, WorkerResidentSpawn } from "../shared/types/agent-types.js";
@@ -55,7 +55,6 @@ import {
 export { connectSSE } from "./sse-client.js";
 export type { SSEEvent } from "./sse-client.js";
 export { workerPost, workerGet, workerInstall, PLACEHOLDER_WORKER_URL, WorkerUnavailableError } from "./worker-http.js";
-export { truncateTerminalBuffer } from "./terminal-buffer.js";
 export { ProxyAgentProcess } from "./proxy-agent-process.js";
 export type { ProxyAgentRunner } from "./proxy-agent-process.js";
 
@@ -146,8 +145,6 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
 
   // Serialize starts with kill/restart recovery.
   private _startInFlight: Promise<void> = Promise.resolve();
-
-  private _terminal: TerminalProcess | null = null;
 
   private _viewerCount = 0;
   private _lastViewerDetachAt = 0;
@@ -496,9 +493,6 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
     return status.turnActive ?? status.running;
   }
 
-  getTerminal(): TerminalProcess | null { return this._terminal; }
-  setTerminal(t: TerminalProcess | null): void { this._terminal = t; }
-
   get remoteTerminalRunning(): boolean { return this.termBuf.running; }
 
   appendTerminalOutput(data: string): void { this.termBuf.append(data); }
@@ -729,10 +723,6 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
       await this.verifyRunningState();
     }
   }
-
-  readonly previewStatusKnown: boolean = true;
-
-  async waitForPreviewStatus(): Promise<void> { /* Preview is managed via compose — always known */ }
 
   buildPreviewStatus(): WsServerMessage {
     if (this._detectedPorts.length > 0) {
@@ -1194,32 +1184,6 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
     }
   }
 
-  async startAgentOnWorker(agentId: AgentId, params: AgentRunParams): Promise<ProxyAgentProcess> {
-    await this._workerReady;
-
-    void this.ensureWorkerResourcesStarted();
-
-    await this._waitForInstallBeforeAgent();
-    const proxy = new ProxyAgentProcess(agentId, this);
-    this.supersedeDisplacedAgent(proxy);
-    this._agent = proxy;
-    this._startPosted = true;
-
-    try {
-      await workerPost(
-        this.workerUrl,
-        "/agent/start",
-        { agentId, params, runToken: proxy.runToken, ...modelListField() } satisfies WorkerAgentStartBody,
-        { timeoutMs: 0 },
-      );
-    } catch (err) {
-      this._startPosted = false;
-      throw err;
-    }
-
-    return proxy;
-  }
-
   /** The worker and the install, which a fresh agent process waits for before it starts. */
   async whenReadyForAgent(): Promise<void> {
     await this._workerReady;
@@ -1320,10 +1284,6 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
 
   async resizeTerminalOnWorker(cols: number, rows: number): Promise<void> {
     await workerPost(this.workerUrl, "/terminal/resize", { cols, rows });
-  }
-
-  async getFileTreeFromWorker(): Promise<unknown> {
-    return workerGet(this.workerUrl, "/files/tree");
   }
 
   async getCodexBuiltinSkills(): Promise<SkillInfo[]> {

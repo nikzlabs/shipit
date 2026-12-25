@@ -678,7 +678,7 @@ describe("ServiceManager", () => {
       expect(commands).toEqual(["stop"]);
       await mgr.refreshServices(list("restarting"));
       expect(web()).toEqual({ status: "stopped", error: undefined });
-      expect(mgr.getContainerIpForPort(3000)).toBeUndefined();
+      expect(mgr.resolvePreviewTarget(3000)).toBeUndefined();
       await mgr.stop();
     });
 
@@ -1196,7 +1196,7 @@ services:
           if (!agentRuns) throw new Error(`No container found for session ${SESSION}`);
           if (!net.attached(name).includes(AGENT)) await net.docker.getNetwork(name).connect({ Container: AGENT });
         },
-        getDockerClient: () => net.docker,
+        dockerClient: net.docker,
       };
       // Activation builds a manager for each start, as this does.
       const manager = (runner: ComposeRunner = composeRunner) => testServiceManager({
@@ -1633,7 +1633,7 @@ services:
         connectToNetwork: async (_sessionId: string, name: string) => {
           await net.docker.getNetwork(name).connect({ Container: "agent-test-session" });
         },
-        getDockerClient: () => net.docker,
+        dockerClient: net.docker,
       };
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
       let ups = 0;
@@ -1828,7 +1828,7 @@ services:
     const mgr = createManager(dir);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
-    const cleanup = mgr.streamLogs("web");
+    mgr.streamLogs("web");
     const logProcesses = (mgr as unknown as { logProcesses: Map<string, ChildProcess> }).logProcesses;
     const proc = logProcesses.get("web");
     expect(proc).toBeDefined();
@@ -1841,7 +1841,6 @@ services:
     proc!.emit("close");
     expect(logProcesses.has("web")).toBe(false);
 
-    cleanup();
     warn.mockRestore();
   });
 });
@@ -1960,9 +1959,6 @@ describe("ServiceManager lifecycle (mocked docker)", () => {
     expect(mgr.getService("web")?.status).toBe("running");
 
     psResponse = psCrashed;
-    const events: string[] = [];
-    mgr.on("service_status", (svc) => events.push(svc.status));
-
     await mgr.reconcile();
     const web = mgr.getService("web");
     expect(web?.status).toBe("error");
@@ -2331,7 +2327,7 @@ describe("ServiceManager lifecycle (mocked docker)", () => {
     expect(mgr.getService("web")?.status).toBe("running");
   });
 
-  it("getContainerIpForPort returns IP for matching service", async () => {
+  it("resolvePreviewTarget returns IP for matching service", async () => {
     const dir = setup();
     writeCompose(dir, "services:\n  web:\n    image: node:20\n    ports: ['5173:5173']\n");
 
@@ -2344,8 +2340,8 @@ describe("ServiceManager lifecycle (mocked docker)", () => {
     });
 
     await mgr.start();
-    expect(mgr.getContainerIpForPort(5173)).toBe("172.20.0.5");
-    expect(mgr.getContainerIpForPort(9999)).toBeUndefined();
+    expect(mgr.resolvePreviewTarget(5173)).toEqual({ containerIp: "172.20.0.5", port: 5173 });
+    expect(mgr.resolvePreviewTarget(9999)).toBeUndefined();
   });
 });
 
@@ -2603,7 +2599,7 @@ services:
     expect(override).not.toContain(".shipit/.env.api");
   });
 
-  it("getDeclaredSecretNames returns the union across services", async () => {
+  it("getSecretsSnapshot declares the union across services", async () => {
     const dir = setup();
     writeCompose(dir, `
 services:
@@ -2632,7 +2628,7 @@ services:
 
     try { await mgr.start(); } catch { /* expected */ }
 
-    expect(mgr.getDeclaredSecretNames()).toEqual(["DATABASE_URL", "STRIPE_KEY"]);
+    expect(mgr.getSecretsSnapshot().declared.map((d) => d.name)).toEqual(["DATABASE_URL", "STRIPE_KEY"]);
   });
 
   it("writes the state dir's .env.agent for `agent: true` declarations", async () => {
@@ -3280,12 +3276,12 @@ describe("ServiceManager install-running retry gate", () => {
     expect(mgr.webrtcServices()).toEqual(["web"]);
     // Before the follower starts, a line in the durable log would suppress the container's first output.
     const db = "db";
-    mgr.streamLogs(db)();
+    mgr.streamLogs(db);
+    (mgr as unknown as { logProcesses: Map<string, ChildProcess> }).logProcesses.get(db)!.emit("close");
     mgr.noteForService(db, "Live video works.");
     expect(mgr.getLogBuffer(db)).toBe("");
-    const stopFollowing = mgr.streamLogs(db);
+    mgr.streamLogs(db);
     expect(mgr.getLogBuffer(db)).toBe("[shipit] Live video works.\n");
-    stopFollowing();
 
     await mgr.stop();
     expect(mgr.webrtcServices()).toEqual([]);
@@ -4146,7 +4142,7 @@ describe("ServiceManager install gate (x-shipit-depends-on-install)", () => {
       mgr.getService("web")!.containerIp = "172.30.0.5";
       mgr.setInstallRunning(true);
       expect(mgr.getService("web")?.status).toBe("starting");
-      expect(mgr.getContainerIpForPort(5173)).toBeUndefined();
+      expect(mgr.resolvePreviewTarget(5173)).toBeUndefined();
       mgr.setInstallRunning(false);
       await flushMicrotasks();
       expect(stopCalls).toEqual(["web"]);
@@ -4785,7 +4781,6 @@ describe("ServiceManager stuck-starting recovery (#2044)", () => {
 
   function makeManager(dir: string, opts: ManagerOpts = {}) {
     let psResponse = "";
-    let containerIp: string | null = "172.16.0.9";
     let psCalls = 0;
 
     const composeRunner: ComposeRunner = (args) =>
@@ -4800,9 +4795,7 @@ describe("ServiceManager stuck-starting recovery (#2044)", () => {
       if (key === "inspect") {
         return Promise.resolve(JSON.stringify([{
           State: { OOMKilled: false },
-          NetworkSettings: {
-            Networks: containerIp ? { "shipit-session-test-session": { IPAddress: containerIp } } : {},
-          },
+          NetworkSettings: { Networks: { "shipit-session-test-session": { IPAddress: "172.16.0.9" } } },
         }]));
       }
       return Promise.resolve("");
@@ -4822,7 +4815,6 @@ describe("ServiceManager stuck-starting recovery (#2044)", () => {
     return {
       mgr,
       setPsResponse: (s: string) => { psResponse = s; },
-      setContainerIp: (ip: string | null) => { containerIp = ip; },
       psCalls: () => psCalls,
     };
   }
@@ -5195,7 +5187,7 @@ services:
       composeRunner,
       composeQuery: emptyComposeQuery,
       pollIntervalMs: 0,
-      ...(logStore ? { logStore } : {}),
+      logStore,
     });
     mgr.on("service_log", (name: string, text: string) => { logs.push({ name, text }); });
 
@@ -5310,7 +5302,6 @@ describe("ServiceManager service-lifecycle resilience (docs/121)", () => {
   interface ManagerOpts {
     up?: (onOutput?: (chunk: string) => void) => Promise<void>;
     stop?: () => Promise<void>;
-    pollIntervalMs?: number;
   }
 
   function makeManager(dir: string, opts: ManagerOpts = {}) {
@@ -5351,7 +5342,7 @@ describe("ServiceManager service-lifecycle resilience (docs/121)", () => {
       composeConfig: { file: "docker-compose.yml", dockerSocket: false },
       composeRunner,
       composeQuery,
-      pollIntervalMs: opts.pollIntervalMs ?? 0,
+      pollIntervalMs: 0,
     });
 
     return {
@@ -5505,7 +5496,6 @@ describe("ServiceManager service-lifecycle resilience (docs/121)", () => {
     const second = logProcesses().get("web");
     expect(second).toBeDefined();
     expect(second).not.toBe(first);
-    vi.useRealTimers();
   });
 
   it("gives up re-arming a follower that never attaches, rather than retrying for ever", async () => {
@@ -5526,7 +5516,6 @@ describe("ServiceManager service-lifecycle resilience (docs/121)", () => {
 
     expect(logProcesses().has("web")).toBe(false);
     expect(vi.getTimerCount()).toBe(0);
-    vi.useRealTimers();
   });
 
   // A `docker compose logs` that writes a diagnostic and exits proves the follower did NOT attach,
@@ -5551,7 +5540,6 @@ describe("ServiceManager service-lifecycle resilience (docs/121)", () => {
 
     expect(logProcesses().has("web")).toBe(false);
     expect(vi.getTimerCount()).toBe(0);
-    vi.useRealTimers();
   });
 
   it("refills the budget on real container output, so later disconnects still recover", async () => {
@@ -5655,14 +5643,13 @@ describe("ServiceManager service-lifecycle resilience (docs/121)", () => {
     const { mgr, logProcesses } = makeManager(dir);
 
     await mgr.start();
-    const cleanup = mgr.streamLogs("web");
+    mgr.streamLogs("web");
     const proc = logProcesses().get("web");
     expect(proc).toBeDefined();
     expect(proc!.listenerCount("close")).toBeGreaterThan(0);
 
     proc!.emit("close", 0);
     expect(logProcesses().has("web")).toBe(false);
-    cleanup();
   });
 
   it("leaves a service stopped when the stop lands during an in-flight start", async () => {

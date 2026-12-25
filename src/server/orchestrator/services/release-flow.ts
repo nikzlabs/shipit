@@ -36,7 +36,7 @@ async function resolveNotesDraft(sessionDir: string, prerelease: boolean): Promi
   return { kind: "draft", path: NOTES_DRAFT_FILE };
 }
 
-export interface ReleaseFlowDeps {
+interface ReleaseFlowDeps {
   releaseStatusPoller: ReleaseStatusPoller | undefined;
   sessionManager: SessionManager;
 }

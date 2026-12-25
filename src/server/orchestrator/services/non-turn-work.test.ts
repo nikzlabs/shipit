@@ -5,7 +5,7 @@ import type { SubAgentRunResult } from "../../shared/sub-agent-run.js";
 import { TEST_CREDENTIALS_DIR } from "../credentials-test-helpers.js";
 import { DatabaseManager } from "../../shared/database.js";
 import { UsageManager } from "../usage.js";
-import { oneRequest, recordNonTurnUsage } from "./non-turn-work.js";
+import { dismissNonTurnFailure, oneRequest, recordNonTurnUsage, runNonTurnDirect } from "./non-turn-work.js";
 
 function keyRoute(serviceId: string, billingMode: "key" | "sub" = "key"): CredentialRoute {
   return {
@@ -434,8 +434,7 @@ describe("makeNonTurnGenerateText — credential window", () => {
 });
 
 describe("dismissNonTurnFailure", () => {
-  it("patches the persisted row and broadcasts rather than deleting it", async () => {
-    const { dismissNonTurnFailure } = await import("./non-turn-work.js");
+  it("patches the persisted row and broadcasts rather than deleting it", () => {
     const emitted: WsServerMessage[] = [];
     const patches: { cardId: string; patch: Record<string, unknown> }[] = [];
     const ok = dismissNonTurnFailure(
@@ -458,8 +457,7 @@ describe("dismissNonTurnFailure", () => {
     expect(emitted[0].type).toBe("non_turn_failure_dismissed");
   });
 
-  it("patches the recorded card, not just the row, while its turn is still running", async () => {
-    const { dismissNonTurnFailure } = await import("./non-turn-work.js");
+  it("patches the recorded card, not just the row, while its turn is still running", () => {
     const dbPatches: string[] = [];
     const replaced: PersistedMessage[][] = [];
     const runner = {
@@ -508,8 +506,7 @@ describe("dismissNonTurnFailure", () => {
     expect(dbPatches).toHaveLength(0);
   });
 
-  it("reports false for a card that is not in this session", async () => {
-    const { dismissNonTurnFailure } = await import("./non-turn-work.js");
+  it("reports false for a card that is not in this session", () => {
     const ok = dismissNonTurnFailure(
       {
         getRunnerRegistry: () => undefined,
@@ -545,8 +542,7 @@ describe("recordNonTurnUsage with no resolved target", () => {
     };
   }
 
-  it("writes unattributed volume at a hard zero, not the harness's own figure", async () => {
-    const { recordNonTurnUsage } = await import("./non-turn-work.js");
+  it("writes unattributed volume at a hard zero, not the harness's own figure", () => {
     const { rows, deps } = recorder();
 
     recordNonTurnUsage(deps, {
@@ -564,8 +560,7 @@ describe("recordNonTurnUsage with no resolved target", () => {
     expect(rows[0]!.extra?.costSource).toBe("per-turn");
   });
 
-  it("writes the row for a harness that reports tokens and no cost", async () => {
-    const { recordNonTurnUsage } = await import("./non-turn-work.js");
+  it("writes the row for a harness that reports tokens and no cost", () => {
     const { rows, deps } = recorder();
 
     recordNonTurnUsage(deps, {
@@ -581,8 +576,7 @@ describe("recordNonTurnUsage with no resolved target", () => {
     expect(rows[0]!.extra?.cacheRead).toBe(40);
   });
 
-  it("records nothing when only a dollar figure was reported", async () => {
-    const { recordNonTurnUsage } = await import("./non-turn-work.js");
+  it("records nothing when only a dollar figure was reported", () => {
     const { rows, deps } = recorder();
 
     recordNonTurnUsage(deps, {
@@ -694,7 +688,7 @@ describe("recordNonTurnUsage — what the selection says, not how it ran (docs/2
     });
 
     // Haiku 5.5 above 100K: $0.5 input and $2.5 output per million.
-    expect(usageManager.getSessionTurns("s1")[0].atApiRatesUsd).toBeCloseTo((150_000 * 0.5 + 100 * 2.5) / 1e6, 12);
+    expect(rowsOf("s1")[0].at_api_rates_usd).toBeCloseTo((150_000 * 0.5 + 100 * 2.5) / 1e6, 12);
   });
 
   it("prices what a partial list leaves out at the tier of the run's context size", () => {
@@ -713,7 +707,7 @@ describe("recordNonTurnUsage — what the selection says, not how it ran (docs/2
       },
     });
 
-    expect(usageManager.getSessionTurns("s1")[0].atApiRatesUsd).toBeCloseTo((150_000 * 0.5 + 1_000 * 2.5) / 1e6, 12);
+    expect(rowsOf("s1")[0].at_api_rates_usd).toBeCloseTo((150_000 * 0.5 + 1_000 * 2.5) / 1e6, 12);
   });
 
   it("still names the harness that ran the work, where one did", () => {
@@ -985,7 +979,6 @@ describe("runNonTurnDirect — reports failure, never renders it", () => {
   };
 
   it("returns the reason rather than empty text", async () => {
-    const { runNonTurnDirect } = await import("./non-turn-work.js");
     const fetchImpl = (async () => new Response("no key", { status: 401 })) as unknown as typeof fetch;
 
     const outcome = await runNonTurnDirect({ fetchImpl }, {
@@ -1001,7 +994,6 @@ describe("runNonTurnDirect — reports failure, never renders it", () => {
   });
 
   it("returns the answer on success", async () => {
-    const { runNonTurnDirect } = await import("./non-turn-work.js");
     const fetchImpl = (async () => new Response(
       JSON.stringify({ content: [{ type: "text", text: "Add a React useEffect" }] }),
       { status: 200, headers: { "Content-Type": "application/json" } },
@@ -1062,7 +1054,6 @@ describe("runNonTurnDirect — a call cut off before its amount could be read st
   }
 
   async function cleanWithDeadlineHit(controller: AbortController) {
-    const { runNonTurnDirect } = await import("./non-turn-work.js");
     return runNonTurnDirect(
       { usageManager, fetchImpl: abortingFetch(controller) },
       {
@@ -1114,7 +1105,6 @@ describe("runNonTurnDirect — a call cut off before its amount could be read st
   // The provider answered 200 and was writing an answer when the socket died.
   // Nobody cancelled anything, and the run was billed just the same.
   it("writes the run when the response body is lost to a dropped socket", async () => {
-    const { runNonTurnDirect } = await import("./non-turn-work.js");
     const fetchImpl = (async () => new Response(
       new ReadableStream({
         start: (c) => {
@@ -1148,7 +1138,6 @@ describe("runNonTurnDirect — a call cut off before its amount could be read st
   });
 
   it("records nothing for a failure the provider answered, which it does not bill", async () => {
-    const { runNonTurnDirect } = await import("./non-turn-work.js");
     const fetchImpl = (async () => new Response("no key", { status: 401 })) as unknown as typeof fetch;
 
     await runNonTurnDirect({ usageManager, fetchImpl }, {

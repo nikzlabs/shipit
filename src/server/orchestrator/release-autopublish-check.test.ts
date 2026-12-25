@@ -136,34 +136,27 @@ describe("assessMergeAutoPublish (git-backed)", () => {
 
   it("no warning when the maintenance branch carries the merge-triggered workflow", async () => {
     const git = await setup({ mainWorkflow: MERGE_TRIGGERED, stableWorkflow: MERGE_TRIGGERED });
-    const res = await assessMergeAutoPublish(git, "stable");
-    expect(res.canAutoPublish).toBe(true);
-    expect(res.workflowPresent).toBe(true);
-    expect(res.warning).toBeNull();
+    const warning = await assessMergeAutoPublish(git, "stable");
+    expect(warning).toBeNull();
   });
 
   it("warns when the maintenance branch still has the legacy tag-only workflow", async () => {
     const git = await setup({ mainWorkflow: MERGE_TRIGGERED, stableWorkflow: TAG_ONLY });
-    const res = await assessMergeAutoPublish(git, "stable");
-    expect(res.canAutoPublish).toBe(false);
-    expect(res.workflowPresent).toBe(true);
-    expect(res.warning).toContain("will NOT auto-publish");
-    expect(res.warning).toContain("legacy tag-triggered workflow");
+    const warning = await assessMergeAutoPublish(git, "stable");
+    expect(warning).toContain("will NOT auto-publish");
+    expect(warning).toContain("legacy tag-triggered workflow");
   });
 
   it("warns when the maintenance branch has no workflow at all", async () => {
     const git = await setup({ mainWorkflow: undefined, stableWorkflow: undefined });
-    const res = await assessMergeAutoPublish(git, "stable");
-    expect(res.canAutoPublish).toBe(false);
-    expect(res.workflowPresent).toBe(false);
-    expect(res.warning).toContain("has no `.github/workflows/release.yml`");
-    expect(res.warning).toContain("--bootstrap");
+    const warning = await assessMergeAutoPublish(git, "stable");
+    expect(warning).toContain("has no `.github/workflows/release.yml`");
+    expect(warning).toContain("--bootstrap");
   });
 
   it("cold-start: a branch bootstrapped off main's merge-triggered workflow auto-publishes", async () => {
     const git = await setup({ mainWorkflow: MERGE_TRIGGERED, bootstrapStableFromMain: true });
-    const res = await assessMergeAutoPublish(git, "stable");
-    expect(res.canAutoPublish).toBe(true);
-    expect(res.warning).toBeNull();
+    const warning = await assessMergeAutoPublish(git, "stable");
+    expect(warning).toBeNull();
   });
 });

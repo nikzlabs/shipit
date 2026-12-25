@@ -89,10 +89,6 @@ export async function registerMarketplaceRoutes(
         });
         return;
       }
-      if (!deps.claimSessionService) {
-        reply.code(503).send({ error: "Session creation is unavailable in this runtime." });
-        return;
-      }
       try {
         await ensureCatalogCloned(marketplaceStore, marketplaceId, cacheRoot);
         const result = await installPluginAsSession(
@@ -109,7 +105,6 @@ export async function registerMarketplaceRoutes(
             sseBroadcast: deps.sseBroadcast,
             defaultAgentId: deps.defaultAgentId,
             ...(deps.prStatusPoller ? { prStatusPoller: deps.prStatusPoller } : {}),
-            ...(deps.ensureAgentTokenFresh ? { ensureAgentTokenFresh: deps.ensureAgentTokenFresh } : {}),
           },
           { repoUrl, marketplaceId, pluginName, ...(agentId ? { agentId } : {}) },
         );

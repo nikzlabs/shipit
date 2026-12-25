@@ -49,8 +49,8 @@ import { readInstallRecord, writeInstallRecord, type PluginInstallOutcome } from
 export const PLUGIN_INSTALL_DIR = CONTAINER_PLUGIN_DIR;
 // Register this subnet as untrusted before containers can reach the orchestrator API.
 export const PLUGIN_INSTALL_NETWORK = "shipit-plugin-install";
-export const PLUGIN_INSTALL_LABEL = "shipit-plugin-install";
-export const DEFAULT_PLUGIN_INSTALL_TIMEOUT_MS = 10 * 60_000;
+const PLUGIN_INSTALL_LABEL = "shipit-plugin-install";
+const DEFAULT_PLUGIN_INSTALL_TIMEOUT_MS = 10 * 60_000;
 
 // planning#603 — docs/276 section 1 at plugin scope. `_cacache/index-v5` is forgeable
 // resolution data: a plugin's own install scripts run here with write access to the
@@ -126,7 +126,7 @@ export function pluginInstallCommand(command: string, shareNpmContent: boolean):
   return `umask 002; ${steps.join("; ")}; ${command}`;
 }
 
-export function installStamp(job: PluginInstallJob): string {
+function installStamp(job: PluginInstallJob): string {
   return JSON.stringify({ commit: job.commit, commands: installCommands(job.exports) });
 }
 

@@ -3,6 +3,11 @@ import { DatabaseManager } from "../shared/database.js";
 import { UsageManager } from "./usage.js";
 import type { UsageGroup } from "../shared/types.js";
 
+function rowCosts(dbManager: DatabaseManager): number[] {
+  const rows = dbManager.db.prepare("SELECT cost_usd FROM usage_turns ORDER BY id").all() as { cost_usd: number }[];
+  return rows.map((r) => r.cost_usd);
+}
+
 describe("UsageManager", () => {
   let dbManager: DatabaseManager;
 
@@ -153,9 +158,9 @@ describe("UsageManager", () => {
 
   it("records turn with timestamp", () => {
     const mgr = new UsageManager(dbManager);
-    mgr.record("sess-1", 0.05, 2000);
+    mgr.record("sess-1", 0.05, 2000, 1, 1);
 
-    const turns = mgr.getSessionTurns("sess-1");
+    const turns = mgr.getPerTurnUsage("sess-1");
     expect(turns).toHaveLength(1);
     expect(turns[0].timestamp).toBeDefined();
   });
@@ -284,7 +289,7 @@ describe("UsageManager — the idle-compaction record (docs/333-idle-compaction)
     mgr.record("sess-1", 0, 0, 1, 1, { cacheScope: CODEX, cacheAnchorAt: 3_000, backgroundWork: true });
 
     expect(seen).toEqual([{ sessionId: "sess-1", anchor: anchor(1_000), credentialRouteId: "r1" }]);
-    expect(mgr.getSessionTurns("sess-1")).toHaveLength(4);
+    expect(mgr.getSessionUsage("sess-1")!.turnCount).toBe(4);
   });
 
   it("finds each session's newest anchored own turn since a time, past an unanchored compaction", () => {
@@ -321,8 +326,7 @@ describe("UsageManager — cumulative cost → per-turn delta", () => {
     for (const c of cumulative) mgr.record("s", c, 1000);
 
     expect(mgr.getSessionUsage("s")!.totals.legacyCostUsd).toBeCloseTo(6.05);
-    const turns = mgr.getSessionTurns("s");
-    expect(turns.map((t) => Number(t.costUsd.toFixed(2)))).toEqual([
+    expect(rowCosts(dbManager).map((c) => Number(c.toFixed(2)))).toEqual([
       0.41, 0.0, 0.17, 0.65, 0.0, 4.82,
     ]);
   });
@@ -331,8 +335,7 @@ describe("UsageManager — cumulative cost → per-turn delta", () => {
     const mgr = new UsageManager(dbManager);
     mgr.record("s", 0.41, 1000);
     mgr.record("s", 0.41, 800);
-    const turns = mgr.getSessionTurns("s");
-    expect(turns[1].costUsd).toBeCloseTo(0);
+    expect(rowCosts(dbManager)[1]).toBeCloseTo(0);
   });
 
   it("treats a cumulative drop (resume chain reset) as a fresh baseline", () => {
@@ -341,8 +344,7 @@ describe("UsageManager — cumulative cost → per-turn delta", () => {
     for (const c of [1.12, 5.40]) mgr.record("s", c, 1000);
 
     expect(mgr.getSessionUsage("s")!.totals.legacyCostUsd).toBeCloseTo(11.45);
-    const turns = mgr.getSessionTurns("s");
-    expect(turns.map((t) => Number(t.costUsd.toFixed(2)))).toEqual([0.41, 5.64, 1.12, 4.28]);
+    expect(rowCosts(dbManager).map((c) => Number(c.toFixed(2)))).toEqual([0.41, 5.64, 1.12, 4.28]);
   });
 
   it("end-to-end mirrors the reported $356 session: ~6× over-count collapses to ~$60", () => {
@@ -375,8 +377,7 @@ describe("UsageManager — cumulative cost → per-turn delta", () => {
     mgr.record("s", 0.30, 500, 400, 50, { subAgentId: "codex" });
     mgr.record("s", 3.0, 1000);
 
-    const turns = mgr.getSessionTurns("s");
-    expect(turns.map((t) => Number(t.costUsd.toFixed(2)))).toEqual([2.0, 0.3, 1.0]);
+    expect(rowCosts(dbManager).map((c) => Number(c.toFixed(2)))).toEqual([2.0, 0.3, 1.0]);
     expect(mgr.getSessionUsage("s")!.totals.legacyCostUsd).toBeCloseTo(3.3);
   });
 
@@ -471,8 +472,7 @@ describe("UsageManager — cost-source discriminator", () => {
     mgr.record("s", 0.35, 1000, 0, 0, { costSource: "per-turn" });
     mgr.record("s", 3.0, 1000);
 
-    const turns = mgr.getSessionTurns("s");
-    expect(turns.map((t) => Number(t.costUsd.toFixed(2)))).toEqual([2.0, 0.35, 1.0]);
+    expect(rowCosts(dbManager).map((c) => Number(c.toFixed(2)))).toEqual([2.0, 0.35, 1.0]);
   });
 
   it("defaults to cumulative for a primary turn — today's behaviour, unchanged", () => {
@@ -637,12 +637,11 @@ describe("UsageManager — the usage split (docs/252 req 16)", () => {
       costSource: "per-turn", attribution: tiered, requests: [{ input: 150_000 }, { input: 50_000 }],
     });
 
-    const turns = mgr.getSessionTurns("s");
+    const turns = mgr.getPerTurnUsage("s");
     expect(turns[0].atApiRatesUsd).toBeCloseTo(0.2, 12);
     expect(turns[1].atApiRatesUsd).toBeCloseTo(0.8, 12);
     expect(mgr.getSessionUsage("s")!.totals.atApiRatesUsd).toBeCloseTo(1.0, 12);
     expect(mgr.getStats().weekly[0].atApiRatesUsd).toBeCloseTo(1.0, 12);
-    expect(mgr.getPerTurnUsage("s").map((t) => t.atApiRatesUsd)).toEqual(turns.map((t) => t.atApiRatesUsd));
   });
 
   it("prices what the list leaves out at the tier of the turn's context size", () => {
@@ -658,7 +657,7 @@ describe("UsageManager — the usage split (docs/252 req 16)", () => {
     mgr.record("s", 0, 1000, 150_000, 1_000, {
       costSource: "per-turn", attribution: tiered, contextTokens: 150_000, requests: [{ input: 150_000 }],
     });
-    expect(mgr.getSessionTurns("s")[0].atApiRatesUsd).toBeCloseTo((150_000 * 5 + 1_000 * 10) / 1e6, 12);
+    expect(mgr.getPerTurnUsage("s")[0].atApiRatesUsd).toBeCloseTo((150_000 * 5 + 1_000 * 10) / 1e6, 12);
   });
 
   it("stores no at-API-rates figure for a metered or a legacy row", () => {
@@ -687,7 +686,7 @@ describe("UsageManager — the usage split (docs/252 req 16)", () => {
     mgr.record("s", 0.5, 1000, 0, 0, { costSource: "per-turn", attribution: key("deepseek") });
     mgr.record("s", 2.0, 1000, 100, 100);
 
-    const turns = mgr.getSessionTurns("s");
+    const turns = mgr.getPerTurnUsage("s");
     expect(turns[0]).toMatchObject({ costUsd: 0, billingMode: "sub" });
     expect(turns[0].atApiRatesUsd).toBeCloseTo(1);
     expect(turns[1]).toMatchObject({ costUsd: 0.5, billingMode: "key" });

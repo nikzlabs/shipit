@@ -33,13 +33,13 @@ import { fillPromptTokens, loadPrompt } from "./load-prompt.js";
 /** Naming is one short sentence; the cheapest level every offered model accepts. */
 const ANTIGRAVITY_NAMING_EFFORT = "low";
 
-export interface SessionName {
+interface SessionName {
   slug: string;
   title: string;
 }
 
 /** Missing telemetry means unknown usage, not zero cost. */
-export interface SessionNameUsage {
+interface SessionNameUsage {
   durationMs: number;
   costUsd?: number;
   inputTokens?: number;
@@ -55,7 +55,7 @@ export interface SessionNameResult {
   failure?: string;
 }
 
-export interface SessionNamingTarget {
+interface SessionNamingTarget {
   harnessId: AgentId;
   model?: string | undefined;
   serviceRouting?: ServiceRouting | undefined;
@@ -202,7 +202,6 @@ async function callAgentCli(prompt: string, target: SessionNamingTarget): Promis
       let cleanupConfig: (() => void) | undefined;
       if (isOpenCodeAccountRouting(serviceRouting) && model) {
         if (!target.credentialRoot) return { text: null, failure: "ChatGPT account credentials are unavailable." };
-        extraEnv.OPENCODE_DISABLE_DEFAULT_PLUGINS = "0";
         extraEnv.OPENCODE_CONFIG_CONTENT = JSON.stringify(opencodeAccountConfig(model));
         const configPath = path.join(os.tmpdir(), `opencode-naming-${randomUUID()}.json`);
         fs.writeFileSync(configPath, JSON.stringify(opencodeAccountConfig(model)));
@@ -513,7 +512,7 @@ function claudeFailure(stdout: string): string | undefined {
 
 // Codex input includes cached tokens, and output includes reasoning tokens.
 // Error items can precede a successful answer; only report them when no answer arrives.
-export function parseCodexJsonl(stdout: string): {
+function parseCodexJsonl(stdout: string): {
   text: string | null;
   usage?: SessionNameUsage;
   failure?: string;

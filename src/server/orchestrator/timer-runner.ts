@@ -11,7 +11,7 @@ import { quotaWaitUntil } from "./quota-wait.js";
 
 const TIMER_DUE = loadPrompt(import.meta.url, "./prompts/timer-due.md").trim();
 
-export const TIMER_PASS_INTERVAL_MS = 30_000;
+const TIMER_PASS_INTERVAL_MS = 30_000;
 const MIN_RETRY_MS = 60_000;
 const MAX_RETRY_MS = 60 * 60_000;
 

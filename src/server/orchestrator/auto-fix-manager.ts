@@ -49,7 +49,7 @@ export class AutoFixManager extends AutoRemediationManager<CiSignal> {
 
   private dispatchedCheckIds = new Map<string, Set<number>>();
 
-  private fetchAndFixCb?: FetchAndFixCb;
+  private readonly fetchAndFixCb?: FetchAndFixCb;
 
   constructor(
     onChange: (sessionId: string) => void,
@@ -75,10 +75,6 @@ export class AutoFixManager extends AutoRemediationManager<CiSignal> {
       ...(automaticTurnsHeld ? { automaticTurnsHeld } : {}),
     });
     this.fetchAndFixCb = fetchAndFixCb;
-  }
-
-  setFetchAndFixCb(cb: FetchAndFixCb | undefined): void {
-    this.fetchAndFixCb = cb;
   }
 
   protected classify(signal: CiSignal): "fire" | "resolved" | "ignore" {

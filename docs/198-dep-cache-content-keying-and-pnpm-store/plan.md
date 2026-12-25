@@ -159,7 +159,7 @@ Signals, in precedence order (any hit → pnpm):
 
 Conflicts (e.g. both `package-lock.json` and `pnpm-lock.yaml` present): 1 > 3 > 2 —
 the declared manager and the actual install command outrank a stray lockfile.
-Detection lives next to `validDepDirsForOverlay` (orchestrator side) so the overlay
+Detection lives next to `classifyDepDirsForOverlay` (orchestrator side) so the overlay
 skip and the store mount derive from one decision.
 
 ### Store lifecycle

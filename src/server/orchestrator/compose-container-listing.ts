@@ -47,10 +47,6 @@ function mapServiceContainers(list: Docker.ContainerInfo[]): { ci: Docker.Contai
   return list.filter((ci) => !isHolder(ci)).map((ci) => ({ ci, row: mapEngineContainer(ci, holders) }));
 }
 
-export function containerProject(ci: Docker.ContainerInfo): string | undefined {
-  return ci.Labels?.[COMPOSE_PROJECT_LABEL];
-}
-
 async function listByLabels(
   docker: Docker,
   labels: string[],
@@ -77,7 +73,7 @@ export async function listAllComposeProjects(
   const list = await listByLabels(docker, [COMPOSE_PROJECT_LABEL, ...stackFilters]);
   const byProject = new Map<string, PollerContainer[]>();
   for (const { ci, row } of mapServiceContainers(list)) {
-    const project = containerProject(ci);
+    const project = ci.Labels?.[COMPOSE_PROJECT_LABEL];
     if (!project) continue;
     const rows = byProject.get(project);
     if (rows) rows.push(row);

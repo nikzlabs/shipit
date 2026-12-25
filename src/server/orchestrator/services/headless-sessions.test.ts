@@ -474,8 +474,8 @@ describe("createHeadlessSession", () => {
       credentialStore,
     });
     providerAccountManager.migrateDefaultAccounts();
-    expect(providerAccountManager.getPrimary("anthropic")?.id).toBe("claude-default");
-    expect(providerAccountManager.getPrimary("openai")?.id).toBe("codex-default");
+    expect(providerAccountManager.list("anthropic")[0]?.id).toBe("claude-default");
+    expect(providerAccountManager.list("openai")[0]?.id).toBe("codex-default");
     const markUsed = vi.spyOn(providerAccountManager, "markAccountUsed");
     const withCredentials = { credentialsDir: tmpDir, credentialStore, providerAccountManager };
 

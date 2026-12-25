@@ -26,8 +26,6 @@ describe("egress settings routes", () => {
   let reloadEgress: ReturnType<typeof vi.fn>;
   let broadcasts: { event: string; data: unknown }[];
   let liveContainers: Map<string, { status: string; egressContainedAtStart?: boolean }>;
-  let reconcileCalls: string[];
-  let reconcileOutcome: { action: string; message?: string; offerRescue?: boolean };
   let resolvedEgress: Map<string, ResolvedEgressConfig>;
   let knownSessions: Map<string, { id: string; warm: boolean }>;
   let appendedCards: unknown[];
@@ -41,15 +39,12 @@ describe("egress settings routes", () => {
     store = new EgressAllowlistStore(db);
     reloadEgress = vi.fn(async () => true);
     broadcasts = [];
-    reconcileOutcome = { action: "restarted" };
     liveContainers = new Map();
     resolvedEgress = new Map();
     appendedCards = [];
     knownSessions = new Map([
       ["session-1", { id: "session-1", warm: false }],
-      ["s1", { id: "s1", warm: false }],
     ]);
-    reconcileCalls = [];
     app = Fastify();
     const deps = {
       egressAllowlistStore: store,
@@ -66,10 +61,6 @@ describe("egress settings routes", () => {
       runnerRegistry: { get: () => undefined },
       chatHistoryManager: { append: (_id: string, m: unknown) => appendedCards.push(m) },
       sessionManager: { get: (id: string) => knownSessions.get(id) },
-      reconcileSessionEgress: async (sid: string) => {
-        reconcileCalls.push(sid);
-        return reconcileOutcome;
-      },
     } as unknown as ApiDeps;
     await registerEgressRoutes(app, deps);
     await app.ready();
@@ -385,7 +376,7 @@ describe("egress settings routes", () => {
 
     const res = await app.inject({ method: "DELETE", url: "/api/egress/hosts", payload: { host: aDefault } });
     expect(res.statusCode).toBe(200);
-    expect(store.isDefaultSuppressed(aDefault)).toBe(true);
+    expect(store.listSuppressedDefaults()).toContain(aDefault);
 
     const after = await app.inject({ method: "GET", url: "/api/egress/allowlist" });
     const view = after.json<EgressAllowlistView>();
@@ -408,7 +399,7 @@ describe("egress settings routes", () => {
     const aDefault = store.effectiveBase()[0];
     store.suppressDefault(aDefault);
     await app.inject({ method: "POST", url: "/api/egress/hosts", payload: { host: aDefault } });
-    expect(store.isDefaultSuppressed(aDefault)).toBe(false);
+    expect(store.listSuppressedDefaults()).not.toContain(aDefault);
     expect(store.listHosts(EGRESS_GLOBAL_SCOPE)).not.toContain(aDefault);
   });
 
@@ -506,7 +497,6 @@ describe("egress settings routes", () => {
 
     it("writes NO audit card for the creation-time choice, and one for a later change", async () => {
       knownSessions.set("warm-1", { id: "warm-1", warm: true });
-      appendedCards.length = 0;
       await app.inject({
         method: "PUT",
         url: "/api/egress/session/warm-1",

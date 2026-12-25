@@ -20,7 +20,7 @@ export interface UpdateRoutesDeps extends SettingsBroadcastDeps {
   version?: VersionInfo;
 }
 
-export function updateNoticeDeps(deps: UpdateRoutesDeps): UpdateNoticeDeps {
+function updateNoticeDeps(deps: UpdateRoutesDeps): UpdateNoticeDeps {
   return {
     store: deps.credentialStore,
     anchor: versionAnchor(deps.version),

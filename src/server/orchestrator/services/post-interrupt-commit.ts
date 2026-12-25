@@ -104,16 +104,13 @@ export async function runPostInterruptCommit(args: {
       },
       sessionId,
       sessionDir,
-      commitHash,
       emit: (msg) => runner.emitMessage(msg),
     });
   } catch (err) {
     console.error("[interrupt-commit] failed:", getErrorMessage(err));
   } finally {
-    const arm = pending.arm;
-    pending.arm = null;
     try {
-      arm?.();
+      pending.arm?.();
     } catch (armErr) {
       console.error("[interrupt-commit] arming the auto-push failed:", getErrorMessage(armErr));
     }

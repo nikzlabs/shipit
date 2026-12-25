@@ -105,9 +105,6 @@ describe("Integration: Session isolation — creation", () => {
   });
 
   it("two sessions get independent workspace directories", async () => {
-    const client = await TestClient.connect(port);
-    await client.receive();
-
     const resA = await app.inject({
       method: "POST",
       url: "/api/sessions/new/template",
@@ -133,14 +130,9 @@ describe("Integration: Session isolation — creation", () => {
     expect(fs.existsSync(path.join(sessionA.workspaceDir, "style.css"))).toBe(true);
     expect(fs.existsSync(path.join(sessionB.workspaceDir, "src/App.tsx"))).toBe(true);
     expect(fs.existsSync(path.join(sessionA.workspaceDir, "src/App.tsx"))).toBe(false);
-
-    client.close();
   });
 
   it("file_tree shows files from the active session directory", async () => {
-    const client = await TestClient.connect(port);
-    await client.receive();
-
     const templateRes = await app.inject({
       method: "POST",
       url: "/api/sessions/new/template",
@@ -160,8 +152,6 @@ describe("Integration: Session isolation — creation", () => {
 
     expect(fs.existsSync(path.join(sessionDir, "index.html"))).toBe(true);
     expect(fs.existsSync(path.join(tmpDir, "index.html"))).toBe(false);
-
-    client.close();
   });
 
   it("ClaudeProcess.run() receives the session directory as cwd", async () => {

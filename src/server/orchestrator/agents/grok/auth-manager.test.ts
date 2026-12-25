@@ -16,7 +16,6 @@ import {
   readXaiTokenFreshness,
   readXaiTokenFreshnessFile,
   type SpawnFn,
-  type XaiAuthPendingEvent,
 } from "./auth-manager.js";
 import type { AgentAuthLogPayload, AgentAuthProgressPayload } from "../auth-diagnostics.js";
 
@@ -91,30 +90,28 @@ describe("parsing the device-code challenge", () => {
   it("emits the challenge from STDERR, which is the only stream the CLI uses", async () => {
     const { proc, spawnFn } = makeSpawn();
     const mgr = new XaiAuthManager({ spawn: spawnFn, checkAuthFile: () => false });
-    const pending: XaiAuthPendingEvent[] = [];
-    mgr.on("xai_auth_pending", (ev: XaiAuthPendingEvent) => pending.push(ev));
-    const normalized: unknown[] = [];
-    mgr.on("pending", (details: unknown) => normalized.push(details));
+    const pending: unknown[] = [];
+    mgr.on("pending", (details) => pending.push(details));
 
     mgr.start({ accountId: "acct_1", credentialDir: tempRoot() });
     emit(proc.stderr, REAL_STDERR);
     await new Promise((r) => setImmediate(r));
 
-    expect(pending).toHaveLength(1);
-    expect(pending[0].verificationUri).toBe("https://accounts.x.ai/oauth2/device?user_code=NSJF-75ZB");
-    expect(pending[0].userCode).toBe("NSJF-75ZB");
-    expect(normalized).toEqual([
-      { kind: "device-code", verificationUri: pending[0].verificationUri, userCode: "NSJF-75ZB", expiresInSec: 900 },
-    ]);
-    expect(mgr.getPendingPayload()).toEqual({ kind: "device-code", ...pending[0] });
+    expect(pending).toEqual([{
+      kind: "device-code",
+      verificationUri: "https://accounts.x.ai/oauth2/device?user_code=NSJF-75ZB",
+      userCode: "NSJF-75ZB",
+      expiresInSec: 900,
+    }]);
+    expect(mgr.getPendingPayload()).toEqual(pending[0]);
     mgr.cancel();
   });
 
   it("emits the challenge only once however the output is chunked", async () => {
     const { proc, spawnFn } = makeSpawn();
     const mgr = new XaiAuthManager({ spawn: spawnFn, checkAuthFile: () => false });
-    const pending: XaiAuthPendingEvent[] = [];
-    mgr.on("xai_auth_pending", (ev: XaiAuthPendingEvent) => pending.push(ev));
+    const pending: unknown[] = [];
+    mgr.on("pending", (details) => pending.push(details));
 
     mgr.start({ accountId: "acct_1", credentialDir: tempRoot() });
     emit(proc.stderr, REAL_STDERR.slice(0, 60));
@@ -226,17 +223,17 @@ describe("the flow's terminal states", () => {
   it("re-broadcasts the cached challenge instead of starting a second CLI", async () => {
     const { proc, spawnFn, calls } = makeSpawn();
     const mgr = new XaiAuthManager({ spawn: spawnFn, checkAuthFile: () => false });
-    const pending: XaiAuthPendingEvent[] = [];
+    const pending: unknown[] = [];
 
     mgr.start({ accountId: "acct_1", credentialDir: tempRoot() });
     emit(proc.stderr, REAL_STDERR);
     await new Promise((r) => setImmediate(r));
 
-    mgr.on("xai_auth_pending", (ev: XaiAuthPendingEvent) => pending.push(ev));
+    mgr.on("pending", (details) => pending.push(details));
     mgr.start({ accountId: "acct_1", credentialDir: tempRoot() });
     expect(calls).toHaveLength(1);
     expect(pending).toHaveLength(1);
-    expect(pending[0].userCode).toBe("NSJF-75ZB");
+    expect(pending[0]).toMatchObject({ userCode: "NSJF-75ZB" });
     mgr.cancel();
   });
 
@@ -525,9 +522,9 @@ describe("what the Grok sign-in reports to the panel", () => {
     mgr.startDeviceFlow({ accountId: "acct-1", credentialDir: diagDir() });
     const stale = procs[0];
     const logs: AgentAuthLogPayload[] = [];
-    const pending: XaiAuthPendingEvent[] = [];
+    const pending: unknown[] = [];
     mgr.on("log", (p) => logs.push(p));
-    mgr.on("xai_auth_pending", (ev: XaiAuthPendingEvent) => pending.push(ev));
+    mgr.on("pending", (details) => pending.push(details));
 
     // Both halves of the guard: every kill path clears `this.proc` BEFORE the
     // signal, so a dead run is already foreign whether or not a successor

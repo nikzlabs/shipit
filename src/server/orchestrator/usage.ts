@@ -1,5 +1,5 @@
 import type {
-  UsageTurn, SessionUsage, UsageStats, TurnUsage, WeeklyUsage, UsageGroup,
+  SessionUsage, UsageStats, TurnUsage, WeeklyUsage, UsageGroup,
 } from "../shared/types.js";
 import { usageTotalsFrom } from "../shared/types/usage-types.js";
 import { latestContextTokens } from "../shared/compaction-threshold.js";
@@ -11,7 +11,7 @@ import { atApiRatesFor } from "./turn-attribution.js";
 const MS_PER_WEEK = 7 * 24 * 60 * 60 * 1000;
 
 // Fill only between recorded weeks; the client chooses the visible time window.
-export function fillWeekGaps(buckets: WeeklyUsage[]): WeeklyUsage[] {
+function fillWeekGaps(buckets: WeeklyUsage[]): WeeklyUsage[] {
   if (buckets.length === 0) return [];
   const byWeek = new Map(buckets.map((b) => [b.week, b]));
   const end = Date.parse(`${buckets[buckets.length - 1].week}T00:00:00Z`);
@@ -61,11 +61,7 @@ export interface TurnAttribution {
   rates: ModelPrice;
 }
 
-export interface RecordedTurn {
-  costUsd: number;
-  durationMs: number;
-  inputTokens?: number;
-  outputTokens?: number;
+interface RecordedTurnExtra {
   cacheRead?: number;
   cacheCreate?: number;
   model?: string;
@@ -104,7 +100,7 @@ export interface CacheScope {
   model: string | null;
 }
 
-export interface CacheAnchor extends CacheScope {
+interface CacheAnchor extends CacheScope {
   at: number;
 }
 
@@ -114,11 +110,6 @@ export interface AnchoredTurn {
   anchor: CacheAnchor;
   credentialRouteId: string | null;
 }
-
-export type RecordedTurnExtra = Omit<
-  RecordedTurn,
-  "costUsd" | "durationMs" | "inputTokens" | "outputTokens"
->;
 
 // `install_level` keeps spend belonging to no session in a row of its own rather
 // than folded into a session-attributed group for the same provider.
@@ -153,7 +144,7 @@ interface SplitRow {
 }
 
 // Includes new rows without attribution, not only historical usage.
-export const LEGACY_GROUP_KEY = "legacy";
+const LEGACY_GROUP_KEY = "legacy";
 
 /** Distinguishes install-level spend from a session-attributed group for the same provider. */
 const INSTALL_LEVEL_KEY_PREFIX = "install:";
@@ -436,11 +427,6 @@ export class UsageManager {
     };
   }
 
-  getSessionTurns(sessionId: string): UsageTurn[] {
-    const rows = this.stmtSessionTurns.all(sessionId) as UsageRow[];
-    return rows.map((r) => this.fromRow(r, sessionId));
-  }
-
   getPerTurnUsage(sessionId: string): TurnUsage[] {
     const rows = this.stmtSessionTurns.all(sessionId) as UsageRow[];
     const out: TurnUsage[] = [];
@@ -535,35 +521,13 @@ export class UsageManager {
     );
   }
 
-  clear(): void {
-    this.db.prepare("DELETE FROM usage_turns").run();
-  }
-
   delete(sessionId: string): boolean {
     const result = this.stmtDeleteBySession.run(sessionId);
     return result.changes > 0;
   }
-
-  // The caller's id, since only a session's own rows are read through here.
-  private fromRow(row: UsageRow, sessionId: string): UsageTurn {
-    const turn: UsageTurn = {
-      sessionId,
-      costUsd: row.cost_usd,
-      durationMs: row.duration_ms,
-      timestamp: row.created_at,
-    };
-    if (row.input_tokens !== null) turn.inputTokens = row.input_tokens;
-    if (row.output_tokens !== null) turn.outputTokens = row.output_tokens;
-    if (row.cache_read_tokens !== null) turn.cacheRead = row.cache_read_tokens;
-    if (row.cache_create_tokens !== null) turn.cacheCreate = row.cache_create_tokens;
-    if (row.model !== null) turn.model = row.model;
-    if (row.context_tokens !== null) turn.contextTokens = row.context_tokens;
-    applyAttribution(turn, row);
-    return turn;
-  }
 }
 
-function applyAttribution(turn: TurnUsage | UsageTurn, row: UsageRow): void {
+function applyAttribution(turn: TurnUsage, row: UsageRow): void {
   if (row.billing_mode !== "sub" && row.billing_mode !== "key") return;
   turn.billingMode = row.billing_mode;
   if (row.billing_mode !== "sub" || row.at_api_rates_usd === null) return;

@@ -366,52 +366,10 @@ describe("Python templates (docs/168)", () => {
   });
 });
 
-function installsJsDeps(command: string | string[] | undefined): boolean {
-  const text = (Array.isArray(command) ? command.join(" ") : (command ?? "")).trim();
-  if (!text) return false;
-  for (const segment of text.split(/(?:&&|\|\||[;|\n])+/)) {
-    const tokens = segment.trim().split(/\s+/).filter(Boolean);
-    const words = tokens
-      .map((t) => t.replace(/^["']|["']$/g, ""))
-      .filter((t) => t && !["sh", "bash", "-c", "-lc", "exec"].includes(t));
-    const tool = words[0];
-    if (!tool) continue;
-    if (!["npm", "pnpm", "bun", "yarn"].includes(tool)) continue;
-    const positionals = words.slice(1).filter((w) => !w.startsWith("-"));
-    if (["run", "exec", "start", "test"].includes(positionals[0] ?? "")) continue;
-    // Flag values remain positional, so the subcommand may not be first.
-    if (positionals.some((p) => ["install", "i", "ci", "add"].includes(p))) return true;
-    if (tool === "yarn" && positionals.length === 0) return true;
-  }
-  return false;
-}
-
 describe("Node templates keep dependency installs single-writer", () => {
   const nodeServiceTemplates = [...listTemplates().map((t) => t.id), OPS_TEMPLATE_ID]
     .map((id) => getTemplate(id)!)
     .filter((t) => t.files["package.json"] && t.files["docker-compose.yml"]);
-
-  it.each([
-    ['sh -c "npm install && npm run dev"', true],
-    ["npm ci", true],
-    ["npm i", true],
-    ["npm --prefix x install", true],
-    ["yarn", true],
-    ["yarn --frozen-lockfile", true],
-    ["pnpm i", true],
-    ["pnpm --frozen-lockfile install", true],
-    ["bun install", true],
-    ["npm install &&\nnpm run dev\n", true],
-    [["sh", "-c", "npm install && npm run dev"], true],
-    ["npm run dev", false],
-    [["npm", "run", "dev"], false],
-    ["npm run install-check", false],
-    ["node server.js", false],
-    ["", false],
-    [undefined, false],
-  ])("detects whether %j installs JS deps", (command, expected) => {
-    expect(installsJsDeps(command)).toBe(expected);
-  });
 
   it("covers every Node template that ships a compose service", () => {
     expect(nodeServiceTemplates.map((t) => t.id).sort()).toEqual([
@@ -434,7 +392,7 @@ describe("Node templates keep dependency installs single-writer", () => {
       expect(Object.keys(services).length).toBeGreaterThan(0);
 
       for (const [name, svc] of Object.entries(services)) {
-        expect({ [name]: installsJsDeps(svc.command) }).toEqual({ [name]: false });
+        expect({ [name]: svc.command }).toEqual({ [name]: "npm run dev" });
 
         const preview = svc["x-shipit-preview"] ?? (svc.ports?.length ? "auto" : "manual");
         expect({ [name]: preview }).toEqual({ [name]: "auto" });

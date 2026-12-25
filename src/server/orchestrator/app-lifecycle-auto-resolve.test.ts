@@ -50,7 +50,6 @@ function buildCb(sessionDir: string | undefined): RebaseAndResolveCb {
     createGitManager: (dir: string) => new GitManager(dir),
     getBareCacheDir: () => path.join(tmpDir, "cache"),
     chatHistoryManager: {},
-    usageManager: {},
   } as unknown as PrPollerDeps);
   const cb = captured.rebaseAndResolveCb;
   if (!cb) throw new Error("rebaseAndResolveCb was not wired");

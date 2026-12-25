@@ -36,22 +36,11 @@ import type {
 
 export type CodexAuthFailureReason = "timeout" | "denied" | "error";
 
-export interface CodexAuthPendingEvent {
-  verificationUri: string;
-  userCode: string;
-  expiresInSec: number;
-}
-
-export interface CodexAuthFailedEvent {
-  reason: CodexAuthFailureReason;
-  message?: string;
-}
-
 const CODEX_DEFAULT_HOME = "/root";
 
-export const CODEX_CONFIG_DIR = "/root/.codex";
+const CODEX_CONFIG_DIR = "/root/.codex";
 
-export const CODEX_AUTH_FILE = `${CODEX_CONFIG_DIR}/auth.json`;
+const CODEX_AUTH_FILE = `${CODEX_CONFIG_DIR}/auth.json`;
 
 function codexConfigDirFor(credentialDir: string | null): string {
   return credentialDir ? path.join(credentialDir, ".codex") : CODEX_CONFIG_DIR;
@@ -61,7 +50,7 @@ function codexAuthFileFor(credentialDir: string | null): string {
   return path.join(codexConfigDirFor(credentialDir), "auth.json");
 }
 
-export const DEVICE_AUTH_TIMEOUT_MS = 15 * 60 * 1000;
+const DEVICE_AUTH_TIMEOUT_MS = 15 * 60 * 1000;
 
 export const VERIFICATION_URL_PATTERN = /https:\/\/auth\.openai\.com\/codex\/device[^\s"']*/;
 
@@ -91,11 +80,11 @@ function authFileExistsAt(authFile: string): boolean {
   }
 }
 
-export function extractCodexAccessToken(obj: Record<string, unknown>): string | null {
+function extractCodexAccessToken(obj: Record<string, unknown>): string | null {
   return probeNestedString(obj, ["access_token", "accessToken"], "tokens");
 }
 
-export function extractCodexExpiresAt(obj: Record<string, unknown>): number | null {
+function extractCodexExpiresAt(obj: Record<string, unknown>): number | null {
   return firstEpochMs([
     obj.expires_at,
     obj.expiresAt,
@@ -195,13 +184,7 @@ export interface CodexAuthManagerOptions {
   timeoutMs?: number;
 }
 
-export interface CodexAuthManagerEvents extends AgentAuthManagerEvents {
-  codex_auth_pending: [ev: CodexAuthPendingEvent];
-  codex_auth_complete: [];
-  codex_auth_failed: [payload: CodexAuthFailedEvent];
-}
-
-export class CodexAuthManager extends EventEmitter<CodexAuthManagerEvents> implements AgentAuthManager {
+export class CodexAuthManager extends EventEmitter<AgentAuthManagerEvents> implements AgentAuthManager {
   readonly loginId: LoginIntegrationId = "openai-chatgpt";
 
   private proc: ChildProcess | null = null;
@@ -209,7 +192,7 @@ export class CodexAuthManager extends EventEmitter<CodexAuthManagerEvents> imple
   private outputBuffer = "";
   private relay: CliLineRelay | null = null;
   private pendingEmitted = false;
-  private lastPendingEvent: CodexAuthPendingEvent | null = null;
+  private lastPendingEvent: AgentAuthPendingDetails | null = null;
   private spawnFn: SpawnFn;
   private checkAuthFile: () => boolean;
   private timeoutMs: number;
@@ -307,13 +290,7 @@ export class CodexAuthManager extends EventEmitter<CodexAuthManagerEvents> imple
   }
 
   getPendingPayload(): AgentAuthPendingDetails | null {
-    if (!this.lastPendingEvent) return null;
-    return {
-      kind: "device-code",
-      verificationUri: this.lastPendingEvent.verificationUri,
-      userCode: this.lastPendingEvent.userCode,
-      expiresInSec: this.lastPendingEvent.expiresInSec,
-    };
+    return this.lastPendingEvent;
   }
 
   async getAccessToken(credentialDir?: string): Promise<
@@ -355,23 +332,11 @@ export class CodexAuthManager extends EventEmitter<CodexAuthManagerEvents> imple
     return this.proc !== null;
   }
 
-  getPendingEvent(): CodexAuthPendingEvent | null {
-    return this.lastPendingEvent;
-  }
-
   startDeviceFlow(opts?: AgentAuthStartOptions): void {
     if (this.proc) {
       console.log("[codex-auth] startDeviceFlow() skipped — process already running (pid %d)", this.proc.pid);
       // Restore the URL and code after a page reload without restarting the flow.
-      if (this.lastPendingEvent) {
-        this.emit("codex_auth_pending", this.lastPendingEvent);
-        this.emit("pending", {
-          kind: "device-code",
-          verificationUri: this.lastPendingEvent.verificationUri,
-          userCode: this.lastPendingEvent.userCode,
-          expiresInSec: this.lastPendingEvent.expiresInSec,
-        });
-      }
+      if (this.lastPendingEvent) this.emit("pending", this.lastPendingEvent);
       return;
     }
 
@@ -405,7 +370,6 @@ export class CodexAuthManager extends EventEmitter<CodexAuthManagerEvents> imple
       const msg = this.redacted(err instanceof Error ? err.message : String(err));
       console.warn("[codex-auth] Failed to spawn codex login:", msg);
       this.emitDiagnosticLog("error", "shipit", `Could not spawn the Codex CLI: ${msg}`);
-      this.emit("codex_auth_failed", { reason: "error", message: msg } satisfies CodexAuthFailedEvent);
       this.emit("failed", { reason: "error", message: msg });
       this.clearActiveScope();
       return;
@@ -470,7 +434,6 @@ export class CodexAuthManager extends EventEmitter<CodexAuthManagerEvents> imple
 
       if (code === 0 && hasCredentials) {
         console.log("[codex-auth] Authentication successful");
-        this.emit("codex_auth_complete");
         this.emit("complete");
         this.clearActiveScope();
         return;
@@ -487,10 +450,6 @@ export class CodexAuthManager extends EventEmitter<CodexAuthManagerEvents> imple
       }
 
       const failMessage = code === 0 ? "credentials file not written" : `codex login exited with code ${code ?? "null"}`;
-      this.emit("codex_auth_failed", {
-        reason: "error",
-        message: failMessage,
-      } satisfies CodexAuthFailedEvent);
       this.emit("failed", { reason: "error", message: failMessage });
       this.clearActiveScope();
     });
@@ -565,25 +524,18 @@ export class CodexAuthManager extends EventEmitter<CodexAuthManagerEvents> imple
 
     console.log("[codex-auth] Detected verification URL + user code");
     this.pendingEmitted = true;
-    const ev: CodexAuthPendingEvent = { verificationUri, userCode, expiresInSec };
+    const ev: AgentAuthPendingDetails = { kind: "device-code", verificationUri, userCode, expiresInSec };
     this.lastPendingEvent = ev;
     // Neither the link nor the code: the sanitizer strips an OAuth URL down to
     // its origin anyway, and both reach the user unredacted on the challenge
     // card. This says only that they arrived.
     this.emitDiagnosticLog("info", "shipit", "Device code received; waiting for you to approve it in the browser.");
     this.emitProgress("waiting_for_code", "Waiting for the device code to be approved.");
-    this.emit("codex_auth_pending", ev);
-    this.emit("pending", {
-      kind: "device-code",
-      verificationUri,
-      userCode,
-      expiresInSec,
-    });
+    this.emit("pending", ev);
   }
 
   private failOnce(reason: CodexAuthFailureReason, message?: string): void {
     if (!this.proc) return;
-    this.emit("codex_auth_failed", { reason, message } satisfies CodexAuthFailedEvent);
     this.emit("failed", { reason, message });
   }
 

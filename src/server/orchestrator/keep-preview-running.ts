@@ -3,7 +3,7 @@ import type { SessionContainerManager } from "./session-container.js";
 import type { SessionRunnerRegistry } from "./session-runner.js";
 import type { SessionManager } from "./sessions.js";
 
-export const KEEP_PREVIEW_RESTART_DELAYS_MS = [1_000, 10_000, 30_000] as const;
+const KEEP_PREVIEW_RESTART_DELAYS_MS = [1_000, 10_000, 30_000] as const;
 
 interface KeepPreviewRuntimeDeps {
   sessionManager: SessionManager;
@@ -15,7 +15,7 @@ interface KeepPreviewRuntimeDeps {
   setTimer?: typeof setTimeout;
 }
 
-export function activateReservedPreview(
+function activateReservedPreview(
   session: SessionInfo,
   deps: Pick<KeepPreviewRuntimeDeps, "runnerRegistry" | "defaultAgentId">,
 ): boolean {

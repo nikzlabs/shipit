@@ -6,8 +6,6 @@ import type { PrepareRunParamsFn } from "../agent-run-params-prep.js";
 import type { ProviderAccountManager } from "../provider-account-manager.js";
 import * as claude from "./claude/index.js";
 import * as codex from "./codex/index.js";
-import * as opencode from "./opencode/index.js";
-import * as opencode2 from "./opencode2/index.js";
 import * as grok from "./grok/index.js";
 import * as antigravity from "./antigravity/index.js";
 
@@ -23,7 +21,6 @@ export interface AgentRuntime {
   authManagers: Map<LoginIntegrationId, AgentAuthManager>;
   limitsProviders: Map<AgentId, LimitsProvider>;
   runParamsPreps: Map<AgentId, PrepareRunParamsFn>;
-  parallelSessionsSections: Map<AgentId, string>;
 }
 
 export function loginManagers(
@@ -63,21 +60,8 @@ export function buildAgentRuntime(deps: BuildAgentRuntimeDeps): AgentRuntime {
 
   const runParamsPreps = new Map<AgentId, PrepareRunParamsFn>([
     ["claude", claude.prepareClaudeRunParams],
-    ["codex", codex.prepareCodexRunParams],
-    ["opencode", opencode.prepareOpencodeRunParams],
-    ["opencode2", opencode2.prepareOpencode2RunParams],
-    ["grok", grok.prepareGrokRunParams],
     ["antigravity", antigravity.prepareAntigravityRunParams],
   ]);
 
-  const parallelSessionsSections = new Map<AgentId, string>([
-    ["claude", claude.CLAUDE_PARALLEL_SESSIONS_SECTION],
-    ["codex", codex.CODEX_PARALLEL_SESSIONS_SECTION],
-    ["opencode", opencode.OPENCODE_PARALLEL_SESSIONS_SECTION],
-    ["opencode2", opencode2.OPENCODE2_PARALLEL_SESSIONS_SECTION],
-    ["grok", grok.GROK_PARALLEL_SESSIONS_SECTION],
-    ["antigravity", antigravity.ANTIGRAVITY_PARALLEL_SESSIONS_SECTION],
-  ]);
-
-  return { authManagers, limitsProviders, runParamsPreps, parallelSessionsSections };
+  return { authManagers, limitsProviders, runParamsPreps };
 }

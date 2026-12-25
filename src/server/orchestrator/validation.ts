@@ -69,10 +69,7 @@ function neutralizeFileTag(content: string): string {
 export function formatFileContext(files: FileAttachment[]): string {
   if (files.length === 0) return "";
   const inner = files.map(f => {
-    const lineRange = f.startLine && f.endLine
-      ? ` lines="${f.startLine}-${f.endLine}"`
-      : "";
-    const header = `<file path="${f.path}"${lineRange}>`;
+    const header = `<file path="${f.path}">`;
     return `${header}\n${neutralizeFileTag(f.content)}\n</file>`;
   }).join("\n\n");
   return wrapUntrustedContent({ source: "file", content: inner });

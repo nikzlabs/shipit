@@ -43,7 +43,6 @@ Used by the orchestrator to seed and refresh the cache, then cut per-session clo
 - `cloneFromCache(sessionDir, remoteUrl?)` — **create a session's clone**: `git clone --local` from the cache (hardlinked objects), set `gc.auto=0`, then reset `origin` to the real remote URL
 - `getDefaultBranch(remote)` — detect main/master (tries local refs first to avoid network calls)
 - `deleteBranch(name)` — delete local branch
-- `isEmpty()` / `createInitialCommit()` — empty-repo handling
 - `readHead()` / `lastFetchAgeMs()` — cache freshness checks used by the proactive pre-fetcher
 
 #### Who owns the bare cache (docs/272-shared-cache-ownership)

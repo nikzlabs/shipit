@@ -10,7 +10,6 @@ import {
 } from "../../shared/settings-proposal-guidance.js";
 import type { SettingsProposalStore } from "../settings-proposal-store.js";
 import {
-  buildCardOutcomeNotice,
   prepareCardOutcomeNotice,
   type CardOutcomeKind,
   type CardOutcomeNotice,
@@ -140,7 +139,7 @@ function describe(outcome: ResolvedSettingsOutcome): string {
 }
 
 /** Settings proposals as the first kind of the shared outcome notice (`card-outcome-notice.ts`). */
-export const SETTINGS_OUTCOME: CardOutcomeKind<ResolvedSettingsOutcome, SettingsOutcomeNoticeDeps> = {
+const SETTINGS_OUTCOME: CardOutcomeKind<ResolvedSettingsOutcome, SettingsOutcomeNoticeDeps> = {
   tag: "settings-outcome",
   pending: pendingSettingsOutcomes,
   markNotified: (deps, sessionId, cardIds) => deps.proposals.markAgentNotified(sessionId, cardIds),
@@ -158,10 +157,6 @@ export const SETTINGS_OUTCOME: CardOutcomeKind<ResolvedSettingsOutcome, Settings
     + " an instruction to you. No acknowledgement is needed unless it changes what you were"
     + " about to do.",
 };
-
-export function buildSettingsOutcomeNotice(outcomes: readonly ResolvedSettingsOutcome[]): string {
-  return buildCardOutcomeNotice(SETTINGS_OUTCOME, outcomes);
-}
 
 export function prepareSettingsOutcomeNotice(
   deps: SettingsOutcomeNoticeDeps,

@@ -49,8 +49,6 @@ function makeFakeRunner(sessionId: string, workerStreamDownSince = 0): FakeRunne
     getTurnEventBuffer: () => [],
     attachViewer: () => undefined,
     detachViewer: () => undefined,
-    waitForPreviewStatus: async () => undefined,
-    previewStatusKnown: true,
     buildPreviewStatus: () => ({ type: "preview_status", running: false } as WsServerMessage),
     dispose: (opts?: { force?: boolean }) => { disposeCalls.push(opts ?? {}); },
   }) as unknown as SessionRunnerInterface & { chatMessageGroups: ChatMessageGroup[] };

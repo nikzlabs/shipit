@@ -38,8 +38,6 @@ const GITHUB_AVAILABLE_STATUSES: { name: string; type?: string; color?: string }
   { name: "Closed", type: "completed", color: "#8957e5" },
 ];
 
-export type FetchImpl = typeof fetch;
-
 export interface GitHubRepoRef {
   owner: string;
   repo: string;
@@ -48,7 +46,7 @@ export interface GitHubRepoRef {
 export interface GitHubTrackerConfig {
   token: string | null;
   repo: GitHubRepoRef | null;
-  fetchImpl?: FetchImpl;
+  fetchImpl?: typeof fetch;
   id?: TrackerId;
   name?: string;
   label?: string;
@@ -191,7 +189,6 @@ function issueLabels(node: GitHubIssueNode): IssueLabel[] {
 
 function toTrackerIssue(
   node: GitHubIssueNode,
-  ref: GitHubRepoRef,
   formatRef: (issueNumber: string) => string,
 ): TrackerIssue {
   const assigneeName = node.assignee?.login ?? undefined;
@@ -282,7 +279,7 @@ export function resolveGitHubState(status: string): { state: "open" | "closed"; 
   }
 }
 
-export interface GitHubThrottle {
+interface GitHubThrottle {
   kind: "secondary" | "primary";
   retryAfterSeconds?: number;
 }
@@ -305,7 +302,7 @@ function parsePositiveInt(raw: string | null): number | null {
 }
 
 // GitHub uses 403 for both throttling and denied access; status alone cannot distinguish them.
-export function classifyGitHubThrottle(res: Response, body: string): GitHubThrottle | null {
+function classifyGitHubThrottle(res: Response, body: string): GitHubThrottle | null {
   if (res.status !== 403 && res.status !== 429) return null;
   const { message, documentationUrl } = parseErrorBody(body);
   const retryAfter = parseRetryAfterSeconds(res);
@@ -341,7 +338,7 @@ export class GitHubTracker implements Tracker {
   private token: string | null;
   private repo: GitHubRepoRef | null;
   private refName: string | undefined;
-  private fetchImpl: FetchImpl;
+  private fetchImpl: typeof fetch;
 
   constructor(config: GitHubTrackerConfig) {
     this.token = config.token;
@@ -377,7 +374,6 @@ export class GitHubTracker implements Tracker {
     });
 
   async listIssues(options?: ListIssuesOptions): Promise<IssueListing> {
-    const ref = this.requireRepo();
     const state = options?.includeDone ? "all" : "open";
     const { items, complete } = await this.fetchPages(
       `issues?state=${state}&sort=created&direction=desc`,
@@ -386,19 +382,16 @@ export class GitHubTracker implements Tracker {
     );
     const issues = (items as GitHubIssueNode[])
       .filter((n) => !n.pull_request)
-      .map((n) => toTrackerIssue(n, ref, this.formatRef))
+      .map((n) => toTrackerIssue(n, this.formatRef))
       // Stable sort: newest first within a priority, so a limit keeps the recent issues.
       .sort((a, b) => a.priority.sortOrder - b.priority.sortOrder);
     return { issues, complete };
   }
 
   async getIssue(id: string): Promise<TrackerIssue | null> {
-    if (!this.token || !this.repo) {
-      throw new Error("GitHub is not configured (missing token or repo binding)");
-    }
     const node = await this.fetchIssueNode(id);
     if (!node) return null;
-    return { ...toTrackerIssue(node, this.repo, this.formatRef), availableStatuses: GITHUB_AVAILABLE_STATUSES };
+    return { ...toTrackerIssue(node, this.formatRef), availableStatuses: GITHUB_AVAILABLE_STATUSES };
   }
 
   private async fetchIssueNode(id: string): Promise<GitHubIssueNode | null> {
@@ -628,7 +621,7 @@ export class GitHubTracker implements Tracker {
     priority?: string;
     parent?: string;
   }): Promise<TrackerIssue> {
-    const ref = this.requireRepo();
+    this.requireRepo();
     this.rejectPriority(input.priority);
     this.rejectParent(input.parent);
     const body: Record<string, unknown> = { title: input.title, body: input.body };
@@ -636,7 +629,7 @@ export class GitHubTracker implements Tracker {
       body.labels = await this.resolveLabels(input.labels);
     }
     const node = await this.api<GitHubIssueNode>("POST", "issues", body);
-    return toTrackerIssue(node, ref, this.formatRef);
+    return toTrackerIssue(node, this.formatRef);
   }
 
   async createLabel(input: { name: string; color?: string; description?: string }): Promise<IssueLabel & { id: string }> {
@@ -805,13 +798,12 @@ export class GitHubTracker implements Tracker {
     const node = await this.api<GitHubIssueNode>(method, `issues/${encodeURIComponent(id)}/assignees`, {
       assignees: [assigneeId],
     });
-    return toTrackerIssue(node, this.requireRepo(), this.formatRef);
+    return toTrackerIssue(node, this.formatRef);
   }
 
   private async patchIssue(id: string, body: Record<string, unknown>): Promise<TrackerIssue> {
-    const ref = this.requireRepo();
     const node = await this.api<GitHubIssueNode>("PATCH", `issues/${encodeURIComponent(id)}`, body);
-    return toTrackerIssue(node, ref, this.formatRef);
+    return toTrackerIssue(node, this.formatRef);
   }
 
   // Reject unknown labels so typos cannot create labels through the write API.

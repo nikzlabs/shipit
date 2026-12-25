@@ -1256,7 +1256,7 @@ refutes outright.
 Publish runs after a successful declared install (`service-manager-setup.ts`).
 The compare-and-swap and `sourceIsDefaultBranch` order publications and
 authenticate nothing; `depsHash` lineage-advance is reuse policy; the depth-cap
-"flatten" only resets a counter (`shouldFlattenNext` has no production caller)
+"flatten" only resets a counter
 and every generation is a whole tree, so nothing depends on it — dropped from
 this lifecycle. **No runner-bound cancellation**: the build's inputs are staged
 and its registry is the orchestrator's, so a build that outlives its triggering

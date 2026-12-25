@@ -41,7 +41,7 @@ const BUMP_TRAILER = "Shipit-Release-Version";
 
 const BUMP_TYPES: ReadonlySet<string> = new Set(["major", "minor", "patch", "prerelease"]);
 
-export interface ReleasePlan {
+interface ReleasePlan {
   currentVersion: string;
   version: string;
   tag: string;
@@ -52,7 +52,7 @@ export interface ReleasePlan {
   warning?: string;
 }
 
-export interface PlanReleaseArgs {
+interface PlanReleaseArgs {
   dir: string;
   bump?: string;
   prerelease?: boolean;
@@ -193,7 +193,7 @@ async function missingDraftWarning(
   };
 }
 
-export interface PrepareReleaseArgs extends PlanReleaseArgs {
+interface PrepareReleaseArgs extends PlanReleaseArgs {
   remoteUrl?: string;
   releaseBranch: string;
   pick?: string[];
@@ -215,7 +215,7 @@ export interface PrepareReleaseArgs extends PlanReleaseArgs {
   restorePluginSkills?: () => Promise<void>;
 }
 
-export type PrepareReleaseResult =
+type PrepareReleaseResult =
   | {
       kind: "pr-opened";
       version: string;
@@ -432,7 +432,7 @@ async function prepareFinalRelease(
         `to publish authored notes.`
       : undefined;
 
-  let startPoint = `origin/${releaseBranch}`;
+  const startPoint = `origin/${releaseBranch}`;
   if (!remoteBranches.includes(releaseBranch)) {
     if (!args.bootstrap) {
       throw new ServiceError(
@@ -449,7 +449,6 @@ async function prepareFinalRelease(
     );
     args.onTreeRewrite?.();
     await git.push("origin", releaseBranch);
-    startPoint = `origin/${releaseBranch}`;
   }
 
   // Preserve manual commits added to an existing release PR.

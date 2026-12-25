@@ -26,6 +26,7 @@ describe("Integration: PR creation — validation errors", () => {
   let port: number;
   let tmpDir: string;
   let githubAuthManager: StubGitHubAuthManager;
+  let sessionManager: SessionManager;
   let lastClaude: FakeClaudeProcess | null;
   let dbManager: DatabaseManager;
 
@@ -34,7 +35,7 @@ describe("Integration: PR creation — validation errors", () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-pr-"));
     lastClaude = null;
 
-    const sessionManager = new SessionManager(dbManager);
+    sessionManager = new SessionManager(dbManager);
 
     githubAuthManager = new StubGitHubAuthManager();
 
@@ -90,16 +91,17 @@ describe("Integration: PR creation — validation errors", () => {
     return sessionId;
   }
 
+  async function setOrigin(sessionId: string, url: string): Promise<void> {
+    await new GitManager(sessionManager.get(sessionId)!.workspaceDir!).addRemote("origin", url);
+    sessionManager.setRemoteUrl(sessionId, url);
+  }
+
   async function setupSessionWithRemote(client: TestClient): Promise<string> {
     const sessionId = await createSession(client);
 
     await app.inject({ method: "POST", url: "/api/github/token", payload: { token: "ghp_test" } });
 
-    await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/git/remotes`,
-      payload: { name: "origin", url: "https://github.com/test-user/my-project.git" },
-    });
+    await setOrigin(sessionId, "https://github.com/test-user/my-project.git");
 
     return sessionId;
   }
@@ -150,11 +152,7 @@ describe("Integration: PR creation — validation errors", () => {
 
     await app.inject({ method: "POST", url: "/api/github/token", payload: { token: "ghp_test" } });
 
-    await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/git/remotes`,
-      payload: { name: "origin", url: "https://gitlab.com/user/repo.git" },
-    });
+    await setOrigin(sessionId, "https://gitlab.com/user/repo.git");
 
     const res = await app.inject({
       method: "POST",

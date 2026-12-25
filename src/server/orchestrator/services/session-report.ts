@@ -16,16 +16,16 @@ import {
 } from "./child-sessions.js";
 import { ServiceError } from "./types.js";
 
-export type SessionReportTarget = "parent";
+type SessionReportTarget = "parent";
 
 const SEVERITIES: readonly SessionReportSeverity[] = ["fyi", "warn", "blocker"];
 
 export const MAX_REPORT_BODY_CHARS = 10_000;
-export const MAX_REPORT_SUBJECT_CHARS = 200;
+const MAX_REPORT_SUBJECT_CHARS = 200;
 
 // Cap repeated reports from each sender.
 export const MAX_REPORTS_PER_WINDOW = 5;
-export const REPORT_RATE_WINDOW_MS = 10 * 60 * 1000;
+const REPORT_RATE_WINDOW_MS = 10 * 60 * 1000;
 
 const reportTimestamps = new Map<string, number[]>();
 
@@ -208,7 +208,7 @@ const SEVERITY_GUIDANCE: Record<SessionReportSeverity, string> = {
   blocker: "BLOCKER: stop and assess this before continuing.",
 };
 
-export function buildReportMessage(card: SessionReportCard & { severity: SessionReportSeverity }): string {
+function buildReportMessage(card: SessionReportCard & { severity: SessionReportSeverity }): string {
   return [
     `${card.severity.toUpperCase()} report from child ${card.fromTitle} (${card.fromSessionId})${card.subject ? ` — ${card.subject}` : ""}:`,
     card.body,

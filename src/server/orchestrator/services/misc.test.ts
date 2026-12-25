@@ -3,10 +3,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fullReset } from "./misc.js";
-import type { SessionManager } from "../sessions.js";
 import type { SessionRunnerRegistry } from "../session-runner.js";
 import type { ServiceManager } from "../service-manager.js";
-import type { UsageManager } from "../usage.js";
+import type { DatabaseManager } from "../../shared/database.js";
 
 describe("fullReset", () => {
   let dir: string;
@@ -28,10 +27,10 @@ describe("fullReset", () => {
     const serviceManagers = new Map([["reclaimed", mgr]]);
 
     await fullReset(
-      { clear: () => {} } as unknown as SessionManager,
-      { clear: () => {} } as unknown as UsageManager,
       { ids: () => [], disposeAll: () => {} } as unknown as SessionRunnerRegistry,
-      dir, undefined, undefined, new Map(), undefined, serviceManagers,
+      dir,
+      { clearAll: () => {} } as unknown as DatabaseManager,
+      new Map(), undefined, serviceManagers,
     );
 
     expect(stopOpts).toMatchObject({ removeVolumes: true });

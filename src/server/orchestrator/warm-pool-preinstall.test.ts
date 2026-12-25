@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
@@ -71,7 +71,6 @@ describe("runPreInstall (warm-pool pre-install executor)", () => {
   afterEach(async () => {
     await worker.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
-    vi.useRealTimers();
   });
 
   const writeInstall = (commands: string[]) => {

@@ -774,7 +774,6 @@ describe("SessionRunner", () => {
       get: () => ({ agentPinned: true, id: "s1", agentSessionId: "sid" }),
       setAgentId: vi.fn(),
       setAgentPinned: vi.fn(),
-      setProviderRoute: vi.fn(),
       setAgentSessionId: vi.fn(),
       setLastTurnErrored: vi.fn(),
     } as any;
@@ -931,23 +930,20 @@ describe("SessionRunner", () => {
     runner.dispose();
   });
 
-  it("dispose kills agent and terminal", () => {
+  it("dispose kills the agent", () => {
     const runner = new SessionRunner({
       sessionId: "s1",
       sessionDir: "/tmp/s1",
       defaultAgentId: "claude" as AgentId,
     });
     const fakeAgent = { kill: vi.fn() } as any;
-    const fakeTerminal = { kill: vi.fn() } as any;
     runner.setAgent(fakeAgent);
-    runner.setTerminal(fakeTerminal);
 
     const disposedSpy = vi.fn();
     runner.on("disposed", disposedSpy);
 
     runner.dispose();
     expect(fakeAgent.kill).toHaveBeenCalled();
-    expect(fakeTerminal.kill).toHaveBeenCalled();
     expect(runner.disposed).toBe(true);
     expect(disposedSpy).toHaveBeenCalled();
   });

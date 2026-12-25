@@ -67,7 +67,7 @@ describe("Integration: adopting a turn that outlived the orchestrator (docs/240)
   let earlierProcess: ChatHistoryManager;
   let usageManager: UsageManager;
   let runners: ContainerSessionRunner[];
-  let commits: { summary: string }[];
+  let commits: number;
   let pushes: string[];
   let sseEvents: { event: string; data: unknown }[];
 
@@ -75,7 +75,7 @@ describe("Integration: adopting a turn that outlived the orchestrator (docs/240)
     lastAgent = null as unknown as FakeWorkerAgent;
     allAgents = [];
     runners = [];
-    commits = [];
+    commits = 0;
     pushes = [];
     sseEvents = [];
     worker = new SessionWorker({
@@ -119,8 +119,8 @@ describe("Integration: adopting a turn that outlived the orchestrator (docs/240)
         commitHash: null, parentHash: null, conflictedFiles: [], rebaseInProgress: false, secretFindings: [], unreadable: null, hookFailure: null,
       }),
       scheduleAutoPush: (dir) => { pushes.push(dir); },
-      commitTurn: async ({ summary, sessionDir }) => {
-        commits.push({ summary });
+      commitTurn: async ({ sessionDir }) => {
+        commits++;
         pushes.push(sessionDir);
         return "commit-hash-1";
       },
@@ -494,11 +494,11 @@ describe("Integration: adopting a turn that outlived the orchestrator (docs/240)
     await runner.resumeInFlightTurn();
     await waitFor(() => runner.accumulatedText.includes("MIDTURN_TEXT"), 3000, "replay");
 
-    expect(commits).toHaveLength(0);
+    expect(commits).toBe(0);
     lastAgent.emit("event", { type: "agent_result", status: "success", sessionId: "cli-session-1" });
 
-    await waitFor(() => commits.length > 0, 3000, "post-turn commit");
-    expect(commits).toHaveLength(1);
+    await waitFor(() => commits > 0, 3000, "post-turn commit");
+    expect(commits).toBe(1);
     expect(pushes).toContain("/tmp/restart-session");
   });
 
@@ -530,7 +530,7 @@ describe("Integration: adopting a turn that outlived the orchestrator (docs/240)
     expect(runner.running).toBe(false);
     await new Promise((r) => setTimeout(r, 200));
     expect(runner.accumulatedText).toBe("");
-    expect(commits).toHaveLength(0);
+    expect(commits).toBe(0);
   });
 
   it("keeps a saved card the adopted worker still waits on and denies one it no longer holds (docs/193)", async () => {

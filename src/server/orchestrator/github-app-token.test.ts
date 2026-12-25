@@ -197,19 +197,4 @@ describe("GitHubAppTokenMinter", () => {
     const unconfigured = new GitHubAppTokenMinter({ config: null });
     expect(await unconfigured.getRepoTokenResult("o", "r", "read")).toEqual({ ok: false, reason: "not_configured" });
   });
-
-  it("invalidate() drops the cached token so the next call re-mints", async () => {
-    const { impl, calls } = fetchStub([
-      { status: 200, body: { id: 1 } },
-      { status: 201, body: { token: "ghs_a", expires_at: "2099-01-01T00:00:00Z" } },
-      { status: 200, body: { id: 1 } },
-      { status: 201, body: { token: "ghs_b", expires_at: "2099-01-01T00:00:00Z" } },
-    ]);
-    const minter = new GitHubAppTokenMinter({ config: config(), fetchImpl: impl, now: () => 1_700_000_000_000 });
-
-    expect(await minter.getRepoToken("o", "r")).toBe("ghs_a");
-    minter.invalidate("o", "r");
-    expect(await minter.getRepoToken("o", "r")).toBe("ghs_b");
-    expect(calls.length).toBe(4);
-  });
 });

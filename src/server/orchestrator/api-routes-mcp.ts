@@ -526,7 +526,7 @@ export async function registerMcpRoutes(
   );
 }
 
-export function deriveCallbackUrl(headers: Record<string, string | string[] | undefined>): string {
+function deriveCallbackUrl(headers: Record<string, string | string[] | undefined>): string {
   // The origin guard has matched Origin to ShipIt's own address, and unlike the headers below it
   // keeps the page's https behind a TLS proxy that sends no X-Forwarded-Proto (#3439).
   const origin = parseOrigin(headerString(headers.origin) ?? "");

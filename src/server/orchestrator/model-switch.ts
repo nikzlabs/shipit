@@ -30,7 +30,7 @@ export function isEligibleOnAgent(
   );
 }
 
-export function selectionOfEntry(entry: EligibleModel): ModelSelection {
+function selectionOfEntry(entry: EligibleModel): ModelSelection {
   return {
     serviceId: entry.serviceId,
     billingMode: entry.billingMode,
@@ -134,7 +134,7 @@ export function conformSelectionToAgent(args: {
   };
 }
 
-export function describeGroup(serviceName: string, billingMode: BillingMode): string {
+function describeGroup(serviceName: string, billingMode: BillingMode): string {
   return `${serviceName} ${billingMode === "sub" ? "subscription" : "API key"}`;
 }
 

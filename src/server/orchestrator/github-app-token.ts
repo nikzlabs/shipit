@@ -135,12 +135,6 @@ export class GitHubAppTokenMinter {
     }
   }
 
-  invalidate(owner: string, repo: string): void {
-    for (const scope of ["write", "read"] as const) {
-      this.cache.delete(this.cacheKey(owner, repo, scope));
-    }
-  }
-
   private async mint(
     owner: string,
     repo: string,

@@ -299,8 +299,7 @@ five rows and destroys the other 95**. Per action: `chat` and `both` are genuine
 transcript data loss; `code` rolls the tree back from the wrong early commit;
 `fork` builds the child from the wrong base.
 
-(Implementation note: production rewind uses `saveMessages`, not `truncate()` —
-`truncate()` has no production caller, tests only.)
+(Implementation note: production rewind uses `saveMessages`.)
 
 **`commit_linked`.** The server emits `messageIndex` computed over the full
 history (`agent-listeners.ts:1176`, `post-turn.ts:175`, `turn-executor.ts:455`);

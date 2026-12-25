@@ -126,5 +126,3 @@ export function buildAgentSystemInstructions(
     ),
   )!;
 }
-
-export const AGENT_SYSTEM_INSTRUCTIONS = buildAgentSystemInstructions();

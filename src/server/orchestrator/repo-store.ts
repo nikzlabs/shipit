@@ -261,8 +261,4 @@ export class RepoStore {
     const row = this.db.prepare("SELECT 1 FROM repos WHERE url = ? LIMIT 1").get(this.key(url));
     return row !== undefined;
   }
-
-  clear(): void {
-    this.db.prepare("DELETE FROM repos").run();
-  }
 }

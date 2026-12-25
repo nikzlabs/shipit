@@ -24,7 +24,7 @@ import { getErrorMessage } from "../validation.js";
 import { busyReason } from "./agent-compaction-request.js";
 
 /** req 11 — a shorter cache would be compacted while the user may still read the reply. */
-export const IDLE_COMPACTION_MIN_LIFETIME_MINUTES = 30;
+const IDLE_COMPACTION_MIN_LIFETIME_MINUTES = 30;
 /** req 10 */
 const ASSUMED_LIFETIME_MINUTES = 30;
 /** The longest lifetime there is; boot re-derives nothing older. */

@@ -2,18 +2,12 @@ import { describe, it, expect } from "vitest";
 import fs from "node:fs";
 import {
   buildAgentSystemInstructions,
-  AGENT_SYSTEM_INSTRUCTIONS,
   type AgentSystemInstructionOptions,
 } from "./agent-instructions.js";
 import { operationsFor } from "./services/settings-operations.js";
 import { ADVERTISED_STATUS_LEN, MAX_STATUS_LEN } from "../shared/session-status-validation.js";
 
 describe("buildAgentSystemInstructions", () => {
-  it("is static — every call returns the same string as AGENT_SYSTEM_INSTRUCTIONS", () => {
-    expect(buildAgentSystemInstructions()).toBe(AGENT_SYSTEM_INSTRUCTIONS);
-    expect(buildAgentSystemInstructions()).toBe(buildAgentSystemInstructions());
-  });
-
   it("every variant is a precomputed constant — same reference each call (cache stability)", () => {
     const variants: AgentSystemInstructionOptions[] = [
       {},

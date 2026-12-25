@@ -1,21 +1,5 @@
 import type { BillingMode } from "../catalogue/types.js";
 
-export interface UsageTurn {
-  sessionId: string;
-  costUsd: number;
-  durationMs: number;
-  timestamp: string;
-  inputTokens?: number;
-  outputTokens?: number;
-  cacheRead?: number;
-  cacheCreate?: number;
-  model?: string;
-  /** Last API call's context occupancy, not the turn-wide token sum. */
-  contextTokens?: number;
-  billingMode?: BillingMode;
-  atApiRatesUsd?: number;
-}
-
 export interface TurnUsage {
   /** Uncached input only; use turnContextTokens for context occupancy. */
   inputTokens: number;

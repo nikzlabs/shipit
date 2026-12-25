@@ -243,7 +243,7 @@ export async function registerRoutes(
     getLogBuffer, clearLogBuffer, broadcastLog, removeSessionLogs,
     oomBreaker, loopDetector, backgroundHarnessRunner,
     serviceManagers, composeStopPromises, stopRetainedStack, composeWarnings, composeNotConfigured,
-    nudgeClaudeOAuthRefresh, onAgentAuthRequired, ensureAgentTokenFresh,
+    onAgentAuthRequired, ensureAgentTokenFresh,
     authManagers, runParamsPreps,
     runnerRegistry, repoPrefetcher, mergeWatchManager,
     refreshPluginReposForSession, runPluginCommandForSession, projectComposeAccess,
@@ -380,7 +380,6 @@ export async function registerRoutes(
     getLogBuffer,
     removeSessionLogs,
     logStore,
-    agentFactory,
     oomBreaker,
     loopDetector,
     backgroundHarnessRunner,
@@ -708,7 +707,6 @@ export async function registerRoutes(
 
       let attachedRunner: SessionRunnerInterface | null = null;
       let runnerMessageListener: ((msg: WsServerMessage) => void) | null = null;
-      let previewRetryListener: ((msg: WsServerMessage) => void) | null = null;
 
       const send = (msg: WsServerMessage) => {
         if (socket.readyState === 1) {
@@ -897,28 +895,17 @@ export async function registerRoutes(
             sessionId: runner.sessionId,
           });
         }
-        if (!runner.previewStatusKnown) {
-          previewRetryListener = (msg: WsServerMessage) => {
-            if (msg.type === "preview_status") {
-              runner.off("message", previewRetryListener!);
-              previewRetryListener = null;
-            }
-          };
-          runner.on("message", previewRetryListener);
-        }
       };
 
       const detachFromRunner = () => {
         if (attachedRunner) {
           if (runnerMessageListener) attachedRunner.off("message", runnerMessageListener);
-          if (previewRetryListener) attachedRunner.off("message", previewRetryListener);
           attachedRunner.detachViewer();
           prStatusPoller.notifyViewerDetached();
           releaseStatusPoller.notifyViewerDetached();
         }
         attachedRunner = null;
         runnerMessageListener = null;
-        previewRetryListener = null;
       };
 
       const scheduleAutoPush = (git: GitManager, sessionId?: string) => {
@@ -1081,9 +1068,7 @@ export async function registerRoutes(
         send, broadcastLog: sessionBroadcastLog, sseBroadcast,
         getActiveDir, getActiveGitManager,
         getActiveAppSessionId: () => activeAppSessionId,
-        setActiveAppSessionId: (id) => { activeAppSessionId = id; },
         getActiveSessionDir: () => activeSessionDir,
-        setActiveSessionDir: (dir) => { activeSessionDir = dir; },
         activateSession,
         agentFactory: (agentId: AgentId) => {
           const r = attachedRunner ?? runnerRegistry.get(sessionId) ?? null;
@@ -1104,10 +1089,10 @@ export async function registerRoutes(
         clearLogBuffer: () => { clearLogBuffer(sessionId); },
         getRunner: () => attachedRunner,
         getRunnerRegistry: () => runnerRegistry,
-        attachToRunner, detachFromRunner,
-        sessionManager, chatHistoryManager, createGitManager, createRepoGit,
+        attachToRunner,
+        sessionManager, chatHistoryManager, createGitManager,
         githubAuthManager,
-        usageManager, authManager, authManagers, runParamsPreps, agentRegistry, credentialStore, providerAccountManager,
+        usageManager, runParamsPreps, agentRegistry, credentialStore, providerAccountManager,
         ...(deps.trackerFetchImpl !== undefined ? { trackerFetchImpl: deps.trackerFetchImpl } : {}),
         repoStore, warmSessionForRepo, generateText,
         egressAllowlistStore,
@@ -1116,7 +1101,7 @@ export async function registerRoutes(
         secretStore, serviceManagers, agentMergeClaims,
         ...(scheduleRunner ? { scheduledRuns: scheduleRunner } : {}),
         ...(containerManager ? { containerManager } : {}),
-        getSharedRepoDir: getBareCacheDir, checkGitIdentity, readSystemPrompt, scheduleAutoPush,
+        getSharedRepoDir: getBareCacheDir, readSystemPrompt, scheduleAutoPush,
         prStatusPoller,
         releaseStatusPoller,
         runRequestedRestart: runRequestedRestartForTurn,
@@ -1126,10 +1111,9 @@ export async function registerRoutes(
         recordAgentRateLimits,
         markSessionAccountExhausted,
         getSubscriptionLimitsSnapshot: () => limitsRegistry?.getSnapshot() ?? {},
-        nudgeClaudeOAuthRefresh,
         onAgentAuthRequired,
         ensureAgentTokenFresh,
-        workspaceDir, sessionsRoot, defaultAgentId, credentialsDir,
+        workspaceDir, sessionsRoot, credentialsDir,
         getServiceManager: () => serviceManagers.get(sessionId) ?? null,
         logStore,
         removeSessionLogs,
@@ -1163,9 +1147,7 @@ export async function registerRoutes(
 
       {
         const runner = runnerRegistry.get(sessionId);
-        if (runner?.previewStatusKnown) {
-          send(runner.buildPreviewStatus());
-        }
+        if (runner) send(runner.buildPreviewStatus());
       }
 
       {

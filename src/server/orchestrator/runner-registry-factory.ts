@@ -153,7 +153,6 @@ export interface RunnerRegistryDeps {
   reportStoppedBackgroundJobs?: SystemTurnDeps["reportStoppedBackgroundJobs"];
   markCredentialRouteAuthFailed?: (routeId: string) => void;
   clearCredentialRouteAuthFailed?: (routeId: string) => void;
-  nudgeClaudeOAuthRefresh?: () => void;
   onAgentAuthRequired?: (agentId: AgentId) => void;
   ensureAgentTokenFresh?: (agentId: AgentId, accountId?: string) => Promise<boolean>;
   runParamsPreps?: Map<AgentId, PrepareRunParamsFn>;
@@ -218,7 +217,7 @@ export function createRunnerRegistry(
     reportStoppedBackgroundJobs,
     markCredentialRouteAuthFailed,
     clearCredentialRouteAuthFailed,
-    nudgeClaudeOAuthRefresh, onAgentAuthRequired, ensureAgentTokenFresh, runParamsPreps,
+    onAgentAuthRequired, ensureAgentTokenFresh, runParamsPreps,
     publishOverlayBases,
     activatePluginRepos,
     resolvePluginServices,
@@ -353,7 +352,6 @@ export function createRunnerRegistry(
         ...(markSessionAccountExhausted ? { markSessionAccountExhausted } : {}),
         ...(markCredentialRouteAuthFailed ? { markCredentialRouteAuthFailed } : {}),
         ...(clearCredentialRouteAuthFailed ? { clearCredentialRouteAuthFailed } : {}),
-        ...(nudgeClaudeOAuthRefresh ? { nudgeClaudeOAuthRefresh } : {}),
         ...(onAgentAuthRequired ? { onAgentAuthRequired } : {}),
         ...(credentialStore
           ? {
@@ -619,7 +617,7 @@ export function createRunnerRegistry(
           sessionManager,
         }),
         ...(generateText ? {
-          postTurnPrFlow: async (sessionId, sessionDir, commitHash, emit) => {
+          postTurnPrFlow: async (sessionId, sessionDir, _commitHash, emit) => {
             const prStatusPoller = getPrStatusPoller?.();
             if (!prStatusPoller || !credentialStore) return;
             await detectAndReArmMergedSession({
@@ -639,7 +637,6 @@ export function createRunnerRegistry(
               },
               sessionId,
               sessionDir,
-              commitHash,
               emit,
             });
           },

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import {
   addReviewThreadReply,
   resolveReviewThread,
@@ -46,9 +46,6 @@ function spyFetch(responses: Response[]): () => CapturedRequest[] {
 }
 
 describe("github-auth-review-threads", () => {
-  beforeEach(() => {
-    // each test installs its own fetch spy via spyFetch
-  });
   afterEach(() => {
     vi.restoreAllMocks();
   });

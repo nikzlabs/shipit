@@ -1,9 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
   classifySpawnFailure,
-  getSpawnTelemetrySnapshot,
   recordSpawnInvocation,
-  resetSpawnTelemetry,
 } from "./spawn-telemetry.js";
 
 describe("classifySpawnFailure", () => {
@@ -35,49 +33,11 @@ describe("recordSpawnInvocation", () => {
   let logSpy: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
-    resetSpawnTelemetry();
     logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
   });
 
   afterEach(() => {
     logSpy.mockRestore();
-    resetSpawnTelemetry();
-  });
-
-  it("increments per-outcome, per-agent, per-parent, and per-turn counters", () => {
-    recordSpawnInvocation({
-      parentSessionId: "p1",
-      spawnedByTurn: "turn-a",
-      agentId: "claude",
-      outcome: "success",
-      statusCode: 200,
-      childSessionId: "c1",
-    });
-    recordSpawnInvocation({
-      parentSessionId: "p1",
-      spawnedByTurn: "turn-a",
-      agentId: "claude",
-      outcome: "quota_per_turn",
-      statusCode: 429,
-      errorMessage: "Per-turn spawn limit",
-    });
-    recordSpawnInvocation({
-      parentSessionId: "p2",
-      agentId: "codex",
-      outcome: "success",
-      statusCode: 200,
-      childSessionId: "c2",
-    });
-
-    const snap = getSpawnTelemetrySnapshot();
-    expect(snap.total).toBe(3);
-    expect(snap.byOutcome.success).toBe(2);
-    expect(snap.byOutcome.quota_per_turn).toBe(1);
-    expect(snap.byAgent.claude).toBe(2);
-    expect(snap.byAgent.codex).toBe(1);
-    expect(snap.byParent.p1).toBe(2);
-    expect(snap.byParent.p2).toBe(1);
-    expect(snap.byTurn["turn-a"]).toBe(2);
   });
 
   it("emits a structured `[spawn-telemetry]` log line per invocation", () => {
@@ -125,20 +85,5 @@ describe("recordSpawnInvocation", () => {
     const match = /error="([^"]+)"/.exec(line);
     expect(match).not.toBeNull();
     expect(match![1].length).toBe(200);
-  });
-});
-
-describe("resetSpawnTelemetry", () => {
-  it("zeroes the counters", () => {
-    recordSpawnInvocation({
-      parentSessionId: "p1",
-      agentId: "claude",
-      outcome: "success",
-      statusCode: 200,
-    });
-    expect(getSpawnTelemetrySnapshot().total).toBe(1);
-    resetSpawnTelemetry();
-    expect(getSpawnTelemetrySnapshot().total).toBe(0);
-    expect(getSpawnTelemetrySnapshot().byOutcome.success).toBe(0);
   });
 });

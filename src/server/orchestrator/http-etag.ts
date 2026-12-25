@@ -11,10 +11,9 @@ export function etagFor(body: string): string {
   return `"${createHash("sha1").update(body).digest("base64url")}"`;
 }
 
-export function matchesIfNoneMatch(header: string | string[] | undefined, etag: string): boolean {
+export function matchesIfNoneMatch(header: string | undefined, etag: string): boolean {
   if (!header) return false;
-  const raw = Array.isArray(header) ? header.join(",") : header;
-  if (raw.trim() === "*") return true;
+  if (header.trim() === "*") return true;
   const want = opaqueTag(etag);
-  return raw.split(",").some((candidate) => opaqueTag(candidate) === want);
+  return header.split(",").some((candidate) => opaqueTag(candidate) === want);
 }

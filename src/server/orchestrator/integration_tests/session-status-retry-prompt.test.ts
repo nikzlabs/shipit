@@ -35,7 +35,6 @@ describe("Integration: a retried interactive turn reads the card as it stands (d
   let dbManager: DatabaseManager;
   let credentialStore: CredentialStore;
   let sessionManager: SessionManager;
-  let agents: FakeClaudeProcess[];
   let lastClaude: FakeClaudeProcess = null as never;
 
   const QUOTA_ERROR = "You've hit Claude's 5h usage limit. It resets at 2099-01-01T00:00:00.000Z.";
@@ -45,7 +44,6 @@ describe("Integration: a retried interactive turn reads the card as it stands (d
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "shipit-status-retry-"));
     credentialStore = createTestCredentialStore(tmpDir);
     sessionManager = new SessionManager(dbManager);
-    agents = [];
     lastClaude = null as never;
 
     app = await buildApp({
@@ -56,7 +54,6 @@ describe("Integration: a retried interactive turn reads the card as it stands (d
       authManager: new StubAuthManager() as unknown as AuthManager,
       agentFactory: () => {
         lastClaude = new FakeClaudeProcess();
-        agents.push(lastClaude);
         return lastClaude as never;
       },
       workspaceDir: tmpDir,

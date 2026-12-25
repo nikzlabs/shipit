@@ -189,7 +189,6 @@ export async function runCompactionAhead(
     userText: POST_MERGE_COMPACT_PROMPT,
     images: undefined,
     validatedFiles: [],
-    agentSessionId: undefined,
     permissionMode,
     isNewSession: false,
     compact: true,
@@ -252,15 +251,11 @@ async function runQueuedInteractiveMessage(
       allNextImages = [...(allNextImages ?? []), ...uploadResult.images];
     }
   }
-  const nextSession = capturedSessionId
-    ? ctx.sessionManager.get(capturedSessionId)
-    : undefined;
   try {
     await runAgentWithMessage(ctx, {
       userText: next.text,
       images: allNextImages,
       validatedFiles: nextValidatedFiles,
-      agentSessionId: nextSession?.agentSessionId,
       permissionMode: next.permissionMode,
       isNewSession: false,
       uploadPaths: nextUploadRefs?.map((u) => u.path),
@@ -283,7 +278,6 @@ interface RunAgentWithMessageOpts {
   userText: string;
   images?: ImageAttachment[];
   validatedFiles: FileAttachment[];
-  agentSessionId?: string;
   permissionMode?: PermissionMode;
   isNewSession: boolean;
   uploadPaths?: string[];
@@ -354,8 +348,6 @@ async function composeAndRunAgentTurn(
     ? validatedFiles.map((f) => ({
         path: f.path,
         contentPreview: f.content.slice(0, 200),
-        startLine: f.startLine,
-        endLine: f.endLine,
       }))
     : undefined;
   const persistUserMessage = (sessionId: string): number | undefined => {
@@ -620,7 +612,6 @@ async function composeAndRunAgentTurn(
     recordAgentRateLimits: ctx.recordAgentRateLimits,
     getSubscriptionLimitsSnapshot: ctx.getSubscriptionLimitsSnapshot,
     markSessionAccountExhausted: ctx.markSessionAccountExhausted,
-    nudgeClaudeOAuthRefresh: ctx.nudgeClaudeOAuthRefresh,
     onAgentAuthRequired: ctx.onAgentAuthRequired,
     deliverVoiceNote: (payload, runner, source) =>
       void routeVoiceNote(payload, {
@@ -738,7 +729,7 @@ async function composeAndRunAgentTurn(
         runner: r,
         ...(deferPushArm ? { deferPushArm } : {}),
       }),
-    postTurnPrFlow: async (sessionId, sessionDir, commitHash, emit) => {
+    postTurnPrFlow: async (sessionId, sessionDir, _commitHash, emit) => {
       await detectAndReArmMergedSession({
         deps: {
           sessionManager: ctx.sessionManager,
@@ -761,7 +752,6 @@ async function composeAndRunAgentTurn(
         },
         sessionId,
         sessionDir,
-        commitHash,
         emit,
       });
     },
@@ -847,7 +837,6 @@ async function composeAndRunAgentTurn(
       persistUserMessage,
       ...(afterUserMessagePersisted ? { afterUserMessagePersisted } : {}),
       isNewSession,
-      fallbackTitle: userText.slice(0, 80) || "New session",
       turnStartHeadHash,
       // Adopted CLI turns need their own starting HEAD in the captured directory.
       ...(capturedSessionDir

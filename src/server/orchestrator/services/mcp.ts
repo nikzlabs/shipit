@@ -102,7 +102,7 @@ function validateStringRecord(value: unknown, field: string): Record<string, str
   return value as Record<string, string>;
 }
 
-export function validateMcpSecrets(
+function validateMcpSecrets(
   serverName: string,
   raw: unknown,
 ): Record<string, string> {

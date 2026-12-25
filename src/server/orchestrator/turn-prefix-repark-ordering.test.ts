@@ -103,7 +103,6 @@ describe("a take goes back before the drain, not after it (planning#609)", () =>
       emitUserEcho: false,
       persistUserMessage: () => { /* not under test */ },
       isNewSession: false,
-      fallbackTitle: "t",
       turnStartHeadHash: null,
       drainNext: async () => { log.push("drain"); },
       emit: () => { /* not under test */ },

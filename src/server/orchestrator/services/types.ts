@@ -52,15 +52,7 @@ export interface GlobalSettings extends StoredGlobalSettings {
   roles: RoleView[];
 }
 
-export type { ReviewerPinPatch, ReviewerResolved, ReviewerSlotView } from "../../shared/types/agent-types.js";
-
-export type {
-  AgentRole,
-  RoleParams,
-  RoleResolved,
-  RoleUnavailableReason,
-  RoleView,
-} from "../../shared/types/agent-types.js";
+export type { ReviewerPinPatch, ReviewerSlotView } from "../../shared/types/agent-types.js";
 
 export type NonTurnModelSelection = ModelSelection;
 

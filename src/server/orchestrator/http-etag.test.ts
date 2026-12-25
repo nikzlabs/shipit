@@ -28,10 +28,6 @@ describe("matchesIfNoneMatch", () => {
     expect(matchesIfNoneMatch(`${tag}, "other"`, tag)).toBe(true);
   });
 
-  it("matches a header delivered as an array", () => {
-    expect(matchesIfNoneMatch([`"other"`, `W/${tag}`], tag)).toBe(true);
-  });
-
   it("matches the wildcard", () => {
     expect(matchesIfNoneMatch("*", tag)).toBe(true);
   });

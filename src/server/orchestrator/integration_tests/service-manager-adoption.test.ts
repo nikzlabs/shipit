@@ -108,6 +108,7 @@ describe("adoptExistingServiceManager (docs/127)", () => {
       composeStopPromises: new Map(),
       containerManager: cm,
       installPromise: null,
+      onInstallDecision: () => {},
     });
 
     expect(runner.serviceManager).toBe(mgr);
@@ -125,6 +126,7 @@ describe("adoptExistingServiceManager (docs/127)", () => {
       composeStopPromises: new Map(),
       containerManager: cm,
       installPromise: null,
+      onInstallDecision: () => {},
     });
 
     // One listener reports errors; the other sends the rebuilt service list.
@@ -143,6 +145,7 @@ describe("adoptExistingServiceManager (docs/127)", () => {
       composeStopPromises: new Map(),
       containerManager: cm,
       installPromise: null,
+      onInstallDecision: () => {},
     });
 
     await Promise.resolve();
@@ -174,6 +177,7 @@ describe("adoptExistingServiceManager (docs/127)", () => {
         composeStopPromises: new Map(),
         containerManager: buildContainerManager(err),
         installPromise: null,
+        onInstallDecision: () => {},
       });
 
       runner.setWorkerUrl("http://10.0.0.42:4000");
@@ -215,6 +219,7 @@ describe("adoptExistingServiceManager (docs/127)", () => {
       composeStopPromises: new Map(),
       containerManager: cm,
       installPromise: null,
+      onInstallDecision: () => {},
       containServicesFn: async () => undefined,
       resetSessionNetwork: async () => undefined,
     });
@@ -271,6 +276,7 @@ describe("adoptExistingServiceManager (docs/127)", () => {
         containerManager: buildContainerManager(),
         broadcastLog: (_sid, _source, text) => logged.push(text),
         installPromise: null,
+        onInstallDecision: () => {},
         resetSessionNetwork: async () => { calls.push("reset network"); },
       });
       runner.setWorkerUrl("http://10.0.0.42:4000");
@@ -350,6 +356,7 @@ describe("adoptExistingServiceManager (docs/127)", () => {
       composeStopPromises: new Map(),
       containerManager: cm,
       installPromise: null,
+      onInstallDecision: () => {},
     });
 
     runner.preserveComposeOnDispose = true;
@@ -376,6 +383,7 @@ describe("adoptExistingServiceManager (docs/127)", () => {
       composeStopPromises: new Map(),
       containerManager: cm,
       installPromise: null,
+      onInstallDecision: () => {},
     });
 
     runner.dispose({ force: true });
@@ -399,6 +407,7 @@ describe("adoptExistingServiceManager (docs/127)", () => {
       composeStopPromises: new Map(),
       containerManager: cm,
       installPromise: null,
+      onInstallDecision: () => {},
       secretsLoader: freshLoader,
     });
 
@@ -418,6 +427,7 @@ describe("adoptExistingServiceManager (docs/127)", () => {
       composeStopPromises: new Map(),
       containerManager: cm,
       installPromise: null,
+      onInstallDecision: () => {},
     });
 
     expect(mgr._setSecretsLoaderCalls).toHaveLength(0);
@@ -482,6 +492,18 @@ describe("adoptExistingServiceManager (docs/127)", () => {
       h.runner.dispose({ force: true });
     });
 
+    it("propagates the failure of an install the worker started", async () => {
+      const mgr = makeStubServiceManager();
+      const h = adoptWithRelay(mgr);
+
+      h.decide("started");
+      h.finish({ ok: false });
+      await h.settle();
+      expect(mgr._setInstallRunningCalls).toEqual([true, false]);
+      expect(mgr._setInstallRunningOpts[1]).toEqual({ failed: true });
+      h.runner.dispose({ force: true });
+    });
+
     it("fails closed when the install fails without the worker ever deciding", async () => {
       const mgr = makeStubServiceManager();
       const h = adoptWithRelay(mgr);
@@ -519,32 +541,6 @@ describe("adoptExistingServiceManager (docs/127)", () => {
     });
   });
 
-  it("re-arms install-running gate around the new container's install", async () => {
-    const runner = makeRunner("s1");
-    const mgr = makeStubServiceManager();
-    const cm = buildContainerManager();
-
-    let resolveInstall!: (result: { ok: boolean }) => void;
-    const installPromise = new Promise<{ ok: boolean }>((r) => { resolveInstall = r; });
-
-    adoptExistingServiceManager(runner, mgr as unknown as ServiceManager, {
-      serviceManagers: new Map(),
-      composeStopPromises: new Map(),
-      containerManager: cm,
-      installPromise,
-    });
-
-    expect(mgr._setInstallRunningCalls).toEqual([true]);
-
-    resolveInstall({ ok: true });
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(mgr._setInstallRunningCalls).toEqual([true, false]);
-    expect(mgr._setInstallRunningOpts[1]).toEqual({ failed: false });
-
-    runner.dispose({ force: true });
-  });
-
   describe("dep-dir overlay re-point (#2426)", () => {
     const SESSION = { remoteUrl: "https://github.com/acme/repo.git", kind: "repo" };
     const PAIRS = [{ depDir: "node_modules", volumeName: "shipit-s1_overlay-aaaa" }];
@@ -576,6 +572,7 @@ describe("adoptExistingServiceManager (docs/127)", () => {
         composeStopPromises: new Map(),
         containerManager: buildOverlayContainerManager(),
         installPromise: null,
+        onInstallDecision: () => {},
         session: SESSION as never,
         workspaceDir: "/ws/s1",
       });
@@ -627,6 +624,7 @@ describe("adoptExistingServiceManager (docs/127)", () => {
           containerManager: cm,
           broadcastLog: (_sid, _source, text) => logged.push(text),
           installPromise: null,
+          onInstallDecision: () => {},
           session: SESSION as never,
           workspaceDir: "/ws/s1",
         });
@@ -690,6 +688,7 @@ describe("adoptExistingServiceManager (docs/127)", () => {
         composeStopPromises: new Map(),
         containerManager: buildOverlayContainerManager(),
         installPromise: null,
+        onInstallDecision: () => {},
         session: SESSION as never,
         workspaceDir: "/ws/s1",
         composeConfig: { file: "docker-compose.yml", dockerSocket: false },
@@ -733,6 +732,7 @@ describe("adoptExistingServiceManager (docs/127)", () => {
           composeStopPromises: new Map(),
           containerManager: buildOverlayContainerManager(),
           installPromise: null,
+          onInstallDecision: () => {},
           session: SESSION as never,
           workspaceDir: "/ws/s1",
           resetSessionNetwork: async () => { calls.push("reset network"); },
@@ -769,31 +769,5 @@ describe("adoptExistingServiceManager (docs/127)", () => {
         expect(calls).toEqual(["reset network", "reconcile"]);
       });
     });
-  });
-
-  it("propagates install failure to the gate (failed: true)", async () => {
-    const runner = makeRunner("s1");
-    const mgr = makeStubServiceManager();
-    const cm = buildContainerManager();
-
-    let resolveInstall!: (result: { ok: boolean }) => void;
-    const installPromise = new Promise<{ ok: boolean }>((r) => { resolveInstall = r; });
-
-    adoptExistingServiceManager(runner, mgr as unknown as ServiceManager, {
-      serviceManagers: new Map(),
-      composeStopPromises: new Map(),
-      containerManager: cm,
-      installPromise,
-    });
-
-    expect(mgr._setInstallRunningCalls).toEqual([true]);
-
-    resolveInstall({ ok: false });
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(mgr._setInstallRunningCalls).toEqual([true, false]);
-    expect(mgr._setInstallRunningOpts[1]).toEqual({ failed: true });
-
-    runner.dispose({ force: true });
   });
 });

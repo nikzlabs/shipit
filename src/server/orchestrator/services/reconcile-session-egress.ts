@@ -17,7 +17,7 @@ export type ReconcileEgressOutcome =
   | { action: "aborted"; message: string; offerRescue: boolean };
 
 // Use the creation-time resolver: sandbox policy can override the store's network setting.
-export function resolveSessionContainment(
+function resolveSessionContainment(
   deps: Pick<ReconcileEgressDeps, "containerManager" | "egressAllowlistStore">,
   sessionId: string,
 ): boolean | null {

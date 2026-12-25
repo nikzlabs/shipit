@@ -3,11 +3,9 @@ import {
   EGRESS_DEFAULT_ALLOWLIST,
   normalizeHost,
   hostMatchesEntry,
-  makeAllowlist,
   parseAllowlistEnv,
   hostFromUrl,
   mcpHostsFromCredentialStore,
-  buildEgressAllowlist,
   composeEgressExtraHosts,
   composeEgressIdentityRules,
   buildEffectiveAllowlist,
@@ -55,17 +53,8 @@ describe("hostMatchesEntry", () => {
   });
 });
 
-describe("makeAllowlist", () => {
-  it("de-duplicates normalized entries", () => {
-    const al = makeAllowlist(["github.com", "GitHub.com", "github.com."]);
-    expect(al.entries).toEqual(["github.com"]);
-  });
-
-  it("isAllowed returns false for the empty host", () => {
-    const al = makeAllowlist(["github.com"]);
-    expect(al.isAllowed("")).toBe(false);
-  });
-});
+const allows = (list: readonly string[], host: string): boolean =>
+  list.some((entry) => hostMatchesEntry(host, entry));
 
 /**
  * Entries are EXACT unless they start with a dot, so the bare host does not
@@ -77,8 +66,7 @@ describe("makeAllowlist", () => {
  */
 describe("the hosts an agent CLI must reach to run at all", () => {
   it("allows the backend Antigravity's account mode was observed calling", () => {
-    const allow = makeAllowlist(EGRESS_DEFAULT_ALLOWLIST);
-    expect(allow.isAllowed("daily-cloudcode-pa.googleapis.com")).toBe(true);
+    expect(allows(EGRESS_DEFAULT_ALLOWLIST, "daily-cloudcode-pa.googleapis.com")).toBe(true);
   });
 
   /**
@@ -90,7 +78,7 @@ describe("the hosts an agent CLI must reach to run at all", () => {
    */
   it("allows the eligibility check Antigravity's sign-in makes after the exchange", () => {
     for (const list of [EGRESS_DEFAULT_ALLOWLIST, EGRESS_LIFELINE_ALLOWLIST]) {
-      expect(makeAllowlist(list).isAllowed("www.googleapis.com")).toBe(true);
+      expect(allows(list, "www.googleapis.com")).toBe(true);
     }
   });
 
@@ -105,7 +93,7 @@ describe("the hosts an agent CLI must reach to run at all", () => {
     "allows the profile picture the eligibility check fetches (%s)",
     (host) => {
       for (const list of [EGRESS_DEFAULT_ALLOWLIST, EGRESS_LIFELINE_ALLOWLIST]) {
-        expect(makeAllowlist(list).isAllowed(host)).toBe(true);
+        expect(allows(list, host)).toBe(true);
       }
     },
   );
@@ -163,69 +151,41 @@ describe("mcpHostsFromCredentialStore", () => {
   });
 });
 
-describe("buildEgressAllowlist", () => {
+describe("EGRESS_DEFAULT_ALLOWLIST", () => {
   it("allows the core agent / git / registry hosts by default", () => {
-    const al = buildEgressAllowlist();
-    expect(al.isAllowed("api.anthropic.com")).toBe(true);
-    expect(al.isAllowed("platform.claude.com")).toBe(true);
-    expect(al.isAllowed("other.claude.com")).toBe(false);
-    expect(al.isAllowed("github.com")).toBe(true);
-    expect(al.isAllowed("api.github.com")).toBe(true);
-    expect(al.isAllowed("codeload.github.com")).toBe(true);
-    expect(al.isAllowed("registry.npmjs.org")).toBe(true);
-    expect(al.isAllowed("api.openai.com")).toBe(true);
-    expect(al.isAllowed("nodejs.org")).toBe(true);
+    expect(allows(EGRESS_DEFAULT_ALLOWLIST, "api.anthropic.com")).toBe(true);
+    expect(allows(EGRESS_DEFAULT_ALLOWLIST, "platform.claude.com")).toBe(true);
+    expect(allows(EGRESS_DEFAULT_ALLOWLIST, "other.claude.com")).toBe(false);
+    expect(allows(EGRESS_DEFAULT_ALLOWLIST, "github.com")).toBe(true);
+    expect(allows(EGRESS_DEFAULT_ALLOWLIST, "api.github.com")).toBe(true);
+    expect(allows(EGRESS_DEFAULT_ALLOWLIST, "codeload.github.com")).toBe(true);
+    expect(allows(EGRESS_DEFAULT_ALLOWLIST, "registry.npmjs.org")).toBe(true);
+    expect(allows(EGRESS_DEFAULT_ALLOWLIST, "api.openai.com")).toBe(true);
+    expect(allows(EGRESS_DEFAULT_ALLOWLIST, "nodejs.org")).toBe(true);
   });
 
   it("allows JVM/Android build artifact registries by default", () => {
-    const al = buildEgressAllowlist();
-    expect(al.isAllowed("services.gradle.org")).toBe(true);
-    expect(al.isAllowed("plugins.gradle.org")).toBe(true);
-    expect(al.isAllowed("dl.google.com")).toBe(true);
-    expect(al.isAllowed("maven.google.com")).toBe(true);
-    expect(al.isAllowed("repo.maven.apache.org")).toBe(true);
-    expect(al.isAllowed("repo1.maven.org")).toBe(true);
-    expect(al.isAllowed("oss.sonatype.org")).toBe(true);
+    expect(allows(EGRESS_DEFAULT_ALLOWLIST, "services.gradle.org")).toBe(true);
+    expect(allows(EGRESS_DEFAULT_ALLOWLIST, "plugins.gradle.org")).toBe(true);
+    expect(allows(EGRESS_DEFAULT_ALLOWLIST, "dl.google.com")).toBe(true);
+    expect(allows(EGRESS_DEFAULT_ALLOWLIST, "maven.google.com")).toBe(true);
+    expect(allows(EGRESS_DEFAULT_ALLOWLIST, "repo.maven.apache.org")).toBe(true);
+    expect(allows(EGRESS_DEFAULT_ALLOWLIST, "repo1.maven.org")).toBe(true);
+    expect(allows(EGRESS_DEFAULT_ALLOWLIST, "oss.sonatype.org")).toBe(true);
   });
 
   it("does NOT open the rest of google.com via the Google Maven entry", () => {
-    const al = buildEgressAllowlist();
-    expect(al.isAllowed("mail.google.com")).toBe(false);
-    expect(al.isAllowed("drive.google.com")).toBe(false);
-    expect(al.isAllowed("docs.google.com")).toBe(false);
-    expect(al.isAllowed("google.com")).toBe(false);
+    expect(allows(EGRESS_DEFAULT_ALLOWLIST, "mail.google.com")).toBe(false);
+    expect(allows(EGRESS_DEFAULT_ALLOWLIST, "drive.google.com")).toBe(false);
+    expect(allows(EGRESS_DEFAULT_ALLOWLIST, "docs.google.com")).toBe(false);
+    expect(allows(EGRESS_DEFAULT_ALLOWLIST, "google.com")).toBe(false);
   });
 
   it("DENIES an arbitrary attacker host (the core acceptance criterion)", () => {
-    const al = buildEgressAllowlist();
-    expect(al.isAllowed("attacker.com")).toBe(false);
-    expect(al.isAllowed("evil.example.com")).toBe(false);
-    expect(al.isAllowed("api.anthropic.com.attacker.com")).toBe(false);
-    expect(al.isAllowed("dl.google.com.attacker.com")).toBe(false);
-  });
-
-  it("honors operator-supplied extra hosts", () => {
-    const al = buildEgressAllowlist({ extraHosts: ["internal-registry.corp"] });
-    expect(al.isAllowed("internal-registry.corp")).toBe(true);
-    expect(al.isAllowed("attacker.com")).toBe(false);
-  });
-
-  it("allows configured MCP hosts dynamically from the credential store", () => {
-    const store = stubStore({
-      servers: { acme: { name: "acme", type: "http", url: "https://mcp.acme.dev/sse", enabled: true } },
-    });
-    const al = buildEgressAllowlist({ credentialStore: store });
-    expect(al.isAllowed("mcp.acme.dev")).toBe(true);
-    expect(al.isAllowed("attacker.com")).toBe(false);
-  });
-
-  it("re-reads MCP hosts on each call (a server connected mid-session takes effect)", () => {
-    const servers: Record<string, McpServerConfig> = {};
-    const store = stubStore({ servers });
-    const al = buildEgressAllowlist({ credentialStore: store });
-    expect(al.isAllowed("mcp.late.dev")).toBe(false);
-    servers.late = { name: "late", type: "http", url: "https://mcp.late.dev/sse", enabled: true };
-    expect(al.isAllowed("mcp.late.dev")).toBe(true);
+    expect(allows(EGRESS_DEFAULT_ALLOWLIST, "attacker.com")).toBe(false);
+    expect(allows(EGRESS_DEFAULT_ALLOWLIST, "evil.example.com")).toBe(false);
+    expect(allows(EGRESS_DEFAULT_ALLOWLIST, "api.anthropic.com.attacker.com")).toBe(false);
+    expect(allows(EGRESS_DEFAULT_ALLOWLIST, "dl.google.com.attacker.com")).toBe(false);
   });
 
   it("base default list is non-empty and all suffix/exact entries normalize", () => {
@@ -243,10 +203,9 @@ describe("buildEgressAllowlist", () => {
         ),
       ),
     );
-    const lifeline = makeAllowlist(EGRESS_LIFELINE_ALLOWLIST);
 
     for (const host of endpointHosts) {
-      expect(lifeline.isAllowed(host), `${host} is missing from the LLM lifeline`).toBe(true);
+      expect(allows(EGRESS_LIFELINE_ALLOWLIST, host), `${host} is missing from the LLM lifeline`).toBe(true);
       expect(EGRESS_TIER_A_RESOLVE_HOSTS, `${host} is missing from Tier-A DNS resolution`).toContain(host);
     }
   });

@@ -411,14 +411,14 @@ export async function finishServerSignInFromAddress(opts: {
   });
 }
 
-export interface RegisteredClient {
+interface RegisteredClient {
   clientId: string;
   clientSecret?: string;
   tokenAuthMethod?: McpOAuthTokenAuthMethod;
 }
 
 /** A server refused ShipIt's plain-HTTP callback on a non-loopback host. */
-export class RedirectRefusedError extends ServiceError {}
+class RedirectRefusedError extends ServiceError {}
 
 function clientOf(stored: { clientId?: string; clientSecret?: string; tokenAuthMethod?: McpOAuthTokenAuthMethod }): RegisteredClient {
   return {
@@ -428,7 +428,7 @@ function clientOf(stored: { clientId?: string; clientSecret?: string; tokenAuthM
   };
 }
 
-export function loopbackCallbackFor(redirectUri: string): string {
+function loopbackCallbackFor(redirectUri: string): string {
   const url = new URL(redirectUri);
   url.hostname = "127.0.0.1";
   return url.toString();
@@ -460,7 +460,7 @@ function plainHttpRedirectRefusal(label: string, redirectUri: string, providerTe
 }
 
 /** Use the same redirect URI for registration, authorization, and token exchange. */
-export async function registerOAuthClient(opts: {
+async function registerOAuthClient(opts: {
   registrationEndpoint: string;
   redirectUri: string;
   label: string;
@@ -610,7 +610,7 @@ function forgetClient(credentialStore: CredentialStore, source: string, clientId
   }
 }
 
-export class TokenEndpointError extends Error {
+class TokenEndpointError extends Error {
   constructor(message: string, readonly code: string | undefined) {
     super(message);
   }

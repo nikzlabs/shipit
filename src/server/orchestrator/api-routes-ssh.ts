@@ -70,14 +70,11 @@ export interface SessionSshHostsBody {
   granted?: unknown;
 }
 
-export interface SshGrantDeps {
+interface SshGrantDeps {
   credentialStore: ApiDeps["credentialStore"];
   sessionManager: ApiDeps["sessionManager"];
-  runnerRegistry: ApiDeps["runnerRegistry"];
-  chatHistoryManager: ApiDeps["chatHistoryManager"];
   containerManager?: ApiDeps["containerManager"];
   credentialsDir?: string;
-  sseBroadcast: ApiDeps["sseBroadcast"];
 }
 
 /**
@@ -85,7 +82,7 @@ export interface SshGrantDeps {
  * AND whenever a destination changes under a session that holds it, so a
  * recorded host key or a new address reaches `known_hosts` without a restart.
  */
-export function reprovisionSessionSsh(deps: SshGrantDeps, sessionId: string): void {
+function reprovisionSessionSsh(deps: SshGrantDeps, sessionId: string): void {
   if (!deps.credentialsDir) return;
   provisionSessionSshFromGrant(
     {
@@ -98,14 +95,14 @@ export function reprovisionSessionSsh(deps: SshGrantDeps, sessionId: string): vo
 }
 
 /** Every session currently granted a destination, for a registry-side change. */
-export function sessionsGranted(deps: SshGrantDeps, hostId: string): string[] {
+function sessionsGranted(deps: SshGrantDeps, hostId: string): string[] {
   return deps.sessionManager
     .listAll()
     .filter((s) => s.sshHosts?.includes(hostId))
     .map((s) => s.id);
 }
 
-export function reprovisionForHost(deps: SshGrantDeps, hostId: string): void {
+function reprovisionForHost(deps: SshGrantDeps, hostId: string): void {
   for (const sessionId of sessionsGranted(deps, hostId)) {
     reprovisionSessionSsh(deps, sessionId);
   }
@@ -136,11 +133,8 @@ export async function registerSshRoutes(app: FastifyInstance, deps: ApiDeps): Pr
   const grantDeps: SshGrantDeps = {
     credentialStore,
     sessionManager,
-    runnerRegistry: deps.runnerRegistry,
-    chatHistoryManager: deps.chatHistoryManager,
     ...(deps.containerManager ? { containerManager: deps.containerManager } : {}),
     ...(deps.credentialsDir ? { credentialsDir: deps.credentialsDir } : {}),
-    sseBroadcast: deps.sseBroadcast,
   };
   const serviceDeps = {
     credentialStore,

@@ -351,7 +351,6 @@ describe("scheduleStartupTasks — a warm session needs its standby, not just it
         chatHistoryManager: { delete: noop } as unknown as Parameters<typeof scheduleStartupTasks>[0]["chatHistoryManager"],
         usageManager: { delete: noop } as unknown as Parameters<typeof scheduleStartupTasks>[0]["usageManager"],
         containerManager,
-        getBareCacheDir: (u: string) => path.join(tmpDir, "cache", u),
         warmSessionForRepo: async (url: string) => { calls.push(url); },
       },
       [],

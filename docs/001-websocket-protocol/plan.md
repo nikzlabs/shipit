@@ -27,8 +27,6 @@ All HTTP endpoints are prefixed with `/api`. Session-scoped routes use `:id` to 
 | GET | `/api/sessions/:id/docs/*path` | Markdown doc content |
 | GET | `/api/sessions/:id/git/log` | Git commit history |
 | GET | `/api/sessions/:id/git/diff?from=&to=` | Turn diff between two commits |
-| GET | `/api/sessions/:id/git/remotes` | Git remotes |
-| GET | `/api/sessions/:id/git/branches` | Git branches (current + remote) |
 | GET | `/api/sessions/:id/status` | Session runtime status (running, queue length) |
 | GET | `/api/sessions/:id/usage` | Aggregated usage/cost stats |
 | GET | `/api/sessions/:id/pr/status` | Pull request status and checks |
@@ -36,7 +34,6 @@ All HTTP endpoints are prefixed with `/api`. Session-scoped routes use `:id` to 
 | GET | `/api/sessions/:id/worktrees` | Sibling worktree sessions |
 | GET | `/api/sessions/:id/deploy/setup` | Deploy targets + project settings (combined) |
 | GET | `/api/sessions/:id/deploy/history` | Deployment history |
-| GET | `/api/sessions/:id/workspace-state` | Git log + file tree (combined) |
 
 ### Session mutations
 
@@ -44,7 +41,6 @@ All HTTP endpoints are prefixed with `/api`. Session-scoped routes use `:id` to 
 |--------|------|---------|
 | PATCH | `/api/sessions/:id` | Rename session (`{ title }`) |
 | DELETE | `/api/sessions/:id` | Archive session |
-| POST | `/api/sessions/:id/fork` | Fork session into new worktree branch (`{ branchName, startPoint? }`) |
 | POST | `/api/sessions/:id/template` | Apply project template (`{ templateId }`) |
 | POST | `/api/sessions/:id/threads/checkpoint` | Create checkpoint on active thread (`{ label? }`) |
 | POST | `/api/sessions/:id/preview-errors` | Report preview iframe error |
@@ -55,10 +51,8 @@ All HTTP endpoints are prefixed with `/api`. Session-scoped routes use `:id` to 
 |--------|------|---------|
 | POST | `/api/sessions/:id/git/rollback` | Rollback to commit (`{ commitHash }`) |
 | POST | `/api/sessions/:id/git/reject` | Reject (revert) changes |
-| POST | `/api/sessions/:id/git/remotes` | Set git remote (`{ name, url }`) |
 | POST | `/api/sessions/:id/git/push` | Git push (`{ remote?, branch? }`) |
 | POST | `/api/sessions/:id/git/pull` | Git pull (`{ remote?, branch? }`) |
-| POST | `/api/sessions/:id/git/merge` | Merge worktree branch (`{ sourceSessionId }`) |
 
 ### PR operations
 
@@ -66,7 +60,6 @@ All HTTP endpoints are prefixed with `/api`. Session-scoped routes use `:id` to 
 |--------|------|---------|
 | POST | `/api/sessions/:id/pr` | Create pull request (`{ title, body, base, draft? }`) |
 | POST | `/api/sessions/:id/pr/merge` | Merge pull request (`{ method? }`) |
-| POST | `/api/sessions/:id/pr/description` | Generate PR description via LLM |
 
 ### Deploy operations
 
@@ -117,7 +110,6 @@ The WebSocket at `/ws` handles operations that require streaming, per-connection
 | `initiate_deploy` | `targetId`, `environment?` | Start a deployment |
 | `cancel_deploy` | — | Cancel in-progress deployment |
 | `cancel_queued_message` | `position` | Cancel a queued message (index or `"all"`) |
-| `init_preview_config` | — | Ask Claude to generate `shipit.yaml` |
 | `diff_comment` | `comments[]` | Submit inline comments on code diff |
 | `clear_logs` | — | Clear terminal log buffer |
 | `terminal_start` | `cols`, `rows` | Start a terminal session |

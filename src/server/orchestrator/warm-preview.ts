@@ -13,8 +13,6 @@ import { resolveShipitConfig } from "../shared/shipit-config.js";
 import { getErrorMessage } from "./validation.js";
 import { isRecentlyUsedRepo, WARM_PREVIEW_RECENCY_DAYS } from "./warm-recency.js";
 
-export { isRecentlyUsedRepo, WARM_PREVIEW_RECENCY_DAYS };
-
 export type WarmPreviewState = "running" | "starting" | "error" | "none" | "no-auto";
 
 /** What a claim finds waiting for the user, for the claim's timing line (req 11). */

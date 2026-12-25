@@ -5,7 +5,6 @@ import os from "node:os";
 import fsPromises from "node:fs/promises";
 import {
   sanitizeFilename,
-  deduplicateFilename,
   getUploadsDirSize,
   saveUploadedFile,
   listUploads,
@@ -56,26 +55,6 @@ describe("upload service functions", () => {
 
     it("returns 'upload' for dots-only names", () => {
       expect(sanitizeFilename("...")).toBe("upload");
-    });
-  });
-
-  describe("deduplicateFilename", () => {
-    it("returns original name if no collision", async () => {
-      const name = await deduplicateFilename(tmpDir, "unique.txt");
-      expect(name).toBe("unique.txt");
-    });
-
-    it("appends suffix on collision", async () => {
-      fs.writeFileSync(path.join(tmpDir, "data.csv"), "existing");
-      const name = await deduplicateFilename(tmpDir, "data.csv");
-      expect(name).toBe("data-1.csv");
-    });
-
-    it("increments suffix for multiple collisions", async () => {
-      fs.writeFileSync(path.join(tmpDir, "data.csv"), "existing");
-      fs.writeFileSync(path.join(tmpDir, "data-1.csv"), "existing");
-      const name = await deduplicateFilename(tmpDir, "data.csv");
-      expect(name).toBe("data-2.csv");
     });
   });
 

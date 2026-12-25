@@ -10,7 +10,7 @@ export async function registerHostRoutes(
   app.get("/api/host/overview", async (_request, reply) => {
     try {
       return await getHostOverview({
-        docker: deps.containerManager?.getDockerClient() ?? null,
+        docker: deps.containerManager?.dockerClient ?? null,
         sessionManager: deps.sessionManager,
         runnerRegistry: deps.runnerRegistry,
       });

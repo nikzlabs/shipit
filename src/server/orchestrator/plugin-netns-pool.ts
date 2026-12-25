@@ -14,7 +14,7 @@ import {
 // (docs/262-plugins plan.md, "What a call costs to start"). The lifetime runs
 // from the build, not from the last use: it also bounds how old the addresses
 // a namespace resolved for an allowed name can be.
-export const PLUGIN_NETNS_LIFETIME_MS = 10 * 60_000;
+const PLUGIN_NETNS_LIFETIME_MS = 10 * 60_000;
 export const MAX_IDLE_PLUGIN_NETNS_PER_SESSION = 4;
 const LIVENESS_TIMEOUT_MS = 5_000;
 

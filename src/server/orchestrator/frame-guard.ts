@@ -3,8 +3,6 @@ import { frameGuardHeaders, type FramePolicy } from "../shared/frame-policy.js";
 import { hasPreviewProxy } from "./api-origin-guard.js";
 import { parsePreviewSubdomain } from "./preview-proxy.js";
 
-export { framePolicyFor, frameGuardHeaders, type FramePolicy } from "../shared/frame-policy.js";
-
 // Register after the origin guard; its JSON refusals need no framing header.
 export function registerFrameGuard(app: FastifyInstance, policy: FramePolicy): void {
   const headers = Object.entries(frameGuardHeaders(policy));

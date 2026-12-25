@@ -94,43 +94,12 @@ import type { SessionGpu } from "./session-gpu.js";
 import type { SessionCapabilities, SessionInfo } from "../shared/types.js";
 
 export {
-  buildMounts,
-  buildEnv,
-  DEP_CACHE_CONTAINER_PATH,
-  waitForWorkerHealth,
-  createContainer,
-  cleanupSessionDockerResources,
-  destroyContainer,
-  buildContainerConfig,
-  type LifecycleDeps,
-} from "./container-lifecycle.js";
-
-export {
-  rediscoverContainers,
-  adoptRunningContainer,
-  isTrackedContainerRunning,
-  cleanupOrphanContainers,
-  reapStandbyContainers,
-  getSessionByContainerIp,
-  type DiscoveryDeps,
-} from "./container-discovery.js";
-
-export {
-  startHealthMonitor,
-  stopHealthMonitor,
-  type HealthDeps,
-  type HealthMonitorState,
-} from "./container-health.js";
-
-export {
   resolveAgentDockerLimits,
   readAgentConfig,
   deriveSessionMemorySizing,
   deriveSessionCpuSizing,
   SESSION_CPU_SHARES,
-  type AgentDockerLimits,
   type SessionMemorySizing,
-  type SessionCpuSizing,
 } from "./container-config-builder.js";
 
 export interface ContainerConfig {
@@ -714,7 +683,7 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
     await this.resetSessionNetwork(sessionId);
   }
 
-  async prepareComposeServiceStart(sessionId: string, _serviceNames: string[]): Promise<void> {
+  async prepareComposeServiceStart(sessionId: string): Promise<void> {
     if (!this.isNetworkIsolated(sessionId)) return;
     // Learn subnets before services can send requests to the API guard.
     await this.recordSessionNetworkRanges(sessionId);
@@ -1128,8 +1097,6 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
       });
     }
   }
-
-  getDockerClient(): Docker { return this.docker; }
 
   async connectToNetwork(sessionId: string, networkName: string): Promise<void> {
     const sc = this.containers.get(sessionId);

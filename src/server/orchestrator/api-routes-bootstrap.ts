@@ -647,11 +647,8 @@ export async function registerBootstrapRoutes(
     async (_request, reply) => {
       try {
         await fullReset(
-          deps.sessionManager,
-          deps.usageManager,
           deps.runnerRegistry,
           deps.workspaceDir,
-          deps.repoStore,
           deps.databaseManager,
           deps.composeStopPromises,
           deps.credentialsDir,

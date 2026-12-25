@@ -113,7 +113,6 @@ function makeFakeSessionManager(opts: {
     agentSessionId: string | undefined;
     setAgentSessionIdCalls: { id: string; value: string }[];
     conversationReplay: string | undefined;
-    setProviderRouteCalls: { id: string; kind: string; routeId: string }[];
     modelSelection: ModelSelection | undefined;
     setModelSelectionCalls: ModelSelection[];
   };
@@ -125,7 +124,6 @@ function makeFakeSessionManager(opts: {
     agentSessionId: opts.agentSessionId,
     setAgentSessionIdCalls: [] as { id: string; value: string }[],
     conversationReplay: undefined as string | undefined,
-    setProviderRouteCalls: [] as { id: string; kind: string; routeId: string }[],
     modelSelection: undefined as ModelSelection | undefined,
     setModelSelectionCalls: [] as ModelSelection[],
   };
@@ -162,9 +160,6 @@ function makeFakeSessionManager(opts: {
     },
     setConversationReplay: (_id: string, replay: string) => {
       state.conversationReplay = replay;
-    },
-    setProviderRoute: (id: string, kind: string, routeId: string) => {
-      state.setProviderRouteCalls.push({ id, kind, routeId });
     },
   } as unknown as SessionManager;
   return { sm, state };
@@ -300,14 +295,14 @@ describe("prepareSessionAgentEnvironment", () => {
     expect(state.agentSessionId).toBe(storedId);
   });
 
-  it("selects the turn's route fresh, returns it as turnRoute, and never persists a session route (docs/260-turn-level-account-routing reqs 1–2)", async () => {
+  it("selects the turn's route fresh and returns it as turnRoute (docs/260-turn-level-account-routing reqs 1–2)", async () => {
     const account = path.join(tmpDir, "provider-accounts", "claude", "acct-primary");
     fs.mkdirSync(path.join(account, ".claude"), { recursive: true });
     fs.writeFileSync(path.join(account, ".claude", ".credentials.json"), "{}");
 
     const runner = new FakeContainerRunner();
     const credentialStore = makeFakeCredentialStore();
-    const { sm, state } = makeFakeSessionManager({ agentPinned: false });
+    const { sm } = makeFakeSessionManager({ agentPinned: false });
     const manager = fakeAccountManager({ ok: true, route: { kind: "account", id: "acct-primary" } });
 
     const result = await prepareSessionAgentEnvironment(runner as unknown as SessionRunnerInterface, {
@@ -326,7 +321,6 @@ describe("prepareSessionAgentEnvironment", () => {
     expect(result.turnRoute).toEqual({ kind: "account", id: "acct-primary" });
     expect(runner.residentRoute).toEqual({ kind: "account", id: "acct-primary" });
     expect(manager.markAccountUsed).toHaveBeenCalledWith("anthropic", "acct-primary");
-    expect(state.setProviderRouteCalls).toEqual([]);
     expect(
       fs.existsSync(path.join(tmpDir, "sessions", "s1", ".claude", ".credentials.json")),
     ).toBe(true);
@@ -340,7 +334,7 @@ describe("prepareSessionAgentEnvironment", () => {
 
     const runner = new FakeContainerRunner();
     const credentialStore = makeFakeCredentialStore();
-    const { sm, state } = makeFakeSessionManager({
+    const { sm } = makeFakeSessionManager({
       agentPinned: true,
       providerRouteKind: "account",
       providerRouteId: "acct-secondary",
@@ -361,7 +355,6 @@ describe("prepareSessionAgentEnvironment", () => {
 
     expect(manager.selectAccountForTurn).toHaveBeenCalledTimes(1);
     expect(result.turnRoute).toEqual({ kind: "account", id: "acct-primary" });
-    expect(state.setProviderRouteCalls).toEqual([]);
   });
 
   it("fails the turn immediately with the earliest reset when every account is exhausted (req 13)", async () => {
@@ -389,7 +382,6 @@ describe("prepareSessionAgentEnvironment", () => {
     ).rejects.toThrow(ProviderRouteUnavailableError);
 
     expect(state.setAgentPinnedCalls).toBe(0);
-    expect(state.setProviderRouteCalls).toEqual([]);
     expect(fs.existsSync(path.join(tmpDir, "sessions", "s1"))).toBe(false);
   });
 
@@ -439,7 +431,6 @@ describe("prepareSessionAgentEnvironment", () => {
     });
 
     expect(state.setAgentPinnedCalls).toBe(1);
-    expect(state.setProviderRouteCalls).toEqual([]);
   });
 
   describe("a selection-less session is settled onto the install's first eligible model", () => {
@@ -645,7 +636,6 @@ describe("prepareSessionAgentEnvironment", () => {
       opts: { turn?: boolean; excludeRouteIds?: string[] } = {},
     ): Promise<{
       result: Awaited<ReturnType<typeof prepareSessionAgentEnvironment>>;
-      state: { setProviderRouteCalls: { id: string; kind: string; routeId: string }[] };
       runner: FakeContainerRunner;
     }> {
       const runner = new FakeContainerRunner();
@@ -653,7 +643,7 @@ describe("prepareSessionAgentEnvironment", () => {
         credentialRoutes: routes,
         credentialSecrets: { cred_a: "k1", cred_b: "k2" },
       });
-      const { sm, state } = makeFakeSessionManager({
+      const { sm } = makeFakeSessionManager({
         agentPinned: true,
         model: "glm-5.2[1m]",
         extra: glmSession,
@@ -665,28 +655,26 @@ describe("prepareSessionAgentEnvironment", () => {
         ...(opts.excludeRouteIds ? { excludeRouteIds: opts.excludeRouteIds } : {}),
         deps: { credentialsDir: tmpDir, credentialStore, sessionManager: sm },
       });
-      return { result, state, runner };
+      return { result, runner };
     }
 
     it("routes the turn onto the next credential when the primary is refusal-blocked, stamping lastUsedAt (reqs 9, 11)", async () => {
       const now = Date.now();
       const routes = glmRoutes({ exhaustedUntil: now + 3_600_000, exhaustedAt: now });
 
-      const { result, state } = await prepGlm(routes);
+      const { result } = await prepGlm(routes);
 
       expect(result.turnRoute).toEqual({ kind: "reserved", id: "cred_b" });
       expect(routes.find((r) => r.id === "cred_b")?.lastUsedAt).toBeDefined();
-      expect(state.setProviderRouteCalls).toEqual([]);
     });
 
-    it("keeps a healthy primary, per turn, with nothing persisted", async () => {
+    it("keeps a healthy primary, per turn", async () => {
       const now = Date.now();
       const routes = glmRoutes({ exhaustedUntil: now - 1, exhaustedAt: now - 3_600_000 });
 
-      const { result, state } = await prepGlm(routes);
+      const { result } = await prepGlm(routes);
 
       expect(result.turnRoute).toEqual({ kind: "reserved", id: "cred_a" });
-      expect(state.setProviderRouteCalls).toEqual([]);
     });
 
     it("treats a legacy bench with no exhaustedAt clock as expired (docs/260 migration)", async () => {
@@ -752,7 +740,6 @@ describe("prepareSessionAgentEnvironment", () => {
     expect(manager.selectAccountForTurn).not.toHaveBeenCalled();
     expect(result.turnRoute).toBeUndefined();
     expect(manager.markAccountUsed).not.toHaveBeenCalled();
-    expect(state.setProviderRouteCalls).toEqual([]);
     expect(state.setAgentPinnedCalls).toBe(0);
     expect(state.setAgentIdCalls).toBe(0);
     expect(fs.existsSync(path.join(tmpDir, "sessions", "s1"))).toBe(false);

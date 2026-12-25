@@ -90,7 +90,6 @@ describe("Integration: POST /actions/runs/rerun", () => {
       workspaceDir: tmpDir,
       serveStatic: false,
     });
-    await app.listen({ port: 0, host: "127.0.0.1" });
   });
 
   afterEach(async () => {

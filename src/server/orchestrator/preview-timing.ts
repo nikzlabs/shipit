@@ -7,7 +7,7 @@ interface PortMark {
 // Track ports separately: install-gated services can start in a later batch.
 const marks = new Map<string, Map<number, PortMark>>();
 
-export interface StartedService {
+interface StartedService {
   name: string;
   port?: number;
 }

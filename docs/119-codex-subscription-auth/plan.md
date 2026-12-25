@@ -543,8 +543,8 @@ without materializing a rollout; the next message failed closed at
 ### Phase 2 — server-side auth manager (shipped)
 
 - New `CodexAuthManager` (`src/server/orchestrator/codex-auth.ts`) wraps
-  `codex login --device-auth`. Emits `codex_auth_pending` /
-  `codex_auth_complete` / `codex_auth_failed`; supports `cancel()` and
+  `codex login --device-auth`. Emits `pending` /
+  `complete` / `failed`; supports `cancel()` and
   `signOut()`. Spawn function and credential-file probe are injectable
   for unit tests (`codex-auth.test.ts`).
 - Wired into DI as `mgrs.codexAuthManager`; `AgentRegistry.checkCodexAuth`

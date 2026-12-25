@@ -2,8 +2,7 @@ import type { PersistedMessage } from "../chat-history.js";
 import { detailLines, openSpill } from "./replay-detail.js";
 import type { ReplaySpillTarget } from "./replay-detail.js";
 
-export { replaySpillDirs, INLINE_DETAIL_LIMIT } from "./replay-detail.js";
-export type { ReplaySpillTarget } from "./replay-detail.js";
+export { replaySpillDirs } from "./replay-detail.js";
 
 /**
  * The most of a replay that rides inline, measured as it is serialized into the spawn

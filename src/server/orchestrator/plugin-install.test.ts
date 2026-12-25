@@ -938,7 +938,6 @@ describe("createPluginInstallRunner and the shared dependency store", () => {
     const runner = { image: "worker:test", sessionId: "s1", stateDir, depStoreDir: stateDir };
     await createPluginInstallRunner({ ...runner, docker: one.docker })(job([npmExport()]));
     const otherCommit = "a".repeat(40);
-    two.containers.length = 0;
     await createPluginInstallRunner({ ...runner, docker: two.docker })({
       ...job([npmExport()]), source: "acme/other", commit: otherCommit, generationId: otherCommit,
     });

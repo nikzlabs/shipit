@@ -44,8 +44,6 @@ export interface RoleDeps extends ReviewerModelDeps {
 
 export type RoleValidatorDeps = Pick<RoleDeps, "credentialStore" | "env" | "isInstalled">;
 
-export type { RoleOverrides };
-
 export interface ResolvedRoleTarget {
   readonly roleName: string;
   readonly harnessId: AgentId;

@@ -296,7 +296,7 @@ function toolNamesFor(msg: PersistedMessage): Map<string, string> {
 }
 
 // Remove bodies only after persistence makes them available to fetch.
-export interface WireProjectionOptions {
+interface WireProjectionOptions {
   allRowsPersisted?: boolean;
   committedBodyIds?: CommittedBodyIds;
 }

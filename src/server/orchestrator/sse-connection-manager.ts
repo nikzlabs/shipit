@@ -2,8 +2,8 @@ import { connectSSE } from "./sse-client.js";
 import type { SSEEvent } from "./sse-client.js";
 
 // Three missed 15-second worker keepalives.
-export const SSE_IDLE_TIMEOUT_MS = 45_000;
-export const MAX_RECONNECT_DELAY_MS = 10_000;
+const SSE_IDLE_TIMEOUT_MS = 45_000;
+const MAX_RECONNECT_DELAY_MS = 10_000;
 
 export interface SseConnectionManagerOpts {
   logLabel: string;
@@ -18,9 +18,6 @@ export interface SseConnectionManagerOpts {
 }
 
 export class SseConnectionManager {
-  static readonly SSE_IDLE_TIMEOUT_MS = SSE_IDLE_TIMEOUT_MS;
-  static readonly MAX_RECONNECT_DELAY_MS = MAX_RECONNECT_DELAY_MS;
-
   private opts: SseConnectionManagerOpts;
   private sseConnection: { close: () => void } | null = null;
   private sseReconnectTimer: ReturnType<typeof setTimeout> | null = null;

@@ -132,7 +132,7 @@ so a freshly-created warm-reconnect runner always has deps before `dispatch()`.
 ### Follow-up key files
 
 - `src/server/orchestrator/session-agent-env.ts` — `withFailOpenTimeout`,
-  exported `MCP_OAUTH_REFRESH_TIMEOUT_MS` / `PUSH_AGENT_SECRETS_TIMEOUT_MS`.
+  `MCP_OAUTH_REFRESH_TIMEOUT_MS`, exported `PUSH_AGENT_SECRETS_TIMEOUT_MS`.
 - `src/server/orchestrator/services/mcp-oauth.ts` — `OAUTH_FETCH_TIMEOUT_MS`,
   `oauthFetchSignal()` on all three OAuth fetches.
 - `src/server/orchestrator/turn-executor.ts` — pre-spawn timing logs.

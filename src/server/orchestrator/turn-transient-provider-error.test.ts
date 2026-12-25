@@ -106,7 +106,6 @@ describe("a temporary provider error ends a turn (docs/342-transient-provider-re
         emitUserEcho: false,
         persistUserMessage: vi.fn(),
         isNewSession: false,
-        fallbackTitle: "t",
         turnStartHeadHash: null,
         drainNext: async () => {},
         emit: () => {},

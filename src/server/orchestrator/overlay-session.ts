@@ -369,13 +369,6 @@ export async function classifyDepDirsForOverlay(
   return result;
 }
 
-export async function validDepDirsForOverlay(
-  depDirs: string[],
-  workspaceDir: string,
-): Promise<string[]> {
-  return (await classifyDepDirsForOverlay(depDirs, workspaceDir)).valid;
-}
-
 // Ancestors of a mount point that the clone does not have. Docker would create them as root.
 export function missingDepDirParents(depDir: string, workspaceDir: string): string[] {
   return depDirAncestors(depDir).filter((a) => !fs.existsSync(path.join(workspaceDir, a)));

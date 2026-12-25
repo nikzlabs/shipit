@@ -3,7 +3,8 @@ import fastifyWebsocket from "@fastify/websocket";
 import fastifyMultipart from "@fastify/multipart";
 import fastifyStatic from "@fastify/static";
 import { registerOriginGuard, type OriginPolicy } from "./api-origin-guard.js";
-import { framePolicyFor, registerFrameGuard } from "./frame-guard.js";
+import { registerFrameGuard } from "./frame-guard.js";
+import { framePolicyFor } from "../shared/frame-policy.js";
 import type { RuntimeMode } from "../shared/types.js";
 
 export async function createOrchestratorApp(

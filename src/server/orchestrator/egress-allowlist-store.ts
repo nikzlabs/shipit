@@ -2,7 +2,7 @@ import type { DatabaseManager } from "../shared/database.js";
 import { isBuiltinDefault, normalizeHost, EGRESS_DEFAULT_ALLOWLIST } from "./egress-allowlist.js";
 
 export const EGRESS_GLOBAL_SCOPE = "global";
-export const EGRESS_SUPPRESSED_SCOPE = "__suppressed_defaults__";
+const EGRESS_SUPPRESSED_SCOPE = "__suppressed_defaults__";
 
 interface HostRow {
   host: string;
@@ -95,11 +95,6 @@ export class EgressAllowlistStore {
 
   listSuppressedDefaults(): string[] {
     return this.listHosts(EGRESS_SUPPRESSED_SCOPE);
-  }
-
-  isDefaultSuppressed(host: string): boolean {
-    const h = normalizeEntry(host);
-    return !!h && this.listSuppressedDefaults().includes(h);
   }
 
   suppressDefault(host: string): boolean {

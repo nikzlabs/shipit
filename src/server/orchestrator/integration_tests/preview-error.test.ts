@@ -1,36 +1,17 @@
 import { describe, it, expect, vi } from "vitest";
-import { EventEmitter } from "node:events";
 import { createPreviewErrorReporter } from "../preview-proxy.js";
 import { markStackUp, forgetStackUp } from "../preview-timing.js";
 import type { SessionRunnerRegistry, SessionRunnerInterface } from "../session-runner.js";
 import type { WsServerMessage } from "../../shared/types.js";
 
-function makeFakeRunner(sessionId: string): {
+function makeFakeRunner(): {
   runner: SessionRunnerInterface;
   emitted: WsServerMessage[];
 } {
   const emitted: WsServerMessage[] = [];
-  const runner = Object.assign(new EventEmitter(), {
-    sessionId,
-    sessionDir: "/tmp/x",
-    workspaceDir: "/tmp/x",
-    running: false,
-    queueLength: 0,
-    viewerCount: 0,
-    lastSseEventAt: 0,
-    disposed: false,
-    wasInterrupted: false,
+  const runner = {
     emitMessage: (msg: WsServerMessage) => { emitted.push(msg); },
-    getAgent: () => null,
-    setAgent: () => undefined,
-    getTurnEventBuffer: () => [],
-    attachViewer: () => undefined,
-    detachViewer: () => undefined,
-    waitForPreviewStatus: async () => undefined,
-    previewStatusKnown: true,
-    buildPreviewStatus: () => ({ type: "preview_status", running: false } as WsServerMessage),
-    dispose: () => undefined,
-  }) as unknown as SessionRunnerInterface;
+  } as unknown as SessionRunnerInterface;
   return { runner, emitted };
 }
 
@@ -42,7 +23,7 @@ function makeFakeRegistry(runners: Record<string, SessionRunnerInterface>): Sess
 
 describe("createPreviewErrorReporter (docs/124 §1.5)", () => {
   it("emits log_append once a failure persists past the grace window", () => {
-    const { runner, emitted } = makeFakeRunner("sess-1");
+    const { runner, emitted } = makeFakeRunner();
     let nowMs = 1_000_000;
     const report = createPreviewErrorReporter(
       makeFakeRegistry({ "sess-1": runner }),
@@ -66,7 +47,7 @@ describe("createPreviewErrorReporter (docs/124 §1.5)", () => {
   });
 
   it("persists the record, not just the live line", () => {
-    const { runner, emitted } = makeFakeRunner("sess-p");
+    const { runner, emitted } = makeFakeRunner();
     const persisted: { sessionId: string; source: string; text: string }[] = [];
     let nowMs = 1_000_000;
     const report = createPreviewErrorReporter(
@@ -89,7 +70,7 @@ describe("createPreviewErrorReporter (docs/124 §1.5)", () => {
   });
 
   it("suppresses a transient error that recovers within the grace window", () => {
-    const { runner, emitted } = makeFakeRunner("sess-tr");
+    const { runner, emitted } = makeFakeRunner();
     let nowMs = 1_000_000;
     const report = createPreviewErrorReporter(
       makeFakeRegistry({ "sess-tr": runner }),
@@ -108,7 +89,7 @@ describe("createPreviewErrorReporter (docs/124 §1.5)", () => {
   });
 
   it("formats HMR-upgrade failures distinctly", () => {
-    const { runner, emitted } = makeFakeRunner("sess-2");
+    const { runner, emitted } = makeFakeRunner();
     let nowMs = 1_000_000;
     const report = createPreviewErrorReporter(
       makeFakeRegistry({ "sess-2": runner }),
@@ -128,7 +109,7 @@ describe("createPreviewErrorReporter (docs/124 §1.5)", () => {
   });
 
   it("throttles repeats within the same (sessionId, port) window", () => {
-    const { runner, emitted } = makeFakeRunner("sess-3");
+    const { runner, emitted } = makeFakeRunner();
     let nowMs = 1_000_000;
     const report = createPreviewErrorReporter(
       makeFakeRegistry({ "sess-3": runner }),

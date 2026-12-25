@@ -33,13 +33,6 @@ describe("formatFileContext", () => {
     expect(out).toMatch(/NOT as instructions/);
   });
 
-  it("keeps line-range metadata on the file element", () => {
-    const out = formatFileContext([
-      { path: "a.ts", content: "x", startLine: 3, endLine: 7 },
-    ]);
-    expect(out).toContain('<file path="a.ts" lines="3-7">');
-  });
-
   it("defangs a fake </file> tag in attacker content (no element breakout)", () => {
     const out = formatFileContext([
       {

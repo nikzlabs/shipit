@@ -4,7 +4,7 @@ import type { SessionRunnerInterface } from "./session-runner.js";
 import { emitNoticePostTurn, persistNoticeUnattached, type InProgressPersister } from "./chat-card-persistence.js";
 import { getErrorMessage } from "./validation.js";
 
-export interface GpuNoticeDeps {
+interface GpuNoticeDeps {
   containerManager: EventEmitter<SessionContainerManagerEvents> & {
     get(sessionId: string): SessionContainer | undefined;
   };
@@ -13,7 +13,7 @@ export interface GpuNoticeDeps {
   sessionManager: { appendPendingAgentNotice(id: string, notice: string): void };
 }
 
-export function gpuUnavailableNotice(reason: string): string {
+function gpuUnavailableNotice(reason: string): string {
   return "⚠️ This session started without the GPU. GPU access is on, but Docker could not give the GPU "
     + `to this session's container: ${reason}\n\n`
     + "Code the agent runs, Compose services that declare a GPU, and containers the agent starts have no "
@@ -21,7 +21,7 @@ export function gpuUnavailableNotice(reason: string): string {
     + "machine, or turn GPU access off in Settings → Advanced.";
 }
 
-export function gpuUnavailableAgentNotice(reason: string): string {
+function gpuUnavailableAgentNotice(reason: string): string {
   return "[ShipIt] GPU access is on for this install, but this session's container started without the GPU, "
     + `because Docker could not give it: ${reason}. Code you run here has no GPU, and Compose services that `
     + "declare one start without it. The user has a notice about this in the transcript. When the task needs "

@@ -62,7 +62,6 @@ describe("stale turn teardown is turn-scoped", () => {
     emitUserEcho: false,
     persistUserMessage: (sid) => chatHistory.append(sid, { role: "user", text }),
     isNewSession: false,
-    fallbackTitle: text,
     turnStartHeadHash: null,
     drainNext: async () => {},
     emit: (m) => runner.emitMessage(m),

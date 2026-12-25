@@ -9,7 +9,6 @@ import {
 } from "../../shared/git-remote-credential.js";
 import type { SessionManager } from "../sessions.js";
 import type { GitManager } from "../../shared/git.js";
-import type { RepoGit } from "../repo-git.js";
 import type { SessionInfo } from "../../shared/types.js";
 import { graduateSession, type GraduateSessionDeps } from "./graduate-session.js";
 import { ServiceError } from "./types.js";
@@ -92,11 +91,9 @@ export function forkReportSinks(deps: {
 
 export async function forkSession(
   sessionManager: SessionManager,
-  _createRepoGit: (dir: string) => RepoGit,
   getBareCacheDir: (repoUrl: string) => string,
   sessionsRoot: string,
   githubAuthManager: { authenticated: boolean; configureGitCredentials: (dir: string) => void },
-  _threadManager: { init: (sessionId: string) => void },
   activeSessionId: string,
   activeSessionDir: string,
   branchName: string,
@@ -105,7 +102,7 @@ export async function forkSession(
   graduationDeps: GraduateSessionDeps,
   resolveRemoteCredential?: GitRemoteCredentialResolver,
   report: ForkReportSinks = {},
-): Promise<{ session: SessionInfo; parentSessionId: string; sessions: SessionInfo[] }> {
+): Promise<{ session: SessionInfo }> {
   const trimmed = branchName.trim();
   if (!trimmed) throw new ServiceError(400, "Branch name is required");
   if (/[\s~^:?*[\\]/.test(trimmed) || trimmed.includes("..")) {
@@ -246,11 +243,7 @@ export async function forkSession(
 
   const newSession = sessionManager.get(newSessionId)!;
   console.log("[server] Forked session:", newSessionId, "branch:", trimmed);
-  return {
-    session: newSession,
-    parentSessionId: activeSessionId,
-    sessions: sessionManager.list(),
-  };
+  return { session: newSession };
 }
 
 /** The source session's checkout, or undefined when it is not on disk. */

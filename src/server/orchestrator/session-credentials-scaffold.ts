@@ -30,9 +30,7 @@ export function agentCredentialDirs(agentId: AgentId): readonly string[] {
   return AGENT_CREDENTIAL_PATHS[agentId].filter((rel) => !AGENT_CREDENTIAL_FILES.has(rel));
 }
 
-// Never copy the orchestrator's .gitconfig: it can contain a token-bearing helper.
-export const SHARED_CREDENTIAL_PATHS: readonly string[] = [];
-
+// Generated, never copied: the orchestrator's .gitconfig can contain a token-bearing helper.
 export function writeSessionGitConfig(credentialsRoot: string, sessionId: string): void {
   const dir = perSessionCredentialsDir(credentialsRoot, sessionId);
   writeContainerGitConfig(path.join(dir, ".gitconfig"));
@@ -145,9 +143,6 @@ export function copyCredentialPath(
 export function ensureSessionCredentialsScaffold(credentialsRoot: string, sessionId: string): void {
   const dir = perSessionCredentialsDir(credentialsRoot, sessionId);
   fs.mkdirSync(dir, { recursive: true });
-  for (const rel of SHARED_CREDENTIAL_PATHS) {
-    copyCredentialPath(credentialsRoot, dir, rel);
-  }
   writeSessionGitConfig(credentialsRoot, sessionId);
   // Remove stale credentials left by an orchestrator-shaped writer inside the sandbox.
   fs.rmSync(path.join(dir, GLOBAL_CREDENTIAL_FILENAME), { force: true });

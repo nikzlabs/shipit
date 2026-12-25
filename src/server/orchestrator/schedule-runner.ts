@@ -25,7 +25,7 @@ import { identityForSession } from "./session-worker-uid.js";
  * every decision here can be read back from the database after a restart.
  */
 
-export const SCHEDULE_PASS_INTERVAL_MS = 30_000;
+const SCHEDULE_PASS_INTERVAL_MS = 30_000;
 
 const RESTARTED_DURING_RUN = "ShipIt restarted during the run.";
 const RESTARTED_WHILE_PREPARING = "ShipIt restarted while this run's session was being prepared.";

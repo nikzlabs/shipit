@@ -271,17 +271,6 @@ describe("CredentialStore", () => {
         credentialRoutes: [],
       });
     });
-
-    it("clear removes everything", () => {
-      const dir = createTmpDir();
-      const store = new CredentialStore(dir);
-      store.setAgentEnv("OPENAI_API_KEY", "sk-abc");
-      store.setGithubToken("ghp_xyz");
-
-      store.clear();
-      expect(store.getAgentEnv("OPENAI_API_KEY")).toBeUndefined();
-      expect(store.getGithubToken()).toBeNull();
-    });
   });
 
   describe("edge cases", () => {
@@ -378,16 +367,6 @@ describe("CredentialStore", () => {
       expect(store.getAgentEnv("mcp__sentry__SENTRY_AUTH_TOKEN")).toBe("c");
       expect(store.getAgentEnv("OPENAI_API_KEY")).toBe("sk");
     });
-
-    it("clear() wipes both mcpServers and mcp__* secrets", () => {
-      const store = new CredentialStore(createTmpDir());
-      store.setMcpServer("linear", linear);
-      store.setMcpSecret("mcp__linear__LINEAR_API_KEY", "lin_api_abc");
-      store.clear();
-
-      expect(store.getAllMcpServers()).toEqual({});
-      expect(store.getAgentEnv("mcp__linear__LINEAR_API_KEY")).toBeUndefined();
-    });
   });
 
   describe("mcpOAuth", () => {
@@ -456,13 +435,6 @@ describe("CredentialStore", () => {
       expect(reloaded.getMcpOAuthTokens("notion_oauth")?.accessToken).toBe("at_xyz");
       expect(reloaded.getMcpOAuthTokens("notion_oauth")?.refreshToken).toBe("rt_xyz");
     });
-
-    it("clear() wipes mcpOAuth tokens too", () => {
-      const store = new CredentialStore(createTmpDir());
-      store.setMcpOAuthTokens("notion_oauth", { accessToken: "x" });
-      store.clear();
-      expect(store.getMcpOAuthTokens("notion_oauth")).toBeUndefined();
-    });
   });
 
   describe("mcpOAuthClients (docs/139 — RFC 7591 DCR)", () => {
@@ -485,22 +457,6 @@ describe("CredentialStore", () => {
 
     it("returns undefined for an unregistered provider", () => {
       const store = new CredentialStore(createTmpDir());
-      expect(store.getMcpOAuthClient("notion_oauth")).toBeUndefined();
-    });
-
-    it("deleteMcpOAuthClient removes only the targeted client", () => {
-      const store = new CredentialStore(createTmpDir());
-      store.setMcpOAuthClient("notion_oauth", { clientId: "n", registeredAt: 1 });
-      store.setMcpOAuthClient("sentry_oauth", { clientId: "l", registeredAt: 1 });
-      store.deleteMcpOAuthClient("notion_oauth");
-      expect(store.getMcpOAuthClient("notion_oauth")).toBeUndefined();
-      expect(store.getMcpOAuthClient("sentry_oauth")?.clientId).toBe("l");
-    });
-
-    it("clear() wipes registered clients too", () => {
-      const store = new CredentialStore(createTmpDir());
-      store.setMcpOAuthClient("notion_oauth", { clientId: "n", registeredAt: 1 });
-      store.clear();
       expect(store.getMcpOAuthClient("notion_oauth")).toBeUndefined();
     });
   });
@@ -734,10 +690,8 @@ describe("CredentialStore — the two reviewers (docs/261 phase 1)", () => {
     const store = new CredentialStore(dir);
     store.setReviewerPin("first", pin);
     store.setReviewerPin("second", { ...pin, modelId: "claude-opus-5", reasoningEffort: "max" });
-    expect(store.getReviewerPins()).toEqual({
-      first: pin,
-      second: { ...pin, modelId: "claude-opus-5", reasoningEffort: "max" },
-    });
+    expect(store.getReviewerPin("first")).toEqual(pin);
+    expect(store.getReviewerPin("second")).toEqual({ ...pin, modelId: "claude-opus-5", reasoningEffort: "max" });
   });
 
   it("survives a reload", () => {
@@ -806,7 +760,9 @@ describe("CredentialStore — the two reviewers (docs/261 phase 1)", () => {
         },
       }),
     );
-    expect(new CredentialStore(dir).getReviewerPins()).toEqual({});
+    const store = new CredentialStore(dir);
+    expect(store.getReviewerPin("first")).toBeUndefined();
+    expect(store.getReviewerPin("second")).toBeUndefined();
   });
 });
 
@@ -1086,7 +1042,7 @@ describe("CredentialStore SSH hosts", () => {
       key,
     );
     const secretBody = key.privateKeyPem.replace(/-----[A-Z ]+-----|\s/g, "");
-    const reads = [created, store.listSshHosts()[0], store.getSshHost(created.id)!];
+    const reads = [created, store.listSshHosts()[0]!];
     for (const read of reads) {
       expect(JSON.stringify(read)).not.toContain(secretBody);
       expect(JSON.stringify(read)).not.toContain("PRIVATE KEY");
@@ -1099,7 +1055,7 @@ describe("CredentialStore SSH hosts", () => {
     const store = new CredentialStore(dir);
     const created = store.createSshHost({ label: "prod", address: "10.0.0.5", user: "root" }, generated());
     expect(created.port).toBe(22);
-    expect(new CredentialStore(dir).getSshHost(created.id)).toEqual(created);
+    expect(new CredentialStore(dir).listSshHosts()).toEqual([created]);
   });
 
   // Trust on first use: the signer decides a mismatch, so a store that silently
@@ -1110,7 +1066,7 @@ describe("CredentialStore SSH hosts", () => {
     store.recordSshHostKey(id, "AAAA-first", { fingerprint: "SHA256:first", keyType: "ssh-ed25519" });
     store.recordSshHostKey(id, "AAAA-second", { fingerprint: "SHA256:second", keyType: "ssh-ed25519" });
     expect(store.getSshHostKeyBlob(id)).toBe("AAAA-first");
-    expect(store.getSshHost(id)?.hostKeyFingerprint).toBe("SHA256:first");
+    expect(store.listSshHosts().find((h) => h.id === id)?.hostKeyFingerprint).toBe("SHA256:first");
   });
 
   it("forgets a recorded key on request, so the next connection records afresh", () => {

@@ -38,7 +38,7 @@ function requireManagedUpdates(): void {
   }
 }
 
-export interface UpdateFailureRecord {
+interface UpdateFailureRecord {
   failedAt?: string;
   runningSha?: string;
   attemptedRef?: string;

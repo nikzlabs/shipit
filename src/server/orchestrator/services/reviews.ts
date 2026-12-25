@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { FileReviewStore } from "../review-store.js";
@@ -69,10 +68,6 @@ export function detectFileReviewType(filePath: string): FileReviewType {
   return MARKDOWN_EXTS.has(ext) ? "markdown" : "code";
 }
 
-function hashContent(content: string): string {
-  return createHash("sha256").update(content).digest("hex");
-}
-
 async function readFileSafe(workspaceDir: string, filePath: string): Promise<string | null> {
   const fullPath = path.resolve(workspaceDir, filePath);
   if (!fullPath.startsWith(path.resolve(workspaceDir))) {
@@ -116,8 +111,7 @@ export async function ensureDraftReview(
     throw new ServiceError(404, "File not found");
   }
 
-  const hash = hashContent(content);
-  return reviewStore.createDraft(sessionId, filePath, fileType, hash);
+  return reviewStore.createDraft(sessionId, filePath, fileType);
 }
 
 export function addSelectionComment(

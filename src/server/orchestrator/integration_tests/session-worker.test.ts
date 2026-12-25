@@ -69,6 +69,12 @@ async function waitFor(
   throw new Error(`waitFor(${label}) timed out after ${timeoutMs}ms`);
 }
 
+async function startAgent(runner: ContainerSessionRunner, agentId: AgentId, params: AgentRunParams) {
+  const proxy = runner.createAgent(agentId);
+  proxy.run(params);
+  await proxy.submissionSettled();
+  return proxy;
+}
 
 describe("Integration: Session Worker IPC", () => {
   let worker: SessionWorker;
@@ -374,7 +380,7 @@ describe("Integration: Session Worker IPC", () => {
     // Allow the SSE connection to open.
     await new Promise((r) => setTimeout(r, 200));
 
-    const proxy = await runner.startAgentOnWorker("claude", {
+    const proxy = await startAgent(runner, "claude", {
       prompt: "Write a test",
       cwd: "/workspace",
     });
@@ -433,7 +439,7 @@ describe("Integration: Session Worker IPC", () => {
     runner.attachViewer();
     await new Promise((r) => setTimeout(r, 200));
 
-    const proxy = await runner.startAgentOnWorker("codex", {
+    const proxy = await startAgent(runner, "codex", {
       prompt: "Decide something",
       cwd: "/workspace",
     });
@@ -501,7 +507,7 @@ describe("Integration: Session Worker IPC", () => {
     await new Promise((r) => setTimeout(r, 200));
 
     // The fake reports itself as Claude, which asks for no approval in Auto mode (docs/193-sensitive-file-permission req 9).
-    const proxy = await runner.startAgentOnWorker("codex", { prompt: "edit .npmrc", cwd: "/workspace", permissionMode: "guarded" });
+    const proxy = await startAgent(runner, "codex", { prompt: "edit .npmrc", cwd: "/workspace", permissionMode: "guarded" });
 
     interface PermEvent { type: string; requestId?: string; path?: string; behavior?: string }
     let cardRequestId: string | undefined;
@@ -560,7 +566,7 @@ describe("Integration: Session Worker IPC", () => {
     runner.attachViewer();
     await new Promise((r) => setTimeout(r, 200));
 
-    const proxy = await runner.startAgentOnWorker("codex", { prompt: "write", cwd: "/workspace", permissionMode: "guarded" });
+    const proxy = await startAgent(runner, "codex", { prompt: "write", cwd: "/workspace", permissionMode: "guarded" });
     const requests: { toolName?: string; subagent?: string }[] = [];
     proxy.on("event", (event: { type: string }) => {
       if (event.type === "agent_permission_request") requests.push(event as { type: string; subagent?: string });
@@ -609,7 +615,7 @@ describe("Integration: Session Worker IPC", () => {
     runner.attachViewer();
     await new Promise((r) => setTimeout(r, 200));
 
-    const proxy = await runner.startAgentOnWorker("codex", { prompt: "edit .npmrc", cwd: "/workspace", permissionMode: "guarded" });
+    const proxy = await startAgent(runner, "codex", { prompt: "edit .npmrc", cwd: "/workspace", permissionMode: "guarded" });
 
     let cards = 0;
     proxy.on("event", (event: { type: string }) => {
@@ -646,7 +652,7 @@ describe("Integration: Session Worker IPC", () => {
     runner.attachViewer();
     await new Promise((r) => setTimeout(r, 200));
 
-    const proxy = await runner.startAgentOnWorker("claude", { prompt: "edit .claude/skills/x/SKILL.md", cwd: "/workspace" });
+    const proxy = await startAgent(runner, "claude", { prompt: "edit .claude/skills/x/SKILL.md", cwd: "/workspace" });
     let cards = 0;
     proxy.on("event", (event: { type: string }) => {
       if (event.type === "agent_permission_request") cards += 1;
@@ -704,7 +710,7 @@ describe("Integration: Session Worker IPC", () => {
     runner.attachViewer();
     await new Promise((r) => setTimeout(r, 200));
 
-    const proxy = await runner.startAgentOnWorker("claude", { prompt: "write", cwd: "/workspace", permissionMode: "guarded" });
+    const proxy = await startAgent(runner, "claude", { prompt: "write", cwd: "/workspace", permissionMode: "guarded" });
     let cards = 0;
     proxy.on("event", (event: { type: string }) => {
       if (event.type === "agent_permission_request") cards += 1;
@@ -762,7 +768,7 @@ describe("Integration: Session Worker IPC", () => {
     runner.attachViewer();
     await new Promise((r) => setTimeout(r, 200));
 
-    const proxy = await runner.startAgentOnWorker("claude", {
+    const proxy = await startAgent(runner, "claude", {
       prompt: "Done test",
       cwd: "/workspace",
     });
@@ -790,7 +796,7 @@ describe("Integration: Session Worker IPC", () => {
     runner.attachViewer();
     await new Promise((r) => setTimeout(r, 200));
 
-    const proxy = await runner.startAgentOnWorker("claude", {
+    const proxy = await startAgent(runner, "claude", {
       prompt: "Error test",
       cwd: "/workspace",
     });
@@ -818,7 +824,7 @@ describe("Integration: Session Worker IPC", () => {
     runner.attachViewer();
     await new Promise((r) => setTimeout(r, 200));
 
-    const proxy = await runner.startAgentOnWorker("claude", {
+    const proxy = await startAgent(runner, "claude", {
       prompt: "Log test",
       cwd: "/workspace",
     });
@@ -913,7 +919,7 @@ describe("Integration: Session Worker IPC", () => {
     runner.attachViewer();
     await new Promise((r) => setTimeout(r, 200));
 
-    await runner.startAgentOnWorker("claude", {
+    await startAgent(runner, "claude", {
       prompt: "Interrupt me",
       cwd: "/workspace",
     });
@@ -935,7 +941,7 @@ describe("Integration: Session Worker IPC", () => {
     runner.attachViewer();
     await new Promise((r) => setTimeout(r, 200));
 
-    await runner.startAgentOnWorker("claude", {
+    await startAgent(runner, "claude", {
       prompt: "Ask me",
       cwd: "/workspace",
     });
@@ -957,7 +963,7 @@ describe("Integration: Session Worker IPC", () => {
     runner.attachViewer();
     await new Promise((r) => setTimeout(r, 200));
 
-    await runner.startAgentOnWorker("claude", {
+    await startAgent(runner, "claude", {
       prompt: "Quick job",
       cwd: "/workspace",
     });

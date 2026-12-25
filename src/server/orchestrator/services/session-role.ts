@@ -1,7 +1,6 @@
 import type {
   AgentRole,
   RolePinnedParams,
-  RoleUnavailableReason,
 } from "../../shared/types/agent-types.js";
 import { RESERVED_ROLE_NAME } from "../../shared/types/agent-types.js";
 import type { SessionManager } from "../sessions.js";
@@ -25,14 +24,12 @@ export function listUserSelectableRoles(deps: UserRoleDeps): AgentRole[] {
   return deps.credentialStore.getRoles().filter((role) => role.name !== RESERVED_ROLE_NAME);
 }
 
-function unavailableMessage(name: string, reason: RoleUnavailableReason, detail: string): string {
+function unavailableMessage(name: string, reason: "stranded" | "disconnected", detail: string): string {
   switch (reason) {
     case "stranded":
       return `The role "${name}" cannot run: ${detail} Edit it in Settings → Roles.`;
     case "disconnected":
       return `The role "${name}" cannot run: ${detail} Reconnect the provider in Settings.`;
-    case "quota_exhausted":
-      return `The role "${name}" cannot run right now: its subscription is spent. It works again when the quota resets.`;
   }
 }
 

@@ -38,7 +38,7 @@ import {
 } from "../non-turn-model.js";
 import { DirectCallError, directCallForStyle, type DirectCallUsage } from "../direct-provider/index.js";
 
-export const NON_TURN_SPAWN_TIMEOUT_MS = 3 * 60_000;
+const NON_TURN_SPAWN_TIMEOUT_MS = 3 * 60_000;
 
 /**
  * A direct call is one HTTP request with no CLI to boot and no container to
@@ -46,9 +46,9 @@ export const NON_TURN_SPAWN_TIMEOUT_MS = 3 * 60_000;
  * not req 9's end-to-end deadline, which docs/299 phase 4 owns for voice
  * cleanup; it is the transport timeout for this one request.
  */
-export const NON_TURN_DIRECT_TIMEOUT_MS = 60_000;
+const NON_TURN_DIRECT_TIMEOUT_MS = 60_000;
 
-export const NON_TURN_MAX_OUTPUT_CHARS = 8_000;
+const NON_TURN_MAX_OUTPUT_CHARS = 8_000;
 
 export interface NonTurnFailurePersister extends InProgressPersister {
   updateNonTurnFailureCard(
@@ -221,7 +221,7 @@ export function emitNonTurnFailure(
     unavailable?: NonTurnUnavailable | undefined;
     detail?: string | undefined;
   },
-): NonTurnFailureCard {
+): void {
   const { sessionId, purpose } = args;
   const detail = args.detail
     ?? (args.unavailable ? UNAVAILABLE_DETAIL[args.unavailable.cause] : undefined);
@@ -269,7 +269,6 @@ export function emitNonTurnFailure(
     + `service=${named?.serviceId ?? "-"}/${named?.billingMode ?? "-"} `
     + `model=${named?.modelId ?? "-"}: ${detail ?? "no detail"}`,
   );
-  return card;
 }
 
 // Patch recorded cards as well as the DB, or turn finalization can undo dismissal.

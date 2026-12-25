@@ -170,7 +170,7 @@ export const MERGE_HANDLING_WAIT_MS = 30_000;
 export type AfterMergeReset =
   | { kind: "done"; outcome: ExplicitResetOutcome }
   | { kind: "blocked"; reason: string }
-  | { kind: "refused"; reason: string; movedLocally: boolean }
+  | { kind: "refused"; reason: string }
   | { kind: "not-recorded" }
   | { kind: "turn-ended" };
 
@@ -235,7 +235,7 @@ export async function resetBranchAfterAgentMerge(
 
   const outcome = await runExplicitBranchReset(deps, { sessionId, sessionDir, by: args.by });
   if (outcome.outcome === "refused") {
-    return { kind: "refused", reason: outcome.reason ?? "unknown reason", movedLocally: outcome.movedLocally === true };
+    return { kind: "refused", reason: outcome.reason ?? "unknown reason" };
   }
   return { kind: "done", outcome };
 }
@@ -300,7 +300,7 @@ export async function resetBranchAfterDirectMerge(
     return describeResetForMergeAnswer(reset);
   } catch (err) {
     console.error(`[agent-merge] resetting the branch after the merge failed for ${sessionId}:`, err);
-    return describeResetForMergeAnswer({ kind: "refused", reason: getErrorMessage(err), movedLocally: false });
+    return describeResetForMergeAnswer({ kind: "refused", reason: getErrorMessage(err) });
   } finally {
     runner.endPostTurnWork();
     if (!heldBefore) {

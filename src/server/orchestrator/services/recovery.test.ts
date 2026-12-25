@@ -52,8 +52,6 @@ function makeStubRunner(sessionId: string, withServiceManager: boolean): StubRun
     getTurnEventBuffer: () => [],
     attachViewer: () => undefined,
     detachViewer: () => undefined,
-    waitForPreviewStatus: async () => undefined,
-    previewStatusKnown: true,
     buildPreviewStatus: () => ({ type: "preview_status", running: false } as WsServerMessage),
     dispose: () => undefined,
   }) as unknown as StubRunner;
@@ -63,7 +61,7 @@ function makeStubRunner(sessionId: string, withServiceManager: boolean): StubRun
 
 function makeStubContainerManager(opts: {
   hasExisting: boolean;
-  finalState?: "running" | "missing" | "starting" | "pending";
+  finalState?: "running" | "missing";
   createError?: string;
 }): SessionContainerManager {
   const order: { name: string; at: number }[] = [];
@@ -79,8 +77,6 @@ function makeStubContainerManager(opts: {
       createError = { error: opts.createError ?? "no image", at: Date.now() };
     } else if (opts.finalState === "running") {
       existing = { id: "new-container", status: "running" };
-    } else if (opts.finalState === "starting") {
-      existing = { id: "new-container", status: "starting" };
     }
   };
 
@@ -113,7 +109,6 @@ function makeStubContainerManager(opts: {
 interface StubRegistry {
   _disposeCalls: { sessionId: string; force?: boolean }[];
   _getOrCreateCalls: number;
-  _runners: Map<string, SessionRunnerInterface>;
 }
 
 function makeStubRegistry(initial: Record<string, SessionRunnerInterface>, freshRunner?: SessionRunnerInterface): SessionRunnerRegistry & StubRegistry {
@@ -134,7 +129,6 @@ function makeStubRegistry(initial: Record<string, SessionRunnerInterface>, fresh
     },
     _disposeCalls: disposeCalls,
     get _getOrCreateCalls() { return getOrCreateCalls; },
-    _runners: runners,
   } as unknown as SessionRunnerRegistry & StubRegistry;
 }
 
@@ -467,7 +461,6 @@ describe("recovery clears BOTH the OOM breaker and the loop detector", () => {
     expect(alert).not.toBeNull();
     oomBreaker.forceTrip("rescue-1");
     expect(oomBreaker.isTripped("rescue-1")).toBe(true);
-    expect(loopDetector.countInWindow("rescue-1")).toBe(3);
 
     const oldRunner = makeStubRunner("rescue-1", false);
     const freshRunner = makeStubRunner("rescue-1", false);
@@ -487,7 +480,10 @@ describe("recovery clears BOTH the OOM breaker and the loop detector", () => {
     );
 
     expect(oomBreaker.isTripped("rescue-1")).toBe(false);
-    expect(loopDetector.countInWindow("rescue-1")).toBe(0);
+    // Without forget() the alert cooldown would also return null for the third start.
+    loopDetector.recordContainerStarted("rescue-1");
+    loopDetector.recordContainerStarted("rescue-1");
+    expect(loopDetector.recordContainerStarted("rescue-1")).not.toBeNull();
   });
 
   it("restartAgent forgets the loop-detector window and un-trips the breaker", async () => {
@@ -499,7 +495,6 @@ describe("recovery clears BOTH the OOM breaker and the loop detector", () => {
     loopDetector.recordContainerStarted("rescue-1");
     oomBreaker.forceTrip("rescue-1");
     expect(oomBreaker.isTripped("rescue-1")).toBe(true);
-    expect(loopDetector.countInWindow("rescue-1")).toBe(3);
 
     const oldRunner = makeStubRunner("rescue-1", false);
     const freshRunner = makeStubRunner("rescue-1", false);
@@ -519,7 +514,10 @@ describe("recovery clears BOTH the OOM breaker and the loop detector", () => {
     );
 
     expect(oomBreaker.isTripped("rescue-1")).toBe(false);
-    expect(loopDetector.countInWindow("rescue-1")).toBe(0);
+    // Without forget() the alert cooldown would also return null for the third start.
+    loopDetector.recordContainerStarted("rescue-1");
+    loopDetector.recordContainerStarted("rescue-1");
+    expect(loopDetector.recordContainerStarted("rescue-1")).not.toBeNull();
   });
 });
 

@@ -105,7 +105,7 @@ describe("ensureServiceNamespaces", () => {
 
   it("knows the range of a network that the first start makes, before a service can call from it", async () => {
     const { ensure, manager } = setup({});
-    await manager.prepareComposeServiceStart(SESSION, ["db"]);
+    await manager.prepareComposeServiceStart(SESSION);
     expect(manager.isLikelySessionContainerIp("172.31.0.9")).toBe(false);
     await ensure({});
     expect(manager.isLikelySessionContainerIp("172.31.0.9")).toBe(true);

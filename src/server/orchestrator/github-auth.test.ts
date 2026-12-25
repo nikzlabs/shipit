@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { GitHubAuthManager, validateGitHubToken, checkGitHubToken } from "./github-auth.js";
+import { GitHubAuthManager, checkGitHubToken } from "./github-auth.js";
 import { CredentialStore } from "./credential-store.js";
 import { GITHUB_READ_TIMEOUT_MS } from "./github-api.js";
 import { mockGitHubThatNeverAnswers } from "./github-pulls-test-helpers.js";
@@ -721,35 +721,6 @@ describe("GitHubAuthManager.enableAutoMerge", () => {
     expect(result.success).toBe(false);
     expect(result.message).toBe("Some novel GitHub error");
     fetchSpy.mockRestore();
-  });
-});
-
-describe("validateGitHubToken", () => {
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
-
-  it("returns null for invalid token", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("Unauthorized", { status: 401 }));
-    const result = await validateGitHubToken("invalid_token_xxx");
-    expect(result).toBeNull();
-  });
-
-  it("returns null when fetch throws (network error)", async () => {
-    vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("fetch failed"));
-    const result = await validateGitHubToken("invalid_token_xxx");
-    expect(result).toBeNull();
-  });
-
-  it("returns user info for valid token", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(JSON.stringify({ login: "octocat", avatar_url: "https://example.com/avatar.png", id: 12345, name: "The Octocat" }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      }),
-    );
-    const result = await validateGitHubToken("ghp_valid_token");
-    expect(result).toEqual({ username: "octocat", avatarUrl: "https://example.com/avatar.png", id: 12345, displayName: "The Octocat" });
   });
 });
 

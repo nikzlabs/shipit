@@ -3,7 +3,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
-  BIN_SEED_MARKER_FILE,
   binSeedMarkerPath,
   packageBinTargets,
   resolvePnpmBinSeedSet,
@@ -330,7 +329,6 @@ describe("seedOverlayBinTargetsOnce", () => {
 
     expect(result).toMatchObject({ files: 1, failed: 0 });
     const marker = binSeedMarkerPath(spec.orchDirs!.upperdir);
-    expect(path.basename(marker)).toBe(BIN_SEED_MARKER_FILE);
     // Beside the upper, never inside it: the upper is the tree the agent sees.
     expect(path.dirname(marker)).toBe(path.dirname(spec.orchDirs!.upperdir));
     expect(JSON.parse(fs.readFileSync(marker, "utf8"))).toMatchObject({ version: 1, files: 1 });

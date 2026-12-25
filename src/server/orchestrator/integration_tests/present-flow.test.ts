@@ -36,19 +36,6 @@ async function waitFor(fn: () => boolean, timeoutMs = 3000, label = "condition")
   throw new Error(`waitFor(${label}) timed out after ${timeoutMs}ms`);
 }
 
-function extForMime(mimeType: string | undefined): string {
-  switch (mimeType) {
-    case "text/plain":
-      return "txt";
-    case "image/svg+xml":
-      return "svg";
-    case undefined:
-    case "text/html":
-    default:
-      return "html";
-  }
-}
-
 async function fetchRaw(workerUrl: string, presentId: string): Promise<{ content: string; mimeType: string }> {
   const res = await fetch(`${workerUrl}/present/${presentId}/raw`);
   expect(res.ok).toBe(true);
@@ -59,7 +46,7 @@ async function submitPresent(
   workerUrl: string,
   body: { content: string; mimeType?: string; title?: string; file?: string },
 ): Promise<{ presentId: string; status: string; filePath: string }> {
-  const filePath = body.file ?? path.join(tmpDir, `artifact-${fileCounter++}.${extForMime(body.mimeType)}`);
+  const filePath = body.file ?? path.join(tmpDir, `artifact-${fileCounter++}.${body.mimeType === "text/plain" ? "txt" : "html"}`);
   await writeFile(filePath, body.content, "utf8");
   const res = await fetch(`${workerUrl}/agent-ops/present/submit`, {
     method: "POST",

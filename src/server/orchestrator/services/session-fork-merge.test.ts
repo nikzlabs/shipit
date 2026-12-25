@@ -230,11 +230,9 @@ describe("session-fork-merge: forkSession base-branch inheritance", () => {
     fs.mkdirSync(sessionsRoot, { recursive: true });
     const result = await forkSession(
       manager,
-      (dir) => ({ dir }) as never,
       () => cacheDir,
       sessionsRoot,
       { authenticated: false, configureGitCredentials: () => {} },
-      { init: () => {} },
       parentRow.id,
       parentDir,
       branchName,
@@ -286,6 +284,14 @@ describe("session-fork-merge: forkSession base-branch inheritance", () => {
       id: "parent-id", title: "Parent", workspaceDir: parentDir,
       branch: "shipit/parent-desc", remoteUrl: bareDir,
     }, bareDir, "main")).rejects.toThrow(/default branch/);
+  });
+
+  it.each(["  ", "has spaces", "a..b"])("refuses the branch name %j", async (branchName) => {
+    const { bareDir, parentDir } = setupParentOnFeatureBranch("main");
+    await expect(fork(parentDir, {
+      id: "parent-id", title: "Parent", workspaceDir: parentDir,
+      branch: "shipit/parent-desc", remoteUrl: bareDir,
+    }, bareDir, branchName)).rejects.toMatchObject({ statusCode: 400 });
   });
 
   it("targets the repo's default branch, not the parent session's branch", async () => {
@@ -445,11 +451,9 @@ describe("session-fork-merge: forkSession reports unresolved LFS content (planni
     fs.mkdirSync(sessionsRoot, { recursive: true });
     const result = await forkSession(
       manager,
-      (dir) => ({ dir }) as never,
       () => bareCacheDir,
       sessionsRoot,
       { authenticated: false, configureGitCredentials: () => {} },
-      { init: () => {} },
       "parent-id",
       parentDir,
       "shipit/forkslug",
@@ -607,9 +611,9 @@ describe("session-fork-merge: forkSession reports unresolved LFS content (planni
     fs.mkdirSync(sessionsRoot, { recursive: true });
 
     await forkSession(
-      manager, (dir) => ({ dir }) as never, () => path.join(tmpDir, "no-such-cache"),
+      manager, () => path.join(tmpDir, "no-such-cache"),
       sessionsRoot, { authenticated: false, configureGitCredentials: () => {} },
-      { init: () => {} }, "parent-id", parentDir, "shipit/forkslug", undefined, "Forked",
+      "parent-id", parentDir, "shipit/forkslug", undefined, "Forked",
       {
         sessionManager: manager,
         runnerRegistry: { get: () => undefined } as never,

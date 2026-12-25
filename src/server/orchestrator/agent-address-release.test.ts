@@ -400,12 +400,12 @@ describe("an address that an agent container gives up", () => {
   it("keeps a network's range when only that inspection fails", async () => {
     vi.stubEnv("SESSION_EGRESS_ENFORCE", "1");
     try {
-      await manager.prepareComposeServiceStart(A, []);
+      await manager.prepareComposeServiceStart(A);
       const { getNetwork } = fake.docker;
       fake.docker.getNetwork = (name) => (name === SESSION_NET
         ? { ...getNetwork(name), inspect: async () => { throw Object.assign(new Error("daemon busy"), { statusCode: 500 }); } }
         : getNetwork(name));
-      await manager.prepareComposeServiceStart(A, []);
+      await manager.prepareComposeServiceStart(A);
     } finally {
       vi.unstubAllEnvs();
     }
@@ -419,10 +419,10 @@ describe("an address that an agent container gives up", () => {
       fake.networks.delete(SESSION_NET);
       const inspecting = deferred();
       fake.gate.networkInspect = inspecting.promise;
-      const older = manager.prepareComposeServiceStart(A, []);
+      const older = manager.prepareComposeServiceStart(A);
       fake.gate.networkInspect = undefined;
       fake.networks.set(SESSION_NET, { subnet: "172.31.0.0/16", next: 3 });
-      await manager.prepareComposeServiceStart(A, []);
+      await manager.prepareComposeServiceStart(A);
       inspecting.resolve();
       await older;
     } finally {
@@ -434,7 +434,7 @@ describe("an address that an agent container gives up", () => {
   it("does not keep refusing the browser on a range whose network has gone", async () => {
     vi.stubEnv("SESSION_EGRESS_ENFORCE", "1");
     try {
-      await manager.prepareComposeServiceStart(A, []);
+      await manager.prepareComposeServiceStart(A);
     } finally {
       vi.unstubAllEnvs();
     }
@@ -494,7 +494,7 @@ describe("an address that an agent container gives up", () => {
   it("refuses a service that ended before Docker could list it, while its network exists", async () => {
     vi.stubEnv("SESSION_EGRESS_ENFORCE", "1");
     try {
-      await manager.prepareComposeServiceStart(A, []);
+      await manager.prepareComposeServiceStart(A);
     } finally {
       vi.unstubAllEnvs();
     }

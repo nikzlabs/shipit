@@ -166,10 +166,8 @@ Initially keep the patterns liberal (any `429` / `rate_limit`, any
 
 ### 6. SSE event name
 
-Pair with the new `claude_account_unauthenticated` event from docs/153:
-
-- `codex_account_unauthenticated` { accountId } — same shape, different
-  provider. docs/150 multi-account failover can consume both uniformly.
+None of its own: the unified `agent_auth_failed` event carries the account (see
+"Implemented notes").
 
 ### 7. Test plan
 
@@ -211,8 +209,8 @@ Claude refresher. It runs only in containerized runtime, iterates Codex provider
 accounts, refreshes with `HOME=<accountRoot>`, repushes rotated account tokens
 to pinned Codex sessions, and emits:
 
-- `codex_account_unauthenticated` / `codex_account_authenticated`
-- unified `agent_auth_failed` with `{ loginId: "openai-chatgpt", accountId, reason }`
+- the refresher events `account_unauthenticated` / `account_reauthenticated`
+- the unified SSE `agent_auth_failed` with `{ loginId: "openai-chatgpt", accountId, reason }`
 
 The first implementation used two commands, `codex login status` (Tier 1) and
 `codex exec --skip-git-repo-check "ok"` (Tier 2), and matched `invalid_grant` in

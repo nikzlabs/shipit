@@ -40,8 +40,6 @@ export interface FileReview {
   fileType: FileReviewType;
   status: ReviewStatus;
   comments: ReviewComment[];
-  /** SHA-256 when the draft was created. */
-  docSnapshotHash: string;
   createdAt: string;
   updatedAt: string;
   sentAt?: string;

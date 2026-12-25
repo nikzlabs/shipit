@@ -22,8 +22,6 @@ export interface SessionLoopDetector {
   recordContainerStarted(sessionId: string): LoopAlert | null;
 
   forget(sessionId: string): void;
-
-  countInWindow(sessionId: string): number;
 }
 
 export function createSessionLoopDetector(opts: LoopDetectorOpts = {}): SessionLoopDetector {
@@ -51,11 +49,6 @@ export function createSessionLoopDetector(opts: LoopDetectorOpts = {}): SessionL
     forget(sessionId: string): void {
       events.delete(sessionId);
       alertedAt.delete(sessionId);
-    },
-    countInWindow(sessionId: string): number {
-      const t = now();
-      const cutoff = t - windowMs;
-      return (events.get(sessionId) ?? []).filter((x) => x > cutoff).length;
     },
   };
 }

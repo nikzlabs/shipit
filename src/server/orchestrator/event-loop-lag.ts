@@ -4,30 +4,30 @@ import { mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { Session } from "node:inspector/promises";
 import { monitorEventLoopDelay, performance, type ELDHistogram } from "node:perf_hooks";
 
-export const EVENT_LOOP_WINDOW_MS = 10_000;
-export const EVENT_LOOP_P99_WARN_MS = 200;
+const EVENT_LOOP_WINDOW_MS = 10_000;
+const EVENT_LOOP_P99_WARN_MS = 200;
 // One long stall is a single sample, which p99 over a window of many samples hides.
-export const EVENT_LOOP_MAX_WARN_MS = 1_000;
+const EVENT_LOOP_MAX_WARN_MS = 1_000;
 // Saturation by many short tasks keeps lag low while throughput collapses; only busy time shows it.
-export const EVENT_LOOP_UTILIZATION_WARN = 0.9;
+const EVENT_LOOP_UTILIZATION_WARN = 0.9;
 // fs, dns.lookup, zlib and crypto share libuv's small threadpool; a stall there leaves the loop idle.
-export const THREADPOOL_WARN_MS = 1_000;
+const THREADPOOL_WARN_MS = 1_000;
 const THREADPOOL_PROBE_MS = 1_000;
 
 // The 2026-12-02 saturation could not be reproduced outside production; a profile taken
 // while it happens is the only evidence of the hot path.
-export const PROFILE_DURATION_MS = 10_000;
-export const PROFILE_MIN_INTERVAL_MS = 60 * 60_000;
-export const PROFILE_KEEP = 5;
+const PROFILE_DURATION_MS = 10_000;
+const PROFILE_MIN_INTERVAL_MS = 60 * 60_000;
+const PROFILE_KEEP = 5;
 export const PROFILE_FAILURE_RETRY_MS = 5 * 60_000;
 // 5x the default 1 ms keeps the profile, and the pause to serialize it, small.
 const PROFILE_SAMPLING_INTERVAL_US = 5_000;
 const SATURATED_WINDOWS_TO_PROFILE = 2;
 const PROFILE_SUFFIX = ".cpuprofile";
 
-export type CaptureCpuProfile = (file: string, durationMs: number) => Promise<void>;
+type CaptureCpuProfile = (file: string, durationMs: number) => Promise<void>;
 
-export async function captureCpuProfile(file: string, durationMs: number): Promise<void> {
+async function captureCpuProfile(file: string, durationMs: number): Promise<void> {
   const session = new Session();
   session.connect();
   try {
@@ -102,14 +102,14 @@ export class SaturationProfiler {
     this.lastStartedAt = now;
     this.inFlight = true;
     const file = path.join(this.opts.dir, `orchestrator-${new Date(now).toISOString().replace(/[:.]/g, "-")}${PROFILE_SUFFIX}`);
-    void this.run(file);
+    this.run(file);
     return file;
   }
 
   /** Settles when the capture started by `observe` has been written and pruned. */
   idle: Promise<void> = Promise.resolve();
 
-  private run(file: string): Promise<void> {
+  private run(file: string): void {
     this.idle = (async () => {
       try {
         await mkdir(this.opts.dir, { recursive: true });
@@ -129,11 +129,8 @@ export class SaturationProfiler {
         await pruneCpuProfiles(this.opts.dir, this.opts.keep ?? PROFILE_KEEP);
       } catch (err) {
         console.warn("[event-loop] pruning old CPU profiles failed:", err instanceof Error ? err.message : err);
-      } finally {
-        this.inFlight = false;
       }
     })();
-    return this.idle;
   }
 }
 

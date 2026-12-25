@@ -23,11 +23,11 @@ import {
 const DEFAULT_STT_PROVIDER = "openai";
 const DEFAULT_TTS_PROVIDER = "openai";
 
-export interface VoiceCredentialStatus {
+interface VoiceCredentialStatus {
   configured: string[];
 }
 
-export interface TranscribeResult {
+interface TranscribeResult {
   text: string;
   rawText: string;
   cleanupErrorCode?: CleanupErrorCode;
@@ -50,7 +50,7 @@ export interface CleanupStatus {
   adoptableVoiceKey: VoiceKeyAdoptionOffer | null;
 }
 
-export interface VoiceKeyAdoptionOffer {
+interface VoiceKeyAdoptionOffer {
   providerId: string;
   providerLabel: string;
   serviceName: string;
@@ -112,7 +112,7 @@ function adoptionWouldRunCleanup(
  * is a forecast — the tab re-reads this status after adopting, so a run that
  * still cannot clean says so rather than leaving the promise standing.
  */
-export function findVoiceKeyAdoptionOffer(
+function findVoiceKeyAdoptionOffer(
   credentialStore: CredentialStore,
   plan: CleanupPlan | null,
 ): VoiceKeyAdoptionOffer | null {

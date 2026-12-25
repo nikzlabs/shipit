@@ -22,20 +22,11 @@ import type { SessionInfo } from "../shared/types.js";
 
 const SESSION = { remoteUrl: "https://github.com/owner/repo.git", kind: "repo" } as unknown as SessionInfo;
 
-interface DockerQuery { volumeFilters?: unknown; containerFilters?: unknown }
-
 function makeDeps(
   existingVolumes: string[],
-  extra: Partial<OverlayProvisionerDeps> & {
-    /** Overlay volumes of a container created before the gate, and whatever still mounts them. */
-    overlayVolumes?: string[];
-    holders?: string[];
-    dockerFails?: boolean;
-    queries?: DockerQuery;
-  } = {},
+  extra: Partial<OverlayProvisionerDeps> = {},
 ): OverlayProvisionerDeps & { inspected: string[] } {
   const inspected: string[] = [];
-  const { overlayVolumes, holders, dockerFails, queries, ...rest } = extra;
   return {
     docker: {
       getVolume: (name: string) => ({
@@ -45,18 +36,9 @@ function makeDeps(
           throw Object.assign(new Error("no such volume"), { statusCode: 404 });
         },
       }),
-      listVolumes: async (opts?: { filters?: unknown }) => {
-        if (queries) queries.volumeFilters = opts?.filters;
-        if (dockerFails) throw new Error("docker is unreachable");
-        return { Volumes: (overlayVolumes ?? []).map((Name) => ({ Name })) };
-      },
-      listContainers: async (opts?: { filters?: unknown }) => {
-        if (queries) queries.containerFilters = opts?.filters;
-        return (holders ?? []).map((name) => ({ Id: name, Names: [name] }));
-      },
     },
     inspected,
-    ...rest,
+    ...extra,
   } as unknown as OverlayProvisionerDeps & { inspected: string[] };
 }
 

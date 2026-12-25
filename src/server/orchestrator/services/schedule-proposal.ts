@@ -78,7 +78,7 @@ export interface ScheduleProposalDeps extends ScheduleSpecDeps {
   getRunnerRegistry: () => SessionRunnerRegistry | undefined;
 }
 
-export const SCHEDULE_PROPOSAL_CARD: DecisionCardKind<"scheduleProposal"> = {
+const SCHEDULE_PROPOSAL_CARD: DecisionCardKind<"scheduleProposal"> = {
   field: "scheduleProposal",
   noun: "schedule proposal",
   updated: (sessionId, cardId, card) => ({ type: "schedule_proposal_update", sessionId, cardId, card }),

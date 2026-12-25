@@ -24,10 +24,6 @@ export function localBlockActive(): boolean {
   return state.active;
 }
 
-export function localBlockReason(): string {
-  return state.reason;
-}
-
 export function _setLocalBlockForTest(active: boolean, reason = "test"): void {
   state = { active, reason };
   hostAddressCache = null;

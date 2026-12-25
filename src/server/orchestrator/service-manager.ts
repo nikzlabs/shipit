@@ -99,12 +99,9 @@ import {
   type ComposeStartModel,
 } from "./compose-cli.js";
 
-export type {
-  SecretsStatusSnapshot,
-  SecretsStatusInternalSnapshot,
-} from "./service-secrets-resolver.js";
+export type { SecretsStatusInternalSnapshot } from "./service-secrets-resolver.js";
 
-export type { ComposeRunner, ComposeQuery, ComposeOutputSink } from "./compose-cli.js";
+export type { ComposeRunner, ComposeQuery } from "./compose-cli.js";
 
 export type ServiceStatus = "stopped" | "starting" | "running" | "error";
 
@@ -145,7 +142,7 @@ export function egressContainmentDiffers(a: EgressContainment, b: EgressContainm
     || contained(a) !== contained(b);
 }
 
-export const INSTALL_FAILED_GATE_MESSAGE =
+const INSTALL_FAILED_GATE_MESSAGE =
   "agent.install failed — dependent service not started";
 
 export const COMPOSE_LOG_PREFIX = "[compose] ";
@@ -157,7 +154,7 @@ export const PLUGIN_PORT_PROBE_DELAY_MS = 45_000;
 // Retry because a running container may still be installing before it binds a port.
 export const PLUGIN_PORT_PROBE_ATTEMPTS = 8;
 
-export const PLUGIN_PORT_PROBE_TIMEOUT_MS = 2_000;
+const PLUGIN_PORT_PROBE_TIMEOUT_MS = 2_000;
 
 function tcpAccepts(host: string, port: number, timeoutMs: number): Promise<boolean> {
   return new Promise((resolve) => {
@@ -181,7 +178,7 @@ export const STARTING_WATCHDOG_MS = 120_000;
 // Added to each service's declared stop grace period, not a fixed total timeout.
 export const GATED_TEARDOWN_GRACE_MARGIN_MS = 60_000;
 
-export const GATE_WATCHDOG_SETTLE_MS = 60_000;
+const GATE_WATCHDOG_SETTLE_MS = 60_000;
 
 // Long enough that a follower failing immediately cannot spin, short enough to keep logs flowing.
 export const LOG_FOLLOWER_REARM_MS = 2_000;
@@ -315,7 +312,7 @@ export interface ServiceManagerOptions {
   sessionImages?: SessionImages;
 }
 
-export interface ServiceManagerEvents {
+interface ServiceManagerEvents {
   service_status: [service: ManagedService];
   service_log: [serviceName: string, text: string];
   stack_ready: [];
@@ -875,14 +872,6 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     return this._installRunning;
   }
 
-  getDeclaredSecretNames(): string[] {
-    return this.secrets.getDeclaredNames();
-  }
-
-  getMissingSecretsByService(): Record<string, string[]> {
-    return this.secrets.getMissingByService();
-  }
-
   getSecretsSnapshot(): SecretsStatusInternalSnapshot {
     return this.secrets.getSnapshot();
   }
@@ -915,10 +904,6 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
 
   getService(name: string): ManagedService | undefined {
     return this.services.get(name);
-  }
-
-  getContainerIpForPort(port: number): string | undefined {
-    return this.resolvePreviewTarget(port)?.containerIp;
   }
 
   resolvePreviewTarget(port: number): { containerIp: string; port: number } | undefined {
@@ -1386,7 +1371,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     }
   }
 
-  streamLogs(name: string): () => void {
+  streamLogs(name: string): void {
     const existing = this.logProcesses.get(name);
     if (existing) {
       killChild(existing);
@@ -1409,7 +1394,7 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
       cwd = this.compose.modelFreeDir();
     } catch (err) {
       console.warn(`[compose:${this.sessionId}] log follower for ${name} not started:`, (err as Error).message);
-      return () => {};
+      return;
     }
     const proc = spawn("docker", args, {
       cwd,
@@ -1451,11 +1436,6 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     const note = this.pendingNotes.get(name);
     this.pendingNotes.delete(name);
     if (note) this.appendShipitLog(name, note);
-
-    return () => {
-      killChild(proc);
-      this.logProcesses.delete(name);
-    };
   }
 
   private ensureLogFollower(name: string): void {
@@ -1712,7 +1692,6 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     const pluginServiceEnv = this.secrets.getPluginServiceEnv();
     return {
       sessionId: this.sessionId,
-      composeConfig: this.composeConfig,
       workspaceVolume: this.workspaceVolume,
       workspaceSubpath: this.workspaceSubpath,
       ...(workspaceDevice ? { workspaceDevice } : {}),

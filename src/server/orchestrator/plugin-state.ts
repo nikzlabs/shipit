@@ -30,7 +30,7 @@ export function pluginDataRoot(sessionDir: string): string {
   return path.join(sessionDir, PLUGIN_DATA_SUBDIR);
 }
 
-export function pluginDataDir(sessionDir: string, alias: string): string {
+function pluginDataDir(sessionDir: string, alias: string): string {
   return path.join(pluginDataRoot(sessionDir), alias);
 }
 
@@ -51,9 +51,9 @@ export function volumeSubpathFor(volumeRoot: string, hostPath: string): string |
   return rel.split(path.sep).join("/");
 }
 
-export type PluginSettingValue = string | number | boolean;
+type PluginSettingValue = string | number | boolean;
 
-export interface ResolvedPluginSettings {
+interface ResolvedPluginSettings {
   values: Record<string, PluginSettingValue>;
   errors: string[];
 }
@@ -169,7 +169,7 @@ export interface PluginStateEntry {
   failure?: string;
 }
 
-export interface PreparePluginStateOptions {
+interface PreparePluginStateOptions {
   sessionDir: string;
   uses: readonly PluginUse[];
   resolver: PluginImportResolver;

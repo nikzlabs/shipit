@@ -9,7 +9,7 @@ import { perSessionCredentialsRoot } from "./session-credentials-scaffold.js";
 import { isShipItOwnSession } from "./shipit-own-sessions.js";
 import { OVERLAY_BASE_SUBDIR } from "./overlay-volume.js";
 import { readBasePointerByHash, withScopeLock } from "./overlay-base.js";
-import { liveOverlayBaseClaims } from "./overlay-base-claims.js";
+import { liveOverlayBaseClaims, overlayBaseGenKey } from "./overlay-base-claims.js";
 import { retiredSharedPnpmStoreRoot } from "./overlay-session.js";
 import { getMessage, sleep, defaultRunDocker } from "./disk-utils.js";
 
@@ -516,7 +516,7 @@ async function staleGenerationCandidates(
       const gen = Number(genMatch[1]);
       if (gen === 0) continue;
       if (currentGen !== null && gen === currentGen) continue;
-      genKey = `${scopeHash}/g${gen}`;
+      genKey = overlayBaseGenKey(scopeHash, gen);
       if (guardedGenKeys.has(genKey)) continue;
     }
     try {

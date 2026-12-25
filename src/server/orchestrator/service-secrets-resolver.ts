@@ -82,8 +82,6 @@ export class ServiceSecretsResolver {
   private readonly warnedPlatformSources = new Set<string>();
   private warnedRefusals = new Set<string>();
 
-  private declaredSecretNames: string[] = [];
-  private missingSecretsByService: Record<string, string[]> = {};
   private snapshot: SecretsStatusInternalSnapshot = {
     declared: [],
     missingByService: {},
@@ -116,14 +114,6 @@ export class ServiceSecretsResolver {
     this.secretsLoader = loader;
   }
 
-  getDeclaredNames(): string[] {
-    return [...this.declaredSecretNames];
-  }
-
-  getMissingByService(): Record<string, string[]> {
-    return { ...this.missingSecretsByService };
-  }
-
   getSnapshot(): SecretsStatusInternalSnapshot {
     return cloneSnapshot(this.snapshot);
   }
@@ -147,10 +137,6 @@ export class ServiceSecretsResolver {
     );
   }
 
-  get dockerSecretsModeEnabled(): boolean {
-    return !!this.dockerSecretsConfig;
-  }
-
   // Run even with no declarations to remove stale secret files.
   async sync(
     parsedServices: ComposeService[],
@@ -168,8 +154,6 @@ export class ServiceSecretsResolver {
       services: parsedServices,
       userSecrets,
     });
-    this.declaredSecretNames = resolution.declaredNames;
-    this.missingSecretsByService = resolution.missingByService;
 
     this.warnPlatformSources(resolution.platformSourceWarnings);
     this.warnRefusals(resolution.refusedByService);

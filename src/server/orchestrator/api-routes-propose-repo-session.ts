@@ -7,7 +7,6 @@ import { validateRepoSessionProposal } from "../shared/repo-session-proposal-val
 import { repoId, repoIdFromOwnerRepo } from "./git-utils.js";
 import { ensureBareCache } from "./repo-git.js";
 import {
-  createClaimSessionService,
   discardSpawnedChild,
   ensureRepoReady,
   grantRepoTrust,
@@ -60,23 +59,6 @@ export async function registerProposeRepoSessionRoutes(
     chatHistoryManager: deps.chatHistoryManager,
     usageManager: deps.usageManager,
   };
-
-  // Share the claim service: its per-repo lock lives in the instance's closure.
-  const claimSessionService = deps.claimSessionService ?? createClaimSessionService({
-    sessionManager: deps.sessionManager,
-    repoStore: deps.repoStore,
-    createGitManager: deps.createGitManager,
-    createRepoGit: deps.createRepoGit,
-    githubAuthManager: deps.githubAuthManager,
-    getSharedRepoDir: deps.getSharedRepoDir,
-    createSessionDirFull: deps.createSessionDirFull,
-    sseBroadcast: deps.sseBroadcast,
-    ...(deps.warmSessionForRepo ? { warmSessionForRepo: deps.warmSessionForRepo } : {}),
-    ...(deps.waitForWarmSession ? { waitForWarmSession: deps.waitForWarmSession } : {}),
-    ...(deps.shouldSkipClaimFetch ? { shouldSkipClaimFetch: deps.shouldSkipClaimFetch } : {}),
-    ...(deps.containerManager ? { containerManager: deps.containerManager } : {}),
-    ...(deps.egressAllowlistStore ? { egressAllowlistStore: deps.egressAllowlistStore } : {}),
-  });
 
   app.post<{
     Params: { sessionId: string };
@@ -284,7 +266,7 @@ export async function registerProposeRepoSessionRoutes(
         const result = await spawnChildSession(
           deps.sessionManager,
           deps.runnerRegistry,
-          claimSessionService,
+          deps.claimSessionService,
           sessionId,
           {
             prompt: card.prompt,

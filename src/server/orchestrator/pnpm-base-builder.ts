@@ -45,7 +45,7 @@ import { splitLockKey } from "./pnpm-lockfile.js";
  */
 
 export const PNPM_BUILDER_LABEL = "shipit-pnpm-base-build";
-export const PNPM_BUILDER_SUBDIR = "pnpm-base-build";
+const PNPM_BUILDER_SUBDIR = "pnpm-base-build";
 
 /**
  * This orchestrator PROCESS, on the container and on the work dir it nests every run under. It is
@@ -67,12 +67,12 @@ const BUILDER_RUN_ID = crypto.randomUUID();
  */
 export const BUILD_PROJECT_DIR = CONTAINER_WORKSPACE_PATH;
 export const BUILD_STORE_DIR = PNPM_STORE_CONTAINER_PATH;
-export const BUILD_ROOT = "/build";
+const BUILD_ROOT = "/build";
 export const BUILD_REGISTRY_DIR = `${BUILD_ROOT}/registry`;
-export const BUILD_HOME_DIR = `${BUILD_ROOT}/home`;
+const BUILD_HOME_DIR = `${BUILD_ROOT}/home`;
 
 /** Loopback only; the container runs with `NetworkMode: none`, so nothing else can reach it. */
-export const BUILD_REGISTRY_PORT = 4873;
+const BUILD_REGISTRY_PORT = 4873;
 export const BUILD_REGISTRY_URL = `http://127.0.0.1:${BUILD_REGISTRY_PORT}/`;
 
 /**
@@ -84,7 +84,7 @@ export const BUILD_REGISTRY_URL = `http://127.0.0.1:${BUILD_REGISTRY_PORT}/`;
  */
 export const BUILDER_PNPM_BIN = "/opt/pnpm/bin/pnpm";
 
-export const DEFAULT_BUILD_TIMEOUT_MS = 15 * 60_000;
+const DEFAULT_BUILD_TIMEOUT_MS = 15 * 60_000;
 const BUILD_MEMORY_BYTES = 4 * 1024 * 1024 * 1024;
 const BUILD_PIDS_LIMIT = 512;
 const LOG_TAIL_LINES = 60;
@@ -194,7 +194,7 @@ server.listen(Number(process.argv[3] || ${BUILD_REGISTRY_PORT}), "127.0.0.1", ()
 });
 `;
 
-export interface BuilderScriptPaths {
+interface BuilderScriptPaths {
   pnpmBin: string;
   projectDir: string;
   registryDir: string;
@@ -204,7 +204,7 @@ export interface BuilderScriptPaths {
   readyFile: string;
 }
 
-export function builderScriptPaths(): BuilderScriptPaths {
+function builderScriptPaths(): BuilderScriptPaths {
   return {
     pnpmBin: BUILDER_PNPM_BIN,
     projectDir: BUILD_PROJECT_DIR,

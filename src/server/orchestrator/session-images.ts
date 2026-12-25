@@ -11,14 +11,14 @@ const UNTAGGED = "untagged";
 const KEY_FILENAME = ".session-images-key";
 const PULLED_FILENAME = ".pulled-images.json";
 
-export interface StoredImage {
+interface StoredImage {
   id: string;
   tags: readonly string[];
   /** Names by digest, which a pull by digest leaves as the only ones. */
   digests?: readonly string[];
 }
 
-export type PullImage = (ref: string, platform: string | undefined) => Promise<void>;
+type PullImage = (ref: string, platform: string | undefined) => Promise<void>;
 
 export interface SessionImagesOptions {
   docker: Pick<Docker, "getImage" | "listImages">;

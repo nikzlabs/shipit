@@ -19,16 +19,8 @@ import { takeSessionHold } from "../session-hold.js";
 const RECOVERY_WORKER_TIMEOUT_MS = 3000;
 const RESTART_READY_TIMEOUT_MS = 8000;
 const RESTART_FLUSH_TIMEOUT_MS = 10000;
-
-// Zero entries use the readiness wait instead of a phase timeout.
-const PHASE_TIMEOUT_MS: Record<Exclude<RescuePhase, "ready" | "failed">, number> = {
-  stopping_stack: 10000,
-  destroying_container: 8000,
-  creating_container: 0,
-  starting_stack: 0,
-  restarting_agent: 0,
-};
-
+const STOP_STACK_TIMEOUT_MS = 10000;
+const DESTROY_CONTAINER_TIMEOUT_MS = 8000;
 const REAP_ORPHANS_TIMEOUT_MS = 10000;
 
 interface RecoveryRunner extends SessionRunnerInterface {
@@ -48,7 +40,7 @@ export interface RecoveryDeps {
   sseBroadcast?: (event: string, data: unknown) => void;
 }
 
-export interface KillAgentResult {
+interface KillAgentResult {
   killed: boolean;
   noop: boolean;
 }
@@ -165,7 +157,7 @@ export async function restartContainer(
   emit("stopping_stack");
   if (runner?.serviceManager) {
     try {
-      await withTimeout(runner.serviceManager.stop(), PHASE_TIMEOUT_MS.stopping_stack);
+      await withTimeout(runner.serviceManager.stop(), STOP_STACK_TIMEOUT_MS);
     } catch (err) {
       console.warn(`[rescue] stop compose stack failed for ${sessionId}:`, err);
     }
@@ -196,7 +188,7 @@ export async function restartContainer(
       await withTimeout(
         // Preview origins remain valid across the immediate replacement.
         deps.containerManager.destroy(sessionId, { replacementFollows: true }),
-        PHASE_TIMEOUT_MS.destroying_container,
+        DESTROY_CONTAINER_TIMEOUT_MS,
       );
     } catch (err) {
       console.warn(`[rescue] destroy container failed for ${sessionId}:`, err);
@@ -206,7 +198,7 @@ export async function restartContainer(
     try {
       await withTimeout(
         deps.containerManager.destroy(sessionId, { replacementFollows: true }),
-        PHASE_TIMEOUT_MS.destroying_container,
+        DESTROY_CONTAINER_TIMEOUT_MS,
       );
     } catch (err) {
       console.warn(`[rescue] cancelling an in-flight create failed for ${sessionId}:`, err);
@@ -398,7 +390,7 @@ export async function restartAgent(
     try {
       await withTimeout(
         deps.containerManager.destroyAgentContainer(sessionId),
-        PHASE_TIMEOUT_MS.destroying_container,
+        DESTROY_CONTAINER_TIMEOUT_MS,
       );
     } catch (err) {
       console.warn(`[restart-agent] destroy container failed for ${sessionId}:`, err);
@@ -408,7 +400,7 @@ export async function restartAgent(
     try {
       await withTimeout(
         deps.containerManager.destroyAgentContainer(sessionId),
-        PHASE_TIMEOUT_MS.destroying_container,
+        DESTROY_CONTAINER_TIMEOUT_MS,
       );
     } catch (err) {
       console.warn(`[restart-agent] cancelling an in-flight create failed for ${sessionId}:`, err);
@@ -505,7 +497,6 @@ async function waitForContainerReady(
 }
 
 async function withTimeout<T>(p: Promise<T>, ms: number): Promise<T | undefined> {
-  if (ms <= 0) return await p;
   let timer: NodeJS.Timeout | undefined;
   try {
     return await Promise.race<T | undefined>([

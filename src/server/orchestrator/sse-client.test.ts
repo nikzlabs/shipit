@@ -6,7 +6,6 @@ interface TestServer {
   url: string;
   send: (chunk: string) => void;
   close: () => Promise<void>;
-  clientCount: () => number;
   waitForClient: () => Promise<http.ServerResponse>;
 }
 
@@ -16,7 +15,6 @@ async function startTestServer(): Promise<TestServer> {
   const firstClient = new Promise<http.ServerResponse>((resolve) => {
     resolveFirstClient = resolve;
   });
-  let connectedCount = 0;
 
   const server = http.createServer((_req, res) => {
     res.writeHead(200, {
@@ -27,13 +25,11 @@ async function startTestServer(): Promise<TestServer> {
     // Flush headers so an idle server still starts the client's timeout.
     res.write(": connected\n\n");
     activeRes = res;
-    connectedCount++;
     if (resolveFirstClient) {
       resolveFirstClient(res);
       resolveFirstClient = null;
     }
     res.on("close", () => {
-      connectedCount = Math.max(0, connectedCount - 1);
       if (activeRes === res) activeRes = null;
     });
   });
@@ -59,7 +55,6 @@ async function startTestServer(): Promise<TestServer> {
           else resolve();
         });
       }),
-    clientCount: () => connectedCount,
     waitForClient: () => firstClient,
   };
 }

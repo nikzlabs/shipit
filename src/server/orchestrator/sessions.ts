@@ -1034,20 +1034,6 @@ export class SessionManager {
     return result.changes > 0;
   }
 
-  listMergedNotArchived(): SessionInfo[] {
-    const rows = this.db.prepare(
-      "SELECT * FROM sessions WHERE merged_at IS NOT NULL AND user_archived = 0 ORDER BY merged_at DESC",
-    ).all() as SessionRow[];
-    return rows.map((r) => this.fromRow(r));
-  }
-
-  listMergedNotArchivedByRemoteUrl(remoteUrl: string): SessionInfo[] {
-    const rows = this.db.prepare(
-      "SELECT * FROM sessions WHERE merged_at IS NOT NULL AND user_archived = 0 AND remote_url = ? ORDER BY merged_at DESC",
-    ).all(remoteUrl) as SessionRow[];
-    return rows.map((r) => this.fromRow(r));
-  }
-
   // This legacy name means disk-evicted, not necessarily user-hidden.
   listArchived(): SessionInfo[] {
     const rows = this.db.prepare(
@@ -1075,10 +1061,6 @@ export class SessionManager {
       "SELECT * FROM sessions ORDER BY last_used_at DESC, rowid DESC",
     ).all() as SessionRow[];
     return rows.map((r) => this.fromRow(r));
-  }
-
-  clear(): void {
-    this.db.prepare("DELETE FROM sessions").run();
   }
 
   delete(id: string): boolean {
@@ -1423,22 +1405,6 @@ export class SessionManager {
 
   private heldTurnExists(heldId: number): boolean {
     return this.db.prepare("SELECT 1 FROM held_turns WHERE id = ?").get(heldId) !== undefined;
-  }
-
-  setProviderRoute(id: string, kind: ProviderRouteKind, routeId: string): void {
-    const session = this.get(id);
-    this.db.prepare(
-      `UPDATE sessions
-       SET provider_route_kind = ?, provider_route_id = ?,
-           provider_route_service_id = ?, provider_route_billing_mode = ?
-       WHERE id = ?`,
-    ).run(
-      kind,
-      routeId,
-      session?.serviceId ?? null,
-      billingModeForRoute(kind, routeId) ?? session?.billingMode ?? null,
-      id,
-    );
   }
 
   // Callers compute rootSessionId as parent.rootSessionId ?? parent.id.

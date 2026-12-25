@@ -4,7 +4,6 @@ import type { ReleaseStatusSummary, ReleasePhase } from "../shared/types/release
 import { parseGitHubRemote } from "./git-utils.js";
 
 export const RELEASE_POLL_INTERVAL_MS = 15_000;
-export const RELEASE_SLOW_INTERVAL_MS = 120_000;
 const VIEWER_DETACH_GRACE_MS = 60_000;
 
 const ACTIVE_PHASES: ReadonlySet<ReleasePhase> = new Set(["pr_open", "pr_merged", "gating", "deploying"]);
@@ -99,12 +98,6 @@ export class ReleaseStatusPoller {
       return true;
     }
     return false;
-  }
-
-  private perSessionInterval(sessionId: string): number {
-    const card = this.cards.get(sessionId);
-    if (card && ACTIVE_PHASES.has(card.phase)) return RELEASE_POLL_INTERVAL_MS;
-    return RELEASE_SLOW_INTERVAL_MS;
   }
 
   notifyViewerAttached(): void {
@@ -309,9 +302,8 @@ export class ReleaseStatusPoller {
     const now = Date.now();
     for (const [sessionId, card] of this.cards) {
       if (!ACTIVE_PHASES.has(card.phase)) continue;
-      const interval = this.perSessionInterval(sessionId);
       const last = this.lastPolledAt.get(sessionId) ?? 0;
-      if (now - last < interval) continue;
+      if (now - last < RELEASE_POLL_INTERVAL_MS) continue;
       void this.pollSession(sessionId).catch((err: unknown) => {
         console.error(`[release-poller] poll error for ${sessionId}:`, err);
       });

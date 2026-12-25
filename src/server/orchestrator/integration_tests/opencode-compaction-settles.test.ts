@@ -134,7 +134,6 @@ describe("an OpenCode compaction turn settles (planning#644)", () => {
       emitUserEcho: false,
       persistUserMessage: vi.fn(),
       isNewSession: false,
-      fallbackTitle: "t",
       turnStartHeadHash: null,
       drainNext,
       emit: () => {},

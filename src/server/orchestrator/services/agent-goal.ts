@@ -134,7 +134,7 @@ const STATUS_LABELS: Record<string, string> = {
   interrupted: "interrupted",
 };
 
-export function goalStatusLabel(status: string): string {
+function goalStatusLabel(status: string): string {
   return STATUS_LABELS[status] ?? status;
 }
 

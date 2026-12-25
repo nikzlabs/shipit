@@ -13,7 +13,6 @@ import {
   TURN_COMPLETED,
   turnNoResult,
   type TurnHandle,
-  type TurnOutcome,
 } from "./turn-settlement.js";
 import { storeOnlyInbox } from "./session-inbox-test-helpers.js";
 
@@ -23,9 +22,7 @@ class FakeRunner {
   disposed = false;
   agentId = "claude" as const;
   dispatched: AgentDispatchOptions[] = [];
-  emitted: unknown[] = [];
   autoCompleteTurn = true;
-  turnOutcome: TurnOutcome = TURN_COMPLETED;
   activeDeliveryId: string | undefined;
   private readonly queuedDeliveries = new Set<string>();
   private pendingComplete: (() => void)[] = [];
@@ -44,7 +41,7 @@ class FakeRunner {
         this.queuedDeliveries.delete(opts.deliveryId);
         if (this.activeDeliveryId === opts.deliveryId) this.activeDeliveryId = undefined;
       }
-      opts.onTurnComplete!(this.turnOutcome);
+      opts.onTurnComplete!(TURN_COMPLETED);
     };
     if (held) { this.pendingComplete.push(fire); return settlement; }
     fire();
@@ -64,7 +61,7 @@ class FakeRunner {
     this.pendingComplete = [];
     for (const fire of pending) fire();
   }
-  emitMessage(msg: unknown): void { this.emitted.push(msg); }
+  emitMessage(): void {}
 }
 
 interface Control {

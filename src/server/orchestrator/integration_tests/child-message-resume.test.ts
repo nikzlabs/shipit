@@ -30,8 +30,6 @@ function createFakeDocker(opts: { failCreateAfter?: number } = {}) {
   const eventEmitter = new EventEmitter();
 
   return {
-    _containers: containers,
-    _eventEmitter: eventEmitter,
     _createCount: () => containerCounter,
 
     ping: async () => "OK",

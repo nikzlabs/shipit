@@ -352,7 +352,7 @@ async function settle(
     deps.claims.beginMerging(claim);
     const live = deps.claims.get(claim.sessionId);
     if (live?.armId !== claim.armId || live.expectedSha !== claim.expectedSha) {
-      return { result: "settled", merged: true, ownSession: false };
+      return { result: "settled", ownSession: false };
     }
     const outcome = await settleAgentMerge(
       {

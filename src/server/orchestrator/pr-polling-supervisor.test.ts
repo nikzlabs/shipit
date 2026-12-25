@@ -9,12 +9,6 @@ import {
 import type { SessionManager } from "./sessions.js";
 import type { GitHubAuthManager } from "./github-auth.js";
 
-// eslint-disable-next-line no-restricted-syntax -- vi.mock's importOriginal generic needs an inline import() type
-vi.mock("./workflow-loader.js", async (importOriginal: () => Promise<typeof import("./workflow-loader.js")>) => {
-  const actual = await importOriginal();
-  return { ...actual, loadAndParseWorkflows: vi.fn() };
-});
-
 describe("PrPollingSupervisor — per-repo cadence scaling (Strategy 2)", () => {
   let poller: PrStatusPoller;
   let sseBroadcast: ReturnType<typeof vi.fn<(event: string, data: unknown) => void>>;

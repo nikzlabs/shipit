@@ -69,7 +69,6 @@ export class FileReviewStore {
       fileType: row.file_type as FileReviewType,
       status: row.status as FileReview["status"],
       comments: parsedComments,
-      docSnapshotHash: row.doc_snapshot_hash,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
       sentAt: row.sent_at ?? undefined,
@@ -110,7 +109,6 @@ export class FileReviewStore {
     sessionId: string,
     filePath: string,
     fileType: FileReviewType,
-    docSnapshotHash: string,
   ): FileReview {
     const existing = this.getDraft(sessionId, filePath);
     if (existing) return existing;
@@ -120,13 +118,12 @@ export class FileReviewStore {
     this.db.prepare(`
       INSERT INTO file_reviews
         (id, session_id, file_path, file_type, status, doc_snapshot_hash, section_headings, created_at, updated_at)
-      VALUES (?, ?, ?, ?, 'draft', ?, '[]', ?, ?)
+      VALUES (?, ?, ?, ?, 'draft', '', '[]', ?, ?)
     `).run(
       id,
       sessionId,
       filePath,
       fileType,
-      docSnapshotHash,
       now,
       now,
     );
@@ -138,7 +135,6 @@ export class FileReviewStore {
       fileType,
       status: "draft",
       comments: [],
-      docSnapshotHash,
       createdAt: now,
       updatedAt: now,
     };

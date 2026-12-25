@@ -37,7 +37,6 @@ function conversation() {
 function makeGitHub(over: Record<string, unknown> = {}): GitHubAuthManager {
   return {
     authenticated: true,
-    viewPullRequest: vi.fn(async () => pr()),
     viewPullRequestResult: vi.fn(async () => ({ ok: true, pr: pr() })),
     viewPullRequestConversation: vi.fn(async () => ({ ok: true, conversation: conversation() })),
     ...over,

@@ -664,14 +664,6 @@ export class CredentialStore {
     this.save();
   }
 
-  deleteMcpOAuthClient(source: string): void {
-    if (this.data.mcpOAuthClients && source in this.data.mcpOAuthClients) {
-      // eslint-disable-next-line @typescript-eslint/no-dynamic-delete -- keyed by provider source id
-      delete this.data.mcpOAuthClients[source];
-      this.save();
-    }
-  }
-
   getGithubToken(): string | null {
     const token = this.data.githubToken;
     if (typeof token === "string" && token.trim()) {
@@ -771,10 +763,6 @@ export class CredentialStore {
     return this.getDeclaredSetting("voice.deliveryMode");
   }
 
-  setVoiceDeliveryMode(mode: VoiceDeliveryMode): void {
-    this.setDeclaredSetting("voice.deliveryMode", mode);
-  }
-
   getVoiceWebhook(): { url: string; token: string } | null {
     const wh = this.data.voiceWebhook;
     if (wh && typeof wh.url === "string" && wh.url.trim()) {
@@ -821,16 +809,8 @@ export class CredentialStore {
     return this.getDeclaredSetting("advanced.memoryBudgetMb");
   }
 
-  setMemoryBudgetMb(mb: number | null): void {
-    this.setDeclaredSetting("advanced.memoryBudgetMb", mb);
-  }
-
   getAgentSystemInstructionsEnabled(): boolean {
     return this.getDeclaredSetting("instructions.agentInstructionsEnabled");
-  }
-
-  setAgentSystemInstructionsEnabled(enabled: boolean): void {
-    this.setDeclaredSetting("instructions.agentInstructionsEnabled", enabled);
   }
 
   getAutoCreatePr(): boolean {
@@ -914,10 +894,6 @@ export class CredentialStore {
     return this.getDeclaredSetting("advanced.autoResetMergedBranch");
   }
 
-  setAutoResetMergedBranch(enabled: boolean): void {
-    this.setDeclaredSetting("advanced.autoResetMergedBranch", enabled);
-  }
-
   getSessionStatusCard(): boolean {
     return this.getDeclaredSetting("advanced.sessionStatusCard");
   }
@@ -991,15 +967,6 @@ export class CredentialStore {
       (r) => r.id === stored.modelId,
     );
     return retired ? { ...stored } : undefined;
-  }
-
-  getReviewerPins(): Partial<Record<ReviewerSlot, ReviewerPin>> {
-    const out: Partial<Record<ReviewerSlot, ReviewerPin>> = {};
-    for (const slot of REVIEWER_SLOTS) {
-      const pin = this.getReviewerPin(slot);
-      if (pin) out[slot] = pin;
-    }
-    return out;
   }
 
   setReviewerPin(slot: ReviewerSlot, pin: ReviewerPin | null): void {
@@ -1132,11 +1099,6 @@ export class CredentialStore {
     return (this.data.sshHosts ?? []).map(publicSshHost);
   }
 
-  getSshHost(id: string): SshHostPublic | undefined {
-    const found = this.data.sshHosts?.find((h) => h.id === id);
-    return found ? publicSshHost(found) : undefined;
-  }
-
   /** The SERVER's recorded key — public material, for `known_hosts`. */
   getSshHostKeyBlob(id: string): string | undefined {
     return this.data.sshHosts?.find((h) => h.id === id)?.hostKeyBlob;
@@ -1257,11 +1219,6 @@ export class CredentialStore {
     this.data.sshHosts = hosts;
     this.save();
     return publicSshHost(next);
-  }
-
-  clear(): void {
-    this.data = {};
-    this.save();
   }
 }
 

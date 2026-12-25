@@ -7,12 +7,12 @@ import { performance } from "node:perf_hooks";
  * a 14 s block plus minutes of saturation made a healthy worker look unreachable for 109 s).
  */
 
-export const HEARTBEAT_MS = 500;
+const HEARTBEAT_MS = 500;
 /** A tick this late means the loop was blocked for the whole gap. */
-export const STALL_DRIFT_MS = 1_000;
+const STALL_DRIFT_MS = 1_000;
 /** Saturation shows as a busy loop with short tasks, which drift alone does not reveal. */
-export const SATURATED_UTILIZATION = 0.9;
-export const UTILIZATION_WINDOW_TICKS = 4;
+const SATURATED_UTILIZATION = 0.9;
+const UTILIZATION_WINDOW_TICKS = 4;
 /** After a stall the backlog is still draining, and a probe sent then can time out on our side. */
 export const RECOVERY_GRACE_MS = 30_000;
 const RETAIN_MS = 30 * 60_000;

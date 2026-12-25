@@ -112,7 +112,7 @@ export function shareTreeOnce(targetPath: string, opts: { beside?: boolean } = {
   }
 }
 
-export const SHARED_GID_MARKER_PREFIX = ".shipit-shared-gid-";
+const SHARED_GID_MARKER_PREFIX = ".shipit-shared-gid-";
 
 // Contents need a separate recursive pass; the entrypoint prunes shared mounts.
 export function shareWithAllSessions(targetPath: string): void {
@@ -152,7 +152,7 @@ function addGroupWrite(p: string, stat: fs.Stats): void {
 
 const DEFAULT_ACL_BATCH = 256;
 
-export type DefaultAclRunner = (dirs: readonly string[]) => void;
+type DefaultAclRunner = (dirs: readonly string[]) => void;
 
 function spawnSetfacl(dirs: readonly string[]): void {
   execFileSync("setfacl", ["-d", "-m", "g::rwx", "--", ...dirs], { stdio: "ignore" });

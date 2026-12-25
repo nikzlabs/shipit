@@ -400,14 +400,3 @@ async function finalize(
   writeBasePointer(stateDir, pointer);
   return { outcome: next.outcome, pointer };
 }
-
-// Consult before installing: a flatten needs a clean snapshot built over an empty lowerdir.
-export function shouldFlattenNext(
-  stateDir: string,
-  scope: OverlayScope,
-  depthCap: number = DEFAULT_DEPTH_CAP,
-): boolean {
-  const current = readBasePointer(stateDir, scope);
-  if (!current) return false;
-  return current.depth + 1 >= depthCap;
-}

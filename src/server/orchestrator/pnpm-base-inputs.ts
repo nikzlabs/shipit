@@ -25,10 +25,10 @@ export const PNPM_LOCKFILE = "pnpm-lock.yaml";
 export const PNPM_WORKSPACE_YAML = "pnpm-workspace.yaml";
 
 /** A repo with more manifests than this is refused rather than staged; see `stagePnpmInputs`. */
-export const MAX_STAGED_MANIFESTS = 2000;
+const MAX_STAGED_MANIFESTS = 2000;
 
 /** Every input here is repo-authored, so parsing one is work a repo can ask the orchestrator for. */
-export const MAX_INPUT_BYTES = 64 * 1024 * 1024;
+const MAX_INPUT_BYTES = 64 * 1024 * 1024;
 
 /**
  * Total across every `patchedDependencies` file. A patch is a diff against one package, so this
@@ -44,7 +44,7 @@ export const MAX_PATCH_BYTES = 4 * 1024 * 1024;
  * `pnpm` field in `package.json` is no longer read at all (measured 2026-09-21 on 12.5.1:
  * "The \"pnpm\" field in package.json is no longer read by pnpm", and the patch is not applied).
  */
-export interface StagedPatch {
+interface StagedPatch {
   key: string;
   relPath: string | null;
   /** The hash pnpm derives from the staged patch, or null when the commit carries no such file. */
@@ -56,8 +56,6 @@ export interface StagedPatch {
 export interface StagedPnpmInputs {
   /** Directory holding the staged copy of every build input. */
   dir: string;
-  commit: string;
-  lockText: string;
   lock: ParsedPnpmLock;
   workspaceYaml: Record<string, unknown> | null;
   /** `.npmrc` files that apply to the build, root first. */
@@ -70,7 +68,7 @@ export interface StagedPnpmInputs {
   patches: StagedPatch[];
 }
 
-export type PnpmIneligibleCode =
+type PnpmIneligibleCode =
   | "no-lockfile"
   | "unreadable-lockfile"
   | "unreadable-input"
@@ -97,7 +95,7 @@ export interface PnpmIneligible {
   detail: string;
 }
 
-export interface PnpmEligible {
+interface PnpmEligible {
   eligible: true;
   /** Registry packages to resolve, verify and stage, in lockfile order. */
   packages: { key: string; name: string; version: string; integrity: string }[];
@@ -370,8 +368,6 @@ export async function stagePnpmInputs(args: {
 
   return {
     dir: args.destDir,
-    commit: args.commit,
-    lockText,
     lock,
     workspaceYaml,
     npmrc: staged
@@ -445,7 +441,7 @@ async function resolvePatches(args: {
   return { entries, files };
 }
 
-export interface EligibilityOptions {
+interface EligibilityOptions {
   /**
    * Scopes the operator authorizes an alternative registry for, `@scope` -> registry URL. A
    * `.npmrc` may not introduce one of its own: the orchestrator decides where bytes come from

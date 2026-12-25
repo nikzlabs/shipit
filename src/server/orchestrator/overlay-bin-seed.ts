@@ -27,13 +27,13 @@ import type { SessionIdentity } from "../shared/session-identity.js";
 const PNPM_VIRTUAL_STORE_DIR = ".pnpm";
 
 /** Beside the upper, never inside it: the upper is the mounted tree the agent sees. */
-export const BIN_SEED_MARKER_FILE = "bin-seed.json";
+const BIN_SEED_MARKER_FILE = "bin-seed.json";
 
 // A `directories.bin` is ordinary package content; bound the walk rather than trusting its shape.
 const MAX_BIN_DIR_DEPTH = 16;
 const MAX_BIN_DIR_FILES = 4096;
 
-export interface BinSeedMarker {
+interface BinSeedMarker {
   version: 1;
   seededAt: string;
   files: number;
@@ -191,7 +191,7 @@ export function seedBinTargetsIntoUpper(args: {
     return result;
   }
   try {
-    for (const rel of targets) seedOne({ rootFd, lowerdir, upperdir, rel, owner, result });
+    for (const rel of targets) seedOne({ rootFd, lowerdir, rel, owner, result });
   } finally {
     fs.closeSync(rootFd);
   }
@@ -201,7 +201,6 @@ export function seedBinTargetsIntoUpper(args: {
 function seedOne(args: {
   rootFd: number;
   lowerdir: string;
-  upperdir: string;
   rel: string;
   owner: SessionIdentity | null;
   result: BinSeedResult;

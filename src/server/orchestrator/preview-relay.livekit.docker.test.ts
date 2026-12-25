@@ -123,7 +123,7 @@ async function startLivekit(): Promise<string> {
   const [base, override] = [path.join(dir, "snapshot.yml"), path.join(dir, "override.yml")];
   writeFileSync(base, stringify(escapeDollars({ services })));
   writeFileSync(override, generateComposeOverride([{ name: "livekit" }], {
-    sessionId: SESSION, composeConfig: { file: "docker-compose.yml", dockerSocket: false }, isolateNetwork: true, netnsHolders: holders,
+    sessionId: SESSION, isolateNetwork: true, netnsHolders: holders,
   }));
   const project = composeProjectName(SESSION);
   await docker("compose", "-p", project, "-f", base, "-f", override, "up", "-d");

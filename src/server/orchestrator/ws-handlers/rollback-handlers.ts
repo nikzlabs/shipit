@@ -327,11 +327,9 @@ export async function handleRewindAtGap(ctx: RewindCtx, msg: WsRewindAtGap): Pro
           : generateBranchPrefix();
       const result = await forkSession(
         ctx.sessionManager,
-        ctx.createRepoGit,
         ctx.getSharedRepoDir,
         ctx.sessionsRoot,
         ctx.githubAuthManager,
-        { init: () => {} },
         sessionId,
         sessionDir,
         branchName,

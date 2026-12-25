@@ -16,7 +16,6 @@ function makeRunnerWithDeps(): {
   runner: SessionRunner;
   agents: FakeAgent[];
   deps: SystemTurnDeps;
-  autoCommit: SystemTurnDeps["autoCommit"];
 } {
   const runner = new SessionRunner({
     sessionId: "s1",
@@ -27,7 +26,7 @@ function makeRunnerWithDeps(): {
   const { deps } = makeDispatchTurnDeps(agents, []);
   deps.steerInputs = () => ({ liveSteering: true, steeringCapable: true });
   runner.setSystemTurnDeps(deps);
-  return { runner, agents, deps, autoCommit: deps.autoCommit };
+  return { runner, agents, deps };
 }
 
 describe("a superseded turn settles (planning#318)", () => {

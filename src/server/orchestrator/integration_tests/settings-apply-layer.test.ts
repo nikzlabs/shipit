@@ -5,11 +5,6 @@ import path from "node:path";
 import http from "node:http";
 import { buildApp } from "../index.js";
 
-// Avoid spawning npm.
-vi.mock("../templates.js", async (importOriginal) => {
-  const mod = await importOriginal() as Record<string, unknown>;
-  return { ...mod, generatePackageLock: vi.fn().mockResolvedValue(undefined) };
-});
 import type { FastifyInstance } from "fastify";
 import { GitManager } from "../../shared/git.js";
 import { SessionManager } from "../sessions.js";

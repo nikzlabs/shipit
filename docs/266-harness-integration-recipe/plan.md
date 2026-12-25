@@ -369,12 +369,12 @@ guard-tested), client `harnessNames`
 Also compiler-forced: the `switch` in `buildLocalAgentFactory`
 (`orchestrator/app-di.ts:702` — exhaustive `never` default).
 
-🚩 **Not** compiler-forced, despite looking like it: the four runtime tables
+🚩 **Not** compiler-forced, despite looking like it: the three runtime tables
 in `orchestrator/agents/index.ts` (`buildAgentRuntime`) are ordinary `Map`s
 — widening `AgentId` does not error on a missing entry. `authManagers` is
 keyed by `LoginIntegrationId` (self-keyed from each manager's `loginId`, so
-it can't disagree with what it holds); `limitsProviders`, `runParamsPreps`,
-and `parallelSessionsSections` are `Map<AgentId, …>` appended by hand — the
+it can't disagree with what it holds); `limitsProviders` and `runParamsPreps`
+are `Map<AgentId, …>` appended by hand — the
 file header states the rule (one new folder + one entry per map), but only
 review enforces it. Separately, `agent-instructions.ts:41` has its **own**
 local `PARALLEL_SESSIONS_SECTIONS` map, deliberately *not* derived from
@@ -469,8 +469,8 @@ that bite:
 ### 7. The orchestrator folder — `src/server/orchestrator/agents/<id>/`
 
 `index.ts`, `auth-manager.ts` (if subscription login), `limits-provider.ts`
-(if quota display), `run-params-prep.ts`, `system-prompt.md` + `.ts` — then
-one entry per table in `agents/index.ts`, and the local-mode factory switch
+(if quota display), `run-params-prep.ts` (if the run params need shaping),
+`system-prompt.md` + `.ts` — then one entry per table in `agents/index.ts`, and the local-mode factory switch
 in `app-di.ts`.
 
 - 🚩 The *existing* backends' system prompts name the other CLIs by name

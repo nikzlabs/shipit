@@ -204,9 +204,6 @@ function makeStubHistory(captured: { role: string; text: string }[]): ChatHistor
       captured.push(...inProgress);
       inProgress = [];
     },
-    clearInProgress: (_sessionId: string) => {
-      inProgress = [];
-    },
   } as unknown as ChatHistoryManager;
 }
 
@@ -232,9 +229,14 @@ function makeStubUsageManager(): UsageManager {
 }
 
 
+type FlowDeps = Parameters<typeof runRebaseFlow>[0] & {
+  agentFactory?: SystemTurnDeps["agentFactory"];
+  usageManager: UsageManager;
+};
+
 // Without this the runner has no system-turn deps, and a dispatch never starts a turn.
 function wireSystemTurnDeps(
-  deps: Parameters<typeof runRebaseFlow>[0],
+  deps: FlowDeps,
   extra: Pick<SystemTurnDeps, "answerHold" | "steerInputs"> = {},
 ): void {
   deps.runner.setSystemTurnDeps({
@@ -259,7 +261,7 @@ function wireSystemTurnDeps(
 }
 
 async function runFlow(
-  deps: Parameters<typeof runRebaseFlow>[0],
+  deps: FlowDeps,
   baseBranch: string,
 ): ReturnType<typeof runRebaseFlow> {
   wireSystemTurnDeps(deps);
@@ -581,7 +583,7 @@ describe("rebase-driver: runRebaseFlow", () => {
     const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
     let awaiting = false;
     let agentInvocations = 0;
-    const deps: Parameters<typeof runRebaseFlow>[0] = {
+    const deps: FlowDeps = {
       git,
       githubAuthManager: makeStubAuth(true),
       runner,
@@ -2019,7 +2021,6 @@ describe("rebase-driver: planning#338 displacement + queue hold", () => {
         runner,
         sessionManager: makeStubSessionManager(),
         chatHistoryManager: makeStubHistory(captured),
-        usageManager: makeStubUsageManager(),
         sseBroadcast: () => {},
         recordSyncCard: true,
       }, "main"), { runner, git, captured });
@@ -3428,7 +3429,7 @@ describe("rebase-driver: the flow releases its own hold, not one that changed ha
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  function setupDivergedSession(): { git: GitManager; runner: SessionRunner; deps: Parameters<typeof runRebaseFlow>[0] } {
+  function setupDivergedSession(): { git: GitManager; runner: SessionRunner; deps: FlowDeps } {
     const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
     createCleanDivergence(bareDir, workDir);
     execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
@@ -4351,7 +4352,7 @@ describe("rebase-driver: the conflict-resolution turn is an ordinary turn", () =
     runner: SessionRunner;
     log: string[];
     agents: StreamingRebaseAgent[];
-    deps: Parameters<typeof runRebaseFlow>[0];
+    deps: FlowDeps;
   } {
     const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
     createConflictingDivergence(bareDir, workDir);
@@ -4364,7 +4365,7 @@ describe("rebase-driver: the conflict-resolution turn is an ordinary turn", () =
       log.push("stage");
       await stage();
     });
-    const deps: Parameters<typeof runRebaseFlow>[0] = {
+    const deps: FlowDeps = {
       git,
       githubAuthManager: makeStubAuth(false),
       runner,
@@ -4596,7 +4597,7 @@ describe("docs/343-agent-merge-cancel-notice: a pending merge request follows Sh
     git: GitManager,
     captured: { role: string; text: string }[],
     opts: { authenticated?: boolean } = {},
-  ): Parameters<typeof runRebaseFlow>[0] {
+  ): FlowDeps {
     return {
       git,
       githubAuthManager: makeStubAuth(opts.authenticated ?? true),

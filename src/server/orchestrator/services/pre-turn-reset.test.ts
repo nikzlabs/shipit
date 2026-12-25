@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
-import { computeResetEligible, computeResetBlocker, checkResetPreconditions, autoResetMergedBranchOnContinue, isResetEligible, emitResetEligible, announceResetStateOnMerge, clearResetSkipEpisode, mergeContinueAnchor, resetBranchToBaseExplicit, RESET_REFUSAL_GUIDANCE, type PreTurnResetDeps, type MergeNoticeRunner } from "./pre-turn-reset.js";
+import { computeResetBlocker, checkResetPreconditions, autoResetMergedBranchOnContinue, isResetEligible, emitResetEligible, announceResetStateOnMerge, clearResetSkipEpisode, mergeContinueAnchor, resetBranchToBaseExplicit, type PreTurnResetDeps, type MergeNoticeRunner } from "./pre-turn-reset.js";
 import { handWorkspaceBackToWorker } from "../session-worker-uid.js";
 
 vi.mock("../session-worker-uid.js", () => ({ handWorkspaceBackToWorker: vi.fn() }));
@@ -118,55 +118,55 @@ describe("checkResetPreconditions — the branch must be the session's own", () 
   });
 });
 
-describe("computeResetEligible (safety-only gate)", () => {
+describe("computeResetBlocker (safety-only gate)", () => {
   it("is true for a merged, untouched, clean branch on its own ref", async () => {
-    expect(await computeResetEligible(makeSession(), makePrStatus(), makeGit())).toBe(true);
+    expect(await computeResetBlocker(makeSession(), makePrStatus(), makeGit())).toBeNull();
   });
 
   it("is false for a non-merged session", async () => {
     const s = makeSession();
     delete s.mergedAt;
-    expect(await computeResetEligible(s, makePrStatus(), makeGit())).toBe(false);
+    expect(await computeResetBlocker(s, makePrStatus(), makeGit())).toMatchObject({ clause: "not-merged" });
   });
 
   it("is false when no mergedHeadSha was recorded (fail closed)", async () => {
     const s = makeSession();
     delete s.mergedHeadSha;
-    expect(await computeResetEligible(s, makePrStatus(), makeGit())).toBe(false);
+    expect(await computeResetBlocker(s, makePrStatus(), makeGit())).toMatchObject({ clause: "no-merged-head-sha" });
   });
 
   it("is false when the merged PR's base branch is unknown", async () => {
-    expect(await computeResetEligible(makeSession(), null, makeGit())).toBe(false);
+    expect(await computeResetBlocker(makeSession(), null, makeGit())).toMatchObject({ clause: "no-base-branch" });
   });
 
   it("is false when the working tree is dirty", async () => {
     const git = makeGit({ isClean: vi.fn().mockResolvedValue(false) });
-    expect(await computeResetEligible(makeSession(), makePrStatus(), git)).toBe(false);
+    expect(await computeResetBlocker(makeSession(), makePrStatus(), git)).toMatchObject({ clause: "dirty-tree" });
   });
 
   it("is false on a detached HEAD", async () => {
     const git = makeGit({ currentBranchOrNull: vi.fn().mockResolvedValue(null) });
-    expect(await computeResetEligible(makeSession(), makePrStatus(), git)).toBe(false);
+    expect(await computeResetBlocker(makeSession(), makePrStatus(), git)).toMatchObject({ clause: "detached-head" });
   });
 
   it("is false when HEAD is on a different branch than session.branch", async () => {
     const git = makeGit({ currentBranchOrNull: vi.fn().mockResolvedValue("shipit/other") });
-    expect(await computeResetEligible(makeSession(), makePrStatus(), git)).toBe(false);
+    expect(await computeResetBlocker(makeSession(), makePrStatus(), git)).toMatchObject({ clause: "wrong-branch" });
   });
 
   it("is false during an in-progress rebase", async () => {
     const git = makeGit({ isRebaseInProgress: vi.fn().mockResolvedValue(true) });
-    expect(await computeResetEligible(makeSession(), makePrStatus(), git)).toBe(false);
+    expect(await computeResetBlocker(makeSession(), makePrStatus(), git)).toMatchObject({ clause: "rebase-in-progress" });
   });
 
   it("is false during an in-progress merge/cherry-pick/revert", async () => {
     const git = makeGit({ isMergeOrSequencerInProgress: vi.fn().mockResolvedValue(true) });
-    expect(await computeResetEligible(makeSession(), makePrStatus(), git)).toBe(false);
+    expect(await computeResetBlocker(makeSession(), makePrStatus(), git)).toMatchObject({ clause: "sequencer-in-progress" });
   });
 
   it("is false when HEAD has moved off the merged tip (new un-rebased work)", async () => {
     const git = makeGit({ getHeadHash: vi.fn().mockResolvedValue("deadbeef0000000000000000000000000000beef") });
-    expect(await computeResetEligible(makeSession(), makePrStatus(), git)).toBe(false);
+    expect(await computeResetBlocker(makeSession(), makePrStatus(), git)).toMatchObject({ clause: "head-moved" });
   });
 
   describe("HEAD contained in origin/<base> (provable safety)", () => {
@@ -175,7 +175,7 @@ describe("computeResetEligible (safety-only gate)", () => {
         getHeadHash: vi.fn().mockResolvedValue("484318fd4d36582291b86e56a88528e93faf7827"),
         isAncestor: vi.fn().mockResolvedValue(true),
       });
-      expect(await computeResetEligible(makeSession(), makePrStatus(), git)).toBe(true);
+      expect(await computeResetBlocker(makeSession(), makePrStatus(), git)).toBeNull();
       expect(git.isAncestor).toHaveBeenCalledWith(
         "484318fd4d36582291b86e56a88528e93faf7827",
         "origin/main",
@@ -189,7 +189,7 @@ describe("computeResetEligible (safety-only gate)", () => {
         getHeadHash: vi.fn().mockResolvedValue("484318fd4d36582291b86e56a88528e93faf7827"),
         isAncestor: vi.fn().mockResolvedValue(true),
       });
-      expect(await computeResetEligible(s, makePrStatus(), git)).toBe(true);
+      expect(await computeResetBlocker(s, makePrStatus(), git)).toBeNull();
     });
 
     it("does NOT fire for a commit made without rebasing (the data-loss shortcut)", async () => {
@@ -197,7 +197,7 @@ describe("computeResetEligible (safety-only gate)", () => {
         getHeadHash: vi.fn().mockResolvedValue("deadbeef0000000000000000000000000000beef"),
         isAncestor: vi.fn().mockResolvedValue(false),
       });
-      expect(await computeResetEligible(makeSession(), makePrStatus(), git)).toBe(false);
+      expect(await computeResetBlocker(makeSession(), makePrStatus(), git)).toMatchObject({ clause: "head-moved" });
     });
 
     it("never overrides the clean-tree check", async () => {
@@ -205,7 +205,7 @@ describe("computeResetEligible (safety-only gate)", () => {
         isClean: vi.fn().mockResolvedValue(false),
         isAncestor: vi.fn().mockResolvedValue(true),
       });
-      expect(await computeResetEligible(makeSession(), makePrStatus(), git)).toBe(false);
+      expect(await computeResetBlocker(makeSession(), makePrStatus(), git)).toMatchObject({ clause: "dirty-tree" });
     });
   });
 
@@ -225,7 +225,7 @@ describe("computeResetEligible (safety-only gate)", () => {
     }
 
     it("is true for a re-armed session still sitting on the merged tip", async () => {
-      expect(await computeResetEligible(reArmed(), null, makeGit())).toBe(true);
+      expect(await computeResetBlocker(reArmed(), null, makeGit())).toBeNull();
     });
 
     it("is false — as head-moved, not not-merged — when the re-armed branch gained work", async () => {
@@ -1488,12 +1488,6 @@ describe("resetBranchToBaseExplicit (docs/239)", () => {
       expect(result.base).toBe("main");
       expect(git.resetHardToRemoteBase).toHaveBeenCalledWith("main");
     });
-  });
-
-  it("the refusal guidance says WHY and forbids a hand-rolled reset", () => {
-    expect(RESET_REFUSAL_GUIDANCE).toMatch(/git reset --hard/);
-    expect(RESET_REFUSAL_GUIDANCE).toMatch(/do not|Do NOT/);
-    expect(RESET_REFUSAL_GUIDANCE).toMatch(/destroy|recover/i);
   });
 });
 

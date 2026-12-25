@@ -47,7 +47,7 @@ export interface WarmPoolDeps {
   previewGate?: (sessionId: string) => Pick<ServiceManager, "setInstallRunning"> | undefined;
 }
 
-export interface WarmPreviewTarget {
+interface WarmPreviewTarget {
   sessionId: string;
   workspaceDir: string;
   repoUrl: string;
@@ -335,7 +335,7 @@ export function createWarmPool(
   };
 }
 
-export interface PreInstallOutcome {
+interface PreInstallOutcome {
   settled: boolean;
   /** The worker ran (or joined) a real install rather than skipping on its marker. */
   ran?: boolean;
@@ -349,7 +349,7 @@ const INSTALL_END_POLL_MS = 10_000;
  * Whether the worker's running install ended well; false once its container is gone. A status
  * request that fails is only lost contact, and ending on it would latch the gate as failed.
  */
-export async function waitForInstallEnd(workerUrl: string, containerAlive: () => boolean): Promise<boolean> {
+async function waitForInstallEnd(workerUrl: string, containerAlive: () => boolean): Promise<boolean> {
   for (;;) {
     await new Promise((r) => setTimeout(r, INSTALL_END_POLL_MS));
     if (!containerAlive()) return false;

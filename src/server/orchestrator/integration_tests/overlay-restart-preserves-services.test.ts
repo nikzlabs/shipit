@@ -19,7 +19,7 @@ import { ContainerSessionRunner } from "../container-session-runner.js";
 import { createOverlayVolume, overlayDriverOpts } from "../overlay-volume.js";
 import type { ServiceManager } from "../service-manager.js";
 import type { SessionContainerManager } from "../session-container.js";
-import type { SessionInfo, LogSource } from "../../shared/types.js";
+import type { SessionInfo } from "../../shared/types.js";
 
 const SESSION_ID = "abcdef012345-0000-0000-0000-000000000000";
 const REPO_URL = "https://github.com/nicolasalt/reward-tag.git";
@@ -102,11 +102,10 @@ describe("restart agent × overlay base: services survive a code-only commit", (
     return execFileSync("git", ["-C", workspaceDir, ...args], { encoding: "utf8" }).trim();
   }
 
-  function commit(msg: string): string {
+  function commit(msg: string): void {
     git("add", "-A");
     git("commit", "-q", "-m", msg);
     head = git("rev-parse", "HEAD");
-    return head;
   }
 
   // This fixture only advances the default branch.
@@ -176,7 +175,6 @@ describe("restart agent × overlay base: services survive a code-only commit", (
     }
 
     // Keep the dep-dir set unchanged to isolate volume recreation.
-    const logs: string[] = [];
     const mgr = {
       setOverlayDepDirs: () => false,
     } as unknown as ServiceManager;
@@ -196,7 +194,7 @@ describe("restart agent × overlay base: services survive a code-only commit", (
       containerManager,
       session: { ...SESSION, workspaceDir },
       workspaceDir,
-      broadcastLog: (_id: string, _src: LogSource, text: string) => logs.push(text),
+      broadcastLog: () => {},
     });
   }
 
@@ -240,10 +238,10 @@ describe("restart agent × overlay base: services survive a code-only commit", (
     fs.rmSync(workspaceDir, { recursive: true, force: true });
   });
 
-  function codeOnlyCommit(msg: string): string {
+  function codeOnlyCommit(msg: string): void {
     commitSeq++;
     fs.writeFileSync(path.join(workspaceDir, "game", `anim-${commitSeq}.ts`), msg);
-    return commit(msg);
+    commit(msg);
   }
 
   it("the incident repo's install really is content-keyable through the production resolvers", async () => {

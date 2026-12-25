@@ -1,7 +1,7 @@
 import type { GitHubAuthManager } from "../github-auth.js";
 
 // Read both SHAs and the aggregate rollup; a bounded check list can omit failures.
-export const MERGE_GATE_QUERY = `
+const MERGE_GATE_QUERY = `
 query MergeGate($owner: String!, $repo: String!, $number: Int!) {
   repository(owner: $owner, name: $repo) {
     pullRequest(number: $number) {
@@ -107,9 +107,8 @@ export function mergeFlushRefusal(
   }
 }
 
-export type MergeRefusalReason =
+type MergeRefusalReason =
   | "unreadable"
-  | "already-merged"
   | "not-open"
   | "draft"
   | "head-moved-since-checks"
@@ -148,7 +147,7 @@ export function describeBackgroundWork(work: string[]): string {
   return shown.join(", ") + (more > 0 ? ` and ${more} more` : "");
 }
 
-export type MergeDecision =
+type MergeDecision =
   | { action: "merge"; sha: string }
   | { action: "arm"; sha: string }
   | { action: "already-merged" }

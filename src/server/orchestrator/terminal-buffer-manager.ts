@@ -1,13 +1,10 @@
 import { truncateTerminalBuffer } from "./terminal-buffer.js";
 
 // Approximate 1,000 lines of 80 characters for reconnect replay.
-export const MAX_TERMINAL_BUFFER = 80_000;
-
-export const MAX_TERMINAL_RECONNECT_ATTEMPTS = 3;
+const MAX_TERMINAL_BUFFER = 80_000;
 
 export class TerminalBufferManager {
-  static readonly MAX_TERMINAL_BUFFER = MAX_TERMINAL_BUFFER;
-  static readonly MAX_RECONNECT_ATTEMPTS = MAX_TERMINAL_RECONNECT_ATTEMPTS;
+  static readonly MAX_RECONNECT_ATTEMPTS = 3;
 
   private _buffer = "";
   private _running = false;

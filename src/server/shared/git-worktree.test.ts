@@ -132,13 +132,13 @@ describe("RepoGit: clone-based operations", () => {
     expect(branch).toBeTruthy();
   });
 
-  it("detects empty repo", async () => {
+  it("init leaves a commit, so HEAD resolves", async () => {
     const git = new GitManager(parentDir);
     const repo = new RepoGit(parentDir);
 
     await git.init();
 
-    expect(await repo.isEmpty()).toBe(false);
+    expect(await repo.readHead()).not.toBe("unknown");
   });
 
   it("changes in one clone do not affect another clone", async () => {

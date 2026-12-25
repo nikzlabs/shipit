@@ -62,7 +62,6 @@ describe("reset-to-base --force on a squash-merged, cherry-picked branch", () =>
   });
 
   afterEach(() => {
-    vi.restoreAllMocks();
     fs.rmSync(root, { recursive: true, force: true });
   });
 

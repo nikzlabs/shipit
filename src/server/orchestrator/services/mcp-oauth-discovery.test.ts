@@ -46,15 +46,6 @@ function notionFetch(opts?: {
         { status: 200 },
       );
     }
-    if (url.endsWith("/.well-known/oauth-protected-resource")) {
-      return new Response(
-        JSON.stringify({
-          resource: "https://mcp.notion.com",
-          authorization_servers: opts?.authServers ?? ["https://mcp.notion.com"],
-        }),
-        { status: 200 },
-      );
-    }
     if (url === "https://mcp.notion.com/.well-known/oauth-authorization-server") {
       if (opts?.rfc8414Status && opts.rfc8414Status !== 200) {
         return new Response("not found", { status: opts.rfc8414Status });
@@ -113,7 +104,6 @@ describe("services/mcp-oauth-discovery (docs/139)", () => {
       expect(meta.authorizationEndpoint).toBe("https://mcp.notion.com/authorize");
       expect(meta.tokenEndpoint).toBe("https://mcp.notion.com/token");
       expect(meta.registrationEndpoint).toBe("https://mcp.notion.com/register");
-      expect(meta.codeChallengeMethods).toContain("S256");
       expect(urls).toContain("https://mcp.notion.com/.well-known/oauth-protected-resource/mcp");
     });
 

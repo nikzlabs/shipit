@@ -1,10 +1,10 @@
 import { PassThrough, type Readable } from "node:stream";
 
 // A part and the call that names its id travel on two connections, so a part can arrive first.
-export const PLUGIN_STDIN_CLAIM_WAIT_MS = 10_000;
+const PLUGIN_STDIN_CLAIM_WAIT_MS = 10_000;
 export const MAX_WAITING_PLUGIN_STDIN_PARTS_PER_SESSION = 8;
 // A part can also arrive after its command exited, and a call can be sent again after it ran.
-export const FINISHED_PLUGIN_STDIN_CALL_MS = 60_000;
+const FINISHED_PLUGIN_STDIN_CALL_MS = 60_000;
 
 interface Call {
   /** Null when the command exited. The record stays for a time; the stream and its data do not. */
@@ -29,7 +29,7 @@ export interface PluginStdinClaim {
   release(): void;
 }
 
-export interface PluginStdinPart {
+interface PluginStdinPart {
   /** Counts from 0. It makes a part that is sent again harmless. */
   seq: number;
   data: string;
@@ -37,7 +37,7 @@ export interface PluginStdinPart {
 }
 
 /** `accepted: false` is a call that takes no more input; `error` is input that was not delivered. */
-export type PluginStdinAnswer = { accepted: boolean } | { error: string };
+type PluginStdinAnswer = { accepted: boolean } | { error: string };
 
 /**
  * The stdin of one plugin command whose caller sends it apart from the call, as

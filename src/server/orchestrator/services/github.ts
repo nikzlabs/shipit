@@ -100,10 +100,7 @@ export async function findBranchPullRequest(
 
 export {
   fetchCIFailureLogs,
-  stripCILogBloat,
-  extractErrorLines,
   buildCIFixPrompt,
-  autoFixDispatch,
   dispatchAutoFix,
   triggerCIFix,
 } from "./github-ci-fix.js";
@@ -210,7 +207,7 @@ export async function getRepoScopedGitCredential(
   return getGitCredential(githubAuthManager, args.host);
 }
 
-export const REMOTE_CREDENTIAL_DEADLINE_MS = 5_000;
+const REMOTE_CREDENTIAL_DEADLINE_MS = 5_000;
 
 /** Bound App-token minting so it cannot stall post-turn push; fall back to the configured PAT. */
 export async function resolveOrchestratorGitRemoteCredential(
@@ -499,44 +496,6 @@ export async function agentMergePullRequest(
     };
   }
   return { success: true, message: `Merged PR #${opts.number}` };
-}
-
-export async function generatePrDescription(
-  git: GitManager,
-  generateText: GenerateText,
-  sessionDir: string,
-  sessionId?: string,
-): Promise<{ description: string }> {
-  const log = await git.log(20);
-  const diff = await git.diffSummary();
-
-  if (log.length === 0) {
-    return { description: "" };
-  }
-
-  const prompt = [
-    "Write a pull request description summarizing these changes.",
-    "Format as markdown with ## Summary (1-2 sentences) and ## Changes (bullet points).",
-    "Keep it concise — 5-10 bullet points maximum.",
-    "Return ONLY the markdown description, no extra commentary.",
-    "",
-    "Recent commits:",
-    ...log.map((c) => `- ${c.message}`),
-    "",
-    "Files changed:",
-    ...(diff.length > 0
-      ? diff.map((f) => `- ${f.file} (+${f.insertions} -${f.deletions})`)
-      : ["(no file-level diff available)"]),
-  ].join("\n");
-
-  const description = await generateText(prompt, sessionDir, {
-    ...(sessionId ? { sessionId } : {}),
-    purpose: "pr-description",
-  });
-  const trimmed = description.trim();
-  if (trimmed) return { description: trimmed };
-  console.warn("[pr] Description generation returned nothing; using the generic fallback");
-  return { description: await basicPrDescription(git) };
 }
 
 export async function quickCreatePr(

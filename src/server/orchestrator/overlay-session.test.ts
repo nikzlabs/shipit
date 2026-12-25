@@ -24,7 +24,6 @@ import {
   overlayPinSegment,
   overlayRuntimeKey,
   resolveOverlayScope,
-  validDepDirsForOverlay,
 } from "./overlay-session.js";
 import { overlayDriverOpts, overlayScopeHash, overlayVolumeName } from "./overlay-volume.js";
 import { computeInstallDepsHash } from "../shared/deps-hash.js";
@@ -558,7 +557,8 @@ describe("depDirsForSession", () => {
   });
 });
 
-describe("validDepDirsForOverlay", () => {
+describe("classifyDepDirsForOverlay", () => {
+  const validDepDirs = async (depDirs: string[], dir: string) => (await classifyDepDirsForOverlay(depDirs, dir)).valid;
   const tmpDirs: string[] = [];
   afterEach(() => {
     for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
@@ -574,56 +574,56 @@ describe("validDepDirsForOverlay", () => {
 
   it("keeps a git-ignored dep dir whose parent exists", async () => {
     const dir = await repo({ gitignore: "node_modules\n" });
-    expect(await validDepDirsForOverlay(["node_modules"], dir)).toEqual(["node_modules"]);
+    expect(await validDepDirs(["node_modules"], dir)).toEqual(["node_modules"]);
   });
 
   it("keeps a dep dir matched by a directory-only pattern when the dir does not exist yet", async () => {
     const dir = await repo({ gitignore: "node_modules/\n" });
-    expect(await validDepDirsForOverlay(["node_modules"], dir)).toEqual(["node_modules"]);
+    expect(await validDepDirs(["node_modules"], dir)).toEqual(["node_modules"]);
   });
 
   it("keeps a dep dir matched by a directory-only pattern when the dir exists", async () => {
     const dir = await repo({ gitignore: "node_modules/\n", dirs: ["node_modules"] });
-    expect(await validDepDirsForOverlay(["node_modules"], dir)).toEqual(["node_modules"]);
+    expect(await validDepDirs(["node_modules"], dir)).toEqual(["node_modules"]);
   });
 
   it("keeps a nested dep dir under a directory-only pattern when absent", async () => {
     const dir = await repo({ gitignore: "node_modules/\n", dirs: ["packages/app"] });
-    expect(await validDepDirsForOverlay(["packages/app/node_modules"], dir)).toEqual([
+    expect(await validDepDirs(["packages/app/node_modules"], dir)).toEqual([
       "packages/app/node_modules",
     ]);
   });
 
   it("still drops a non-ignored dep dir that does not exist (slash query must not false-positive)", async () => {
     const dir = await repo({ gitignore: "node_modules/\n" });
-    expect(await validDepDirsForOverlay(["vendor"], dir)).toEqual([]);
+    expect(await validDepDirs(["vendor"], dir)).toEqual([]);
   });
 
   it("drops a dep dir that is tracked source (not git-ignored)", async () => {
     const dir = await repo({ gitignore: "node_modules\n", dirs: ["src"] });
-    expect(await validDepDirsForOverlay(["src"], dir)).toEqual([]);
+    expect(await validDepDirs(["src"], dir)).toEqual([]);
   });
 
   it("drops a dep dir whose missing parent is tracked source the clone should have had", async () => {
     const dir = await repo({ gitignore: "node_modules\n" });
-    expect(await validDepDirsForOverlay(["packages/app/node_modules"], dir)).toEqual([]);
+    expect(await validDepDirs(["packages/app/node_modules"], dir)).toEqual([]);
   });
 
   // The incident: `.tools/` is ignored, so no clone ever has it; requiring the parent dropped
   // the dep dir on every session and nothing else created it.
   it("keeps a dep dir whose missing parent is itself git-ignored", async () => {
     const dir = await repo({ gitignore: ".tools/\n" });
-    expect(await validDepDirsForOverlay([".tools/blender"], dir)).toEqual([".tools/blender"]);
+    expect(await validDepDirs([".tools/blender"], dir)).toEqual([".tools/blender"]);
   });
 
   it("keeps a dep dir under two missing ignored levels", async () => {
     const dir = await repo({ gitignore: ".cache\n" });
-    expect(await validDepDirsForOverlay([".cache/a/b"], dir)).toEqual([".cache/a/b"]);
+    expect(await validDepDirs([".cache/a/b"], dir)).toEqual([".cache/a/b"]);
   });
 
   it("drops a dep dir with a tracked missing level between existing and ignored ones", async () => {
     const dir = await repo({ gitignore: "node_modules\n", dirs: ["packages"] });
-    expect(await validDepDirsForOverlay(["packages/app/node_modules"], dir)).toEqual([]);
+    expect(await validDepDirs(["packages/app/node_modules"], dir)).toEqual([]);
   });
 
   // `git check-ignore` answers the slash form from the containing rule: under `*` + `!foo` it
@@ -646,7 +646,7 @@ describe("validDepDirsForOverlay", () => {
   // A negation elsewhere in the file must not disqualify an unrelated ignored ancestor.
   it("keeps an ignored dep dir when the negation applies to a SIBLING path", async () => {
     const dir = await repo({ gitignore: "*\n!src\n.tools/\n", dirs: ["src"] });
-    expect(await validDepDirsForOverlay([".tools/blender"], dir)).toEqual([".tools/blender"]);
+    expect(await validDepDirs([".tools/blender"], dir)).toEqual([".tools/blender"]);
   });
 
   it("reports the reason each dropped dep dir was dropped", async () => {
@@ -678,14 +678,14 @@ describe("validDepDirsForOverlay", () => {
 
   it("keeps a nested dep dir when its parent exists and it is ignored", async () => {
     const dir = await repo({ gitignore: "node_modules\n", dirs: ["packages/app"] });
-    expect(await validDepDirsForOverlay(["packages/app/node_modules"], dir)).toEqual([
+    expect(await validDepDirs(["packages/app/node_modules"], dir)).toEqual([
       "packages/app/node_modules",
     ]);
   });
 
   it("filters a mixed list to only the valid dep dirs", async () => {
     const dir = await repo({ gitignore: "node_modules\n", dirs: ["src", "packages/app"] });
-    const got = await validDepDirsForOverlay(
+    const got = await validDepDirs(
       ["node_modules", "src", "packages/app/node_modules", "packages/missing/node_modules"],
       dir,
     );
@@ -694,11 +694,11 @@ describe("validDepDirsForOverlay", () => {
 
   it("returns [] for an empty input and for a non-git directory (conservative)", async () => {
     const dir = await repo({ gitignore: "node_modules\n" });
-    expect(await validDepDirsForOverlay([], dir)).toEqual([]);
+    expect(await validDepDirs([], dir)).toEqual([]);
     const nonGit = fs.mkdtempSync(path.join(os.tmpdir(), "overlay-nongit-"));
     tmpDirs.push(nonGit);
     fs.mkdirSync(path.join(nonGit, "node_modules"));
-    expect(await validDepDirsForOverlay(["node_modules"], nonGit)).toEqual([]);
+    expect(await validDepDirs(["node_modules"], nonGit)).toEqual([]);
   });
 });
 

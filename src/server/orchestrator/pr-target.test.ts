@@ -2,12 +2,12 @@ import { describe, it, expect } from "vitest";
 import path from "node:path";
 import {
   resolveCloneDir,
-  repoFlagToUrl,
   resolvePrTarget,
   gitCredentialAllowed,
   mergeDisposition,
   agentMergeOwnership,
 } from "./pr-target.js";
+import { repoFlagToUrl } from "../shared/github-repo-flag.js";
 import type { SessionInfo } from "../shared/types.js";
 
 const SESSION_DIR = "/srv/shipit/sessions/abc/workspace";

@@ -11,10 +11,9 @@ import {
   copySnapshotToBase,
   publishBase,
   readBasePointer,
-  shouldFlattenNext,
   withScopeLock,
 } from "./overlay-base.js";
-import { overlayBaseDir, overlayBaseGenDir, overlayScopeHash } from "./overlay-volume.js";
+import { OVERLAY_BASE_SUBDIR, overlayBaseGenDir, overlayScopeHash } from "./overlay-volume.js";
 
 function git(dir: string, ...args: string[]): string {
   return execFileSync("git", ["-C", dir, ...args], { encoding: "utf8" }).trim();
@@ -195,7 +194,7 @@ describe("overlay-base: rolling-base publish CAS", () => {
       stateDir, scope: SCOPE, candidate: candidate({ commit: c1 }), isAncestor,
     });
     const scopeHash = overlayScopeHash(SCOPE.repoUrl, SCOPE.runtimeKey);
-    fs.rmSync(overlayBaseDir(stateDir, scopeHash), { recursive: true, force: true });
+    fs.rmSync(path.join(stateDir, OVERLAY_BASE_SUBDIR, scopeHash), { recursive: true, force: true });
     expect(fs.existsSync(first.pointer!.baseDir)).toBe(false);
 
     const res = await publishBase({
@@ -258,7 +257,7 @@ describe("overlay-base: rolling-base publish CAS", () => {
 
     expect(fs.readFileSync(path.join(overlayBaseGenDir(stateDir, scopeHash, 1), "node_modules.marker"), "utf8")).toBe(c1);
 
-    const leaked = fs.readdirSync(overlayBaseDir(stateDir, scopeHash)).filter((n) => n.startsWith(".tmp-"));
+    const leaked = fs.readdirSync(path.join(stateDir, OVERLAY_BASE_SUBDIR, scopeHash)).filter((n) => n.startsWith(".tmp-"));
     expect(leaked).toEqual([]);
   });
 
@@ -396,7 +395,7 @@ describe("overlay-base: rolling-base publish CAS", () => {
   });
 
   it("stamps the top-level scope dir mtime on every advance (GC contract)", async () => {
-    const scopeDir = overlayBaseDir(stateDir, overlayScopeHash(SCOPE.repoUrl, SCOPE.runtimeKey));
+    const scopeDir = path.join(stateDir, OVERLAY_BASE_SUBDIR, overlayScopeHash(SCOPE.repoUrl, SCOPE.runtimeKey));
     const c1 = commit("c1");
     await publishBase({
       stateDir,
@@ -416,20 +415,6 @@ describe("overlay-base: rolling-base publish CAS", () => {
     });
     const mtime2 = fs.statSync(scopeDir).mtimeMs;
     expect(mtime2).toBeGreaterThan(mtime1);
-  });
-
-  it("shouldFlattenNext reports the cap is reached", async () => {
-    const depthCap = 2;
-    const c1 = commit("c1");
-    await publishBase({
-      stateDir,
-      scope: SCOPE,
-      candidate: candidate({ commit: c1 }),
-      isAncestor,
-      depthCap,
-    });
-    expect(shouldFlattenNext(stateDir, SCOPE, depthCap)).toBe(true);
-    expect(shouldFlattenNext(stateDir, { ...SCOPE, repoUrl: "other" }, depthCap)).toBe(false);
   });
 });
 
@@ -460,7 +445,7 @@ describe("overlay-base: copySnapshotToBase", () => {
     expect(base2).toBe(overlayBaseGenDir(stateDir, scopeHash, 2));
     expect(fs.readFileSync(path.join(base2, "node_modules", "a.js"), "utf8")).toBe("new");
     expect(fs.readFileSync(path.join(base1, "node_modules", "a.js"), "utf8")).toBe("old");
-    const entries = fs.readdirSync(overlayBaseDir(stateDir, scopeHash));
+    const entries = fs.readdirSync(path.join(stateDir, OVERLAY_BASE_SUBDIR, scopeHash));
     expect(entries.filter((e) => e.startsWith(".tmp-"))).toEqual([]);
   });
 

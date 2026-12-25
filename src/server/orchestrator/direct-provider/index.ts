@@ -5,9 +5,6 @@ import { createOpenAiResponsesCall } from "./openai-responses.js";
 import type { DirectCall } from "./types.js";
 
 export * from "./types.js";
-export { createAnthropicMessagesCall } from "./anthropic-messages.js";
-export { createOpenAiChatCompletionsCall } from "./openai-chat-completions.js";
-export { createOpenAiResponsesCall } from "./openai-responses.js";
 
 // Keep in step with DIRECT_CALL_PATHS: a style the catalogue offers with no
 // client here would resolve to a URL nothing can call. index.test.ts pins it.

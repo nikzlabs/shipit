@@ -171,26 +171,6 @@ export function sanitizeFilename(raw: string): string {
   return name;
 }
 
-export async function deduplicateFilename(
-  uploadsDir: string,
-  filename: string,
-): Promise<string> {
-  let candidate = filename;
-  let counter = 0;
-  const ext = path.extname(filename);
-  const base = path.basename(filename, ext);
-
-  while (true) {
-    try {
-      await fs.access(path.join(uploadsDir, candidate));
-      counter++;
-      candidate = `${base}-${counter}${ext}`;
-    } catch {
-      return candidate;
-    }
-  }
-}
-
 export async function getUploadsDirSize(uploadsDir: string): Promise<number> {
   try {
     const entries = await fs.readdir(uploadsDir);

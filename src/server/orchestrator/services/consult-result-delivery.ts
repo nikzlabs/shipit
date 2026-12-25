@@ -8,7 +8,7 @@ import type { QuotaResumeRecorder } from "./quota-continuation.js";
 
 const NEXT_TURN_DETAIL = "; the result rides the session's next turn";
 
-export interface ConsultDeliveryStore {
+interface ConsultDeliveryStore {
   updateSubAgentConsultCard(
     sessionId: string,
     cardId: string,
@@ -196,7 +196,7 @@ function parkForNextTurn(deps: ConsultResultDeliveryDeps, sessionId: string, tex
   }
 }
 
-export function buildConsultWakePrompt(card: SubAgentConsultCard): string {
+function buildConsultWakePrompt(card: SubAgentConsultCard): string {
   const who = card.roleName ? `\`${card.roleName}\` (${card.subAgentId})` : card.subAgentId;
   return [
     `Your background consult ${card.spawnId} — ${who} — finished with status ${card.status}.`,

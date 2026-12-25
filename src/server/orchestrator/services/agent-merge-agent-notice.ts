@@ -4,7 +4,7 @@ import type { AgentMergeClaimStore } from "../agent-merge-claims.js";
  * docs/343-agent-merge-cancel-notice — a request that ends without a merge is told to the agent
  * through its inbox, which carries it on the next prompt until read and starts an idle session.
  */
-export function agentMergeEndedBody(prNumber: number, reason: string): string {
+function agentMergeEndedBody(prNumber: number, reason: string): string {
   return `[ShipIt] Your merge request for pull request #${prNumber} (\`gh pr merge --auto\`) ended `
     + `without a merge. ${reason} The request is gone: fix the cause if there is one, and run `
     + `\`gh pr merge ${prNumber} --auto\` again if the pull request should still merge.`;

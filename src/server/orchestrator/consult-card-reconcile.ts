@@ -10,15 +10,11 @@ export interface ConsultCardReconcileStore {
   ): boolean;
 }
 
-export const ORPHANED_CONSULT_STATUS = "cancelled" as const;
+const ORPHANED_CONSULT_STATUS = "cancelled" as const;
 
 export const ORPHANED_CONSULT_DETAIL =
   "ShipIt restarted while this consult was running, so its result was lost. "
   + "The sub-agent's output cannot be recovered — re-run the consult if you still need it.";
-
-export interface ReconcileOrphanedConsultsResult {
-  reconciled: number;
-}
 
 /**
  * Boot only, before turn adoption or new consults. Assumes one orchestrator per database.
@@ -26,7 +22,7 @@ export interface ReconcileOrphanedConsultsResult {
  */
 export function reconcileOrphanedConsultCards(
   store: ConsultCardReconcileStore,
-): ReconcileOrphanedConsultsResult {
+): { reconciled: number } {
   let pending: { sessionId: string; card: SubAgentConsultCard }[];
   try {
     pending = store.listPendingSubAgentConsultCards();
@@ -34,7 +30,6 @@ export function reconcileOrphanedConsultCards(
     console.error("[consult-reconcile] failed to read pending consult cards:", err);
     return { reconciled: 0 };
   }
-  if (pending.length === 0) return { reconciled: 0 };
 
   let reconciled = 0;
   for (const { sessionId, card } of pending) {

@@ -782,7 +782,7 @@ services:
     const services = parseComposeFile(writeCompose(dir, legacy), { dockerSocket: true, trustedOpsProxy: true });
     const proxy = services.find((svc) => svc.name === "docker-socket-proxy");
     expect(proxy?.trustedOpsProxy).toBe(true);
-    const override = parseYaml(generateComposeOverride(services, { sessionId: "s1", composeConfig: { file: "docker-compose.yml", dockerSocket: false } })) as {
+    const override = parseYaml(generateComposeOverride(services, { sessionId: "s1" })) as {
       services: Record<string, { image?: string }>;
     };
     expect(override.services["docker-socket-proxy"].image).toBe(TRUSTED_OPS_PROXY_IMAGE);
@@ -1676,7 +1676,6 @@ describe("settings that reach outside the service (docs/318 req 7)", () => {
 describe("generateComposeOverride", () => {
   const baseOpts = {
     sessionId: "test-session-123",
-    composeConfig: { file: "docker-compose.yml", dockerSocket: false },
   };
 
   it("generates override with labels and network", () => {
@@ -2153,7 +2152,6 @@ describe("rewriteResolvedModel", () => {
 describe("generateComposeOverride — session-worker UID (#1646)", () => {
   const baseOpts = {
     sessionId: "test-session-123",
-    composeConfig: { file: "docker-compose.yml", dockerSocket: false },
   };
   const origUid = process.env.SHIPIT_SESSION_WORKER_UID;
   afterEach(() => {
@@ -2192,7 +2190,7 @@ describe("generateComposeOverride — session-worker UID (#1646)", () => {
         { name: "web", shipitPreview: "auto" },
         { name: "docker-socket-proxy", shipitPreview: "manual", trustedOpsProxy: true },
       ],
-      { ...baseOpts, composeConfig: { file: "docker-compose.yml", dockerSocket: true } },
+      baseOpts,
     );
     const doc = parseYaml(override) as { services: Record<string, { cpu_shares?: number }> };
     expect(doc.services.web.cpu_shares).toBe(SESSION_CPU_SHARES);
@@ -2205,7 +2203,7 @@ describe("generateComposeOverride — session-worker UID (#1646)", () => {
     process.env.SHIPIT_SESSION_WORKER_UID = "1000";
     const override = generateComposeOverride(
       [{ name: "docker-socket-proxy", shipitPreview: "auto", trustedOpsProxy: true }],
-      { ...baseOpts, composeConfig: { file: "docker-compose.yml", dockerSocket: true } },
+      baseOpts,
     );
     const doc = parseYaml(override) as { services: Record<string, { user?: string; cap_drop?: string[] }> };
     expect(doc.services["docker-socket-proxy"].user).toBeUndefined();
@@ -2217,7 +2215,6 @@ describe("generateComposeOverride — session-worker UID (#1646)", () => {
         ...baseOpts,
         containEgress: true,
         containDns: true,
-        composeConfig: { file: "docker-compose.yml", dockerSocket: true },
       },
     );
     const contained = parseYaml(containedOverride) as {
@@ -2309,7 +2306,6 @@ describe("generateComposeOverride — session-worker UID (#1646)", () => {
 describe("generateComposeOverride — a writable HOME for a session UID (planning#638)", () => {
   const baseOpts = {
     sessionId: "test-session-123",
-    composeConfig: { file: "docker-compose.yml", dockerSocket: false },
   };
   const SESSION_UID = "2000006";
   const origUid = process.env.SHIPIT_SESSION_WORKER_UID;
@@ -2359,7 +2355,6 @@ describe("generateComposeOverride — a writable HOME for a session UID (plannin
         { name: "own", user: "1300:1301" },
         { name: "docker-socket-proxy", trustedOpsProxy: true },
       ],
-      { composeConfig: { file: "docker-compose.yml", dockerSocket: true } },
     );
     expect(doc.services.own.environment).toBeUndefined();
     expect(doc.services["docker-socket-proxy"].environment).toBeUndefined();
@@ -2423,7 +2418,6 @@ describe.skipIf(!compose)("Compose merges the supplied HOME into the project's e
     fs.writeFileSync(baseFile, base);
     fs.writeFileSync(overrideFile, generateComposeOverride(services, {
       sessionId: "test-session-123",
-      composeConfig: { file: "docker-compose.yml", dockerSocket: false },
     }));
     const [bin, ...pre] = compose!;
     const result = spawnSync(
@@ -2714,7 +2708,6 @@ services:
 describe("generateComposeOverride env_file injection", () => {
   const baseOpts = {
     sessionId: "test-session-123",
-    composeConfig: { file: "docker-compose.yml", dockerSocket: false },
   };
 
   const ENV_ROOT = "/state/service-env/test-session-123";
@@ -2886,7 +2879,6 @@ describe("generateComposeOverride env_file injection", () => {
 describe("generateComposeOverride — Docker-secrets mode", () => {
   const baseOpts = {
     sessionId: "test-session-123",
-    composeConfig: { file: "docker-compose.yml", dockerSocket: false },
   };
 
   function dockerSecretsOpts(perService: Record<string, string[]>) {
@@ -2939,7 +2931,6 @@ describe("generateComposeOverride — Docker-secrets mode", () => {
       },
     );
     expect(override).not.toContain("env_file");
-    expect(override).not.toContain(".shipit/.env.api");
   });
 
   it("sets entrypoint to the wrapper script", () => {
@@ -2995,7 +2986,6 @@ describe("generateComposeOverride — Docker-secrets mode", () => {
       read_only: true,
     });
     expect(parsed.services.api!.entrypoint).toEqual(["/shipit/secrets-entrypoint.sh"]);
-    expect(override).not.toContain(".shipit/secrets-entrypoint.sh");
   });
 
   it("omits the entrypoint hijack when the wrapper could not be staged", () => {
@@ -3014,7 +3004,6 @@ describe("generateComposeOverride — Docker-secrets mode", () => {
 describe("generateComposeOverride — overlay dep-dir mounts (docs/183 Phase 5)", () => {
   const baseOpts = {
     sessionId: "sess123abcdef",
-    composeConfig: { file: "docker-compose.yml", dockerSocket: false },
     workspaceVolume: "shipit-ws",
     workspaceSubpath: "sessions/abc/workspace",
     workspaceDevice: "/var/lib/docker/volumes/shipit-ws/_data/sessions/abc/workspace",

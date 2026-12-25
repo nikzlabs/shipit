@@ -29,7 +29,7 @@ There are currently four creation surfaces in `src/server/orchestrator/`:
    `POST /api/sessions/:parentId/spawn` (agent-spawned via the
    `shipit session create` CLI shim).
 4. **Fork session** — `services/session-fork-merge.ts`, behind
-   `POST /api/sessions/:id/fork` (fork an existing session at a commit).
+   the `rewind_at_gap` WebSocket message (fork an existing session at a commit).
 
 Side-by-side, each one is hand-written and skips a different subset of the
 shared steps:

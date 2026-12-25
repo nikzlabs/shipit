@@ -1,6 +1,5 @@
 import type { FastifyInstance } from "fastify";
 import type { ApiDeps } from "./api-routes.js";
-import { resolveSessionDir } from "./api-routes.js";
 
 import {
   getSessionStatus,
@@ -17,13 +16,9 @@ import {
   createSandboxSession,
   readSandboxCapabilities,
   updateSandboxCapabilities,
-  forkSession,
-  forkReportSinks,
-  gitRemoteCredentialResolver,
   createHeadlessSession,
   headlessSessionDeps,
   ServiceError,
-  createClaimSessionService,
 } from "./services/index.js";
 import type { AgentId, IssueRef } from "../shared/types.js";
 import type { BillingMode } from "../shared/catalogue/index.js";
@@ -78,23 +73,6 @@ export async function registerSessionCrudRoutes(
     chatHistoryManager: deps.chatHistoryManager,
     usageManager: deps.usageManager,
   };
-
-  // Share the claim service: its per-repo lock lives in the instance's closure.
-  const claimSessionService = deps.claimSessionService ?? createClaimSessionService({
-    sessionManager,
-    repoStore: deps.repoStore,
-    createGitManager: deps.createGitManager,
-    createRepoGit,
-    githubAuthManager: deps.githubAuthManager,
-    getSharedRepoDir: deps.getSharedRepoDir,
-    createSessionDirFull: deps.createSessionDirFull,
-    sseBroadcast: deps.sseBroadcast,
-    ...(deps.warmSessionForRepo ? { warmSessionForRepo: deps.warmSessionForRepo } : {}),
-    ...(deps.waitForWarmSession ? { waitForWarmSession: deps.waitForWarmSession } : {}),
-    ...(deps.shouldSkipClaimFetch ? { shouldSkipClaimFetch: deps.shouldSkipClaimFetch } : {}),
-    ...(deps.containerManager ? { containerManager: deps.containerManager } : {}),
-    ...(deps.egressAllowlistStore ? { egressAllowlistStore: deps.egressAllowlistStore } : {}),
-  });
 
   app.get<{ Params: { id: string } }>("/api/sessions/:id/status", async (request, reply) => {
     const session = sessionManager.get(request.params.id);
@@ -429,32 +407,6 @@ export async function registerSessionCrudRoutes(
     },
   );
 
-  app.post<{ Params: { id: string }; Body: { branchName: string; startPoint?: string } }>(
-    "/api/sessions/:id/fork",
-    async (request, reply) => {
-      const dir = resolveSessionDir(sessionManager, request.params.id, reply);
-      if (!dir) return;
-      try {
-        const result = await forkSession(
-          sessionManager, createRepoGit, deps.getSharedRepoDir, deps.sessionsRoot,
-          deps.githubAuthManager, { init: () => {} },
-          request.params.id, dir,
-          request.body.branchName, request.body.startPoint, undefined,
-          graduationDeps,
-          gitRemoteCredentialResolver(deps.githubAuthManager),
-          forkReportSinks({ sessionManager, sseBroadcast: deps.sseBroadcast }),
-        );
-        return result;
-      } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to fork session: ${getErrorMessage(err)}` });
-      }
-    },
-  );
-
   app.post<{ Body: HeadlessSessionBody }>(
     "/api/sessions/headless",
     async (request, reply) => {
@@ -559,7 +511,7 @@ export async function registerSessionCrudRoutes(
 
       try {
         const result = await createHeadlessSession(
-          headlessSessionDeps({ ...deps, claimService: claimSessionService, graduationDeps }),
+          headlessSessionDeps({ ...deps, claimService: deps.claimSessionService, graduationDeps }),
           {
             target: { kind: "repo", repoUrl },
             params: {

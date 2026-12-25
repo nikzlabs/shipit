@@ -1,5 +1,4 @@
 import { describe, it, expect } from "vitest";
-import { EventEmitter } from "node:events";
 import { handleStackError } from "../app-lifecycle.js";
 import type { SessionRunnerInterface } from "../session-runner.js";
 import type { WsServerMessage, LogSource } from "../../shared/types.js";
@@ -9,29 +8,10 @@ function makeFakeRunner(sessionId: string): {
   emitted: WsServerMessage[];
 } {
   const emitted: WsServerMessage[] = [];
-  const runner = Object.assign(new EventEmitter(), {
+  const runner = {
     sessionId,
-    sessionDir: "/tmp/x",
-    workspaceDir: "/tmp/x",
-    running: false,
-    queueLength: 0,
-    viewerCount: 0,
-    lastSseEventAt: 0,
-    disposed: false,
-    wasInterrupted: false,
-    emitMessage: (msg: WsServerMessage) => {
-      emitted.push(msg);
-    },
-    getAgent: () => null,
-    setAgent: () => undefined,
-    getTurnEventBuffer: () => [],
-    attachViewer: () => undefined,
-    detachViewer: () => undefined,
-    waitForPreviewStatus: async () => undefined,
-    previewStatusKnown: true,
-    buildPreviewStatus: () => ({ type: "preview_status", running: false } as WsServerMessage),
-    dispose: () => undefined,
-  }) as unknown as SessionRunnerInterface;
+    emitMessage: (msg: WsServerMessage) => { emitted.push(msg); },
+  } as unknown as SessionRunnerInterface;
   return { runner, emitted };
 }
 

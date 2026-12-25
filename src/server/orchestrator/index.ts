@@ -38,47 +38,6 @@ import { startStartupMonitors } from "./startup-monitors.js";
 import { registerSseEndpoint, registerRoutes } from "./route-registry.js";
 import { autoStart } from "./app-lifecycle.js";
 
-export { CONTEXT_WINDOW_TOKENS } from "./ws-handlers/send-message.js";
-export type { AppDeps } from "./app-di.js";
-export { initializeManagers } from "./app-di.js";
-export type { ManagerSet } from "./app-di.js";
-export {
-  setupContainerManager,
-  buildRunnerFactory,
-  createIdleEnforcer,
-  createMissingContainerReconciler,
-  createRunnerRegistry,
-  createSSE,
-  createPrStatusPoller,
-  createLogBuffer,
-  wireEventHandlers,
-  markProviderAccountUnauthenticated,
-  markProviderAccountReauthenticated,
-  createSessionDirFactory,
-  createBareCacheDirHelper,
-  createDepCacheDirHelper,
-  createWarmPool,
-  runRepoMigration,
-  scheduleStartupTasks,
-  setupContainerHealthMonitoring,
-  registerShutdownHook,
-  autoStart,
-} from "./app-lifecycle.js";
-export type {
-  ContainerSetupDeps,
-  ContainerSetupResult,
-  RunnerFactoryDeps,
-  IdleEnforcementDeps,
-  RunnerRegistryDeps,
-  SSEClient,
-  PrPollerDeps,
-  EventWiringDeps,
-  SessionDirDeps,
-  WarmPoolDeps,
-  StartupDeps,
-  ShutdownDeps,
-} from "./app-lifecycle.js";
-
 export async function buildApp(deps: AppDeps = {}): Promise<FastifyInstance> {
   // Reject identities exempt from egress rules before any durable state changes.
   assertWorkerUidNotReserved();

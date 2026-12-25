@@ -32,7 +32,7 @@ import type {
 
 export type XaiAuthFailureReason = "timeout" | "denied" | "error";
 
-export interface XaiAuthPendingEvent {
+interface XaiAuthPendingEvent {
   verificationUri: string;
   userCode: string;
   expiresInSec: number;
@@ -140,6 +140,7 @@ function jwtExpiryMs(jwt: string | null): number | null {
   }
 }
 
+// The credential's numeric tier has no known mapping to a plan name.
 export function extractXaiIdentity(
   obj: Record<string, unknown>,
 ): { externalId: string; email?: string } | null {
@@ -180,13 +181,7 @@ export interface XaiAuthManagerOptions {
   timeoutMs?: number;
 }
 
-export interface XaiAuthManagerEvents extends AgentAuthManagerEvents {
-  xai_auth_pending: [ev: XaiAuthPendingEvent];
-  xai_auth_complete: [];
-  xai_auth_failed: [payload: { reason: XaiAuthFailureReason; message?: string }];
-}
-
-export class XaiAuthManager extends EventEmitter<XaiAuthManagerEvents> implements AgentAuthManager {
+export class XaiAuthManager extends EventEmitter<AgentAuthManagerEvents> implements AgentAuthManager {
   readonly loginId: LoginIntegrationId = "xai-oauth";
 
   private proc: ChildProcess | null = null;
@@ -296,25 +291,10 @@ export class XaiAuthManager extends EventEmitter<XaiAuthManagerEvents> implement
     return { kind: "device-code", ...this.lastPendingEvent };
   }
 
-  get pending(): boolean {
-    return this.proc !== null;
-  }
-
-  getPendingEvent(): XaiAuthPendingEvent | null {
-    return this.lastPendingEvent;
-  }
-
-  // The credential's numeric tier has no known mapping to a plan name.
-  readIdentity(credentialDir?: string): { externalId: string; email?: string } | null {
-    const parsed = readXaiAuthFile(grokAuthFileFor(credentialDir ?? this.activeCredentialDir));
-    return parsed ? extractXaiIdentity(parsed) : null;
-  }
-
   startDeviceFlow(opts?: AgentAuthStartOptions): void {
     if (this.proc) {
       console.log("[xai-auth] startDeviceFlow() skipped — process already running (pid %d)", this.proc.pid);
       if (this.lastPendingEvent) {
-        this.emit("xai_auth_pending", this.lastPendingEvent);
         this.emit("pending", { kind: "device-code", ...this.lastPendingEvent });
       }
       return;
@@ -358,7 +338,6 @@ export class XaiAuthManager extends EventEmitter<XaiAuthManagerEvents> implement
       const msg = this.redacted(err instanceof Error ? err.message : String(err));
       console.warn("[xai-auth] Failed to spawn grok login:", msg);
       this.emitDiagnosticLog("error", "shipit", `Could not spawn the Grok CLI: ${msg}`);
-      this.emit("xai_auth_failed", { reason: "error", message: msg });
       this.emit("failed", { reason: "error", message: msg });
       this.clearActiveScope();
       return;
@@ -424,7 +403,6 @@ export class XaiAuthManager extends EventEmitter<XaiAuthManagerEvents> implement
 
       if (code === 0 && hasCredentials) {
         console.log("[xai-auth] Authentication successful");
-        this.emit("xai_auth_complete");
         this.emit("complete");
         this.clearActiveScope();
         return;
@@ -443,7 +421,6 @@ export class XaiAuthManager extends EventEmitter<XaiAuthManagerEvents> implement
       const message = code === 0
         ? "credentials file not written"
         : `grok login exited with code ${code ?? "null"}`;
-      this.emit("xai_auth_failed", { reason: "error", message });
       this.emit("failed", { reason: "error", message });
       this.clearActiveScope();
     });
@@ -525,13 +502,11 @@ export class XaiAuthManager extends EventEmitter<XaiAuthManagerEvents> implement
     // card. This says only that they arrived.
     this.emitDiagnosticLog("info", "shipit", "Device code received; waiting for you to approve it in the browser.");
     this.emitProgress("waiting_for_code", "Waiting for the device code to be approved.");
-    this.emit("xai_auth_pending", ev);
     this.emit("pending", { kind: "device-code", verificationUri, userCode, expiresInSec });
   }
 
   private failOnce(reason: XaiAuthFailureReason, message?: string): void {
     if (!this.proc) return;
-    this.emit("xai_auth_failed", { reason, message });
     this.emit("failed", { reason, message });
   }
 

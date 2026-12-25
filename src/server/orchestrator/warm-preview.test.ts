@@ -5,10 +5,9 @@ import path from "node:path";
 import {
   preStartWarmPreview,
   stopWarmPreview,
-  isRecentlyUsedRepo,
   warmPreviewState,
-  WARM_PREVIEW_RECENCY_DAYS,
 } from "./warm-preview.js";
+import { isRecentlyUsedRepo, WARM_PREVIEW_RECENCY_DAYS } from "./warm-recency.js";
 import type { WarmPreviewDeps } from "./warm-preview.js";
 import type { ServiceManager } from "./service-manager.js";
 import type { RepoStore } from "./repo-store.js";

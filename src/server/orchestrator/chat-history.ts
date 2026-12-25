@@ -770,14 +770,6 @@ export class ChatHistoryManager {
     return this.getDecisionCard("settingsProposal", sessionId, cardId);
   }
 
-  updateSettingsProposalCard(
-    sessionId: string,
-    cardId: string,
-    patch: Partial<SettingsProposalCard>,
-  ): SettingsProposalCard | null {
-    return this.updateDecisionCard("settingsProposal", sessionId, cardId, patch);
-  }
-
   pendingPermissionRequestIds(sessionId: string): string[] {
     const rows = this.stmtLoadPermissionRows.all(sessionId) as { id: number; permission_prompt: string }[];
     const ids: string[] = [];
@@ -1118,19 +1110,6 @@ export class ChatHistoryManager {
     return ids.findIndex((r) => r.id === id);
   }
 
-  truncate(sessionId: string, count: number): PersistedMessage[] {
-    const rows = this.stmtLoadAll.all(sessionId) as MessageRow[];
-
-    if (rows.length > count) {
-      const lastKeepId = rows[count - 1].id;
-      this.db.prepare(
-        "DELETE FROM messages WHERE session_id = ? AND id > ?",
-      ).run(sessionId, lastKeepId);
-    }
-
-    return rows.slice(0, count).map((r) => this.fromRow(r));
-  }
-
   saveMessages(sessionId: string, messages: PersistedMessage[]): void {
     if (messages.some((m) => m.inProgress)) this.inProgressWrittenHere.add(sessionId);
     this.db.transaction(() => {
@@ -1313,24 +1292,9 @@ export class ChatHistoryManager {
     this.stmtFinalizeInProgress.run(sessionId);
   }
 
-  /** Preserve consult rows so their results can arrive after the turn aborts. */
-  clearInProgress(sessionId: string): void {
-    this.db.transaction(() => {
-      this.stmtFinalizeConsultRows.run(sessionId);
-      this.stmtDeleteInProgress.run(sessionId);
-    })();
-  }
-
   delete(sessionId: string): boolean {
     const result = this.stmtDeleteBySession.run(sessionId);
     return result.changes > 0;
-  }
-
-  listSessions(): string[] {
-    const rows = this.db.prepare(
-      "SELECT DISTINCT session_id FROM messages",
-    ).all() as { session_id: string }[];
-    return rows.map((r) => r.session_id);
   }
 }
 

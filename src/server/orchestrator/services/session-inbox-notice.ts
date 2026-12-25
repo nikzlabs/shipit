@@ -26,11 +26,11 @@ export function renderInboxMessage(message: InboxMessage): string {
   return message.origin ? formatSessionMessagePrompt(message.body, message.origin) : message.body;
 }
 
-export function inboxMessageHeader(message: Pick<InboxMessage, "id" | "createdAt">): string {
+function inboxMessageHeader(message: Pick<InboxMessage, "id" | "createdAt">): string {
   return `--- message ${message.id} · sent ${message.createdAt}`;
 }
 
-export function buildInlineInboxNotice(messages: readonly InboxMessage[]): string {
+function buildInlineInboxNotice(messages: readonly InboxMessage[]): string {
   return fillPromptTokens(INBOX_INLINE, {
     WAITING: waiting(messages.length),
     MESSAGES: messages.map((m) => `${inboxMessageHeader(m)}\n${renderInboxMessage(m)}`).join("\n\n"),

@@ -145,7 +145,6 @@ describe("the requested-restart step in a turn's terminal sequence", () => {
         emitUserEcho: false,
         persistUserMessage: vi.fn(),
         isNewSession: false,
-        fallbackTitle: "t",
         turnStartHeadHash: null,
         drainNext: async () => {},
         emit: () => {},

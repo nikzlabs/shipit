@@ -10,7 +10,7 @@ import { prepareCardOutcomeNotice, type CardOutcomeKind, type CardOutcomeNotice 
  * the authority for what a schedule is now.
  */
 
-export interface ResolvedScheduleOutcome {
+interface ResolvedScheduleOutcome {
   cardId: string;
   kind: "create" | "update";
   phase: ScheduleProposalPhase;
@@ -44,7 +44,7 @@ function describe(outcome: ResolvedScheduleOutcome): string {
   return renderOwn(`- ${what} (card ${outcome.cardId}) — ${result}`);
 }
 
-export const SCHEDULE_OUTCOME: CardOutcomeKind<ResolvedScheduleOutcome, ScheduleOutcomeNoticeDeps> = {
+const SCHEDULE_OUTCOME: CardOutcomeKind<ResolvedScheduleOutcome, ScheduleOutcomeNoticeDeps> = {
   tag: "schedule-outcome",
   pending: (deps, sessionId) =>
     deps.proposals.listUnnotifiedResolved(sessionId).map((record) => ({

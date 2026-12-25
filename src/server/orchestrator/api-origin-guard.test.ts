@@ -11,7 +11,7 @@ import {
   isWebSocketOriginAllowed,
   selfHostsFrom,
   markPreviewProxyRegistered,
-  parseOriginHost,
+  parseOrigin,
   readOriginPolicyFromEnv,
   registerOriginGuard,
   type OriginPolicy,
@@ -24,21 +24,21 @@ const DECLARED: OriginPolicy = {
   devClientPort: null,
 };
 
-describe("parseOriginHost", () => {
-  it("returns the lowercased host[:port]", () => {
-    expect(parseOriginHost("https://ShipIt.Example.com")).toBe("shipit.example.com");
-    expect(parseOriginHost("http://localhost:3000")).toBe("localhost:3000");
+describe("parseOrigin", () => {
+  it("returns the lowercased host[:port] and the scheme", () => {
+    expect(parseOrigin("https://ShipIt.Example.com")).toEqual({ host: "shipit.example.com", protocol: "https:" });
+    expect(parseOrigin("http://localhost:3000")).toEqual({ host: "localhost:3000", protocol: "http:" });
   });
 
   it("rejects the opaque origin a sandboxed iframe sends", () => {
-    expect(parseOriginHost("null")).toBeNull();
+    expect(parseOrigin("null")).toBeNull();
   });
 
   it("rejects non-http(s) and unparseable origins", () => {
-    expect(parseOriginHost("file://")).toBeNull();
-    expect(parseOriginHost("chrome-extension://abcdef")).toBeNull();
-    expect(parseOriginHost("not a url")).toBeNull();
-    expect(parseOriginHost("")).toBeNull();
+    expect(parseOrigin("file://")).toBeNull();
+    expect(parseOrigin("chrome-extension://abcdef")).toBeNull();
+    expect(parseOrigin("not a url")).toBeNull();
+    expect(parseOrigin("")).toBeNull();
   });
 });
 

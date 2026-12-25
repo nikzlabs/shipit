@@ -74,8 +74,7 @@ function setup(opts: { inboxDelivered?: () => void; prompt?: string } = {}) {
   const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
   runner.setSystemTurnDeps(deps);
   const notices = () => appended.filter((m) => m.notice).map((m) => m.text);
-  const userRows = () => appended.filter((m) => m.role === "user");
-  return { runner, agents, ends, notices, userRows };
+  return { runner, agents, ends, notices };
 }
 
 async function flush(): Promise<void> {

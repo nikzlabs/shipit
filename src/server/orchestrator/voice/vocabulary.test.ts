@@ -1,12 +1,7 @@
 import { describe, it, expect } from "vitest";
-import { CODING_VOCABULARY, WHISPER_BIAS_PROMPT, DEEPGRAM_KEYWORDS } from "./vocabulary.js";
+import { DEEPGRAM_KEYWORDS } from "./vocabulary.js";
 
 describe("coding vocabulary", () => {
-  it("joins the term list into the Whisper bias prompt", () => {
-    expect(WHISPER_BIAS_PROMPT).toBe(CODING_VOCABULARY.join(", "));
-    expect(WHISPER_BIAS_PROMPT).toContain("pull request");
-  });
-
   it("splits multi-word terms into single tokens for Deepgram keywords", () => {
     expect(DEEPGRAM_KEYWORDS).toContain("pull");
     expect(DEEPGRAM_KEYWORDS).toContain("request");

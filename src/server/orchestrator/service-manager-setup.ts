@@ -37,7 +37,7 @@ import type { ProjectComposeAccess } from "./services/plugin-services.js";
  * manual has none until one starts. Docker answers the agent's join with a 404 that names either
  * the network or the container; only the network's absence is expected here.
  */
-export function sessionNetworkMissing(err: unknown, networkName: string): boolean {
+function sessionNetworkMissing(err: unknown, networkName: string): boolean {
   const msg = err instanceof Error ? err.message : String(err);
   return msg.includes(`network ${networkName} not found`)
     || (/no such network/i.test(msg) && msg.includes(networkName));
@@ -170,7 +170,7 @@ function isContainerRunner(
   return runner instanceof ContainerSessionRunner;
 }
 
-export type WorkerInstallDecision = "skipped" | "started";
+type WorkerInstallDecision = "skipped" | "started";
 
 /**
  * Whether `mgr` is still the session's registered manager. Read it in the stack queue, immediately
@@ -239,7 +239,7 @@ export function adoptExistingServiceManager(
     containerManager: SessionContainerManager | null;
     broadcastLog?: (sessionId: string, source: LogSource, text: string) => void;
     installPromise: Promise<InstallCompletion> | null;
-    onInstallDecision?: (fn: (decision: WorkerInstallDecision) => void) => void;
+    onInstallDecision: (fn: (decision: WorkerInstallDecision) => void) => void;
     composeConfig?: { file: string; dockerSocket: boolean };
     noProjectCompose?: boolean;
     secretsLoader?: () => Promise<Record<string, string>>;
@@ -391,11 +391,7 @@ export function adoptExistingServiceManager(
     };
     // Opening the gate clears this latch.
     const wasLatchedFailed = mgr.installGateFailed ?? false;
-    if (deps.onInstallDecision) {
-      deps.onInstallDecision((decision) => { if (decision === "started") openGate(); });
-    } else {
-      openGate();
-    }
+    deps.onInstallDecision((decision) => { if (decision === "started") openGate(); });
     void (async () => {
       const res = await p;
       // Latch failures; clear an earlier failure only with verified success.
@@ -417,7 +413,7 @@ export function adoptExistingServiceManager(
   });
 }
 
-export const COMPOSE_STOP_WAIT_TIMEOUT_MS = 15_000;
+const COMPOSE_STOP_WAIT_TIMEOUT_MS = 15_000;
 
 // Placeholder only: noProjectCompose prevents loading an undeclared project file.
 const DEFAULT_COMPOSE_CONFIG = { file: "docker-compose.yml", dockerSocket: false } as const;
@@ -444,7 +440,7 @@ export interface ComposeHelperConfig {
   serviceEnvHostDir?: string;
 }
 
-export type ConfinedComposeDeps = Pick<ServiceSetupDeps, "containerManager" | "serviceEnvDir" | "composeHelperConfig">;
+type ConfinedComposeDeps = Pick<ServiceSetupDeps, "containerManager" | "serviceEnvDir" | "composeHelperConfig">;
 
 /** The confined runner for one session's Compose commands, and the Docker-host path of its files outside the workspace volume. */
 export function buildConfinedCompose(
@@ -485,7 +481,7 @@ export function projectComposeAccessFor(
   };
 }
 
-export function createSecretsLoader(
+function createSecretsLoader(
   sessionId: string,
   deps: Pick<ServiceManagerBuildDeps, "sessionManager" | "secretStore">,
 ): (() => Promise<Record<string, string>>) | undefined {
@@ -501,7 +497,7 @@ export function createSecretsLoader(
 /** Shared construction for activation and warm pre-start; callers attach listeners and start. */
 export interface SessionNetworkJoiner {
   connectToNetwork(sessionId: string, networkName: string): Promise<void>;
-  getDockerClient(): {
+  dockerClient: {
     getNetwork(name: string): { connect(options: { Container: string }): Promise<unknown> };
   };
 }
@@ -529,7 +525,7 @@ export async function joinSessionNetworkEndpoints(
     (async () => {
       try {
         const orchestratorId = (await import("node:os")).hostname();
-        const docker = containerManager.getDockerClient();
+        const docker = containerManager.dockerClient;
         await docker.getNetwork(networkName).connect({ Container: orchestratorId });
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -569,7 +565,7 @@ export function buildServiceManager(args: {
   const wsVolume = process.env.WORKSPACE_VOLUME;
   const wsSubpath = wsVolume ? workspaceDir.replace(/^\/workspace\//, "") : undefined;
   const daemonPath = wsVolume && containerManager
-    ? workspaceVolumeDaemonPath(containerManager.getDockerClient(), wsVolume)
+    ? workspaceVolumeDaemonPath(containerManager.dockerClient, wsVolume)
     : undefined;
 
   const accountAgentEnvLoader = credentialStore
@@ -588,12 +584,12 @@ export function buildServiceManager(args: {
       ? {
           persistDevicePath: daemonPath,
           resolveWorkspaceDevice: () => daemonPath(workspaceDir),
-          isDockerDesktop: dockerDesktopCheck(containerManager.getDockerClient()),
+          isDockerDesktop: dockerDesktopCheck(containerManager.dockerClient),
         }
       : {}),
     stackName: process.env.DOCKER_STACK,
     // The Engine API source for status, in place of spawned Compose CLI queries (docs/332).
-    ...(containerManager ? { docker: containerManager.getDockerClient() } : {}),
+    ...(containerManager ? { docker: containerManager.dockerClient } : {}),
     opsSession: session?.kind === "ops",
     dockerSocketGrant: () => dockerSocketGrantFor(deps.sessionManager.get(sessionId), deps.repoStore),
     ...(containerManager ? { sessionGpu: () => containerManager.gpuDecision(sessionId) } : {}),
@@ -611,7 +607,7 @@ export function buildServiceManager(args: {
       : undefined,
     networkReleaseFn: containerManager
       ? () => releaseSessionNetworkQueued(
-          containerManager.getDockerClient(), sessionId, () => deps.serviceManagers?.has(sessionId) ?? false,
+          containerManager.dockerClient, sessionId, () => deps.serviceManagers?.has(sessionId) ?? false,
         )
       : undefined,
     stackOwnedFn: () => deps.serviceManagers?.has(sessionId) ?? false,
@@ -633,7 +629,7 @@ export function buildServiceManager(args: {
       ? async (internal: boolean) => containerManager.ensureSessionNetworkMode(sessionId, internal)
       : undefined,
     prepareContainedStartFn: containerManager?.isNetworkIsolated(sessionId)
-      ? async (serviceNames: string[]) => containerManager.prepareComposeServiceStart(sessionId, serviceNames)
+      ? async () => containerManager.prepareComposeServiceStart(sessionId)
       : undefined,
     ...(containerManager
       ? {
@@ -908,7 +904,7 @@ export function setupServiceManager(
         ? async () => containerManager.resetSessionNetwork(runner.sessionId)
         : undefined,
       prepareContainedStartFn: containerManager?.isNetworkIsolated(runner.sessionId)
-        ? async (serviceNames: string[]) => containerManager.prepareComposeServiceStart(runner.sessionId, serviceNames)
+        ? async () => containerManager.prepareComposeServiceStart(runner.sessionId)
         : undefined,
       session,
       workspaceDir,
@@ -1005,7 +1001,7 @@ function composeRemovalIsTrustworthy(workspaceDir: string): boolean {
   }
 }
 
-export type PluginServiceRefreshDeps = Pick<
+type PluginServiceRefreshDeps = Pick<
   ServiceSetupDeps,
   "sessionManager" | "serviceManagers" | "resolvePluginServices"
 >;

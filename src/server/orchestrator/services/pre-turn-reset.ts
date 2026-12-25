@@ -155,14 +155,6 @@ async function formatDirtyPaths(git: GitManager): Promise<string> {
   return ` — uncommitted paths: ${shown.join(", ")}${extra > 0 ? ` (+${extra} more)` : ""}`;
 }
 
-export async function computeResetEligible(
-  session: SessionInfo | undefined,
-  prStatus: PrStatusSummary | null,
-  git: GitManager,
-): Promise<boolean> {
-  return (await computeResetBlocker(session, prStatus, git)) === null;
-}
-
 // Uses remote-tracking refs: callers must fetch and recheck before resetting.
 export async function computeResetBlocker(
   session: SessionInfo | undefined,
@@ -679,15 +671,6 @@ export async function checkResetPreconditions(
   }
   return null;
 }
-
-export const RESET_REFUSAL_GUIDANCE =
-  "Do NOT work around this — do not run `git reset --hard`, `git checkout -f`, "
-  + "`git push --force`, `git rebase`, or any other manual reset or rewrite. The check refused because a reset "
-  + "here would destroy work that is not recoverable (uncommitted edits have no reflog "
-  + "entry, and unmerged commits would be discarded). Report what this said and let the "
-  + "user decide. If the user tells you to proceed anyway, use the brokered override — "
-  + "`shipit branch reset-to-base --force --reason \"<why>\"` — never a manual reset: it "
-  + "still refuses over an unclean tree, and it records the reason in the transcript.";
 
 function refuse(sessionId: string, clause: string, reason: string): ExplicitResetOutcome {
   console.warn(`[branch-reset] refused for ${sessionId} (${clause}): ${reason}`);

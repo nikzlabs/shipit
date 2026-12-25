@@ -46,7 +46,6 @@ import { runAutoResolveAttempt } from "./services/rebase-driver.js";
 import type { AutoResolveResult, RebaseAndResolveCb } from "./auto-conflict-resolve-manager.js";
 import { autoFixResultForOutcome, type AutoFixResult } from "./auto-fix-manager.js";
 import type { ChatHistoryManager } from "./chat-history.js";
-import type { UsageManager } from "./usage.js";
 import type { CredentialStore } from "./credential-store.js";
 import type { SessionManager } from "./sessions.js";
 import { repushAgentToken, repushProviderAccountToken,
@@ -79,18 +78,15 @@ import { setEgressDecisionTokenRecovery } from "./egress-decision-auth.js";
 import { dockerEgressDecisionTokenRecovery } from "./egress-proxy-install.js";
 
 export { createIdleEnforcer } from "./idle-enforcer.js";
-export type { IdleEnforcementDeps, IdleServiceHooks } from "./idle-enforcer.js";
 
 export {
   adoptExistingServiceManager,
-  COMPOSE_STOP_WAIT_TIMEOUT_MS,
   trackComposeStop,
   awaitComposeStop,
   handleStackError,
 } from "./service-manager-setup.js";
 
 export { createRunnerRegistry } from "./runner-registry-factory.js";
-export type { RunnerRegistryDeps } from "./runner-registry-factory.js";
 
 export {
   createSessionDirFactory,
@@ -99,18 +95,13 @@ export {
   bareCacheRoot,
   depCacheRoot,
 } from "./session-dir-factory.js";
-export type { SessionDirDeps } from "./session-dir-factory.js";
 
 export { createWarmPool } from "./warm-pool-manager.js";
-export type { WarmPoolDeps } from "./warm-pool-manager.js";
 
 export {
   createWarmPreviewStarter,
-  preStartWarmPreview,
   warmPreviewState,
   warmPreviewWanted,
-  isRecentlyUsedRepo,
-  WARM_PREVIEW_RECENCY_DAYS,
 } from "./warm-preview.js";
 export type { WarmPreviewDeps } from "./warm-preview.js";
 
@@ -125,12 +116,10 @@ export {
   handleContainerExited,
   setupContainerHealthMonitoring,
 } from "./startup-tasks.js";
-export type { StartupDeps } from "./startup-tasks.js";
 
 export { registerShutdownHook } from "./shutdown-manager.js";
-export type { ShutdownDeps } from "./shutdown-manager.js";
 
-export interface ContainerSetupDeps {
+interface ContainerSetupDeps {
   deps: AppDeps;
   isTestMode: boolean;
   credentialsDir: string;
@@ -142,7 +131,7 @@ export interface ContainerSetupDeps {
   gpuAccess?: () => boolean;
 }
 
-export interface ContainerSetupResult {
+interface ContainerSetupResult {
   containerManager: SessionContainerManager | null;
   dockerProxyServer: HttpServer | null;
   /** The one instance for this Docker daemon: it caches its record of downloaded images. */
@@ -193,12 +182,12 @@ export async function setupContainerManager(
       await containerManager.ensureNetwork();
       // docs/319: decide once whether session containers get the local block,
       // and refuse a non-loopback binding where they cannot.
-      await initLocalBlock(containerManager.getDockerClient());
-      await assertLoopbackOnlyWithoutBlock(containerManager.getDockerClient());
+      await initLocalBlock(containerManager.dockerClient);
+      await assertLoopbackOnlyWithoutBlock(containerManager.dockerClient);
       const helperImage = await pinComposeHelperImage(
-        containerManager.getDockerClient(), process.env[COMPOSE_HELPER_IMAGE_ENV],
+        containerManager.dockerClient, process.env[COMPOSE_HELPER_IMAGE_ENV],
       );
-      await pinPreviewRelayImage(containerManager.getDockerClient(), process.env.SESSION_EGRESS_SIDECAR_IMAGE);
+      await pinPreviewRelayImage(containerManager.dockerClient, process.env.SESSION_EGRESS_SIDECAR_IMAGE);
       if (helperImage.status === "ready") {
         console.log(`[server] Compose helper image ${helperImage.name} pinned to ${helperImage.id}`);
       } else {
@@ -235,14 +224,14 @@ export async function setupContainerManager(
       // it, which made a container that nothing else reclaims outlive every deploy.
       const activeIds = new Set(sessionManager.unarchivedIds());
       try {
-        await removePreviewRelay(containerManager.getDockerClient(), process.env.DOCKER_STACK);
+        await removePreviewRelay(containerManager.dockerClient, process.env.DOCKER_STACK);
       } catch (err) {
         console.warn("[server] Could not remove the preview relay of an earlier run:", err);
       }
       const orphans = await containerManager.cleanupOrphans(activeIds);
       if (orphans > 0) console.log(`[server] Cleaned up ${orphans} orphan container(s)`);
       const composeOrphans = await cleanupOrphanComposeResources(
-        containerManager.getDockerClient(), activeIds, { stackName: process.env.DOCKER_STACK },
+        containerManager.dockerClient, activeIds, { stackName: process.env.DOCKER_STACK },
       );
       if (composeOrphans > 0) console.log(`[server] Cleaned up ${composeOrphans} orphan compose container(s)`);
       const rediscovered = await containerManager.rediscover(activeIds, (sessionId) => {
@@ -262,11 +251,11 @@ export async function setupContainerManager(
       if (rediscovered > 0) console.log(`[server] Rediscovered ${rediscovered} container(s) from previous run`);
       // Recover tokens from sidecars that survived the orchestrator restart.
       setEgressDecisionTokenRecovery(
-        dockerEgressDecisionTokenRecovery(containerManager.getDockerClient()),
+        dockerEgressDecisionTokenRecovery(containerManager.dockerClient),
       );
       await containerManager.startHealthMonitor();
       console.log("[server] Docker container mode enabled");
-      void warnIfAddressPoolIsSmall(containerManager.getDockerClient());
+      void warnIfAddressPoolIsSmall(containerManager.dockerClient);
       if (!process.env.SESSION_WORKER_DOCKER_IMAGE) {
         console.warn(
           "[server] SESSION_WORKER_DOCKER_IMAGE is not set — ops sessions and Docker-access sessions "
@@ -283,7 +272,8 @@ export async function setupContainerManager(
     const liveIds = new Set(sessionManager.allIds());
     await containerManager.reapStandbyContainers(liveIds);
     // Compose previews carry parent-session labels, not the standby label.
-    const docker = containerManager.getDockerClient?.();
+    // An injected fake can have no client.
+    const docker = containerManager.dockerClient;
     if (docker) {
       await cleanupOrphanComposeResources(docker, liveIds, { stackName: process.env.DOCKER_STACK });
     }
@@ -291,7 +281,7 @@ export async function setupContainerManager(
 
   let dockerProxyServer: HttpServer | null = null;
   const sessionImages = containerManager && !isTestMode
-    ? new SessionImages({ docker: containerManager.getDockerClient(), dir: credentialsDir })
+    ? new SessionImages({ docker: containerManager.dockerClient, dir: credentialsDir })
     : undefined;
   if (containerManager && sessionImages) {
     try {
@@ -340,7 +330,7 @@ export async function setupContainerManager(
   return { containerManager, dockerProxyServer, ...(sessionImages ? { sessionImages } : {}) };
 }
 
-export interface RunnerFactoryDeps {
+interface RunnerFactoryDeps {
   deps: AppDeps;
   containerManager: SessionContainerManager | null;
   credentialsDir: string;
@@ -847,7 +837,7 @@ export function createMissingContainerReconciler(
   };
 }
 
-export interface SSEClient { write: (data: string) => boolean; closed: boolean }
+interface SSEClient { write: (data: string) => boolean; closed: boolean }
 
 export function createSSE(): {
   sseClients: Set<SSEClient>;
@@ -880,10 +870,8 @@ export interface PrPollerDeps {
   containerManager?: SessionContainerManager | null;
   mergeWatchManager?: MergeWatchManager;
   chatHistoryManager?: ChatHistoryManager;
-  usageManager?: UsageManager;
   credentialStore?: CredentialStore;
   drainQueueForSession?: (sessionId: string) => Promise<void> | void;
-  agentFactory?: (agentId: AgentId) => AgentProcess;
   /** The process-lived scheduler, so the poller can heal a branch left ahead. */
   autoPushScheduler?: AutoPushScheduler;
   /** docs/343-agent-merge-cancel-notice — an auto-resolve rebase moves a pending merge request with it. */
@@ -898,15 +886,15 @@ export function createPrStatusPoller(
     deps, githubAuthManager, sessionManager, sseBroadcast,
     runnerRegistry, defaultAgentId, createRepoGit, getBareCacheDir, pruneSessionVolumes,
     onRepoMainAdvanced, containerManager, mergeWatchManager,
-    createGitManager, chatHistoryManager, usageManager, credentialStore,
-    drainQueueForSession, agentFactory, autoPushScheduler, agentMergeClaims, issueTriggers,
+    createGitManager, chatHistoryManager, credentialStore,
+    drainQueueForSession, autoPushScheduler, agentMergeClaims, issueTriggers,
   } = pollerDeps;
 
   // The constructor needs a callback that later reads the constructed poller.
   const pollerHolder: { current: PrStatusPoller | null } = { current: null };
 
   let rebaseAndResolveCb: RebaseAndResolveCb | undefined;
-  if (createGitManager && chatHistoryManager && usageManager) {
+  if (createGitManager && chatHistoryManager) {
     rebaseAndResolveCb = async (sessionId, baseBranch, opts): Promise<AutoResolveResult> => {
       const runner = runnerRegistry.get(sessionId);
       if (!runner) {
@@ -936,10 +924,8 @@ export function createPrStatusPoller(
           runner,
           sessionManager,
           chatHistoryManager,
-          usageManager,
           sseBroadcast,
           prStatusPoller: pollerHolder.current,
-          ...(agentFactory ? { agentFactory } : {}),
           ...(drainQueueForSession ? { drainQueue: () => drainQueueForSession(sessionId) } : {}),
           ...(opts?.byUser ? { userStarted: true } : {}),
           ...(agentMergeClaims ? { agentMergeClaims } : {}),
@@ -1114,7 +1100,7 @@ export function createLogBuffer(logStore?: LogStore): {
   };
 }
 
-export interface EventWiringDeps {
+interface EventWiringDeps {
   authManagers: Map<LoginIntegrationId, AgentAuthManager>;
   githubAuthManager: GitHubAuthManager;
   agentRegistry: AgentRegistry;

@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { DatabaseManager } from "../shared/database.js";
 import {
   SessionManager,
+  billingModeForRoute,
   filterVisibleInSidebar,
   holdsActiveReservation,
   MAX_MERGED_SESSIONS_PER_REPO,
@@ -13,6 +14,19 @@ import { ChatHistoryManager } from "./chat-history.js";
 import { UsageManager } from "./usage.js";
 import { deleteSession } from "./services/session.js";
 import { selectionExists } from "../shared/catalogue/index.js";
+
+function seedProviderRoute(
+  dbManager: DatabaseManager,
+  id: string,
+  route: { kind: string; routeId: string; serviceId: string; billingMode: string },
+): void {
+  dbManager.db.prepare(
+    `UPDATE sessions
+     SET provider_route_kind = ?, provider_route_id = ?,
+         provider_route_service_id = ?, provider_route_billing_mode = ?
+     WHERE id = ?`,
+  ).run(route.kind, route.routeId, route.serviceId, route.billingMode, id);
+}
 
 describe("SessionManager", () => {
   let dbManager: DatabaseManager;
@@ -256,15 +270,19 @@ describe("SessionManager", () => {
     expect(mgr.heldTurns("sess-1").map((m) => m.text)).toEqual(["Child PR #42 merged"]);
   });
 
-  it("docs/150: persists provider route kind and id", () => {
+  it("docs/150: reads a stored provider route", () => {
     const mgr = new SessionManager(dbManager);
     mgr.track("sess-1", "Route me");
 
-    mgr.setProviderRoute("sess-1", "account", "claude-default");
+    seedProviderRoute(dbManager, "sess-1", {
+      kind: "account", routeId: "claude-default", serviceId: "anthropic", billingMode: "sub",
+    });
 
     const reloaded = new SessionManager(dbManager).get("sess-1")!;
     expect(reloaded.providerRouteKind).toBe("account");
     expect(reloaded.providerRouteId).toBe("claude-default");
+    expect(reloaded.providerRouteServiceId).toBe("anthropic");
+    expect(reloaded.providerRouteBillingMode).toBe("sub");
   });
 
   it("persists sessions across manager instances", () => {
@@ -1457,7 +1475,9 @@ describe("SessionManager — model selection (docs/252)", () => {
 
   it("CLEARS a previous service/mode when the new model cannot be placed", () => {
     mgr.setModel("s1", "claude-opus-5");
-    mgr.setProviderRoute("s1", "account", "acct_1");
+    seedProviderRoute(dbManager, "s1", {
+      kind: "account", routeId: "acct_1", serviceId: "anthropic", billingMode: "sub",
+    });
     mgr.setModel("s1", "claude-sonnet-4-20250514");
     const session = mgr.get("s1");
     expect(session?.model).toBe("claude-sonnet-4-20250514");
@@ -1483,41 +1503,18 @@ describe("SessionManager — model selection (docs/252)", () => {
     }
   });
 
-  it("stamps a pinned route with the (service, mode) it was pinned FOR", () => {
-    mgr.setModel("s1", "claude-opus-5");
-    mgr.setProviderRoute("s1", "account", "acct_1");
-    const session = mgr.get("s1");
-    expect(session?.providerRouteId).toBe("acct_1");
-    expect(session?.providerRouteServiceId).toBe("anthropic");
-    expect(session?.providerRouteBillingMode).toBe("sub");
-  });
-
-  it("stamps the ROUTE's billing mode, not the selection's", () => {
-    mgr.setModel("s1", "claude-opus-5");
-    expect(mgr.get("s1")?.billingMode).toBe("sub");
-    mgr.setProviderRoute("s1", "reserved", "claude-api-key");
-    expect(mgr.get("s1")?.providerRouteBillingMode).toBe("key");
-  });
-
-  it("treats an env-delivered OAuth token as the subscription it is", () => {
-    mgr.setModel("s1", "claude-opus-5");
-    mgr.setProviderRoute("s1", "reserved", "claude-env-oauth");
-    expect(mgr.get("s1")?.providerRouteBillingMode).toBe("sub");
-  });
-
-  it("falls back to the selection for a route it cannot classify", () => {
-    mgr.setModelSelection("s1", {
-      serviceId: "deepseek",
-      billingMode: "key",
-      modelId: "deepseek-flash",
-    });
-    mgr.setProviderRoute("s1", "reserved", "deepseek-api-key");
-    expect(mgr.get("s1")?.providerRouteBillingMode).toBe("key");
+  it("bills by the route, and leaves an unclassified one to the selection", () => {
+    expect(billingModeForRoute("account", "acct_1")).toBe("sub");
+    expect(billingModeForRoute("reserved", "claude-env-oauth")).toBe("sub");
+    expect(billingModeForRoute("reserved", "claude-api-key")).toBe("key");
+    expect(billingModeForRoute("reserved", "deepseek-api-key")).toBeUndefined();
   });
 
   it("KEEPS the route across a plain model change inside one billing mode", () => {
     mgr.setModel("s1", "claude-opus-5");
-    mgr.setProviderRoute("s1", "account", "acct_1");
+    seedProviderRoute(dbManager, "s1", {
+      kind: "account", routeId: "acct_1", serviceId: "anthropic", billingMode: "sub",
+    });
     mgr.setModelSelection("s1", {
       serviceId: "anthropic",
       billingMode: "sub",
@@ -1530,7 +1527,9 @@ describe("SessionManager — model selection (docs/252)", () => {
 
   it("CLEARS the route when the billing mode changes", () => {
     mgr.setModel("s1", "claude-opus-5");
-    mgr.setProviderRoute("s1", "account", "acct_1");
+    seedProviderRoute(dbManager, "s1", {
+      kind: "account", routeId: "acct_1", serviceId: "anthropic", billingMode: "sub",
+    });
     mgr.setModelSelection("s1", {
       serviceId: "anthropic",
       billingMode: "key",
@@ -1550,7 +1549,9 @@ describe("SessionManager — model selection (docs/252)", () => {
       billingMode: "key",
       modelId: "deepseek-flash",
     });
-    mgr.setProviderRoute("s1", "reserved", "deepseek-api-key");
+    seedProviderRoute(dbManager, "s1", {
+      kind: "reserved", routeId: "deepseek-api-key", serviceId: "deepseek", billingMode: "key",
+    });
     mgr.setModelSelection("s1", {
       serviceId: "openrouter",
       billingMode: "key",

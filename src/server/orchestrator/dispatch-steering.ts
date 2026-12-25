@@ -49,7 +49,7 @@ export interface SteerSource {
 export interface PreparedSteer {
   prompt: string;
   images: { data: string; mediaType: string }[] | undefined;
-  files: { path: string; contentPreview: string; startLine?: number; endLine?: number }[] | undefined;
+  files: { path: string; contentPreview: string }[] | undefined;
   uploadPaths: string[] | undefined;
 }
 
@@ -84,8 +84,6 @@ export async function prepareSteer(dir: string, source: SteerSource): Promise<Pr
       ? files.map((f) => ({
           path: f.path,
           contentPreview: f.content.slice(0, 200),
-          startLine: f.startLine,
-          endLine: f.endLine,
         }))
       : undefined,
     uploadPaths: source.uploads && source.uploads.length > 0 ? source.uploads.map((u) => u.path) : undefined,

@@ -6,7 +6,7 @@ import type Docker from "dockerode";
 export const OVERLAY_BASE_SUBDIR = "overlay-base";
 
 // Names must match the orphan-volume sweep's shipit-<12-char session prefix>_ pattern.
-export const OVERLAY_VOLUME_SUFFIX = "_overlay";
+const OVERLAY_VOLUME_SUFFIX = "_overlay";
 
 export const OVERLAY_MANAGED_LABEL = "shipit-managed";
 
@@ -16,7 +16,7 @@ export function overlayVolumeName(sessionId: string, depDir?: string): string {
   return `${base}-${depDirDiscriminator(depDir)}`;
 }
 
-export function depDirDiscriminator(depDir: string): string {
+function depDirDiscriminator(depDir: string): string {
   return crypto.createHash("sha256").update(depDir).digest("hex").slice(0, 8);
 }
 
@@ -41,10 +41,6 @@ export function overlayScopeHash(
     hash.update("\0").update(namespace);
   }
   return hash.digest("hex").slice(0, 16);
-}
-
-export function overlayBaseDir(stateDir: string, scopeHash: string): string {
-  return path.join(stateDir, OVERLAY_BASE_SUBDIR, scopeHash);
 }
 
 // Never rename or delete a mounted generation: overlay readdir depends on its dentries.
@@ -98,9 +94,9 @@ export function overlayDriverOpts(spec: OverlaySpec): string {
   return spec.redirectDir ? `${opts},redirect_dir=on` : opts;
 }
 
-export type OverlayVolumeState = "absent" | "match" | "mismatch";
+type OverlayVolumeState = "absent" | "match" | "mismatch";
 
-export interface OverlayVolumeReading {
+interface OverlayVolumeReading {
   state: OverlayVolumeState;
   observedOpts?: string;
 }
@@ -175,27 +171,22 @@ export async function releaseOverlayVolumeHolders(
 const OVERLAY_CREATE_ATTEMPTS = 3;
 const OVERLAY_CREATE_RETRY_MS = 250;
 
-export interface OverlayVolumeCreateResult {
-  unchanged: boolean;
-  // Removed holders require a Compose reconcile.
-  releasedHolders: string[];
-}
-
 // Docker silently reuses existing volumes and ignores new options. Verify after creation.
 // Only session dep-dir callers may release holders; plugin overlays share theirs deliberately.
+// Removed holders require a Compose reconcile.
 export async function createOverlayVolume(
   docker: Docker,
   spec: OverlaySpec,
   labels: Record<string, string> = {},
   opts: { releaseHolders?: boolean; sessionId?: string } = {},
-): Promise<OverlayVolumeCreateResult> {
+): Promise<{ releasedHolders: string[] }> {
   return serialize(async () => {
     const tag = opts.sessionId ? `[overlay:${opts.sessionId}]` : "[overlay]";
     const releasedHolders: string[] = [];
     for (let attempt = 1; attempt <= OVERLAY_CREATE_ATTEMPTS; attempt++) {
       const state = await overlayVolumeState(docker, spec);
       if (state === "match") {
-        return { unchanged: attempt === 1 && releasedHolders.length === 0, releasedHolders };
+        return { releasedHolders };
       }
       if (state === "mismatch") {
         if (opts.releaseHolders) {
@@ -216,7 +207,7 @@ export async function createOverlayVolume(
         Labels: { ...labels, [OVERLAY_MANAGED_LABEL]: "true" },
       });
       if (await overlayVolumeState(docker, spec) === "match") {
-        return { unchanged: false, releasedHolders };
+        return { releasedHolders };
       }
       if (attempt < OVERLAY_CREATE_ATTEMPTS) {
         console.warn(

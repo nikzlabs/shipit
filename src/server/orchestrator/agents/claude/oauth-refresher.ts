@@ -42,7 +42,6 @@ const STARTUP_OVERDUE_DELAY_MS = 1_000;
 const RETRY_NOW_MS: readonly number[] = [STARTUP_OVERDUE_DELAY_MS];
 
 const RATE_LIMIT_BACKOFF_MS: readonly number[] = [
-  60_000,
   120_000,
   300_000,
   600_000,
@@ -50,7 +49,6 @@ const RATE_LIMIT_BACKOFF_MS: readonly number[] = [
 ];
 
 const GENERIC_BACKOFF_MS: readonly number[] = [
-  30_000,
   60_000,
   300_000,
   900_000,
@@ -163,7 +161,6 @@ interface UnusableSource {
 }
 
 interface HarvestResult {
-  sessionId: string;
   before: number | null;
   after: number;
 }
@@ -232,7 +229,6 @@ export interface ClaudeOAuthRefresherEvents {
 }
 
 interface AccountState {
-  accountId: string;
   timer: ReturnType<typeof setTimeout> | null;
   inFlight: Promise<RefreshResult> | null;
   failureCount: number;
@@ -265,7 +261,6 @@ export interface ClaudeOAuthRefresherDeps {
 export class ClaudeOAuthRefresher extends EventEmitter<ClaudeOAuthRefresherEvents> {
   private readonly deps: Required<ClaudeOAuthRefresherDeps>;
   private readonly accounts = new Map<string, AccountState>();
-  private started = false;
   private stopped = false;
 
   constructor(deps: ClaudeOAuthRefresherDeps) {
@@ -285,7 +280,6 @@ export class ClaudeOAuthRefresher extends EventEmitter<ClaudeOAuthRefresherEvent
 
   start(): void {
     if (this.stopped) return;
-    this.started = true;
     if (this.deps.runtimeMode !== "containerized") {
       console.log("[claude-oauth-refresh] skipping start: runtimeMode != containerized");
       return;
@@ -531,7 +525,7 @@ export class ClaudeOAuthRefresher extends EventEmitter<ClaudeOAuthRefresherEvent
       clearTimeout(state.timer);
       state.timer = null;
     }
-    const idx = Math.min(state.failureCount, schedule.length - 1);
+    const idx = Math.min(Math.max(state.failureCount - 1, 0), schedule.length - 1);
     const delay = this.clampToLastChance(accountId, schedule[idx]);
     state.retryNotBefore = this.deps.now() + delay;
     state.timer = setTimeout(() => {
@@ -1129,7 +1123,7 @@ export class ClaudeOAuthRefresher extends EventEmitter<ClaudeOAuthRefresherEvent
         + ` was=${before === NO_EXPIRY ? "none" : new Date(before).toISOString()}`
         + ` now=${new Date(best).toISOString()}`,
     );
-    return { sessionId: adoptedFrom, before, after: best };
+    return { before, after: best };
   }
 
   // Resolve parent symlinks too: .claude can point into another account's root.
@@ -1200,7 +1194,6 @@ export class ClaudeOAuthRefresher extends EventEmitter<ClaudeOAuthRefresherEvent
     let state = this.accounts.get(accountId);
     if (!state) {
       state = {
-        accountId,
         timer: null,
         inFlight: null,
         failureCount: 0,

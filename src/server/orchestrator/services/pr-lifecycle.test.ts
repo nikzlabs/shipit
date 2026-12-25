@@ -65,7 +65,6 @@ describe("emitPrLifecycleAfterCommit — changed-docs strip refresh", () => {
       deps: makeDeps({ prStatus: { baseBranch: "main" } }),
       sessionId: "s1",
       sessionDir: tmpDir,
-      commitHash: "deadbeef",
       emit: (m) => emitted.push(m),
     });
 
@@ -87,7 +86,6 @@ describe("emitPrLifecycleAfterCommit — changed-docs strip refresh", () => {
       deps: makeDeps({ prStatus: undefined }),
       sessionId: "s1",
       sessionDir: tmpDir,
-      commitHash: "deadbeef",
       emit: (m) => emitted.push(m),
     });
 

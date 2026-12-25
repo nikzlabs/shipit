@@ -1241,7 +1241,6 @@ describe("scheduleStartupTasks — warms every ready repo at boot (docs/148)", (
         chatHistoryManager: { delete: noop } as unknown as Parameters<typeof scheduleStartupTasks>[0]["chatHistoryManager"],
         usageManager: noopMgr() as Parameters<typeof scheduleStartupTasks>[0]["usageManager"],
         containerManager: null,
-        getBareCacheDir: (u: string) => path.join(tmpDir, "cache", u),
         warmSessionForRepo,
       },
       ["migrated"],
@@ -1262,14 +1261,7 @@ describe("wireEventHandlers — account-scoped auth SSE (docs/150)", () => {
 
   class FakeAuthManager extends EventEmitter {
     activeAccountId: string | null = null;
-    readonly loginId: LoginIntegrationId = "anthropic-oauth";
     getActiveAccountId(): string | null { return this.activeAccountId; }
-    start() {}
-    cancel() {}
-    signOut() {}
-    isConfigured() { return true; }
-    kill() {}
-    getPendingPayload() { return null; }
   }
 
   function setup(onCredentialReplaced?: (agentId: AgentId, accountId: string) => void) {

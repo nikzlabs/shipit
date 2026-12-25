@@ -102,7 +102,7 @@ describe("ProviderAccountManager", () => {
     const mgr = new ProviderAccountManager({ credentialsDir: root, credentialStore: store });
     mgr.migrateDefaultAccounts();
 
-    const account = mgr.getPrimary("anthropic");
+    const account = mgr.list("anthropic")[0];
     expect(account).toMatchObject({
       id: "claude-default",
       serviceId: "anthropic", billingMode: "sub", via: "account",
@@ -185,7 +185,7 @@ describe("ProviderAccountManager", () => {
         .toBe('{"token":"live"}');
       expect(fs.readFileSync(path.join(root, ".claude.json"), "utf8"))
         .toBe('{"conversation":"live"}');
-      expect(mgr.getPrimary("anthropic")).toBeUndefined();
+      expect(mgr.list("anthropic")[0]).toBeUndefined();
       expect(fs.existsSync(path.join(root, "provider-accounts", "claude", "claude-default")))
         .toBe(false);
     });
@@ -197,7 +197,7 @@ describe("ProviderAccountManager", () => {
       const mgr = new ProviderAccountManager({ credentialsDir: root, credentialStore: store });
       mgr.migrateDefaultAccounts();
 
-      expect(mgr.getPrimary("anthropic")).toBeDefined();
+      expect(mgr.list("anthropic")[0]).toBeDefined();
       const moved = path.join(
         root, "provider-accounts", "claude", "claude-default", ".claude", ".credentials.json",
       );
@@ -752,7 +752,7 @@ describe("ProviderAccountManager", () => {
 
       expect(mgr.get("anthropic", ids[1]!)?.isPrimary).toBe(true);
       expect(mgr.get("anthropic", ids[0]!)?.isPrimary).toBe(false);
-      expect(mgr.getPrimary("anthropic")?.id).toBe(ids[1]);
+      expect(mgr.list("anthropic")[0]?.id).toBe(ids[1]);
     });
 
     it("promotes to the front without disturbing the rest", () => {
@@ -812,16 +812,16 @@ describe("ProviderAccountManager", () => {
       expect(rows[0]!.id).toBe(ids[0]);
       expect(mgr.get("anthropic", ids[0]!)?.isPrimary).toBe(true);
       expect(mgr.get("anthropic", ids[2]!)?.isPrimary).toBe(false);
-      expect(mgr.getPrimary("anthropic")?.id).toBe(ids[0]);
+      expect(mgr.list("anthropic")[0]?.id).toBe(ids[0]);
     });
 
     it("moves the primary badge with the order", () => {
       const { mgr, ids } = threeReady();
-      expect(mgr.getPrimary("anthropic")?.id).toBe(ids[0]);
+      expect(mgr.list("anthropic")[0]?.id).toBe(ids[0]);
 
       mgr.reorder("anthropic", [ids[2]!, ids[0]!, ids[1]!]);
 
-      expect(mgr.getPrimary("anthropic")?.id).toBe(ids[2]);
+      expect(mgr.list("anthropic")[0]?.id).toBe(ids[2]);
       expect(mgr.list("anthropic").map((a) => a.isPrimary)).toEqual([true, false, false]);
     });
   });

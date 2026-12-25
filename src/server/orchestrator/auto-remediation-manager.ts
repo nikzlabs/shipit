@@ -122,13 +122,12 @@ export abstract class AutoRemediationManager<TSignal> {
     delete state.postPushSettledBaseSha;
   }
 
-  protected applyPendingReset(sessionId: string, state: RemediationState): boolean {
-    if (!state.pendingReset) return false;
+  protected applyPendingReset(sessionId: string, state: RemediationState): void {
+    if (!state.pendingReset) return;
     this.clearBudget(state);
     state.status = "idle";
     delete state.pendingReset;
     this.onChange(sessionId);
-    return true;
   }
 
   protected async runTransition(

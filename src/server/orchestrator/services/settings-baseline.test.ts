@@ -103,23 +103,6 @@ describe("settingBaseline", () => {
     expect(baselineMatches(before, after)).toBe(false);
   });
 
-  it("moves when the allowlist gains a host, and when a built-in default is suppressed", async () => {
-    const db = new DatabaseManager(":memory:");
-    const egressAllowlistStore = new EgressAllowlistStore(db);
-    const d = { ...deps(), egressAllowlistStore };
-
-    const empty = await settingBaseline(d, { key: "network.egress.hosts" });
-    egressAllowlistStore.addHost(EGRESS_GLOBAL_SCOPE, "api.example.com");
-    const added = await settingBaseline(d, { key: "network.egress.hosts" });
-    expect(baselineMatches(empty, added)).toBe(false);
-
-    // A suppressed default changes the effective list without changing the rows,
-    // so it has to be part of the revision.
-    egressAllowlistStore.suppressDefault("registry.npmjs.org");
-    const suppressed = await settingBaseline(d, { key: "network.egress.hosts" });
-    expect(baselineMatches(added, suppressed)).toBe(false);
-  });
-
   it("holds one allowlist entry's revision over that entry alone", async () => {
     const db = new DatabaseManager(":memory:");
     const egressAllowlistStore = new EgressAllowlistStore(db);
