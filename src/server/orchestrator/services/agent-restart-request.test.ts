@@ -293,10 +293,10 @@ describe("the user's Restart after turn (docs/242-stale-session-container-indica
 
   it("records it during post-turn work too: a restart there drops a message behind the commit", () => {
     const { deferDeps, state, runner } = deferSetup();
-    runner.beginPostTurnWork();
+    const lease = runner.beginPostTurnWork();
     expect(deferRestartToTurnEnd(deferDeps, SESSION)).toBe(true);
     expect(state.userRestart).toBe(CONTAINER);
-    runner.endPostTurnWork();
+    runner.endPostTurnWork(lease);
   });
 
   it("does not record where there is no container to restart", () => {

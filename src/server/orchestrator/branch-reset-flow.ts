@@ -288,7 +288,7 @@ export async function resetBranchAfterDirectMerge(
   // The hold keeps a new turn out; the lease keeps the runner from being reclaimed mid-reset.
   const heldBefore = runner.mergeHold;
   runner.mergeHold = true;
-  runner.beginPostTurnWork();
+  const lease = runner.beginPostTurnWork();
   try {
     const reset = await resetBranchAfterAgentMerge(deps, {
       sessionId,
@@ -302,7 +302,7 @@ export async function resetBranchAfterDirectMerge(
     console.error(`[agent-merge] resetting the branch after the merge failed for ${sessionId}:`, err);
     return describeResetForMergeAnswer({ kind: "refused", reason: getErrorMessage(err) });
   } finally {
-    runner.endPostTurnWork();
+    runner.endPostTurnWork(lease);
     if (!heldBefore) {
       runner.mergeHold = false;
       releaseQueuedTurn(runner);

@@ -475,11 +475,11 @@ describe("TimerRunner (docs/354-session-timers)", () => {
 
   it("does not start a turn while the last one still settles", async () => {
     const live = registry.getOrCreate(S, "/tmp/s1", "claude");
-    live.beginPostTurnWork();
+    const lease = live.beginPostTurnWork();
     dueTimer();
     await runner.runPass();
     expect(ran()).toHaveLength(0);
-    live.endPostTurnWork();
+    live.endPostTurnWork(lease);
     await runner.runPass();
     await nextRun(1);
   });

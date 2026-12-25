@@ -85,7 +85,7 @@ function fakeRunner(over: { running?: boolean; turnEpoch?: number } = {}) {
     emitMessage: vi.fn(),
     reevaluateWorkspaceConfig: vi.fn(),
     notifyWorkspaceRewritten: vi.fn(),
-    beginPostTurnWork: () => { runner.leaseDepth += 1; },
+    beginPostTurnWork: () => { runner.leaseDepth += 1; return runner.leaseDepth; },
     endPostTurnWork: () => { runner.leaseDepth -= 1; },
   };
   return runner;

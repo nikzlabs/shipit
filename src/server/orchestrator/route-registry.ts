@@ -461,6 +461,7 @@ export async function registerRoutes(
       },
     );
 
+    const testLeases = new WeakMap<object, number>();
     app.post<{ Params: { sessionId: string }; Body: { running?: unknown; postTurnWork?: unknown } }>(
       "/api/_test/runner/:sessionId/running",
       async (request, reply) => {
@@ -475,8 +476,12 @@ export async function registerRoutes(
         if (request.body?.postTurnWork !== undefined) {
           const want = request.body.postTurnWork === true;
           if (want !== runner.postTurnWorkInFlight) {
-            if (want) runner.beginPostTurnWork();
-            else runner.endPostTurnWork();
+            if (want) testLeases.set(runner, runner.beginPostTurnWork());
+            else {
+              const lease = testLeases.get(runner);
+              testLeases.delete(runner);
+              if (lease !== undefined) runner.endPostTurnWork(lease);
+            }
           }
         }
         return {

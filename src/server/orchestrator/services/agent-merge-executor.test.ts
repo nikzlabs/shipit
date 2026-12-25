@@ -177,7 +177,8 @@ function fakeRunner(over: Partial<{ running: boolean; agentBusy: boolean; queueL
     emitted: [] as { type?: string; message?: string }[],
     emitMessage: (m: unknown) => { runner.emitted.push(m as { type?: string; message?: string }); },
     dispatch: (o: unknown) => { runner.dispatched.push(o); },
-    beginPostTurnWork: () => { runner.leaseDepth += 1; },
+    mergeLease: undefined as number | undefined,
+    beginPostTurnWork: () => { runner.leaseDepth += 1; return runner.leaseDepth; },
     endPostTurnWork: () => { runner.leaseDepth -= 1; },
     // Preserve the agentBusy getter.
     ...(({ agentBusy: _drop, ...rest }) => rest)({ agentBusy: false, ...over }),
@@ -905,10 +906,10 @@ describe("runOneRequest — a request held by a session that is not idle says so
       const d = deps({ runnerRegistry: registry(real) });
       const claim = armed();
       real.running = false;
-      real.beginPostTurnWork();
+      const lease = real.beginPostTurnWork();
       await runOneRequest(d, claim);
       after(1);
-      real.endPostTurnWork();
+      real.endPostTurnWork(lease);
       real.running = true;
       await runOneRequest(d, claim);
       after(10);
@@ -1176,6 +1177,7 @@ describe("runOneRequest — a merge and a turn are mutually exclusive (req 6)", 
         markedDuringCall = claims.isMergeInFlight(SESSION);
         created = fakeRunner();
         created.mergeHold = true;
+        created.mergeLease = created.beginPostTurnWork();
       },
     });
 
@@ -1190,6 +1192,7 @@ describe("runOneRequest — a merge and a turn are mutually exclusive (req 6)", 
     expect(out).toEqual({ result: "merged" });
     expect(markedDuringCall).toBe(true);
     expect(created!.mergeHold).toBe(false);
+    expect(created!.leaseDepth).toBe(0);
     expect(claims.isMergeInFlight(SESSION)).toBe(false);
   });
 

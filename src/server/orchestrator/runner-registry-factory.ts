@@ -269,7 +269,7 @@ export function createRunnerRegistry(
       // A merge can start before this runner exists; seed both dispatch and disposal holds.
       if (isAgentMergeInFlight?.(runner.sessionId)) {
         runner.mergeHold = true;
-        runner.beginPostTurnWork();
+        runner.mergeLease = runner.beginPostTurnWork();
       }
       // docs/297 — idle is last of all, but a resident CLI outlives the turn and
       // may already be in one of its own, so the adapter's refusal is the guard.

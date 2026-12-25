@@ -321,9 +321,10 @@ export class ContainerSessionRunner extends EventEmitter<SessionRunnerEvents> im
   }
   get postTurnWorkInFlight(): boolean { return this._postTurnHold.active; }
   get waitingForWorkerStatus(): boolean { return this._statusUnreadSince > 0; }
-  beginPostTurnWork(): void { this._postTurnHold.begin(); }
-  endPostTurnWork(): void {
-    this._postTurnHold.end();
+  beginPostTurnWork(): number { return this._postTurnHold.begin(); }
+  holdsPostTurnWork(lease: number): boolean { return this._postTurnHold.isHeldBy(lease); }
+  endPostTurnWork(lease: number): void {
+    this._postTurnHold.end(lease);
     if (!this._postTurnHold.active) this.emit("work_released");
   }
   get turnCommitPending(): boolean { return this._turnCommitHold.active; }

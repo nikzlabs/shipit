@@ -733,6 +733,8 @@ export interface SessionRunnerInterface extends EventEmitter<SessionRunnerEvents
   sessionHold: SessionHold | null;
   /** Separate from the session hold, which a rebase or a restart owns. */
   mergeHold: boolean;
+  /** The lease of a runner created while the merge was in flight; the merge ends it. */
+  mergeLease?: number | undefined;
   /** docs/322 — the agent waits for the user's answer, so automatic turns are held. */
   readonly answerHold: boolean;
   readonly answerHoldStore?: AnswerHoldStore;
@@ -758,9 +760,14 @@ export interface SessionRunnerInterface extends EventEmitter<SessionRunnerEvents
   /** Reclaim checks this union; running alone misses background and post-turn work. */
   readonly agentBusy: boolean;
   readonly postTurnWorkInFlight: boolean;
-  /** Pair with endPostTurnWork in finally; also held for an armed auto-push. */
-  beginPostTurnWork(): void;
-  endPostTurnWork(): void;
+  /**
+   * Also held for an armed auto-push. Returns the lease to pass to `endPostTurnWork` in a
+   * `finally`, so an expired holder ends nothing.
+   */
+  beginPostTurnWork(): number;
+  endPostTurnWork(lease: number): void;
+  /** False once the lease expired, also when another holder keeps `postTurnWorkInFlight` true. */
+  holdsPostTurnWork(lease: number): boolean;
   /** From a turn's end until its local commit settles. Narrower than the lease, which a push can hold for minutes. */
   readonly turnCommitPending: boolean;
   /** Returns the hold to pass back to `endTurnCommit`, so an expired holder ends nothing. */
@@ -971,9 +978,10 @@ export class SessionRunner extends EventEmitter<SessionRunnerEvents> implements 
       || this._postTurnHold.active;
   }
   get postTurnWorkInFlight(): boolean { return this._postTurnHold.active; }
-  beginPostTurnWork(): void { this._postTurnHold.begin(); }
-  endPostTurnWork(): void {
-    this._postTurnHold.end();
+  beginPostTurnWork(): number { return this._postTurnHold.begin(); }
+  holdsPostTurnWork(lease: number): boolean { return this._postTurnHold.isHeldBy(lease); }
+  endPostTurnWork(lease: number): void {
+    this._postTurnHold.end(lease);
     if (!this._postTurnHold.active) this.emit("work_released");
   }
   get turnCommitPending(): boolean { return this._turnCommitHold.active; }

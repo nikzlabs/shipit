@@ -538,6 +538,8 @@ the turn through `endAfterAuthFailure` in the executor. The listener detaches th
 the one that commits, drains and settles. What the killed process still sends (local mode)
 changes neither the turn nor the runner. A failed sign-in counts as an
 errored turn, so `shipit session wait` does not report success for the child session.
+A prompt that is still in preparation when the process fails sign-in is not submitted: the
+worker would hand it to the process that runs by then, which can be the next turn's.
 
 ## Key files
 

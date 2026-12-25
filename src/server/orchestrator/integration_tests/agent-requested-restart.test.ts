@@ -377,9 +377,9 @@ describe("POST /api/sessions/:id/restart-after-turn (docs/321)", () => {
 
     // Post-turn work: `running` is already false, and a restart now would dispose the runner.
     runner.running = false;
-    runner.beginPostTurnWork();
+    const lease = runner.beginPostTurnWork();
     expect((await restart()).json()).toEqual({ ok: true, scheduled: true });
-    runner.endPostTurnWork();
+    runner.endPostTurnWork(lease);
 
     expect(app!.runnerRegistry.get(id)).toBe(runner);
     expect(runner.disposed).toBe(false);

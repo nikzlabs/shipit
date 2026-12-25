@@ -794,11 +794,11 @@ describe("ContainerSessionRunner — work_released (docs/324-scheduled-sessions)
     const runner = makeRunner();
     let released = 0;
     runner.on("work_released", () => { released += 1; });
-    runner.beginPostTurnWork();
-    runner.beginPostTurnWork();
-    runner.endPostTurnWork();
+    const first = runner.beginPostTurnWork();
+    const second = runner.beginPostTurnWork();
+    runner.endPostTurnWork(first);
     expect(released).toBe(0);
-    runner.endPostTurnWork();
+    runner.endPostTurnWork(second);
     expect(released).toBe(1);
 
     priv(runner)._installInFlight = true;

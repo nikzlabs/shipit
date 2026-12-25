@@ -282,14 +282,14 @@ export function takeQueueHold(
   opts: { lease: boolean },
 ): QueueHold {
   const hold = takeSessionHold(runner);
-  if (opts.lease) runner.beginPostTurnWork();
+  const lease = opts.lease ? runner.beginPostTurnWork() : undefined;
   let released = false;
   return {
     runner,
     release: () => {
       if (released) return;
       released = true;
-      if (opts.lease) runner.endPostTurnWork();
+      if (lease !== undefined) runner.endPostTurnWork(lease);
       hold.release();
     },
   };

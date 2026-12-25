@@ -338,23 +338,23 @@ function reevaluateSessionAfterRewrite(runner: SessionRunnerInterface): void {
  * guards instead.
  *
  * `take()` re-arms at every segment boundary rather than holding once: POST_TURN_HOLD_MAX_MS
- * caps a hold at 120s, and `PostTurnHold` counts depth with no per-holder identity — past
- * the deadline `begin()` zeroes the count, so neither our flag nor the aggregate proves we
- * still contribute one. The cover is therefore bounded: a SINGLE segment that outruns the
+ * caps a hold at 120s, and past the deadline `begin()` zeroes the count, so neither our
+ * flag nor the aggregate proves we still contribute one. The cover is therefore bounded: a SINGLE segment that outruns the
  * deadline reads idle again until the next boundary.
  */
 class RebaseRunnerHold {
   private held = false;
+  private lease = 0;
   constructor(private readonly runner: SessionRunnerInterface) {}
   take(): void {
-    if (this.held && this.runner.postTurnWorkInFlight) return;
+    if (this.held && this.runner.holdsPostTurnWork(this.lease)) return;
     this.held = true;
-    this.runner.beginPostTurnWork();
+    this.lease = this.runner.beginPostTurnWork();
   }
   release(): void {
     if (!this.held) return;
     this.held = false;
-    this.runner.endPostTurnWork();
+    this.runner.endPostTurnWork(this.lease);
   }
 }
 
@@ -366,7 +366,7 @@ async function restoreLfsForSync(
   deps: RebaseDriverDeps, baseBranch: string, opts: { report: boolean },
 ): Promise<void> {
   const { runner } = deps;
-  runner.beginPostTurnWork();
+  const lease = runner.beginPostTurnWork();
   try {
     let warning: string | undefined;
     await restoreLfsAfterTreeRewrite(runner.sessionDir, `Sync with ${baseBranch}`, (message) => {
@@ -375,7 +375,7 @@ async function restoreLfsForSync(
     });
     if (opts.report) persistLfsNotice(deps, warning);
   } finally {
-    runner.endPostTurnWork();
+    runner.endPostTurnWork(lease);
   }
 }
 
@@ -980,8 +980,7 @@ async function runRebaseResolutionTurn(
     });
     throw err;
   }
-  // The turn executor releases its own lease as this continuation is queued, so by
-  // here it has let go — and if it had already expired, it took ours with it.
+  // The turn executor releases its own lease as this continuation is queued.
   hold.take();
   await endStepProcess(deps, step, sessionHold, timeoutMs);
   // The attempt's deadline released the hold meanwhile, and a turn may run now.
@@ -1226,7 +1225,7 @@ export async function runAutoResolveAttempt(
         // The flow dropped its lease when the turn started, so `running` was the only
         // cover; clearing it below hands the runner to the idle enforcer, which
         // onAgentFinished() invokes synchronously through the runner's `idle` event.
-        runner.beginPostTurnWork();
+        const lease = runner.beginPostTurnWork();
         try {
           try { runner.getAgent()?.kill(); } catch { /* defensive */ }
           runner.setAgent(null);
@@ -1237,7 +1236,7 @@ export async function runAutoResolveAttempt(
           try { await git.rebaseAbort(); } catch { /* may already be aborted */ }
           runner.emitMessage({ type: "rebase_aborted", sessionId: runner.sessionId });
         } finally {
-          runner.endPostTurnWork();
+          runner.endPostTurnWork(lease);
         }
         resolve({ outcome: "error", lastError: "timeout", didWork: true });
       })();
