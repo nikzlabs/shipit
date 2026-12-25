@@ -1,20 +1,9 @@
-/**
- * The repository's secrets, as the panel `project.secrets` names
- * (docs/308-data-driven-settings slice 7).
- *
- * A collection with operations of its own — add, remove, clear, save several at
- * once — so it keeps its own reader and writer, as every registered panel does
- * (inventory.md P11). Both are its own rather than the dialog's since this
- * slice: a component takes the setting's key and nothing else, so the repository
- * is a read and the two requests live here.
- */
-
 import { useRef, useState } from "react";
 import { Button } from "./ui/button.js";
 import { DeclaredSecretRow, isPlatformProvided } from "./DeclaredSecretRow.js";
 import { SettingCopy } from "./Settings/declared.js";
 import { useProjectRepoUrl } from "./Settings/components/project-repo.js";
-import { usePreviewStore, type DeclaredSecretState } from "../stores/preview-store.js";
+import { usePreviewStore } from "../stores/preview-store.js";
 import { usePluginReposStore } from "../stores/plugin-repos-store.js";
 import { useSessionStore } from "../stores/session-store.js";
 import { useUiStore } from "../stores/ui-store.js";
@@ -50,17 +39,9 @@ function storedRow(key: string): CustomRow {
   return { id: `stored:${key}`, key, value: "", storedKey: key };
 }
 
-/** Stable empties, so a panel the snapshot does not describe re-renders no more. */
-const NO_DECLARATIONS: DeclaredSecretState[] = [];
-const NO_MISSING: Record<string, string[]> = {};
-
 /**
- * The newest save per repository, module-level so it outlives the panel.
- *
- * Switching tabs unmounts this panel, so a second save can start while the
- * first is still out — and the older answer must not report on a state nobody
- * is in any more. It is `saveSetting`'s per-setting sequence, at the one
- * destination this panel writes.
+ * The newest save per repository: only that one may report its result.
+ * Module-level, because a tab switch unmounts this panel while a save is out.
  */
 const SAVES = new Map<string, number>();
 
@@ -75,21 +56,14 @@ export function SecretsTab() {
 function SecretsPanel({ repoUrl }: { repoUrl: string | null }) {
   const { get, put } = useApi();
 
-  /*
-    The declared names describe the ACTIVE SESSION's compose file, not this
-    dialog's repository, so they apply only where the two agree (found in
-    review). Reading them regardless was a way to LOSE a secret: another
-    repository's declaration hides a stored key from the custom rows, and a
-    hidden key is in neither `set` nor `keep`, so saving deletes it.
-  */
+  // The snapshot describes the active session's repository, which can differ from this dialog's.
   const sessionRepoUrl = useAnyListSessionRow(useSessionStore((s) => s.sessionId))?.remoteUrl;
   const describesThisRepo = repoUrl !== null && sessionRepoUrl === repoUrl;
   const snapshotDeclared = usePreviewStore((s) => s.secrets.declared);
   const snapshotMissing = usePreviewStore((s) => s.secrets.missingByService);
-  const declared = describesThisRepo ? snapshotDeclared : NO_DECLARATIONS;
-  const missingByService = describesThisRepo ? snapshotMissing : NO_MISSING;
+  const declared = describesThisRepo ? snapshotDeclared : [];
+  const missingByService = describesThisRepo ? snapshotMissing : {};
 
-  // Names only: the browser never receives a stored value (`loadSecretNames`).
   const [existingKeys, setExistingKeys] = useState<string[]>([]);
 
   const [values, setValues] = useState<Record<string, string>>({});
@@ -300,17 +274,6 @@ function SecretsPanel({ repoUrl }: { repoUrl: string | null }) {
       return;
     }
     setSaving(true);
-
-    /*
-      "Saved" is the server's answer rather than a timer's: the panel owns the
-      write since slice 7, so it knows whether the write landed and says so —
-      and a refused one now reaches the user instead of being swallowed.
-
-      Two things it must not claim, both found in review. An answer that is not
-      the NEWEST save's describes a state nobody is in any more, so it reports
-      nothing. And "Saved" is about the values that were SENT: typing during the
-      write leaves the box holding something the server does not have.
-    */
     const payload: SecretsSavePayload = {
       set, keep, ...(rename.length > 0 ? { rename } : {}), known: existingKeys,
     };
@@ -322,9 +285,8 @@ function SecretsPanel({ repoUrl }: { repoUrl: string | null }) {
       if (SAVES.get(repoUrl) !== mine) return;
       applySaved(names, sentRows, values, cleared);
       if (!editedSinceSendRef.current) setSaved(true);
-      // Repos without Compose emit no secrets_status event to trigger this
-      // refresh. It is not part of the save: awaiting it left Save disabled as
-      // "Saving..." for as long as the snapshot took (found in review).
+      // No secrets_status event refreshes this snapshot. Not awaited, because
+      // Save would stay disabled after the write has finished.
       const id = useSessionStore.getState().sessionId;
       if (id) void usePluginReposStore.getState().fetchSnapshot(id);
     } catch (err) {
@@ -351,11 +313,7 @@ function SecretsPanel({ repoUrl }: { repoUrl: string | null }) {
     }
   }
 
-  /*
-    A read that failed is not a repository with no secrets. Save replaces the
-    stored set with what is on screen, so an empty panel offered after a failed
-    read is a delete-everything button (found in review).
-  */
+  // Save replaces the stored set, so a failed read must not show an empty form.
   if (loadFailed) {
     return (
       <div className="space-y-2" data-testid="secrets-load-failed" role="alert">
@@ -471,12 +429,6 @@ function SecretsPanel({ repoUrl }: { repoUrl: string | null }) {
         </button>
       </section>
 
-      {/*
-        Save stays in sight however long the list grows, which is what the tab's
-        pinned footer did before the panel moved inside the generated block. It
-        sticks to the bottom of the tab's scroll area and bleeds through its
-        padding, so it reads as the same bar.
-      */}
       <div className="sticky bottom-0 -mx-5 -mb-4 flex items-center justify-end border-t border-(--color-border-secondary) bg-(--color-bg-elevated) px-5 py-3">
         <Button
           variant="primary"
