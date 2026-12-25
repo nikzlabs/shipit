@@ -194,7 +194,6 @@ DOCKER_DNS=127.0.0.11
 PROXY_UID="${EGRESS_PROXY_UID:-}"
 PROXY_PORT="${EGRESS_PROXY_PORT:-8443}"
 install_v4() {
-  iptables -F OUTPUT || true
   if [[ -n "$DNS_UID" ]]; then
     iptables -A OUTPUT -d 127.0.0.11 -m owner ! --uid-owner "$DNS_UID" -j DROP
   fi

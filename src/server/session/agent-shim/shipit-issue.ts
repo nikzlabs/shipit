@@ -801,7 +801,7 @@ export async function handleIssueComment(args: string[], deps: RunDeps): Promise
   reportWrite(res, deps, parsed.booleans.has("json"));
 }
 
-export async function handleIssueCommentEdit(args: string[], deps: RunDeps): Promise<void> {
+async function handleIssueCommentEdit(args: string[], deps: RunDeps): Promise<void> {
   const parsed = parseFlags(args, {
     values: {
       "-b": "body",

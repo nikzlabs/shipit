@@ -113,7 +113,6 @@ describe("AgentRegistry", () => {
     await registry.detect();
 
     const codex = registry.get("codex")!;
-    expect(codex.capabilities.supportsResume).toBe(true);
     expect(codex.capabilities.models[0]).toBe("gpt-6.1-sol");
     expect(codex.capabilities.models).not.toContain("gpt-5.6");
     expect(codex.capabilities.models).toContain("gpt-6-luna");

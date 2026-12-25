@@ -11,28 +11,12 @@ import type { ChatMessageGroup, RecordedChatCard } from "../session-runner.js";
 import { routeVoiceNote } from "../voice/voice-note-router.js";
 import { ProviderRouteUnavailableError } from "../provider-route-preflight.js";
 import type { CredentialStore } from "../credential-store.js";
-import type { AgentCapabilities, AgentEvent, AgentMcpWriteContext, AgentMcpWriteResult, AgentProcess } from "../../shared/types.js";
+import type { AgentEvent, AgentMcpWriteContext, AgentMcpWriteResult, AgentProcess } from "../../shared/types.js";
 import type { AgentPermissionResolvedEvent } from "../../shared/types/agent-types.js";
 import { beginTurnSetup, noteUserStop } from "../turn-stop-request.js";
 
-const capabilities: AgentCapabilities = {
-  supportsResume: true,
-  supportsImages: false,
-  supportsSystemPrompt: true,
-  supportsPermissionModes: false,
-  supportedPermissionModes: [],
-  toolNames: [],
-  models: ["gpt-test"],
-  supportsReview: false,
-  supportsSteering: true,
-  supportsCompaction: true,
-  skillsDirName: ".codex",
-  skillInvocationPrefix: "$",
-};
-
 class FakeAgent extends EventEmitter {
   constructor(readonly agentId: AgentProcess["agentId"] = "codex") { super(); }
-  readonly capabilities = capabilities;
   readonly isStreaming = true;
 
   run(): void {}

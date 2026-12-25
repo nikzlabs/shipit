@@ -5,10 +5,7 @@ import os from "node:os";
 import { randomUUID } from "node:crypto";
 import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { killChild, killProcessTree } from "../../../shared/kill-child.js";
-import { GROK_TOOL_NAMES } from "../../../shared/agent-registry.js";
 import { GROK_TOOLS_OFF_ARGS } from "../../../shared/agent-tools-off.js";
-import { HARNESSES } from "../../../shared/catalogue/harnesses.js";
-import { GROK_PERMISSION_MODES } from "../../../shared/types/agent-types.js";
 /**
  * docs/298 — the turn's prompt is the user's text plus context and any pre-turn
  * prefix, so an exact match would miss a real `/goal` turn. A slash invocation is
@@ -25,7 +22,6 @@ import type {
   AgentGoalCommand,
   AgentGoalCommandResult,
   AgentId,
-  AgentCapabilities,
   AgentContentBlock,
   AgentEvent,
   AgentMcpWriteContext,
@@ -51,9 +47,6 @@ import { normalizeGrokToolCall, normalizeGrokToolResult } from "./grok-tool-norm
 import { renderGrokConfigToml, type GrokMcpServer } from "./config-toml.js";
 import { isGoalControlInFlight, runGrokGoalControl } from "./grok-goal.js";
 import { shipitToolSpec } from "../../mcp-tool-spec.js";
-
-const GROK_CAPS = HARNESSES.find((h) => h.id === "grok")?.capabilities;
-const GROK_REASONING = GROK_CAPS?.reasoning;
 
 const NPM_BIN_DIR = /(^|[\\/])node_modules[\\/]\.bin[\\/]?$/;
 
@@ -132,24 +125,6 @@ export class GrokAdapter
   implements AgentProcess
 {
   readonly agentId: AgentId = "grok";
-
-  readonly capabilities: AgentCapabilities = {
-    supportsResume: true,
-    supportsImages: false,
-    supportsSystemPrompt: true,
-    supportsPermissionModes: true,
-    supportedPermissionModes: GROK_PERMISSION_MODES,
-    toolNames: [...GROK_TOOL_NAMES],
-    models: [],
-    ...(GROK_REASONING ? { reasoning: GROK_REASONING } : {}),
-    supportsReview: true,
-    supportsSteering: false,
-    supportsCompaction: true,
-    supportsGoals: true,
-    ...(GROK_CAPS?.goalActions ? { goalActions: GROK_CAPS.goalActions } : {}),
-    skillsDirName: ".grok",
-    skillInvocationPrefix: "/",
-  };
 
   private readonly resolveHome: AgentHomeResolver | undefined;
   private readonly spawnFn: (cmd: string, args: string[], opts: SpawnOptions) => ChildProcess;

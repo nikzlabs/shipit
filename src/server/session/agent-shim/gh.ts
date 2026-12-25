@@ -19,8 +19,6 @@ import {
 } from "./shim-common.js";
 import { exitAfterFlush, shimWrite } from "./shim-exit.js";
 
-export { parseFlags, type ShimIO };
-
 const SHIM_NAME = "gh (ShipIt)";
 
 const LIMIT_MIN = 1;
@@ -1050,15 +1048,13 @@ const COMMAND_GROUPS: Record<
 };
 
 export async function runShim(
-  argv: string[],
+  args: string[],
   io: ShimIO = defaultIO,
   env: ShimEnv = {},
   call: typeof callBroker = callBroker,
   cwd: string = process.cwd(),
 ): Promise<void> {
   const deps: RunDeps = { env, io, call, cwd };
-
-  const args = stripNodeArgs(argv);
 
   if (args.length === 0 || args[0] === "--help" || args[0] === "-h") {
     success(io, HELP);
@@ -1092,15 +1088,6 @@ export async function runShim(
   }
 
   await handler(args.slice(2), deps);
-}
-
-function stripNodeArgs(argv: string[]): string[] {
-  if (argv.length === 0) return argv;
-  const first = argv[0];
-  if (first === "node" || first === "tsx" || first.startsWith("/") || first.endsWith("node") || first.endsWith("tsx")) {
-    return argv.slice(2);
-  }
-  return argv;
 }
 
 

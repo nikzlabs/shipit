@@ -3,11 +3,11 @@ import {
   DIRECT_CALL_PATHS,
   SERVICES,
   apiModelIdFor,
-  credentialPermitsDirectCall,
   directCallPathFor,
   directCallSelections,
   getMode,
   joinEndpoint,
+  modeCredentialFor,
   resolveDirectCall,
 } from "./index.js";
 import type { ApiStyle, BillingModeDef, ModelDef, ModelSelection, ServiceDef } from "./index.js";
@@ -28,35 +28,22 @@ function label(selection: ModelSelection): string {
   return `${selection.serviceId}/${selection.billingMode}/${selection.modelId}`;
 }
 
-describe("the capability fails closed", () => {
-  it("a credential that declares nothing may not be called directly", () => {
-    for (const { service, mode } of everyRow()) {
-      for (const credential of mode.credentials) {
-        const declared = credential.via === "string" && credential.directCall !== undefined;
-        expect(
-          credentialPermitsDirectCall(service.id, mode.kind, credential.via),
-          `${service.id}/${mode.kind}/${credential.via}`,
-        ).toBe(declared);
-      }
-    }
-  });
+function declaresDirectCall(serviceId: string, billingMode: "sub" | "key"): boolean {
+  const credential = modeCredentialFor(serviceId, billingMode, "string");
+  return credential?.via === "string" && credential.directCall !== undefined;
+}
 
+describe("the capability fails closed", () => {
   it("no model of an undeclared mode resolves to a direct call", () => {
     for (const row of everyRow()) {
-      if (credentialPermitsDirectCall(row.service.id, row.mode.kind, "string")) continue;
+      if (declaresDirectCall(row.service.id, row.mode.kind)) continue;
       expect(resolveDirectCall(selectionOf(row)), label(selectionOf(row))).toBeUndefined();
-    }
-  });
-
-  it("an account credential is never directly callable", () => {
-    for (const { service, mode } of everyRow()) {
-      expect(credentialPermitsDirectCall(service.id, mode.kind, "account")).toBe(false);
     }
   });
 
   it("a permitted credential whose styles have no client still resolves to nothing", () => {
     for (const row of everyRow()) {
-      if (!credentialPermitsDirectCall(row.service.id, row.mode.kind, "string")) continue;
+      if (!declaresDirectCall(row.service.id, row.mode.kind)) continue;
       const reachable = row.model.styles.some(
         (style) => directCallPathFor(style) !== undefined && row.mode.endpoints[style] !== undefined,
       );
@@ -95,15 +82,15 @@ describe("nothing already in the catalogue decides the capability", () => {
 
 describe("the two settled terms decisions", () => {
   it("Anthropic's API key may be called directly", () => {
-    expect(credentialPermitsDirectCall("anthropic", "key", "string")).toBe(true);
+    expect(declaresDirectCall("anthropic", "key")).toBe(true);
   });
 
   it("Anthropic's Claude Code auth token may not", () => {
-    expect(credentialPermitsDirectCall("anthropic", "sub", "string")).toBe(false);
+    expect(declaresDirectCall("anthropic", "sub")).toBe(false);
   });
 
   it("Z.AI's coding plan may not", () => {
-    expect(credentialPermitsDirectCall("zai", "sub", "string")).toBe(false);
+    expect(declaresDirectCall("zai", "sub")).toBe(false);
   });
 });
 

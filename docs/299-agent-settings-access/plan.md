@@ -314,7 +314,7 @@ design exists to remove; restating a `tsc` refusal at run time buys nothing.
 ```ts
   emits: Projection;        // the ONLY output this setting may produce
   propose:
-    | { kind: "no"; reason: ProposeRefusal }
+    | { kind: "no"; reason: RefusalReason }
     | { kind: "yes";
         validate?(ctx, v): Result;      // beyond what `type` checks
         baseline?(ctx): Revision;       // server-only; see Applying

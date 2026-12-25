@@ -261,7 +261,6 @@ interface LauncherSite {
   takesArgv: boolean;
   binaryArg: string;
   binary: Binary;
-  argv: string;
   resolvedArgv: string | null;
   /** Options source text, `null` when unreadable, `undefined` when absent. */
   options: string | null | undefined;
@@ -297,7 +296,6 @@ function launcherSites(): LauncherSite[] {
         takesArgv,
         binaryArg: args[0] ?? "",
         binary: resolveBinary(args[0], src, takesArgv),
-        argv: (takesArgv ? args[1] : undefined) ?? "",
         resolvedArgv: takesArgv ? resolveArgv(args[1], src) : null,
         options: resolveOptions(takesArgv ? args[2] : args[1], src),
       });
@@ -422,7 +420,7 @@ describe("git spawn coverage: tree-uid drop (docs/266-orchestrator-git-trust-bou
   it("recognizes every working-directory carrier and an unreadable options argument", () => {
     const site = (argv: string, options: string | null | undefined): LauncherSite => ({
       file: "x.ts", line: 1, source: "", text: "", launcher: "spawn", takesArgv: true,
-      binaryArg: '"git"', binary: { literal: "git" }, argv, resolvedArgv: argv, options,
+      binaryArg: '"git"', binary: { literal: "git" }, resolvedArgv: argv, options,
     });
 
     // Inherited process cwd is outside this scanner's scope, not proven safe.
@@ -443,7 +441,7 @@ describe("git spawn coverage: tree-uid drop (docs/266-orchestrator-git-trust-bou
 
     expect(namesAWorkingDirectory({
       file: "x.ts", line: 1, source: "", text: "", launcher: "spawn", takesArgv: true,
-      binaryArg: '"git"', binary: { literal: "git" }, argv: "args", resolvedArgv: null,
+      binaryArg: '"git"', binary: { literal: "git" }, resolvedArgv: null,
       options: undefined,
     })).toBe(true);
   });
@@ -781,7 +779,7 @@ describe("git spawn coverage: what counts as a git spawn (planning#409)", () => 
   it("counts a tree a git spawn CREATES, not only one it is given (planning#410)", () => {
     const site = (argv: string): LauncherSite => ({
       file: "x.ts", line: 1, source: "", text: "", launcher: "spawn", takesArgv: true,
-      binaryArg: '"git"', binary: { literal: "git" }, argv, resolvedArgv: argv, options: undefined,
+      binaryArg: '"git"', binary: { literal: "git" }, resolvedArgv: argv, options: undefined,
     });
 
     expect(namesAWorkingDirectory(site('["clone", "--local", src, dest]'))).toBe(true);

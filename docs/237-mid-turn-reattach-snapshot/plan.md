@@ -128,9 +128,7 @@ card handlers all append without that marking, so a push-based reconciliation
 would leave them in place and append a **second copy** of the entire turn.
 
 Making it safe means tracking the running turn's start index client-side and
-replacing the tail from there. `WsTurnSnapshot.final` is reserved for it and the
-handler already implements the clear-instead-of-set behavior; nothing emits it.
-Today a finished turn reconciles at the next attach, which reloads history from
+replacing the tail from there. Today a finished turn reconciles at the next attach, which reloads history from
 the DB where the turn is complete.
 
 ## Third bug: window reactivation loses the transcript anyway

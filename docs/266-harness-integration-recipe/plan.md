@@ -35,7 +35,7 @@ which CLI is running.
 
 - **The adapter contract** is `AgentProcess`
   (`src/server/shared/types/agent-types.ts:1174`): an
-  `EventEmitter<AgentProcessEvents>` with `agentId`, `capabilities`,
+  `EventEmitter<AgentProcessEvents>` with `agentId`,
   `run()`, `writeStdin()`, `sendUserMessage()`, `interrupt()`, `kill()`,
   `isStreaming`, `writeMcpConfig()`, and optional `setPermissionMode()`,
   `compact()`, `setPermissionRequester()`, `resolvePermission()`
@@ -76,8 +76,8 @@ which CLI is running.
   folder if ever pursued (see candidates.md).
 - **What needs no changes:** `ProxyAgentProcess`
   (`orchestrator/proxy-agent-process.ts`) and the whole orchestrator↔worker
-  HTTP/SSE plumbing are agent-agnostic. Never read its hardcoded
-  `capabilities` stub for a real decision — resolve through `AgentRegistry`.
+  HTTP/SSE plumbing are agent-agnostic. Capabilities come from
+  `AgentRegistry`; no `AgentProcess` carries them.
   The worker wire contract (`worker-wire-contract.test.ts` deliberately
   types `agentId` as `string`) is likewise untouched. The
   `shipit`/`shipit-agent` shims parse generically, but 🚩 their *help text*
@@ -104,7 +104,7 @@ sign-off before integrating on metered-only auth.
    conformance test before trusting it (Codex precedent:
    `docs/034-multi-agent-cli/codex-adapter-design.md`).
 3. **Session resume**: a session/thread id ShipIt can store and pass back for
-   the next turn (`supportsResume`).
+   the next turn.
 4. **Full-auto permission configuration**: a flag or config file that
    approves tool use unattended inside the sandbox — or a blocking approval
    channel ShipIt can broker (the two shapes in the table above).
@@ -116,8 +116,7 @@ sign-off before integrating on metered-only auth.
 6. **Pinnable install**: an exact-version install path (npm preferred — the
    installer pipeline is npm-lockfile-based; a curl-installed binary needs
    image-baking and its auto-updater disabled) per the dependency policy.
-7. **Instructions**: reads `AGENTS.md` (or an injectable system prompt —
-   `supportsSystemPrompt`).
+7. **Instructions**: reads `AGENTS.md` (or an injectable system prompt).
 8. **MCP**: config format and whether servers get a controlled env
    (Codex-style `env_vars` allow-listing).
 9. **Skills disclosure** (empirical, per docs/209): does it read

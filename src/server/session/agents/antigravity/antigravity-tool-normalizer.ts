@@ -31,13 +31,6 @@ export const ANTIGRAVITY_TRANSCRIPT_TOOL_NAMES: Record<string, string> = {
   write_to_file: "Write",
 };
 
-// Keep unobserved interactive input shapes off cards that require a known schema.
-export const ANTIGRAVITY_UNNORMALIZED_INTERACTIVE_TOOLS = new Set([
-  "ask_custom_permission",
-  "ask_permission",
-  "ask_question",
-]);
-
 /**
  * The CLI's parameter keys are PascalCase; transcript cards read Claude's names.
  *

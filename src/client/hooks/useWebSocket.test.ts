@@ -504,7 +504,7 @@ describe("useWebSocket", () => {
     const countBefore = FakeWebSocket.instances.length;
     act(() => { backgroundAndReturn(); });
     act(() => { window.dispatchEvent(new Event("focus")); });
-    act(() => ws.simulateMessage({ type: "git_log", entries: [] }));
+    act(() => ws.simulateMessage({ type: "queue_updated", queue: [] }));
     await probeGoesUnanswered();
 
     expect(FakeWebSocket.instances.length).toBe(countBefore);

@@ -274,7 +274,7 @@ function parseStyles(raw: unknown): ApiStyle[] | undefined {
 function parseFlatPrice(raw: unknown): FlatPrice | undefined {
   if (!isRecord(raw)) return undefined;
   const { input, output, cacheRead, cacheWrite } = raw;
-  // Zero is a real price; the catalogue's negative "unknown" sentinel never ships.
+  // Zero is a real price; a negative one is malformed.
   if (![input, output, cacheRead, cacheWrite].every((n) => isFiniteNumber(n) && n >= 0)) return undefined;
   return { input, output, cacheRead, cacheWrite } as FlatPrice;
 }

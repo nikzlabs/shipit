@@ -5,13 +5,9 @@ import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { killChild, killProcessTree } from "../../../shared/kill-child.js";
-import { ANTIGRAVITY_TOOL_NAMES } from "../../../shared/agent-registry.js";
 import { ANTIGRAVITY_TOOLS_OFF_REFUSAL } from "../../../shared/agent-tools-off.js";
-import { HARNESSES } from "../../../shared/catalogue/harnesses.js";
-import { ANTIGRAVITY_PERMISSION_MODES } from "../../../shared/types/agent-types.js";
 import type {
   AgentId,
-  AgentCapabilities,
   AgentContentBlock,
   AgentMcpWriteContext,
   AgentMcpWriteResult,
@@ -48,9 +44,6 @@ import {
   type AntigravityStepUpdate,
 } from "../../../shared/antigravity-stream.js";
 
-const CAPS = HARNESSES.find((h) => h.id === "antigravity")?.capabilities;
-const REASONING = CAPS?.reasoning;
-
 /** The CLI's own default is 5 minutes; a ShipIt turn routinely outlives that. */
 const PRINT_TIMEOUT = "180m";
 
@@ -84,27 +77,6 @@ export class AntigravityAdapter
   implements AgentProcess
 {
   readonly agentId: AgentId = "antigravity";
-
-  readonly capabilities: AgentCapabilities = {
-    supportsResume: true,
-    supportsImages: false,
-    supportsSystemPrompt: true,
-    supportsPermissionModes: true,
-    supportedPermissionModes: ANTIGRAVITY_PERMISSION_MODES,
-    toolNames: [...ANTIGRAVITY_TOOL_NAMES],
-    models: [],
-    ...(REASONING ? { reasoning: REASONING } : {}),
-    // probed on 1.1.27 — the docs/266 item-15 depth-0 probe ran the verbatim
-    // composeReviewMessage in a real session container: `shipit agent run
-    // --role reviewer` backgrounded by `run_command` and polled with
-    // `manage_task`, one 419 s turn (docs/301 probes/review.ndjson).
-    supportsReview: true,
-    supportsSteering: false,
-    supportsCompaction: false,
-    supportsGoals: false,
-    skillsDirName: ".claude",
-    skillInvocationPrefix: "/",
-  };
 
   readonly isStreaming = false;
 

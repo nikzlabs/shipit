@@ -30,7 +30,7 @@ const props = {
   onSendErrors: vi.fn(),
   onClearErrors: vi.fn(),
 };
-const preview: PreviewStatus = { running: true, port: 5173, url: ORIGIN, source: "vite" };
+const preview: PreviewStatus = { running: true, port: 5173, url: ORIGIN, source: "detected" };
 
 const live = () => screen.getByTitle<HTMLIFrameElement>("Live Preview");
 const background = () => screen.queryAllByTitle<HTMLIFrameElement>("Background Preview");

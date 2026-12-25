@@ -2,13 +2,15 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { ServiceRequestQueue } from "./service-request-queue.js";
 
+const TIMEOUT = { timeoutMs: 1_000, timeoutMessage: (action: string) => `${action} timed out` };
+
 describe("ServiceRequestQueue", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
   it("resolves a pending request via its requestId", async () => {
     const queue = new ServiceRequestQueue();
-    const { requestId, promise } = queue.enqueue<{ ok: boolean }>("start");
+    const { requestId, promise } = queue.enqueue<{ ok: boolean }>("start", TIMEOUT);
 
     expect(queue.resolve(requestId, { ok: true })).toBe(true);
     await expect(promise).resolves.toEqual({ ok: true });
@@ -20,18 +22,9 @@ describe("ServiceRequestQueue", () => {
     expect(queue.reject("nope", new Error("x"))).toBe(false);
   });
 
-  it("times out at the constructor default when no per-request value is given", async () => {
-    const queue = new ServiceRequestQueue(1_000);
-    const { promise } = queue.enqueue("list");
-    const assertion = expect(promise).rejects.toThrow(/timed out/);
-
-    await vi.advanceTimersByTimeAsync(1_001);
-    await assertion;
-  });
-
-  it("honors a per-request timeout that overrides the queue default", async () => {
-    const queue = new ServiceRequestQueue(1_000);
-    const { promise } = queue.enqueue("start", { timeoutMs: 10_000 });
+  it("times out at the deadline of the request, not before", async () => {
+    const queue = new ServiceRequestQueue();
+    const { promise } = queue.enqueue("start", { ...TIMEOUT, timeoutMs: 10_000 });
     let settled = false;
     void promise.catch(() => { settled = true; });
 
@@ -56,8 +49,8 @@ describe("ServiceRequestQueue", () => {
   });
 
   it("a resolved request never fires its timeout", async () => {
-    const queue = new ServiceRequestQueue(1_000);
-    const { requestId, promise } = queue.enqueue("stop");
+    const queue = new ServiceRequestQueue();
+    const { requestId, promise } = queue.enqueue("stop", TIMEOUT);
     queue.resolve(requestId, { ok: true });
 
     await vi.advanceTimersByTimeAsync(5_000);
@@ -66,8 +59,8 @@ describe("ServiceRequestQueue", () => {
 
   it("cancelAll drains every pending entry", async () => {
     const queue = new ServiceRequestQueue();
-    const a = queue.enqueue("start");
-    const b = queue.enqueue("list");
+    const a = queue.enqueue("start", TIMEOUT);
+    const b = queue.enqueue("list", TIMEOUT);
 
     const assertions = Promise.all([
       expect(a.promise).rejects.toThrow("shutting down"),

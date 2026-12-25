@@ -5,10 +5,8 @@ import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from "node:c
 import { killChild, killProcessTree } from "../../../shared/kill-child.js";
 import { OPENCODE_TOOL_NAMES } from "../../../shared/agent-registry.js";
 import { OPENCODE_TOOLS_OFF_CONFIG } from "../../../shared/agent-tools-off.js";
-import { HARNESSES } from "../../../shared/catalogue/harnesses.js";
 import type {
   AgentId,
-  AgentCapabilities,
   AgentContentBlock,
   AgentEvent,
   AgentMcpWriteContext,
@@ -39,8 +37,6 @@ import { ensureManagedOpenCodeData, readOpenCodeAccount, removeOpenCodeAccount }
 import { OpenCodeSubscriptionLimits } from "./subscription-limits.js";
 import { shipitToolSpec } from "../../mcp-tool-spec.js";
 
-const OPENCODE_REASONING = HARNESSES.find((h) => h.id === "opencode")?.capabilities.reasoning;
-
 const ERROR_EXIT_GRACE_MS = 2_000;
 
 // MCP children can prevent exit after the final step.
@@ -56,22 +52,6 @@ export class OpencodeAdapter
   implements AgentProcess
 {
   readonly agentId: AgentId = "opencode";
-
-  readonly capabilities: AgentCapabilities = {
-    supportsResume: true,
-    supportsImages: true,
-    supportsSystemPrompt: true,
-    supportsPermissionModes: false,
-    supportedPermissionModes: [],
-    toolNames: [...OPENCODE_TOOL_NAMES],
-    models: [],
-    ...(OPENCODE_REASONING ? { reasoning: OPENCODE_REASONING } : {}),
-    supportsReview: true,
-    supportsSteering: false,
-    supportsCompaction: true,
-    skillsDirName: ".opencode",
-    skillInvocationPrefix: "/",
-  };
 
   private readonly resolveHome: AgentHomeResolver | undefined;
   private readonly spawnFn: (cmd: string, args: string[], opts: SpawnOptions) => ChildProcess;
@@ -93,7 +73,7 @@ export class OpencodeAdapter
   private logDir: string | null = null;
   private stdinFailure: NodeJS.ErrnoException | null = null;
   private pendingMcpServers: Record<string, unknown> = {};
-  private _isStreaming = false;
+  readonly isStreaming = false;
   private usingChatGPT = false;
   private subscriptionLimits: OpenCodeSubscriptionLimits | undefined;
   // The turn's `opencode serve`, which `run --attach` drives; it reports tool starts.
@@ -123,10 +103,6 @@ export class OpencodeAdapter
       opts?.fetchFn ?? fetch,
       (message) => this.emit("log", "server", `OpenCode: ${message}`),
     );
-  }
-
-  get isStreaming(): boolean {
-    return this._isStreaming;
   }
 
   run(params: AgentRunParams): void {

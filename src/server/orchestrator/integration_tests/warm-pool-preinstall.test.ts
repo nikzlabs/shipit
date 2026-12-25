@@ -5,25 +5,11 @@ import path from "node:path";
 import { EventEmitter } from "node:events";
 import { SessionWorker } from "../../session/session-worker.js";
 import { runPreInstall } from "../warm-pool-manager.js";
-import type { AgentProcess, AgentProcessEvents, AgentId, AgentRunParams, PermissionMode } from "../../shared/types.js";
+import type { AgentProcess, AgentProcessEvents, AgentId, AgentRunParams } from "../../shared/types.js";
 import { expectInvalidShipitConfig } from "../../shared/shipit-config-test-guard.js";
 
 class FakeAgent extends EventEmitter<AgentProcessEvents> implements AgentProcess {
   readonly agentId: AgentId = "claude";
-  readonly capabilities = {
-    supportsResume: true,
-    supportsImages: true,
-    supportsSystemPrompt: true,
-    supportsPermissionModes: true,
-    supportedPermissionModes: [] as PermissionMode[],
-    toolNames: [] as string[],
-    models: [] as string[],
-    supportsReview: true,
-    supportsSteering: false,
-    supportsCompaction: false,
-    skillsDirName: ".claude",
-    skillInvocationPrefix: "/",
-  };
   readonly isStreaming = false;
   run(_params: AgentRunParams): void { /* unused */ }
   writeStdin(_data: string): void { /* unused */ }

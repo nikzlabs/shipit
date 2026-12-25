@@ -20,8 +20,7 @@ A three-tier testing strategy:
 `scripts/test-dev.ts` finds tests to run by:
 1. Getting uncommitted + staged changed files from git
 2. For each changed `.ts`/`.tsx` file, checking if a co-located test exists (`foo.ts` → `foo.test.ts`)
-3. If shared modules changed (`shared/`, `services/`), including the smoke tests to catch transitive breakage
-4. Always including the smoke test set
+3. Always including the smoke test set
 
 ### Smoke tests
 

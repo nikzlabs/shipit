@@ -166,12 +166,6 @@ was wrong. Neither reader destructures `settings` generically: the bootstrap cop
 fields (`client/utils/session-data.ts:349`) and so does the settings refetch (`App.tsx:1107`).
 Both need the two fields added by hand, along with the client store field behind them.
 
-The **WS `global_settings` message is a dead channel and must not be relied on.** Its wire
-type exists (`shared/types/ws-server-messages/misc.ts:21`) and the client has a registered
-handler (`message-handlers/index.ts:157` → `global-settings.ts:14`), but nothing in
-`src/server/` ever sends one. Wiring the fields through that handler would look correct in
-review and do nothing at runtime. It is left alone here; removing it is a separate cleanup.
-
 ### `harnessOnboardingCompletedAt` — the historical condition (req 9)
 
 Req 9 asks a question about the install's **history**, and no field in the tree answers it:

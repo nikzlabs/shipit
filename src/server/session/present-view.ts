@@ -78,18 +78,6 @@ async function renderMarkdownToHtml(markdown: string): Promise<string> {
   );
 }
 
-function decodeDataUri(uri: string): { mime: string; bytes: Buffer } | null {
-  const match = /^data:([^;,]+)?(;base64)?,(.*)$/s.exec(uri);
-  if (!match) return null;
-  const mime = match[1] || "application/octet-stream";
-  const isBase64 = Boolean(match[2]);
-  const data = match[3];
-  const bytes = isBase64
-    ? Buffer.from(data, "base64")
-    : Buffer.from(decodeURIComponent(data), "utf8");
-  return { mime, bytes };
-}
-
 export async function renderPresentDocument(
   entry: { content: string; mimeType: string },
 ): Promise<RenderedPresentDocument> {
@@ -113,18 +101,9 @@ export async function renderPresentDocument(
     };
   }
 
-  if (mime.startsWith("image/")) {
-    if (entry.content.startsWith("data:")) {
-      const decoded = decodeDataUri(entry.content);
-      if (decoded) {
-        return { contentType: decoded.mime, body: decoded.bytes };
-      }
-    }
-    const src = escapeHtml(entry.content).replace(/"/g, "&quot;");
-    return {
-      contentType: "text/html; charset=utf-8",
-      body: htmlShell(`<img src="${src}" style="display:block">`),
-    };
+  if (isBinaryPresentMime(mime)) {
+    const base64 = entry.content.slice(entry.content.indexOf(",") + 1);
+    return { contentType: entry.mimeType, body: Buffer.from(base64, "base64") };
   }
 
   return {

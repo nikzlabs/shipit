@@ -97,7 +97,6 @@ export class CodexEventHandler {
   ) {}
 
   private threadId: string | null = null;
-  private initialized = false;
   private turnStartTime = 0;
   private cwd = "";
 
@@ -685,7 +684,6 @@ export class CodexEventHandler {
       },
     });
     this.ctx.sendNotification("initialized");
-    this.initialized = true;
 
     // developerInstructions appends ShipIt's instructions without replacing Codex's base instructions.
     const threadBase: Record<string, unknown> = {};

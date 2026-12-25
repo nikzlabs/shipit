@@ -17,8 +17,6 @@ import {
   credentialStorageEnvNames,
   getMode,
   getModel,
-  isContextSentinel,
-  isPriceSentinel,
   modeReportsQuota,
   subQuotaRefreshable,
   MODEL_FAMILY_IDS,
@@ -35,7 +33,6 @@ import {
   harnessServiceSupport,
   harnessSupportsMode,
   harnessSendsReasoningEffort,
-  harnessSupportsService,
   isSelectionEligible,
   resolveSpawnShaping,
   spawnCredentialTarget,
@@ -69,6 +66,7 @@ import type {
 } from "./index.js";
 import { formatModelName } from "../../../client/utils/format-model.js";
 import { modelContextWindows } from "../model-windows.js";
+import type { AgentCapabilities } from "../types/agent-types.js";
 
 // Widen literal rows so invariant checks can index all API styles.
 const CATALOGUE: readonly ServiceDef[] = SERVICES;
@@ -79,18 +77,22 @@ function everyRow(): { service: ServiceDef; mode: BillingModeDef; model: ModelDe
   );
 }
 
-describe("no shipped row still carries a sentinel", () => {
+describe("every shipped row carries real figures", () => {
   it.each(everyRow().map((r) => [`${r.service.id}/${r.mode.kind}/${r.model.id}`, r] as const))(
     "%s has a real price",
     (_label, row) => {
-      expect(isPriceSentinel(row.model.price)).toBe(false);
+      const { longPrompt, ...flat } = row.model.price;
+      for (const rate of Object.values({ ...flat, ...(longPrompt ? { longPrompt: Object.values(longPrompt) } : {}) }).flat()) {
+        expect(rate).toBeGreaterThanOrEqual(0);
+      }
     },
   );
 
   it.each(everyRow().map((r) => [`${r.service.id}/${r.mode.kind}/${r.model.id}`, r] as const))(
     "%s has a real context window",
     (_label, row) => {
-      expect(isContextSentinel(row.model.contextWindow)).toBe(false);
+      const { default: main, byHarness } = row.model.contextWindow;
+      for (const tokens of [main, ...Object.values(byHarness ?? {})]) expect(tokens).toBeGreaterThan(0);
     },
   );
 
@@ -898,14 +900,14 @@ describe("eligibility (req 8)", () => {
 
 describe("support before a credential exists (the add-service table)", () => {
   it("answers per service what the join and the credential shapes allow", () => {
-    expect(harnessSupportsService("claude", "zai")).toBe(true);
-    expect(harnessSupportsService("codex", "zai")).toBe(false);
-    expect(harnessSupportsService("claude", "openrouter")).toBe(true);
-    expect(harnessSupportsService("codex", "openrouter")).toBe(true);
-    expect(harnessSupportsService("codex", "openai")).toBe(true);
-    expect(harnessSupportsService("claude", "openai")).toBe(false);
-    expect(harnessSupportsService("claude", "deepseek")).toBe(true);
-    expect(harnessSupportsService("codex", "deepseek")).toBe(true);
+    expect(harnessServiceSupport("claude", "zai")).not.toBe("none");
+    expect(harnessServiceSupport("codex", "zai")).toBe("none");
+    expect(harnessServiceSupport("claude", "openrouter")).not.toBe("none");
+    expect(harnessServiceSupport("codex", "openrouter")).not.toBe("none");
+    expect(harnessServiceSupport("codex", "openai")).not.toBe("none");
+    expect(harnessServiceSupport("claude", "openai")).toBe("none");
+    expect(harnessServiceSupport("claude", "deepseek")).not.toBe("none");
+    expect(harnessServiceSupport("codex", "deepseek")).not.toBe("none");
   });
 
   it("is the SAME answer eligibility gives once that credential is added", () => {
@@ -998,7 +1000,7 @@ describe("support before a credential exists (the add-service table)", () => {
   });
 
   it("says no about a service or mode the catalogue does not have", () => {
-    expect(harnessSupportsService("claude", "not-a-service")).toBe(false);
+    expect(harnessServiceSupport("claude", "not-a-service")).toBe("none");
     expect(harnessSupportsMode("claude", "deepseek", "sub")).toBe(false);
   });
 });
@@ -1220,10 +1222,10 @@ describe("the launch catalogue is a requirement, not a capability (req 15)", () 
     for (const harness of ["opencode2", "opencode", "codex"] as const) {
       expect(eligibleEntriesForHarness(harness, [zenKey]).length, harness).toBeGreaterThan(0);
       expect(eligibleEntriesForHarness(harness, [goKey]).length, harness).toBeGreaterThan(0);
-      expect(harnessSupportsService(harness, "opencode"), harness).toBe(true);
+      expect(harnessServiceSupport(harness, "opencode"), harness).not.toBe("none");
     }
     expect(eligibleEntriesForHarness("claude", [zenKey, goKey])).toEqual([]);
-    expect(harnessSupportsService("claude", "opencode")).toBe(false);
+    expect(harnessServiceSupport("claude", "opencode")).toBe("none");
     expect(
       catalogueEntriesForHarness("claude").some((e) => e.service.id === "opencode"),
     ).toBe(true);
@@ -1695,4 +1697,26 @@ it("reaches a Responses-only model on OpenCode without moving a dual-shape one",
   for (const model of getMode("openai", "sub")!.models) {
     expect([model.id, resolveStyle("opencode2", model, "account")]).toEqual([model.id, "openai-responses"]);
   }
+});
+
+describe("what each harness can do", () => {
+  // These flags decide which controls and turn paths ShipIt offers; each one was measured on the CLI.
+  it.each([
+    ["claude", { images: true, review: true, steering: true, compaction: true, goals: true, modes: ["auto", "plan", "guarded"] }],
+    ["codex", { images: true, review: true, steering: true, compaction: true, goals: true, modes: [] }],
+    ["opencode", { images: true, review: true, steering: false, compaction: true, goals: false, modes: [] }],
+    ["opencode2", { images: true, review: true, steering: true, compaction: true, goals: false, modes: [] }],
+    ["grok", { images: false, review: true, steering: false, compaction: true, goals: true, modes: ["auto", "plan", "guarded"] }],
+    ["antigravity", { images: false, review: true, steering: false, compaction: false, goals: false, modes: ["auto"] }],
+  ] as const)("%s", (id, expected) => {
+    const caps: Partial<AgentCapabilities> = getHarness(id)!.capabilities;
+    expect({
+      images: caps.supportsImages,
+      review: caps.supportsReview,
+      steering: caps.supportsSteering,
+      compaction: caps.supportsCompaction,
+      goals: caps.supportsGoals ?? false,
+      modes: caps.supportedPermissionModes,
+    }).toEqual(expected);
+  });
 });

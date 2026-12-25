@@ -107,6 +107,7 @@ exports:
   it("surfaces nothing for a repository with no live generation", () => {
     const result = run(TRACKED);
     expect(result.commands).toEqual([]);
+    expect(result.failed).toEqual([]);
     expect(result.refused).toEqual([]);
   });
 
@@ -208,16 +209,6 @@ plugins:
     const result = run(TRACKED);
     expect(result.commands).toEqual(["reqs-2"]);
     expect(result.removed).toEqual(["reqs"]);
-  });
-
-  it("surfaces nothing for a repository whose `active` link points nowhere", () => {
-    fs.mkdirSync(path.join(storeDir, "tools"), { recursive: true });
-    fs.symlinkSync(path.join(storeDir, "tools", "generations", "gone"), path.join(storeDir, "tools", "active"));
-
-    const result = run(TRACKED);
-    expect(result.commands).toEqual([]);
-    expect(result.failed).toEqual([]);
-    expect(result.refused).toEqual([]);
   });
 
   it("is idempotent — an unchanged wrapper is left byte-identical", () => {

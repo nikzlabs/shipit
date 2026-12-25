@@ -73,8 +73,3 @@ export function combineOutcomes(outcomes: readonly ApplyOutcome[]): ApplyOutcome
   if (outcomes.some((o) => o.status === "uncertain")) return { status: "uncertain", ...detail };
   return outcomes.length === 0 ? APPLIED : { status: "applied", ...detail };
 }
-
-/** Whether the caller may tell the user the change is in place. */
-export function isApplied(outcome: ApplyOutcome): boolean {
-  return outcome.status === "applied";
-}

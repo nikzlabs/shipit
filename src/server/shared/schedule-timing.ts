@@ -6,10 +6,10 @@ import type { Schedule, ScheduleTiming } from "./types.js";
  * Req 29 is croner's default daylight-saving rule; the tests pin it.
  */
 
-export const MIN_RUN_SPACING_MS = 60 * 60 * 1000;
+const MIN_RUN_SPACING_MS = 60 * 60 * 1000;
 
 /** Req 17 is checked over this many upcoming run times. */
-export const SPACING_CHECK_RUNS = 100;
+const SPACING_CHECK_RUNS = 100;
 
 /**
  * UTC−12, the zone whose clock is furthest behind: a once time that has passed there has passed

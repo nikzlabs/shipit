@@ -64,13 +64,11 @@ describe("CodexAdapter.writeMcpConfig (docs/125, docs/155 hair 10, planning#130)
   it("appends a single managed [mcp_servers.shipit] block selecting Codex's tool subset", () => {
     const runtimeEnv = write();
     const cfg = configText();
-    expect(cfg).toContain("[mcp_servers.shipit]");
+    expect(cfg.match(/^\[mcp_servers\.shipit[^\]]*\]/gm)).toEqual(["[mcp_servers.shipit]"]);
     expect(cfg).toContain("mcp-shipit-bridge.js");
     expect(cfg).toMatch(/command = ".+node"/);
     expect(cfg).toContain('env_vars = ["SHIPIT_MCP_TOOLS"]');
     expect(runtimeEnv).toMatchObject({ SHIPIT_MCP_TOOLS: "present,unpresent,voice,ask,bug,propose_actions,propose_repo_session,propose_session_message" });
-    expect(cfg).not.toContain("[mcp_servers.shipit-review]");
-    expect(cfg).not.toContain("[mcp_servers.shipit-ask]");
   });
 
   it("omits the shipit bridge when no bridge paths are supplied", () => {

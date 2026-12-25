@@ -1033,7 +1033,7 @@ const STEP_1_SCROLLER = "overflow-x-auto md:min-h-0 md:flex-1 md:overflow-y-auto
  * GLM speaks Anthropic Messages and reaches only Claude Code, OpenAI speaks
  * Responses and reaches only Codex, and picking a service the one installed
  * harness cannot drive is a dead end the user could otherwise only discover
- * after pasting a key. `harnessSupportsService` is the picker's own eligibility
+ * after pasting a key. `harnessServiceSupport` is the picker's own eligibility
  * rule asked about a credential that does not exist yet.
  *
  * The answer is EXISTENTIAL, over the service's models: a tick means at least

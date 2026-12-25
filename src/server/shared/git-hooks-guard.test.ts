@@ -5,12 +5,10 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { GitManager } from "./git.js";
 import {
-  HOOKS_DISABLED_PATH,
-  HOOKS_DISABLED_CONFIG,
-  GIT_HOOKS_DISABLED_ARGS,
   gitArgsWithHooksDisabled,
   safeSimpleGit,
 } from "./git-hooks-guard.js";
+import { GIT_HOOKS_DISABLED_ARGS, HOOKS_DISABLED_CONFIG, HOOKS_DISABLED_PATH } from "./git-hooks-args.js";
 import { initGlobalGitConfig, setGitIdentity } from "../orchestrator/git-config.js";
 
 const HOOK_NAMES = [
@@ -141,12 +139,12 @@ describe("git hooks guard", () => {
     expect(firedHooks()).toEqual([]);
   });
 
-  it("GitManager.checkoutNewBranch does not run a repository post-checkout hook", async () => {
+  it("GitManager.createBranchFrom does not run a repository post-checkout hook", async () => {
     const git = new GitManager(tmpDir);
     await git.init();
     plantHooks(tmpDir);
 
-    await git.checkoutNewBranch("shipit/abc123");
+    await git.createBranchFrom("shipit/abc123", "HEAD");
 
     expect(await git.getCurrentBranch()).toBe("shipit/abc123");
     expect(firedHooks()).toEqual([]);
@@ -158,10 +156,10 @@ describe("git hooks guard", () => {
     write("base.txt", "base");
     await git.autoCommit("base");
 
-    await git.checkoutNewBranch("side");
+    await git.createBranchFrom("side", "HEAD");
     write("side.txt", "side");
     await git.autoCommit("side");
-    await git.checkoutNewBranch("trunk-work");
+    await git.createBranchFrom("trunk-work", "HEAD");
     write("trunk.txt", "trunk");
     await git.autoCommit("trunk");
 
@@ -179,12 +177,12 @@ describe("git hooks guard", () => {
     await git.autoCommit("base");
     const base = await git.getCurrentBranch();
 
-    await git.checkoutNewBranch("feature");
+    await git.createBranchFrom("feature", "HEAD");
     write("feature.txt", "feature");
     await git.autoCommit("feature");
 
     await git.rollback(base);
-    await git.checkoutNewBranch("moved-base");
+    await git.createBranchFrom("moved-base", "HEAD");
     write("other.txt", "other");
     await git.autoCommit("other");
     const movedBase = await git.getHeadHash();
@@ -232,7 +230,7 @@ describe("git hooks guard", () => {
 
     write("skill.md", "installed");
     const hash = await git.commitPaths(["skill.md"], "install a skill");
-    await git.checkoutNewBranch("shipit/abc123");
+    await git.createBranchFrom("shipit/abc123", "HEAD");
 
     expect(hash).toBeTruthy();
     expect(firedHooks()).toEqual([]);

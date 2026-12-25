@@ -501,7 +501,7 @@ describe("backgroundWorkOptions — what the selector may offer (docs/299 req 3)
    */
   it("offers every credential the catalogue declares directly callable", async () => {
     const { backgroundWorkOptions, runnerForNonTurnSelection } = await import("./non-turn-model.js");
-    const { allServices, credentialPermitsDirectCall, directCallPathFor, resolveDirectCall } =
+    const { allServices, directCallPathFor, modeCredentialFor, resolveDirectCall } =
       await import("../shared/catalogue/index.js");
     const noHarness = { isInstalled: () => false };
     const everyHarness = { isInstalled: () => true };
@@ -509,7 +509,8 @@ describe("backgroundWorkOptions — what the selector may offer (docs/299 req 3)
     let checked = 0;
     for (const service of allServices()) {
       for (const mode of service.modes) {
-        if (!credentialPermitsDirectCall(service.id, mode.kind, "string")) continue;
+        const declared = modeCredentialFor(service.id, mode.kind, "string");
+        if (declared?.via !== "string" || !declared.directCall) continue;
         const where = `${service.id}/${mode.kind}`;
         const credentials = [credential(service.id, mode.kind)];
         const select = (modelId: string) => ({

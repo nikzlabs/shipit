@@ -56,22 +56,6 @@ export class ProxyAgentProcess extends EventEmitter<{
   readonly agentId: AgentId;
   /** Correlates spawn events to reject stale exits. Inherit it when adopting a running worker. */
   readonly runToken: string;
-  readonly capabilities = {
-    supportsResume: true,
-    supportsImages: true,
-    supportsSystemPrompt: true,
-    supportsPermissionModes: true,
-    supportedPermissionModes: [] as PermissionMode[],
-    toolNames: [] as string[],
-    models: [] as string[],
-    // The agent registry publishes the target's actual capabilities.
-    supportsReview: false,
-    supportsSteering: false,
-    supportsCompaction: false,
-    skillsDirName: ".claude",
-    skillInvocationPrefix: "/",
-  };
-
   /** Durable work identity, distinct from the spawn's runToken. */
   deliveryId: string | undefined;
 

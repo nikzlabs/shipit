@@ -24,7 +24,6 @@ const cpus = os.availableParallelism?.() ?? os.cpus().length;
 const MAX_WORKERS = cpus > WORKER_CEILING ? WORKER_CEILING : undefined;
 
 export default defineConfig({
-  plugins: [react()],
   test: {
     reporters: ["./vitest-llm-reporter.ts"],
     // Projects inherit this from the root config and share groupOrder 0, so it caps the run.

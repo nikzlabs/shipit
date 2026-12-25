@@ -185,17 +185,3 @@ export interface ModelSelection {
   billingMode: BillingMode;
   modelId: string;
 }
-
-// Zero is a valid price, so missing rates use a negative sentinel.
-export const PRICE_TODO: ModelPrice = { input: -1, output: -1, cacheRead: -1, cacheWrite: -1 };
-export const CONTEXT_TODO: ContextWindow = { default: -1 };
-
-export function isPriceSentinel(price: ModelPrice): boolean {
-  const negative = (p: FlatPrice) => p.input < 0 || p.output < 0 || p.cacheRead < 0 || p.cacheWrite < 0;
-  return negative(price) || (price.longPrompt !== undefined && negative(price.longPrompt));
-}
-
-export function isContextSentinel(window: ContextWindow): boolean {
-  if (window.default <= 0) return true;
-  return Object.values(window.byHarness ?? {}).some((v) => typeof v === "number" && v <= 0);
-}

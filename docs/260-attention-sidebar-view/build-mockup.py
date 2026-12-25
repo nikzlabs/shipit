@@ -169,7 +169,6 @@ for name, pick, why in CANDIDATES:
   </div>'''
 
 AMBER_LIGHT = "#d97706"
-AMBER_LIGHT_TEXT = "#b45309"
 LIGHT_THEMES = [
     ("light", "#ffffff", "#f3f4f6", "#111827", "#9ca3af", "#e5e7eb"),
     ("warm-light", "#fdf8f0", "#ede4d4", "#2c2416", "#a89878", "#e4d8c4"),

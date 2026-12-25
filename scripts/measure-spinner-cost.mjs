@@ -100,7 +100,6 @@ const CASES = {
   "same-opacity": page(SAME_CSS, sameTarget("fade")),
   ...(appUrl ? {} : {
     "delay-phased (fixture: no signal)": page(DELAY_CSS, delaySpinner()),
-    "keyframe-phased (fixture: no signal)": page(SPINNER_CSS, afterSpinners(1)),
   }),
 };
 

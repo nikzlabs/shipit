@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { APPLIED, applyFailed, applyPartial, applyUncertain, combineOutcomes, isApplied } from "./apply-outcome.js";
+import { APPLIED, applyFailed, applyPartial, applyUncertain, combineOutcomes } from "./apply-outcome.js";
 
 /**
  * One outcome for an operation made of several writes
@@ -10,7 +10,7 @@ import { APPLIED, applyFailed, applyPartial, applyUncertain, combineOutcomes, is
 describe("combineOutcomes", () => {
   it("is applied only when every part is", () => {
     expect(combineOutcomes([APPLIED, APPLIED])).toEqual(APPLIED);
-    expect(isApplied(combineOutcomes([APPLIED, applyUncertain("could not say")]))).toBe(false);
+    expect(combineOutcomes([APPLIED, applyUncertain("could not say")]).status).toBe("uncertain");
   });
 
   it("calls a failure beside something that landed a `partial`", () => {

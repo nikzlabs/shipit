@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { EventEmitter } from "node:events";
 import { readFileSync, existsSync, unlinkSync } from "node:fs";
-import { ClaudeProcess, StreamingClaudeProcess, applyServiceRouting } from "./process.js";
+import { ClaudeProcess, StreamingClaudeProcess } from "./process.js";
+import { applyServiceRouting } from "../../../shared/spawn-routing.js";
 import type { ServiceRouting } from "../../../shared/types.js";
 import { agentHome } from "../../../shared/agent-home.js";
 
@@ -921,22 +922,6 @@ describe("ClaudeProcess", () => {
       ["auto" as const, undefined],
       ["plan" as const, "plan" as const],
       ["guarded" as const, "guarded" as const],
-    ])("does NOT allowlist the removed mcp__shipit__submit_review in %s mode", (_label, permissionMode) => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
-      const claude = new ClaudeProcess();
-      claude.run({ prompt: "test", permissionMode });
-
-      const args = mockChildSpawn.mock.calls[0][1] as string[];
-      const tools = args[args.indexOf("--allowedTools") + 1];
-      expect(tools.split(",")).not.toContain("mcp__shipit__submit_review");
-    });
-
-    it.each([
-      ["auto" as const, undefined],
-      ["plan" as const, "plan" as const],
-      ["guarded" as const, "guarded" as const],
     ])("allowlists mcp__shipit__present in %s mode", (_label, permissionMode) => {
       const mockProc = createMockChildProcess();
       mockChildSpawn.mockReturnValue(mockProc as any);
@@ -1380,20 +1365,6 @@ describe("ClaudeProcess", () => {
     });
   });
 
-  describe("image support", () => {
-    it("passes prompt through unchanged (images handled by orchestrator)", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as any);
-
-      const claude = new ClaudeProcess();
-      const images = [{ data: "base64data", mediaType: "image/png" }];
-      claude.run({ prompt: "describe this", images });
-
-      expect(JSON.parse((mockProc.stdinWrites[0] as string).trim()).message.content[0].text)
-        .toBe("describe this");
-    });
-  });
-
   describe("inactivity watchdog", () => {
     it("emits warning log after 30 seconds of no output", () => {
       const mockProc = createMockChildProcess();
@@ -1696,25 +1667,6 @@ describe("StreamingClaudeProcess", () => {
       expect(line.slice(0, -1).includes("\n")).toBe(false);
       const parsed = JSON.parse(line) as { message: { content: { text: string }[] } };
       expect(parsed.message.content[0].text).toBe(tricky);
-    });
-
-    it("accepts an images option without throwing and still frames a text-only user message", () => {
-      const mockProc = createMockChildProcess();
-      mockChildSpawn.mockReturnValue(mockProc as never);
-
-      const streaming = new StreamingClaudeProcess();
-      streaming.run({ prompt: "first" });
-      mockProc.stdinWrites.length = 0;
-
-      streaming.sendUserMessage("look at this", {
-        images: [{ data: "base64data", mediaType: "image/png" }],
-      });
-
-      expect(mockProc.stdinWrites).toHaveLength(1);
-      const parsed = JSON.parse(mockProc.stdinWrites[0]) as {
-        message: { content: { type: string; text: string }[] };
-      };
-      expect(parsed.message.content).toEqual([{ type: "text", text: "look at this" }]);
     });
   });
 

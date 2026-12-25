@@ -27,7 +27,6 @@ services:
     # Keep loopback as the default: this service has no built-in authentication.
     ports:
       - "${SHIPIT_BIND_ADDR:-127.0.0.1}:4123:4123"
-      - "${SHIPIT_BIND_ADDR:-127.0.0.1}:4124:5173"
     volumes:
       - workspace:/workspace
       - credentials:/credentials

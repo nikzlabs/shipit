@@ -5,9 +5,6 @@ import { resolveGitTreeUid } from "./git-tree-uid.js";
 import { HOOKS_DISABLED_CONFIG } from "./git-hooks-args.js";
 
 export {
-  HOOKS_DISABLED_PATH,
-  HOOKS_DISABLED_CONFIG,
-  GIT_HOOKS_DISABLED_ARGS,
   gitArgsWithHooksDisabled,
   gitArgsWithProjectHooks,
 } from "./git-hooks-args.js";

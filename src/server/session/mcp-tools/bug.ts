@@ -59,7 +59,6 @@ export const bugTool: ToolDescriptor = {
       const body = (await res.json().catch(() => ({}))) as {
         error?: string;
         message?: string;
-        stage2Ran?: boolean;
       };
       if (!res.ok) {
         const reason = body.error || `bug-report service returned HTTP ${res.status}`;

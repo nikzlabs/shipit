@@ -55,7 +55,7 @@ command -v docker >/dev/null || { echo "docker CLI not found"; exit 2; }
 docker info >/dev/null 2>&1 || { echo "docker daemon not reachable"; exit 2; }
 
 VOL="pv-store"
-ALL_OVL="pv-a4 pv-b4 pv-a2 pv-b2 pv-n pv-t pv-t2 pv-p pv-q"
+ALL_OVL="pv-a4 pv-b4 pv-a2 pv-b2 pv-n pv-t2 pv-p pv-q"
 cleanup(){ docker volume rm $ALL_OVL >/dev/null 2>&1 || true; docker volume rm "$VOL" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 cleanup
@@ -256,7 +256,7 @@ make_ovl pv-p "$MP/base-store" "$MP/p-up" "$MP/p-wk"; make_ovl pv-q "$MP/base-st
 conc(){ docker run --rm $CE $(CACHE_MOUNT) -v "$1":/store "$IMG" bash -c "
   mkdir -p /tmp/c && cd /tmp/c; printf '{\"name\":\"c\",\"dependencies\":{\"$PKG_NAME\":\"$PKG_VER\"}}' > package.json
   pnpm --store-dir /store --offline install --silent >/tmp/c.log 2>&1; echo RC=\$?" 2>&1 | tail -1; }
-c1=$(conc pv-p & conc pv-q & wait); r1=$(echo "$c1" | field "$(echo "$c1" | head -1)" RC)
+c1=$(conc pv-p & conc pv-q & wait)
 n_ok=$(echo "$c1" | grep -c 'RC=0'); n_all=$(echo "$c1" | grep -c 'RC=')
 [ "$n_ok" = "$n_all" ] && [ "$n_all" -ge 2 ] && pass "both concurrent installs succeeded ($n_ok/$n_all)" || fail "a concurrent install failed: $c1"
 warn "each session writes its OWN index.db in its OWN upper — there is no SHARED writable index to lock. This shows separate-upper installs do not error; it is NOT a shared-lock-correctness test."

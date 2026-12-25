@@ -71,6 +71,6 @@ ENV SHIPIT_BUILD_ID=${SHIPIT_BUILD_ID}
 COPY docker/secrets-entrypoint.sh /usr/local/share/shipit/secrets-entrypoint.sh
 RUN chmod 0755 /usr/local/share/shipit/secrets-entrypoint.sh
 
-EXPOSE 3000 5173
+EXPOSE 3000
 
 CMD ["node", "--import", "tsx", "src/server/orchestrator/index.ts"]

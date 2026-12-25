@@ -74,7 +74,7 @@ describe("PreviewFrame", () => {
   });
 
   it("renders iframe when preview is running", async () => {
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     render(<PreviewFrame preview={preview} {...defaultProps} />);
     const iframe = await screen.findByTitle("Live Preview");
     expect(iframe).toBeInTheDocument();
@@ -103,24 +103,16 @@ describe("PreviewFrame", () => {
     expect(trigger.tagName).toBe("BUTTON");
   });
 
-  it("shows dropdown when Vite is running and detected ports also exist", () => {
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite", detectedPorts: [3001] };
-    render(<PreviewFrame preview={preview} {...defaultProps} detectedPorts={[3001]} selectedPort={null} onSelectPort={vi.fn()} />);
-    const trigger = screen.getByLabelText("Select preview port");
-    expect(trigger).toBeInTheDocument();
-  });
-
-  it("lists Vite port and detected ports in the selector", async () => {
+  it("lists the detected ports in the selector", async () => {
     const user = userEvent.setup();
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite", detectedPorts: [3001, 8080] };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected", detectedPorts: [3001, 8080] };
     render(<PreviewFrame preview={preview} {...defaultProps} detectedPorts={[3001, 8080]} selectedPort={null} onSelectPort={vi.fn()} />);
 
     await user.click(screen.getByLabelText("Select preview port"));
     const items = screen.getAllByRole("menuitem");
-    expect(items).toHaveLength(3);
-    expect(items[0]).toHaveTextContent("Vite");
-    expect(items[1]).toHaveTextContent("port 3001");
-    expect(items[2]).toHaveTextContent("port 8080");
+    expect(items).toHaveLength(2);
+    expect(items[0]).toHaveTextContent("port 3001");
+    expect(items[1]).toHaveTextContent("port 8080");
   });
 
   it("calls onSelectPort when user clicks a dropdown item", async () => {
@@ -151,7 +143,7 @@ describe("PreviewFrame", () => {
   });
 
   it("increments refresh key when Reload is clicked", async () => {
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     render(<PreviewFrame preview={preview} {...defaultProps} />);
     await screen.findByTitle("Live Preview");
 
@@ -162,7 +154,7 @@ describe("PreviewFrame", () => {
 
   it("reloads the current page in place instead of re-navigating to the entry URL", async () => {
 
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     render(<PreviewFrame preview={preview} {...defaultProps} />);
     const iframe = (await screen.findByTitle("Live Preview")) as HTMLIFrameElement;
     const postMessage = vi.spyOn(iframe.contentWindow!, "postMessage");
@@ -183,7 +175,7 @@ describe("PreviewFrame", () => {
 
   it("falls back to re-assigning src when the preview script never loaded", async () => {
 
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     render(<PreviewFrame preview={preview} {...defaultProps} />);
     const iframe = (await screen.findByTitle("Live Preview")) as HTMLIFrameElement;
     const postMessage = vi.spyOn(iframe.contentWindow!, "postMessage");
@@ -198,7 +190,7 @@ describe("PreviewFrame", () => {
 
   it("hands an agent-authored destination to the preview script instead of reloading", async () => {
 
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     render(<PreviewFrame preview={preview} sessionId="s1" {...defaultProps} />);
     const iframe = (await screen.findByTitle("Live Preview")) as HTMLIFrameElement;
     const postMessage = vi.spyOn(iframe.contentWindow!, "postMessage");
@@ -225,7 +217,7 @@ describe("PreviewFrame", () => {
 
   it("falls back to src for a destination in a preview with no injected script", async () => {
 
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     render(<PreviewFrame preview={preview} sessionId="s1" {...defaultProps} />);
     const iframe = (await screen.findByTitle("Live Preview")) as HTMLIFrameElement;
     const postMessage = vi.spyOn(iframe.contentWindow!, "postMessage");
@@ -246,7 +238,7 @@ describe("PreviewFrame", () => {
 
   it("links to the page the preview is currently on, not the entry URL", async () => {
 
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     render(<PreviewFrame preview={preview} {...defaultProps} />);
     const iframe = (await screen.findByTitle("Live Preview")) as HTMLIFrameElement;
 
@@ -264,7 +256,7 @@ describe("PreviewFrame", () => {
 
   describe("focus taken by the preview page", () => {
     async function setup() {
-      const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+      const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
       render(<><textarea aria-label="Prompt" /><PreviewFrame preview={preview} {...defaultProps} /></>);
       const iframe = (await screen.findByTitle("Live Preview")) as HTMLIFrameElement;
       const prompt = screen.getByLabelText("Prompt");
@@ -300,7 +292,7 @@ describe("PreviewFrame", () => {
   });
 
   it("falls back to the entry URL when the page reported no path", async () => {
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     render(<PreviewFrame preview={preview} {...defaultProps} />);
     await screen.findByTitle("Live Preview");
 
@@ -309,7 +301,7 @@ describe("PreviewFrame", () => {
 
   it("opens the preview as a real link, so the platform's own link handling applies", async () => {
 
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     render(<PreviewFrame preview={preview} {...defaultProps} />);
     await screen.findByTitle("Live Preview");
 
@@ -328,7 +320,7 @@ describe("PreviewFrame", () => {
   });
 
   it("shows the path an iframe reports, and updates it on client-side navigation", async () => {
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     render(<PreviewFrame preview={preview} {...defaultProps} />);
     const iframe = (await screen.findByTitle("Live Preview")) as HTMLIFrameElement;
 
@@ -349,7 +341,7 @@ describe("PreviewFrame", () => {
   it("ignores a reported path that is not a same-document absolute path", async () => {
     // The value is authored by the previewed page. A protocol-relative
 
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     render(<PreviewFrame preview={preview} {...defaultProps} />);
     const iframe = (await screen.findByTitle("Live Preview")) as HTMLIFrameElement;
 
@@ -366,7 +358,7 @@ describe("PreviewFrame", () => {
   it("does not show a path reported by a different session's background iframe", async () => {
 
     // must not overwrite what the visible one says.
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     render(<PreviewFrame preview={preview} sessionId="s1" {...defaultProps} />);
     const iframe = (await screen.findByTitle("Live Preview")) as HTMLIFrameElement;
     window.dispatchEvent(new MessageEvent("message", {
@@ -385,7 +377,7 @@ describe("PreviewFrame", () => {
 
   it("recreates a dropped slot at the path it was last on, not the front page", async () => {
 
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     const { unmount } = render(<PreviewFrame preview={preview} sessionId="s1" {...defaultProps} />);
     const iframe = (await screen.findByTitle("Live Preview")) as HTMLIFrameElement;
     window.dispatchEvent(new MessageEvent("message", {
@@ -404,8 +396,8 @@ describe("PreviewFrame", () => {
   });
 
   it("does not restore one slot's path into another slot", async () => {
-    const previewA: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
-    const previewB: PreviewStatus = { running: true, port: 3000, url: "http://localhost:3000", source: "vite" };
+    const previewA: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
+    const previewB: PreviewStatus = { running: true, port: 3000, url: "http://localhost:3000", source: "detected" };
     const { unmount } = render(<PreviewFrame preview={previewA} sessionId="s1" {...defaultProps} />);
     const iframe = (await screen.findByTitle("Live Preview")) as HTMLIFrameElement;
     window.dispatchEvent(new MessageEvent("message", {
@@ -420,7 +412,7 @@ describe("PreviewFrame", () => {
   });
 
   it("posts a back-navigation message to the active iframe when Back is clicked", async () => {
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     render(<PreviewFrame preview={preview} {...defaultProps} />);
     const iframe = (await screen.findByTitle("Live Preview")) as HTMLIFrameElement;
     const postMessage = vi.fn();
@@ -434,7 +426,7 @@ describe("PreviewFrame", () => {
   });
 
   it("navigates the active iframe to its root when Home is clicked", async () => {
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     render(<PreviewFrame preview={preview} {...defaultProps} />);
     const iframe = (await screen.findByTitle("Live Preview")) as HTMLIFrameElement;
     const postMessage = vi.spyOn(iframe.contentWindow!, "postMessage");
@@ -457,7 +449,7 @@ describe("PreviewFrame", () => {
 
   it("goes to the origin root even when the slot itself was recreated at a deep path", async () => {
 
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     const { unmount } = render(<PreviewFrame preview={preview} sessionId="s1" {...defaultProps} />);
     const first = (await screen.findByTitle("Live Preview")) as HTMLIFrameElement;
     window.dispatchEvent(new MessageEvent("message", {
@@ -486,7 +478,7 @@ describe("PreviewFrame", () => {
 
   it("falls back to a document load at the origin root, not at the slot's deep path", async () => {
 
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     const { unmount } = render(<PreviewFrame preview={preview} sessionId="s1" {...defaultProps} />);
     const first = (await screen.findByTitle("Live Preview")) as HTMLIFrameElement;
     window.dispatchEvent(new MessageEvent("message", {
@@ -510,7 +502,7 @@ describe("PreviewFrame", () => {
 
   it("places Home right of the address-bar separator, between it and the path", async () => {
 
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     const { container } = render(<PreviewFrame preview={preview} {...defaultProps} />);
     const device = screen.getByLabelText("Select device viewport");
     const home = screen.getByTitle("Go to preview root");
@@ -537,7 +529,7 @@ describe("PreviewFrame", () => {
 
     // a preview with no injected script never reports one — which is exactly
 
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     const { container } = render(<PreviewFrame preview={preview} {...defaultProps} />);
     await screen.findByTitle("Live Preview");
 
@@ -554,7 +546,7 @@ describe("PreviewFrame", () => {
 
   it("falls back to a document load at root when Home is clicked and the preview script never loaded", async () => {
 
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     render(<PreviewFrame preview={preview} {...defaultProps} />);
     const iframe = (await screen.findByTitle("Live Preview")) as HTMLIFrameElement;
     const postMessage = vi.spyOn(iframe.contentWindow!, "postMessage");
@@ -598,7 +590,7 @@ describe("PreviewFrame", () => {
 
   it("disables Back while the preview has no history entry of its own", async () => {
 
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     render(<PreviewFrame preview={preview} {...defaultProps} />);
     const iframe = (await screen.findByTitle("Live Preview")) as HTMLIFrameElement;
 
@@ -616,7 +608,7 @@ describe("PreviewFrame", () => {
 
   it("leaves Back enabled when the preview does not report canGoBack", async () => {
 
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     render(<PreviewFrame preview={preview} {...defaultProps} />);
     const iframe = (await screen.findByTitle("Live Preview")) as HTMLIFrameElement;
 
@@ -630,7 +622,7 @@ describe("PreviewFrame", () => {
   });
 
   it("keeps the last reported canGoBack when a later message omits it", async () => {
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     render(<PreviewFrame preview={preview} {...defaultProps} />);
     const iframe = (await screen.findByTitle("Live Preview")) as HTMLIFrameElement;
     const report = (data: Record<string, unknown>) => window.dispatchEvent(new MessageEvent("message", {
@@ -647,8 +639,8 @@ describe("PreviewFrame", () => {
 
   it("tracks canGoBack per slot, so a background preview cannot disable Back", async () => {
 
-    const previewA: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
-    const previewB: PreviewStatus = { running: true, port: 3000, url: "http://localhost:3000", source: "vite" };
+    const previewA: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
+    const previewB: PreviewStatus = { running: true, port: 3000, url: "http://localhost:3000", source: "detected" };
     const { rerender } = render(<PreviewFrame preview={previewA} sessionId="session-a" {...defaultProps} />);
     await screen.findByTitle("Live Preview");
 
@@ -675,7 +667,7 @@ describe("PreviewFrame", () => {
   });
 
   it("replies to the SDK ready handshake with authoritative visibility", async () => {
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     render(<PreviewFrame preview={preview} {...defaultProps} />);
     const iframe = (await screen.findByTitle("Live Preview")) as HTMLIFrameElement;
     const postMessage = vi.spyOn(iframe.contentWindow!, "postMessage");
@@ -694,7 +686,7 @@ describe("PreviewFrame", () => {
   });
 
   it("rejects a ready handshake after the iframe navigates to another origin", async () => {
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     render(<PreviewFrame preview={preview} {...defaultProps} />);
     const iframe = (await screen.findByTitle("Live Preview")) as HTMLIFrameElement;
     const postMessage = vi.spyOn(iframe.contentWindow!, "postMessage");
@@ -710,7 +702,7 @@ describe("PreviewFrame", () => {
   });
 
   it("dispatches an SDK request only from the active exact-origin preview", async () => {
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     const onAgentInterfaceMessage = vi.fn().mockResolvedValue(undefined);
     render(<PreviewFrame
       preview={preview}
@@ -739,7 +731,7 @@ describe("PreviewFrame", () => {
   });
 
   it("emits hidden visibility when a mounted preview stops running", async () => {
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     const { rerender } = render(<PreviewFrame preview={preview} {...defaultProps} />);
     const iframe = (await screen.findByTitle("Live Preview")) as HTMLIFrameElement;
     const postMessage = vi.spyOn(iframe.contentWindow!, "postMessage");
@@ -760,8 +752,8 @@ describe("PreviewFrame", () => {
 
     // Pinned because the difference is invisible in a screenshot diff and the
 
-    const previewA: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
-    const previewB: PreviewStatus = { running: true, port: 4173, url: "http://localhost:4173", source: "vite" };
+    const previewA: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
+    const previewB: PreviewStatus = { running: true, port: 4173, url: "http://localhost:4173", source: "detected" };
     const { rerender } = render(<PreviewFrame preview={previewA} sessionId="s1" {...defaultProps} />);
     await screen.findByTitle("Live Preview");
 
@@ -774,7 +766,7 @@ describe("PreviewFrame", () => {
   });
 
   it("does not hide the slot the user is looking at", async () => {
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     render(<PreviewFrame preview={preview} sessionId="s1" {...defaultProps} />);
     const active = await screen.findByTitle("Live Preview");
 
@@ -785,7 +777,7 @@ describe("PreviewFrame", () => {
 
     // drawing behind the Files tree, because the ancestor that hides it uses
 
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     const { rerender } = render(<PreviewFrame preview={preview} sessionId="s1" {...defaultProps} />);
     const iframe = await screen.findByTitle("Live Preview");
     expect(iframe).not.toHaveClass("hidden");
@@ -796,7 +788,7 @@ describe("PreviewFrame", () => {
   });
 
   it("posts visible:false when its pane leaves the screen, and visible:true on return", async () => {
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     const { rerender } = render(<PreviewFrame preview={preview} sessionId="s1" {...defaultProps} />);
     const iframe = (await screen.findByTitle("Live Preview")) as HTMLIFrameElement;
     const postMessage = vi.spyOn(iframe.contentWindow!, "postMessage");
@@ -821,7 +813,7 @@ describe("PreviewFrame", () => {
   });
 
   it("answers the SDK handshake with visible:false while its pane is off screen", async () => {
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     render(<PreviewFrame preview={preview} sessionId="s1" paneVisible={false} {...defaultProps} />);
     const iframe = (await screen.findByTitle("Live Preview")) as HTMLIFrameElement;
     const postMessage = vi.spyOn(iframe.contentWindow!, "postMessage");
@@ -847,7 +839,7 @@ describe("PreviewFrame", () => {
   });
 
   it("shows error badge when there are errors", () => {
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     const errors = [makeError()];
     render(<PreviewFrame preview={preview} {...defaultProps} errors={errors} />);
     expect(screen.getByLabelText("Toggle error panel")).toBeInTheDocument();
@@ -855,13 +847,13 @@ describe("PreviewFrame", () => {
   });
 
   it("does not show error badge when there are no errors", () => {
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     render(<PreviewFrame preview={preview} {...defaultProps} />);
     expect(screen.queryByLabelText("Toggle error panel")).not.toBeInTheDocument();
   });
 
   it("toggles error panel when badge is clicked", () => {
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     const errors = [makeError()];
     render(<PreviewFrame preview={preview} {...defaultProps} errors={errors} />);
 
@@ -877,7 +869,7 @@ describe("PreviewFrame", () => {
 
   it("calls onSendErrors when 'Send to Agent' is clicked", () => {
     const onSendErrors = vi.fn();
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     const errors = [makeError()];
     render(<PreviewFrame preview={preview} {...defaultProps} errors={errors} onSendErrors={onSendErrors} />);
 
@@ -888,7 +880,7 @@ describe("PreviewFrame", () => {
 
   it("calls onSendErrors for a single error when Fix button is clicked", () => {
     const onSendErrors = vi.fn();
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     const errors = [makeError({ id: "pe-1" }), makeError({ id: "pe-2", message: "Second error" })];
     render(<PreviewFrame preview={preview} {...defaultProps} errors={errors} onSendErrors={onSendErrors} />);
 
@@ -900,7 +892,7 @@ describe("PreviewFrame", () => {
 
   it("calls onClearErrors when Clear button in error panel is clicked", () => {
     const onClearErrors = vi.fn();
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     const errors = [makeError()];
     render(<PreviewFrame preview={preview} {...defaultProps} errors={errors} onClearErrors={onClearErrors} />);
 
@@ -910,13 +902,13 @@ describe("PreviewFrame", () => {
   });
 
   it("shows auto-fix toggle", () => {
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     render(<PreviewFrame preview={preview} {...defaultProps} />);
     expect(screen.getByText("Auto-fix")).toBeInTheDocument();
   });
 
   it("toggles autoFix in store when toggle is clicked", () => {
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     render(<PreviewFrame preview={preview} {...defaultProps} />);
     expect(usePreviewStore.getState().autoFixEnabled).toBe(false);
     fireEvent.click(screen.getByText("Auto-fix"));
@@ -925,20 +917,20 @@ describe("PreviewFrame", () => {
 
   it("shows retry count when auto-fix is active with retries", () => {
     usePreviewStore.setState({ autoFixEnabled: true, autoFixRetries: 2 });
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     render(<PreviewFrame preview={preview} {...defaultProps} />);
     expect(screen.getByText("Auto-fix (2/3)")).toBeInTheDocument();
   });
 
   it("shows error count badge capped at 99+", () => {
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     const errors = Array.from({ length: 100 }, (_, i) => makeError({ id: `pe-${i}`, message: `Error ${i}` }));
     render(<PreviewFrame preview={preview} {...defaultProps} errors={errors} />);
     expect(screen.getByText("99+")).toBeInTheDocument();
   });
 
   it("shows stack trace in error details", () => {
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     const errors = [makeError({ stack: "Error: x\n  at foo.js:10\n  at bar.js:20" })];
     render(<PreviewFrame preview={preview} {...defaultProps} errors={errors} />);
 
@@ -947,7 +939,7 @@ describe("PreviewFrame", () => {
   });
 
   it("shows console warn errors with [warn] prefix", () => {
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     const errors = [makeError({ type: "console", level: "warn", message: "Deprecation warning" })];
     render(<PreviewFrame preview={preview} {...defaultProps} errors={errors} />);
 
@@ -1153,25 +1145,8 @@ describe("PreviewFrame", () => {
     expect(iframe.getAttribute("src")).toBe("http://abc--3000.localhost:3000/");
   });
 
-  it("renders iframe for managed source preview", async () => {
-    const preview: PreviewStatus = { running: true, port: 3000, url: "http://localhost:3000", source: "managed" };
-    render(<PreviewFrame preview={preview} {...defaultProps} />);
-    const iframe = await screen.findByTitle("Live Preview");
-    expect(iframe).toHaveAttribute("src", "http://localhost:3000");
-  });
-
-  it("shows Preview label in port selector for managed source", async () => {
-    const user = userEvent.setup();
-    const preview: PreviewStatus = { running: true, port: 3000, url: "http://localhost:3000", source: "managed", detectedPorts: [8080] };
-    render(<PreviewFrame preview={preview} {...defaultProps} detectedPorts={[8080]} selectedPort={null} onSelectPort={vi.fn()} />);
-
-    await user.click(screen.getByLabelText("Select preview port"));
-    const items = screen.getAllByRole("menuitem");
-    expect(items[0]).toHaveTextContent("Preview");
-  });
-
   it("preserves session A iframe in pool while polling for session B", async () => {
-    const previewA: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const previewA: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     const { rerender } = render(<PreviewFrame preview={previewA} sessionId="session-a" {...defaultProps} />);
 
     await screen.findByTitle("Live Preview");
@@ -1179,7 +1154,7 @@ describe("PreviewFrame", () => {
 
     // Use a fetch that never resolves to simulate polling delay
     vi.stubGlobal("fetch", vi.fn().mockReturnValue(new Promise(() => {})));
-    const previewB: PreviewStatus = { running: true, port: 3000, url: "http://localhost:3000", source: "vite" };
+    const previewB: PreviewStatus = { running: true, port: 3000, url: "http://localhost:3000", source: "detected" };
     rerender(<PreviewFrame preview={previewB} sessionId="session-b" {...defaultProps} />);
 
     const iframe = screen.getByTitle("Background Preview");
@@ -1187,7 +1162,7 @@ describe("PreviewFrame", () => {
   });
 
   it("preserves session A iframe in pool during session switch with null preview", async () => {
-    const previewA: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const previewA: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     const { rerender } = render(<PreviewFrame preview={previewA} sessionId="session-a" {...defaultProps} />);
     await screen.findByTitle("Live Preview");
 
@@ -1199,8 +1174,8 @@ describe("PreviewFrame", () => {
 
   it("keeps a session iframe in the background pool after session switch", async () => {
 
-    const previewA: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
-    const previewB: PreviewStatus = { running: true, port: 3000, url: "http://localhost:3000", source: "vite" };
+    const previewA: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
+    const previewB: PreviewStatus = { running: true, port: 3000, url: "http://localhost:3000", source: "detected" };
     const { rerender } = render(<PreviewFrame preview={previewA} sessionId="session-a" {...defaultProps} />);
     await screen.findByTitle("Live Preview");
 
@@ -1217,8 +1192,8 @@ describe("PreviewFrame", () => {
     const order = (container: HTMLElement) =>
       [...container.querySelectorAll("iframe")].map((f) => f.getAttribute("src"));
 
-    const previewA: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
-    const previewB: PreviewStatus = { running: true, port: 3000, url: "http://localhost:3000", source: "vite" };
+    const previewA: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
+    const previewB: PreviewStatus = { running: true, port: 3000, url: "http://localhost:3000", source: "detected" };
 
     const { rerender, container } = render(
       <PreviewFrame preview={previewA} sessionId="session-a" {...defaultProps} />,
@@ -1359,7 +1334,7 @@ describe("PreviewFrame", () => {
 
     // undefined recorded owner never evicts (the conservative side of the
 
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     render(<PreviewFrame preview={preview} sessionId="s1" {...defaultProps} />);
     const first = await screen.findByTitle("Live Preview");
 
@@ -1379,7 +1354,7 @@ describe("PreviewFrame", () => {
   });
 
   it("renders device selector when preview is running", () => {
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     render(<PreviewFrame preview={preview} {...defaultProps} />);
     expect(screen.getByLabelText("Select device viewport")).toBeInTheDocument();
   });
@@ -1387,7 +1362,7 @@ describe("PreviewFrame", () => {
   it("applies explicit width/height to the iframe when a preset is active", async () => {
     const preset = findPresetById("iphone-16")!;
     usePreviewStore.setState({ devicePreset: preset, isLandscape: false, customSize: null });
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     render(<PreviewFrame preview={preview} {...defaultProps} />);
     const iframe = await screen.findByTitle("Live Preview");
     expect(iframe.style.width).toBe("393px");
@@ -1397,7 +1372,7 @@ describe("PreviewFrame", () => {
   it("swaps width and height when isLandscape is true", async () => {
     const preset = findPresetById("iphone-16")!;
     usePreviewStore.setState({ devicePreset: preset, isLandscape: true, customSize: null });
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     render(<PreviewFrame preview={preview} {...defaultProps} />);
     const iframe = await screen.findByTitle("Live Preview");
     expect(iframe.style.width).toBe("852px");
@@ -1407,21 +1382,21 @@ describe("PreviewFrame", () => {
   it("shows dimension label when a preset is active", async () => {
     const preset = findPresetById("iphone-16")!;
     usePreviewStore.setState({ devicePreset: preset, isLandscape: false, customSize: null });
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     render(<PreviewFrame preview={preview} {...defaultProps} />);
     expect(screen.getByText(/393×852/)).toBeInTheDocument();
   });
 
   it("does not show dimension label when responsive is active", () => {
     usePreviewStore.setState({ devicePreset: null, isLandscape: false, customSize: null });
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     render(<PreviewFrame preview={preview} {...defaultProps} />);
     expect(screen.queryByText(/×\d+/)).not.toBeInTheDocument();
   });
 
   it("does not constrain iframe size when no preset is active", async () => {
     usePreviewStore.setState({ devicePreset: null, isLandscape: false, customSize: null });
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     render(<PreviewFrame preview={preview} {...defaultProps} />);
     const iframe = await screen.findByTitle("Live Preview");
 
@@ -1431,7 +1406,7 @@ describe("PreviewFrame", () => {
 
   it("renders viewport resize handles only while the device frame is active (docs/278)", () => {
     usePreviewStore.setState({ devicePreset: null, isLandscape: false, customSize: null });
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     render(<PreviewFrame preview={preview} {...defaultProps} />);
 
     expect(screen.queryByTestId("viewport-resize-handles")).not.toBeInTheDocument();
@@ -1443,7 +1418,7 @@ describe("PreviewFrame", () => {
 
   it("hides viewport resize handles when the pane is off screen", () => {
     usePreviewStore.setState({ devicePreset: findPresetById("iphone-16"), isLandscape: false, customSize: null });
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     render(<PreviewFrame preview={preview} {...defaultProps} paneVisible={false} />);
     expect(screen.queryByTestId("viewport-resize-handles")).not.toBeInTheDocument();
   });
@@ -1471,7 +1446,7 @@ describe("PreviewFrame", () => {
     try {
       const preset = findPresetById("ipad-air")!;
       usePreviewStore.setState({ devicePreset: preset, isLandscape: false, customSize: null });
-      const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+      const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
       render(<PreviewFrame preview={preview} {...defaultProps} />);
       const iframe = await screen.findByTitle("Live Preview");
 
@@ -1496,7 +1471,7 @@ describe("PreviewFrame", () => {
     try {
       const preset = findPresetById("iphone-se")!;
       usePreviewStore.setState({ devicePreset: preset, isLandscape: false, customSize: null });
-      const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+      const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
       render(<PreviewFrame preview={preview} {...defaultProps} />);
       const iframe = await screen.findByTitle("Live Preview");
       const match = /scale\(([^)]+)\)/.exec(iframe.style.transform);
@@ -2012,7 +1987,7 @@ describe("PreviewFrame", () => {
   });
 
   describe("maximize", () => {
-    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
 
     it("covers the window in place, keeping the same iframe", async () => {
       const { container } = render(<PreviewFrame preview={preview} {...defaultProps} />);

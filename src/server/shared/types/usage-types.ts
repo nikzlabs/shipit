@@ -165,11 +165,6 @@ export interface UsageStats {
   weekly: WeeklyUsage[];
 }
 
-export interface WsUsageStats {
-  type: "usage_stats";
-  stats: UsageStats;
-}
-
 export interface WsUsageUpdate {
   type: "usage_update";
   sessionId: string;

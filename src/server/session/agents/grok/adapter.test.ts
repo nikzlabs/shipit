@@ -14,6 +14,7 @@ vi.mock("../../../shared/kill-child.js", async (importOriginal) => {
   const real = await importOriginal<typeof import("../../../shared/kill-child.js")>();
   return { ...real, killProcessTree: vi.fn(real.killProcessTree) };
 });
+import { getHarness } from "../../../shared/catalogue/index.js";
 import { killProcessTree } from "../../../shared/kill-child.js";
 
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), "__fixtures__");
@@ -87,15 +88,6 @@ describe("GrokAdapter — spawn shape", () => {
   const homes: string[] = [];
   afterEach(() => {
     for (const h of homes.splice(0)) fs.rmSync(h, { recursive: true, force: true });
-  });
-
-  it("declares supportsReview, and names the two tools that earn it", () => {
-    const h = makeHarness();
-    homes.push(h.home);
-    expect(h.adapter.capabilities.supportsReview).toBe(true);
-    expect(h.adapter.capabilities.toolNames).toContain("run_terminal_command");
-    expect(h.adapter.capabilities.toolNames).toContain("spawn_subagent");
-    h.child.close(0);
   });
 
   it("trusts the workspace folder, so the repo's own project config is not skipped", () => {
@@ -659,20 +651,17 @@ describe("GrokAdapter — the per-spawn config root", () => {
     adapter: GrokAdapter;
     child: FakeChild;
     env: () => Record<string, string>;
-    cmd: () => string;
     spawned: () => boolean;
   } {
     const child = new FakeChild();
-    const captured: { env: Record<string, string>; cmd: string; spawned: boolean } = {
+    const captured: { env: Record<string, string>; spawned: boolean } = {
       env: {},
-      cmd: "",
       spawned: false,
     };
     const adapter = new GrokAdapter({
       resolveHome: () => home,
-      spawnFn: (cmd, _a, opts) => {
+      spawnFn: (_cmd, _a, opts) => {
         captured.env = (opts.env ?? {}) as Record<string, string>;
-        captured.cmd = cmd;
         captured.spawned = true;
         return child as unknown as ChildProcess;
       },
@@ -681,7 +670,6 @@ describe("GrokAdapter — the per-spawn config root", () => {
       adapter,
       child,
       env: () => captured.env,
-      cmd: () => captured.cmd,
       spawned: () => captured.spawned,
     };
   }
@@ -1191,7 +1179,7 @@ describe("GrokAdapter — goals", () => {
   const REPORT = "Goal: ship it\nStatus: UserPaused | Phase: Idle\nGoal tokens used: 120\nElapsed: 1m5s";
 
   it("declares goals, and routes set and resume to a turn because they run the agent", () => {
-    const caps = new GrokAdapter().capabilities;
+    const caps = getHarness("grok")!.capabilities;
     expect(caps.supportsGoals).toBe(true);
     expect(caps.goalActions).toEqual({
       get: "control", pause: "control", clear: "control", set: "turn", resume: "turn",

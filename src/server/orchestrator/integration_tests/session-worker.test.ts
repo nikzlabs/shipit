@@ -11,20 +11,6 @@ import type { AgentProcess, AgentProcessEvents, AgentId, AgentRunParams, Permiss
 
 class FakeWorkerAgent extends EventEmitter<AgentProcessEvents> implements AgentProcess {
   readonly agentId: AgentId = "claude";
-  readonly capabilities = {
-    supportsResume: true,
-    supportsImages: true,
-    supportsSystemPrompt: true,
-    supportsPermissionModes: true,
-    supportedPermissionModes: [] as PermissionMode[],
-    toolNames: [] as string[],
-    models: [] as string[],
-    supportsReview: true,
-    supportsSteering: false,
-    supportsCompaction: false,
-    skillsDirName: ".claude",
-    skillInvocationPrefix: "/",
-  };
 
   runCalled = false;
   lastParams: AgentRunParams | null = null;

@@ -17,28 +17,6 @@ export type AgentAuthPendingDetails =
       expiresInSec: number;
     };
 
-export interface WsAgentAuthPending {
-  type: "agent_auth_pending";
-  loginId: LoginIntegrationId;
-  accountId?: string;
-  details: AgentAuthPendingDetails;
-}
-
-export interface WsAgentAuthComplete {
-  type: "agent_auth_complete";
-  loginId: LoginIntegrationId;
-  accountId?: string;
-}
-
-export interface WsAgentAuthFailed {
-  type: "agent_auth_failed";
-  loginId: LoginIntegrationId;
-  accountId?: string;
-  /** duplicate can remove the account row; show its message outside that row. */
-  reason?: "timeout" | "denied" | "error" | "revoked" | "missing_credentials" | "duplicate";
-  message?: string;
-}
-
 export type AgentAuthPhase =
   | "starting"
   | "waiting_for_cli"
@@ -48,16 +26,6 @@ export type AgentAuthPhase =
   | "checking_credentials"
   | "complete"
   | "failed";
-
-export interface WsAgentAuthProgress {
-  type: "agent_auth_progress";
-  loginId: LoginIntegrationId;
-  accountId?: string;
-  attemptId: string;
-  phase: AgentAuthPhase;
-  message: string;
-  elapsedMs?: number;
-}
 
 export interface WsAgentAuthLog {
   type: "agent_auth_log";

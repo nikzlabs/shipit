@@ -103,18 +103,10 @@ const upstream = https.createServer(
       records.push({
         host: req.headers.host,
         path: req.url,
-        token:
-          req.headers.authorization ===
-          `Bearer ${token(count ? "second" : "first")}`
-            ? "expected"
-            : req.headers.authorization
-              ? "other"
-              : "absent",
         account: req.headers["chatgpt-account-id"],
         model: parsed?.model,
         reasoning: parsed?.reasoning,
         image: String(JSON.stringify(parsed?.input)).includes("input_image"),
-        tools: parsed?.tools?.map((x) => x.name),
       });
       // Record only the stable synthetic tag.
       if (req.headers.authorization) {
@@ -232,12 +224,10 @@ const upstream = https.createServer(
   },
 );
 const proxy = http.createServer((req, res) => {
-  records.push({ unexpected: req.url });
   res.writeHead(502);
   res.end();
 });
 proxy.on("connect", (req, socket, head) => {
-  records.push({ connect: req.url });
   socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
   if (head.length) socket.unshift(head);
   upstream.emit("connection", socket);

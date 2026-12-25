@@ -125,18 +125,6 @@ describe("preview target memory (planning#478)", () => {
       expect(usePreviewStore.getState().selectedPort).toBe(3000);
     });
 
-    it("pins a Vite preview by port — no service owns it", () => {
-      usePreviewStore.getState().setStatus({
-        running: true,
-        port: 5173,
-        url: "http://localhost:5173",
-        source: "vite",
-        detectedPorts: [],
-      });
-      expect(usePreviewStore.getState().previewTargetMemory["session-a"]).toEqual({ port: 5173 });
-      expect(usePreviewStore.getState().selectedPort).toBe(5173);
-    });
-
     it("remembers nothing without an active session", () => {
       useSessionStore.setState({ sessionId: undefined });
       const web = svc("web", 3000);

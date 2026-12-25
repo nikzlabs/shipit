@@ -658,8 +658,6 @@ export type GlobalSettingsPatch = {
     SettingValue<GlobalSettingsCatalogue[K]>;
 };
 
-export const GLOBAL_SETTING_KEYS = Object.keys(GLOBAL_SETTINGS) as GlobalSettingKey[];
-
 /**
  * The persisted field names, derived from the declarations rather than listed
  * beside them: adding a setting must not need a second registration (req 7).

@@ -167,33 +167,29 @@ export interface RoleWrite {
 }
 
 export interface AgentCapabilities {
-  supportsResume: boolean;
   supportsImages: boolean;
-  supportsSystemPrompt: boolean;
-  supportsPermissionModes: boolean;
   supportedPermissionModes: PermissionMode[];
   toolNames: string[];
   models: string[];
   reasoning?: AgentReasoningCapability;
   supportsReview: boolean;
   supportsSteering: boolean;
-  /** Resolve through the registry, not proxy defaults. Absent is false; late output alone is not a new turn. */
+  /** Absent is false; late output alone is not a new turn. */
   startsOwnTurns?: boolean;
   /**
-   * The CLI echoes every prompt back when it reads it (`agent_user_replay`). Resolve through
-   * the registry; no adapter declares it. Absent is false.
+   * The CLI echoes every prompt back when it reads it (`agent_user_replay`).
+   * Absent is false.
    */
   echoesPrompt?: boolean;
   supportsCompaction: boolean;
   /**
    * docs/007 — the CLI can start a conversation from a message of a stored one (`resumeAt`).
-   * Resolve through the registry; no adapter declares it. Absent is false.
+   * Absent is false.
    */
   forksAtMessage?: boolean;
   /**
    * docs/007 — the conversation named by `agent_init` already holds the prompt, so it
-   * resumes even when the process is killed right after. Resolve through the registry.
-   * Absent is false.
+   * resumes even when the process is killed right after. Absent is false.
    */
   savesPromptAtInit?: boolean;
   /** docs/341-code-mode-setting req 7 — a stored conversation resumes only with the Code Mode it started with. */
@@ -550,7 +546,6 @@ export interface AgentProcessEvents {
 
 export interface AgentProcess extends EventEmitter<AgentProcessEvents> {
   readonly agentId: AgentId;
-  readonly capabilities: AgentCapabilities;
 
   run(params: AgentRunParams): void;
   writeStdin(data: string): void;

@@ -753,12 +753,7 @@ existing one or renders a row that cannot save.
    first went on showing the model the user had just replaced, for the round trip
    and for ever if that refresh failed. The pin leads now, and the resolution is
    read only where it names the same triple; the execution line says nothing
-   rather than naming the harness of a model that is no longer selected. And a
-   **partial message is not a payload** — the omission rule above says an absent
-   field is a null, which is true of a whole payload and false of the
-   `global_settings` WS message, whose type declares no `nonTurnModel` field at
-   all; reading its silence cleared a pin nobody had touched. `hydrateSettingValues`
-   takes `{ partial: true }` from that one caller. A third, smaller: the
+   rather than naming the harness of a model that is no longer selected. Another, smaller: the
    empty-state line still said *"add a provider credential above"* after the
    reorder put it at the top of the tab.
 

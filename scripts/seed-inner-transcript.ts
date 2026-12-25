@@ -462,7 +462,6 @@ export const SAMPLE_STATUS: SessionStatus = {
 };
 
 export function buildTranscript(turns: readonly SampleTurn[] = SAMPLE_TURNS): PersistedMessage[] {
-  toolSeq = 0;
   const messages: PersistedMessage[] = [];
   for (const turn of turns) {
     messages.push({ role: "user", text: turn.user });

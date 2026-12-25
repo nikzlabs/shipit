@@ -1,6 +1,6 @@
 import type { AgentId } from "../types/agent-types.js";
 import { HARNESSES } from "./harnesses.js";
-import { SERVICES, type ServiceId } from "./services.js";
+import { type ServiceId } from "./services.js";
 import type {
   ApiStyle,
   BillingMode,
@@ -26,8 +26,6 @@ export * from "./model-vision.js";
 export * from "./model-list.js";
 export { HARNESSES } from "./harnesses.js";
 export { SERVICES, type ServiceId } from "./services.js";
-
-const _SERVICE_IDS_ARE_LITERAL: readonly ServiceId[] = SERVICES.map((s) => s.id);
 
 // Catalogue order determines defaults. `SERVICES` is the embedded list; this is the live one (docs/318).
 export function allServices(): readonly ServiceDef[] {
@@ -222,20 +220,6 @@ export interface DirectCallTarget {
 export function apiModelIdFor(selection: ModelSelection): string | undefined {
   const model = getModel(selection);
   return model ? (model.apiId ?? model.id) : undefined;
-}
-
-/**
- * Whether the vendor's terms permit a direct call with this credential. Say no
- * to a direct call with `resolveDirectCall`, not with this: a credential may
- * permit one that no shipped client can make.
- */
-export function credentialPermitsDirectCall(
-  serviceId: string,
-  billingMode: BillingMode,
-  via: "account" | "string",
-): boolean {
-  const credential = modeCredentialFor(serviceId, billingMode, via);
-  return credential?.via === "string" && credential.directCall !== undefined;
 }
 
 /** Absent means this selection may not, or cannot, be called directly. */
@@ -516,12 +500,6 @@ export function harnessSupportsMode(
       eligibleEntriesForHarness(harnessId, [{ serviceId, billingMode, via: credential.via }])
         .length > 0,
   );
-}
-
-export function harnessSupportsService(harnessId: AgentId, serviceId: string): boolean {
-  const service = getService(serviceId);
-  if (!service) return false;
-  return service.modes.some((mode) => harnessSupportsMode(harnessId, serviceId, mode.kind));
 }
 
 export function isSelectionEligible(

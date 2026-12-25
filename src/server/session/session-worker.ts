@@ -1,6 +1,5 @@
 import Fastify from "fastify";
 import type { FastifyInstance } from "fastify";
-import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
@@ -50,7 +49,7 @@ import { AgentController, type WorkerAgentFactory } from "./agent-controller.js"
 import { TerminalController } from "./terminal-controller.js";
 import { FileWatcherController } from "./file-watcher-controller.js";
 import { InstallController } from "./install-controller.js";
-import { preparePlugins, type PluginPrepareResult } from "./plugin-runtime.js";
+import { preparePlugins } from "./plugin-runtime.js";
 import { ensurePluginBinOnPath } from "./plugin-cli.js";
 import { SshAgentSocket, type SshAgentIdentity } from "./ssh-agent-socket.js";
 import { OrchestratorClient as OrchestratorClientImpl } from "./orchestrator-client.js";
@@ -73,14 +72,12 @@ export interface SessionWorkerDeps {
   workerToken?: string;
 }
 
-export class SessionWorker extends EventEmitter {
+export class SessionWorker {
   private app: FastifyInstance;
   private readonly sse: SseBroadcaster;
   private port: number;
   private host: string;
   private workspaceDir: string;
-  private _pluginPrepare: Promise<PluginPrepareResult> | null = null;
-  private _pluginPrepareQueued: Promise<PluginPrepareResult> | null = null;
   private stateDir: string;
   private _createOrchestratorClient?: () => OrchestratorClient;
   private readonly _workerToken: string | undefined;
@@ -103,7 +100,6 @@ export class SessionWorker extends EventEmitter {
   private sshAgentSocket: SshAgentSocket | null = null;
 
   constructor(deps: SessionWorkerDeps) {
-    super();
     this.port = deps.port ?? 9100;
     this.host = deps.host ?? "0.0.0.0";
     this.workspaceDir = deps.workspaceDir ?? "/workspace";
@@ -250,24 +246,7 @@ export class SessionWorker extends EventEmitter {
   }
 
   private registerPluginEndpoint(app: FastifyInstance): void {
-    app.post("/plugins/prepare", async () => await this.enqueuePluginPrepare());
-  }
-
-  private enqueuePluginPrepare(): Promise<PluginPrepareResult> {
-    // A caller during preparation may have newer state. Queue one fresh pass instead of joining.
-    if (!this._pluginPrepare) {
-      this._pluginPrepare = Promise.resolve(preparePlugins({ workspaceDir: this.workspaceDir })).finally(() => {
-        this._pluginPrepare = null;
-      });
-      return this._pluginPrepare;
-    }
-    this._pluginPrepareQueued ??= (async () => {
-      await this._pluginPrepare?.catch(() => undefined);
-      // Clear before rerunning so later requests queue behind the new pass.
-      this._pluginPrepareQueued = null;
-      return await this.enqueuePluginPrepare();
-    })();
-    return this._pluginPrepareQueued;
+    app.post("/plugins/prepare", async () => preparePlugins({ workspaceDir: this.workspaceDir }));
   }
 
   private registerSecretsEndpoint(app: FastifyInstance): void {

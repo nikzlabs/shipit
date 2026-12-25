@@ -8,10 +8,9 @@ import { GitManager } from "../../shared/git.js";
 import { SessionManager } from "../sessions.js";
 import { ChatHistoryManager } from "../chat-history.js";
 import { AuthManager } from "../agents/claude/auth-manager.js";
-import { AgentRegistry, CODEX_TOOL_NAMES } from "../../shared/agent-registry.js";
+import { AgentRegistry } from "../../shared/agent-registry.js";
 import type { FastifyInstance } from "fastify";
 import type {
-  AgentCapabilities,
   AgentGoal,
   AgentGoalCommand,
   AgentGoalCommandResult,
@@ -56,21 +55,6 @@ class FakeGoalClaude extends FakeClaudeProcess {
 
 class FakeGoalCodex extends EventEmitter<AgentProcessEvents> implements AgentProcess {
   readonly agentId: AgentId = "codex";
-  readonly capabilities: AgentCapabilities = {
-    supportsResume: true,
-    supportsImages: true,
-    supportsSystemPrompt: true,
-    supportsPermissionModes: false,
-    supportedPermissionModes: [],
-    toolNames: [...CODEX_TOOL_NAMES],
-    models: [],
-    supportsReview: false,
-    supportsSteering: false,
-    supportsCompaction: false,
-    supportsGoals: true,
-    skillsDirName: ".codex",
-    skillInvocationPrefix: "$",
-  };
   readonly isStreaming = false;
   runCalled = false;
   lastParams: AgentRunParams | null = null;
@@ -124,21 +108,6 @@ async function receiveNotice(client: TestClient, timeoutMs = 3000): Promise<stri
 /** docs/298 — Grok's real catalogue entry decides the gate; this only records what reached the agent. */
 class FakeGoalGrok extends EventEmitter<AgentProcessEvents> implements AgentProcess {
   readonly agentId: AgentId = "grok";
-  readonly capabilities: AgentCapabilities = {
-    supportsResume: true,
-    supportsImages: false,
-    supportsSystemPrompt: true,
-    supportsPermissionModes: true,
-    supportedPermissionModes: [],
-    toolNames: [],
-    models: [],
-    supportsReview: false,
-    supportsSteering: false,
-    supportsCompaction: true,
-    supportsGoals: true,
-    skillsDirName: ".grok",
-    skillInvocationPrefix: "/",
-  };
   readonly isStreaming = false;
   lastPrompt: string | null = null;
   goalCalls: AgentGoalCommand[] = [];

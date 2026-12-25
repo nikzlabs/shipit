@@ -31,6 +31,6 @@ Follow-up — window reactivation, `plan.md` → "Third bug":
 
 Deferred, tracked in `plan.md` → "Why not reconcile at turn end":
 
-- [ ] Track the running turn's start index client-side so a `final: true`
-      snapshot can reconcile a finished turn without duplicating live-streamed
+- [ ] Track the running turn's start index client-side so a
+      final snapshot can reconcile a finished turn without duplicating live-streamed
       rows, steered bubbles, and cards

@@ -17,9 +17,9 @@ export interface SseClient {
   raw: ServerResponse;
 }
 
-export type BackpressureChange = (backpressured: boolean) => void;
+type BackpressureChange = (backpressured: boolean) => void;
 
-export const DEFAULT_BUFFER_CAPACITY = 5000;
+const DEFAULT_BUFFER_CAPACITY = 5000;
 
 // Terminal state has its own replay; buffering its volume would evict agent events.
 const UNBUFFERED_TYPES = new Set<WorkerSSEEvent["type"]>(["terminal_data"]);

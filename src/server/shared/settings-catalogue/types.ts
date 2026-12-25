@@ -44,11 +44,9 @@ export type RefusalReason =
   /** The card cannot show the operation's full effect, so the user cannot approve it by looking. */
   | "unsafe_to_display";
 
-export type ProposeRefusal = RefusalReason;
-
 export type ProposeDescriptor =
   | { readonly kind: "yes" }
-  | { readonly kind: "no"; readonly reason: ProposeRefusal };
+  | { readonly kind: "no"; readonly reason: RefusalReason };
 
 /**
  * The only output this setting may produce. A projection emits values ShipIt
@@ -178,8 +176,6 @@ export interface BrowserStore {
 
 /** Everything the derived global payload does not carry. */
 export type NonPayloadStore = OwnRouteStore | BespokeStore | BrowserStore;
-
-export type SettingStore<T> = PayloadSettingStore<T> | NonPayloadStore;
 
 /**
  * What identifies one instance of this setting. A key alone is not enough:

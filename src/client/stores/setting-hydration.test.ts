@@ -112,11 +112,6 @@ describe("a payload's generated rows", () => {
     as null, so leaving the record alone would keep showing a pin the server has
     stopped holding. Asserted over whatever carries the mark rather than over the
     one setting that does, since the rule is what a later row inherits.
-
-    **And only for a WHOLE payload.** A message carrying some of the settings
-    cannot say a value is gone, only that it does not carry it — found in review,
-    where the `global_settings` message, which declares no `nonTurnModel` field at
-    all, cleared a pin nobody had touched.
   */
   const OMIT_WHEN_NULL = PAYLOAD_ROWS.filter((d) => d.omitWhenNull);
 
@@ -132,15 +127,6 @@ describe("a payload's generated rows", () => {
       hydrateSettingValues({ autoFixCi: true });
 
       expect(recorded(declaration.key)).toBeNull();
-    });
-
-    it(`keeps ${declaration.key} when a partial message does not carry it`, () => {
-      const stored = storedSample(declaration);
-      hydrateSettingValues({ [declaration.wire!]: stored });
-
-      hydrateSettingValues({ autoFixCi: true }, { partial: true });
-
-      expect(recorded(declaration.key)).toEqual(stored);
     });
   }
 });

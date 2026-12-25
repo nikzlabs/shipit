@@ -197,15 +197,13 @@ describe("docs/254 — repo color_index backfill (real migration)", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  function rewindPastColorMigration(seed: (db: DatabaseManager["db"]) => void): number {
+  function rewindPastColorMigration(seed: (db: DatabaseManager["db"]) => void): void {
     const m = new DatabaseManager(file);
-    const version = m.db.pragma("user_version", { simple: true }) as number;
     m.db.exec("ALTER TABLE repos DROP COLUMN color_index");
     seed(m.db);
     // Replays all later migrations too; use a fixed index, never an offset from the tip.
     m.db.pragma(`user_version = ${COLOR_BACKFILL_MIGRATION}`);
     m.close();
-    return version;
   }
   const spread = (n: number) => REPO_COLOR_ASSIGNMENT_ORDER.slice(0, n);
 
@@ -1056,10 +1054,6 @@ describe("docs/299 — install-level usage rows (real migration)", () => {
        VALUES (${PRE_MIGRATION_COLUMNS.map(() => "?").join(", ")})`,
     );
     for (const t of turns) insert.run(...PRE_MIGRATION_COLUMNS.map((c) => t[c]));
-    // The session id it cannot yet hold, which is what this migration is for.
-    expect(() => insert.run(...PRE_MIGRATION_COLUMNS.map((c) => (c === "session_id" ? null : turnSeed(9)[c])))).toThrow(
-      /NOT NULL/i,
-    );
     m.db.pragma(`user_version = ${INSTALL_LEVEL_USAGE_MIGRATION}`);
     m.close();
   }

@@ -27,7 +27,7 @@ describe("GitManager: branch operations", () => {
     const git = new GitManager(tmpDir);
     await git.init();
 
-    await git.checkoutNewBranch("feature-branch");
+    await git.createBranchFrom("feature-branch", "HEAD");
     const branch = await git.getCurrentBranch();
     expect(branch).toBe("feature-branch");
   });
@@ -39,7 +39,7 @@ describe("GitManager: branch operations", () => {
     fs.writeFileSync(path.join(tmpDir, "file.txt"), "content");
     await git.autoCommit("Add file");
 
-    await git.checkoutNewBranch("new-branch");
+    await git.createBranchFrom("new-branch", "HEAD");
     const log = await git.log();
     expect(log.some((c) => c.message === "Add file")).toBe(true);
   });
@@ -48,7 +48,7 @@ describe("GitManager: branch operations", () => {
     const git = new GitManager(tmpDir);
     await git.init();
 
-    await git.checkoutNewBranch("old-name");
+    await git.createBranchFrom("old-name", "HEAD");
     expect(await git.getCurrentBranch()).toBe("old-name");
 
     await git.renameBranch("old-name", "new-name");

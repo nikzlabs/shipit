@@ -8,13 +8,12 @@ import { GitManager } from "../../shared/git.js";
 import { SessionManager } from "../sessions.js";
 import { ChatHistoryManager } from "../chat-history.js";
 import { AuthManager } from "../agents/claude/auth-manager.js";
-import { AgentRegistry, CODEX_TOOL_NAMES } from "../../shared/agent-registry.js";
+import { AgentRegistry } from "../../shared/agent-registry.js";
 import type { FastifyInstance } from "fastify";
 import type { WsServerMessage } from "../../shared/types.js";
 import type {
   AgentProcess,
   AgentProcessEvents,
-  AgentCapabilities,
   AgentId,
   AgentRunParams,
 } from "../../shared/types.js";
@@ -30,20 +29,6 @@ import { DatabaseManager } from "../../shared/database.js";
 
 class FakeCodexProcess extends EventEmitter<AgentProcessEvents> implements AgentProcess {
   readonly agentId: AgentId = "codex";
-  readonly capabilities: AgentCapabilities = {
-    supportsResume: true,
-    supportsImages: true,
-    supportsSystemPrompt: true,
-    supportsPermissionModes: false,
-    supportedPermissionModes: [],
-    toolNames: [...CODEX_TOOL_NAMES],
-    models: ["codex-mini-latest", "o4-mini"],
-    supportsReview: false,
-    supportsSteering: false,
-    supportsCompaction: false,
-    skillsDirName: ".codex",
-    skillInvocationPrefix: "$",
-  };
 
   public runCalled = false;
   public lastParams: AgentRunParams | null = null;
@@ -592,13 +577,5 @@ describe("Integration: Codex agent — validation and default agent", () => {
     expect(sessionManager.get(sid)?.model).not.toBe("gpt-6.1-sol");
 
     client.close();
-  });
-
-  it("Codex capabilities report correct feature support", () => {
-    const codex = new FakeCodexProcess();
-    expect(codex.capabilities.supportsImages).toBe(true);
-    expect(codex.capabilities.supportsResume).toBe(true);
-    expect(codex.capabilities.supportsPermissionModes).toBe(false);
-    expect(codex.capabilities.models).toContain("codex-mini-latest");
   });
 });

@@ -52,7 +52,7 @@ export interface SessionIdentityDeps {
   statOwner: (dir: string) => { uid: number; gid: number } | null;
 }
 
-export const defaultSessionIdentityDeps: SessionIdentityDeps = {
+const defaultSessionIdentityDeps: SessionIdentityDeps = {
   statOwner: (dir: string) => {
     try {
       const st = fs.statSync(dir);

@@ -7,7 +7,6 @@ import { killProcessTree } from "../../../shared/kill-child.js";
 import { CODEX_TOOLS_OFF_ARGS } from "../../../shared/agent-tools-off.js";
 import type {
   AgentId,
-  AgentCapabilities,
   AgentGoalCommand,
   AgentGoalCommandResult,
   AgentMcpWriteContext,
@@ -24,7 +23,6 @@ import {
   PLAYWRIGHT_MCP_COMMAND,
 } from "../playwright-mcp.js";
 import { CODEX_TOOL_NAMES } from "../../../shared/agent-registry.js";
-import { catalogueModelIdsForHarness } from "../../../shared/catalogue/index.js";
 import { codexProviderArgs } from "./spawn-shaping.js";
 import { readCredential } from "../../../shared/held-credentials.js";
 import { refersToCredential } from "../../../shared/mcp-placeholders.js";
@@ -37,8 +35,6 @@ import { ensureCodexProjectTrusted } from "./project-trust.js";
 import { executeGoalCommand, runCodexGoalControl } from "./codex-goal.js";
 import { shipitToolSpec } from "../../mcp-tool-spec.js";
 import { createStderrLines, type StderrLines } from "../stderr-lines.js";
-
-export { unwrapShellCommand, buildCodexPermissionInput } from "./codex-tool-normalizer.js";
 
 /**
  * Keep Codex's own sandbox out of the way — the session container IS the
@@ -178,25 +174,6 @@ export class CodexAdapter
   }
 
   readonly agentId: AgentId = "codex";
-
-  readonly capabilities: AgentCapabilities = {
-    supportsResume: true,
-    supportsImages: true,
-    supportsSystemPrompt: true,
-    supportsPermissionModes: false,
-    supportedPermissionModes: [],
-    toolNames: [...CODEX_TOOL_NAMES],
-    // Read per access: the worker adopts the orchestrator's model list (docs/318).
-    get models() {
-      return catalogueModelIdsForHarness("codex");
-    },
-    supportsReview: true,
-    supportsSteering: true,
-    supportsCompaction: true,
-    supportsGoals: true,
-    skillsDirName: ".codex",
-    skillInvocationPrefix: "$",
-  };
 
   private proc: ChildProcess | null = null;
   private buffer = "";

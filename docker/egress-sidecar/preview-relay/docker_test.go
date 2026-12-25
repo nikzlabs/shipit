@@ -350,8 +350,7 @@ func TestDockerSessionsStaySeparated(t *testing.T) {
 
 	t.Run("the firewall and the interface, with a wrong list", func(t *testing.T) {
 		all := []string{w.at["media-a@session-a"], w.at["media-b@session-b"], host, gateway, "1.1.1.1"}
-		for what, target := range forbidden {
-			_ = what
+		for _, target := range forbidden {
 			all = append(all, strings.Split(target, ":")[0])
 		}
 		w.list(w.entry("a", "session-a", all...))

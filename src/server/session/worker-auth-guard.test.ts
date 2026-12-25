@@ -7,7 +7,6 @@ import type { AddressInfo } from "node:net";
 import Fastify from "fastify";
 import type { FastifyInstance } from "fastify";
 import {
-  MissingWorkerTokenError,
   registerWorkerAuthGuard,
   requireWorkerToken,
 } from "./worker-auth-guard.js";
@@ -267,12 +266,11 @@ describe("requireWorkerToken (planning#421)", () => {
   });
 
   it("throws when the variable is absent, naming it", () => {
-    expect(() => requireWorkerToken({})).toThrow(MissingWorkerTokenError);
     expect(() => requireWorkerToken({})).toThrow(WORKER_TOKEN_ENV);
   });
 
   it("throws on an EMPTY value rather than holding an unmatchable token", () => {
-    expect(() => requireWorkerToken({ [WORKER_TOKEN_ENV]: "" })).toThrow(MissingWorkerTokenError);
+    expect(() => requireWorkerToken({ [WORKER_TOKEN_ENV]: "" })).toThrow(WORKER_TOKEN_ENV);
   });
 });
 

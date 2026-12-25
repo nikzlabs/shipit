@@ -13,7 +13,7 @@ import { harnessSpawnEnv, hideHarnessCredentialsFromShell } from "../../../share
 import { parseGrokLine } from "./stream.js";
 
 /** docs/298 — Grok answers in prose, so an answer it does not recognise is never read as "no goal". */
-export type GrokGoalAnswer =
+type GrokGoalAnswer =
   | { kind: "none" }
   | { kind: "cleared" }
   | { kind: "goal"; goal: AgentGoal }
@@ -74,7 +74,7 @@ export function parseGrokGoalAnswer(raw: string, now = Date.now()): GrokGoalAnsw
 
 const PAUSED = /_?paused$/;
 
-export type GrokGoalRun = (prompt: string) => Promise<string>;
+type GrokGoalRun = (prompt: string) => Promise<string>;
 
 function goalOrThrow(answer: GrokGoalAnswer, what: string): AgentGoal | null {
   if (answer.kind === "goal") return answer.goal;
@@ -115,9 +115,9 @@ export async function executeGrokGoalCommand(
   }
 }
 
-export const GOAL_CONTROL_TIMEOUT_MS = 15_000;
+const GOAL_CONTROL_TIMEOUT_MS = 15_000;
 
-export interface GrokGoalControlOptions {
+interface GrokGoalControlOptions {
   threadId: string;
   command: AgentGoalCommand;
   cwd: string;

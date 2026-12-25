@@ -11,10 +11,9 @@ import {
   namespacedName,
   pluginSkillExcludeEntries,
   resolvePluginSkillSources,
-  PLUGIN_SKILL_MARKER,
 } from "./plugin-skills.js";
 import { HARNESSES } from "../shared/catalogue/harnesses.js";
-import { pluginSkillLabel } from "../shared/plugin-skill-marker.js";
+import { PLUGIN_SKILL_MARKER, pluginSkillLabel } from "../shared/plugin-skill-marker.js";
 import { scanSkillsDir } from "../shared/skill-scan.js";
 import { expectInvalidShipitConfig } from "../shared/shipit-config-test-guard.js";
 

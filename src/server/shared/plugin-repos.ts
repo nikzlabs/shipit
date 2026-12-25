@@ -530,7 +530,7 @@ const KNOWN_MCP_KEYS = new Set(["service", "path"]);
 const KNOWN_CLI_KEYS = new Set(["entry", "memory"]);
 
 /** Duplicate the config default to avoid its filesystem imports. */
-export const DEFAULT_PLUGIN_DEP_DIRS: readonly string[] = ["node_modules"];
+const DEFAULT_PLUGIN_DEP_DIRS: readonly string[] = ["node_modules"];
 
 const CREDENTIAL_NAME_RE = /^[A-Z][A-Z0-9_]*$/;
 const HOST_RE = /^[A-Za-z0-9][A-Za-z0-9.-]*$/;

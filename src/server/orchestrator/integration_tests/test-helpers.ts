@@ -676,20 +676,6 @@ export class StubGitHubAuthManager extends EventEmitter {
 
 export class FakeClaudeProcess extends EventEmitter {
   public readonly agentId = "claude";
-  public readonly capabilities = {
-    supportsResume: true,
-    supportsImages: true,
-    supportsSystemPrompt: true,
-    supportsPermissionModes: true,
-    supportedPermissionModes: ["auto" as const, "plan" as const, "guarded" as const],
-    toolNames: ["Read", "Write", "Edit", "Bash", "Glob", "Grep"],
-    models: ["claude-sonnet-4-20250514"],
-    supportsReview: true,
-    supportsSteering: false,
-    supportsCompaction: false,
-    skillsDirName: ".claude",
-    skillInvocationPrefix: "/",
-  };
 
   public runCalled = false;
   public lastPrompt = "";

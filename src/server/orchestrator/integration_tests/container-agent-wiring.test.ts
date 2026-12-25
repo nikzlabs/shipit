@@ -13,25 +13,11 @@ import { TURN_COMPLETED, type TurnOutcome } from "../turn-settlement.js";
 import { releaseResidentOnServiceMcpChange } from "../resident-spawn-guard.js";
 import { forgetServiceMcpSpawn, serviceMcpSetKey, serviceMcpSpawnKey } from "../service-mcp.js";
 import type { ServiceMcpServer } from "../../shared/types.js";
-import type { AgentProcess, AgentProcessEvents, AgentId, AgentRunParams, PermissionMode } from "../../shared/types.js";
+import type { AgentProcess, AgentProcessEvents, AgentId, AgentRunParams } from "../../shared/types.js";
 import { currentTurnAttempt, noteSubmissionRejected, noteTurnReady, TURN_SETUP_MAX_MS } from "../turn-stop-request.js";
 
 class FakeWorkerAgent extends EventEmitter<AgentProcessEvents> implements AgentProcess {
   readonly agentId: AgentId = "claude";
-  readonly capabilities = {
-    supportsResume: true,
-    supportsImages: true,
-    supportsSystemPrompt: true,
-    supportsPermissionModes: true,
-    supportedPermissionModes: [] as PermissionMode[],
-    toolNames: [] as string[],
-    models: [] as string[],
-    supportsReview: true,
-    supportsSteering: false,
-    supportsCompaction: false,
-    skillsDirName: ".claude",
-    skillInvocationPrefix: "/",
-  };
 
   runCalled = false;
   lastParams: AgentRunParams | null = null;

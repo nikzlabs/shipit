@@ -3,14 +3,14 @@
  * project's shipit.yaml share. Shared with the browser; keep filesystem imports out.
  */
 
-export const DEFAULT_SERVICE_MCP_PATH = "/mcp";
+const DEFAULT_SERVICE_MCP_PATH = "/mcp";
 
 // Codex writes the name into a TOML table key, so a dot would split it.
 const MCP_SERVER_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 const MCP_PATH_RE = /^\/[A-Za-z0-9._~/-]*$/;
 
 /** Servers every agent already has. */
-export const RESERVED_MCP_SERVER_NAMES: ReadonlySet<string> = new Set(["shipit", "playwright"]);
+const RESERVED_MCP_SERVER_NAMES: ReadonlySet<string> = new Set(["shipit", "playwright"]);
 
 /** Null when usable; otherwise the reason, phrased to follow "it". */
 export function mcpServerNameError(name: string): string | null {

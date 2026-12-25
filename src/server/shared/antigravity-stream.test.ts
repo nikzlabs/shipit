@@ -92,7 +92,7 @@ describe("the CLI's NDJSON stream, replayed from the vendored 1.x captures", () 
     const usage = { input_tokens: 10, output_tokens: 5, total_tokens: 15, cache_read_tokens: 100 };
     acc.observe({ step_index: 1, state: "ACTIVE", usage });
     acc.observe({ step_index: 1, state: "DONE", usage });
-    expect(acc.tokens).toEqual({ input: 10, output: 5, cacheRead: 100, thinking: 0 });
+    expect(acc.tokens).toEqual({ input: 10, output: 5, cacheRead: 100 });
   });
 
   it("lists each step once, summing exactly to the turn's totals (docs/329-tiered-model-pricing)", () => {
@@ -114,22 +114,6 @@ describe("the CLI's NDJSON stream, replayed from the vendored 1.x captures", () 
 
   it("reports no tokens at all when the stream carried none, rather than zeros", () => {
     expect(new AntigravityUsageAccumulator().tokens).toBeUndefined();
-  });
-
-  /**
-   * `result.status` / `result.error` describe the CONVERSATION: a recovered
-   * mid-turn 503 reports ERROR beside a complete answer, and a resumed turn with
-   * no error of its own repeats the previous turn's. Both are in the captures,
-   * which is why the adapter reads neither.
-   */
-  it("carries a stale or misleading result.error the adapter must not surface", () => {
-    const recovered = capture("plugin-mcp.ndjson").at(-1);
-    expect(recovered?.event === "result" && recovered.result?.status).toBe("ERROR");
-    expect(recovered?.event === "result" && (recovered.result?.response ?? "").length).toBeGreaterThan(0);
-
-    const resumed = capture("compact-c.ndjson").at(-1);
-    expect(resumed?.event === "result" && (resumed.result?.error ?? "").length).toBeGreaterThan(0);
-    expect(resumed?.event === "result" && (resumed.result?.response ?? "").length).toBeGreaterThan(0);
   });
 
   it("finds no text on an error_message step, which is why stderr is the source", () => {

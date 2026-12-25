@@ -2,13 +2,8 @@ export type {
   AgentId,
   AgentCapabilities,
   AgentEvent,
-  AgentInitEvent,
-  AgentAssistantEvent,
-  AgentToolResultEvent,
-  AgentResultEvent,
   AgentRequestUsage,
   AgentContentBlock,
-  AgentGoal,
   AgentGoalCommand,
   AgentGoalCommandResult,
   AgentProcess,
@@ -17,19 +12,10 @@ export type {
   AgentMcpBridge,
   AgentMcpWriteContext,
   AgentMcpWriteResult,
-  AgentPermissionRequestEvent,
-  AgentPermissionResolvedEvent,
-  PermissionDecision,
-  PermissionRequestInput,
   PermissionRequester,
 } from "../../shared/types/agent-types.js";
 
 export type {
   McpServerConfig,
-  McpStdioServerConfig,
-  McpHttpServerConfig,
-  McpServerState,
   McpServerStatus,
-  McpTool,
-  McpTestResult,
 } from "../../shared/types/mcp-types.js";

@@ -1,6 +1,3 @@
-import type { AgentId } from "../agent-types.js";
-import type { EligibleModel } from "../../agent-registry.js";
-import type { PermissionMode } from "../attachment-types.js";
 import type { SubscriptionLimitsMap } from "../usage-limits-types.js";
 
 /**
@@ -19,33 +16,6 @@ export interface WsError {
   sessionId?: string;
   /** Correlates rejection with the client's optimistic user bubble. */
   requestId?: string;
-}
-
-export interface WsGlobalSettings {
-  type: "global_settings";
-  gitIdentity: { name: string; email: string };
-  systemPrompt: string;
-  agents: {
-    id: AgentId;
-    name: string;
-    installed: boolean;
-    hasRunnableModels: boolean;
-    models: string[];
-    eligibleModels: EligibleModel[];
-    supportsReview: boolean;
-    supportsSteering: boolean;
-    supportedPermissionModes: PermissionMode[];
-  }[];
-  liveSteering: boolean;
-  failoverCutoffs?: Record<string, { session: number; weekly: number }>;
-  /** Keyed by agent ID; absent means strict. */
-  accountSelectionMode?: Record<string, "strict" | "balanced">;
-  autoResolveConflicts?: boolean;
-  autoFixCi?: boolean;
-  autoResetMergedBranch?: boolean;
-  enableSubAgents?: boolean;
-  /** docs/303 — gates the status card, the nudge and which action tool the agent has. */
-  sessionStatusCard?: boolean;
 }
 
 /** Complete SSE snapshot; replace the client's map. */

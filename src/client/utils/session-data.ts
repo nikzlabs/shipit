@@ -29,7 +29,7 @@ interface PreviewStatusResponse {
   running: boolean;
   port: number;
   url: string;
-  source: "vite" | "managed" | "detected";
+  source: "detected";
   detectedPorts?: number[];
 }
 

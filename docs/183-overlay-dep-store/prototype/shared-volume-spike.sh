@@ -63,7 +63,6 @@ if ! make_shared_overlay 2>err.txt; then
   fail "shared overlay volume create rejected: $(cat err.txt 2>/dev/null)"
 else
   # Launch all three as simultaneously as possible (background, no inter-start delay).
-  a_err=""; s1_err=""; s2_err=""
   docker run -d --name ob-shared-agent -v "$OVL":/workspace "$IMG" sleep 120 >/dev/null 2>a_err.txt &
   docker run -d --name ob-shared-svc1  -v "$OVL":/workspace "$IMG" sleep 120 >/dev/null 2>s1_err.txt &
   docker run -d --name ob-shared-svc2  -v "$OVL":/workspace "$IMG" sleep 120 >/dev/null 2>s2_err.txt &
@@ -114,16 +113,6 @@ else
     && pass "service sees fresh writes + updated mtime through the shared mount (the HMR POLLING substrate)" \
     || { fail "polling substrate failed — svc content='$c2' mtimes='$m1'->'$m2'"; }
 
-  # Never gating, and not a measurement: inotifyd is a BusyBox applet, which $IMG does not
-  # ship, so this probe reports a MISS on every host. Native events do cross (planning#634).
-  docker exec -d ob-shared-svc1 sh -c 'timeout 6 inotifyd - /workspace 2>/dev/null > /tmp/ev.log' 2>/dev/null
-  sleep 1
-  docker exec ob-shared-agent sh -c 'echo hmr > /workspace/hmrprobe.txt' >/dev/null 2>&1
-  sleep 2
-  ev="$(docker exec ob-shared-svc1 sh -c 'cat /tmp/ev.log 2>/dev/null' 2>&1)"
-  echo "$ev" | grep -q "hmrprobe.txt" \
-    && warn "(info) cross-container inotify fired" \
-    || warn "(info) cross-container inotify probe saw nothing — see the comment above; not a blocker"
   docker rm -f ob-shared-agent ob-shared-svc1 ob-shared-svc2 >/dev/null 2>&1 || true
 fi
 
@@ -132,7 +121,6 @@ race_fail=0
 for i in $(seq 1 "$COLD_TRIALS"); do
   docker volume rm "$OVL" >/dev/null 2>&1 || true
   make_shared_overlay 2>/dev/null || { race_fail=$((race_fail+1)); continue; }
-  e1=""; e2=""; e3=""
   docker run -d --rm --name ob-shared-agent -v "$OVL":/workspace "$IMG" sleep 5 >/dev/null 2>e1.txt &
   docker run -d --rm --name ob-shared-svc1  -v "$OVL":/workspace "$IMG" sleep 5 >/dev/null 2>e2.txt &
   docker run -d --rm --name ob-shared-svc2  -v "$OVL":/workspace "$IMG" sleep 5 >/dev/null 2>e3.txt &

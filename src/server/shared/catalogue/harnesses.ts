@@ -31,10 +31,7 @@ export const HARNESSES = [
       endpoint: { kind: "env", name: "ANTHROPIC_BASE_URL" },
     },
     capabilities: {
-      supportsResume: true,
       supportsImages: true,
-      supportsSystemPrompt: true,
-      supportsPermissionModes: true,
       supportedPermissionModes: CLAUDE_PERMISSION_MODES,
       toolNames: [...CLAUDE_TOOL_NAMES],
       reasoning: {
@@ -84,11 +81,8 @@ export const HARNESSES = [
       endpoint: { kind: "config", key: "base_url" },
     },
     capabilities: {
-      supportsResume: true,
       // app-server uses attached image paths, not CLI -i arguments.
       supportsImages: true,
-      supportsSystemPrompt: true,
-      supportsPermissionModes: false,
       supportedPermissionModes: [],
       toolNames: [...CODEX_TOOL_NAMES],
       reasoning: {
@@ -132,11 +126,8 @@ export const HARNESSES = [
       endpoint: { kind: "config-file", path: "opencode.json", pointer: "/provider/shipit/options/baseURL" },
     },
     capabilities: {
-      supportsResume: true,
       // probed on 2.1.1 — a PNG read by `read` reached a mock provider as image content.
       supportsImages: true,
-      supportsSystemPrompt: true,
-      supportsPermissionModes: false,
       supportedPermissionModes: [],
       toolNames: [...OPENCODE2_TOOL_NAMES],
       reasoning: {
@@ -183,11 +174,8 @@ export const HARNESSES = [
       endpoint: { kind: "config-file", path: "opencode.json", pointer: "/provider/shipit/options/baseURL" },
     },
     capabilities: {
-      supportsResume: true,
       // Requires image input modalities in the adapter's provider block.
       supportsImages: true,
-      supportsSystemPrompt: true,
-      supportsPermissionModes: false,
       supportedPermissionModes: [],
       toolNames: [...OPENCODE_TOOL_NAMES],
       // Unknown variants are silently ignored; the adapter must declare this map.
@@ -229,11 +217,8 @@ export const HARNESSES = [
       endpoint: { kind: "env", name: "GROK_XAI_API_BASE_URL" },
     },
     capabilities: {
-      supportsResume: true,
       // Image blocks were accepted but not delivered as vision in the controlled probe.
       supportsImages: false,
-      supportsSystemPrompt: true,
-      supportsPermissionModes: true,
       supportedPermissionModes: GROK_PERMISSION_MODES,
       toolNames: [...GROK_TOOL_NAMES],
       // Key-billed turns drop effort; use reasoningOptionsFor to apply this gate.
@@ -280,13 +265,10 @@ export const HARNESSES = [
       endpoint: { kind: "env", name: "GOOGLE_GEMINI_BASE_URL" },
     },
     capabilities: {
-      supportsResume: true,
       // not-wired — no image flag and the <attached_images> block is untested;
       // planning#543 tracks the negative-control probe.
       supportsImages: false,
       // Standing instructions ride the per-spawn plugin's rules/AGENTS.md.
-      supportsSystemPrompt: true,
-      supportsPermissionModes: true,
       supportedPermissionModes: ANTIGRAVITY_PERMISSION_MODES,
       toolNames: [...ANTIGRAVITY_TOOL_NAMES],
       reasoning: {

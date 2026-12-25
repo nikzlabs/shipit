@@ -124,8 +124,6 @@ for d in /workspace /uploads /persist /session-state /dep-cache /credentials /ho
 
   # Remaining mounts are root-created or already handed off; read-only mounts must skip.
   [ -w "$d" ] || continue
-  case "$d" in
-  esac
   marker="$d/.shipit-uid-${UID_GID}-${WORKER_GID}-v${HANDOFF_SCHEME}"
   if mkdir "$marker" 2>/dev/null \
     || [ "$(stat -c '%u' "$marker" 2>/dev/null || true)" != "$UID_GID" ] \
