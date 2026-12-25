@@ -311,20 +311,21 @@ export class OpencodeAdapter
   }
 
   private forwardServerOutput(server: ChildProcess, redact: (text: string) => string): void {
-    let pending = "";
-    const onData = (text: StringDecoder) => (chunk: Buffer): void => {
-      pending += text.write(chunk);
-      const lines = pending.split("\n");
-      pending = lines.pop() ?? "";
-      for (const line of lines) {
-        const trimmed = redact(line.trim());
-        if (!trimmed) continue;
-        console.warn("[opencode] server:", trimmed.slice(0, 200));
-        this.emit("log", "stderr", trimmed);
-      }
-    };
-    server.stdout?.on("data", onData(new StringDecoder("utf8")));
-    server.stderr?.on("data", onData(new StringDecoder("utf8")));
+    for (const stream of [server.stdout, server.stderr]) {
+      const text = new StringDecoder("utf8");
+      let pending = "";
+      stream?.on("data", (chunk: Buffer) => {
+        pending += text.write(chunk);
+        const lines = pending.split("\n");
+        pending = lines.pop() ?? "";
+        for (const line of lines) {
+          const trimmed = redact(line.trim());
+          if (!trimmed) continue;
+          console.warn("[opencode] server:", trimmed.slice(0, 200));
+          this.emit("log", "stderr", trimmed);
+        }
+      });
+    }
   }
 
   // Only after the client has exited: a server killed under it makes it report ECONNRESET.

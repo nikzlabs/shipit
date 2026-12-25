@@ -55,7 +55,7 @@ describe("CodexAdapter.writeMcpConfig (docs/125, docs/155 hair 10, planning#130)
   }
 
   it("gives each stdio server its own value of a variable that two servers name", () => {
-    const print = "process.stdout.write(JSON.stringify([process.env.API_KEY, process.env.MODE, process.argv.slice(1), Object.keys(process.env).filter((k) => k.startsWith('SHIPIT_MCP_'))]))";
+    const print = "process.stdout.write(JSON.stringify([process.env.API_KEY, process.env['-MODE'], process.argv.slice(1), Object.keys(process.env).filter((k) => k.startsWith('SHIPIT_MCP_'))]))";
     vi.stubEnv("mcp__alpha__API_KEY", "alpha $HOME 'x' \"y\"");
     vi.stubEnv("mcp__beta__API_KEY", "beta");
     try {
@@ -64,7 +64,7 @@ describe("CodexAdapter.writeMcpConfig (docs/125, docs/155 hair 10, planning#130)
         type: "stdio",
         command: process.execPath,
         args: ["-e", print, "--", "an arg", "$HOME"],
-        env: { API_KEY: `$secret:mcp__${name}__API_KEY`, MODE: name },
+        env: { API_KEY: `$secret:mcp__${name}__API_KEY`, "-MODE": name },
         enabled: true,
       });
       const runtimeEnv = write([server("alpha"), server("beta")])!;
@@ -74,6 +74,8 @@ describe("CodexAdapter.writeMcpConfig (docs/125, docs/155 hair 10, planning#130)
       // Codex reads its own environment, so a server's variable must not be in it by that name.
       expect(runtimeEnv).not.toHaveProperty("API_KEY");
       expect(configText()).not.toContain("alpha $HOME");
+      // An argument of any process is public in the container, so no credential is given to `env`.
+      expect(configText()).toContain('export API_KEY=\\"$SHIPIT_MCP_ALPHA_ENV_0\\"');
     } finally {
       vi.unstubAllEnvs();
     }

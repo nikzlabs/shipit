@@ -39,7 +39,7 @@ describe("testMcpServer — stdio", () => {
 
   // The input closes before the answer, so the next write always meets a closed pipe.
   it.each([
-    ["exits", "echo no licence >&2; exit 3", "MCP server exited (code 3): no licence"],
+    ["exits", "exit 3", "MCP server exited (code 3)"],
     ["stays", "exec sleep 20", "MCP server closed its input before the test finished"],
   ])("reports a server that closes its input and %s, and raises nothing", async (_label, then, error) => {
     const result = await testMcpServer({
@@ -58,7 +58,10 @@ describe("testMcpServer — stdio", () => {
 
 describe("testMcpServer — HTTP", () => {
   let server: http.Server;
-  afterEach(() => new Promise((resolve) => server.close(resolve)));
+  afterEach(() => new Promise((resolve) => {
+    server.close(resolve);
+    server.closeAllConnections();
+  }));
 
   async function serve(handler: (msg: { method: string }, req: http.IncomingMessage, res: http.ServerResponse) => void): Promise<McpServerConfig> {
     server = http.createServer((req, res) => {
@@ -70,14 +73,14 @@ describe("testMcpServer — HTTP", () => {
     return { name: "probe", type: "http", url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`, enabled: true };
   }
 
-  it("keeps the session a server issues, and completes the handshake in it", async () => {
+  it("keeps the session and the protocol version of the handshake", async () => {
     let initialized = false;
     const config = await serve((msg, req, res) => {
       if (msg.method === "initialize") {
-        res.setHeader("mcp-session-id", "session-1").end(JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} }));
+        res.setHeader("mcp-session-id", "session-1").end(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { protocolVersion: "2025-03-26" } }));
         return;
       }
-      if (req.headers["mcp-session-id"] !== "session-1") {
+      if (req.headers["mcp-session-id"] !== "session-1" || req.headers["mcp-protocol-version"] !== "2025-03-26") {
         res.writeHead(400).end();
         return;
       }
@@ -91,14 +94,31 @@ describe("testMcpServer — HTTP", () => {
     expect(await testMcpServer(config)).toEqual({ ok: true, tools: [{ name: "find" }] });
   });
 
-  it("lists the tools of a server without sessions that refuses the handshake notification", async () => {
+  it.each<[string, (res: http.ServerResponse) => void]>([
+    ["refuses", (res) => { res.writeHead(400).end(); }],
+    ["drops", (res) => { res.destroy(); }],
+    ["never answers", () => undefined],
+  ])("lists the tools of a server without sessions that %s the handshake notification", async (_label, onNotification) => {
+    let closed = false;
     const config = await serve((msg, req, res) => {
-      if (req.headers["mcp-session-id"] !== undefined || msg.method === "notifications/initialized") {
-        res.writeHead(400).end();
-        return;
+      if (req.headers["mcp-session-id"] !== undefined) res.writeHead(400).end();
+      else if (msg.method === "initialize") res.end(JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} }));
+      else if (msg.method === "tools/list") res.end(JSON.stringify({ jsonrpc: "2.0", id: 2, result: { tools: [{ name: "find" }] } }));
+      else {
+        res.on("close", () => { closed = true; });
+        onNotification(res);
       }
-      res.end(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { tools: [{ name: "find" }] } }));
     });
     expect(await testMcpServer(config)).toEqual({ ok: true, tools: [{ name: "find" }] });
+    await expect.poll(() => closed).toBe(true);
+  });
+
+  it("sends the issued session in place of one from the settings", async () => {
+    const config = await serve((msg, req, res) => {
+      if (msg.method === "initialize") res.setHeader("mcp-session-id", "issued").end(JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} }));
+      else if (req.headers["mcp-session-id"] === "issued") res.end(JSON.stringify({ jsonrpc: "2.0", id: 2, result: { tools: [] } }));
+      else res.writeHead(400).end();
+    });
+    expect(await testMcpServer({ ...config, headers: { "MCP-session-ID": "stale" } } as McpServerConfig)).toEqual({ ok: true, tools: [] });
   });
 });

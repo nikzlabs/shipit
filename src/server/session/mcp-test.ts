@@ -8,6 +8,7 @@ import { killChild } from "../shared/kill-child.js";
 
 const TEST_TIMEOUT_MS = 30_000;
 const EXIT_AFTER_CLOSED_STDIN_MS = 500;
+const INITIALIZED_ANSWER_MS = 2_000;
 const PROTOCOL_VERSION = "2025-06-18";
 const CLIENT_INFO = { name: "shipit-mcp-test", version: "1.0.0" };
 
@@ -152,11 +153,11 @@ async function testHttpServer(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TEST_TIMEOUT_MS);
   try {
-    const requestHeaders: Record<string, string> = {
+    const requestHeaders = new Headers({
       "Content-Type": "application/json",
       "Accept": "application/json, text/event-stream",
-      ...headers,
-    };
+    });
+    for (const [name, value] of Object.entries(headers)) requestHeaders.set(name, value);
 
     const send = (body: unknown): Promise<Response> =>
       fetch(url, {
@@ -173,7 +174,7 @@ async function testHttpServer(
       }
       // A server that keeps sessions issues this at initialize and refuses later requests without it.
       const sessionId = res.headers.get("mcp-session-id");
-      if (sessionId) requestHeaders["Mcp-Session-Id"] = sessionId;
+      if (sessionId) requestHeaders.set("mcp-session-id", sessionId);
       const text = await res.text();
       // Accept SSE-framed or plain JSON responses.
       const jsonLine = text
@@ -196,15 +197,27 @@ async function testHttpServer(
       },
     });
     if (initRes.error) throw new Error(`initialize failed: ${initRes.error.message}`);
+    const version = (initRes.result as { protocolVersion?: unknown } | undefined)?.protocolVersion;
+    if (typeof version === "string") requestHeaders.set("mcp-protocol-version", version);
 
-    // Not checked: a server that ignores the handshake can still list its tools.
-    const initialized = await send({ jsonrpc: "2.0", method: "notifications/initialized" });
-    await initialized.body?.cancel();
+    // Sent before the list, but no condition for it: a server without a handshake can still list its tools.
+    const notify = async (): Promise<void> => {
+      try {
+        const res = await send({ jsonrpc: "2.0", method: "notifications/initialized" });
+        await res.body?.cancel();
+      } catch { /* the list reports a server that is gone */ }
+    };
+    await Promise.race([
+      notify(),
+      new Promise((resolve) => { setTimeout(resolve, INITIALIZED_ANSWER_MS).unref(); }),
+    ]);
 
     const toolsRes = await post({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
     if (toolsRes.error) throw new Error(`tools/list failed: ${toolsRes.error.message}`);
     return parseTools(toolsRes.result);
   } finally {
     clearTimeout(timer);
+    // The notification can still wait for an answer.
+    controller.abort();
   }
 }

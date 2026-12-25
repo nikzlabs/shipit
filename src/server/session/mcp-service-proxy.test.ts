@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import http from "node:http";
 import net from "node:net";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -28,7 +28,7 @@ function startService(
   port: number,
   toolNames: string[],
   /** Requests with this JSON-RPC method get no answer while it is set. */
-  stalled: { method?: string } = {},
+  stalled: { method?: string; /** Then they get it when this resolves. */ until?: Promise<void>; onStall?: () => void } = {},
   /** Calls of the tool `slow` answer when this resolves. */
   slow: Promise<void> = Promise.resolve(),
 ): Promise<http.Server> {
@@ -57,8 +57,16 @@ function startService(
     void (async () => {
       const chunks: Buffer[] = [];
       for await (const chunk of req) chunks.push(chunk as Buffer);
-      const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { method?: string };
-      if (stalled.method !== undefined && body.method === stalled.method) return;
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { method?: string; params?: { name?: string } };
+      if (stalled.method !== undefined && body.method === stalled.method) {
+        stalled.onStall?.();
+        if (!stalled.until) return;
+        await stalled.until;
+      }
+      if (body.params?.name === "crash") {
+        res.destroy();
+        return;
+      }
       await mcp.connect(transport);
       await transport.handleRequest(req, res, body);
     })();
@@ -276,25 +284,37 @@ describe("mcp-service-proxy (docs/327)", () => {
     expect(textOf(await agent.callTool({ name: "render", arguments: {} }))).toBe("render {}");
   });
 
-  it("lets a running call finish when another call gets no answer", async () => {
+  it("replaces a connection that one call lost, and closes it when the other call ends", async () => {
     const port = await freePort();
     let finish!: () => void;
     const slow = new Promise<void>((resolve) => { finish = resolve; });
-    const stalled: { method?: string } = {};
-    const service = await startService(port, ["slow", "render"], stalled, slow);
+    const stalled: Parameters<typeof startService>[2] = {};
+    const service = await startService(port, ["slow", "render", "crash"], stalled, slow);
     cleanup.push(() => stopService(service));
-    const { agent } = await connectAgent(startProxy(`http://127.0.0.1:${port}/mcp`, { ...FAST, callTimeoutMs: 1_000 }));
+    const { agent } = await connectAgent(startProxy(`http://127.0.0.1:${port}/mcp`, { ...FAST, refreshMs: 50 }));
     await agent.listTools();
+    const running = agent.callTool({ name: "slow", arguments: {} });
 
-    stalled.method = "tools/call";
-    const silent = agent.callTool({ name: "render", arguments: {} });
-    await new Promise((r) => setTimeout(r, 500));
+    // The refresh of the lost connection answers late, while a new call waits for a connection.
+    let answerList!: () => void;
+    stalled.until = new Promise<void>((resolve) => { answerList = resolve; });
+    const refreshing = new Promise<void>((resolve) => { stalled.onStall = resolve; });
+    stalled.method = "tools/list";
+    await refreshing;
     delete stalled.method;
-    const call = agent.callTool({ name: "slow", arguments: {} });
-    expect((await silent).isError).toBe(true);
-    finish();
+    expect((await agent.callTool({ name: "crash", arguments: {} })).isError).toBe(true);
+    const next = agent.callTool({ name: "render", arguments: {} });
+    answerList();
+    expect(textOf(await next)).toBe("render {}");
 
-    expect(textOf(await call)).toBe("slow {}");
+    const close = vi.spyOn(Client.prototype, "close");
+    try {
+      finish();
+      expect(textOf(await running)).toBe("slow {}");
+      await expect.poll(() => close.mock.calls.length).toBe(1);
+    } finally {
+      close.mockRestore();
+    }
   });
 
   it("treats a call the service never answers as a lost connection, with the service's address", async () => {

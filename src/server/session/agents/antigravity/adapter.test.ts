@@ -559,12 +559,15 @@ describe("AntigravityAdapter", () => {
 
     // An OOM kill is a signal nobody asked for, and the user must be told.
     it("reports an error when the process was killed mid-turn by something else", () => {
+      const done: number[] = [];
+      adapter.on("done", (c) => done.push(c));
       run();
       feed([INIT, step({ step_index: 1, state: "DONE", step_type: "agent_response", text_delta: "half" })]);
       close(null);
       const result = events.at(-1) as { type: string; status: string; error?: string };
       expect(result.type).toBe("agent_result");
       expect(result.status).toBe("error");
+      expect(done).toEqual([143]);
     });
 
     // The pinned 1.1.27 writes NOTHING to stderr under stream-json: the refusal

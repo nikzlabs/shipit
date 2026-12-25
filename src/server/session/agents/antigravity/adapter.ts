@@ -37,6 +37,7 @@ import { antigravityInstructionMessages } from "./instructions.js";
 import { antigravityToolArguments } from "./tool-arguments.js";
 import { antigravitySubagentInput, normalizeAntigravityToolCall } from "./antigravity-tool-normalizer.js";
 import { shipitToolSpec } from "../../mcp-tool-spec.js";
+import { exitCodeOf } from "../exit-code.js";
 import {
   AntigravityUsageAccumulator,
   antigravityStderrErrorText,
@@ -99,6 +100,7 @@ export class AntigravityAdapter
   /** Set when WE signalled a process that had delivered a result but not exited. */
   private reapedAfterResult = false;
   private exitCode: number | null = null;
+  private exitSignal: NodeJS.Signals | null = null;
   private exited = false;
   private settled = false;
   private drainTimer: NodeJS.Timeout | null = null;
@@ -127,6 +129,7 @@ export class AntigravityAdapter
     this.interrupted = false;
     this.reapedAfterResult = false;
     this.exitCode = null;
+    this.exitSignal = null;
     this.exited = false;
     this.settled = false;
     this.resultDurationMs = undefined;
@@ -281,9 +284,10 @@ export class AntigravityAdapter
 
     // `close` can stay pending when a descendant (an MCP server, a browser) holds stdout, and
     // killProcessTree cannot reach it once the CLI exited, so `exit` must settle the turn too.
-    this.proc.on("exit", (code) => {
+    this.proc.on("exit", (code, signal) => {
       this.exited = true;
       this.exitCode = code;
+      this.exitSignal = signal;
       if (this.drainTimer) clearTimeout(this.drainTimer);
       // Give the stream a moment to finish arriving, then settle regardless.
       this.drainTimer = setTimeout(() => {
@@ -310,7 +314,7 @@ export class AntigravityAdapter
     this.emitTerminalResult();
     this.cleanupTurnFiles();
     this.proc = null;
-    this.emit("done", this.exitCode ?? 0);
+    this.emit("done", this.reapedAfterResult ? this.exitCode ?? 0 : exitCodeOf(this.exitCode, this.exitSignal));
   }
 
   /** docs/209 disclosure: the CLI follows symlinked skill directories (probed). */

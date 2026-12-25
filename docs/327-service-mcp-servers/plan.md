@@ -118,8 +118,7 @@ withholds a server, and says why:
 `src/server/session/mcp-service-proxy.ts`, bundled by
 `scripts/build-mcp-bridges.mjs` beside the `shipit` bridge (docs/199) and
 launched as `node mcp-service-proxy.js <url>`. The URL is an argument, not an
-environment variable: Codex sets an MCP child's environment for the whole
-process, so two servers would share one variable.
+environment variable.
 
 - **`initialize`** is answered at once, with `tools: { listChanged: true }`.
   Nothing waits for the service, so an agent's MCP start-up deadline never

@@ -18,6 +18,7 @@ import type {
   PermissionRequester,
 } from "../agent-process.js";
 import { resolveMcpServer } from "../../mcp-resolve.js";
+import { exitCodeOf } from "../exit-code.js";
 import { getErrorMessage } from "../../../shared/utils.js";
 import {
   PLAYWRIGHT_MCP_ARGS,
@@ -307,13 +308,23 @@ export class CodexAdapter
       this.emit("error", err);
     });
 
+    // A failed write reaches only stdin; without a listener it ends the worker. The CLI can get no
+    // request now, so it is stopped, and its exit ends the run.
+    const proc = this.proc;
+    let inputFailed = false;
+    proc.stdin?.on("error", (err) => {
+      inputFailed = true;
+      this.emit("log", "codex", `stdin error: ${err.message}`);
+      killProcessTree(proc, "SIGTERM", { label: "codex" });
+    });
+
     let exited = false;
-    this.proc.on("close", (code) => {
+    this.proc.on("close", (code, signal) => {
       exited = true;
       this.rejectEarlySteers();
       this.drainLines(true);
       stderrLines.end();
-      this.emit("done", code ?? 1);
+      this.emit("done", exitCodeOf(code, signal) || (inputFailed ? 1 : 0));
       this.proc = null;
       // A request still waiting would hang forever — and with it the goal restore in initializeAndRun's finally.
       this.pendingRequests.forEach(({ reject }) => reject(new Error("Codex process exited")));
@@ -508,21 +519,19 @@ export class CodexAdapter
 
       lines.push("", `[mcp_servers.${server.name}]`);
       if (server.type === "stdio") {
-        const envKeys: string[] = [];
         const renamed: { from: string; to: string }[] = [];
         const env = resolved.env;
         if (env && typeof env === "object" && !Array.isArray(env)) {
           for (const [key, value] of Object.entries(env)) {
             if (typeof value !== "string") continue;
             // Two servers can use one name, and Codex reads some names itself.
-            const envKey = SHELL_NAME.test(key) ? `SHIPIT_MCP_${server.name.toUpperCase()}_ENV_${envKeys.length}` : key;
+            const envKey = `SHIPIT_MCP_${server.name.toUpperCase()}_ENV_${renamed.length}`;
             runtimeEnv[envKey] = value;
-            envKeys.push(envKey);
-            if (envKey !== key) renamed.push({ from: envKey, to: key });
+            renamed.push({ from: envKey, to: key });
             if (refersToCredential(server.env?.[key] ?? "")) this.mcpCredentialNames.push(envKey);
           }
-          if (envKeys.length > 0) {
-            lines.push(`env_vars = ${tomlArray(envKeys)}`);
+          if (renamed.length > 0) {
+            lines.push(`env_vars = ${tomlArray(renamed.map(({ from }) => from))}`);
           }
         }
         const command = resolved.command;
@@ -676,17 +685,24 @@ function tomlInlineStringMap(values: Record<string, string>): string {
   return `{ ${entries.join(", ")} }`;
 }
 
-const SHELL_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
-
 /** `env_vars` passes a variable on under its own name only, so the server's process gives it the name it wants. */
 function withRenamedEnv(
   renamed: { from: string; to: string }[],
   command: string,
   args: string[],
 ): { command: string; args: string[] } {
-  const exports = renamed.map(({ from, to }) => `${to}="$${from}"`).join(" ");
-  const unsets = renamed.map(({ from }) => from).join(" ");
-  return { command: "sh", args: ["-c", `export ${exports}; unset ${unsets}; exec "$0" "$@"`, command, ...args] };
+  const byShell = renamed.filter(({ to }) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(to));
+  // Only for a name that a shell refuses, such as `API-KEY`: a value is an argument of `env` until it starts the server.
+  const byEnv = renamed.filter((entry) => !byShell.includes(entry));
+  const exports = byShell.map(({ from, to }) => `export ${to}="$${from}"; unset ${from}; `).join("");
+  const env = byEnv.length === 0 ? "" : [
+    "env",
+    ...byEnv.map(({ from }) => `-u ${from}`),
+    "--",
+    ...byEnv.map(({ from, to }) => `'${to.replaceAll("'", `'\\''`)}'="$${from}"`),
+    "",
+  ].join(" ");
+  return { command: "sh", args: ["-c", `${exports}exec ${env}"$0" "$@"`, command, ...args] };
 }
 
 function parseBearerToken(value: string): string | null {

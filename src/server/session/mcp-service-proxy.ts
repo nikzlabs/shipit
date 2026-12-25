@@ -87,7 +87,6 @@ export function createServiceProxy(
   const retired = new Set<Client>();
 
   const drop = (failed: Client | null, err: unknown): void => {
-    if (failed !== client) return;
     if (reachable) log(`lost ${url}: ${describe(err)}`);
     reachable = false;
     client = null;
@@ -140,14 +139,22 @@ export function createServiceProxy(
       const page = await c.listTools(cursor ? { cursor } : undefined, { timeout: timing.connectTimeoutMs });
       all.push(...page.tools);
       cursor = page.nextCursor;
+      if (c !== client) break;
     } while (cursor);
     return all;
   };
 
   const runSync = async (): Promise<void> => {
+    let c: Client | null = null;
+    // A failed call can drop the connection while its list is read; that answer says nothing about a new one.
+    const replaced = (): boolean => c !== null && c !== client && !stopped;
     try {
-      client ??= await openClient();
-      const next = await listAll(client);
+      c = client ??= await openClient();
+      const next = await listAll(c);
+      if (replaced()) {
+        await runSync();
+        return;
+      }
       if (stopped) throw new Error("stopped");
       if (!reachable) log(`connected to ${url} (${next.length} tools)`);
       reachable = true;
@@ -155,7 +162,11 @@ export function createServiceProxy(
       setTools(next);
       schedule(timing.refreshMs);
     } catch (err) {
-      drop(client, err);
+      if (replaced()) {
+        await runSync();
+        return;
+      }
+      drop(c, err);
       schedule(retryMs);
       retryMs = Math.min(retryMs * 2, timing.retryMaxMs);
     }

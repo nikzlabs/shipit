@@ -1701,6 +1701,28 @@ describe("CodexAdapter", () => {
     expect(doneCodes).toEqual([0]);
   });
 
+  it("reports a non-zero exit code when a signal killed the CLI", async () => {
+    await createAndInit("Hello");
+    const doneCodes: number[] = [];
+    adapter.on("done", (code) => doneCodes.push(code));
+    fakeProc.emit("close", null, "SIGKILL");
+    expect(doneCodes).toEqual([137]);
+  });
+
+  it("stops a CLI that does not read its input, and ends the run once, as a failure", async () => {
+    adapter = new CodexAdapter(() => false);
+    const order: string[] = [];
+    adapter.on("error", (err) => order.push(err.message));
+    adapter.on("done", (code) => order.push(`done ${code}`));
+    adapter.run({ prompt: "Hello", cwd: "/workspace" });
+    await vi.waitFor(() => { expect(fakeProc.getLastRequest()?.method).toBe("initialize"); });
+    fakeProc.stdin.emit("error", new Error("write EPIPE"));
+    expect(vi.mocked(killProcessTree)).toHaveBeenCalledWith(fakeProc, "SIGTERM", { label: "codex" });
+    fakeProc.emit("close", 0, null);
+    await new Promise((resolve) => { setImmediate(resolve); });
+    expect(order).toEqual(["done 1"]);
+  });
+
   it("emits error event when process emits error", async () => {
     await createAndInit("Hello");
 
