@@ -9,7 +9,7 @@ import { ICON_SIZE } from "../design-tokens.js";
 import { Button } from "./ui/button.js";
 import { useBugReportStore } from "../stores/bug-report-store.js";
 
-export interface BugReportCardProps {
+interface BugReportCardProps {
   cardId: string;
   onSubmit?: (cardId: string, title: string, body: string) => void;
   onDismiss?: (cardId: string) => void;

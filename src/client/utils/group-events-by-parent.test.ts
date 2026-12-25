@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { groupEventsByParent, findSubagentFinalReport, parseSubagentReport } from "./group-events-by-parent.js";
-import type { SubagentEvent, ToolResultBlock } from "../components/MessageList.js";
+import { groupEventsByParent, parseSubagentReport } from "./group-events-by-parent.js";
+import type { SubagentEvent } from "../components/MessageList.js";
 
 describe("groupEventsByParent", () => {
   it("returns an empty map for undefined or empty input", () => {
@@ -49,23 +49,6 @@ describe("groupEventsByParent", () => {
     expect(grouped.size).toBe(2);
     expect(grouped.get("task-A")!.steps).toHaveLength(2);
     expect(grouped.get("task-B")!.steps).toHaveLength(1);
-  });
-});
-
-describe("findSubagentFinalReport", () => {
-  it("returns the matching tool_result by parent tool id", () => {
-    const results: ToolResultBlock[] = [
-      { toolUseId: "other-tool", content: "unrelated" },
-      { toolUseId: "task-1", content: "## Final Report\n\nDone." },
-    ];
-    const report = findSubagentFinalReport("task-1", results);
-    expect(report?.content).toContain("Final Report");
-  });
-
-  it("returns undefined when no matching result exists", () => {
-    expect(findSubagentFinalReport("task-1", undefined)).toBeUndefined();
-    expect(findSubagentFinalReport("task-1", [])).toBeUndefined();
-    expect(findSubagentFinalReport("task-1", [{ toolUseId: "x", content: "y" }])).toBeUndefined();
   });
 });
 

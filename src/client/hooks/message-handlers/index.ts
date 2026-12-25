@@ -106,18 +106,16 @@ import { handleSubAgentSpawn } from "./sub-agent-spawn.js";
 import { handleSubagentReportUpdate } from "./subagent-report-update.js";
 import { handleSystemNotice } from "./system-notice.js";
 import { handleSystemUserMessage } from "./system-user-message.js";
-import { handleTemplateApplied } from "./template-applied.js";
 import { handleTerminalExit } from "./terminal-exit.js";
 import { handleTerminalOutput } from "./terminal-output.js";
 import { handleTerminalReconnecting } from "./terminal-reconnecting.js";
-import { handleTurnDiff } from "./turn-diff.js";
 import { handleTurnUsageUpdate } from "./turn-usage-update.js";
 import { handleUsageUpdate } from "./usage-update.js";
 import { handleVoiceNote } from "./voice-note.js";
 
-export type { HandlerContext, Handler } from "./types.js";
+export type { HandlerContext } from "./types.js";
 
-export type WsMessageType = WsServerMessage["type"];
+type WsMessageType = WsServerMessage["type"];
 
 type WsMessageForType<T extends WsMessageType> = Extract<WsServerMessage, { type: T }>;
 
@@ -133,7 +131,7 @@ type MessageHandlerMap = {
  * dispatcher call site does an optional-chained lookup so missing types are
  * a no-op rather than an error.
  */
-export const messageHandlers: MessageHandlerMap = {
+const messageHandlers: MessageHandlerMap = {
   action_checklist_card: handleActionChecklistCard,
   action_checklist_update: handleActionChecklistUpdate,
   repo_session_proposal_card: handleRepoSessionProposalCard,
@@ -241,11 +239,9 @@ export const messageHandlers: MessageHandlerMap = {
   subagent_report_update: handleSubagentReportUpdate,
   system_notice: handleSystemNotice,
   system_user_message: handleSystemUserMessage,
-  template_applied: handleTemplateApplied,
   terminal_exit: handleTerminalExit,
   terminal_output: handleTerminalOutput,
   terminal_reconnecting: handleTerminalReconnecting,
-  turn_diff: handleTurnDiff,
   turn_usage_update: handleTurnUsageUpdate,
   usage_update: handleUsageUpdate,
   voice_note: handleVoiceNote,

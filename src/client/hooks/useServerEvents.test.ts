@@ -412,8 +412,6 @@ describe("useServerEvents — Claude auth diagnostics", () => {
     const diagnostics = useSettingsStore.getState().authDiagnostics;
     expect(diagnostics["acct-a"]).toMatchObject({
       attemptId: "attempt-1",
-      active: false,
-      phase: "failed",
       message: "Claude sign-in failed.",
     });
     expect(diagnostics["acct-a"]?.entries).toHaveLength(1);
@@ -458,8 +456,8 @@ describe("useServerEvents — Claude auth diagnostics", () => {
     expect(diagnostics["acct-a"]?.entries.map((e) => e.message)).toEqual(["A's output."]);
     expect(diagnostics["acct-b"]?.entries.map((e) => e.message)).toEqual(["B's output."]);
 
-    expect(diagnostics["acct-a"]?.phase).toBeNull();
-    expect(diagnostics["acct-b"]?.phase).toBe("failed");
+    expect(diagnostics["acct-a"]?.message).toBeNull();
+    expect(diagnostics["acct-b"]?.message).toBe("B failed.");
   });
 
   it("surfaces missing Claude credentials on the exact account", () => {

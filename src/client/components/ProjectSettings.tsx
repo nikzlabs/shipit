@@ -54,7 +54,6 @@ export function ProjectSettings({
     <Dialog open onOpenChange={(isOpen) => { if (!isOpen) onClose(); }}>
       <DialogContent
         className="rounded-lg border-(--color-border-secondary) max-w-2xl w-full md:mx-4 flex flex-col md:h-120 max-md:h-full"
-        data-testid="project-settings-backdrop"
         onKeyDown={handleKeyDown}
       >
         {/* Header — pr leaves room for the dialog's corner close button */}

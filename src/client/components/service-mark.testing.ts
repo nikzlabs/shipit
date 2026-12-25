@@ -32,7 +32,7 @@
  * still discriminates in either direction.
  */
 
-export const MARK_VIEW_BOX = "0 0 24 24";
+const MARK_VIEW_BOX = "0 0 24 24";
 
 export function queryServiceMark(root: Element): SVGSVGElement | null {
   for (const svg of root.querySelectorAll("svg")) {

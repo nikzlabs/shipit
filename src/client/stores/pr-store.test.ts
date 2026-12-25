@@ -160,7 +160,7 @@ describe("pr-store", () => {
         }),
       );
 
-      usePrStore.getState().setNotableFiles("s1", "pr-card-s1", [
+      usePrStore.getState().setNotableFiles("s1", [
         { path: "docs/a/plan.md", label: "A", kind: "doc", status: "M" },
         { path: "docs/b/plan.md", label: "B", kind: "doc", status: "A" },
       ]);
@@ -176,10 +176,10 @@ describe("pr-store", () => {
     });
 
     it("clears the strip when the recomputed list is empty (authoritative)", () => {
-      usePrStore.getState().setNotableFiles("s1", "pr-card-s1", [
+      usePrStore.getState().setNotableFiles("s1", [
         { path: "docs/a/plan.md", label: "A", kind: "doc", status: "M" },
       ]);
-      usePrStore.getState().setNotableFiles("s1", "pr-card-s1", []);
+      usePrStore.getState().setNotableFiles("s1", []);
 
       expect(usePrStore.getState().notableFilesBySession.s1).toBeUndefined();
     });
@@ -188,7 +188,7 @@ describe("pr-store", () => {
 
       // arrive on independent sockets with no ordering guarantee — the patch must
 
-      usePrStore.getState().setNotableFiles("s1", "pr-card-s1", [
+      usePrStore.getState().setNotableFiles("s1", [
         { path: "docs/a/plan.md", label: "A", kind: "doc", status: "M" },
       ]);
       expect(usePrStore.getState().cardBySession.s1).toBeUndefined();
@@ -200,7 +200,7 @@ describe("pr-store", () => {
     it("survives the poller rebuilding the card on a pr_status tick", () => {
 
       usePrStore.getState().updateCard("s1", makeCard("open"));
-      usePrStore.getState().setNotableFiles("s1", "pr-card-s1", [
+      usePrStore.getState().setNotableFiles("s1", [
         { path: "docs/a/plan.md", label: "A", kind: "doc", status: "M" },
       ]);
 
@@ -213,7 +213,7 @@ describe("pr-store", () => {
 
     it("drops the strip slice when the session's PR is removed", () => {
       usePrStore.getState().updateCard("s1", makeCard("open"));
-      usePrStore.getState().setNotableFiles("s1", "pr-card-s1", [
+      usePrStore.getState().setNotableFiles("s1", [
         { path: "docs/a/plan.md", label: "A", kind: "doc", status: "M" },
       ]);
 
@@ -693,10 +693,6 @@ describe("pr-store", () => {
   // response that lands after the terminal update must not write the arming
 
   describe("toggleAutoMerge write-back races", () => {
-    afterEach(() => {
-      vi.restoreAllMocks();
-    });
-
     it("drops the arming when the PR went terminal during the round-trip", async () => {
       usePrStore.getState().applyPrStatusUpdates([makePrStatus()]);
       globalThis.fetch = vi.fn().mockImplementation(async () => {

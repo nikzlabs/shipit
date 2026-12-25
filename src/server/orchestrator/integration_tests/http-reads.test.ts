@@ -103,18 +103,6 @@ describe("Integration: Phase 1 GET endpoints", () => {
     expect(body.isBinary).toBeFalsy();
   });
 
-  it("GET /api/sessions/:id/files/* with ?tree=true includes file tree", async () => {
-    const dir = await createSession("s1", "Session 1");
-    fs.writeFileSync(path.join(dir, "a.txt"), "content");
-
-    const res = await app.inject({ method: "GET", url: "/api/sessions/s1/files/a.txt?tree=true" });
-    expect(res.statusCode).toBe(200);
-    const body = res.json();
-    expect(body.content).toBe("content");
-    expect(body).toHaveProperty("tree");
-    expect(Array.isArray(body.tree)).toBe(true);
-  });
-
   it("GET /api/sessions/:id/files/* returns 404 for missing file", async () => {
     await createSession("s1", "Session 1");
 

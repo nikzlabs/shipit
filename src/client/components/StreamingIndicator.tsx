@@ -6,10 +6,7 @@ import { Spinner } from "./Spinner.js";
 import { ICON_SIZE } from "../design-tokens.js";
 
 export interface StreamingActivity {
-
   label: string;
-
-  tool?: string;
 }
 
 export function ToolSpinner() {
@@ -21,154 +18,84 @@ export function activityFromTool(toolName: string, input: Record<string, unknown
 
     case "Edit":
     case "file_edit":
-      return {
-        label: `Editing ${shortPath(input.file_path)}`,
-        tool: toolName,
-      };
+      return { label: `Editing ${shortPath(input.file_path)}` };
     case "Write":
     case "file_write":
-      return {
-        label: `Writing ${shortPath(input.file_path)}`,
-        tool: toolName,
-      };
+      return { label: `Writing ${shortPath(input.file_path)}` };
     case "Read":
     case "file_read":
-      return {
-        label: `Reading ${shortPath(input.file_path)}`,
-        tool: toolName,
-      };
+      return { label: `Reading ${shortPath(input.file_path)}` };
     case "Bash":
     case "PowerShell":
     case "Monitor":
     case "commandExecution":
     case "shell":
-      return {
-        label: `Running command...`,
-        tool: toolName,
-      };
+      return { label: `Running command...` };
     case "Glob":
     case "glob":
-      return {
-        label: `Searching files...`,
-        tool: toolName,
-      };
+      return { label: `Searching files...` };
     case "Grep":
     case "grep":
-      return {
-        label: `Searching code...`,
-        tool: toolName,
-      };
+      return { label: `Searching code...` };
     case "LSP":
     case "lsp":
-      return {
-        label: "Checking code...",
-        tool: toolName,
-      };
+      return { label: "Checking code..." };
     case "WebFetch":
     case "web_fetch":
-      return {
-        label: `Fetching URL...`,
-        tool: toolName,
-      };
+      return { label: `Fetching URL...` };
     case "WebSearch":
     case "web_search":
-      return {
-        label: `Searching web...`,
-        tool: toolName,
-      };
+    case "webSearch":
+      return { label: `Searching web...` };
     case "AskUserQuestion":
     case "ask_user":
-      return {
-        label: "Waiting for your answer...",
-        tool: toolName,
-      };
+      return { label: "Waiting for your answer..." };
     case "TodoWrite":
     case "TaskCreate":
     case "TaskUpdate":
     case "TaskList":
     case "TaskGet":
-      return {
-        label: "Updating tasks...",
-        tool: toolName,
-      };
+      return { label: "Updating tasks..." };
 
     case "TaskStop":
-      return {
-        label: "Stopping background task...",
-        tool: toolName,
-      };
+      return { label: "Stopping background task..." };
     case "TaskOutput":
-      return {
-        label: "Reading task output...",
-        tool: toolName,
-      };
+      return { label: "Reading task output..." };
     case "fileChange":
     case "apply_patch":
-      return {
-        label: "Editing files...",
-        tool: toolName,
-      };
+      return { label: "Editing files..." };
     case "NotebookEdit":
     case "notebook_edit":
-      return {
-        label: "Editing notebook...",
-        tool: toolName,
-      };
+      return { label: "Editing notebook..." };
     case "Task": {
       const desc = typeof input.description === "string" ? input.description : "";
-      return {
-        label: desc ? `Task: ${desc}` : "Running task...",
-        tool: toolName,
-      };
+      return { label: desc ? `Task: ${desc}` : "Running task..." };
     }
     case "Skill": {
       const raw = typeof input.skill === "string" ? input.skill : "unknown";
 
       const skill = pluginSkillLabel(raw) ?? raw;
-      return {
-        label: `Running skill: ${skill}...`,
-        tool: toolName,
-      };
+      return { label: `Running skill: ${skill}...` };
     }
     case "Agent": {
       const desc = typeof input.description === "string" ? input.description : "";
-      return {
-        label: desc ? `Agent: ${desc}` : "Running agent...",
-        tool: toolName,
-      };
+      return { label: desc ? `Agent: ${desc}` : "Running agent..." };
     }
     case "collabToolCall":
     case "spawn_agent":
-      return {
-        label: "Running agent...",
-        tool: toolName,
-      };
+      return { label: "Running agent..." };
     case "mcpToolCall":
     case "dynamicToolCall":
     case "ListMcpResourcesTool":
     case "ReadMcpResourceTool":
     case "WaitForMcpServers":
-      return {
-        label: "Using external tool...",
-        tool: toolName,
-      };
-    case "webSearch":
-      return {
-        label: `Searching web...`,
-        tool: toolName,
-      };
+      return { label: "Using external tool..." };
     case "imageView":
     case "view_image":
-      return {
-        label: "Viewing image...",
-        tool: toolName,
-      };
+      return { label: "Viewing image..." };
     case "ToolSearch":
     case "tool_search":
-      return {
-        label: "Loading tool...",
-        tool: toolName,
-      };
+      return { label: "Loading tool..." };
     default: {
 
       if (toolName.startsWith("mcp__")) {
@@ -184,17 +111,14 @@ export function activityFromTool(toolName: string, input: Record<string, unknown
         };
         const label = BROWSER_LABELS[toolName];
         if (label) {
-          return { label, tool: toolName };
+          return { label };
         }
 
         const parts = toolName.split("__");
         const toolPart = parts.length >= 3 ? parts.slice(2).join(" ").replace(/_/g, " ") : toolName;
-        return { label: `Using ${toolPart}...`, tool: toolName };
+        return { label: `Using ${toolPart}...` };
       }
-      return {
-        label: `Using ${toolName}...`,
-        tool: toolName,
-      };
+      return { label: `Using ${toolName}...` };
     }
   }
 }

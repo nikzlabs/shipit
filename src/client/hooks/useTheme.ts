@@ -1,27 +1,27 @@
 // eslint-disable-next-line no-restricted-imports -- useEffect: DOM class manipulation + localStorage persistence (external system sync)
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect } from "react";
 
 const THEME_DEFS = [
-  { id: "light", label: "Light", description: "Clean and bright", light: true },
-  { id: "warm-light", label: "Warm Light", description: "Cream and sand tones", light: true },
-  { id: "cool-light", label: "Cool Light", description: "Blue-gray and indigo", light: true },
-  { id: "solarized-light", label: "Solarized Light", description: "Classic cream and yellow", light: true },
-  { id: "claude-light", label: "Claude Light", description: "Parchment and terracotta", light: true },
-  { id: "codex-light", label: "Codex Light", description: "Mint and terminal green", light: true },
-  { id: "opencode-light", label: "OpenCode Light", description: "Warm paper and amber", light: true },
-  { id: "grok-light", label: "Grok Light", description: "Cool paper and graphite", light: true },
-  { id: "antigravity-light", label: "Antigravity Light", description: "Paper and Google blue", light: true },
-  { id: "dark", label: "Dark", description: "Classic dark mode", light: false },
-  { id: "midnight", label: "Midnight", description: "Deep blue tones", light: false },
-  { id: "forest", label: "Forest", description: "Green and earthy", light: false },
-  { id: "rose", label: "Rosé", description: "Warm pink and mauve", light: false },
-  { id: "claude", label: "Claude Dark", description: "Terracotta and warmth", light: false },
-  { id: "codex", label: "Codex Dark", description: "Terminal green", light: false },
-  { id: "opencode", label: "OpenCode Dark", description: "Charcoal and amber", light: false },
-  { id: "grok", label: "Grok Dark", description: "Pure black and slate", light: false },
-  { id: "antigravity", label: "Antigravity Dark", description: "Deep space navy and blue", light: false },
-  { id: "solarized", label: "Solarized Dark", description: "Classic Solarized Dark", light: false },
-  { id: "high-contrast", label: "High Contrast", description: "Maximum readability", light: false },
+  { id: "light", label: "Light", description: "Clean and bright" },
+  { id: "warm-light", label: "Warm Light", description: "Cream and sand tones" },
+  { id: "cool-light", label: "Cool Light", description: "Blue-gray and indigo" },
+  { id: "solarized-light", label: "Solarized Light", description: "Classic cream and yellow" },
+  { id: "claude-light", label: "Claude Light", description: "Parchment and terracotta" },
+  { id: "codex-light", label: "Codex Light", description: "Mint and terminal green" },
+  { id: "opencode-light", label: "OpenCode Light", description: "Warm paper and amber" },
+  { id: "grok-light", label: "Grok Light", description: "Cool paper and graphite" },
+  { id: "antigravity-light", label: "Antigravity Light", description: "Paper and Google blue" },
+  { id: "dark", label: "Dark", description: "Classic dark mode" },
+  { id: "midnight", label: "Midnight", description: "Deep blue tones" },
+  { id: "forest", label: "Forest", description: "Green and earthy" },
+  { id: "rose", label: "Rosé", description: "Warm pink and mauve" },
+  { id: "claude", label: "Claude Dark", description: "Terracotta and warmth" },
+  { id: "codex", label: "Codex Dark", description: "Terminal green" },
+  { id: "opencode", label: "OpenCode Dark", description: "Charcoal and amber" },
+  { id: "grok", label: "Grok Dark", description: "Pure black and slate" },
+  { id: "antigravity", label: "Antigravity Dark", description: "Deep space navy and blue" },
+  { id: "solarized", label: "Solarized Dark", description: "Classic Solarized Dark" },
+  { id: "high-contrast", label: "High Contrast", description: "Maximum readability" },
 ] as const;
 
 export type Theme = (typeof THEME_DEFS)[number]["id"] | (string & {});
@@ -85,9 +85,5 @@ export function useTheme() {
     }
   }, [theme]);
 
-  const toggle = useCallback(() => {
-    setTheme((prev) => (prev === "dark" ? "light" : "dark"));
-  }, []);
-
-  return { theme, toggle, setTheme };
+  return { theme, setTheme };
 }

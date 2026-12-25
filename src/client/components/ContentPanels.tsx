@@ -107,7 +107,7 @@ export function ContentPanels({
         {chatPanel}
       </div>
       {!isMobile && !showHomeScreen && (
-        <ResizeHandle isDragging={isDragging} onMouseDown={onMouseDown} onTouchStart={onTouchStart} />
+        <ResizeHandle onMouseDown={onMouseDown} onTouchStart={onTouchStart} />
       )}
       {showRight && (
         <div

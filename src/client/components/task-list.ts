@@ -30,7 +30,7 @@ export interface TaskItem {
   status: TaskStatus;
 }
 
-export interface TaskListState {
+interface TaskListState {
   tasks: TaskItem[];
   /**
    * Index of the message holding the last call that CHANGED the list — where

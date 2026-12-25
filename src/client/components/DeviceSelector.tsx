@@ -17,7 +17,7 @@ import {
   type DevicePreset,
 } from "./device-presets.js";
 
-export interface DeviceSelectorProps {
+interface DeviceSelectorProps {
   activePreset: DevicePreset | null;
   isLandscape: boolean;
   customSize: { width: number; height: number } | null;

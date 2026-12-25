@@ -8,7 +8,7 @@ import { useFileStore } from "../stores/file-store.js";
 import { useSessionStore } from "../stores/session-store.js";
 import { useLazyToolInput } from "../hooks/useLazyToolInput.js";
 
-export interface DiffBlockProps {
+interface DiffBlockProps {
   filePath: string;
   oldString?: string;
   newString?: string;

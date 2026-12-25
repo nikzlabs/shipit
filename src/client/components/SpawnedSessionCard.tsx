@@ -46,8 +46,6 @@ export interface SpawnedSessionCardProps {
 
   branch?: string;
 
-  spawnedAt?: string;
-
   shipitFix?: SpawnedSessionShipitFix;
 
   onOpen?: (childSessionId: string) => void;

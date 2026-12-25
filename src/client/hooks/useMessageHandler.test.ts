@@ -32,7 +32,6 @@ describe("useMessageHandler", () => {
       useMessageHandler({
         lastMessage: messageEvent(event),
         drainMessages: vi.fn(() => queued.splice(0)),
-        send: vi.fn(),
         terminalRef: { current: null },
       })
     );
@@ -64,7 +63,6 @@ describe("useMessageHandler", () => {
       useMessageHandler({
         lastMessage: messageEvent(event),
         drainMessages,
-        send: vi.fn(),
         terminalRef: { current: null },
       })
     );
@@ -99,7 +97,6 @@ describe("useMessageHandler", () => {
       useMessageHandler({
         lastMessage: messageEvent(event),
         drainMessages: vi.fn(() => queued.splice(0)),
-        send: vi.fn(),
         terminalRef: { current: null },
       })
     );
@@ -134,7 +131,6 @@ describe("useMessageHandler", () => {
       useMessageHandler({
         lastMessage: messageEvent(event),
         drainMessages,
-        send: vi.fn(),
         terminalRef: { current: null },
       })
     );
@@ -166,7 +162,6 @@ describe("useMessageHandler", () => {
       useMessageHandler({
         lastMessage: messageEvent(event),
         drainMessages: vi.fn(() => queued.splice(0)),
-        send: vi.fn(),
         terminalRef: { current: null },
       })
     );
@@ -199,7 +194,6 @@ describe("useMessageHandler", () => {
       useMessageHandler({
         lastMessage: messageEvent(event),
         drainMessages,
-        send: vi.fn(),
         terminalRef: { current: null },
       })
     );
@@ -249,7 +243,6 @@ describe("useMessageHandler", () => {
         useMessageHandler({
           lastMessage: last,
           drainMessages,
-          send: vi.fn(),
           terminalRef: { current: null },
         }),
       { initialProps: { last: null as MessageEvent | null } },
@@ -311,7 +304,7 @@ describe("useMessageHandler", () => {
     const drainMessages = vi.fn(() => queued.splice(0));
     const { rerender } = renderHook(
       ({ last }: { last: MessageEvent | null }) =>
-        useMessageHandler({ lastMessage: last, drainMessages, send: vi.fn(), terminalRef: { current: null } }),
+        useMessageHandler({ lastMessage: last, drainMessages, terminalRef: { current: null } }),
       { initialProps: { last: null as MessageEvent | null } },
     );
     const deliver = (msg: WsServerMessage) => {
@@ -360,7 +353,6 @@ describe("useMessageHandler", () => {
       useMessageHandler({
         lastMessage: queued[0],
         drainMessages: vi.fn(() => queued.splice(0)),
-        send: vi.fn(),
         terminalRef: { current: null },
       })
     );
@@ -382,7 +374,7 @@ describe("useMessageHandler", () => {
     const queued: MessageEvent[] = [];
     const { rerender } = renderHook(
       ({ last }: { last: MessageEvent | null }) =>
-        useMessageHandler({ lastMessage: last, drainMessages: () => queued.splice(0), send: vi.fn(), terminalRef: { current: null } }),
+        useMessageHandler({ lastMessage: last, drainMessages: () => queued.splice(0), terminalRef: { current: null } }),
       { initialProps: { last: null as MessageEvent | null } },
     );
     return (msg: WsServerMessage) => {

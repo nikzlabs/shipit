@@ -22,7 +22,7 @@ import {
 } from "../stores/file-store.js";
 import { addDraftUpload, removeDraftUploads } from "../utils/local-storage.js";
 
-export type { UploadItem, UploadStatus } from "../../server/shared/types.js";
+export type { UploadItem } from "../../server/shared/types.js";
 
 interface UploadResponse {
   files: UploadedFile[];

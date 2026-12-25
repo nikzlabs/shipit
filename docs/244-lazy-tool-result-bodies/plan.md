@@ -127,12 +127,11 @@ below. What remains on a subagent row is per-step text, which is small.
   `srcset` (candidates split on commas that follow whitespace, and base64 has
   none) where a `utf8,<svg …>` one is not.
 
-### One thing that must never be truncated
+### The subagent final report
 
-* **The subagent final report.** `findSubagentFinalReport` reads it from the
-  *parent's* `toolResults` and renders it in full as markdown
-  (`SubagentCall.tsx:50, 132`) with no expand affordance. Exempt by parent tool
-  name (`SUBAGENT_TOOLS`).
+`nativeRun` (`subagent-runs.ts`) reads it from the *parent's* `toolResults`.
+`projectToolResult` slices it with `sliceSubagentReport`, which keeps its footer,
+and `SubagentReport.tsx` fetches the whole report when the user opens a sliced one.
 
 The other three consumers the issue flags read values that *usually* fit inside
 a slice — but `AskUserQuestion` is not bounded by its producer, and a free-form
@@ -408,7 +407,7 @@ site by a guard test:
 
 | What | Renders | Treatment |
 |---|---|---|
-| `SUBAGENT_REPORT_TOOL_NAMES` (`Task`, `Agent`) | the final report, full markdown, no expand affordance (`SubagentCall.tsx:132`) | exempt from every bound |
+| `SUBAGENT_REPORT_TOOL_NAMES` (`Task`, `Agent`) | the final report as markdown (`SubagentReport.tsx`) | sliced, footer kept; the whole report is fetched when it is opened |
 | `AskUserQuestion` | the chosen answer, from result content (`message-tools.tsx:149`) | body kept (short) |
 | the `present` tool, any name form | `presentId` parsed from the result (`message-tools.tsx:370`) | body kept (short) |
 | **everything else** | nothing, until the modal opens | **body emptied**; metadata only |

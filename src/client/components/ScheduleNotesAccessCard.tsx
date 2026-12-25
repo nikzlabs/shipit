@@ -6,7 +6,7 @@ import type { ScheduleNotesAccessCard as ScheduleNotesAccessCardData } from "../
 
 export type ScheduleNotesAccessAction = "allow" | "deny";
 
-export interface ScheduleNotesAccessCardProps {
+interface ScheduleNotesAccessCardProps {
   card: ScheduleNotesAccessCardData;
   onDecide?: (cardId: string, action: ScheduleNotesAccessAction) => Promise<void> | void;
 }

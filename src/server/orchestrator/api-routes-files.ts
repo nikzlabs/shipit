@@ -104,7 +104,7 @@ export async function registerFileRoutes(
     return reply.send(body);
   });
 
-  app.get<{ Params: { id: string; "*": string }; Querystring: { tree?: string; raw?: string } }>(
+  app.get<{ Params: { id: string; "*": string }; Querystring: { raw?: string } }>(
     "/api/sessions/:id/files/*",
     async (request, reply) => {
       const dir = resolveSessionDir(sessionManager, request.params.id, reply);
@@ -137,17 +137,13 @@ export async function registerFileRoutes(
         }
 
         const result = await getFileContent(resolveDir, relPath);
-        const response: Record<string, unknown> = {
+        return {
           path: filePath,
           content: result.content,
           size: result.size,
           isBinary: result.isBinary,
           isImage: result.isImage,
         };
-        if (request.query.tree === "true") {
-          [response.tree, response.persist] = await Promise.all([getFileTree(dir), getPersistTree(dir)]);
-        }
-        return response;
       } catch (err) {
         if (err instanceof ServiceError) {
           reply.code(err.statusCode).send({ error: err.message });

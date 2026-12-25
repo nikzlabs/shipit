@@ -1,7 +1,7 @@
 // eslint-disable-next-line no-restricted-imports -- useEffect: WebSocket message dispatch to stores (external system sync)
 import { useEffect, useMemo, useRef, type RefObject } from "react";
 import type { InteractiveTerminalHandle } from "../components/InteractiveTerminal.js";
-import type { WsServerMessage, WsClientMessage } from "../../server/shared/types.js";
+import type { WsServerMessage } from "../../server/shared/types.js";
 import { useSessionStore } from "../stores/session-store.js";
 import {
   createQueuedMessageStash,
@@ -33,10 +33,9 @@ const WAITS_FOR_HISTORY: ReadonlySet<WsServerMessage["type"]> = new Set<WsServer
 export function useMessageHandler(params: {
   lastMessage: MessageEvent | null;
   drainMessages: () => MessageEvent[];
-  send: (msg: WsClientMessage) => void;
   terminalRef: RefObject<InteractiveTerminalHandle | null>;
 }): void {
-  const { lastMessage, drainMessages, send, terminalRef } = params;
+  const { lastMessage, drainMessages, terminalRef } = params;
   const sessionId = useSessionStore((s) => s.sessionId);
   const historyLoaded = useSessionStore((s) => s.historyLoaded);
 
@@ -89,5 +88,5 @@ export function useMessageHandler(params: {
       }
       dispatchMessage(ctx, data);
     }
-  }, [lastMessage, drainMessages, send, ctx]);
+  }, [lastMessage, drainMessages, ctx]);
 }

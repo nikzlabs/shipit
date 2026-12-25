@@ -326,7 +326,6 @@ describe("ReviewerSection", () => {
     expect(bodyOf(fetchMock)).toMatchObject({
       reviewers: { first: { reasoningEffort: "high" } },
     });
-    const { useUiStore } = await import("../../../stores/ui-store.js");
     const toast = useUiStore.getState().toast?.message ?? "";
     expect(toast).toContain("high");
     expect(toast).toContain("Medium");
@@ -351,7 +350,6 @@ describe("ReviewerSection", () => {
     await user.click(screen.getByTestId("reviewer-reasoning-trigger-first"));
     await user.click(screen.getByTestId("reviewer-reasoning-option-first-high"));
 
-    const { useUiStore } = await import("../../../stores/ui-store.js");
     expect(useUiStore.getState().toast).toBeNull();
   });
 
@@ -729,7 +727,6 @@ describe("ReviewerSection", () => {
     await user.click(screen.getByTestId("reviewer-first-service-trigger"));
     await user.click(screen.getByTestId("reviewer-first-service-option-deepseek:key"));
 
-    const { useUiStore } = await import("../../../stores/ui-store.js");
     expect(useUiStore.getState().toast?.message).toContain("No installed harness can run");
 
     expect(useSettingsStore.getState().reviewers[0].source).toBe("auto");

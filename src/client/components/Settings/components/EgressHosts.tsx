@@ -184,7 +184,7 @@ export function EgressHosts() {
 
   // eslint-disable-next-line no-restricted-syntax -- external system sync: fetch the GLOBAL effective allowlist when the panel opens
   useEffect(() => {
-    void useEgressStore.getState().load(null).catch((err: unknown) => {
+    void useEgressStore.getState().load().catch((err: unknown) => {
       console.error("[settings] failed to load egress allowlist:", err);
     });
   }, []);
@@ -197,7 +197,7 @@ export function EgressHosts() {
     setBusy(true);
     setGrant(null);
     try {
-      setGrant(await useEgressStore.getState().addHost(host, "global"));
+      setGrant(await useEgressStore.getState().addHost(host));
       setHostInput("");
     } catch (err) {
       toast(`Failed to add ${host} to the allowlist`);
@@ -210,7 +210,7 @@ export function EgressHosts() {
   const handleRemove = async (entry: EgressAllowlistEntry) => {
     setGrant(null);
     try {
-      await useEgressStore.getState().removeHost(entry.host, "global");
+      await useEgressStore.getState().removeHost(entry.host);
     } catch (err) {
       toast(`Failed to remove ${entry.host} from the allowlist`);
       console.error("[settings] egress remove host failed:", err);
@@ -220,7 +220,7 @@ export function EgressHosts() {
   const handleEdit = async (entry: EgressAllowlistEntry, next: string) => {
     setGrant(null);
     try {
-      await useEgressStore.getState().editHost(entry.host, next, "global");
+      await useEgressStore.getState().editHost(entry.host, next);
     } catch (err) {
       toast(`Failed to update ${entry.host}`);
       console.error("[settings] egress edit host failed:", err);

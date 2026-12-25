@@ -15,7 +15,7 @@ type AddCommentResult = { id: string } | null | undefined;
 
 export type { SelectionCommentData } from "./types.js";
 
-export interface MarkdownSelectionCommentsProps {
+interface MarkdownSelectionCommentsProps {
   content: string;
   comments: SelectionCommentData[];
   onAddComment: (

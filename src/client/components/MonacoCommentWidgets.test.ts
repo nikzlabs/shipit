@@ -46,7 +46,6 @@ function makeFakeEditor() {
       }),
     };
   }
-  const decorationCollections: { clear: ReturnType<typeof vi.fn> }[] = [];
 
   const liveDecorations = new Map<number, FakeDecoration[]>();
   let nextCollectionId = 0;
@@ -92,12 +91,10 @@ function makeFakeEditor() {
     createDecorationsCollection: vi.fn((decs: FakeDecoration[]) => {
       const id = ++nextCollectionId;
       liveDecorations.set(id, decs);
-      const coll = {
+      return {
         clear: vi.fn(() => { liveDecorations.set(id, []); }),
         set: vi.fn((next: FakeDecoration[]) => { liveDecorations.set(id, next); }),
       };
-      decorationCollections.push(coll);
-      return coll;
     }),
   };
 
@@ -154,7 +151,6 @@ function makeFakeEditor() {
     addGlyphLines: () =>
       decorationsWithClass("monaco-comment-add-glyph").map((d) => d.range.startLineNumber),
     getDecorationCount: () => [...liveDecorations.values()].flat().length,
-    decorationCollections,
     updateOptions,
   };
 }

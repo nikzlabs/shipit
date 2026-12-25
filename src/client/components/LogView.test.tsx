@@ -6,10 +6,6 @@ import { useLogStore } from "../stores/log-store.js";
 interface MockTerm {
   writes: string[];
   clears: number;
-  resets: number;
-  write: ReturnType<typeof vi.fn>;
-  clear: ReturnType<typeof vi.fn>;
-  reset: ReturnType<typeof vi.fn>;
 }
 const terms: MockTerm[] = [];
 let lastSearch: { findNext: ReturnType<typeof vi.fn>; findPrevious: ReturnType<typeof vi.fn> } | null = null;
@@ -18,10 +14,9 @@ vi.mock("@xterm/xterm", () => {
   class Terminal {
     writes: string[] = [];
     clears = 0;
-    resets = 0;
-    write = vi.fn((s: string) => { this.writes.push(s); });
-    clear = vi.fn(() => { this.clears++; });
-    reset = vi.fn(() => { this.resets++; });
+    write(s: string) { this.writes.push(s); }
+    clear() { this.clears++; }
+    reset() {}
     scrollToBottom = vi.fn();
     loadAddon = vi.fn();
     open = vi.fn();

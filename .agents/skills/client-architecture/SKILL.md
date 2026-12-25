@@ -24,8 +24,8 @@ The main stores (partial — `ls src/client/stores/` for the full set):
 | Store | File | Key State |
 |-------|------|-----------|
 | Session | `session-store.ts` | `sessionId`, `messages[]`, `isLoading`, `activity`, `sessions[]`, `authUrl`, `queuedMessages[]` |
-| Git | `git-store.ts` | `commits[]`, `identity`, `turnDiff`, `lastCommitPair` |
-| File | `file-store.ts` | `tree[]`, `viewingFile`, `viewingFileContent`, `docFiles[]` |
+| Git | `git-store.ts` | `commits[]`, `identityNeeded`, `turnDiff` |
+| File | `file-store.ts` | `tree[]`, `docFiles[]` |
 | Preview | `preview-store.ts` | `status`, `selectedPort`, `installStatus`, `crashInfo` |
 | Terminal | `terminal-store.ts` | `entries[]`, `mode`, `shellStarted` |
 | PR | `pr-store.ts` | `result`, `status`, `descGenerating` |

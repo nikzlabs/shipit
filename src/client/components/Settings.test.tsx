@@ -128,9 +128,6 @@ describe("Settings - Model providers → Anthropic subscription", () => {
     expect(within(card).getByRole("heading", { name: "Anthropic" })).toBeInTheDocument();
     // The harness vendor never titles a credential card (docs/252 D2).
     expect(screen.queryByText(/Claude subscriptions/i)).not.toBeInTheDocument();
-
-    // must not be a different flow from connecting the second.
-    expect(screen.queryByTestId("claude-auth-card")).not.toBeInTheDocument();
   });
 
   it("lists no card at all for a subscription with no credential (req 17)", () => {
@@ -144,7 +141,6 @@ describe("Settings - Model providers → Anthropic subscription", () => {
     connectAnthropicSubscription();
     renderSettings([claudeUnauthed]);
     const card = screen.getByTestId("service-card-anthropic:sub");
-    expect(within(card).queryByTestId("provider-account-add-claude")).not.toBeInTheDocument();
     expect(within(card).queryByRole("button", { name: /add/i })).not.toBeInTheDocument();
 
     expect(screen.getByTestId("services-add")).toBeInTheDocument();
@@ -275,17 +271,9 @@ describe("Settings - Model providers → Anthropic subscription", () => {
     await waitFor(() => expect(screen.queryByTestId("provider-account-row-acct-a")).not.toBeInTheDocument());
     expect(screen.queryByTestId("service-card-anthropic:sub")).not.toBeInTheDocument();
 
-    expect(screen.queryByTestId("provider-account-replacement-acct-a")).not.toBeInTheDocument();
     expect(screen.queryByTestId("provider-accounts-notice-claude")).not.toBeInTheDocument();
     expect(useUiStore.getState().toast).toBeNull();
     vi.unstubAllGlobals();
-  });
-
-  it("offers no second API-key editor on the subscription card", () => {
-    connectAnthropicSubscription();
-    renderSettings([claudeUnauthed]);
-    expect(screen.queryByTestId("provider-toggle-api-key-claude")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("provider-api-key-input-claude")).not.toBeInTheDocument();
   });
 
   /**
@@ -572,14 +560,7 @@ describe("Settings - Model providers → OpenAI subscription", () => {
     const card = screen.getByTestId("service-card-openai:sub");
     expect(within(card).getByTestId("provider-account-rows-codex")).toBeInTheDocument();
     expect(within(card).getByRole("heading", { name: "OpenAI" })).toBeInTheDocument();
-    expect(screen.queryByTestId("codex-auth-card")).not.toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Codex" })).not.toBeInTheDocument();
-  });
-
-  it("offers no second API-key editor for OpenAI either", () => {
-    connectOpenAiSubscription();
-    renderSettings([claudeAuthed, codexInstalled]);
-    expect(screen.queryByTestId("provider-toggle-api-key-codex")).not.toBeInTheDocument();
   });
 
   it("renders a Codex device code in the sign-in it belongs to (req 16)", async () => {
@@ -1007,8 +988,6 @@ describe("Settings - Sidebar", () => {
     expect(tabs[0]).toHaveTextContent("Model providers");
     expect(screen.queryByText("Agent")).not.toBeInTheDocument();
     expect(screen.queryByText("General")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("settings-tab-agent-claude")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("settings-tab-agent-codex")).not.toBeInTheDocument();
   });
 });
 

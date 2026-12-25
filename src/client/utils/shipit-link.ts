@@ -33,11 +33,11 @@
  * Compose service.
  */
 
-export const PREVIEW_LINK_SCHEME = "shipit-preview:";
+const PREVIEW_LINK_SCHEME = "shipit-preview:";
 
-export const PRESENT_LINK_SCHEME = "shipit-present:";
+const PRESENT_LINK_SCHEME = "shipit-present:";
 
-export const RENDER_PARAM = "shipit-render";
+const RENDER_PARAM = "shipit-render";
 
 export type ShipitLinkRender = "link" | "badge" | "button";
 

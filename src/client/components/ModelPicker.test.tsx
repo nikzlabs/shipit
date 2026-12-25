@@ -359,20 +359,11 @@ describe("ModelSelector", () => {
     setSessionState(
       makeSession({ model: "claude-sonnet-5", serviceId: "anthropic", billingMode: "key" }),
     );
-    const { unmount } = render(
-      <ModelSelector agents={agents} activeAgentId="claude" modelInfo={null} hasActiveSession />,
-    );
-    expect(screen.queryByTestId("model-trigger-service")).toBeNull();
-    expect(screen.getByTestId("model-trigger")).not.toHaveTextContent("API key");
-    unmount();
-
-    setSessionState(
-      makeSession({ model: "deepseek-flash", serviceId: "deepseek", billingMode: "key" }),
-    );
     render(
       <ModelSelector agents={agents} activeAgentId="claude" modelInfo={null} hasActiveSession />,
     );
-    expect(screen.queryByTestId("model-trigger-service")).toBeNull();
+    expect(screen.getByTestId("model-trigger")).not.toHaveTextContent("API key");
+    expect(screen.getByTestId("model-trigger")).not.toHaveTextContent("Anthropic");
   });
 
   it("checks the row the session actually chose, not every row sharing the id", async () => {

@@ -188,7 +188,7 @@ interface PrState {
 
   updateCard: (sessionId: string, card: PrCardState) => void;
 
-  setNotableFiles: (sessionId: string, cardId: string, notableFiles: NotableFileChange[]) => void;
+  setNotableFiles: (sessionId: string, notableFiles: NotableFileChange[]) => void;
 
   setResetEligible: (sessionId: string, eligible: boolean, compactionSpent?: boolean) => void;
   /** docs/295 — record (or take back) an untick, durable mirror included. */
@@ -428,7 +428,7 @@ export const usePrStore = create<PrState>((set, get) => ({
     });
   },
 
-  setNotableFiles: (sessionId, _cardId, notableFiles) => {
+  setNotableFiles: (sessionId, notableFiles) => {
     set((state) => {
       const next = { ...state.notableFilesBySession };
 
@@ -1076,7 +1076,7 @@ export const usePrStore = create<PrState>((set, get) => ({
  * the poller's own last word. Either saying "terminal" is enough — an arming
  * that outlives its PR must not be rendered because one channel lagged.
  */
-export function isPrTerminal(state: PrState, sessionId: string): boolean {
+function isPrTerminal(state: PrState, sessionId: string): boolean {
   const phase = state.cardBySession[sessionId]?.phase;
   if (phase === "merged" || phase === "closed") return true;
   const prState = state.statusBySession[sessionId]?.prState;

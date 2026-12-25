@@ -205,7 +205,6 @@ function FocusServiceCard({
               tabIndex={0}
               role="group"
               aria-label={`${svc.name} error detail`}
-              data-testid="service-error-detail"
             >
               {svc.error || "Service crashed."}{" "}
               <button type="button" onClick={() => onAskFix(svc)} className="text-(--color-text-link) hover:underline font-medium whitespace-nowrap cursor-pointer">

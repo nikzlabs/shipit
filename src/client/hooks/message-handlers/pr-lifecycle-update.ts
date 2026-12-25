@@ -20,6 +20,6 @@ export const handlePrLifecycleUpdate: Handler<WsPrLifecycleUpdate> = (_ctx, data
   });
 
   if (data.notableFiles) {
-    usePrStore.getState().setNotableFiles(data.sessionId, data.cardId, data.notableFiles);
+    usePrStore.getState().setNotableFiles(data.sessionId, data.notableFiles);
   }
 };

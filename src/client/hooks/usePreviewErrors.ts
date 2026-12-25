@@ -9,13 +9,6 @@ import { useEventListener } from "./useEventListener.js";
 
 export type { PreviewError } from "../stores/preview-store.js";
 
-export interface UsePreviewErrorsReturn {
-  errors: PreviewError[];
-  clearErrors: () => void;
-  hasErrors: boolean;
-  errorCount: number;
-}
-
 interface PostMessageData {
   source?: string;
   type?: string;
@@ -39,7 +32,7 @@ function extractSessionIdFromOrigin(origin: string): string | null {
   }
 }
 
-export function usePreviewErrors(): UsePreviewErrorsReturn {
+export function usePreviewErrors() {
   const errors = usePreviewStore((s) => s.errors);
   const clearErrors = usePreviewStore((s) => s.clearErrors);
   const addError = usePreviewStore((s) => s.addError);
@@ -95,7 +88,5 @@ export function usePreviewErrors(): UsePreviewErrorsReturn {
   return {
     errors,
     clearErrors,
-    hasErrors: errors.length > 0,
-    errorCount: errors.length,
   };
 }

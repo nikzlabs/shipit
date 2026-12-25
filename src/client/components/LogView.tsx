@@ -69,7 +69,6 @@ export function LogView({
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
-  const fitRef = useRef<FitAddon | null>(null);
   const searchRef = useRef<SearchAddon | null>(null);
   const autoScrollRef = useRef(true);
 
@@ -117,7 +116,6 @@ export function LogView({
     term.loadAddon(searchAddon);
     term.open(container);
     termRef.current = term;
-    fitRef.current = fitAddon;
     searchRef.current = searchAddon;
     try { fitAddon.fit(); } catch { /* not visible yet */ }
 
@@ -147,7 +145,6 @@ export function LogView({
       onScroll.dispose();
       term.dispose();
       termRef.current = null;
-      fitRef.current = null;
       searchRef.current = null;
     };
   }, [channel, send]);

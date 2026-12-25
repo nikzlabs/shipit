@@ -19,7 +19,6 @@ export const InteractiveTerminal = forwardRef<InteractiveTerminalHandle, Interac
   ({ onInput, onResize, onStart }, ref) => {
     const containerRef = useRef<HTMLDivElement>(null);
     const termRef = useRef<Terminal | null>(null);
-    const fitRef = useRef<FitAddon | null>(null);
     const startedRef = useRef(false);
 
     useImperativeHandle(ref, () => ({
@@ -80,7 +79,6 @@ export const InteractiveTerminal = forwardRef<InteractiveTerminalHandle, Interac
       term.open(container);
 
       termRef.current = term;
-      fitRef.current = fitAddon;
 
       try {
         fitAddon.fit();
@@ -116,7 +114,6 @@ export const InteractiveTerminal = forwardRef<InteractiveTerminalHandle, Interac
         observer.disconnect();
         term.dispose();
         termRef.current = null;
-        fitRef.current = null;
       };
     }, []);
 

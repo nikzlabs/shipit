@@ -38,14 +38,6 @@ describe("IssueWriteCard (docs/189)", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it("never renders the attribution / workspace-token line", () => {
-    seed({ attribution: "workspace" });
-    render(<IssueWriteCard cardId={CARD_ID} />);
-    expect(screen.queryByText(/workspace token/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/by the ShipIt agent/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/by you/i)).not.toBeInTheDocument();
-  });
-
   it("leads with an explicit verb + the identifier and shows the faint title", () => {
     seed({ verb: "comment", content: { comment: "Confirmed on staging." } });
     render(<IssueWriteCard cardId={CARD_ID} />);

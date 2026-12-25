@@ -54,5 +54,5 @@ export function useSidebarResize() {
     };
   }, [isDragging]);
 
-  return { width, isDragging, onMouseDown };
+  return { width, onMouseDown };
 }

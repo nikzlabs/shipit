@@ -7,12 +7,8 @@ import type {
   EgressSettings,
 } from "../../server/shared/types.js";
 
-export type EgressScope = "global" | "session";
-
 interface EgressState {
   loaded: boolean;
-
-  sessionId: string | null;
 
   entries: EgressAllowlistEntry[];
 
@@ -24,29 +20,18 @@ interface EgressState {
 
   globalLoaded: boolean;
 
-  override: boolean | null;
-
-  effectiveContained: boolean;
-
   defaultsCustomized: boolean;
 
   applyView: (v: EgressAllowlistView) => void;
-  load: (sessionId?: string | null) => Promise<void>;
+  load: () => Promise<void>;
 
   loadGlobal: () => Promise<void>;
   refresh: () => Promise<void>;
-  setGlobalEnabled: (enabled: boolean) => Promise<void>;
-  setOverride: (override: boolean | null) => Promise<void>;
 
-  addHost: (host: string, scope: EgressScope) => Promise<EgressHostGrantOutcome | null>;
-  removeHost: (host: string, scope: EgressScope) => Promise<void>;
-  editHost: (oldHost: string, newHost: string, scope: EgressScope) => Promise<void>;
+  addHost: (host: string) => Promise<EgressHostGrantOutcome | null>;
+  removeHost: (host: string) => Promise<void>;
+  editHost: (oldHost: string, newHost: string) => Promise<void>;
   restoreDefaults: () => Promise<void>;
-}
-
-function apiScope(scope: EgressScope, sessionId: string | null): string | null {
-  if (scope === "global") return "global";
-  return sessionId;                                                 
 }
 
 async function postJson(url: string, method: string, body: unknown): Promise<unknown> {
@@ -62,15 +47,12 @@ async function postJson(url: string, method: string, body: unknown): Promise<unk
 
 export const useEgressStore = create<EgressState>((set, get) => ({
   loaded: false,
-  sessionId: null,
   entries: [],
   globalEnabled: true,
 
   enforcementActive: true,
   enforcementStatus: "active",
   globalLoaded: false,
-  override: null,
-  effectiveContained: true,
   defaultsCustomized: false,
 
   applyView: (v) =>
@@ -83,17 +65,12 @@ export const useEgressStore = create<EgressState>((set, get) => ({
       enforcementActive: v?.enforcementActive ?? true,
       enforcementStatus: v?.enforcementStatus ?? (v?.enforcementActive ? "active" : "no-sidecar"),
       globalLoaded: true,
-      override: v?.session?.override ?? null,
-      effectiveContained: v?.session?.effectiveContained ?? v?.globalEnabled ?? true,
       defaultsCustomized: v?.defaultsCustomized ?? false,
       loaded: true,
     }),
 
-  load: async (sessionId) => {
-    const sid = sessionId ?? null;
-    set({ sessionId: sid });
-    const q = sid ? `?session=${encodeURIComponent(sid)}` : "";
-    const res = await fetch(`/api/egress/allowlist${q}`);
+  load: async () => {
+    const res = await fetch("/api/egress/allowlist");
     if (!res.ok) throw new Error(`Failed to load egress allowlist: ${res.status}`);
     get().applyView((await res.json()) as EgressAllowlistView);
   },
@@ -119,33 +96,7 @@ export const useEgressStore = create<EgressState>((set, get) => ({
   },
 
   refresh: async () => {
-    await get().load(get().sessionId);
-  },
-
-  setGlobalEnabled: async (enabled) => {
-    const prev = get().globalEnabled;
-    set({ globalEnabled: enabled });
-    try {
-      await postJson("/api/egress/settings", "PUT", { globalEnabled: enabled });
-      await get().refresh();
-    } catch (err) {
-      set({ globalEnabled: prev });
-      throw err;
-    }
-  },
-
-  setOverride: async (override) => {
-    const sid = get().sessionId;
-    if (!sid) return;
-    const prev = get().override;
-    set({ override });
-    try {
-      await postJson(`/api/egress/session/${encodeURIComponent(sid)}`, "PUT", { override });
-      await get().refresh();
-    } catch (err) {
-      set({ override: prev });
-      throw err;
-    }
+    await get().load();
   },
 
   /**
@@ -154,20 +105,19 @@ export const useEgressStore = create<EgressState>((set, get) => ({
    * allowlist until they restart — because the two scopes behave differently
    * and the editor said nothing at all after a successful add.
    */
-  addHost: async (host, scope) => {
+  addHost: async (host) => {
     const trimmed = host.trim();
-    const s = apiScope(scope, get().sessionId);
-    if (!trimmed || !s) return null;
+    if (!trimmed) return null;
 
     const optimistic: EgressAllowlistEntry = {
       host: trimmed,
-      source: scope === "global" ? "user-global" : "user-session",
+      source: "user-global",
       removable: true,
     };
     const prev = get().entries;
     if (!prev.some((e) => e.host === trimmed)) set({ entries: [...prev, optimistic] });
     try {
-      const body = (await postJson("/api/egress/hosts", "POST", { host: trimmed, scope: s })) as {
+      const body = (await postJson("/api/egress/hosts", "POST", { host: trimmed, scope: "global" })) as {
         grant?: EgressHostGrantOutcome;
       } | null;
       await get().refresh();
@@ -178,13 +128,11 @@ export const useEgressStore = create<EgressState>((set, get) => ({
     }
   },
 
-  removeHost: async (host, scope) => {
-    const s = apiScope(scope, get().sessionId);
-    if (!s) return;
+  removeHost: async (host) => {
     const prev = get().entries;
     set({ entries: prev.filter((e) => e.host !== host) });
     try {
-      await postJson("/api/egress/hosts", "DELETE", { host, scope: s });
+      await postJson("/api/egress/hosts", "DELETE", { host, scope: "global" });
       await get().refresh();
     } catch (err) {
       set({ entries: prev });
@@ -192,13 +140,12 @@ export const useEgressStore = create<EgressState>((set, get) => ({
     }
   },
 
-  editHost: async (oldHost, newHost, scope) => {
+  editHost: async (oldHost, newHost) => {
     const next = newHost.trim();
-    const s = apiScope(scope, get().sessionId);
-    if (!s || !next || next === oldHost) return;
+    if (!next || next === oldHost) return;
 
-    await postJson("/api/egress/hosts", "DELETE", { host: oldHost, scope: s });
-    await postJson("/api/egress/hosts", "POST", { host: next, scope: s });
+    await postJson("/api/egress/hosts", "DELETE", { host: oldHost, scope: "global" });
+    await postJson("/api/egress/hosts", "POST", { host: next, scope: "global" });
     await get().refresh();
   },
 

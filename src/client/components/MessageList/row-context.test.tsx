@@ -28,7 +28,7 @@ const Row = memo(() => {
 Row.displayName = "Row";
 
 function base(overrides: Partial<RowHandlers> = {}): RowHandlers {
-  return { messages: [], findPlanContent: () => undefined, ...overrides };
+  return { findPlanContent: () => undefined, ...overrides };
 }
 
 describe("RowHandlersProvider", () => {
@@ -76,17 +76,5 @@ describe("RowHandlersProvider", () => {
     );
     expect(seen).toHaveLength(2);
     expect(seen[0]).toBe(seen[1]);
-  });
-
-  it("reads the live messages array", () => {
-    const Probe = () => <span data-testid="n">{useRowHandlers().messages.length}</span>;
-    const { rerender } = render(
-      <RowHandlersProvider value={base({ messages: [] })}><Probe /></RowHandlersProvider>,
-    );
-    expect(screen.getByTestId("n")).toHaveTextContent("0");
-    rerender(
-      <RowHandlersProvider value={base({ messages: [{ role: "user", text: "a" }] })}><Probe /></RowHandlersProvider>,
-    );
-    expect(screen.getByTestId("n")).toHaveTextContent("1");
   });
 });

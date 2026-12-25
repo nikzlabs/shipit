@@ -216,8 +216,7 @@ export function useHarnessPickerState({
   };
 }
 
-/** The `title` explaining why a pinned harness cannot be changed. Shared with the menu. */
-export function lockedHarnessReason(harnessName: string): string {
+function lockedHarnessReason(harnessName: string): string {
   return `${harnessName}: fixed for this session after the first message. Models stay switchable.`;
 }
 

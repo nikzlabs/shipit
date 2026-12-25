@@ -57,10 +57,10 @@ describe("MarkdownReviewView", () => {
     const edits = screen.getAllByTitle("Edit");
     await user.click(edits[0]);
     await user.click(edits[1]);
-    expect(useFileReviewStore.getState().isComposing("s1", "docs/a.md")).toBe(true);
+    expect(useFileReviewStore.getState().composingByKey["s1::docs/a.md"]).toHaveLength(2);
 
     const cancel = container.querySelector('[data-view="1"]')!.querySelectorAll("button");
     await user.click([...cancel].find((b) => b.textContent === "Cancel")!);
-    expect(useFileReviewStore.getState().isComposing("s1", "docs/a.md")).toBe(true);
+    expect(useFileReviewStore.getState().composingByKey["s1::docs/a.md"]).toHaveLength(1);
   });
 });

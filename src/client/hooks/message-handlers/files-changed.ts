@@ -13,20 +13,9 @@ function isShipitConfig(path: string): boolean {
 export const handleFilesChanged: Handler<WsFilesChanged> = (_ctx, data) => {
   const paths: string[] = data.paths;
   const sid = useSessionStore.getState().sessionId;
-  const currentRightTab = useUiStore.getState().rightTab;
-  const currentViewingFile = useFileStore.getState().viewingFile;
 
-  if (sid) {
-    const needsTree = currentRightTab === "files";
-    const needsFile = currentViewingFile && paths.some((p) => currentViewingFile.endsWith(p));
-
-    if (needsTree && needsFile) {
-      useFileStore.getState().fetchFileWithTree(sid, currentViewingFile).catch((err: unknown) => console.warn("[file-refresh]", err));
-    } else if (needsTree) {
-      useFileStore.getState().fetchTree(sid).catch((err: unknown) => console.warn("[file-refresh]", err));
-    } else if (needsFile) {
-      useFileStore.getState().refreshFileContent(sid, currentViewingFile).catch((err: unknown) => console.warn("[file-refresh]", err));
-    }
+  if (sid && useUiStore.getState().rightTab === "files") {
+    useFileStore.getState().fetchTree(sid).catch((err: unknown) => console.warn("[file-refresh]", err));
   }
 
   if (paths.some(isShipitConfig)) {

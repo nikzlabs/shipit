@@ -43,8 +43,6 @@ describe("usePreviewErrors", () => {
   it("starts with an empty error list", () => {
     const { result } = renderHook(() => usePreviewErrors());
     expect(result.current.errors).toEqual([]);
-    expect(result.current.hasErrors).toBe(false);
-    expect(result.current.errorCount).toBe(0);
   });
 
   it("captures window.onerror postMessages", async () => {
@@ -58,8 +56,6 @@ describe("usePreviewErrors", () => {
     expect(result.current.errors).toHaveLength(1);
     expect(result.current.errors[0].message).toBe("Test error");
     expect(result.current.errors[0].type).toBe("error");
-    expect(result.current.hasErrors).toBe(true);
-    expect(result.current.errorCount).toBe(1);
   });
 
   it("captures console.error postMessages", async () => {
@@ -175,7 +171,6 @@ describe("usePreviewErrors", () => {
     });
 
     expect(result.current.errors).toHaveLength(0);
-    expect(result.current.hasErrors).toBe(false);
 
     await act(async () => {
       postPreviewError({ message: "An error" });
@@ -267,6 +262,5 @@ describe("usePreviewErrors", () => {
     });
 
     expect(result.current.errors).toHaveLength(0);
-    expect(result.current.hasErrors).toBe(false);
   });
 });

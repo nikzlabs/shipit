@@ -27,7 +27,6 @@ function unansweredReason({ waitedMs }: PermissionUnanswered): string {
 
 export function PermissionRequestCard({ requestId, onResolve }: PermissionRequestCardProps) {
   const card = usePermissionStore((s) => s.cards[requestId]);
-  const setPending = usePermissionStore((s) => s.setPending);
 
   const [detailsExpanded, setDetailsExpanded] = useState(false);
 
@@ -69,7 +68,6 @@ export function PermissionRequestCard({ requestId, onResolve }: PermissionReques
   }
 
   const resolve = (behavior: "allow" | "deny", remember?: boolean) => {
-    setPending(requestId);                                                        
     onResolve?.(requestId, behavior, remember);
   };
 

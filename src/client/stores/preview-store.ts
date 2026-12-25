@@ -204,7 +204,6 @@ interface PreviewState {
   setServicesDrawerIdleCollapsed: (collapsed: boolean) => void;
   addError: (error: PreviewError) => void;
   clearErrors: () => void;
-  setAutoFixEnabled: (enabled: boolean) => void;
   setAutoFixRetries: (retries: number) => void;
   disableAutoFix: () => void;
   toggleAutoFix: () => void;
@@ -240,8 +239,6 @@ interface PreviewState {
   snapshotSession: (sessionId: string) => void;
 
   restoreSession: (sessionId: string) => void;
-
-  getSnapshot: (sessionId: string) => SessionPreviewSnapshot | undefined;
 
   setPreviewPath: (slotKey: string, path: unknown) => void;
 
@@ -557,8 +554,6 @@ export const usePreviewStore = create<PreviewState>((set, get) => ({
     set({ errors: [] });
   },
 
-  setAutoFixEnabled: (autoFixEnabled) => set({ autoFixEnabled }),
-
   setAutoFixRetries: (autoFixRetries) => set({ autoFixRetries }),
 
   disableAutoFix: () => set({ autoFixEnabled: false, autoFixRetries: 0 }),
@@ -724,8 +719,6 @@ export const usePreviewStore = create<PreviewState>((set, get) => ({
     get().reconcilePreviewTarget(sessionId);
   },
 
-  getSnapshot: (sessionId): SessionPreviewSnapshot | undefined => get().sessionSnapshots[sessionId],
-
   setPreviewPath: (slotKey, path) => {
     const value = sanitizePreviewPath(path);
     if (!value) return;
@@ -786,5 +779,3 @@ if (typeof window !== "undefined") {
     if (document.visibilityState === "hidden") flushViewportMemoryNow();
   });
 }
-
-export type { DevicePreset } from "../components/device-presets.js";

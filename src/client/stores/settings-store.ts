@@ -16,8 +16,8 @@ import {
   writeBrowserValue,
 } from "./setting-values.js";
 import { findSetting, type SettingKey } from "../../server/shared/settings-catalogue/index.js";
-import { getKeybindingDef, type KeybindingId } from "../keybindings/registry.js";
-import type { AgentAuthPhase, WsAgentAuthLog } from "../../server/shared/types/ws-server-messages/auth.js";
+import type { KeybindingId } from "../keybindings/registry.js";
+import type { WsAgentAuthLog } from "../../server/shared/types/ws-server-messages/auth.js";
 
 /** An uncommitted edit, and the stored value it started from. */
 export interface SettingDraft {
@@ -65,7 +65,6 @@ function withKey<T>(map: Record<string, T>, key: string, value: T | null): Recor
  * restated, so a new source on the server cannot silently fail to arrive here.
  */
 export interface AuthDiagnosticEntry {
-  id: string;
   attemptId: string;
   timestamp: string;
   level: WsAgentAuthLog["level"];
@@ -75,18 +74,12 @@ export interface AuthDiagnosticEntry {
 
 export interface AuthDiagnostics {
   attemptId: string | null;
-  active: boolean;
-  phase: AgentAuthPhase | null;
   message: string | null;
-  elapsedMs?: number;
-  failedMessage?: string;
   entries: AuthDiagnosticEntry[];
 }
 
 export const EMPTY_AUTH_DIAGNOSTICS: AuthDiagnostics = Object.freeze({
   attemptId: null,
-  active: false,
-  phase: null,
   message: null,
   entries: [] as AuthDiagnosticEntry[],
 });
@@ -201,7 +194,6 @@ interface SettingsState {
 
   githubRateLimit: { resetAt: number | null } | null;
   pendingFiles: FileContextRef[];
-  memoryBudgetMb: number | null;
   agentSystemInstructions: string;
   compactConversation: boolean;
   notifyOnFinish: boolean;
@@ -217,8 +209,6 @@ interface SettingsState {
   ttsProvider: string;
   ttsVoice: string;
   ttsSpeed: number;
-
-  voiceDeliveryMode: "native" | "external" | "both";
 
   voiceHandsFree: boolean;
   liveSteering: boolean;
@@ -353,8 +343,6 @@ interface SettingsState {
   /** Discard every uncommitted edit, which is what closing the dialog does. */
   clearSettingDrafts: () => void;
 
-  getKeybinding: (id: KeybindingId) => string;
-
   setKeybinding: (id: KeybindingId, chord: string) => void;
 
   resetKeybinding: (id: KeybindingId) => void;
@@ -363,11 +351,9 @@ interface SettingsState {
   setAccountSelectionMode: (modeKey: string, mode: "strict" | "balanced") => void;
   setAuthProgress: (accountId: string, progress: {
     attemptId: string;
-    phase: AgentAuthPhase;
     message: string;
-    elapsedMs?: number;
   }) => void;
-  appendAuthLog: (accountId: string, entry: Omit<AuthDiagnosticEntry, "id">) => void;
+  appendAuthLog: (accountId: string, entry: AuthDiagnosticEntry) => void;
   finishAuthDiagnostics: (
     accountId: string,
     status: "complete" | "failed",
@@ -461,7 +447,6 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   githubStatusVersion: 0,
   githubRateLimit: null,
   pendingFiles: [],
-  memoryBudgetMb: null,
   agentSystemInstructions: "",
   compactConversation: initial("advanced.compactConversation"),
   notifyOnFinish: initial("advanced.notifyOnFinish"),
@@ -475,7 +460,6 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   ttsProvider: initialText("voice.ttsProvider"),
   ttsVoice: initialText("voice.ttsVoice"),
   ttsSpeed: initialNumber("voice.ttsSpeed"),
-  voiceDeliveryMode: "native",
   voiceHandsFree: initial("voice.handsFree"),
   liveSteering: initial("advanced.liveSteering"),
   autoResolveConflicts: initial("advanced.autoResolveConflicts"),
@@ -568,8 +552,6 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
 
   clearSettingDrafts: () => { set({ settingDrafts: {} }); },
 
-  getKeybinding: (id) => get().keybindings[id] ?? getKeybindingDef(id).defaultBinding,
-
   setKeybinding: (id, chord) => {
     const next = { ...get().keybindings, [id]: chord };
     saveKeybindings(next);
@@ -597,10 +579,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
           ...state.authDiagnostics,
           [accountId]: {
             attemptId: progress.attemptId,
-            active: progress.phase !== "complete" && progress.phase !== "failed",
-            phase: progress.phase,
             message: progress.message,
-            ...(progress.elapsedMs !== undefined ? { elapsedMs: progress.elapsedMs } : {}),
             entries: isNewAttempt ? [] : current.entries,
           },
         },
@@ -611,17 +590,13 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       const current = state.authDiagnostics[accountId] ?? EMPTY_AUTH_DIAGNOSTICS;
       const isNewAttempt = current.attemptId !== entry.attemptId;
       const kept = isNewAttempt ? [] : current.entries;
-      const entries = [
-        ...kept,
-        { ...entry, id: `${entry.attemptId}:${entry.timestamp}:${kept.length}` },
-      ].slice(-MAX_AUTH_DIAGNOSTIC_ENTRIES);
+      const entries = [...kept, entry].slice(-MAX_AUTH_DIAGNOSTIC_ENTRIES);
       return {
         authDiagnostics: {
           ...state.authDiagnostics,
           [accountId]: {
             ...current,
             attemptId: entry.attemptId,
-            active: isNewAttempt ? true : current.active,
             entries,
           },
         },
@@ -638,12 +613,9 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
           ...state.authDiagnostics,
           [accountId]: {
             ...current,
-            active: false,
-            phase: status,
             // The provider's own wording arrives as `message`; this is the
             // fallback for a login that has none, so it names no harness.
             message: message ?? (status === "complete" ? "Sign-in completed." : "Sign-in failed."),
-            ...(status === "failed" && message ? { failedMessage: message } : {}),
           },
         },
       };

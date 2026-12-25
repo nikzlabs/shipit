@@ -2,7 +2,7 @@ import { CaretRightIcon, CaretDownIcon, FolderIcon, FolderOpenIcon, FileIcon } f
 import { ICON_SIZE } from "../design-tokens.js";
 import { statusIcon, statusColor, type FileTreeNode } from "./diff-utils.js";
 
-export interface DiffTreeNodeProps {
+interface DiffTreeNodeProps {
   node: FileTreeNode;
   depth: number;
   selectedFileIndex: number;

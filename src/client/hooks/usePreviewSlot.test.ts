@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { buildSubdomainUrl, computePreviewUrl, desiredPathFor } from "./usePreviewSlot.js";
-import { usePreviewStore } from "../stores/preview-store.js";
+import { usePreviewStore, type PreviewLinkIntent } from "../stores/preview-store.js";
 import type { PreviewStatus } from "../components/PreviewFrame.js";
 
 const preview: PreviewStatus = {
@@ -105,14 +105,13 @@ describe("desiredPathFor", () => {
     usePreviewStore.setState({ previewPaths: {}, previewLinkIntent: null });
   });
 
-  const intent = {
+  const intent: PreviewLinkIntent = {
     sessionId: "sess-1",
     service: "web",
     port: 5173,
     slotKey: "sess-1:5173",
     targetPath: "/runs/1?highlight=4",
     clickId: 1,
-    phase: "navigating" as const,
     startedAt: Date.now(),
   };
 

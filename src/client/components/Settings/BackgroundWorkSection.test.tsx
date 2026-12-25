@@ -99,27 +99,6 @@ beforeEach(() => {
 });
 
 describe("BackgroundWorkSection", () => {
-  /**
-   * The menu offers models and nothing else. Its first row used to be "ShipIt's
-   * default" — the unset state, made selectable so the user could return to it.
-   * With the setting written once there is no such state, and a row offering to
-   * restore it would be an offer ShipIt cannot keep.
-   */
-  it("offers only models, with no row for a default", async () => {
-    const user = userEvent.setup();
-    seed(
-      { serviceId: "deepseek", billingMode: "key", modelId: "deepseek-flash" },
-      RESOLVED_FLASH,
-    );
-
-    renderSection();
-    await user.click(screen.getByTestId("background-work-model"));
-
-    expect(screen.queryByTestId("background-work-model-default")).toBeNull();
-    expect(screen.queryByText(/ShipIt's default/)).toBeNull();
-    expect(screen.getByTestId("background-work-model-option-deepseek-flash")).toBeTruthy();
-  });
-
   it("describes the work without naming a state or a rule", () => {
     seed(
       { serviceId: "deepseek", billingMode: "key", modelId: "deepseek-flash" },
@@ -213,16 +192,20 @@ describe("BackgroundWorkSection", () => {
       .toContain("Subscription");
   });
 
-  it("lists only the chosen service's models", async () => {
+  it.each([
+    ["nothing pinned", null],
+    ["a pinned model", { serviceId: "deepseek", billingMode: "key", modelId: "deepseek-flash" } as const],
+  ])("lists only the chosen service's models with %s", async (_state, pinned) => {
     const user = userEvent.setup();
-    seed(null, RESOLVED_FLASH);
+    seed(pinned, RESOLVED_FLASH);
 
     renderSection();
     await user.click(screen.getByTestId("background-work-model"));
 
-    expect(screen.getByTestId("background-work-model-option-deepseek-flash")).toBeTruthy();
-    expect(screen.getByTestId("background-work-model-option-deepseek-v4")).toBeTruthy();
-    expect(screen.queryByTestId("background-work-model-option-claude-opus-5")).toBeNull();
+    expect(screen.getAllByRole("menuitem").map((option) => option.getAttribute("data-testid"))).toEqual([
+      "background-work-model-option-deepseek-flash",
+      "background-work-model-option-deepseek-v4",
+    ]);
   });
 
   /**
@@ -311,7 +294,6 @@ describe("BackgroundWorkSection", () => {
     expect((screen.getByTestId("background-work-service-trigger") as HTMLButtonElement).textContent)
       .toContain("openai");
     expect(screen.queryByTestId("background-work-model")).toBeNull();
-    expect(screen.queryByTestId("background-work-model-default")).toBeNull();
   });
 
   /*

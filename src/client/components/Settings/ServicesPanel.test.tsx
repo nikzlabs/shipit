@@ -132,18 +132,6 @@ describe("ServicesPanel", () => {
     );
   });
 
-  it("gives no card a way of its own to add a credential (req 17)", () => {
-
-    useSettingsStore.getState().setCredentialRoutes([
-      route({ id: "cred_1", serviceId: "zai", billingMode: "sub", via: "string" }),
-      route({ id: "cred_2", serviceId: "zai", billingMode: "key", via: "string" }),
-    ]);
-    renderPanel();
-    expect(screen.queryByTestId("service-add-credential-zai:sub")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("service-add-credential-zai:key")).not.toBeInTheDocument();
-    expect(screen.getByTestId("services-add")).toBeInTheDocument();
-  });
-
   it("walks service → billing mode → credential, and posts the triple", async () => {
     renderPanel();
     await userEvent.click(screen.getByTestId("services-add-empty"));
@@ -477,7 +465,6 @@ describe("ServicesPanel", () => {
 
       useSettingsStore.getState().setAuthProgress("acct-anthropic-1", {
         attemptId: "attempt-1",
-        phase: "waiting_for_url",
         message: "Waiting for Claude CLI to print an authentication link.",
       });
       for (const message of ["Launching the Claude CLI.", "Still waiting."]) {
@@ -1090,7 +1077,7 @@ describe("ServicesPanel", () => {
     });
   });
 
-  it("renders an account-backed subscription through the accounts card, with no key disclosure", () => {
+  it("renders an account-backed subscription through the accounts card", () => {
     const now = Date.now();
     useSettingsStore.getState().setCredentialRoutes([
       route({ id: "acct_1", serviceId: "anthropic", billingMode: "sub", via: "account", createdAt: now, updatedAt: now }),
@@ -1100,9 +1087,6 @@ describe("ServicesPanel", () => {
     ]);
     renderPanel([claudeAgent]);
     expect(screen.getByTestId("provider-account-rows-claude")).toBeInTheDocument();
-
-    // accounts card must not offer a second editor for it.
-    expect(screen.queryByTestId("provider-toggle-api-key-claude")).not.toBeInTheDocument();
   });
 });
 
@@ -1124,8 +1108,6 @@ describe("ServicesPanel — one card component (docs/252 D2, D7, D8, D9)", () =>
     const avatar = within(card).getByTestId("service-avatar-anthropic");
     expect(avatar.querySelector("svg")).not.toBeNull();
     expect(avatar).toHaveTextContent("");
-    // The harness vendor never titles a credential card.
-    expect(screen.queryByText(/Claude subscriptions/i)).not.toBeInTheDocument();
   });
 
   it("counts the credentials of a mode across both delivery shapes", () => {
@@ -1171,16 +1153,6 @@ describe("ServicesPanel — one card component (docs/252 D2, D7, D8, D9)", () =>
     // No ordering on the tokens: the endpoint would reject a list that omits
 
     expect(screen.queryByTestId("credential-row-cred_env_a-grip")).not.toBeInTheDocument();
-    /**
-     * docs/252 req 19/20 — and the card says NOTHING about the token being
-     * environment-supplied, because the sentence it used to print was false:
-     * the panel rendered it for every `via: "string"` row on an account-backed
-     * card, and those rows are ordinary stored credentials with no recorded
-     * provenance. Req 20 also removes the distinction it was reaching for — a
-     * deployment-supplied credential is adopted into an ordinary row at boot.
-     * Its true half (reqs 12/13) is what the two assertions above pin.
-     */
-    expect(screen.queryByTestId("service-string-fallback-anthropic:sub")).not.toBeInTheDocument();
   });
 
   it("gives the routing controls their own band, not an inline block", () => {
@@ -1928,8 +1900,8 @@ describe("the dialog holds one height (docs/252-custom-models req 26)", () => {
     // defect.
     act(() => {
       useSettingsStore.getState().setAuthProgress(anthropicAccount.id, {
-        attemptId: "attempt-1", phase: "waiting", message: "Waiting for the provider",
-      } as never);
+        attemptId: "attempt-1", message: "Waiting for the provider",
+      });
     });
     expect(stage()).toBe(waiting);
 

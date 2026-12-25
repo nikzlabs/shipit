@@ -27,8 +27,6 @@ interface PermissionStore {
 
   seedCards: (cards: PermissionCardState[]) => void;
 
-  setPending: (requestId: string) => void;
-
   setResolved: (
     requestId: string,
     phase: Exclude<PermissionPhase, "pending">,
@@ -52,12 +50,6 @@ export const usePermissionStore = create<PermissionStore>((set) => ({
       for (const c of cards) next[c.requestId] = c;
       return { cards: next };
     }),
-  setPending: (requestId) =>
-    set((s) =>
-      s.cards[requestId]
-        ? { cards: { ...s.cards, [requestId]: { ...s.cards[requestId], phase: "pending" } } }
-        : s,
-    ),
   setResolved: (requestId, phase, remembered, unanswered) =>
     set((s) =>
       s.cards[requestId]

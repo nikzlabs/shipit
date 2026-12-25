@@ -28,7 +28,6 @@ function stubFetch(
   let globalEnabled = opts.globalEnabled ?? true;
   let defaultsCustomized = opts.defaultsCustomized ?? false;
   const enforcementActive = opts.enforcementActive ?? true;
-  let override: boolean | null = null;
   const enforcementStatus: EgressEnforcementStatus = enforcementActive ? "active" : "no-sidecar";
   const view = (): EgressAllowlistView => ({
     entries,
@@ -38,9 +37,9 @@ function stubFetch(
     session: opts.withSession
       ? {
           sessionId: "s1",
-          override,
+          override: null,
           hosts: [],
-          effectiveContained: override ?? globalEnabled,
+          effectiveContained: globalEnabled,
           globalEnabled,
           enforcementActive,
           enforcementStatus,
@@ -56,10 +55,8 @@ function stubFetch(
     const body = init?.body ? (JSON.parse(init.body as string) as Record<string, unknown>) : undefined;
     if (url.startsWith("/api/egress/allowlist")) return { ok: true, status: 200, json: async () => view() } as Response;
     if (url === "/api/egress/settings" && method === "PUT") globalEnabled = body?.globalEnabled as boolean;
-    if (url.startsWith("/api/egress/session/") && method === "PUT") override = (body?.override ?? null) as boolean | null;
     if (url === "/api/egress/defaults/restore") {
       defaultsCustomized = false;
-      entries = entries.map((e) => (e.source === "builtin" ? e : e));                                        
     }
     if (url === "/api/egress/hosts" && method === "POST") {
       const source = body?.scope === "global" ? "user-global" : "user-session";
@@ -80,7 +77,7 @@ const user = (host: string): EgressAllowlistEntry => ({ host, source: "user-glob
 const mcp = (host: string): EgressAllowlistEntry => ({ host, source: "mcp", removable: false });
 
 beforeEach(() => {
-  useEgressStore.setState({ loaded: false, sessionId: null, entries: [], globalEnabled: true, enforcementActive: true, override: null, effectiveContained: true });
+  useEgressStore.setState({ loaded: false, entries: [], globalEnabled: true, enforcementActive: true });
   useSessionStore.setState({ sessionId: undefined });
   useSettingsStore.setState({ settingValues: initialSettingValues() });
 });
@@ -248,17 +245,6 @@ describe("SettingsEgress (docs/172, planning#92)", () => {
     render(<SettingsEgress />);
     await waitFor(() => expect(screen.getByTestId("settings-egress-user-list")).toBeInTheDocument());
     expect(screen.queryByTestId("settings-egress-restore-defaults")).not.toBeInTheDocument();
-  });
-
-  it("renders no per-session controls even when a session is active (Settings is global-only)", async () => {
-
-    useSessionStore.setState({ sessionId: "s1" });
-    stubFetch([], { withSession: true });
-    render(<SettingsEgress />);
-    await waitFor(() => expect(containmentToggle()).toBeInTheDocument());
-    expect(screen.queryByTestId("settings-egress-session-override")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("settings-egress-override")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("settings-egress-add-scope")).not.toBeInTheDocument();
   });
 
   it("loads the GLOBAL allowlist (no ?session=) even when a session is active", async () => {

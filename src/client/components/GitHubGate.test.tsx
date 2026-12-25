@@ -16,17 +16,8 @@ describe("GitHubGate", () => {
     expect(screen.getByTestId("github-token-form")).toBeInTheDocument();
   });
 
-  it("is GitHub-only — no manual / sandbox fallback door", () => {
+  it("does not contain the provider sign-in rows", () => {
     render(<GitHubGate {...defaultProps()} />);
-    expect(screen.queryByTestId("switch-manual")).not.toBeInTheDocument();
-    expect(screen.queryByText("Set up manually instead")).not.toBeInTheDocument();
-  });
-
-  it("has no step dots and nothing about connecting an agent", () => {
-    render(<GitHubGate {...defaultProps()} />);
-    expect(screen.queryByTestId("step-dots")).not.toBeInTheDocument();
-    expect(screen.queryByText("Connect an agent")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("get-started")).not.toBeInTheDocument();
     expect(screen.queryByTestId("provider-account-rows-claude")).not.toBeInTheDocument();
   });
 

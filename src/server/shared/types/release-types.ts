@@ -1,5 +1,3 @@
-import type { GitHubDeploymentStatus } from "./deployment-types.js";
-
 export type ReleaseBumpType = "major" | "minor" | "patch" | "prerelease";
 
 // release-branch delegates tagging to CI after the bump PR merges.
@@ -51,7 +49,6 @@ export interface ReleaseStatusSummary {
   alreadyReleased?: boolean;
   checks?: ReleaseChecksSummary;
   release?: PublishedReleaseInfo;
-  deployments?: GitHubDeploymentStatus[];
   errorMessage?: string;
   prNumber?: number;
   prUrl?: string;

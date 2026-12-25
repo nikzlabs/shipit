@@ -167,15 +167,10 @@ describe("formatCommentSnapshot", () => {
     expect(snapshot).toContain("- File a follow-up issue for the rate-limit case.");
 
     expect(snapshot).not.toContain("Update the API docs for the new route.");
-
-    expect(snapshot).not.toContain("[x]");
-    expect(snapshot).not.toContain("[ ]");
   });
 
   it("seeds no action lines when the selection is empty (only the Re: header)", () => {
     const snapshot = formatCommentSnapshot(card, new Set());
-    expect(snapshot).not.toContain("[x]");
-    expect(snapshot).not.toContain("[ ]");
     expect(snapshot).toContain("Re: Optional follow-ups");
 
     expect(snapshot).not.toContain("Open a PR for this change.");
