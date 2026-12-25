@@ -111,8 +111,7 @@ r=$(cat /tmp/bc.base); echo "    $r"
 
 # The id pnpm ITSELF recorded, so the approval cannot be keyed wrong: pnpm 12 keys `allowBuilds`
 # by `<name>@<version>`, and a bare name silently approves nothing.
-BUILD_ID=$(mp "node -e \"const m=require('/mp/base/proj/node_modules/.modules.yaml');\" 2>/dev/null; \
-  grep -A2 '\"pendingBuilds\"' /mp/base/proj/node_modules/.modules.yaml | grep -o '$BUILD_PKG@[0-9.]*' | head -1")
+BUILD_ID=$(mp "grep -A2 '\"pendingBuilds\"' /mp/base/proj/node_modules/.modules.yaml | grep -o '$BUILD_PKG@[0-9.]*' | head -1")
 [ -n "$BUILD_ID" ] && pass "the base records the build as pending: $BUILD_ID" || { fail "no pendingBuilds entry in the base"; exit 1; }
 
 BASE_FILES=$(mp 'find /mp/base/proj/node_modules -type f | wc -l')

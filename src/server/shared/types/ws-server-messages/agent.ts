@@ -1,6 +1,5 @@
-import type { AgentId, AgentEvent, AgentReasoningCapability } from "../agent-types.js";
-import type { EligibleModel } from "../../agent-registry.js";
-import type { FileContextRef, PermissionMode } from "../attachment-types.js";
+import type { AgentId, AgentEvent } from "../agent-types.js";
+import type { FileContextRef } from "../attachment-types.js";
 import type { PersistedMessage } from "../../../orchestrator/chat-history.js";
 import type { ToolResultEntry } from "../../../orchestrator/session-runner.js";
 import type { AgentInterfaceProvenance } from "../../agent-interface-sdk/protocol.js";
@@ -18,8 +17,6 @@ export interface WsTurnSnapshot {
   type: "turn_snapshot";
   sessionId: string;
   messages: PersistedMessage[];
-  /** Reserved: pushing final snapshots needs client tracking to prevent duplicate live rows. */
-  final?: boolean;
 }
 
 export interface WsSubAgentSpawn {
@@ -120,26 +117,6 @@ export interface WsMessageSteered {
   uploadPaths?: string[];
   agentInterface?: AgentInterfaceProvenance;
   messageOrigin?: SessionMessageOrigin;
-}
-
-export interface WsAgentListMessage {
-  type: "agent_list";
-  agents: {
-    id: AgentId;
-    name: string;
-    installed: boolean;
-    hasRunnableModels: boolean;
-    models: string[];
-    eligibleModels: EligibleModel[];
-    supportsReview: boolean;
-    supportsSteering: boolean;
-    supportedPermissionModes: PermissionMode[];
-    reasoning?: AgentReasoningCapability;
-  }[];
-  /** Absent means retain the client's value for older-server compatibility. */
-  canRunTurns?: boolean;
-  /** Absent means no update; a recorded stamp is never cleared. */
-  harnessOnboardingCompletedAt?: string;
 }
 
 export interface WsAgentInterrupted {

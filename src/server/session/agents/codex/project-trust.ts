@@ -9,7 +9,7 @@ function tomlBasicString(value: string): string {
   return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 }
 
-export type CodexProjectsState = "absent" | "declared" | "ambiguous";
+type CodexProjectsState = "absent" | "declared" | "ambiguous";
 
 function parseDottedKey(text: string): string[] | null {
   const segments: string[] = [];

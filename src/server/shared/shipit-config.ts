@@ -25,8 +25,6 @@ export interface ComposeConfig {
 
 export type ReleaseVersionSource = "package.json" | "Cargo.toml" | "pyproject.toml" | "VERSION" | "tag";
 
-export type { ReleaseMechanism } from "./types/release-types.js";
-
 export interface ReleaseConfig {
   versionSource?: ReleaseVersionSource;
   /** Repo-relative location; versionSource selects the parser. */
@@ -42,11 +40,7 @@ export interface HostMount {
   readOnly: true;
 }
 
-export type {
-  DeclaredTracker,
-  DeclaredGitHubTracker,
-  DeclaredLinearTracker,
-} from "./declared-tracker.js";
+export type { DeclaredTracker } from "./declared-tracker.js";
 
 export interface IssuesConfig {
   trackers: DeclaredTracker[];
@@ -117,7 +111,7 @@ const DEPRECATED_AGENT_KEYS: Record<string, string> = {
   pids: "`agent.pids` is no longer used — the per-session process ceiling is fixed (docs/229).",
 };
 
-export const ALLOWED_HOST_MOUNT_SOURCES: Readonly<Record<string, string>> = {
+const ALLOWED_HOST_MOUNT_SOURCES: Readonly<Record<string, string>> = {
   "/var/run/docker.sock": "/var/run/docker.sock",
   "/var/log/journal": "/var/log/journal",
   "/run/log/journal": "/run/log/journal",

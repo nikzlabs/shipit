@@ -18,8 +18,8 @@ const inputSchema = {
 };
 
 // Bound each hold to avoid client timeouts while the user decides.
-export const POLL_TIMEOUT_MS = 25_000;
-export const MAX_CONSECUTIVE_FAILURES = 6;
+const POLL_TIMEOUT_MS = 25_000;
+const MAX_CONSECUTIVE_FAILURES = 6;
 const BACKOFF_BASE_MS = 500;
 const BACKOFF_CAP_MS = 8_000;
 const backoffDelay = (attempt: number) => Math.min(BACKOFF_CAP_MS, BACKOFF_BASE_MS * 2 ** attempt);

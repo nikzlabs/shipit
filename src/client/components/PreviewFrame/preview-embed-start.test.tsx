@@ -37,7 +37,7 @@ const defaultProps = {
  * and cannot send a WebSocket message, so every check lives on this side.
  */
 describe("embed start requests", () => {
-  const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+  const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
   const ORIGIN = "http://localhost:5173";
 
   async function renderWithFrame(onEmbedStartService: (name: string) => void, paneVisible = true) {

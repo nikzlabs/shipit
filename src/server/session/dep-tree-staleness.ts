@@ -94,8 +94,8 @@ export function npmLockfileMismatches(
 }
 
 /** pnpm's virtual store, and its own record that it reconciled the tree beside it. */
-export const PNPM_VIRTUAL_STORE = ".pnpm";
-export const PNPM_INSTALL_STATE_PREFIX = ".pnpm-workspace-state";
+const PNPM_VIRTUAL_STORE = ".pnpm";
+const PNPM_INSTALL_STATE_PREFIX = ".pnpm-workspace-state";
 
 /**
  * Declared dep dirs that hold a pnpm tree pnpm never reconciled — `agent.install` exited 0 without

@@ -15,8 +15,3 @@ docs/
 .dockerignore
 
 eslint.config.js
-
-Dockerfile.session-worker
-Dockerfile.session-worker.dev
-Dockerfile.session-worker.prod
-Dockerfile.session-worker.dogfood

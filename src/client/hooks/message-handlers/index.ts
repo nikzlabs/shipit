@@ -43,17 +43,13 @@ import { handleComposeError } from "./compose-error.js";
 import { handleComposeNotConfigured } from "./compose-not-configured.js";
 import { handleContainerRestarting } from "./container-restarting.js";
 import { handleError } from "./error.js";
-import { handleFileTree } from "./file-tree.js";
 import { handleFilesChanged } from "./files-changed.js";
 import { handlePluginReposUpdated } from "./plugin-repos-updated.js";
 import { handleFullResetComplete } from "./full-reset-complete.js";
 import { handleForkBreadcrumb } from "./fork-breadcrumb.js";
-import { handleGithubStatus } from "./github-status.js";
 import { handleGitCommitted } from "./git-committed.js";
 import { handleGitIdentityRequired } from "./git-identity-required.js";
-import { handleGitLog } from "./git-log.js";
 import { handleGitPushRejected } from "./git-push-rejected.js";
-import { handleGlobalSettings } from "./global-settings.js";
 import { handleInstallLog } from "./install-log.js";
 import { handleIssueWriteCard } from "./issue-write-card.js";
 import { handleIssueWriteUpdate } from "./issue-write-update.js";
@@ -174,17 +170,13 @@ const messageHandlers: MessageHandlerMap = {
   compose_not_configured: handleComposeNotConfigured,
   container_restarting: handleContainerRestarting,
   error: handleError,
-  file_tree: handleFileTree,
   files_changed: handleFilesChanged,
   plugin_repos_updated: handlePluginReposUpdated,
   full_reset_complete: handleFullResetComplete,
   fork_breadcrumb: handleForkBreadcrumb,
   git_committed: handleGitCommitted,
   git_identity_required: handleGitIdentityRequired,
-  git_log: handleGitLog,
   git_push_rejected: handleGitPushRejected,
-  github_status: handleGithubStatus,
-  global_settings: handleGlobalSettings,
   install_log: handleInstallLog,
   install_status: handleInstallStatus,
   issue_write_card: handleIssueWriteCard,

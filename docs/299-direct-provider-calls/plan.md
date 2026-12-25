@@ -29,8 +29,8 @@ absent means no. As built, `via: "string"` is a **necessary** condition on top o
 rather than a substitute for it: every login integration is a credential the vendor issued for its
 own client application, so an `account` credential may never declare the capability, while a
 pasted one still declares it explicitly or does without. `resolveDirectCall`
-(`shared/catalogue/index.ts`) is the single answer; `credentialPermitsDirectCall` says only what
-the terms allow, which is not the same question as what a shipped client can send. Authoring it is per-service research into that vendor's terms — the same kind of
+(`shared/catalogue/index.ts`) is the single answer; the credential's `directCall` declaration
+says only what the terms allow, which is not the same question as what a shipped client can send. Authoring it is per-service research into that vendor's terms — the same kind of
 work as authoring a price. Two are already settled: Anthropic's API key may, and Z.AI's coding
 plan may not, because Z.AI's own documentation restricts it to supported tools.
 

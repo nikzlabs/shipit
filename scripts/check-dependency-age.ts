@@ -8,7 +8,7 @@ export const MIN_AGE_DAYS = 7;
 const MIN_AGE_MS = MIN_AGE_DAYS * 24 * 60 * 60 * 1000;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
-export const MAX_WAIVER_DAYS = 90;
+const MAX_WAIVER_DAYS = 90;
 
 export const POLICY_MANIFESTS = ["package.json", "docker/agent-cli/package.json"] as const;
 
@@ -20,7 +20,7 @@ const EXACT_SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 const NPM_ALIAS = /^npm:((?:@[^/@]+\/)?[^@]+)@(.*)$/;
 
 /** The registry package and version a manifest entry installs. */
-export function pinnedPackage(name: string, spec: string): { pkg: string; version: string } {
+function pinnedPackage(name: string, spec: string): { pkg: string; version: string } {
   const alias = NPM_ALIAS.exec(spec);
   return alias ? { pkg: alias[1], version: alias[2] } : { pkg: name, version: spec };
 }
@@ -181,7 +181,7 @@ function npmViewTime(spec: string): string {
   throw lastErr;
 }
 
-export const npmPublishLookup: PublishLookup = (name, version) => {
+const npmPublishLookup: PublishLookup = (name, version) => {
   const times = JSON.parse(npmViewTime(`${name}@${version}`)) as Record<string, string>;
   return times[version];
 };

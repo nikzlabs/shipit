@@ -240,5 +240,4 @@ export interface IssueRef {
   title: string;
   url?: string;
   description?: string;
-  providerData?: Record<string, string>;
 }

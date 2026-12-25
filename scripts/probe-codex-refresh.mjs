@@ -54,7 +54,7 @@ const markOf = (token) => {
   if (typeof token !== "string") return "none";
   if (token.startsWith("rt_probe_")) return token.slice("rt_probe_".length);
   try {
-    return JSON.parse(Buffer.from(token.replace(/^Bearer /, "").split(".")[1], "base64url").toString("utf8")).mark ?? "other";
+    return JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString("utf8")).mark ?? "other";
   } catch {
     return "other";
   }
@@ -111,7 +111,7 @@ function startRecorder() {
         : req.method === "POST" && /\/responses(\?|$)/.test(url) ? "model" : "other";
       let parsed = {};
       try { parsed = JSON.parse(body); } catch { /* not JSON */ }
-      const request = { kind, method: req.method, host: req.headers.host, url, body: parsed, bearer: markOf(req.headers.authorization) };
+      const request = { kind, method: req.method, host: req.headers.host, body: parsed };
       recorder.requests.push(request);
       if (recorder.login && kind === "revoke") {
         request.fileAtArrival = fs.existsSync(recorder.watch);
@@ -149,7 +149,7 @@ function startRecorder() {
   });
   // The model call tries a WebSocket first, and goes to HTTPS after this refusal.
   inner.on("upgrade", (req, socket) => {
-    recorder.requests.push({ kind: "websocket", host: req.headers.host, url: req.url ?? "", body: {}, bearer: markOf(req.headers.authorization) });
+    recorder.requests.push({ kind: "websocket", host: req.headers.host, body: {} });
     socket.end("HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
   });
 

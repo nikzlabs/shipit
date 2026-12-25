@@ -635,11 +635,6 @@ export class GitManager {
     return status.current ?? "main";
   }
 
-  async checkoutNewBranch(branchName: string): Promise<void> {
-    await this.git.checkoutLocalBranch(branchName);
-    console.log("[git] Created and checked out branch:", branchName);
-  }
-
   async renameBranch(oldName: string, newName: string): Promise<void> {
     await this.git.branch(["-m", oldName, newName]);
     console.log("[git] Renamed branch:", oldName, "→", newName);
@@ -1208,10 +1203,6 @@ export class GitManager {
   async forceUpdateBranchRef(branch: string, target: string): Promise<void> {
     await this.git.raw(["branch", "-f", branch, target]);
     console.log("[git] branch -f", branch, "→", target);
-  }
-
-  async resetBranchTo(branch: string, startPoint: string): Promise<void> {
-    await this.createBranchFrom(branch, startPoint);
   }
 
   async cherryPick(shas: string[]): Promise<{ success: boolean; conflictedSha?: string; conflicts?: string[] }> {

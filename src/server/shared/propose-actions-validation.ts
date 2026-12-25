@@ -1,7 +1,7 @@
 import type { ActionChecklistItem } from "./types.js";
 
 export const MAX_ACTIONS = 5;
-export const MIN_ACTIONS = 1;
+const MIN_ACTIONS = 1;
 export const MAX_ID_LEN = 64;
 export const MAX_LABEL_LEN = 120;
 /** docs/303-session-status-card req 45 — markdown, so a description has room for a long link. */

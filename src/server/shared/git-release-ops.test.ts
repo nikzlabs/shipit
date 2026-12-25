@@ -41,7 +41,7 @@ describe("GitManager: release-prepare git ops", () => {
     expect(fs.existsSync(path.join(tmpDir, "b.txt"))).toBe(false);
   });
 
-  it("resetBranchTo force-resets an existing branch to a new start point", async () => {
+  it("createBranchFrom force-resets an existing branch to a new start point", async () => {
     const git = new GitManager(tmpDir);
     await git.init();
     await commit(git, "a.txt", "1", "base commit");
@@ -52,7 +52,7 @@ describe("GitManager: release-prepare git ops", () => {
     await git.createBranchFrom("release/1.0.0", base!);
     await commit(git, "c.txt", "3", "work on release branch");
 
-    await git.resetBranchTo("release/1.0.0", advanced!);
+    await git.createBranchFrom("release/1.0.0", advanced!);
     expect(await git.getCurrentBranch()).toBe("release/1.0.0");
     expect(await git.getHeadHash()).toBe(advanced);
     expect(fs.existsSync(path.join(tmpDir, "c.txt"))).toBe(false);
@@ -109,12 +109,10 @@ describe("GitManager: release-prepare git ops", () => {
   async function setupDivergence(git: GitManager): Promise<void> {
     await git.init();
     fs.writeFileSync(path.join(tmpDir, "code.ts"), "base\n");
-    fs.writeFileSync(path.join(tmpDir, "package.json"), `${JSON.stringify({ version: "1.0.0" })}\n`);
     await git.autoCommit("base");
     const baseSha = await git.getHeadHash();
 
     fs.writeFileSync(path.join(tmpDir, "code.ts"), "main-code\n");
-    fs.writeFileSync(path.join(tmpDir, "package.json"), `${JSON.stringify({ version: "1.0.0" })}\n`);
     fs.writeFileSync(path.join(tmpDir, "main-only.ts"), "main-only\n");
     await git.autoCommit("main change");
     await tagLocal(tmpDir, "mainref");

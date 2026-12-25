@@ -30,23 +30,14 @@ import type {
  * than sent as null, so in a WHOLE payload an absent field means null and
  * nothing else — leaving the record alone would keep showing a background-work
  * pin the server has stopped holding.
- *
- * Which is why {@link partial} exists, for the one caller that is not a whole
- * payload: a message carrying some of the settings cannot say a value is gone,
- * only that it does not carry it. Found in review, reproduced — the
- * `global_settings` message declares no `nonTurnModel` field at all, so reading
- * its silence as a deletion cleared a pin nobody had touched.
  */
-export function hydrateSettingValues(
-  payload: Readonly<Record<string, unknown>>,
-  { partial = false } = {},
-): void {
+export function hydrateSettingValues(payload: Readonly<Record<string, unknown>>): void {
   const { setSettingValue } = useSettingsStore.getState();
   for (const declaration of GENERATED_SETTINGS) {
     const wire = declaration.wire;
     if (!wire) continue;
     const value = payload[wire];
-    if (value === undefined && (partial || !declaration.omitWhenNull)) continue;
+    if (value === undefined && !declaration.omitWhenNull) continue;
     setSettingValue(declaration.key as SettingKey, value ?? null);
   }
 }

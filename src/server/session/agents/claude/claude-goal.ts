@@ -22,7 +22,7 @@ const NO_GOAL_PREFIX = "No goal set";
 const ACTIVE_SUFFIX = /\s*\((?:not yet evaluated|\d+ turns?)\)$/;
 const LAST_CHECK = "\nLast check: ";
 
-export type ClaudeGoalAnswer =
+type ClaudeGoalAnswer =
   | { kind: "goal"; objective: string }
   | { kind: "none" }
   | { kind: "unrecognized"; message: string };
@@ -106,7 +106,7 @@ export function goalCommandText(command: AgentGoalCommand): string {
 
 export const GOAL_CONTROL_TIMEOUT_MS = 15_000;
 
-export interface ClaudeGoalControlOptions {
+interface ClaudeGoalControlOptions {
   threadId: string;
   command: AgentGoalCommand;
   cwd: string;

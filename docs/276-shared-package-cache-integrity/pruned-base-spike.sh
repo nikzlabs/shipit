@@ -91,7 +91,7 @@ keys(){ local f out; f=$(readlink -f "$1")
   [ -n "$out" ] && echo "$out" || echo "KEYS_HELPER_EMPTY"; }
 # A negative assertion over that output, refusing to conclude anything from a failed helper.
 no_key(){ local out; out=$(keys "$1")
-  case "$out" in KEYS_HELPER_*) bad "$3: the lockfile helper produced nothing ($out)"; FAIL=$FAIL; return;; esac
+  case "$out" in KEYS_HELPER_*) bad "$3: the lockfile helper produced nothing ($out)"; return;; esac
   echo "$out" | grep -q "$2" && bad "$3" || ok "$3 — none of $(echo "$out" | grep -c .) entries names it"; }
 
 # `copy` is what a session container sets, so the trees here import the way a real one does.
@@ -123,7 +123,7 @@ if [ "$INSTANCES" -ge 2 ]; then ok "pnpm produced $INSTANCES peer-qualified inst
 else bad "only $INSTANCES instance(s); this cell measures nothing"; fi
 echo "        $(ls node_modules/.pnpm | grep '^use-sync-external-store@1.2.2' | tr '\n' ' ')"
 OUT=$(prune "$ROOT/b/node_modules" "use-sync-external-store@1.2.2" 2>&1); RC=$?
-check "$RC" "0" "the prune verifies${RC:+ ($OUT)}"
+check "$RC" "0" "the prune verifies ($OUT)"
 LEFT=$(ls node_modules/.pnpm | grep -c '^use-sync-external-store@1.2.2' || true)
 check "$LEFT" "0" "every peer-qualified instance is removed"
 no_key node_modules/.pnpm/lock.yaml 'use-sync-external-store' \

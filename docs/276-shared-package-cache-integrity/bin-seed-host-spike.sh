@@ -35,7 +35,7 @@ EDIT_PKG="lodash"         # bin-less, so the in-package edit is not also a seede
 GID=2000; UID1=2001; UID2=2002
 
 ok(){ echo -e "    \033[32m$1\033[0m"; }; bad(){ echo -e "    \033[31m$1\033[0m"; }
-warn(){ echo -e "    \033[33m$1\033[0m"; }; hdr(){ echo -e "\n\033[1m$1\033[0m"; }
+hdr(){ echo -e "\n\033[1m$1\033[0m"; }
 PASS=0; FAIL=0; pass(){ ok "$1"; PASS=$((PASS+1)); }; fail(){ bad "FAIL: $1"; FAIL=$((FAIL+1)); }
 field(){ echo "$1" | tr ' ' '\n' | sed -n "s/^$2=//p"; }
 
@@ -229,7 +229,6 @@ echo "    $r"
 r=$(in_session live "$UID1" "
   echo '// the agent edits its dependency' >> node_modules/$EDIT_PKG/index.js 2>/dev/null
   EDIT=\$?
-  SEEDED=\$(head -1 /mp/binlist.txt 2>/dev/null)
   pnpm --store-dir /workspace/.pnpm-store add $ADD_PKG >/tmp/a.log 2>&1; ADD=\$?
   pnpm --store-dir /workspace/.pnpm-store rebuild >/tmp/r.log 2>&1; REB=\$?
   echo EDIT=\$EDIT ADD=\$ADD REB=\$REB ADDED=\$([ -d node_modules/$ADD_PKG ] && echo yes || echo no) \

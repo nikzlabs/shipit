@@ -93,14 +93,12 @@ SIGINT-first paths (`ClaudeProcess.interrupt`, the OpenCode and Grok interrupts)
 `src/server/session/agents/claude/adapter.ts` wraps `ClaudeProcess` as an `AgentProcess` (defined in `src/server/shared/types/agent-types.ts`). The adapter:
 
 - Translates `ClaudeEvent` -> `AgentEvent` (unified event format)
-- Reports capabilities (supported tools, models, permission modes)
 - Forwards all events from the inner process
 
 The `AgentProcess` interface is transport-agnostic:
 ```typescript
 interface AgentProcess extends EventEmitter {
   agentId: AgentId;
-  capabilities: AgentCapabilities;
   run(params: AgentRunParams): void;
   writeStdin(data: string): void;
   interrupt(): void;

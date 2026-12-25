@@ -25,10 +25,7 @@ describe("ClaudeAdapter.writeMcpConfig (docs/155 hair 10, planning#130)", () => 
     writtenPaths.length = 0;
   });
 
-  function write(servers: McpServerConfig[] = [], bridge: AgentMcpBridge | null = shipitBridge): {
-    config: Record<string, unknown>;
-    cleanup?: () => void;
-  } {
+  function write(servers: McpServerConfig[] = [], bridge: AgentMcpBridge | null = shipitBridge): { config: Record<string, unknown> } {
     const result = adapter.writeMcpConfig({
       servers,
       shipitBridge: bridge,
@@ -37,7 +34,7 @@ describe("ClaudeAdapter.writeMcpConfig (docs/155 hair 10, planning#130)", () => 
     if (!result.mcpConfigPath) throw new Error("expected mcpConfigPath");
     writtenPaths.push(result.mcpConfigPath);
     const raw = fs.readFileSync(result.mcpConfigPath, "utf-8");
-    return { config: JSON.parse(raw) as Record<string, unknown>, cleanup: result.cleanup };
+    return { config: JSON.parse(raw) as Record<string, unknown> };
   }
 
   it("always emits the built-in playwright server", () => {
@@ -49,9 +46,7 @@ describe("ClaudeAdapter.writeMcpConfig (docs/155 hair 10, planning#130)", () => 
   it("registers ONE consolidated shipit server selecting Claude's tool subset", () => {
     const { config } = write();
     const servers = config.mcpServers as Record<string, { command: string; args: string[]; env: Record<string, string> }>;
-    expect(servers["shipit-review"]).toBeUndefined();
-    expect(servers["shipit-present"]).toBeUndefined();
-    expect(servers["shipit-permission"]).toBeUndefined();
+    expect(Object.keys(servers).sort()).toEqual(["playwright", "shipit"]);
     expect(servers.shipit).toEqual({
       command: shipitBridge.tsxBin,
       args: [shipitBridge.bridgePath],

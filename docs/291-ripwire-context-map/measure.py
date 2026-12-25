@@ -10,7 +10,7 @@ The baseline is deliberately generous: ONE grep with a well-chosen keyword, then
 reading only the gold files. A real agent greps several times and reads files that
 turn out to be irrelevant, so the baseline here is a FLOOR, not an average.
 """
-import subprocess, sys, json, os
+import subprocess, json, os
 import tiktoken
 
 ENC = tiktoken.get_encoding("o200k_base")

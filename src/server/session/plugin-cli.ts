@@ -8,7 +8,7 @@ import type { DeclaredPluginRepo, PluginExport, PluginReposConfig } from "../sha
 import { getErrorMessage } from "../shared/utils.js";
 import { readCheckoutExports } from "./plugin-skills.js";
 
-export const DEFAULT_SHIM_PATH = "/usr/local/bin/shipit";
+const DEFAULT_SHIM_PATH = "/usr/local/bin/shipit";
 
 // Only marked files may be overwritten or removed, regardless of their directory.
 export const WRAPPER_MARKER = "# shipit-plugin-command v1";
@@ -139,7 +139,7 @@ function isExecutable(candidate: string): boolean {
   }
 }
 
-export function wrapperScript(shimPath: string, command: SurfacedPluginCommand): string {
+function wrapperScript(shimPath: string, command: SurfacedPluginCommand): string {
   return [
     "#!/bin/sh",
     WRAPPER_MARKER,

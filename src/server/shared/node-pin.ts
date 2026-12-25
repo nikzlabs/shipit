@@ -9,8 +9,6 @@ export interface NodeVersion {
   patch: number;
 }
 
-export type { NodePinSource };
-
 export interface NodePin {
   source: NodePinSource;
   raw: string;

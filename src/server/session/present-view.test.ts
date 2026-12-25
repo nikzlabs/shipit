@@ -89,12 +89,6 @@ describe("renderPresentDocument", () => {
     expect((out.body as Buffer).equals(Buffer.from(b64, "base64"))).toBe(true);
   });
 
-  it("embeds a non-data-URI image string in an <img> wrapper", async () => {
-    const out = await renderPresentDocument({ content: "https://example.com/x.png", mimeType: "image/png" });
-    expect(out.contentType).toBe("text/html; charset=utf-8");
-    expect(out.body).toContain("<img src=\"https://example.com/x.png\"");
-  });
-
   it("falls back to escaped preformatted text for unknown mimes", async () => {
     const out = await renderPresentDocument({ content: "<not> & html", mimeType: "text/plain" });
     expect(out.contentType).toBe("text/html; charset=utf-8");

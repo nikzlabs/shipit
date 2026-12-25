@@ -118,7 +118,6 @@ export interface AntigravityTurnTokens {
   input: number;
   output: number;
   cacheRead: number;
-  thinking: number;
 }
 
 /**
@@ -128,7 +127,7 @@ export interface AntigravityTurnTokens {
  * (docs/301 plan.md, "Token accounting").
  */
 export class AntigravityUsageAccumulator {
-  private readonly totals: AntigravityTurnTokens = { input: 0, output: 0, cacheRead: 0, thinking: 0 };
+  private readonly totals: AntigravityTurnTokens = { input: 0, output: 0, cacheRead: 0 };
   private lastContext: number | undefined;
   private seen = false;
   /** A step is reported on both ACTIVE and DONE; count each index once. */
@@ -146,7 +145,6 @@ export class AntigravityUsageAccumulator {
     this.totals.input += usage.input_tokens ?? 0;
     this.totals.output += usage.output_tokens ?? 0;
     this.totals.cacheRead += usage.cache_read_tokens ?? 0;
-    this.totals.thinking += usage.thinking_tokens ?? 0;
     // Output already includes thinking; Antigravity reports no cache writes.
     this.steps.push({
       input: usage.input_tokens ?? 0,

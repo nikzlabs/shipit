@@ -5,7 +5,7 @@ import { formatError, REJECTED_HELP, type RunDeps } from "./shipit.js";
 
 const DEFAULT_MINIMUM = DEFAULT_COMPACTION_MIN_CONTEXT_TOKENS.toLocaleString("en-US");
 
-export const COMPACT_USAGE = `shipit compact [INSTRUCTIONS] [--note "TEXT"] [--user-asked] [--json]
+const COMPACT_USAGE = `shipit compact [INSTRUCTIONS] [--note "TEXT"] [--user-asked] [--json]
 
 Compacts YOUR context after this turn ends — for example when you finish one
 feature and start the next. INSTRUCTIONS say what the compaction must keep from

@@ -88,13 +88,6 @@ describe("OpencodeAdapter", () => {
     vi.useRealTimers();
   });
 
-  it("declares supportsReview, and names the two tools that earn it", () => {
-    const { adapter } = makeAdapter();
-    expect(adapter.capabilities.supportsReview).toBe(true);
-    expect(adapter.capabilities.toolNames).toContain("bash");
-    expect(adapter.capabilities.toolNames).toContain("task");
-  });
-
   it("names the turn's model at init, so the context dial is set when the turn starts", () => {
     const { adapter, child, events } = makeAdapter();
     adapter.run({ ...RUN_PARAMS, model: "gpt-6.3-astra" });

@@ -31,10 +31,6 @@ export interface SshHostPublic {
   createdAt: string;
 }
 
-export interface SshHostsView {
-  hosts: SshHostPublic[];
-}
-
 export interface SessionSshHostsView {
   sessionId: string;
   /** Every destination in the registry, so the picker needs one request. */

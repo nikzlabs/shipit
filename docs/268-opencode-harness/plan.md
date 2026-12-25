@@ -450,7 +450,7 @@ row for 429/500/529 above is superseded by this section.
   step 2's model call by 60 s and watching step 1's events — generated at
   4.3 s by their own `timestamp` fields — arrive at 64.4 s with everything
   else, then re-verified under a PTY to rule out stdio buffering. This is why
-  `_isStreaming` is false, and it is what made the old 60 s "no output"
+  `isStreaming` is false, and it is what made the old 60 s "no output"
   watchdog meaningless: silence is the normal state of every turn, so that
   warning fired on every turn longer than a minute.
 

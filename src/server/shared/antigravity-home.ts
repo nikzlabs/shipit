@@ -38,7 +38,7 @@ export const ANTIGRAVITY_SPAWN_ENV: Readonly<Record<string, string>> = {
   AGY_CLI_DISABLE_AUTO_UPDATE: "true",
 };
 
-export const ANTIGRAVITY_CREDENTIAL_DIR = ".gemini";
+const ANTIGRAVITY_CREDENTIAL_DIR = ".gemini";
 const CLI_SUBDIR = "antigravity-cli";
 const TOKEN_FILENAME = "antigravity-oauth-token";
 
@@ -137,12 +137,10 @@ export interface AntigravityPluginContent {
 
 export interface AntigravitySpawnHome {
   home: string;
-  /** False when the durable directory could not be linked; resume is then lost. */
-  durableLinked: boolean;
   cleanup: () => void;
 }
 
-export const ANTIGRAVITY_PLUGIN_NAME = "shipit";
+const ANTIGRAVITY_PLUGIN_NAME = "shipit";
 
 const INSTRUCTIONS_DIR = "shipit-instructions";
 
@@ -219,14 +217,12 @@ export function makeAntigravitySpawnHome(opts: {
   }
   const geminiDir = path.join(home, ANTIGRAVITY_CREDENTIAL_DIR);
   const configDir = path.join(geminiDir, "config");
-  let durableLinked = false;
   try {
     fs.mkdirSync(configDir, { recursive: true });
     const durable = antigravityCliDir(opts.credentialHome);
     fs.mkdirSync(durable, { recursive: true });
     // A directory link: a token refresh renames INSIDE it, so the link survives.
     fs.symlinkSync(durable, path.join(geminiDir, CLI_SUBDIR));
-    durableLinked = true;
   } catch (err) {
     console.warn(
       `[antigravity] the durable config root under ${opts.credentialHome} is unusable (${String(err)})`
@@ -247,7 +243,6 @@ export function makeAntigravitySpawnHome(opts: {
   }
   return {
     home,
-    durableLinked,
     cleanup: () => {
       try {
         fs.rmSync(home, { recursive: true, force: true });

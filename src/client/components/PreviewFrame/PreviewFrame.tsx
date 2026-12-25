@@ -35,13 +35,9 @@ export interface PreviewStatus {
   port: number;
   url: string;
 
-  source?: "vite" | "managed" | "detected";
+  source?: "detected";
 
   detectedPorts?: number[];
-
-  exitCode?: number | null;
-
-  errorOutput?: string;
 }
 
 const READY_BUFFER_LIMIT = 8;
@@ -215,7 +211,7 @@ export function PreviewFrame({
    * Keyed on the remembered NAME, not on finding a row: during the gap before
    * `service_list` lands there is no row at all, and reading that as "not
    * waiting" would let the poller probe a dead port and drop a slot behind the
-   * overlay. A preview no service owns (Vite) has no name and is never this.
+   * overlay. A preview no service owns has no name and is never this.
    */
   const waitingForService = !!activePort && !!targetServiceName && activeServiceState?.status !== "running";
   /**
@@ -612,27 +608,17 @@ export function PreviewFrame({
   const portLabel = currentPortLabel ?? (showIframe ? lastPortLabel.current : null);
 
   const allPorts: PortInfo[] = [];
-  if (isRunning && (preview.source === "vite" || preview.source === "managed")) {
-    const label = preview.source === "vite" ? "Vite" : "Preview";
-    allPorts.push({ port: preview.port, label, status: "running" });
-  }
   if (isRunning) {
     for (const p of detectedPorts) {
-      if (p !== preview.port || (preview.source !== "vite" && preview.source !== "managed")) {
-        const svc = serviceForPort(p);
-        allPorts.push({ port: p, label: svc?.name ?? `port ${p}`, status: svc?.status ?? "running" });
-      }
+      const svc = serviceForPort(p);
+      allPorts.push({ port: p, label: svc?.name ?? `port ${p}`, status: svc?.status ?? "running" });
     }
   }
 
   if (isRunning && activeServiceState && !allPorts.some(p => p.port === activePort)) {
     allPorts.push({ port: activePort, label: activeServiceState.name, status: activeServiceState.status });
   }
-  const showSelector = isRunning && (
-    allPorts.length > 1
-    || detectedPorts.length > 1
-    || ((preview.source === "vite" || preview.source === "managed") && detectedPorts.length > 0)
-  );
+  const showSelector = isRunning && allPorts.length > 1;
 
   // must show its service stopped/starting rather than a green dot.
   const activeStatus = activeServiceState?.status

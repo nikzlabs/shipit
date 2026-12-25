@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import { ClaudeAdapter, indicatesTurnActivity, mapCliMcpStatus } from "./adapter.js";
 import { StreamingClaudeProcess, type ClaudeProcess } from "./process.js";
+import { getHarness } from "../../../shared/catalogue/index.js";
 import type { ClaudeEvent } from "../../../shared/types.js";
 import type { McpServerStatus } from "../../../shared/types/mcp-types.js";
 import type { AgentRunParams } from "../agent-process.js";
@@ -31,22 +32,6 @@ describe("ClaudeAdapter", () => {
     const inner = new FakeInnerProcess();
     const adapter = new ClaudeAdapter(inner as any);
     expect(adapter.agentId).toBe("claude");
-  });
-
-  it("reports Claude capabilities", () => {
-    const inner = new FakeInnerProcess();
-    const adapter = new ClaudeAdapter(inner as any);
-    expect(adapter.capabilities.supportsResume).toBe(true);
-    expect(adapter.capabilities.supportsImages).toBe(true);
-    expect(adapter.capabilities.supportsSystemPrompt).toBe(true);
-    expect(adapter.capabilities.supportsPermissionModes).toBe(true);
-    expect(adapter.capabilities.supportedPermissionModes).toContain("auto");
-    expect(adapter.capabilities.supportedPermissionModes).toContain("plan");
-    expect(adapter.capabilities.supportedPermissionModes).toContain("guarded");
-    expect(adapter.capabilities.toolNames).toContain("Write");
-    expect(adapter.capabilities.toolNames).toContain("Bash");
-    expect(adapter.capabilities.supportsReview).toBe(true);
-    expect(adapter.capabilities.toolNames).toContain("Agent");
   });
 
   it("starts Code Mode through the settings file, and never for tools-off work (docs/341-code-mode-setting)", () => {
@@ -542,12 +527,6 @@ describe("ClaudeAdapter", () => {
       const adapter = new ClaudeAdapter(inner as any);
       adapter.compact();
       expect(inner.stdinData).toEqual([]);
-    });
-
-    it("advertises supportsCompaction", () => {
-      const inner = new FakeInnerProcess();
-      const adapter = new ClaudeAdapter(inner as any);
-      expect(adapter.capabilities.supportsCompaction).toBe(true);
     });
   });
 
@@ -1471,7 +1450,6 @@ describe("ClaudeAdapter", () => {
       prompt: "Hello",
       sessionId: "sess-1",
       systemPrompt: "Be helpful",
-      images: [{ data: "abc", mediaType: "image/png" }],
       cwd: "/workspace",
       permissionMode: "auto",
     });
@@ -1480,7 +1458,6 @@ describe("ClaudeAdapter", () => {
     expect(inner.lastRunOpts.prompt).toBe("Hello");
     expect(inner.lastRunOpts.sessionId).toBe("sess-1");
     expect(inner.lastRunOpts.systemPrompt).toBe("Be helpful");
-    expect(inner.lastRunOpts.images).toEqual([{ data: "abc", mediaType: "image/png" }]);
     expect(inner.lastRunOpts.cwd).toBe("/workspace");
     expect(inner.lastRunOpts.permissionMode).toBe("auto");
   });
@@ -1684,9 +1661,9 @@ describe("ClaudeAdapter", () => {
     });
 
     it("declares the CLI's own goal vocabulary: no pause, no resume, and a set that rides the turn", () => {
-      const adapter = new ClaudeAdapter(new FakeInnerProcess() as any);
-      expect(adapter.capabilities.supportsGoals).toBe(true);
-      expect(adapter.capabilities.goalActions).toEqual({ get: "control", clear: "control", set: "turn" });
+      const { capabilities } = getHarness("claude")!;
+      expect(capabilities.supportsGoals).toBe(true);
+      expect(capabilities.goalActions).toEqual({ get: "control", clear: "control", set: "turn" });
     });
 
     it("reports the goal the CLI acknowledges setting, and still renders the message", () => {

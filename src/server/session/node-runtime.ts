@@ -17,7 +17,6 @@ import {
 } from "../shared/node-pin.js";
 import type {
   ComposeNodeConflict,
-  NodeRuntimeState,
   NodeRuntimeStatus,
 } from "../shared/types/node-runtime-types.js";
 import { parse as parseYaml } from "yaml";
@@ -53,8 +52,6 @@ const NETWORK_NOT_READY_CODES = new Set([
   "UND_ERR_CONNECT_TIMEOUT",
   "UND_ERR_SOCKET",
 ]);
-
-export type { ComposeNodeConflict, NodeRuntimeState, NodeRuntimeStatus };
 
 export interface ProvisionOptions {
   workspaceDir: string;

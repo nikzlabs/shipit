@@ -41,7 +41,7 @@ const defaultProps = {
  * click, so the checks live on this side.
  */
 describe("preview link clicks", () => {
-  const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+  const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
   const ORIGIN = "http://localhost:5173";
   const HREF = "shipit-preview://game/dev/gallery.html?show=models";
 

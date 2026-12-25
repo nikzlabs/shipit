@@ -5,14 +5,14 @@ import { appendFileSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const FAIL_SEVERITIES: ReadonlySet<string> = new Set(["Critical", "High"]);
+const FAIL_SEVERITIES: ReadonlySet<string> = new Set(["Critical", "High"]);
 
 // Longer than the 7-day pin cooldown plus a base image's ~2-week rebuild cycle, so a failure
 // always names a fix that a compliant digest bump can already take.
 export const STALE_FIX_DAYS = 30;
 
 // npm's own bundled dependencies: no Dockerfile here can move them, only a newer Node image.
-export const IGNORED_LOCATION_PREFIXES = ["/usr/local/lib/node_modules/npm/"];
+const IGNORED_LOCATION_PREFIXES = ["/usr/local/lib/node_modules/npm/"];
 
 // Grype's severity vocabulary; any other value means its report format changed under us.
 const KNOWN_SEVERITIES = new Set(["Critical", "High", "Medium", "Low", "Negligible", "Unknown"]);

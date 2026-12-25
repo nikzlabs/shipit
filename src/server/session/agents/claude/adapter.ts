@@ -14,9 +14,6 @@ import type {
   ClaudeUsageIteration,
   PermissionMode,
 } from "../../../shared/types.js";
-import { CLAUDE_PERMISSION_MODES } from "../../../shared/types.js";
-import { CLAUDE_TOOL_NAMES } from "../../../shared/agent-registry.js";
-import { catalogueModelIdsForHarness } from "../../../shared/catalogue/index.js";
 import {
   harnessSpawnEnv,
   hideHarnessCredentialsFromShell,
@@ -24,7 +21,6 @@ import {
 } from "../../../shared/spawn-routing.js";
 import type {
   AgentId,
-  AgentCapabilities,
   AgentEvent,
   AgentGoalCommand,
   AgentGoalCommandResult,
@@ -119,29 +115,6 @@ export class ClaudeAdapter
   private turnCacheWrites = { fiveMinute: false, oneHour: false };
 
   private selectedModel: string | undefined;
-
-  readonly capabilities: AgentCapabilities = {
-    supportsResume: true,
-    supportsImages: true,
-    supportsSystemPrompt: true,
-    supportsPermissionModes: true,
-    supportedPermissionModes: CLAUDE_PERMISSION_MODES,
-    toolNames: [...CLAUDE_TOOL_NAMES],
-    // Read per access: the worker adopts the orchestrator's model list (docs/318).
-    get models() {
-      return catalogueModelIdsForHarness("claude");
-    },
-    supportsReview: true,
-    supportsSteering: true,
-    supportsCompaction: true,
-    // docs/297 — the CLI's own `/goal`: no pause, no resume, and a set that
-    // starts work at once, so it has to ride the turn.
-    supportsGoals: true,
-    goalActions: { get: "control", clear: "control", set: "turn" },
-    goalReadEntersContext: true,
-    skillsDirName: ".claude",
-    skillInvocationPrefix: "/",
-  };
 
   private inner: ClaudeProcess | StreamingClaudeProcess;
   private _isStreaming = false;
@@ -505,7 +478,6 @@ export class ClaudeAdapter
       sessionId: params.sessionId,
       resumeAt: params.resumeAt,
       systemPrompt: params.systemPrompt,
-      images: params.images,
       cwd: params.cwd,
       permissionMode: params.permissionMode,
       mcpConfigPath: params.mcpConfigPath,

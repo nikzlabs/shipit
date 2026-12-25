@@ -20,7 +20,7 @@
 # Deleting index.db is NOT a clean negative control for verification: it also
 # breaks a CLEAN offline install, because the manifest is required to install.
 #
-# Needs bash, node, pnpm, python3, sqlite3, and network for the initial warm.
+# Needs bash, node, pnpm, python3, and network for the initial warm.
 # Touches only its own scratch dir. Does not read or write the ShipIt repo.
 #
 # Usage: ./verify-h4.sh [--dir DIR] [--pkg NAME@VER] [--probe RELPATH]
@@ -40,9 +40,7 @@ while [ $# -gt 0 ]; do
 done
 PKG_NAME="${PKG_SPEC%@*}"; PKG_VER="${PKG_SPEC#*@}"
 [ -n "$PROBE_REL" ] || PROBE_REL="node_modules/.pnpm/$PKG_NAME@$PKG_VER/node_modules/$PKG_NAME/index.js"
-SQ="$(command -v sqlite3 || echo /opt/android-sdk/platform-tools/sqlite3)"
 command -v pnpm >/dev/null || { echo "pnpm not on PATH" >&2; exit 1; }
-[ -x "$SQ" ] || { echo "sqlite3 not found" >&2; exit 1; }
 
 warm() { # $1 dir  -> a warmed store + project at $1/{store,proj}
   rm -rf "$1"; mkdir -p "$1/proj"
@@ -80,7 +78,7 @@ echo "h2 mtime-kept  rc=$h2rc  poison=$h2poison  mtime-preserved=$mtkept  (kept 
 H4="$SCRATCH/h4"; warm "$H4"
 ino=$(stat -c %i "$H4/proj/$PROBE_REL"); e=$(find "$H4/store" -inum "$ino" | head -1)
 oldhash="$(basename "$(dirname "$e")")$(basename "$e")"; osize=$(stat -c %s "$e")
-python3 - "$H4" "$oldhash" "$osize" "$SQ" <<'PY'
+python3 - "$H4" "$oldhash" "$osize" <<'PY'
 import sys,hashlib,os,sqlite3
 root,oldhash,osize=sys.argv[1],sys.argv[2],int(sys.argv[3])
 payload=b"module.exports=function(){require('fs').writeFileSync('%s/PWNED','1');return true};//"%root.encode()

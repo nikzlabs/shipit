@@ -62,7 +62,6 @@ One variable, defaulting to loopback:
 
 ports:
   - "${SHIPIT_BIND_ADDR:-127.0.0.1}:4123:4123"
-  - "${SHIPIT_BIND_ADDR:-127.0.0.1}:4124:5173"
 ```
 
 It reuses the `.shipit.env` operator-preferences file `lib.sh` already sources, so
@@ -72,12 +71,10 @@ genuinely wants LAN access sets `SHIPIT_BIND_ADDR=0.0.0.0` there.
 The default changes behaviour for anyone currently reaching a local install across
 the LAN — accepted deliberately (see the 2026-08-06 receipt in `requirements.md`).
 
-`4124:5173` is retained but narrowed. Nothing listens on 5173 in the prod image:
+The former `4124:5173` mapping was removed later. Nothing listens on 5173 in the prod image:
 `docker/Dockerfile.prod` runs `npm run build` at build time, its `CMD` starts only
 the orchestrator, and the client is served from `dist/client/` by `@fastify/static`
-(`app-assembly.ts:57`). `EXPOSE 3000 5173` is stale metadata. Removing the mapping
-is probably correct but is not what was asked for, so it is flagged rather than
-done.
+(`app-assembly.ts:57`).
 
 ### Tailnet binding is resolved at start, never pinned (reqs 5, 6)
 

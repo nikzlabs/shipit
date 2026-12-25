@@ -3,7 +3,6 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   ANTIGRAVITY_TRANSCRIPT_TOOL_NAMES,
-  ANTIGRAVITY_UNNORMALIZED_INTERACTIVE_TOOLS,
   antigravityMcpLabel,
   antigravitySubagentInput,
   normalizeAntigravityToolCall,
@@ -22,7 +21,9 @@ const PROBES = path.join(
  */
 const RENDERED_AS_THEMSELVES = new Set([
   "manage_task",
-  ...ANTIGRAVITY_UNNORMALIZED_INTERACTIVE_TOOLS,
+  "ask_custom_permission",
+  "ask_permission",
+  "ask_question",
 ]);
 
 function toolNamesIn(capture: string): string[] {

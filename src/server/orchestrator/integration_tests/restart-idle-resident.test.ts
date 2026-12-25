@@ -30,20 +30,6 @@ class FakeWorkerAgent extends EventEmitter<AgentProcessEvents> implements AgentP
   constructor(readonly agentId: AgentId) {
     super();
   }
-  readonly capabilities = {
-    supportsResume: true,
-    supportsImages: true,
-    supportsSystemPrompt: true,
-    supportsPermissionModes: true,
-    supportedPermissionModes: [] as PermissionMode[],
-    toolNames: [] as string[],
-    models: [] as string[],
-    supportsReview: true,
-    supportsSteering: true,
-    supportsCompaction: false,
-    skillsDirName: ".claude",
-    skillInvocationPrefix: "/",
-  };
   runCalled = false;
   killed = false;
   readonly isStreaming = true;

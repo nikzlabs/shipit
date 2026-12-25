@@ -43,7 +43,6 @@ export interface PluginInfo {
   skills: SkillRef[];
   estimatedContextBytes: number;
   pinnedSha?: string;
-  lastUpdated?: string;
 }
 
 /** .shipit-installed.json marks managed skills; unmarked directories are off-limits. */

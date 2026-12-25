@@ -9,7 +9,7 @@ describe("deriveEffectivePreviewStatus", () => {
       running: true,
       port: 5173,
       url: "http://localhost:5173",
-      source: "vite",
+      source: "detected",
     };
     const services: ManagedServiceState[] = [];
     expect(deriveEffectivePreviewStatus(preview, services, "abc")).toBe(preview);

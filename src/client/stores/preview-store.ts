@@ -311,11 +311,7 @@ function viewportMemoryUpdate(
 
 function availablePreviewPorts(status: PreviewStatus | null): number[] {
   if (!status?.running) return [];
-  const ports = [...(status.detectedPorts ?? [])];
-  if ((status.source === "vite" || status.source === "managed") && !ports.includes(status.port)) {
-    ports.push(status.port);
-  }
-  return ports;
+  return status.detectedPorts ?? [];
 }
 
 interface PreviewTargetInputs {
@@ -380,14 +376,10 @@ function resolvePreviewTarget(
     return { selectedPort: null, write: forget ? null : undefined };
   }
   const svc = state.services.find((s) => s.port === status.port);
-  if (!svc && status.source === "detected") {
-
+  if (!svc) {
     return { selectedPort: null, write: forget ? null : undefined };
   }
-  return {
-    selectedPort: status.port,
-    write: svc ? { service: svc.name, port: status.port } : { port: status.port },
-  };
+  return { selectedPort: status.port, write: { service: svc.name, port: status.port } };
 }
 
 const initialSessionState: SessionPreviewSnapshot = {

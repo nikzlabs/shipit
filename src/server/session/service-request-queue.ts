@@ -5,30 +5,18 @@ export interface PendingServiceRequest {
 }
 
 export class ServiceRequestQueue {
-  private static readonly DEFAULT_TIMEOUT_MS = 60_000;
-
   private readonly pending = new Map<string, PendingServiceRequest>();
   private counter = 0;
-  private readonly timeoutMs: number;
-
-  constructor(timeoutMs: number = ServiceRequestQueue.DEFAULT_TIMEOUT_MS) {
-    this.timeoutMs = timeoutMs;
-  }
 
   enqueue<T = unknown>(
     action: string,
-    opts: { timeoutMs?: number; timeoutMessage?: (action: string, timeoutMs: number) => string } = {},
+    { timeoutMs, timeoutMessage }: { timeoutMs: number; timeoutMessage: (action: string, timeoutMs: number) => string },
   ): { requestId: string; promise: Promise<T> } {
     const requestId = `svc-${++this.counter}-${Date.now()}`;
-    const timeoutMs = opts.timeoutMs ?? this.timeoutMs;
     const promise = new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(requestId);
-        reject(
-          new Error(
-            opts.timeoutMessage?.(action, timeoutMs) ?? `Service ${action} request timed out`,
-          ),
-        );
+        reject(new Error(timeoutMessage(action, timeoutMs)));
       }, timeoutMs);
 
       this.pending.set(requestId, {
@@ -56,10 +44,6 @@ export class ServiceRequestQueue {
     clearTimeout(entry.timer);
     entry.reject(error);
     return true;
-  }
-
-  cancel(requestId: string, reason: string): boolean {
-    return this.reject(requestId, new Error(reason));
   }
 
   cancelAll(reason: string): void {

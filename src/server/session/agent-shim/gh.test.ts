@@ -3,7 +3,8 @@ import { describe, it, expect } from "vitest";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { runShim, parseFlags, type ShimIO } from "./gh.js";
+import { runShim } from "./gh.js";
+import { parseFlags, type ShimIO } from "./shim-common.js";
 import { UNTRUSTED_OPEN_MARKER, UNTRUSTED_CLOSE_MARKER } from "../../shared/untrusted-input.js";
 
 interface RecordedCall {

@@ -5,10 +5,6 @@ export type CredentialVia = "account" | "string";
 export type CredentialStatus = "ready" | "authenticating" | "auth_failed" | "unavailable";
 
 export interface CredentialCapabilities {
-  models?: string[];
-  supportsImages?: boolean;
-  supportsReview?: boolean;
-  supportedPermissionModes?: string[];
   source: "provider_profile" | "agent_init" | "manual_default";
   refreshedAt: number;
 }

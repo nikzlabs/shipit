@@ -14,17 +14,10 @@ export interface WorkerAuthGuardDeps {
   log?: (message: string) => void;
 }
 
-export class MissingWorkerTokenError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "MissingWorkerTokenError";
-  }
-}
-
 export function requireWorkerToken(env: NodeJS.ProcessEnv): string {
   const token = env[WORKER_TOKEN_ENV];
   if (!token) {
-    throw new MissingWorkerTokenError(
+    throw new Error(
       `${WORKER_TOKEN_ENV} is not set. The orchestrator injects it at container ` +
         "creation and presents it on every call, so a worker without it cannot " +
         "distinguish its orchestrator from another session's container. Refusing " +
@@ -41,7 +34,7 @@ const DENIED_BODY = {
 export function registerWorkerAuthGuard(
   app: FastifyInstance,
   deps: WorkerAuthGuardDeps = {},
-): string | undefined {
+): void {
   const configuredToken = deps.token ? deps.token : undefined;
   const log = deps.log ?? ((message: string) => console.warn(message));
 
@@ -69,6 +62,4 @@ export function registerWorkerAuthGuard(
     );
     return reply.code(403).send(DENIED_BODY);
   });
-
-  return configuredToken;
 }

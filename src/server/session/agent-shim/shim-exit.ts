@@ -7,7 +7,7 @@ let armedExitCode: number | null = null;
 let forceTimer: ReturnType<typeof setTimeout> | undefined;
 
 // Bound the wait for a consumer that neither reads nor closes its pipe.
-export const FLUSH_TIMEOUT_MS = 30_000;
+const FLUSH_TIMEOUT_MS = 30_000;
 
 const guardedStreams = new WeakSet<NodeJS.WritableStream>();
 

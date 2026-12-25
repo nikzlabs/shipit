@@ -129,8 +129,8 @@ HTTP-layer session check would not be a boundary.
 - **`src/server/session/worker-auth-guard.ts`** (new) —
   `registerWorkerAuthGuard(app, { token, log })`: the Fastify `onRequest` wiring
   plus the "no token configured" startup warning. Registered **first** in
-  `SessionWorker.buildApp()`. Also `requireWorkerToken(env)` /
-  `MissingWorkerTokenError` (planning#421), the container's one reader of
+  `SessionWorker.buildApp()`. Also `requireWorkerToken(env)`
+  (planning#421), the container's one reader of
   `SHIPIT_WORKER_TOKEN`.
 - **`src/server/session/session-worker.ts`** — registers the guard; `workerToken`
   dep, resolved by the container entry point via `requireWorkerToken`, which

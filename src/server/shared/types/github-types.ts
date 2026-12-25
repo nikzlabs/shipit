@@ -1,64 +1,10 @@
 import type { GitHubDeploymentStatus } from "./deployment-types.js";
 
-export interface WsGitHubStatus {
-  type: "github_status";
-  authenticated: boolean;
-  username?: string;
-  avatarUrl?: string;
-  /** Invalid stored token; absent on normal logout. */
-  tokenInvalidReason?: string;
-}
-
 export interface WsGitHubPushResult {
   type: "github_push_result";
   success: boolean;
   message: string;
   branch?: string;
-}
-
-export interface WsGitHubRemotes {
-  type: "github_remotes";
-  remotes: { name: string; url: string }[];
-}
-
-export interface WsGitHubBranches {
-  type: "github_branches";
-  current: string;
-  remote: string[];
-}
-
-export interface WsGitHubSearchResults {
-  type: "github_search_results";
-  repos: {
-    fullName: string;
-    description: string | null;
-    private: boolean;
-    defaultBranch: string;
-    cloneUrl: string;
-  }[];
-}
-
-export interface WsPrStatus {
-  type: "pr_status";
-  pr: {
-    url: string;
-    number: number;
-    title: string;
-    baseBranch: string;
-    headBranch: string;
-    insertions: number;
-    deletions: number;
-    checks: {
-      state: "pending" | "success" | "failure" | "none";
-      total: number;
-      passed: number;
-      failed: number;
-      pending: number;
-    };
-    autoMergeEnabled: boolean;
-    mergeable: PrMergeableState;
-    reviewDecision: PrReviewDecision;
-  } | null;
 }
 
 /** GitHub reports unknown while recomputing mergeability; it is not a conflict. */

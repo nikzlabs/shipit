@@ -88,7 +88,7 @@ describe("RepoGit: clone-based operations", () => {
     await cacheGit.cloneFromCache(cloneDir);
 
     const cloneGit = new GitManager(cloneDir);
-    await cloneGit.checkoutNewBranch("feature");
+    await cloneGit.createBranchFrom("feature", "HEAD");
     fs.writeFileSync(path.join(cloneDir, "feature.txt"), "feature work");
     await cloneGit.autoCommit("Add feature");
 
@@ -115,7 +115,7 @@ describe("RepoGit: clone-based operations", () => {
     await cacheGit.cloneFromCache(cloneDir);
 
     const cloneGit = new GitManager(cloneDir);
-    await cloneGit.checkoutNewBranch("conflict-branch");
+    await cloneGit.createBranchFrom("conflict-branch", "HEAD");
     fs.writeFileSync(path.join(cloneDir, "shared.txt"), "branch version");
     await cloneGit.autoCommit("Change in branch");
 

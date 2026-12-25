@@ -46,12 +46,6 @@ function getAffectedTests(changedFiles: string[]): string[] {
         tests.add(testFile);
       }
     }
-
-    if (file.includes("src/server/shared/") || file.includes("src/server/orchestrator/services/")) {
-      for (const smoke of SMOKE_TESTS) {
-        if (existsSync(path.resolve(ROOT, smoke))) tests.add(smoke);
-      }
-    }
   }
 
   return [...tests];
@@ -66,11 +60,7 @@ const testsToRun = new Set<string>();
 const uncoveredNewSources = smokeOnly ? [] : findUncoveredNewSources();
 
 if (!smokeOnly) {
-  const changed = listChangedFiles(ROOT);
-  if (changed.length > 0) {
-    const affected = getAffectedTests(changed);
-    for (const t of affected) testsToRun.add(t);
-  }
+  for (const t of getAffectedTests(listChangedFiles(ROOT))) testsToRun.add(t);
 }
 
 for (const smoke of SMOKE_TESTS) {

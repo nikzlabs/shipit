@@ -883,10 +883,6 @@ describe("Opencode2Adapter — live steering (planning#707)", () => {
   };
   const types = (h: Harness) => h.events.map((e) => e.type).filter((t) => t.startsWith("agent_steer") || t === "agent_user_replay" || t === "agent_result");
 
-  it("declares steering", () => {
-    expect(new Opencode2Adapter().capabilities.supportsSteering).toBe(true);
-  });
-
   it("sends a steer once the turn has its prompt, acknowledges it at a step, and counts the steps on both sides of it", async () => {
     const h = start(makeAdapter({ messages: STEERED_MESSAGES }), { ...PARAMS, sessionId: SESSION });
     await announce(h);
@@ -963,14 +959,13 @@ describe("Opencode2Adapter — ChatGPT route", () => {
     credentialTarget: { kind: "openai-chatgpt", accountId: "route-1" },
   } as ServiceRouting;
 
-  function project(): string {
+  function project(): void {
     const account = opencode2Roots(testHome).account;
     const exp = Math.floor(Date.now() / 1000) + 3600;
     const access = `e30.${Buffer.from(JSON.stringify({ exp, "https://api.openai.com/auth": { chatgpt_account_id: "acct-1" } })).toString("base64url")}.sig`;
     fs.mkdirSync(path.join(account, "opencode"), { recursive: true });
     fs.writeFileSync(path.join(account, OPENCODE_ACCOUNT_MARKER), JSON.stringify({ id: "b", accountId: "route-1", identity: "acct-1", dataHome: account }));
     fs.writeFileSync(path.join(account, "opencode", "auth.json"), JSON.stringify({ openai: { type: "oauth", access, refresh: "", expires: exp * 1000, accountId: "acct-1" } }));
-    return access;
   }
 
   it("asks for sign-in before spawning anything when no projection exists", () => {

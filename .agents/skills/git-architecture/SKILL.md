@@ -25,7 +25,7 @@ Each session gets its own `GitManager` instance via the `createGitManager(dir)` 
 - `push(remote, branch)` — push with upstream tracking
 - `pull(remote, branch)` — pull from remote
 - `addRemote(name, url)` / `getRemotes()` — remote management
-- `checkoutNewBranch(name)` / `renameBranch(old, new)` — branch operations
+- `createBranchFrom(name, startPoint)` / `renameBranch(old, new)` — branch operations
 - `diffSummary()` — per-file diff stats for the working tree
 - `diffStatVsBranch(baseBranch)` — insertions/deletions vs a base branch (for PR stats)
 - `getFileAtCommit(hash, filePath)` — file content at a specific commit
@@ -141,7 +141,7 @@ CLAUDE.md → *Post-turn flow*.
 
 1. `createSessionDir(title)` — creates the empty `{uuid}/workspace` directory
 2. `RepoGit.cloneFromCache(workspaceDir, remoteUrl)` — `git clone --local` from the bare cache (hardlinked objects), set `gc.auto=0`, reset `origin` to the real remote
-3. `GitManager.checkoutNewBranch(branchName)` — unique branch off the default branch
+3. `git checkout -b <branchName>` in the clone — unique branch off the default branch
    - Branch name: `{prefix}/{short-uuid}` (e.g., `shipit/abc123`)
 4. Git credentials are inherited from the global config (see below)
 

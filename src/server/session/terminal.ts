@@ -54,8 +54,4 @@ export class TerminalProcess extends EventEmitter {
       this.proc = null;
     }
   }
-
-  get running(): boolean {
-    return this.proc !== null;
-  }
 }

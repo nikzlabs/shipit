@@ -4,7 +4,7 @@ import type { ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import { randomUUID } from "node:crypto";
 import { killChild, killProcessTree } from "../../../shared/kill-child.js";
-import type { ClaudeEvent, ImageAttachment, PermissionMode, ServiceRouting } from "../../../shared/types.js";
+import type { ClaudeEvent, PermissionMode, ServiceRouting } from "../../../shared/types.js";
 import { stripAnsi } from "../../../shared/strip-ansi.js";
 import type { AgentHomeResolver } from "../../../shared/agent-home.js";
 import { resolveAgentHome } from "../../../shared/agent-home.js";
@@ -42,7 +42,6 @@ import {
   hideHarnessCredentialsFromShell,
 } from "../../../shared/spawn-routing.js";
 import { shipitToolSpec } from "../../mcp-tool-spec.js";
-export { applyServiceRouting };
 
 const AUTH_ERROR_PATTERNS = [
   "not authenticated",
@@ -106,7 +105,6 @@ export interface ClaudeRunOptions {
   sessionId?: string;
   resumeAt?: string;
   systemPrompt?: string;
-  images?: ImageAttachment[];
   cwd?: string;
   permissionMode?: PermissionMode;
   mcpConfigPath?: string;
@@ -637,7 +635,7 @@ export class StreamingClaudeProcess extends EventEmitter {
     this.sendUserMessage(prompt);
   }
 
-  sendUserMessage(text: string, _opts?: { images?: ImageAttachment[] }): void {
+  sendUserMessage(text: string): void {
     this.authRaisedThisTurn = false;
     const line = frameUserMessage(text);
     console.log(

@@ -242,27 +242,6 @@ describe("CodexAdapter", () => {
     });
   });
 
-  it("reports Codex capabilities", () => {
-    adapter = new CodexAdapter();
-    expect(adapter.capabilities.supportsResume).toBe(true);
-    expect(adapter.capabilities.supportsImages).toBe(true);
-    expect(adapter.capabilities.supportsSystemPrompt).toBe(true);
-    expect(adapter.capabilities.supportsPermissionModes).toBe(false);
-    expect(adapter.capabilities.toolNames).toContain("shell");
-    expect(adapter.capabilities.toolNames).toContain("commandExecution");
-    expect(adapter.capabilities.toolNames).toContain("fileChange");
-    expect(adapter.capabilities.toolNames).toContain("apply_patch");
-    expect(adapter.capabilities.toolNames).not.toContain("file_write");
-    expect(adapter.capabilities.toolNames).not.toContain("file_read");
-    expect(adapter.capabilities.toolNames).not.toContain("file_edit");
-    expect(adapter.capabilities.models[0]).toBe("gpt-6.1-sol");
-    expect(adapter.capabilities.models).not.toContain("gpt-5.6");
-    expect(adapter.capabilities.models).toContain("gpt-6-luna");
-    expect(adapter.capabilities.supportsReview).toBe(true);
-    expect(adapter.capabilities.toolNames).toContain("shell");
-    expect(adapter.capabilities.toolNames).toContain("spawn_agent");
-  });
-
   it("emits auth_required when OPENAI_API_KEY is not set", () => {
     delete process.env.OPENAI_API_KEY;
 
@@ -2196,11 +2175,6 @@ describe("CodexAdapter", () => {
   });
 
   describe("compaction (docs/178)", () => {
-    it("advertises supportsCompaction", () => {
-      adapter = new CodexAdapter();
-      expect(adapter.capabilities.supportsCompaction).toBe(true);
-    });
-
     it("maps contextCompaction items to compaction events (auto), with postTokens from tokenUsage", async () => {
       await createAndInit("Hello");
 

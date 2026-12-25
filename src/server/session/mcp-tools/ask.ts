@@ -112,9 +112,6 @@ export const askTool: ToolDescriptor = {
     }
 
     // Hold until the orchestrator stops this turn; the answer starts a new turn.
-    await new Promise<never>(() => {
-      // The orchestrator ends this process when the question appears.
-    });
-    return { content: [{ type: "text", text: "" }] };
+    return new Promise<never>(() => { /* never settles */ });
   },
 };

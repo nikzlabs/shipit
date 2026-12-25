@@ -39,7 +39,7 @@ function check(ok, label, detail = "") {
 // yet, it asks for a long shell command; after the result, it ends the turn. Any other request
 // (the session title) gets plain text.
 function startFakeModel() {
-  const seen = { turnRequests: 0, toolResult: null, finalReplies: 0 };
+  const seen = { toolResult: null, finalReplies: 0 };
   const server = http.createServer((req, res) => {
     let body = "";
     req.on("data", (chunk) => { body += chunk; });
@@ -60,11 +60,9 @@ function startFakeModel() {
       if (!request.tools?.length) {
         send({ role: "assistant", content: "probe" }, "stop");
       } else if (!toolMessage) {
-        seen.turnRequests++;
         const args = JSON.stringify({ command: "sleep 300", timeout: SHELL_TIMEOUT_MS });
         send({ role: "assistant", tool_calls: [{ index: 0, id: "call_probe", type: "function", function: { name: "shell", arguments: args } }] }, "tool_calls");
       } else {
-        seen.turnRequests++;
         seen.toolResult ??= typeof toolMessage.content === "string" ? toolMessage.content : JSON.stringify(toolMessage.content);
         seen.finalReplies++;
         send({ role: "assistant", content: "done" }, "stop");

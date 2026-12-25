@@ -1,24 +1,15 @@
 import type {
-  WsGitHubStatus,
   WsGitHubPushResult,
-  WsGitHubRemotes,
-  WsGitHubBranches,
-  WsGitHubSearchResults,
-  WsPrStatus,
   WsPrLifecycleUpdate,
   WsPrNotableFiles,
   WsSessionPrStatus,
   WsResetEligible,
 } from "../github-types.js";
 import type { WsTerminalOutput, WsTerminalExit, WsTerminalReconnecting, WsLogSnapshot, WsLogAppend } from "../terminal-types.js";
-import type { WsUsageStats, WsUsageUpdate, WsTurnUsageUpdate } from "../usage-types.js";
+import type { WsUsageUpdate, WsTurnUsageUpdate } from "../usage-types.js";
 
 import type {
   WsAuthRequired,
-  WsAgentAuthPending,
-  WsAgentAuthComplete,
-  WsAgentAuthFailed,
-  WsAgentAuthProgress,
   WsAgentAuthLog,
 } from "./auth.js";
 import type {
@@ -31,14 +22,11 @@ import type {
   WsMessageQueued,
   WsQueueUpdated,
   WsMessageSteered,
-  WsAgentListMessage,
   WsAgentInterrupted,
 } from "./agent.js";
 import type {
-  WsGitLog,
   WsGitCommitted,
   WsGitIdentityRequired,
-  WsGitIdentitySet,
   WsGitPushRejected,
   WsRebaseStarted,
   WsRebaseConflicts,
@@ -58,7 +46,7 @@ import type {
   WsComposeNotConfigured,
   WsSecretsStatus,
 } from "./service.js";
-import type { WsDocList, WsDocContent, WsFileTree, WsFileContent, WsFilesChanged } from "./files.js";
+import type { WsFilesChanged } from "./files.js";
 import type { WsPreviewStatus } from "./preview.js";
 import type {
   WsSessionList,
@@ -144,7 +132,6 @@ import type {
 import type {
   WsError,
   WsPong,
-  WsGlobalSettings,
   WsSubscriptionLimits,
 } from "./misc.js";
 
@@ -206,38 +193,21 @@ export type WsServerMessage =
   | WsError
   | WsPong
   | WsPreviewStatus
-  | WsGitLog
   | WsGitCommitted
   | WsAuthRequired
-  | WsAgentAuthPending
-  | WsAgentAuthComplete
-  | WsAgentAuthFailed
-  | WsAgentAuthProgress
   | WsAgentAuthLog
   | WsSessionList
   | WsSessionStarted
   | WsSessionRenamed
-  | WsDocList
-  | WsDocContent
-  | WsFileTree
-  | WsFileContent
   | WsLogSnapshot
   | WsLogAppend
-  | WsUsageStats
   | WsUsageUpdate
   | WsTurnUsageUpdate
-  | WsGlobalSettings
   | WsSubAgentSpawn
   | WsSubagentReportUpdate
   | WsFilesChanged
-  | WsGitHubStatus
   | WsGitHubPushResult
-  | WsGitHubRemotes
-  | WsGitHubBranches
   | WsGitIdentityRequired
-  | WsGitIdentitySet
-  | WsGitHubSearchResults
-  | WsPrStatus
   | WsModelInfo
   | WsModelSelectionChanged
   | WsTerminalOutput
@@ -246,7 +216,6 @@ export type WsServerMessage =
   | WsMessageQueued
   | WsQueueUpdated
   | WsMessageSteered
-  | WsAgentListMessage
   | WsAgentInterrupted
   | WsContainerRestarting
   | WsSessionContainerFreshness

@@ -174,9 +174,6 @@ const marks = new Map();
 for (const e of events) {
   const label = e.args?.data?.message ?? e.args?.message ?? e.name;
   if (typeof label === "string" && label.startsWith("shipit-")) marks.set(label, e.ts);
-  if (e.name === "TimeStamp" && typeof e.args?.data?.message === "string") {
-    marks.set(e.args.data.message, e.ts);
-  }
 }
 
 let navStart = Infinity;
@@ -213,8 +210,8 @@ function phase(fromTs, toTs) {
   return {
     spanMs: +((toTs - fromTs) / 1000).toFixed(1),
     mainThreadBusyMs: +(busyUs / 1000).toFixed(1),
-    layoutPlusPaintMs: +(((totals.get("Layout")?.ms ?? 0) + (totals.get("Paint")?.ms ?? 0)
-      + (totals.get("UpdateLayoutTree")?.ms ?? 0)) / 1).toFixed(1),
+    layoutPlusPaintMs: +((totals.get("Layout")?.ms ?? 0) + (totals.get("Paint")?.ms ?? 0)
+      + (totals.get("UpdateLayoutTree")?.ms ?? 0)).toFixed(1),
     events: named,
   };
 }

@@ -1431,43 +1431,6 @@ export async function registerRoutes(
           case "queue_returned_taken": { miscHandlers.handleQueueReturnedTaken(ctx, msg); return; }
           case "interrupt_agent": { miscHandlers.handleInterruptAgent(ctx); return; }
           case "pr_tab_active": { miscHandlers.handlePrTabActive(ctx, msg); return; }
-          case "init_preview_config": {
-            void sendMessageHandlers.handleSendMessage(ctx, {
-              type: "send_message",
-              text: `Analyze this project and set up live preview using Docker Compose.
-
-1. Create a \`docker-compose.yml\` at the workspace root with a service for the dev server.
-2. Create a \`shipit.yaml\` at the workspace root to configure the agent and install steps.
-
-Example docker-compose.yml for a Node.js project:
-\`\`\`yaml
-services:
-  web:
-    image: node:24-slim
-    working_dir: /app
-    volumes:
-      - .:/app
-    ports:
-      - "3000:3000"
-    command: npm run dev
-\`\`\`
-
-Example shipit.yaml:
-\`\`\`yaml
-version: 1
-agent:
-  install:
-    - npm install
-compose:
-  file: docker-compose.yml
-\`\`\`
-
-Look at package.json scripts, framework config files, and project structure
-to determine the correct dev command, ports, and install steps.
-Read /shipit-docs/compose.md for full details on the compose model.`,
-            });
-            return;
-          }
           case "start_service": return serviceHandlers.handleStartService(ctx, msg);
           case "stop_service": return serviceHandlers.handleStopService(ctx, msg);
           case "send_message": {

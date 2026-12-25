@@ -88,7 +88,7 @@ describe("computePreviewUrl", () => {
   });
 
   it("uses http://localhost:<port> for a non-container (in-process) preview", () => {
-    const local: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "vite" };
+    const local: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     expect(computePreviewUrl("session-a", 5173, local, "localhost:3001")).toEqual({
       url: "http://localhost:5173",
       containerMode: false,

@@ -86,10 +86,6 @@ export interface WsInterruptAgent {
   type: "interrupt_agent";
 }
 
-export interface WsInitPreviewConfig {
-  type: "init_preview_config";
-}
-
 export interface WsStartService {
   type: "start_service";
   name: string;
@@ -206,7 +202,6 @@ export type WsClientMessage =
   | WsCancelQueuedMessage
   | WsQueueReturnedTaken
   | WsInterruptAgent
-  | WsInitPreviewConfig
   | WsStartService
   | WsStopService
   | WsRewindAtGap

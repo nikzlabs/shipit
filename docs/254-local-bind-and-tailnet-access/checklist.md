@@ -103,10 +103,6 @@ existing `local-install-bind.test.ts` cases still pass.
 
 ## Deliberately not done
 
-- **Removing the `4124:5173` mapping.** Nothing listens on 5173 in the prod image — the client is
-  built at image-build time and served from `dist/client/` on 4123, and `EXPOSE 3000 5173` in
-  `Dockerfile.prod` is stale metadata. The mapping is narrowed to the bind variable rather than
-  deleted, because deleting it is beyond what was asked and wants its own change.
 - **A `SHIPIT_BIND_ADDR` equivalent for the VPS.** It already binds `127.0.0.1` behind Caddy plus
   Zero Trust or the tailnet forwarder, so there is no exposed port to harden.
 - **Reusing the docs/216 `.tailnet-preview-host` mechanism.** It exists to serve the app on a native

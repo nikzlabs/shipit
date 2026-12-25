@@ -1,10 +1,3 @@
-import type { GitCommitInfo } from "../domain-types.js";
-
-export interface WsGitLog {
-  type: "git_log";
-  commits: GitCommitInfo[];
-}
-
 export interface WsGitCommitted {
   type: "git_committed";
   hash: string;
@@ -13,12 +6,6 @@ export interface WsGitCommitted {
 
 export interface WsGitIdentityRequired {
   type: "git_identity_required";
-}
-
-export interface WsGitIdentitySet {
-  type: "git_identity_set";
-  name: string;
-  email: string;
 }
 
 export interface WsGitPushRejected {

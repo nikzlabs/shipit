@@ -2033,8 +2033,8 @@ instead of a repeat.
 
   A fifth was considered and deliberately left alone: **overlapping prepares are
   not ordered.** Two triggers each capture the same epoch, and whichever
-  response lands last wins. The worker serializes its own work and queues one
-  follow-up, so responses normally return in work order; an orchestrator-side
+  response lands last wins. The worker runs each prepare
+  synchronously, so responses normally return in work order; an orchestrator-side
   invocation counter would narrow the window without reflecting actual worker
   execution order, which is mechanism that reads like a guarantee and is not.
   The correct fix is a worker-issued revision, and the bug it would fix is a

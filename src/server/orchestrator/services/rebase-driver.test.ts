@@ -70,16 +70,6 @@ import type { UsageManager } from "../usage.js";
 
 class FakeRebaseAgent extends EventEmitter {
   readonly agentId = "claude" as const;
-  readonly capabilities = {
-    supportsResume: true,
-    supportsImages: false,
-    supportsSystemPrompt: true,
-    supportsPermissionModes: false,
-    supportedPermissionModes: [],
-    toolNames: [],
-    models: [],
-    supportsReview: true,
-  };
 
   constructor(private resolve: (cwd: string) => string) {
     super();
@@ -1378,8 +1368,7 @@ describe("rebase-driver: planning#369 up-to-date branch with unpushed commits", 
     const hangingAgent = () => Object.assign(new EventEmitter(), {
       agentId: "claude" as const,
       capabilities: {
-        supportsResume: true, supportsImages: false, supportsSystemPrompt: true,
-        supportsPermissionModes: false, supportedPermissionModes: [], toolNames: [],
+        supportsImages: false, supportedPermissionModes: [], toolNames: [],
         models: [], supportsReview: true,
       },
       run: runs,
@@ -2893,8 +2882,7 @@ describe("rebase-driver: docs/303 post-rebase follow-up", () => {
     const hangingAgent = () => Object.assign(new EventEmitter(), {
       agentId: "claude" as const,
       capabilities: {
-        supportsResume: true, supportsImages: false, supportsSystemPrompt: true,
-        supportsPermissionModes: false, supportedPermissionModes: [], toolNames: [],
+        supportsImages: false, supportedPermissionModes: [], toolNames: [],
         models: [], supportsReview: true,
       },
       run: () => {
@@ -2951,8 +2939,7 @@ describe("rebase-driver: docs/303 post-rebase follow-up", () => {
       agentFactory: () => Object.assign(new EventEmitter(), {
         agentId: "claude" as const,
         capabilities: {
-          supportsResume: true, supportsImages: false, supportsSystemPrompt: true,
-          supportsPermissionModes: false, supportedPermissionModes: [], toolNames: [],
+          supportsImages: false, supportedPermissionModes: [], toolNames: [],
           models: [], supportsReview: true,
         },
         run: () => { stepRan = true; },
@@ -3325,8 +3312,7 @@ describe("rebase-driver: planning#556 leases that a neighbour can invalidate", (
     const hangingAgent = () => Object.assign(new EventEmitter(), {
       agentId: "claude" as const,
       capabilities: {
-        supportsResume: true, supportsImages: false, supportsSystemPrompt: true,
-        supportsPermissionModes: false, supportedPermissionModes: [], toolNames: [],
+        supportsImages: false, supportedPermissionModes: [], toolNames: [],
         models: [], supportsReview: true,
       },
       run: runs,
@@ -4323,7 +4309,6 @@ describe("rebase-driver: the conflict-resolution turn is an ordinary turn", () =
   /** A streaming CLI: it stays up after its result, and exits only when it is stopped. */
   class StreamingRebaseAgent extends EventEmitter {
     readonly agentId = "claude" as const;
-    readonly capabilities = new FakeRebaseAgent(() => "").capabilities;
     cwd = "";
     prompt = "";
     steers: string[] = [];

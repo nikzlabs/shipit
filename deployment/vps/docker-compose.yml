@@ -25,7 +25,6 @@ services:
     cpu_shares: 4096
     ports:
       - "127.0.0.1:4123:4123"
-      - "127.0.0.1:5173:5173"
     volumes:
       - workspace:/workspace
       - credentials:/credentials

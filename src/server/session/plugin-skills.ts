@@ -17,8 +17,6 @@ import {
 } from "../shared/plugin-skill-copies.js";
 import { getErrorMessage } from "../shared/utils.js";
 
-export { PLUGIN_SKILL_MARKER, PLUGIN_SKILL_MARKER_ID, PLUGIN_SKILL_PREFIX };
-
 export const PLUGIN_SKILL_EXCLUDE_BLOCK = "shipit plugin skills";
 
 // Exact published paths avoid hiding user or marketplace skills with the same prefix.

@@ -15,9 +15,6 @@ export default defineConfig(({ command }) => ({
     outDir: path.resolve(__dirname, "dist/client"),
     emptyOutDir: true,
   },
-  optimizeDeps: {
-    exclude: ["html.worker"],
-  },
   server: {
     // Accept session-specific preview hostnames.
     allowedHosts: true,
@@ -29,9 +26,6 @@ export default defineConfig(({ command }) => ({
         ws: true,
       },
       "/api": {
-        target: `http://localhost:${process.env.API_PORT || "3000"}`,
-      },
-      "/preview": {
         target: `http://localhost:${process.env.API_PORT || "3000"}`,
       },
     },

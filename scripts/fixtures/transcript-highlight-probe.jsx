@@ -129,7 +129,6 @@ const LAYOUT_STUBS = {
   isDragging: false,
   onMouseDown: () => {},
   onTouchStart: () => {},
-  sessions: [],
   currentSessionId: "probe-session",
   activeNewSessionRepoUrl: undefined,
   sidebarCollapsed: false,

@@ -4,10 +4,8 @@ import path from "node:path";
 import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { killChild, killProcessTree } from "../../../shared/kill-child.js";
 import { OPENCODE2_TOOL_NAMES } from "../../../shared/agent-registry.js";
-import { HARNESSES } from "../../../shared/catalogue/harnesses.js";
 import type {
   AgentId,
-  AgentCapabilities,
   AgentContentBlock,
   AgentEvent,
   AgentMcpWriteContext,
@@ -73,8 +71,6 @@ import {
 import { Opencode2SubagentWork } from "./subagent-work.js";
 import { textIndicatesProviderEdgeBlock } from "../../../shared/provider-errors.js";
 
-const HARNESS = HARNESSES.find((h) => h.id === "opencode2");
-
 const ERROR_EXIT_GRACE_MS = 2_000;
 const INTERRUPT_ESCALATE_MS = 5_000;
 // One quiet operation can include a supported 30-minute review wait.
@@ -133,22 +129,6 @@ export class Opencode2Adapter
   implements AgentProcess
 {
   readonly agentId: AgentId = "opencode2";
-
-  readonly capabilities: AgentCapabilities = {
-    supportsResume: true,
-    supportsImages: true,
-    supportsSystemPrompt: true,
-    supportsPermissionModes: false,
-    supportedPermissionModes: [],
-    toolNames: [...OPENCODE2_TOOL_NAMES],
-    models: [],
-    ...(HARNESS?.capabilities.reasoning ? { reasoning: HARNESS.capabilities.reasoning } : {}),
-    supportsReview: true,
-    supportsSteering: true,
-    supportsCompaction: true,
-    skillsDirName: ".opencode",
-    skillInvocationPrefix: "/",
-  };
 
   private readonly resolveHome: AgentHomeResolver | undefined;
   private readonly spawnFn: (cmd: string, args: string[], opts: SpawnOptions) => ChildProcess;
