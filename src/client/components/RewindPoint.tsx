@@ -95,8 +95,7 @@ export function RewindPoint({
   const [sessionName, setSessionName] = useState(defaultSessionName);
   const [menuOpen, setMenuOpen] = useState(false);
 
-  // former has no past state to rewind to, the latter must not mutate the
-
+  // Current state has nothing to rewind to; a running turn owns the workspace.
   const forkOnly = currentState || turnRunning;
   const availableActions = forkOnly ? (["fork"] as RewindGapAction[]) : ACTIONS;
   const modalPreview = pendingAction ? previews?.[pendingAction] : undefined;

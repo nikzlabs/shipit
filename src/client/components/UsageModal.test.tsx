@@ -527,8 +527,6 @@ describe("UsageModal — the usage split (docs/252 req 16)", () => {
       <UsageModal currentSessionUsage={mixed} allUsage={null} onClose={() => {}} />
     );
     const headline = screen.getByTestId("usage-session-headline");
-    // "Metered spend (est.)" — est. is load-bearing: the figure comes from four
-
     expect(within(headline).getByText("Metered spend (est.)")).toBeInTheDocument();
     expect(screen.getByTestId("usage-session-headline-metered")).toHaveTextContent("$0.11");
 
@@ -580,7 +578,6 @@ describe("UsageModal — the usage split (docs/252 req 16)", () => {
     expect(within(metered).getByText("metered")).toBeInTheDocument();
   });
 
-  // label stays "earlier accounting" because those forward rows are unpriced.
   it("names the legacy group for its missing attribution, never for a mode", () => {
     render(
       <UsageModal

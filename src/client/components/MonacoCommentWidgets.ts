@@ -118,8 +118,8 @@ function createZoneNode(): HTMLDivElement {
   const node = document.createElement("div");
   node.style.cssText = `box-sizing: border-box; z-index: 10; padding: ${CARD_INSET_Y}px 12px ${CARD_INSET_Y}px ${CARD_INSET_LEFT}px;`;
 
-  // click at all. Stop the press at the panel. Never `preventDefault()`: the
-
+  // Without this Monaco takes focus and scrolls the panel away. Never `preventDefault()`: the
+  // textarea needs the press to focus.
   node.addEventListener("mousedown", (e) => { e.stopPropagation(); });
   return node;
 }
@@ -538,8 +538,7 @@ export function createCommentWidgetManager(
 
     const wrapper = document.createElement("div");
 
-    // against syntax highlighting. Slate rather than a theme token because
-
+    // Fixed slate, not a theme token: both surfaces pin Monaco to vs-dark.
     wrapper.style.cssText = `
       box-sizing: border-box;
       border: 1px solid #475569;
@@ -644,8 +643,7 @@ export function createCommentWidgetManager(
     setTimeout(() => textarea.focus(), 50);
   }
 
-  // Monaco MouseTargetType.GUTTER_GLYPH_MARGIN — literal because the monaco
-
+  // GUTTER_GLYPH_MARGIN
   // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-assignment -- the monaco import is type-only
   const GLYPH_MARGIN_TYPE = 2 as monaco.editor.MouseTargetType;
   const glyphDisposable = editor.onMouseDown((e) => {
@@ -712,8 +710,7 @@ export function createCommentWidgetManager(
             endColumn: 1,
           },
           options: {
-
-            // marker must not offer a pointer cursor it cannot honour.
+            // A read-only marker must not show a pointer cursor.
             glyphMarginClassName: options.readOnly
               ? "monaco-comment-glyph monaco-comment-glyph--static"
               : "monaco-comment-glyph",
@@ -748,7 +745,7 @@ export function createCommentWidgetManager(
       for (const disposable of hoverDisposables) disposable.dispose();
       for (const disposable of layoutDisposables) disposable.dispose();
 
-      // can never be left with Send disabled by a torn-down editor.
+      // A torn-down editor must never leave Send disabled.
       editingIds.clear();
       inputZone = null;
       syncOpenState();

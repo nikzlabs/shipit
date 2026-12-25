@@ -9,9 +9,7 @@ import { UNASSIGNED } from "./issues-filter.js";
  *
  *  - **Sorting**: a user-defined PRIMARY key, then a SECONDARY key, then the
  *    issue identifier as a final stable tiebreak. Each axis has its own
- *    direction. The default (`priority` asc, no secondary) reproduces the prior
- *    fixed `priority.sortOrder → identifier` order, so behavior is unchanged
- *    until the user picks something else.
+ *    direction.
  *  - **Nesting**: sub-issues (those carrying a `parentId` present in the set)
  *    render under their parent and are sorted *within* that parent — never lifted
  *    into the top-level order. A sub-issue whose parent is NOT in the set (filtered
@@ -167,7 +165,7 @@ export function buildIssueTree(issues: TrackerIssue[], prefs: SortPrefs): IssueT
 
   const result = sortIssues(roots).map((r) => build(r, 0));
 
-  // any issue the walk never reached to the top level so nothing silently vanishes.
+  // A `parentId` cycle has no root: start a tree from each unvisited issue so none vanishes.
   const leftover = issues.filter((i) => !visited.has(i.id));
   for (const r of sortIssues(leftover)) {
     if (!visited.has(r.id)) result.push(build(r, 0));

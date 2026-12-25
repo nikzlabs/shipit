@@ -86,7 +86,6 @@ export function NewRepoDialog({
   return (
     <Dialog open onOpenChange={(isOpen) => { if (!isOpen) onClose(); }}>
       <DialogContent className="max-w-2xl w-full mx-4 max-h-[90vh] flex flex-col">
-        {/* Header */}
         <div className="px-6 pt-6 pb-4 border-b border-(--color-border-secondary)">
           {/* pr leaves room for the dialog's corner close button */}
           <div className="flex items-center mb-4 pr-10">
@@ -99,7 +98,6 @@ export function NewRepoDialog({
           </p>
         </div>
 
-        {/* Body */}
         <div className="overflow-y-auto flex-1 px-6 py-4 space-y-5">
           {/* Owner — only shown when the user belongs to at least one org;
               personal-account-only users keep the simpler form. */}
@@ -122,7 +120,6 @@ export function NewRepoDialog({
             </div>
           )}
 
-          {/* Repo name */}
           <div>
             <label className="block text-sm text-(--color-text-primary) mb-1">
               Repository name
@@ -143,7 +140,6 @@ export function NewRepoDialog({
             )}
           </div>
 
-          {/* Description */}
           <div>
             <label className="block text-sm text-(--color-text-primary) mb-1">
               Description (optional)
@@ -158,7 +154,6 @@ export function NewRepoDialog({
             />
           </div>
 
-          {/* Visibility */}
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -186,13 +181,11 @@ export function NewRepoDialog({
             </button>
           </div>
 
-          {/* Template selection */}
           <div>
             <label className="block text-sm text-(--color-text-primary) mb-2">
               Project template
             </label>
 
-            {/* Category filter pills */}
             <div className="flex items-center gap-2 mb-3 flex-wrap">
               {(["all", ...CATEGORY_ORDER] as const).map((cat) => (
                 <button
@@ -210,7 +203,6 @@ export function NewRepoDialog({
               ))}
             </div>
 
-            {/* Template grid */}
             <div className="space-y-4">
               {templates.length === 0 && (
                 <p className="text-sm text-(--color-text-secondary) text-center py-6">Loading templates...</p>
@@ -252,7 +244,6 @@ export function NewRepoDialog({
           </div>
         </div>
 
-        {/* Footer */}
         <div className="px-6 py-4 border-t border-(--color-border-secondary) flex gap-3">
           <Button
             variant="secondary"

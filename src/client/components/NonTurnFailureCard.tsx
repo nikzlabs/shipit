@@ -1,21 +1,6 @@
 /**
- * NonTurnFailureCard — the notice ShipIt shows when the work it does *outside*
- * a turn fails: naming a session, writing a pull-request description
- * (docs/252 phase 7, req 9).
- *
- * Two properties the requirement fixes, and both are visible in this component:
- *
- *  - **The operation still completed.** The card leads with the fallback ("the
- *    session kept its placeholder title") rather than with an error, because
- *    nothing is broken from the user's side — background work failed and ShipIt
- *    carried on. It is a notice, not an alert.
- *  - **Dismissal is state, not removal.** Dismissing collapses the card to one
- *    muted line; it does not delete the row. A recurring failure therefore
- *    leaves a visible trail instead of looking like it never happened, and the
- *    state survives a reload because it is persisted server-side.
- *
- * Static payload otherwise — every value is baked onto the message row, so it
- * renders identically live and after a reload with no client store.
+ * docs/252-custom-models req 9. Dismissing collapses the card to one line and never removes
+ * it, so a recurring failure leaves a trail.
  */
 
 import { useState } from "react";
@@ -62,8 +47,7 @@ export function NonTurnFailureCard({
   dismissedAt,
   onDismiss,
 }: NonTurnFailureCardProps) {
-  // Local optimism ORed with the persisted stamp, never seeded from it. Seeding
-
+  // Not seeded from `dismissedAt`: a dismissal from another viewer can arrive after mount.
   const [dismissedHere, setDismissedHere] = useState(false);
   const dismissed = dismissedHere || !!dismissedAt;
 
@@ -75,7 +59,6 @@ export function NonTurnFailureCard({
     }
     void fetch(`/api/sessions/${sessionId}/non-turn-failure/${cardId}/dismiss`, { method: "POST" })
       .catch((err: unknown) => {
-
         console.error("[non-turn-failure] dismiss failed:", err);
       });
   };

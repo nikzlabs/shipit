@@ -38,7 +38,7 @@ const NOTICE_MS = 5000;
  * A manual step has no server-side identity (`needsYou: string[]`) and needs
  * none: a note is never stored, so its text is the key, which is what carries a
  * note and a SENT grey across the agent rewriting the list around it. A repeated
- * entry gets a suffix so two identical steps are two rows (docs/303 req 37).
+ * entry gets a suffix so two identical steps are two rows (docs/303-session-status-card req 37).
  */
 function stepKeys(entries: readonly string[]): string[] {
   const seen = new Map<string, number>();
@@ -75,25 +75,10 @@ function Subtitle({ icon, children }: { icon: ReactNode; children: ReactNode }) 
 }
 
 /**
- * One of the three cards: a cap that names it over an accent-tinted body, so
- * the stack is the one coloured thing in a conversation and is found at a
- * glance rather than reading as one more transcript card (req 33).
- *
- * Three tones, because the three cards are not equally worth the user's eye
- * (req 33). "Next steps" asks something of them and takes the filled cap; the
- * status is read and takes a tinted cap; the last turn is the quietest and
- * leaves the accent altogether for the ordinary card surface — the accent then
- * means "the session, and what to do about it", and the turn summary reads as
- * the aside it is.
- *
- * `--color-info` was the better name for that third tone and cannot be used:
- * it is the same value as `--color-accent` in the light, cool-light and
- * antigravity themes, so it would differentiate nothing there.
- *
- * A cap's SURFACE carries its tone; its label does not. Only the filled cap has
- * a background solid enough to colour text against, so the other two label in
- * `--color-text-primary` and leave the tone to the icon: accent text on the
- * accent tint measures 2.57:1 in claude-light, and under 4.5:1 in six themes.
+ * Tones by how much a card asks of the user (docs/303-session-status-card req 33).
+ * `--color-info` cannot serve as a third tone: it equals `--color-accent` in some themes.
+ * Labels on the tinted caps use primary text: accent on the accent tint measures 2.57:1 in
+ * claude-light, and under 4.5:1 in six themes.
  */
 const TONES = {
   loud: {
@@ -206,9 +191,8 @@ export function SessionStatusCard({ status, sessionId, onSubmit }: SessionStatus
   /** req 37 — what the user typed against a step, keyed by the step's row key. */
   const [notes, setNotes] = useState<ReadonlyMap<string, string>>(() => new Map());
   /**
-   * req 37 — rows whose note field is open. A field with text in it stays open
-   * because the text is its content; an empty one closes when it loses focus, so
-   * the control never leaves a row taller than the user asked for.
+   * req 37: rows whose note field is open. Only the note control, a send or a session switch
+   * closes one; blur never does.
    */
   const [openNotes, setOpenNotes] = useState<ReadonlySet<string>>(() => new Set());
   const [sendFailed, setSendFailed] = useState(false);
@@ -445,17 +429,8 @@ export function SessionStatusCard({ status, sessionId, onSubmit }: SessionStatus
   const hasNextSteps = hasOffers || needsYou.length > 0;
 
   /**
-   * req 42 — what the collapsed control has to carry. Collapsing hides the
-   * card's words, never the fact that something is waiting, so a row counts
-   * while anything about it is still unsent: never sent at all, ticked again
-   * after a send, or carrying a note the agent has not been told. Counting only
-   * `!taken` concealed exactly the two cases the user is most likely to be
-   * waiting on — a retry after a crash, and a note typed against a step already
-   * reported.
-   *
-   * Nothing is added when a step or an offer arrives: the count going from none
-   * to one IS the signal, and a "new" mark would need a seen/unseen lifetime of
-   * its own to clear.
+   * req 42: a row counts while anything about it is unsent: never sent, ticked again, or
+   * carrying a new note.
    */
   const openSteps = stepItems.filter(
     (item) => !item.taken || steps.selected.has(item.key) || notes.get(item.key)?.trim(),
@@ -501,13 +476,7 @@ export function SessionStatusCard({ status, sessionId, onSubmit }: SessionStatus
     );
   }
 
-  /**
-   * req 42 — the control lives at the bottom-right of the LAST card in the
-   * stack, which is the corner nearest the composer and so nearest the user's
-   * hand. Which card that is moves: "Next steps" is absent with nothing to do,
-   * and "Last turn" is absent on a stale card and when the agent had nothing to
-   * say, leaving the status card alone.
-   */
+  /** req 42: the control sits in the last card, nearest the composer. */
   const lastCard = hasNextSteps ? "nextSteps" : lastTurn ? "lastTurn" : "status";
   const collapseButton = (
     <button
@@ -552,9 +521,6 @@ export function SessionStatusCard({ status, sessionId, onSubmit }: SessionStatus
         {lastCard === "status" && <div className="mt-1 flex">{collapseButton}</div>}
       </Capped>
 
-      {/* req 33 — what the last turn did, between the session's state and what
-          can happen next. The quietest of the three: it is an aside, and the
-          user has usually just read the turn itself on screen above. */}
       {lastTurn && (
         <Capped
           icon={<ClockCounterClockwiseIcon size={ICON_SIZE.SM} />}
@@ -569,9 +535,6 @@ export function SessionStatusCard({ status, sessionId, onSubmit }: SessionStatus
         </Capped>
       )}
 
-      {/* req 33 — what can happen next goes last, in the loud tone: it is the
-          only card that asks something of the user, it carries the one Submit
-          (req 29), and last puts it nearest the composer. */}
       {hasNextSteps && (
         <Capped
           icon={<StepsIcon size={ICON_SIZE.SM} />}

@@ -1,41 +1,11 @@
 /**
  * Full-screen mobile recording surface (docs/144).
  *
- * On a phone the inline mic icon is a ~28px target — fine on desktop where
- * push-to-talk is the real gesture, painful on mobile where the button *is*
- * the whole interface. This overlay takes over the screen for every non-idle
- * voice state:
- *
- * - **recording** — large Stop button, live timer, Cancel escape hatch.
- * - **transcribing** — spinner; auto-dismisses once the transcript splices in.
- * - **error** — the error message plus recovery actions: when the audio was
- *   captured before the failure (`canRetryTranscription`) the primary button is
- *   **Resend** (re-submits the same recording verbatim) with **Re-record** as a
- *   fallback; otherwise it's **Try again** (record afresh). Plus a Dismiss
- *   control. On desktop the inline MicButton owns the error UI (a popover); here
- *   the full-screen surface is the only legible way to show it on a phone.
- *
- * It is purely presentational over `useVoiceInput` — no recording state lives
- * here. The start end is handled separately by enlarging the inline MicButton's
- * tap target (MicButton `large` prop); start has to coexist with the composer,
- * so it can't be a full-screen takeover the way the rest can.
- *
- * Rendered only on mobile (gated by the caller via `useIsMobile()`); desktop
- * keeps the inline icon + hotkey.
- *
- * The surface is portalled to `document.body` so its `fixed inset-0 z-[60]`
- * always covers the whole viewport. Without the portal, mounting it inside the
- * AskUserQuestion "Other" field traps it in the chat panel's `isolate` stacking
- * context (App.tsx), and the main MessageInput composer — a later sibling of
- * that isolated container — paints on top of the overlay's bottom edge, so the
- * chat input bleeds through during recording (docs/144).
- *
- * It is wrapped in the shared `Dialog` purely to inherit Back-button dismissal:
- * the wrapper pushes a history entry on open and maps Back → onOpenChange(false),
- * which we route to this surface's *state-specific* exit (cancel while
- * recording, dismiss on error; transcribing is intentionally non-dismissable).
- * It deliberately does NOT use DialogContent — a generic corner close button
- * would be wrong here, where dismissal depends on the recording state.
+ * `document.body` portal: inside the chat panel's `isolate` stacking context the composer
+ * would paint over it.
+ * `Dialog` is used only for Back-button dismissal. No `DialogContent`, because its generic
+ * close button is wrong here: the exit depends on the state (cancel while recording, dismiss
+ * on error), and transcribing is not dismissable on purpose.
  */
 
 import { useEventListener } from "../hooks/useEventListener.js";

@@ -233,8 +233,7 @@ describe("PreviewServicesDrawer", () => {
       render(<PreviewServicesDrawer services={services} {...baseProps()} />);
       fireEvent.click(screen.getByRole("button", { name: "Expand services" }));
 
-      // `<LogView>`'s own root is `h-full`, whose min-content height it cannot
-
+      // `LogView` is `h-full`, so without this slot it overflows the card.
       const slot = screen.getByTestId("service-log-slot");
       expect(slot).toHaveClass("flex-1", "min-h-0");
       expect(slot).toContainElement(screen.getByTestId("log-view"));

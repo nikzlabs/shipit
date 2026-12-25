@@ -47,10 +47,8 @@ export function RepoSessionProposalCard({
   const [trustRefused, setTrustRefused] = useState(false);
   const target = useRepoTrust(card.repoUrl);
   /**
-   * A card that is ALREADY `starting` when this mount begins is a leftover: the
-   * live `starting` always arrives as an update, so the only way to load one is
-   * that the process working on it is gone. Stay clickable rather than showing a
-   * spinner that can never resolve; the server refuses a genuine double-start.
+   * A card mounted as "starting" can be live (a session switch) or abandoned (the server
+   * stopped). Stay clickable: the server refuses a double start.
    */
   const staleStart = useRef(card.state === "starting");
   // The user approves this text, so it must be readable in full — but a 4,000

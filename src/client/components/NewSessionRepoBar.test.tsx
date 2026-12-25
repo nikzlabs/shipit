@@ -45,8 +45,6 @@ describe("NewSessionRepoBar", () => {
   });
 
   it("names the repo from the route slug before the repo list has loaded", () => {
-
-    // arrives — the bar must still say where the user is rather than flash empty.
     renderBar({ repo: undefined });
     expect(screen.getByTestId("new-session-repo-bar")).toHaveTextContent("owner/alpha");
   });
@@ -124,7 +122,6 @@ describe("NewSessionRepoBar", () => {
   });
 
   it("returns focus to the bar when the picker closes", async () => {
-
     // Async because Radix's focus scope restores on a timeout after unmount.
     renderBar();
     const bar = screen.getByTestId("new-session-repo-bar");

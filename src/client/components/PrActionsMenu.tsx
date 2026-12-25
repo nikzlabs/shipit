@@ -1,17 +1,6 @@
 /**
- * PrActionsMenu — the reusable PR-scoped overflow (`⋮`) menu.
- *
- * Holds only actions that act on the *pull request / branch*: arm auto-merge,
- * sync the branch onto its base, copy the branch name, and close the PR — plus
- * this session's switches for what happens around the PR (auto-fix CI,
- * auto-resolve conflicts, the compaction after a merge). It is
- * fully self-contained — everything is derived from `sessionId` + the stores —
- * so it can be dropped, verbatim, into both the inline `PrLifecycleCard` and the
- * detail-panel header (`PrDetailHeader`) and stay in sync.
- *
- * Chat/session-scoped actions (Download chat, Recover recent rewind) deliberately
- * do NOT live here — they belong to the conversation, not the PR, and live in the
- * sidebar's per-session menu instead (see SessionSidebar).
+ * PR and branch actions and their per-session automation switches, shared by `PrLifecycleCard`
+ * and `PrStatusSection`. Conversation actions belong in the `SessionSidebar` menu.
  */
 
 import { ArrowsClockwiseIcon, CopyIcon } from "@phosphor-icons/react";
@@ -50,8 +39,7 @@ export function PrActionsMenu({ sessionId }: { sessionId: string }) {
   const closeState = useClosePr(sessionId);
 
   const canAutoMerge = !!session?.remoteUrl;
-  // Prefer card-derived branches because they update mid-turn (e.g. branch
-
+  // Card-derived branches first: they update mid-turn.
   const headBranch = card?.pr?.headBranch ?? card?.headBranch ?? session?.branch;
 
   const syncBaseBranch = card?.pr?.baseBranch ?? repoDefaultBranch;
@@ -73,10 +61,6 @@ export function PrActionsMenu({ sessionId }: { sessionId: string }) {
     }
   };
 
-  // open). What it must NOT do is show the dead PR's arming — `useActiveAutoMerge`
-
-  // in practice Copy branch name is essentially always available, so it's never
-
   const showAutoMergeToggle = canAutoMerge && !isOpen;
 
   const showAutoFixPause = canAutoMerge && globalAutoFixCi;
@@ -94,8 +78,7 @@ export function PrActionsMenu({ sessionId }: { sessionId: string }) {
       label="Pull request actions"
       triggerClassName="h-auto w-auto p-1"
       onOpenChange={(open) => {
-
-        // partial confirmation never carries over to the next open.
+        // A partial close confirmation must not carry over to the next open.
         if (!open) closeState.reset();
       }}
     >

@@ -1,14 +1,4 @@
-/**
- * The vendor marks, pinned on what a type cannot say.
- *
- * "Every service has a mark" is NOT one of these tests, because `SERVICE_MARKS`
- * is total over `ServiceId` — the compiler already refuses a service without
- * one, and naming the missing id better than a test failure can. What is left
- * for a test is everything a `string` value satisfies and a logo does not: an
- * empty path, the same path pasted under two ids, a colour of its own (ShipIt is
- * multi-theme, and a hardcoded `#000` disappears on a dark background), and the
- * fallback for an id that is not a service at all.
- */
+// `SERVICE_MARKS` is total by type, so these tests cover what a string value can get wrong.
 
 import { describe, it, expect, afterEach } from "vitest";
 import { render, screen, cleanup } from "@testing-library/react";

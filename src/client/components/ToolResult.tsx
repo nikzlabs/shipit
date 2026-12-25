@@ -14,14 +14,7 @@ interface ToolResultImage {
   src?: string;
 }
 
-/**
- * How many lines each preview draws inline before the "Show all N lines"
- * expander. Exported because the docs/244 server-side slice is *derived* from
- * these: `TRANSCRIPT_SLICE_LINES` must be at least the largest of them, or the
- * transcript would arrive with less than it draws. `tool-result-slice.test.ts`
- * pins that relationship — raise one of these past the slice and the build
- * fails rather than silently rendering a short preview.
- */
+/** Must stay within `TRANSCRIPT_SLICE_LINES`; pinned by `tool-result-slice.test.ts`. */
 export const BASH_MAX_LINES = 30;
 export const READ_MAX_LINES = 20;
 export const GREP_MAX_LINES = 20;
@@ -218,56 +211,13 @@ function GenericResult({ content, isError, maxLines, lazy }: { content: string; 
 }
 
 /**
- * Render images from tool result content (e.g. Playwright screenshots).
- *
- * Drawn so that **one pixel of the image is one physical pixel of the display**
- * — never resampled, in either direction. A screenshot too wide for that scrolls
- * sideways rather than shrinking to fit. Fitting is the tempting default and it
- * is the wrong one here: a resampled screenshot looks like a faithful one, so
- * the reader has no way to tell whether the blur they are squinting at is in the
- * page or in the render. A scrollbar says which.
- *
- * Hitting that on a high-DPI display takes the `srcSet` density descriptor.
- * These screenshots are 1× — headless Chromium runs at `deviceScaleFactor: 1`,
- * so a 1280 CSS-px viewport captures as 1280 image pixels whatever `scale` the
- * agent passes. Laid out with no descriptor, a browser treats an image pixel as
- * a *CSS* pixel, so on a 2× display those 1280 pixels get smeared across 2560
- * physical ones. That is the stretch: a bitmap magnified 2×, sitting next to
- * text the same display renders sharply. Declaring the density as the viewer's
- * own ratio makes the browser lay the image out at `naturalWidth / dpr`, which
- * lands each image pixel on exactly one physical pixel.
- *
- * The consequence is deliberate and worth knowing: on a 2× display the shot
- * occupies half the CSS width it used to, so it reads *smaller* than the page it
- * captured. Sharp-and-smaller beats big-and-smeared for the thing this view is
- * for — checking what the page actually looked like.
- *
- * **The descriptor decides the layout size outright — it is not a hint the
- * browser weighs against the display.** Verified in Chromium: `srcset="X 2x"`
- * lays X out at half its natural width even at `dpr === 1`, and `1.5x` / `3x` /
- * a Windows-scaling `1.7647…x` all divide exactly. `src` naming the same URL
- * does not override it and costs no second request. Two things follow. The
- * descriptor MUST carry the *live* ratio — a stale one mis-sizes the image with
- * no fallback, which is why {@link useDevicePixelRatio} re-arms on change rather
- * than reading `devicePixelRatio` once. And at `dpr === 1` this is exactly a
- * no-op, so nothing changes for an ordinary display.
- *
- * A base64 `data:` URL is safe in `srcset` despite the comma after `;base64`:
- * candidates are split on commas that follow whitespace, and base64 contains
- * none. (A `utf8,<svg …>` data URL is *not* safe — its spaces do split it. Also
- * verified, by breaking it.)
- *
- * Two earlier bounds are gone, for the reason above: a 256px height cap that
- * reduced a 1280×720 shot to an unreadable strip, and the `max-w-full` that
- * replaced it. Neither had a click-to-full-size view behind it to recover the
- * detail from. `max-w-none` is load-bearing — Tailwind's preflight sets
- * `img { max-width: 100% }`, which would silently re-fit the image inside the
- * scroller and leave a scrollbar that never scrolls. The frame sits on the
- * scroll container, not the image, so it stays put while the picture moves
- * under it.
- *
- * Stacked rather than wrapped: a result with two images gives each the full
- * width instead of squeezing both onto one row.
+ * Draws one image pixel per physical pixel and scrolls sideways: a resampled screenshot hides
+ * whether the blur is in the page (docs/244-lazy-tool-result-bodies).
+ * The `srcSet` density decides the layout size outright, so it must carry the live ratio
+ * (`useDevicePixelRatio`). Base64 `data:` URLs are safe in `srcSet`; utf8 SVG ones are not,
+ * because spaces split candidates.
+ * `max-w-none` overrides Tailwind's preflight, which would re-fit the image inside the
+ * scroller.
  */
 function ToolResultImages({ images }: { images: ToolResultImage[] }) {
   const dpr = useDevicePixelRatio();
@@ -328,13 +278,9 @@ export function parseContentForImages(content: string): { text: string; images: 
 }
 
 /**
- * docs/244 — fetch the tail of a server-sliced result, once, on first expand.
- *
- * The endpoint reads the persisted row, which always holds the whole body: the
- * projection that produced the slice runs on the serve path only. On the live
- * path the row is committed synchronously before the WS frame is flushed, so
- * expanding a result from the turn that just produced it cannot outrun the
- * write.
+ * Fetches a stripped result body when the output modal mounts
+ * (docs/244-lazy-tool-result-bodies). The endpoint reads the persisted row, which holds the
+ * whole body and is committed in the same tick as the live emit, so the fetch cannot outrun it.
  */
 function useLazyResultBody(result: ToolResultBlock): LazyResultBody | undefined {
   const sessionId = useSessionStore((s) => s.sessionId);
@@ -342,8 +288,6 @@ function useLazyResultBody(result: ToolResultBlock): LazyResultBody | undefined 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
   const fetchFullRef = useRef<(() => void) | undefined>(undefined);
-
-  // A new tool result in the same slot (session switch, rewind) must not show
 
   // eslint-disable-next-line no-restricted-syntax -- resets state owned by an external fetch when its identity key changes; there is no event to hang this on, since the component is re-pointed at a different result rather than interacted with.
   useEffect(() => {
@@ -413,8 +357,6 @@ export function ToolResult({ tool, result, filePath }: {
   const hasImages = images.length > 0;
   const hasContent = !!displayContent;
 
-  // marker, because nothing renders its content until this modal opens. Show
-
   const awaitingBody = !!lazy && !lazy.fetched && !lazy.error;
   if (!hasContent && !hasImages && awaitingBody) {
     return (
@@ -453,8 +395,6 @@ export function ToolResult({ tool, result, filePath }: {
       textResult = <GenericResult content={displayContent} isError={result.isError} maxLines={textMaxLines} lazy={textLazy} />;
     }
   }
-
-  // never loaded leaves no trace. The image is still the useful part, so this
 
   const imageBodyFailed = hasImages && !hasContent && !!lazy?.error;
 

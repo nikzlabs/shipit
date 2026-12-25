@@ -42,8 +42,6 @@ describe("an image-bearing result still parses after substitution", () => {
     expect(parsed!.images).toHaveLength(1);
     expect(parsed!.images[0]!.src).toBe(imageUrl("s1", imageHash(png)));
     expect(parsed!.images[0]!.mediaType).toBe("image/png");
-    // The render path prefers `src`, but `data` must be genuinely gone rather
-
     expect(parsed!.images[0]!.data).toBeUndefined();
   });
 
@@ -74,8 +72,6 @@ describe("the constraint consumers still resolve from a projected result (req 4)
   });
 
   it("leaves an ExitPlanMode result present and intact", () => {
-    // The consumer only reads `!!result`, so what must survive is the entry
-
     const result: ToolResultBlock = { toolUseId: "t1", content: "" };
     expect(projectToolResult("s1", result, "ExitPlanMode")).toBe(result);
   });

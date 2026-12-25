@@ -563,13 +563,8 @@ describe("SubscriptionLimitPill", () => {
     expect(screen.getByText(/7d 40%/)).toBeInTheDocument();
   });
 
-  /*
-    The case the independent review caught, and the reason the rule is declared
-    rather than derived. Claude's `rate_limit_event` carries ONE window per
-    event, so this snapshot — a five_hour reading with nothing weekly yet — is
-    what a first turn actually produces on a plan that HAS both. Its reader
-    states no `availableWindows`, and the 7d meter must survive.
-  */
+  // Claude sends one window per event, so a null window without `availableWindows` means not
+  // yet, not absent.
   it("keeps both windows when the reader makes no claim about them", () => {
     render(
       <SubscriptionLimitPill
@@ -713,9 +708,7 @@ describe("SubscriptionLimitPill", () => {
   });
 
   it("renders an explicit unknown state (no percentage, no countdown) when usedPct is null", () => {
-
-    // warning thresholds (anthropics/claude-code#50518). The pill must read as
-
+    // The provider can omit the percentage (anthropics/claude-code#50518).
     const future = new Date(Date.now() + 60 * 60_000).toISOString();
     const { container } = render(
       <SubscriptionLimitPill
@@ -850,8 +843,6 @@ describe("SubscriptionLimitsBadge credential attention", () => {
     expect(screen.getByText("credential rejected")).toBeInTheDocument();
   });
 
-  // first sign-in. A row that has never been a credential is not in the header
-
   it("says a sign-in is in flight rather than showing quota it cannot have", () => {
     connect({ status: "authenticating", externalId: "user_1" });
     render(<SubscriptionLimitsBadge limits={{}} />);
@@ -866,7 +857,6 @@ describe("SubscriptionLimitsBadge credential attention", () => {
     expect(screen.queryByText("reconnect needed")).toBeNull();
   });
 
-  // header about an account that had never been connected.
   it("renders no pill at all for a sign-in attempt that was never a credential", () => {
     connect({ status: "unavailable" });
     const { container } = render(<SubscriptionLimitsBadge limits={{}} />);
@@ -903,8 +893,6 @@ describe("SubscriptionLimitsBadge credential attention", () => {
     expect(screen.getByText("credential rejected")).toBeInTheDocument();
     expect(screen.queryByText(/5h 30%/)).toBeNull();
   });
-
-  // never reported a quota, so the header said nothing at all about the
 
   it("gives a refused supplied secret a pill even though it never reported a quota", () => {
     supply({ status: "auth_failed" });
@@ -1084,18 +1072,8 @@ describe("SubscriptionLimitsBadge auto refresh", () => {
   });
 });
 
-/**
- * docs/274 req 16 — the reported failure: a connected subscription put a pill in
- * the header reading `label  5h · —  7d · —`, with no refresh button beside it,
- * and stayed that way forever. A pill that can only ever say "—" is not an
- * honest absence, it is a broken-looking one, which is how it was reported.
- *
- * The example is OpenCode Go, and it changed. This was written against xAI on
- * the finding that xAI published no usage API; the finding was wrong
- * (planning#454), so the durable case is Go, where the vendor really does
- * publish no per-key usage endpoint (docs/272 req 6). The rule under test never
- * was about a service — it is `modeReportsQuota`.
- */
+// ShipIt has no quota reader for OpenCode Go, so its meters could never fill
+// (docs/272-opencode-inference req 6).
 describe("a subscription ShipIt has no quota reader for (docs/274 req 16)", () => {
   const now = Date.now();
 
@@ -1157,14 +1135,7 @@ describe("a subscription ShipIt has no quota reader for (docs/274 req 16)", () =
     expect(screen.getByLabelText("Refresh subscription usage")).toBeInTheDocument();
   });
 
-  /*
-    The snapshot loop is the one the review asked about: it derives a pill FROM
-    a snapshot, so it renders on the map's say-so alone. No reader means no
-    `LimitsProvider` and so no snapshot, which makes this unreachable through
-    the server — but a stale entry, or a service that loses its reader, would
-    put the blank meters straight back. Asserted by handing the badge a
-    snapshot that cannot legitimately exist.
-  */
+  // The server cannot send this snapshot; it guards against a stale entry.
   it("ignores a snapshot for a mode with no reader, however it got there", () => {
     const limits: SubscriptionLimitsMap = {
       "opencode:sub": routed(makeSnap({ serviceId: "opencode", routeId: "go-reserved" })),
@@ -1174,23 +1145,6 @@ describe("a subscription ShipIt has no quota reader for (docs/274 req 16)", () =
   });
 });
 
-/**
- * planning#454 — **the pill draws the windows the reading carries, and no
- * others.**
- *
- * Reported by a user looking at three subscriptions at once: SuperGrok, a
- * ChatGPT plan and a GLM plan, each showing a `5h · —` that nothing would ever
- * fill, two of them beside a real weekly number. The pill drew a fixed pair of
- * meters on the assumption that every plan has both windows. Several do not —
- * SuperGrok has a single weekly pool and no short window at all.
- *
- * No service is named in the rule or in these cases, which is the point: a
- * provider that HAS a window reports it as an object even when it has no number
- * for it yet (`SubscriptionLimitsWindow.usedPct` is nullable for exactly that),
- * so a `null` window inside a reading already means "this plan has no such
- * window". What the pill was missing was not a new field — it was the
- * difference between a null window and no reading.
- */
 describe("a plan whose reading carries only some of the windows (planning#454)", () => {
   it("draws the weekly meter alone when the reader says there is no short window", () => {
     render(
@@ -1238,11 +1192,7 @@ describe("a plan whose reading carries only some of the windows (planning#454)",
     expect(screen.getByText(/7d · —/)).toBeInTheDocument();
   });
 
-  /*
-    The case that makes the fallback load-bearing rather than defensive. A route
-    429'd before it ever reported gets a real snapshot whose only content is the
-    lockout countdown. Drawing nothing there would say the plan is unmetered.
-  */
+  // A route refused before its first report has a real snapshot that holds only the lockout.
   it("draws both as unread for a lockout-only reading, not neither", () => {
     render(
       <SubscriptionLimitPill
@@ -1257,8 +1207,6 @@ describe("a plan whose reading carries only some of the windows (planning#454)",
   });
 
   it("keeps the refresh button beside a single meter", () => {
-
-    // make it current. Losing a slot must not lose the button with it.
     render(
       <SubscriptionLimitPill
         label="nik@x"

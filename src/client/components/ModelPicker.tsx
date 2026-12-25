@@ -14,31 +14,8 @@ import type { AgentOption, ModelChoice } from "../agent-types.js";
 import type { ModelInfo } from "../utils/model-info.js";
 
 /**
- * docs/252 phase 3 — the composer's picker, split in two.
- *
- * Until now one dropdown grouped models under *harness* headers, which worked
- * only because harness and provider were the same thing. Once they are
- * separated that grouping is wrong twice over: the group header is needed for
- * the **service** — which is what the credential, the price and the billing kind
- * all hang off — and the harness stops being a group at all. It becomes an axis
- * that selects *which list you are looking at*.
- *
- * This does not touch req 3, which is about models: model selection stays one
- * list in one place, with no vendor's models given a separate surface or a
- * privileged position. The harness is a different choice with a different
- * consequence, and the decisive one is that **it is not reversible** —
- * per-agent credential isolation pins it for life at the first turn (docs/138),
- * while models stay switchable (req 4). The old picker rendered that asymmetry
- * as greyed rows and a lock badge on a group header *inside* the model menu, so
- * the single most consequential fact about the session was visible only to
- * someone who opened a dropdown and read it. Two controls make it structural.
- *
- * What deliberately did NOT survive the split, because it would be chrome
- * rather than information (see plan.md, "The picker states what you choose on"):
- * labels on the triggers, a "N more models on Codex" footer, the API style
- * anywhere at all, and the `$` metered-model icon — whose one member turned out
- * to bill against the plan like any other subscription model, so the icon was
- * asserting something untrue.
+ * Two controls, because the harness is pinned at the first turn while models stay switchable
+ * (docs/252-custom-models/plan.md).
  */
 
 interface ModelGroup {
@@ -50,20 +27,7 @@ interface ModelGroup {
   rows: ModelRow[];
 }
 
-/**
- * A group header: the service's mark and name at the left edge, its billing mode
- * as a coloured pill at the right.
- *
- * The pill is the same component Settings → Model providers puts on a card header, and
- * the right edge is where it goes because the header is a two-column statement —
- * *which service*, and *who is paying* — not a sentence. Rendered as plain
- * tertiary text run on after the name (what shipped first), the mode read as a
- * qualifier of the service rather than as the other half of the pair a model is
- * selected by (req 5).
- *
- * Shared with the composer's settings menu, which renders the same groups: two
- * copies of this markup is exactly how the two menus would drift apart.
- */
+/** Shared with the composer's settings menu and the schedule editor. */
 export function ModelGroupHeader({
   serviceId,
   serviceName,
@@ -111,46 +75,22 @@ function groupRows(rows: ModelRow[]): ModelGroup[] {
 }
 
 /**
- * The session this composer is bound to, or `undefined` when it is bound to
- * none.
- *
- * The session store is global and these selectors are not: they are rendered by
- * the in-session composer, by the new-session composer, and by Quick Capture,
- * and only the first two have a session of their own. Reading
- * `sessions.find(id === store.sessionId)` unconditionally is what made Quick
- * Capture describe whichever session happened to be active *behind* it — a
- * session it will never send to.
- *
- * `seedFromHistory` is the caller's answer to "is a session bound", and it is
- * NOT the same question as `hasActiveSession`: the new-session route claims a
- * warm session up front and talks to it (`set_agent` goes over its socket), so
- * it has `hasActiveSession: false` and a bound session at the same time.
- */
-/**
- * The `(service, mode, model)` the reasoning picker must narrow its levels by
- * (docs/274 req 14) — the selection this composer is describing, whether that is
- * a bound session's or the seed a new one would start from.
- *
- * It lives here, beside `useModelPickerState`, and is derived rather than passed
- * because the two must not disagree: the composer renders the model and the
- * reasoning controls as SIBLINGS, so threading a selection between them would
- * put the same rule in two places, and the wrong one shows a level the CLI
- * discards. Both now read the same session and the same seed.
- *
- * `undefined` when nothing names a whole selection, which falls back to the
- * harness's full vocabulary — the pre-catalogue behaviour, and the only honest
- * answer when there is no row to ask about.
+ * The selection the reasoning picker narrows its levels by (docs/274-grok-build-harness
+ * req 14): the bound session's stored selection, else the saved one. `undefined` means the
+ * harness's full vocabulary.
  */
 export function useBoundModelSelection(seedFromHistory: boolean): ModelSelection | undefined {
   const session = useSessionStore((s) => boundSession(s.sessions, s.sessionId, seedFromHistory));
   if (session?.serviceId && session.billingMode && session.model) {
     return { serviceId: session.serviceId, billingMode: session.billingMode, modelId: session.model };
   }
-
-  // must be honest about.
   return getSavedModelSelection() ?? undefined;
 }
 
+/**
+ * The session this composer is bound to. `seedFromHistory` is not the same as `hasActiveSession`:
+ * the new-session route has a bound warm session while `hasActiveSession` is false.
+ */
 function boundSession(
   sessions: SessionInfo[],
   storeSessionId: string | undefined,
@@ -202,7 +142,6 @@ export function useHarnessPickerState({
   const pinnedAgentId =
     hasActiveSession && currentSession?.agentPinned ? currentSession.agentId : undefined;
 
-  // visible, because that is actionable.
   const installed = agents.filter((a) => a.installed);
   const currentAgentId = displayedHarness(agents, activeAgentId, currentSession, seedFromHistory);
   const displayAgent = agents.find((a) => a.id === currentAgentId);
@@ -289,14 +228,8 @@ interface ModelSelectorProps {
 }
 
 /**
- * Everything needed to render the model choice, in one place.
- *
- * docs/260 — extracted from {@link ModelSelector} because the composer's
- * settings menu needs exactly this and a second copy would drift. The precedence
- * below is the subtle part: the trigger label and the checkmark read the SAME
- * resolution, so they can never contradict each other, and the pending pick is
- * the whole `(service, mode, model)` triple rather than an id. Both properties
- * were bugs once; see the comments inline.
+ * Everything needed to render the model choice, shared with the composer's settings menu
+ * (docs/260). A pending pick is the whole `(service, mode, model)` triple, not an id.
  */
 export function useModelPickerState({
   agents,
@@ -335,8 +268,7 @@ export function useModelPickerState({
   const savedSelection = getSavedModelSelection();
   const savedModel = savedSelection?.modelId ?? getSavedModelId();
 
-  // harness's model: a model that harness cannot run, and — once the server
-
+  // Honour the seed only when the displayed harness offers it.
   const seededRow =
     !hasActiveSession && savedSelection
       ? rows.find(
@@ -369,10 +301,8 @@ export function useModelPickerState({
       : undefined;
   const scopedLiveModel = liveModelRow ? liveModel : undefined;
 
-  // can never contradict each other:
-
-  //      never had a model explicitly picked
-
+  // One precedence for the label and the checkmark: pending pick, session row, live model,
+  // saved seed, first row.
   const displayedModel =
     pendingModelForCurrentSession ?? sessionModel ?? scopedLiveModel ?? seededModel ?? rows[0]?.modelId;
   const selectedModel =
@@ -387,24 +317,11 @@ export function useModelPickerState({
           ? seededRow.groupKey
           : undefined;
 
-  // the FIRST row offering that id, because the alternative is what the live UI
-
   const selectedGroupKey =
     chosenGroupKey ?? rows.find((r) => r.modelId === selectedModel)?.groupKey;
 
   /**
-   * The trigger's label — **never empty, and never "Loading…" for a state that
-   * is not loading.**
-   *
-   * There is no model to name in two unrelated situations and they used to read
-   * alike, because the trigger printed `displayName || "Loading..."`: before the
-   * agent list has arrived (genuinely loading, one frame), and when the install
-   * has **no runnable model at all** — no credential yet, or none an installed
-   * harness can carry (docs/252 req 8). The second is the whole first-run state,
-   * and it is permanent until the user adds a service, so the composer sat there
-   * saying "Loading…" for ever next to a disabled input telling them to add a
-   * service. Answering it here rather than at the trigger keeps the wide row and
-   * `ComposerSettingsMenu` on one answer.
+   * Never empty. With no model to name, an empty agent list means the agents are still loading.
    */
   const displayName =
     formatModelName(displayedModel ?? "") || (agents.length > 0 ? "No model" : "Loading...");
@@ -426,8 +343,8 @@ export function useModelPickerState({
     [onModelChange, sessionId, selectionEcho],
   );
 
-  // CLI-confirmation clear stays as the escape hatch for a pick the server never
-
+  // The echo clears the pick whether the server accepted or refused it; a refusal leaves the
+  // row unchanged. The live-model clear is for a pick the server never answered.
   const prevLiveRef = useRef(liveModel);
   const sessionMatchesPending =
     !!pendingSelection

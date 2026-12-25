@@ -53,8 +53,6 @@ describe("PlanApproval", () => {
     });
 
     it("only updates the current session's permission mode, not other sessions", () => {
-      // Two sessions both in plan mode. Accepting the plan in session A must
-
       useSettingsStore.getState().setPermissionMode("session-a", "plan");
       useSettingsStore.getState().setPermissionMode("session-b", "plan");
       useSessionStore.getState().setSessionId("session-a");

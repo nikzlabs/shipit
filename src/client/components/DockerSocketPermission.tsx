@@ -1,8 +1,6 @@
 /**
- * The Docker socket grant (docs/318-compose-remaining-escapes req 8), as the row
- * `project.allowDockerSocket` names. A component for its VALUE, like
- * `AgentPermissions`: one repository's, read and written through the
- * repositories store.
+ * docs/318-compose-remaining-escapes req 8. A component, not a generated toggle, because the
+ * value belongs to one repository.
  */
 
 import { useRepoStore } from "../stores/repo-store.js";

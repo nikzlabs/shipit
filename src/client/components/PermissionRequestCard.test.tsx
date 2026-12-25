@@ -3,16 +3,6 @@ import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 import { PermissionRequestCard } from "./PermissionRequestCard.js";
 import { usePermissionStore } from "../stores/permission-store.js";
 
-/**
- * Tests for the in-chat `PermissionRequestCard` (docs/193 / planning#114), which
- * reads its payload + phase from the permission store keyed by requestId.
- *
- * The `details` disclosure exists because the card's `summary` is a clipped
- * one-liner (the broker cuts it at ~100 chars): for a `sed -i` the target path
- * — the very thing that explains why the backend gated the call — is what gets
- * cut, and the card was a plain non-interactive div with no way to see more.
- */
-
 const REQUEST_ID = "perm_1";
 const COMMAND = "sed -i 's/teh/the/' /workspace/src/server/session/agents/claude/adapter.ts";
 

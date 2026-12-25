@@ -5,26 +5,8 @@ import { ScheduledRunLine, useScheduledRunLineShown } from "./ScheduledRunBanner
 import type { SessionCapabilities, SessionListRow } from "../../server/shared/types.js";
 
 /**
- * docs/211 — the Sandbox orientation banner. It occupies the chat panel's
- * PR-card slot for a `kind === "sandbox"` session (which has no PR lifecycle).
- *
- * This is **derived chrome**, NOT a chat-history card: it's rendered purely from
- * the session's durable `kind`/`capabilities` metadata (bootstrapped + on the
- * `sessions` row), so it survives reload / session switch / restart without
- * being persisted into the transcript. Deliberately the opposite of the
- * persist-on-emit card path (CLAUDE.md "transcript content must persist") — we
- * never want a banner copy in the scrollback that could duplicate on replay.
- *
- * docs/279 — the granted list is also the second entry point into the Session
- * settings dialog, because the banner is where a sandbox user is already looking
- * when they wonder what this session may do. The dialog is the one editor; this
- * only opens it. The *record* that a grant changed is a separate, persisted card
- * (`SessionSettingsChangeCard`) — this banner stays derived state and says only
- * what is true right now.
- *
- * Operational guidance for the agent (where to clone, use `gh` for PRs, pushed
- * state is the source of truth) lives in the system prompt, not here — this
- * banner is human-facing orientation only.
+ * Derived from the session's capabilities (docs/211-sandbox-sessions). Never persist it as a
+ * chat card; a granted change has its own card (`SessionSettingsChangeCard`).
  */
 export function SandboxBanner({
   capabilities,

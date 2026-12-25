@@ -1,5 +1,3 @@
-
-
 // eslint-disable-next-line no-restricted-imports -- useEffect: health polling interval (external system sync)
 import { useEffect, useState, useCallback, useRef } from "react";
 import { useApi, ApiError } from "../../../hooks/useApi.js";
@@ -59,8 +57,7 @@ export function useContainerHealthPoll(
           }, 1500);
         }
       } else {
-
-        // race with a snapshot taken at the top of poll().
+        // Read the store now: `rescueState` may have changed during the request.
         const rs = useSessionStore.getState().rescueState;
         const startedAt = rs?.startedAt;
         if (

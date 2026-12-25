@@ -28,8 +28,6 @@ describe("RepoTrustNotice (docs/178 consent reachable without the Preview tab)",
   });
 
   it("grants trust without any Preview tab in the tree", async () => {
-
-    // never mounts. Nothing here depends on it.
     const url = "https://github.com/owner/repo.git";
     useRepoStore.setState({ repos: [repo(url, false)] });
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ repo: repo(url, true) }) });

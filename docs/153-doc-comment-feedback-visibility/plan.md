@@ -63,10 +63,11 @@ semantics and is dispatched over HTTP, not WS.
 `ChatMessage` gains an optional `userReview` field carrying `filePaths[]` +
 `commentCount`. When a user message has this field, `MessageList` renders a
 `UserReviewCard` instead of the normal text bubble. The card is styled like
-`SubagentCall`:
+a user message, so it does not read as agent output:
 
-- left-border accent in the info color
-- header: icon + "Sent comments on `<filePath>` · N comments"
+- accent border and fill
+- header: icon + "Sent N comments"; below it the first file path and the count of
+  further files, or "on the diff" when there is no path
 - a single collapsed-by-default disclosure showing the full prompt body
   (the same prompt that was shipped to the agent)
 

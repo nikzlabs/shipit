@@ -176,7 +176,6 @@ describe("foldTaskList", () => {
 
   it("skips a content-less patch for a row it never saw, and does not move the anchor for it", () => {
 
-    // line, so an orphan patch must neither add a row nor drag the panel down.
     const state = foldTaskList([
       msg([tool("t1", "TodoWrite", { todos: [{ id: "1", content: "Real", status: "pending" }], merge: false })]),
       msg([tool("t2", "TodoWrite", { todos: [{ id: "ghost", status: "completed" }], merge: true })]),

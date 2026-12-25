@@ -1,18 +1,7 @@
 /**
- * SessionSettingsChangeCard — inline record that this session's settings changed
- * (docs/279, requirements 7 + 8).
- *
- * A capability grant moving is a trust-boundary change: "when did this sandbox
- * get GitHub access?" is a question the transcript should answer, not one the
- * user has to reconstruct from a toggle's current position. Covers both writers —
- * a sandbox's capability grants and a regular session's network containment mode
- * — because they answer that same question.
- *
- * No lifecycle and no undo (the settings dialog is the override), so the full
- * payload arrives on the chat message and the component renders straight from
- * props (no store). `pendingRestart` is recorded as it was at the moment of the
- * change and is never patched: the card says what happened, and the live "is it
- * applied yet" answer belongs to the dialog.
+ * Transcript record of a session settings change (docs/279-mutable-sandbox-capabilities reqs
+ * 7, 8). `pendingRestart` is as it was at the change and is never patched; the dialog shows
+ * the live state.
  */
 
 import { ShieldCheckIcon, PlusCircleIcon, MinusCircleIcon, ClockClockwiseIcon } from "@phosphor-icons/react";

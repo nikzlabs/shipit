@@ -1,64 +1,18 @@
 /**
- * The vendor mark ShipIt draws beside a service name.
- *
- * `ServiceCard` used to draw the service's **initial** here, on the reasoning
- * that "the catalogue carries no artwork, and a letter is honest about that".
- * The letter was honest and it was also unhelpful: a column of `A` `O` `D` `G`
- * `O` `V` `O` tiles asks the reader to decode the first character of a name they
- * are already reading one control to the right, and three of the seven services
- * start with the same letter. A brand mark is the one thing on the row that can
- * be recognised without reading, which is the whole job of an avatar.
- *
- * **A brand glyph is the sanctioned exception to "no hardcoded SVG"** — the same
- * exception `Settings/components/LinearCredential.tsx`'s `LinearLogo` takes, and for the same
- * reason: Phosphor is a set of generic UI symbols and has no vendor logos. The
- * design language's rule is about *icons* — anything labelling an action, a
- * status or a row — and a logo is neither drawn nor chosen; it is quoted.
- *
- * **Every mark is monochrome, in `currentColor`.** Not a compromise with the
- * multi-theme rule but the accurate rendering: six of these seven vendors publish
- * a single-colour mark (Anthropic `#191919`, Vercel `#000`, Z.ai `#2D2D2D`,
- * OpenRouter `#94A3B8`, OpenCode `#000`, OpenAI black), so the only thing brand
- * colour would add to the column is DeepSeek's blue — one coloured tile among
- * six grey ones, which reads as a rendering bug rather than as branding.
- * Drawing them all in
- * the caller's text colour also means they stay legible in every theme, which a
- * hardcoded `#000` would not.
- *
- * ## Provenance
- *
- * Paths are Simple Icons' (CC0-1.0, so copyable without attribution machinery),
- * read from `simple-icons@16.28.0` on 2026-08-14 (OpenCode's from the same
- * version on 2026-08-17) — except OpenAI's, which that version no longer ships
- * and which comes from `simple-icons@11.14.0`. All are
- * 24×24. The marks themselves remain their owners' trademarks; they are used
- * here to identify the service a credential belongs to, which is the use
- * trademark law leaves open.
- *
- * **The map is total; the fallback is for ids that are not services.** A first
- * cut made {@link SERVICE_MARKS} `Partial`, so a service added before its
- * artwork would quietly fall back to a letter — and then pinned "every service
- * has a mark" in a test, which fails that same build. Cross-backend review found
- * the contradiction. A total `Record<ServiceId, string>` is the version worth
- * having: adding a service without a mark is a *compile* error naming the
- * missing id, which beats a green build and a letter nobody notices. The
- * fallback keeps its job regardless, because `ServiceDef.id` is a bare `string`
- * — an id from outside the catalogue union still renders something.
+ * The vendor mark beside a service name. Brand marks are the allowed exception to the
+ * no-hardcoded-SVG rule (design-language skill).
+ * Every mark is drawn in `currentColor`, coloured brands too, so it stays legible in every
+ * theme and the column stays consistent.
+ * Paths are from Simple Icons (CC0-1.0) `simple-icons@16.28.0`, except OpenAI's
+ * (`simple-icons@11.14.0`), Gemini's (noted below) and xAI's, which that package does not have. The marks are their owners' trademarks, used
+ * here to identify the service.
+ * The map is total, so a service without a mark fails to compile; the initial is for ids
+ * outside the catalogue.
  */
 
 import { ICON_SIZE } from "../design-tokens.js";
 import type { ServiceId } from "../../server/shared/catalogue/index.js";
 
-/**
- * All this component needs of a service: which one it is, and what it is called
- * when there is no mark for it.
- *
- * Deliberately narrower than `ServiceDef`, which structurally satisfies it — the
- * pickers never hold one. A model row on the wire carries `serviceId` and
- * `serviceName` and nothing else about the service, and making the logo demand a
- * catalogue lookup at every menu row would be a lookup that can *fail*, for a
- * glyph.
- */
 export interface ServiceIdentity {
   id: string;
   name: string;
@@ -88,13 +42,8 @@ const SERVICE_MARKS: Record<ServiceId, string> = {
 };
 
 /**
- * A service's mark at `size`, or its initial where the catalogue has outrun the
- * artwork.
- *
- * `aria-hidden` in both branches, and not an oversight: every call site puts the
- * service's **name** immediately beside it, so a mark that announced itself
- * would make a screen reader read the same service twice. Callers that ever draw
- * one alone must supply the name themselves.
+ * `aria-hidden`, because every call site puts the service name beside it. A caller that draws
+ * it alone must supply the name.
  */
 export function ServiceLogo({
   service,

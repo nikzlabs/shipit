@@ -28,8 +28,7 @@ describe("agent-authored pointers — rendering", () => {
   it("renders a preview pointer as a prose link by default", () => {
     render(<MarkdownContent text="Look at [the run](shipit-preview://web/runs/1)." shipitLinks />);
     const el = screen.getByRole("button", { name: "the run" });
-    // No real href: a custom-protocol href would be handed to the OS protocol
-
+    // A custom-protocol `href` would reach the OS protocol handler.
     expect(el.getAttribute("href")).toBeNull();
     expect(el.tagName).toBe("A");
   });
@@ -69,8 +68,7 @@ describe("agent-authored pointers — rendering", () => {
 });
 
 describe("agent-authored pointers — where the schemes are live", () => {
-  // The security boundary. `MarkdownContent` is shared with PR descriptions and
-
+  // Security boundary: other surfaces render text ShipIt did not author.
   it("is inert without the opt-in, rendering only the label", async () => {
     usePreviewStore.setState({
       services: [{ name: "web", status: "stopped", port: 5173, preview: "auto" }],

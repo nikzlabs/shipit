@@ -51,7 +51,6 @@ export function RemoveRepoDialog({
             {sessionLabel} Nothing on GitHub is changed.
           </DialogDescription>
 
-          {/* What's freed (deleted from this workspace) */}
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-(--color-text-tertiary)">
               <MinusCircleIcon size={ICON_SIZE.XS} className="shrink-0 text-(--color-error)" />
@@ -63,7 +62,6 @@ export function RemoveRepoDialog({
             </ul>
           </div>
 
-          {/* What's kept */}
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-(--color-text-tertiary)">
               <CheckCircleIcon size={ICON_SIZE.XS} className="shrink-0 text-(--color-success)" />
@@ -75,7 +73,6 @@ export function RemoveRepoDialog({
             </ul>
           </div>
 
-          {/* Re-add reassurance */}
           <div className="flex items-start gap-2 rounded-md bg-(--color-bg-tertiary) px-3 py-2.5 text-sm text-(--color-text-secondary)">
             <ArrowCounterClockwiseIcon size={ICON_SIZE.SM} className="shrink-0 mt-0.5 text-(--color-text-tertiary)" />
             <span>

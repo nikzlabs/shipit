@@ -73,8 +73,6 @@ describe("DropdownMenuContent overflow contract", () => {
   });
 
   it("does not let a re-render between pointerdown and click eat the gesture", () => {
-
-    // permission must live on the node and survive re-renders.
     const onSelect = vi.fn();
     render(<RerenderingMenu onSelect={onSelect} />);
     const item = screen.getByText("one");
@@ -88,9 +86,6 @@ describe("DropdownMenuContent overflow contract", () => {
   });
 
   it("clears the permission when the next pointerdown begins outside the menu", () => {
-    // The opening tap's pointerdown is outside the menu, and it must also clear
-
-    // click could ride on the stale flag and activate a row it never touched.
     const onSelect = vi.fn();
     render(
       <DropdownMenu defaultOpen>
@@ -111,9 +106,8 @@ describe("DropdownMenuContent overflow contract", () => {
   });
 
   it("does not let one pointerdown authorise a second activation", () => {
-    // The permission is consumed by the click it belongs to, so it cannot be
-    // left armed for a later stray one — which matters because Radix keeps the
-
+    // Radix keeps the content node through the close animation, so the flag cannot rely on a
+    // remount to reset.
     const onSelect = vi.fn();
     render(
       <DropdownMenu defaultOpen>

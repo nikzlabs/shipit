@@ -83,27 +83,14 @@ interface PreviewFrameProps {
   onSendComposeHintToAgent?: () => void;
   onAgentInterfaceMessage?: (text: string, provenance: AgentInterfaceProvenance) => Promise<void>;
   /**
-   * A previewed page asking ShipIt to start the service one of its embeds names
-   * (docs/313-embedded-preview-services req 5). The page cannot start anything
-   * itself — `start_service` is a WebSocket message — and it deliberately holds
-   * no service status, so it says what it wants and every check is applied here
-   * and in `App`.
+   * A previewed page asks to start an embedded service; the checks are here and in `App`
+   * (docs/313-embedded-preview-services req 5).
    */
   onEmbedStartService?: (name: string) => void;
   /**
-   * Whether this pane is actually ON SCREEN, as opposed to merely mounted.
-   *
-   * The pane is deliberately kept mounted behind the other right-panel tabs and
-   * behind the mobile Chat tab, so returning to it is instant. But a preview
-   * that is not on screen must stop rendering AND be told it is hidden, or it
-   * keeps a WebGL canvas drawing and its audio playing behind the Files tree
-   * (nikzlabs/shipit#2418, second site). `PreviewFrame` cannot work this out for
-   * itself: the class that hides it is applied by an ancestor, and
-   * `visibility: hidden` is invisible to geometry — an `IntersectionObserver`
-   * on the iframe reports it as intersecting.
-   *
-   * Defaults to `true` so the signal can only ever *remove* visibility: a caller
-   * that does not pass it gets exactly the previous behavior.
+   * Whether the pane is on screen, not only mounted. An ancestor hides it with `visibility:
+   * hidden`, which geometry and `IntersectionObserver` cannot see, so the caller must say
+   * (nikzlabs/shipit#2418).
    */
   paneVisible?: boolean;
 }
@@ -171,8 +158,8 @@ export function PreviewFrame({
 
   const { slots, slotOrder, iframeRefs, createdSlotsRef, promoteSlot, setSlot, dropSlot, dropSessionSlots, getSlot } = useIframePool();
 
-  // active session is never touched — see the hook.
-
+  // Its containers are gone, so release its iframes; a rebuilt frame has no history, so
+  // forget `slotCanGoBack` too.
   const releaseStoppedSession = useCallback((stoppedSessionId: string) => {
     const dropped = dropSessionSlots(stoppedSessionId);
     if (dropped.length > 0) {
@@ -268,8 +255,8 @@ export function PreviewFrame({
   const activeSlotReady = !!activeSlot;
   const isTransitioning = !activeSlotReady && activePort > 0 && preview?.running && showIframe;
 
-  // never reported "loaded" (non-HTML root, failed injection, a 502 served
-
+  // Settled verdicts, kept per slot: a revisit fetches nothing, so running the timer again
+  // would reload a cached page.
   const [authBlockedSlots, setAuthBlockedSlots] = useState<ReadonlySet<string>>(() => new Set());
   const authSettledRef = useRef<Map<string, string>>(new Map());
   const markAuthBlocked = (key: string, blocked: boolean) =>
@@ -433,13 +420,11 @@ export function PreviewFrame({
       return;
     }
     if (data.type === "path" && event.source) {
-
-      // source window, never by trusting the message.
+      // Identify the slot by source window, never by message content.
       const key = slotKeyForWindow(event.source);
       if (!key) return;
       usePreviewStore.getState().setPreviewPath(key, (data as { path?: unknown }).path);
-      // Equally untrusted, and absent when the page never ran our injected
-
+      // Untrusted too, and absent when the page has no injected script.
       const rawCanGoBack = (data as { canGoBack?: unknown }).canGoBack;
       if (typeof rawCanGoBack === "boolean") {
         setSlotCanGoBack((prev) => (
@@ -461,8 +446,8 @@ export function PreviewFrame({
           return next;
         });
 
-        // all, so the slot must not stay settled or the overlay would come back
-
+        // A late "loaded" overturns the verdict, or the overlay would come back on the next
+        // visit.
         authSettledRef.current.delete(authKey(key));
         markAuthBlocked(key, false);
         if (key === activeSlotKeyRef.current) authRetryRef.current = 0;
@@ -506,8 +491,8 @@ export function PreviewFrame({
 
   }, [activeSlotKey, activeSlotUrl, previewSubdomainUrl, isLocalPreview, refreshKey, activeSlot?.generation]);
 
-  // auth-gated response — never reported "loaded", and fall back to the `src`
-
+  // The injected script navigates, because assigning `src` always loads a new document. Slots
+  // without the script fall back to `src`.
   const previewLinkIntent = usePreviewStore((s) => s.previewLinkIntent);
   // eslint-disable-next-line no-restricted-syntax -- navigates a live iframe to an agent-authored destination
   useEffect(() => {
@@ -530,10 +515,8 @@ export function PreviewFrame({
 
     if (outcome.kind === "navigate") {
       const win = el.contentWindow;
-      // Targeted at the slot's own origin, never `"*"`. A `WindowProxy` keeps
-
-      // page must not be handed. A mismatch drops the message in the browser;
-
+      // Post to the slot's own origin, never `"*"`: the `WindowProxy` survives a navigation
+      // to another site.
       const expectedOrigin = previewOrigin(activeSlotUrl);
       if (win && expectedOrigin && reloadableWindowsRef.current.get(activeSlotKey) === win) {
         win.postMessage({ source: "shipit-toolbar", type: "navigate", url: outcome.url }, expectedOrigin);
@@ -555,15 +538,14 @@ export function PreviewFrame({
       lastRefreshKey.current = refreshKey;
       if (activeSlotKey) {
         markAuthBlocked(activeSlotKey, false);
-        // A manual refresh (or the auth-retry escalation) intentionally
-
+        // The page is fetched again, so an earlier auth verdict should not survive. These bare
+        // keys miss the generation-qualified ones that detection reads (`authKey`).
         loadedSlotsRef.current.delete(activeSlotKey);
         authSettledRef.current.delete(activeSlotKey);
         const el = iframeRefs.current.get(activeSlotKey);
 
-        // 502, an auth-gated response — never reported "loaded", and fall
-
-        // escalation needs (a genuinely blocked slot must re-fetch).
+        // Reload the page the frame is on, through the injected script; assigning `src` would
+        // return to the entry URL. It stays the fallback for a slot without the script.
         if (el?.contentWindow && reloadableWindowsRef.current.get(activeSlotKey) === el.contentWindow) {
           el.contentWindow.postMessage({ source: "shipit-toolbar", type: "reload" }, "*");
         } else if (el && activeSlotUrl) {
@@ -591,8 +573,6 @@ export function PreviewFrame({
   }, [waitingForService, serviceDown, activeSlotKey, activeServiceState?.status, getSlot, setSlot]);
 
   const lastPortLabel = useRef<string | null>(null);
-
-  // DOM tree so the iframe element is never destroyed/recreated.
   const isRunning = !!preview?.running;
   const startupSteps = usePreviewStore((s) => s.startupSteps);
 
@@ -620,7 +600,7 @@ export function PreviewFrame({
   }
   const showSelector = isRunning && allPorts.length > 1;
 
-  // must show its service stopped/starting rather than a green dot.
+  // The service's own status first: a parked port must show that its service is stopped.
   const activeStatus = activeServiceState?.status
     ?? allPorts.find(p => p.port === activePort)?.status
     ?? (isRunning ? "running" : "stopped");
@@ -638,12 +618,8 @@ export function PreviewFrame({
 
   const suggestedWildcardHost = cannotSubdomainPreview ? suggestWildcardHost(apiHost) : null;
 
-  // because they have the same two consequences: the slot is given
-
+  // Hide the iframe instead of removing it, so the page survives.
   const hideIframe = (!isRunning && !showStarting) || !paneVisible || serviceDown;
-
-  // `iframeRefs` is a ref (stable) and `drainPendingReady` is only invoked, never
-  // captured — the effect must fire on slot/visibility changes, not on either
 
   // eslint-disable-next-line no-restricted-syntax -- synchronize cooperative child visibility with iframe-pool state
   useEffect(() => {
@@ -760,7 +736,6 @@ export function PreviewFrame({
     );
   } else if (showServices) {
 
-    // case is a single manual `dev` service the user must start by hand).
     const manualOnly = services.length > 0 && services.every(s => s.preview === "manual");
 
     overlayContent = (
@@ -803,25 +778,18 @@ export function PreviewFrame({
         onRefresh={() => setRefreshKey((k) => k + 1)}
         canGoBack={activeCanGoBack}
         onBack={() => {
-
-          // It navigates the frame's own entry list, never the joint session
-
+          // Through the injected script: it uses the frame's own history, never ShipIt's.
           if (!activeSlotKey) return;
           iframeRefs.current
             .get(activeSlotKey)
             ?.contentWindow?.postMessage({ source: "shipit-toolbar", type: "back" }, "*");
         }}
         onHome={() => {
-
-          // already at root, so this never reloads the front page for its own
-
-          // 502, an auth-gated response — never reported "loaded", and fall
-
+          // The script does nothing at the root already. Slots without it fall back to `src`.
           if (!activeSlotKey || !activeSlotUrl) return;
           const el = iframeRefs.current.get(activeSlotKey);
           const rootUrl = new URL("/", activeSlotUrl).href;
-          // Targeted at the slot's own origin, never `"*"` — same reasoning as
-
+          // The slot's own origin, never `"*"`, as in the pointer effect above.
           const expectedOrigin = previewOrigin(activeSlotUrl);
           if (el?.contentWindow && expectedOrigin && reloadableWindowsRef.current.get(activeSlotKey) === el.contentWindow) {
             el.contentWindow.postMessage({ source: "shipit-toolbar", type: "navigate", url: rootUrl }, expectedOrigin);
@@ -836,9 +804,6 @@ export function PreviewFrame({
         onToggleMaximized={() => setMaximized((m) => !m)}
       />
 
-      {/* Missing-required-secrets banner (087 Phase 2). One row at the top of
-          the panel that links to the Secrets settings tab. Only shown when at
-          least one declared secret is `required: true` and has no value. */}
       <SecretsMissingBanner />
 
       {activeFrameKey && !hideIframe && !fullscreen && pendingMedia && (
@@ -871,13 +836,9 @@ export function PreviewFrame({
           const slot = slots.get(key);
           if (!slot) return null;
           const isActive = key === activeSlotKey;
-
-          // back whole except that you must tap the field to resume. The design
-
-          // `display: none` cannot fail that way, and it drops the frame from
-
-          // stops **audio**, which is exactly why that cooperative protocol
-
+          // Hide with `display: none`: `visibility: hidden` lets a cross-origin page keep
+          // rendering (nikzlabs/shipit#2418). It does not stop audio; the page can do that on the
+          // visibility message.
           const hidden = !isActive || hideIframe;
 
           const useDeviceFrameStyle = isActive && deviceFrameActive;
@@ -905,10 +866,9 @@ export function PreviewFrame({
               style={deviceFrameStyle}
               className={
                 useDeviceFrameStyle
-                  // `box-content`: the 1px frame border must not come out of the
-
-                  // set at an exact width (the whole point of the control) never
-
+                  // `box-content`: the border must not take width from the viewport, or a
+                  // breakpoint at exactly that width is missed
+                  // (docs/278-preview-viewport-freeform-memory req 2).
                   ? `absolute box-content bg-white rounded-md shadow-2xl border border-(--color-border-secondary) ${hidden ? "hidden" : ""}`
                   : `absolute inset-0 w-full h-full ${hidden ? "hidden" : ""} ${isActive && hasErrors && errorPanelOpen ? "max-h-[60%]" : ""}`
               }
@@ -953,7 +913,6 @@ export function PreviewFrame({
             so the wait is the document's state, not a cover over it. */}
       </div>
 
-      {/* Error panel */}
       {hasErrors && errorPanelOpen && (
         <PreviewErrors errors={errors} onSendErrors={onSendErrors} onClearErrors={onClearErrors} />
       )}

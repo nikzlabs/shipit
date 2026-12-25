@@ -44,7 +44,6 @@ export function SearchBar({
         className="flex-1 bg-(--color-bg-elevated) border border-(--color-border-secondary) rounded px-3 py-1.5 text-sm text-(--color-text-primary) placeholder-(--color-text-tertiary) focus:outline-none focus:ring-1 focus:ring-(--color-border-focus)"
       />
 
-      {/* Match count */}
       <span className="text-xs text-(--color-text-secondary) min-w-[4rem] text-center tabular-nums">
         {query.trim()
           ? matches.length > 0
@@ -53,7 +52,6 @@ export function SearchBar({
           : ""}
       </span>
 
-      {/* Prev / Next buttons */}
       <Button
         variant="ghost"
         size="sm"
@@ -75,7 +73,6 @@ export function SearchBar({
         <CaretDownIcon size={ICON_SIZE.SM} />
       </Button>
 
-      {/* Close button */}
       <Button
         variant="ghost"
         size="sm"

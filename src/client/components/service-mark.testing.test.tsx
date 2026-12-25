@@ -1,19 +1,6 @@
 /**
- * The discriminator itself, pinned.
- *
- * {@link queryServiceMark} exists because four assertions need to tell a vendor
- * mark apart from the other glyphs on the same row, and the CSS spelling of that
- * stopped working under jsdom 30 (its docstring has the mechanism). Those
- * assertions now all route through one function, which concentrates the risk: a
- * helper that answered "yes" to any `svg` would make every positive call site
- * vacuous, and one that could never match would make the negative one vacuous —
- * **in both directions the suites stay green while asserting nothing**, which is
- * precisely the failure that just shipped. So the two halves are pinned here
- * rather than trusted.
- *
- * Deliberately built from a real {@link ServiceLogo} and a real Phosphor glyph
- * rather than hand-written `<svg>` literals: a fixture asserting against markup
- * this file made up would keep passing the day `ServiceLogo` changes grid.
+ * A real `ServiceLogo` and a real Phosphor glyph, not literals, so a change of grid fails
+ * here.
  */
 
 import { describe, it, expect, afterEach } from "vitest";

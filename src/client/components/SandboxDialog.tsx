@@ -12,15 +12,8 @@ import { SandboxCapabilityToggles } from "./SandboxCapabilityToggles.js";
 import { DEFAULT_SANDBOX_CAPABILITIES, type SessionCapabilities } from "../../server/shared/types.js";
 
 /**
- * docs/211 — capability picker for a NEW Sandbox session. Renders the shared
- * `SandboxCapabilityToggles` and returns the chosen set to the caller, which
- * POSTs it to `/api/sessions/sandbox`.
- *
- * Since docs/279 this is no longer the only place the grants are chosen — they
- * are editable afterwards from the session's Session settings dialog, which
- * renders the same toggles. This one still exists because the choice has to be
- * made before the first container boots: it is what the session STARTS as.
- * Network defaults on; GitHub and Docker default off (opt-in trust expansions).
+ * Grants are chosen here because they must be set before the first container boots; Session
+ * settings edits them later (docs/211, docs/279).
  */
 export function SandboxDialog({
   open,

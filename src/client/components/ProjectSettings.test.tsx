@@ -10,11 +10,7 @@ import type { SessionInfo } from "../../server/shared/types.js";
 
 const REPO_URL = "https://github.com/org/repo";
 
-/**
- * The secrets panel owns both of its requests since slice 7 — a registered
- * component takes the setting's key and nothing else, so the dialog no longer
- * passes a loader and a saver in. The stub answers the two it makes.
- */
+/** Answers the read and the write the secrets panel makes. */
 let storedKeys: string[] = [];
 let fetchMock: ReturnType<typeof vi.fn>;
 
@@ -109,11 +105,6 @@ const defaultProps: ProjectSettingsProps = {
 };
 
 describe("ProjectSettings", () => {
-  /*
-    The title names the repository the dialog was OPENED for, read from the same
-    place every row reads it (slice 7) — so the header and the rows can never
-    describe two different repositories.
-  */
   it("renders dialog with header and the open repository's name", () => {
     render(<ProjectSettings {...defaultProps} />);
     expect(screen.getByText("Project Settings")).toBeInTheDocument();
@@ -168,12 +159,6 @@ describe("ProjectSettings - Deployments tab", () => {
   });
 });
 
-/**
- * The Secrets tab is the panel `project.secrets` names, placed by the generated
- * block (docs/308-data-driven-settings slice 7). It keeps its own reader and
- * writer, as every registered panel does — so what these drive is the two
- * requests it makes, where they used to be callbacks the dialog passed in.
- */
 describe("ProjectSettings - Secrets tab", () => {
   function renderOnSecretsTab(keys: string[] = []) {
     storedKeys = keys;
@@ -187,11 +172,6 @@ describe("ProjectSettings - Secrets tab", () => {
     });
   });
 
-  /*
-    The names are one repository's, and the panel is opened for one repository
-    at a time — so the read carries the repository the dialog was opened for
-    rather than whichever one is active (slice 7).
-  */
   it("asks for the names of the repository the dialog is open for", async () => {
     renderOnSecretsTab(["API_KEY"]);
     await waitFor(() => {
@@ -208,8 +188,6 @@ describe("ProjectSettings - Secrets tab", () => {
     await waitFor(() => {
       expect(screen.getByTestId("secret-key-0")).toHaveValue("API_KEY");
     });
-    // The value field is blank (the browser never received the value) and
-
     expect(screen.getByTestId("secret-value-0")).toHaveValue("");
     expect(screen.getByTestId("secret-value-0")).toHaveAttribute(
       "placeholder",
@@ -261,12 +239,6 @@ describe("ProjectSettings - Secrets tab", () => {
     });
   });
 
-  /*
-    "Saved" is the server's answer rather than a timer's since the panel owns
-    the write. The refusal half matters more: it used to be swallowed by the
-    dialog's fire-and-forget saver, so a failed save looked exactly like a
-    successful one.
-  */
   it("says Saved once the write has landed", async () => {
     renderOnSecretsTab(["API_KEY"]);
     await waitFor(() => {
@@ -280,6 +252,7 @@ describe("ProjectSettings - Secrets tab", () => {
     expect(useUiStore.getState().toast).toBeNull();
   });
 
+  // A failed save must not look like a successful one.
   it("reports a refused write instead of saying Saved", async () => {
     fetchMock = secretsFetch({ saveOk: false });
     vi.stubGlobal("fetch", fetchMock);
@@ -314,10 +287,6 @@ describe("ProjectSettings - Secrets tab", () => {
       expect(useUiStore.getState().toast?.message).toContain(error);
     });
   });
-
-  /*
-    Every one of these is a defect the independent review found and reproduced.
-  */
 
   it("stays usable once the write lands, however long the plugin refresh takes", async () => {
     fetchMock = secretsFetch({ deferSave: true });
@@ -805,8 +774,6 @@ describe("ProjectSettings - Secrets tab", () => {
     });
   });
 
-  // a row. The key must still move into the declared section rather than
-
   it("moves a stored key out of Custom variables when it becomes declared", async () => {
     renderOnSecretsTab(["STRIPE_KEY", "OTHER"]);
     await waitFor(() => {
@@ -831,8 +798,7 @@ describe("ProjectSettings - Secrets tab", () => {
     expect(customKeys).toContain("OTHER");
   });
 
-  // The rendered custom list is filtered, so row handlers must index the
-
+  // The rendered custom list is filtered, so row handlers must use the original index.
   it("removes the clicked custom row after a key moved to the declared section", async () => {
     renderOnSecretsTab(["STRIPE_KEY", "KEEP_ME", "DROP_ME"]);
     await waitFor(() => {

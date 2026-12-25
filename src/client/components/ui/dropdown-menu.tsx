@@ -43,8 +43,7 @@ const DropdownMenuContent = forwardRef<
     sideOffset = 4,
     collisionPadding = 8,
     portaled = true,
-    // Pulled out of the spread so the guards below cannot be overwritten by a
-
+    // Composed with the guards below; the spread must not overwrite them.
     onPointerDownCapture,
     onPointerUpCapture,
     onClickCapture,
@@ -52,14 +51,10 @@ const DropdownMenuContent = forwardRef<
   },
   ref,
 ) => {
-  // ── The tap that OPENS a menu must never also activate a row ──────────────
-
-  // pointerdown we never saw — is the opening gesture spilling over, and is
-
-  // now". A touch never delivers one (the pointer is implicitly captured by the
-
-  // uses today, would never remount at all). One pointerdown authorises exactly
-
+  // The tap that opens a menu must not also select a row: a touch click lands at the old
+  // coordinates after the menu has moved. One `pointerdown` inside the menu authorises one
+  // click, and the flag must survive re-renders. A mouse `pointerup` inside also counts
+  // (press, drag, release); a touch one does not.
   const gestureStartedInside = useRef(false);
   const contentNodeRef = useRef<ComponentRef<typeof DropdownMenuPrimitive.Content> | null>(null);
   const setContentRef = useCallback(
@@ -69,8 +64,6 @@ const DropdownMenuContent = forwardRef<
     },
     [ref],
   );
-
-  // click it belongs to. It must survive every re-render of the content:
 
   // eslint-disable-next-line no-restricted-syntax -- document pointerdown subscription with cleanup (browser API subscription)
   useEffect(() => {
@@ -110,10 +103,7 @@ const DropdownMenuContent = forwardRef<
       className={cn(
         "z-50 min-w-32 rounded-lg border border-(--color-border-primary) bg-(--color-bg-elevated) py-1 shadow-xl",
 
-        // — silently, because `overflow-hidden` shows no scrollbar. The rows
-
-        // already fit are unaffected (a max-height never shrinks them).
-
+        // Without the cap, rows that do not fit are unreachable.
         "max-h-(--radix-dropdown-menu-content-available-height) overflow-y-auto overflow-x-hidden",
         "data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95",
         "data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95",

@@ -14,20 +14,6 @@ import userEvent from "@testing-library/user-event";
 import { ServiceSelector } from "./ServiceSelector.js";
 import type { ServiceChoice } from "./model-choice.js";
 
-/**
- * A brand mark, told apart from the glyphs a row already had.
- *
- * `querySelector("svg")` is NOT good enough here and cross-backend review said
- * so: the selected row carries a checkmark and every trigger carries a caret, so
- * a bare svg query passes with the logo missing — the exact regression these
- * tests exist to catch. Every mark is drawn on Simple Icons' 24×24 grid;
- * Phosphor's glyphs are 256×256, which makes the viewBox an exact discriminator.
- *
- * The discriminator is unchanged; only the way it is read is. It used to be the
- * CSS selector `svg[viewBox="0 0 24 24"]`, which jsdom 30 stopped matching —
- * including in the negative assertion below, where a never-matching selector
- * passes `toBeNull()` for the wrong reason. See `queryServiceMark`.
- */
 import { queryServiceMark } from "../service-mark.testing.js";
 
 const services: ServiceChoice[] = [

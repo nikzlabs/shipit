@@ -228,8 +228,6 @@ describe("ViewportResizeHandles", () => {
   it("keeps the corner pointer-only: hidden from AT, unfocusable, deaf to keys", () => {
     render(<Harness />);
     const xy = screen.getByTestId("viewport-handle-xy");
-    // role=button here would promise Enter/Space activation that cannot
-
     expect(xy).toHaveAttribute("aria-hidden", "true");
     expect(xy).not.toHaveAttribute("role");
     expect(xy).not.toHaveAttribute("tabindex");
@@ -243,7 +241,8 @@ describe("ViewportResizeHandles", () => {
     fireEvent.pointerDown(screen.getByTestId("viewport-handle-x"), { clientX: 100, clientY: 50, button: 0 });
     expect(screen.getByTestId("viewport-drag-shield")).toBeInTheDocument();
 
-    // pointer is held: the move must not resize B's viewport with A's geometry.
+    // The session changes while the pointer is held; A's geometry must not resize B's
+    // viewport.
     useSessionStore.setState({ sessionId: "session-b" });
     fireEvent.pointerMove(document, { clientX: 200, clientY: 50 });
     expect(usePreviewStore.getState().devicePreset?.id).toBe("iphone-16");

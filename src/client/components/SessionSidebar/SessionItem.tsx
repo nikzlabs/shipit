@@ -94,8 +94,6 @@ export function SessionItem({ session, isCurrent, onResume, onSelectCurrent, onA
     }
   }, [session.id, onResume]);
 
-  // store's `messages` are only the active session's, and a rewind restore must
-
   const rewindRecovery = useSessionStore((s) => s.rewindRecoveries[session.id]);
   const canRecoverRewind = isCurrent && !!rewindRecovery && rewindRecovery.expiresAt > Date.now();
 

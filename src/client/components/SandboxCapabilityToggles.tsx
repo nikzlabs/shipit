@@ -1,17 +1,6 @@
 /**
- * docs/211 / docs/279 — the four sandbox capability toggles, with the inline
- * notes explaining what each grant actually widens.
- *
- * Extracted from `SandboxDialog` because the grants are no longer chosen only at
- * creation (docs/279 req 1): the creation dialog and the per-session Session
- * settings dialog both render this, so the two surfaces cannot end up describing
- * the same grant differently — which matters more here than for ordinary UI
- * reuse, since the notes are what the user's trust decision is based on.
- *
- * Stateless: the owner holds the set and applies the returned one. The sub-grant
- * rule (docs/224 — "Allow merging PRs" is meaningless without GitHub access) is
- * applied here so both callers get it, and again server-side in
- * `normalizeCapabilities`, which is the copy that actually enforces it.
+ * Shared by the creation dialog and Session settings, so both describe a grant in the same
+ * words (docs/211, docs/279).
  */
 
 import { GitBranchIcon, ShippingContainerIcon, GlobeIcon } from "@phosphor-icons/react";
@@ -31,7 +20,8 @@ export function SandboxCapabilityToggles({
   const toggle = (key: keyof SessionCapabilities) => {
     const next = { ...capabilities, [key]: !capabilities[key] };
 
-    // clears it so a re-enabled toggle never silently carries a stale grant.
+    // Merging needs GitHub access (docs/224). Clear it, so a re-enabled GitHub grant never
+    // brings back a stale one; `normalizeCapabilities` enforces the rule on the server.
     if (key === "git" && !next.git) next.dangerousGitHubOps = false;
     onChange(next);
   };

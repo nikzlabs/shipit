@@ -1,5 +1,3 @@
-
-
 import { getModel } from "../../../server/shared/catalogue/index.js";
 import type { AgentOption, EligibleModelOption } from "../../agent-types.js";
 
@@ -76,23 +74,9 @@ export interface HarnessChoice {
 }
 
 /**
- * docs/264-agent-roles req 6 — **which harnesses can run this model**, on this install.
- *
- * A role names its harness and never derives it, so the editor has to offer the
- * set rather than pick from it. Most models have exactly one member here and the
- * field is a readout; `deepseek-flash` has two (`services.ts` declares all three
- * API styles on it, so both harnesses share it), and there the harness is a real
- * choice only the user can make.
- *
- * **Read from the server's own per-harness eligibility, not re-derived.** Each
- * `AgentOption.eligibleModels` is the credential-filtered join the server
- * computed for that harness, so asking which harnesses list this triple is a
- * lookup in what the server sent — the opposite of reimplementing `resolveStyle`
- * in the browser. The server still validates the save (req 6), which is where a
- * combination this list would allow but the catalogue would not is refused.
- *
- * Empty when the model is not eligible anywhere — the stranded case, where the
- * editor shows the stored harness id as text instead of a control.
+ * Installed harnesses that can run this model (docs/264-agent-roles req 6), read from the
+ * server's credential-filtered eligibility rather than re-derived. Empty when the model is
+ * stranded; the server still validates the save.
  */
 export function harnessesForModel(
   agents: AgentOption[],

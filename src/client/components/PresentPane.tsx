@@ -1,5 +1,3 @@
-
-
 // eslint-disable-next-line no-restricted-imports -- useEffect: unseen badge, keyboard nav, lazy content fetch, view-mode reset, draft cleanup
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useEventListener } from "../hooks/useEventListener.js";
@@ -53,7 +51,7 @@ export function PresentPane({ isActiveTab, onSendComments, onAskAgentReview, onA
   const setGalleryOpen = usePresentStore((s) => s.setGalleryOpen);
   const markSeen = usePresentStore((s) => s.markSeen);
 
-  // and never deliver it.
+  // Keyed by artifact, so one artifact's failed fetch is not blamed on the next.
   const [fetchError, setFetchError] = useState<{ presentId: string; message: string } | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>("rendered");
   const [removingId, setRemovingId] = useState<string | null>(null);
@@ -149,8 +147,8 @@ export function PresentPane({ isActiveTab, onSendComments, onAskAgentReview, onA
     if (!linkTarget || !linkTargetIsActive) return;
     if (handledClickRef.current === linkTarget.clickId) return;
 
-    // this tab later cannot replay it. `handledClickRef` alone is not enough:
-
+    // Also release the store's target: the ref is empty after a remount and would replay the
+    // click. An HTML fragment stays, because dropping it rebuilds the frame and undoes the scroll.
     const done = (keepTarget = false) => {
       handledClickRef.current = linkTarget.clickId;
       if (!keepTarget) usePresentStore.getState().clearLinkTarget(linkTarget.clickId);
@@ -192,9 +190,7 @@ export function PresentPane({ isActiveTab, onSendComments, onAskAgentReview, onA
     match.scrollIntoView({ block: "start", behavior: "smooth" });
   }, [linkTarget, linkTargetIsActive, activeContent, activeError, kind, active?.filePath]);
 
-  // store re-checks emptiness, so a stale closure can never drop a real draft.
-
-  // closure can never drop a real draft.
+  // The store re-checks emptiness, so a stale closure cannot drop a real draft.
   const discardOutgoing = review.discardEmptyDraftNow;
   // eslint-disable-next-line no-restricted-syntax -- best-effort draft cleanup on nav/blur/unmount; deps intentionally exclude discardOutgoing
   useEffect(() => {

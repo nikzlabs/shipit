@@ -3,14 +3,8 @@ import { ICON_SIZE } from "../../../design-tokens.js";
 import type { BranchSyncStatus } from "../../../../server/shared/types/github-types.js";
 
 /**
- * BranchSyncIndicator — says out loud that the branch has not reached GitHub.
- *
- * The same fact disables the merge button, but when managed auto-merge is armed
- * that button is not rendered at all: the PR simply never merged and the only
- * record was one deduplicated `[auto-merge] Holding merge …` line in the
- * orchestrator's stdout. `ahead` is now repaired automatically, so this is
- * mostly the label for a `diverged` branch and for a repair that has not landed
- * yet — either way the user can see why nothing is happening.
+ * Shown when the merge button is not rendered, so the state stays visible without the
+ * button's tooltip.
  */
 export function BranchSyncIndicator({ sync }: { sync: BranchSyncStatus | undefined }) {
   const label = sync?.state === "ahead"

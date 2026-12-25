@@ -1,5 +1,3 @@
-
-
 // eslint-disable-next-line no-restricted-imports -- useEffect: derived UI-state resets + timeouts
 import { useEffect, useState, useRef } from "react";
 import { useSessionStore } from "../../stores/session-store.js";
@@ -63,8 +61,7 @@ export function SessionHealthStrip({ sessionId, onReconnectWs }: SessionHealthSt
     setMemoryExhausted(null);
   }, [sessionId, setHealth, setError, setActionError, setRescueState, setInterruptError, setPauseNotice, setMemoryExhausted]);
 
-  // tab switch mid-restart, the timeout must reflect when the user clicked
-
+  // Count from the click, so a remount in mid-restart does not restart the timeout.
   // eslint-disable-next-line no-restricted-syntax -- timeout for derived UI state
   useEffect(() => {
     if (!isRestarting || !restartStartedAt) return;

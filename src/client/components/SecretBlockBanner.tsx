@@ -1,20 +1,7 @@
 /**
- * SecretBlockBanner — docs/213 / planning#317.
- *
- * Sits above the composer for as long as the session's auto-commit is refused
- * because a likely credential is in the working tree, and disappears the moment
- * a commit lands.
- *
- * It exists because the refusal's original surface — a single persisted chat
- * notice — was reliably missed: it renders with the weight of any other row, so
- * a block announced before a few long agent turns is buried, while *every* turn
- * after it silently fails to commit too (`autoCommit` re-stages the whole tree,
- * so one flagged line stops the branch advancing at all). The state has to be
- * the thing on screen, not the announcement of it.
- *
- * Deliberately has no dismiss control. The banner is not a notification; it is
- * the rendering of a live, blocking condition, and the only way out is to make
- * the condition false.
+ * Shown while a likely credential blocks commits or pushes
+ * (docs/213-secret-scan-autocommit). No dismiss control: it is a live block, and only a clean
+ * scan clears it.
  */
 
 import { useSessionStore } from "../stores/session-store.js";

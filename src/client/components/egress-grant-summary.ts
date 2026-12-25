@@ -1,18 +1,8 @@
 import type { EgressHostGrantOutcome, EgressHostReach } from "../../server/shared/types.js";
 
 /**
- * planning#376 — the one wording for "you allowed a host; here is what took
- * effect", shared by the two surfaces that grant one (the Plugins card's host
- * row and Settings → Network).
- *
- * It renders the server's answer and derives nothing of its own: which surfaces
- * are live is read out of `liveNow` / `staleUntilRestart`, never re-inferred
- * from the scope. The scope only picks the words for "for this session" vs "for
- * every session" — the two behave differently, which is the whole complaint the
- * issue records, so the difference has to be reported rather than guessed.
- *
- * Backticks are markup: both callers render the result through `RichErrorText`,
- * the same renderer the Plugins card already uses for host and plugin names.
+ * Report which surfaces are live only from `liveNow` / `staleUntilRestart`; never infer it
+ * from the scope (planning#376). Backticks are markup for `RichErrorText`.
  */
 
 export type EgressGrantKind =
@@ -26,13 +16,8 @@ export type EgressGrantKind =
   | "excluded";
 
 /**
- * planning#383 — why a host cannot be granted, in the words the user needs, for
- * the surface that must say it INSTEAD of offering a button.
- *
- * Shared with {@link summarizeEgressGrant} so the Plugins card's buttonless row
- * and the after-the-click report say the same thing about the same state. Only
- * the two `blocked-*` verdicts have an answer here; the others are not a reason
- * anything failed, so asking for one is a caller bug and reads as `null`.
+ * Shared by the buttonless row and the after-click report, so both give the same reason
+ * (planning#383).
  */
 export function egressBlockedReason(reach: EgressHostReach): { headline: string; detail: string } | null {
   if (reach === "blocked-by-deployment") {
@@ -62,13 +47,7 @@ export interface EgressGrantSummary {
   restartSessionId: string | null;
 }
 
-/**
- * The clause both global outcomes open with. A plugin's companion CLI and its
- * install run in a container created per invocation, so they read the live
- * config — the one surface that is *ahead* of the agent rather than behind it
- * (`plugin-egress.ts`), and the reason "a running service may need a restart"
- * was never the whole answer.
- */
+/** Plugin containers are created per invocation, so they read the live config. */
 const FRESH_CONTAINERS =
   "Anything started from now on has it — including a plugin's own command or install, which runs in a container created per invocation.";
 

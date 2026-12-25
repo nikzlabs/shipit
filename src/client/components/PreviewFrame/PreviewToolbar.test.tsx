@@ -2,7 +2,6 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent, within } from "@testing-library/react";
 import { PreviewToolbar } from "./PreviewToolbar.js";
 
-// could never perform.
 vi.stubGlobal("ResizeObserver", class {
   observe() {}
   unobserve() {}
@@ -47,20 +46,12 @@ function toolbar(container: HTMLElement): HTMLElement {
   return el;
 }
 
-/**
- * Every text label in the bar must participate in the collapse ladder, either
- * by carrying a hide class itself or by sitting inside something that does.
- *
- * This is the shape of defect the layout tests cannot see: a label rendered as
- * a bare text node (as the non-selector service name was) is invisible to the
- * `data-hide-*` flags, so the bar keeps overflowing after every stage has been
- * spent and the original clipping comes back.
- */
 function classOf(el: Element): string {
 
   return el.getAttribute("class") ?? "";
 }
 
+/** Text labels that no hide class covers; such a label keeps the bar overflowing after every collapse stage. */
 function unladderedLabels(root: HTMLElement): string[] {
   const orphans: string[] = [];
   const walk = (node: Node, covered: boolean) => {
@@ -131,8 +122,6 @@ describe("PreviewToolbar collapse wiring", () => {
   });
 
   it("keeps the auto-fix checkbox named once its label is hidden", () => {
-
-    // checkbox — a control a screen reader cannot announce.
     const { container } = render(<PreviewToolbar {...baseProps} />);
     toolbar(container).dataset.hideAutofix = "true";
     expect(screen.getByRole("checkbox", { name: "Auto-fix" })).toBeInTheDocument();

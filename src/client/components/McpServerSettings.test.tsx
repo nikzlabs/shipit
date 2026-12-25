@@ -51,11 +51,6 @@ class FakeFetch {
   }
 }
 
-/**
- * Whether a session is running is the panel's own read now, not a prop the
- * dialog drills into it — the component a declaration names takes the setting's
- * key and nothing else (docs/308-data-driven-settings slice 6).
- */
 function renderPanel({ activeSession = false } = {}) {
   useSessionStore.getState().setSessionId(activeSession ? "session-1" : undefined);
   render(<McpServerSettings />);

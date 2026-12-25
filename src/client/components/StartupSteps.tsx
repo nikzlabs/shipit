@@ -32,7 +32,6 @@ export function StartupSteps({ steps }: { steps: StartupStep[] }) {
     <div className="w-full max-w-sm space-y-1.5">
       {steps.map((step) => (
         <div key={step.stepId}>
-          {/* Step row */}
           <div className="flex items-center gap-2 text-sm">
             <StepIcon status={step.status} />
             <span className={step.status === "pending" ? "text-(--color-text-tertiary)" : "text-(--color-text-primary)"}>
@@ -44,12 +43,10 @@ export function StartupSteps({ steps }: { steps: StartupStep[] }) {
             </span>
           </div>
 
-          {/* Error message */}
           {step.status === "error" && step.message && (
             <p className="ml-6 mt-0.5 text-xs text-orange-400">{step.message}</p>
           )}
 
-          {/* Log lines */}
           {step.logLines.length > 0 && (step.status === "running" || step.status === "error") && (
             <pre className="ml-6 mt-1 text-[10px] leading-tight text-(--color-text-tertiary) bg-(--color-bg-tertiary) rounded px-2 py-1.5 max-h-[5lh] overflow-hidden font-mono whitespace-pre-wrap break-all">
               {step.logLines.join("\n")}

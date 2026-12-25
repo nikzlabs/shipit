@@ -1,18 +1,6 @@
 /**
- * SubagentFullReport — the final report a subagent hands back, shown whole in
- * the sub-agent dialog (docs/339 req 9), and the two things that are not one:
- * the CLI's background-launch acknowledgement, and a failure.
- *
- *   - docs/109 reqs 1/2 — a `run_in_background` Task returns machinery
- *     addressed to the *agent*, not a report. It is recognised
- *     ({@link isBackgroundLaunchAck}) and replaced with a running row.
- *   - req 3 — the report sits in a bordered panel with a label, so it reads as
- *     quoted output rather than as the parent agent's own prose.
- *   - req 5 — the accounting footer becomes chips. `agentId` never reaches the
- *     DOM; `parseReportMeta` drops it.
- *   - req 8 — the transcript carries only a clamped head
- *     (`sliceSubagentReport` on the serve path). Opening the report fetches the
- *     rest.
+ * The final report of a sub-agent (docs/339-subagent-lines-above-input req 9), or a running row for
+ * a background-launch acknowledgement. `agentId` is never shown.
  */
 
 // eslint-disable-next-line no-restricted-imports -- useEffect: fetches the full report from an HTTP endpoint when the view that displays it mounts, with cancellation. See useFullReport below.
@@ -135,14 +123,8 @@ function ReportChips({ meta }: { meta: SubagentReportMeta }) {
 }
 
 /**
- * docs/109 req 8 — fetch the whole report when it is shown.
- *
- * Reads the same endpoint as `ToolResult`'s lazy body, which serves from the
- * persisted row: the slice runs on the serve path only, so the stored content
- * is always whole. A report is a TOP-LEVEL tool result, committed in the same
- * tick as its emit (`agent-listeners.ts`), so opening it on the turn that just
- * produced it cannot outrun the write. A report that was never truncated needs
- * no fetch at all.
+ * Only the served copy is clamped. The persisted row is whole and is committed in the same
+ * tick as its emit, so the fetch cannot outrun the write.
  */
 function useFullReport(result: ToolResultBlock): { text?: string; loading: boolean; error: boolean } {
   const sessionId = useSessionStore((s) => s.sessionId);

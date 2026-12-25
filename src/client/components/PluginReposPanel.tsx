@@ -94,19 +94,13 @@ function PluginRepoCard({
   // Every declared credential this repo's plugins LACK and cannot work without.
   const missingKeys = keys.filter((c) => !c.satisfied && !c.optional);
 
-  // need: the project may have decided never to set it, and an alarm that
-  // cannot be cleared is one the reader learns to ignore.
   const optionalKeys = keys.filter((c) => !c.satisfied && c.optional);
 
   const setKeys = keys.filter((c) => c.satisfied);
 
-  // reach is stated quietly, because the requirement asks the session to SHOW
-
   const allowedHosts = hosts.filter((h) => h.reach === "allowed");
 
   const grantableHosts = hosts.filter((h) => h.reach === "grantable" && !h.optional);
-
-  // instead of offering one. Collapsed into a single row because the reason is a
 
   const ungrantableHosts = hosts.filter(
     (h) => !h.optional && (h.reach === "blocked-by-session" || h.reach === "blocked-by-deployment"),
@@ -115,12 +109,11 @@ function PluginRepoCard({
   const optionalHosts = hosts.filter((h) => h.optional && h.reach !== "allowed");
   const blockedReason = ungrantableHosts[0] ? egressBlockedReason(ungrantableHosts[0].reach) : null;
 
-  // and set", and a count that never reaches zero however much the user sets is
-
+  // Optional gaps are not counted: an alarm the user has chosen not to clear gets ignored.
   const needCount = missingKeys.length + grantableHosts.length + ungrantableHosts.length;
 
-  // grant because the row unmounts on the way out: a success removes the gap the
-
+  // Held on the card, not on the host row: a successful grant removes the gap, and the row
+  // unmounts with it.
   const [grant, setGrant] = useState<EgressHostGrantOutcome | null>(null);
   const [failedHost, setFailedHost] = useState<string | null>(null);
 
@@ -160,18 +153,13 @@ function PluginRepoCard({
             <Chip tone="warn">{`${repo.issues.length} problem${repo.issues.length > 1 ? "s" : ""}`}</Chip>
           )
         )}
-        {/* reqs 23, 24 — an unset credential and an unallowed host are needs,
-            not failures: the version is live and whole, one user act away from
-            working. They share one chip because they are the same kind of thing
-            to the person reading the card — something to go and set. */}
+        {/* docs/262-plugins reqs 23, 24: a missing required credential or host is a need, not a
+            failure. */}
         {needCount > 0 && (
           <Chip tone="warn">{`${needCount} need${needCount > 1 ? "s" : ""}`}</Chip>
         )}
-        {/* req 12, mockup-plugins-tab.html §1 — the header's one action, right
-            of everything that identifies the version it would move. Disabled
-            while a round this session already started is running: refresh IS
-            that round (`plugin-refresh.ts`), and a second one would queue
-            behind the first and report on it. */}
+        {/* Disabled while a round runs: that round is this refresh, and a second one would
+            queue behind it. */}
         {canRefresh && (
           <CardAction
             className="ml-auto"
@@ -245,10 +233,8 @@ function PluginRepoCard({
         </div>
       )}
 
-      {/* req 23 — a missing key is a named gap: which plugin, which name, and
-          the one action that closes it. "Add key…" opens the CONSUMING
-          project's secret store; the plugin repository's own store is never
-          what a value is saved into (plan §3). */}
+      {/* docs/262-plugins req 23: "Add key…" opens the consuming project's secret store, never the
+          plugin repository's. */}
       {missingKeys.map((need) => (
         <div
           key={`${need.alias}:${need.name}`}
@@ -264,9 +250,6 @@ function PluginRepoCard({
         </div>
       ))}
 
-      {/* req 24 — the same shape for a declared host the session may not reach,
-          with the two scopes the requirement names. The declaration itself
-          granted nothing: pressing one of these is the deliberate user act. */}
       {grantableHosts.map((need) => (
         <HostNeedRow
           key={`${need.alias}:${need.host}`}
@@ -285,10 +268,7 @@ function PluginRepoCard({
         />
       ))}
 
-      {/* planning#383 — ONE row for every host no grant can reach, and NO button
-          on it, because every button there is a lie. It names the hosts so the
-          gap is still visible (req 24's whole point), and says who could change
-          it — which is never the person reading the card. */}
+      {/* planning#383: no button, because no grant can reach these hosts. */}
       {blockedReason && (
         <div
           className="flex flex-wrap items-start gap-2 border-t border-(--color-border-primary) px-3 py-2 text-sm"
@@ -307,11 +287,7 @@ function PluginRepoCard({
         </div>
       )}
 
-      {/* reqs 23, 24 — the optional half of both lists, below every real need.
-          "`assetgen` can use `pixellab.ai`" has to read differently from
-          "`assetgen` needs `fal.run`": one is an offer, the other a gap. Same
-          rows, same actions, quieter voice — the user who wants to close it
-          still can, and the user who never will is not told off for it. */}
+      {/* docs/262-plugins reqs 23, 24: the optional half of both lists: an offer, not a gap. */}
       {optionalKeys.map((need) => (
         <div
           key={`${need.alias}:${need.name}`}
@@ -385,29 +361,13 @@ function PluginRepoCard({
           className="flex items-start gap-2 border-t border-(--color-border-primary) px-3 py-2 text-sm"
         >
           <WarningIcon size={ICON_SIZE.SM} className="mt-0.5 flex-none text-(--color-warning)" />
-          {/* Every issue this feature produces quotes its identifiers in
-              backticks — a plugin name, a command, a `overrides.…` path — and
-              this row rendered them as literal characters (seen in the dogfood:
-              "`probe` declares an install command…"). The same strings are also
-              read in a terminal by `shipit plugin refresh`, where backticks are
-              right, so the markup stays in the string and the renderer is what
-              understands it. `RichErrorText` is the existing one.
-
-              `links={false}` because an issue is not always ShipIt's prose: an
-              activation failure carries git's output and a plugin's own install
-              stderr, and linkifying those would let a third-party repository
-              put an external link into this panel (review finding). */}
+          {/* `links={false}`: an issue can carry git output or a plugin's install stderr,
+              which must not become links here. */}
           <span className="min-w-0 break-words"><RichErrorText text={issue} links={false} /></span>
         </div>
       ))}
 
-      {/* planning#511 — a cost, beside the problems and never among them. The
-          version is live and whole; what this says is that every session
-          re-installs its dependencies because the plugin's install does not
-          qualify for ShipIt's shared store. Tertiary text and no warning
-          colour, so a card with this row and nothing else still reads as
-          healthy — the count chip and the tab's attention dot both key off
-          `issues`, which this is not part of. */}
+      {/* planning#511: a cost, not a problem, so it is never counted in `issues`. */}
       {repo.depStoreNotice && (
         <div className="flex items-start gap-2 border-t border-(--color-border-primary) px-3 py-2 text-xs text-(--color-text-tertiary)">
           <HourglassMediumIcon size={ICON_SIZE.SM} className="mt-0.5 flex-none" />
@@ -419,19 +379,8 @@ function PluginRepoCard({
 
       {!isSelf && repo.status === "active" && (
         <div className="border-t border-(--color-border-primary) px-3 py-2 text-xs text-(--color-text-tertiary)">
-          {/* This sentence used to end "…land with the remaining plugin
-              mechanics (docs/262)" — the honest placeholder of tab v0, left
-              behind once those mechanics shipped, so an ACTIVE card told the
-              user its commands, skills and services did not exist yet (found in
-              the dogfood).
-
-              It states the CHECKOUT as fact and the rest as following, which is
-              the true shape: `emitPluginReposUpdated` pushes the refetch that
-              produced this card BEFORE it fire-and-forgets the container
-              prepare and the service reconcile (`service-manager-setup.ts`), so
-              a card asserting that all four already agree would be asserting
-              req 15 rather than reporting it (review finding). Anything that
-              could not follow is an issue row above this one. */}
+          {/* State only the checkout as fact: the update message does not wait for container
+              preparation or service reconciliation. */}
           Checked out at this exact commit. Its files, companion CLIs, skills and services follow
           it — anything that could not be updated is reported above.
         </div>
@@ -487,20 +436,9 @@ function AddKeyAction({ consumerRepoUrl }: { consumerRepoUrl: string | null }) {
 }
 
 /**
- * req 12 — what the Refresh press did, said where it was pressed.
- *
- * It exists because THREE of the four outcomes are invisible in the card the
- * refetch brings back. `unchanged` is the plain case: the branch tip is what is
- * already live, so a correct refresh leaves the card byte-identical and the
- * button reads as broken. A re-install lands on the same commit for the same
- * reason (docs/266 reqs 5, 6). Even `activated` only moves nine characters of a
- * commit chip, which is not an answer to "did that work?".
- *
- * The failure half is deliberately still reported here even though the card
- * grows an issue row for it: the row is about the repository's state, this is
- * about the act, and a user who pressed a button is owed the answer next to it.
- * `RichErrorText` with `links={false}` because a detail carries git's output
- * and a plugin's own install stderr — the same reason the issue rows do.
+ * What the Refresh press did (docs/262-plugins req 12). Shown because a refresh can leave
+ * the card identical, so the button would look broken. `links={false}`: the detail can carry git
+ * output and install stderr.
  */
 function RefreshOutcomeRow({
   outcome,
@@ -555,28 +493,9 @@ function RefreshOutcomeRow({
 }
 
 /**
- * req 24's affordance: one declared host the session's egress allowlist does
- * not cover, with the two scopes the requirement names — "for the session or
- * for the whole ShipIt instance".
- *
- * The wording states what is true rather than what is convenient. It says the
- * host is not in the allowlist, not that a call was blocked: what enforcement
- * covers differs per execution surface (a plugin service rides the session's
- * containment, a companion-CLI invocation container has its own network), and
- * an allowlist entry is the fact both scopes are about either way.
- *
- * planning#376 — the OUTCOME is reported after the click, by the card
- * (`onGranted`), rather than predicted in these tooltips. The two scopes behave
- * very differently and only the server knows which reload it ran.
- *
- * `optional` (reqs 23, 24) changes the sentence and the tone, and nothing else:
- * a host the plugin can use rather than needs is still named, still carries its
- * true `reach`, and still offers the grant — because the user may want it after
- * all, and the requirement's affordance is not theirs to lose for having
- * declared the host honestly. Where no grant would work (planning#383) the row
- * says why instead of offering a button, exactly as the required rows do; that
- * reason is stated per row here rather than collapsed into one, because an
- * optional row is already the quiet case and there is at most a handful.
+ * A declared host the session may not reach (docs/262-plugins req 24). Says that the host is not in
+ * the allowlist, not that a call was blocked: enforcement differs per surface. `optional` changes
+ * only the wording and the tone.
  */
 function HostNeedRow({
   alias,
@@ -641,14 +560,8 @@ function HostNeedRow({
       </div>
       {!blocked && (
         <span className="ml-auto flex flex-none items-center gap-2">
-          {/* Both tooltips state only WHERE the entry lands, which is a fact
-              about the write. Neither predicts which surfaces end up live: the
-              old "a running service may need a restart to pick it up" was wrong
-              in both directions (the agent is equally stale; a plugin's own
-              command container is created per invocation and is allowed at once),
-              and any replacement guess would be wrong for an unenforced
-              deployment, an Open session, or one with no container. That answer
-              is now reported after the click, from the server (planning#376). */}
+          {/* Only the server knows what took effect, so that is reported after the click
+              (planning#376). */}
           <CardAction
             disabled={busy}
             title="Add it to this session's allowlist — this session only. What it took effect on is reported here afterwards."
@@ -670,17 +583,8 @@ function HostNeedRow({
 }
 
 /**
- * planning#376 — the answer to "what did that do?", stated where the act
- * happened. Before this the host row simply vanished on success and the only
- * account of the difference between the two scopes was a `title` tooltip on the
- * button you had already pressed.
- *
- * Every fact here comes from the server's `grant`: it ran the reload (or did
- * not) and can see what is running, so the card reports rather than predicts —
- * the same reason enforcement and this card read one answer.
- *
- * The restart is offered only when the outcome names a session to restart, and
- * never while a turn is running: restarting the container kills the agent.
+ * Reports the server's `grant` (planning#376). No restart while a turn runs: it would kill
+ * the agent.
  */
 function HostGrantOutcomeRow({
   grant,

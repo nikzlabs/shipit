@@ -13,12 +13,9 @@ import { oauthSourceForServer } from "./utils/auth.js";
 import type { McpServerConfig, McpTestResult } from "../../../server/shared/types.js";
 
 /**
- * The panel `mcp.servers` and `mcp.oauthProvider` name
- * (docs/308-data-driven-settings).
- *
- * A registered component takes the setting's key and nothing else, so whether a
- * session is running — which decides whether there is anywhere to run a test —
- * is read here rather than drilled in from `App.tsx`.
+ * The component `mcp.servers` and `mcp.oauthProvider` name (docs/308-data-driven-settings).
+ * It reads the session state itself, because a registered component gets only the setting's
+ * key.
  */
 export function McpServerSettings() {
   const hasActiveSession = useSessionStore((s) => s.sessionId !== undefined);

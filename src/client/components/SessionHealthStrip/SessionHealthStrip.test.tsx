@@ -1,5 +1,3 @@
-
-
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { render, screen, cleanup, fireEvent, waitFor, act } from "@testing-library/react";
 import { SessionHealthStrip } from "./SessionHealthStrip.js";
@@ -77,8 +75,6 @@ function defaultPolls(body: unknown = healthMissing) {
 describe("SessionHealthStrip", () => {
   describe("state preservation across unmount/remount (tab switch)", () => {
     it("preserves the rescue overlay when the strip is unmounted+remounted mid-restart", async () => {
-
-      // the button so the test isn't sensitive to fetch ordering.
       const startedAt = Date.now();
       useSessionStore.getState().setRescueState({
         phase: "restarting_agent",
@@ -95,8 +91,6 @@ describe("SessionHealthStrip", () => {
       });
 
       unmount();
-
-      // CRITICAL: the unmount must NOT have wiped rescueState. Before the
 
       expect(useSessionStore.getState().rescueState).not.toBeNull();
       expect(useSessionStore.getState().rescueState?.phase).toBe("restarting_agent");

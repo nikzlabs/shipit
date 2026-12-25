@@ -33,8 +33,8 @@ describe("RepoColorPicker", () => {
     expect(screen.getAllByRole("radio")).toHaveLength(REPO_COLOR_COUNT);
   });
 
-  // The swatch must paint with the SAME custom property the sidebar edge uses,
-
+  // The swatch must use the same custom property as the sidebar edge, so the two always
+  // match.
   it("paints each swatch with its own palette custom property", () => {
     render(<RepoColorPicker />);
     const swatch = screen.getByTestId("repo-color-7");
@@ -60,8 +60,7 @@ describe("RepoColorPicker", () => {
     expect(setRepoColorIndex).toHaveBeenCalledWith(url, 11);
   });
 
-  // A repo written before the backfill migration has no color: the picker must
-
+  // A repo written before the backfill migration has no colour.
   it("renders with no selection when the repo has no stored color", () => {
     useRepoStore.setState({ repos: [{ ...repo, colorIndex: undefined }] });
     render(<RepoColorPicker />);

@@ -5,10 +5,8 @@ import { useUiStore } from "../stores/ui-store.js";
 import type { WsStatus } from "../hooks/useWebSocket.js";
 
 /**
- * The top panel's one banner slot, in the two positions it has been iterated
- * into: absolutely centred in the header on desktop, a padded row under the
- * header on mobile (docs/304 req 2). All occupants live here so none can
- * drift away from that position.
+ * The top panel's one banner slot: centred in the header on desktop, a padded row below it on
+ * mobile (docs/304-daily-update-banner req 2).
  *
  * The connection state wins the slot: it is urgent, transient and self-clearing,
  * while an update has been available for days. An https failure comes before an
@@ -35,10 +33,8 @@ export function TopPanelBanner({
   const hasHttpsWarning = useUiStore((s) => s.httpsNotice !== null);
   const compact = variant === "mobile";
 
-  // The mobile wrapper reserves its padding for the whole time a connection
-  // could be reported, exactly as it did before this slot gained a second
-  // occupant — dropping it while connected would shift the chat by its padding.
-  // A screen that never had the row only grows one when there is an update.
+  // Keep the mobile row's padding whenever a connection could be reported; dropping it would
+  // shift the chat.
   if (!showConnection && !hasUpdate && !hasHttpsWarning) return null;
 
   const content = showConnection && connection

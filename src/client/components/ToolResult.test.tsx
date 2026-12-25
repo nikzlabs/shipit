@@ -7,8 +7,6 @@ import { highlightCode } from "../syntax-highlight.js";
 
 afterEach(() => {
   cleanup();
-  // Globals are stubbed per-test (fetch, devicePixelRatio); a failing test must
-
   vi.unstubAllGlobals();
 });
 
@@ -157,8 +155,6 @@ describe("ToolResult", () => {
       render(<ToolResult tool="Read" result={result(longContent)} />);
       expect(screen.getByText(/Show all 40 lines/)).toBeInTheDocument();
     });
-
-    // The Read tool call names the file it read, so the result panel never has
 
     it("highlights as the language of the file that was read", () => {
 
@@ -324,7 +320,8 @@ describe("ToolResult", () => {
 
       const img = screen.getByAltText("Tool output image 1");
 
-      // would re-fit the image and leave a scrollbar that never scrolls.
+      // Without `max-w-none`, Tailwind's preflight re-fits the image and the scrollbar never
+      // scrolls.
       expect(img.className).toContain("max-w-none");
       expect(img.className).not.toMatch(/\bmax-[wh]-(?!none)/);
       expect(img.parentElement?.className).toContain("overflow-x-auto");

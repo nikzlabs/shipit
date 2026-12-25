@@ -38,7 +38,6 @@ export function getLanguageFromPath(filePath: string): string {
 
 type Monaco = typeof MonacoEditor;
 
-// Scrolls to the line and flashes it.
 function revealAndFlash(editor: MonacoEditor.editor.IStandaloneCodeEditor, monaco: Monaco, line: number): void {
   const lineCount = editor.getModel()?.getLineCount() ?? line;
   const target = Math.min(line, lineCount);

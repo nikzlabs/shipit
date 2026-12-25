@@ -1,19 +1,3 @@
-/**
- * Component tests for SkillsTab (docs/149 v1c).
- *
- * Exercises:
- *  - Discover renders the seeded catalog's plugin list.
- *  - The install sheet's repo picker + repo-targeted install (app-wide route,
- *    NOT the session-scoped route).
- *  - Install is disabled when no repository is available.
- *  - Codex agent fetches the Codex marketplace and posts Codex installs.
- *  - Per-marketplace fetch-failed Retry row.
- *
- * Stubs fetch via a tiny capture-and-respond double (same shape as
- * McpServerSettings.test.tsx). Monaco mount is mocked because the install
- * sheet uses `import("monaco-editor")` and Monaco can't run in jsdom.
- */
-
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { SkillsTab } from "./SkillsTab.js";

@@ -5,13 +5,8 @@ import { ICON_SIZE } from "../../../design-tokens.js";
 import { useCiDisplay } from "../../../hooks/useCiDisplay.js";
 
 /**
- * Why "no checks" is a visible chip and not blank space: an empty check-run
- * set is a *terminal* state, and it's the one the indicator is best placed to
- * report. Rendering nothing made it indistinguishable from "the poller hasn't
- * spoken yet", so the preceding grace spinner read as an unresolved load —
- * users waited on a result that was never coming, or went hunting for a broken
- * runner (nikzlabs/shipit#1730). Neutral tertiary color keeps it informational:
- * no CI is a fact about the repo, not a failure and not pending work.
+ * "No checks" is a final state, so it gets a chip: blank space would look like a result still
+ * to come (nikzlabs/shipit#1730).
  */
 export function CiIndicator({ checks }: { checks: PrCardState["checks"] }) {
   const display = useCiDisplay(checks);

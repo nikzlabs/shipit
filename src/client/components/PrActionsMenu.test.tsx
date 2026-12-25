@@ -289,9 +289,6 @@ describe("PrActionsMenu", () => {
     expect(screen.queryByRole("menuitem", { name: "Close pull request" })).toBeNull();
   });
 
-  // terminal card (that is where a reused session arms its next PR), but it must
-
-  // because the terminal `pr_status` update was never observed.
   it.each(["merged", "closed"] as const)(
     "offers the Auto-merge toggle on a %s PR, reading OFF despite a stale arming",
     async (phase) => {

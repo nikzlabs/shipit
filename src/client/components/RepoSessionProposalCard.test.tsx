@@ -96,9 +96,8 @@ describe("RepoSessionProposalCard — in flight and terminal states", () => {
     expect(screen.getByRole("button", { name: /Starting/ })).toBeDisabled();
   });
 
-  it("stays clickable for a card loaded already starting, which no process is working on", () => {
-    // Only reachable after a reload: the live `starting` arrives as an update,
-    // so a card that is starting at mount was abandoned by a dead process.
+  it("stays clickable for a card loaded already starting", () => {
+    // The server may have stopped during the start; the server refuses a double start.
     render(<RepoSessionProposalCard card={card({ state: "starting" })} />);
     expect(screen.getByRole("button", { name: /Start in acme\/api/ })).not.toBeDisabled();
   });

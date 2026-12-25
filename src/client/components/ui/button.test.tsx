@@ -36,8 +36,6 @@ describe("Button size variants", () => {
   });
 
   it("lets a caller className override the icon size's padding via twMerge", () => {
-    // The label-remove chip needs a round, zero-padding shape — the override must
-
     render(
       <Button size="icon" className="p-0 size-3.5 rounded-full" aria-label="remove">
         x
