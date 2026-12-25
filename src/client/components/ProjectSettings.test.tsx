@@ -53,8 +53,22 @@ async function answerSave(index: number, ok = true) {
 
 /** The body of the one `PUT /api/secrets` the panel sent. */
 function savedPayload(): unknown {
-  const put = fetchMock.mock.calls.find(([, init]) => (init as { method?: string } | undefined)?.method === "PUT");
-  return JSON.parse((put?.[1] as { body: string }).body);
+  return savedPayloads()[0];
+}
+
+function savedPayloads(): unknown[] {
+  return fetchMock.mock.calls
+    .filter(([, init]) => (init as { method?: string } | undefined)?.method === "PUT")
+    .map(([, init]) => {
+      const { known: _known, ...payload } = JSON.parse((init as { body: string }).body) as Record<string, unknown>;
+      return payload;
+    });
+}
+
+function knownNames(): unknown[] {
+  return fetchMock.mock.calls
+    .filter(([, init]) => (init as { method?: string } | undefined)?.method === "PUT")
+    .map(([, init]) => (JSON.parse((init as { body: string }).body) as { known: unknown }).known);
 }
 
 /**
@@ -430,6 +444,237 @@ describe("ProjectSettings - Secrets tab", () => {
     await waitFor(() => {
       expect(savedPayload()).toEqual({ repoUrl: REPO_URL, set: {}, keep: ["API_KEY"] });
     });
+  });
+
+  async function rename(index: number, name: string) {
+    await waitFor(() => {
+      expect(screen.getByTestId(`secret-key-${index}`)).toBeInTheDocument();
+    });
+    fireEvent.change(screen.getByTestId(`secret-key-${index}`), { target: { value: name } });
+  }
+
+  async function save() {
+    await userEvent.click(screen.getByTestId("secrets-save"));
+  }
+
+  it("renames a stored secret without its value being typed again", async () => {
+    renderOnSecretsTab(["API_KEY", "OTHER"]);
+    await rename(0, "API_KEY_2");
+    await save();
+    await waitFor(() => {
+      expect(screen.getByTestId("secrets-save")).toHaveTextContent("Saved");
+    });
+    expect(savedPayload()).toEqual({
+      repoUrl: REPO_URL,
+      set: {},
+      keep: ["OTHER"],
+      rename: [{ from: "API_KEY", to: "API_KEY_2" }],
+    });
+  });
+
+  it("keeps a renamed secret on the next save, under its new name", async () => {
+    renderOnSecretsTab(["API_KEY"]);
+    await rename(0, "API_KEY_2");
+    await save();
+    await waitFor(() => {
+      expect(screen.getByTestId("secrets-save")).toHaveTextContent("Saved");
+    });
+    await save();
+    await waitFor(() => { expect(savedPayloads()).toHaveLength(2); });
+    expect(savedPayloads()[1]).toEqual({ repoUrl: REPO_URL, set: {}, keep: ["API_KEY_2"] });
+    expect(knownNames()).toEqual([["API_KEY"], ["API_KEY_2"]]);
+  });
+
+  it("tracks a rename typed while an earlier rename is being saved", async () => {
+    fetchMock = secretsFetch({ deferSave: true });
+    vi.stubGlobal("fetch", fetchMock);
+    renderOnSecretsTab(["A"]);
+    await rename(0, "B");
+    await save();
+    await rename(0, "C");
+    await answerSave(0);
+    await save();
+    expect(savedPayloads()[1]).toEqual({
+      repoUrl: REPO_URL, set: {}, keep: [], rename: [{ from: "B", to: "C" }],
+    });
+  });
+
+  it("keeps a secret that was added and saved here on the next save", async () => {
+    renderOnSecretsTab();
+    await waitFor(() => { expect(screen.getByTestId("secret-add")).toBeInTheDocument(); });
+    await userEvent.click(screen.getByTestId("secret-add"));
+    await rename(0, "NEW");
+    fireEvent.change(screen.getByTestId("secret-value-0"), { target: { value: "v" } });
+    await save();
+    await waitFor(() => {
+      expect(screen.getByTestId("secrets-save")).toHaveTextContent("Saved");
+    });
+    expect(screen.getByTestId("secret-value-0")).toHaveValue("");
+    await save();
+    await waitFor(() => { expect(savedPayloads()).toHaveLength(2); });
+    expect(savedPayloads()[1]).toEqual({ repoUrl: REPO_URL, set: {}, keep: ["NEW"] });
+  });
+
+  it.each([
+    ["the name of another secret", "OTHER", "OTHER"],
+    ["an empty name", " ", "needs a name"],
+  ])("saves nothing when a stored secret is given %s", async (_case, name, reason) => {
+    renderOnSecretsTab(["API_KEY", "OTHER"]);
+    await rename(0, name);
+    await save();
+    expect(savedPayloads()).toEqual([]);
+    expect(useUiStore.getState().toast?.message).toContain(reason);
+    expect(screen.getByTestId("secrets-save")).toHaveTextContent(/^Save$/);
+  });
+
+  it("renames a stored secret to a declared name that has no value yet", async () => {
+    usePreviewStore.getState().setSecrets({
+      declared: [{ name: "STRIPE_KEY", services: ["api"] }],
+      missingByService: {},
+      missingRequired: [],
+    });
+    renderOnSecretsTab(["STRIPE"]);
+    await rename(0, "STRIPE_KEY");
+    expect(screen.getByTestId("secret-key-0")).toHaveValue("STRIPE_KEY");
+    await save();
+    await waitFor(() => {
+      expect(screen.getByTestId("secret-clear-STRIPE_KEY")).toBeInTheDocument();
+    });
+    expect(savedPayload()).toEqual({
+      repoUrl: REPO_URL, set: {}, keep: [], rename: [{ from: "STRIPE", to: "STRIPE_KEY" }],
+    });
+    expect(screen.queryByTestId("secret-key-0")).not.toBeInTheDocument();
+  });
+
+  function declare(...names: string[]) {
+    act(() => {
+      usePreviewStore.getState().setSecrets({
+        declared: names.map((name) => ({ name, services: ["api"] })),
+        missingByService: {},
+        missingRequired: [],
+      });
+    });
+  }
+
+  async function saveAndSettle() {
+    await save();
+    await waitFor(() => {
+      expect(screen.getByTestId("secrets-save")).toHaveTextContent("Saved");
+    });
+  }
+
+  it("keeps a secret renamed onto a declared name that was just cleared", async () => {
+    declare("D");
+    renderOnSecretsTab(["A", "D"]);
+    await userEvent.click(await screen.findByTestId("secret-clear-D"));
+    await rename(0, "D");
+    await saveAndSettle();
+    await saveAndSettle();
+    expect(savedPayloads()).toEqual([
+      { repoUrl: REPO_URL, set: {}, keep: [], rename: [{ from: "A", to: "D" }] },
+      { repoUrl: REPO_URL, set: {}, keep: ["D"] },
+    ]);
+    declare();
+    expect(screen.getAllByTestId(/^secret-key-\d+$/)).toHaveLength(1);
+  });
+
+  it("keeps a declared value saved here after its declaration goes away", async () => {
+    declare("D");
+    renderOnSecretsTab(["A"]);
+    await rename(0, "B");
+    fireEvent.change(screen.getByTestId("secret-value-D"), { target: { value: "v" } });
+    await saveAndSettle();
+    declare();
+    await saveAndSettle();
+    expect(savedPayloads()[1]).toEqual({
+      repoUrl: REPO_URL, set: {}, keep: expect.arrayContaining(["B", "D"]) as unknown,
+    });
+  });
+
+  it("does not send an old custom value again once the name was declared and changed", async () => {
+    renderOnSecretsTab(["A"]);
+    fireEvent.change(await screen.findByTestId("secret-value-0"), { target: { value: "old" } });
+    await saveAndSettle();
+    declare("A");
+    fireEvent.change(await screen.findByTestId("secret-value-A"), { target: { value: "new" } });
+    await saveAndSettle();
+    declare();
+    await saveAndSettle();
+    expect(savedPayloads()[2]).toEqual({ repoUrl: REPO_URL, set: {}, keep: ["A"] });
+  });
+
+  it("keeps an unsaved edit in view when its name becomes declared", async () => {
+    renderOnSecretsTab(["A"]);
+    fireEvent.change(await screen.findByTestId("secret-value-0"), { target: { value: "typed" } });
+    declare("A");
+    expect(screen.getByTestId("secret-value-0")).toHaveValue("typed");
+    await saveAndSettle();
+    expect(savedPayload()).toEqual({ repoUrl: REPO_URL, set: { A: "typed" }, keep: [] });
+  });
+
+  it("keeps a name typed while a rename onto a declared name is being saved", async () => {
+    fetchMock = secretsFetch({ deferSave: true });
+    vi.stubGlobal("fetch", fetchMock);
+    declare("D");
+    renderOnSecretsTab(["A"]);
+    await rename(0, "D");
+    await save();
+    await rename(0, "B");
+    await answerSave(0);
+    expect(screen.getByTestId("secret-key-0")).toHaveValue("B");
+    await save();
+    expect(savedPayloads()[1]).toEqual({
+      repoUrl: REPO_URL, set: {}, keep: [], rename: [{ from: "D", to: "B" }],
+    });
+  });
+
+  it("does not bring back a row removed while a save was in flight", async () => {
+    fetchMock = secretsFetch({ deferSave: true });
+    vi.stubGlobal("fetch", fetchMock);
+    renderOnSecretsTab(["A", "B"]);
+    await rename(0, "C");
+    await save();
+    await userEvent.click(screen.getByTestId("secret-remove-0"));
+    await answerSave(0);
+    await save();
+    expect(savedPayloads()[1]).toEqual({ repoUrl: REPO_URL, set: {}, keep: ["B"] });
+  });
+
+  it.each([
+    ["the name of a stored secret", "API_KEY", "API_KEY"],
+    ["no name", "", "no name"],
+  ])("saves nothing when a new value has %s", async (_case, name, reason) => {
+    renderOnSecretsTab(["API_KEY"]);
+    await userEvent.click(await screen.findByTestId("secret-add"));
+    await rename(1, name);
+    fireEvent.change(screen.getByTestId("secret-value-1"), { target: { value: "v" } });
+    await save();
+    expect(savedPayloads()).toEqual([]);
+    expect(useUiStore.getState().toast?.message).toContain(reason);
+  });
+
+  it("stops saying Saved when the next save fails", async () => {
+    renderOnSecretsTab(["API_KEY"]);
+    await screen.findByTestId("secret-key-0");
+    await saveAndSettle();
+    vi.stubGlobal("fetch", secretsFetch({ saveOk: false }));
+    await save();
+    await waitFor(() => { expect(useUiStore.getState().toast).not.toBeNull(); });
+    expect(screen.getByTestId("secrets-save")).toHaveTextContent(/^Save$/);
+  });
+
+  it("keeps a stored secret whose name is declared as platform-provided", async () => {
+    usePreviewStore.getState().setSecrets({
+      declared: [{ name: "GITHUB_TOKEN", source: "platform:github_token", services: ["api"] }],
+      missingByService: {},
+      missingRequired: [],
+    });
+    renderOnSecretsTab(["GITHUB_TOKEN"]);
+    await waitFor(() => {
+      expect(screen.getByTestId("secret-platform-GITHUB_TOKEN")).toBeInTheDocument();
+    });
+    await save();
+    expect(savedPayload()).toEqual({ repoUrl: REPO_URL, set: {}, keep: ["GITHUB_TOKEN"] });
   });
 
   it("secret values use password input type", async () => {

@@ -116,6 +116,38 @@ describe("ToolUseItem inline tool icon", () => {
   });
 });
 
+describe("ToolUseItem with malformed or structured input", () => {
+  function line(name: string, input: Record<string, unknown>) {
+    return render(<ToolUseItem tool={tool(name, input)} isLast={false} isStreaming={false} isQuestionDisabled />);
+  }
+
+  it.each(["command", "query", "pattern", "url"])("shows an object in `%s` as JSON", (key) => {
+    line("mcp__es__search", { [key]: { match_all: {} } });
+    expect(screen.getByText('{"match_all":{}}')).toBeInTheDocument();
+  });
+
+  it("draws a question card whose fields are objects or missing", () => {
+    line("AskUserQuestion", {
+      questions: [{ question: { text: "Which?" }, header: ["H"], options: [{ label: { id: 1 }, description: {} }, null] }, "x"],
+    });
+    expect(screen.getByText('{"text":"Which?"}')).toBeInTheDocument();
+    expect(screen.getByText('{"id":1}')).toBeInTheDocument();
+  });
+
+  it("shortens a long object", () => {
+    line("mcp__es__search", { query: { text: "x".repeat(500) } });
+    expect(screen.getByText(/^\{"text":"x+$/).textContent).toHaveLength(80);
+  });
+
+  it.each([
+    ["Write", { file_path: "/workspace/a.json", content: { a: 1 } }],
+    ["Edit", { file_path: "/workspace/a.json", old_string: { a: 1 }, new_string: ["b"] }],
+  ])("draws the file line of a %s whose text is not a string", (name, input) => {
+    line(name, input);
+    expect(screen.getByText("a.json")).toBeInTheDocument();
+  });
+});
+
 describe("ToolUseItem output modal input", () => {
   it("shows the agent's input fields, not just the output", () => {
     render(

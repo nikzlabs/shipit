@@ -275,6 +275,10 @@ What follows from the design, and answers most of what users ask:
   set?" is. That is a guarantee about *reading the store*, not about where
   values end up: they are delivered into containers and processes that declared
   them, which is the whole point of storing them.
+- **A custom variable can be renamed without its value.** The user edits the name
+  and presses **Save**; the stored value moves to the new name. Saving is
+  refused, and nothing changes, when a secret has no name or two would end up
+  with the same one. Whatever declares the old name must be changed too.
 - **A value only reaches the services that declared it.** A `web` frontend does
   not receive the `db` password.
 - **A value arrives exactly as saved** — `$`, quotes, backslashes, spaces and

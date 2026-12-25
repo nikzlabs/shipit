@@ -916,11 +916,12 @@ export function ProviderAccountRows({
  *
  * Not the same thing as a row's **Disconnect**, which is why it survived the
  * card's removal rather than being folded into one. Disconnect deletes ONE
- * account; `DELETE /api/auth/api-key` is deliberately provider-wide (docs/150
- * req 19) — it clears every account's credentials *and* the singleton
- * pre-account path, which is where a legacy install's unscoped OAuth tokens
- * sit with no row to reach them from. Cross-backend review caught this being
- * dropped with the vendor tab that used to host it.
+ * account; this is deliberately provider-wide (docs/150 req 19) — it clears
+ * every account's credentials *and* the singleton pre-account path, which is
+ * where a legacy install's unscoped OAuth tokens sit with no row to reach them
+ * from. Cross-backend review caught this being dropped with the vendor tab that
+ * used to host it. Only Anthropic's route also clears the API key, so only its
+ * label says "credential": elsewhere a pasted key has a row of its own.
  *
  * The gate is account-derived, which the old one was not: it hung off
  * `agent.hasRunnableModels`, a HARNESS-wide flag that goes true as soon as any
@@ -939,13 +940,14 @@ function ClearStoredCredentials({
   const setCardNotice = useSettingsStore((s) => s.setProviderAccountNotice);
 
   const loginId = loginForProvider(provider);
+  const clearsKeyToo = provider === "claude";
   const clear = async (): Promise<void> => {
     setClearing(true);
     if (loginId) setCardNotice(loginId, null);
     try {
 
       const result = await request<{ agents?: AgentOption[]; accounts?: CredentialRoute[] }>(
-        "/api/auth/api-key",
+        clearsKeyToo ? "/api/auth/api-key" : `/api/provider-accounts/${provider}`,
         { method: "DELETE" },
       );
       if (result.agents) useUiStore.getState().setAgentList(result.agents);
@@ -973,7 +975,7 @@ function ClearStoredCredentials({
         className="mt-0.5 text-xs text-(--color-text-link) transition-colors hover:text-(--color-accent) disabled:cursor-not-allowed disabled:opacity-50"
         data-testid={`provider-clear-credentials-${provider}`}
       >
-        {clearing ? "Clearing..." : `Clear every stored ${serviceName} credential`}
+        {clearing ? "Clearing..." : `Clear every stored ${serviceName} ${clearsKeyToo ? "credential" : "account"}`}
       </button>
     </div>
   );

@@ -261,6 +261,29 @@ describe("ProviderAccountRows stale-credential escape hatch", () => {
     ));
   });
 
+  it("clears only the OpenAI accounts from the OpenAI card", async () => {
+    useSettingsStore.getState().setProviderAccounts([
+      account("a", true),
+      { ...account("o", true), serviceId: "openai", status: "auth_failed" },
+    ]);
+    const fetchMock = vi.fn(() =>
+      Promise.resolve(new Response(JSON.stringify({ accounts: [account("a", true)] }), { status: 200 })),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    render(
+      <ProviderAccountRows provider="codex" agent={{ ...agent, id: "codex" }} billingMode="sub" onReconnect={vi.fn()} />,
+    );
+
+    const button = screen.getByTestId("provider-clear-credentials-codex");
+    expect(button).toHaveTextContent("Clear every stored OpenAI account");
+    fireEvent.click(button);
+
+    await waitFor(() => expect(screen.queryByTestId("provider-account-row-o")).toBeNull());
+    expect(fetchMock.mock.calls).toEqual([
+      ["/api/provider-accounts/codex", expect.objectContaining({ method: "DELETE" })],
+    ]);
+  });
+
   it("stays hidden while any account is usable", () => {
 
     renderRows();

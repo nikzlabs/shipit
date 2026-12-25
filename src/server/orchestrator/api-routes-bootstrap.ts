@@ -466,6 +466,32 @@ export async function registerBootstrapRoutes(
     },
   );
 
+  app.delete<{ Params: { provider: AgentId } }>(
+    "/api/provider-accounts/:provider",
+    async (request, reply) => {
+      try {
+        const { provider } = request.params;
+        signOutProvider(deps.providerAccountManager, deps.sessionManager, deps.runnerRegistry, provider, {
+          credentialsDir: deps.credentialsDir,
+        });
+        const loginId = loginIntegrationForService(nativeServiceForHarness(provider));
+        if (loginId) deps.agentRegistry.refreshAuthForLogin(loginId);
+        const payload = seedAndBuildAgentListPayload(deps.agentRegistry, deps.credentialStore, deps.providerAccountManager);
+        const accounts = deps.providerAccountManager.list();
+        deps.sseBroadcast("agent_list", payload);
+        deps.sseBroadcast("provider_accounts", { accounts });
+        deps.sseBroadcast("credential_routes", { routes: listCredentialRoutes(deps.credentialStore) });
+        return { agents: payload.agents, accounts };
+      } catch (err) {
+        if (err instanceof ServiceError) {
+          reply.code(err.statusCode).send({ error: err.message });
+          return;
+        }
+        reply.code(500).send({ error: `Failed to clear provider accounts: ${getErrorMessage(err)}` });
+      }
+    },
+  );
+
   app.post<{ Params: { provider: AgentId; accountId: string } }>(
     "/api/provider-accounts/:provider/:accountId/login",
     async (request, reply) => {

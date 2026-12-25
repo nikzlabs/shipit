@@ -16,6 +16,7 @@ import {
 } from "./test-helpers.js";
 import { GitHubAuthManager } from "../github-auth.js";
 import { CredentialStore } from "../credential-store.js";
+import { SecretStore } from "../secret-store.js";
 import { initGlobalGitConfig } from "../git-config.js";
 
 describe("Integration: Secrets API routes", () => {
@@ -30,6 +31,7 @@ describe("Integration: Secrets API routes", () => {
 
     app = await buildApp({
       createGitManager: (dir: string) => new GitManager(dir),
+      databaseManager: dbManager,
       sessionManager: new SessionManager(dbManager),
       authManager: new StubAuthManager() as unknown as AuthManager,
       githubAuthManager: new StubGitHubAuthManager() as unknown as GitHubAuthManager,
@@ -178,6 +180,55 @@ describe("Integration: Secrets API routes", () => {
       url: `/api/secrets?repoUrl=${encodeURIComponent(repoUrl)}`,
     });
     expect(list.json().keys).toEqual([]);
+  });
+
+  const REPO = "https://github.com/org/repo";
+  const put = (body: Record<string, unknown>) =>
+    app.inject({ method: "PUT", url: "/api/secrets", payload: { repoUrl: REPO, ...body } });
+  const stored = () => new SecretStore(dbManager).loadSecrets(REPO);
+
+  it("PUT /api/secrets moves values to their new names via `rename`", async () => {
+    await put({ set: { A: "a-value", B: "b-value", C: "c-value", D: "d-value" } });
+
+    const res = await put({
+      keep: ["C"],
+      rename: [{ from: "A", to: "B" }, { from: "B", to: "A" }, { from: "D", to: "E" }],
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.payload).not.toContain("-value");
+    expect(stored()).toEqual({ A: "b-value", B: "a-value", C: "c-value", E: "d-value" });
+  });
+
+  it("PUT /api/secrets refuses a rename sent twice, so the original value survives", async () => {
+    await put({ set: { A: "original" } });
+    const body = { known: ["A"], rename: [{ from: "A", to: "B" }], set: { A: "replacement" } };
+
+    expect((await put(body)).statusCode).toBe(200);
+    expect((await put(body)).statusCode).toBe(400);
+    expect(stored()).toEqual({ A: "replacement", B: "original" });
+  });
+
+  it.each([
+    ["a name that is not stored", { rename: [{ from: "GONE", to: "NEW" }] }, /"GONE" was added, renamed or deleted/],
+    ["a target that is kept", { keep: ["B"], rename: [{ from: "A", to: "B" }] }, /"B".*more than one/],
+    ["a target that is set", { set: { B: "new" }, rename: [{ from: "A", to: "B" }] }, /"B".*more than one/],
+    ["one target for two secrets", { rename: [{ from: "A", to: "N" }, { from: "B", to: "N" }] }, /"N".*more than one/],
+    ["an empty target", { rename: [{ from: "A", to: "" }] }, /rename/],
+    ["a malformed entry", { rename: ["A"] }, /rename/],
+    ["a non-array", { rename: { A: "B" } }, /rename/],
+    ["a kept name that is not stored", { keep: ["GONE"] }, /"GONE" was added, renamed or deleted/],
+    ["a list that misses a stored name", { known: ["A"], keep: ["A"] }, /"B" was added, renamed or deleted/],
+    ["a list with a name that is gone", { known: ["A", "B", "GONE"], keep: ["A", "B"] }, /"GONE" was added/],
+    ["a malformed list of known names", { known: "A" }, /known/],
+  ])("PUT /api/secrets refuses %s, and changes nothing", async (_case, body, reason) => {
+    await put({ set: { A: "a-value", B: "b-value" } });
+
+    const res = await put(body);
+
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error).toMatch(reason);
+    expect(stored()).toEqual({ A: "a-value", B: "b-value" });
   });
 
   it("PUT /api/secrets overwrites a kept key when also present in `set`", async () => {

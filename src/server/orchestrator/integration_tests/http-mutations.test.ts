@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi, type MockInstance } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -13,6 +13,9 @@ import { GitManager } from "../../shared/git.js";
 import { SessionManager } from "../sessions.js";
 import { ChatHistoryManager } from "../chat-history.js";
 import { AuthManager } from "../agents/claude/auth-manager.js";
+import { AntigravityAuthManager } from "../agents/antigravity/auth-manager.js";
+import { CodexAuthManager } from "../agents/codex/auth-manager.js";
+import { XaiAuthManager } from "../agents/grok/auth-manager.js";
 
 
 import type { FastifyInstance } from "fastify";
@@ -923,6 +926,56 @@ describe("Integration: Phase 2 HTTP mutation endpoints", () => {
       for (const dir of accountDirs) {
         expect(fs.existsSync(dir)).toBe(false);
       }
+    });
+  });
+
+  describe("DELETE /api/provider-accounts/:provider", () => {
+    // Each manager's sign-out also removes a file in the real home directory.
+    let signOuts: Record<string, MockInstance>;
+    beforeEach(() => {
+      signOuts = {
+        codex: vi.spyOn(CodexAuthManager.prototype, "signOut").mockReturnValue(),
+        grok: vi.spyOn(XaiAuthManager.prototype, "signOut").mockReturnValue(),
+        antigravity: vi.spyOn(AntigravityAuthManager.prototype, "signOut").mockReturnValue(),
+      };
+    });
+    afterEach(() => {
+      for (const spy of Object.values(signOuts)) spy.mockRestore();
+    });
+
+    it.each([
+      ["codex", "openai"],
+      ["grok", "xai"],
+      ["antigravity", "google"],
+    ])("clears the %s accounts and leaves every other credential", async (provider, serviceId) => {
+      const now = Date.now();
+      const add = (id: string, service: string) => credentialStore.upsertCredentialRoute({
+        id, serviceId: service, billingMode: "sub", via: "account", label: id, isPrimary: true,
+        priority: 0, status: "auth_failed", createdAt: now, updatedAt: now,
+      });
+      add("acct_target", serviceId);
+      add("acct_anthropic", "anthropic");
+      await app.inject({ method: "POST", url: "/api/auth/api-key", payload: { key: "sk-ant-test123" } });
+      credentialStore.upsertCredentialRoute({
+        id: "key_target", serviceId, billingMode: "key", via: "string", label: "Key", isPrimary: true,
+        priority: 0, status: "ready", createdAt: now, updatedAt: now,
+      });
+
+      const res = await app.inject({ method: "DELETE", url: `/api/provider-accounts/${provider}` });
+
+      expect(res.statusCode).toBe(200);
+      expect(res.json().accounts.map((a: { id: string }) => a.id)).toEqual(["acct_anthropic"]);
+      expect(credentialStore.listCredentialRoutes(serviceId, "sub")).toEqual([]);
+      expect(credentialStore.listCredentialRoutes(serviceId, "key")).toHaveLength(1);
+      expect(credentialStore.listCredentialRoutes("anthropic", "key")).toHaveLength(1);
+      for (const [name, spy] of Object.entries(signOuts)) {
+        expect(spy).toHaveBeenCalledTimes(name === provider ? 1 : 0);
+      }
+    });
+
+    it("refuses an unknown provider", async () => {
+      const res = await app.inject({ method: "DELETE", url: "/api/provider-accounts/nope" });
+      expect(res.statusCode).toBe(400);
     });
   });
 

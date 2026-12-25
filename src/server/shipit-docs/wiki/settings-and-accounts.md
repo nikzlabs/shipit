@@ -174,6 +174,12 @@ connected account's item reads *Reconnect*; one that is not currently usable —
 never finished, signed out, refused — reads *Connect*, and one mid-sign-in reads
 *Cancel sign-in* instead.
 
+When a service has accounts and none of them reads as ready, a link under them
+clears them all at once. It acts on that service only. For Anthropic it reads
+**Clear every stored Anthropic credential** and removes the accounts and the
+pasted API key, but not a pasted subscription token; for the others it reads
+**Clear every stored … account** and leaves pasted secrets alone.
+
 ## Harnesses, and why there is no control for them
 
 A harness is the agent CLI that actually runs a turn. Six exist: **Claude
