@@ -12,6 +12,7 @@ import { killAgent } from "../services/recovery.js";
 import { deliverWaitingMessages } from "../dispatch-steering.js";
 import { noteTurnReady } from "../turn-stop-request.js";
 import { recordSteeredMessage } from "../ws-handlers/agent-message-builder.js";
+import { noteUserStop } from "../turn-stop-request.js";
 import { testDispatch } from "./dispatch-test-helpers.js";
 import { buildAccountFailoverNote } from "../account-failover-note.js";
 
@@ -390,6 +391,98 @@ describe("a turn whose sign-in is under repair keeps to itself (docs/179)", () =
     expect(reached).toBe(1);
     expect(t.rows().filter((text) => text === "unread")).toHaveLength(t.prompts()[1] === "unread" ? 1 : 0);
     t.runner.dispose({ force: true });
+  });
+});
+
+describe("a sign-in failure without a repair, on a local process that still exits (docs/179)", () => {
+  it.each([
+    ["at once", false],
+    ["after a late job notification", true],
+  ])("ends the turn once when the exit comes %s", async (_name, lateJob) => {
+    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
+    const agents: FakeAgent[] = [];
+    const { deps } = makeDeps(agents, undefined);
+    runner.setSystemTurnDeps(deps);
+    const settled = vi.fn();
+    runner.dispatch(testDispatch({ text: "first", onTurnComplete: settled }));
+    await waitFor(() => agents[0]?.run.mock.calls.length === 1, "first agent run");
+
+    agents[0]!.emit("auth_required");
+    if (lateJob) {
+      await waitFor(() => settled.mock.calls.length > 0, "turn ended");
+      agents[0]!.emit("event", { type: "agent_self_wake", taskId: "job-1", status: "stopped" });
+      expect(runner.running).toBe(false);
+    }
+    const idle = vi.fn();
+    runner.on("idle", idle);
+    agents[0]!.emit("done", 143);
+    await waitFor(() => !runner.agentBusy, "session idle");
+    for (let i = 0; i < 20; i++) await flush();
+
+    expect(runner.running).toBe(false);
+    expect(idle).toHaveBeenCalledTimes(lateJob ? 0 : 1);
+    expect(settled).toHaveBeenCalledTimes(1);
+    expect(deps.autoCommit).toHaveBeenCalledTimes(1);
+    runner.dispatch(testDispatch({ text: "second" }));
+    await waitFor(() => agents[1]?.run.mock.calls.length === 1, "next turn runs");
+    runner.dispose({ force: true });
+  });
+});
+
+describe("late output of a local process killed for its failed sign-in (docs/179)", () => {
+  it("does not go into the reply of the queued turn", async () => {
+    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
+    const agents: FakeAgent[] = [];
+    const { deps } = makeDeps(agents, undefined);
+    runner.setSystemTurnDeps(deps);
+    runner.dispatch(testDispatch({ text: "first" }));
+    await waitFor(() => agents[0]?.run.mock.calls.length === 1, "first agent run");
+    runner.dispatch(testDispatch({ text: "second" }));
+    agents[0]!.emit("auth_required");
+    await waitFor(() => agents[1]?.run.mock.calls.length === 1, "queued turn runs");
+    agents[0]!.emit("event", { type: "agent_assistant", content: [{ type: "text", text: "Late" }] });
+    agents[1]!.emit("event", { type: "agent_assistant", content: [{ type: "text", text: "Reply" }] });
+    expect(runner.accumulatedText).toBe("Reply");
+    runner.dispose({ force: true });
+  });
+
+  it("does not store its conversation when the user stops the queued turn", async () => {
+    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
+    const agents: FakeAgent[] = [];
+    const { deps } = makeDeps(agents, undefined);
+    runner.setSystemTurnDeps(deps);
+    runner.dispatch(testDispatch({ text: "first" }));
+    await waitFor(() => agents[0]?.run.mock.calls.length === 1, "first agent run");
+    agents[0]!.emit("event", { type: "agent_init", agentId: "claude", sessionId: "failed-conversation", tools: [] });
+    runner.dispatch(testDispatch({ text: "second" }));
+    agents[0]!.emit("auth_required");
+    await waitFor(() => agents[1]?.run.mock.calls.length === 1, "queued turn runs");
+    noteUserStop(runner);
+    agents[0]!.emit("done", 143);
+    expect(deps.listenerDeps.sessionManager.setAgentSessionId).not.toHaveBeenCalled();
+    runner.dispose({ force: true });
+  });
+});
+
+describe("a turn that a background job starts after the result, and that fails sign-in (docs/179)", () => {
+  it("does not change how the prompt's own turn settled, and starts the queue", async () => {
+    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
+    const agents: FakeAgent[] = [];
+    const { deps } = makeDeps(agents, undefined);
+    runner.setSystemTurnDeps(deps);
+    const settled = vi.fn();
+    runner.dispatch(testDispatch({ text: "first", onTurnComplete: settled }));
+    await waitFor(() => agents[0]?.run.mock.calls.length === 1, "first agent run");
+    agents[0]!.emit("event", { type: "agent_result", status: "success", sessionId: "cli" });
+    agents[0]!.emit("event", { type: "agent_self_wake", taskId: "job-1", status: "completed" });
+    expect(runner.running).toBe(true);
+    runner.dispatch(testDispatch({ text: "second" }));
+    agents[0]!.emit("auth_required");
+
+    await waitFor(() => agents[1]?.run.mock.calls.length === 1, "queued turn runs");
+    expect(settled.mock.calls).toEqual([[expect.objectContaining({ status: "completed" })]]);
+    expect(deps.autoCommit).toHaveBeenCalledTimes(1);
+    runner.dispose({ force: true });
   });
 });
 
