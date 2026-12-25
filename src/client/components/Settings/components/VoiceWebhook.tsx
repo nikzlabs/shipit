@@ -2,27 +2,8 @@
  * The voice-note webhook: one URL and one bearer token, saved together
  * (docs/308-data-driven-settings inventory.md P9, P13, reqs 3 and 4).
  *
- * **This is the first component two declarations share**, and it is what settled
- * how such a pair is written. The two halves are one credential stored by one
- * request, so neither could carry the Save and neither could carry the other's
- * field. The answer is the one the design already had, in two halves:
- *
- *  - The store became a machine-readable **address**, as `own-route` did for the
- *    release channel (P2). Two declarations name the same `path` and differ only
- *    in the `bodyField` they occupy — which is what says they share a write, in
- *    the declarations rather than in this file.
- *  - `commitSettings` takes its **destination from the declarations** rather than
- *    assuming `PUT /api/settings`. It already sent several settings in one
- *    request; all that changed is where that one request goes.
- *
- * So the Save here names two keys and no path, no method and no payload — the
- * same thing a per-row Save could not have done, and the reason requirement 3
- * holds: what is custom is the two boxes, the button that belongs to neither of
- * them, and the status line.
- *
- * It is **always visible** now (req 4, P13): it used to render only when delivery
- * was external or both, which hid the thing you have to configure BEFORE the
- * mode it belongs to can do anything.
+ * Both declarations name one address, so `commitSettings` sends one request. Always visible:
+ * the webhook must be set up before a delivery mode that uses it can work (req 4).
  */
 
 import { useState } from "react";

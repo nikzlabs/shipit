@@ -1,15 +1,7 @@
 /**
- * Component tests for the failover-cutoff inputs (docs/150-multiple-provider-subscriptions reqs 4-6).
- *
- * The bug these pin: the cutoff fields were uncontrolled with `onBlur` as the
- * only save trigger, so typing a number and closing Settings — or pressing
- * Enter — discarded the edit silently, and the field never re-synced when a
- * failed save rolled the store back.
- *
- * They moved here with the control itself. docs/252 keyed both routing settings
- * by `(service, billing mode)` and deleted the second, per-harness copy of the
- * selection-mode radios; the storage key is unchanged, which is what the
- * `anthropic:sub` literal below is asserting.
+ * Failover cutoffs (docs/150-multiple-provider-subscriptions reqs 4-6).
+ * The bug these pin: a cutoff typed without a blur was discarded silently, and the field did
+ * not re-sync after a failed save.
  */
 
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
@@ -216,8 +208,6 @@ describe("failover cutoffs", () => {
     );
     await waitFor(() => expect(input.value).toBe("90"));
 
-    // toast. The notice lives in the store precisely because this save can be
-
     expect(screen.getByTestId("provider-accounts-notice-claude")).toHaveTextContent("failover cutoff");
     expect(useUiStore.getState().toast).toBeNull();
   });
@@ -265,26 +255,8 @@ describe("credential selection mode", () => {
   });
 });
 
-/**
- * docs/252 req 19 — **compacting the band must not cost its copy.**
- *
- * The band was five lines of prose for two settings, and each sentence is what
- * makes the choice answerable. Compaction moved every one of them to the
- * control it was already describing rather than deleting it, and this is the
- * test that says so: a later tidy-up that drops a tooltip fails here instead of
- * quietly removing what the compaction promised to keep.
- *
- * Three are tooltip content. The fourth — the band's title — is the group's
- * ACCESSIBLE NAME and deliberately not a tooltip: a tooltip needs a hoverable
- * trigger of its own, the two segments fill the group's box, so every hover
- * lands on a segment and the group's tooltip would either never open or fight
- * the one that does. Inventing an ⓘ beside the control to give it a trigger
- * would spend a pixel to keep a sentence nobody asked to keep on screen.
- *
- * `findAllByText` rather than `findByText` throughout: Radix renders a tooltip's
- * content twice — the visible copy and a visually-hidden one carrying the aria
- * description — so the single-match query fails on a tooltip that is working.
- */
+// docs/252-custom-models req 19: the band's title is the group's accessible name, and its
+// explanations are in tooltips.
 describe("the routing band keeps all four of its strings (docs/252 req 19)", () => {
   const SELECTION_PROPS = {
     serviceId: "anthropic",
@@ -293,28 +265,8 @@ describe("the routing band keeps all four of its strings (docs/252 req 19)", () 
     noun: "account",
   } as const;
 
-  /*
-    docs/299 req 7 — **every one of those four strings now comes from the
-    catalogue.** They were authored in `CredentialRouting.tsx` as well, while
-    each setting's declaration carried its own sentence saying the same thing,
-    so the agent read one and the user read the other and nothing kept them
-    together. The assertions below therefore derive from `ALL_SETTINGS` rather
-    than restating the prose: docs/252's guarantee is that the copy stays
-    REACHABLE, which is preserved, and pinning a literal here would recreate the
-    second authorship it is meant to have removed.
-
-    The one edit the band makes to declared copy is the collective noun — the
-    declaration says "credentials", a card of provider accounts says "accounts"
-    — which is docs/252 req 19's "names them the way the card does".
-
-    **What this proves is that the two cannot DIVERGE, not that the component
-    reads the catalogue.** The declared text was written verbatim equal to the
-    tooltips it replaced, deliberately, so docs/252's own assertions kept their
-    meaning — which means these assertions would also pass against the old
-    literals. No test can tell "sourced from X" from "identical copy of X".
-    Divergence is the failure mode that actually happened, and divergence is what
-    goes red here the moment either side is edited alone.
-  */
+  // Expected text comes from the settings catalogue, so the two cannot diverge
+  // (docs/299-agent-settings-access req 7).
   const declaredOption = (value: string): { label: string; description: string } => {
     const option = settingOptions("services.accountSelectionMode").find((o) => o.value === value);
     if (!option?.description) throw new Error(`No declared copy for the ${value} option`);
@@ -355,8 +307,6 @@ describe("the routing band keeps all four of its strings (docs/252 req 19)", () 
 
   it("keeps each cutoff's explanation on the field it explains, in the declared words", async () => {
     const user = userEvent.setup();
-    // The paragraph used to be one string covering the pair, written here. Each
-    // field now shows its own declaration's, which names the window it governs.
     for (const [field, key] of [
       ["session", "services.failoverCutoff.session"],
       ["weekly", "services.failoverCutoff.weekly"],

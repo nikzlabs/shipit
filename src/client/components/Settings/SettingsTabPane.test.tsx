@@ -1,13 +1,5 @@
-/**
- * A tab's Save must stay in sight however long the form gets. It used to do so
- * by sitting OUTSIDE the scrolling body, in this pane's footer; the renderer
- * places it now, so it lives INSIDE the scroll area and sticks to the bottom of
- * it.
- *
- * jsdom measures no layout, so what is checked here is that the bar is in the
- * scrolling body and carries the offsets that stick it — not that it ends up
- * visible, which was checked in a browser.
- */
+// jsdom measures no layout: these check that the Save bar is inside the scroll body and
+// carries its sticky offsets, not that it is visible.
 
 import { describe, it, expect, afterEach } from "vitest";
 import { render, screen, cleanup } from "@testing-library/react";

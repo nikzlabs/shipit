@@ -7,13 +7,6 @@ import { useUiStore } from "../../../stores/ui-store.js";
 import { settingCopy, settingOptions } from "../setting-copy.js";
 import { useVoiceKeyStatus } from "../../../voice/voice-key-status.js";
 
-/**
- * The cleanup status line and the voice-key adoption offer
- * (docs/299-direct-provider-calls req 5, and req 6 for what a user sees when
- * nothing can clean). One test per state the tab renders, including the state
- * where cleanup cannot run at all — which is where the offer lives.
- */
-
 interface CleanupModel {
   serviceName: string;
   modelId: string;

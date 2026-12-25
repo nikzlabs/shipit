@@ -217,11 +217,7 @@ describe("the voice webhook is one write at one declared address", () => {
     expect(screen.queryByRole("button", { name: "Remove the voice note webhook" })).toBeNull();
   });
 
-  /*
-    req 4 / P13 — it used to render only when delivery was external or both,
-    which hid the thing that has to be configured before either mode does
-    anything.
-  */
+  // docs/308-data-driven-settings req 4
   it("is on screen whatever the delivery mode is", () => {
     useSettingsStore.getState().setSettingValue("voice.deliveryMode" as SettingKey, "native");
     render(<DeclaredSettings tab="voice" />);

@@ -36,14 +36,8 @@ async function openRowMenu(label: string) {
 }
 
 /**
- * Drag one row onto another (req 21), through the HTML5 events the grip uses.
- *
- * jsdom fires no drag sequence of its own and `userEvent` has no drag verb, so
- * the three events the hook listens for are dispatched by hand:
- * `dragstart` on the source's grip, then `dragover` and `drop` on the target
- * row. `dragover` is not decoration — without its `preventDefault` a real
- * browser refuses the drop and never fires `drop` at all, so a test that
- * skipped it would pass over a control that cannot work.
+ * Drag one row onto another. `dragOver` is needed: without its `preventDefault` a real
+ * browser refuses the drop and never fires `drop`.
  */
 function dragRowOnto(sourceId: string, targetId: string) {
   const dataTransfer = { effectAllowed: "", setData: () => {}, getData: () => sourceId };
@@ -117,9 +111,7 @@ describe("ServicesPanel", () => {
   });
 
   it("cuts neither a card's name nor a credential's label", () => {
-
-    // draw. Both wrap now; jsdom cannot measure a clip, so the class that would
-
+    // jsdom cannot measure a clip, so the class that would cause one is checked.
     useSettingsStore.getState().setCredentialRoutes([
       route({ id: "cred_1", serviceId: "zai", billingMode: "key", via: "string", label: "GLM (Z.ai) (ZAI_API_KEY)" }),
       route({ id: "cred_2", serviceId: "zai", billingMode: "sub", via: "string", label: "GLM (Z.ai) (ZAI_CODING_PLAN_KEY)" }),
@@ -165,7 +157,6 @@ describe("ServicesPanel", () => {
       expect(screen.getByTestId("add-service-support-deepseek-claude")).toHaveAttribute("data-supported", "yes");
       expect(screen.getByTestId("add-service-support-deepseek-codex")).toHaveAttribute("data-supported", "yes");
 
-      // level too, because the cell is what the user reads before buying a key.
       expect(screen.getByTestId("add-service-support-openrouter-claude")).toHaveAttribute("data-supported", "yes");
       expect(screen.getByTestId("add-service-support-openrouter-codex")).toHaveAttribute("data-supported", "yes");
     });
@@ -175,10 +166,7 @@ describe("ServicesPanel", () => {
       renderPanel([claudeAgent, codexAgent, opencodeAgent]);
       await userEvent.click(screen.getByTestId("services-add-empty"));
 
-      // OpenCode reaches Anthropic's key mode but never its subscription
-
-      // the cell must say "some" — a flat tick would promise a pairing step 2
-
+      // OpenCode runs Anthropic by API key but not by subscription.
       const partial = screen.getByTestId("add-service-support-anthropic-opencode");
       expect(partial).toHaveAttribute("data-support", "some");
       expect(partial).toHaveAttribute("data-supported", "yes");
@@ -191,9 +179,7 @@ describe("ServicesPanel", () => {
     });
 
     it("says the answer in words, naming both sides", async () => {
-
-      // because the cells sit in their own column, away from the service names
-      // — "runs" alone would answer a question the listener cannot see.
+      // The cells sit away from the service names, so each one names both sides.
       renderPanel([claudeAgent, codexAgent]);
       await userEvent.click(screen.getByTestId("services-add-empty"));
 
@@ -221,9 +207,7 @@ describe("ServicesPanel", () => {
     });
 
     it("never cuts a service name, and keeps each tick in its row's own grid track", async () => {
-
-      // and jsdom cannot measure either — so both are read off the contract
-
+      // jsdom cannot measure layout, so the classes and grid tracks are checked.
       renderPanel([claudeAgent, codexAgent]);
       await userEvent.click(screen.getByTestId("services-add-empty"));
 
@@ -234,8 +218,6 @@ describe("ServicesPanel", () => {
         "truncate",
       );
 
-      // 2. A row that grows keeps its ticks level, because the two containers
-
       const table = screen.getByTestId("add-service-support-table");
       const list = table.parentElement?.firstElementChild as HTMLElement;
       expect(list.className).toContain("grid-rows-subgrid");
@@ -243,16 +225,11 @@ describe("ServicesPanel", () => {
 
       const rows = screen.getAllByTestId(/^add-service-option-/).length;
       expect(table.parentElement?.style.gridTemplateRows).toBe(`repeat(${rows + 1}, auto)`);
-
-      //    today's names — `min-content` against titles that cannot break. A
-
       expect(table.parentElement?.style.gridTemplateColumns).toContain("minmax(min-content, 26rem)");
       expect(row.querySelector(".whitespace-nowrap")?.textContent).toBe("GLM (Z.ai)");
     });
 
     it("carries the same vendor mark the card will carry", async () => {
-
-      // mark is a second way to recognise it, never the only one.
       renderPanel([claudeAgent, codexAgent]);
       await userEvent.click(screen.getByTestId("services-add-empty"));
 
@@ -474,8 +451,6 @@ describe("ServicesPanel", () => {
         });
       }
 
-      // closed, and inside the panel rather than under it, because the panel is
-
       const panel = await screen.findByTestId("add-service-signin-starting");
       await waitFor(() => expect(panel)
         .toHaveTextContent("Waiting for Claude CLI to print an authentication link."));
@@ -586,9 +561,7 @@ describe("ServicesPanel", () => {
     });
 
     it("takes the token field away while the sign-in has a field of its own", async () => {
-
-      // string, and pasting the code there saves a credential that cannot work.
-
+      // A login code pasted into the token field would save a credential that cannot work.
       const account = {
         id: "acct-anthropic-1",
         serviceId: "anthropic", billingMode: "sub", via: "account",
@@ -606,7 +579,7 @@ describe("ServicesPanel", () => {
       await userEvent.click(screen.getByTestId("add-service-mode-sub"));
       expect(screen.getByTestId("add-service-secret")).toBeInTheDocument();
 
-      // Save either — the button cannot outlive the field it acts on.
+      // Save must disappear with the token field.
       await userEvent.click(screen.getByTestId("add-service-sign-in"));
       await waitFor(() => expect(screen.getByTestId("add-service-signin-starting")).toBeInTheDocument());
       expect(screen.queryByTestId("add-service-secret")).not.toBeInTheDocument();
@@ -630,8 +603,6 @@ describe("ServicesPanel", () => {
     });
 
     it("starts nothing that would fail on arrival, and says why", async () => {
-      // A harness that cannot run the login: the step stays as it was, with the
-
       stubAccountApi();
       renderPanel([{ ...codexAgent, installed: false }]);
       await userEvent.click(screen.getByTestId("services-add-empty"));
@@ -660,9 +631,6 @@ describe("ServicesPanel", () => {
   });
 
   it("shows Save with the field it saves, and not a step early", async () => {
-
-    // in the browser, the button never becomes enabled; it just looks like a
-
     renderPanel([claudeAgent]);
     await userEvent.click(screen.getByTestId("services-add-empty"));
     expect(screen.queryByTestId("add-service-save")).not.toBeInTheDocument();
@@ -925,9 +893,6 @@ describe("ServicesPanel", () => {
     await userEvent.click(screen.getByTestId("add-service-mode-sub"));
     await waitFor(() => expect(screen.getByTestId("add-service-signed-in")).toBeInTheDocument());
 
-    // flicker: it is a credential now, so it appears once and stays. What must
-    // never appear is a card for an attempt, which is a different question
-
     expect(screen.getByTestId("service-card-openai:sub")).toBeInTheDocument();
 
     await userEvent.keyboard("{Escape}");
@@ -979,8 +944,6 @@ describe("ServicesPanel", () => {
     expect(screen.getByTestId("add-service-save").className).toContain("bg-(--color-accent)");
     expect(screen.getByTestId("add-service-sign-in").className).not.toContain("bg-(--color-accent)");
 
-    // Emptying the field puts the recommendation back, so the sign-in is never
-
     await userEvent.clear(screen.getByTestId("add-service-secret"));
     expect(screen.getByTestId("add-service-sign-in").className).toContain("bg-(--color-accent)");
     expect(screen.getByTestId("add-service-save").className).not.toContain("bg-(--color-accent)");
@@ -1026,7 +989,6 @@ describe("ServicesPanel", () => {
   });
 
   it("offers no selection mode on an API-key card, nor on a lone credential", () => {
-    // req 12 rendered: keys do not fail over, so there is nothing to order and
 
     useSettingsStore.getState().setCredentialRoutes([
       route({ id: "cred_k", serviceId: "deepseek", billingMode: "key", via: "string" }),
@@ -1128,18 +1090,8 @@ describe("ServicesPanel — one card component (docs/252 D2, D7, D8, D9)", () =>
     expect(screen.getAllByTestId(/^service-card-anthropic:sub$/)).toHaveLength(1);
   });
 
-  /**
-   * The two delivery shapes of ONE mode are not one routing pool, and the card
-   * must not imply they are.
-   *
-   * `selectAccountForTurn` answers for the accounts, and phase 5 decided an
-   * `all_exhausted` account walk is returned unchanged rather than falling
-   * through to the mode's env-delivered token (`service-routing.ts`). Two
-   * consequences, both pinned here: the routing band counts and names only the
-   * accounts, and the env token gets no order controls — the reorder endpoint
-   * demands every route of the `(service, mode)` exactly once, so a list of
-   * just the string ids is a 400. Found by cross-backend review.
-   */
+  // Accounts and string tokens are separate routing pools, so the band counts only the
+  // accounts.
   it("does not present an env token and the accounts as one routing pool", () => {
     useSettingsStore.getState().setProviderAccounts([anthropicAccount("acct_1", true)]);
     useSettingsStore.getState().setCredentialRoutes([
@@ -1150,8 +1102,8 @@ describe("ServicesPanel — one card component (docs/252 D2, D7, D8, D9)", () =>
 
     expect(screen.queryByTestId("service-routing-service-card-anthropic:sub")).not.toBeInTheDocument();
     expect(screen.queryByTestId("credential-selection-mode-anthropic:sub")).not.toBeInTheDocument();
-    // No ordering on the tokens: the endpoint would reject a list that omits
-
+    // The reorder endpoint needs every route of the mode, so a list of only the tokens would
+    // be rejected.
     expect(screen.queryByTestId("credential-row-cred_env_a-grip")).not.toBeInTheDocument();
   });
 
@@ -1274,7 +1226,6 @@ describe("ServicesPanel keeps a card that has something to say (docs/257 req 5)"
     await openRowMenu("Work");
     await userEvent.click(screen.getByTestId("provider-account-disconnect-acct_1"));
 
-    // because there is no moved/stranded story to tell (req 3).
     await waitFor(() => {
       expect(screen.queryByTestId("provider-account-rows-claude")).toBeNull();
     });
@@ -1308,9 +1259,6 @@ describe("ServicesPanel keeps a card that has something to say (docs/257 req 5)"
   });
 
   describe("attempts are not credentials (req 17)", () => {
-
-    // never added. The rule is derived from the account, not tracked beside it,
-
     const account = (over: Partial<CredentialRoute>): CredentialRoute => ({
       id: "acct-1",
       serviceId: "openai",
@@ -1341,9 +1289,6 @@ describe("ServicesPanel keeps a card that has something to say (docs/257 req 5)"
     });
 
     it("lists a row that was signed out after connecting", () => {
-
-      // connected row back to `unavailable`, and that row must stay reachable
-
       useSettingsStore.getState().setProviderAccounts([
         account({ status: "unavailable", externalId: "ext-1" }),
       ]);
@@ -1407,22 +1352,12 @@ describe("ServicesPanel keeps a card that has something to say (docs/257 req 5)"
 
     await userEvent.click(screen.getByTestId("provider-accounts-notice-claude-dismiss"));
 
-    // message, not because anything is configured.
     expect(screen.queryByTestId("provider-account-rows-claude")).toBeNull();
     expect(screen.getByTestId("services-empty")).toBeInTheDocument();
   });
 });
 
-/**
- * docs/252 req 19 — **reconnect is the add-service dialog, entered differently.**
- *
- * Two things this pins, and both are constraints rather than behaviours,
- * because the whole point of the change is that no second surface appears. The
- * row used to post `/login` itself and render `AccountChallenge` inline — and
- * that component returns `null` until the auth URL arrives, so between the
- * click and the URL the row showed nothing at all. Rebuilding a poorer copy of
- * step 3 anywhere is the failure mode; these are what make it a red build.
- */
+// Reconnect must open the one dialog: no second copy of step 3 anywhere.
 describe("reconnect goes through the one dialog (docs/252 req 19)", () => {
   const now = Date.now();
   const seedConnected = () => {
@@ -1451,17 +1386,8 @@ describe("reconnect goes through the one dialog (docs/252 req 19)", () => {
     expect(screen.queryByTestId("add-service-step-mode")).toBeNull();
   });
 
-  /**
-   * docs/252 req 19, found by cross-backend review: `isUnconnectedAttempt` is
-   * NOT sufficient on its own to decide whether cancel may delete.
-   *
-   * A login whose identity cannot be read **proceeds** by design
-   * (`provider-account-identity.ts`), so a genuinely connected account can have
-   * no `externalId` — and starting a reconnect moves it to `authenticating`,
-   * the predicate's other clause. Both true, on a working credential, and the
-   * first cut deleted it. Only the dialog can answer the real question, which
-   * is whether it MINTED the id (`mintedHere`).
-   */
+  // A connected account may have no `externalId`, and a reconnect makes it `authenticating`,
+  // so cancel may delete only an account this dialog created.
   it("keeps a connected account that never reported an identity, mid-reconnect", async () => {
     const now = Date.now();
     useSettingsStore.getState().setCredentialRoutes([
@@ -1537,12 +1463,6 @@ describe("reconnect goes through the one dialog (docs/252 req 19)", () => {
     expect(screen.queryByTestId("add-service-sign-in")).toBeNull();
   });
 
-  /**
-   * The other half of the same rule, and what stops the fix above from being a
-   * dialog that can never say a sign-in failed: a failure arriving *during* the
-   * attempt is this attempt's, and it must land on the stalled panel with its
-   * *Try again* — which then re-arms the whole guard for the retry.
-   */
   it("still reaches Try again when the attempt itself fails, and hides it again on the retry", async () => {
     seedConnected();
     renderPanel([claudeAgent]);
@@ -1571,23 +1491,7 @@ describe("reconnect goes through the one dialog (docs/252 req 19)", () => {
     expect(screen.queryByTestId("add-service-sign-in")).toBeNull();
   });
 
-  /**
-   * **A reconnect that never started is not a reconnect that succeeded.**
-   *
-   * The provider runs one login at a time, so pressing *Reconnect* while another
-   * account is signing in makes the `POST …/login` a refusal. The row is
-   * untouched by that — still `ready`, because the old credential is still
-   * there — and the catch then set `reconnectLeftReady`, which is the other half
-   * of `signedIn`. So the dialog answered a refused request with the flow's
-   * SUCCESS screen: "Connected. Anthropic subscription is ready — its models are
-   * selectable now." over a *Done* button, with the refusal in small text
-   * underneath. Nothing on it offered another try.
-   *
-   * The old credential really is still usable, which is what makes the wrong
-   * screen plausible enough to ship. It is still the wrong one: the user asked
-   * to re-authenticate, that did not happen, and the way back has to be on
-   * screen.
-   */
+  // A refused start leaves the row `ready`; that must not show the success screen.
   it("reports a refused reconnect as failed, not as connected", async () => {
     seedConnected();
 
@@ -1615,12 +1519,6 @@ describe("reconnect goes through the one dialog (docs/252 req 19)", () => {
     expect(screen.getByTestId("add-service-error")).toHaveTextContent("already signing in");
   });
 
-  /**
-   * The other half of the case above, and the one that must not regress while
-   * fixing it: a refused *start* changes nothing about the credential. It was
-   * connected before the press and it is connected after — the dialog reports a
-   * failed attempt, it does not revoke anything.
-   */
   it("leaves the credential connected when the reconnect is refused", async () => {
     seedConnected();
     vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
@@ -1646,14 +1544,6 @@ describe("reconnect goes through the one dialog (docs/252 req 19)", () => {
     expect(fetchCalls.filter((c) => c.method === "DELETE")).toEqual([]);
   });
 
-  /**
-   * The one thing that could go badly wrong. `AddServiceDialog` abandons the
-   * attempt IT created; a connected account is not an attempt
-   * (`isUnconnectedAttempt` is false once it has an `externalId`), so cancelling
-   * a reconnect must leave it connected and exactly where it was in the order.
-   * Deleting the user's working credential because they changed their mind
-   * about re-authenticating would be the worst bug this feature could ship.
-   */
   it("leaves the account connected and in position when the reconnect is cancelled", async () => {
     seedConnected();
     renderPanel([claudeAgent]);
@@ -1673,28 +1563,9 @@ describe("reconnect goes through the one dialog (docs/252 req 19)", () => {
   });
 });
 
-/**
- * docs/252-custom-models req 26 — the step the user is looking at does not change
- * height under them.
- *
- * The guarantee is structural, and so is the test: jsdom has no layout engine, so
- * nothing here measures a pixel — and a test that measured the states and compared
- * them would be pinning the states rather than the rule, which is how
- * `ChallengePlaceholder` drifted 20px behind the challenge it stands in for while
- * every test still passed. What is pinned instead is what makes the height a
- * constant in CSS: everything that changes as a login proceeds is inside ONE
- * fixed-height box, and what is below that box — the model chips, one row of
- * same-size buttons — is the same in every state. Markup that escapes the box, a
- * state's line or the error put back underneath it, fails this without anyone
- * having to notice the jump.
- *
- * Steps differing from each other is NOT a violation and is checked the other way
- * round: only a click moves between them, the dialog already changes width at that
- * same click, and holding all three to one height left step 2 with 250px of white
- * space. What this cannot see is a state it does not reach and a geometry it
- * cannot measure; this repo has no browser-driven suite, and the live measurements
- * are recorded in `docs/252-custom-models/plan.md` instead.
- */
+// docs/252-custom-models req 26. jsdom has no layout, so these tests pin the CSS: the
+// changing sign-in content stays in a fixed-height box, and the footer keeps one row of
+// equal-height buttons.
 describe("the dialog holds one height (docs/252-custom-models req 26)", () => {
   const anthropicAccount = {
     id: "acct-anthropic-1",
@@ -1713,11 +1584,8 @@ describe("the dialog holds one height (docs/252-custom-models req 26)", () => {
   const stage = () => screen.getByTestId("add-service-stage");
 
   /**
-   * What the dialog draws OUTSIDE the fixed box, with the footer's own contents
-   * blanked — the footer's buttons legitimately change (Cancel becomes Done,
-   * Save and Sign in come and go) and are checked by size instead. `outerHTML`,
-   * so the dialog's own classes and width variable are in the comparison too, and
-   * the box's attributes survive the blanking: its `height` is part of it.
+   * The dialog without the box's and the footer's contents; the footer's buttons may change,
+   * so their size is checked instead.
    */
   const outsideTheBox = (): string => {
     const clone = screen.getByTestId("add-service-dialog").cloneNode(true) as HTMLElement;
@@ -1736,16 +1604,9 @@ describe("the dialog holds one height (docs/252-custom-models req 26)", () => {
     );
 
   /**
-   * **Every class that takes an element's height out of its content's hands** —
-   * any `h-`/`max-h-`/`min-h-`, at any breakpoint, whatever its value. Matching
-   * the shapes this dialog happens to use today would make the *negative* halves
-   * of these tests vacuous: the independent review put `md:h-(--add-service-body)`
-   * back on steps 2 and 3 and a narrower filter still reported "no height",
-   * passing on the exact regression it exists to catch.
-   *
-   * Read as a list so a test can say *which* class is holding a given element
-   * still, and fail on a height that is merely equal across states — `h-auto` is
-   * equal across states and is the bug itself.
+   * Every height class on an element. Match them all: a narrower filter would let an
+   * unexpected fixed height pass as none. Compare the list itself, because `h-auto` is equal
+   * across states and is the bug.
    */
   const heightAnchors = (el: Element): string[] =>
     el.className.split(/\s+/).filter((c) => /^(\w+:)?(min-|max-)?h-/.test(c));
@@ -1783,13 +1644,9 @@ describe("the dialog holds one height (docs/252-custom-models req 26)", () => {
     record("add-service-step-credential");
 
     expect(seen.map((s) => s.anchors)).toEqual([
-      // Step 1 alone, and a height rather than a cap: its harness table arrives
-      // with the agent list and the list grows with the catalogue, so a cap let
-      // the step grow 493 → 517px under a user already reading it.
+      // Step 1 has a fixed height, not a cap: its harness table arrives with the agent list.
       ["md:h-(--add-service-body)"],
-      // Nothing changes on either of these while they are open, so nothing has to
-      // be held still. They were both held to step 1's height for a day, which is
-      // what left step 2's two rows floating in 250px of white space.
+      // Steps 2 and 3 do not change while open here, so their content sets the height.
       [],
       [],
     ]);
@@ -1873,17 +1730,8 @@ describe("the dialog holds one height (docs/252-custom-models req 26)", () => {
     }
   });
 
-  /**
-   * The other half of "the box scrolls rather than grows": a scroll made in one
-   * state outlives it. Found by the independent review in Chromium — a challenge
-   * arriving with the stage at `scrollTop` 109 (the user had opened the CLI log,
-   * 385px of it in a box of 192) put the authentication link and the code field
-   * entirely above the visible area, with nothing moving to say so.
-   *
-   * jsdom has no scrolling, so what is checked is the mechanism that makes the
-   * scroll position fresh: the box is a NEW element for each challenge, and the
-   * same element across everything else.
-   */
+  // jsdom cannot scroll, so check that each challenge gets a new box element, which resets
+  // `scrollTop`.
   it("rebuilds the box for a challenge that arrives under a scrolled log", async () => {
     stubAccountApi();
     renderPanel([claudeAgent]);
@@ -1970,10 +1818,7 @@ describe("the dialog holds one height (docs/252-custom-models req 26)", () => {
       return clone.innerHTML;
     };
 
-    // A key field changes nothing on its own clock, so the step is its content's
-    // height and gets no box: what varies by service — 98px for DeepSeek, 190px
-    // for Vercel, 235px for OpenCode's hazard notice — is a difference between
-    // dialogs, never a jump inside one.
+    // A key step changes nothing on its own, so its content sets the height.
     expect(heightAnchors(stage())).toEqual([]);
     const slot = screen.getByTestId("add-service-error-slot");
     expect(slot.className).toContain("h-8");
@@ -1988,13 +1833,8 @@ describe("the dialog holds one height (docs/252-custom-models req 26)", () => {
     expect(outsideTheSlot()).toBe(before);
   });
 
-  /**
-   * The title is the one thing outside the box, and a *successful* login is what
-   * rewrites it: `recordAccountIdentity` adopts the authenticated email over a
-   * generated name, so at a narrow width the title rewraps and the window moves at
-   * the moment the sign-in completes. Found by the independent review, which
-   * traced the rename to the manager rather than inferring it.
-   */
+  // A successful login may rename the account, and a longer title would move the dialog, so
+  // the title is frozen.
   it("opens a reconnect in that same box, under a title the sign-in cannot rewrite", async () => {
     const now = Date.now();
     const account = { id: "acct_1", serviceId: "anthropic" as const, billingMode: "sub" as const, via: "account" as const, label: "Anthropic account 1", isPrimary: true, status: "ready" as const, externalId: "ext-1", createdAt: now, updatedAt: now };
@@ -2047,9 +1887,6 @@ describe("the compact service card (docs/252 req 19)", () => {
   });
 
   it("opens the same dialog from the heading, with no service configured", async () => {
-
-    // cross-backend review). Asserted on an EMPTY panel, because the whole point
-
     renderPanel();
     expect(screen.getByTestId("services-empty")).toBeInTheDocument();
     await userEvent.click(screen.getByTestId("services-supported-models"));
@@ -2059,16 +1896,6 @@ describe("the compact service card (docs/252 req 19)", () => {
   });
 });
 
-/**
- * docs/272 req 6 — the one standing hazard the panel says in words.
- *
- * OpenCode Go's caps are real and ShipIt can read none of them: the service
- * publishes no per-key usage API, so the card carries no remaining figure, and
- * the console's "Use balance" option turns cap exhaustion into metered Zen
- * spend server-side with nothing on the wire for ShipIt to notice. A number
- * cannot say that and a failure never arrives, so the sentence is the only
- * surface left.
- */
 describe("the OpenCode Go billing hazard (docs/272 req 6)", () => {
   it("says it on the card that holds the Go credential", () => {
     useSettingsStore.getState().setCredentialRoutes([
@@ -2081,8 +1908,6 @@ describe("the OpenCode Go billing hazard (docs/272 req 6)", () => {
   });
 
   it("says nothing on the metered Zen card, which has no such hazard", () => {
-    // The map is closed on purpose: req 19 deleted per-card prose because it
-
     useSettingsStore.getState().setCredentialRoutes([
       route({ id: "cred_zen", serviceId: "opencode", billingMode: "key", via: "string" }),
     ]);
@@ -2144,18 +1969,7 @@ describe("the xAI subscription's weekly pool (planning#454)", () => {
   });
 });
 
-/**
- * docs/252 req 20's consequence for the panel: **"both shapes" means both
- * PRESENT, not both possible.**
- *
- * `mixedDelivery` read "this mode can take an account, and holds a string",
- * which is a different question, and adoption turned the difference into a
- * visible defect. Anthropic's subscription CAN take an account; a deployment
- * with none and two supplied credentials has a real routing pool of two — and
- * reading the empty account list as the pool left the card offering no order
- * between them and no band at all. It was unreachable before adoption, because
- * the second string credential was invisible.
- */
+// A routing pool means the shapes that are present, not the ones that are possible.
 describe("an account-capable mode holding only supplied credentials (docs/252 req 20)", () => {
   const twoStrings = () => {
     useSettingsStore.getState().setCredentialRoutes([
@@ -2173,15 +1987,7 @@ describe("an account-capable mode holding only supplied credentials (docs/252 re
     const band = screen.getByTestId("service-routing-service-card-anthropic:sub");
     expect(within(band).getByRole("radiogroup", { name: "How ShipIt picks between these credentials" }))
       .toBeInTheDocument();
-    /**
-     * **And the cutoffs, because Anthropic reports a quota.** This asserted
-     * their ABSENCE, on the belief that only account-backed subscriptions
-     * report one. They do not: a snapshot is recorded per route and gated only
-     * on the mode being a subscription, so a plan token supplied as a string
-     * reports its 5h and 7d windows exactly as an account does — and the
-     * string-delivered walk now applies the cutoffs to it. Two credentials, an
-     * order and a strategy with no thresholds beside them was the bug.
-     */
+    // Quota is recorded per route, so supplied tokens get cutoffs too.
     expect(within(band).getByTestId("failover-cutoffs-anthropic:sub")).toBeInTheDocument();
   });
 

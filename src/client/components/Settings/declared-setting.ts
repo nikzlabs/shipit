@@ -1,23 +1,4 @@
-/**
- * The read and the write a declaration generates, rather than repeats
- * (docs/299-agent-settings-access req 7, docs/308-data-driven-settings
- * plan.md → One writer, for the scalars).
- *
- * The server half of a declaration already derived — the stored `GlobalSettings`
- * field, the `PUT /api/settings` body, its validation, the `CredentialStore`
- * accessor. The client half did not: every control in the dialog selected its own
- * store field, wrote its own `fetch` with its own payload literal, rolled back by
- * hand and wrote its own toast.
- *
- * {@link saveSetting} takes a `SettingKey` and a value and nothing else: where
- * the value goes comes from `store.kind`, the payload field is the declaration's
- * `wire`, the storage key is its `localStorageKey`, and the toast names the
- * declaration's own label.
- *
- * A row that commits on a button rather than on change uses the other half of
- * this module: {@link useSettingDraft} holds the edit, and
- * {@link commitSettings} stores several of them in one write.
- */
+/** Reads and writes a setting from its declaration (docs/308-data-driven-settings). */
 
 import { useSettingsStore } from "../../stores/settings-store.js";
 import { useUiStore } from "../../stores/ui-store.js";
@@ -165,19 +146,9 @@ export interface SettingDraftView {
 }
 
 /**
- * An explicit-commit row's value.
- *
- * A draft exists from the user's first keystroke until the write that carries it
- * lands, or until the dialog closes — **it is never dropped because it happens
- * to equal something**. A box that has been typed in therefore always shows what
- * was typed, which is the whole of "no keystroke is lost": dropping a draft that
- * had returned to the value it started from left a stale seed behind, and the
- * next edit after an outside change then vanished.
- *
- * So a box the user has NOT touched has no draft and adopts a value that moves
- * underneath it, which is what stops Save writing back a stale value nobody saw;
- * one they have touched keeps what they typed and reports that the stored value
- * moved (P14).
+ * A draft lives until its write lands or the dialog closes. Never drop it for equalling the
+ * stored value: the next edit after an outside change would be lost. An untouched row has no
+ * draft and follows the stored value.
  */
 export function useSettingDraft(key: SettingKey): SettingDraftView {
   const stored = useSettingsStore((state) => currentValue(state, key));
@@ -232,33 +203,13 @@ function fieldOf(declaration: AnySettingDeclaration): string {
 const COMMITS = new Map<string, number>();
 
 /**
- * Store several settings in ONE write, and tell the caller whether it landed.
- *
- * The destination comes from the declarations, and **every entry must share it**:
- * the settings payload takes each of its fields at once, which is what the
- * catalogue's `instructions.commit` exclusion describes, and the voice webhook's
- * URL and token are one credential at one address, so they are one request too
- * (plan.md → Slices → 4). Nothing today commits across two destinations, so
- * nothing here fans out — a caller that mixes them is a mistake, and it is
- * refused by name rather than silently split.
- *
- * **No optimistic write and no rollback** (plan.md → One writer, for the
- * scalars). A row that commits on a button has its edit in the draft, where the
- * user can still see it; the record moves only once the server has answered, and
- * it moves to the value the server ECHOED — the writers trim, so the stored
- * value is not always the one that was sent. A field the answer omits leaves the
- * record alone, which is how a write-only half is stored without being read back:
- * nothing echoes the webhook token, and inventing a value for it would be the one
- * place the browser held a secret it may not see. A refused write moves nothing
- * and keeps every draft, because that is the user's unsaved work.
- *
- * **Two commits of one destination are sequenced HERE, not by the button.** A
- * Save is disabled while its own write is in flight, and that was the whole of
- * it until review found the hole: the button's state is a component's, so
- * switching tabs re-mounts it enabled while the first request is still out, and
- * the older of two responses could then put the older value in the record with
- * the server holding the newer. This map is module-level and outlives every
- * control, exactly as {@link saveSetting}'s does.
+ * Store several settings in one write; resolves to whether it landed. Every entry must share
+ * one destination.
+ * No optimistic write: the record takes the value the server echoed, because the writers
+ * trim. A field the answer omits is left alone, since nothing echoes the webhook token. A
+ * failure keeps every draft.
+ * `COMMITS` is module-level because a remounted Save button is enabled again and can start a
+ * second commit while the first is in flight.
  */
 export async function commitSettings(
   entries: readonly (readonly [SettingKey, unknown])[],

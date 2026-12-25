@@ -1,41 +1,10 @@
 /**
- * docs/252 reqs 23–24 — **what every service can run, in one place, before any
- * credential exists.**
- *
- * Req 19 moved a card's model ids off the card and into a hover list on its
- * `N models` control. That was right about the card and left the question badly
- * answered: "what can this service run" was reachable only for a service already
- * configured, and only as a column of raw ids with no window, no price and no
- * word about which harness could drive them. Someone deciding whether to pay for
- * OpenRouter could not see what they would get, because an unconfigured service
- * has no card to hover.
- *
- * So the answer is a dialog over the **whole catalogue**, reached two ways and
- * rendered once: from the control beside the panel's Services heading, and from a
- * card's `N models`, which now opens this scrolled to that service instead of
- * carrying a second, shorter list of its own.
- *
- * **The harness columns are every harness ShipIt integrates, not the installed
- * ones** (req 23). A tick for an absent harness is a true fact about the pairing
- * — the catalogue's join does not depend on what this image happened to install —
- * and dropping the column would silently answer a different question than the one
- * asked. So the column stays and is marked *not installed*, which is also what
- * stops a user reading a tick and going looking for a model this deployment
- * cannot offer. Contrast the *Add a service* support table
- * (`HarnessSupportCell`), which shows installed harnesses only: there the cell is
- * one step from a purchase, so an answer the user cannot act on is noise.
- *
- * **A model's support is a SET.** DeepSeek V4 Flash speaks a style all three
- * harnesses speak; Anthropic's subscription reaches only Claude Code, because
- * OpenCode cannot carry its token (`carriers`). One glyph per harness per row is
- * the only shape that can say that — a single "runs on" name per model cannot.
- *
- * Every answer comes from {@link eligibleEntriesForHarness} asked about a
- * credential that does not exist yet, which is exactly how `harnessSupportsMode`
- * asks the same question one level up. Never a second style join: the two clauses
- * (req 6's style overlap and req 8's credential shape) must be satisfied by the
- * SAME credential, and writing them independently is the bug `harnessCanCarry`'s
- * docstring records.
+ * What every service can run, over the whole catalogue and before any credential exists
+ * (docs/252-custom-models reqs 23-24).
+ * The columns are every harness ShipIt integrates; one this deployment lacks is marked, not
+ * dropped. A model's support is a set, so each row has one glyph per harness.
+ * Ask {@link eligibleEntriesForHarness}, never a second style join: the style and the
+ * credential shape must be satisfied by the same credential.
  */
 
 import { useMemo, useRef, useState } from "react";
@@ -65,13 +34,8 @@ function rowKey(serviceId: string, billingMode: BillingMode, modelId: string): s
 }
 
 /**
- * Which harnesses can run each row — the catalogue's own answer, asked about a
- * credential that does not exist yet.
- *
- * Computed once for the whole catalogue rather than per row, because the question
- * is asked 114 times on open (38 rows × 3 harnesses) and the underlying join
- * walks the catalogue each time it is asked. Pure over the catalogue, which is a
- * module constant, so the memo needs no dependencies.
+ * Which harnesses can run each row, asked about a hypothetical credential. Built once: each
+ * eligibility query walks the catalogue.
  */
 function buildSupport(): Map<string, Set<AgentId>> {
   const support = new Map<string, Set<AgentId>>();
@@ -133,13 +97,8 @@ export function formatLongPrompt(price: ModelPrice): string | undefined {
 }
 
 /**
- * The tick, the dimmed tick and the dash — and the words for all three.
- *
- * The answer is a glyph, so it is also said as `sr-only` TEXT rather than an
- * `aria-label`: review found the label unreliable on a generic-role element
- * (`HarnessSupportCell` carries the same note). Each cell **names both sides**,
- * because the cells sit in their own column away from the model names, so "runs"
- * alone would answer a question the listener cannot see.
+ * The answer is `sr-only` text, not an `aria-label`, which is unreliable on a generic role.
+ * It names both sides, because the cell sits away from the model name.
  */
 function SupportCell({
   harness,
@@ -169,8 +128,6 @@ function SupportCell({
           aria-hidden
           size={ICON_SIZE.SM}
           weight="bold"
-
-          // says it cannot be acted on here.
           className={`mx-auto text-(--color-success) ${installed ? "" : "opacity-40"}`}
         />
       ) : (
@@ -235,30 +192,12 @@ function ModeTable({
                   key={harness.id}
                   className="w-20 border-b border-(--color-border-secondary) px-1 py-1 text-center align-bottom font-medium"
                 >
-                  {/*
-                    req 24 — **naming the harness narrows the list to it.** The
-                    control is the column head because that is where the reader
-                    already is when the question occurs to them: the ticks in this
-                    column are what prompt "so what else can it run". Pressing the
-                    selected one again clears, so the control is its own way back.
-                    Every table repeats the head, which is what keeps one within
-                    reach however far down the list the user has scrolled.
-                  */}
                   <button
                     type="button"
                     onClick={() => onNarrow(harness.id)}
                     aria-pressed={narrowedTo === harness.id}
-                    /*
-                      **The name says what pressing it DOES, not just whose column
-                      it is.** The visible text is the harness name and
-                      `aria-pressed` carries the state, which together announce
-                      "Codex, toggle button, not pressed" — true, and no answer to
-                      "what happens if I press it". The purpose lived only in
-                      `title`, which a screen reader commonly skips on a control
-                      that already has text. It also names the SERVICE, because the
-                      head is repeated per mode table: without it the tab order
-                      holds up to 27 buttons reading "Codex".
-                    */
+                    /* Names the action and the service: the head repeats in every mode
+                       table. */
                     aria-label={
                       narrowedTo === harness.id
                         ? "Show every model again"
@@ -344,15 +283,7 @@ export function SupportedModelsDialog({
   const services = allServices();
   const harnesses = allHarnesses();
   const support = useMemo(buildSupport, []);
-  /**
-   * Which harnesses this deployment installed. Read from the agent list the
-   * panel already receives — the same feed `InstalledHarnesses` reads, so the two
-   * statements about "what is here" cannot disagree.
-   *
-   * An empty list (the bootstrap has not landed) would mark every column *not
-   * installed*, which is a claim rather than an absence of one — so with nothing
-   * known yet, nothing is marked.
-   */
+  /** An empty agent list means not loaded yet, so nothing is marked as not installed. */
   const installedIds = useMemo(
     () =>
       agentList.length === 0
@@ -365,13 +296,8 @@ export function SupportedModelsDialog({
   const paneRef = useRef<HTMLDivElement | null>(null);
   const sectionRefs = useRef<Record<string, HTMLElement | null>>({});
   /**
-   * The open-at-a-service scroll has happened.
-   *
-   * Load-bearing twice over. The ref callback below is an inline arrow, so React
-   * detaches and re-attaches it on EVERY render — without this, narrowing to a
-   * harness would yank the pane back to the service the dialog opened at, three
-   * clicks after the user left it. And it is a `ref` rather than state because
-   * setting it must not itself cause a render.
+   * The inline ref callback re-attaches on every render, so scroll only once: narrowing must
+   * not move the pane back.
    */
   const landed = useRef(false);
 
@@ -406,12 +332,6 @@ export function SupportedModelsDialog({
       >
         <div className="shrink-0 border-b border-(--color-border-secondary) p-4 pr-10">
           <DialogTitle className="text-sm font-semibold">Supported models</DialogTitle>
-          {/*
-            Three facts the rows cannot state for themselves: whose harnesses the
-            columns are, what a marked column means, and that a subscription's
-            price is a comparison rather than a charge (req 16 calls the figures
-            estimates, so this must too).
-          */}
           <p className="mt-1.5 text-xs text-(--color-text-secondary)">
             Every model ShipIt&rsquo;s catalogue offers, per provider and billing mode. The harness
             columns are every harness ShipIt integrates &mdash; a model needs one that speaks its
@@ -420,12 +340,6 @@ export function SupportedModelsDialog({
             are estimates; under a subscription they are what the tokens would have cost, not an
             extra charge.
           </p>
-          {/*
-            **The narrowing says so, and says it where the list is** (req 24). A
-            filter with no visible statement is how a user comes to believe the
-            catalogue is smaller than it is — and the Clear here is the second way
-            out, beside pressing the same column head again.
-          */}
           {narrowedHarness && (
             <div
               className="mt-2.5 flex items-center gap-2 rounded-md border border-(--color-border-focus) bg-(--color-bg-secondary) px-2 py-1.5 text-xs text-(--color-text-primary)"
@@ -452,11 +366,6 @@ export function SupportedModelsDialog({
         </div>
 
         <div className="flex min-h-0 flex-1">
-          {/*
-            The service nav. Hidden on a phone, where the dialog is fullscreen and
-            186px of it would be a third of the width — the pane scrolls there,
-            which is the same journey with one more gesture.
-          */}
           <nav
             className="w-44 shrink-0 overflow-y-auto border-r border-(--color-border-secondary) bg-(--color-bg-secondary) p-2 max-md:hidden"
             data-testid="supported-models-nav"
@@ -513,15 +422,6 @@ export function SupportedModelsDialog({
                     <ServiceLogo service={service} />
                   </span>
                   {service.name}
-                  {/*
-                    **No "you have this one" mark.** The prototype carried a dot
-                    per configured service and it is deliberately not here: reqs
-                    23–24 do not ask for it, and it makes the one surface whose
-                    whole premise is being readable BEFORE any credential exists
-                    depend on which credentials exist. The panel behind this dialog
-                    is the list of what the user configured — that is its entire
-                    job — so the fact was already on screen one layer out.
-                  */}
                 </h3>
                 {keepsSomething(service) ? (
                   service.modes.map((mode) => (
@@ -552,11 +452,6 @@ export function SupportedModelsDialog({
           </div>
         </div>
 
-        {/*
-          The legend. The three glyphs carry the whole grid's meaning and two of
-          them are one glyph at two opacities, which is exactly the distinction a
-          legend exists for.
-        */}
         <div className="shrink-0 flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-(--color-border-secondary) px-4 py-2 text-[11px] text-(--color-text-tertiary)">
           {/* Not "click": the column head is a button, so it is pressed by
               keyboard too, and naming one input method excludes the other. */}

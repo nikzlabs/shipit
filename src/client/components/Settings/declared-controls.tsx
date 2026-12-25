@@ -1,17 +1,7 @@
 /**
- * The control each value kind gets (docs/308-data-driven-settings plan.md →
- * The renderer).
- *
- * Every one of them receives a `SettingKey` and nothing else: the words are the
- * declaration's, the value is read and written through the shared hooks, and a
- * refusal is the value type's own `validate()` message rather than a second
- * phrasing written beside the control (inventory.md P8).
- *
- * A kind absent from {@link CONTROLS} has no generated row, which is how a slice
- * converts the settings it supports and leaves the rest hand-written rather than
- * rendering a row that cannot save (P18). `setting-values.ts` holds the same
- * rule on the reader's side, and `DeclaredSettings.test.tsx` fails if the two
- * disagree.
+ * The control for each value kind; `text` also depends on the store
+ * (docs/308-data-driven-settings). A row without a component needs one here for every kind
+ * that `setting-values.ts` admits; `DeclaredSettings.test.tsx` checks it.
  */
 
 import { useState, type ReactNode } from "react";
@@ -37,19 +27,7 @@ function GeneratedToggle({ settingKey }: { settingKey: SettingKey }) {
   return <DeclaredToggle settingKey={settingKey} enabled={value === true} onToggle={set} />;
 }
 
-/**
- * A choice: a row of cards, or a `<select>`.
- *
- * **What decides it is already in the declaration** (req 5): a card exists to
- * carry an option's own sentence, so an option set that declares descriptions
- * gets cards and one that does not gets a select. The release channel is the
- * first — two choices whose consequences need a sentence each — and the voice
- * enums are the second: a dozen dictation languages and two provider lists the
- * install produces, none of which has anything to put on a card. VS Code makes
- * every enum a dropdown and hangs `enumDescriptions` beside it (req 6); the
- * cards are the one place we spend more room than that, and only where there is
- * something to spend it on.
- */
+/** Options that all declare a description get cards; otherwise a select. */
 function GeneratedEnum({ settingKey }: { settingKey: SettingKey }) {
   const { value, set } = useSetting(settingKey);
   const selected = typeof value === "string" ? value : "";
@@ -85,15 +63,7 @@ function Refusal({ message }: { message: string }) {
   return <span className="text-xs text-(--color-error)">{message}</span>;
 }
 
-/**
- * Prose: a textarea, a count against the declared maximum, and the value type's
- * refusal when there is one.
- *
- * **The store is what makes it prose** — `system-prompt-file` is the only
- * one whose values are, which is why the design rejected a
- * `presentation: "multiline"` field for the same job. A `text` row over the
- * credential store is a {@link GeneratedText} instead.
- */
+/** Prose settings: only `system-prompt-file` text; other text is a {@link GeneratedText}. */
 function GeneratedTextarea({ settingKey }: { settingKey: SettingKey }) {
   const { value, changedElsewhere, set } = useSettingDraft(settingKey);
   const declaration = settingOf(settingKey);
@@ -129,13 +99,7 @@ function identityOf(value: unknown): { name: string; email: string } {
   };
 }
 
-/**
- * A name and an email, which are one setting because they are written together
- * (inventory.md P9, `value-types.ts` → `gitIdentity`).
- *
- * Two boxes over one declaration is what a composite value IS: they edit two
- * halves of one draft and are committed by one write.
- */
+/** Two inputs over one composite value, committed by one write. */
 function GeneratedGitIdentity({ settingKey }: { settingKey: SettingKey }) {
   const { value, changedElsewhere, set } = useSettingDraft(settingKey);
   const declaration = settingOf(settingKey);

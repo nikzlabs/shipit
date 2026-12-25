@@ -79,11 +79,6 @@ describe("the GitHub credential row", () => {
       expect(usePrStore.getState().importSearchResults.map((r) => r.fullName)).toEqual(["acme/app"]));
   });
 
-  /*
-    The dialog used to swallow this: its caller returned `undefined` whether the
-    token was accepted or refused, so a mistyped token cleared nothing and said
-    nothing. The gate reported it and the settings row did not.
-  */
   it("says why a refused token was refused", async () => {
     answerWith({}, false);
     render(<GitHubConnection settingKey={KEY} />);
@@ -104,12 +99,7 @@ describe("the GitHub credential row", () => {
     expect(screen.getByTestId("settings-disconnect")).toBeInTheDocument();
   });
 
-  /*
-    A stored credential must not sit in the box afterwards. Until this row, a
-    successful connect swapped the form for the connected card and unmounted it;
-    the row keeps the form so the credential can be REPLACED, so the token
-    stayed in the input with Replace enabled — and survived a disconnect.
-  */
+  // The form stays mounted after success, so nothing else clears the stored token.
   it("clears the token box once the credential is stored", async () => {
     render(<GitHubConnection settingKey={KEY} />);
     await paste("ghp_abc");
@@ -192,12 +182,6 @@ describe("the GitHub credential row", () => {
       expect(fetchMock.mock.calls.some(([url]) => url === route.path)).toBe(true));
   });
 
-  /*
-    A refused removal used to fail silently, which is worse here than anywhere
-    else: the status line is the only thing the user has, because the token is
-    never read back, so a card that stayed connected with nothing said reads as a
-    click that did not register.
-  */
   it("says so when the disconnect is refused, and stays connected", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     useSettingsStore.getState().setGithubStatus({ authenticated: true, username: "octocat" });
