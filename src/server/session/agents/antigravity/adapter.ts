@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
+import { StringDecoder } from "node:string_decoder";
 import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { killChild, killProcessTree } from "../../../shared/kill-child.js";
 import { ANTIGRAVITY_TOOLS_OFF_REFUSAL } from "../../../shared/agent-tools-off.js";
@@ -260,13 +261,15 @@ export class AntigravityAdapter
       console.warn(`[antigravity] could not write the prompt to stdin: ${String(err)}`);
     }
 
+    const stdoutText = new StringDecoder("utf8");
     this.proc.stdout?.on("data", (chunk: Buffer) => {
-      this.buffer += chunk.toString("utf-8");
+      this.buffer += stdoutText.write(chunk);
       this.drainLines();
     });
 
+    const stderrText = new StringDecoder("utf8");
     this.proc.stderr?.on("data", (chunk: Buffer) => {
-      const text = chunk.toString("utf-8");
+      const text = stderrText.write(chunk);
       this.stderrAll += text;
       this.stderrBuffer += text;
       this.drainStderrLines();

@@ -524,6 +524,29 @@ describe("GrokAdapter — an errored terminal event (planning#453)", () => {
     expect(result.error).toBe("usage limit reached");
   });
 
+  it("keeps a character that two chunks of stdout or stderr hold", () => {
+    const h = makeHarness();
+    homes.push(h.home);
+    const logs: string[] = [];
+    h.adapter.on("log", (_source, text) => logs.push(text));
+    for (const byte of Buffer.from(`${JSON.stringify({ type: "error", message: "límite 日本 🎉" })}\n`)) {
+      h.child.stdout.emit("data", Buffer.from([byte]));
+    }
+    for (const byte of Buffer.from("échec\n")) h.child.stderr.emit("data", Buffer.from([byte]));
+    h.child.close(1);
+    expect(h.events.find((e) => e.type === "agent_result")).toMatchObject({ error: "límite 日本 🎉" });
+    expect(logs).toContain("échec");
+  });
+
+  it("reports a non-zero exit code when a signal killed the CLI", () => {
+    const h = makeHarness();
+    homes.push(h.home);
+    const done: number[] = [];
+    h.adapter.on("done", (code) => done.push(code));
+    h.child.emit("close", null, "SIGKILL");
+    expect(done).toEqual([137]);
+  });
+
   it("still names the exit code when the CLI died without saying anything", () => {
     const h = makeHarness();
     homes.push(h.home);

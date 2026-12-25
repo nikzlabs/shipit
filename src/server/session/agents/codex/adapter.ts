@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import { spawn, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import type { ChildProcess } from "node:child_process";
 import { killProcessTree } from "../../../shared/kill-child.js";
 import { CODEX_TOOLS_OFF_ARGS } from "../../../shared/agent-tools-off.js";
@@ -281,8 +282,9 @@ export class CodexAdapter
 
     this.buffer = "";
 
+    const stdoutText = new StringDecoder("utf8");
     this.proc.stdout?.on("data", (chunk: Buffer) => {
-      this.buffer += chunk.toString("utf-8");
+      this.buffer += stdoutText.write(chunk);
       this.drainLines();
     });
 
@@ -506,26 +508,29 @@ export class CodexAdapter
 
       lines.push("", `[mcp_servers.${server.name}]`);
       if (server.type === "stdio") {
-        const command = resolved.command;
-        if (typeof command === "string") {
-          lines.push(`command = ${tomlString(command)}`);
-        }
-        const args = resolved.args;
-        if (Array.isArray(args) && args.every((arg) => typeof arg === "string")) {
-          lines.push(`args = ${tomlArray(args)}`);
-        }
+        const envKeys: string[] = [];
+        const renamed: { from: string; to: string }[] = [];
         const env = resolved.env;
         if (env && typeof env === "object" && !Array.isArray(env)) {
-          const envKeys: string[] = [];
           for (const [key, value] of Object.entries(env)) {
             if (typeof value !== "string") continue;
-            runtimeEnv[key] = value;
-            envKeys.push(key);
-            if (server.type === "stdio" && refersToCredential(server.env?.[key] ?? "")) this.mcpCredentialNames.push(key);
+            // Two servers can use one name, and Codex reads some names itself.
+            const envKey = SHELL_NAME.test(key) ? `SHIPIT_MCP_${server.name.toUpperCase()}_ENV_${envKeys.length}` : key;
+            runtimeEnv[envKey] = value;
+            envKeys.push(envKey);
+            if (envKey !== key) renamed.push({ from: envKey, to: key });
+            if (refersToCredential(server.env?.[key] ?? "")) this.mcpCredentialNames.push(envKey);
           }
           if (envKeys.length > 0) {
             lines.push(`env_vars = ${tomlArray(envKeys)}`);
           }
+        }
+        const command = resolved.command;
+        const args = Array.isArray(resolved.args) && resolved.args.every((arg) => typeof arg === "string") ? resolved.args : undefined;
+        if (typeof command === "string") {
+          const launch = renamed.length > 0 ? withRenamedEnv(renamed, command, args ?? []) : { command, args };
+          lines.push(`command = ${tomlString(launch.command)}`);
+          if (launch.args) lines.push(`args = ${tomlArray(launch.args)}`);
         }
       } else {
         const url = resolved.url;
@@ -669,6 +674,19 @@ function tomlInlineStringMap(values: Record<string, string>): string {
     ([key, value]) => `${tomlString(key)} = ${tomlString(value)}`,
   );
   return `{ ${entries.join(", ")} }`;
+}
+
+const SHELL_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/** `env_vars` passes a variable on under its own name only, so the server's process gives it the name it wants. */
+function withRenamedEnv(
+  renamed: { from: string; to: string }[],
+  command: string,
+  args: string[],
+): { command: string; args: string[] } {
+  const exports = renamed.map(({ from, to }) => `${to}="$${from}"`).join(" ");
+  const unsets = renamed.map(({ from }) => from).join(" ");
+  return { command: "sh", args: ["-c", `export ${exports}; unset ${unsets}; exec "$0" "$@"`, command, ...args] };
 }
 
 function parseBearerToken(value: string): string | null {

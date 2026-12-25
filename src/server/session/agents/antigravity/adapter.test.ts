@@ -93,6 +93,18 @@ describe("AntigravityAdapter", () => {
     init: { model: "gemini-3.8-flash", tools: ["view_file"], permission_mode: "always-proceed" },
   });
 
+  it("keeps a character that two chunks of stdout or stderr hold", () => {
+    const logs: string[] = [];
+    adapter.on("log", (_source, text) => logs.push(text));
+    run();
+    feed([INIT]);
+    const line = step({ step_index: 1, state: "DONE", step_type: "agent_response", text_delta: "日本語 é 🎉" });
+    for (const byte of Buffer.from(`${line}\n`)) proc.stdout.write(Buffer.from([byte]));
+    for (const byte of Buffer.from("échec\n")) proc.stderr.write(Buffer.from([byte]));
+    expect(events.at(-1)).toMatchObject({ type: "agent_assistant", content: [{ type: "text", text: "日本語 é 🎉" }] });
+    expect(logs).toEqual(["échec"]);
+  });
+
   describe("the spawn", () => {
     it("delivers the prompt on stdin and closes it, never on argv", () => {
       const written: string[] = [];

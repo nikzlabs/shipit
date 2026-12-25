@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { killChild } from "../shared/kill-child.js";
@@ -247,12 +248,15 @@ export class InstallController {
         env: { ...process.env, NODE_ENV: "development" },
       });
       let stderr = "";
+      const stdoutText = new StringDecoder("utf8");
       proc.stdout?.on("data", (c: Buffer) =>
-        this.broadcastSSE({ type: "install_log", data: { text: c.toString(), stream: "stdout" } }),
+        this.broadcastSSE({ type: "install_log", data: { text: stdoutText.write(c), stream: "stdout" } }),
       );
+      const stderrText = new StringDecoder("utf8");
       proc.stderr?.on("data", (c: Buffer) => {
-        stderr += c.toString();
-        this.broadcastSSE({ type: "install_log", data: { text: c.toString(), stream: "stderr" } });
+        const text = stderrText.write(c);
+        stderr += text;
+        this.broadcastSSE({ type: "install_log", data: { text, stream: "stderr" } });
       });
       proc.on("error", (err) => reject(err));
       proc.on("close", (code) => {
@@ -498,15 +502,17 @@ export class InstallController {
 
       let stderrTail = "";
 
+      const stdoutText = new StringDecoder("utf8");
       proc.stdout?.on("data", (chunk: Buffer) => {
         this.broadcastSSE({
           type: "install_log",
-          data: { text: chunk.toString(), stream: "stdout" },
+          data: { text: stdoutText.write(chunk), stream: "stdout" },
         });
       });
 
+      const stderrText = new StringDecoder("utf8");
       proc.stderr?.on("data", (chunk: Buffer) => {
-        const text = chunk.toString();
+        const text = stderrText.write(chunk);
         this.broadcastSSE({
           type: "install_log",
           data: { text, stream: "stderr" },

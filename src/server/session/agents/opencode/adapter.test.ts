@@ -286,6 +286,28 @@ describe("OpencodeAdapter", () => {
     expect(events.some((e) => e.type === "agent_result")).toBe(false);
   });
 
+  it("reports a non-zero exit code when a signal killed the CLI", () => {
+    const { adapter, child } = makeAdapter();
+    const done: number[] = [];
+    adapter.on("done", (code) => done.push(code));
+    adapter.run(RUN_PARAMS);
+    child.emitStdout(CAPTURED.slice(0, 2));
+    child.close(null, "SIGKILL");
+    expect(done).toEqual([137]);
+  });
+
+  it("keeps a character that two chunks of stdout or stderr hold", () => {
+    const { adapter, child, events } = makeAdapter();
+    const logs: string[] = [];
+    adapter.on("log", (_source, text) => logs.push(text));
+    adapter.run(RUN_PARAMS);
+    const line = CAPTURED[4]!.replace("Its content is `hi`.", "日本語 é 🎉");
+    for (const byte of Buffer.from(`${line}\n`)) child.stdout.emit("data", Buffer.from([byte]));
+    for (const byte of Buffer.from("échec\n")) child.stderr.emit("data", Buffer.from([byte]));
+    expect(events.at(-1)).toMatchObject({ type: "agent_assistant", content: [{ type: "text", text: "日本語 é 🎉" }] });
+    expect(logs).toContain("échec");
+  });
+
   it("but a signal death AFTER the final step_finish is the adapter's own stop-kill — still success", () => {
     const { adapter, child, events } = makeAdapter();
     adapter.run(RUN_PARAMS);

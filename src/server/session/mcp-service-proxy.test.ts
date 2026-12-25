@@ -29,6 +29,8 @@ function startService(
   toolNames: string[],
   /** Requests with this JSON-RPC method get no answer while it is set. */
   stalled: { method?: string } = {},
+  /** Calls of the tool `slow` answer when this resolves. */
+  slow: Promise<void> = Promise.resolve(),
 ): Promise<http.Server> {
   const httpServer = http.createServer((req, res) => {
     if (req.method !== "POST") {
@@ -40,11 +42,12 @@ function startService(
     mcp.setRequestHandler(ListToolsRequestSchema, () => Promise.resolve({
       tools: toolNames.map((name) => ({ name, inputSchema: { type: "object" as const } })),
     }));
-    mcp.setRequestHandler(CallToolRequestSchema, (call) => {
+    mcp.setRequestHandler(CallToolRequestSchema, async (call) => {
       if (call.params.name === "refuse") throw new McpError(ErrorCode.InvalidParams, "no such verse");
-      return Promise.resolve({
+      if (call.params.name === "slow") await slow;
+      return {
         content: [{ type: "text" as const, text: `${call.params.name} ${JSON.stringify(call.params.arguments)}` }],
-      });
+      };
     });
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     res.on("close", () => {
@@ -243,6 +246,55 @@ describe("mcp-service-proxy (docs/327)", () => {
     await changed;
 
     expect((await agent.listTools()).tools.map((t) => t.name)).toEqual(["render"]);
+  });
+
+  it("lets a running call finish when a refresh of the tool list gets no answer", async () => {
+    const port = await freePort();
+    const stalled: { method?: string } = {};
+    let finish!: () => void;
+    const slow = new Promise<void>((resolve) => { finish = resolve; });
+    const service = await startService(port, ["slow", "render"], stalled, slow);
+    cleanup.push(() => stopService(service));
+    const lines: string[] = [];
+    const { agent } = await connectAgent(startProxy(
+      `http://127.0.0.1:${port}/mcp`,
+      { ...FAST, refreshMs: 50, connectTimeoutMs: 100 },
+      (line) => lines.push(line),
+    ));
+    await agent.listTools();
+
+    stalled.method = "tools/list";
+    const call = agent.callTool({ name: "slow", arguments: {} });
+    await expect.poll(() => lines.some((line) => line.startsWith("lost"))).toBe(true);
+    delete stalled.method;
+    await expect.poll(() => lines.filter((line) => line.startsWith("connected")).length).toBe(2);
+    finish();
+
+    const result = await call;
+    expect(textOf(result)).toBe("slow {}");
+    expect(result.isError).toBeFalsy();
+    expect(textOf(await agent.callTool({ name: "render", arguments: {} }))).toBe("render {}");
+  });
+
+  it("lets a running call finish when another call gets no answer", async () => {
+    const port = await freePort();
+    let finish!: () => void;
+    const slow = new Promise<void>((resolve) => { finish = resolve; });
+    const stalled: { method?: string } = {};
+    const service = await startService(port, ["slow", "render"], stalled, slow);
+    cleanup.push(() => stopService(service));
+    const { agent } = await connectAgent(startProxy(`http://127.0.0.1:${port}/mcp`, { ...FAST, callTimeoutMs: 1_000 }));
+    await agent.listTools();
+
+    stalled.method = "tools/call";
+    const silent = agent.callTool({ name: "render", arguments: {} });
+    await new Promise((r) => setTimeout(r, 500));
+    delete stalled.method;
+    const call = agent.callTool({ name: "slow", arguments: {} });
+    expect((await silent).isError).toBe(true);
+    finish();
+
+    expect(textOf(await call)).toBe("slow {}");
   });
 
   it("treats a call the service never answers as a lost connection, with the service's address", async () => {

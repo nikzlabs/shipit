@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -40,6 +41,43 @@ describe("CodexAdapter.writeMcpConfig (docs/125, docs/155 hair 10, planning#130)
   }
 
   const configText = (): string => fs.readFileSync(path.join(codexHome, "config.toml"), "utf-8");
+
+  /** Starts the configured server as Codex does: a base environment plus the variables it names. */
+  function launch(server: string, spawnEnv: Record<string, string>): string {
+    const block = configText().split(`[mcp_servers.${server}]\n`)[1]!.split("\n\n")[0]!;
+    const setting = (key: string): unknown =>
+      JSON.parse(new RegExp(`^${key} = (.*)$`, "m").exec(block)?.[1] ?? "[]");
+    const names = setting("env_vars") as string[];
+    return execFileSync(setting("command") as string, setting("args") as string[], {
+      encoding: "utf-8",
+      env: { PATH: process.env.PATH, ...Object.fromEntries(names.map((name) => [name, spawnEnv[name]])) },
+    });
+  }
+
+  it("gives each stdio server its own value of a variable that two servers name", () => {
+    const print = "process.stdout.write(JSON.stringify([process.env.API_KEY, process.env.MODE, process.argv.slice(1), Object.keys(process.env).filter((k) => k.startsWith('SHIPIT_MCP_'))]))";
+    vi.stubEnv("mcp__alpha__API_KEY", "alpha $HOME 'x' \"y\"");
+    vi.stubEnv("mcp__beta__API_KEY", "beta");
+    try {
+      const server = (name: string): McpServerConfig => ({
+        name,
+        type: "stdio",
+        command: process.execPath,
+        args: ["-e", print, "--", "an arg", "$HOME"],
+        env: { API_KEY: `$secret:mcp__${name}__API_KEY`, MODE: name },
+        enabled: true,
+      });
+      const runtimeEnv = write([server("alpha"), server("beta")])!;
+
+      expect(JSON.parse(launch("alpha", runtimeEnv))).toEqual(["alpha $HOME 'x' \"y\"", "alpha", ["an arg", "$HOME"], []]);
+      expect(JSON.parse(launch("beta", runtimeEnv))).toEqual(["beta", "beta", ["an arg", "$HOME"], []]);
+      // Codex reads its own environment, so a server's variable must not be in it by that name.
+      expect(runtimeEnv).not.toHaveProperty("API_KEY");
+      expect(configText()).not.toContain("alpha $HOME");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 
   it("always emits the built-in playwright browser server (docs/079)", () => {
     write([], null);
@@ -129,11 +167,10 @@ describe("CodexAdapter.writeMcpConfig (docs/125, docs/155 hair 10, planning#130)
 
       const cfg = configText();
       expect(cfg).toContain("[mcp_servers.linear]");
-      expect(cfg).toContain('command = "npx"');
-      expect(cfg).toContain('args = ["-y", "@linear/mcp-server"]');
-      expect(cfg).toContain('env_vars = ["LINEAR_API_KEY"]');
+      expect(cfg).toContain('"npx", "-y", "@linear/mcp-server"]');
+      expect(cfg).toContain('env_vars = ["SHIPIT_MCP_LINEAR_ENV_0"]');
       expect(cfg).not.toContain("lin_secret");
-      expect(runtimeEnv).toMatchObject({ LINEAR_API_KEY: "lin_secret" });
+      expect(runtimeEnv).toMatchObject({ SHIPIT_MCP_LINEAR_ENV_0: "lin_secret" });
     } finally {
       delete process.env.mcp__linear__LINEAR_API_KEY;
     }

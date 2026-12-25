@@ -447,6 +447,18 @@ describe("CodexAdapter", () => {
     });
   });
 
+  it("keeps a character that two chunks of stdout hold", async () => {
+    await createAndInit("Hello");
+    events.length = 0;
+    const line = JSON.stringify({
+      method: "item/completed",
+      params: { item: { type: "agentMessage", id: "msg-1", text: "日本語 é 🎉" } },
+    });
+    for (const byte of Buffer.from(`${line}\n`)) fakeProc.stdout.emit("data", Buffer.from([byte]));
+    await vi.waitFor(() => { expect(events.length).toBe(1); });
+    expect(events[0]).toMatchObject({ content: [{ type: "text", text: "日本語 é 🎉" }] });
+  });
+
   it("re-emits streamed agentMessage text as a stream-completion event", async () => {
     await createAndInit("Hello");
     events.length = 0;
@@ -567,7 +579,7 @@ describe("CodexAdapter", () => {
         status: "completed",
         changes: [
           { path: "src/a.ts", kind: "update", diff: "@@" },
-          { path: "src/b.ts", kind: "add", diff: "@@" },
+          { path: "src/b.ts", kind: "add", diff: "hello\n" },
         ],
       },
     });
@@ -587,7 +599,7 @@ describe("CodexAdapter", () => {
             files: ["src/a.ts", "src/b.ts"],
             changes: [
               { path: "src/a.ts", kind: "update", diff: "@@" },
-              { path: "src/b.ts", kind: "add", diff: "@@" },
+              { path: "src/b.ts", kind: "add", diff: "+hello" },
             ],
           },
         },
@@ -610,8 +622,8 @@ describe("CodexAdapter", () => {
         status: "completed",
         changes: [
           { path: "/workspace/src/game/Game.js", diff: "@@ -1 +1 @@\n-a\n+b", kind: { type: "update", move_path: null } },
-          { path: "/workspace/src/new.js", diff: "+line1\n+line2", kind: { type: "add" } },
-          { path: "/workspace/src/old.js", diff: "-gone", kind: { type: "delete" } },
+          { path: "/workspace/src/new.js", diff: "line1\nline2\n", kind: { type: "add" } },
+          { path: "/workspace/src/old.js", diff: "gone\n", kind: { type: "delete" } },
         ],
       },
     });
@@ -2375,11 +2387,11 @@ describe("CodexAdapter / dual-mode auth (feature 119)", () => {
       await vi.waitFor(() => expect(lastSpawnEnv).toBeDefined());
       expect(lastSpawnEnv?.OPENAI_API_KEY).toBe("sk-held");
       expect(lastSpawnEnv).not.toHaveProperty("mcp__lin__KEY");
-      // The server's own value, not the provider credential of the same name.
-      expect(lastSpawnEnv?.DEEPSEEK_API_KEY).toBe("sk-mcp");
-      expect(lastSpawnEnv?.LIN_MODE).toBe("fast");
+      expect(lastSpawnEnv).toMatchObject({
+        SHIPIT_MCP_LIN_ENV_0: "sk-mcp", SHIPIT_MCP_LIN_ENV_1: "sk-mcp", SHIPIT_MCP_LIN_ENV_2: "fast",
+      });
       expect(lastSpawnEnv?.SHIPIT_SHELL_UNSET?.split(" ")).toEqual([
-        "OPENAI_API_KEY", "LIN_KEY", "DEEPSEEK_API_KEY", "SHIPIT_MCP_WEB_BEARER_TOKEN", "BASH_ENV",
+        "OPENAI_API_KEY", "SHIPIT_MCP_LIN_ENV_0", "SHIPIT_MCP_LIN_ENV_1", "SHIPIT_MCP_WEB_BEARER_TOKEN", "BASH_ENV",
       ]);
     } finally {
       replaceHeldCredentials({});

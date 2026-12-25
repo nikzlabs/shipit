@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { killChild, killProcessTree } from "../../../shared/kill-child.js";
 import { OPENCODE_TOOL_NAMES } from "../../../shared/agent-registry.js";
@@ -36,6 +37,7 @@ import { basicAuthorization, newServerPassword, type FetchFn } from "../opencode
 import { ensureManagedOpenCodeData, readOpenCodeAccount, removeOpenCodeAccount } from "../../../shared/opencode-account.js";
 import { OpenCodeSubscriptionLimits } from "./subscription-limits.js";
 import { shipitToolSpec } from "../../mcp-tool-spec.js";
+import { exitCodeOf } from "../exit-code.js";
 
 const ERROR_EXIT_GRACE_MS = 2_000;
 
@@ -310,8 +312,8 @@ export class OpencodeAdapter
 
   private forwardServerOutput(server: ChildProcess, redact: (text: string) => string): void {
     let pending = "";
-    const onData = (chunk: Buffer): void => {
-      pending += chunk.toString("utf-8");
+    const onData = (text: StringDecoder) => (chunk: Buffer): void => {
+      pending += text.write(chunk);
       const lines = pending.split("\n");
       pending = lines.pop() ?? "";
       for (const line of lines) {
@@ -321,8 +323,8 @@ export class OpencodeAdapter
         this.emit("log", "stderr", trimmed);
       }
     };
-    server.stdout?.on("data", onData);
-    server.stderr?.on("data", onData);
+    server.stdout?.on("data", onData(new StringDecoder("utf8")));
+    server.stderr?.on("data", onData(new StringDecoder("utf8")));
   }
 
   // Only after the client has exited: a server killed under it makes it report ECONNRESET.
@@ -365,15 +367,17 @@ export class OpencodeAdapter
     this.stdinFailure = null;
     this.armWatchdog();
 
+    const stdoutText = new StringDecoder("utf8");
     this.proc.stdout?.on("data", (chunk: Buffer) => {
       this.armWatchdog();
-      this.buffer += chunk.toString("utf-8");
+      this.buffer += stdoutText.write(chunk);
       this.drainLines();
     });
 
+    const stderrText = new StringDecoder("utf8");
     this.proc.stderr?.on("data", (chunk: Buffer) => {
       this.armWatchdog();
-      this.stderrBuffer += chunk.toString("utf-8");
+      this.stderrBuffer += stderrText.write(chunk);
       this.drainStderrLines();
     });
 
@@ -405,7 +409,7 @@ export class OpencodeAdapter
         } finally {
           this.stdinFailure = null;
           this.proc = null;
-          this.emit("done", exitCode ?? 0);
+          this.emit("done", exitCodeOf(exitCode, signal));
         }
       });
     });
