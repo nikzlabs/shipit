@@ -3,11 +3,11 @@ import { EventEmitter } from "node:events";
 import { SessionWorker } from "../../session/session-worker.js";
 import { ContainerSessionRunner, PLACEHOLDER_WORKER_URL } from "../container-session-runner.js";
 import { SessionManager } from "../sessions.js";
-import { ChatHistoryManager } from "../chat-history.js";
+import { ChatHistoryManager, type PersistedMessage } from "../chat-history.js";
 import { UsageManager } from "../usage.js";
 import { DatabaseManager } from "../../shared/database.js";
 import { resetRunnerTurnState } from "../session-runner.js";
-import type { SessionRunnerRegistry, SystemTurnDeps } from "../session-runner.js";
+import type { SessionRunnerRegistry, SubagentEvent, SystemTurnDeps } from "../session-runner.js";
 import type { SessionContainerManager } from "../session-container.js";
 import { reattachInFlightTurns } from "../restart-turn-reattach.js";
 import { emitNoticeInTurn } from "../chat-card-persistence.js";
@@ -20,6 +20,7 @@ import type {
   AgentId,
   AgentRunParams,
   PermissionMode,
+  SubAgentConsultCard,
   WorkerAgentStatus,
 } from "../../shared/types.js";
 
@@ -333,6 +334,233 @@ describe("Integration: adopting a turn that outlived the orchestrator (docs/240)
     // Once for the whole replay, once for the tool result after it.
     expect(saved).toHaveLength(2);
     expect(rowTexts()).toEqual(["refactor the parser", "MIDTURN_TEXT", "STEP_TWO", "STEP_THREE", "AFTER_REPLAY"]);
+  });
+
+  // The worker keeps only its last events, so the replay of a long turn starts in the middle of it.
+  function keepLastEvents(count: number): void {
+    const { sse } = worker as unknown as { sse: { buffer: unknown[] } };
+    sse.buffer.splice(0, sse.buffer.length - count);
+  }
+
+  /** The earlier process saved its rows after the worker's latest event. */
+  function savedNow(): void {
+    const { sse } = worker as unknown as { sse: { latestSeq: number } };
+    earlierProcess.replaceInProgress(SESSION_ID, earlierProcess.loadInProgress(SESSION_ID), sse.latestSeq);
+  }
+
+  function say(text: string): void {
+    lastAgent.emit("event", { type: "agent_assistant", content: [{ type: "text", text }] });
+  }
+
+  function saveCard(card: Partial<PersistedMessage>): void {
+    earlierProcess.append(SESSION_ID, { role: "assistant", text: "", inProgress: true, ...card });
+  }
+
+  const consult = (cardId: string): Partial<PersistedMessage> => ({
+    subAgentConsult: { cardId, spawnId: cardId, subAgentId: "codex", status: "success", createdAt: new Date().toISOString() } satisfies SubAgentConsultCard,
+  });
+
+  const rowLabels = () => chatHistoryManager.load(SESSION_ID).map((m) => m.subAgentConsult?.cardId ?? m.text);
+  // The revision counts every row that is inserted, updated or deleted.
+  const rowsWritten = () => chatHistoryManager.transcriptRevision(SESSION_ID);
+
+  it("keeps the rows and card places of a turn that is replayed only from its middle, and then writes one row per save", async () => {
+    await startPreRestartTurn();
+    earlierProcess.append(SESSION_ID, { role: "user", text: "refactor the parser" });
+    toolCall("t0", "");
+    saveToolCall("t0", "MIDTURN_TEXT");
+    for (let i = 1; i <= 8; i++) {
+      toolCall(`t${i}`, `STEP_${i}`);
+      saveToolCall(`t${i}`, `STEP_${i}`);
+      if (i === 2) saveCard(consult("CONSULT_1"));
+      if (i === 7) {
+        saveCard(consult("CONSULT_2"));
+        saveCard({ text: "NOTICE", notice: true, noticeId: "n1" });
+        earlierProcess.append(SESSION_ID, { role: "user", text: "MY_STEER", clientRequestId: "req-1", inProgress: true });
+      }
+    }
+    savedNow();
+    // Ended after the last save, so only the replay has it.
+    toolCall("t9", "STEP_9");
+    keepLastEvents(7);
+    const expected = [
+      "refactor the parser", "MIDTURN_TEXT", "STEP_1", "STEP_2", "CONSULT_1", "STEP_3", "STEP_4", "STEP_5", "STEP_6",
+      "STEP_7", "MY_STEER", "CONSULT_2", "NOTICE", "STEP_8", "STEP_9",
+    ];
+
+    const runner = makeRunner();
+    await runner.resumeInFlightTurn();
+    await waitFor(() => rowTexts().includes("STEP_9"), 3000, "replayed turn saved");
+    expect(rowLabels()).toEqual(expected);
+
+    for (let i = 10; i <= 12; i++) {
+      const before = rowsWritten();
+      toolCall(`t${i}`, `STEP_${i}`);
+      await waitFor(() => rowTexts().includes(`STEP_${i}`), 3000, `row ${i}`);
+      expect(rowsWritten() - before).toBe(1);
+    }
+    expect(rowLabels()).toEqual([...expected, "STEP_10", "STEP_11", "STEP_12"]);
+  });
+
+  it("keeps the saved rows when the replay starts after the last of them", async () => {
+    await startPreRestartTurn();
+    toolCall("t1", "");
+    toolCall("t2", "STEP_TWO");
+    earlierProcess.append(SESSION_ID, { role: "user", text: "refactor the parser" });
+    saveToolCall("t1", "MIDTURN_TEXT");
+    saveToolCall("t2", "STEP_TWO");
+    saveCard(consult("CONSULT"));
+    savedNow();
+    toolCall("t3", "NEVER_SAVED");
+    toolCall("t4", "STEP_FOUR");
+    keepLastEvents(2);
+
+    await makeRunner().resumeInFlightTurn();
+    await waitFor(() => rowTexts().includes("STEP_FOUR"), 3000, "replayed turn saved");
+    expect(rowLabels()).toEqual(["refactor the parser", "MIDTURN_TEXT", "STEP_TWO", "CONSULT", "STEP_FOUR"]);
+  });
+
+  it("does not repeat text that a card saved before its tool call", async () => {
+    await startPreRestartTurn();
+    toolCall("t1", "");
+    toolCall("t2", "STEP_TWO");
+    earlierProcess.append(SESSION_ID, { role: "user", text: "refactor the parser" });
+    saveToolCall("t1", "MIDTURN_TEXT");
+    saveToolCall("t2", "STEP_TWO");
+    earlierProcess.append(SESSION_ID, { role: "assistant", text: "STEP_THREE", inProgress: true });
+    saveCard(consult("CONSULT"));
+    say("STEP_THREE");
+    savedNow();
+    toolCall("t3", "");
+    keepLastEvents(4);
+
+    await makeRunner().resumeInFlightTurn();
+    await waitFor(() => chatHistoryManager.load(SESSION_ID).some((m) => m.toolUse?.[0]?.id === "t3"), 3000, "replayed turn saved");
+    expect(rowLabels()).toEqual(["refactor the parser", "MIDTURN_TEXT", "STEP_TWO", "STEP_THREE", "CONSULT"]);
+  });
+
+  it("adds a subagent's work to its call when the replay starts after that call", async () => {
+    await startPreRestartTurn();
+    const step = (id: string): void => {
+      lastAgent.emit("event", { type: "agent_assistant", parentToolUseId: "a1", content: [{ type: "tool_use", id, name: "Read", input: {} }] });
+      lastAgent.emit("event", { type: "agent_tool_result", parentToolUseId: "a1", content: [{ type: "tool_result", tool_use_id: id, content: "ok" }] });
+    };
+    lastAgent.emit("event", { type: "agent_assistant", content: [{ type: "tool_use", id: "a1", name: "Agent", input: {} }] });
+    for (const id of ["s1", "s2"]) step(id);
+    earlierProcess.append(SESSION_ID, { role: "user", text: "refactor the parser" });
+    earlierProcess.append(SESSION_ID, {
+      role: "assistant", text: "MIDTURN_TEXT", inProgress: true,
+      toolUse: [{ type: "tool_use", id: "a1", name: "Agent", input: {} }],
+      subagentEvents: ["s1", "s2"].flatMap((id): SubagentEvent[] => [
+        { kind: "assistant", parentToolUseId: "a1", text: "", toolUse: [{ type: "tool_use", id, name: "Read", input: {} }] },
+        { kind: "tool_result", parentToolUseId: "a1", toolResults: [{ toolUseId: id, content: "ok" }] },
+      ]),
+    });
+    savedNow();
+    step("s3");
+    keepLastEvents(4);
+
+    await makeRunner().resumeInFlightTurn();
+    const calls = () => chatHistoryManager.load(SESSION_ID).at(-1)?.subagentEvents?.flatMap((e) => e.kind === "assistant" ? e.toolUse.map((t) => t.id) : [e.toolResults[0].toolUseId]);
+    await waitFor(() => (calls()?.length ?? 0) > 4, 3000, "replayed turn saved");
+    expect(rowTexts()).toEqual(["refactor the parser", "MIDTURN_TEXT"]);
+    expect(calls()).toEqual(["s1", "s1", "s2", "s2", "s3", "s3"]);
+  });
+
+  it("keeps a late result where it was, and text and rows once over two restarts", async () => {
+    await startPreRestartTurn();
+    earlierProcess.append(SESSION_ID, { role: "user", text: "refactor the parser" });
+    const use = (id: string): void => {
+      lastAgent.emit("event", { type: "agent_assistant", content: [{ type: "tool_use", id, name: "Bash", input: {} }] });
+    };
+    const result = (id: string): void => {
+      lastAgent.emit("event", { type: "agent_tool_result", content: [{ type: "tool_result", tool_use_id: id, content: "ok" }] });
+    };
+    const restart = async (events: number): Promise<ContainerSessionRunner> => {
+      keepLastEvents(events);
+      chatHistoryManager = new ChatHistoryManager(dbManager);
+      const runner = makeRunner();
+      await runner.resumeInFlightTurn();
+      return runner;
+    };
+    const first = await restart(2);
+    use("slow");
+    use("fast");
+    result("fast");
+    say("UPDATE");
+    result("slow");
+    say("AAAA");
+    say("AAAA");
+    await waitFor(() => first.accumulatedText.endsWith("AAAA"), 3000, "text of the first process");
+    const goAway = (runner: ContainerSessionRunner): void => {
+      (runner as unknown as { receiveSSEEvent(): void }).receiveSSEEvent = () => undefined;
+    };
+    goAway(first);
+
+    const expected = ["refactor the parser", "MIDTURN_TEXT", "UPDATE", "AAAAAAAA"];
+    const second = await restart(4);
+    await waitFor(() => rowTexts().length === 4, 3000, "first replay saved");
+    expect(rowTexts()).toEqual(expected);
+    expect(chatHistoryManager.load(SESSION_ID)[2].toolResults?.map((r) => r.toolUseId)).toEqual(["slow"]);
+    goAway(second);
+
+    say("END");
+    await restart(2);
+    await waitFor(() => rowTexts().at(-1)!.includes("END"), 3000, "second replay saved");
+    expect(rowTexts()).toEqual([...expected.slice(0, 3), "AAAAAAAAEND"]);
+  });
+
+  it("keeps the saved rows when the worker lost the events of the replay before it came", async () => {
+    await startPreRestartTurn();
+    earlierProcess.append(SESSION_ID, { role: "user", text: "refactor the parser" });
+    toolCall("t1", "");
+    saveToolCall("t1", "MIDTURN_TEXT");
+    savedNow();
+    say("LOST");
+    const runner = makeRunner();
+    const inner = runner as unknown as { reconcileWorkerTurnBeforeFirstConnect(): Promise<unknown>; sse: { connect(): Promise<void> } };
+    await inner.reconcileWorkerTurnBeforeFirstConnect();
+    toolCall("t2", "STEP_TWO");
+    keepLastEvents(2);
+
+    void inner.sse.connect();
+    await waitFor(() => rowTexts().includes("STEP_TWO"), 3000, "row after the lost events");
+    expect(rowTexts()).toEqual(["refactor the parser", "MIDTURN_TEXT", "STEP_TWO"]);
+  });
+
+  it("keeps text after a tool result without content in a row of its own", async () => {
+    await startPreRestartTurn();
+    earlierProcess.append(SESSION_ID, { role: "user", text: "refactor the parser" });
+    lastAgent.emit("event", { type: "agent_tool_result", content: [] });
+    earlierProcess.append(SESSION_ID, { role: "assistant", text: "MIDTURN_TEXT", inProgress: true });
+    saveCard({ text: "NOTICE", notice: true });
+    savedNow();
+    say("NEXT");
+    await makeRunner().resumeInFlightTurn();
+    await waitFor(() => rowTexts().some((text) => text.includes("NEXT")), 3000, "replay saved");
+    expect(rowTexts()).toEqual(["refactor the parser", "MIDTURN_TEXT", "NOTICE", "NEXT"]);
+  });
+
+  it("keeps the saved rows over a second restart when none of the held events came", async () => {
+    await startPreRestartTurn();
+    seedPreCrashHistory();
+    savedNow();
+    say("LOST");
+    const runner = makeRunner();
+    const inner = runner as unknown as {
+      reconcileWorkerTurnBeforeFirstConnect(): Promise<unknown>; receiveSSEEvent(): void; sse: { connect(): Promise<void> };
+    };
+    await inner.reconcileWorkerTurnBeforeFirstConnect();
+    say("STILL_OPEN");
+    keepLastEvents(1);
+    void inner.sse.connect();
+    await waitFor(() => runner.accumulatedText.includes("STILL_OPEN"), 3000, "event after the lost ones");
+    inner.receiveSSEEvent = () => undefined;
+
+    chatHistoryManager = new ChatHistoryManager(dbManager);
+    await makeRunner().resumeInFlightTurn();
+    await waitFor(() => rowTexts().some((text) => text.includes("STILL_OPEN")), 3000, "second replay saved");
+    expect(rowTexts().join("|")).toBe("refactor the parser|MIDTURN_TEXTSTILL_OPEN");
   });
 
   it("counts no event as saved when the save after the replay fails", async () => {

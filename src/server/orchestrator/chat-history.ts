@@ -359,6 +359,8 @@ export class ChatHistoryManager {
   private stmtDeleteExpiredSnapshots;
   private stmtDeleteInPlaceSnapshots;
   private stmtTranscriptRevision;
+  private stmtInProgressSeq;
+  private stmtSetInProgressSeq;
   // Sessions whose in-progress rows this process has written (docs/240-turn-survives-orchestrator-restart).
   private readonly inProgressWrittenHere = new Set<string>();
   // The rows of each running turn as last written, with the transcript revision of that write.
@@ -433,6 +435,12 @@ export class ChatHistoryManager {
     );
     this.stmtTranscriptRevision = this.db.prepare(
       "SELECT revision FROM transcript_revisions WHERE session_id = ?",
+    );
+    this.stmtInProgressSeq = this.db.prepare(
+      "SELECT in_progress_seq AS seq FROM transcript_revisions WHERE session_id = ?",
+    );
+    this.stmtSetInProgressSeq = this.db.prepare(
+      "UPDATE transcript_revisions SET in_progress_seq = ? WHERE session_id = ?",
     );
   }
 
@@ -674,6 +682,11 @@ export class ChatHistoryManager {
       "SELECT * FROM messages WHERE session_id = ? AND in_progress = 1 ORDER BY id",
     ).all(sessionId) as MessageRow[];
     return rows.map((r) => this.fromRow(r));
+  }
+
+  /** The last worker event that the in-progress rows hold, when their writer knew it. */
+  inProgressSeq(sessionId: string): number | undefined {
+    return (this.stmtInProgressSeq.get(sessionId) as { seq: number | null } | undefined)?.seq ?? undefined;
   }
 
   sessionsWithInProgressRows(): string[] {
@@ -1254,16 +1267,18 @@ export class ChatHistoryManager {
 
   /**
    * Make `messages` the turn's saved rows. Writes only what differs from the last call, so a long
-   * turn costs one row per tool result (docs/191-card-persist-on-emit).
+   * turn costs one row per tool result (docs/191-card-persist-on-emit). `workerSeq` is the last
+   * worker event they hold.
    */
-  replaceInProgress(sessionId: string, messages: PersistedMessage[]): void {
+  replaceInProgress(sessionId: string, messages: PersistedMessage[], workerSeq?: number): void {
     const saved = this.savedTurnRows.get(sessionId);
     // A save that throws leaves nothing to compare with, so the next one rewrites the turn.
     this.savedTurnRows.delete(sessionId);
-    const written = this.db.transaction(() => ({
-      rows: this.updateChangedTurnRows(sessionId, messages, saved) ?? this.rewriteTurnRows(sessionId, messages),
-      revision: this.transcriptRevision(sessionId),
-    }))();
+    const written = this.db.transaction(() => {
+      const rows = this.updateChangedTurnRows(sessionId, messages, saved) ?? this.rewriteTurnRows(sessionId, messages);
+      this.stmtSetInProgressSeq.run(workerSeq ?? null, sessionId);
+      return { rows, revision: this.transcriptRevision(sessionId) };
+    })();
     // Only now: after a failed save, the in-progress rows are still those of an earlier process.
     this.inProgressWrittenHere.add(sessionId);
     // An outer transaction could still roll these rows back.
