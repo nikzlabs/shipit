@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import { spawn, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import type { ChildProcess } from "node:child_process";
 import { killProcessTree } from "../../../shared/kill-child.js";
 import { CODEX_TOOLS_OFF_ARGS } from "../../../shared/agent-tools-off.js";
@@ -17,6 +18,7 @@ import type {
   PermissionRequester,
 } from "../agent-process.js";
 import { resolveMcpServer } from "../../mcp-resolve.js";
+import { exitCodeOf } from "../exit-code.js";
 import { getErrorMessage } from "../../../shared/utils.js";
 import {
   PLAYWRIGHT_MCP_ARGS,
@@ -281,8 +283,9 @@ export class CodexAdapter
 
     this.buffer = "";
 
+    const stdoutText = new StringDecoder("utf8");
     this.proc.stdout?.on("data", (chunk: Buffer) => {
-      this.buffer += chunk.toString("utf-8");
+      this.buffer += stdoutText.write(chunk);
       this.drainLines();
     });
 
@@ -305,13 +308,23 @@ export class CodexAdapter
       this.emit("error", err);
     });
 
+    // A failed write reaches only stdin; without a listener it ends the worker. The CLI can get no
+    // request now, so it is stopped, and its exit ends the run.
+    const proc = this.proc;
+    let inputFailed = false;
+    proc.stdin?.on("error", (err) => {
+      inputFailed = true;
+      this.emit("log", "codex", `stdin error: ${err.message}`);
+      killProcessTree(proc, "SIGTERM", { label: "codex" });
+    });
+
     let exited = false;
-    this.proc.on("close", (code) => {
+    this.proc.on("close", (code, signal) => {
       exited = true;
       this.rejectEarlySteers();
       this.drainLines(true);
       stderrLines.end();
-      this.emit("done", code ?? 1);
+      this.emit("done", exitCodeOf(code, signal) || (inputFailed ? 1 : 0));
       this.proc = null;
       // A request still waiting would hang forever — and with it the goal restore in initializeAndRun's finally.
       this.pendingRequests.forEach(({ reject }) => reject(new Error("Codex process exited")));
@@ -506,26 +519,27 @@ export class CodexAdapter
 
       lines.push("", `[mcp_servers.${server.name}]`);
       if (server.type === "stdio") {
-        const command = resolved.command;
-        if (typeof command === "string") {
-          lines.push(`command = ${tomlString(command)}`);
-        }
-        const args = resolved.args;
-        if (Array.isArray(args) && args.every((arg) => typeof arg === "string")) {
-          lines.push(`args = ${tomlArray(args)}`);
-        }
+        const renamed: { from: string; to: string }[] = [];
         const env = resolved.env;
         if (env && typeof env === "object" && !Array.isArray(env)) {
-          const envKeys: string[] = [];
           for (const [key, value] of Object.entries(env)) {
             if (typeof value !== "string") continue;
-            runtimeEnv[key] = value;
-            envKeys.push(key);
-            if (server.type === "stdio" && refersToCredential(server.env?.[key] ?? "")) this.mcpCredentialNames.push(key);
+            // Two servers can use one name, and Codex reads some names itself.
+            const envKey = `SHIPIT_MCP_${server.name.toUpperCase()}_ENV_${renamed.length}`;
+            runtimeEnv[envKey] = value;
+            renamed.push({ from: envKey, to: key });
+            if (refersToCredential(server.env?.[key] ?? "")) this.mcpCredentialNames.push(envKey);
           }
-          if (envKeys.length > 0) {
-            lines.push(`env_vars = ${tomlArray(envKeys)}`);
+          if (renamed.length > 0) {
+            lines.push(`env_vars = ${tomlArray(renamed.map(({ from }) => from))}`);
           }
+        }
+        const command = resolved.command;
+        const args = Array.isArray(resolved.args) && resolved.args.every((arg) => typeof arg === "string") ? resolved.args : undefined;
+        if (typeof command === "string") {
+          const launch = renamed.length > 0 ? withRenamedEnv(renamed, command, args ?? []) : { command, args };
+          lines.push(`command = ${tomlString(launch.command)}`);
+          if (launch.args) lines.push(`args = ${tomlArray(launch.args)}`);
         }
       } else {
         const url = resolved.url;
@@ -669,6 +683,26 @@ function tomlInlineStringMap(values: Record<string, string>): string {
     ([key, value]) => `${tomlString(key)} = ${tomlString(value)}`,
   );
   return `{ ${entries.join(", ")} }`;
+}
+
+/** `env_vars` passes a variable on under its own name only, so the server's process gives it the name it wants. */
+function withRenamedEnv(
+  renamed: { from: string; to: string }[],
+  command: string,
+  args: string[],
+): { command: string; args: string[] } {
+  const byShell = renamed.filter(({ to }) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(to));
+  // Only for a name that a shell refuses, such as `API-KEY`: a value is an argument of `env` until it starts the server.
+  const byEnv = renamed.filter((entry) => !byShell.includes(entry));
+  const exports = byShell.map(({ from, to }) => `export ${to}="$${from}"; unset ${from}; `).join("");
+  const env = byEnv.length === 0 ? "" : [
+    "env",
+    ...byEnv.map(({ from }) => `-u ${from}`),
+    "--",
+    ...byEnv.map(({ from, to }) => `'${to.replaceAll("'", `'\\''`)}'="$${from}"`),
+    "",
+  ].join(" ");
+  return { command: "sh", args: ["-c", `${exports}exec ${env}"$0" "$@"`, command, ...args] };
 }
 
 function parseBearerToken(value: string): string | null {

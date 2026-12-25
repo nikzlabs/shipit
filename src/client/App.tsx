@@ -1551,8 +1551,8 @@ export default function App() {
             onDeleteUpload={(u) => {
               const sid = useSessionStore.getState().sessionId;
               noteUploadDismissed(u.id);
-              if (u.path) markUploadDeleted(u.path);
               if (sid && u.path) {
+                markUploadDeleted(sid, u.path);
                 removeDraftUploads(sid, [u.path]);
                 void deleteUploadFromServer(sid, u.path);
               }
@@ -2146,7 +2146,12 @@ export default function App() {
           }
           repos={repos}
           initialRepoUrl={allSessionsDialogRepoUrl ?? currentRepoUrl}
-          onFetch={() => useSessionStore.getState().fetchAllSessions()}
+          onFetch={() => {
+            useSessionStore.getState().fetchAllSessions().catch((err: unknown) => {
+              console.error("[session-store] loading All sessions failed:", err);
+              useUiStore.getState().setToast({ message: "Couldn't load all sessions. Close this list and open it again.", variant: "error" });
+            });
+          }}
           onResume={(sid) => handleSessionResume(sid, navigate)}
           onUnarchive={(sid) =>
             useSessionStore.getState().unarchiveSession(sid)

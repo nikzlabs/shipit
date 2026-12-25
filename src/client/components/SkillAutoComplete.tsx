@@ -3,6 +3,7 @@ import { useEventListener } from "../hooks/useEventListener.js";
 import { LightningIcon, SparkleIcon } from "@phosphor-icons/react";
 import { PopoverContent } from "./ui/popover.js";
 import type { SkillInfo } from "../../server/shared/types.js";
+import { isImeKeydown } from "../utils/ime.js";
 
 export interface SlashCommand {
   name: string;
@@ -82,6 +83,7 @@ export function SkillAutoComplete({
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
+      if (isImeKeydown(e)) return;
       if (e.key === "ArrowDown") {
         e.preventDefault();
         setSelectedIndex((prev) => {

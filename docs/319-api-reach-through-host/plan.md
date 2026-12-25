@@ -136,7 +136,7 @@ The origin index also lists agent containers (label `shipit-session-id`), with e
 
 **The probe.** The sidecar image gets `probe-firewall.sh`. It installs the rule types the block uses in a network namespace of its own (`--network none`, `NET_ADMIN`), for IPv6 too where the kernel has it. In the containerized runtime, the orchestrator runs it once at start through the Docker API; `RUNTIME_MODE=local` has no session containers and skips it. The block is active only if the sidecar image is configured and the probe passes. The probe decides req 6 only: each install still fails closed on its own (§1).
 
-**The orchestrator refuses to listen on other addresses.** If the block is not active, the orchestrator reads its own container's port bindings (the container id from `/etc/hostname`, as `resolveOwnContainerIp` in `docker-proxy.ts` does). If a binding is on any address other than loopback, or if it cannot read them (outside a container it listens on every address), it logs why and how to fix it, and exits. It cannot close one binding and keep the others, so it keeps none.
+**The orchestrator refuses to listen on other addresses.** If the block is not active, the orchestrator reads its own container's port bindings (the container id from `/etc/hostname`). If a binding is on any address other than loopback, or if it cannot read them (outside a container it listens on every address), it logs why and how to fix it, and exits. It cannot close one binding and keep the others, so it keeps none.
 
 **Setup does not add an entrance.** The scripts run the same probe with the sidecar image:
 

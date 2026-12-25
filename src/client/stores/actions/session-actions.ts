@@ -37,6 +37,8 @@ export function resetSessionState() {
   useUiStore.getState().reset();
   usePreviewStore.getState().reset();
   usePresentStore.getState().reset();
+  // As in `resumeSessionInternal`: a file chip names a file of the session being left.
+  useSettingsStore.getState().clearPendingFiles();
 
   usePluginReposStore.getState().reset();
 

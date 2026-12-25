@@ -28,7 +28,7 @@ export function useAppKeyboardShortcuts(params: {
   });
 
   useQuickCaptureHotkey(voiceInputEnabled ? voiceHotkeyModeB : "", () => {
-    useUiStore.getState().setQuickCaptureOpen(true, true);
+    useUiStore.getState().setQuickCaptureOpen(true, "hotkey");
   });
 
   // Uses the second-modifier matcher because it must fire while the user is typing.

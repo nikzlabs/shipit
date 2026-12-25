@@ -10,6 +10,7 @@ import { spliceTranscript } from "../voice/insert-transcript.js";
 import { useSettingsStore } from "../stores/settings-store.js";
 import { useUiStore } from "../stores/ui-store.js";
 import { useIsMobile } from "../hooks/useMediaQuery.js";
+import { isImeKeydown } from "../utils/ime.js";
 
 export interface AskQuestionOption {
   label: string;
@@ -497,7 +498,7 @@ function OtherAnswerInput({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey && allowEnterSubmit) {
+          if (e.key === "Enter" && !e.shiftKey && allowEnterSubmit && !isImeKeydown(e.nativeEvent)) {
             e.preventDefault();
             onEnterSubmit();
           }

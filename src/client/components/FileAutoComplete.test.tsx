@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen, cleanup } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { FileAutoComplete } from "./FileAutoComplete.js";
 import { Popover, PopoverAnchor } from "./ui/popover.js";
@@ -50,6 +50,17 @@ describe("FileAutoComplete", () => {
     const items = screen.getAllByTestId("file-autocomplete-item");
     expect(items.length).toBe(1);
     expect(items[0]).toHaveTextContent("src/utils.ts");
+  });
+
+  it("leaves the keys of an IME composition alone", () => {
+    const onSelect = vi.fn();
+    render(
+      <PopoverWrapper><FileAutoComplete query="utils" fileTree={sampleTree} onSelect={onSelect} onDismiss={() => {}} /></PopoverWrapper>,
+    );
+    fireEvent.keyDown(window, { key: "Enter", isComposing: true });
+    expect(onSelect).not.toHaveBeenCalled();
+    fireEvent.keyDown(window, { key: "Enter" });
+    expect(onSelect).toHaveBeenCalledTimes(1);
   });
 
   it("shows all files (up to 20) when query is empty", () => {

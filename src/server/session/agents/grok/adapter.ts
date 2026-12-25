@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { randomUUID } from "node:crypto";
+import { StringDecoder } from "node:string_decoder";
 import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { killChild, killProcessTree } from "../../../shared/kill-child.js";
 import { GROK_TOOLS_OFF_ARGS } from "../../../shared/agent-tools-off.js";
@@ -47,6 +48,7 @@ import { normalizeGrokToolCall, normalizeGrokToolResult } from "./grok-tool-norm
 import { renderGrokConfigToml, type GrokMcpServer } from "./config-toml.js";
 import { isGoalControlInFlight, runGrokGoalControl } from "./grok-goal.js";
 import { shipitToolSpec } from "../../mcp-tool-spec.js";
+import { exitCodeOf } from "../exit-code.js";
 
 const NPM_BIN_DIR = /(^|[\\/])node_modules[\\/]\.bin[\\/]?$/;
 
@@ -336,15 +338,17 @@ export class GrokAdapter
     this.stderrBuffer = "";
     this.armWatchdog();
 
+    const stdoutText = new StringDecoder("utf8");
     this.proc.stdout?.on("data", (chunk: Buffer) => {
       this.armWatchdog();
-      this.buffer += chunk.toString("utf-8");
+      this.buffer += stdoutText.write(chunk);
       this.drainLines();
     });
 
+    const stderrText = new StringDecoder("utf8");
     this.proc.stderr?.on("data", (chunk: Buffer) => {
       this.armWatchdog();
-      this.stderrBuffer += chunk.toString("utf-8");
+      this.stderrBuffer += stderrText.write(chunk);
       this.drainStderrLines();
     });
 
@@ -352,7 +356,7 @@ export class GrokAdapter
       this.emit("error", err);
     });
 
-    this.proc.on("close", (exitCode) => {
+    this.proc.on("close", (exitCode, signal) => {
       this.clearTimers();
       this.drainLines(true);
       this.drainStderrLines(true);
@@ -363,7 +367,7 @@ export class GrokAdapter
         const held = this.heldResult;
         this.heldResult = null;
         if (held) this.emit("event", held);
-        this.emit("done", exitCode ?? 0);
+        this.emit("done", exitCodeOf(exitCode, signal));
       };
       if (this.turnWasGoalCommand) void this.reportGoalAfterTurn().finally(finish);
       else finish();

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { toggleAutoMerge, activatePendingAutoMergeForPr, mergePullRequest, updateMergeMethod } from "./github.js";
 import { resetMergeAttribution } from "./merge-attribution.js";
+import { AutoMergeManager } from "../auto-merge-manager.js";
 import type { GitManager } from "../../shared/git.js";
 import type { GitHubAuthManager } from "../github-auth.js";
 import type { PrStatusPoller } from "../pr-status-poller.js";
@@ -365,6 +366,164 @@ describe("mergePullRequest — the merge record", () => {
     } finally {
       log.mockRestore();
     }
+  });
+});
+
+describe("GitHub does not disarm its own auto-merge", () => {
+  const refusing = (over: object = {}) => ({
+    authenticated: true,
+    disableAutoMerge: vi.fn(async () => ({ success: false, message: "Failed to disable auto-merge" })),
+    enableAutoMerge: vi.fn(async () => ({ success: true, message: "" })),
+    ...over,
+  }) as unknown as GitHubAuthManager & { enableAutoMerge: ReturnType<typeof vi.fn> };
+
+  it("toggleAutoMerge reports the failure and keeps auto-merge shown as on", async () => {
+    const p = makePoller(summary(), { enabled: true, mergeMethod: "squash" });
+
+    await expect(toggleAutoMerge(refusing(), p.poller, "s1", false))
+      .rejects.toMatchObject({ statusCode: 502, message: expect.stringContaining("still on") as string });
+    expect(p.setAutoMergeEnabled).not.toHaveBeenCalled();
+  });
+
+  it("toggleAutoMerge has nothing to report when the PR merged meanwhile", async () => {
+    const p = makePoller(summary(), { enabled: true, mergeMethod: "squash" });
+    const githubAuth = refusing({
+      disableAutoMerge: vi.fn(async () => {
+        p.observeMerge();
+        return { success: false, message: "closed" };
+      }),
+    });
+
+    expect(await toggleAutoMerge(githubAuth, p.poller, "s1", false)).toMatchObject({ enabled: false });
+  });
+
+  it.each([true, false])("updateMergeMethod arms no second merge and keeps the method (live session: %s)", async (liveRunner) => {
+    const p = makePoller(summary(), { enabled: true, mergeMethod: "squash" }, { liveRunner });
+    const githubAuth = refusing();
+
+    await expect(updateMergeMethod(githubAuth, p.poller, "s1", "rebase")).rejects.toMatchObject({ statusCode: 502 });
+    expect(p.setAutoMergeManaged).not.toHaveBeenCalled();
+    expect(githubAuth.enableAutoMerge).not.toHaveBeenCalled();
+    expect(p.poller.getAutoMergeState("s1")?.mergeMethod).toBe("squash");
+  });
+
+  it("updateMergeMethod leaves nothing armed when the user turns auto-merge off meanwhile", async () => {
+    const p = makePoller(summary(), { enabled: true, mergeMethod: "squash" });
+    const calls: string[] = [];
+    const githubAuth = refusing({
+      disableAutoMerge: vi.fn(async () => { calls.push("off"); return { success: true, message: "" }; }),
+      enableAutoMerge: vi.fn(async () => { calls.push("on"); return { success: true, message: "" }; }),
+    });
+
+    await Promise.all([
+      updateMergeMethod(githubAuth, p.poller, "s1", "rebase"),
+      toggleAutoMerge(githubAuth, p.poller, "s1", false),
+    ]);
+    expect(calls).toEqual(["off", "on", "off"]);
+    expect(p.poller.getAutoMergeState("s1")?.enabled).toBe(false);
+  });
+
+  it.each([
+    ["refuses", async () => ({ success: false, message: "not allowed" })],
+    ["does not answer", async () => { throw new Error("not allowed"); }],
+  ])("updateMergeMethod lets ShipIt merge when GitHub %s to arm again", async (_what, enableAutoMerge) => {
+    const p = makePoller(summary(), { enabled: true, mergeMethod: "squash" });
+    const githubAuth = refusing({
+      disableAutoMerge: vi.fn(async () => ({ success: true, message: "" })),
+      enableAutoMerge: vi.fn(enableAutoMerge),
+    });
+
+    await updateMergeMethod(githubAuth, p.poller, "s1", "rebase");
+    expect(p.setAutoMergeManaged).toHaveBeenCalledWith("s1", true, expect.objectContaining({ reason: "not allowed" }));
+  });
+});
+
+describe("turning auto-merge off reaches a merge that GitHub holds", () => {
+  function setup(over: { status?: PrStatusSummary; liveRunner?: boolean } = {}) {
+    const box = { status: over.status, liveRunner: over.liveRunner ?? false };
+    const manager = new AutoMergeManager({} as GitHubAuthManager, vi.fn());
+    const poller = {
+      getStatus: () => box.status,
+      getAutoMergeState: (id: string) => manager.get(id),
+      setAutoMergeEnabled: (id: string, enabled: boolean) => manager.setEnabled(id, enabled),
+      setAutoMergeManaged: (id: string, managed: boolean, opts?: object) => { manager.setManaged(id, managed, opts); },
+      setMergeMethod: (id: string, method: "squash" | "merge" | "rebase") => { manager.setMergeMethod(id, method); },
+      hasLiveRunner: () => box.liveRunner,
+    } as unknown as PrStatusPoller;
+    const disableAutoMerge = vi.fn(async () => ({ success: true, message: "" }));
+    const enableAutoMerge = vi.fn(
+      async (): Promise<{ success: boolean; message: string; unanswered?: boolean }> => ({ success: true, message: "" }),
+    );
+    const githubAuth = { authenticated: true, disableAutoMerge, enableAutoMerge } as unknown as GitHubAuthManager;
+    return { box, manager, poller, githubAuth, disableAutoMerge, enableAutoMerge };
+  }
+
+  it("after the session became live and auto-merge was turned on again", async () => {
+    const s = setup({ status: summary() });
+    await toggleAutoMerge(s.githubAuth, s.poller, "s1", true);
+    s.box.liveRunner = true;
+    await toggleAutoMerge(s.githubAuth, s.poller, "s1", true);
+    expect(s.manager.get("s1")?.managed).toBe(true);
+
+    await toggleAutoMerge(s.githubAuth, s.poller, "s1", false);
+    expect(s.disableAutoMerge).toHaveBeenCalledWith("o", "r", 42);
+    expect(s.manager.get("s1")?.enabled).toBe(false);
+  });
+
+  it.each([
+    ["no status", undefined],
+    ["the status of the merged pull request before it", summary({ prNumber: 41, prState: "merged" })],
+  ])("while the new pull request still has %s", async (_what, status) => {
+    const s = setup();
+    await toggleAutoMerge(s.githubAuth, s.poller, "s1", true);
+    s.box.status = status;
+    await activatePendingAutoMergeForPr(s.githubAuth, s.poller, "s1", PR_URL, 42);
+    expect(s.enableAutoMerge).toHaveBeenCalledTimes(1);
+
+    await toggleAutoMerge(s.githubAuth, s.poller, "s1", false);
+    expect(s.disableAutoMerge).toHaveBeenCalledWith("o", "r", 42);
+    expect(s.manager.get("s1")?.enabled).toBe(false);
+  });
+
+  const lost = [
+    ["did not answer", async () => { throw new Error("timeout"); }],
+    ["answered with a gateway error", async () => ({ success: false, message: "504", unanswered: true })],
+  ] as const;
+
+  it.each(lost)("after GitHub %s when the method changed", async (_what, answer) => {
+    const s = setup({ status: summary() });
+    await toggleAutoMerge(s.githubAuth, s.poller, "s1", true);
+    s.enableAutoMerge.mockImplementationOnce(answer);
+    await updateMergeMethod(s.githubAuth, s.poller, "s1", "rebase");
+    expect(s.manager.get("s1")?.managed).toBe(true);
+
+    await toggleAutoMerge(s.githubAuth, s.poller, "s1", false);
+    expect(s.disableAutoMerge).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(lost)("after GitHub %s when a new pull request was armed", async (_what, answer) => {
+    const s = setup();
+    await toggleAutoMerge(s.githubAuth, s.poller, "s1", true);
+    s.enableAutoMerge.mockImplementationOnce(answer);
+    await activatePendingAutoMergeForPr(s.githubAuth, s.poller, "s1", PR_URL, 42);
+
+    await toggleAutoMerge(s.githubAuth, s.poller, "s1", false);
+    expect(s.disableAutoMerge).toHaveBeenCalledWith("o", "r", 42);
+  });
+
+  it("but not a pull request that refused it", async () => {
+    const s = setup({ status: summary() });
+    s.enableAutoMerge.mockResolvedValueOnce({ success: false, message: "not allowed" });
+    await toggleAutoMerge(s.githubAuth, s.poller, "s1", true);
+    await toggleAutoMerge(s.githubAuth, s.poller, "s1", false);
+    expect(s.disableAutoMerge).not.toHaveBeenCalled();
+  });
+
+  it("but leaves GitHub alone for a merge that only ShipIt holds", async () => {
+    const s = setup({ status: summary(), liveRunner: true });
+    await toggleAutoMerge(s.githubAuth, s.poller, "s1", true);
+    await toggleAutoMerge(s.githubAuth, s.poller, "s1", false);
+    expect(s.disableAutoMerge).not.toHaveBeenCalled();
   });
 });
 

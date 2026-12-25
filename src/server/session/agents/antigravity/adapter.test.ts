@@ -93,6 +93,18 @@ describe("AntigravityAdapter", () => {
     init: { model: "gemini-3.8-flash", tools: ["view_file"], permission_mode: "always-proceed" },
   });
 
+  it("keeps a character that two chunks of stdout or stderr hold", () => {
+    const logs: string[] = [];
+    adapter.on("log", (_source, text) => logs.push(text));
+    run();
+    feed([INIT]);
+    const line = step({ step_index: 1, state: "DONE", step_type: "agent_response", text_delta: "日本語 é 🎉" });
+    for (const byte of Buffer.from(`${line}\n`)) proc.stdout.write(Buffer.from([byte]));
+    for (const byte of Buffer.from("échec\n")) proc.stderr.write(Buffer.from([byte]));
+    expect(events.at(-1)).toMatchObject({ type: "agent_assistant", content: [{ type: "text", text: "日本語 é 🎉" }] });
+    expect(logs).toEqual(["échec"]);
+  });
+
   describe("the spawn", () => {
     it("delivers the prompt on stdin and closes it, never on argv", () => {
       const written: string[] = [];
@@ -547,12 +559,15 @@ describe("AntigravityAdapter", () => {
 
     // An OOM kill is a signal nobody asked for, and the user must be told.
     it("reports an error when the process was killed mid-turn by something else", () => {
+      const done: number[] = [];
+      adapter.on("done", (c) => done.push(c));
       run();
       feed([INIT, step({ step_index: 1, state: "DONE", step_type: "agent_response", text_delta: "half" })]);
       close(null);
       const result = events.at(-1) as { type: string; status: string; error?: string };
       expect(result.type).toBe("agent_result");
       expect(result.status).toBe("error");
+      expect(done).toEqual([143]);
     });
 
     // The pinned 1.1.27 writes NOTHING to stderr under stream-json: the refusal

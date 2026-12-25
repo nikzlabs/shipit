@@ -61,6 +61,18 @@ describe("MessageInput", () => {
       expect(onSend).toHaveBeenCalledWith(expect.objectContaining({ text: "test" }));
     });
 
+    it.each([
+      ["while composing", { isComposing: true }],
+      ["reported by Safari after the composition ended", { keyCode: 229 }],
+    ])("does not send on the Enter that accepts an IME candidate, %s", (_name, ime) => {
+      const onSend = vi.fn().mockReturnValue(true);
+      render(<MessageInput onSend={onSend} disabled={false} />);
+      const textarea = screen.getByPlaceholderText("Describe what to build... (type @ to attach files)");
+      fireEvent.change(textarea, { target: { value: "にほん" } });
+      fireEvent.keyDown(textarea, { key: "Enter", ...ime });
+      expect(onSend).not.toHaveBeenCalled();
+    });
+
     it("does NOT send on Enter when on a mobile viewport", () => {
 
       mockMatchMedia(true);

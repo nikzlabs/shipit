@@ -3,6 +3,7 @@ import { useEventListener } from "../hooks/useEventListener.js";
 import { FileIcon } from "@phosphor-icons/react";
 import { PopoverContent } from "./ui/popover.js";
 import type { FileTreeNode } from "../../server/shared/types.js";
+import { isImeKeydown } from "../utils/ime.js";
 
 export interface FileAutoCompleteProps {
   /** Query text after the @ sigil. */
@@ -62,6 +63,7 @@ export function FileAutoComplete({
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
+      if (isImeKeydown(e)) return;
       if (e.key === "ArrowDown") {
         e.preventDefault();
         setSelectedIndex((prev) => {

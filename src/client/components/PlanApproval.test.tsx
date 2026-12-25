@@ -172,6 +172,45 @@ describe("PlanApproval", () => {
     });
   });
 
+  describe("a message that could not be sent", () => {
+    it("keeps the plan open, and the session in plan mode, when Accept fails", () => {
+      const modeAtSend: string[] = [];
+      const onSend = vi.fn(() => {
+        modeAtSend.push(useSettingsStore.getState().getPermissionMode("test-session"));
+        return false;
+      });
+      render(<PlanApproval onSend={onSend} disabled={false} />);
+
+      fireEvent.click(screen.getByTestId("accept-plan"));
+
+      expect(modeAtSend).toEqual(["auto"]);
+      expect(screen.queryByText(/Plan accepted/)).not.toBeInTheDocument();
+      expect(screen.getByTestId("accept-plan")).toBeEnabled();
+      expect(useSettingsStore.getState().getPermissionMode("test-session")).toBe("plan");
+    });
+
+    it("keeps the typed feedback", () => {
+      render(<PlanApproval onSend={() => false} disabled={false} />);
+
+      fireEvent.click(screen.getByTestId("suggest-changes"));
+      fireEvent.change(screen.getByTestId("feedback-input"), { target: { value: "More tests" } });
+      fireEvent.click(screen.getByTestId("send-feedback"));
+
+      expect(screen.queryByText(/Feedback sent/)).not.toBeInTheDocument();
+      expect(screen.getByTestId("feedback-input")).toHaveValue("More tests");
+    });
+  });
+
+  it("does not send feedback on the Enter that accepts an IME candidate", () => {
+    const onSend = vi.fn().mockReturnValue(true);
+    render(<PlanApproval onSend={onSend} disabled={false} />);
+    fireEvent.click(screen.getByTestId("suggest-changes"));
+    const input = screen.getByTestId("feedback-input");
+    fireEvent.change(input, { target: { value: "にほん" } });
+    fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
   describe("disabled state", () => {
     it("disables accept button when disabled", () => {
       render(<PlanApproval onSend={vi.fn().mockReturnValue(true)} disabled={true} />);

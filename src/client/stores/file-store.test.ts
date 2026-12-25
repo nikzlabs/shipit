@@ -4,8 +4,8 @@ import { useSessionStore } from "./session-store.js";
 import { getSavedDraftUploads, saveDraftUploads } from "../utils/local-storage.js";
 import type { UploadItem, UploadedFile } from "../../server/shared/types.js";
 
-const DELETED_UPLOADS_KEY = "shipit:deletedUploads";
 const SESSION_ID = "session-1";
+const DELETED_UPLOADS_KEY = `shipit:deletedUploads:${SESSION_ID}`;
 
 function uploaded(name: string): UploadedFile {
   return { name, path: `/uploads/${name}`, size: 123, type: "upload" };
@@ -32,22 +32,22 @@ describe("file-store upload tombstones", () => {
 
   describe("clearUploadTombstone", () => {
     it("removes a single path and leaves others intact", () => {
-      markUploadDeleted("/uploads/a.png");
-      markUploadDeleted("/uploads/b.png");
-      clearUploadTombstone("/uploads/a.png");
+      markUploadDeleted(SESSION_ID, "/uploads/a.png");
+      markUploadDeleted(SESSION_ID, "/uploads/b.png");
+      clearUploadTombstone(SESSION_ID, "/uploads/a.png");
       const remaining = JSON.parse(localStorage.getItem(DELETED_UPLOADS_KEY) ?? "[]") as string[];
       expect(remaining).toEqual(["/uploads/b.png"]);
     });
 
     it("clears the localStorage key entirely when the set empties", () => {
-      markUploadDeleted("/uploads/a.png");
-      clearUploadTombstone("/uploads/a.png");
+      markUploadDeleted(SESSION_ID, "/uploads/a.png");
+      clearUploadTombstone(SESSION_ID, "/uploads/a.png");
       expect(localStorage.getItem(DELETED_UPLOADS_KEY)).toBeNull();
     });
 
     it("is a no-op for a path that was never tombstoned", () => {
-      markUploadDeleted("/uploads/a.png");
-      clearUploadTombstone("/uploads/missing.png");
+      markUploadDeleted(SESSION_ID, "/uploads/a.png");
+      clearUploadTombstone(SESSION_ID, "/uploads/missing.png");
       const remaining = JSON.parse(localStorage.getItem(DELETED_UPLOADS_KEY) ?? "[]") as string[];
       expect(remaining).toEqual(["/uploads/a.png"]);
     });
@@ -56,7 +56,7 @@ describe("file-store upload tombstones", () => {
   describe("hydrateUploads deletedPaths filter", () => {
     it("drops a server upload whose path is still tombstoned", async () => {
 
-      markUploadDeleted("/uploads/data.csv");
+      markUploadDeleted(SESSION_ID, "/uploads/data.csv");
       stubUploadsFetch([uploaded("data.csv")]);
 
       await useFileStore.getState().hydrateUploads(SESSION_ID);
@@ -65,8 +65,8 @@ describe("file-store upload tombstones", () => {
     });
 
     it("retains a freshly re-uploaded file once its tombstone is cleared", async () => {
-      markUploadDeleted("/uploads/data.csv");
-      clearUploadTombstone("/uploads/data.csv");                                
+      markUploadDeleted(SESSION_ID, "/uploads/data.csv");
+      clearUploadTombstone(SESSION_ID, "/uploads/data.csv");
       stubUploadsFetch([uploaded("data.csv")]);
 
       await useFileStore.getState().hydrateUploads(SESSION_ID);
@@ -77,9 +77,18 @@ describe("file-store upload tombstones", () => {
       expect(uploads[0].pending).toBe(false);
     });
 
+    it("keeps a file whose name was deleted in another session", async () => {
+      markUploadDeleted("session-2", "/uploads/image.png");
+      stubUploadsFetch([uploaded("image.png")]);
+
+      await useFileStore.getState().hydrateUploads(SESSION_ID);
+
+      expect(useFileStore.getState().sessionUploads.map((u) => u.path)).toEqual(["/uploads/image.png"]);
+    });
+
     it("prunes a tombstone whose file is gone from the server, keeping unrelated files", async () => {
 
-      markUploadDeleted("/uploads/gone.png");
+      markUploadDeleted(SESSION_ID, "/uploads/gone.png");
       stubUploadsFetch([uploaded("present.png")]);
 
       await useFileStore.getState().hydrateUploads(SESSION_ID);

@@ -27,6 +27,7 @@ import {
 import { newSessionAgentId } from "../utils/new-session-agent.js";
 import { applyRoleSeeds } from "../utils/role-seed.js";
 import { persistHarnessPick } from "../utils/harness-seed.js";
+import { isImeKeydown } from "../utils/ime.js";
 import { parseRepoLabel } from "../utils/repo-label.js";
 import { useChatDisabledReason } from "../utils/chat-runnable.js";
 import { MessageInput, type SendPayload } from "./MessageInput.js";
@@ -135,7 +136,7 @@ export function QuickCaptureOverlay({
   };
 
   useEventListener(open ? window : null, "keydown", (e) => {
-    if (e.key === "Escape") {
+    if (e.key === "Escape" && !isImeKeydown(e)) {
       e.preventDefault();
       close();
     }

@@ -569,6 +569,11 @@ describe("parseGitHubRemote", () => {
     expect(parseGitHubRemote("git@github.com:acme/repo.git")).toEqual({ owner: "acme", repo: "repo" });
   });
 
+  it("accepts a host spelled in any case, as repoId does", () => {
+    expect(parseGitHubRemote("https://GitHub.com/Acme/app")).toEqual({ owner: "Acme", repo: "app" });
+    expect(parseGitHubRemote("git@GitHub.com:Acme/app.git")).toEqual({ owner: "Acme", repo: "app" });
+  });
+
   it("answers null for a non-GitHub remote", () => {
     expect(parseGitHubRemote("https://gitlab.com/acme/repo.git")).toBeNull();
   });

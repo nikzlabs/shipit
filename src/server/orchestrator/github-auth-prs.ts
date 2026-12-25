@@ -334,7 +334,7 @@ export async function enableAutoMerge(
   repo: string,
   pullNumber: number,
   method: "MERGE" | "SQUASH" | "REBASE" = "MERGE",
-): Promise<{ success: boolean; message: string }> {
+): Promise<{ success: boolean; message: string; unanswered?: boolean }> {
   const prRes = await fetchGitHub(
     `https://api.github.com/repos/${owner}/${repo}/pulls/${pullNumber}`,
     token,
@@ -371,7 +371,8 @@ export async function enableAutoMerge(
     { prId: nodeId, method, commitHeadline, commitBody },
   );
 
-  if (!graphqlRes.ok) return { success: false, message: "Failed to enable auto-merge" };
+  // A gateway error can hide a mutation that GitHub applied.
+  if (!graphqlRes.ok) return { success: false, message: "Failed to enable auto-merge", unanswered: true };
   const graphqlData = (await graphqlRes.json()) as { errors?: { message: string }[] };
 
   if (graphqlData.errors) {
@@ -979,7 +980,8 @@ export async function disableAutoMerge(
   );
 
   if (!prRes.ok) return { success: false, message: "Failed to fetch PR details" };
-  const prData = (await prRes.json()) as { node_id: string };
+  const prData = (await prRes.json()) as { node_id: string; auto_merge?: unknown };
+  if (prData.auto_merge === null) return { success: true, message: "Auto-merge was not enabled" };
   const nodeId = prData.node_id;
 
   const graphqlRes = await fetchGitHubGraphQL(
@@ -993,10 +995,16 @@ export async function disableAutoMerge(
   );
 
   if (!graphqlRes.ok) return { success: false, message: "Failed to disable auto-merge" };
-  const graphqlData = (await graphqlRes.json()) as { errors?: { message: string }[] };
+  const graphqlData = (await graphqlRes.json()) as {
+    data?: { disablePullRequestAutoMerge?: { pullRequest?: { autoMergeRequest: unknown } | null } | null } | null;
+    errors?: { message: string }[];
+  };
 
   if (graphqlData.errors) {
     return { success: false, message: graphqlData.errors[0]?.message ?? "Unknown error" };
+  }
+  if (graphqlData.data?.disablePullRequestAutoMerge?.pullRequest?.autoMergeRequest !== null) {
+    return { success: false, message: "GitHub did not confirm it" };
   }
 
   return { success: true, message: "Auto-merge disabled" };

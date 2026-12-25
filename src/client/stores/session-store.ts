@@ -749,6 +749,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     const res = await fetch("/api/sessions/all", {
       headers: { Accept: "application/json" },
     });
+    if (!res.ok) throw new Error(`Failed to load all sessions (${res.status})`);
     const data = await res.json() as { sessions: SessionListRow[] };
     set({ allSessions: data.sessions });
   },
@@ -840,6 +841,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       method: "GET",
       headers: { Accept: "application/json" },
     });
+    if (!res.ok) throw new Error(`Failed to refresh sessions (${res.status})`);
     const data = await res.json() as { sessions: SessionListRow[] };
     get().setSessions(data.sessions);
   },

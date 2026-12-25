@@ -47,11 +47,20 @@ export async function listWorkflowFiles(repoDir: string, ref = "HEAD"): Promise<
     .filter((f) => f.endsWith(".yml") || f.endsWith(".yaml"));
 }
 
+export async function readDefaultBranchCommit(bareRepoDir: string): Promise<string | null> {
+  try {
+    return (await safeSimpleGit(bareRepoDir).raw(["rev-parse", "--verify", "HEAD^{commit}"])).trim();
+  } catch {
+    return null;
+  }
+}
+
 /** Null means unavailable (retry after the cache is fetched); an empty list means no workflow files. */
 export async function loadAndParseWorkflows(
   bareRepoDir: string,
+  ref = "HEAD",
 ): Promise<ParsedWorkflow[] | null> {
-  const files = await listWorkflowFiles(bareRepoDir);
+  const files = await listWorkflowFiles(bareRepoDir, ref);
   if (files === null) return null;
   const git = safeSimpleGit(bareRepoDir);
 
@@ -59,7 +68,7 @@ export async function loadAndParseWorkflows(
   for (const file of files) {
     let content: string;
     try {
-      content = await git.raw(["show", `HEAD:${file}`]);
+      content = await git.raw(["show", `${ref}:${file}`]);
     } catch {
       parsed.push({ unparseable: true, events: [] });
       continue;
@@ -190,32 +199,57 @@ function eventPathsApply(event: ParsedWorkflowEvent, files: string[]): boolean {
   return false;
 }
 
-/** Supports **, * and ?; brackets and braces are literal characters. */
+const LITERAL_IN_REGEX = /[.*+?^$()|{}\\[\]]/;
+
+/** GitHub's filter syntax: `**`, `*`, `?` and `+` after a character, `[...]` and `\`; braces are literal. */
 export function globToRegex(pattern: string): RegExp {
   let regex = "^";
+  // Whether a following `+` or `?` quantifies: it needs an atom, and one after `*` changes nothing.
+  let last: "none" | "atom" | "repeated" = "none";
   let i = 0;
   while (i < pattern.length) {
     const c = pattern[i];
     if (c === "*") {
       if (pattern[i + 1] === "*") {
-        regex += ".*";
         i += 2;
-        if (pattern[i] === "/") i++;
+        if (pattern[i] === "/" && (regex === "^" || regex.endsWith("/"))) {
+          regex += "(?:.*/)?";
+          i++;
+        } else {
+          regex += ".*";
+        }
       } else {
         regex += "[^/]*";
         i++;
       }
-    } else if (c === "?") {
-      regex += "[^/]";
-      i++;
-    } else if (".+^$()|{}\\[]".includes(c)) {
-      regex += `\\${c}`;
-      i++;
-    } else {
-      regex += c;
-      i++;
+      last = "repeated";
+      continue;
     }
+    if ((c === "+" || c === "?") && last !== "none") {
+      if (last === "atom") regex += c;
+      last = "repeated";
+      i++;
+      continue;
+    }
+    last = "atom";
+    const characters = c === "[" ? /^\[[A-Za-z0-9_.-]+\]/.exec(pattern.slice(i))?.[0] : undefined;
+    if (characters && isValidRegex(characters)) {
+      regex += characters;
+      i += characters.length;
+      continue;
+    }
+    const literal = c === "\\" && i + 1 < pattern.length ? pattern[++i] : c;
+    regex += LITERAL_IN_REGEX.test(literal) ? `\\${literal}` : literal;
+    i++;
   }
   regex += "$";
   return new RegExp(regex);
+}
+
+function isValidRegex(source: string): boolean {
+  try {
+    return Boolean(new RegExp(source));
+  } catch {
+    return false;
+  }
 }
