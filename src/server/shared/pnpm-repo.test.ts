@@ -99,11 +99,8 @@ describe("hasPnpmLockfile", () => {
   });
 });
 
-/**
- * Which pnpm corepack will select, which decides whether a session can READ the verified base or
- * recreates it. Measured 2026-09-21 on corepack 0.34.6 (see `MIN_VERIFIED_BASE_PNPM_MAJOR` and
- * docs/276 FINDINGS.md), so these cells encode a measurement rather than a reading of the docs.
- */
+// Which pnpm corepack selects was measured on corepack 0.36.0
+// (docs/276-shared-package-cache-integrity FINDINGS.md).
 describe("declaredPnpmFromManifest / usesVerifiedBaseCompatiblePnpm", () => {
   const tmpDirs: string[] = [];
   afterEach(() => {
@@ -133,13 +130,41 @@ describe("declaredPnpmFromManifest / usesVerifiedBaseCompatiblePnpm", () => {
       .toEqual({ major: 10, declaration: "devEngines.packageManager pnpm@10.28.2" });
   });
 
+  it.each([
+    ["^10.0.0", 10],
+    ["10.x", 10],
+    ["10", 10],
+    ["v10.28.2", 10],
+    [">=9 <12", 9],
+    [">=10", 10],
+    ["^12 || ^10", 10],
+    ["*", 0],
+    [" ", 0],
+    // Corepack runs pnpm 10 for these; semver finds no minimum version.
+    ["10.0.0 <10 || ^10.28.2", 0],
+    ["10.28.2 - 10.28.2-rc.1", 0],
+    ["^11.0.0", 11],
+    [">=12", 12],
+  ])("reads the lowest major that the devEngines version %s allows", (version, major) => {
+    expect(declaredPnpmFromManifest({ devEngines: { packageManager: { name: "pnpm", version } } }))
+      .toEqual({ major, declaration: `devEngines.packageManager pnpm@${version}` });
+  });
+
+  it("reads a leading v in the top-level pin", () => {
+    expect(declaredPnpmFromManifest({ packageManager: "pnpm@v10.28.2" }))
+      .toEqual({ major: 10, declaration: "pnpm@v10.28.2" });
+  });
+
   it("declares nothing for a manifest naming no pnpm version", () => {
     for (const manifest of [
       {},
       { packageManager: "yarn@4.0.0" },
       { devEngines: { packageManager: { name: "yarn", version: "4.0.0" } } },
-      // A devEngines RANGE selects nothing: corepack refuses it as "expected a semver version".
-      { devEngines: { packageManager: { name: "pnpm", version: "^10.0.0" } } },
+      { packageManager: "pnpm@" },
+      { devEngines: { packageManager: { name: "pnpm" } } },
+      { devEngines: { packageManager: { name: "pnpm", version: "" } } },
+      // Corepack refuses a tag.
+      { devEngines: { packageManager: { name: "pnpm", version: "latest-10" } } },
       // `packageManager` present but not pnpm wins over devEngines, as corepack resolves it.
       { packageManager: "yarn@4.0.0", devEngines: { packageManager: { name: "pnpm", version: "10.0.0" } } },
     ]) {

@@ -286,7 +286,8 @@ recorded in [requirements.md](./requirements.md); none is open.
       `packageManager` only, and **`devEngines.packageManager` selects pnpm on its own** — measured
       on corepack 0.34.6, which reopened exactly the case the gates were added for; both gates now
       read either field, and two more measured shapes need no handling (disagreeing fields make
-      corepack refuse any pnpm; a `devEngines` range is refused as "expected a semver version").
+      corepack refuse any pnpm by default; a `devEngines` range is refused as "expected a semver version" —
+      corepack 0.36.0 accepts it, so the gates now read ranges too, FINDINGS.md).
       And the **boot reaper could kill a live build**: it is launched un-awaited and sweeps pnpm
       after paced plugin cleanup, by which time a restored session can be building — every run now
       nests under a per-process id that is also a container label, so no start barrier is needed.

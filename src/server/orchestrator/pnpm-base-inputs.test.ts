@@ -155,11 +155,11 @@ describe("decidePnpmBaseEligibility", () => {
    * `--frozen-lockfile`, so nothing else in this decision would have caught such a repo.
    */
   it("refuses a repo pinning a pnpm whose store version the base would not match", async () => {
-    // `devEngines.packageManager` is the second route, and it is not optional: measured on corepack
-    // 0.34.6 that it selects pnpm 10.28.2 on its own, with no top-level `packageManager` at all.
     const pins = [
       { packageManager: "pnpm@10.28.2" },
       { devEngines: { packageManager: { name: "pnpm", version: "10.28.2" } } },
+      { devEngines: { packageManager: { name: "pnpm", version: "^10.0.0" } } },
+      { devEngines: { packageManager: { name: "pnpm", version: ">=10" } } },
     ];
     for (const pin of pins) {
       const decision = decide(

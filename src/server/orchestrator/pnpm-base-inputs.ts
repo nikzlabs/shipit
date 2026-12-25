@@ -479,17 +479,17 @@ export function decidePnpmBaseEligibility(
     };
   }
 
-  // A repo pinning a pnpm older than the builder's store version would not fail on the base — it
+  // A repo allowing a pnpm older than the builder's store version would not fail on the base — it
   // would RECREATE the whole tree over it and reinstall privately (measured, see
-  // `MIN_VERIFIED_BASE_PNPM_MAJOR`). Building a base every session of the repo then throws away is
+  // `MIN_VERIFIED_BASE_PNPM_MAJOR`). Building a base that a session then throws away is
   // worse than building none, so the decision is taken here, before any fetch.
   const declared = staged.declaredPnpm;
   if (declared !== null && declared.major < MIN_VERIFIED_BASE_PNPM_MAJOR) {
     return {
       eligible: false,
       code: "incompatible-package-manager",
-      detail: `package.json declares ${declared.declaration}, whose store version differs from `
-        + `the builder's, so every session would recreate the base tree instead of reading it`,
+      detail: `package.json declares ${declared.declaration}, which allows a pnpm whose store version differs from `
+        + `the builder's, so a session could recreate the base tree instead of reading it`,
     };
   }
 
