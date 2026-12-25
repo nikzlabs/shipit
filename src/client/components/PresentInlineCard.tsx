@@ -1,34 +1,7 @@
 /**
- * PresentInlineCard — a `present({ inline: true })` artifact rendered as a card
- * in the chat transcript (docs/280).
- *
- * The Present tab answers "show me the thing, I want to study it". This answers
- * "look at this while you read the reply": a thumbnail, a small chart, a two-line
- * SVG, a short rendered table. Same tool, same file-path identity, same MIME
- * inference — the only difference is which surface it lands on, and it lands on
- * BOTH (req 6), so the carousel still holds every artifact of the session.
- *
- * **Metadata in, bytes on demand.** The card message carries no artifact bytes;
- * the presentation's entry in `present-store` does, fetched lazily by the shared
- * `loadPresentContent`. Three things follow, and all three are the point:
- *   - a card persisted weeks ago renders the file's CURRENT contents;
- *   - re-presenting the same path refreshes this card in place, because
- *     `addOrReplace` drops the cached bytes and the card refetches (which is why
- *     the server emits the card exactly once per artifact);
- *   - if the source file is gone, the card degrades to a placeholder rather than
- *     to a broken frame.
- *
- * **Height is measured, not assumed** (req 5). The artifact is sandboxed onto an
- * opaque origin, so the frame volunteers its own height via `reportHeight` and
- * the card clamps it to [MIN_FRAME_H, MAX_FRAME_H]. The clamp is what keeps a
- * large artifact from taking over the conversation without rejecting it — past
- * the cap it simply scrolls inside its box, and "Open" gives it the whole pane.
- *
- * **The SDK is live here** (req 7): inline HTML runs its own scripts and can
- * send a composed message back to the agent, exactly as an active Present
- * artifact can. It is gated on the card being on screen — an artifact scrolled
- * far up the transcript is not a surface the user is looking at, so its
- * `sendMessage` is refused and its `visibility` subscribers are told false.
+ * Inline `present` artifact card (docs/280-present-inline). The card message carries only
+ * metadata; bytes come from `present-store`, and a re-present drops them, so this card
+ * refetches in place.
  */
 
 // eslint-disable-next-line no-restricted-imports -- useEffect: IntersectionObserver gate, lazy byte fetch, frame visibility sync (browser API subscriptions)

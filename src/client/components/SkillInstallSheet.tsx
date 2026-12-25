@@ -1,5 +1,3 @@
-
-
 // eslint-disable-next-line no-restricted-imports -- useEffect: dynamic Monaco editor lifecycle + per-skill SKILL.md fetch
 import { useEffect, useRef, useState } from "react";
 import type * as MonacoEditor from "monaco-editor";
@@ -100,7 +98,6 @@ export function SkillInstallSheet({
           </div>
         </div>
 
-        {/* Body */}
         <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 flex flex-col gap-4">
           {plugin.description && (
             <p className="text-sm text-(--color-text-secondary)">{plugin.description}</p>
@@ -141,7 +138,6 @@ export function SkillInstallSheet({
             </div>
           </div>
 
-          {/* Preview pane: skill picker + Monaco. */}
           <div className="flex-1 min-h-60 flex border border-(--color-border-secondary) rounded-md overflow-hidden">
             <SkillPicker
               skills={plugin.skills}
@@ -160,7 +156,6 @@ export function SkillInstallSheet({
           </div>
         </div>
 
-        {/* Footer */}
         <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-(--color-border-secondary)">
           <Button variant="ghost" size="md" onClick={onCancel} className="rounded-md">
             Cancel

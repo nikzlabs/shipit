@@ -31,8 +31,7 @@ export function NewSessionRepoBar({
 
   const color = repo?.colorIndex !== undefined ? repoColorVar(repo.colorIndex) : undefined;
 
-  // picker too. The one exception is the repo we're currently in: it must be
-
+  // Hidden repos stay out, except the current one.
   const pickable = useMemo(
     () => repos.filter((r) => !r.hidden || r.url === repo?.url),
     [repos, repo?.url],
@@ -64,23 +63,9 @@ export function NewSessionRepoBar({
         <CaretRightIcon size={ICON_SIZE.SM} className="ml-auto shrink-0 text-(--color-text-tertiary)" />
       </button>
 
-      {/* `DialogPanel` is the raw Radix content: the focus trap, the restore of
-          focus to the bar on close, Escape and outside-pointer dismissal, with
-          no layout of its own. `DialogContent` is not used because it is
-          fullscreen under `md:` — a whole screen for a three-row repo list — and
-          the previous answer, a hand-rolled `role="dialog" aria-modal` div, was
-          a modal claim Tab could walk out of. Shape is bespoke, behaviour is
-          not. The `Dialog` wrapper adds Back-button dismissal on top.
-
-          Bottom sheet under `md:`, centered card at and above it: a list
-          anchored to the bottom edge of a wide window reads as a mobile
-          surface left switched on.
-
-          The open state is Radix's to unmount (`DialogPortal` renders nothing
-          when closed), NOT a `{pickerOpen && …}` guard around the root. A guard
-          there tears the whole tree out the instant the state flips, so the
-          focus scope never gets to run `onCloseAutoFocus` and focus is left on
-          `<body>` — the exact defect this rewrite exists to fix. */}
+      {/* `DialogPanel`, not `DialogContent`, which is fullscreen under `md:`. Keep `Dialog`
+          mounted, so closing it returns focus to the bar
+          (docs/259-mobile-repo-context/plan.md). */}
       <Dialog open={pickerOpen} onOpenChange={setPickerOpen}>
         <DialogPortal>
           <DialogOverlay />
@@ -88,8 +73,7 @@ export function NewSessionRepoBar({
 
             aria-describedby={undefined}
             onOpenAutoFocus={(e) => {
-
-              // (the first tabbable), and never on the obscured bar behind.
+              // Focus the current repo's row, not the first tabbable.
               if (!initialRowRef.current) return;
               e.preventDefault();
               initialRowRef.current.focus();

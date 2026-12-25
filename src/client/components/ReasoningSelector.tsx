@@ -31,9 +31,8 @@ export function useReasoningPickerState({
     [agent, onChange],
   );
 
-  // docs/274 req 14 — the levels THIS SELECTION honours, never the harness's raw
-
-  // beside this one reads, so the two controls cannot describe different rows.
+  // docs/274-grok-build-harness req 14: the levels this selection honours, not the harness's raw
+  // list.
   const selection = useBoundModelSelection(seedFromHistory);
   const reasoning = agent?.reasoning;
   const options = agent ? reasoningOptionsFor(agent.id as AgentId, selection) : [];
@@ -56,36 +55,10 @@ export function useReasoningPickerState({
 }
 
 /**
- * docs/217 — Control B: the composer's reasoning/effort control for the ACTIVE
- * session's own turns. Sits beside the model selector. The option set and label
- * are agent-defined (`agent.reasoning`); a "Default" entry maps to no value (the
- * CLI's native default). Hidden when the active agent exposes no reasoning knob.
- *
- * Reasoning is **per session**: the displayed value is the active session's own
- * persisted level (`sessionReasoning`), so switching to a previous session
- * restores *its* level rather than bleeding the level last picked elsewhere.
- *
- * Value precedence: an optimistic local pick (until the session row catches up) →
- * the server-persisted per-session value (`sessionReasoning`) → the per-agent
- * localStorage seed. The seed is consulted **only in the new-session composer**
- * (`seedFromHistory`, i.e. no active session yet): there it previews the level
- * the about-to-be-created session will inherit, which is how changing the level
- * carries forward to new sessions. For an active session the seed is *not* a
- * display fallback — a session genuinely at "Default" shows "Default". The
- * optimistic `pending` pick is reset across a session switch by keying this
- * component on the session id at the call site, so a "Max" picked in one session
- * can never linger into the next (both were the "forgot it was on Max" footgun).
- * The seed still drives new sessions and per-agent restore via `saveReasoning`
- * and the `?reasoning=` connect param (docs/217).
- *
- * docs/260 — the composer's WIDE row only. Below 700px of composer width the
- * reasoning knob moves into `ComposerSettingsMenu`, so the old icon-only
- * `compactTrigger` variant no longer has a width to exist at.
- *
- * docs/261 phase 6 (req 13) — the markup is now `Picker`, shared with Settings.
- * This control is the *reference*: the screenshot the requirement was written
- * against is this button beside the model one, so what moved into the shared
- * component is what was already here.
+ * docs/217-per-agent-reasoning: reasoning is per session. The localStorage seed is only for
+ * the new-session composer (`seedFromHistory`); an active session at Default must show
+ * Default.
+ * Key this component on the session id, so an optimistic pick cannot linger across a switch.
  */
 export function ReasoningSelector({
   agent,

@@ -30,8 +30,7 @@ interface PreviewPathProps {
 export function PreviewPath({ path, fullUrl }: PreviewPathProps) {
   const [copied, markCopied] = useCopiedFlag(1200);
 
-  // path arrives (or never does — a non-proxied local preview has no injected
-
+  // Keep the empty region so the toolbar does not shift when a path arrives.
   if (!path) return <div className="flex-1 min-w-0" />;
 
   const qIdx = path.indexOf("?");

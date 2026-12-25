@@ -116,8 +116,6 @@ export function PreviewToolbar({
   const toggleLandscape = usePreviewStore((s) => s.toggleLandscape);
   const setFreeformSize = usePreviewStore((s) => s.setFreeformSize);
 
-  // PreviewFrame; it's null when the page never reported one, and the entry URL
-
   const openUrl = previewFullUrl ?? activeSlotUrl;
 
   const collapseSignature = [
@@ -126,8 +124,8 @@ export function PreviewToolbar({
     previewPath ?? "",
 
     devicePreset?.label ?? "", isLandscape,
-
-    // the toolbar's own width never changes and its observer never fires.
+    // Include the scale: it changes label width without changing the toolbar width the
+    // observer watches.
     deviceScale, deviceScalePercent,
   ].join("|");
   const collapseRef = usePreviewToolbarCollapse(collapseSignature);
@@ -181,11 +179,8 @@ export function PreviewToolbar({
           </DropdownMenu>
         ) : (
           <>
-            {/* `activeStatus` first, exactly as the selector branch above uses
-                it: with a single service the pane can be parked on one that is
-                stopped or starting (planning#478), and a green dot beside a
-                "not running" overlay contradicts it. `isRunning || portLabel`
-                stays the fallback for a preview no service row describes. */}
+            {/* `activeStatus` first: the pane can be parked on a stopped service
+                (planning#478). */}
             <StatusDot
               status={
                 activeStatus !== "running"
@@ -193,9 +188,7 @@ export function PreviewToolbar({
                   : isRunning || portLabel ? "success" : "info"
               }
             />
-            {/* Wrapped, not bare: a raw text node cannot carry the hide class,
-                so this label sat outside the collapse ladder and a long service
-                name could still clip the row after every stage was spent. */}
+            {/* Wrapped so the label can carry the hide class. */}
             <span
               className={`group-data-[hide-service=true]/ptb:hidden${portLabel ? "" : " text-(--color-text-tertiary)"}`}
               title={portLabel ?? undefined}
@@ -226,16 +219,9 @@ export function PreviewToolbar({
                 )}
               </span>
             )}
-            {/* Closes the viewport-control group and opens the address-bar one.
-                This separator belongs to PreviewPath's region visually, but is
-                rendered here so Home can sit to the right of it while still
-                appearing when the page has reported no path — the very case
-                (no injected script) where Home's document-load fallback is
-                what the user needs. Rendered whenever the preview runs, so
-                the layout doesn't shift when a path arrives. */}
+            {/* Rendered here, not in `PreviewPath`, so Home stays available when the page
+                reports no path. */}
             <span className="text-(--color-border-secondary) group-data-[hide-viewport=true]/ptb:hidden">|</span>
-            {/* Sits to the right of the separator, adjacent to the address bar
-                (PreviewPath), where a browser puts its home button. */}
             <Button
               variant="ghost"
               size="sm"
@@ -276,8 +262,7 @@ export function PreviewToolbar({
             type="checkbox"
             checked={autoFixEnabled}
             onChange={onToggleAutoFix}
-            // Explicit, because this checkbox otherwise takes its accessible
-
+            // Explicit: hiding the label would leave the checkbox without a name.
             aria-label="Auto-fix"
             className="sr-only peer"
           />

@@ -53,8 +53,6 @@ describe("TodoPanel", () => {
   });
 
   it("falls back to the subject when an in_progress task has no activeForm", () => {
-
-    // shows the subject when it is omitted, and so must the panel.
     render(<TodoPanel tasks={[{ id: "1", subject: "Run tests", status: "in_progress" }]} />);
     expect(screen.getByText("Run tests")).toBeInTheDocument();
   });

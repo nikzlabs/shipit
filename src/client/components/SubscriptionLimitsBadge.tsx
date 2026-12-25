@@ -29,14 +29,8 @@ import {
 } from "../../server/shared/catalogue/index.js";
 
 /**
- * Stable ordering of pills in the header.
- *
- * docs/252 req 10 — one group per `(service, billing mode)` rather than per
- * agent, since quota belongs to a service's subscription and not to the CLI.
- * Only subscription modes appear at all: a key has no allowance and nothing
- * that resets, and req 10 keeps that slot empty rather than showing a
- * placeholder. First-party services keep their historical position so muscle
- * memory works — Claude first, Codex second — with the rest in catalogue order.
+ * One group per `(service, billing mode)`, subscriptions only: a key has no quota
+ * (docs/252-custom-models req 10).
  */
 function pillOrder(): string[] {
   const first = ["claude", "codex"]
@@ -124,15 +118,7 @@ interface SubscriptionPill {
   attention?: CredentialStatusWord;
 }
 
-/**
- * How many pills the header would render right now.
- *
- * Exported because the header has to size its own layout around the answer
- * (docs/150): each connected account adds a full pill, and past two or three of
- * them the row stops fitting beside the logo. `AppLayout` reads the count to
- * decide whether the status group renders inline or collapses into the status
- * dropdown.
- */
+/** `AppLayout` sizes the header on this count. */
 export function useSubscriptionPillCount(limits: SubscriptionLimitsMap): number {
   const accounts = useSettingsStore((s) => s.providerAccounts);
   const routes = useSettingsStore((s) => s.credentialRoutes);
@@ -155,36 +141,18 @@ function buildPills(
   for (const modeKey of pillOrder()) {
     const serviceId = modeKey.slice(0, modeKey.lastIndexOf(":"));
     const byRoute = limits[modeKey];
-    /*
-      docs/274 req 16 — a subscription ShipIt has no reader for gets no METERS.
-      Without this the two windows render as `5h · —  7d · —` forever, with no
-      refresh button beside them (`subQuotaRefreshable` is already false), which
-      is a pill that looks broken rather than one that says nothing: the user
-      who reported it read the blanks as "ShipIt lost my numbers". They are not
-      pending — OpenCode Go's vendor publishes no per-key usage API, so nothing
-      will ever fill them. The Settings credential row reached this conclusion first
-      (`ServicesPanel`, `modeReportsQuota` rather than `billingMode === "sub"`):
-      an empty pill says "no usage" where the truth is "not measured".
-
-      Gated per mode rather than in `pillOrder`, because the pill still has a
-      second job that has nothing to do with quota — see the `attention` skip
-      below.
-    */
+    /* No meters where no reader exists: they could never fill (docs/274-grok-build-harness
+       req 16). Checked per mode here, because the attention pill still needs the row. */
     const reportsQuota = modeReportsQuota(serviceId, "sub");
 
-    // A row that has never been anything but a sign-in attempt is not a
-    // credential yet ({@link isUnconnectedAttempt}), and the header must ask
-
-    // needs reconnecting, about an account that was never connected.
+    // Skip a row that was never connected.
     const modeAccounts = accounts.filter(
       (account) => account.serviceId === serviceId && !isUnconnectedAttempt(account),
     );
 
-    // event yet, but its pill must remain available so the user can request a
-
+    // Keep a connected account visible before its first reading.
     for (const account of modeAccounts) {
-      // ...and the second job: a credential that cannot run a turn says so
-
+      // An unmetered credential shows only when it needs attention.
       if (!reportsQuota && !credentialStatusWord(account)) continue;
       pills.push({
         key: `${modeKey}:${account.id}`,
@@ -192,13 +160,9 @@ function buildPills(
         routeId: account.id,
         label: account.label,
         snapshot: byRoute?.[account.id],
-        // A credential that cannot authenticate a turn has no quota worth
-
         ...(credentialStatusWord(account) ? { attention: credentialStatusWord(account) } : {}),
       });
     }
-
-    // the user never named; but it IS a credential with a state, and planning#358
 
     const modeSecrets = new Map(
       routes
@@ -224,7 +188,7 @@ function buildPills(
       });
     }
 
-    // actually refused — never a second pill for a healthy one.
+    // A supplied secret without a reading gets a pill only when it was refused.
     for (const secret of modeSecrets.values()) {
       if (fromSnapshot.has(secret.id)) continue;
       const attention = credentialStatusWord(secret);
@@ -245,19 +209,7 @@ interface SubscriptionLimitPillProps {
   serviceId?: string;
 
   routeId?: string;
-  /**
-   * Whose quota this is — omitted where the surrounding row already says so.
-   *
-   * In the header a pill floats free and must name its account (docs/150 req
-   * 10). On a Settings → Model providers credential row (docs/252 req 19) the row IS
-   * the account's name, and repeating it inside the pill spends the width the
-   * compaction was for. The pill is otherwise identical, deliberately: the
-   * meters, the elapsed-time marker, the staleness dimming and the refresh
-   * button are one implementation, not a second read-out that can disagree.
-   *
-   * A labelled pill is laid out by its container: two flex items for the row
-   * `SubscriptionLimitsBadge` makes, or `stacked` for a column.
-   */
+  /** Omitted where the surrounding row already names the account. */
   label?: string;
   snapshot?: SubscriptionLimits;
   showRefresh?: boolean;
@@ -270,32 +222,8 @@ interface SubscriptionLimitPillProps {
 }
 
 /**
- * Which of the two meters this pill draws — **the windows the plan has**, never
- * a fixed pair (planning#454).
- *
- * The pill drew both slots for every subscription, on the assumption that every
- * plan has a 5-hour window and a weekly one. Several do not. SuperGrok has a
- * single weekly pool and no short window at all; the user reporting this also
- * had a ChatGPT plan and a GLM plan whose readings carry no 5-hour figure. All
- * three rendered a `5h · —` that nothing could ever fill, beside a real weekly
- * number — the same permanently-empty read-out as the pill this feature was
- * opened to fix, just one slot narrower.
- *
- * **No service is named here, and the answer is not inferred here either.** The
- * provider states it (`SubscriptionLimits.availableWindows`), because only the
- * provider can. Deriving it from a null window was tried first and is WRONG:
- * Claude's `rate_limit_event` carries one window per event, so the first
- * reading of a session has the other side null on a plan that has both, and
- * this function would have dropped a real 7d meter for the whole of that turn —
- * longer if the `/api/oauth/usage` seed had been 429'd. A null window means
- * "absent" from a reader whose payload describes the whole plan and "not yet"
- * from one whose readings arrive piecemeal, and nothing at this end can tell
- * those apart.
- *
- * Silence therefore means "draw everything": a provider that says nothing is
- * treated as making no claim, so Claude's pill is untouched and a reading that
- * carries only a lockout countdown still shows both slots pending — which the
- * refresh button beside them can still make false.
+ * Which meters to draw (planning#454). The provider states its windows; a null window is
+ * ambiguous, because Claude reports one window per event. No statement means draw both.
  */
 export function windowsShown(
   snapshot: SubscriptionLimits | undefined,
@@ -387,16 +315,8 @@ export function SubscriptionLimitPill({ serviceId, routeId, label, snapshot, sho
 }
 
 /**
- * The attention word inside a header pill, and the way out of the state it
- * names: pressing it opens the Settings tab where the credential's remedy
- * lives — by default Model providers, with *Reconnect* for an account and
- * *Replace* for a supplied secret.
- *
- * It is a button rather than a label because the alternative is a dead end —
- * the whole failure this fixes is a user who could see that something was
- * wrong only after going looking for it. The word is the same one the Settings
- * row says ({@link credentialStatusWord}), so the two surfaces cannot disagree
- * about what is wrong or about what to do next.
+ * The attention word as a button: it opens the settings tab that holds the remedy. The word
+ * is the one the Settings row shows.
  */
 export function CredentialAttention({
   attention,
@@ -580,15 +500,8 @@ function Meter({ shortLabel, longLabel, window, windowMs, fetchedAt, now, countd
 }
 
 /**
- * Explanations for the outcomes a refresh can end on without producing new
- * numbers. Shown in the button's tooltip — the whole point is that a press
- * which changes nothing on screen still says why.
- *
- * planning#339 — named after the service rather than hard-coded to "Anthropic",
- * now that GLM's plan has a reader too: a GLM pill reporting that *Anthropic*
- * rate-limited it names the wrong vendor and sends the user to the wrong place.
- * The two outcomes that are about the *credential* rather than the vendor say
- * "credential", because it can be either a sign-in or a pasted key.
+ * Why a refresh produced no new numbers. Names the service, or "credential" when the
+ * credential is the cause.
  */
 function outcomeMessage(outcome: LimitsRefreshOutcome, serviceName: string): string | null {
   switch (outcome) {
@@ -610,29 +523,9 @@ function outcomeMessage(outcome: LimitsRefreshOutcome, serviceName: string): str
 }
 
 /**
- * Per-subscription refresh button. Fires one on-demand `/api/oauth/usage` fetch
- * for **this pill's route** via `POST /api/limits/refresh`; the server is
- * single-flight and 429-lockout-guarded, and the numbers return over the
- * `subscription_limits` SSE broadcast. While `lockedUntil` is in the future the
- * button is disabled with a countdown so it can't re-trip the upstream rate
- * limit (docs/161).
- *
- * Sending `routeId` is load-bearing, not tidiness. Without it the server fans
- * the fetch out over every connected account, so with two subscriptions each
- * press spent both accounts' share of a budget that allows only a handful of
- * calls per ~30 min — pressing the pill that showed no numbers was the fastest
- * way to lock out the pill that did.
- *
- * A failed attempt is reported, not swallowed. Every non-success path in the
- * provider is a silent early return, so the previous "swallow, the SSE is the
- * source of truth" left a button that spun and did nothing with no way to tell
- * a rate-limit from a signed-out account.
- *
- * With `autoRefresh` the same fetch also fires once on mount — the mobile
- * status dropdown opens straight into fresh numbers instead of requiring a tap
- * on the glyph. The button stays for an explicit re-fetch (and so a throttled
- * open still has an override), and shows its spinner for either trigger since
- * both go through this component's state.
+ * Refreshes this pill's route. Always send `routeId`: without it the server spends every
+ * account's budget (docs/161-limits-low-usage-refresh). `autoRefresh` also tries once on
+ * mount, unless locked out or throttled.
  */
 function LimitsRefreshButton({
   serviceId,

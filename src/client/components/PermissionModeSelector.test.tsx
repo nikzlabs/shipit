@@ -159,8 +159,6 @@ describe("PermissionModeSelector — the Network section (docs/285)", () => {
       { id: "codex", name: "Codex", installed: true, hasRunnableModels: true, models: ["gpt-5"], supportsReview: false, supportedPermissionModes: [] },
     ];
 
-    // With one it must not, or picking the harness would take the session's
-
     renderWith(network(), codex, "codex");
     expect(screen.getByTestId("permission-mode-selector")).toBeInTheDocument();
   });
@@ -182,8 +180,6 @@ describe("PermissionModeSelector — the Network section (docs/285)", () => {
 
     renderWith(network({ mode: "open" }));
     const trigger = screen.getByTestId("permission-mode-selector");
-
-    // asks to be stated and exactly what a colour cannot carry.
     expect(trigger).toHaveAccessibleName(/Open, overriding the workspace setting/i);
     expect(trigger).toHaveTextContent("Open");
   });
@@ -216,8 +212,6 @@ describe("PermissionModeSelector — the Network section (docs/285)", () => {
 
   it("says nothing about enforcement while the session resolves to Open", async () => {
     const user = userEvent.setup();
-
-    // reality to report — even on a deployment that cannot enforce.
     renderWith(network({ mode: "open", enforcementStatus: "disabled" }));
     await user.click(screen.getByTestId("permission-mode-selector"));
     expect(screen.queryByTestId("network-enforcement-warning")).not.toBeInTheDocument();

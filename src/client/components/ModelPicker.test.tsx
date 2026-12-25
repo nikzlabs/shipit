@@ -125,8 +125,6 @@ describe("HarnessSelector", () => {
   });
 
   it("still says what an uncredentialed harness needs, and disables it", async () => {
-    // An improvement over the mock, which never depicted the state: kept
-
     const user = userEvent.setup();
     render(
       <HarnessSelector
@@ -223,9 +221,7 @@ describe("HarnessSelector", () => {
   });
 
   it("derives the seeded harness from the saved MODEL, which is what creates the session", () => {
-
-    // `vibe-agent-id` must not out-vote it (docs/142 Problem C). Displaying the
-
+    // `vibe-agent-id` must not out-vote it (docs/142 Problem C).
     localStorage.setItem("vibe-agent-id", "claude");
     localStorage.setItem("vibe-model-id", "gpt-5.6-sol");
     render(
@@ -240,12 +236,8 @@ describe("HarnessSelector", () => {
   });
 
   it("falls back to activeAgentId while the bound session is a WARM one, invisible in `sessions`", () => {
-
-    // over its socket) but `SessionManager.list` filters `warm = 0`, so it never
-    // appears in `sessions` — the composer has a session it cannot see, and the
-
-    // the seed cannot when the saved model belongs to the other harness. Keeping
-
+    // The bound warm session is missing from `sessions`, because `SessionManager.list`
+    // filters `warm = 0`.
     useSessionStore.setState({ sessionId: "warm-1", sessions: [] });
     localStorage.setItem("vibe-agent-id", "claude");
     render(
@@ -255,9 +247,6 @@ describe("HarnessSelector", () => {
   });
 
   it("still follows the bound session's harness when there IS one", () => {
-
-    // harness stays authoritative — this is the case `seedFromHistory` must not
-
     setSessionState(makeSession({ agentId: "codex" }));
     localStorage.setItem("vibe-agent-id", "claude");
     render(
@@ -269,8 +258,6 @@ describe("HarnessSelector", () => {
 
 describe("ModelSelector", () => {
   it("says 'No model' when the install has none, and 'Loading' only while loading", () => {
-    // Two unrelated states used to read alike, because the trigger printed
-
     const bare: AgentOption = {
       id: "claude",
       name: "Claude Code",
@@ -317,8 +304,6 @@ describe("ModelSelector", () => {
   });
 
   it("draws each group's service mark beside its name", async () => {
-
-    // second way to recognise a service, never the only one.
     const user = userEvent.setup();
     render(
       <ModelSelector agents={agents} activeAgentId="claude" modelInfo={null} onModelChange={vi.fn()} />,
@@ -354,8 +339,6 @@ describe("ModelSelector", () => {
   });
 
   it("never puts the service or billing mode on the trigger, even when the id is ambiguous (docs/260-composer-toolbar-layout req 18)", () => {
-    // docs/252 put a disambiguating pill here, because a bare id cannot say who
-
     setSessionState(
       makeSession({ model: "claude-sonnet-5", serviceId: "anthropic", billingMode: "key" }),
     );
@@ -429,9 +412,6 @@ describe("ModelSelector", () => {
   });
 
   it("drops a saved seed the displayed harness cannot run", () => {
-
-    // harness's model — a model this one cannot run, and one the server has
-
     localStorage.setItem("vibe-model-id", "anthropic:sub:claude-sonnet-5");
     render(<ModelSelector agents={agents} activeAgentId="codex" modelInfo={null} />);
     expect(screen.getByTestId("model-trigger")).toHaveTextContent("GPT-5.6 Sol");
@@ -499,9 +479,6 @@ describe("ModelSelector", () => {
   });
 
   it("really drops the optimistic pick once the row catches up, rather than lingering", async () => {
-
-    // pick is never cleared (cross-backend review caught exactly that). The
-
     const user = userEvent.setup();
     const render1 = (session: SessionInfo) => {
       setSessionState(session);
@@ -536,9 +513,6 @@ describe("ModelSelector", () => {
   });
 
   it("snaps back when the server REFUSES the pick and the row therefore never changes", async () => {
-    // The pick that cannot clear itself: the server refused it, so the session
-    // row is exactly what it was, and — because a cross-service pick keeps the
-
     const user = userEvent.setup();
     const session = makeSession({
       model: "claude-sonnet-5",

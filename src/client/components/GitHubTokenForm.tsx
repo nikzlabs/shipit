@@ -4,15 +4,8 @@ import { ICON_SIZE } from "../design-tokens.js";
 
 export interface GitHubTokenFormProps {
   onSubmit: (token: string) => Promise<boolean | undefined>;
-  /**
-   * What the button says. The settings row shows this form with a credential
-   * already stored, where the act is replacing one rather than connecting.
-   */
   submitLabel?: string;
-  /**
-   * The first-run gate is a dialog whose only purpose is this box, so it takes
-   * focus; a settings row beside four other cards does not.
-   */
+  /** Off in Settings, where this form is one row among others. */
   autoFocus?: boolean;
   /** Another write over the same credential is in flight — a disconnect. */
   disabled?: boolean;
@@ -40,16 +33,8 @@ export function GitHubTokenForm({
       if (result === false) {
         setError("Invalid GitHub token. Make sure it's a classic token with the repo scope.");
       } else {
-        /*
-          A stored credential must not sit in the box afterwards. The card used
-          to be replaced by the connected view on success, which unmounted this
-          form and took the token with it; the row keeps it mounted so that the
-          credential can be replaced, so the clearing has to be here.
-
-          Only the value that was SENT is cleared — a save is a round trip and
-          typing does not stop for it, so a box typed in since keeps what was
-          typed. That is the rule every write in this feature follows.
-        */
+        // Settings keeps this form mounted, so clear the saved token from the box, unless the
+        // user edited it meanwhile.
         setToken((current) => (current === sent ? "" : current));
       }
     } catch {

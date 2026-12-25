@@ -48,8 +48,6 @@ describe("SessionItem keep-preview action", () => {
   });
 
   it("does not mark an archived row, whose reservation the server released", () => {
-
-    // longer exists and that this row cannot toggle off.
     render(
       <SessionItem
         session={{ ...session(true), archived: true, userArchived: true }}

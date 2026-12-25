@@ -333,8 +333,6 @@ describe("SessionSidebar", () => {
     await user.click(screen.getByText("View All Sessions"));
     expect(useSessionStore.getState().allSessionsDialogOpen).toBe(true);
     expect(useSessionStore.getState().allSessionsDialogRepoUrl).toBe(repoB.url);
-    // Looking at a repo's sessions must not move the active repo, which is
-
     expect(useRepoStore.getState().activeRepoUrl).toBe(repoA.url);
   });
 
@@ -430,9 +428,6 @@ describe("SessionSidebar", () => {
   });
 
   it("sinks an archived merged session below a non-archived merged one", () => {
-
-    // that group the archived one must sink below the live-but-merged one even
-
     const t0 = "2024-01-01T00:00:00.000Z";
     const t1 = "2024-01-02T00:00:00.000Z";
     const sessions = [
@@ -491,8 +486,6 @@ describe("SessionSidebar", () => {
   });
 
   it("does not reorder sessions when lastUsedAt changes", () => {
-    // Regression test: the order must be derived from createdAt (stable), not lastUsedAt
-
     const tOld = "2024-01-01T00:00:00.000Z";
     const tNew = "2024-01-02T00:00:00.000Z";
     const tNewer = "2024-01-03T00:00:00.000Z";
@@ -637,8 +630,6 @@ describe("SessionSidebar", () => {
     });
 
     it("keeps a reopened merged session (lastUsedAt > mergedAt) in the Active group", () => {
-      // A merged session worked in since the merge rejoins Active — it must NOT
-
       const sessions = [
         baseSession({
           id: "s-reopened",
@@ -1032,8 +1023,6 @@ describe("SessionSidebar", () => {
     });
 
     it("shows the auto-merge indicator even with no CI/PR yet (preference is session-level)", () => {
-      // Auto-merge can be armed before any PR exists, so the badge must not be
-
       usePrStore.setState({ autoMergeBySession: { "s1": { enabled: true, mergeMethod: "squash" } } });
 
       const sessions = [baseSession({ id: "s1", title: "Armed pre-PR session", remoteUrl: repoA.url })];
@@ -1043,9 +1032,6 @@ describe("SessionSidebar", () => {
     });
 
     it("shows no auto-merge indicator once the arming's PR has merged", () => {
-
-      // badge must ALSO stay off when that update was missed and the entry is
-
       const card: PrCardState = { cardId: "card-1", phase: "merged", pr: mergedPr };
       usePrStore.setState({
         cardBySession: { "s1": card },
@@ -1251,8 +1237,6 @@ describe("SessionSidebar", () => {
 
     it("renders a grandchild under its root (the pre-docs/201 bug hid it)", () => {
       render(<SessionSidebar {...defaultProps} sessions={[root, child, grandchild]} />);
-      // All three visible — the grandchild used to vanish because the sidebar
-
       expect(screen.getByText("Root")).toBeTruthy();
       expect(screen.getByText("Child")).toBeTruthy();
       expect(screen.getByText("Grandchild")).toBeTruthy();
@@ -1270,8 +1254,6 @@ describe("SessionSidebar", () => {
     });
 
     it("still shows a grandchild at top level when its root is absent from the group", () => {
-
-      // renders the brood members at top level so they never disappear.
       render(<SessionSidebar {...defaultProps} sessions={[child, grandchild]} />);
       expect(screen.getByText("Child")).toBeTruthy();
       expect(screen.getByText("Grandchild")).toBeTruthy();
@@ -1414,8 +1396,6 @@ describe("SessionSidebar", () => {
     });
 
     it("keeps an ops session out of its repo group even if it carries a remoteUrl", () => {
-
-      // ops session never pulls it into a repo bucket.
       const sessions = [
         baseSession({ id: "ops-1", title: "Ops host", kind: "ops", remoteUrl: repoA.url }),
       ];
@@ -1486,7 +1466,6 @@ describe("SessionSidebar", () => {
       expect(ops.getAttribute("data-repo-color-index")).toBeNull();
     });
 
-    // it must render plainly rather than with an invisible or arbitrary edge.
     it("draws no edge for a repo with no stored color", () => {
       render(<SessionSidebar {...defaultProps} repos={[repoA, repoB]} />);
       expect(document.querySelector("[data-repo-color-index]")).toBeNull();
@@ -1520,8 +1499,7 @@ describe("SessionSidebar", () => {
       expect(list.className).toContain("pb-2");                                   
     });
 
-    // The edge MUST be on the group, not the sticky header — on the header it
-
+    // On the sticky header the edge would break when it pins.
     it("puts the edge on the group element, not on the sticky header", () => {
       render(<SessionSidebar {...defaultProps} repos={[colored(repoA, 0), colored(repoB, 1)]} />);
       const group = document.querySelector<HTMLElement>("[data-repo-color-index]")!;
@@ -1556,7 +1534,6 @@ describe("SessionSidebar", () => {
         expect(plain.className).toContain("bg-(--color-bg-primary)");
       });
 
-      // test named and never actually rendered.
       it("when a separated repo has no stored color", () => {
         render(<SessionSidebar {...defaultProps} repos={[repoA, colored(repoB, 5)]} />);
         const uncolored = screen.getByText("repo").closest<HTMLElement>(".sticky")!;
@@ -1595,8 +1572,6 @@ describe("SessionSidebar needs-attention view", () => {
   const findSwitch = () => screen.getByRole("button", { name: /need you/ });
 
   it("puts the switch beside the collapse control, not among the create controls", () => {
-
-    // right-hand cluster is create/act controls the switch must not join.
     render(<SessionSidebar {...defaultProps} sessions={waiting()} />);
     const collapse = screen.getByRole("button", { name: "Collapse sidebar" });
     expect(collapse.nextElementSibling).toBe(findSwitch());

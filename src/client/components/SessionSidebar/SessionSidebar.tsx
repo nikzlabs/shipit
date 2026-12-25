@@ -149,11 +149,8 @@ export function SessionSidebar({
   const onCollapsePress = sidebarView !== "all" ? () => setSidebarView("all") : onToggleCollapse;
 
   const handleViewAll = useCallback((repoUrl: string) => {
-
-    // lands and is persisted, so merely looking at a repo's sessions must not
-
+    // Never set `activeRepoUrl` here: it is persisted and decides where a new session lands.
     useSessionStore.getState().setAllSessionsDialogOpen(true, repoUrl);
-
     if (mobile) onClose?.();
   }, [mobile, onClose]);
 
@@ -441,13 +438,8 @@ export function SessionSidebar({
           <SidebarSimpleIcon size={ICON_SIZE.SM} />
         </Button>
         </WithTooltip>
-        {/* docs/260 — deliberately NO view switch on the collapsed rail. Req 5
-            asks for the count in both VIEWS, not in both collapse states, and a
-            40px rail can show no list: the control there could only be a
-            one-way "expand into the attention view", which is a different
-            action wearing the same glyph as the header's toggle. The rail
-            already shows no session information at all; leaving it that way
-            beats a second control with second semantics. */}
+        {/* No view switch on the collapsed rail, which can show no list
+            (docs/260-attention-sidebar-view). */}
         <RepoSwitcher repos={repos} activeRepoUrl={useRepoStore.getState().activeRepoUrl} onSelectRepo={(url) => useRepoStore.getState().setActiveRepoUrl(url)} onAddRepo={onAddRepo} onCreateNew={onCreateNewRepo}>
         <Button
           variant="ghost"
@@ -489,14 +481,7 @@ export function SessionSidebar({
       className={`flex flex-col h-full bg-(--color-bg-primary) ${mobile ? "min-w-0 flex-1" : "border-r border-(--color-border-primary)"} min-h-0`}
       style={mobile ? undefined : { width }}
     >
-      {/* Top bar. Desktop: collapse + advanced "+" menu + quick/voice + repo
-          switcher. Mobile drawer: the advanced "+" menu and the repo switcher
-          (moved here from the app header to declutter it), right-aligned. There's
-          no collapse/close affordance on mobile — Sessions is one mode of the
-          bottom tab bar's segmented control, so you switch away from it (tap
-          Chat/Workspace) rather than closing it. Quick session, voice, and "new
-          session" also live in the bottom tab bar, so they're omitted here to
-          avoid duplicating them. */}
+      {/* Mobile has quick and voice session in the bottom tab bar, and closes the drawer there. */}
       <div className="flex items-center gap-2 px-3 h-10.25 border-b border-(--color-border-primary) shrink-0">
         {!mobile && (
           <WithTooltip label={collapseLabel}>

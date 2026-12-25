@@ -2,14 +2,6 @@ import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { NonTurnFailureCard } from "./NonTurnFailureCard.js";
 
-/**
- * docs/252 phase 7 (req 9) — the notice the user actually reads.
- *
- * Two things it must say and one it must not do: it names the SERVICE that
- * failed and what ShipIt did instead (the operation completed), and dismissing
- * it must not remove it — the row collapses to a muted line so a recurring
- * failure still leaves a trail.
- */
 describe("NonTurnFailureCard", () => {
   const base = {
     sessionId: "s1",

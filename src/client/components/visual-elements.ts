@@ -8,7 +8,7 @@ export const STANDALONE_TOOLS = new Set([
   "EnterPlanMode",
   "ExitPlanMode",
 
-  // they must never be folded into the clipped tool group either.
+  // Drawn by the task panel, so never folded into the clipped tool group.
   ...TASK_LIST_TOOL_NAMES,
 ]);
 
@@ -212,10 +212,6 @@ export function buildVisualElements(messages: ChatMessage[], previous?: VisualEl
     const nonSubagentTools = msg.toolUse?.filter((t) => !SUBAGENT_TOOLS.has(t.name)) ?? [];
     const groupableTools = nonSubagentTools.filter((t) => !isStandaloneTool(t.name));
     const canGroupTools = msg.role === "assistant" && groupableTools.length > 0;
-
-    // tools — the card field IS the content. Such a message must still emit a
-
-    // card never renders (the recurring "card vanishes" bug, docs/188). Driven
 
     const carriesCard = hasTranscriptCard(msg);
 

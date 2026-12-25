@@ -339,8 +339,7 @@ describe("PreviewFrame", () => {
   });
 
   it("ignores a reported path that is not a same-document absolute path", async () => {
-    // The value is authored by the previewed page. A protocol-relative
-
+    // The previewed page writes this value, so it is untrusted.
     const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     render(<PreviewFrame preview={preview} {...defaultProps} />);
     const iframe = (await screen.findByTitle("Live Preview")) as HTMLIFrameElement;
@@ -356,8 +355,6 @@ describe("PreviewFrame", () => {
   });
 
   it("does not show a path reported by a different session's background iframe", async () => {
-
-    // must not overwrite what the visible one says.
     const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     render(<PreviewFrame preview={preview} sessionId="s1" {...defaultProps} />);
     const iframe = (await screen.findByTitle("Live Preview")) as HTMLIFrameElement;
@@ -526,9 +523,6 @@ describe("PreviewFrame", () => {
   });
 
   it("keeps Home when the page has reported no path at all", async () => {
-
-    // a preview with no injected script never reports one — which is exactly
-
     const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     const { container } = render(<PreviewFrame preview={preview} {...defaultProps} />);
     await screen.findByTitle("Live Preview");
@@ -749,9 +743,7 @@ describe("PreviewFrame", () => {
   });
 
   it("stops a background slot rendering with display:none, not visibility:hidden", async () => {
-
-    // Pinned because the difference is invisible in a screenshot diff and the
-
+    // `invisible` lets a cross-origin page keep drawing (nikzlabs/shipit#2418).
     const previewA: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     const previewB: PreviewStatus = { running: true, port: 4173, url: "http://localhost:4173", source: "detected" };
     const { rerender } = render(<PreviewFrame preview={previewA} sessionId="s1" {...defaultProps} />);
@@ -774,9 +766,6 @@ describe("PreviewFrame", () => {
   });
 
   it("stops the active preview rendering when its pane is not on screen", async () => {
-
-    // drawing behind the Files tree, because the ancestor that hides it uses
-
     const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     const { rerender } = render(<PreviewFrame preview={preview} sessionId="s1" {...defaultProps} />);
     const iframe = await screen.findByTitle("Live Preview");
@@ -1040,8 +1029,6 @@ describe("PreviewFrame", () => {
   });
 
   it("renders the iframe when preview.running flips true while a manual service is in services", async () => {
-
-    // overlay must NOT show — the iframe should take over instead.
     usePreviewStore.getState().setServices([
       { name: "dev", status: "running", port: 3000, preview: "manual" },
     ]);
@@ -1067,8 +1054,6 @@ describe("PreviewFrame", () => {
   });
 
   it("shows the empty-state (not an infinite spinner) when the host can't carry a wildcard subdomain", () => {
-
-    // PreviewFrame must explain why.
     vi.stubEnv("VITE_API_HOST", "192.168.1.5:4123");
     const runningPreview: PreviewStatus = {
       running: true,
@@ -1088,16 +1073,10 @@ describe("PreviewFrame", () => {
     expect(screen.getByText("Preview not available over this host")).toBeInTheDocument();
     expect(screen.getByText("192.168.1.5:4123")).toBeInTheDocument();
     expect(screen.queryByText("Connecting to dev server...")).not.toBeInTheDocument();
-
-    // because the helper could keep passing while the component stopped
-
     expect(screen.getByText("http://192-168-1-5.sslip.io:4123")).toBeInTheDocument();
   });
 
   it("explains the constraint without inventing a host when none can be suggested", () => {
-
-    // scope, so the empty state must stop at the explanation. A bogus concrete
-
     vi.stubEnv("VITE_API_HOST", "[2001:db8::1]:4123");
     render(
       <PreviewFrame
@@ -1186,9 +1165,6 @@ describe("PreviewFrame", () => {
   });
 
   it("keeps iframe DOM order stable across A→B→A switches (no reorder → no reload)", async () => {
-
-    // fix renders in stable insertion order, so an existing iframe never
-
     const order = (container: HTMLElement) =>
       [...container.querySelectorAll("iframe")].map((f) => f.getAttribute("src"));
 
@@ -1201,8 +1177,7 @@ describe("PreviewFrame", () => {
     await screen.findByTitle("Live Preview");
     expect(order(container)).toEqual(["http://localhost:5173"]);
 
-    // Switch to B. A must stay at its original DOM position (index 0); B is
-
+    // Reordering keyed iframes in the DOM reloads them.
     rerender(<PreviewFrame preview={previewB} sessionId="session-b" {...defaultProps} />);
     await screen.findByTitle("Live Preview");
     expect(order(container)).toEqual(["http://localhost:5173", "http://localhost:3000"]);
@@ -1242,7 +1217,6 @@ describe("PreviewFrame", () => {
     );
     const first = await screen.findByTitle("Live Preview");
 
-    // must not remount the retained iframe.
     act(() => {
       usePreviewStore.getState().setServices([
         { name: "web", status: "running", port: 3000, preview: "auto" },
@@ -1331,9 +1305,6 @@ describe("PreviewFrame", () => {
   });
 
   it("does not drop a slot that was created before its service was known", async () => {
-
-    // undefined recorded owner never evicts (the conservative side of the
-
     const preview: PreviewStatus = { running: true, port: 5173, url: "http://localhost:5173", source: "detected" };
     render(<PreviewFrame preview={preview} sessionId="s1" {...defaultProps} />);
     const first = await screen.findByTitle("Live Preview");
@@ -1543,11 +1514,6 @@ describe("PreviewFrame", () => {
   });
 
   it("does not arm the auth-block reload timer when the user returns to a previously-loaded session", async () => {
-
-    // fake-timer ordering vs. the poll loop's microtasks), we observe the
-
-    // marked as loaded, the auth-block effect must NOT schedule the
-
     vi.stubEnv("VITE_API_HOST", "example.com:3001");
 
     const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
@@ -1608,9 +1574,6 @@ describe("PreviewFrame", () => {
   });
 
   it("does not re-arm the auth-block timer for a slot whose detection already concluded", async () => {
-
-    // never reports "loaded" — a non-HTML root, a failed script injection, a
-
     vi.useFakeTimers();
     vi.stubEnv("VITE_API_HOST", "example.com:3001");
     const MAX_AUTH_TIMEOUT_MS = 5000;
@@ -1627,10 +1590,7 @@ describe("PreviewFrame", () => {
         <PreviewFrame preview={previewA} sessionId="session-a" {...defaultProps} />,
       );
 
-      // `advanceTimersByTime` and no `act`, the verdict never appears however
-
-      // and then a bounded retry loop both passed locally and lost the race on
-
+      // Advance each expiry inside `act`, so React arms the next timer first.
       await vi.waitFor(() => expect(authTimers()).toHaveLength(1));
       for (let i = 0; i < MAX_AUTH_RETRIES + 1; i++) {
         await act(async () => {
@@ -1655,8 +1615,6 @@ describe("PreviewFrame", () => {
   describe("waiting for its own service", () => {
     const WEB = { name: "web", status: "running" as const, port: 3000, preview: "auto" as const };
     const API_STOPPED = { name: "api", status: "stopped" as const, port: 4000, preview: "auto" as const };
-
-    // it fell back — `detectedPorts` never contains the stopped service.
     const RUNNING: PreviewStatus = {
       running: true, port: 3000, url: "/preview/s1/3000/", source: "detected", detectedPorts: [3000],
     };
@@ -1726,8 +1684,6 @@ describe("PreviewFrame", () => {
       renderPane({ preview: RUNNING, detectedPorts: [3000] });
 
       expect(await screen.findByText("Waiting for api…")).toBeInTheDocument();
-      // The dot must agree with the overlay. `starting` is the warning colour;
-
       expect(document.querySelector(".bg-\\(--color-warning\\)")).toBeInTheDocument();
       expect(document.querySelector(".bg-\\(--color-success\\)")).not.toBeInTheDocument();
     });
@@ -1759,9 +1715,6 @@ describe("PreviewFrame", () => {
       renderPane({ preview: RUNNING, detectedPorts: [3000] });
 
       expect(await screen.findByText("api is not running")).toBeInTheDocument();
-
-      // created slot is only ever promoted afterwards, never reloaded — so it
-
       expect(screen.queryByTitle("Live Preview")).not.toBeInTheDocument();
     });
 
@@ -1854,7 +1807,6 @@ describe("PreviewFrame", () => {
       );
       expect(await screen.findByText("api is not running")).toBeInTheDocument();
 
-      // a recovery and reloads s2's retained iframe, which never waited at all.
       view.rerender(s2);
       await screen.findByTitle("Live Preview");
       expect(iframe.getAttribute("src")).toBe(deepUrl);

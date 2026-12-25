@@ -120,11 +120,6 @@ describe("picker consistency (req 13)", () => {
     }
   });
 
-  /**
-   * Settings must not reach for a native control again. `<select>` was the one
-   * Background work shipped with, and it is the shape most likely to come back
-   * — it is fewer lines than a menu, and it looks like nothing else here.
-   */
   it("uses no native select on either Settings surface", () => {
     useSettingsStore.getState().setReviewers([reviewerSlot("first"), reviewerSlot("second")]);
     const { container: reviewer } = render(<ReviewerSection agentList={agents} />);
@@ -135,15 +130,8 @@ describe("picker consistency (req 13)", () => {
     expect(background.querySelectorAll("select")).toHaveLength(0);
   });
 
-  /**
-   * req 14 — a picker with nothing to pick is not rendered.
-   *
-   * `disabled` was the first attempt and it does not hold: the trigger below was
-   * already disabled when this was written, and clicking it still opened an
-   * empty menu, because Radix binds the trigger on `pointerdown`. So the
-   * assertion is ABSENCE, not a disabled attribute — a test for the latter would
-   * have passed against the reported bug.
-   */
+  // Assert absence, not the disabled attribute: Radix opens the menu on `pointerdown` even
+  // when the trigger is disabled.
   it("renders no service control at all when there are no services", async () => {
     const user = userEvent.setup();
     render(

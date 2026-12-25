@@ -1,5 +1,3 @@
-
-
 import { useState, useCallback, useMemo } from "react";
 import { usePrStore } from "../../stores/pr-store.js";
 import { collectPrCardIssueRefs } from "../../utils/pr-card-issue-refs.js";
@@ -118,11 +116,8 @@ export function PrLifecycleCard({
     });
   }, [sessionId, defaultExpanded]);
 
-  // or copying the branch never also switches the tab — no per-control
-
-  // `[role="menu"]` is in the guard because the PR actions overflow menu is
-
-  // user could confirm, so the PR never closed.
+  // Portalled menu clicks still bubble here through React, so the guard covers
+  // `[role="menu"]` as well as controls.
   const hasPr = !!card?.pr && (card.phase === "open" || card.phase === "merged" || card.phase === "closed");
   const clickable = hasPr && !!onOpenDetails;
 
@@ -136,10 +131,8 @@ export function PrLifecycleCard({
 
   const actionsRowShown = isMobile && card?.phase === "open" && !!card.pr;
 
-  // The mobile actions row below is keyed on sessionId too, and must keep being:
-
-  // The two keys MUST stay namespaced apart (`header:`/`actions:`), never the
-
+  // Both rows are keyed by session, with distinct prefixes because sibling keys must not
+  // collide.
   const phaseContent = card ? (
     <>
       {(card.phase === "ready" || card.phase === "creating") && <ReadyPhase card={card} sessionId={sessionId} creating={card.phase === "creating"} onCreatePr={onCreatePr} />}

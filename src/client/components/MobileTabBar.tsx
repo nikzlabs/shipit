@@ -12,11 +12,6 @@ import { WithTooltip } from "./ui/tooltip.js";
  * Sessions tab is a no-op — the drawer is dismissed by switching to Chat or
  * Workspace (or by picking a session). The right group holds the
  * session-creation actions (New, Quick, Voice).
- *
- * Design:
- *   - Fixed to the bottom of the screen
- *   - Active tab gets a blue highlight; inactive tabs are muted gray
- *   - The tab bar includes a top border to separate from content
  */
 
 export type MobilePanel = "chat" | "preview";
@@ -49,13 +44,8 @@ export function MobileTabBar({
   onVoiceSession: () => void;
   newSessionDisabled?: boolean;
 }) {
-
-  // highlighted while Sessions is selected. Disabled content tabs are never
-
   const chatActive = !contentTabsDisabled && !sidebarOpen && activePanel === "chat";
   const workspaceActive = !contentTabsDisabled && !sidebarOpen && activePanel === "preview";
-
-  // must not be the one that gives it up — the content region above it is
 
   return (
     <nav

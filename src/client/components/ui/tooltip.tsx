@@ -28,15 +28,9 @@ const TooltipContent = forwardRef<
 ));
 TooltipContent.displayName = TooltipPrimitive.Content.displayName;
 
-/** Convenience wrapper: wraps a single child element with a Radix tooltip.
- *  Includes its own TooltipProvider so it works in isolation (e.g. tests).
- *
- *  `label` is a `ReactNode`, not a string: docs/252's compacted routing band
- *  moves each option's name AND its explanation into the option's own tooltip,
- *  which needs the name on a bold first line. A `title` attribute cannot do
- *  that, and — the reason the band uses this at all — a `title` never opens on
- *  keyboard focus, so the copy the compaction promised to keep would be
- *  unreachable without a mouse. */
+/**
+ * Tooltip with its own provider. Prefer it to `title`, which never opens on keyboard focus.
+ */
 function WithTooltip({
   label,
   side,

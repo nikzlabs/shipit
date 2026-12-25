@@ -22,7 +22,6 @@ const openCard: PrCardState = {
   },
 };
 
-// on close so a partial confirm never carries over.
 function OverflowCloseHarness({ sessionId }: { sessionId: string }) {
   const state = useClosePr(sessionId);
   return (
@@ -228,8 +227,6 @@ describe("MergeButton — unsynced local work", () => {
 
   it("keeps the dropdown reachable while the merge is held", async () => {
 
-    // being rejected), and closing the PR or changing the merge method must not
-
     const user = userEvent.setup();
     withSync({ state: "ahead", ahead: 1, behind: 0 });
     render(<MergeButton sessionId="s1" />);
@@ -242,8 +239,7 @@ describe("MergeButton — unsynced local work", () => {
     ["in sync", { state: "in-sync", ahead: 0, behind: 0 }],
 
     ["behind the remote", { state: "behind", ahead: 0, behind: 3 }],
-    // "Cannot tell" is never a reason to block: a session whose workspace was
-
+    // "Cannot tell" is never a reason to block.
     ["unknown", undefined],
   ])("leaves the merge enabled when the branch is %s", (_case, branchSync) => {
     withSync(branchSync);

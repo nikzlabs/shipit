@@ -8,18 +8,8 @@ import { KvEditor } from "./KvEditor.js";
 import type { FormState } from "./utils/payload.js";
 
 /**
- * The MCP form is bespoke — no standard control carries a transport that
- * repaints half the fields — but **every box binds to its own declaration**
- * (docs/299-agent-settings-access, plan.md → Bespoke panels declare per field).
- * One binding for the panel would let a field be added, bound to it, and shipped
- * with no description, no projection rule and no refusal reason.
- *
- * **And every box renders the declaration's DESCRIPTION, not only its label**
- * (req 7: the description the agent reads is the one the user reads). The
- * labels used to carry hand-written suffixes — "(space-separated)", "(optional —
- * installed at session start)" — which is a second authorship of exactly the
- * thing the declaration exists to hold; those sentences moved into the
- * declarations.
+ * Give each field its own setting key: the label and description come from that declaration,
+ * so the user and the agent read the same text (docs/299-agent-settings-access req 7).
  */
 function McpField({
   settingKey,

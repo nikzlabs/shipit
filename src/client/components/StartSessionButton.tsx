@@ -1,31 +1,7 @@
 /**
- * The "Start session" call-to-action shared by the Issues list rows and the
- * inline issue detail footer (docs/170). Both seed a ShipIt session from an
- * issue, so they share one button: the `cta` Button variant by default (a
- * subtle accent tint that fills to solid on hover — calm enough to repeat on
- * every list row) plus a rocket that lifts off on hover. The detail footer
- * overrides `variant` to solid `primary`, since there it's the single main
- * action rather than one of many list rows. Centralized so the rocket and
- * sizing treatment can't drift between the two surfaces.
- *
- * Sized with the standard `md` (32px) so it lines up with every other text
- * button in the app — no bespoke height override anymore. Only the `cta`
- * variant and the rocket animation are particular to this button.
- *
- * ## Repository picker (docs/236)
- *
- * When more than one repo is registered the button becomes a **split control**:
- * the main half starts in the default repo (one click, exactly as before) and a
- * caret half opens a menu of every repo so the user can start the issue in a
- * *different* one. A declared tracker is frequently a planning repository or a
- * Linear team shared across projects (docs/248), so the issue you want to work
- * on often belongs to a repo other than the session you're sitting in; without
- * this the user has to switch repos in the sidebar, open a new session, come
- * back to the Issues tab and find the issue again.
- *
- * The caret is a separate `<Button>` rather than a wrapping menu so the primary
- * action keeps its single-click cost — the picker is the deliberate detour, not
- * the default path.
+ * Shared by the Issues list rows (`cta`) and the issue detail footer (`primary`). With
+ * several repos it is a split control (docs/236-issue-session-repo-picker): the caret is a
+ * separate button, so the default repo stays one click.
  */
 
 import type { MouseEvent } from "react";

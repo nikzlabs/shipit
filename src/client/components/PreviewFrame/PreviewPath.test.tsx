@@ -16,8 +16,6 @@ function stubClipboard() {
 
 describe("PreviewPath", () => {
   it("renders no chip when the path is unknown", () => {
-    // A non-proxied local preview never reports one; an empty chip would read
-
     const { container } = render(<PreviewPath path={null} fullUrl={null} />);
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
 
@@ -45,8 +43,6 @@ describe("PreviewPath", () => {
     expect(measured).toBeInTheDocument();
     expect(measured).toHaveTextContent("/orders");
     expect(measured).toHaveTextContent("?tab=open");
-    // Content-sized and shrinkable, never hidden: that is what stops a
-
     expect(measured?.className).toContain("min-w-0");
     expect(measured?.className).toContain("overflow-hidden");
   });
@@ -59,8 +55,6 @@ describe("PreviewPath", () => {
   });
 
   it("keeps the route in its own element so the query truncates first", () => {
-    // The two halves must stay separate elements — a single string would let a
-
     render(<PreviewPath path="/a/b?x=1&y=2" fullUrl="http://h/a/b?x=1&y=2" />);
     expect(screen.getByText("/a/b")).not.toBe(screen.getByText("?x=1&y=2"));
   });

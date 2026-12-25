@@ -1,23 +1,3 @@
-/**
- * MemoryPressureBanner — surfaces when memory usage crosses
- * `MEMORY_PRESSURE_BANNER_THRESHOLD` (80%) so the user can react before
- * the orchestrator starts auto-evicting idle containers (or the host
- * starts OOM-killing them).
- *
- * docs/284 — usage is measured against the user's memory budget when one is
- * set, and against host memory otherwise. The banner names which, because
- * "80% of the 16 GB you allotted" and "80% of the machine" call for different
- * reactions.
- *
- * Renders as a thin alert bar above the main layout. Hidden when stats
- * are unavailable or usage is below the threshold.
- *
- * Threshold rationale: see `src/server/orchestrator/memory-pressure.ts`. With
- * no budget set the banner fires at 80% of host and reclaim at 85%; with an
- * explicit budget it fires at 90% of it and reclaim starts AT it. Either way
- * the gap is deliberate, so users see a warning before automatic action.
- */
-
 import { WarningCircleIcon } from "@phosphor-icons/react";
 import { ICON_SIZE } from "../design-tokens.js";
 import type { DockerMemoryStats } from "../../server/shared/types.js";
@@ -34,7 +14,8 @@ function formatGiB(bytes: number): string {
 export function MemoryPressureBanner({ stats }: MemoryPressureBannerProps) {
   if (!stats || stats.totalBytes <= 0) return null;
 
-  // would never fire and previews would be stopped with no warning at all.
+  // Measure against the budget, not the host: a small budget on a large host would never warn
+  // before reclaim (docs/284).
   const fraction = memoryUsedFraction(stats);
   if (fraction === null || !isUnderBannerPressure(stats)) return null;
 

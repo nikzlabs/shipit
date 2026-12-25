@@ -1,5 +1,3 @@
-
-
 import { useState } from "react";
 import {
   CaretRightIcon,
@@ -101,14 +99,7 @@ export function PermissionRequestCard({ requestId, onResolve }: PermissionReques
           <>: {card.summary ?? "an action that needs your approval"}.</>
         )}
       </div>
-      {/*
-        The summary above is a clipped one-liner (the broker cuts it at ~100
-        chars), so for a `sed -i` the target path — the part that explains why
-        the backend gated it — is exactly what's missing. Expanding shows the
-        gated call in full, which is what makes approve/deny an informed
-        decision rather than a guess. Only on the PENDING card: once resolved,
-        the tool's own transcript row carries the full command and its output.
-      */}
+      {/* The summary is clipped, which can hide the very path that explains the gate. */}
       {card.details && (
         <div>
           <button

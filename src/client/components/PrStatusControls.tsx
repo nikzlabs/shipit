@@ -45,11 +45,6 @@ function ToggleSwitch({
   );
 }
 
-/**
- * The tooltip shell shared by the "ShipIt is deliberately holding this" cases —
- * same trigger, same box, different words. Extracted when the second such case
- * arrived so the two cannot drift apart visually.
- */
 function ManagedWaitInfo({ label, body }: { label: string; body: ReactNode }) {
   return (
     <TooltipProvider>
@@ -277,16 +272,10 @@ const MERGE_METHOD_LABELS: Record<string, string> = {
 };
 
 /**
- * Shared close-PR state machine, used by every place the action appears: the
- * merge dropdown (regular, mergeable case) and the card / detail-panel overflow
- * menus (which keep close reachable when the merge button is hidden — most
- * importantly during merge conflicts). Owns the two-step-confirm + in-flight
- * state and the actual `closePr` call so the destructive logic lives in exactly
- * one place.
- *
- * `handleClose()` resolves to `true` only when the PR was actually closed, so a
- * caller can dismiss its own dropdown on success. `reset()` clears the armed
- * confirm — callers invoke it when their menu closes so it never reopens armed.
+ * Two-step close confirm. `handleClose()` resolves true only when the PR was closed; call
+ * `reset()` when the menu closes, so it never reopens armed.
+ * Shared with the overflow menus, because the merge button and its dropdown are hidden on
+ * conflicts or failing CI (docs/064-pr-lifecycle-flow).
  */
 export function useClosePr(sessionId: string) {
   const closePr = usePrStore((s) => s.closePr);
@@ -407,8 +396,6 @@ export function MergeButton({ sessionId, autoMerge }: { sessionId: string; autoM
     : unsyncedReason;
   const mergeTitle = isDraft ? "Mark the pull request ready for review in the PR tab to merge it" : title;
 
-  // Reset the armed-confirm state whenever the menu closes so it never reopens
-
   const closeDropdown = () => {
     setDropdownOpen(false);
     reset();
@@ -462,11 +449,6 @@ export function MergeButton({ sessionId, autoMerge }: { sessionId: string; autoM
                 {MERGE_METHOD_LABELS[m]}
               </button>
             ))}
-            {/* docs/064 — close lives here for the regular (mergeable) case
-                where it's most discoverable, right under the merge methods. The
-                card / detail-panel overflow menu (ClosePrDropdownItem) carries
-                the same action for the states where this whole button is hidden
-                (conflicts, failing CI, review required, auto-merge armed). */}
             <div className="my-1 h-px bg-(--color-border-secondary)" />
             <ClosePrMenuItem
               confirmClose={confirmClose}

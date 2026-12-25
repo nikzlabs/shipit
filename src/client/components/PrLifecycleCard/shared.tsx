@@ -1,5 +1,3 @@
-
-
 import { useCallback } from "react";
 import { useGitStore } from "../../stores/git-store.js";
 import { useSessionStore } from "../../stores/session-store.js";
@@ -109,19 +107,8 @@ export function BranchLabel({
 }
 
 /**
- * Pre-PR label: shows what the user asked for, not the synthetic branch slug.
- *
- * Resolution order:
- *  1. The session title. `graduateSession` sets it to a snippet of the first
- *     user message immediately, and an AI rename replaces it with a tidy
- *     phrase a few seconds later — both are user-meaningful.
- *  2. If the title is still the pre-graduation placeholder ("New session") or
- *     somehow empty, fall back to the first user message from chat history so
- *     we show *something the user typed* rather than nothing.
- *
- * We deliberately never fall back to the branch slug — `shipit/pf_7ol` reads
- * as noise to the user and would be inconsistent with the post-PR view, which
- * shows the PR title.
+ * Pre-PR label: the session title, or the first user message while the title is still the
+ * placeholder. Never the branch slug.
  */
 export function SessionTitleLabel({ sessionId }: { sessionId: string }) {
   const title = useSessionStore((s) => s.sessions.find((sess) => sess.id === sessionId)?.title);
@@ -138,24 +125,8 @@ export function SessionTitleLabel({ sessionId }: { sessionId: string }) {
 }
 
 /**
- * docs/202 — subtle "previously merged #N" breadcrumb for a re-armed session
- * (it shipped a PR, then the branch was rebased + progressed and ShipIt dropped
- * the merged state). The session's status indicator is gray like a fresh
- * session; this note is the only sign it shipped once. `withReady` appends the
- * "· ready for a new PR" hint used on the ready card.
- *
- * Deliberately text-only — no leading git glyph. The note always sits in a row
- * that already opens with `PrStateBadge`, and at this size a second
- * branch/merge icon reads as an accidental duplicate of the badge (user
- * report), not as extra information the text doesn't already carry.
- *
- * Truncation priority (same user report, phone widths): the note YIELDS width
- * before the session title does — `shrink-[3]` against the title's default
- * shrink-1, never `shrink-0`. As the row's only shrinkable element, the title
- * used to absorb the entire squeeze and collapse to a few characters
- * ("Desi…") while this note kept its full width; of the two, the note is the
- * less informative once read, and its full text survives in the `title`
- * tooltip either way.
+ * docs/202: the only sign that a re-armed session shipped before. Text-only beside
+ * `PrStateBadge`; `shrink-[3]` makes it yield width before the title.
  */
 export function PreviouslyMergedNote({
   previousMergedPr,

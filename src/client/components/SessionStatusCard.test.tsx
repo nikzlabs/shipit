@@ -430,7 +430,7 @@ describe("SessionStatusCard", () => {
       return screen.getByRole("textbox", { name: `Note: ${name}` });
     }
 
-    it("hides the field behind a control, so an unannotated card is today's card", () => {
+    it("hides the note field behind a control until it is opened", () => {
       render(<SessionStatusCard status={stepCard()} />);
       expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
       expect(
@@ -874,8 +874,7 @@ describe("SessionStatusCard", () => {
       expect(screen.getByTestId("session-status-collapsed")).toBeInTheDocument();
     });
 
-    // The only thing jsdom can see of an alignment; the rendering was checked in
-    // a browser. Without it a restyle silently undoes something Nik asked for.
+    // jsdom has no layout, so the class is the only visible sign of the alignment.
     it("puts the collapsed icon at the right, where the control that collapsed it was", () => {
       render(<SessionStatusCard status={full()} sessionId="s1" />);
       fireEvent.click(screen.getByTestId("session-status-collapse"));

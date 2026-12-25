@@ -1,14 +1,4 @@
-/**
- * `PickerOption`'s `leading` slot — the left-edge glyph the service rows draw
- * their vendor mark in.
- *
- * The slot is one `&&` and would need no test of its own, except for the thing
- * it is easy to get wrong and impossible to see in a unit render of the caller:
- * a row WITHOUT a glyph must not reserve the space for one. Every menu in ShipIt
- * mixes the two — services have marks, models and harnesses do not — so a slot
- * that always occupied its box would indent every row in the product to make
- * room for a column of nothing.
- */
+// Most menus have no glyphs, so an always-present slot would indent every row.
 
 import { describe, it, expect, afterEach } from "vitest";
 import { render, screen, cleanup } from "@testing-library/react";

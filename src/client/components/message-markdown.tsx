@@ -41,22 +41,15 @@ function openIssueInPanel(ref: OpenIssueRef): void {
  * through the shared implementation is what keeps docs/248-declared-issue-trackers req 11's two
  * fail-closed rules in one place: a token naming **no** declared destination and
  * a token matching **more than one** both render as their raw text — never as a
- * badge pointing at a guess. (An earlier gate here compared the token's team
- * prefix against the connected Linear workspace's bound team key. That test was
- * Linear-specific — it had no answer at all for `planning#57` — and reproducing
- * the ambiguity rule by hand is exactly how docs/248 shipped a bug where a key
- * declared by two trackers opened the first match.)
+ * badge pointing at a guess.
  *
  * The tracker must also be **connected**: a badge has no external escape hatch
  * (unlike the href branch, which falls back to a new tab), so a click on a
  * declared-but-unconfigured tracker would open the panel onto an error. Not
  * connected → plain text, same as undeclared.
  *
- * This is the one render-time store read in this module (the link branches read
- * in their click handlers instead). It subscribes to the `trackers` array
- * itself — identity-stable across reads — and derives destinations + resolution
- * in a `useMemo`, so the badge only re-renders when the tracker set changes and
- * the `MarkdownContent` memo guarding streaming re-parses is untouched.
+ * It subscribes to `trackers`, whose identity is stable, so links resolve when trackers load
+ * without re-parsing markdown.
  *
  * Styling keeps the badge within the surrounding line box — `text-[0.85em]`
  * with `leading-none` and only horizontal padding — so it reads as a pill
@@ -233,10 +226,8 @@ function ShipitPointer({ link, title, children }: {
  *     targets the bare `a` selector, which does not require `href`).
  *  4. **Everything else** keeps the default new-tab behaviour.
  *
- * Store reads happen inside the click handler via `getState()` (not a hook
- * subscription) so this component stays render-pure and doesn't defeat the
- * `MarkdownContent` memo, matching the repo-file branch. (The `IssueBadge`
- * branch is the documented exception — see its note.)
+ * The branches do not subscribe to stores, so the `MarkdownContent` memo holds; the tracker
+ * branch reads `trackerDestinations()` once per render.
  */
 function MarkdownLink({
   href,
@@ -253,9 +244,7 @@ function MarkdownLink({
   const documentPath = useContext(MarkdownDocumentPathContext);
 
   if (isShipitLinkHref(href)) {
-
-    // scheme reaches `urlTransform` intact (so this branch can see it) but never
-
+    // Without the opt-in the pointer renders as its label only.
     if (!shipitLinks) return <>{children}</>;
     const pointer = parseShipitLink(href);
     if (pointer) return <ShipitPointer link={pointer} title={title}>{children}</ShipitPointer>;
@@ -444,10 +433,7 @@ export const shipitLinkComponents: Components = {
 
 const remarkPlugins = [remarkGfm, remarkBreaks, remarkLinkifyPaths, remarkLinkifyIssues];
 
-// one as plain text unless the surface opted in, so the scheme never reaches the
-
-// and the browser cannot load it) but a direct contradiction of the invariant
-
+// href only: allowing the scheme for an image `src` would put it in the DOM.
 export function urlTransform(url: string, key: string): string {
   if (url.startsWith(ISSUE_LINK_SCHEME)) return url;
   if (key === "href" && isShipitLinkHref(url)) return url;
@@ -458,18 +444,15 @@ export function urlTransform(url: string, key: string): string {
  * Render markdown text for assistant messages, PR bodies, plan approval, and
  * subagent reports. Backed by `react-markdown`, so streaming updates diff into
  * existing text nodes instead of replacing whole subtrees — the user's text
- * selection survives token-by-token streaming without the freeze hack that
- * used to live in `MessageList`.
+ * selection survives token-by-token streaming.
  *
  * `memo`'d on its props: `react-markdown` re-runs the full remark pipeline
  * (micromark parse → mdast → hast → React elements) on every render, and the
  * `MessageList` re-renders on every streamed token. Without this gate, every
- * message in the transcript re-parsed its markdown on each token of the
- * *currently streaming* message — O(messages × tokens) parsing that pinned the
- * main thread (the dominant cost in the 2026-06 perf trace). `remarkPlugins` and
- * both component maps are module-level constants and `shipitLinks` is a
- * primitive, so the parse output depends only on the props; a shallow compare is
- * exactly correct.
+ * message in the transcript re-parsed its markdown on each token of the *currently
+ * streaming* message: O(messages × tokens) parsing. `remarkPlugins` and both component
+ * maps are module-level constants and `shipitLinks` is a primitive, so a shallow compare
+ * of the props is correct.
  *
  * `shipitLinks` opts this surface into agent-authored pointers (docs/258) and is
  * **default off** — see `shipitLinkComponents` for why it must stay that way.

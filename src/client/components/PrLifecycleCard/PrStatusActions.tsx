@@ -1,21 +1,6 @@
 /**
- * PrStatusActions — the open-PR card's status chips and secondary action
- * controls: diff stats, pending review, CI, review decision, and the
- * resolve-conflicts / fix-CI buttons.
- *
- * The auto-merge toggle and the merge button are NOT here: they live in
- * `PrMergeActions` below, which always renders on a line of its own.
- *
- * Extracted from OpenPhase because it renders in two places depending on the
- * viewport, and only the placement differs:
- *
- * - **Desktop** — inline in the card's title row, inside the column left of the
- *   search / docs / ⋯ cluster.
- * - **Mobile** — as its own full-width row below the card header (rendered by
- *   PrLifecycleCard). The card's icon cluster is a sibling column, so it
- *   narrows *every* wrapped row, not just the first: on a 427px phone that
- *   leaves the inline row ~258px, which isn't enough for the merge controls to
- *   share with the chips. Breaking out to the card's full width gives ~370px.
+ * Status chips and secondary controls for an open PR. Inline in the title row on desktop; a
+ * full-width row on mobile, where the icon cluster narrows every row beside it.
  */
 
 import { useState } from "react";
@@ -106,25 +91,15 @@ function useCanMerge(card: PrCardState, sessionId: string): boolean {
   const reviewDecision = usePrStore((s) => s.statusBySession[sessionId]?.reviewDecision);
   const ciDisplay = useCiDisplay(card.checks);
   const isCiPassed = ciDisplay.kind === "success";
-  // "none" must come from the poller explicitly — `"unknown"` means we haven't
-
+  // "unknown" means the poller has not answered yet, and it must not allow a merge.
   const isCiNone = ciDisplay.kind === "none";
   const isReviewBlocked = reviewDecision === "review_required" || reviewDecision === "changes_requested";
   return (isCiPassed || isCiNone) && mergeable !== "conflicting" && !isReviewBlocked;
 }
 
 /**
- * The auto-merge toggle and the merge button, on a row of their own.
- *
- * `basis-full` is what buys the separate line: in the mobile actions row (a
- * full-width flex-wrap container) it forces the pair onto a line below the
- * chips instead of letting greedy wrapping mix them in; in the desktop card the
- * caller drops it into the title column as a block-level row below the title.
- * Either way the pair never shares a line with the diff/CI chips, and the
- * toggle can't ride up and strand the button alone.
- *
- * Renders nothing when neither control applies, so the card doesn't grow an
- * empty row.
+ * `basis-full` forces a separate line, so the toggle and the button never wrap among the
+ * chips.
  */
 export function PrMergeActions({
   card,
@@ -150,16 +125,7 @@ export function PrMergeActions({
 
   return (
     <div className="w-full basis-full mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 md:gap-x-3">
-      {/* `pl-0` on the leading toggle: this row sits directly under the PR
-          title, and the ghost button's `px-2` would otherwise inset the visible
-          switch 8px past the title's text edge — a gap the hover background
-          makes obvious by painting the button's real box out to the alignment
-          line. Dropping only the left padding puts the switch AND its hover
-          background on that line, without the negative margin that would make
-          the merge button's solid fill hang left of the title. The other
-          AutoMergeToggle call sites (detail panel, overflow menu) keep `px-2`:
-          they sit inside their own padded container, where symmetric padding is
-          what's wanted. */}
+      {/* `pl-0` aligns the switch and its hover background with the title text above. */}
       {canAutoMerge && <AutoMergeToggle sessionId={sessionId} autoMerge={autoMerge} className="pl-0" />}
       {showMergeButton && <MergeButton sessionId={sessionId} autoMerge={autoMerge} />}
       {showSyncHold && <BranchSyncIndicator sync={branchSync} />}
@@ -205,10 +171,6 @@ export function PrStatusActions({
       {card.previousMergedPr && (
         <PreviouslyMergedNote previousMergedPr={card.previousMergedPr} />
       )}
-      {/* The merge controls are NOT here — PrMergeActions renders them on their
-          own row (see its docstring). The conflict / fix-CI controls stay on the
-          chips line: a conflicting or CI-failed PR is never mergeable, so they
-          never compete with the merge button for space. */}
       {showConflictUi && <MergeConflictIndicator />}
       {showConflictUi && (
         <ResolveConflictsButton sessionId={sessionId} baseBranch={pr.baseBranch} />

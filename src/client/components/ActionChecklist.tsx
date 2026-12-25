@@ -4,15 +4,8 @@ import { ICON_SIZE } from "../design-tokens.js";
 import { Button } from "./ui/button.js";
 import { InlineMarkdown } from "./message-markdown.js";
 
-/**
- * A row's text is markdown (docs/303-session-status-card req 41), with ShipIt
- * pointers enabled. Every item here is text the agent composed in a tool call —
- * a status card's offer or manual step, a transcript action card's action — so
- * it sits at the trust level of the agent's own transcript prose, which enables
- * them too. Nothing ingests a repository, tracker or PR document into a row;
- * what the boundary in `shipitLinkComponents` rules out is a surface that
- * renders such a document, and this is not one.
- */
+// `shipitLinks` is safe here: row text is always authored by the agent, never taken from a
+// repository, tracker or PR document (docs/303-session-status-card req 41).
 
 /** What a click on a row's text must leave alone rather than turn into a tick. */
 const INTERACTIVE = "a, button, input, textarea, select, label, [role='button']";
@@ -169,15 +162,9 @@ export function ActionChecklist({
             // the page, and focusing it on click scrolls the chat column out of
             // the window (planning#592).
             //
-            // It wraps the box ALONE, not the row's text. The text is markdown
-            // (req 41), and the links ShipIt renders for a repo file and for a
-            // ShipIt pointer are anchors with NO href, which the HTML spec does
-            // not count as interactive content — so a label around them
-            // forwards the click to its checkbox and opening a file would tick
-            // the row. Measured in Chromium, where `role`/`tabindex` do not
-            // help; jsdom disagrees, so no test here can see it. The text keeps
-            // its own click handler below, so ticking by clicking the words
-            // survives.
+            // It wraps the box alone: markdown links without an `href` are not interactive
+            // content, so a label around them would tick the row when one is clicked. jsdom
+            // does not reproduce this.
             className="relative flex shrink-0 items-start pl-2 pr-2.5 py-1.5 cursor-pointer"
           >
             <input

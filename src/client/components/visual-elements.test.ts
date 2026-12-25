@@ -37,8 +37,6 @@ describe("buildVisualElements", () => {
 
   describe("inline cards on empty-text messages", () => {
 
-    // the card field IS the content. The grouping layer must still emit a
-    // `message` element for them, or the card silently never renders.
     const card = (over: Partial<ChatMessage>): ChatMessage => ({
       role: "assistant",
       text: "",
@@ -98,8 +96,6 @@ describe("buildVisualElements", () => {
         expect(elements).toEqual([{ kind: "message", index: 0, hideTools: false }]);
       });
     }
-
-    // CARD_MESSAGE_FIELDS source of truth must keep its empty-text carrier
 
     // docs/339 req 8 — a consult card is drawn above the input instead; it stays
     // in CARD_MESSAGE_FIELDS for persistence and the terminal-entry guard.
@@ -221,8 +217,6 @@ describe("buildVisualElements", () => {
         "AskUserQuestion",
         "EnterPlanMode",
         "ExitPlanMode",
-        // Never groupable: the panel draws them, so a clipped tool group would
-
         "TodoWrite",
         "TaskCreate",
         "TaskUpdate",
@@ -271,7 +265,6 @@ describe("buildVisualElements", () => {
 
     it("hides the bubble's tools when a task call shares its message with a subagent", () => {
 
-      // plus its own card — because the task call kept the bubble's tools visible.
       const elements = buildVisualElements([
         toolMsg([
           tool("t1", "TaskCreate", { subject: "Do it" }),
@@ -382,12 +375,7 @@ describe("buildVisualElements", () => {
     });
   });
 
-  // A present card must never land in the clipped `ToolCallGroup` container
-
-  // set) because its tool name is MCP-prefixed and varies.
-
-  // toolResults, where the `presentId` rides in the result content). Because the
-
+  // A present card must never land in the clipped `ToolCallGroup` container.
   describe("present card extraction", () => {
     const presentNames = [
       "present",
@@ -870,8 +858,8 @@ describe("buildVisualElements — reuses unchanged elements (stable identity)", 
 
     expect(second[0]).toBe(first[0]);
 
-    // reused too — the ROW re-renders because it takes `messages[index]` as its
-    // own prop, not because this element changed. That split is deliberate.
+    // The element is reused; the row re-renders because it takes `messages[index]` as its own
+    // prop.
     expect(second).toHaveLength(first.length);
   });
 

@@ -188,15 +188,8 @@ function FocusServiceCard({
           </div>
         </div>
 
-        {/* A crashed service summarizes its error + a one-click fix above the log.
-            `svc.error` is raw Compose stderr, so it is unbounded — and this row
-            is `shrink-0` in the same column as the log below, so an unbounded
-            message cannot shrink and pushes the log out of the card entirely
-            (measured: a 24-line stderr left zero log visible in a 420px drawer
-            and clipped the row's own "Ask the agent to fix" link). `max-h-20` +
-            `overflow-y-auto` bound it at ~5 scrollable lines; a short error
-            renders exactly as it always did. `tabIndex` puts the clipped text
-            in the tab order so a keyboard-only user can scroll it. */}
+        {/* `svc.error` can be long raw Compose stderr: without the height cap it pushes
+            the log out of the card. `tabIndex` lets a keyboard user scroll it. */}
         {isError && (
           <div className="flex items-start gap-2 px-4 py-2 shrink-0 bg-(--color-error-subtle) border-b border-(--color-error)/25 text-xs text-(--color-error)">
             <WarningCircleIcon size={ICON_SIZE.SM} weight="fill" className="shrink-0 mt-px" />
@@ -231,9 +224,7 @@ function FocusServiceCard({
             </Button>
           </div>
         ) : active ? (
-
-          // floor it cannot shrink past — so as a bare child it overflowed the
-
+          // `LogView` is `h-full`; without this slot it overflows the card.
           <div className="flex-1 min-h-0" data-testid="service-log-slot">
             <LogView channel={`service:${svc.name}`} send={send} />
           </div>
@@ -279,7 +270,6 @@ export function PreviewServicesDrawer({
   const [selectedService, setSelectedService] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
 
-  // selection from a multi-service moment never traps us in the drill-in view.
   const effectiveService =
     services.length > 1 && selectedService && services.some((s) => s.name === selectedService) ? selectedService : null;
   const selectedSvc = effectiveService ? services.find((s) => s.name === effectiveService) ?? null : null;
@@ -306,8 +296,8 @@ export function PreviewServicesDrawer({
     sendLogsToAgent(effectiveService, svc?.status ?? "unknown");
   }, [effectiveService, services, sendLogsToAgent]);
 
-  //     let `start` race the still-running container, so we stop now and start
-
+  // Starting now would race the container that is still stopping, so start once it reports
+  // stopped.
   const restartPendingRef = useRef<Set<string>>(new Set());
   const handleRestart = useCallback((name: string) => {
     restartPendingRef.current.add(name);
@@ -372,8 +362,6 @@ export function PreviewServicesDrawer({
     document.addEventListener("touchend", end);
   }, [height]);
 
-  // Belt-and-suspenders: never leave the body styles welded on if the drawer
-
   // eslint-disable-next-line no-restricted-syntax -- DOM cleanup on unmount
   useEffect(() => () => {
     document.body.style.userSelect = "";
@@ -394,7 +382,6 @@ export function PreviewServicesDrawer({
       style={expanded ? { height } : undefined}
       data-testid="preview-services-drawer"
     >
-      {/* Drag handle — only meaningful when expanded */}
       {expanded && (
         <div
           onMouseDown={onResizeStart}
@@ -406,7 +393,6 @@ export function PreviewServicesDrawer({
         />
       )}
 
-      {/* Header strip */}
       <div className="flex items-center gap-2.5 px-3 min-h-9 shrink-0 text-xs select-none border-b border-(--color-border-primary)">
         <button
           onClick={toggleExpanded}
@@ -498,7 +484,6 @@ export function PreviewServicesDrawer({
         )}
       </div>
 
-      {/* Body — only when expanded */}
       {expanded && (
         <div className="flex-1 min-h-0 flex flex-col">
           {effectiveService ? (

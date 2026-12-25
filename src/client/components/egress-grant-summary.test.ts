@@ -1,5 +1,3 @@
-
-
 import { describe, it, expect } from "vitest";
 import { egressBlockedReason, summarizeEgressGrant } from "./egress-grant-summary.js";
 import type { EgressHostGrantOutcome } from "../../server/shared/types.js";
@@ -86,7 +84,6 @@ describe("summarizeEgressGrant", () => {
     expect(s.restartSessionId).toBeNull();
   });
 
-  // act on it, so the report must not say "anything started from now on has it".
   it("a deployment that can grant nothing says so, and blames nobody the user can be", () => {
     const s = summarizeEgressGrant(
       outcome({ liveNow: [], staleUntilRestart: [], restartSessionId: null, reach: "blocked-by-deployment" }),
@@ -98,7 +95,6 @@ describe("summarizeEgressGrant", () => {
     expect(s.restartSessionId).toBeNull();
   });
 
-  // helper, so the before-the-click and after-the-click wordings cannot drift.
   it("egressBlockedReason answers for the two blocked verdicts and nothing else", () => {
     expect(egressBlockedReason("blocked-by-deployment")?.headline).toContain("This ShipIt can't allow extra hosts");
     expect(egressBlockedReason("blocked-by-session")?.headline).toContain("whatever the allowlist says");

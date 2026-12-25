@@ -1,18 +1,6 @@
 /**
- * Settings → Skills tab (docs/149 — skill install UX, 2026-06-09 v1c revision).
- *
- * Discover-only: browse the agent's catalog and install. Install is **app-wide
- * and repo-targeted**, NOT session-bound — the user picks a destination
- * repository in the install sheet and the install runs in its own dedicated
- * session that opens a PR (`POST /api/plugins/install`). The session the user is
- * currently in is never touched.
- *
- * There is no Installed list or uninstall button: removing a marketplace skill
- * is a plain "delete the dir + commit" the user asks the agent to do
- * (CLAUDE.md §5 — chat is the input surface, the agent is the actor). Install
- * keeps its UI because it adds value the agent can't replicate cheaply: catalog
- * discovery, preview-before-consent, and the namespaced flat-dir write.
- *
+ * Settings → Skills: discover and install only. An install targets a repository in its own
+ * session and PR, never the active session; removal is a chat request (docs/149).
  */
 
 // eslint-disable-next-line no-restricted-imports -- useEffect: catalog fetches as the agent/marketplaces change
@@ -36,8 +24,6 @@ export function SkillsTab() {
   const [search, setSearch] = useState("");
 
   const agentId = useUiStore((s) => s.activeAgentId);
-
-  // app-wide and never reads/mutates the active session. Repos come from the
 
   const repos = useRepoStore((s) => s.repos);
   const activeRepoUrl = useRepoStore((s) => s.activeRepoUrl);
@@ -192,7 +178,6 @@ function DiscoverList({
         data-testid="skills-discover-search"
       />
 
-      {/* Per-marketplace fetch-failed retry rows (v1's stand-in for v2's Errors tab). */}
       {failed.map((m) => (
         <Alert
           key={m.id}

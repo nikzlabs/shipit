@@ -7,20 +7,9 @@ import { CUSTOM_SIZE_MIN, CUSTOM_SIZE_MAX } from "../device-presets.js";
 export type ViewportDragAxis = "x" | "y" | "xy";
 
 /**
- * One axis of a drag gesture (docs/278 req 2).
- *
- * The surface is center-anchored, so moving an edge by Δ changes the size by
- * 2Δ — divided by the gesture-start scale so the handle tracks the pointer
- * when the gesture begins on a scaled-down surface. The result is clamped to
- * `[CUSTOM_SIZE_MIN, min(CUSTOM_SIZE_MAX, max(available, start))]`: a drag
- * exists to sweep breakpoints at 1:1 with the edge under the cursor, so it
- * cannot grow the surface past what fits the panel — but a surface that
- * *starts* larger than the panel can be dragged smaller, continuously (at the
- * fit boundary the scale is exactly 1, so there is no jump anywhere in the
- * gesture). Larger sizes stay reachable by preset or typed input, which
- * scale-to-fit. `CUSTOM_SIZE_MAX` caps everything: on a panel wider than the
- * absolute bound, an uncapped drag could create a size the persisted-viewport
- * validation rejects, silently dropping that session's memory.
+ * One axis of a drag (docs/278-preview-viewport-freeform-memory req 2). The surface is
+ * centre-anchored, so an edge delta counts twice, divided by the start scale. A drag cannot grow
+ * the surface past the panel; `CUSTOM_SIZE_MAX` also keeps the size valid for persistence.
  */
 export function computeViewportResize(
   start: number,
@@ -36,19 +25,8 @@ export function computeViewportResize(
 export const KEYBOARD_RESIZE_STEP = 10;
 
 /**
- * The size an arrow key produces on an edge slider, or `null` for a key that
- * slider does not act on (so the caller leaves the event alone — an unhandled
- * arrow must still scroll the panel). Keyboard resize is per-edge only: the
- * corner is a pointer-only convenience, because a `role="button"` that answers
- * arrows but not Enter/Space lies to assistive technology, and both axes are
- * already reachable through the two sliders.
- *
- * Deliberately NOT `computeViewportResize`: a key press asks for a fixed
- * number of viewport px — there is no pointer to keep under an edge, so the
- * centred-edge doubling would move every press twice its advertised step, and
- * the drag's fit-the-panel clamp doesn't apply either. Like typed input, a key
- * press may step past the panel and scale-to-fit absorbs it; only the absolute
- * bounds hold.
+ * The size after an arrow key, or `null` for a key the slider ignores, so that it still
+ * scrolls the panel. A fixed step: no centre doubling and no panel clamp.
  */
 export function computeKeyboardResize(
   axis: Exclude<ViewportDragAxis, "xy">,
@@ -98,27 +76,9 @@ export interface ViewportResizeHandlesProps {
 }
 
 /**
- * Resize handles on the constrained preview surface: right edge (width),
- * bottom edge (height), corner (both). Dragging resizes the surface live
- * through `setFreeformSize` — while a named preset is active, the first move
- * detaches the selection into Custom at the dragged size (docs/278).
- *
- * The edge handles are focusable `role="slider"`s (req 9): arrow keys step
- * their own axis by {@link KEYBOARD_RESIZE_STEP} and `aria-value*` announces
- * the size, so the freeform size is reachable without a pointer. Their
- * `aria-orientation` matches the ARROW-KEY axis (width = horizontal, height =
- * vertical), never the grip's drawn bar — announcing the bar's direction told
- * assistive-technology users the opposite keys from the ones implemented. The
- * corner is a pointer-only convenience (`aria-hidden`): both axes are already
- * keyboard-reachable through the sliders, and any focusable role here would
- * promise semantics (Enter/Space, a single value) it cannot honour. The
- * labelled menu inputs remain the exact-entry path.
- *
- * While a gesture is live, a transparent shield covers the panel so the iframe
- * cannot swallow pointer events (the same problem `AppLayout` solves for the
- * panel divider with `pointer-events-none`), and a size badge floats at the
- * top of the panel — the toolbar indicator is live too, but the eye is on the
- * surface (req 5).
+ * Resize handles on the preview surface (docs/278-preview-viewport-freeform-memory). The edges are
+ * sliders (req 9), and `aria-orientation` is the arrow-key axis, not the drawn bar. The corner is
+ * pointer-only, because both axes are keyboard-reachable through the sliders.
  */
 export function ViewportResizeHandles({
   deviceWidth,
@@ -149,7 +109,6 @@ export function ViewportResizeHandles({
     setDragAxis(axis);
   };
 
-  // switch) — the same unmount-safety `useResizablePanel` documents.
   // eslint-disable-next-line no-restricted-syntax -- document listeners + body style for the live drag gesture (DOM sync)
   useEffect(() => {
     if (!dragAxis) return;
@@ -224,10 +183,6 @@ export function ViewportResizeHandles({
           transform: "translate(-50%, -50%)",
         }}
       >
-        {/* `role="slider"` because that is what arrow keys on a single-axis
-            grip mean, and it hands a screen reader the number. Orientation
-            names the arrow-key axis the value moves on — NOT the grip's drawn
-            bar, which is perpendicular to it. */}
         <div
           data-testid="viewport-handle-x"
           role="slider"
@@ -260,9 +215,6 @@ export function ViewportResizeHandles({
         >
           <div className={`h-1 w-10 ${grip(dragAxis === "y")}`} />
         </div>
-        {/* Pointer-only convenience (see the component docstring): both axes
-            are keyboard-reachable through the sliders above, so this carries
-            no role, no focus, and no announcement. */}
         <div
           aria-hidden="true"
           data-testid="viewport-handle-xy"

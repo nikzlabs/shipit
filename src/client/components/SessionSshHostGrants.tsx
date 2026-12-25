@@ -51,9 +51,6 @@ export function SessionSshHostGrants({ sessionId, open }: { sessionId: string; o
     return () => { cancelled = true; };
   }, [sessionId, open]);
 
-  // A session with no destination in the registry has nothing to grant, and this
-  // section shares a dialog with two others — it renders nothing rather than an
-  // empty heading.
   if (!view || view.hosts.length === 0) return null;
 
   const toggle = async (hostId: string) => {

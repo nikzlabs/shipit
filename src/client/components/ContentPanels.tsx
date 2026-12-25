@@ -2,12 +2,8 @@ import type { ReactNode, RefObject } from "react";
 import { ResizeHandle } from "./ResizeHandle.js";
 
 /**
- * Which of the two mobile content trees is in front.
- *
- * Exported because `App` needs the same answer to tell the preview whether it is
- * on screen. Two copies of this rule would drift, and the copy that drifts
- * silently is the one that stops a hidden preview being told it is hidden —
- * which is how a background WebGL canvas keeps rendering (nikzlabs/shipit#2418).
+ * Which mobile content tree is in front. Shared with `App`: a second copy would leave a
+ * hidden preview rendering (nikzlabs/shipit#2418).
  */
 export function mobileChatInFront(state: {
   showHomeScreen: boolean;
@@ -18,15 +14,9 @@ export function mobileChatInFront(state: {
 }
 
 /**
- * Whether the chat column shows the home screen, which on desktop also drops the
- * workspace column and every retained preview iframe in it.
- *
- * A session URL never shows it just because the store has no session yet. The
- * URL and the store do not change in one commit: React Router renders a
- * navigation as a transition, after the store writes beside it, and Back is a
- * popstate the store follows from an effect. One such commit on the way to
- * `/{slug}/new` was enough to reload the preview
- * (docs/089-persistent-preview-iframes).
+ * Whether the chat column shows the home screen, which on desktop also drops every retained
+ * preview iframe. Check the URL as well as the store: they do not change in one commit, and a
+ * single home-screen commit reloads every preview (docs/089-persistent-preview-iframes).
  */
 export function homeScreenShown(state: {
   showNewSessionView: boolean;
@@ -82,8 +72,6 @@ export function ContentPanels({
   containerRef,
 }: ContentPanelsProps) {
   const showChat = mobileChatInFront({ showHomeScreen, showNewSessionView, activePanel });
-  // Desktop drops the workspace column on the home screen; mobile keeps it
-  // mounted so its tab switch stays non-destructive.
   const showRight = isMobile || !showHomeScreen;
 
   return (

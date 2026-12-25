@@ -1,5 +1,3 @@
-
-
 import { useGitStore } from "../stores/git-store.js";
 import { Spinner } from "./Spinner.js";
 import { useSessionDefaultBranch, useSessionHasBaseBranch } from "../utils/default-branch.js";
@@ -20,9 +18,8 @@ export function RebaseBanner({ sessionId }: { sessionId: string }) {
   const startRebase = useGitStore((s) => s.startRebase);
   const abortRebase = useGitStore((s) => s.abortRebase);
 
-  // The repo's real default branch — a `master` repo must not be told its
-  // branch is behind "main" (and must not be rebased onto a ref that
-
+  // The repo's own default branch: a `master` repo must not be rebased onto a ref that does
+  // not exist.
   const baseBranch = useSessionDefaultBranch(sessionId);
 
   const hasBaseBranch = useSessionHasBaseBranch(sessionId);
@@ -65,7 +62,6 @@ export function RebaseBanner({ sessionId }: { sessionId: string }) {
   return (
     <div className="mx-4 last:mb-2">
       <div className="flex items-center gap-2 px-3 py-2 rounded-lg border border-(--color-border-secondary) bg-(--color-bg-secondary) text-xs">
-        {/* Push rejected — offer rebase */}
         {showPushRejected && rebaseStatus === "idle" && (
           <>
             <WarningIcon size={ICON_SIZE.SM} className="text-(--color-warning) shrink-0" />
@@ -83,7 +79,6 @@ export function RebaseBanner({ sessionId }: { sessionId: string }) {
           </>
         )}
 
-        {/* Rebase in progress */}
         {rebaseStatus === "in_progress" && (
           <>
             <Spinner size={14} className="text-(--color-info) shrink-0" />
@@ -93,7 +88,6 @@ export function RebaseBanner({ sessionId }: { sessionId: string }) {
           </>
         )}
 
-        {/* Rebase has conflicts */}
         {rebaseStatus === "conflicts" && (
           <>
             <XCircleIcon size={ICON_SIZE.SM} className="text-(--color-error) shrink-0" />
@@ -119,7 +113,6 @@ export function RebaseBanner({ sessionId }: { sessionId: string }) {
           </>
         )}
 
-        {/* Resolving (agent is working on conflicts) */}
         {rebaseStatus === "resolving" && (
           <>
             <Spinner size={14} className="text-(--color-info) shrink-0" />

@@ -1,5 +1,3 @@
-
-
 import { describe, it, expect, afterEach } from "vitest";
 import { render, cleanup, screen, fireEvent, waitFor } from "@testing-library/react";
 import { PluginReposPanel } from "./PluginReposPanel.js";
@@ -310,8 +308,6 @@ describe("PluginReposPanel", () => {
       });
 
       it("leaves a grantable host on the same card with its buttons", () => {
-        // The two verdicts are per host, so a deployment-blocked host must not
-
         setSnapshot(
           withHosts([
             { host: "fal.run", reach: "blocked-by-session", optional: false },
@@ -420,8 +416,6 @@ describe("PluginReposPanel", () => {
       expect(screen.getByText("2 needs")).toBeTruthy();
     });
 
-    // allowlist, at one of the two scopes the requirement names — never
-    // anything plugin-local, and never a side effect of the declaration.
     it("each scope posts to the existing egress route with that scope", async () => {
       const snapshot = withHosts([{ host: "fal.run", reach: "grantable", optional: false }]);
       setSnapshot(snapshot);
@@ -652,8 +646,6 @@ describe("PluginReposPanel", () => {
         restore();
       }
     });
-
-    // The other failure shape: the request never produced a row. A 400 (a name
 
     it("reports a refused request too, rather than going silent", async () => {
       const snapshot = card();

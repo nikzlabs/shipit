@@ -85,8 +85,6 @@ describe("StartSessionButton repo picker (docs/236)", () => {
     await userEvent.click(await screen.findByRole("menuitem", { name: /website/i }));
 
     expect(onStartInRepo).toHaveBeenCalledWith(TWO_REPOS[1]!.url);
-    // The main half is the one-click default path; opening the menu must not
-
     expect(onClick).not.toHaveBeenCalled();
   });
 

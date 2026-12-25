@@ -383,8 +383,6 @@ describe("PresentPane", () => {
   });
 
   it("ignores arrow keys originating from a text field (chat-typing must not move the carousel)", () => {
-
-    // while typing must NOT step the carousel.
     seedPresentations();
     render(<PresentPane isActiveTab />);
 

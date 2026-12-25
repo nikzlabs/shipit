@@ -1,19 +1,6 @@
 /**
- * docs/261 phase 6 (req 11) — **who pays for this**, as a control.
- *
- * The Reviewer tab already *reported* the service and its billing mode, on a
- * line of prose and again as group headers inside the model menu. Req 11 is
- * about choosing: the user picks the service, sees on the row itself whether a
- * subscription or an API key pays for it, and only then reads a list of models
- * — which is also what keeps that list bounded as the catalogue grows (req 12).
- *
- * The unit is the `(service, billing mode)` pair, never a service alone: two
- * modes of one service are two different things to a user asking who pays, and
- * a subscription may offer fewer models than the key does (docs/252 req 5).
- *
- * Deliberately NOT rendered in the composer — see `requirements.md`'s
- * 2026-08-11 receipt. Its width is contested and it is touched every turn; req
- * 13 binds it to the same *controls*, not to a third one.
+ * Who pays, as a control. The unit is the `(service, billing mode)` pair. Deliberately not
+ * rendered in the composer, where width is contested (docs/261-configurable-reviewer).
  */
 
 import { BillingModePill } from "../BillingModePill.js";
@@ -69,12 +56,6 @@ export function ServiceSelector({
             selected={key === selectedKey}
             onSelect={() => onChange(service)}
             testId={`${idPrefix}-service-option-${key}`}
-            /*
-              The pill, not a word in the label. It is the same component the
-              service card and the model menu's group header carry, so the three
-              cannot drift — and req 11's question is answered on the row that
-              acts on it rather than in prose above the control.
-            */
             trailing={<BillingModePill billingMode={service.billingMode} />}
           />
         );

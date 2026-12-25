@@ -16,8 +16,8 @@ export const buttonVariants = cva(
         secondary: "bg-(--color-bg-tertiary) hover:bg-(--color-bg-hover) text-(--color-text-primary) border border-(--color-border-secondary)",
         destructive: "bg-(--color-error) hover:opacity-90 text-(--color-text-inverse)",
         ghost: "hover:bg-(--color-bg-hover) text-(--color-text-secondary) hover:text-(--color-text-primary)",
-        // A calm-at-rest call-to-action: a subtle accent tint that fills to a
-
+        // Tint at rest, solid accent on hover: for an action repeated down a list, where a
+        // solid primary is too loud.
         cta: "bg-(--color-accent-subtle) text-(--color-text-link) border border-[color-mix(in_oklab,var(--color-accent)_35%,transparent)] hover:bg-(--color-accent) hover:text-(--color-accent-text) hover:border-(--color-accent)",
       },
       size: {

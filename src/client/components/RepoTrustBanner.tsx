@@ -1,33 +1,7 @@
 /**
- * RepoTrustBanner — the trust-on-first-use consent surface (docs/178).
- *
- * Cloning a repo never auto-runs its code. A freshly-added remote is
- * "untrusted": ShipIt clones it, renders the file tree and diffs, and lets the
- * agent chat — but defers every repo-declared command it would otherwise
- * auto-execute (`agent.install` and compose `command:`/`build:`) until the user
- * accepts once. Because the preview can't start while untrusted, this renders
- * as the Preview tab's restricted **empty state** — a centered card overlaying
- * the (empty) preview frame, exactly where the preview would be (per CLAUDE.md
- * §1–§2: inline, no link-out, no settings-page bounce). It mirrors VS Code's
- * Restricted Mode: you can read everything; you just can't run the project's
- * code until you trust it.
- *
- * It is a one-time security *consent*, not a shell-shaped action button (§5):
- * the agent still operates the box; the user is granting the box permission to
- * run foreign setup code once. The decision is per-remote and persists in
- * RepoStore, so it does not recur per session — driven by the repo's `trusted`
- * flag (authoritative, flows over SSE), so it clears for every tab the moment
- * trust is granted. ShipIt-template repos are trusted at creation and never
- * reach this state.
- *
- * Rendered inside the Preview tab's frame container, so it is only visible on
- * the Preview tab (the parent wrapper is `invisible` off-tab). The user can
- * keep working restricted simply by not trusting — chat, files, diffs, and the
- * other tabs all stay available.
- *
- * It is NOT the only consent surface, and must not be treated as one: modes
- * that render no Preview tab at all (local/dogfood — see `RepoTrustNotice`)
- * would otherwise have no reachable way to grant trust.
+ * Trust consent as the Preview tab's empty state (docs/178-repo-trust-gate). Not the only
+ * consent surface: local mode renders no Preview tab, so `RepoTrustNotice` must also offer
+ * the grant.
  */
 
 import { ShieldWarningIcon } from "@phosphor-icons/react";

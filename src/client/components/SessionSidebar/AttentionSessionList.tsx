@@ -34,40 +34,10 @@ const scheduleKey = (scheduleId: string) => `schedule:${scheduleId}`;
 const ruleKey = (ruleId: string) => `rule:${ruleId}`;
 
 /**
- * docs/260 — the sidebar's second view: one flat list of the sessions that need
- * the user, with no repository grouping and no headers (reqs 2, 3, 6).
- *
- * **The rows are not new.** Each is the same `SessionItem` the first view
- * renders, with `repoLabel` set — the identical call `AllSessionsDialog` already
- * makes for its cross-repo list. So the reason a session needs attention is
- * shown exactly the way it is shown today (the status dot, the docs/187 marker
- * and the row tooltip) and is not restated as text (req 11), and the repository
- * name comes for free (req 12). The one other row is a schedule whose start
- * failed (docs/324-scheduled-sessions req 31): it has no row in the first view,
- * so it shows its name and the reason, and opens Settings → Schedules at it.
- *
- * **Order is arrival order, and it is append-only** (req 7). The rows present
- * when the view opens are seeded by `createdAt` descending — the only key in the
- * session model that never changes, and already the first view's within-repo
- * order. A session that starts needing attention later is **appended**, never
- * inserted, so no row on screen ever moves. A `createdAt` sort alone would not
- * give that: a newly-qualifying session lands in its date slot and pushes every
- * row below it down, which is exactly the motion req 7 forbids. (Sorting by
- * urgency was rejected for the same reason, one step worse: it re-orders on
- * every reason change.) Schedule rows share the one order, by their own `createdAt`.
- *
- * **Membership is sticky, for the same reason.** A session that stops needing
- * attention would otherwise vanish from under the pointer mid-click, so it keeps
- * its slot until the view is left and entered again (req 8) — the order list is
- * component state and the component unmounts on the way out, which is what makes
- * "entered again" the reset. A settled row needs no invented marker: it loses
- * the amber one, because `SessionItem` derives that itself, and dims like an
- * archived row, which is req 8's "marked as no longer needing attention".
- *
- * A session that leaves the sidebar entirely (archived, removed) is dropped
- * immediately — stickiness is about a session that stopped *needing* you, not
- * about outliving the session itself. A deleted schedule is dropped the same way.
- * Hiding a repository is not such an exit: its sessions stay listed (req 18).
+ * docs/260-attention-sidebar-view reqs 7, 8: rows never move while the view is open. Later
+ * arrivals are appended (a `createdAt` sort would insert them), and a settled row keeps its
+ * slot, dimmed, until the view unmounts. A session or schedule that is gone from its list is
+ * dropped at once.
  */
 export function AttentionSessionList({
   sessions,

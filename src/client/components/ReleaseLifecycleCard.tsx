@@ -1,5 +1,3 @@
-
-
 import { useState } from "react";
 import { Spinner } from "./Spinner.js";
 import {
@@ -124,10 +122,8 @@ function headerIconFor(phase: ReleaseStatusSummary["phase"]) {
 }
 
 export function ReleaseLifecycleCard({ card, onConfirm, onCancel }: ReleaseLifecycleCardProps) {
-  // One-shot guard: a proposal answered once must not be answerable again while
-
-  // the persisted card has either advanced (collapsed) or, if the agent never
-
+  // The card stays "proposed" until the agent's follow-up turn acts, so block a second answer
+  // meanwhile.
   const [acted, setActed] = useState(false);
 
   const { phase, version, tag, prerelease, bumpType, versionSource } = card;

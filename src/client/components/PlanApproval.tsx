@@ -40,8 +40,7 @@ export function PlanApproval({ onSend, disabled: disabledProp, planContent, reso
   const acceptInMode = useCallback(
     (mode: "auto" | "guarded") => {
       if (disabled || submitted) return;
-
-      // mode here must not affect other sessions.
+      // Only this session leaves plan mode.
       const sid = useSessionStore.getState().sessionId;
       useSettingsStore.getState().setPermissionMode(sid, mode);
       setSubmitted("accepted");
@@ -84,8 +83,7 @@ export function PlanApproval({ onSend, disabled: disabledProp, planContent, reso
     );
   }
 
-  // the two surfaces never drift. Only one of the two renders at a time (the
-  // dialog mounts only while `expanded`), so there are never duplicate testids.
+  // Shared by the card and the expanded dialog; only one renders at a time.
   const actionControls = (
     <>
       <div className="flex flex-col sm:flex-row sm:items-center gap-2">
@@ -196,15 +194,12 @@ export function PlanApproval({ onSend, disabled: disabledProp, planContent, reso
       {expanded && (
         <Dialog open onOpenChange={(open) => { if (!open) setExpanded(false); }}>
           <DialogContent className="w-[90vw] max-w-2xl h-[85vh] flex flex-col p-0" data-testid="plan-expanded">
-            {/* Header */}
             <div className="flex items-center px-5 py-3 border-b border-(--color-border-secondary) shrink-0">
               <DialogTitle className="text-sm font-medium">Plan</DialogTitle>
             </div>
-            {/* Scrollable plan content */}
             <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 text-sm">
               <MarkdownContent text={planContent ?? ""} />
             </div>
-            {/* Action buttons pinned to the bottom */}
             {!replaced && (
               <div className="border-t border-(--color-border-secondary) px-5 py-3 shrink-0">
                 {actionControls}

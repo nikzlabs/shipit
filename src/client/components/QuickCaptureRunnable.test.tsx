@@ -67,8 +67,6 @@ beforeEach(() => {
     cb(0);
     return 0;
   });
-
-  // would still start a recording the user cannot send.
   useSettingsStore.setState({ voiceInputEnabled: true, canRunTurns: false });
   useUiStore.setState({
     quickCaptureOpen: true,

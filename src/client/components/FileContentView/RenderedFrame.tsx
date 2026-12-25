@@ -78,29 +78,11 @@ function injectHeightReport(html: string): string {
 }
 
 /**
- * Forward a click on a ShipIt-scheme link out to the embedder (docs/258 req 14).
- *
- * The artifact is mounted from `srcDoc` on an opaque origin, so a
- * `shipit-preview://` href is a scheme the frame itself can do nothing with: the
- * click is swallowed and the pointer the agent wrote into its own artifact is
- * dead. The frame therefore reports the href and lets the parent resolve it,
- * which is the same code path a pointer in chat takes.
- *
- * `preventDefault` runs for **every** button, including the auxiliary ones: a
- * middle-click on a custom-protocol href is what hands it to the OS protocol
- * handler, the same reason a chat pointer carries no real `href`. Only a primary
- * click opens, so a middle-click does nothing — ShipIt has no second tab to open
- * one in, and a ⌘-click is a primary click that opens here like any other.
- *
- * Capture phase, because a page that calls `stopPropagation` on its own links
- * would otherwise keep the click from ever reaching this listener.
- *
- * The anchor is found through `composedPath()`, not by walking `parentNode` from
- * `event.target`: inside a web component the target is retargeted to the host,
- * so a walk finds no anchor and the link in an open shadow root stays dead. The
- * href is trimmed for the same reason — the HTML URL parser strips surrounding
- * whitespace, so ` shipit-preview://…` is a pointer the browser would resolve,
- * and forwarding it untrimmed would address a place with a space in its name.
+ * Report clicks on ShipIt-scheme links to the embedder, because the sandboxed frame cannot
+ * follow them (docs/258-agent-authored-links req 14).
+ * `preventDefault` covers the auxiliary buttons too: a middle-click would reach the OS
+ * protocol handler. The capture phase survives a page's `stopPropagation`, `composedPath()`
+ * finds anchors in open shadow roots, and hrefs are trimmed as the URL parser does.
  */
 export const LINK_CLICK_SCRIPT =
   "<script>(function(){var s='shipit-preview';"

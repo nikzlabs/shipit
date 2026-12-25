@@ -10,12 +10,6 @@ import { useScheduleNotesStore } from "../stores/schedule-notes-store.js";
 import { browserTimeZone, formatRunTime } from "./Settings/schedules/schedule-format.js";
 import type { ScheduleView, SessionListRow } from "../../server/shared/types.js";
 
-/**
- * docs/324-scheduled-sessions req 25 — a run's session says which schedule started it, links
- * back to it, and offers Stop while the run is not finished (req 33); after Delete it says so
- * and links nowhere (req 32).
- */
-
 const SCHEDULE: ScheduleView = {
   id: "sched-1",
   name: "Security PR sweep",

@@ -12,17 +12,16 @@ import { XIcon } from "@phosphor-icons/react";
 import { cn } from "../../utils/cn.js";
 import { ICON_SIZE } from "../../design-tokens.js";
 
-// history entry (react-router sees no location change, so it never navigates);
-
-// below, so a dialog cannot ship without a way out (X, Esc, backdrop, or Back).
-
+// Opening a dialog pushes a dummy same-URL history entry, so Back closes the topmost dialog
+// instead of leaving the session.
 interface DismissEntry {
   close: () => void;
 }
 const dismissStack: DismissEntry[] = [];
 let popListenerInstalled = false;
 
-// must NOT be treated as a user pressing Back (they're our own cleanup).
+// Pending programmatic `history.back()` calls; their popstate is our cleanup, not a user
+// pressing Back.
 let suppressPops = 0;
 
 function handleGlobalPop() {
@@ -82,8 +81,7 @@ function Dialog({
   onOpenChange,
   ...props
 }: Omit<ComponentPropsWithoutRef<typeof DialogPrimitive.Root>, "onOpenChange"> & {
-
-  // destructured handler doesn't trip @typescript-eslint/unbound-method.
+  // Property syntax, so destructuring does not trip unbound-method.
   onOpenChange?: (open: boolean) => void;
 }) {
   useBackDismiss(open, onOpenChange);

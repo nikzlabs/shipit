@@ -1,9 +1,6 @@
-
-
 export function RocketLaunch() {
   return (
     <div className="relative h-full w-full select-none overflow-hidden rocket-scene">
-      {/* Stars layer */}
       <div className="absolute inset-0 pointer-events-none">
         <div className="star star-1" />
         <div className="star star-2" />
@@ -17,10 +14,8 @@ export function RocketLaunch() {
 
       {/* Rocket anchored to the bottom center */}
       <div className="rocket-container">
-        {/* Exhaust glow */}
         <div className="exhaust-glow" />
 
-        {/* Exhaust particles */}
         <div className="particles">
           <div className="particle p1" />
           <div className="particle p2" />
@@ -32,7 +27,6 @@ export function RocketLaunch() {
           <div className="particle p8" />
         </div>
 
-        {/* Rocket SVG */}
         <svg
           className="rocket-svg"
           viewBox="100 60 312 500"

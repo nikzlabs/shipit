@@ -28,8 +28,7 @@ export function OpenPhase({
   const ciDisplay = useCiDisplay(card.checks);
 
   const isMobile = useIsMobile();
-  // The arming that can still act on THIS pull request — never the raw card
-
+  // Never the raw card field: `useActiveAutoMerge` drops an arming left from an earlier PR.
   const autoMerge = useActiveAutoMerge(sessionId);
   const autoFixHalt = useAutoFixHalt(sessionId);
   if (!pr) return null;
@@ -38,11 +37,7 @@ export function OpenPhase({
   const isAutoFixRunning = autoFix?.status === "running";
   const isAutoFixExhausted = autoFix?.status === "exhausted";
   const isCiFailed = ciDisplay.kind === "failure";
-  // "none" must come from the poller explicitly — `"unknown"` means we haven't
-
   const isCiNone = ciDisplay.kind === "none";
-
-  // symmetric top/bottom padding so the last wrapped row never touches the
 
   return (
     <div className="min-w-0 flex-1 flex items-start gap-x-3">
@@ -131,8 +126,6 @@ function AutoResolveFailureBanner({ sessionId, card }: { sessionId: string; card
 
   const lastError =
     card.autoResolve?.status === "exhausted" ? (card.autoResolve.lastError ?? "unknown error") : null;
-
-  // across the intervening reset genuinely sees, since it never rendered the
 
   const [dismissedError, setDismissedError] = useState<string | null>(null);
   if (dismissedError !== null && dismissedError !== lastError) setDismissedError(null);

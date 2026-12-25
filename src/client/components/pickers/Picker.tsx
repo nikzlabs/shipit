@@ -1,27 +1,7 @@
 /**
- * docs/261 phase 6 (req 13) — the one control every "choose a thing" surface in
- * ShipIt renders.
- *
- * Before this file there were three of them. The composer had a borderless
- * trigger with a caret; the Reviewer tab had its own bordered button and its own
- * copies of the two menus; Background work had a native `<select>` with
- * `<optgroup>`s, which matched nothing at all. Req 13 says a user who has
- * learned one of these controls has learned all of them, so the markup lives
- * here and the surfaces render it.
- *
- * **What is shared is the control, not the state.** The composer's pickers carry
- * a session's worth of machinery — an optimistic pending pick, the echo counter
- * that clears it, a localStorage seed, the pinned-harness rule — while Settings
- * is deliberately *not* optimistic, because reviewer slot 2 is ranked against
- * slot 1 and a local guess would have to reimplement the ranking (phase 3).
- * Sharing the state hooks would drag one into the other. So each surface keeps
- * its own state and renders {@link Picker} and {@link PickerOption}.
- *
- * The guard for all this is `picker-consistency.test.tsx`, which renders the
- * composer's trigger and the Reviewer tab's and asserts the two `className`
- * strings are identical. Asserting that this module is *imported* would not
- * catch the regression it exists to catch: an import can be present and the
- * class overridden at the call site.
+ * The shared control for choosing a model, a harness and the like (docs/261-configurable-reviewer
+ * req 13). The state is not shared: the composer's pickers are optimistic, and the reviewer slots
+ * must not be, because a change to one slot can re-rank the other.
  */
 
 import { Children, forwardRef, type ComponentPropsWithoutRef, type ReactNode } from "react";
@@ -36,15 +16,8 @@ import {
 } from "../ui/dropdown-menu.js";
 
 /**
- * The trigger's own classes, exported so the guard test has one string to
- * compare rather than a rendered snapshot to eyeball.
- *
- * The focus ring is {@link INSET_FOCUS_RING} rather than the UA default
- * because three of these live inside the composer's `overflow-hidden` clipping
- * group, which shaved the default ring off on every side; that constant's
- * docstring has the mechanism. It is set here, on the shared control, rather
- * than at the composer's three call sites, so a picker cannot pick up the
- * clipped ring by being mounted somewhere new.
+ * Inset focus ring: the composer clips its children with `overflow-hidden`, which cuts off
+ * the default ring.
  */
 const PICKER_TRIGGER_BASE =
   `flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-lg transition-colors font-medium text-(--color-text-secondary) ${INSET_FOCUS_RING}`;
@@ -69,11 +42,8 @@ interface PickerTriggerProps extends ComponentPropsWithoutRef<"button"> {
 }
 
 /**
- * The button in the reference screenshot: label, caret, no border, hover fill.
- *
- * `forwardRef` and the prop spread are load-bearing — Radix's
- * `DropdownMenuTrigger asChild` clones this element and needs both to attach its
- * ref and its open/close handlers.
+ * `forwardRef` and the prop spread are needed: Radix's `DropdownMenuTrigger asChild` clones
+ * this element to attach its ref and handlers.
  */
 export const PickerTrigger = forwardRef<HTMLButtonElement, PickerTriggerProps>(
   ({ label, icon, locked, disabled, className, ...rest }, ref) => {
@@ -91,23 +61,8 @@ export const PickerTrigger = forwardRef<HTMLButtonElement, PickerTriggerProps>(
       >
         {icon}
         <span className="truncate">{label}</span>
-        {/*
-          **The trailing icon is always there, and it is always the same size**,
-          because its absence is a layout change and `disabled` is a state the
-          composer enters and leaves constantly — every reconnect, every running
-          turn. Dropping the caret resized each trigger, so the whole composer row
-          shifted back and forth while a session reconnected; that jump is far
-          louder than the affordance the missing caret was withholding. The
-          `disabled:opacity-50` on the trigger already says the control cannot
-          open, without moving anything.
-
-          Locked still swaps the caret for a lock, because a lock says *why* this
-          one can never open — and being the same `ICON_SIZE.XS` glyph, the swap
-          costs no movement either.
-
-          Stated once, here, because the three triggers this file replaced had
-          each answered it differently.
-        */}
+        {/* Always present and the same size: `disabled` changes on every reconnect, and a
+            missing caret would shift the composer row. */}
         {locked ? (
           <LockIcon size={ICON_SIZE.XS} className="text-(--color-text-tertiary)" />
         ) : (
@@ -159,39 +114,17 @@ export function Picker({
   align?: "start" | "end";
   disabled?: boolean;
   /**
-   * What to do when there is nothing to pick (req 14).
-   *
-   * `hide` — render nothing. The default, and what Settings wants: a control
-   * that offers no choice is a claim there is one, and the surrounding text
-   * already explains the empty install.
-   *
-   * `readout` — keep the trigger, inert and unopenable. The composer wants this
-   * and it is not a loophole: its row is a *status* line as much as a control,
-   * and on a first-run install "No model" beside a disabled input is the
-   * sentence that tells the user what would run if they added a service. The
-   * menu is still never rendered, so the reported bug — an empty dropdown
-   * opening on click — cannot happen either way.
+   * What to do with nothing to pick (docs/261-configurable-reviewer req 14). `hide` renders
+   * nothing. `readout` keeps an inert trigger, because the composer's row is also a status line;
+   * its menu is still never rendered.
    */
   whenEmpty?: "hide" | "readout";
   children: ReactNode;
 }) {
   /**
-   * req 14 — **a picker with nothing to pick is not rendered at all.**
-   *
-   * `disabled` is not the alternative it looks like, and that is the whole
-   * finding: the empty service control was already disabled and its menu opened
-   * anyway, because Radix binds the trigger on `pointerdown` and a disabled
-   * button does not reliably suppress it. So the fix cannot be a state — the
-   * control has to be absent.
-   *
-   * `Children.toArray` is what makes this exact rather than approximate: it
-   * flattens the `.map()` every caller passes and DROPS `null`, `undefined` and
-   * the booleans a `&&` guard leaves behind, so what it counts is what the menu
-   * would actually show. `Children.count` counts those empty slots and would
-   * keep a menu of nothing but holes.
-   *
-   * Deliberately here rather than at each call site: every picker gets it,
-   * including ones nobody has thought about the empty state of yet.
+   * No menu when empty (docs/261-configurable-reviewer req 14). `disabled` is not enough: Radix
+   * opens on `pointerdown` even when the button is disabled. `Children.toArray` drops the `null`
+   * and `false` slots that `Children.count` counts.
    */
   if (Children.toArray(children).length === 0) {
     if (whenEmpty === "hide") return null;
@@ -207,17 +140,7 @@ export function Picker({
     );
   }
 
-  /**
-   * **A locked control never opens, so it is rendered without a menu** — the
-   * same shape, and for the same reason, as the empty case above.
-   *
-   * `locked` used to reach the trigger and stop there, leaving the trigger
-   * wrapped in `DropdownMenuTrigger`; the pinned harness therefore still opened
-   * its list of harnesses on click, onto rows that could not be selected. That
-   * is the one behaviour a lock exists to rule out, and — as the empty case
-   * found first — `disabled` does not rule it out, because Radix binds the
-   * trigger on `pointerdown`.
-   */
+  /** Rendered without a menu when locked, for the same reason. */
   if (locked) {
     return (
       <PickerTrigger
@@ -235,7 +158,6 @@ export function Picker({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        {/* Not locked — that branch returned above, menu and all. */}
         <PickerTrigger
           label={label}
           icon={icon}
@@ -253,15 +175,6 @@ export function Picker({
   );
 }
 
-/**
- * One row of a picker menu.
- *
- * `detail` is the quiet second line — what a derived default currently resolves
- * to, how many models a harness offers. It is a second *line* rather than a
- * right-aligned column because a column invites the eye to compare across rows,
- * which is the comparison none of these controls is for (the harness menu's
- * model count learned this first).
- */
 export function PickerOption({
   label,
   detail,

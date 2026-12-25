@@ -127,8 +127,6 @@ describe("QuickCaptureOverlay", () => {
     useSessionStore.setState({ sessionId: undefined, sessions: [] });
   });
 
-  // never clears for a message that did not go out. This overlay's refusal is
-
   it("refuses a capture with no repo, and reports the refusal", () => {
     openOverlay();
     render(<QuickCaptureOverlay onAddRepo={vi.fn()} />);
@@ -330,9 +328,6 @@ describe("QuickCaptureOverlay", () => {
   });
 
   it("derives the sent agent from the saved model, ignoring a stale vibe-agent-id", async () => {
-
-    // model. The overlay must send the model-derived agent ("claude"), not the
-
     localStorage.setItem("vibe-agent-id", "codex");
     localStorage.setItem("vibe-model-id", "claude-opus-4-8");
     useUiStore.setState({
@@ -429,8 +424,8 @@ describe("QuickCaptureOverlay", () => {
   });
 
   it("creates with the ROLE's model and level, even after the role is taken back off", () => {
-    // The creation params read this component's state, which a role pick used not
-    // to move. The server hid it until "No role" removed the override.
+    // The server applies the role over these params, so a wrong value shows only once the
+    // role is removed.
     localStorage.setItem("vibe-agent-id", "claude");
     localStorage.setItem("vibe-model-id", "claude-opus-4-8");
     useSettingsStore.setState({
@@ -488,9 +483,6 @@ describe("QuickCaptureOverlay", () => {
   });
 
   it("forwards the active agent's saved reasoning seed as the creation param (docs/217)", () => {
-
-    // reasoning must ride the creation request (the `?reasoning=` WS connect
-
     localStorage.setItem("shipit-reasoning-by-agent", JSON.stringify({ claude: "high" }));
     useRepoStore.setState({
       repos: [repo("https://github.com/acme/app.git")],

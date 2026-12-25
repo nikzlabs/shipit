@@ -1,5 +1,3 @@
-
-
 // eslint-disable-next-line no-restricted-imports -- useEffect: polling external state
 import { useEffect, useState, useCallback } from "react";
 import {
@@ -371,10 +369,7 @@ function ParsedConfigRows({
 
   bootedLimits: { memoryLimit: number; cpuQuota: number; pidsLimit: number } | null;
   /**
-   * Set when this session's `agent.install` resolves no dependency-input set —
-   * the content-keyed install skip and the post-rewrite dependency re-check are
-   * both off. Rendered here because it is a fact about the parsed config, not
-   * an incident: nothing has failed yet.
+   * Set when `agent.install` resolves no dependency-input set: a config fact, not a failure.
    */
   contentKeyOff: InstallContentKeyOff | null;
 }) {

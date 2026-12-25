@@ -49,9 +49,7 @@ export function computeRepoGroups(
     grouped.get(key)!.push(s);
   }
 
-  // `archived` is the PRIMARY key so a hidden/archived session never sits
-  // above a live one. Because children are bucketed under their parent in this
-
+  // `archived` is the primary key, so an archived session never sits above a live one.
   const isRecentlyResolvedForGroup = isDone;
   for (const [, group] of grouped) {
     group.sort((a, b) => {

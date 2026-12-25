@@ -2,8 +2,7 @@ import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 import { Dialog, DialogContent, DialogTitle } from "./dialog.js";
 
-// history is mocked to no-ops so the back-dismiss machinery never mutates jsdom's
-
+// Stub history, so the back-dismiss code does not change the shared jsdom history.
 beforeEach(() => {
   vi.spyOn(window.history, "pushState").mockImplementation(() => {});
   vi.spyOn(window.history, "back").mockImplementation(() => {});
@@ -54,8 +53,6 @@ describe("Dialog back-button dismissal", () => {
     expect(onCloseB).toHaveBeenCalledWith(false);
     expect(onCloseA).not.toHaveBeenCalled();
   });
-
-  // The dummy-entry cleanup on a non-Back close must be conditional on the
 
   describe("dummy-entry cleanup on non-Back close", () => {
     const setHistoryState = (value: unknown) => {
@@ -109,9 +106,7 @@ describe("Dialog back-button dismissal", () => {
 });
 
 describe("DialogContent opening motion", () => {
-
-  // when Settings opens". The guard is here because an entrance animation is
-
+  // An entrance animation visibly shifts the text as it settles.
   it("has no entrance animation of its own", () => {
     render(
       <Dialog open onOpenChange={vi.fn()}>

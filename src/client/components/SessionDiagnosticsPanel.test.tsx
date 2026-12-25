@@ -325,7 +325,6 @@ describe("SessionDiagnosticsPanel", () => {
     });
   });
 
-  // the un-honored states must render their reason, not a terse "ok".
   describe("Node runtime section", () => {
     it("shows the honored pin and the container's own version", async () => {
       mockOk(samplePayload);

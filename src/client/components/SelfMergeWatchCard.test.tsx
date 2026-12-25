@@ -4,16 +4,6 @@ import userEvent from "@testing-library/user-event";
 import { useSessionStore } from "../stores/session-store.js";
 import { SelfMergeWatchCard } from "./SelfMergeWatchCard.js";
 
-/**
- * The arm card (docs/239). Static payload, one action.
- *
- * The test that matters is the last one: Disarm must send the card's OWN
- * `watchId`, because a chained session leaves older arm cards in the scrollback
- * and clicking one of those must not cancel the watch armed for the CURRENT PR.
- * The server answers `{ disarmed: false }` for a stale id, which the card
- * renders as "no longer armed" rather than an error.
- */
-
 const CARD = {
   cardId: "self-merge-watch-1",
   watchId: "watch-abc",

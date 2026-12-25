@@ -1,29 +1,7 @@
 /**
- * UserReviewCard — user-side counterpart to SubagentCall. Renders the
- * optimistic chat bubble for a "send comments on a doc/diff" submission so
- * the user gets an immediate, visible acknowledgement that their comments
- * were sent. Previously this flow created no chat entry at all — the agent
- * silently started working and the input box still looked idle.
- *
- * Visual treatment is deliberately NOT SubagentCall's. It used to be — a 2px
- * left-border accent over full-width, left-aligned content — which is the
- * agent-side grammar shared by subagent calls and every other agent card. The
- * card was right-aligned in the DOM but nothing about it *looked* right
- * aligned, so it read as agent output and blended into the surrounding turns.
- *
- * So it's now shaped like a user message: a right-aligned bubble that hugs its
- * content, tinted with `--color-accent-subtle` behind an accent border. Layout
- * is eyebrow-over-body, which is what a user message actually is — a label plus
- * content: "Sent N comments" demotes to a 10px uppercase accent eyebrow (loud
- * colour is fine at that size), and the file path becomes the body in primary
- * text so it's the most legible thing in the card when scanning back through
- * the transcript. The tint stops short of the solid `--color-accent` fill of a
- * real user bubble so the card still reads as a structured submission rather
- * than something the user typed.
- *
- * A collapsed-by-default disclosure shows the full prompt the agent received.
- * Status is intentionally NOT rendered here (the chat-level spinner / activity
- * label already drives that) — this card is just the "you sent this" receipt.
+ * Receipt for comments the user sent on a doc or diff. Styled like a user message, so it
+ * does not read as agent output. It shows no status: the chat's
+ * activity label does.
  */
 
 import { useState } from "react";

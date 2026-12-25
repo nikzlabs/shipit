@@ -37,37 +37,12 @@ import type {
 } from "../../../server/shared/types.js";
 
 /**
- * Per-session settings dialog (docs/172 / planning#92, docs/279, docs/305).
- *
- * Holds everything scoped to ONE session:
- *   - for a **sandbox**, its capability grants (docs/279 req 5) — editable after
- *     creation, rendered from the same `SandboxCapabilityToggles` the creation
- *     dialog uses;
- *   - for every **other** session, the network containment override
- *     (Inherit / Contained / Open);
- *   - for **every** session kind, its SSH destination grants (docs/305 req 6).
- *
- * The two are mutually exclusive on purpose. A sandbox's Network access IS a
- * capability (docs/211: it only ever tightens), so showing the containment radio
- * group beside it would put two controls over one session's egress in one dialog
- * — a second source of truth for the same question.
- *
- * Deliberately separate from the global Settings → Network dialog (app-wide
- * allowlist); per-session lives with the session.
- *
- * Both halves are CREATION-TIME container choices: the firewall + DNS resolver +
- * SNI-proxy sidecars, and the Docker plumbing, are installed when the container
- * is created. Changing either on a RUNNING session persists it but does NOT
- * re-plumb the live container. So the dialog surfaces a **pending** state — the
- * server diffs what is now resolved against what the live container actually
- * started with (`EgressSessionSettings.pendingRestart` /
- * `SandboxCapabilitiesView.pendingRestart`) — and offers "Restart to apply now",
- * which reuses the existing container-restart lifecycle control
- * (POST /api/sessions/:id/container/restart). Restart is never automatic and is
- * disabled while an agent turn is running (it would kill the agent).
- *
- * Wired with direct fetches so it doesn't depend on the Settings store, which is
- * single-session-scoped and only loaded while that dialog is open.
+ * Per-session settings: a sandbox's capability grants (docs/279), any other session's network
+ * mode (docs/172), and SSH grants for all (docs/305-ssh-hosts). A sandbox has no containment
+ * control, because its Network capability is that control.
+ * The server reports the changes that the running container cannot apply. A change here
+ * never restarts it: the restart is a button, disabled during a turn, because it would kill the
+ * agent.
  */
 
 type Mode = "inherit" | "contained" | "open";
@@ -85,8 +60,7 @@ export function SessionSettingsDialog({
   const [capabilityPendingRestart, setCapabilityPendingRestart] = useState(false);
   const [restarting, setRestarting] = useState(false);
 
-  // resolves (the toggles render disabled meanwhile); never fetched at all for a
-
+  // `undefined` until loaded; the toggles render disabled meanwhile.
   const [capabilities, setCapabilities] = useState<SessionCapabilities | undefined>(undefined);
   const [savingCapabilities, setSavingCapabilities] = useState(false);
 
@@ -96,28 +70,14 @@ export function SessionSettingsDialog({
     (s) => s.sessions.find((session) => session.id === sessionId)?.kind === "sandbox",
   );
 
-  // restart would kill the running agent (see CLAUDE.md never-kill rules), so it
-
   const agentRunning = useSessionStore((s) => s.isLoading);
 
   /**
-   * docs/285 req 7 — the session's network mode comes from the SHARED hook, the
-   * same one the composer's control uses.
-   *
-   * This dialog used to own a parallel fetch, mapping and PUT. That was two
-   * clients of one value with no ordering between them: a change made in the
-   * composer (or in another tab) left an open dialog stale, and the two sets of
-   * writes were sequenced against nothing. Requirement 7 asks for one
-   * authoritative value — which is a shared mutation clock and a shared
-   * invalidation, not merely one control.
-   *
-   * Passed `null` while closed or for a sandbox, so it neither fetches nor holds
-   * state for a half of this dialog that is not rendered.
+   * Shared with the composer's control, so a change in one refreshes the other. `null` while
+   * closed or for a sandbox.
    */
   const net = useSessionNetworkMode(open && !isSandbox ? sessionId : null);
   const mode: Mode | undefined = net.loaded ? net.mode : undefined;
-
-  // separate fetch from the egress one above because the two are mutually
 
   // eslint-disable-next-line no-restricted-syntax -- external system sync: read this sandbox's grants when the dialog opens
   useEffect(() => {
@@ -143,15 +103,8 @@ export function SessionSettingsDialog({
   }, [sessionId, open, isSandbox]);
 
   /**
-   * docs/279 — write the whole capability set. Optimistic: the toggle moves
-   * immediately and reverts on failure, matching how the network mode above
-   * behaves, because the round-trip is a local write and a settings toggle that
-   * lags a click reads as broken.
-   *
-   * The server returns the normalized set it actually stored, which is not
-   * always what was sent — `normalizeCapabilities` clears `dangerousGitHubOps`
-   * when `git` is off — so the response, not the optimistic value, is what the
-   * toggles end up showing.
+   * Optimistic, then shows the normalized set the server stored, which may differ from what
+   * was sent.
    */
   const handleCapabilitiesChange = async (next: SessionCapabilities) => {
     const prev = capabilities;
@@ -227,10 +180,6 @@ export function SessionSettingsDialog({
           </div>
         </div>
 
-        {/* docs/279 — a sandbox edits its capability grants here; every other
-            session edits its containment override. Mutually exclusive: a
-            sandbox's Network access IS one of these grants, so rendering both
-            would give one session's egress two controls. */}
         {isSandbox ? (
           <div className="px-5 pt-1.5 pb-1" data-testid="session-settings-capabilities">
             <SandboxCapabilityToggles
@@ -275,10 +224,6 @@ export function SessionSettingsDialog({
           <SessionSshHostGrants sessionId={sessionId} open={open} />
         </div>
 
-        {/* Pending — the selected mode resolves to a different containment than the
-            live container was started with. Egress is plumbed at container
-            creation, so it applies on the next start; offer the existing restart
-            as an explicit "apply now". */}
         {pendingRestart && (
           <div
             className="mx-5 mb-1 flex items-center gap-2 rounded-md border border-(--color-border-secondary) bg-(--color-bg-secondary) px-3 py-2"

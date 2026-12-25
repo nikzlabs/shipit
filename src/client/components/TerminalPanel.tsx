@@ -25,10 +25,8 @@ export interface TerminalPanelProps {
 export function TerminalPanel({ onClear, terminalMode, onTerminalModeChange, shellContent, send, sessionId, onReconnectWs }: TerminalPanelProps) {
   return (
     <div className="flex flex-col h-full">
-      {/* Session health strip — diagnostics + recovery actions */}
       <SessionHealthStrip sessionId={sessionId} onReconnectWs={onReconnectWs} />
 
-      {/* Header with sub-tab switcher */}
       <div className="flex items-center justify-between px-3 py-1.5 bg-(--color-bg-secondary) border-b border-(--color-border-secondary) text-xs text-(--color-text-secondary)">
         <div className="flex items-center gap-0.5 rounded bg-(--color-bg-tertiary) p-0.5" role="tablist" aria-label="Terminal mode">
           <button

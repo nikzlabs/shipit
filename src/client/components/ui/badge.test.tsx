@@ -29,9 +29,7 @@ describe("Badge", () => {
   });
 
   it("lets a caller's className override conflicting variant utilities", () => {
-
-    // SubscriptionLimitsBadge) ride on this: a custom background must win over
-    // the variant default, which only works because Badge merges via twMerge.
+    // Header chips rely on this; it only works because `Badge` merges with `twMerge`.
     render(
       <Badge className="bg-(--color-bg-hover)">Chip</Badge>,
     );

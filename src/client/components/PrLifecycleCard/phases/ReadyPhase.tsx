@@ -5,8 +5,6 @@ import { Button } from "../../ui/button.js";
 import { PrStateBadge } from "../PrStateBadge.js";
 import { DiffStats, SessionTitleLabel, PreviouslyMergedNote, useOpenPrDiff } from "../shared.js";
 
-// because the ready-phase card only appears for sessions without a PR (and is
-
 export function ReadyPhase({
   card,
   sessionId,

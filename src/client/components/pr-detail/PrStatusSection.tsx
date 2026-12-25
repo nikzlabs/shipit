@@ -1,14 +1,4 @@
-/**
- * PrStatusSection — full status breakdown for the PR detail panel.
- *
- * Reads from the SAME store slice the inline card reads (`pr-store`:
- * `cardBySession` + `statusBySession`), so the card and panel are always two
- * views of one model — never parallel state. This is the richer, wider
- * rendering of the compact card status row.
- *
- * Actionable controls (merge, auto-fix, auto-merge) remain on the card for
- * now; wiring them into the panel is docs/133 Phase 3 follow-up.
- */
+/** Reads the same `pr-store` slices as the inline card, so card and panel cannot drift. */
 
 import {
   CheckCircleIcon,
@@ -178,10 +168,6 @@ export function PrStatusSection({ sessionId, card }: { sessionId: string; card: 
             <ResolveConflictsButton sessionId={sessionId} baseBranch={pr.baseBranch} />
           )}
           {pr && <DraftToggleButton sessionId={sessionId} isDraft={pr.isDraft === true} />}
-          {/* PR actions (Sync / Copy branch / Close) live next to the merge
-              controls — where the user looks for merge-related actions —
-              rather than tucked into the panel header. `ml-auto` keeps the ⋮
-              at the trailing edge of the action row. */}
           <div className="ml-auto">
             <PrActionsMenu sessionId={sessionId} />
           </div>

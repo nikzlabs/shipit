@@ -65,8 +65,6 @@ describe("serviceKeyOf", () => {
 
 describe("eligibleModelsOf", () => {
   it("counts a model reachable on two harnesses once", () => {
-
-    // model must not appear twice as though it were.
     const models = eligibleModelsOf([agent("claude", [deepseek]), agent("codex", [deepseek])]);
     expect(models).toHaveLength(1);
   });

@@ -60,9 +60,7 @@ export function QuickCaptureOverlay({
 
   const [selectedReasoning, setSelectedReasoning] = useState<string | undefined>(undefined);
 
-  // per-session and must NEVER be persisted. Do NOT wire it to localStorage the
-
-  // defaults off and the user must opt in every single time.
+  // Per session, and never persisted (docs/175-auto-merge-at-session-creation decision 1).
   const [armAutoMerge, setArmAutoMerge] = useState(false);
 
   const [networkMode, setNetworkMode] = useState<NetworkMode>("inherit");
@@ -70,15 +68,12 @@ export function QuickCaptureOverlay({
   const egressGlobalEnabled = useEgressStore((s) => s.globalEnabled);
   const egressEnforcement = useEgressStore((s) => s.enforcementStatus);
   const egressGlobalLoaded = useEgressStore((s) => s.globalLoaded);
-  // The harness and model seeds live in localStorage, which React cannot
-
+  // The seeds live in localStorage, so bump after each write to re-render.
   const [, noteSeedWrite] = useState(0);
   const seedWritten = () => noteSeedWrite((n) => n + 1);
   const [error, setError] = useState<string | null>(null);
   const restoreFocusRef = useRef<{ element: HTMLElement; start: number | null; end: number | null } | null>(null);
   const wasOpenRef = useRef(false);
-
-  // React cannot track, so a dependency list here is a list of things that
 
   const selectedAgentId = newSessionAgentId(agentList);
 
@@ -87,12 +82,7 @@ export function QuickCaptureOverlay({
     [sessions, sessionId],
   );
 
-  // opening — a send earlier in this page session must be reflected without a
-
-  // `open` reads as an unnecessary dependency because it is not referenced in
-
-  // localStorage, which React cannot track, so `open` is the deliberate
-
+  // `open` is the cache-buster: each opening re-reads localStorage.
   const lastQuickSessionRepo = useMemo(() => {
     const saved = getSavedQuickSessionRepo();
     return saved && repos.some((r) => r.url === saved) ? saved : undefined;
@@ -128,8 +118,6 @@ export function QuickCaptureOverlay({
     setSelectedModel(getSavedModelId());
 
     setSelectedReasoning(undefined);
-    // docs/175 decision #1 — auto-merge never persists across openings either.
-
     setArmAutoMerge(false);
   }, [defaultRepoUrl, open]);
 
@@ -172,8 +160,8 @@ export function QuickCaptureOverlay({
       agent: selectedAgentId,
       ...(selectedModel ? { model: selectedModel } : {}),
 
-      // the seed was read is a different choice and must not inherit its service.
-
+      // The saved service is sent only when it belongs to the selected model and is still
+      // eligible.
       ...(selectedModel
         && savedSelection?.modelId === selectedModel
         && isSelectionEligibleForAgent(agentList, selectedAgentId, savedSelection)
@@ -272,15 +260,7 @@ export function QuickCaptureOverlay({
             isLoading={false}
             permissionMode={permissionMode}
             onPermissionModeChange={(mode) => useSettingsStore.getState().setPermissionMode(undefined, mode)}
-            /* docs/285 req 2 — the same control the chat composer carries, fed
-               from local state rather than the server: this session does not
-               exist yet, so there is nothing to read a value from and nothing to
-               write one to. `beforeFirstTurn` is unconditionally true for the
-               same reason — the overlay's whole job is the first turn.
-
-               `pendingRestart` is false and cannot be otherwise: it reports that
-               a LIVE container disagrees with the selection, and there is no
-               container here yet. */
+            /* No session or container exists yet, so nothing can be pending a restart. */
             network={{
               mode: networkMode,
               onChange: setNetworkMode,
@@ -288,8 +268,6 @@ export function QuickCaptureOverlay({
               enforcementStatus: egressEnforcement,
               pendingRestart: false,
               beforeFirstTurn: true,
-              // req 10 — the overlay must not name a workspace default it has
-
               loaded: egressGlobalLoaded,
 
               saving: false,
@@ -363,13 +341,8 @@ export function QuickCaptureOverlay({
           />
         </div>
         <div className="flex flex-col gap-3 border-t border-(--color-border-primary) px-4 py-3 text-xs text-(--color-text-tertiary)">
-          {/* docs/175 — auto-merge opt-in. Always present (no CI-presence
-              gating, decision #2). The note is unconditional and honest:
-              the per-PR `checks.state === "none"` signal isn't knowable
-              before the PR exists, so we describe what arming does rather
-              than claiming a per-repo "no CI gate" verdict. Laid out as a
-              column so the label, checkbox, and note wrap cleanly and stay
-              tappable on a narrow (mobile) viewport. */}
+          {/* Always shown (docs/175-auto-merge-at-session-creation decision 2): whether the
+              PR will have CI is unknown before it exists. */}
           <label className="flex items-start gap-2 cursor-pointer select-none">
             <input
               type="checkbox"

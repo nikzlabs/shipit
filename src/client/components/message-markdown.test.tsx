@@ -328,7 +328,6 @@ describe("MarkdownContent code blocks", () => {
 
   it("renders a fence whose language is outside the subset as plain text", () => {
 
-    // language. The code itself must survive intact.
     const code = 'main = putStrLn "hi"';
     const { container } = render(<MarkdownContent text={`\`\`\`haskell\n${code}\n\`\`\``} />);
     const el = codeIn(container);

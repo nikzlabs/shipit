@@ -861,8 +861,6 @@ describe("MonacoCommentWidgets", () => {
 
     it("shows no `+` in readOnly mode, which also suppresses the click", () => {
       makeManager(true);
-      // readOnly must not even subscribe — a marker with no working click
-
       expect(fake.hasMouseMoveHandler()).toBe(false);
       fake.fireMouseMove(6);
       expect(fake.addGlyphLines()).toEqual([]);
@@ -1141,7 +1139,6 @@ describe("MonacoCommentWidgets — diff editor (modified side)", () => {
     expect(fake.updateOptions).toHaveBeenCalledWith({ glyphMargin: true });
   });
 
-  // must land on the modified editor rather than the diff wrapper.
   it("shows the hover glyph on the modified editor", () => {
     const fake = makeFakeEditor();
     const diffEditor = { getModifiedEditor: vi.fn(() => fake.editor) };

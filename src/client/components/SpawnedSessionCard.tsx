@@ -1,22 +1,6 @@
 /**
- * SpawnedSessionCard — in-chat affordance for a child session the running
- * agent spawned via `shipit session create` (docs/117 Phase 2).
- *
- * Renders inline in the parent's chat at the point in the message group
- * where the spawn happened. Shows:
- *
- *   - The child's title
- *   - The child's branch
- *   - A status pill (running / idle / unknown) sourced from the active-runner
- *     set; when the child doesn't appear in the sidebar (e.g. it was archived
- *     after spawning) we render a muted "session not found" fallback so the
- *     card never becomes a broken reference.
- *   - An "Open" button that switches the active session to the child via the
- *     same code path the sidebar uses.
- *
- * The card never fetches anything itself — every value is either a static
- * prop (title/branch baked in at spawn time) or read live from the session
- * store. That keeps the component cheap to mount and easy to test.
+ * In-chat card for a child session (docs/117). Title and branch are fixed at spawn; status is
+ * read live from the session store.
  */
 
 import { ArrowSquareOutIcon, GitBranchIcon, GitCommitIcon, PlusCircleIcon, WrenchIcon } from "@phosphor-icons/react";

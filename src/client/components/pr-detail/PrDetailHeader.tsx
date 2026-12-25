@@ -1,11 +1,4 @@
-/**
- * PrDetailHeader — title, PR number, branch routing, diff stats, and an
- * overflow menu for secondary actions (the "View on GitHub" escape hatch).
- *
- * Reads from the same store slice as the inline card (pr-store), so the card
- * and panel never drift. Per docs/133, the "View on GitHub" link is demoted
- * to an overflow menu — inline rendering is the primary surface.
- */
+/** Reads the same `pr-store` slice as the inline card, so the two cannot drift. */
 
 import { useState, type ReactNode } from "react";
 import {

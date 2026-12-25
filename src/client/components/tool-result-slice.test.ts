@@ -60,8 +60,7 @@ describe("subagent tool set", () => {
   });
 
   it("covers the tool name the Claude CLI actually emits for a subagent", () => {
-
-    // never `Task`. `Task` stays for transcripts persisted before docs/109.
+    // The CLI emits `Agent`; `Task` stays for transcripts persisted before docs/109.
     expect(SUBAGENT_REPORT_TOOL_NAMES.has("Agent")).toBe(true);
     expect(SUBAGENT_REPORT_TOOL_NAMES.has("Task")).toBe(true);
   });
@@ -72,7 +71,7 @@ describe("subagent tool set", () => {
 });
 
 describe("rendersResultContentInline matches what the transcript actually reads", () => {
-  it("is true for the subagent report tools — SubagentCall renders it in full", () => {
+  it("is true for the subagent report tools, which have their own report projection", () => {
     for (const name of SUBAGENT_REPORT_TOOL_NAMES) {
       expect(rendersResultContentInline(name)).toBe(true);
     }
@@ -115,8 +114,6 @@ describe("shipsResultBodyWhole is the no-recovery set", () => {
   it("excludes the subagent report tools, which now have a modal to recover from", () => {
     for (const name of SUBAGENT_REPORT_TOOL_NAMES) {
       expect(shipsResultBodyWhole(name)).toBe(false);
-
-      // bounded but must not be emptied the way a modal-only result is.
       expect(rendersResultContentInline(name)).toBe(true);
     }
   });

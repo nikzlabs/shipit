@@ -14,8 +14,6 @@ const agentList = [
   { id: "claude" as const, name: "Claude Code", installed: true, hasRunnableModels: false, models: ["sonnet"], supportsReview: true },
 ];
 
-// The panel it hosts reads the harnesses from the store rather than taking them
-// as a prop (docs/308 slice 6b).
 beforeEach(() => { useUiStore.setState({ agentList }); });
 
 describe("HarnessOnboardingPanel (docs/257 reqs 1, 2, 5, 7)", () => {

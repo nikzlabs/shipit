@@ -184,8 +184,6 @@ describe("PrLifecycleCard", () => {
     expect(breadcrumb.querySelector("svg")).toBeNull();
   });
 
-  // Truncation priority (docs/202, phone widths): the breadcrumb must YIELD
-
   it("breadcrumb yields width instead of crushing the session title", () => {
     setCard("s1", {
       cardId: "c1",
@@ -393,8 +391,8 @@ describe("PrLifecycleCard", () => {
   });
 
   describe("overflow menu clicks do not open PR details", () => {
-
-    // navigating away before the user could confirm, so the PR never closed.
+    // The overflow menu is portalled, so its clicks used to bubble to the card and navigate
+    // before the user could confirm.
     it("clicking the Close PR confirm item never fires onOpenDetails", async () => {
       const user = userEvent.setup();
       mockMatchMedia(true);                                          
@@ -723,8 +721,6 @@ describe("PrLifecycleCard", () => {
     expect(screen.queryByText("Auto-merge")).toBeNull();
   });
 
-  // stderr on the error paths, so the banner must stay a fixed size and be
-
   describe("auto-resolve failure banner", () => {
     const exhausted = (lastError: string): PrCardState => ({
       ...openPrCard,
@@ -770,8 +766,6 @@ describe("PrLifecycleCard", () => {
       act(() => setCard("s1", exhausted("timeout")));
       expect(screen.queryByTestId("auto-resolve-last-error")).toBeNull();
     });
-
-    // A viewer that reconnected across the intervening reset never renders the
 
     it("re-opens when a different failure replaces the dismissed one directly", () => {
       setCard("s1", exhausted("timeout"));
@@ -909,8 +903,6 @@ describe("PrLifecycleCard", () => {
   });
 
   it("does not render merge button when checks status is undefined (poller hasn't run yet)", () => {
-
-    // delivered any check status. The merge button must stay hidden during
 
     setCard("s1", {
       ...openPrCard,
@@ -1099,8 +1091,6 @@ describe("PrLifecycleCard", () => {
 
   it("resets the 'Merging...' state when the sessionId prop changes", async () => {
 
-    // the button stuck on "Merging..." against the new session because the
-
     setCard("s1", {
       ...openPrCard,
       checks: { state: "success", total: 3, passed: 3, failed: 0, pending: 0 },
@@ -1144,8 +1134,6 @@ describe("PrLifecycleCard", () => {
       checks: { state: "success", total: 3, passed: 3, failed: 0, pending: 0 },
     });
 
-    // Never-resolving fetch so the merge stays in flight, exactly as a
-
     const originalFetch = globalThis.fetch;
     globalThis.fetch = vi.fn(() => new Promise(() => {})) as unknown as typeof fetch;
 
@@ -1171,8 +1159,7 @@ describe("PrLifecycleCard", () => {
 
   it("renders exactly one header row after repeated session switches on mobile", () => {
 
-    // — never the header. Its DOM node stayed behind, so each switch stacked one
-
+    // The same session key on the header and the actions row left stale headers after a switch.
     mockMatchMedia(true);
     const withTitle = (title: string): PrCardState => ({
       ...openPrCard,
@@ -1303,8 +1290,6 @@ describe("PrLifecycleCard", () => {
     expect(screen.getByText(/Failed to create PR/)).toBeInTheDocument();
     expect(screen.getByText(/Branch has no commits/)).toBeInTheDocument();
     expect(screen.getByText("Retry")).toBeInTheDocument();
-    // Generic errors do NOT show the "Sign in" action — that's reserved
-
     expect(screen.queryByText("Sign in to GitHub")).toBeNull();
   });
 
@@ -1534,8 +1519,6 @@ describe("PrStateBadge", () => {
     expect(screen.getByTitle("PR open")).toBeInTheDocument();
   });
 
-  // docs/202 — a re-armed session must read as a fresh branch: the badge is the
-
   it("falls back to the gray branch badge once a re-armed card retires the merged status", () => {
     setStatus("s1", "merged");
     usePrStore.getState().updateCard("s1", {
@@ -1630,8 +1613,6 @@ describe("PrLifecycleCard — open PR details", () => {
     // Opening the overflow menu (a button) must not switch the tab.
     await user.click(screen.getByLabelText("Pull request actions"));
     expect(onOpenDetails).not.toHaveBeenCalled();
-
-    // button). Clicking it must not switch tab. fireEvent bypasses the
 
     const mergeButtons = await screen.findAllByTitle("Enable auto-merge");
     fireEvent.click(mergeButtons[mergeButtons.length - 1]);

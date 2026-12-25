@@ -38,23 +38,10 @@ function formatWeekRange(week: string): string {
   return `${formatWeek(week)} – ${formatWeek(end.toISOString().slice(0, 10))}`;
 }
 
-/**
- * docs/252 req 16 — three series on a toggle, never stacked. Two segments in
- * one bar carrying two different units invites reading them as parts of a
- * whole, which they are not. Volume is **tokens**, not turns: a turn is not a
- * fixed quantity of anything, and it is not the unit price or quota is computed
- * in.
- *
- * The split still tells its story across the toggle — a week where Paid rises
- * and At API rates falls is a week work moved *off* the plans, which Tokens
- * confirms.
- */
+/** Never stack these series: they carry different units (docs/252-custom-models req 16). */
 type WeeklyMetric = "paid" | "atApiRates" | "tokens";
 
 const WEEKLY_METRICS: { key: WeeklyMetric; label: string }[] = [
-
-  // other metered turn is priced from four unit rates, which cannot express
-
   { key: "paid", label: "Metered" },
   { key: "atApiRates", label: "At API rates" },
   { key: "tokens", label: "Tokens" },
@@ -160,7 +147,6 @@ function WeeklyUsageChart({ weekly }: { weekly: WeeklyUsage[] }) {
               key={w.week}
               className="group relative flex-1 h-full flex flex-col justify-end min-w-0"
             >
-              {/* Persistent per-week value label, sits directly above the bar. */}
               <span
                 className={`pointer-events-none mb-0.5 text-center text-[9px] leading-tight tabular-nums truncate ${
                   isCurrent ? "text-(--color-text-primary) font-medium" : "text-(--color-text-secondary)"
@@ -179,7 +165,6 @@ function WeeklyUsageChart({ weekly }: { weekly: WeeklyUsage[] }) {
             </div>
           );
         })}
-        {/* Average baseline across the bars. */}
         {avg > 0 && (
           <div
             className="pointer-events-none absolute left-0 right-0 flex items-center"
@@ -244,22 +229,8 @@ function SectionHeading({ children }: { children: React.ReactNode }) {
 }
 
 /**
- * docs/252 req 16 — the two headline figures, never one.
- *
- * "Metered spend (est.)" is the only figure that is money, and `est.` is
- * load-bearing rather than hedging: it is computed from the catalogue's four
- * unit rates, which cannot express per-request, image or tiered-cache charges
- * (`catalogue.md`, *Pricing*). Calling it "You paid" would assert a fact about
- * a bank statement.
- *
- * Plan usage is counted in **tokens** with its API-rate value beneath — the
- * number that says whether a subscription is worth keeping. It is deliberately
- * not in the money slot, is prefixed `≈`, and is never summed into the metered
- * figure.
- *
- * A scope with nothing metered says "Nothing", not `$0.00`: a zero reads as
- * telemetry that came back empty, which is the wrong impression for what is the
- * normal case for a subscription user.
+ * Metered money and plan usage are never summed (docs/252-custom-models req 16). "est."
+ * stays: catalogue rates cannot express per-request or tiered charges.
  */
 function UsageHeadline({ totals, testId }: { totals: UsageTotals; testId: string }) {
   const hasIncluded = totals.includedTokens > 0 || totals.atApiRatesUsd > 0;
@@ -332,30 +303,11 @@ function worstQuota(
 }
 
 /**
- * One row of the split. A metered row shows a price and no quota bar; a plan
- * row shows a bar and no price — that is req 10's "no indicator at all" rule
- * and req 12's billing-mode branch showing up in a third place.
- *
- * The legacy row is colourless and unlabelled by mode on purpose: tinting it as
- * plan or metered would assert the very attribution the bucket exists to admit
- * is missing. Its name says what is missing rather than when the row was
- * written, because the bucket is no longer purely historical (req 16,
- * planning#343): work that resolves no model writes into it going forward.
- *
- * Those forward rows are recorded **unpriced** (`non-turn-work.ts`), so they add
- * volume and no money. A bucket holding nothing else therefore has no figure to
- * print, and prints "Unpriced" rather than a `$0.00` that would assert the work
- * was free. When it *does* carry money, "earlier accounting" is the honest label
- * for a dollar figure of unknown provenance — which is not a claim that every
- * such dollar is pre-feature: a sub-agent consult whose stored default predates
- * the triple also writes an unattributed row and keeps the harness's own figure
- * (`services/sub-agent.ts`). That is phase 3's shape, unchanged here.
- *
- * An install-level row (docs/299 req 7) is background work that belonged to no
- * session — a transcript cleaned while nothing was open. It is deliberately not
- * the legacy row: its provider and billing mode are known, so it keeps its
- * price, its quota bar and its provider name, and only adds what is different
- * about it. It reaches install-wide reporting alone, never a session's own view.
+ * A metered row shows a price; a plan row shows its API-rate equivalent, and a quota bar when a
+ * current window reports a percentage (docs/252-custom-models reqs 10, 16).
+ * Legacy rows stay unlabelled by mode because their attribution is unknown; with no money
+ * they read "Unpriced", not $0.00. Install-level rows (docs/299-direct-provider-calls req 7)
+ * keep their provider and price.
  */
 function UsageGroupRow({
   group,
@@ -523,8 +475,6 @@ export function UsageModal({ currentSessionUsage, allUsage, onClose, modelInfo, 
 
   const sessionAvg = currentSessionUsage ? averagePerTurn(currentSessionUsage.totals) : null;
   const allAvg = allUsage ? averagePerTurn(allUsage.totals) : null;
-  // Costliest first — with room for a full list, ordering by spend is what makes
-
   const rankedSessions = allUsage ? [...allUsage.sessions].sort(compareSessionsBySpend) : [];
 
   return (
@@ -533,7 +483,6 @@ export function UsageModal({ currentSessionUsage, allUsage, onClose, modelInfo, 
         className="rounded-lg border-(--color-border-secondary) max-w-3xl w-full mx-4 max-h-[85vh] overflow-y-auto"
         data-testid="usage-modal-backdrop"
       >
-        {/* Header */}
         <div className="flex items-center px-5 py-4 border-b border-(--color-border-secondary)">
           <DialogTitle className="text-lg font-semibold">Usage Summary</DialogTitle>
         </div>
@@ -541,7 +490,6 @@ export function UsageModal({ currentSessionUsage, allUsage, onClose, modelInfo, 
         {/* Body — two columns on desktop, single column on mobile. The trend
             chart spans both so its bars stay wide enough to label. */}
         <div className="px-5 py-4 grid md:grid-cols-2 gap-x-6 gap-y-5">
-          {/* Current session */}
           <section>
             <SectionHeading>This session</SectionHeading>
             {currentSessionUsage ? (
@@ -551,9 +499,8 @@ export function UsageModal({ currentSessionUsage, allUsage, onClose, modelInfo, 
                   {modelInfo && (
                     <Stat label="Model" value={formatModelName(modelInfo.model)} testId="usage-model-name" />
                   )}
-                  {/* A turn count describes the SESSION; it is not the volume
-                      measure any more (req 16), which is why it sits here and
-                      not in the headline. */}
+                  {/* Turns are not the volume measure, so the count stays out of the headline
+                      (docs/252-custom-models req 16). */}
                   <Stat label="Turns" value={`${currentSessionUsage.turnCount}`} />
                   <Stat
                     label="Tokens"
@@ -573,7 +520,6 @@ export function UsageModal({ currentSessionUsage, allUsage, onClose, modelInfo, 
             )}
           </section>
 
-          {/* All sessions */}
           <section>
             <SectionHeading>All sessions</SectionHeading>
             {allUsage && allUsage.totalTurns > 0 ? (
@@ -610,7 +556,6 @@ export function UsageModal({ currentSessionUsage, allUsage, onClose, modelInfo, 
             />
           )}
 
-          {/* Context usage */}
           {modelInfo && contextTokens !== undefined && contextTokens > 0 && (
             <section data-testid="context-usage-section">
               <SectionHeading>Context usage</SectionHeading>
@@ -633,7 +578,6 @@ export function UsageModal({ currentSessionUsage, allUsage, onClose, modelInfo, 
             </section>
           )}
 
-          {/* Token totals */}
           {hasTurnTokens && (
             <section data-testid="token-totals-section">
               <SectionHeading>Token totals</SectionHeading>
@@ -657,13 +601,9 @@ export function UsageModal({ currentSessionUsage, allUsage, onClose, modelInfo, 
             </div>
           )}
 
-          {/* Per-turn token breakdown */}
           {hasTurnTokens && turnUsage && turnUsage.length > 0 && (
             <section data-testid="turn-breakdown-section">
               <SectionHeading>Per-turn breakdown</SectionHeading>
-              {/* Header + rows share one column template so the labels line up
-                  with their values — with a header the rows no longer need to
-                  spell out "In:" / "Out:" inline. */}
               <div className={`${TURN_ROW_COLS} text-[10px] uppercase tracking-wide text-(--color-text-secondary) pb-1 border-b border-(--color-border-primary)`}>
                 <span>Turn</span>
                 <span className="text-right">In</span>
@@ -709,7 +649,6 @@ export function UsageModal({ currentSessionUsage, allUsage, onClose, modelInfo, 
             </section>
           )}
 
-          {/* Per-session breakdown */}
           {rankedSessions.length > 0 && (
             <section data-testid="recent-sessions-section">
               <SectionHeading>Recent sessions</SectionHeading>

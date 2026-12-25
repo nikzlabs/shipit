@@ -1,20 +1,9 @@
 /**
- * Settings → Integrations → SSH hosts (docs/305-ssh-hosts, req 4).
- *
- * The registry is account-wide and one key per destination (req 11). It is NOT
- * a repo secret and deliberately does not live in Settings → Secrets: a secret
- * resolves into a Compose service, and the agent edits the Compose file.
- *
- * Nothing here can show a private key, because nothing server-side returns one —
- * every read is the public projection. What the user needs from this screen is
- * the `authorized_keys` line to install on the server, and the fingerprint of
- * the host key ShipIt recorded, to compare with the server's own.
- *
- * A destination is edited in place (req 14) rather than deleted and re-added,
- * because the grant on each session names the destination's id: re-adding mints
- * a new id and silently revokes it everywhere.
- *
- * The component `integrations.sshHosts` names (docs/308-data-driven-settings).
+ * Settings → Integrations → SSH hosts (docs/305-ssh-hosts), an account-wide registry. Not in
+ * Settings → Secrets: a secret resolves into a Compose service, and the agent edits the
+ * Compose file.
+ * No read returns a private key. A destination is edited in place, because session grants
+ * name its id.
  */
 
 // eslint-disable-next-line no-restricted-imports -- useEffect: load the account-wide registry when this panel mounts (external system sync)
@@ -50,16 +39,9 @@ interface HostForm {
 const EMPTY_FORM: HostForm = { label: "", address: "", user: "", port: "22" };
 
 /**
- * One box of the destination form, **bound to its own declaration and carrying
- * that declaration's words** (docs/299-agent-settings-access req 7, plan.md →
- * Bespoke panels declare per field). One binding for the whole form would be the
- * loophole one entry per panel leaves open, so each box names the field it
- * writes.
- *
- * Every box is plain text, the port included: `type="number"` reads back `""`
- * for anything that is not a number, so `abc` would be sent as an empty port and
- * coerced to 22 — a silent move of the destination, and on an edit one that also
- * forgets the key recorded for the port it really had.
+ * One box bound to its own declaration (docs/299-agent-settings-access/plan.md). The port is a
+ * text field: `type="number"` reads `abc` as empty, which would silently become 22
+ * and drop the recorded host key.
  */
 function SshField({
   settingKey,
@@ -93,12 +75,7 @@ function SshField({
         disabled={disabled}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        /*
-          The declaration's label is the accessible NAME and its description is
-          a description, rather than both running together into the name — which
-          is what a wrapping `<label>` alone produces once there is help text in
-          it, and what left `getByLabelText("Address")` with nothing to find.
-        */
+        /* Without this, the wrapping label puts the description in the accessible name. */
         aria-label={label}
         aria-describedby={describedBy}
       />
@@ -106,17 +83,7 @@ function SshField({
   );
 }
 
-/**
- * The same four fields for a new destination and for an edit, so both validate
- * alike — and so both carry the declarations, which is why the boxes live in one
- * component rather than two. Disabled while a save is in flight: an edit typed
- * after the request left is not in it, and the reset on success would drop it
- * without a trace.
- *
- * One column, not two: each box now renders its declaration's description under
- * its label, which a two-column grid squeezes — and the edit form sits inside a
- * destination row, which is narrower still.
- */
+/** Disabled during a save: an edit typed after the request left would be lost. */
 function HostFields({
   form,
   onChange,
@@ -185,11 +152,6 @@ export function SshHostsSettings() {
     return () => { cancelled = true; };
   }, []);
 
-  /**
-   * One submit for both modes. An edit is a PATCH of the same four fields, which
-   * keeps every session's grant — the grant names the destination's id, and
-   * delete-and-re-add would mint a new one.
-   */
   const save = async () => {
     if (!editor) return;
     const editingId = editor.kind === "edit" ? editor.id : null;
@@ -204,9 +166,7 @@ export function SshHostsSettings() {
             label: form.label,
             address: form.address,
             user: form.user,
-            // The raw field, so the route rejects "abc" or "0" and says why. Coercing
-            // here would send 22 instead, quietly moving the destination — and on an
-            // edit that also forgets the key recorded for the real port.
+            // The raw field, so the route rejects "abc" instead of a silent 22.
             port: form.port.trim(),
           }),
         },

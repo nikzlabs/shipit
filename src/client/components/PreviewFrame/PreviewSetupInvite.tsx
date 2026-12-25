@@ -1,17 +1,8 @@
 import { Button } from "../ui/button.js";
 
 /**
- * The message the "Ask the agent to set it up" button sends.
- *
- * Lives here, next to the copy that offers it, because `dispatchAgentMessage`
- * appends this verbatim as a visible user bubble — it is chat the user appears
- * to have written, not a private instruction, so it is held to the same bar as
- * the invite above it and names no path, skill, or config key. The agent has
- * /shipit-docs/compose.md and the android-build skill already.
- *
- * The last sentence is load-bearing. The invite asks a question, so "no" has to
- * be an answer the agent may give; without it the button pushes it into fitting
- * a library or a CLI with a preview nobody wanted.
+ * Sent verbatim as a visible user message, so it names no path, skill or config key. The last
+ * sentence lets the agent answer that no preview fits.
  */
 export const PREVIEW_SETUP_PROMPT =
   "Set up a live preview for this repo, so the app runs in ShipIt's preview panel. "
@@ -117,33 +108,22 @@ interface PreviewSetupInviteProps {
 }
 
 /**
- * Shown in the preview panel when the session has no preview configured.
- *
- * The copy names what the *user* has (a web or Android app) and what to do
- * about it, and deliberately says nothing about how ShipIt runs it — `compose`
- * and `shipit.yaml` are ours to know, and a user who just connected a repo has
- * no way to read them as anything but a chore. It is also phrased as a question
- * rather than an instruction, because for a backend-only, library, or CLI repo
- * the honest answer is "no", and the old copy left no room for one.
+ * Shown when the session has no preview configured. The copy never mentions compose or
+ * `shipit.yaml`.
  */
 export function PreviewSetupInvite({ onSendToAgent }: PreviewSetupInviteProps) {
   return (
 
     <div className="text-center max-w-sm px-4 max-h-full overflow-y-auto">
       <PreviewSetupArt />
-      {/* text-lg font-semibold is the documented heading step (design-language
-          skill). Tailwind's preflight resets heading sizes to inherit, so
-          without it this would silently render at the overlay's body size. */}
+      {/* Preflight resets heading sizes, so set one. */}
       <h2 className="text-lg font-semibold text-(--color-text-primary) mt-5 mb-1.5">Your app can run here</h2>
       <p className="text-sm text-(--color-text-secondary) leading-relaxed">
         Do you have a <span className="text-(--color-text-primary) font-medium">web</span> or{" "}
         <span className="text-(--color-text-primary) font-medium">Android</span> app in this repo?
         Ask the agent to set it up. It then runs in this panel while you build.
       </p>
-      {/* The Button base is `whitespace-nowrap h-8`, which clips this label out
-          of the panel's right edge once the pane is dragged to ~200px wide.
-          Overriding both (twMerge lets className win) lets it wrap to two lines
-          and grow instead — measured, it overflowed by 19px at 200px before. */}
+      {/* Overrides the base `nowrap`/`h-8`, so the label wraps in a narrow pane. */}
       {onSendToAgent && (
         <Button
           variant="primary"

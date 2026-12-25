@@ -84,8 +84,7 @@ function applyTaskCall(
       const todo = entry as Record<string, unknown>;
       const id = text(todo?.id) ?? `todo-${n}`;
       const existing = tasks.get(id);
-      // A patch for a row we never saw introduced (compacted away) has no
-
+      // A patch without `content` for a row we never saw (compacted away) has no subject: skip it.
       const subject = text(todo?.content) ?? existing?.subject;
       if (subject === undefined) return;
       tasks.set(id, {
@@ -119,8 +118,8 @@ function applyTaskCall(
     if (input.status === "deleted") return tasks.delete(id);
 
     const existing = tasks.get(id);
-    // An update for a task we never saw created — the create scrolled out of a
-
+    // The create may be gone from a compacted transcript: adopt the update if it names the
+    // task.
     const subject = text(input.subject) ?? existing?.subject;
     if (!subject) return false;
 

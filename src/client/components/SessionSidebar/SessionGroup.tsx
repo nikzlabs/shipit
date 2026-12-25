@@ -468,7 +468,6 @@ export function RepoGroup({
       {dropIndicator === "after" && (
         <div className="absolute left-2 right-2 -bottom-px h-0.5 bg-(--color-success) z-20 rounded-full pointer-events-none" />
       )}
-      {/* Repo header row */}
       <div
         className={`flex items-center gap-1.5 pl-3.5 pr-3 py-1.5 sticky top-0 z-10 group/header ${HEADER_BASE_CLASS}`}
         style={groupBandStyle(color)}
@@ -525,9 +524,6 @@ export function RepoGroup({
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem
-
-              // because nothing is destroyed; normal styling, NOT the destructive
-
               onSelect={onHideRepo}
             >
               <EyeSlashIcon size={ICON_SIZE.XS} className="shrink-0" />
@@ -545,7 +541,6 @@ export function RepoGroup({
         </OverflowMenu>
       </div>
 
-      {/* Session list — hidden when collapsed */}
       {!isCollapsed && (
         <div ref={listRef} data-testid="group-session-list" className={`flex flex-col ${ROW_GAP_CLASS} ${separated ? BAND_CLEARANCE_CLASS : "pb-2"}`}>
           {(() => {
@@ -572,12 +567,9 @@ export function RepoGroup({
             ));
             if (sessions.length === 0) return newSessionButton;
 
-            // a fallback so it never silently disappears from the sidebar.
             return (() => {
-
-              // children, so a child-of-a-child was never rendered. A session whose
-
-              // out) falls back to top level so it never silently disappears.
+              // A session whose root is not in this group falls back to top level, so it
+              // never disappears.
               const idsInGroup = new Set(sessions.map((s) => s.id));
               const broodByRoot = new Map<string, SessionInfo[]>();
               const orphanedChildren = new Set<string>();
@@ -592,9 +584,6 @@ export function RepoGroup({
                 broodByRoot.set(s.rootSessionId, list);
               }
               const isRecentlyResolvedForGroup = isDone;
-
-              // work is never automatically moved under "Recently resolved". The
-
               const pushTree = (s: SessionInfo, target: React.ReactElement[]) => {
                 const brood = broodByRoot.get(s.id);
                 const childCount = brood?.length ?? 0;
@@ -614,9 +603,6 @@ export function RepoGroup({
                   />,
                 );
                 if (!brood || childrenCollapsed) return;
-
-                // never tucked away: hiding it would leave its own descendants
-
                 const renderMember = (member: SessionInfo) => (
                   <SessionItem
                     key={member.id}

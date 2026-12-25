@@ -34,40 +34,12 @@ import type { AgentOption } from "../agent-types.js";
 import type { ModelInfo } from "../utils/model-info.js";
 
 /**
- * docs/138 — three-state, agent-aware permission-mode selector. Replaces the
- * old binary PlanModeToggle. Oversight ladder (most → least): plan → guarded →
- * auto.
- *
- * - `plan`: read-only research/planning.
- * - `guarded`: autonomous, but every shell/network command is safety-checked by
- *   Claude before running; risky ones are blocked. Needs a Sonnet/Opus model
- *   and a Max/Team/Enterprise plan — the model coupling is gated here; the plan
- *   / admin coupling is detected at runtime and falls back automatically.
- * - `auto`: autonomous, no safety check (current default).
- *
- * Agent-aware: only modes in the active agent's `supportedPermissionModes` are
- * offered.
- *
- * ---
- *
- * docs/285 — it now carries the session's **network mode** as well, as a second
- * labelled section in the same flat popover (reqs 5, 6).
- *
- * Network containment gets no control of its own: it is needed rarely, and the
- * composer row is the scarcest space in the product (docs/260 exists to keep
- * that row from pushing Send off the edge). It shares the control that already
- * holds the thing it most resembles — a per-session switch governing what the
- * agent is allowed to do.
- *
- * **Flat, not a drill-down.** Two short sections fit in one menu body, and a
- * setting the user reaches this rarely should not also cost a navigation step.
- * `ComposerSettingsMenu`'s drill-down exists because that menu must survive
- * catalogue growth (dozens of models); this one has at most six rows, forever.
- *
- * **One trigger, every viewport** (req 6). The mode left `ComposerSettingsMenu`
- * entirely rather than appearing in both, so there is one control for one
- * setting — and on mobile that removed a level of nesting rather than adding one
- * (req 9).
+ * Permission mode (docs/138) and session network mode
+ * (docs/285-network-mode-at-session-creation reqs 5, 6, 12) behind one trigger, because composer
+ * row space is scarce (docs/260-composer-toolbar-layout).
+ * A section with Auto as its one mode is hidden. The other modes are offered only when the agent's
+ * `supportedPermissionModes` has them, and `GUARDED_MODEL_GATES` holds the model limits. The plan
+ * or admin limit on guarded mode is found at runtime, where the turn falls back.
  */
 
 /**
@@ -104,15 +76,7 @@ const GUARDED_MODEL_GATES: Partial<Record<AgentId, (model: string) => boolean>> 
   claude: (model) => resolveModelAlias(model) !== "haiku" || model.startsWith("claude-haiku-5-5"),
 };
 
-/**
- * Whether the effective model can run guarded mode on the active harness. The
- * runtime init-field check is the backstop if a model turns out unsupported
- * despite this gate.
- *
- * docs/260 — exported because the composer's settings menu offers the same
- * choice below 700px of composer width, and a second copy of the rule would
- * drift into offering a mode the server then refuses.
- */
+/** Whether the effective model can run guarded mode; the runtime check is the backstop. */
 export function isGuardedModelOk({
   agents,
   activeAgentId,
@@ -191,8 +155,7 @@ export function PermissionModeSelector({
   const modeIsDefault = displayMode === "auto";
 
   const networkIsDefault = !network || network.mode === "inherit";
-  // req 10 — an unread workspace default cannot decide that this session is
-
+  // req 10: until the workspace default is loaded, Inherit warns about nothing.
   const contained = network && (network.mode !== "inherit" || network.loaded)
     ? resolvesToContained(network.mode, network.globalEnabled)
     : false;
@@ -208,9 +171,7 @@ export function PermissionModeSelector({
     : Meta.icon;
   const highlighted = !modeIsDefault || !networkIsDefault;
 
-  // never shows. An explicit pick says it OVERRIDES the workspace: that the
-
-  // what a colour cannot carry.
+  // req 10: touch has no hover, so the accessible name states the effective mode.
   const networkSummary = network
     ? networkIsDefault
       ? network.loaded
@@ -322,8 +283,6 @@ export function PermissionModeSelector({
                     </div>
                     <p className="text-xs text-(--color-text-tertiary) mt-0.5">
                       {m === "inherit"
-                        // req 10 — name the value being inherited, and do NOT
-
                         ? network.loaded
                           ? `Follow the workspace setting — currently ${network.globalEnabled ? "Contained" : "Open"}.`
                           : "Follow the workspace setting."
