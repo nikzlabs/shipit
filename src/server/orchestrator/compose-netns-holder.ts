@@ -317,13 +317,15 @@ export async function retireNetnsHolders(
   }));
 }
 
-/**
- * Removes holders and makes the session's resolvers forget their addresses: they outlive the start,
- * and Docker's DNS lets them keep an answer for 10 minutes. dnsmasq clears its cache on SIGHUP.
- */
+/** Removes holders and makes the session's resolvers, which outlive the start, forget their addresses. */
 async function removeHoldersAndForget(docker: Docker, sessionId: string, ids: string[]): Promise<void> {
   if (ids.length === 0) return;
   await removeHolders(docker, ids);
+  await forgetResolvedNames(docker, sessionId);
+}
+
+/** Docker's DNS lets a resolver keep an answer for 10 minutes. dnsmasq clears its cache on SIGHUP. */
+export async function forgetResolvedNames(docker: Docker, sessionId: string): Promise<void> {
   const resolvers = await docker.listContainers({ filters: { label: [`${EGRESS_RESOLVER_LABEL}=${sessionId}`] } });
   await Promise.all(resolvers.map(async (entry) => {
     try {

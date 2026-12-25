@@ -654,6 +654,9 @@ function buildRoutes(getDocker: () => Docker): Route[] {
   return routes;
 }
 
+/** Fixed, because a session container keeps the address in its `DOCKER_HOST` when ShipIt restarts. */
+export const DOCKER_PROXY_PORT = 2375;
+
 export function createDockerProxy(deps: DockerProxyDeps): http.Server {
   const socketPath = deps.socketPath ?? DOCKER_SOCKET;
   let docker: Docker | undefined;
@@ -752,39 +755,4 @@ export function createDockerProxy(deps: DockerProxyDeps): http.Server {
     return close(callback);
   };
   return server;
-}
-
-export async function resolveOwnContainerIp(networkName = "bridge"): Promise<string> {
-  const { readFile } = await import("node:fs/promises");
-  const containerId = (await readFile("/etc/hostname", "utf-8")).trim();
-
-  return new Promise((resolve, reject) => {
-    const req = http.request(
-      { socketPath: DOCKER_SOCKET, path: `/containers/${containerId}/json`, method: "GET" },
-      (res) => {
-        const chunks: Buffer[] = [];
-        res.on("data", (chunk: Buffer) => chunks.push(chunk));
-        res.on("end", () => {
-          try {
-            const info = JSON.parse(Buffer.concat(chunks).toString()) as Record<string, unknown>;
-            const networkSettings = info.NetworkSettings as Record<string, unknown> | undefined;
-            const networks = networkSettings?.Networks as Record<string, Record<string, unknown>> | undefined;
-            const net = networks?.[networkName];
-            const ip = net?.IPAddress as string | undefined;
-            if (!ip) {
-              reject(new Error(`Container ${containerId} has no IP on network "${networkName}"`));
-              return;
-            }
-            resolve(ip);
-          } catch (err) {
-            reject(err instanceof Error ? err : new Error(String(err)));
-          }
-        });
-        res.on("error", reject);
-      },
-    );
-
-    req.on("error", reject);
-    req.end();
-  });
 }

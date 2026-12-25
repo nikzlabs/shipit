@@ -13,7 +13,10 @@ import path from "node:path";
 import fs from "node:fs/promises";
 import type { Server as HttpServer } from "node:http";
 import type { FastifyInstance } from "fastify";
-import { SessionContainerManager, resolveAgentDockerLimits } from "./session-container.js";
+import { SessionContainerManager } from "./session-container.js";
+import { adoptedSessionInfo, sandboxDockerAccess } from "./container-config-builder.js";
+import { orchestratorCallbackHost } from "./egress-dns-install.js";
+import { orchestratorFallbackHosts } from "../shared/orchestrator-hosts.js";
 import { ContainerCreateCancelledError } from "./container-lifecycle.js";
 import type { ResolvedEgressConfig } from "./egress-allowlist.js";
 import { ContainerSessionRunner } from "./container-session-runner.js";
@@ -29,7 +32,7 @@ import { schedulingHealth, type SchedulingHealth } from "./scheduling-health.js"
 import { isOverlayEnabled } from "./overlay-session.js";
 import { newOverlayClaimToken, releaseOverlayBaseClaims } from "./overlay-base-claims.js";
 import type { SessionOomCircuitBreaker } from "./oom-circuit-breaker.js";
-import { createDockerProxy, resolveOwnContainerIp } from "./docker-proxy.js";
+import { createDockerProxy, DOCKER_PROXY_PORT } from "./docker-proxy.js";
 import { SessionImages } from "./session-images.js";
 import type { SessionInfo as DockerProxySessionInfo } from "./docker-proxy.js";
 import type { SessionInfo } from "../shared/types.js";
@@ -234,20 +237,9 @@ export async function setupContainerManager(
         containerManager.dockerClient, activeIds, { stackName: process.env.DOCKER_STACK },
       );
       if (composeOrphans > 0) console.log(`[server] Cleaned up ${composeOrphans} orphan compose container(s)`);
-      const rediscovered = await containerManager.rediscover(activeIds, (sessionId) => {
-        const session = sessionManager.get(sessionId);
-        if (!session?.workspaceDir) return undefined;
-        const limits = resolveAgentDockerLimits(session.workspaceDir);
-        return {
-          workspaceDir: session.workspaceDir,
-          dockerAccess: limits.dockerAccess,
-          resourceLimits: limits.dockerAccess ? {
-            memory: limits.memoryLimit,
-            cpuQuota: limits.cpuQuota,
-            pidsLimit: limits.pidsLimit,
-          } : undefined,
-        };
-      });
+      const rediscovered = await containerManager.rediscover(
+        activeIds, (sessionId) => adoptedSessionInfo(sessionManager.get(sessionId)),
+      );
       if (rediscovered > 0) console.log(`[server] Rediscovered ${rediscovered} container(s) from previous run`);
       // Recover tokens from sidecars that survived the orchestrator restart.
       setEgressDecisionTokenRecovery(
@@ -285,7 +277,8 @@ export async function setupContainerManager(
     : undefined;
   if (containerManager && sessionImages) {
     try {
-      const proxyAdvertiseIp = await resolveOwnContainerIp(process.env.DOCKER_NETWORK);
+      // Not the callback host, which can be this container's own name and change when it is recreated.
+      const proxyHost = orchestratorFallbackHosts()[0] ?? orchestratorCallbackHost();
       const proxy = createDockerProxy({
         getSessionByContainerIp: (ip: string): DockerProxySessionInfo | undefined => {
           const sc = containerManager.getSessionByContainerIp(ip);
@@ -304,11 +297,11 @@ export async function setupContainerManager(
         stackName: process.env.DOCKER_STACK,
       });
       await new Promise<void>((resolve) => {
-        proxy.listen(0, "0.0.0.0", () => {
+        proxy.listen(DOCKER_PROXY_PORT, "0.0.0.0", () => {
           const addr = proxy.address();
           if (addr && typeof addr === "object") {
-            containerManager.setDockerProxy(proxyAdvertiseIp, addr.port, process.env.SESSION_WORKER_DOCKER_IMAGE);
-            console.log(`[server] Docker API proxy listening on 0.0.0.0:${addr.port} (advertised as ${proxyAdvertiseIp})`);
+            containerManager.setDockerProxy(proxyHost, addr.port, process.env.SESSION_WORKER_DOCKER_IMAGE);
+            console.log(`[server] Docker API proxy listening on 0.0.0.0:${addr.port} (advertised as ${proxyHost})`);
           }
           resolve();
         });
@@ -465,9 +458,7 @@ async function attemptContainerCreate(
     const pnpmStoreDir = opts.session
       ? mgr.preparePnpmStore({ sessionId, workspaceDir: opts.workspaceDir, session: opts.session })
       : undefined;
-    const sandboxDockerAccess = opts.session?.kind === "sandbox"
-      ? !!opts.session.capabilities?.docker
-      : undefined;
+    const dockerAccess = sandboxDockerAccess(opts.session);
     // Read at every create: a run whose schedule was deleted has lost its folder (req 32).
     const { scheduleId, scheduleRunId } = opts.session ?? {};
     const scheduleNotesDir = scheduleId && scheduleRunId
@@ -481,7 +472,7 @@ async function attemptContainerCreate(
       depCacheDir: opts.depCacheDir,
       pnpmStoreDir,
       opsSession: opts.opsSession,
-      ...(sandboxDockerAccess !== undefined ? { dockerAccess: sandboxDockerAccess } : {}),
+      ...(dockerAccess !== undefined ? { dockerAccess } : {}),
       overlaySpecs,
       ...(scheduleNotesDir ? { scheduleNotesDir } : {}),
     });

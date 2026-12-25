@@ -1443,6 +1443,36 @@ describe("Docker API proxy", () => {
       expect(hc?.CpuQuota).toBe(200_000);
     });
 
+    it("keeps a --cpus limit alone, as Docker refuses it beside a quota or a period", async () => {
+      const res = await makeRequest(proxyUrl, "POST", "/v1.41/containers/create", {
+        Image: "alpine",
+        HostConfig: { NanoCpus: 1_500_000_000, CpuQuota: 0, CpuPeriod: 0 },
+      });
+      expect(res.status).toBe(201);
+      const hc = daemon.containers.get((res.body as any).Id)?.hostConfig;
+      expect(hc).toMatchObject({ NanoCpus: 1_500_000_000, CpuQuota: 0, CpuPeriod: 0, CpuShares: SESSION_CPU_SHARES });
+    });
+
+    it("caps a --cpus limit above the session's", async () => {
+      const res = await makeRequest(proxyUrl, "POST", "/v1.41/containers/create", {
+        Image: "alpine",
+        HostConfig: { NanoCpus: 64_000_000_000 },
+      });
+      expect(res.status).toBe(201);
+      const hc = daemon.containers.get((res.body as any).Id)?.hostConfig;
+      expect(hc?.NanoCpus).toBe(2_000_000_000);
+      expect(hc).not.toHaveProperty("CpuQuota");
+    });
+
+    it.each([-1, 0])("applies the session's quota for NanoCpus %i, which limits nothing", async (nanoCpus) => {
+      const res = await makeRequest(proxyUrl, "POST", "/v1.41/containers/create", {
+        Image: "alpine",
+        HostConfig: { NanoCpus: nanoCpus },
+      });
+      const hc = daemon.containers.get((res.body as any).Id)?.hostConfig;
+      expect(hc).toMatchObject({ CpuQuota: 200_000, CpuPeriod: 100_000 });
+    });
+
     it("caps negative PidsLimit values", async () => {
       const res = await makeRequest(proxyUrl, "POST", "/v1.41/containers/create", {
         Image: "alpine",
@@ -1963,6 +1993,19 @@ describe("Docker API proxy", () => {
           Name: "ranged", IPAM: { Config: [{ Subnet: "10.10.10.0/24" }] },
         });
         expect(res.status).toBe(403);
+        expect(daemon.networks.size).toBe(0);
+      });
+
+      it("refuses a chosen address range however its fields are spelled", async () => {
+        const range = [{ Subnet: "10.10.10.0/24" }];
+        for (const body of [
+          { ipam: {}, IPAM: { Config: range } },
+          { IPAM: { config: [], Config: range } },
+          { ipam: { Config: range } },
+        ]) {
+          const res = await makeRequest(proxyUrl, "POST", "/v1.41/networks/create", { Name: "ranged", ...body });
+          expect(res.status).toBe(403);
+        }
         expect(daemon.networks.size).toBe(0);
       });
 

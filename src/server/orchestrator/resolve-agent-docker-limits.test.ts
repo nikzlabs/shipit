@@ -11,6 +11,7 @@ import {
   deriveSessionCpuSizing,
   SESSION_CPU_SHARES,
 } from "./session-container.js";
+import { adoptedSessionInfo } from "./container-config-builder.js";
 import { expectInvalidShipitConfig } from "../shared/shipit-config-test-guard.js";
 
 const MIB = 1024 * 1024;
@@ -254,5 +255,30 @@ describe("resolveAgentDockerLimits", () => {
     const dir = setup();
     write(dir, "capabilities:\n  docker: true\n");
     expect(resolveAgentDockerLimits(dir).dockerAccess).toBe(false);
+  });
+});
+
+describe("adoptedSessionInfo", () => {
+  let dir: string;
+  beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), "adopted-session-")); });
+  afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); });
+
+  const capabilities = { docker: true, git: false, dangerousGitHubOps: false, network: true };
+
+  it("keeps the Docker access the user granted a sandbox, with its limits", () => {
+    const info = adoptedSessionInfo({ kind: "sandbox", capabilities, workspaceDir: dir });
+    const limits = resolveAgentDockerLimits(dir);
+    expect(info).toEqual({
+      workspaceDir: dir,
+      dockerAccess: true,
+      resourceLimits: { memory: limits.memoryLimit, cpuQuota: limits.cpuQuota, pidsLimit: limits.pidsLimit },
+    });
+  });
+
+  it("gives a sandbox none without the grant, whatever a shipit.yaml in it says", () => {
+    fs.writeFileSync(path.join(dir, "shipit.yaml"), "compose:\n  file: docker-compose.yml\n  docker-socket: true\n");
+    expect(adoptedSessionInfo({ kind: "sandbox", capabilities: { ...capabilities, docker: false }, workspaceDir: dir }))
+      .toEqual({ workspaceDir: dir, dockerAccess: false });
+    expect(adoptedSessionInfo({ workspaceDir: dir })?.dockerAccess).toBe(true);
   });
 });
