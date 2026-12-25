@@ -45,6 +45,7 @@ import {
 } from "./services/index.js";
 import { PR_LIST_STATES, type PrListState } from "./github-auth-prs.js";
 import { getErrorMessage } from "./validation.js";
+import { publishAnswerHold } from "./turn-admission.js";
 import { guardMergeSync } from "./services/branch-sync.js";
 import { mergeFlushRefusal } from "./services/merge-gate.js";
 import { captureTurn, settleAgentMerge, type TurnToken } from "./services/agent-merge-settlement.js";
@@ -420,6 +421,14 @@ export async function registerGitHubRoutes(
           if (gitDir === dir && treeRewritten) {
             onWorkspaceRewritten(deps.runnerRegistry.get(request.params.id), "release-prepare");
           }
+        }
+
+        // docs/322 req 9 — saved here: the card is on screen from now, whatever becomes of the turn.
+        if (result.kind === "prerelease-proposed") {
+          for (const s of deps.runnerRegistry.get(request.params.id)?.steeredMessages ?? []) s.beforeReleaseCard = true;
+          publishAnswerHold(sessionManager, deps, request.params.id, true);
+          // The turn can be over already, and a scheduled run filed as finished.
+          deps.scheduleRunner?.decideRunFinished(request.params.id);
         }
 
         const poller = deps.releaseStatusPoller;

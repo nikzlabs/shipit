@@ -76,6 +76,7 @@ import {
   type TurnStatusFacts,
 } from "./services/session-status.js";
 import { releaseQueuedTurn } from "./queue-drain.js";
+import { endsOnReleaseProposal } from "./release-markers.js";
 import { POST_TURN_HOLD_MAX_MS } from "./post-turn-hold.js";
 import { publishAnswerHold } from "./turn-admission.js";
 import { retireRewindUndo } from "./chat-history.js";
@@ -132,6 +133,8 @@ export interface TurnInput {
   // A retry or adoption of a turn that already started: it does not count as
   // new use of a merged session (docs/316-done-sessions-return-memory req 5).
   continuesTurn?: boolean;
+  /** docs/322 req 9 — a retry whose first attempt can have raised a release card the user has not answered. */
+  keepsAnswerHold?: boolean;
   // Retries exclude every recorded route; use only actual provider refusals.
   attemptLedger?: readonly RefusedAttempt[];
   /** Shared by a turn's attempts; `rowId` is the user row the first one wrote (docs/007 req 5). */
@@ -596,11 +599,11 @@ export async function executeAgentTurn(
   // what holds it.
   forgetHeldTurn(deps.answerHold, input);
   if (input.automatic !== true && !input.adopt) {
-    publishAnswerHold(deps.answerHold, deps.listenerDeps, sessionId, false);
+    if (!input.keepsAnswerHold) publishAnswerHold(deps.answerHold, deps.listenerDeps, sessionId, false);
     // A Stop pressed while this turn set up is the user's last word; a retry of it counts too.
     if (!(runner && stoppedByUser(runner))) reopenStoppedOrFinishedRun();
     // req 4 — what the hold kept runs after this turn, from the queue it waits in now.
-    if (runner) requeueHeldTurns(runner);
+    if (runner && !input.keepsAnswerHold) requeueHeldTurns(runner);
   }
   retireRewindUndo(deps.listenerDeps.chatHistoryManager, sessionId);
   if (runner) {
@@ -618,6 +621,9 @@ export async function executeAgentTurn(
   let thisTurnEpoch = runner?.turnEpoch;
   const turnIsCurrent = (): boolean =>
     !runner || thisTurnEpoch === undefined || runner.turnEpoch === thisTurnEpoch;
+
+  const userRepliedInTurn = (): boolean =>
+    runner?.steeredMessages.some((s) => s.delivered && s.automatic !== true && !s.beforeReleaseCard) ?? false;
 
   const persistGuard: { done: boolean; rowId?: number } = input.persistGuard ?? { done: false };
   const persistUserMessageOnce = (sid: string): boolean => {
@@ -785,6 +791,7 @@ export async function executeAgentTurn(
       reuseExistingAgent: false,
       emitUserEcho: false,
       continuesTurn: true,
+      keepsAnswerHold: !userRepliedInTurn(),
       persistGuard,
     });
     return true;
@@ -858,6 +865,7 @@ export async function executeAgentTurn(
       reuseExistingAgent: false,
       emitUserEcho: false,
       continuesTurn: true,
+      keepsAnswerHold: !userRepliedInTurn(),
       persistGuard,
     });
   };
@@ -1088,7 +1096,8 @@ export async function executeAgentTurn(
       statusUpdated: runner?.statusUpdated ?? false,
       // Not `wasInterrupted`: that also latches on a user stop, and a stopped turn did the
       // session's work, so req 38 asks it for the card like any other (docs/303 plan.md).
-      awaitingAnswer: runner?.awaitingUserAnswer ?? false,
+      // docs/322 req 9 — read from the text: the card is posted after the drain.
+      awaitingAnswer: (runner?.awaitingUserAnswer ?? false) || endsOnReleaseProposal(turnText()),
       // Not `receivedResult`: adoption keeps that from the predecessor on purpose, and a
       // crashed adopted turn produced no result of its own to judge.
       receivedResult: sawOwnResult,
@@ -1104,7 +1113,7 @@ export async function executeAgentTurn(
     // write into, leaves the hold to whatever the user does next.
     if (facts.awaitingAnswer) {
       publishAnswerHold(deps.answerHold, deps.listenerDeps, sessionId, true);
-    } else if (runner?.steeredMessages.some((s) => s.delivered && s.automatic !== true)) {
+    } else if (runner && userRepliedInTurn()) {
       // req 3 — the agent read a reply of the user's inside an automatic turn. After a Stop the
       // held turns wait for the user's next turn.
       const released = publishAnswerHold(deps.answerHold, deps.listenerDeps, sessionId, false);
@@ -1526,6 +1535,11 @@ export async function executeAgentTurn(
         return;
       }
       try {
+        // Codex can send its last text after the result, so settlement did not see the proposal.
+        // A disposed runner's flow can end after the user replied on its replacement.
+        if (turnIsCurrent() && !runner.disposed && !turnFacts?.awaitingAnswer && endsOnReleaseProposal(turnText())) {
+          publishAnswerHold(deps.answerHold, deps.listenerDeps, sessionId, true);
+        }
         await deps.postTurnReleaseFlow(sessionId, runner.sessionDir, turnText(), emit);
       } catch (err) {
         console.error("[turn] release flow failed:", err);

@@ -69,6 +69,11 @@ export function countReleaseMarkerComments(text: string): number {
   return [...text.matchAll(MARKER_OPENING_RE)].length;
 }
 
+/** The turn waits for the user to confirm a release: a later marker supersedes the proposal. */
+export function endsOnReleaseProposal(text: string): boolean {
+  return parseReleaseMarkers(text).at(-1)?.action === "propose";
+}
+
 export function parseReleaseMarkers(text: string): ReleaseMarker[] {
   if (!text?.includes("shipit:release")) return [];
   const out: ReleaseMarker[] = [];

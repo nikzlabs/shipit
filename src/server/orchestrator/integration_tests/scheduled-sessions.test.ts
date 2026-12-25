@@ -409,6 +409,28 @@ describe("Integration: finished runs, Stop and Delete (reqs 22, 31, 32, 33)", ()
     expect((await runsOf(id))[0]).toMatchObject({ outcome: "started", result: "Merged two security PRs." });
   });
 
+  it("does not file a run that proposed a release until the user answers (docs/322 req 9)", { timeout: 15_000 }, async () => {
+    const id = await createSchedule();
+    const sessionId = await startRunningRun(id, "2026-10-07T09:00:30Z");
+    agents[0]!.emit("event", {
+      type: "assistant",
+      message: {
+        content: [{
+          type: "text",
+          text: `Ready.\n<!--shipit:release {"action":"propose","version":"0.3.0","tag":"v0.3.0"}-->`,
+        }],
+      },
+    });
+    agents[0]!.finish();
+    await waitFor(() => sessionManager.get(sessionId)?.lastTurnOutcome === "ok" && idle(sessionId), "the turn's end");
+    expect(finishedAt(sessionId)).toBeUndefined();
+
+    registry().get(sessionId)!.dispatch(testDispatch({ text: "Cancel the 0.3.0 release" }));
+    await waitFor(() => agents.length === 2 && agents[1]!.runCalled, "the user's reply");
+    agents[1]!.finish();
+    await waitFor(() => !!finishedAt(sessionId), "the run filed as finished");
+  });
+
   it("does not file a run whose turn ended on an error (req 31)", { timeout: 15_000 }, async () => {
     const id = await createSchedule();
     const sessionId = await startRunningRun(id, "2026-10-07T09:00:30Z");

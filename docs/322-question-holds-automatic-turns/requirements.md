@@ -40,6 +40,10 @@ shouldn't be interrupted by rebase, fix ci, and any other automatic turns".
 8. Held automatic turns are saved in ShipIt's database. A held turn is not lost
    when the session's container is stopped or restarted, or when ShipIt
    restarts; it still runs after the user's reply.
+9. A turn that ends by proposing a release waits for the user in the same way as
+   a question: the session is marked as waiting, requirements 1–8 apply, and the
+   session is not done, nor a scheduled run finished, until the user confirms,
+   cancels or sends any other message.
 
 ## Open questions
 
@@ -69,6 +73,10 @@ None.
   reached a parent that asked a question, and chose to let all messages pass
   the hold. Recorded in req 2. A stopped scheduled run (docs/324 req 33) still
   holds them.
+
+- 2026-12-25 — Does a release proposal, which waits for the user's confirmation,
+  mark the session and hold automatic turns as a question does? The user approved
+  the offered follow-up that said so. Recorded as req 9.
 
 Requirements 2–6 spell out the words of the request: "automatic" is
 the class requirement 2 lists, and "shouldn't be interrupted" is about *when*
