@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import { constants, type ReadStream } from "node:fs";
 import { scanFileTree } from "../../shared/file-tree.js";
 import { openWithinRoot, readFileWithinRoot } from "../session-file-open.js";
+import { isRewoundUploadName } from "../rewound-uploads.js";
 import { findMarkdownFiles } from "../markdown.js";
 import type { DocEntry } from "../../shared/types.js";
 import { ServiceError } from "./types.js";
@@ -214,9 +215,12 @@ export async function saveUploadedFile(
   for (let attempt = 0; ; attempt++) {
     finalName = attempt === 0 ? sanitized : `${base}-${attempt}${ext}`;
     filePath = path.join(uploadsDir, finalName);
+    if (await isRewoundUploadName(uploadsDir, finalName)) continue;
     try {
       await fs.writeFile(filePath, data, { flag: "wx" });
-      break;
+      // Again: a rewind can take the old file away between the first check and the create.
+      if (!await isRewoundUploadName(uploadsDir, finalName)) break;
+      await fs.unlink(filePath);
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === "EEXIST") continue;
       // Remove a partial file before failing; the caller has not received its name.

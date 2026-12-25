@@ -805,8 +805,10 @@ export async function registerRoutes(
       };
       containerManager?.on("container_started", onContainerStarted);
 
+      let socketClosed = false;
       const attachToRunner = (runner: SessionRunnerInterface) => {
-        if (attachedRunner === runner) return;
+        // The close handler has detached already, so nothing would remove this viewer again.
+        if (socketClosed || attachedRunner === runner) return;
         detachFromRunner();
         attachedRunner = runner;
         runnerMessageListener = (msg: WsServerMessage) => { send(msg); };
@@ -1466,6 +1468,7 @@ export async function registerRoutes(
 
       socket.on("close", () => {
         console.log(`[ws] session client disconnected: ${sessionId}`);
+        socketClosed = true;
         stopKeepalive();
         containerManager?.off("container_started", onContainerStarted);
         offDetailsChanged();

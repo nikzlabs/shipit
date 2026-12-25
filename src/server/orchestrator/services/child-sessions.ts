@@ -927,7 +927,7 @@ async function deriveTerminalOutcome(
 ): Promise<"idle" | "error" | "archived" | "running"> {
   const child = sessionManager.get(childSessionId);
   if (child?.parentSessionId !== parentSessionId) return "archived";
-  if (child.archived || child.userArchived) return "archived";
+  if (child.archived || child.userArchived || sessionManager.isArchiving(childSessionId)) return "archived";
 
   let runner = runnerRegistry.get(childSessionId);
   if (!isRunnerIdle(runner) && runner) {
@@ -935,6 +935,8 @@ async function deriveTerminalOutcome(
     await runner.verifyRunningState();
     runner = runnerRegistry.get(childSessionId);
   }
+  // A restart can still hand queued messages, or a follow-up turn, to the runner it makes.
+  if (runner?.sessionHold || runnerRegistry.isBeingReplaced(childSessionId)) return "running";
   if (isRunnerIdle(runner)) {
     const errored = (runner?.lastTurnErrored ?? false) || child.lastTurnErrored === true;
     return errored ? "error" : "idle";
@@ -1005,7 +1007,12 @@ export async function waitForChildIdle(
       })();
     };
     const onIdle = (): void => reDerive();
-    const onDisposed = (): void => finish("archived");
+    // A restart or a failed start disposes the runner too, and the child's state settles only
+    // after it. An archive disposes the runner before the row says so.
+    const onDisposed = (): void => {
+      if (segmented && !sessionManager.isArchiving(childSessionId)) finish("pending");
+      else reDerive();
+    };
     const timer = setTimeout(() => {
       // Recheck at the deadline in case the idle event was missed.
       void (async () => {

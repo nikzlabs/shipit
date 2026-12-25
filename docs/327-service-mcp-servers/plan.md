@@ -118,8 +118,7 @@ withholds a server, and says why:
 `src/server/session/mcp-service-proxy.ts`, bundled by
 `scripts/build-mcp-bridges.mjs` beside the `shipit` bridge (docs/199) and
 launched as `node mcp-service-proxy.js <url>`. The URL is an argument, not an
-environment variable: Codex sets an MCP child's environment for the whole
-process, so two servers would share one variable.
+environment variable.
 
 - **`initialize`** is answered at once, with `tools: { listChanged: true }`.
   Nothing waits for the service, so an agent's MCP start-up deadline never
@@ -136,6 +135,9 @@ process, so two servers would share one variable.
 - **Reachable:** the proxy reads the list again every 60 s and sends
   `tools/list_changed` when it changed — a plugin refresh can restart the
   service with other tools (req 8).
+- **A lost connection with calls on it** stays open until those calls end; new
+  requests use a new one. A service can be too busy with a call to answer the
+  list, and closing its connection would lose the call.
 - **`tools/call`** goes to the service with the agent's arguments, and its result
   comes back unchanged. A call the service cannot be reached for returns a tool
   error that names the service, the URL and `shipit service list`, and puts the

@@ -86,6 +86,13 @@ describe("normalizeFileChangeDiff", () => {
     expect(normalizeFileChangeDiff({ diff: "gone\n" }, "delete")).toBe("-gone");
   });
 
+  it.each(["add", "delete"])("reads the content of an %s as content when lines of it look like a diff", (kind) => {
+    const sign = kind === "add" ? "+" : "-";
+    const lines = ["# Title", "- one", "+ two", "--- a", "@@ -1 +1 @@", "diff --git a b"];
+    expect(normalizeFileChangeDiff({ diff: `${lines.join("\n")}\n` }, kind))
+      .toBe(lines.map((line) => `${sign}${line}`).join("\n"));
+  });
+
   it("returns undefined when no diff is present", () => {
     expect(normalizeFileChangeDiff({}, "add")).toBeUndefined();
     expect(normalizeFileChangeDiff({ diff: "" }, "add")).toBeUndefined();

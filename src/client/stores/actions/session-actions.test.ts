@@ -190,6 +190,42 @@ describe("resumeSessionInternal", () => {
     expect(useUiStore.getState().mobilePanel).toBe("chat");
   });
 
+  describe("a page opened on a session, then a switch", () => {
+    const saved = () => [...useIssuesStore.getState().filters.priorities];
+    beforeEach(() => {
+      useSessionStore.setState({
+        sessionId: "a1",
+        sessions: [session("a1"), session("a2"), { ...session("b"), remoteUrl: "https://github.com/acme/other.git" }],
+      });
+      useIssuesStore.setState({ repoScope: null });
+      useIssuesStore.getState().clearFilters();
+      useIssuesStore.getState().togglePriority("urgent");
+    });
+    afterEach(() => {
+      useIssuesStore.getState().reset();
+      useIssuesStore.setState({ repoScope: null });
+      useSessionStore.setState({ sessions: [] });
+      useRepoStore.setState({ sessionRepoUrls: {} });
+    });
+
+    it("keeps the issue filters within the repository", () => {
+      resumeSessionInternal("a2");
+      expect(saved()).toEqual(["urgent"]);
+    });
+
+    it("keeps them when an unsent draft of the repository is left", () => {
+      useSessionStore.setState({ sessionId: "draft" });
+      useRepoStore.setState({ sessionRepoUrls: { draft: "https://github.com/acme/app.git" } });
+      resumeSessionInternal("a2");
+      expect(saved()).toEqual(["urgent"]);
+    });
+
+    it("clears them for another repository", () => {
+      resumeSessionInternal("b");
+      expect(saved()).toEqual([]);
+    });
+  });
+
   it("drops the plugin declarations on switch", () => {
     useSessionStore.setState({ sessionId: "session-a" });
     usePluginReposStore.setState({

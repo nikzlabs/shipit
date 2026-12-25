@@ -239,6 +239,14 @@ slides on each hit so a sustained retry storm is fully absorbed, while a
 genuinely distinct write (different content, or the same content after the window
 quiesces) still gets its own write + card.
 
+A write that **sets a value** (status, assignee, field edit, comment edit, label
+edit) drops the finished writes of the same verb on the same target when it
+finishes: after A and then B, an A is a new write, not a retry. A label rename drops
+the edits of the new name too, so that a rename after a rename back is a new write. A
+write whose card the user undid is not reused either. The cost: a crashed turn that
+repeats both A and B writes both again and ends on the same value. Comments and
+creates keep the plain window, because a repeat there would post twice.
+
 `recentWrites` holds finished writes only. A second identical request that arrives
 while the first is still running joins it through `writesInFlight` and gets the
 same result, or the same error (`writeOnce`, shared with `handleLabelWrite`). A
@@ -428,7 +436,7 @@ response the checks ran against and costs no extra round-trip.
 
 `handleWrite`'s dedup key is session + tracker + verb + `issueId` + hash(content),
 and a comment edit is scoped to a **comment**, not an issue. The comment id
-therefore rides inside the **hashed content** (`{commentId, body}`) rather than
+therefore has a slot of its own (`part`) rather than
 the `issueId` slot, which stays the issue because it doubles as the card's undo
 target. Keying on the issue alone would collapse two edits to *different*
 comments on the same issue — silently dropping the second and returning the
@@ -505,7 +513,7 @@ target's name for an `edit` — the object being mutated, exactly as the slot ho
 the issue for every issue verb. Keying an edit on anything shared would collapse
 two edits to *different* labels into one, silently dropping the second and
 returning the first's card as if it had succeeded — the trap `comment edit`
-avoided by riding the comment id in its hashed content. Replay of the same edit
+avoided by putting the comment id in its key. Replay of the same edit
 is still absorbed (planning#114).
 
 ### Undo restores only what changed
