@@ -251,7 +251,7 @@ export class MergeWatchManager {
     if (next !== kept) this.deps.sessionManager.setMergeWatch(childSessionId, withUnreportedPrs(watch, next));
   }
 
-  // Called after markMergedAndPruneExcess resolves, when resetting and pushing are safe.
+  // Called after markMergedAndDeleteRemoteBranch resolves, when resetting and pushing are safe.
   async handleSelfMerge(sessionId: string): Promise<void> {
     const session = this.deps.sessionManager.get(sessionId);
     const watch = session?.selfMergeWatch;

@@ -13,7 +13,7 @@ import type { SessionManager } from "../sessions.js";
 import type { CredentialStore } from "../credential-store.js";
 import type { ProviderAccountManager } from "../provider-account-manager.js";
 import type { CIFailureLog } from "../../shared/types/github-types.js";
-import { extractFailedCheckRuns } from "../pr-status-poller.js";
+import { extractFailedCheckRuns } from "../pr-status-parser.js";
 import { prepareSessionAgentEnvironment } from "../session-agent-env.js";
 import { ServiceError } from "./types.js";
 import { chownToSessionWorker, chownTreeToSessionWorker } from "../session-worker-uid.js";

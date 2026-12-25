@@ -52,7 +52,7 @@
 ## Tests
 - [x] Unit: `filterVisibleInSidebar` / `reopenedAfterMerge` predicate cases (`sessions.test.ts`)
 - [x] Unit: `archive`/`unarchive` set `userArchived` + `diskTier`; `listArchived`/`listAll`/`list` semantics
-- [x] Unit: `markMergedAndPruneExcess` no longer archives/disposes excess (`session-merge.test.ts`)
+- [x] Unit: `markMergedAndDeleteRemoteBranch` does not archive excess (`session-merge.test.ts`)
 - [x] Unit: disk-janitor preserves a hot merged session's branch when it fell out of `list()` (`disk-janitor.test.ts`)
 - [x] Integration: merged session reopened (new turn) reappears in `list()` — `sessions.test.ts` drives the full `SessionManager.list()` path (SQL `user_archived=0 AND warm=0` filter + `fromRow` + `filterVisibleInSidebar`): an old merged session beyond the cap is excluded, then bumping `last_used_at` past `merged_at` re-includes it
 - [x] Unit: escalation ladder + guards block destructive descent for running/open/recent sessions; dirty-tree push failure keeps a session at `light`; disk-pressure LRU sweep (`disk-tier-escalation.test.ts`)

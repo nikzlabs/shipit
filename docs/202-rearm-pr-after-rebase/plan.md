@@ -190,7 +190,7 @@ assumptions are wrong for a re-armed (post-merge, rebased) branch:
   information.)
 
 - **The push must tolerate a surviving, diverged remote branch.** Merge-time
-  branch deletion (`markMergedAndPruneExcess`) is **best-effort** and many repos
+  branch deletion (`markMergedAndDeleteRemoteBranch`) is **best-effort** and many repos
   disable auto-delete, so the old remote branch often still exists pointing at
   the pre-merge commits. After a rebase the local branch's history no longer
   contains that ref, so `quickCreatePr`'s plain `git.push("origin", head)`
@@ -290,7 +290,7 @@ persists until they reconnect (snapshot prunes it) or the user opens the new PR
 ## Auto-archive / visual-archive
 
 Merge **never auto-archives** a session today — `onMergeDetectedCb` only calls
-`markMergedAndPruneExcess` (sets `merged_at`, deletes the remote branch). The
+`markMergedAndDeleteRemoteBranch` (sets `merged_at`, deletes the remote branch). The
 workspace stays hot and the runner stays alive. So there is no archive call to
 suppress.
 

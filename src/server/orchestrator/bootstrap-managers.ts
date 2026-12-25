@@ -116,7 +116,6 @@ import {
   type BackgroundHarnessRunner,
 } from "./background-harness-run.js";
 import { createRepoPrefetcher, type RepoPrefetcher } from "./repo-prefetch.js";
-import { pruneSessionVolumes } from "./disk-janitor.js";
 import { stopRetainedStack as stopRetainedStackOf } from "./retained-stack.js";
 import { announceEgressOnContainerStart } from "./egress-container-start.js";
 import { announceGpuOnContainerStart } from "./gpu-container-start.js";
@@ -942,8 +941,6 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
     deps, githubAuthManager, sessionManager, sseBroadcast,
     runnerRegistry, defaultAgentId, createRepoGit, createGitManager, getBareCacheDir,
     mergeWatchManager,
-    pruneSessionVolumes: isTestMode ? undefined : pruneSessionVolumes,
-    containerManager,
     ...(repoPrefetcher ? { onRepoMainAdvanced: (url: string) => repoPrefetcher.prefetchRepo(url) } : {}),
     chatHistoryManager,
     credentialStore,

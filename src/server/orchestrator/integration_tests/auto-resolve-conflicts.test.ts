@@ -260,7 +260,7 @@ describe("auto-resolve-conflicts integration", () => {
 
     expect(manager!.get(sessionId)?.status).toBe("exhausted");
     expect(manager!.get(sessionId)?.attemptCount).toBe(MAX_AUTO_RESOLVE_ATTEMPTS);
-    const summary = app.prStatusPoller!.getAllStatuses().find((s) => s.sessionId === sessionId);
+    const summary = app.prStatusPoller!.getStatusesFor([sessionId]).at(0);
     if (summary?.autoResolve) {
       expect(summary.autoResolve.status).toBe("exhausted");
       expect(summary.autoResolve.attemptCount).toBe(MAX_AUTO_RESOLVE_ATTEMPTS);

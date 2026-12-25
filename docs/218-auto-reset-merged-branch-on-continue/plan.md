@@ -10,7 +10,7 @@ description: When a user resumes a merged session, offer (checked by default) to
 
 After a session's PR merges, its branch is left **exactly where it was** at the
 pre-merge tip. Nothing fetches, rebases, or resets it (the merge path only stamps
-`merged_at` and prunes volumes — `markMergedAndPruneExcess`). So when a user keeps
+`merged_at` and deletes the remote branch — `markMergedAndDeleteRemoteBranch`). So when a user keeps
 the session alive and asks for the *next* slice of work, the branch still points at
 the now-superseded merged commits, sitting behind the advanced base.
 

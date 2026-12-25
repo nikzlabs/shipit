@@ -152,7 +152,7 @@ listener rejects the eligibility signal, and `onMergeDetectedCb` does more work 
 
 ### One stated race
 
-`markMergedAndPruneExcess` sets `mergedAt` and then awaits remote-branch cleanup before this
+`markMergedAndDeleteRemoteBranch` sets `mergedAt` and then awaits remote-branch cleanup before this
 call runs. A turn starting inside that window takes the pre-turn path, refuses on the same
 clause, claims the episode, and makes the merge-time notice a no-op. The user is still told
 exactly once — with the turn-time wording, which is accurate there, because a turn genuinely

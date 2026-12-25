@@ -42,15 +42,6 @@ export interface CIFailureLog {
   logFilePath?: string;
 }
 
-export interface AutoFixState {
-  /** Resets when head SHA changes. */
-  attemptCount: number;
-  lastHeadSha: string;
-  status: "idle" | "running" | "deferred" | "exhausted";
-  lastError?: string;
-  nextEligibleAt?: number;
-}
-
 export interface PrAutoMergeError {
   code: "auto_merge_not_enabled" | "no_branch_protection";
   message: string;

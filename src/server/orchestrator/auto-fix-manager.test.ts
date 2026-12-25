@@ -262,7 +262,7 @@ describe("AutoFixManager", () => {
 
     await fx.fail();
     await tick();
-    expect(fx.manager.get("s1")).toMatchObject({ status: "running" });
+    expect(fx.manager.get("s1")).toMatchObject({ status: "running", attemptCount: 0 });
 
     await fx.transition("success");
     await tick();

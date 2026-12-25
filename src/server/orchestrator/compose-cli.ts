@@ -301,22 +301,15 @@ export class ComposeCli {
     if (opts.removeVolumes) await this.removeProjectVolumes();
   }
 
-  async removeProjectVolumes(): Promise<string[]> {
-    const project = composeProjectName(this.sessionId);
-    const out = await this.query(
-      ["volume", "ls", "-q", "--filter", `label=${COMPOSE_PROJECT_LABEL}=${project}`],
-      this.workspaceDir,
-    );
-    const removed: string[] = [];
+  private async removeProjectVolumes(): Promise<void> {
+    const out = await this.query(["volume", "ls", "-q", ...this.projectFilter()], this.workspaceDir);
     for (const name of out.split("\n").map(s => s.trim()).filter(Boolean)) {
       try {
         await this.query(["volume", "rm", name], this.workspaceDir);
-        removed.push(name);
       } catch (err) {
         console.warn(`[compose:${this.sessionId}] could not remove volume ${name}:`, (err as Error).message);
       }
     }
-    return removed;
   }
 
   private composeStateDir(): string {
@@ -641,7 +634,7 @@ function defaultComposeQuery(args: string[], cwd: string, signal?: AbortSignal):
   });
 }
 
-export function extractConflictContainerId(message: string): string | undefined {
+function extractConflictContainerId(message: string): string | undefined {
   const m = /already in use by container "([0-9a-f]{12,64})"/.exec(message);
   return m?.[1];
 }

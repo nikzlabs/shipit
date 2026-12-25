@@ -1,20 +1,18 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import crypto from "node:crypto";
-import { markMergedAndPruneExcess } from "./session.js";
+import { markMergedAndDeleteRemoteBranch } from "./session.js";
 import { SessionManager } from "../sessions.js";
 import { DatabaseManager } from "../../shared/database.js";
 import {
   StubGitHubAuthManager,
   createTestDatabaseManager,
 } from "../integration_tests/test-helpers.js";
-import type { SessionRunnerRegistry } from "../session-runner.js";
 import type { RepoGit } from "../repo-git.js";
 
 let tmpDir: string;
 let dbManager: DatabaseManager;
 let sessionManager: SessionManager;
-let runnerRegistry: SessionRunnerRegistry;
 const remoteUrl = "https://github.com/test-user/test-repo.git";
 const cacheDir = "/fake/repo-cache/abc123";
 
@@ -22,10 +20,6 @@ beforeEach(() => {
   tmpDir = fs.mkdtempSync("/tmp/shipit-session-merge-test-");
   dbManager = createTestDatabaseManager();
   sessionManager = new SessionManager(dbManager);
-  runnerRegistry = {
-    get: () => undefined,
-    dispose: () => undefined,
-  } as unknown as SessionRunnerRegistry;
 });
 
 afterEach(() => {
@@ -48,7 +42,7 @@ function trackMergedSession(opts: { branch?: string; remoteUrl?: string | null }
   return id;
 }
 
-describe("markMergedAndPruneExcess — branch cleanup", () => {
+describe("markMergedAndDeleteRemoteBranch — branch cleanup", () => {
   it("deletes the remote branch on the bare cache after marking merged", async () => {
     const sessionId = trackMergedSession({ branch: "shipit/test-feature" });
     sessionManager.setMergedHeadSha(sessionId, "merged1");
@@ -61,12 +55,10 @@ describe("markMergedAndPruneExcess — branch cleanup", () => {
     const githubAuth = new StubGitHubAuthManager();
     await githubAuth.setToken("test-token");
 
-    await markMergedAndPruneExcess(
+    await markMergedAndDeleteRemoteBranch(
       sessionManager,
-      runnerRegistry,
       getBareCacheDir,
       sessionId,
-      undefined,
       createRepoGit,
       githubAuth as any,
     );
@@ -88,12 +80,10 @@ describe("markMergedAndPruneExcess — branch cleanup", () => {
 
     const githubAuth = new StubGitHubAuthManager();
 
-    await markMergedAndPruneExcess(
+    await markMergedAndDeleteRemoteBranch(
       sessionManager,
-      runnerRegistry,
       getBareCacheDir,
       sessionId,
-      undefined,
       createRepoGit,
       githubAuth as any,
     );
@@ -115,12 +105,10 @@ describe("markMergedAndPruneExcess — branch cleanup", () => {
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
 
     await expect(
-      markMergedAndPruneExcess(
+      markMergedAndDeleteRemoteBranch(
         sessionManager,
-        runnerRegistry,
         getBareCacheDir,
         sessionId,
-        undefined,
         createRepoGit,
         undefined,
       ),
@@ -134,9 +122,8 @@ describe("markMergedAndPruneExcess — branch cleanup", () => {
   it("skips branch deletion entirely when createRepoGit is not provided", async () => {
     const sessionId = trackMergedSession({ branch: "shipit/legacy" });
 
-    const result = await markMergedAndPruneExcess(
+    const result = await markMergedAndDeleteRemoteBranch(
       sessionManager,
-      runnerRegistry,
       getBareCacheDir,
       sessionId,
     );
@@ -148,8 +135,8 @@ describe("markMergedAndPruneExcess — branch cleanup", () => {
     const sessionId = trackMergedSession({ branch: "shipit/test-feature" });
     const createRepoGit = vi.fn();
 
-    await markMergedAndPruneExcess(
-      sessionManager, runnerRegistry, getBareCacheDir, sessionId, undefined, createRepoGit, undefined,
+    await markMergedAndDeleteRemoteBranch(
+      sessionManager, getBareCacheDir, sessionId, createRepoGit, undefined,
     );
 
     expect(createRepoGit).not.toHaveBeenCalled();
@@ -166,12 +153,10 @@ describe("markMergedAndPruneExcess — branch cleanup", () => {
     } as unknown as RepoGit;
     const createRepoGit = vi.fn().mockReturnValue(fakeRepoGit);
 
-    await markMergedAndPruneExcess(
+    await markMergedAndDeleteRemoteBranch(
       sessionManager,
-      runnerRegistry,
       getBareCacheDir,
       sessionId,
-      undefined,
       createRepoGit,
       undefined,
     );
@@ -190,12 +175,10 @@ describe("markMergedAndPruneExcess — branch cleanup", () => {
     } as unknown as RepoGit;
     const createRepoGit = vi.fn().mockReturnValue(fakeRepoGit);
 
-    await markMergedAndPruneExcess(
+    await markMergedAndDeleteRemoteBranch(
       sessionManager,
-      runnerRegistry,
       getBareCacheDir,
       sessionId,
-      undefined,
       createRepoGit,
       undefined,
     );
@@ -205,7 +188,7 @@ describe("markMergedAndPruneExcess — branch cleanup", () => {
   });
 });
 
-describe("markMergedAndPruneExcess — no longer archives excess", () => {
+describe("markMergedAndDeleteRemoteBranch — does not archive excess", () => {
   it("does not archive any merged session even when far beyond the per-repo cap", async () => {
     const seeded: { id: string; mergedAt: string }[] = [];
     for (let i = 0; i < 6; i++) {
@@ -217,15 +200,8 @@ describe("markMergedAndPruneExcess — no longer archives excess", () => {
 
     const triggerId = trackMergedSession({});
 
-    const disposeSpy = vi.fn();
-    runnerRegistry = {
-      get: () => undefined,
-      dispose: disposeSpy,
-    } as unknown as SessionRunnerRegistry;
-
-    await markMergedAndPruneExcess(
+    await markMergedAndDeleteRemoteBranch(
       sessionManager,
-      runnerRegistry,
       getBareCacheDir,
       triggerId,
     );
@@ -235,27 +211,5 @@ describe("markMergedAndPruneExcess — no longer archives excess", () => {
       expect(sessionManager.get(s.id)?.diskTier).toBe("hot");
     }
     expect(sessionManager.get(triggerId)?.archived).toBeFalsy();
-    expect(disposeSpy).not.toHaveBeenCalled();
-  });
-
-  it("does not invoke pruneVolumes for excess merged sessions", async () => {
-    for (let i = 0; i < 5; i++) {
-      const id = trackMergedSession({});
-      dbManager.db
-        .prepare("UPDATE sessions SET merged_at = ? WHERE id = ?")
-        .run(`2024-01-01 09:0${i}:00`, id);
-    }
-    const triggerId = trackMergedSession({});
-
-    const pruneVolumes = vi.fn().mockResolvedValue(undefined);
-    await markMergedAndPruneExcess(
-      sessionManager,
-      runnerRegistry,
-      getBareCacheDir,
-      triggerId,
-      pruneVolumes,
-    );
-
-    expect(pruneVolumes).not.toHaveBeenCalled();
   });
 });

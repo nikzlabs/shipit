@@ -88,7 +88,7 @@ Gating would make the fix silently inapplicable to a subset of users.
 
 `verifyMissingPr` records the merged snapshot and `mergedHeadSha` synchronously,
 then fires `onMergeDetectedCb` **fire-and-forget** — and that callback
-(`markMergedAndPruneExcess`) is what stamps `merged_at`. Every clause of the
+(`markMergedAndDeleteRemoteBranch`) is what stamps `merged_at`. Every clause of the
 docs/218 gate reads `mergedAt`, so "the probe resolved" is not the same fact as
 "this session now reads as merged": without waiting, the recheck reads the
 session one beat too early and answers *not merged* for a merge it just
@@ -110,7 +110,7 @@ notice and any self-merge wake), none of which may be able to strand a turn
 
 ### A timeout is not "nothing happened" — the third outcome
 
-`markMergedAndPruneExcess` stamps `merged_at` **first** and only then awaits the
+`markMergedAndDeleteRemoteBranch` stamps `merged_at` **first** and only then awaits the
 head-branch deletion (`services/session.ts`). So an expired budget can land with
 the session reading as merged while that deletion is still in flight — and if the
 gate acted on it, the reset would force-push the branch back for the pending

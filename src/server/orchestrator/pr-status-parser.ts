@@ -233,7 +233,7 @@ export function extractFocusedPrNodes(result: unknown): Map<number, GraphQLPrNod
   return out;
 }
 
-export function mapReviewDecision(decision: string | null | undefined): PrReviewDecision {
+function mapReviewDecision(decision: string | null | undefined): PrReviewDecision {
   switch (decision) {
     case "APPROVED": return "approved";
     case "CHANGES_REQUESTED": return "changes_requested";
@@ -242,7 +242,7 @@ export function mapReviewDecision(decision: string | null | undefined): PrReview
   }
 }
 
-export function mapDeploymentState(state: string | undefined): GitHubDeploymentStatus["state"] {
+function mapDeploymentState(state: string | undefined): GitHubDeploymentStatus["state"] {
   switch (state?.toUpperCase()) {
     case "SUCCESS": case "ACTIVE": return "success";
     case "FAILURE": return "failure";
@@ -498,7 +498,7 @@ function filesEqual(a?: PrStatusSummary["files"], b?: PrStatusSummary["files"]):
   );
 }
 
-export function conversationEqual(a: PrStatusSummary, b: PrStatusSummary): boolean {
+function conversationEqual(a: PrStatusSummary, b: PrStatusSummary): boolean {
   return (
     issueCommentsEqual(a.issueComments, b.issueComments) &&
     reviewThreadsEqual(a.reviewThreads, b.reviewThreads)
