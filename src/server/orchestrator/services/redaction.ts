@@ -186,8 +186,20 @@ async function runStage2(text: string, run: ModelRunner): Promise<string[] | nul
   );
 }
 
-function escapeRegExp(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** Finds every span in the original text first: a replacement would hide a span that overlaps it. */
+function redactSpans(text: string, spans: readonly string[]): string {
+  const found: [start: number, end: number][] = [];
+  for (const span of spans) {
+    for (let at = text.indexOf(span); at !== -1; at = text.indexOf(span, at + 1)) found.push([at, at + span.length]);
+  }
+  found.sort((a, b) => a[0] - b[0]);
+  let out = "";
+  let end = 0;
+  for (const [from, to] of found) {
+    if (from >= end) out += text.slice(end, from) + REDACTION_PLACEHOLDER;
+    end = Math.max(end, to);
+  }
+  return out + text.slice(end);
 }
 
 export async function redact(
@@ -205,11 +217,7 @@ export async function redact(
     return { body: stage1.text, stage2Ran: false };
   }
 
-  let body = stage1.text;
-  for (const span of spans) {
-    body = body.replace(new RegExp(escapeRegExp(span), "g"), REDACTION_PLACEHOLDER);
-  }
-  return { body, stage2Ran: true };
+  return { body: redactSpans(stage1.text, spans), stage2Ran: true };
 }
 
 function cliInvocation(agentId: AgentId, prompt: string): [string, string[]] {

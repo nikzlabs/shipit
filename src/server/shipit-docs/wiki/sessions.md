@@ -195,7 +195,8 @@ offered.
 Anything that touches files asks for confirmation first, and tells the user how
 many files it will change. A rewind can be undone: a toast offers it
 immediately, and **Recover recent rewind** on the session menu offers it after
-that — that recovery is also refused mid-turn.
+that — that recovery is also refused mid-turn. Files attached to the dropped
+messages go with them, and the undo brings them back.
 
 **The undo ends when the session moves on.** Once a new turn starts, the rewind
 can no longer be undone, because undoing it would remove that turn: the toast

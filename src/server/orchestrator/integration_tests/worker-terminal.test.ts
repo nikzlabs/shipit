@@ -587,7 +587,25 @@ describe("ContainerSessionRunner SSE Disconnect Handling", () => {
     const reconnectMsgs = messages.filter((m) => m.type === "terminal_reconnecting");
     expect(reconnectMsgs.length).toBeGreaterThanOrEqual(3);
 
-    runner.dispose();
+    // The same stream carries the agent's events, so it must come back without the terminal.
+    const eventRequests: string[] = [];
+    const recovered = http.createServer((req, res) => {
+      if (req.url?.startsWith("/events")) {
+        eventRequests.push(req.url);
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        res.flushHeaders();
+        return;
+      }
+      res.end("{}");
+    });
+    await new Promise<void>((resolve) => recovered.listen(Number(new URL(workerUrl).port), "127.0.0.1", resolve));
+    try {
+      await waitFor(() => eventRequests.length > 0, 12_000, "event stream after the worker recovered");
+    } finally {
+      runner.dispose({ force: true });
+      recovered.closeAllConnections();
+      await new Promise((resolve) => { recovered.close(resolve); });
+    }
   });
 
   it("increases terminal output buffer to ~80KB", () => {

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -299,6 +299,62 @@ describe("Integration: rewind and fork", () => {
     });
     expect(chatHistoryManager.load(sessionId).map((m) => m.text)).toEqual(["keep", "kept response", "restore me"]);
 
+    client.close();
+  });
+
+  it.each([
+    { action: "chat", commit: false },
+    { action: "both", commit: false },
+    { action: "both", commit: true },
+  ] as const)("brings back the discarded uploads with the messages: $action, commit: $commit", async ({ action, commit }) => {
+    const { sessionId, sessionDir, workspaceDir } = await createSession();
+    const upload = path.join(sessionDir, "uploads", "discarded.txt");
+    fs.mkdirSync(path.dirname(upload), { recursive: true });
+    fs.writeFileSync(upload, "uploaded\n");
+    const git = new GitManager(workspaceDir);
+    const parentCommitHash = (await git.getHeadHash())!;
+    let commitHash: string | undefined;
+    if (commit) {
+      fs.writeFileSync(path.join(workspaceDir, "feature.txt"), "changed\n");
+      commitHash = (await git.autoCommit("change feature")).commitHash ?? undefined;
+    }
+
+    chatHistoryManager.append(sessionId, { role: "user", text: "keep" });
+    chatHistoryManager.append(sessionId, { role: "assistant", text: "kept response", agentMessageId: "msg-kept" });
+    chatHistoryManager.append(sessionId, { role: "user", text: "discard", uploadPaths: ["/uploads/discarded.txt"] });
+    if (commit) chatHistoryManager.append(sessionId, { role: "assistant", text: "done", commitHash, parentCommitHash });
+
+    const client = await TestClient.connect(port, sessionId);
+    await client.receiveType("preview_status");
+    client.send({ type: "rewind_at_gap", gapPosition: 2, action });
+    await client.receiveType("rewind_complete");
+    expect(fs.existsSync(upload)).toBe(false);
+
+    client.send({ type: "rewind_restore_request", sessionId });
+    await client.receiveType("rewind_restored");
+    expect(fs.readFileSync(upload, "utf-8")).toBe("uploaded\n");
+
+    client.close();
+  });
+
+  it("keeps a message that arrives while the rewind takes its uploads away", async () => {
+    const { sessionId, sessionDir } = await createSession();
+    fs.mkdirSync(path.join(sessionDir, "uploads"), { recursive: true });
+    fs.writeFileSync(path.join(sessionDir, "uploads", "a.txt"), "a");
+    chatHistoryManager.append(sessionId, { role: "assistant", text: "kept", agentMessageId: "msg-kept" });
+    chatHistoryManager.append(sessionId, { role: "user", text: "discard", uploadPaths: ["/uploads/a.txt"] });
+    const rename = fs.promises.rename;
+    const spy = vi.spyOn(fs.promises, "rename").mockImplementation(async (from, to) => {
+      chatHistoryManager.append(sessionId, { role: "user", text: "new message" });
+      return rename(from, to);
+    });
+    const client = await TestClient.connect(port, sessionId);
+    await client.receiveType("preview_status");
+    client.send({ type: "rewind_at_gap", gapPosition: 1, action: "chat" });
+    await client.receiveType("rewind_complete");
+    expect(spy).toHaveBeenCalledOnce();
+    spy.mockRestore();
+    expect(chatHistoryManager.load(sessionId).map((m) => m.text)).toEqual(["kept", "new message"]);
     client.close();
   });
 

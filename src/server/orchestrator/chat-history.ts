@@ -11,6 +11,8 @@ import type {
   RetiredSubagentResult,
 } from "./subagent-completion.js";
 
+export const REWIND_SNAPSHOT_TTL_MS = 5 * 60 * 1000;
+
 export type RewindSnapshotAction = "chat" | "code" | "both" | "fork";
 
 export interface PersistedBugReport {
@@ -56,12 +58,13 @@ export interface PersistedPermissionRequest {
 
 /**
  * docs/007 — `resumeAt` is the rewind point pending before a chat rewind, restored by its
- * undo; `agentNotice` is the line a code rewind queued, removed by its undo.
+ * undo; `agentNotice` is the line a code rewind queued, removed by its undo; `uploadsStashId`
+ * names the uploads it took away (rewound-uploads.ts).
  */
 export type RewindSnapshotPayload =
-  | { action: "chat"; messages: PersistedMessage[]; resumeAt?: string | null }
+  | { action: "chat"; messages: PersistedMessage[]; resumeAt?: string | null; uploadsStashId?: string }
   | { action: "code"; headHash: string; flippedMessageIds: number[]; agentNotice?: string }
-  | { action: "both"; messages: PersistedMessage[]; headHash: string; resumeAt?: string | null }
+  | { action: "both"; messages: PersistedMessage[]; headHash: string; resumeAt?: string | null; uploadsStashId?: string }
   | { action: "fork"; childSessionId: string; breadcrumbMessageId: number };
 
 export interface RewindSnapshotInfo {
@@ -1224,7 +1227,7 @@ export class ChatHistoryManager {
   }
 
   createRewindSnapshot(sessionId: string, payload: RewindSnapshotPayload, now = Date.now()): RewindSnapshotInfo {
-    const expiresAt = now + 5 * 60 * 1000;
+    const expiresAt = now + REWIND_SNAPSHOT_TTL_MS;
     const id = crypto.randomUUID();
     this.db.prepare(`
       INSERT INTO rewind_snapshots (id, session_id, action, payload_json, created_at_ms, expires_at_ms)
