@@ -387,11 +387,6 @@
       "_comment": "Docker permits modify_ldt for runtime compatibility.",
       "names": ["modify_ldt"],
       "action": "SCMP_ACT_ALLOW"
-    },
-    {
-      "_comment": "Other scheduler calls are listed above; only read-only statfs is present.",
-      "names": ["sysctl"],
-      "action": "SCMP_ACT_ALLOW"
     }
   ]
 }

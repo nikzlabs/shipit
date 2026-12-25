@@ -144,7 +144,7 @@ This saves ~256 MB per session compared to today's single 512 MB container, whil
 - Connect two SSE streams: one to session worker (agent, terminal, files), one to preview worker (preview events). Each stream has independent reconnection state (backoff counter, reconnect timer). The existing `handleSSEDisconnect()` logic is refactored to be per-stream rather than global.
 - `file_changes` handler: extend to restart the preview on lockfile changes (`package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `bun.lockb`) in addition to `shipit.yaml` changes. Restart calls go to `previewWorkerUrl`.
 - `_previewStateReceived` flag: must track events from the preview SSE stream only (not the session stream), since preview events no longer arrive on the session SSE stream.
-- File watcher endpoints (`/files/watch`, `/files/unwatch`, `/files/tree`) continue targeting `workerUrl` (session container) — no change needed, the file watcher stays in the session container.
+- File watcher endpoints (`/files/watch`, `/files/unwatch`) continue targeting `workerUrl` (session container) — no change needed, the file watcher stays in the session container.
 
 #### Orchestrator API
 

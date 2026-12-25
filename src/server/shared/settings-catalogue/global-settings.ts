@@ -637,12 +637,13 @@ export type StoredSettingsOf<C extends Catalogue> = Prettify<
 
 export type StoredGlobalSettings = StoredSettingsOf<GlobalSettingsCatalogue>;
 
-type Exact<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
+type Exact<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+type AssertTrue<T extends true> = T;
 
 // Dropping a delivery-mode option would still satisfy the store's accessor and
 // silently narrow what ShipIt can deliver, so pin the two to the same set.
 type _DeliveryModesMatchTheStoredType =
-  Exact<SettingValue<GlobalSettingsCatalogue["voice.deliveryMode"]>, VoiceDeliveryMode>;
+  AssertTrue<Exact<SettingValue<GlobalSettingsCatalogue["voice.deliveryMode"]>, VoiceDeliveryMode>>;
 
 /**
  * The `PUT /api/settings` body. Every field is optional — a save carries only

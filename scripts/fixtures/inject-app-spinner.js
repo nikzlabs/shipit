@@ -15,7 +15,11 @@
   };
 
   if (!hash.includes("no-anim")) {
-    add("tool-spinner", 40);
+    const spinner = add("spinner", 40);
+    spinner.style.background = "none";
+    spinner.style.color = "#39f";
+    // SPOKE_COUNT in src/client/components/Spinner.tsx.
+    for (let i = 0; i < 36; i++) spinner.appendChild(document.createElement("i"));
     if (hash.includes("mixed")) {
       // Stagger mounts to keep their step boundaries independent.
       await new Promise((r) => setTimeout(r, 100));
@@ -30,7 +34,8 @@
   return {
     injected: [...document.querySelectorAll(".shipit-anim-probe")].map((el) => ({
       cls: el.className.replace(" shipit-anim-probe", ""),
-      animation: getComputedStyle(el).animation,
+      // The spinner's spokes carry its animation.
+      animation: getComputedStyle(el.firstElementChild ?? el).animation,
       onScreen: el.getBoundingClientRect().top < innerHeight,
     })),
     contentVisibilityElements: [...document.querySelectorAll("*")]

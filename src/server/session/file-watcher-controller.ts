@@ -4,7 +4,6 @@ import os from "node:os";
 import path from "node:path";
 import type { FileWatcher } from "./file-watcher.js";
 import type { WorkerSSEEvent } from "./sse-broadcaster.js";
-import { scanFileTree } from "../shared/file-tree.js";
 import { scanSkillsDir } from "../shared/skill-scan.js";
 
 export interface FileWatcherControllerDeps {
@@ -41,11 +40,6 @@ export class FileWatcherController {
     app.post("/files/unwatch", async () => {
       this.stop();
       return { stopped: true };
-    });
-
-    app.get("/files/tree", async () => {
-      const tree = await scanFileTree(this.deps.workspaceDir);
-      return { tree };
     });
 
     app.get("/codex/skills", async () => {

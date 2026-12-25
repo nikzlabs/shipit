@@ -25,7 +25,6 @@ Each session runs in a Docker container with a Fastify server (port 9100) that m
 | `POST` | `/terminal/resize` | Resize terminal |
 | `POST` | `/files/watch` | Start file watcher (idempotent) |
 | `POST` | `/files/unwatch` | Stop file watcher |
-| `GET` | `/files/tree` | Scan file tree |
 | `GET` | `/events` | SSE event stream |
 | `GET` | `/health` | Health check |
 
