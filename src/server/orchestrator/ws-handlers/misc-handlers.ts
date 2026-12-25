@@ -3,6 +3,7 @@ import type { AppCtx, ConnectionCtx, RunnerCtx } from "./types.js";
 import { resolveRunner } from "./resolve-runner.js";
 import { forgetHeldEntries } from "../held-turns.js";
 import { interruptAgentTurn } from "../services/agent-interrupt.js";
+import { postInterruptCommitDepsFrom } from "../services/post-interrupt-commit.js";
 import type { QueuedMessage } from "../session-runner.js";
 import { settleDroppedQueueEntries } from "../turn-settlement.js";
 import { takeReturnedMessages } from "../queue-return.js";
@@ -59,16 +60,7 @@ export function handleInterruptAgent(ctx: ConnectionCtx & RunnerCtx & AppCtx): v
     ...(ctx.quotaContinuation
       ? { cancelTransientRetry: (id: string) => ctx.quotaContinuation?.cancelTransientRetry(id) ?? false }
       : {}),
-    postInterruptCommitDeps: {
-      sessionManager: ctx.sessionManager,
-      chatHistoryManager: ctx.chatHistoryManager,
-      prStatusPoller: ctx.prStatusPoller,
-      githubAuthManager: ctx.githubAuthManager,
-      credentialStore: ctx.credentialStore,
-      generateText: ctx.generateText,
-      createGitManager: ctx.createGitManager,
-      scheduleAutoPush: ctx.scheduleAutoPush,
-    },
+    ...postInterruptCommitDepsFrom(ctx),
   }, runner);
   if (result === "nothing") ctx.send({ type: "error", message: "No active agent process to interrupt" });
 }

@@ -144,6 +144,47 @@ describe("Integration: Interrupt and Redirect", () => {
     client.close();
   });
 
+  it("tells the sidebar when the commit after a Stop clears a workspace block (docs/298-broken-workspace-visibility)", async () => {
+    const client = await TestClient.connect(port);
+    await client.receive();
+    const sessionId = client.sessionId;
+    client.send({ type: "send_message", text: "fix the merge" });
+    const claude = await waitForClaude(() => lastClaude);
+    // No result and no exit after the Stop, so only the interrupt commit runs.
+    claude.streamingInterrupt = true;
+    // Not "conflict": the checkout inspection at activation could clear that one itself.
+    sessionManager.setWorkspaceBlock(sessionId, "unreadable");
+
+    const events = new AbortController();
+    try {
+      const stream = await fetch(`http://127.0.0.1:${String(port)}/api/events`, { signal: events.signal });
+      let received = "";
+      const decoder = new TextDecoder();
+      void (async () => {
+        try {
+          for await (const chunk of stream.body!) received += decoder.decode(chunk as Uint8Array, { stream: true });
+        } catch {
+          // Aborted below.
+        }
+      })();
+      const blocksSent = () => received.split("\n\n").slice(0, -1).flatMap((event) => {
+        const data = /^event: session_list\ndata: (.*)$/m.exec(event)?.[1];
+        if (!data) return [];
+        const { sessions } = JSON.parse(data) as { sessions: { id: string; workspaceBlock?: string }[] };
+        return sessions.filter((s) => s.id === sessionId).map((s) => s.workspaceBlock ?? null);
+      });
+
+      await waitFor(() => blocksSent().at(-1) === "unreadable", "the sidebar shows the block");
+
+      client.send({ type: "interrupt_agent" });
+      await waitFor(() => sessionManager.get(sessionId)?.workspaceBlock === undefined, "the block is cleared", 10_000);
+      await waitFor(() => blocksSent().at(-1) === null, "the sidebar gets the cleared list", 2_000);
+    } finally {
+      events.abort();
+      client.close();
+    }
+  }, 20_000);
+
   it("returns error when interrupting with no active process", async () => {
     const client = await TestClient.connect(port);
     await client.receive();
