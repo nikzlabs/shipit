@@ -4,6 +4,7 @@ import {
   chownSessionCredentialsTree,
   perSessionCredentialsDir,
 } from "./session-credentials-scaffold.js";
+import { copyFileIntoTree, isTreeDir, withTreeDir, withTreeFile } from "../shared/session-tree.js";
 
 export const REPO_MEMORY_SUBDIR = "repo-memory";
 
@@ -14,57 +15,39 @@ export function repoMemoryDir(credentialsRoot: string, repoHash: string): string
   return path.join(credentialsRoot, REPO_MEMORY_SUBDIR, repoHash);
 }
 
-// Preserve mtime so an unchanged seed does not overwrite shared memory on sync-back.
-function copyFilePreservingMtime(src: string, dst: string): void {
-  fs.mkdirSync(path.dirname(dst), { recursive: true });
-  const tmp = `${dst}.tmp-${process.pid}-${Date.now()}`;
-  fs.copyFileSync(src, tmp);
-  try {
-    const st = fs.statSync(src);
-    fs.utimesSync(tmp, st.atime, st.mtime);
-  } catch {
-    // A failed timestamp copy can cause one redundant sync-back.
-  }
-  fs.renameSync(tmp, dst);
+interface MemoryDir {
+  root: string;
+  rel: string;
 }
 
-function mirrorNewerMemoryFiles(srcRoot: string, dstRoot: string): number {
-  let entries: fs.Dirent[];
-  try {
-    entries = fs.readdirSync(srcRoot, { withFileTypes: true });
-  } catch {
-    return 0;
-  }
-  let copied = 0;
+const child = (dir: MemoryDir, name: string): MemoryDir => ({ root: dir.root, rel: path.join(dir.rel, name) });
+
+// The session controls its side, and what it holds reaches every later session of the repository:
+// only regular files inside the session's own tree may cross.
+function mirrorNewerMemoryFiles(src: MemoryDir, dst: MemoryDir): void {
+  const entries = withTreeDir(src.root, src.rel, (dir) => fs.readdirSync(dir, { withFileTypes: true })) ?? [];
   for (const entry of entries) {
-    const src = path.join(srcRoot, entry.name);
-    const dst = path.join(dstRoot, entry.name);
+    const from = child(src, entry.name);
+    const to = child(dst, entry.name);
     if (entry.isDirectory()) {
-      copied += mirrorNewerMemoryFiles(src, dst);
+      mirrorNewerMemoryFiles(from, to);
       continue;
     }
     if (!entry.isFile()) continue;
-    let srcStat: fs.Stats;
     try {
-      srcStat = fs.statSync(src);
-    } catch {
-      continue;
-    }
-    let dstStat: fs.Stats | null = null;
-    try {
-      dstStat = fs.statSync(dst);
-    } catch {
-      // dst missing — copy
-    }
-    if (dstStat && srcStat.mtimeMs <= dstStat.mtimeMs) continue;
-    try {
-      copyFilePreservingMtime(src, dst);
-      copied += 1;
+      withTreeFile(from.root, from.rel, (file) => copyIfNewer(file, to));
     } catch (err) {
-      console.warn(`[session-credentials] failed to mirror memory file ${src} -> ${dst}:`, err);
+      console.warn(`[session-credentials] failed to mirror memory file ${from.rel}:`, err);
     }
   }
-  return copied;
+}
+
+function copyIfNewer(file: string, dst: MemoryDir): void {
+  const srcStat = fs.statSync(file);
+  const dstMtime = withTreeFile(dst.root, dst.rel, (present) => fs.statSync(present).mtimeMs);
+  if (dstMtime !== null && srcStat.mtimeMs <= dstMtime) return;
+  // Preserve mtime so an unchanged seed does not overwrite shared memory on sync-back.
+  copyFileIntoTree(file, dst.root, dst.rel, srcStat);
 }
 
 export function provisionRepoMemory(
@@ -73,11 +56,13 @@ export function provisionRepoMemory(
   repoHash: string,
 ): void {
   const shared = repoMemoryDir(credentialsRoot, repoHash);
-  const sessionMemory = path.join(perSessionCredentialsDir(credentialsRoot, sessionId), CLAUDE_MEMORY_REL);
+  const sessionMemory = { root: perSessionCredentialsDir(credentialsRoot, sessionId), rel: CLAUDE_MEMORY_REL };
   try {
     fs.mkdirSync(shared, { recursive: true });
-    fs.mkdirSync(sessionMemory, { recursive: true });
-    mirrorNewerMemoryFiles(shared, sessionMemory);
+    if (!withTreeDir(sessionMemory.root, sessionMemory.rel, () => true, { create: true })) {
+      throw new Error("the session's memory path is not a real directory");
+    }
+    mirrorNewerMemoryFiles({ root: shared, rel: "" }, sessionMemory);
     // These files are created after boot, so the entrypoint's chown cannot cover them.
     chownSessionCredentialsTree(credentialsRoot, sessionId);
   } catch (err) {
@@ -90,12 +75,12 @@ export function syncMemoryBack(
   sessionId: string,
   repoHash: string,
 ): void {
-  const sessionMemory = path.join(perSessionCredentialsDir(credentialsRoot, sessionId), CLAUDE_MEMORY_REL);
-  if (!fs.existsSync(sessionMemory)) return;
+  const sessionMemory = { root: perSessionCredentialsDir(credentialsRoot, sessionId), rel: CLAUDE_MEMORY_REL };
+  if (!isTreeDir(sessionMemory.root, sessionMemory.rel)) return;
   const shared = repoMemoryDir(credentialsRoot, repoHash);
   try {
     fs.mkdirSync(shared, { recursive: true });
-    mirrorNewerMemoryFiles(sessionMemory, shared);
+    mirrorNewerMemoryFiles(sessionMemory, { root: shared, rel: "" });
   } catch (err) {
     console.warn(`[session-credentials] syncMemoryBack failed for ${sessionId}:`, err);
   }

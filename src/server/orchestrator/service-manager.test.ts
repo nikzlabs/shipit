@@ -3653,6 +3653,7 @@ services:
         rmCalls.push(args.slice());
         return Promise.resolve("");
       }
+      if (args.some((a) => a.startsWith("id="))) return Promise.resolve("6f943f7b45f7\t\n");
       if (args.includes("ps") && args.includes("--format")) {
         return Promise.resolve(JSON.stringify({
           Service: "dev", ID: "newid", State: "running", ExitCode: 0,
@@ -3786,6 +3787,7 @@ services:
       return Promise.resolve();
     };
     const composeQuery: ComposeQuery = (args) => {
+      if (args.some((a) => a.startsWith("id="))) return Promise.resolve("6f943f7b45f7\t\n");
       if (args[0] === "rm") return Promise.reject(new Error("docker rm failed: no such container"));
       return Promise.resolve("");
     };

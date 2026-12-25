@@ -14,6 +14,7 @@ import { makeMarker, serializeMarker } from "../shared/install-marker.js";
 import { computeInstallDepsHash, contentKeyDescribesTree } from "../shared/deps-hash.js";
 import { chownToSessionWorker } from "./session-worker-uid.js";
 import { readNodePin, parseVersion, satisfies } from "../shared/node-pin.js";
+import { writeTreeFile } from "../shared/session-tree.js";
 
 // Re-exported because every orchestrator caller of the detection used to live here; the detection
 // itself moved to shared/ so the session worker can reach the same answer.
@@ -488,8 +489,7 @@ export async function preStampInstallMarker(args: {
     new Date().toISOString(),
   );
   const markerDir = path.dirname(markerFile);
-  fs.mkdirSync(markerDir, { recursive: true });
-  fs.writeFileSync(markerFile, serializeMarker(marker));
+  writeTreeFile(markerDir, INSTALL_MARKER_FILE, serializeMarker(marker), 0o644);
   // The worker must be able to replace this marker after a later install.
   chown(markerDir);
   chown(markerFile);

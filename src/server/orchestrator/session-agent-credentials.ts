@@ -4,8 +4,8 @@ import fs from "node:fs";
 import path from "node:path";
 import type { AgentId } from "../shared/types/agent-types.js";
 import {
-  ensureClaudeUserConfigDefaults,
   ensureClaudeWorkspaceTrusted,
+  ensureSessionClaudeUserConfigDefaults,
 } from "./agents/claude/user-config.js";
 import { CONTAINER_CREDENTIALS_DIR } from "../shared/fs-constants.js";
 import { allHarnesses } from "../shared/catalogue/index.js";
@@ -21,11 +21,20 @@ import {
   agentCredentialDirs,
   chownSessionCredentialsTree,
   copyCredentialPath,
+  isAccountDirName,
   perSessionCredentialsDir,
   readSessionAccountMarker,
   writeSessionAccountMarker,
   writeSessionGitConfig,
 } from "./session-credentials-scaffold.js";
+import {
+  clearNonDirectories,
+  isTreeDir,
+  readTreeText,
+  withTreeDir,
+  withTreeFile,
+  writeTreeFile,
+} from "../shared/session-tree.js";
 
 export function provisionAgentCredentials(
   credentialsRoot: string,
@@ -71,9 +80,11 @@ export function readSessionResidentRoute(
   credentialsRoot: string,
   sessionId: string,
 ): Partial<Record<AgentId, RecordedResidentRoute>> {
-  const file = path.join(perSessionCredentialsDir(credentialsRoot, sessionId), SESSION_RESIDENT_ROUTE);
+  const dir = perSessionCredentialsDir(credentialsRoot, sessionId);
+  const raw = readTreeText(dir, SESSION_RESIDENT_ROUTE);
+  if (raw === null) return {};
   try {
-    const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as unknown;
+    const parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== "object") return {};
     const out: Partial<Record<AgentId, RecordedResidentRoute>> = {};
     for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
@@ -102,7 +113,7 @@ export function writeSessionResidentRoute(
   if (!fs.existsSync(dir)) return;
   const current = readSessionResidentRoute(credentialsRoot, sessionId);
   current[agentId] = route;
-  fs.writeFileSync(path.join(dir, SESSION_RESIDENT_ROUTE), JSON.stringify(current));
+  writeTreeFile(dir, SESSION_RESIDENT_ROUTE, JSON.stringify(current));
 }
 
 export function ensureSessionAccountCredentials(
@@ -139,11 +150,8 @@ export function ensureSessionAccountCredentials(
 
 function readFirstTokenFile(root: string, agentId: AgentId): string | null {
   for (const rel of AGENT_TOKEN_FILES[agentId] ?? []) {
-    try {
-      return fs.readFileSync(path.join(root, rel), "utf8");
-    } catch {
-      // Try the next token filename.
-    }
+    const token = readTreeText(root, rel);
+    if (token !== null) return token;
   }
   return null;
 }
@@ -170,6 +178,7 @@ export function revokeSessionProviderCredentials(
 
 // Preserve conversation state when replacing credentials, including unknown agent subtrees.
 function removeProviderSubtreeForReplacement(sessionDir: string, rel: string): void {
+  clearNonDirectories(sessionDir, path.dirname(rel));
   const target = path.join(sessionDir, rel);
   const stat = fs.lstatSync(target, { throwIfNoEntry: false });
   if (!stat) return;
@@ -206,8 +215,9 @@ function prunePreserving(dir: string, keep: string[][]): void {
   }
 }
 
-const POST_PROVISION_CONFIG: Partial<Record<AgentId, (sessionDir: string) => boolean>> = {
-  claude: (sessionDir) => ensureClaudeUserConfigDefaults(path.join(sessionDir, ".claude.json")),
+/** The second argument is the agent's home below the session's credentials, "" for the session's own. */
+const POST_PROVISION_CONFIG: Partial<Record<AgentId, (sessionDir: string, homeRel: string) => boolean>> = {
+  claude: ensureSessionClaudeUserConfigDefaults,
 };
 
 export function ensureSessionAgentUserConfig(
@@ -215,7 +225,7 @@ export function ensureSessionAgentUserConfig(
   sessionId: string,
   agentId: AgentId,
 ): void {
-  const wrote = POST_PROVISION_CONFIG[agentId]?.(perSessionCredentialsDir(credentialsRoot, sessionId));
+  const wrote = POST_PROVISION_CONFIG[agentId]?.(perSessionCredentialsDir(credentialsRoot, sessionId), "");
   // Files created after container boot still need worker ownership.
   if (wrote) chownSessionCredentialsTree(credentialsRoot, sessionId);
 }
@@ -236,8 +246,8 @@ export function ensureLocalWorkspaceTrust(
 }
 
 // A source root's conversation state belongs to runs made in it, never to a session (planning#698).
-function copyProviderSubtree(sourceRoot: string, destRoot: string, rel: string): void {
-  copyCredentialPath(sourceRoot, destRoot, rel, SUBTREE_STATE_SUBPATHS[rel]);
+function copyProviderSubtree(sourceRoot: string, destRoot: string, rel: string, destPrefix = ""): void {
+  copyCredentialPath(sourceRoot, destRoot, rel, SUBTREE_STATE_SUBPATHS[rel], destPrefix);
 }
 
 function provisionAgentCredentialsFromRoot(
@@ -260,12 +270,12 @@ function provisionAgentCredentialsFromRoot(
   // Create symlink targets even for key-only agents, before handing ownership to the worker.
   for (const rel of agentCredentialDirs(agentId)) {
     try {
-      fs.mkdirSync(path.join(dir, rel), { recursive: true });
+      withTreeDir(dir, rel, () => true, { create: true, replace: true });
     } catch (err) {
       console.warn(`[session-credentials] could not materialize ${rel} for ${agentId}:`, err);
     }
   }
-  POST_PROVISION_CONFIG[agentId]?.(dir);
+  POST_PROVISION_CONFIG[agentId]?.(dir, "");
   chownSessionCredentialsTree(credentialsRoot, sessionId);
 }
 
@@ -306,14 +316,21 @@ interface SpawnHomeProvenance {
   accountId: string | null;
 }
 
-function readSpawnHomeProvenance(home: string): SpawnHomeProvenance | null {
+function spawnHomeRel(spawnId: string): string {
+  return path.join(SUB_AGENT_HOME_SUBDIR, spawnId);
+}
+
+/** Null for a home that was never finished. Throws when the record is there and cannot be read. */
+function readSpawnHomeProvenance(sessionDir: string, spawnId: string): SpawnHomeProvenance | null {
+  const rel = path.join(spawnHomeRel(spawnId), SPAWN_HOME_PROVENANCE);
+  const raw = withTreeFile(sessionDir, rel, (file) => fs.readFileSync(file, "utf8"));
+  if (raw === null) return null;
   try {
-    const parsed = JSON.parse(
-      fs.readFileSync(path.join(home, SPAWN_HOME_PROVENANCE), "utf8"),
-    ) as { agentId?: unknown; accountId?: unknown };
+    const parsed = JSON.parse(raw) as { agentId?: unknown; accountId?: unknown };
     if (typeof parsed?.agentId !== "string" || !Object.hasOwn(AGENT_CREDENTIAL_PATHS, parsed.agentId)) {
       return null;
     }
+    if (typeof parsed.accountId === "string" && !isAccountDirName(parsed.accountId)) return null;
     return {
       agentId: parsed.agentId as AgentId,
       accountId: typeof parsed.accountId === "string" ? parsed.accountId : null,
@@ -334,29 +351,57 @@ export function provisionSubAgentSpawnHome(
   const sourceRoot = accountId
     ? providerAccountCredentialRoot(credentialsRoot, subAgentId, accountId)
     : credentialsRoot;
+  const sessionDir = perSessionCredentialsDir(credentialsRoot, sessionId);
   const home = subAgentSpawnHomeDir(credentialsRoot, sessionId, spawnId);
-  fs.rmSync(home, { recursive: true, force: true });
-  fs.mkdirSync(home, { recursive: true });
+  const homeRel = spawnHomeRel(spawnId);
+  clearNonDirectories(sessionDir, SUB_AGENT_HOME_SUBDIR);
+  withTreeDir(sessionDir, SUB_AGENT_HOME_SUBDIR, (dir) => {
+    fs.rmSync(path.join(dir, spawnId), { recursive: true, force: true });
+    fs.mkdirSync(path.join(dir, spawnId));
+  }, { create: true });
   // OpenCode needs an access-only ChatGPT projection in a private XDG home.
   const projected = isOpenCodeHarness(subAgentId) && accountId !== undefined;
   for (const rel of projected ? [] : AGENT_CREDENTIAL_PATHS[subAgentId]) {
-    copyProviderSubtree(sourceRoot, home, rel);
+    copyProviderSubtree(sourceRoot, sessionDir, rel, homeRel);
   }
   if (projected && isOpenCodeHarness(subAgentId)) provisionOpenCodeAccount(sourceRoot, home, accountId, undefined, subAgentId);
   // Record provenance only after copying; partial copies must never be published.
-  fs.writeFileSync(
-    path.join(home, SPAWN_HOME_PROVENANCE),
+  writeTreeFile(
+    sessionDir,
+    path.join(homeRel, SPAWN_HOME_PROVENANCE),
     JSON.stringify({ agentId: subAgentId, accountId: accountId ?? null }),
   );
   for (const rel of agentCredentialDirs(subAgentId)) {
     try {
-      fs.mkdirSync(path.join(home, rel), { recursive: true });
+      withTreeDir(sessionDir, path.join(homeRel, rel), () => true, { create: true, replace: true });
     } catch (err) {
       console.warn(`[session-credentials] could not materialize ${rel} in spawn home for ${subAgentId}:`, err);
     }
   }
-  POST_PROVISION_CONFIG[subAgentId]?.(home);
+  POST_PROVISION_CONFIG[subAgentId]?.(sessionDir, homeRel);
   chownSessionCredentialsTree(credentialsRoot, sessionId);
+}
+
+function removeSpawnHome(credentialsRoot: string, sessionId: string, spawnId: string): void {
+  try {
+    withTreeDir(perSessionCredentialsDir(credentialsRoot, sessionId), SUB_AGENT_HOME_SUBDIR, (dir) => {
+      fs.rmSync(path.join(dir, spawnId), { recursive: true, force: true });
+    });
+  } catch {
+    // Retry at the next container create.
+  }
+}
+
+function listSpawnHomes(credentialsRoot: string, sessionId: string): string[] {
+  try {
+    return withTreeDir(
+      perSessionCredentialsDir(credentialsRoot, sessionId),
+      SUB_AGENT_HOME_SUBDIR,
+      (dir) => fs.readdirSync(dir),
+    ) ?? [];
+  } catch {
+    return [];
+  }
 }
 
 export function releaseSubAgentSpawnHome(
@@ -364,29 +409,27 @@ export function releaseSubAgentSpawnHome(
   sessionId: string,
   spawnId: string,
 ): void {
-  releaseSpawnHomeAt(credentialsRoot, sessionId, subAgentSpawnHomeDir(credentialsRoot, sessionId, spawnId));
-}
-
-function releaseSpawnHomeAt(credentialsRoot: string, sessionId: string, home: string): void {
-  revokeOpenCodeAccount(home);
-  revokeOpenCodeAccount(home, undefined, "opencode2");
-  const provenance = readSpawnHomeProvenance(home);
+  const sessionDir = perSessionCredentialsDir(credentialsRoot, sessionId);
+  const home = subAgentSpawnHomeDir(credentialsRoot, sessionId, spawnId);
   let safeToDelete = true;
-  if (provenance) {
-    try {
-      safeToDelete = syncSubAgentSpawnHomeTokenBack(
-        credentialsRoot,
-        sessionId,
-        home,
-        provenance.agentId,
-        provenance.accountId ?? undefined,
-      );
-    } catch (err) {
-      console.warn(
-        `[session-credentials] spawn-home token sync-back failed for ${provenance.agentId}:`, err,
-      );
-      safeToDelete = false;
+  try {
+    if (isTreeDir(sessionDir, spawnHomeRel(spawnId))) {
+      revokeOpenCodeAccount(home);
+      revokeOpenCodeAccount(home, undefined, "opencode2");
+      const provenance = readSpawnHomeProvenance(sessionDir, spawnId);
+      if (provenance) {
+        safeToDelete = syncSubAgentSpawnHomeTokenBack(
+          credentialsRoot,
+          sessionId,
+          spawnHomeRel(spawnId),
+          provenance.agentId,
+          provenance.accountId ?? undefined,
+        );
+      }
     }
+  } catch (err) {
+    console.warn(`[session-credentials] spawn-home token sync-back failed for ${home}:`, err);
+    safeToDelete = false;
   }
   // Retain the only copy of a rotated token if publication and quarantine both failed.
   if (!safeToDelete) {
@@ -396,11 +439,7 @@ function releaseSpawnHomeAt(credentialsRoot: string, sessionId: string, home: st
     );
     return;
   }
-  try {
-    fs.rmSync(home, { recursive: true, force: true });
-  } catch {
-    // Retry at the next container create.
-  }
+  removeSpawnHome(credentialsRoot, sessionId, spawnId);
 }
 
 // Revocation: no rotation is published before the delete. A spawn home sets no session
@@ -412,39 +451,27 @@ export function removeSubAgentSpawnHomesOf(
   /** Only the homes provisioned from these accounts; every home of the agent when absent. */
   accountIds?: ReadonlySet<string>,
 ): void {
-  const dir = path.join(perSessionCredentialsDir(credentialsRoot, sessionId), SUB_AGENT_HOME_SUBDIR);
-  let entries: string[];
-  try {
-    entries = fs.readdirSync(dir);
-  } catch {
-    return;
-  }
-  for (const entry of entries) {
-    const home = path.join(dir, entry);
-    const provenance = readSpawnHomeProvenance(home);
+  for (const entry of listSpawnHomes(credentialsRoot, sessionId)) {
+    const home = subAgentSpawnHomeDir(credentialsRoot, sessionId, entry);
+    let provenance: SpawnHomeProvenance | null = null;
+    try {
+      provenance = readSpawnHomeProvenance(perSessionCredentialsDir(credentialsRoot, sessionId), entry);
+    } catch (err) {
+      console.warn(`[session-credentials] could not read whose credentials ${home} holds:`, err);
+    }
     if (provenance?.agentId !== subAgentId) continue;
     if (accountIds && !(provenance.accountId !== null && accountIds.has(provenance.accountId))) continue;
     revokeOpenCodeAccount(home);
     revokeOpenCodeAccount(home, undefined, "opencode2");
-    try {
-      fs.rmSync(home, { recursive: true, force: true });
-    } catch {
-      // Retry at the next container create.
-    }
+    removeSpawnHome(credentialsRoot, sessionId, entry);
   }
 }
 
 // Run before the new container has a worker; no spawn can still own these homes.
 export function sweepSubAgentSpawnHomes(credentialsRoot: string, sessionId: string): void {
   const dir = path.join(perSessionCredentialsDir(credentialsRoot, sessionId), SUB_AGENT_HOME_SUBDIR);
-  let entries: string[];
-  try {
-    entries = fs.readdirSync(dir);
-  } catch {
-    return;
-  }
-  for (const entry of entries) {
-    releaseSpawnHomeAt(credentialsRoot, sessionId, path.join(dir, entry));
+  for (const entry of listSpawnHomes(credentialsRoot, sessionId)) {
+    releaseSubAgentSpawnHome(credentialsRoot, sessionId, entry);
   }
   try {
     // Never recursively remove homes retained to protect unpublished tokens.

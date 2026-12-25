@@ -17,6 +17,7 @@ import path from "node:path";
 import { perSessionCredentialsDir } from "./session-credentials-scaffold.js";
 import { chownTreeToSessionWorker, sealDirMode } from "./session-worker-uid.js";
 import { knownHostsLine } from "./ssh-hosts.js";
+import { clearNonFile, withTreeDir, withTreeFile, writeTreeFile } from "../shared/session-tree.js";
 import { getErrorMessage } from "../shared/utils.js";
 import type { SshHostPublic } from "../shared/types.js";
 
@@ -89,7 +90,8 @@ export function provisionSessionSsh(
   sessionId: string,
   entries: readonly AliasedSshHost[],
 ): void {
-  const dir = path.join(perSessionCredentialsDir(credentialsRoot, sessionId), SSH_SUBDIR);
+  const sessionDir = perSessionCredentialsDir(credentialsRoot, sessionId);
+  const dir = path.join(sessionDir, SSH_SUBDIR);
   materializeSshDir(dir);
 
   const wanted = new Map<string, string>([
@@ -104,18 +106,19 @@ export function provisionSessionSsh(
   // must cost nothing: a rewrite would re-chown the subtree each time.
   let changed = false;
   for (const [name, contents] of wanted) {
-    const file = path.join(dir, name);
-    if (readIfPresent(file) === contents) continue;
-    writeNoFollow(file, contents, name === "config" ? 0o600 : 0o644);
+    const current = withTreeFile(sessionDir, path.join(SSH_SUBDIR, name), (file) => fs.readFileSync(file, "utf8"));
+    if (current === contents) continue;
+    clearNonFile(sessionDir, path.join(SSH_SUBDIR, name));
+    writeTreeFile(sessionDir, path.join(SSH_SUBDIR, name), contents, name === "config" ? 0o600 : 0o644);
     changed = true;
   }
-  // `rmSync` unlinks a symlink rather than following it, so this is safe once
-  // `dir` itself is known to be a real directory.
-  for (const entry of fs.readdirSync(dir)) {
-    if (wanted.has(entry)) continue;
-    fs.rmSync(path.join(dir, entry), { recursive: true, force: true });
-    changed = true;
-  }
+  withTreeDir(sessionDir, SSH_SUBDIR, (pinned) => {
+    for (const entry of fs.readdirSync(pinned)) {
+      if (wanted.has(entry)) continue;
+      fs.rmSync(path.join(pinned, entry), { recursive: true, force: true });
+      changed = true;
+    }
+  });
   if (!changed) return;
 
   // Hand back only this subtree: the rest of the session's credentials was
@@ -152,45 +155,6 @@ function materializeSshDir(dir: string): void {
     );
   }
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-}
-
-/**
- * O_NOFOLLOW so a symlink planted at `config`, `known_hosts` or an alias's
- * `.pub` cannot redirect the write out of the session's subtree. It fails with
- * ELOOP rather than following, and the entry is then replaced.
- */
-function writeNoFollow(file: string, contents: string, mode: number): void {
-  const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC
-    | fs.constants.O_NOFOLLOW;
-  let fd: number;
-  try {
-    fd = fs.openSync(file, flags, mode);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== "ELOOP") throw err;
-    fs.rmSync(file, { force: true });
-    console.warn(`[ssh] replaced a symlink planted at ${file}`);
-    fd = fs.openSync(file, flags, mode);
-  }
-  try {
-    fs.writeFileSync(fd, contents);
-    fs.fchmodSync(fd, mode);
-  } finally {
-    fs.closeSync(fd);
-  }
-}
-
-/** Never follows a link: a redirected read would report the wrong current state. */
-function readIfPresent(file: string): string | null {
-  try {
-    const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
-    try {
-      return fs.readFileSync(fd, "utf8");
-    } finally {
-      fs.closeSync(fd);
-    }
-  } catch {
-    return null;
-  }
 }
 
 export interface SshGrantSource {

@@ -1,7 +1,6 @@
-import fs from "node:fs";
-import path from "node:path";
 
 import type { NodePinSource } from "./types/node-runtime-types.js";
+import { readTreeFile } from "./session-tree.js";
 
 export interface NodeVersion {
   major: number;
@@ -195,7 +194,7 @@ export function readNodePin(workspaceDir: string): NodePin | null {
 function readNvmrc(workspaceDir: string): NodePin | null {
   let text: string;
   try {
-    text = fs.readFileSync(path.join(workspaceDir, ".nvmrc"), "utf-8");
+    text = readTreeFile(workspaceDir, ".nvmrc").toString("utf-8");
   } catch {
     return null;
   }
@@ -210,7 +209,7 @@ function readNvmrc(workspaceDir: string): NodePin | null {
 function readEnginesNode(workspaceDir: string): NodePin | null {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(fs.readFileSync(path.join(workspaceDir, "package.json"), "utf-8"));
+    parsed = JSON.parse(readTreeFile(workspaceDir, "package.json").toString("utf-8"));
   } catch {
     return null;
   }

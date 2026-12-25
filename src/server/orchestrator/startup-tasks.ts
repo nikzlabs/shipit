@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
-import { existsSync } from "node:fs";
+import { constants, existsSync } from "node:fs";
 import { safeSimpleGit } from "../shared/git-hooks-guard.js";
 import type { RepoStore } from "./repo-store.js";
 import type { SessionManager } from "./sessions.js";
@@ -165,12 +165,17 @@ async function moveKeyedDir(from: string, to: string): Promise<boolean> {
   return true;
 }
 
+// A session can put a FIFO here; O_NONBLOCK keeps the open from waiting for a writer.
+function readConfig(configPath: string): Promise<string | null> {
+  return fs.readFile(configPath, { encoding: "utf8", flag: constants.O_RDONLY | constants.O_NONBLOCK }).catch(() => null);
+}
+
 async function scrubGitRemotes(dir: string): Promise<boolean> {
   let configPath = path.join(dir, ".git", "config");
-  let text = await fs.readFile(configPath, "utf8").catch(() => null);
+  let text = await readConfig(configPath);
   if (text === null) {
     configPath = path.join(dir, "config");
-    text = await fs.readFile(configPath, "utf8").catch(() => null);
+    text = await readConfig(configPath);
   }
   if (text === null) return false;
   // Avoid spawning git for clean configs; hasUrlCredentials makes the final decision.

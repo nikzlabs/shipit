@@ -1,5 +1,4 @@
 import { spawn } from "node:child_process";
-import fs from "node:fs";
 import path from "node:path";
 import { isGitLfsAvailable } from "./git-lfs.js";
 import { killProcessTree } from "../shared/kill-child.js";
@@ -13,6 +12,7 @@ import {
   sanitizeGitEnv,
   withPreemptiveAuthFallback,
 } from "../shared/git-remote-credential.js";
+import { readTreeFile } from "../shared/session-tree.js";
 
 // Commit blobs remain LFS pointers after checkout. Resolve them for image diffs.
 const POINTER_V1_HEADER = "version https://git-lfs.github.com/spec/v1";
@@ -60,7 +60,7 @@ function networkFetchBudget(): number {
 
 function readLocalLfsObject(workspaceDir: string, pointer: LfsPointer): Buffer | null {
   try {
-    const buf = fs.readFileSync(lfsObjectPath(workspaceDir, pointer.oid));
+    const buf = readTreeFile(workspaceDir, path.relative(workspaceDir, lfsObjectPath(workspaceDir, pointer.oid)));
     return buf.length === pointer.size ? buf : null;
   } catch {
     return null;

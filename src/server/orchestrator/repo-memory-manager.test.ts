@@ -93,6 +93,31 @@ describe("per-repo Claude memory sharing (docs/155)", () => {
     expect(fs.readFileSync(sharedFile, "utf8")).toBe("v2");
   });
 
+  it("syncMemoryBack takes nothing from outside the session's own tree", () => {
+    const other = path.join(root, "provider-accounts", "claude", "other", ".claude");
+    fs.mkdirSync(other, { recursive: true });
+    fs.writeFileSync(path.join(other, "auth.json"), "another account");
+    fs.mkdirSync(path.dirname(sessionMemoryDir()), { recursive: true });
+    fs.symlinkSync(path.relative(path.dirname(sessionMemoryDir()), path.join(root, "provider-accounts")), sessionMemoryDir());
+
+    syncMemoryBack(root, sid, repoHash);
+
+    expect(fs.existsSync(path.join(sharedDir(), "claude"))).toBe(false);
+  });
+
+  it("provisionRepoMemory writes nothing outside the session's own tree", () => {
+    fs.mkdirSync(sharedDir(), { recursive: true });
+    fs.writeFileSync(path.join(sharedDir(), "MEMORY.md"), "- index");
+    const other = path.join(perSessionCredentialsDir(root, "othersession"), "memory");
+    fs.mkdirSync(other, { recursive: true });
+    fs.mkdirSync(path.dirname(sessionMemoryDir()), { recursive: true });
+    fs.symlinkSync(other, sessionMemoryDir());
+
+    provisionRepoMemory(root, sid, repoHash);
+
+    expect(fs.readdirSync(other)).toEqual([]);
+  });
+
   it("nested subdirectories are mirrored both ways", () => {
     fs.mkdirSync(path.join(sharedDir(), "sub"), { recursive: true });
     fs.writeFileSync(path.join(sharedDir(), "sub", "deep.md"), "deep");

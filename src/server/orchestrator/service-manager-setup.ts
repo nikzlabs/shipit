@@ -1,5 +1,3 @@
-import fs from "node:fs";
-import path from "node:path";
 import { ContainerSessionRunner, type InstallCompletion } from "./container-session-runner.js";
 import type { SessionRunnerInterface } from "./session-runner.js";
 import type { SessionContainerManager } from "./session-container.js";
@@ -31,6 +29,7 @@ import type { DockerSocketGrant } from "./compose-generator.js";
 import type { EgressPolicy } from "./egress-firewall-install.js";
 import { ConfinedCompose, composeHelperDaemonPath } from "./compose-helper.js";
 import type { ProjectComposeAccess } from "./services/plugin-services.js";
+import { readTreeFile } from "../shared/session-tree.js";
 
 /**
  * Compose creates the session network with the first service, so a project whose services are all
@@ -992,9 +991,8 @@ function sameCommands(a: readonly string[], b: readonly string[]): boolean {
 
 /** Config resolution defaults on read errors; those must not trigger stack removal. */
 function composeRemovalIsTrustworthy(workspaceDir: string): boolean {
-  const yamlPath = path.join(workspaceDir, "shipit.yaml");
   try {
-    fs.readFileSync(yamlPath, "utf-8");
+    readTreeFile(workspaceDir, "shipit.yaml");
     return true;
   } catch (err) {
     return (err as NodeJS.ErrnoException).code === "ENOENT";

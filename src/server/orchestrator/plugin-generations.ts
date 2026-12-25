@@ -10,6 +10,7 @@ import { parsePluginExports, destinationKey, declaredRefLabel } from "../shared/
 import { resolveDurablePin } from "./plugin-pins.js";
 import { writeInstallRecord } from "./plugin-install-record.js";
 import { handWorkspaceBackToWorker } from "./session-worker-uid.js";
+import { readTreeFile } from "../shared/session-tree.js";
 
 const PLUGINS_SUBDIR = "plugins";
 export const WORK_SUBDIR = "work";
@@ -554,7 +555,7 @@ function readManifest(
 ): { exports: PluginExport[]; warnings: string[] } {
   let raw: string;
   try {
-    raw = fs.readFileSync(path.join(checkoutDir, "shipit.yaml"), "utf-8");
+    raw = readTreeFile(checkoutDir, "shipit.yaml").toString("utf-8");
   } catch {
     return { exports: [], warnings: [] };
   }

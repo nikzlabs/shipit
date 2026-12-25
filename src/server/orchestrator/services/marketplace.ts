@@ -531,6 +531,11 @@ export async function installPlugin(opts: {
 
   const skillsRoot = skillsRootFor(workspaceDir, agentId, agentRegistry);
   await fs.mkdir(skillsRoot, { recursive: true });
+  // The session can make this a link; `.agents/skills` is a usual target, a place outside is not.
+  const [realRoot, realWorkspace] = await Promise.all([fs.realpath(skillsRoot), fs.realpath(workspaceDir)]);
+  if (!realRoot.startsWith(`${realWorkspace}${path.sep}`)) {
+    throw new ServiceError(409, "The skills directory is outside the workspace, so nothing was installed.");
+  }
 
   const pinnedSha = typeof raw.source === "object" && raw.source?.sha ? raw.source.sha : "head";
   const installedAt = new Date().toISOString();

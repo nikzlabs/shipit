@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { withTreeFile, writeTreeFile } from "../../../shared/session-tree.js";
 
 export const CLAUDE_PRE_TRUSTED_DIRS = ["/app", "/workspace"] as const;
 
@@ -23,14 +24,26 @@ export function applyClaudeUserConfigDefaults(config: Record<string, unknown>): 
   return changed;
 }
 
+interface ConfigIo {
+  read: () => string | null;
+  write: (text: string) => void;
+}
+
 function updateClaudeUserConfig(
   configPath: string,
   mutate: (config: Record<string, unknown>) => boolean,
+  io: ConfigIo = {
+    read: () => (fs.existsSync(configPath) ? fs.readFileSync(configPath, "utf-8") : null),
+    write: (text) => {
+      fs.mkdirSync(path.dirname(configPath), { recursive: true });
+      fs.writeFileSync(configPath, text);
+    },
+  },
 ): boolean {
   try {
     let config: Record<string, unknown> = {};
-    if (fs.existsSync(configPath)) {
-      const raw = fs.readFileSync(configPath, "utf-8");
+    const raw = io.read();
+    if (raw !== null) {
       try {
         config = JSON.parse(raw) as Record<string, unknown>;
       } catch (err) {
@@ -41,13 +54,21 @@ function updateClaudeUserConfig(
 
     if (!mutate(config)) return false;
 
-    fs.mkdirSync(path.dirname(configPath), { recursive: true });
-    fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
+    io.write(JSON.stringify(config, null, 2));
     return true;
   } catch (err) {
     console.warn(`[claude-config] failed to write ${configPath}:`, err);
     return false;
   }
+}
+
+/** The session can write its own copy, so it is read and replaced only inside `sessionDir`. */
+export function ensureSessionClaudeUserConfigDefaults(sessionDir: string, homeRel: string): boolean {
+  const name = path.join(homeRel, ".claude.json");
+  return updateClaudeUserConfig(path.join(sessionDir, name), applyClaudeUserConfigDefaults, {
+    read: () => withTreeFile(sessionDir, name, (file) => fs.readFileSync(file, "utf-8")),
+    write: (text) => { writeTreeFile(sessionDir, name, text); },
+  });
 }
 
 export function ensureClaudeUserConfigDefaults(configPath: string): boolean {
