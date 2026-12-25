@@ -233,6 +233,19 @@ describe("registerPresentFilesRoutes", () => {
     }
   });
 
+  it("does not call a file that exists but cannot be read gone", async () => {
+    const registry = new PresentRegistry();
+    registry.put("pres_dir", { resolvedPath: tmpDir, filePath: "x.html", mimeType: "text/html", createdAt: "2026-06-15T00:00:00.000Z" });
+    const app = await buildApp(registry);
+    try {
+      const res = await app.inject({ method: "GET", url: "/present/pres_dir/raw" });
+      expect(res.statusCode).toBe(500);
+      expect((res.json() as { error: string }).error).toMatch(/could not be read/i);
+    } finally {
+      await app.close();
+    }
+  });
+
   it("404s after register when the persisted file is gone from disk", async () => {
     const app = await buildApp(new PresentRegistry());
     try {

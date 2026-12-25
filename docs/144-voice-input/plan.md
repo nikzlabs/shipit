@@ -597,6 +597,7 @@ hook must handle:
 | Recording started, **window `blur`** | Stop recording, transcribe (user tabbed away) — **unless** the blur was caused by focus moving into an in-page `<iframe>` (`document.activeElement instanceof HTMLIFrameElement`), in which case keep recording. The preview pane hot-reloading after another session's agent edits files steals focus into its iframe and fires a window blur; finalizing there cut dictation short ("voice randomly stops" — most visible in the Mode-B overlay, whose recording is a click-to-stop toggle with no keyup to fall back on). A real tab/app switch leaves `activeElement` on `<body>`. |
 | Recording started, **`visibilitychange` to hidden** | Stop recording, transcribe (covers an actual tab hide, which the iframe-aware blur guard above intentionally does not) |
 | Recording started, **session switch** | Abort recording, discard captured audio, do not insert anything |
+| Transcribing, **session switch** or the composer unmounts | Let the transcription finish and append the text to the saved draft of the session the recording was made in, never to the draft now on screen |
 | Recording duration < 250 ms | Discard, do not call the STT API (accidental tap) |
 | Long recordings | No client-side duration cap. Recording runs until the user releases the key / taps Stop, or one of the lifecycle stops above (blur/visibility/session switch) fires. The only ceiling is the 50 MB multipart upload limit (~50 min of Opus), well beyond any realistic dictation. |
 | STT call fails | Set hook state to `error`, surface inline error on the mic button, do not insert anything |
@@ -710,11 +711,12 @@ they have different lifetimes:
 transcription failure is usually transient (network blip, provider hiccup), so
 forcing the user to re-speak is the wrong recovery. The hook now **retains the
 captured audio** (`pendingAudioRef`) for the duration of the transcribe
-round-trip and keeps it on failure, exposing `canRetryTranscription` (true only
+round-trip and keeps it on failure, together with the session it was recorded in, exposing `canRetryTranscription` (true only
 when the failure happened *after* capture) and `retryTranscription()` (re-POSTs
 the same blob — no re-recording). The audio is cleared on success, on a fresh
-`startRecording`, and on `dismissError`/abort so stale audio never leaks into
-the wrong session. Recovery actions branch on `canRetryTranscription`:
+`startRecording`, and on `dismissError` (on desktop, a click outside the error panel dismisses it). When
+the failure arrives after a session switch, a resend still delivers the text to
+the session it was recorded in, and the error says so. Recovery actions branch on `canRetryTranscription`:
 
 - **Transcription failure** (audio retained) → primary **Resend** (verbatim,
   via `retryTranscription`), with **Re-record** as the fallback.
@@ -747,9 +749,14 @@ otherwise functional.
 
 **Interaction with draft persistence.** MessageInput already saves drafts
 per-session to localStorage on every keystroke. Whole-utterance insertion
-(no mid-utterance partials in v1) means dictation triggers exactly one
-`setText` call per recording, which the existing draft-save effect picks
-up unchanged. No new draft-handling code is needed.
+(no mid-utterance partials in v1) means that a recording changes the draft
+exactly once.
+
+A transcript belongs to the draft that was on screen when the recording started
+(`voice/draft-transcripts.ts`). Mounted composers register there by draft key: a
+transcript goes to the composer that holds its draft, and otherwise into that
+draft's saved text. When a new-session draft is sent and becomes a session,
+earlier recordings follow it there.
 
 ### Threat model
 
@@ -874,7 +881,7 @@ voice/
   errorMessage: string | null,
   startRecording: () => void,
   stopRecording: () => void,
-  onTranscript: (cb: (text: string) => void) => () => void,
+  onTranscript: (cb: (text: string, origin?: TranscriptOrigin) => void) => () => void,
 }
 ```
 

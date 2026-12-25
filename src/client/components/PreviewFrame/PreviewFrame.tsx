@@ -268,6 +268,8 @@ export function PreviewFrame({
       return next;
     });
   const loadedSlotsRef = useRef<Set<string>>(new Set());
+  // Frames whose page reported at least once. Until then the saved path is an older frame's.
+  const reportedFramesRef = useRef<Set<string>>(new Set());
 
   const reloadableWindowsRef = useRef<Map<string, MessageEventSource>>(new Map());
   const pendingReadyRef = useRef<{ source: MessageEventSource; origin: string; receivedAt: number }[]>([]);
@@ -438,6 +440,7 @@ export function PreviewFrame({
     for (const [key, el] of iframeRefs.current.entries()) {
       if (el?.contentWindow && el.contentWindow === event.source) {
         loadedSlotsRef.current.add(authKey(key));
+        reportedFramesRef.current.add(authKey(key));
         reloadableWindowsRef.current.set(key, el.contentWindow);
         setMediaRequests((prev) => {
           if (!prev.has(authKey(key))) return prev;
@@ -459,6 +462,35 @@ export function PreviewFrame({
   const isLocalPreview = /^(localhost|127\.\d+\.\d+\.\d+|::1)(:|$)/i.test(apiHost);
   const previewSubdomainUrl = isContainerMode && sessionId ? buildSubdomainUrl(sessionId, activePort, apiHost, apiProtocol) : null;
 
+  const refreshPreview = () => {
+    authRetryRef.current = 0;
+    setRefreshKey((k) => k + 1);
+  };
+
+  // Before the detection effect, which must not see the verdict that this one clears.
+  const lastRefreshKey = useRef(refreshKey);
+  // eslint-disable-next-line no-restricted-syntax -- existing usage
+  useEffect(() => {
+    if (refreshKey !== lastRefreshKey.current) {
+      lastRefreshKey.current = refreshKey;
+      if (activeSlotKey) {
+        markAuthBlocked(activeSlotKey, false);
+        loadedSlotsRef.current.delete(authKey(activeSlotKey));
+        authSettledRef.current.delete(authKey(activeSlotKey));
+        const el = iframeRefs.current.get(activeSlotKey);
+
+        // Reload through the injected script, which keeps the page's own state in its URL and
+        // history. Assigning `src` is the fallback for a slot without the script.
+        if (el?.contentWindow && reloadableWindowsRef.current.get(activeSlotKey) === el.contentWindow) {
+          el.contentWindow.postMessage({ source: "shipit-toolbar", type: "reload" }, "*");
+        } else if (el && activeSlotUrl) {
+          const reported = reportedFramesRef.current.has(authKey(activeSlotKey));
+          el.src = (reported ? activeFullUrl : null) ?? activeSlotUrl;
+        }
+      }
+    }
+  }, [refreshKey, activeSlotKey, activeSlotUrl, activeFullUrl, iframeRefs]);
+
   // eslint-disable-next-line no-restricted-syntax -- existing usage
   useEffect(() => {
     if (!activeSlotUrl || !previewSubdomainUrl || isLocalPreview) return;
@@ -478,6 +510,8 @@ export function PreviewFrame({
     markAuthBlocked(activeSlotKey, false);
     const timer = setTimeout(() => {
       if (loadedSlotsRef.current.has(authKey(activeSlotKey))) return;
+      // No injected script reported in, so nothing may be there to take a reload message.
+      reloadableWindowsRef.current.delete(activeSlotKey);
       if (authRetryRef.current < MAX_AUTH_RETRIES) {
 
         authRetryRef.current += 1;
@@ -531,30 +565,6 @@ export function PreviewFrame({
     }
   }, [previewLinkIntent, activeSlotKey, activeSlotUrl, sessionId, iframeRefs]);
 
-  const lastRefreshKey = useRef(refreshKey);
-  // eslint-disable-next-line no-restricted-syntax -- existing usage
-  useEffect(() => {
-    if (refreshKey !== lastRefreshKey.current) {
-      lastRefreshKey.current = refreshKey;
-      if (activeSlotKey) {
-        markAuthBlocked(activeSlotKey, false);
-        // The page is fetched again, so an earlier auth verdict should not survive. These bare
-        // keys miss the generation-qualified ones that detection reads (`authKey`).
-        loadedSlotsRef.current.delete(activeSlotKey);
-        authSettledRef.current.delete(activeSlotKey);
-        const el = iframeRefs.current.get(activeSlotKey);
-
-        // Reload the page the frame is on, through the injected script; assigning `src` would
-        // return to the entry URL. It stays the fallback for a slot without the script.
-        if (el?.contentWindow && reloadableWindowsRef.current.get(activeSlotKey) === el.contentWindow) {
-          el.contentWindow.postMessage({ source: "shipit-toolbar", type: "reload" }, "*");
-        } else if (el && activeSlotUrl) {
-          el.src = activeSlotUrl;
-        }
-      }
-    }
-  }, [refreshKey, activeSlotKey, activeSlotUrl, iframeRefs]);
-
   // The outage is marked on the SLOT, never as a bare boolean: a slot carries
   // the session, so a switch that ends one session's wait cannot reload another
   // session's iframe, and a slot rebuilt meanwhile starts unmarked.
@@ -569,7 +579,7 @@ export function PreviewFrame({
     }
     if (waitingForService || !slot.outage) return;
     setSlot(activeSlotKey, { ...slot, outage: false });
-    if (activeServiceState?.status === "running") setRefreshKey((k) => k + 1);
+    if (activeServiceState?.status === "running") refreshPreview();
   }, [waitingForService, serviceDown, activeSlotKey, activeServiceState?.status, getSlot, setSlot]);
 
   const lastPortLabel = useRef<string | null>(null);
@@ -724,8 +734,7 @@ export function PreviewFrame({
             size="md"
             onClick={() => {
               if (activeSlotKey) markAuthBlocked(activeSlotKey, false);
-              authRetryRef.current = 0;
-              setRefreshKey((k) => k + 1);
+              refreshPreview();
             }}
           >
             <ArrowClockwiseIcon size={ICON_SIZE.SM} />
@@ -775,7 +784,7 @@ export function PreviewFrame({
         errorCount={errors.length}
         errorPanelOpen={errorPanelOpen}
         setErrorPanelOpen={setErrorPanelOpen}
-        onRefresh={() => setRefreshKey((k) => k + 1)}
+        onRefresh={refreshPreview}
         canGoBack={activeCanGoBack}
         onBack={() => {
           // Through the injected script: it uses the frame's own history, never ShipIt's.

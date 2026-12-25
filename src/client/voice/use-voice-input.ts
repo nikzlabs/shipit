@@ -4,8 +4,9 @@
  */
 
 // eslint-disable-next-line no-restricted-imports -- global keyboard + media lifecycle with cleanup
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { startCapture, MicPermissionError, type ActiveCapture } from "./capture.js";
+import { draftKeyOf, transcriptOrigin, type TranscriptOrigin } from "./draft-transcripts.js";
 import { useEventListener, useEventListeners } from "../hooks/useEventListener.js";
 
 export type VoiceInputState = "idle" | "recording" | "transcribing" | "error";
@@ -54,6 +55,9 @@ export interface UseVoiceInputOptions {
   sttProvider?: string;
 
   sessionId?: string;
+
+  /** Called instead of the subscribers when the composer unmounted before the transcript arrived. */
+  onOrphanTranscript?: (text: string, origin: TranscriptOrigin) => void;
 }
 
 export interface VoiceInputApi {
@@ -77,7 +81,7 @@ export interface VoiceInputApi {
 
   retryTranscription: () => void;
 
-  onTranscript: (cb: (text: string) => void) => () => void;
+  onTranscript: (cb: (text: string, origin?: TranscriptOrigin) => void) => () => void;
   dismissError: () => void;
 
   dismissCleanupWarning: () => void;
@@ -95,7 +99,7 @@ function formatTranscribeError(detail?: string): string {
 }
 
 export function useVoiceInput(options: UseVoiceInputOptions): VoiceInputApi {
-  const { enabled, hotkey, cleanup = true, language, sttProvider, sessionId } = options;
+  const { enabled, hotkey, cleanup = true, language, sttProvider, sessionId, onOrphanTranscript } = options;
 
   const [state, setState] = useState<VoiceInputState>("idle");
   const [elapsedMs, setElapsedMs] = useState(0);
@@ -103,32 +107,35 @@ export function useVoiceInput(options: UseVoiceInputOptions): VoiceInputApi {
   const [cleanupWarning, setCleanupWarning] = useState<string | null>(null);
   const [canRetryTranscription, setCanRetryTranscription] = useState(false);
 
-  // Kept for a resend. Dismiss and abort clear it, to avoid carrying it into another session; a
-  // transcription already running is not stopped.
-  const pendingAudioRef = useRef<{ blob: Blob; mimeType: string } | null>(null);
-  const captureRef = useRef<ActiveCapture | null>(null);
-  const subscribersRef = useRef<Set<(text: string) => void>>(new Set());
+  // Kept for a resend. A session switch does not clear it, because the origin says where the text belongs.
+  const pendingAudioRef = useRef<{ blob: Blob; mimeType: string; origin: TranscriptOrigin } | null>(null);
+  const captureRef = useRef<(ActiveCapture & { origin: TranscriptOrigin }) | null>(null);
+  const subscribersRef = useRef<Set<(text: string, origin?: TranscriptOrigin) => void>>(new Set());
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const startedAtRef = useRef(0);
 
   const cfgRef = useRef({ cleanup, language, sttProvider });
   cfgRef.current = { cleanup, language, sttProvider };
 
+  // The committed session: while a navigation is rendering, the user still sees and dictates into the old one.
   const sessionIdRef = useRef(sessionId);
-  sessionIdRef.current = sessionId;
+  useLayoutEffect(() => { sessionIdRef.current = sessionId; }, [sessionId]);
+  const onOrphanTranscriptRef = useRef(onOrphanTranscript);
+  onOrphanTranscriptRef.current = onOrphanTranscript;
 
   const clearTimers = useCallback(() => {
     if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null; }
   }, []);
 
-  const emitTranscript = useCallback((text: string) => {
-    for (const cb of subscribersRef.current) cb(text);
+  const emitTranscript = useCallback((text: string, origin: TranscriptOrigin) => {
+    if (subscribersRef.current.size === 0) onOrphanTranscriptRef.current?.(text, origin);
+    for (const cb of subscribersRef.current) cb(text, origin);
   }, []);
 
-  const transcribe = useCallback(async (blob: Blob, mimeType: string) => {
+  const transcribe = useCallback(async (blob: Blob, mimeType: string, origin: TranscriptOrigin) => {
     setState("transcribing");
 
-    pendingAudioRef.current = { blob, mimeType };
+    pendingAudioRef.current = { blob, mimeType, origin };
     try {
       const form = new FormData();
       form.append("audio", blob, "audio");
@@ -149,13 +156,13 @@ export function useVoiceInput(options: UseVoiceInputOptions): VoiceInputApi {
         return;
       }
       const data = (await res.json()) as TranscribeResponse;
-      if (data.cleanupErrorCode && cfgRef.current.cleanup) {
+      if (data.cleanupErrorCode && cfgRef.current.cleanup && draftKeyOf(origin) === sessionIdRef.current) {
         setCleanupWarning("Cleanup unavailable — inserted raw transcript");
       } else {
         setCleanupWarning(null);
       }
       const text = (data.text ?? "").trim();
-      if (text) emitTranscript(text);
+      if (text) emitTranscript(text, origin);
       pendingAudioRef.current = null;
       setCanRetryTranscription(false);
       setState("idle");
@@ -172,7 +179,7 @@ export function useVoiceInput(options: UseVoiceInputOptions): VoiceInputApi {
     const pending = pendingAudioRef.current;
     if (!pending) return;
     setErrorMessage(null);
-    void transcribe(pending.blob, pending.mimeType);
+    void transcribe(pending.blob, pending.mimeType, pending.origin);
   }, [transcribe]);
 
   const finishRecording = useCallback(async () => {
@@ -190,7 +197,7 @@ export function useVoiceInput(options: UseVoiceInputOptions): VoiceInputApi {
     try {
       const result = await capture.stop();
       setElapsedMs(0);
-      await transcribe(result.blob, result.mimeType);
+      await transcribe(result.blob, result.mimeType, capture.origin);
     } catch (err) {
       console.error("Voice capture stop failed", err);
       setState("idle");
@@ -209,13 +216,13 @@ export function useVoiceInput(options: UseVoiceInputOptions): VoiceInputApi {
     setCanRetryTranscription(false);
 
     startedAtRef.current = Date.now();
-    const startedSessionId = sessionIdRef.current;
+    const origin = transcriptOrigin(sessionIdRef.current);
     void (async () => {
       try {
         const capture = await startCapture();
 
-        if (!enabled || sessionIdRef.current !== startedSessionId) { capture.abort(); return; }
-        captureRef.current = capture;
+        if (!enabled || draftKeyOf(origin) !== sessionIdRef.current) { capture.abort(); return; }
+        captureRef.current = { ...capture, origin };
         setState("recording");
         setElapsedMs(0);
         timerRef.current = setInterval(() => {
@@ -239,13 +246,11 @@ export function useVoiceInput(options: UseVoiceInputOptions): VoiceInputApi {
     captureRef.current = null;
     clearTimers();
     if (capture) capture.abort();
-    pendingAudioRef.current = null;
-    setCanRetryTranscription(false);
     setElapsedMs(0);
     setState((s) => (s === "recording" ? "idle" : s));
   }, [clearTimers]);
 
-  const onTranscript = useCallback((cb: (text: string) => void) => {
+  const onTranscript = useCallback((cb: (text: string, origin?: TranscriptOrigin) => void) => {
     subscribersRef.current.add(cb);
     return () => { subscribersRef.current.delete(cb); };
   }, []);
@@ -307,10 +312,15 @@ export function useVoiceInput(options: UseVoiceInputOptions): VoiceInputApi {
     captureRef.current = null;
   }, [clearTimers]);
 
+  const resendGoesElsewhere = canRetryTranscription && pendingAudioRef.current !== null
+    && draftKeyOf(pendingAudioRef.current.origin) !== sessionId;
+
   return {
     state,
     elapsedMs,
-    errorMessage,
+    errorMessage: errorMessage !== null && resendGoesElsewhere
+      ? `${errorMessage} (Resend puts the text in the session where you recorded it.)`
+      : errorMessage,
     cleanupWarning,
     canRetryTranscription,
     startRecording,

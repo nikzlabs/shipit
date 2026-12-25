@@ -7,6 +7,7 @@ import { sendGoalControlFrame, sendUserTurn } from "./send-user-turn.js";
 import { buildAttachmentPlan } from "./attachment-plan.js";
 import { isReviewCommand, resolveReviewRequest } from "./review-command.js";
 import { composeReviewMessage } from "./compose-review-body.js";
+import { newSessionDraftKey, promoteDraft } from "../voice/draft-transcripts.js";
 import { parseGoalCommand } from "../../server/shared/goal-command.js";
 
 export interface SendDeps {
@@ -17,10 +18,17 @@ export interface SendDeps {
   navigate: (to: string, opts: { replace: boolean }) => unknown;
 
   isNewSessionRoute: boolean;
+  newSessionRepoSlug?: string;
+}
+
+/** The new-session draft becomes this session's, with the dictation that belongs to it. */
+function openStartedSession(deps: SendDeps, sessionId: string): void {
+  if (deps.newSessionRepoSlug) promoteDraft(newSessionDraftKey(deps.newSessionRepoSlug), sessionId);
+  void deps.navigate(`/session/${sessionId}`, { replace: true });
 }
 
 export function runSend(deps: SendDeps, payload: SendPayload): boolean {
-  const { send, requestPermission, disableAutoFix, navigate, isNewSessionRoute } = deps;
+  const { send, requestPermission, disableAutoFix, isNewSessionRoute } = deps;
   const {
     text,
     uploadRefs,
@@ -66,10 +74,7 @@ export function runSend(deps: SendDeps, payload: SendPayload): boolean {
     // (docs/293-send-with-attachments req 4).
     if (!reviewSent) return false;
 
-    if (isNewSessionRoute) {
-
-      void navigate(`/session/${sid}`, { replace: true });
-    }
+    if (isNewSessionRoute) openStartedSession(deps, sid);
     useFileStore.getState().closePreview();
     if (plan.clearAttachments) reviewSettings.clearPendingFiles();
     return true;
@@ -103,9 +108,7 @@ export function runSend(deps: SendDeps, payload: SendPayload): boolean {
   const currentSessionId = session.sessionId;
   if (currentSessionId) {
 
-    if (isNewSessionRoute) {
-      void navigate(`/session/${currentSessionId}`, { replace: true });
-    }
+    if (isNewSessionRoute) openStartedSession(deps, currentSessionId);
 
     // The issue ref belongs only to the session it was picked for.
     const pendingIssue = useSessionStore.getState().pendingIssueRef;

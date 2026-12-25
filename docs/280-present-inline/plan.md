@@ -27,7 +27,8 @@ is what makes three separate requirements fall out for free:
   any other transcript card; the bytes come back off disk whenever it renders.
   A card written weeks ago shows the file as it is today.
 - **Graceful decay.** An artifact whose source file is gone degrades to a
-  placeholder instead of an empty frame, reusing the Present tab's behaviour.
+  placeholder instead of an empty frame. The content route marks that case with
+  `code: "artifact_gone"`; any other failure can pass, so the card keeps waiting.
 
 The alternative — snapshotting bytes into the card row — was rejected: it would
 have made the card and the carousel disagree the moment the agent iterated, and
