@@ -146,6 +146,10 @@ export function wireAuthRequiredHandler(
       );
       return;
     }
-    surfaceReauth({ queueDrained: false });
+    try {
+      surfaceReauth({ queueDrained: false });
+    } finally {
+      opts.endAfterAuthFailure?.(surfaceAuthError);
+    }
   });
 }

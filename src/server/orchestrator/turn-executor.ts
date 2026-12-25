@@ -624,7 +624,8 @@ export async function executeAgentTurn(
   };
 
   let automaticRecoveryInProgress = false;
-  let authRecoveryFailed = false;
+  /** Settles when the turn that a sign-in failure without recovery ended has run its terminal sequence. */
+  let endedByAuthFailure: Promise<void> | null = null;
   // The listener already posted the card; a retry would fail the same way.
   let conversationNotFound = false;
   const recoveryRetryUsed = input.recoveryRetryUsed ?? input.isAuthRetry ?? false;
@@ -643,21 +644,24 @@ export async function executeAgentTurn(
     postTurnStep("finalize-attempt-output", () => {
       if (runner) saveAttemptOutput(runner, deps.listenerDeps.chatHistoryManager, sessionId);
     });
-  // The error listener stood down for recovery, so the outcome it records is recorded here.
-  const noteErrorInFailedRecovery = (): Promise<void> =>
-    postTurnStep("auth-error-outcome", () => {
-      agentErrored = true;
-      if (!runner || maintenanceTurn) return;
+  // No listener records it: `error` and `agent_result` stand down, and often neither comes.
+  const markSessionErrored = (inHandover = false): Promise<void> =>
+    postTurnStep("auth-error-flag", () => {
+      // During a handover `maintenanceTurn` still describes the turn before.
+      if (!runner || (maintenanceTurn && !inHandover)) return;
       runner.lastTurnErrored = true;
       deps.listenerDeps.sessionManager.setLastTurnErrored(sessionId, true);
     });
+  const noteFailedSignIn = (): Promise<void> => {
+    // The failed turn can be one that a background job started after this prompt's own result.
+    if (!ownResultSeen()) agentErrored = true;
+    return markSessionErrored();
+  };
   // Recovery owns teardown after done stands down. Adoption must finish handing over its guards.
   const settleTurnWithoutRedispatch = async (surfaceFailure?: () => void): Promise<void> => {
     await settleHandovers();
-    if (surfaceFailure) {
-      authRecoveryFailed = true;
-      if (lastAgentError) await noteErrorInFailedRecovery();
-    }
+    // Not for a turn the user stopped, which ended as they asked.
+    if (surfaceFailure && !(runner?.wasInterrupted ?? false)) await noteFailedSignIn();
     settleTurnFacts();
     holdPostTurn();
     try {
@@ -685,6 +689,63 @@ export async function executeAgentTurn(
       await settleTurnWithoutRedispatch(surfaceFailure);
       return false;
     }
+  };
+  // The listener let go of the process, and a container runner then drops its `done`, so the turn
+  // ends here. Whatever the killed process still sends no longer touches the turn or the runner.
+  const endAfterAuthFailure = (surfaceFailure: () => void): void => {
+    const inHandover = rearmInFlight !== null || gatedResults > 0 || adoptionOwed();
+    const resultEndedTurn = streamingPostTurnFired && !inHandover;
+    // On a reused process that result can be of a turn before this prompt's own.
+    if (resultEndedTurn && (ownResultSeen() || turnCompleteFired)) return;
+    const failedEpoch = runner?.turnEpoch;
+    // `running` is false now, and a parent session that waits for this one reads the flag.
+    const stopped = runner?.wasInterrupted ?? false;
+    if (!stopped) {
+      void markSessionErrored(inHandover);
+      // Now, because the turn before can settle this prompt when it ends in a restart.
+      if (ownTurn !== "ended" && !ownResultSeen()) agentErrored = true;
+    }
+    endedByAuthFailure = (async () => {
+      // Before any wait: `running` is false, and the next turn must not start before the commit.
+      // The turn before can still have the post-turn hold with its commit done, so a second one.
+      holdPostTurn();
+      const handover = runner?.beginTurnCommit();
+      // It ends by its deadline when the turn before hangs, and no event tells the queue so.
+      // Another executor's hold can move the shared deadline, as in `onCommitHoldExpired`.
+      let expiry: ReturnType<typeof setTimeout>;
+      const armExpiry = (): void => {
+        expiry = setTimeout(() => {
+          if (runner?.turnCommitPending) armExpiry();
+          else releaseQueueBehindCommit();
+        }, POST_TURN_HOLD_MAX_MS + COMMIT_HOLD_EXPIRY_MARGIN_MS);
+        expiry.unref?.();
+      };
+      armExpiry();
+      if (resultEndedTurn) {
+        // The re-arm is for a turn the CLI started; here the prompt's own turn is the one that ends.
+        const ownMaintenanceTurn = maintenanceTurn;
+        await beginRearm("the prompt behind a cli-started turn failed sign-in");
+        maintenanceTurn = ownMaintenanceTurn;
+      }
+      await settleHandovers();
+      clearTimeout(expiry!);
+      // A rebase step passes the hold, and the hold expires: a newer turn can run by now.
+      if (runner && (runner.running || runner.turnEpoch !== failedEpoch)) {
+        if (handover !== undefined) runner.endTurnCommit(handover);
+        releasePostTurn();
+        releaseQueueBehindCommit();
+        // Nothing else settles the prompt; the session's own state is the newer turn's.
+        finishTurn();
+        return;
+      }
+      holdPostTurn();
+      if (handover !== undefined) runner?.endTurnCommit(handover);
+      recordTurnEnd((runner?.wasInterrupted ?? false) ? "ok" : "errored", "The agent could not authenticate.");
+      reparkUnsubmittedPrompt();
+      await settleTurnWithoutRedispatch(surfaceFailure);
+      // A result during the handover drained while the second hold kept the queue closed.
+      releaseQueueBehindCommit();
+    })();
   };
   // Neither a turn the CLI started nor one adopted after a restart has its prompt here.
   const promptUnknown = (): boolean => servingAdoptedTurn || input.adopt === true;
@@ -1164,11 +1225,7 @@ export async function executeAgentTurn(
   deps.listenerDeps.sseBroadcast("session_list", { sessions: deps.listenerDeps.sessionManager.list() });
 
   // Before the listeners below, so `onError` can read the error that ended the turn.
-  const noteRecoveryError = (err: Error): void => {
-    lastAgentError = err;
-    if (authRecoveryFailed && turnIsCurrent()) void noteErrorInFailedRecovery();
-  };
-  agent.on("error", noteRecoveryError);
+  agent.on("error", (err: Error) => { lastAgentError = err; });
   // Also before them (docs/235 §9): a stopped process still sends a task notification, and
   // the listeners below adopt that as a new turn, which starts a new Stop record.
   let userStopSeen = false;
@@ -1185,7 +1242,8 @@ export async function executeAgentTurn(
     getCapturedRoutePolicy: capturedRoutePolicy,
     isServingAdoptedTurn: () => servingCliStartedTurn(),
     ...(canRecoverAuth ? { willRecoverAuth, recoverAuth } : {}),
-    isRecoveringAuth: () => automaticRecoveryInProgress,
+    isRecoveringAuth: () => automaticRecoveryInProgress || endedByAuthFailure !== null,
+    endAfterAuthFailure,
     willRetryOnQuotaError,
     // No kill: the CLI exits by itself, and a kill can drop the `done` that ends the turn.
     onConversationNotFound: () => { conversationNotFound = true; },
@@ -1251,11 +1309,14 @@ export async function executeAgentTurn(
   let localCommitSettled = false;
   let commitHoldExpiry: ReturnType<typeof setTimeout> | null = null;
   const holdPostTurn = (): void => {
-    if (postTurnHeld || !runner) return;
-    postTurnHeld = true;
-    runner.beginPostTurnWork();
-    // A late `done` re-enters after the commit, with only network work left.
-    if (localCommitSettled) return;
+    if (!runner) return;
+    if (!postTurnHeld) {
+      postTurnHeld = true;
+      runner.beginPostTurnWork();
+    }
+    // A late `done` re-enters after the commit, with only network work left. An adopted turn has
+    // a commit of its own to hold, also under a lease taken before its handover.
+    if (localCommitSettled || turnCommitHeld) return;
     turnCommitHeld = true;
     turnCommitHold = runner.beginTurnCommit();
     armCommitHoldExpiry();
@@ -1344,7 +1405,7 @@ export async function executeAgentTurn(
 
   // The successor owns teardown. Release this turn's hold and arm any already-made commit.
   agent.on("superseded", () => {
-    if (automaticRecoveryInProgress || quotaRetryInProgress) return;
+    if (automaticRecoveryInProgress || endedByAuthFailure || quotaRetryInProgress) return;
     wasSuperseded = true;
     finishTurn();
     releasePostTurn();
@@ -1660,6 +1721,7 @@ export async function executeAgentTurn(
     }
     if (event.type === "agent_self_wake") {
       if (event.taskId && event.status === "completed") jobsRunningAtResult.delete(event.taskId);
+      if (endedByAuthFailure) return;
       noteCliStartedTurn();
       offerWaitingMessages();
       await beginRearm("self-wake");
@@ -1680,10 +1742,7 @@ export async function executeAgentTurn(
     }
     if (event.type !== "agent_result") return;
     // As for `done`: recovery decides how this turn ends.
-    if (automaticRecoveryInProgress) {
-      if (event.error) noteRecoveryError(new Error(event.error));
-      return;
-    }
+    if (automaticRecoveryInProgress || endedByAuthFailure) return;
     // Which turn this result ends is decided by the order events arrived in, so
     // it is taken BEFORE yielding: the await below can span a replay or a wake,
     // and a result must not answer a turn that began while it was waiting.
@@ -1882,6 +1941,12 @@ export async function executeAgentTurn(
     // Recovery owns teardown and any hold it opened; do not release it here.
     if (automaticRecoveryInProgress) return;
     if (quotaRetryInProgress) return;
+    if (endedByAuthFailure) {
+      forgetJobsIfStopped();
+      await endedByAuthFailure;
+      await postTurnStep("stopped-background-jobs", () => reportStoppedJobs(true));
+      return;
+    }
     forgetJobsIfStopped();
     // After the handover, never before it: a turn adopted here owns this terminal path,
     // and the predecessor's snapshot would be discarded by the re-arm anyway.

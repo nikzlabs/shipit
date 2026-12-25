@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { SessionRunner } from "./session-runner.js";
+import { SessionRunner, resetRunnerTurnState } from "./session-runner.js";
 import type { SystemTurnDeps } from "./session-runner.js";
 import { executeAgentTurn } from "./turn-executor.js";
 import { postTurnCommit } from "./ws-handlers/post-turn.js";
@@ -313,6 +313,92 @@ describe("post-turn flow for a self-woken turn", () => {
       ),
     ).toBe(true);
     expect(h.listenerDeps.chatHistoryManager.finalizeInProgress).toHaveBeenCalled();
+
+    h.runner.dispose({ force: true });
+  });
+
+  // A container runner drops the exit of the detached process, so none comes here.
+  it("commits and drains a self-woken turn that fails sign-in without a repair, while the turn before is in its PR flow", async () => {
+    const filePath = path.join(repoDir, "file.txt");
+    let endPrFlow!: () => void;
+    const firstPrFlow = new Promise<void>((resolve) => { endPrFlow = resolve; });
+    const postTurnPrFlow = vi.fn(async () => { await firstPrFlow; });
+    const h = await runFirstStreamingTurn({
+      onRun: () => fs.writeFileSync(filePath, "turn-1 work\n"),
+      extraDeps: { postTurnPrFlow },
+    });
+    h.agent.emit("event", { type: "agent_result", status: "success", sessionId: "agent-sid" });
+    await waitFor(() => postTurnPrFlow.mock.calls.length === 1, "turn 1 in its PR flow");
+
+    h.agent.emit("event", { type: "agent_self_wake", summary: "consult done" });
+    fs.writeFileSync(filePath, "self-woken work\n");
+    h.agent.emit("event", { type: "agent_assistant", content: [{ type: "text", text: "Applying the fix" }] });
+    h.agent.emit("auth_required");
+    expect(h.runner.running).toBe(false);
+    await flush();
+    // The first turn's commit is done, and this turn's is not.
+    expect(h.runner.turnCommitPending).toBe(true);
+    endPrFlow();
+
+    await waitFor(() => h.drainNext.mock.calls.length === 2, "wake turn drained");
+    await waitFor(() => gitOut("status", "--porcelain") === "", "wake turn's edits committed");
+    expect(gitOut("show", "HEAD:file.txt")).toBe("self-woken work\n");
+    expect(h.runner.running).toBe(false);
+    await waitFor(() => !h.runner.agentBusy, "holds released");
+
+    h.runner.dispose({ force: true });
+  });
+
+  it("leaves a turn alone that started while a failed self-woken turn waited for the PR flow before it", async () => {
+    let endPrFlow!: () => void;
+    const prFlow = new Promise<void>((resolve) => { endPrFlow = resolve; });
+    const postTurnPrFlow = vi.fn(async () => { await prFlow; });
+    const h = await runFirstStreamingTurn({
+      onRun: () => fs.writeFileSync(path.join(repoDir, "file.txt"), "turn-1 work\n"),
+      extraDeps: { postTurnPrFlow },
+    });
+    h.agent.emit("event", { type: "agent_result", status: "success", sessionId: "agent-sid" });
+    await waitFor(() => postTurnPrFlow.mock.calls.length === 1, "turn 1 in its PR flow");
+    h.agent.emit("event", { type: "agent_self_wake", summary: "consult done" });
+    h.agent.emit("auth_required");
+    // A rebase step starts here: the commit hold does not stop it.
+    h.runner.running = true;
+    resetRunnerTurnState(h.runner);
+    endPrFlow();
+    await waitFor(() => !h.runner.postTurnWorkInFlight, "lease released");
+    for (let i = 0; i < 10; i++) await flush();
+
+    expect(h.runner.running).toBe(true);
+    expect(h.runner.turnCommitPending).toBe(false);
+    expect(h.autoCommit).toHaveBeenCalledTimes(1);
+
+    h.runner.dispose({ force: true });
+  });
+
+  it("holds the next turn for the commit of a self-woken turn that fails sign-in at once", async () => {
+    let commits = 0;
+    let endCommit!: () => void;
+    const secondCommit = new Promise<void>((resolve) => { endCommit = resolve; });
+    const h = await runFirstStreamingTurn({
+      extraDeps: {
+        autoCommit: async (dir, summary) => {
+          commits += 1;
+          if (commits === 2) await secondCommit;
+          return realAutoCommit(dir, summary);
+        },
+      },
+    });
+    h.agent.emit("event", { type: "agent_result", status: "success", sessionId: "agent-sid" });
+    await waitFor(() => h.settledTurns() === 1 && !h.runner.agentBusy, "turn 1 settled");
+
+    h.agent.emit("event", { type: "agent_self_wake", summary: "consult done" });
+    h.agent.emit("auth_required");
+    await waitFor(() => commits === 2, "wake turn commits");
+    await flush();
+    expect(h.runner.turnCommitPending).toBe(true);
+    endCommit();
+    await waitFor(() => !h.runner.agentBusy, "holds released");
+    expect(h.runner.turnCommitPending).toBe(false);
 
     h.runner.dispose({ force: true });
   });
