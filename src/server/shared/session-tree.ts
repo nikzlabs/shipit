@@ -86,6 +86,19 @@ export function isTreeDir(root: string, rel: string): boolean {
   return withTreeDir(root, rel, () => true) === true;
 }
 
+/** What is at `root/rel`; "linked" when it, or a directory on the way to it, is a link. Throws when it cannot tell. */
+export function treeEntry(root: string, rel: string): "absent" | "linked" | "present" {
+  const segments = segmentsOf(rel);
+  if (segments === null) return "absent";
+  for (let i = 0; i < segments.length; i++) {
+    const stat = withTreeDir(root, segments.slice(0, i).join("/"), (dir) =>
+      fs.lstatSync(path.join(dir, segments[i]), { throwIfNoEntry: false }));
+    if (!stat) return "absent";
+    if (stat.isSymbolicLink()) return "linked";
+  }
+  return "present";
+}
+
 /** Removes the first component of `rel` that exists and is not a real directory. */
 export function clearNonDirectories(root: string, rel: string): void {
   const segments = segmentsOf(rel);
@@ -251,8 +264,8 @@ export function copyIntoTree(
 
 /**
  * Copies files from one place in a session's tree to another, where the target has none yet.
- * False when there is nothing at `from`, and a throw when something there could not be kept. A
- * linked directory is not entered.
+ * False when there is nothing at `from`. Throws, after the rest is copied, when something there could
+ * not be kept: also for a link to a directory or out of the tree, which is not followed.
  */
 export function mergeWithinTree(
   root: string,
@@ -262,16 +275,26 @@ export function mergeWithinTree(
 ): boolean {
   const entries = withTreeDir(root, from, (dir) => fs.readdirSync(dir));
   if (entries !== null) {
+    const failures: unknown[] = [];
     for (const name of entries) {
-      if (include(name)) mergeWithinTree(root, path.join(from, name), path.join(to, name), include);
+      if (!include(name)) continue;
+      try {
+        mergeWithinTree(root, path.join(from, name), path.join(to, name), include);
+      } catch (err) {
+        failures.push(err);
+      }
     }
+    if (failures.length > 0) throw failures[0];
     return true;
   }
-  return withTreeFile(root, from, (file) => {
+  const copied = withTreeFile(root, from, (file) => {
     const present = withTreeDir(root, path.dirname(to), (dir) =>
       fs.lstatSync(path.join(dir, path.basename(to)), { throwIfNoEntry: false }));
     if (present && !present.isFile()) throw new Error(`${path.join(root, to)} is in the way of a file`);
     if (!present) copyFileIntoTree(file, root, to);
     return true;
-  }) ?? false;
+  });
+  if (copied) return true;
+  if (treeEntry(root, from) === "linked") throw new Error(`${path.join(root, from)} is a link that is not followed`);
+  return false;
 }

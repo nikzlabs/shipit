@@ -3,6 +3,7 @@ import {
   readSessionAccountMarker,
   repushAgentToken,
   repushProviderAccountToken,
+  requireSessionAccountMarker,
 } from "./session-credentials.js";
 
 export interface OAuthAccountRepushDeps {
@@ -29,9 +30,9 @@ export function createOAuthAccountRepush(
     let healed = 0;
     for (const session of pinned) {
       // Use the credential subtree's account marker; routing may have changed.
-      const marked = readSessionAccountMarker(deps.credentialsDir, session.id)[agentId];
-      if (marked !== undefined && marked !== accountId) continue;
       try {
+        const marked = requireSessionAccountMarker(deps.credentialsDir, session.id)[agentId];
+        if (marked !== undefined && marked !== accountId) continue;
         // Credential repair unlinks files and would interrupt a live CLI.
         const opts = { repairLeakedSubtrees: !deps.hasLiveAgent(session.id) };
         const wrote =

@@ -49,7 +49,7 @@ import type { ChatHistoryManager } from "./chat-history.js";
 import type { CredentialStore } from "./credential-store.js";
 import type { SessionManager } from "./sessions.js";
 import { repushAgentToken, repushProviderAccountToken,
-  readSessionAccountMarker,
+  requireSessionAccountMarker,
 } from "./session-credentials.js";
 import type { RepoGit } from "./repo-git.js";
 import type { GitManager } from "../shared/git.js";
@@ -1175,9 +1175,9 @@ export function wireEventHandlers(eventDeps: EventWiringDeps): void {
     for (const session of sessionManager.list()) {
       if (!session.agentPinned || session.agentId !== agentId) continue;
       // The subtree marker identifies its account; the session row may have changed.
-      const marked = readSessionAccountMarker(credentialsDir, session.id)[agentId];
-      if (marked !== undefined && marked !== accountId) continue;
       try {
+        const marked = requireSessionAccountMarker(credentialsDir, session.id)[agentId];
+        if (marked !== undefined && marked !== accountId) continue;
         // Unlinking credentials during repair would interrupt a live CLI.
         const opts = { repairLeakedSubtrees: !hasLiveAgent?.(session.id) };
         // An unmarked subtree may belong to another account; update only its existing flat token.

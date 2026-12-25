@@ -16,13 +16,14 @@ import {
   AGENT_CREDENTIAL_PATHS,
   chownSessionCredentialsTree,
   perSessionCredentialsDir,
-  readSessionAccountMarker,
+  requireSessionAccountMarker,
   writeSessionAccountMarker,
 } from "./session-credentials-scaffold.js";
 import {
   copyFileIntoTree,
   copyIntoTree,
   mergeWithinTree,
+  treeEntry,
   readTreeFile,
   withTreeDir,
   withTreeFile,
@@ -124,9 +125,10 @@ export type TokenFreshnessReading =
   | { kind: "absent" };
 
 function holdsProtectableCredential(agentId: AgentId, role: TokenFileRole, file: string): boolean {
+  const text = fs.readFileSync(file, "utf8");
   let parsed: unknown;
   try {
-    parsed = JSON.parse(fs.readFileSync(file, "utf8")) as unknown;
+    parsed = JSON.parse(text) as unknown;
   } catch {
     return false;
   }
@@ -137,13 +139,17 @@ function holdsProtectableCredential(agentId: AgentId, role: TokenFileRole, file:
   return !(AGENT_BLANK_CREDENTIAL[agentId]?.(record) ?? false);
 }
 
+/**
+ * Throws for a file that cannot be read: a reader reports that as no freshness, and a caller that
+ * took it for absence would overwrite the credential, or delete the only copy of a newer one.
+ */
 function classifyTokenFreshness(
   agentId: AgentId,
   role: TokenFileRole,
   read: (file: string) => number | null,
   file: string,
 ): TokenFreshnessReading {
-  if (!fs.existsSync(file)) return { kind: "absent" };
+  if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) return { kind: "absent" };
   const at = read(file);
   if (at !== null) return { kind: "ordered", at };
   return holdsProtectableCredential(agentId, role, file) ? { kind: "unorderable" } : { kind: "absent" };
@@ -156,17 +162,7 @@ function classifySessionToken(
   root: string,
   rel: string,
 ): TokenFreshnessReading {
-  return withTreeFile(root, rel, (file) => classifyReadableReplica(agentId, read, file)) ?? { kind: "absent" };
-}
-
-/** Throws for a copy that cannot be read: the readers report that as absence, and it can be the only copy. */
-function classifyReadableReplica(
-  agentId: AgentId,
-  read: (file: string) => number | null,
-  file: string,
-): TokenFreshnessReading {
-  fs.readFileSync(file);
-  return classifyTokenFreshness(agentId, "replica", read, file);
+  return withTreeFile(root, rel, (file) => classifyTokenFreshness(agentId, "replica", read, file)) ?? { kind: "absent" };
 }
 
 function logUnorderableToken(
@@ -431,7 +427,7 @@ function discoverOrphanBases(
   const entries = withTreeDir(sessionDir, path.join(PROVIDER_ACCOUNTS_SUBDIR, agentId), (dir) =>
     fs.readdirSync(dir, { withFileTypes: true })) ?? [];
   const discovered = entries
-    .filter((entry) => entry.isDirectory())
+    .filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
     .map((entry) => path.join(PROVIDER_ACCOUNTS_SUBDIR, agentId, entry.name))
     .sort();
   for (const base of discovered) {
@@ -463,24 +459,44 @@ interface Orphan {
   /** Relative to the session's directory. */
   rel: string;
   root: string | null;
+  /** Its token may become the session's. Otherwise nothing shows whose it is, and it is set aside. */
+  restoresToken: boolean;
 }
 
-// Any failed merge protects the entire orphan root from deletion.
+/**
+ * In the session, a token of unknown owner would be published as the selected account's. Throws, so
+ * that nothing is merged, when one could not be set aside.
+ */
+function quarantineOrphanTokens(
+  sourceRoot: string,
+  sessionDir: string,
+  orphans: readonly Orphan[],
+  rel: string,
+): void {
+  for (const orphan of orphans) {
+    if (orphan.restoresToken) continue;
+    for (const name of tokenFileNamesForSubtree(rel)) {
+      const token = path.join(orphan.rel, name);
+      // Under the orphan's own path, so that the copies of one account do not push out another's.
+      const kept = withTreeFile(sessionDir, token, (file) => quarantineTokenCopy(sourceRoot, token, file));
+      if (kept === false) throw new Error(`could not set aside ${path.join(sessionDir, token)}`);
+      // A link that leads nowhere goes too: the merge can bring its target into being.
+      if (kept === null && treeEntry(sessionDir, token) !== "linked") continue;
+      withTreeDir(sessionDir, path.dirname(token), (dir) => { fs.rmSync(path.join(dir, path.basename(token)), { force: true }); });
+    }
+  }
+}
+
 function mergeOrphans(
   sessionDir: string,
   orphans: readonly Orphan[],
   rel: string,
-  unsafeOrphanRoots: Set<string>,
 ): OrphanMergeResult {
   const combined: OrphanMergeResult = { preserved: false, failed: false };
   for (const orphan of orphans) {
-    if (!fs.existsSync(path.join(sessionDir, orphan.rel))) continue;
-    const merge = mergeOrphanState(sessionDir, orphan.rel, rel);
+    const merge = mergeOrphanState(sessionDir, orphan.rel, rel, orphan.restoresToken);
     if (merge.preserved) combined.preserved = true;
-    if (merge.failed) {
-      combined.failed = true;
-      if (orphan.root) unsafeOrphanRoots.add(orphan.root);
-    }
+    if (merge.failed) combined.failed = true;
   }
   return combined;
 }
@@ -494,41 +510,43 @@ function materializeLeakedSubtreeSymlinks(
 ): void {
   let aCaseFired = false;
   const orphanRootsToRemove = new Set<string>();
-  const unsafeOrphanRoots = new Set<string>();
+  // For all of them: a link that is not followed can lead into any account's orphan.
+  let keepOrphans = false;
+
+  // A session without any of the agent's files is not repaired. One that has some also gets those it
+  // lacks, because the cleanup below takes an account's whole orphan.
+  const holdsAny = AGENT_CREDENTIAL_PATHS[agentId].some((rel) =>
+    fs.lstatSync(path.join(sessionDir, rel), { throwIfNoEntry: false }));
+  if (!holdsAny) return;
 
   const orphanBases = discoverOrphanBases(credentialsRoot, sessionDir, agentId, sourceRoot);
 
   for (const rel of AGENT_CREDENTIAL_PATHS[agentId]) {
     if (withTreeDir(sessionDir, path.dirname(rel), () => true) === null) continue;
     const dst = path.join(sessionDir, rel);
-    let dstStat: fs.Stats;
-    try {
-      dstStat = fs.lstatSync(dst);
-    } catch {
-      continue;
-    }
+    const dstStat = fs.lstatSync(dst, { throwIfNoEntry: false });
 
     const orphans: Orphan[] = [];
+    const addOrphan = (orphanRel: string, root: string | null, restoresToken: boolean): void => {
+      if (orphans.some((orphan) => path.normalize(orphan.rel) === path.normalize(orphanRel))) return;
+      const entry = treeEntry(sessionDir, orphanRel);
+      if (entry === "linked") keepOrphans = true;
+      if (entry === "present") orphans.push({ rel: orphanRel, root, restoresToken });
+    };
     let isSymlinkLeak = false;
 
-    if (dstStat.isSymbolicLink()) {
+    if (dstStat?.isSymbolicLink()) {
       isSymlinkLeak = true;
       const relativeFromVolume = leakedLinkTarget(credentialsRoot, fs.readlinkSync(dst));
       if (relativeFromVolume) {
-        orphans.push({
-          rel: relativeFromVolume,
-          root: orphanRootFor(relativeFromVolume),
-        });
+        addOrphan(relativeFromVolume, orphanRootFor(relativeFromVolume), true);
       }
     }
     // Cleanup takes every account of this agent, so a leaked link must not hide the others' state.
     // A real destination may already contain new CLI state; do not recopy the baseline.
     if (!isSymlinkLeak || SUBTREE_STATE_SUBPATHS[rel]) {
       for (const base of orphanBases) {
-        const candidateOrphan = path.join(base, rel);
-        if (orphans.some((orphan) => path.normalize(orphan.rel) === candidateOrphan)) continue;
-        if (!fs.existsSync(path.join(sessionDir, candidateOrphan))) continue;
-        orphans.push({ rel: candidateOrphan, root: orphanRootFor(base) });
+        addOrphan(path.join(base, rel), orphanRootFor(base), dstStat !== undefined && !isSymlinkLeak);
       }
     }
 
@@ -542,7 +560,7 @@ function materializeLeakedSubtreeSymlinks(
       if (
         tokenNames.length > 0
         && sourceRoot !== credentialsRoot
-        && dstStat.isDirectory()
+        && dstStat?.isDirectory()
         && !tokenNames.some((name) => fs.existsSync(path.join(dst, name)))
       ) {
         console.warn(
@@ -554,18 +572,24 @@ function materializeLeakedSubtreeSymlinks(
       continue;
     }
 
+    // Orphans that stay are merged on every repair, and would undo each later change to this file.
+    if (rel === ".claude.json" && keepOrphans && dstStat && !isSymlinkLeak) continue;
+
     const orphanPathsNote = orphans.map((orphan) => path.join(sessionDir, orphan.rel)).join(", ") || null;
 
+    quarantineOrphanTokens(sourceRoot, sessionDir, orphans, rel);
     if (isSymlinkLeak) {
       // Node 24.13.0 needs recursive:true to remove a directory symlink without EISDIR.
       fs.rmSync(dst, { force: true, recursive: true });
       copyIntoTree(path.join(sourceRoot, rel), sessionDir, rel);
-      const merge = mergeOrphans(sessionDir, orphans, rel, unsafeOrphanRoots);
+      const merge = mergeOrphans(sessionDir, orphans, rel);
+      if (merge.failed) keepOrphans = true;
       console.log(
         `[session-credentials] repaired leaked symlink in ${sessionDir}: ${rel}${describeMerge(merge, orphanPathsNote)}`,
       );
     } else {
-      const merge = mergeOrphans(sessionDir, orphans, rel, unsafeOrphanRoots);
+      const merge = mergeOrphans(sessionDir, orphans, rel);
+      if (merge.failed) keepOrphans = true;
       console.log(
         `[session-credentials] recovered orphaned history in ${sessionDir}: ${rel} (no leaked symlink, but ${orphanPathsNote} present)${describeMerge(merge, orphanPathsNote)}`,
       );
@@ -576,9 +600,9 @@ function materializeLeakedSubtreeSymlinks(
 
   if (aCaseFired) {
     for (const orphanRoot of orphanRootsToRemove) {
-      if (unsafeOrphanRoots.has(orphanRoot)) {
+      if (keepOrphans) {
         console.warn(
-          `[session-credentials] keeping orphan ${orphanRoot}: its conversation state could not be preserved (it is the only copy)`,
+          `[session-credentials] keeping orphan ${orphanRoot}: some conversation state could not be preserved (an orphan can hold the only copy)`,
         );
         continue;
       }
@@ -608,7 +632,12 @@ function describeMerge(merge: OrphanMergeResult, orphanPath: string | null): str
     : ` (orphan at ${orphanPath} held no conversation state)`;
 }
 
-function mergeOrphanState(sessionDir: string, orphanRel: string, rel: string): OrphanMergeResult {
+function mergeOrphanState(
+  sessionDir: string,
+  orphanRel: string,
+  rel: string,
+  restoresToken: boolean,
+): OrphanMergeResult {
   const orphanPath = path.join(sessionDir, orphanRel);
   const stateSubpaths = SUBTREE_STATE_SUBPATHS[rel];
   if (stateSubpaths) {
@@ -629,7 +658,7 @@ function mergeOrphanState(sessionDir: string, orphanRel: string, rel: string): O
       }
     }
     // The orphan may hold the only token after its account root was deleted.
-    for (const name of tokenFileNamesForSubtree(rel)) {
+    for (const name of restoresToken ? tokenFileNamesForSubtree(rel) : []) {
       const dstToken = path.join(rel, name);
       if (withTreeFile(sessionDir, dstToken, () => true) !== null) continue;
       try {
@@ -695,14 +724,14 @@ export function sessionTokenIsAheadOfSource(
   const sessionDir = perSessionCredentialsDir(credentialsRoot, sessionId);
   for (const rel of files) {
     let sessionReading: TokenFreshnessReading;
+    let sourceReading: TokenFreshnessReading;
     try {
       sessionReading = classifySessionToken(agentId, freshness, sessionDir, rel);
+      if (sessionReading.kind !== "ordered") continue;
+      sourceReading = classifyTokenFreshness(agentId, "source", freshness, path.join(sourceRoot, rel));
     } catch {
       continue;
     }
-    if (sessionReading.kind !== "ordered") continue;
-    const sourceFile = path.join(sourceRoot, rel);
-    const sourceReading = classifyTokenFreshness(agentId, "source", freshness, sourceFile);
     // Turn-end sync-back reports refusals; this per-file-change probe stays silent.
     if (sourceReading.kind === "unorderable") continue;
     if (sourceReading.kind === "absent" && accountId !== undefined) continue;
@@ -718,7 +747,7 @@ export function syncAgentTokenBack(
   agentId: AgentId,
 ): void {
   // Publishing an account token to the flat root also creates a false legacy migration.
-  const holder = readSessionAccountMarker(credentialsRoot, sessionId)[agentId];
+  const holder = requireSessionAccountMarker(credentialsRoot, sessionId)[agentId];
   if (holder !== undefined) {
     logWriteBackOutcome(
       "refused",
@@ -766,7 +795,7 @@ export function syncProviderAccountTokenBack(
   opts?: ProviderTokenWriteBackOptions,
 ): void {
   // Check ownership before freshness; a newer token may belong to another account.
-  const holder = readSessionAccountMarker(credentialsRoot, sessionId)[agentId];
+  const holder = requireSessionAccountMarker(credentialsRoot, sessionId)[agentId];
   if (holder !== accountId) {
     const repairable = holder === undefined && opts?.sessionOwnRoute === true;
     if (!repairable) {
@@ -919,7 +948,7 @@ export function syncSubAgentSpawnHomeTokenBack(
   const sessionDir = perSessionCredentialsDir(credentialsRoot, sessionId);
   const publish = (rel: string, opened: string): void => {
     const spawnFile = path.join(sessionDir, homeRel, rel);
-    const spawnReading = classifyReadableReplica(agentId, freshness, opened);
+    const spawnReading = classifyTokenFreshness(agentId, "replica", freshness, opened);
     if (spawnReading.kind === "absent") return;
     const targetFile = path.join(targetRoot, rel);
     if (spawnReading.kind === "unorderable") {

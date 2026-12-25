@@ -5,11 +5,14 @@ const { pushed, markers } = vi.hoisted(() => ({
   markers: new Map<string, string>(),
 }));
 
+const readMarker = vi.hoisted(() => (_root: string, sessionId: string) => {
+  const account = markers.get(sessionId);
+  return account === undefined ? {} : { claude: account };
+});
+
 vi.mock("./session-credentials.js", () => ({
-  readSessionAccountMarker: (_root: string, sessionId: string) => {
-    const account = markers.get(sessionId);
-    return account === undefined ? {} : { claude: account };
-  },
+  readSessionAccountMarker: readMarker,
+  requireSessionAccountMarker: readMarker,
   repushProviderAccountToken: (
     _root: string, sessionId: string, _agent: string, _account: string,
     opts?: { repairLeakedSubtrees?: boolean },
