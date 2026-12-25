@@ -92,6 +92,23 @@ export function forkReportSinks(deps: {
   };
 }
 
+/** Give the fork its parent's view of origin, so that no local branch of the parent reads as published. */
+async function inheritRemoteRefs(parentDir: string, forkDir: string): Promise<void> {
+  const read = async (dir: string): Promise<Map<string, string>> => {
+    const out = await safeSimpleGit(dir).raw([
+      "for-each-ref", "--format=%(refname) %(objectname)", "refs/remotes/origin",
+    ]);
+    const refs = out.split("\n").filter(Boolean).map((line) => line.split(" ") as [string, string]);
+    return new Map(refs.filter(([name]) => name !== "refs/remotes/origin/HEAD"));
+  };
+  const known = await read(parentDir);
+  const forkGit = safeSimpleGit(forkDir);
+  for (const name of (await read(forkDir)).keys()) {
+    if (!known.has(name)) await forkGit.raw(["update-ref", "-d", name]);
+  }
+  for (const [name, sha] of known) await forkGit.raw(["update-ref", name, sha]);
+}
+
 export async function forkSession(
   sessionManager: SessionManager,
   getBareCacheDir: (repoUrl: string) => string,
@@ -187,12 +204,14 @@ export async function forkSession(
   }
   // Local clone's origin/* reflects the source's local branches, not upstream.
   const warn = report.warn ?? ((message: string) => console.warn(`[fork] ${message}`));
+  let refreshed = false;
   if (activeSession?.remoteUrl) {
     try {
       const credential = await resolveTreeRemoteCredential(newWorkspaceDir, "origin", resolveRemoteCredential);
       await withPreemptiveAuthFallback(credential, "fork ref refresh", (cred) => (
         cred ? credentialledGit(newWorkspaceDir, cred) : newGit
       ).raw(["fetch", "origin", "--prune"]));
+      refreshed = true;
     } catch (err) {
       warn(
         "ShipIt could not fetch the latest branches for this fork, so its diff may look larger than it is. "
@@ -206,6 +225,8 @@ export async function forkSession(
   const branchArgs = ["checkout", "-b", trimmed];
   if (startPoint) branchArgs.push(startPoint);
   await newGit.raw(branchArgs);
+  // After the checkout, whose start point can be one of the refs that this removes.
+  if (!refreshed) await inheritRemoteRefs(activeSessionDir, newWorkspaceDir);
 
   // Orchestrator checkout disables smudge; the pull downloads what the store lacked.
   // Materialize only after the final checkout, using the fork's identity. The fork has

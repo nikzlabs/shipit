@@ -68,7 +68,7 @@ describe("AutoMergeManager.handleManaged", () => {
     await manager.handleManaged("s1", makeSummary("none", "mergeable"), "o", "r");
 
     expect(mergePullRequest).toHaveBeenCalledTimes(1);
-    expect(mergePullRequest).toHaveBeenCalledWith("o", "r", 42, "squash");
+    expect(mergePullRequest).toHaveBeenCalledWith("o", "r", 42, "squash", undefined);
     const state = manager.get("s1");
     expect(state?.enabled).toBe(true);
     expect(state?.completed).toBe(true);
@@ -124,6 +124,18 @@ describe("AutoMergeManager.handleManaged", () => {
 
     expect(mergePullRequest).not.toHaveBeenCalled();
     expect(manager.get("s1")?.enabled).toBe(true);
+  });
+
+  it("merges only the commit that the checks describe", async () => {
+    const { manager, mergePullRequest } = makeManager();
+    manager.setEnabled("s1", true);
+    manager.setManaged("s1", true);
+
+    await manager.handleManaged("s1", makeSummary("success", "mergeable"), "o", "r", { checkedSha: "a", headSha: "b" });
+    expect(mergePullRequest).not.toHaveBeenCalled();
+
+    await manager.handleManaged("s1", makeSummary("success", "mergeable"), "o", "r", { checkedSha: "b", headSha: "b" });
+    expect(mergePullRequest).toHaveBeenCalledWith("o", "r", 42, "squash", "b");
   });
 
   it("does NOT merge while checks are pending", async () => {

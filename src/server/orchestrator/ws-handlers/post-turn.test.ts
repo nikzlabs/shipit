@@ -152,7 +152,8 @@ describe("postTurnCommit — gate does not widen, and covers the moved-HEAD push
         autoCommit,
         getHeadHash: vi.fn(async () => "newhead"),
         isAncestor: vi.fn(async () => true),
-        diffRange: vi.fn(async () => "diff --git a/ok.ts b/ok.ts\n+const x = 1;"),
+        currentBranchOrNull: vi.fn(async () => "shipit/abc"),
+        scanUnpublishedCommits: vi.fn(async () => []),
       })),
       chatHistoryManager: { updateLastMessage: vi.fn(), indexOfMessageId: vi.fn(), append: vi.fn() },
       sessionManager: {
@@ -173,25 +174,16 @@ describe("postTurnCommit — gate does not widen, and covers the moved-HEAD push
 });
 
 describe("postTurnCommit — agent self-commit (moved HEAD) secret guard", () => {
-  // Built at runtime so this (non-allowlisted) test file carries no literal token.
-  const FAKE_PAT = `ghp_${"A".repeat(36)}`;
-  const secretDiff = [
-    "diff --git a/leak.ts b/leak.ts",
-    "--- /dev/null",
-    "+++ b/leak.ts",
-    "@@ -0,0 +1 @@",
-    `+const t = "${FAKE_PAT}";`,
-  ].join("\n");
-  const cleanDiff = "diff --git a/ok.ts b/ok.ts\n--- /dev/null\n+++ b/ok.ts\n@@ -0,0 +1 @@\n+const x = 1;";
+  const FINDING = { rule: "github-pat", description: "GitHub token", file: "leak.ts", line: 1, redacted: "ghp_…" };
 
-  function makeMovedHeadCtx(opts: { isAncestor: boolean; diff: string }) {
+  function makeMovedHeadCtx(scan: () => Promise<unknown[]>) {
     const autoCommit = vi.fn(async () => ({ commitHash: null, conflictedFiles: [], rebaseInProgress: false, secretFindings: [] }));
     const getHeadHash = vi.fn(async () => "newhead");
-    const isAncestor = vi.fn(async () => opts.isAncestor);
-    const diffRange = vi.fn(async () => opts.diff);
+    const currentBranchOrNull = vi.fn(async () => "shipit/abc");
+    const scanUnpublishedCommits = vi.fn(scan);
     const scheduleAutoPush = vi.fn();
     const append = vi.fn();
-    const createGitManager = vi.fn(() => ({ autoCommit, getHeadHash, isAncestor, diffRange }));
+    const createGitManager = vi.fn(() => ({ autoCommit, getHeadHash, currentBranchOrNull, scanUnpublishedCommits }));
     const ctx = {
       createGitManager,
       chatHistoryManager: { updateLastMessage: vi.fn(), indexOfMessageId: vi.fn(), append },
@@ -203,12 +195,12 @@ describe("postTurnCommit — agent self-commit (moved HEAD) secret guard", () =>
       },
       scheduleAutoPush,
     } as unknown as Parameters<typeof postTurnCommit>[0];
-    return { ctx, scheduleAutoPush, append, isAncestor, diffRange };
+    return { ctx, scheduleAutoPush, append };
   }
 
   it("refuses to push an agent-added commit that introduces a secret", async () => {
     const emit = vi.fn();
-    const { ctx, scheduleAutoPush, append } = makeMovedHeadCtx({ isAncestor: true, diff: secretDiff });
+    const { ctx, scheduleAutoPush, append } = makeMovedHeadCtx(async () => [FINDING]);
     const result = await postTurnCommit(ctx, {
       sessionDir: "/workspace", sessionId: "s1", emit, turnSummary: "x", turnStartHeadHash: "oldhead",
     });
@@ -219,20 +211,21 @@ describe("postTurnCommit — agent self-commit (moved HEAD) secret guard", () =>
   });
 
   it("still pushes a clean agent-added commit", async () => {
-    const { ctx, scheduleAutoPush } = makeMovedHeadCtx({ isAncestor: true, diff: cleanDiff });
+    const { ctx, scheduleAutoPush } = makeMovedHeadCtx(async () => []);
     await postTurnCommit(ctx, {
       sessionDir: "/workspace", sessionId: "s1", emit: vi.fn(), turnSummary: "x", turnStartHeadHash: "oldhead",
     });
     expect(scheduleAutoPush).toHaveBeenCalledTimes(1);
   });
 
-  it("skips the content scan on rewritten history (rebase) so it can't false-block", async () => {
-    const { ctx, scheduleAutoPush, diffRange } = makeMovedHeadCtx({ isAncestor: false, diff: secretDiff });
+  it("arms the push when the scan cannot run, and keeps a standing block: the push itself refuses", async () => {
+    const { ctx, scheduleAutoPush } = makeMovedHeadCtx(() => Promise.reject(new Error("git log failed")));
+    ctx.sessionManager.getSecretBlock = vi.fn(() => ({ findings: [FINDING], at: "x", notifyCount: 2 }));
     await postTurnCommit(ctx, {
       sessionDir: "/workspace", sessionId: "s1", emit: vi.fn(), turnSummary: "x", turnStartHeadHash: "oldhead",
     });
-    expect(diffRange).not.toHaveBeenCalled();
     expect(scheduleAutoPush).toHaveBeenCalledTimes(1);
+    expect(ctx.sessionManager.setSecretBlock).not.toHaveBeenCalled();
   });
 });
 
@@ -259,7 +252,8 @@ describe("postTurnCommit — merged sessions never silently auto-push", () => {
         autoCommit,
         getHeadHash: vi.fn(async () => opts.head ?? "0d9a31d1"),
         isAncestor: vi.fn(async () => opts.stackedOnMergedTip ?? true),
-        diffRange: vi.fn(async () => "diff --git a/ok.ts b/ok.ts\n+const x = 1;"),
+        currentBranchOrNull: vi.fn(async () => "shipit/abc"),
+        scanUnpublishedCommits: vi.fn(async () => []),
       })),
       chatHistoryManager: { updateLastMessage: vi.fn(() => null), indexOfMessageId: vi.fn(() => -1), append },
       sessionManager: {
@@ -414,6 +408,8 @@ describe("postTurnCommit — a secret-blocked commit is sticky and announced", (
       createGitManager: vi.fn(() => ({
         autoCommit,
         getHeadHash: vi.fn(async () => null),
+        currentBranchOrNull: vi.fn(async () => "shipit/abc"),
+        scanUnpublishedCommits: vi.fn(async () => []),
       })),
       chatHistoryManager: { updateLastMessage: vi.fn(() => null), indexOfMessageId: vi.fn(() => -1), append },
       sessionManager: {
@@ -589,7 +585,11 @@ describe("postTurnCommit — unreadable workspace content", () => {
     const getHeadHash = vi.fn(async () => "head");
     const setSecretBlock = vi.fn();
     const ctx = {
-      createGitManager: vi.fn(() => ({ autoCommit, getHeadHash })),
+      createGitManager: vi.fn(() => ({
+        autoCommit, getHeadHash,
+        currentBranchOrNull: vi.fn(async () => "shipit/abc"),
+        scanUnpublishedCommits: vi.fn(async () => []),
+      })),
       chatHistoryManager: { updateLastMessage: vi.fn(() => null), indexOfMessageId: vi.fn(() => -1), append: vi.fn() },
       sessionManager: {
         get: vi.fn(() => ({ id: "s1" } as SessionInfo)),

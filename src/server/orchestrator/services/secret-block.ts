@@ -7,6 +7,9 @@ import { formatSecretScanNotice } from "./secret-scan-notice.js";
 import { emitNoticePostTurn } from "../chat-card-persistence.js";
 
 const REMEDIATION_PROMPT = loadPrompt(import.meta.url, "../prompts/secret-block-remediation.md");
+const COMMITTED_REMEDIATION_PROMPT = loadPrompt(
+  import.meta.url, "../prompts/secret-block-committed-remediation.md",
+);
 
 // Bound retries because each failed remediation can trigger another refusal.
 export const MAX_SECRET_BLOCK_NOTIFY = 2;
@@ -34,6 +37,7 @@ function findingsKey(findings: SecretFinding[]): string {
 export function recordSecretBlock(
   ctx: SecretBlockCtx,
   findings: SecretFinding[],
+  opts: { committed?: boolean } = {},
 ): SessionSecretBlock {
   if (findings.length === 0) {
     throw new Error("recordSecretBlock: findings must be non-empty");
@@ -41,12 +45,15 @@ export function recordSecretBlock(
   const now = ctx.now ?? (() => new Date());
   const previous = ctx.sessionManager.getSecretBlock(ctx.sessionId);
   const isSameBlock =
-    previous !== undefined && findingsKey(previous.findings) === findingsKey(findings);
+    previous !== undefined
+    && findingsKey(previous.findings) === findingsKey(findings)
+    && (previous.committed === true) === (opts.committed === true);
 
   const block: SessionSecretBlock = {
     findings,
     at: isSameBlock ? previous.at : now().toISOString(),
     notifyCount: isSameBlock ? previous.notifyCount : 0,
+    ...(opts.committed ? { committed: true } : {}),
   };
 
   // Record each refused turn even when the block already exists.
@@ -54,13 +61,15 @@ export function recordSecretBlock(
     ctx.emit,
     ctx.chatHistory,
     ctx.sessionId,
-    formatSecretScanNotice(findings),
+    formatSecretScanNotice(findings, opts),
     "warn",
   );
 
   if (block.notifyCount < MAX_SECRET_BLOCK_NOTIFY && ctx.runner) {
     block.notifyCount += 1;
-    dispatchRemediationTurn(ctx.runner, findings);
+    dispatchRemediationTurn(
+      ctx.runner, findings, opts.committed ? COMMITTED_REMEDIATION_PROMPT : REMEDIATION_PROMPT,
+    );
   }
 
   ctx.sessionManager.setSecretBlock(ctx.sessionId, block);
@@ -79,12 +88,13 @@ export function clearSecretBlock(
 function dispatchRemediationTurn(
   runner: Pick<SessionRunnerInterface, "dispatch" | "running">,
   findings: SecretFinding[],
+  prompt: string,
 ): void {
   const list = findings
     .map((f) => `- \`${f.line ? `${f.file}:${f.line}` : f.file}\` — ${f.description} (\`${f.redacted}\`)`)
     .join("\n");
   runner.dispatch(prepareDispatch({
-    text: fillPromptTokens(REMEDIATION_PROMPT, { FINDINGS: list }),
+    text: fillPromptTokens(prompt, { FINDINGS: list }),
     agentInterface: undefined,
     activity: "Removing a credential…",
     execution: undefined,

@@ -22,6 +22,7 @@ const PR_LIGHT_FIELDS = `
         autoMergeRequest { mergeMethod }
         headRefName
         headRefOid
+        isCrossRepository
         baseRefName
         baseRefOid
         additions
@@ -35,7 +36,7 @@ const PR_LIGHT_FIELDS = `
               oid
               statusCheckRollup {
                 state
-                contexts(first: 10) {
+                contexts(first: 100) {
                   nodes {
                     ... on CheckRun {
                       databaseId
@@ -148,6 +149,8 @@ export interface GraphQLPrNode {
   headRefName: string;
   /** Ref tip; commits(last: 1) and its CI rollup can lag after a push. */
   headRefOid?: string;
+  /** True when the head branch is in a fork, so its name says nothing about this repository's branches. */
+  isCrossRepository?: boolean;
   baseRefName: string;
   baseRefOid?: string;
   additions: number;
@@ -319,6 +322,12 @@ export function parsePrNode(
         else pending++;
       }
     }
+  }
+
+  // The list is one page; only the rollup covers every check, so count one for what it reports beyond the list.
+  if (rollup && failed === 0) {
+    if (rollup.state === "FAILURE" || rollup.state === "ERROR") failed++;
+    else if (rollup.state !== "SUCCESS" && pending === 0) pending++;
   }
 
   const total = passed + failed + pending;

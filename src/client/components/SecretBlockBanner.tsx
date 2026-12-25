@@ -37,7 +37,9 @@ export function SecretBlockBanner() {
         <WarningIcon size={ICON_SIZE.SM} className="text-(--color-warning) shrink-0 mt-0.5" />
         <div className="flex-1 min-w-0">
           <div className="text-(--color-text-secondary)">
-            Commits are blocked — {noun} in your changes
+            {block.committed
+              ? <>Pushes are blocked — {noun} in a commit</>
+              : <>Commits are blocked — {noun} in your changes</>}
           </div>
           <div className="mt-1 text-(--color-text-tertiary) font-mono text-[10px] leading-tight">
             {findings.map((f) => (
@@ -46,12 +48,21 @@ export function SecretBlockBanner() {
               </div>
             ))}
           </div>
-          <div className="mt-1 text-(--color-text-tertiary) break-words">
-            Nothing has been committed or pushed since — including later, unrelated work.
-            Remove the credential (use an environment variable or a ShipIt secret) and the
-            next turn commits everything at once. If it&rsquo;s a false positive, add a{" "}
-            <code className="font-mono">gitleaks:allow</code> comment to that line.
-          </div>
+          {block.committed ? (
+            <div className="mt-1 text-(--color-text-tertiary) break-words">
+              Work is still committed, but nothing is pushed — including later, unrelated work.
+              A new commit that removes the credential is not enough: ask the agent to rewrite the
+              commit that adds it. If it&rsquo;s a false positive, ask for a{" "}
+              <code className="font-mono">gitleaks:allow</code> comment on that line in that commit.
+            </div>
+          ) : (
+            <div className="mt-1 text-(--color-text-tertiary) break-words">
+              Nothing has been committed or pushed since — including later, unrelated work.
+              Remove the credential (use an environment variable or a ShipIt secret) and the
+              next turn commits everything at once. If it&rsquo;s a false positive, add a{" "}
+              <code className="font-mono">gitleaks:allow</code> comment to that line.
+            </div>
+          )}
         </div>
       </div>
     </div>

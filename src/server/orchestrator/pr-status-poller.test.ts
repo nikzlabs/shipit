@@ -302,6 +302,41 @@ describe("parsePrNode", () => {
   });
 });
 
+describe("parsePrNode — the rollup covers checks that the page does not list", () => {
+  const checksFor = (state: string, listed: number) => parsePrNode(makeGraphQLPrNode({
+    commits: {
+      nodes: [{
+        commit: {
+          statusCheckRollup: {
+            state,
+            contexts: {
+              nodes: Array.from({ length: listed }, (_, i) => ({
+                name: `check-${i}`, status: "COMPLETED", conclusion: "SUCCESS",
+              })),
+            },
+          },
+        },
+      }],
+    },
+  }) as never, "s1").checks;
+
+  it.each([
+    ["FAILURE", "failure"], ["ERROR", "failure"], ["PENDING", "pending"], ["EXPECTED", "pending"],
+  ])("reads a %s rollup over passed checks as %s", (rollup, expected) => {
+    expect(checksFor(rollup, 100).state).toBe(expected);
+    expect(checksFor(rollup, 0).state).toBe(expected);
+  });
+
+  it("reads a SUCCESS rollup as passed, and as no checks when none is counted", () => {
+    expect(checksFor("SUCCESS", 100)).toMatchObject({ state: "success", total: 100 });
+    expect(checksFor("SUCCESS", 0).state).toBe("none");
+  });
+
+  it("asks for a full page of checks", () => {
+    expect(buildPrStatusQuery({ first: 5 })).toContain("contexts(first: 100)");
+  });
+});
+
 describe("parseConversation (docs/133 Phase 4)", () => {
   it("parses issue comments and review threads when present", () => {
     const { issueComments, reviewThreads } = parseConversation(
@@ -1577,9 +1612,9 @@ describe("PrStatusPoller", () => {
       fetchBranch: vi.fn().mockResolvedValue(undefined),
     }) as unknown as GitManager;
 
-    async function pollGreenPr(opts: { busy: boolean }) {
+    async function pollGreenPr(opts: { busy: boolean; nodes?: unknown[]; aliases?: Record<string, unknown> }) {
       const githubAuth = makeGitHubAuth({
-        data: { repository: { pullRequests: { nodes: [makeGraphQLPrNode()] } } },
+        data: { repository: { pullRequests: { nodes: opts.nodes ?? [makeGraphQLPrNode()] }, ...opts.aliases } },
       });
       const sessionManager = makeSessionManager([
         {
@@ -1752,6 +1787,69 @@ describe("PrStatusPoller", () => {
       expect(githubAuth.mergePullRequest).not.toHaveBeenCalled();
       poller.destroy();
       vi.useRealTimers();
+    });
+
+    it("does not merge while the rollup reports a check that the page does not list", async () => {
+      vi.useFakeTimers();
+      const node = makeGraphQLPrNode();
+      node.commits.nodes[0].commit.statusCheckRollup.state = "FAILURE";
+      const { poller, mergePullRequest } = await pollGreenPr({ busy: false, nodes: [node] });
+
+      expect(mergePullRequest).not.toHaveBeenCalled();
+      expect(poller.getStatus("s1")?.checks.state).toBe("failure");
+      poller.destroy();
+      vi.useRealTimers();
+    });
+
+    it("tracks and merges only a pull request whose head is in this repository", async () => {
+      vi.useFakeTimers();
+      const own = makeGraphQLPrNode({ number: 10, isCrossRepository: false });
+      const foreign = makeGraphQLPrNode({ number: 666, isCrossRepository: true });
+
+      const both = await pollGreenPr({ busy: false, nodes: [own, foreign] });
+      expect(both.poller.getStatus("s1")?.prNumber).toBe(10);
+      expect(both.mergePullRequest.mock.calls.map((c) => c[2])).toEqual([10]);
+      both.poller.destroy();
+
+      const alone = await pollGreenPr({ busy: false, nodes: [foreign], aliases: { coverage0: foreign } });
+      expect(alone.poller.getStatus("s1")).toBeUndefined();
+      expect(alone.mergePullRequest).not.toHaveBeenCalled();
+      alone.poller.destroy();
+      vi.useRealTimers();
+    });
+
+    it("drops a stored record of a pull request from a fork", async () => {
+      vi.useFakeTimers();
+      const foreign = makeGraphQLPrNode({ number: 666, isCrossRepository: true });
+      const stored = parsePrNode(foreign as never, "s1");
+      const sessionManager = makeSessionManager([
+        { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
+      ]);
+      vi.mocked(sessionManager.getAllPrStatuses).mockReturnValue([stored]);
+      const registry = makeFakeRegistry();
+      registry.setViewers("s1", 1);
+      const sseBroadcast = vi.fn();
+      const poller = new PrStatusPoller({
+        githubAuth: makeGitHubAuth({
+          data: { repository: { pullRequests: { nodes: [] }, coverage0: foreign } },
+        }),
+        sessionManager, sseBroadcast, runnerRegistry: registry,
+      });
+      poller.loadPersisted();
+      expect(poller.getStatus("s1")?.prNumber).toBe(666);
+
+      poller.trackSession("s1", "https://github.com/owner/repo");
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(poller.getStatus("s1")).toBeUndefined();
+      expect(sessionManager.setPrStatus).toHaveBeenCalledWith("s1", null);
+      expect(sseBroadcast).toHaveBeenCalledWith("pr_status", { updates: [], removals: ["s1"] });
+      poller.destroy();
+      vi.useRealTimers();
+    });
+
+    it("asks GitHub whether each pull request comes from a fork", () => {
+      expect(buildPrStatusQuery({ first: 5 })).toContain("isCrossRepository");
     });
 
     it("does not merge while the session is busy, and merges once it is idle", async () => {

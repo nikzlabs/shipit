@@ -208,6 +208,13 @@ ShipIt secret (`/shipit-docs/secrets.md`). If it is genuinely a false positive,
 a `gitleaks:allow` comment on that line clears it. The next turn then commits
 everything that piled up at once.
 
+**Pushes are blocked — a likely secret in a commit.** The secret is in a commit
+that is not on the remote yet. Work still commits, but ShipIt pushes nothing from
+this branch until no unpushed commit holds the secret. A new commit that removes
+the line is not enough: rewrite the commit that adds it (`git commit --amend`, or
+`git reset --soft <the commit before it>` and commit again). For a genuine false
+positive, the `gitleaks:allow` comment has to be on the line in that commit.
+
 For what happens to uncommitted work when a session is reclaimed or archived —
 the short answer is that ShipIt refuses to reclaim a checkout it cannot confirm
 is on the remote — see [sessions.md](sessions.md).

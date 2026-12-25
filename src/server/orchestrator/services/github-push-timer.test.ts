@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { flushPendingTurnCommit, agentCreatePr } from "./github.js";
-import type { GitManager, AutoCommitResult } from "../../shared/git.js";
+import { SecretPushRefusedError, type GitManager, type AutoCommitResult } from "../../shared/git.js";
 import type { SessionRunnerRegistry } from "../session-runner.js";
 import type { GitHubAuthManager } from "../github-auth.js";
 
@@ -83,6 +83,19 @@ describe("agentCreatePr — debounce cancellation is coupled to the synchronous 
       addLabelsToPullRequest: vi.fn(async () => ({ success: true })),
     } as unknown as GitHubAuthManager;
   }
+
+  it("reports a push refused for a secret in an unpublished commit, and creates nothing", async () => {
+    const refusal = new SecretPushRefusedError([
+      { rule: "github-pat", description: "GitHub token", file: ".github/workflows/ci.yml", line: 3, redacted: "ghp_…" },
+    ]);
+    const git = fakeGit({
+      autoCommit: vi.fn(async () => NO_COMMIT),
+      push: vi.fn(async () => { throw refusal; }),
+    });
+    const auth = authManager({ number: 1, url: "u", base: "main", title: "t" });
+    await expect(agentCreatePr(git, auth, { sessionId: "s1", title: "t" }))
+      .rejects.toMatchObject({ statusCode: 422, message: refusal.message });
+  });
 
   it("leaves the debounce armed when the flush short-circuits on a secret", async () => {
     const runner = fakeRunner();

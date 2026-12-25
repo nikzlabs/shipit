@@ -1,5 +1,5 @@
 import path from "node:path";
-import type { GitManager } from "../../shared/git.js";
+import { SecretPushRefusedError, type GitManager } from "../../shared/git.js";
 import type { GitHubAuthManager } from "../github-auth.js";
 import type { WorkflowRunSummary, WorkflowJobSummary, WorkflowSummary } from "../github-auth-actions.js";
 import type { PullRequestDetail, PrConversation, PrListState, ListedPullRequest } from "../github-auth-prs.js";
@@ -558,6 +558,7 @@ export async function quickCreatePr(
       await git.push("origin", head);
     }
   } catch (err) {
+    if (err instanceof SecretPushRefusedError) throw new ServiceError(422, err.message);
     const msg = getErrorMessage(err);
     if (msg.includes("workflow")) {
       throw new ServiceError(403,
@@ -871,6 +872,7 @@ export async function agentCreatePr(
       try {
         await git.push("origin", head);
       } catch (err) {
+        if (err instanceof SecretPushRefusedError) throw new ServiceError(422, err.message);
         const msg = getErrorMessage(err);
         if (msg.includes("workflow")) {
           throw new ServiceError(403,
@@ -918,6 +920,7 @@ export async function agentCreatePr(
       await git.push("origin", head);
     }
   } catch (err) {
+    if (err instanceof SecretPushRefusedError) throw new ServiceError(422, err.message);
     const msg = getErrorMessage(err);
     if (msg.includes("workflow")) {
       throw new ServiceError(403,
