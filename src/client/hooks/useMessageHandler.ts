@@ -7,6 +7,7 @@ import {
   createQueuedMessageStash,
   dispatchMessage,
   isForeignTranscriptMessage,
+  isSavedError,
   TRANSCRIPT_CARD_ARRIVALS,
   TRANSCRIPT_CARD_UPDATES,
   type HandlerContext,
@@ -81,7 +82,7 @@ export function useMessageHandler(params: {
       } catch {
         continue;
       }
-      if (WAITS_FOR_HISTORY.has(data.type) && !useSessionStore.getState().historyLoaded) {
+      if ((WAITS_FOR_HISTORY.has(data.type) || isSavedError(data)) && !useSessionStore.getState().historyLoaded) {
         if (data.type === "voice_note" && !isForeignTranscriptMessage(data)) announceArrivingVoiceNote(data);
         pendingAgentEventsRef.current.push(data);
         continue;

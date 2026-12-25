@@ -405,6 +405,62 @@ describe("useMessageHandler", () => {
     expect(play).toHaveBeenCalledTimes(1);
   });
 
+  describe("an error that arrives while the history loads", () => {
+    const signIn: WsServerMessage = { type: "error", sessionId: "session-1", message: "Not signed in.", id: "error-1" };
+    const savedError: ChatMessage = { role: "assistant", text: "Error: Not signed in.", isError: true, noticeId: "error-1" };
+    const prompt: ChatMessage = { role: "user", text: "do it", clientRequestId: "req-1" };
+    const echo: WsServerMessage = { type: "system_user_message", sessionId: "session-1", text: "do it", clientRequestId: "req-1" };
+    const status = (running: boolean): WsServerMessage => ({ type: "session_status", sessionId: "session-1", running, queueLength: 0 });
+    const loadHistory = (messages: ChatMessage[]) => {
+      act(() => {
+        useSessionStore.getState().setMessages(messages);
+        useSessionStore.getState().setHistoryLoaded(true);
+      });
+    };
+    const texts = () => useSessionStore.getState().messages.map((m) => m.text);
+
+    it("stays when the history was read before the error was saved", () => {
+      renderDuringHistoryLoad()(signIn);
+      expect(texts()).toEqual([]);
+      loadHistory([prompt]);
+      expect(texts()).toEqual(["do it", "Error: Not signed in."]);
+    });
+
+    it("shows a refusal, which no row holds, at once", () => {
+      renderDuringHistoryLoad()({ type: "error", message: "Invalid rewind position" });
+      expect(texts()).toEqual(["Error: Invalid rewind position"]);
+    });
+
+    it.each([
+      ["before", [prompt]],
+      ["after", [prompt, savedError]],
+    ])("ends the spinner of a refused first message, with the history read %s the error was saved", (_when, history) => {
+      const deliver = renderDuringHistoryLoad();
+      for (const msg of [echo, signIn, status(false)]) deliver(msg);
+      loadHistory(history);
+      expect(texts()).toEqual(["do it", "Error: Not signed in."]);
+      expect(useSessionStore.getState().isLoading).toBe(false);
+    });
+
+    it("leaves the spinner on for a queued turn that started after the error", () => {
+      const deliver = renderDuringHistoryLoad();
+      const next: WsServerMessage = { type: "system_user_message", sessionId: "session-1", text: "next", clientRequestId: "req-2" };
+      for (const msg of [signIn, next, status(false)]) deliver(msg);
+      loadHistory([prompt]);
+      expect(texts()).toEqual(["do it", "Error: Not signed in.", "next"]);
+      expect(useSessionStore.getState().isLoading).toBe(true);
+    });
+
+    it("does not show, or stop the turn for, the saved error of another session", () => {
+      const deliver = renderDuringHistoryLoad();
+      loadHistory([prompt]);
+      act(() => { useSessionStore.getState().setIsLoading(true); });
+      deliver({ ...signIn, sessionId: "session-2" });
+      expect(texts()).toEqual(["do it"]);
+      expect(useSessionStore.getState().isLoading).toBe(true);
+    });
+  });
+
   it("applies an update that follows its card during the history load, after the card", async () => {
     const card = {
       cardId: "set-a",

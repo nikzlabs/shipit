@@ -346,6 +346,11 @@ const TRANSCRIPT_SCOPED_MESSAGES: ReadonlySet<WsMessageType> = new Set<WsMessage
   "turn_snapshot",
 ]);
 
+/** An error with an id has a row in its session's history; one without is a refusal, shown once. */
+export function isSavedError(data: WsServerMessage): boolean {
+  return data.type === "error" && data.id !== undefined;
+}
+
 /**
  * True when a transcript-scoped message belongs to a session other than the one
  * currently rendered. Lenient by construction: a message with no `sessionId`,
@@ -353,7 +358,7 @@ const TRANSCRIPT_SCOPED_MESSAGES: ReadonlySet<WsMessageType> = new Set<WsMessage
  * a positive mismatch.
  */
 export function isForeignTranscriptMessage(data: WsServerMessage): boolean {
-  if (!TRANSCRIPT_SCOPED_MESSAGES.has(data.type)) return false;
+  if (!TRANSCRIPT_SCOPED_MESSAGES.has(data.type) && !isSavedError(data)) return false;
   const msgSessionId = (data as { sessionId?: string }).sessionId;
   const activeSessionId = useSessionStore.getState().sessionId;
   return !!msgSessionId && !!activeSessionId && msgSessionId !== activeSessionId;

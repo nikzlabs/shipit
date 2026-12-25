@@ -15,7 +15,7 @@ describe("handleError", () => {
     useSessionStore.setState({ messages: [], isLoading: false });
   });
 
-  it("ignores a replayed error that history already holds, and leaves the turn after it running", () => {
+  it("ends only the spinner for a replayed error that history already holds", () => {
     const messages = [
       { role: "assistant" as const, text: "Error: Not signed in.", isError: true, noticeId: "error-1" },
       { role: "assistant" as const, text: "The next turn's ans", streaming: true },
@@ -23,7 +23,7 @@ describe("handleError", () => {
     useSessionStore.setState({ messages, isLoading: true });
     handleError(ctx, signInError);
     expect(useSessionStore.getState().messages).toEqual(messages);
-    expect(useSessionStore.getState().isLoading).toBe(true);
+    expect(useSessionStore.getState().isLoading).toBe(false);
   });
 
   it("shows a live error once when the event arrives again", () => {

@@ -1055,8 +1055,10 @@ export function wireAgentListeners(
     const display = blocked ? err.message : `Agent process error: ${err.message}`;
     console.error(blocked ? "[agent] turn blocked:" : "[agent] process error:", err.message);
     deps.broadcastLog("server", display);
-    emitToViewers({ type: "error", message: display });
     const turnSessionId = opts.capturedSessionId;
+    // The id tells the page that a row holds this error (docs/191-card-persist-on-emit).
+    const errorRow = turnSessionId && !persistedTerminalErrorRow ? buildErrorRow(turnSessionId, err.message) : null;
+    emitToViewers(errorRow ? { ...errorRow.ws, message: display } : { type: "error", message: display });
     // A steer the CLI never acked was reported to its sender as delivered; the drain runs it.
     if (runner) requeueUndeliveredSteers(runner, emitToViewers);
     // Only while this process holds the slot, so a replacement's requests are left alone.
@@ -1070,13 +1072,9 @@ export function wireAgentListeners(
     }
     if (turnSessionId) {
       finalizeTurnRows(deps.chatHistoryManager, runner, turnSessionId);
-      if (!persistedTerminalErrorRow) {
+      if (errorRow) {
         persistedTerminalErrorRow = true;
-        deps.chatHistoryManager.append(turnSessionId, {
-          role: "assistant",
-          text: blocked ? err.message : `Error: ${err.message}`,
-          isError: true,
-        });
+        deps.chatHistoryManager.append(turnSessionId, blocked ? { ...errorRow.persisted, text: err.message } : errorRow.persisted);
       }
     }
     if (runner) {
