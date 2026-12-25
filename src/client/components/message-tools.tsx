@@ -64,6 +64,12 @@ export function ToolCallGroup({ items, isStreaming }: {
   );
 }
 
+/** The model chooses a tool's input, so any field can be an object, which React cannot render. */
+export function inputText(value: unknown): string | null {
+  if (!value) return null;
+  return typeof value === "string" ? value : JSON.stringify(value).slice(0, COMMAND_SUMMARY_CHARS);
+}
+
 export function ToolUseItem({ tool, result, isLast, isStreaming, onAnswerQuestion, onSendFollowUp, isQuestionDisabled, grouped: _grouped, planContent, askedAgain }: { tool: ToolUseBlock; result?: ToolResultBlock; isLast: boolean; isStreaming: boolean; onAnswerQuestion?: AnswerQuestionFn; onSendFollowUp?: (text: string) => void; isQuestionDisabled: boolean; grouped?: boolean; planContent?: string; askedAgain?: boolean }) {
   // IMPORTANT: all hooks must be called before any conditional `return` below.
 
@@ -73,9 +79,9 @@ export function ToolUseItem({ tool, result, isLast, isStreaming, onAnswerQuestio
   const hasResult = !!result;
 
   if (tool.name === "Edit") {
-    const filePath = (tool.input.file_path as string) ?? "unknown";
-    const oldString = tool.input.old_string !== null && tool.input.old_string !== undefined ? (tool.input.old_string as string) : undefined;
-    const newString = tool.input.new_string !== null && tool.input.new_string !== undefined ? (tool.input.new_string as string) : undefined;
+    const filePath = inputText(tool.input.file_path) ?? "unknown";
+    const oldString = typeof tool.input.old_string === "string" ? tool.input.old_string : undefined;
+    const newString = typeof tool.input.new_string === "string" ? tool.input.new_string : undefined;
     return (
       <div>
         <DiffBlock
@@ -91,8 +97,8 @@ export function ToolUseItem({ tool, result, isLast, isStreaming, onAnswerQuestio
   }
 
   if (tool.name === "Write") {
-    const filePath = (tool.input.file_path as string) ?? "unknown";
-    const content = tool.input.content !== null && tool.input.content !== undefined ? (tool.input.content as string) : undefined;
+    const filePath = inputText(tool.input.file_path) ?? "unknown";
+    const content = typeof tool.input.content === "string" ? tool.input.content : undefined;
     return (
       <div>
         <DiffBlock
@@ -129,7 +135,7 @@ export function ToolUseItem({ tool, result, isLast, isStreaming, onAnswerQuestio
   }
 
   if (tool.name === "AskUserQuestion" && Array.isArray(tool.input.questions)) {
-    const questions = tool.input.questions as AskQuestionItem[];
+    const questions = askQuestions(tool.input.questions);
     return (
       <AskUserQuestion
         toolUseId={tool.id}
@@ -185,21 +191,13 @@ export function ToolUseItem({ tool, result, isLast, isStreaming, onAnswerQuestio
 
   const isInspectable = inProgress || hasResult;
 
-  const commandText = "command" in tool.input && tool.input.command
-    ? (tool.input.command as string).slice(0, COMMAND_SUMMARY_CHARS)
-    : null;
-  const filePathText = "file_path" in tool.input && tool.input.file_path
+  const commandText = inputText(tool.input.command)?.slice(0, COMMAND_SUMMARY_CHARS);
+  const filePathText = tool.input.file_path
     ? sessionRelativePath(tool.input.file_path)
     : null;
-  const patternText = "pattern" in tool.input && tool.input.pattern
-    ? (tool.input.pattern as string)
-    : null;
-  const queryText = "query" in tool.input && tool.input.query
-    ? (tool.input.query as string)
-    : null;
-  const urlText = "url" in tool.input && tool.input.url
-    ? (tool.input.url as string)
-    : null;
+  const patternText = inputText(tool.input.pattern);
+  const queryText = inputText(tool.input.query);
+  const urlText = inputText(tool.input.url);
   const codeText = tool.name === "execute" && typeof tool.input.code === "string"
     ? codeSummary(tool.input.code)
     : null;
@@ -273,6 +271,19 @@ export function ToolUseItem({ tool, result, isLast, isStreaming, onAnswerQuestio
       )}
     </div>
   );
+}
+
+function askQuestions(raw: unknown[]): AskQuestionItem[] {
+  const fields = (value: unknown) => (value ?? {}) as Record<string, unknown>;
+  return raw.map(fields).map((q) => ({
+    question: inputText(q.question) ?? "",
+    header: inputText(q.header) ?? "",
+    options: (Array.isArray(q.options) ? q.options : []).map(fields).map((o) => ({
+      label: inputText(o.label) ?? "",
+      description: inputText(o.description) ?? "",
+    })),
+    multiSelect: !!q.multiSelect,
+  }));
 }
 
 function patchKindVerb(kind?: string): string {

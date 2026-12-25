@@ -26,12 +26,28 @@ import { parseRepoLabel } from "../utils/repo-label.js";
  * Save payload sent to `PUT /api/secrets`. Because the browser never receives
  * existing secret *values* (security: see `loadSecretNames`), it can't send a
  * full replacement map. Instead it sends `set` (keys whose value the user
- * typed) and `keep` (existing keys to preserve as-is). Any existing key in
- * neither list is deleted server-side.
+ * typed), `keep` (existing keys to preserve as-is) and `rename` (existing keys
+ * whose value moves to a new name). Any other existing key is deleted
+ * server-side, so `known` names every key this panel was built from: the server
+ * refuses the save when it holds a different set.
  */
 interface SecretsSavePayload {
   set: Record<string, string>;
   keep: string[];
+  rename?: { from: string; to: string }[];
+  known: string[];
+}
+
+interface CustomRow {
+  id: string;
+  key: string;
+  value: string;
+  /** The name the server holds this row's value under; null until it is saved. */
+  storedKey: string | null;
+}
+
+function storedRow(key: string): CustomRow {
+  return { id: `stored:${key}`, key, value: "", storedKey: key };
 }
 
 /** Stable empties, so a panel the snapshot does not describe re-renders no more. */
@@ -80,9 +96,8 @@ function SecretsPanel({ repoUrl }: { repoUrl: string | null }) {
 
   const [cleared, setCleared] = useState<Set<string>>(new Set());
 
-  const [customRows, setCustomRows] = useState<
-    { key: string; value: string; existing: boolean }[] | null
-  >(null);
+  const [customRows, setCustomRows] = useState<CustomRow[] | null>(null);
+  const addedRowsRef = useRef(0);
   const [loaded, setLoaded] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -119,12 +134,16 @@ function SecretsPanel({ repoUrl }: { repoUrl: string | null }) {
   // Until the first edit the custom rows are inferred from the stored names;
   // from then on the user's own list is what renders, so a later snapshot can
   // neither reorder it nor bring back a row they removed.
-  const inferredCustomRows = existingKeys.map((key) => ({ key, value: "", existing: true }));
+  const inferredCustomRows = existingKeys.map(storedRow);
   const pinnedCustomRows = customRows ?? inferredCustomRows;
 
   const visibleCustomIdx = pinnedCustomRows
     .map((_, i) => i)
-    .filter((i) => !(pinnedCustomRows[i].existing && declaredNames.has(pinnedCustomRows[i].key)));
+    .filter((i) => {
+      const { key, value, storedKey } = pinnedCustomRows[i];
+      // An edited row stays, so that a declaration cannot hide an unsaved edit.
+      return !(storedKey !== null && declaredNames.has(storedKey) && key === storedKey && value === "");
+    });
   const customRowsToShow = visibleCustomIdx.map((i) => pinnedCustomRows[i]);
 
   function setDeclaredValue(name: string, value: string) {
@@ -168,41 +187,119 @@ function SecretsPanel({ repoUrl }: { repoUrl: string | null }) {
   }
 
   function addCustomRow() {
-    setCustomRows([...pinnedCustomRows, { key: "", value: "", existing: false }]);
+    setCustomRows([...pinnedCustomRows, {
+      id: newRowId(), key: "", value: "", storedKey: null,
+    }]);
     touched();
+  }
+
+  function newRowId(): string {
+    return `added:${addedRowsRef.current++}`;
+  }
+
+  /**
+   * Make the panel describe what is stored after a save, keeping only what the
+   * user changed while it was in flight. The next save deletes every name it
+   * does not send, so a name missing here is a secret lost there.
+   */
+  function applySaved(
+    names: string[],
+    sentRows: Map<string, { name: string; value: string }>,
+    sentValues: Record<string, string>,
+    sentCleared: Set<string>,
+  ): void {
+    setExistingKeys(names);
+    setValues((now) => Object.fromEntries(
+      Object.entries(now).filter(([name, value]) => value !== sentValues[name]),
+    ));
+    setCleared((now) => new Set([...now].filter((name) => !sentCleared.has(name))));
+    const sentNames = new Set([...sentRows.values()].map((sent) => sent.name));
+    setCustomRows((now) => {
+      if (now === null) return null;
+      const rows = now.flatMap((row): CustomRow[] => {
+        const sent = sentRows.get(row.id);
+        if (sent) {
+          return [{ ...row, storedKey: sent.name, value: row.value === sent.value ? "" : row.value }];
+        }
+        if (row.storedKey === null) return [row];
+        return names.includes(row.storedKey) && !sentNames.has(row.storedKey) ? [row] : [];
+      });
+      const present = new Set([
+        ...rows.map((row) => row.storedKey),
+        // Removed while the save was in flight, so it must not come back.
+        ...[...sentRows].filter(([id]) => !now.some((row) => row.id === id)).map(([, sent]) => sent.name),
+      ]);
+      return [...rows, ...names.filter((name) => !present.has(name))
+        // A renamed row still has the id made from its old name, which `name` may be.
+        .map((name) => ({ ...storedRow(name), id: newRowId() }))];
+    });
+  }
+
+  function refuseSave(reason: string): void {
+    useUiStore.getState().setToast({ message: `Nothing was saved. ${reason}` });
   }
 
   async function save() {
     if (!repoUrl || saving) return;
-    setSaving(true);
+    setSaved(false);
 
     const set: Record<string, string> = {};
     const keep: string[] = [];
+    const rename: { from: string; to: string }[] = [];
+    const names: string[] = [];
+    const sentRows = new Map<string, { name: string; value: string }>();
+    const inCustomRow = new Set(customRowsToShow.map((row) => row.storedKey));
 
     for (const d of declared) {
       // Platform-sourced rows are not user-configurable. A row a plugin also
       // claims is NOT one of them (docs/262 req 23): it needs a real value, and
       // the row is editable, so it saves like any other.
-      if (isPlatformProvided(d)) continue;
+      if (isPlatformProvided(d)) {
+        if (existingSet.has(d.name) && !inCustomRow.has(d.name)) {
+          keep.push(d.name);
+          names.push(d.name);
+        }
+        continue;
+      }
       const typed = values[d.name];
       if (typeof typed === "string" && typed.length > 0) {
         set[d.name] = typed;
-      } else if (existingSet.has(d.name) && !cleared.has(d.name)) {
+        names.push(d.name);
+      } else if (existingSet.has(d.name) && !cleared.has(d.name) && !inCustomRow.has(d.name)) {
         keep.push(d.name);
+        names.push(d.name);
       }
       // else: never set, or explicitly cleared → omit → deleted.
     }
 
     for (const row of customRowsToShow) {
       const k = row.key.trim();
-      if (!k) continue;
+      if (!k) {
+        if (row.storedKey === null && row.value === "") continue;
+        refuseSave(row.storedKey === null
+          ? "A value has no name."
+          : `"${row.storedKey}" needs a name. To delete it, use the × next to it.`);
+        return;
+      }
       if (row.value.length > 0) {
         set[k] = row.value;
-      } else if (row.existing && existingSet.has(k)) {
+      } else if (row.storedKey === k) {
         keep.push(k);
+      } else if (row.storedKey !== null) {
+        rename.push({ from: row.storedKey, to: k });
+      } else {
+        continue;
       }
-
+      names.push(k);
+      sentRows.set(row.id, { name: k, value: row.value });
     }
+
+    const clash = names.find((name, i) => names.indexOf(name) !== i);
+    if (clash !== undefined) {
+      refuseSave(`"${clash}" is the name of more than one secret. Give each its own name.`);
+      return;
+    }
+    setSaving(true);
 
     /*
       "Saved" is the server's answer rather than a timer's: the panel owns the
@@ -214,13 +311,16 @@ function SecretsPanel({ repoUrl }: { repoUrl: string | null }) {
       nothing. And "Saved" is about the values that were SENT: typing during the
       write leaves the box holding something the server does not have.
     */
-    const payload: SecretsSavePayload = { set, keep };
+    const payload: SecretsSavePayload = {
+      set, keep, ...(rename.length > 0 ? { rename } : {}), known: existingKeys,
+    };
     const mine = (SAVES.get(repoUrl) ?? 0) + 1;
     SAVES.set(repoUrl, mine);
     editedSinceSendRef.current = false;
     try {
       await put("/api/secrets", { repoUrl, ...payload });
       if (SAVES.get(repoUrl) !== mine) return;
+      applySaved(names, sentRows, values, cleared);
       if (!editedSinceSendRef.current) setSaved(true);
       // Repos without Compose emit no secrets_status event to trigger this
       // refresh. It is not part of the save: awaiting it left Save disabled as
@@ -232,7 +332,17 @@ function SecretsPanel({ repoUrl }: { repoUrl: string | null }) {
       if (SAVES.get(repoUrl) !== mine) return;
       // Named, because the panel it failed for may be gone by now: the dialog
       // can have been closed, or opened for another repository.
-      const reason = err instanceof ApiError && err.status === 400 ? ` — ${err.message}` : "";
+      let reason = err instanceof ApiError && err.status === 400 ? ` — ${err.message}` : "";
+      const mayBeSaved = !(err instanceof ApiError) || err.status >= 500;
+      if (mayBeSaved && rename.length > 0) {
+        // Sending a rename that did land again would move the wrong value.
+        reason = " — check the names below, because the rename may have been saved";
+        setValues({});
+        setCleared(new Set());
+        setCustomRows(null);
+        setLoaded(false);
+        load();
+      }
       useUiStore.getState().setToast({
         message: `Failed to save secrets for ${parseRepoLabel(repoUrl)}${reason}`,
       });
@@ -320,7 +430,7 @@ function SecretsPanel({ repoUrl }: { repoUrl: string | null }) {
         </header>
         <div className="space-y-2">
           {customRowsToShow.map((row, idx) => (
-            <div key={idx} className="flex items-center gap-2">
+            <div key={row.id} className="flex items-center gap-2">
               <input
                 type="text"
                 value={row.key}
@@ -334,7 +444,7 @@ function SecretsPanel({ repoUrl }: { repoUrl: string | null }) {
                 type="password"
                 value={row.value}
                 onChange={(e) => setCustomValue(idx, e.target.value)}
-                placeholder={row.existing ? "•••••••• saved — type to replace" : "value"}
+                placeholder={row.storedKey !== null ? "•••••••• saved — type to replace" : "value"}
                 aria-label={`Custom secret value ${idx + 1}`}
                 className="flex-1 rounded-md bg-(--color-bg-secondary) border border-(--color-border-secondary) px-3 py-2 text-sm text-(--color-text-primary) placeholder-(--color-text-tertiary) focus:outline-none focus:border-(--color-border-focus) font-mono"
                 data-testid={`secret-value-${idx}`}

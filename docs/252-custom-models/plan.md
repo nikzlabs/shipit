@@ -2693,7 +2693,9 @@ cross-backend review showed that is false. Disconnect deletes ONE account;
 account's credentials *and* the singleton pre-account path where a legacy install's unscoped
 OAuth tokens sit with no row to reach them from. Its gate did change: it hung off
 `agent.hasRunnableModels`, the same harness-wide flag that made the status dot lie, and now
-reads "rows exist and none of them can authenticate".
+reads "rows exist and none of them can authenticate". Every other provider's card calls
+`DELETE /api/provider-accounts/:provider`, which clears that provider's accounts and leaves its
+pasted keys.
 
 **A mode holding both delivery shapes is one card but not one routing pool.** Anthropic's
 subscription can carry OAuth accounts *and* an env-supplied token, and phase 5 decided an

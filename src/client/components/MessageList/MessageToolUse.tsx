@@ -1,4 +1,4 @@
-import { ToolCallGroup, ToolUseItem } from "../message-tools.js";
+import { ToolCallGroup, ToolUseItem, inputText } from "../message-tools.js";
 import { pluginSkillLabel } from "../../../server/shared/plugin-skill-marker.js";
 import type { VisualElement } from "../visual-elements.js";
 import type { AnswerQuestionFn } from "../AskUserQuestion.js";
@@ -31,9 +31,9 @@ export function MessageToolElement({
   if (el.kind === "subagent") {
     const tool = el.tool;
     const rawSkillName =
-      (tool.input.skill as string) ?? (tool.input.name as string) ?? "unknown";
+      inputText(tool.input.skill) ?? inputText(tool.input.name) ?? "unknown";
     const skillName = pluginSkillLabel(rawSkillName) ?? rawSkillName;
-    const args = tool.input.args ? (tool.input.args as string) : "";
+    const args = inputText(tool.input.args) ?? "";
     return (
       <div data-testid="subagent-skill" className="border-l-2 border-(--color-success)/40 pl-3">
         <div className="flex items-center gap-2 text-sm">

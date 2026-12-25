@@ -1573,6 +1573,24 @@ describe("MessageList", () => {
       expect(screen.getByText("design-docs/design-docs")).toBeInTheDocument();
     });
 
+    it("renders a Skill call whose fields are objects", () => {
+      const tools: ToolUseBlock[] = [
+        { type: "tool_use", id: "t1", name: "Skill", input: { skill: { id: "commit" }, args: { fix: true } } },
+      ];
+      render(<MessageList messages={[msg("assistant", "", { toolUse: tools })]} isLoading={false} />);
+      expect(screen.getByText('{"id":"commit"}')).toBeInTheDocument();
+      expect(screen.getByText('{"fix":true}')).toBeInTheDocument();
+    });
+
+    it("renders a plan whose text is not a string", () => {
+      const tools: ToolUseBlock[] = [
+        { type: "tool_use", id: "t1", name: "Write", input: { file_path: "/root/.claude/plans/p.md", content: { a: 1 } } },
+        { type: "tool_use", id: "t2", name: "ExitPlanMode", input: {} },
+      ];
+      render(<MessageList messages={[msg("assistant", "", { toolUse: tools })]} isLoading={false} />);
+      expect(screen.getByText("Plan Ready")).toBeInTheDocument();
+    });
+
     it("renders Skill name from the OpenCode `name` key (rows persisted before the adapter rename)", () => {
       const tools: ToolUseBlock[] = [
         { type: "tool_use", id: "t1", name: "Skill", input: { name: "commit" } },

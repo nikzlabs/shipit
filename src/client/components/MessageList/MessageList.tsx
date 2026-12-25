@@ -263,7 +263,7 @@ export function MessageList({
         for (let j = tools.length - 1; j >= 0; j--) {
           const t = tools[j];
           if (isPlanDocumentWrite(t.name, t.input)) {
-            return t.input.content as string | undefined;
+            return typeof t.input.content === "string" ? t.input.content : undefined;
           }
         }
       }
