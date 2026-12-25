@@ -1,4 +1,5 @@
 import type { AgentGoal, AgentId } from "../agent-types.js";
+import type { PermissionMode } from "../attachment-types.js";
 import type { ActionChecklistItem } from "./chat.js";
 import type { ProviderRouteKind } from "./provider.js";
 import type { BillingMode } from "../../catalogue/types.js";
@@ -329,6 +330,8 @@ export interface SessionQuotaResume {
   cause: "quota" | "auth" | "wake" | "transient";
   /** docs/342-transient-provider-retry — which automatic continuation in a row this wake is, from 1. */
   transientRetry?: number;
+  /** The mode the stopped turn ran in; absent is Auto. A continuation must not get more freedom than the turn it resumes. */
+  permissionMode?: PermissionMode;
   /** Every turn start stamps lastUsedAt; a change means another turn may have taken the session on. */
   lastUsedAt: string;
   wakeAttempts: number;

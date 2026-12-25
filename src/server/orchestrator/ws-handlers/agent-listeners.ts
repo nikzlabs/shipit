@@ -661,9 +661,11 @@ export function wireAgentListeners(
         if (event.permissionMode === "auto") {
           runner.guardedUnavailable = false;
         } else if (
-          // Grok has the mode and reports none, which is not a refusal.
-          event.permissionMode !== undefined
-          || !getAgentCapabilities(event.agentId)?.supportedPermissionModes.includes("guarded")
+          // Another mode is no refusal when a steer changed it before this init, which can be the
+          // first one of a turn on a resident process. Grok has the mode and reports none.
+          runner.appliedPermissionMode === "guarded"
+          && (event.permissionMode !== undefined
+            || !getAgentCapabilities(event.agentId)?.supportedPermissionModes.includes("guarded"))
         ) {
           runner.guardedUnavailable = true;
           emitNoticeInTurn(

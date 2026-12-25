@@ -62,6 +62,8 @@ a new `cause: "transient"` on that entry rather than a new subsystem.
   `notBefore = now + TRANSIENT_RETRY_DELAYS_MS[n-1]` and `transientRetry: n`, arms one
   `setTimeout` at that deadline (the 60 s sweep is the restart fallback), and posts an
   info notice. Past the third attempt it posts a warn notice and records nothing.
+- **Permission mode**: the entry carries the mode the failed turn ran in, and the
+  continuation starts in it (docs/306-quota-continuation, Phase 2).
 - **Counting across the chain**: the wake gives its turn the delivery id
   `transient-provider-retry:<n>:<uuid>`, the pattern `stopped-background-jobs` uses. When
   that turn fails again, the executor reports its delivery id and the next attempt is

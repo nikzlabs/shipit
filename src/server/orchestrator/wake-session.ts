@@ -15,7 +15,7 @@ import { releaseQueuedTurn } from "./queue-drain.js";
 import type { CredentialStore } from "./credential-store.js";
 import type { ProviderAccountManager } from "./provider-account-manager.js";
 import type { SessionContainerManager } from "./session-container.js";
-import type { AgentId, SessionInfo, SessionMessageOrigin } from "../shared/types.js";
+import type { AgentId, PermissionMode, SessionInfo, SessionMessageOrigin } from "../shared/types.js";
 import { ContainerSessionRunner } from "./container-session-runner.js";
 import { prepareSessionAgentEnvironment } from "./session-agent-env.js";
 import { reconcileRunnerAgent } from "./reconcile-runner-agent.js";
@@ -51,6 +51,8 @@ export interface WakeTurnOptions {
    * one. Its caller does not wait for its settlement.
    */
   startOrRefuse?: { automatic: boolean; passesQuestionHold?: boolean };
+  /** For a wake that resumes a stopped turn: the mode that turn ran in. */
+  permissionMode?: PermissionMode | undefined;
   /** An earlier attempt of this wake put `text` in the transcript already. */
   promptShown?: boolean;
   /** Read again just before dispatch, after a preparation that can take tens of seconds. */
@@ -258,7 +260,7 @@ function wakeDispatch(sessionId: string, opts: WakeTurnOptions): PreparedDispatc
     images: undefined,
     files: undefined,
     uploads: undefined,
-    permissionMode: undefined,
+    permissionMode: opts.permissionMode,
     postTurn: undefined,
   });
 }

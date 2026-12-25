@@ -6,7 +6,7 @@
 
 import { randomUUID } from "node:crypto";
 
-import type { AgentId, SessionInfo, SessionQuotaResume } from "../../shared/types.js";
+import type { AgentId, PermissionMode, SessionInfo, SessionQuotaResume } from "../../shared/types.js";
 import type { PersistedMessage } from "../chat-history.js";
 import type { ProviderAccountManager } from "../provider-account-manager.js";
 import { selectRouteForSelection } from "../service-routing.js";
@@ -111,6 +111,7 @@ export class QuotaContinuationManager {
     agentId: AgentId;
     benchedRouteId?: string;
     cause?: StandDownCause;
+    permissionMode?: PermissionMode;
   }): { continues: boolean } {
     const session = this.deps.sessionManager.get(args.sessionId);
     if (!session || isArchived(session)) return { continues: false };
@@ -118,6 +119,7 @@ export class QuotaContinuationManager {
     this.setResume(args.sessionId, {
       agentId: args.agentId,
       cause: args.cause ?? "quota",
+      ...(args.permissionMode ? { permissionMode: args.permissionMode } : {}),
       lastUsedAt: session.lastUsedAt,
       wakeAttempts: 0,
     });
@@ -146,6 +148,7 @@ export class QuotaContinuationManager {
     kind: TransientProviderErrorKind;
     /** The ended turn's delivery id: a continuation's own failure counts on from it. */
     deliveryId?: string | undefined;
+    permissionMode?: PermissionMode;
   }): void {
     if (this.deps.transientRetryEnabled?.() !== true) return;
     const session = this.deps.sessionManager.get(args.sessionId);
@@ -168,6 +171,7 @@ export class QuotaContinuationManager {
     this.setResume(args.sessionId, {
       agentId: args.agentId,
       cause: "transient",
+      ...(args.permissionMode ? { permissionMode: args.permissionMode } : {}),
       lastUsedAt: session.lastUsedAt,
       wakeAttempts: 0,
       notBefore: notBefore.toISOString(),
@@ -290,6 +294,7 @@ export class QuotaContinuationManager {
     this.setResume(wake.sessionId, {
       agentId: session.agentId ?? this.deps.defaultAgentId,
       cause: prior?.cause ?? "wake",
+      ...(prior?.permissionMode ? { permissionMode: prior.permissionMode } : {}),
       lastUsedAt: session.lastUsedAt,
       wakeAttempts: 0,
       notBefore: until.toISOString(),
@@ -325,6 +330,7 @@ export class QuotaContinuationManager {
         ...(resume.cause === "transient"
           ? { deliveryId: `${TRANSIENT_DELIVERY_PREFIX}${resume.transientRetry ?? 1}:${randomUUID()}` }
           : {}),
+        permissionMode: resume.permissionMode,
         startOrRefuse: { automatic: true },
         stillWanted: () => this.isCurrent(session.id, resume),
         onSettled: (outcome: TurnOutcome) => {
