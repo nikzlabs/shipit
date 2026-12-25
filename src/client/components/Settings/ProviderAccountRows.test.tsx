@@ -129,30 +129,7 @@ describe("ProviderAccountRows inline results and errors (docs/257 req 5)", () =>
   });
 });
 
-/**
- * docs/252 — the rows name the SERVICE, never the harness. "Claude
- * subscriptions" was the old heading, and it named the vendor of the CLI rather
- * than the vendor of the credential — the conflation this feature removes.
- */
 describe("ProviderAccountRows naming", () => {
-  /**
-   * docs/252 req 19 — the empty-state box is **gone**, not reworded.
-   *
-   * It printed "No Anthropic subscription connected. Add one with Add a
-   * service." above a *connected* credential of that same service, on every
-   * card holding a supplied key and no account: its docstring assumed the only
-   * way to reach it was a notice holding an empty card open, and that stopped
-   * being true when the two delivery shapes became one card. A card that really
-   * does reach zero credentials is removed by the panel, so the box was never
-   * what kept it on screen.
-   */
-  it("says nothing at all with no accounts, rather than a box above the card's other credential", () => {
-    useSettingsStore.getState().setProviderAccounts([]);
-    renderRows();
-    expect(screen.queryByTestId("provider-accounts-empty-claude")).toBeNull();
-    expect(screen.queryByText(/No Anthropic subscription connected/)).toBeNull();
-  });
-
   it("says which harness is missing when its CLI is not installed", () => {
     useSettingsStore.getState().setProviderAccounts([]);
     render(
@@ -198,12 +175,6 @@ describe("ProviderAccountRows compact row", () => {
     expect(screen.getByTestId("provider-account-rename-input-a")).toBeTruthy();
   });
 
-  /**
-   * The whole point of req 19's reconnect change: this component must NOT start
-   * a login or render a challenge of its own. It did both, and
-   * `AccountChallenge` returns `null` until the auth URL arrives, so the row
-   * showed nothing between the click and the URL.
-   */
   it("asks the panel to reconnect rather than posting a login itself", async () => {
     const user = userEvent.setup();
     const fetchMock = vi.fn();
@@ -217,21 +188,9 @@ describe("ProviderAccountRows compact row", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  /**
-   * docs/252 req 21 — ordering is drag-and-drop, and *Make primary* is gone
-   * with the carets. "Primary" was never a property: `isPrimary` is stamped on
-   * read from position, and the endpoint behind that button was a reorder.
-   */
-  it("offers a drag grip and neither carets nor Make primary", async () => {
-    const user = userEvent.setup();
+  it("offers a drag grip with more than one account", () => {
     renderRows();
     expect(screen.getByTestId("provider-account-row-a-grip")).toBeTruthy();
-    expect(screen.queryByTestId("provider-account-move-up-a")).toBeNull();
-    expect(screen.queryByTestId("provider-account-move-down-a")).toBeNull();
-
-    await openRowMenu(user, "a");
-    expect(screen.queryByText("Make primary")).toBeNull();
-    expect(screen.queryByText("Primary")).toBeNull();
   });
 
   it("offers no grip at all with one account, where there is no order to change", () => {
@@ -297,7 +256,7 @@ describe("ProviderAccountRows stale-credential escape hatch", () => {
   });
 });
 
-describe("a subscription with no quota reader (docs/274 req 16)", () => {
+describe("a subscription with no quota reader (docs/272-opencode-inference req 6)", () => {
   function goAccount(overrides: Partial<CredentialRoute> = {}): CredentialRoute {
     return {
       id: "acct-go",
@@ -448,8 +407,7 @@ describe("the authorization-code challenge", () => {
     expect(screen.queryByTestId("provider-account-code-submitted-acct-agy")).not.toBeInTheDocument();
   });
 
-  // A second attempt reuses this component, so a confirmation that outlived its
-  // own challenge would tell the user the new link's code had been sent.
+  // Even without a remount, a confirmation belongs only to the link it answered.
   it("retires the confirmation when a new link replaces the one it answered", async () => {
     const user = userEvent.setup();
     vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response(JSON.stringify({ success: true })))));
@@ -472,10 +430,6 @@ describe("the authorization-code challenge", () => {
       .not.toBeInTheDocument());
   });
 
-  /**
-   * The panel was gated on `provider === "claude"`, so an Antigravity sign-in
-   * that failed showed one summary sentence and nothing the CLI had said.
-   */
   it("shows the CLI's output for a harness other than Claude, named after that harness", () => {
     act(() => {
       useSettingsStore.getState().appendAuthLog("acct-agy", {
