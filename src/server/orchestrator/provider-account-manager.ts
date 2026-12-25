@@ -255,10 +255,6 @@ export class ProviderAccountManager {
     return this.list(serviceId).find((route) => route.id === routeId);
   }
 
-  getPrimary(serviceId: string): CredentialRoute | undefined {
-    return this.list(serviceId)[0];
-  }
-
   backfillPriority(): void {
     for (const serviceId of accountServiceIds()) {
       const stored = this.credentialStore
@@ -768,7 +764,7 @@ function normalizeLabel(label: string | undefined): string | null {
   return normalized || null;
 }
 
-export function isSessionContainerCredentialRoot(): boolean {
+function isSessionContainerCredentialRoot(): boolean {
   return (process.env.SHIPIT_SESSION_ID ?? "") !== "";
 }
 

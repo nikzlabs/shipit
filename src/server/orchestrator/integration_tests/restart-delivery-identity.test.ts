@@ -464,6 +464,5 @@ describe("Integration: durable delivery identity across a restart (planning#266)
     const watch = sessionManager.getMergeWatch(CHILD_ID)!;
     sessionManager.setMergeWatch(CHILD_ID, { ...watch, state: "delivered" });
     expect(manager.rebindDelivery(DELIVERY_ID)).toBeUndefined();
-    manager.stopRetryLoop();
   });
 });

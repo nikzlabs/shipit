@@ -74,7 +74,6 @@ interface Fixture {
   changes: string[];
   cb: RecordingCb;
   advance: (ms: number) => void;
-  setNow: (n: number) => void;
 }
 
 interface RecordingCb extends RebaseAndResolveCb {
@@ -98,7 +97,6 @@ function recordingCb(
 }
 
 function makeFixture(opts?: {
-  initialRunner?: RunnerStub | undefined;
   enabled?: boolean;
   cb?: RecordingCb;
   paused?: boolean;
@@ -107,7 +105,7 @@ function makeFixture(opts?: {
   let time = 1_000_000;
   let enabled = opts?.enabled ?? true;
   let paused = opts?.paused ?? false;
-  let runner: RunnerStub | undefined = opts?.initialRunner ?? makeRunner(false);
+  let runner: RunnerStub | undefined = makeRunner(false);
   const changes: string[] = [];
   const cb = opts?.cb ?? recordingCb(() => ({ outcome: "success", forcePushed: true, didWork: true }));
   const manager = new AutoConflictResolveManager(
@@ -130,7 +128,6 @@ function makeFixture(opts?: {
     changes,
     cb,
     advance: (ms) => { time += ms; },
-    setNow: (n) => { time = n; },
   } as Fixture;
 }
 

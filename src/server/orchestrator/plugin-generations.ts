@@ -11,7 +11,7 @@ import { resolveDurablePin } from "./plugin-pins.js";
 import { writeInstallRecord } from "./plugin-install-record.js";
 import { handWorkspaceBackToWorker } from "./session-worker-uid.js";
 
-export const PLUGINS_SUBDIR = "plugins";
+const PLUGINS_SUBDIR = "plugins";
 export const WORK_SUBDIR = "work";
 const RECORD_FILE = ".shipit-generation.json";
 const SHA_RE = /^[0-9a-f]{40}$/i;
@@ -191,17 +191,8 @@ export function readActiveGeneration(
   return record?.source === expectedSource ? record : null;
 }
 
-export function readActiveManifest(
-  stateDir: string,
-  repoName: string,
-  expectedSource: string,
-): PluginExport[] | null {
-  const verified = resolveVerifiedGeneration(stateDir, repoName, expectedSource);
-  return verified ? readGenerationManifestAt(verified.dir) : null;
-}
-
 // Resolve once so the checked record and all subsequent reads use the same tree.
-export function resolveVerifiedGeneration(
+function resolveVerifiedGeneration(
   stateDir: string,
   repoName: string,
   expectedSource: string,

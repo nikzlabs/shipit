@@ -550,9 +550,4 @@ describe("Integration: Issues tab routes (docs/170)", () => {
     expect(res.statusCode).toBe(200);
     expect(credentialStore.getLinearToken()).toBeNull();
   });
-
-  it("has no team-binding route — the team is declared, not stored (req 4)", async () => {
-    const res = await app.inject({ method: "POST", url: "/api/trackers/linear/team", payload: TEAM });
-    expect(res.statusCode).toBe(404);
-  });
 });

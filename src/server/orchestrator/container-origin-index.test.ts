@@ -141,7 +141,7 @@ describe("container-origin index", () => {
     const { docker, state } = createFakeDocker([]);
     state.networks[`shipit-session-${SESSION.slice(0, 12)}`] = SESSION_SUBNET;
     manager = createManager(docker);
-    await manager.prepareComposeServiceStart(SESSION, []);
+    await manager.prepareComposeServiceStart(SESSION);
 
     expect(manager.isLikelySessionContainerIp(NEW_SERVICE_IP)).toBe(true);
   });
@@ -150,7 +150,7 @@ describe("container-origin index", () => {
     const { docker, state } = createFakeDocker([entry("svc", SESSION, SERVICE_IP)]);
     state.networks[`shipit-session-${SESSION}`] = SESSION_SUBNET;
     manager = createManager(docker);
-    await manager.prepareComposeServiceStart(SESSION, []);
+    await manager.prepareComposeServiceStart(SESSION);
     expect(manager.isLikelySessionContainerIp(NEW_SERVICE_IP)).toBe(true);
 
     await manager.getSessionByAnyContainerIp(BROWSER_IP);

@@ -30,10 +30,10 @@ export const DEFAULT_REGISTRY_URL = "https://registry.npmjs.org/";
  * dependencies, and Docker's own `StorageOpt` quota needs a storage driver ShipIt cannot
  * assume, so the bound is applied where the bytes enter.
  */
-export const MAX_TOTAL_TARBALL_BYTES = 1024 * 1024 * 1024;
+const MAX_TOTAL_TARBALL_BYTES = 1024 * 1024 * 1024;
 /** Each tarball is buffered whole in orchestrator memory, so it needs its own bound. */
-export const MAX_TARBALL_BYTES = 512 * 1024 * 1024;
-export const REGISTRY_REQUEST_TIMEOUT_MS = 60_000;
+const MAX_TARBALL_BYTES = 512 * 1024 * 1024;
+const REGISTRY_REQUEST_TIMEOUT_MS = 60_000;
 
 export interface VerifiedPackageRequest {
   key: string;
@@ -42,7 +42,7 @@ export interface VerifiedPackageRequest {
   integrity: string;
 }
 
-export interface BuildTriggerPackage {
+interface BuildTriggerPackage {
   key: string;
   name: string;
   version: string;
@@ -50,16 +50,12 @@ export interface BuildTriggerPackage {
   trigger: string;
 }
 
-export interface StagedRegistry {
-  /** Directory holding `tarballs/`, `index.json` and `tarballs.json`. */
-  dir: string;
-  packageCount: number;
-  totalBytes: number;
+interface StagedRegistry {
   /** The prune set: packages the published base must not carry, in lockfile order. */
   buildTriggers: BuildTriggerPackage[];
 }
 
-export interface VerificationFailure {
+interface VerificationFailure {
   ok: false;
   /** The first package that failed, which is what the publish outcome reports. */
   failedPackage: string;
@@ -71,12 +67,12 @@ export interface VerificationFailure {
  * install it took before verified bases existed. Reported through the ineligible path so a
  * build-bearing repo never reads as a verification problem.
  */
-export interface RegistryIneligible {
+interface RegistryIneligible {
   ok: false;
   ineligible: PnpmIneligible;
 }
 
-export type StageRegistryResult =
+type StageRegistryResult =
   | ({ ok: true } & StagedRegistry)
   | VerificationFailure
   | RegistryIneligible;
@@ -114,7 +110,7 @@ export function tarballFileName(integrity: string): string {
 const VALID_NAME = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
 const VALID_VERSION = /^[a-zA-Z0-9][a-zA-Z0-9.+-]*$/;
 
-export function isFetchableCoordinate(name: string, version: string): boolean {
+function isFetchableCoordinate(name: string, version: string): boolean {
   return VALID_NAME.test(name) && VALID_VERSION.test(version);
 }
 
@@ -332,13 +328,7 @@ export async function stageVerifiedRegistry(args: {
   fs.writeFileSync(path.join(args.destDir, "index.json"), JSON.stringify(index));
   fs.writeFileSync(path.join(args.destDir, "tarballs.json"), JSON.stringify(routes));
 
-  return {
-    ok: true,
-    dir: args.destDir,
-    packageCount: args.packages.length,
-    totalBytes,
-    buildTriggers,
-  };
+  return { ok: true, buildTriggers };
 }
 
 function message(err: unknown): string {

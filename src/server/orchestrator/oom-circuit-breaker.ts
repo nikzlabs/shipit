@@ -32,8 +32,6 @@ export interface SessionOomCircuitBreaker {
   getState(sessionId: string): OomBreakerState;
 
   reset(sessionId: string): void;
-
-  forget(sessionId: string): void;
 }
 
 export function createOomCircuitBreaker(opts: OomCircuitBreakerOpts = {}): SessionOomCircuitBreaker {
@@ -98,10 +96,6 @@ export function createOomCircuitBreaker(opts: OomCircuitBreakerOpts = {}): Sessi
       return stateFor(sessionId);
     },
     reset(sessionId: string): void {
-      ooms.delete(sessionId);
-      trippedAt.delete(sessionId);
-    },
-    forget(sessionId: string): void {
       ooms.delete(sessionId);
       trippedAt.delete(sessionId);
     },

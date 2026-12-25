@@ -91,9 +91,7 @@ const GIT_MESSAGE_NAME_RES = [
   [String.raw`Project '\[REDACTED\]' was moved to '`, QUOTED_NAME, "'"],
 ].map(([before, name, after]) => new RegExp(`(${before})${name}(?=${after})`, "g"));
 
-export type Stage1Result = RedactionResult;
-
-export function redactStage1(input: string): Stage1Result {
+export function redactStage1(input: string): RedactionResult {
   let count = 0;
   let text = input;
 
@@ -142,7 +140,7 @@ export function redactStage1(input: string): Stage1Result {
 
 export type ModelRunner = (prompt: string) => Promise<string | null>;
 
-export interface RedactResult {
+interface RedactResult {
   body: string;
   stage2Ran: boolean;
 }

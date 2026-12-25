@@ -149,7 +149,7 @@ describe("a disposed runner starts no further attempt of its turn", () => {
     deps.prepareAgentEnv = () => new Promise((resolve) => { ready = () => resolve({ turnRoute: { kind: "account", id: "acct-a" } }); });
     void executeAgentTurn(runner, deps, agent as never, {
       agentId: "claude", sessionId: "s1", prompt: "next", userText: "next", emitUserEcho: false,
-      persistUserMessage: () => {}, isNewSession: false, fallbackTitle: "t", turnStartHeadHash: null,
+      persistUserMessage: () => {}, isNewSession: false, turnStartHeadHash: null,
       drainNext: async () => {}, emit: () => {}, useStreaming: true, reuseExistingAgent: true,
       onTurnComplete: (o) => outcomes.push(o),
     });

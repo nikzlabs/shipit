@@ -34,7 +34,6 @@ export function registerShutdownHook(
     shutdownDeps.runnerRegistry.disposeAll({ preserveAgent: true });
     // Stops are best-effort here; the next boot reaps surviving stacks.
     for (const [sessionId, mgr] of shutdownDeps.serviceManagers) {
-      if (shutdownDeps.runnerRegistry.get(sessionId)) continue;
       shutdownDeps.serviceManagers.delete(sessionId);
       void mgr.stop().catch((err: unknown) => {
         console.error(`[shutdown] Failed to stop orphaned compose stack for ${sessionId}:`, err);

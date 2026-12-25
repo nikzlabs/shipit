@@ -92,14 +92,6 @@ export class TestClient {
     });
   }
 
-  async receiveN(count: number): Promise<WsServerMessage[]> {
-    const msgs: WsServerMessage[] = [];
-    for (let i = 0; i < count; i++) {
-      msgs.push(await this.receive());
-    }
-    return msgs;
-  }
-
   async receiveSkipLogs(timeoutMs = 3000): Promise<WsServerMessage> {
     const deadline = Date.now() + timeoutMs;
     while (true) {
@@ -187,7 +179,6 @@ export class StubAuthManager extends EventEmitter {
   authenticated = true;
   checkCredentials() { return this.authenticated; }
   startOAuthFlow() { /* no-op */ }
-  sendCode(_code: string) { /* no-op */ }
   signOut() { this.authenticated = false; }
   kill() { /* no-op */ }
   start(opts?: { accountId?: string }) {
@@ -394,12 +385,7 @@ export class StubGitHubAuthManager extends EventEmitter {
     return this._viewPrResult;
   }
 
-  private _viewPrError: string | null = null;
-  setViewPrError(error: string | null) {
-    this._viewPrError = error;
-  }
   async viewPullRequestResult(_owner: string, _repo: string, _pullNumber: number) {
-    if (this._viewPrError) return { ok: false as const, error: this._viewPrError };
     return { ok: true as const, pr: this._viewPrResult };
   }
 
@@ -457,7 +443,7 @@ export class StubGitHubAuthManager extends EventEmitter {
     this.mergePullRequestCalls.push({
       owner, repo, pullNumber, method, ...(expectedSha ? { expectedSha } : {}),
     });
-    return this._mergeResult ?? { success: true, message: "Pull request merged" };
+    return { success: true, message: "Pull request merged" };
   }
 
   async mergePullRequestAttempt(
@@ -468,8 +454,6 @@ export class StubGitHubAuthManager extends EventEmitter {
     });
     await this._onMergeAttempt?.();
     if (this._mergeAttempt) return this._mergeAttempt;
-    const legacy = this._mergeResult;
-    if (legacy && !legacy.success) return { outcome: "refused" as const, message: legacy.message };
     return { outcome: "merged" as const, message: "Pull request merged", mergeCommitSha: "merge-sha" };
   }
 
@@ -521,15 +505,10 @@ export class StubGitHubAuthManager extends EventEmitter {
   }
 
   private _prData: { url: string; number: number; base: string; title: string; body: string } | null = null;
-  private _mergeResult: { success: boolean; message: string } | null = null;
   private _checkStatus: { state: "pending" | "success" | "failure" | "none"; total: number; passed: number; failed: number; pending: number } | null = null;
 
   setPrData(data: { url: string; number: number; base: string; title: string; body?: string } | null) {
     this._prData = data === null ? null : { ...data, body: data.body ?? "" };
-  }
-
-  setMergeResult(result: { success: boolean; message: string } | null) {
-    this._mergeResult = result;
   }
 
   setCheckStatus(status: { state: "pending" | "success" | "failure" | "none"; total: number; passed: number; failed: number; pending: number } | null) {
@@ -593,16 +572,8 @@ export class StubGitHubAuthManager extends EventEmitter {
     };
   }
 
-  private _rateLimit: { limited: boolean; resetAt: number | null; remaining: number | null } = {
-    limited: false,
-    resetAt: null,
-    remaining: null,
-  };
   getRateLimitState() {
-    return { ...this._rateLimit };
-  }
-  setRateLimitState(state: { limited: boolean; resetAt: number | null; remaining: number | null }) {
-    this._rateLimit = state;
+    return { limited: false, resetAt: null, remaining: null };
   }
 
   private _findPrAnyStateResult: {
@@ -630,14 +601,9 @@ export class StubGitHubAuthManager extends EventEmitter {
     success: true,
     message: "ok",
   };
-  private _pullRequestNodeId: string | null = "PR_node_1";
 
   setReviewThreadResult(result: { success: boolean; message: string }) {
     this._reviewThreadResult = result;
-  }
-
-  setPullRequestNodeId(nodeId: string | null) {
-    this._pullRequestNodeId = nodeId;
   }
 
   async addReviewThreadReply(threadId: string, body: string) {
@@ -660,7 +626,7 @@ export class StubGitHubAuthManager extends EventEmitter {
 
   async getPullRequestNodeId(_owner: string, _repo: string, _pullNumber: number) {
     if (!this._authenticated) return null;
-    return this._pullRequestNodeId;
+    return "PR_node_1";
   }
 
   async submitPullRequestReview(

@@ -18,7 +18,7 @@ export interface AgentMergeSettlementDeps {
 
 export type SettlementOutcome =
   // ownSession is false when the session had moved to another pull request and was left alone.
-  | { result: "settled"; merged: true; ownSession: boolean }
+  | { result: "settled"; ownSession: boolean }
   | { result: "not-merged" }
   | { result: "deferred"; reason: string };
 
@@ -165,7 +165,7 @@ export async function settleAgentMerge(
     persistNoticeUnattached(deps.chatHistoryManager, claim.sessionId, message, "info");
   });
 
-  return { result: "settled", merged: true, ownSession: true };
+  return { result: "settled", ownSession: true };
 }
 
 // Use the claim's repository after a session moves; do not promote its new PR.
@@ -214,7 +214,7 @@ async function settleWithoutSession(
       "info",
     );
   });
-  return { result: "settled", merged: true, ownSession: false };
+  return { result: "settled", ownSession: false };
 }
 
 export async function reconcileAgentMergeClaims(

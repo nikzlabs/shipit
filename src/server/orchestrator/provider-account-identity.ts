@@ -7,13 +7,13 @@ import { extractXaiIdentity } from "./agents/grok/auth-manager.js";
 import { extractAntigravityIdentity } from "./agents/antigravity/auth-manager.js";
 import { antigravityTokenPath } from "../shared/antigravity-home.js";
 
-export interface ProviderAccountIdentity {
+interface ProviderAccountIdentity {
   externalId: string;
   /** Label only: email can change without changing account identity. */
   email?: string;
 }
 
-export function readClaudeAccountIdentity(credentialRoot: string): ProviderAccountIdentity | null {
+function readClaudeAccountIdentity(credentialRoot: string): ProviderAccountIdentity | null {
   const config = readJsonObject(path.join(credentialRoot, ".claude.json"));
   const oauthAccount = config?.oauthAccount;
   if (!oauthAccount || typeof oauthAccount !== "object") return null;
@@ -24,19 +24,19 @@ export function readClaudeAccountIdentity(credentialRoot: string): ProviderAccou
   return { externalId, ...(email ? { email } : {}) };
 }
 
-export function readCodexAccountIdentity(credentialRoot: string): ProviderAccountIdentity | null {
+function readCodexAccountIdentity(credentialRoot: string): ProviderAccountIdentity | null {
   const auth = readJsonObject(path.join(credentialRoot, ".codex", "auth.json"));
   if (!auth) return null;
   return extractCodexIdentity(auth);
 }
 
-export function readGrokAccountIdentity(credentialRoot: string): ProviderAccountIdentity | null {
+function readGrokAccountIdentity(credentialRoot: string): ProviderAccountIdentity | null {
   const auth = readJsonObject(path.join(credentialRoot, ".grok", "auth.json"));
   if (!auth) return null;
   return extractXaiIdentity(auth);
 }
 
-export function readAntigravityAccountIdentity(credentialRoot: string): ProviderAccountIdentity | null {
+function readAntigravityAccountIdentity(credentialRoot: string): ProviderAccountIdentity | null {
   const token = readJsonObject(antigravityTokenPath(credentialRoot));
   if (!token) return null;
   return extractAntigravityIdentity(token);
@@ -53,7 +53,7 @@ export function readProviderAccountIdentity(
   return null;
 }
 
-export interface ProviderAccountIdentityStore {
+interface ProviderAccountIdentityStore {
   resolveCredentialRoot(provider: AgentId, accountId: string): string;
   findByExternalId(
     serviceId: string,

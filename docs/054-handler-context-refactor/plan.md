@@ -23,7 +23,7 @@ Split the monolith into three focused sub-interfaces:
 Per-connection state and communication, scoped to a single WebSocket connection's lifecycle:
 - Communication: `send`, `broadcastLog`, `sseBroadcast`
 - Session accessors: `getActiveDir`, `getActiveGitManager`, `getActiveAppSessionId`, `getActiveSessionDir`, `activateSession`
-- Per-connection helpers: `checkGitIdentity`, `readSystemPrompt`, `scheduleAutoPush`, `clearLogBuffer`
+- Per-connection helpers: `readSystemPrompt`, `scheduleAutoPush`, `clearLogBuffer`
 
 ### `RunnerCtx`
 Per-session runner delegation — agent/claude state accessors that delegate to the attached `SessionRunner`:
@@ -32,14 +32,14 @@ Per-session runner delegation — agent/claude state accessors that delegate to 
 - Turn accumulation: `getTurnSummary`, `getAccumulatedText`, `getAccumulatedToolUse`, `getChatMessageGroups`, `getNeedsNewMessageGroup`
 - Message queue: `getMessageQueue`, `clearMessageQueue`
 - Terminal: `getTerminal`, `setTerminal`
-- Runner lifecycle: `getRunner`, `getRunnerRegistry`, `attachToRunner`, `detachFromRunner`
+- Runner lifecycle: `getRunner`, `getRunnerRegistry`, `attachToRunner`
 
 ### `AppCtx`
 App-wide manager references, factories, and config — shared singletons that live for the lifetime of the server process:
 - All manager references (`sessionManager`, `chatHistoryManager`, `threadManager`, etc.)
 - Repo management: `repoStore`, `warmSessionForRepo`
 - Factories: `createSessionDir`, `generateText`, `getSharedRepoDir`
-- Config: `workspaceDir`, `sessionsRoot`, `defaultAgentId`
+- Config: `workspaceDir`, `sessionsRoot`
 
 The old `HandlerContext` type alias has been removed. Each handler file declares exactly the sub-contexts it needs via inline intersection types.
 

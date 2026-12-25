@@ -9,7 +9,6 @@ export interface DiscoveredOAuthMetadata {
   authorizationEndpoint: string;
   tokenEndpoint: string;
   registrationEndpoint?: string;
-  codeChallengeMethods: string[];
   /** Absent when the metadata of a registered provider names none. */
   issuer?: string;
   resource: string;
@@ -25,7 +24,7 @@ export interface DiscoveredOAuthMetadata {
  *   authorization server may be anywhere. Its identity is checked instead
  *   (docs/344-mcp-server-sign-in/plan.md → Threat model).
  */
-export type OAuthTrust = "registered-provider" | "any-server";
+type OAuthTrust = "registered-provider" | "any-server";
 
 interface CacheEntry {
   value: DiscoveredOAuthMetadata;
@@ -131,7 +130,6 @@ export async function discoverOAuthMetadata(opts: {
     authorizationEndpoint,
     tokenEndpoint,
     ...(registrationEndpoint ? { registrationEndpoint } : {}),
-    codeChallengeMethods,
     ...(issuer ? { issuer } : {}),
     resource,
     scopes: challengeScopes ?? stringsField(prMeta, "scopes_supported"),

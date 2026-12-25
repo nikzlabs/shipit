@@ -92,9 +92,7 @@ The same classifier guards three sites that previously cleared on any non-200:
   now distinguishes the error message: "Invalid GitHub token" on `invalid` vs.
   "Couldn't reach GitHub to verify the token…" on `indeterminate`.
 
-`validateGitHubToken` is retained as a thin `valid ? user : null` wrapper for
-callers that genuinely treat both failure modes the same (optional profile
-population). Anything that would *clear* a token must use `checkGitHubToken`.
+Anything that would *clear* a token must use `checkGitHubToken`.
 
 The Claude/Codex OAuth refreshers already follow this principle independently:
 they only flip an account to "revoked" on explicit terminal patterns

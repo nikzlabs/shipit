@@ -820,7 +820,7 @@ incident that produced this section the parent turn committed at 14:10:56 and
 the consult finished at 14:22:36; the files it wrote entered git at 16:35:28 —
 two minutes *after* the PR merged — swept up by the next user turn under that
 turn's summary. The dirty tree also silently blocked the docs/218 pre-turn
-auto-reset (`computeResetEligible` requires `git.isClean()`), which is how that
+auto-reset (`computeResetBlocker` requires `git.isClean()`), which is how that
 next turn came to author a commit onto an already-merged branch.
 
 So `runSubAgent` ends every terminal path — success, error, timeout, cancel — by

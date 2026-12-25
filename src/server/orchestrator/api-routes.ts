@@ -1,5 +1,5 @@
 import type { LoginIntegrationId } from "../shared/catalogue/types.js";
-import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
+import type { FastifyInstance, FastifyReply } from "fastify";
 import type { SessionManager } from "./sessions.js";
 import type { RepoStore } from "./repo-store.js";
 import type { GitManager } from "../shared/git.js";
@@ -9,7 +9,6 @@ import type { CredentialStore } from "./credential-store.js";
 import type { AgentRegistry } from "../shared/agent-registry.js";
 import type {
   AgentId,
-  AgentProcess,
   LimitsRefreshResult,
   EgressEnforcementStatus,
   VersionInfo,
@@ -44,8 +43,6 @@ import type { ModelRunner } from "./services/redaction.js";
 import type { LogStoreReader } from "./services/host-session-logs.js";
 import type { BackgroundHarnessRunner } from "./background-harness-run.js";
 
-import { ServiceError } from "./services/index.js";
-
 import { registerContainerOriginGuard } from "./api-container-guard.js";
 import { registerBootstrapRoutes } from "./api-routes-bootstrap.js";
 import { registerContainerRoutes } from "./api-routes-container.js";
@@ -58,7 +55,7 @@ import { registerSessionCrudRoutes } from "./api-routes-session-crud.js";
 import { registerSessionReposRoutes } from "./api-routes-session-repos.js";
 import { registerSessionSpawnRoutes } from "./api-routes-session-spawn.js";
 import { registerLazyBodyRoutes } from "./api-routes-lazy-bodies.js";
-import { createClaimSessionService, type ClaimSessionService } from "./services/claim-session.js";
+import type { ClaimSessionService } from "./services/claim-session.js";
 import { registerPreviewRoutes } from "./api-routes-preview.js";
 import { registerGitHubRoutes } from "./api-routes-github.js";
 import { registerSecretsRoutes } from "./api-routes-secrets.js";
@@ -180,7 +177,7 @@ export interface ApiDeps {
   armedItems?: ArmedItems;
   /** docs/306-quota-continuation — resumes a session whose consult result wake no credential could run. */
   quotaContinuation?: Pick<QuotaContinuationManager, "recordRefusedWake" | "cancelTransientRetry">;
-  databaseManager?: DatabaseManager;
+  databaseManager: DatabaseManager;
   /** The private half of a settings proposal; `propose` writes its row. */
   settingsProposals?: SettingsProposalStore;
   secretStore?: SecretStore;
@@ -192,7 +189,7 @@ export interface ApiDeps {
   reviewStore?: FileReviewStore;
   presentStore?: PresentStore;
   marketplaceStore?: MarketplaceStore;
-  claimSessionService?: ClaimSessionService;
+  claimSessionService: ClaimSessionService;
   /** docs/324-scheduled-sessions; absent in minimal setups, which then have no schedule routes. */
   scheduleStore?: ScheduleStore;
   scheduleRunner?: ScheduleRunner;
@@ -214,7 +211,6 @@ export interface ApiDeps {
   logStore: LogStoreReader | undefined;
   oomBreaker?: SessionOomCircuitBreaker;
   loopDetector?: SessionLoopDetector;
-  agentFactory?: (agentId: AgentId) => AgentProcess;
   mcpOAuthFetchImpl?: typeof fetch;
   trackerFetchImpl?: typeof fetch;
   /** Runs background work that needs a harness but no session (docs/299-direct-provider-calls req 8). */
@@ -244,44 +240,19 @@ export async function registerApiRoutes(
   app: FastifyInstance,
   deps: ApiDeps,
 ): Promise<void> {
-  app.addHook("onError", (_request: FastifyRequest, reply: FastifyReply, error: Error, done: () => void) => {
-    if (error instanceof ServiceError) {
-      reply.code(error.statusCode).send({ error: error.message });
-    }
-    done();
-  });
-
   // Register first so the guard observes every route's containerAccessible setting.
   registerContainerOriginGuard(app, {
     containerManager: deps.containerManager,
     trustOwnContainerLoopback: deps.trustOwnContainerLoopback,
   });
 
-  // Share the claim service: its per-repo lock lives in the instance's closure.
-  const claimSessionService = deps.claimSessionService ?? createClaimSessionService({
-    sessionManager: deps.sessionManager,
-    repoStore: deps.repoStore,
-    createGitManager: deps.createGitManager,
-    createRepoGit: deps.createRepoGit,
-    githubAuthManager: deps.githubAuthManager,
-    getSharedRepoDir: deps.getSharedRepoDir,
-    createSessionDirFull: deps.createSessionDirFull,
-    sseBroadcast: deps.sseBroadcast,
-    ...(deps.warmSessionForRepo ? { warmSessionForRepo: deps.warmSessionForRepo } : {}),
-    ...(deps.waitForWarmSession ? { waitForWarmSession: deps.waitForWarmSession } : {}),
-    ...(deps.shouldSkipClaimFetch ? { shouldSkipClaimFetch: deps.shouldSkipClaimFetch } : {}),
-    ...(deps.containerManager ? { containerManager: deps.containerManager } : {}),
-    ...(deps.egressAllowlistStore ? { egressAllowlistStore: deps.egressAllowlistStore } : {}),
-  });
-  const deps2: ApiDeps = { ...deps, claimSessionService };
-
-  await registerBootstrapRoutes(app, deps2);
-  await registerFileRoutes(app, deps2);
-  await registerGitRoutes(app, deps2);
-  await registerSessionCrudRoutes(app, deps2);
-  await registerSessionReposRoutes(app, deps2);
-  await registerSessionSpawnRoutes(app, deps2);
-  registerLazyBodyRoutes(app, deps2);
+  await registerBootstrapRoutes(app, deps);
+  await registerFileRoutes(app, deps);
+  await registerGitRoutes(app, deps);
+  await registerSessionCrudRoutes(app, deps);
+  await registerSessionReposRoutes(app, deps);
+  await registerSessionSpawnRoutes(app, deps);
+  registerLazyBodyRoutes(app, deps);
   if (deps.sessionTimers && deps.armedItems) registerArmedRoutes(app, deps.sessionTimers, deps.armedItems);
   await registerContainerRoutes(app, deps);
   await registerHostRoutes(app, deps);
@@ -312,7 +283,7 @@ export async function registerApiRoutes(
   await registerBugReportRoutes(app, deps);
   await registerProposeActionsRoutes(app, deps);
   await registerSessionStatusRoutes(app, deps);
-  await registerProposeRepoSessionRoutes(app, deps2);
+  await registerProposeRepoSessionRoutes(app, deps);
   await registerProposeSessionMessageRoutes(app, deps);
   await registerEgressRoutes(app, deps);
   await registerSshRoutes(app, deps);
@@ -375,7 +346,7 @@ export async function registerApiRoutes(
 
   if (deps.marketplaceStore) {
     await registerMarketplaceRoutes(app, {
-      ...deps2,
+      ...deps,
       marketplaceStore: deps.marketplaceStore,
       stateDir: deps.stateDir ?? deps.workspaceDir,
     });

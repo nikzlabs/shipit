@@ -46,9 +46,7 @@ function harness(opts: {
 } = {}) {
   const cards = new Map<string, SessionStatus | undefined>();
   if (opts.card) cards.set("s1", opts.card);
-  const state = { readThrows: false, commits: 0, entered: [] as number[], preTurnResets: 0 };
-  let preTurnReset: ((call: number) => Promise<{ agentPrefix: string }>) | null = null;
-  let prepareEnv: (() => Promise<void>) | null = null;
+  const state = { readThrows: false, commits: 0, entered: [] as number[] };
   const gates = new Map<number, { parked: Promise<void>; release: () => void }>();
   const gateFor = (index: number) => {
     let release = (): void => {};
@@ -76,7 +74,6 @@ function harness(opts: {
 
   const agents: FakeAgent[] = [];
   const prompts: string[] = [];
-  const emitted: { type: string; text?: string }[] = [];
   const rows: { role: string; text: string }[] = [];
   const appendRow = vi.fn((_id: string, row: { role: string; text: string }) => { rows.push(row); });
   const runner = new SessionRunner({
@@ -109,16 +106,6 @@ function harness(opts: {
       return null;
     },
     scheduleAutoPush: vi.fn(),
-    // The window the executor is already listening in: its agent listeners are wired
-    // before this runs, so a turn the CLI starts here is one the prompt goes in behind.
-    prepareAgentEnv: (async () => {
-      if (prepareEnv) await prepareEnv();
-      return undefined;
-    }) as never,
-    preTurnReset: async () => {
-      state.preTurnResets += 1;
-      return preTurnReset ? await preTurnReset(state.preTurnResets) : { agentPrefix: "" };
-    },
     statusCardEnabled: () =>
       (typeof opts.statusCardEnabled === "function"
         ? opts.statusCardEnabled()
@@ -157,17 +144,12 @@ function harness(opts: {
     await recordSessionStatus(statusDeps, "s1", { status });
   };
 
-  runner.on("message", (msg) => emitted.push(msg as { type: string; text?: string }));
-
   return {
     runner,
     agents,
     prompts,
-    emitted,
     rows,
     state,
-    setPreTurnReset: (fn: (call: number) => Promise<{ agentPrefix: string }>) => { preTurnReset = fn; },
-    setPrepareEnv: (fn: () => Promise<void>) => { prepareEnv = fn; },
     parkedOn: (index: number) => state.entered.includes(index) && state.commits === index,
     releaseCommit: (index = 0) => gateFor(index).release(),
     card: () => cards.get("s1"),

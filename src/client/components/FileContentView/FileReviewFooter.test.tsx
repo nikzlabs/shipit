@@ -40,7 +40,6 @@ describe("FileReviewFooter — past reviews", () => {
     comments: [
       { id: "c1", kind: "line" as const, line: 3, text: "Tighten this" },
     ],
-    docSnapshotHash: "h",
     createdAt: "2026-08-10T10:00:00Z",
     updatedAt: "2026-08-10T10:00:00Z",
     sentAt: "2026-08-10T10:00:00Z",

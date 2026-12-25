@@ -134,29 +134,6 @@ export function hostMatchesEntry(host: string, entry: string): boolean {
   return h === e;
 }
 
-export interface EgressAllowlist {
-  entries: string[];
-  isAllowed(host: string): boolean;
-}
-
-export function makeAllowlist(entries: Iterable<string>): EgressAllowlist {
-  const seen = new Set<string>();
-  const kept: string[] = [];
-  for (const raw of entries) {
-    const norm = normalizeHost(raw);
-    if (!norm || seen.has(norm)) continue;
-    seen.add(norm);
-    kept.push(norm);
-  }
-  return {
-    entries: kept,
-    isAllowed(host: string): boolean {
-      if (!host) return false;
-      return kept.some((e) => hostMatchesEntry(host, e));
-    },
-  };
-}
-
 export function parseAllowlistEnv(value: string | undefined): string[] {
   if (!value) return [];
   return value
@@ -194,29 +171,6 @@ export function mcpHostsFromCredentialStore(store: CredentialStore): string[] {
   }
 
   return [...hosts];
-}
-
-export interface BuildAllowlistOpts {
-  base?: readonly string[];
-  extraHosts?: Iterable<string>;
-  credentialStore?: CredentialStore;
-}
-
-// MCP hosts are read per connection; entries contains only the static base and extras.
-export function buildEgressAllowlist(opts: BuildAllowlistOpts = {}): EgressAllowlist {
-  const base = opts.base ?? EGRESS_DEFAULT_ALLOWLIST;
-  const staticPart = makeAllowlist([...base, ...(opts.extraHosts ?? [])]);
-  const store = opts.credentialStore;
-
-  if (!store) return staticPart;
-
-  return {
-    entries: staticPart.entries,
-    isAllowed(host: string): boolean {
-      if (staticPart.isAllowed(host)) return true;
-      return mcpHostsFromCredentialStore(store).some((e) => hostMatchesEntry(host, e));
-    },
-  };
 }
 
 export interface ComposeExtraHostsOpts {

@@ -2361,7 +2361,7 @@ neither persisted nor maintained. That deletes:
 - `CredentialStore.upsertProviderAccount`'s two blocks (clear the flag from
   siblings; re-elect a primary if none is set),
 - `CredentialStore.deleteProviderAccount`'s re-election,
-- `CredentialStore.getPrimaryProviderAccount` entirely — `getPrimary` is now
+- `CredentialStore.getPrimaryProviderAccount` entirely — the primary is now
   `list(provider)[0]`.
 
 `get()` also routes through `list()`, so no caller can see a different

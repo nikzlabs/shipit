@@ -4,7 +4,6 @@ import {
   isEgressAllowOnceHost,
   allowEgressHost,
   shouldCardEgressHost,
-  clearEgressPolicy,
   setEgressDurableSource,
   listEgressAllowedHosts,
   _resetEgressPolicies,
@@ -40,12 +39,6 @@ describe("egress-policy", () => {
   it("does not card a host that is already allowed", () => {
     allowEgressHost("s1", "x.com");
     expect(shouldCardEgressHost("s1", "x.com")).toBe(false);
-  });
-
-  it("clears a session's policy", () => {
-    allowEgressHost("s1", "x.com");
-    clearEgressPolicy("s1");
-    expect(isEgressHostAllowed("s1", "x.com")).toBe(false);
   });
 
   describe("listEgressAllowedHosts", () => {

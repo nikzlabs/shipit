@@ -146,9 +146,7 @@ function ensureOnboardingComplete(userConfig: string, configDir: string): void {
 }
 
 export interface ClaudeAuthManagerEvents extends AgentAuthManagerEvents {
-  auth_url: [url: string];
   auth_complete: [];
-  auth_failed: [];
 }
 
 export class AuthManager extends EventEmitter<ClaudeAuthManagerEvents> implements AgentAuthManager {
@@ -226,7 +224,6 @@ export class AuthManager extends EventEmitter<ClaudeAuthManagerEvents> implement
   private emitAuthUrl(url: string): void {
     const details: AgentAuthPendingDetails = { kind: "code-paste-url", verificationUri: url };
     this.lastPendingDetails = details;
-    this.emit("auth_url", url);
     this.emit("pending", details);
   }
 
@@ -525,7 +522,6 @@ export class AuthManager extends EventEmitter<ClaudeAuthManagerEvents> implement
         this.emitProgress("failed", "Claude sign-in ended before fresh credentials were written.");
         this.emitDiagnosticLog("error", "shipit", "Claude login process exited without writing fresh credentials.");
         this.lastPendingDetails = null;
-        this.emit("auth_failed");
         this.emit("failed", { reason: "error" });
       }
       this.clearActiveScope();
@@ -630,7 +626,6 @@ export class AuthManager extends EventEmitter<ClaudeAuthManagerEvents> implement
         this.emitProgress("failed", "Timed out waiting for Claude credentials.");
         this.emitDiagnosticLog("error", "shipit", "Credentials poll timed out after 30 seconds.");
         this.lastPendingDetails = null;
-        this.emit("auth_failed");
         this.emit("failed", { reason: "timeout", message: "Credentials poll timed out after 30s" });
         this.clearActiveScope();
       }

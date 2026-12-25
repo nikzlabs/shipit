@@ -170,7 +170,7 @@ data-shape):
    `isTrusted` scans canonically).
 3. **Live writers create late repo links with no project in hand**: `services/
    session.ts#listSessions` lazily backfills `remote_url` from the workspace's `origin`
-   on *every* list; `setGitRemote` is the real standalone→repo-backed graduation;
+   on *every* list;
    `setRemoteUrl` has 7 call sites; `graduate-session.ts` calls `repoStore.touch`,
    `startup-tasks.ts` calls `add`/`setReady`. All of these inherit the **session's**
    `project_id` and create/touch the repos row in that Project.

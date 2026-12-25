@@ -46,7 +46,7 @@ export interface ScheduleNotesAccessDeps extends ScheduleNotesReadDeps {
   getRunnerRegistry: () => SessionRunnerRegistry | undefined;
 }
 
-export const SCHEDULE_NOTES_ACCESS_CARD: DecisionCardKind<"scheduleNotesAccess"> = {
+const SCHEDULE_NOTES_ACCESS_CARD: DecisionCardKind<"scheduleNotesAccess"> = {
   field: "scheduleNotesAccess",
   noun: "notes access request",
   updated: (sessionId, cardId, card) => ({ type: "schedule_notes_access_update", sessionId, cardId, card }),
@@ -108,7 +108,7 @@ export function readRunNoteFile(
  * The runs that have a notes folder, newest first — read from the folders, so runs that were
  * skipped or failed before a session existed never push one out of the list.
  */
-export function listNotesRuns(
+function listNotesRuns(
   deps: ScheduleNotesReadDeps,
   scheduleId: string,
 ): { runs: ScheduleNotesRun[]; olderRuns: number } {

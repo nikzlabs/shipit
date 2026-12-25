@@ -759,7 +759,7 @@ describe("CodexOAuthRefresher", () => {
       expect(again!.outcome).toBe("revoked");
       expect(again!.reason).toBe("refresh_token_reused");
       expect(rig.spawnHandle.invocations).toHaveLength(1);
-      expect(rig.sseCalls.filter((c) => c.event === "codex_account_unauthenticated")).toHaveLength(1);
+      expect(rig.sseCalls.filter((c) => c.event === "agent_auth_failed")).toHaveLength(1);
       expect(rig.sseCalls).toContainEqual({
         event: "agent_auth_failed",
         data: { loginId: "openai-chatgpt", accountId: "codex-default", reason: "revoked" },
@@ -890,13 +890,15 @@ describe("CodexOAuthRefresher", () => {
     it("does not read a rejected credential with time left as a new sign-in", async () => {
       const rig = marginRig({ freshness: NOW + 9 * DAY });
       rig.spawnHandle.effects = [{ stderr: INVALIDATED }];
+      const reauthEvents: string[] = [];
+      rig.refresher.on("account_reauthenticated", (accountId: string) => reauthEvents.push(accountId));
 
       expect(await rig.refresher.ensureFresh("codex-default", { force: true })).toBe(false);
       const [later] = await rig.refresher.refreshNow("codex-default");
 
       expect(later!.outcome).toBe("revoked");
       expect(rig.spawnHandle.invocations).toHaveLength(1);
-      expect(rig.sseCalls.some((c) => c.event === "codex_account_authenticated")).toBe(false);
+      expect(reauthEvents).toEqual([]);
       expect(rig.refresher._inspectForTest("codex-default").emittedUnauthenticated).toBe(true);
     });
 
@@ -934,7 +936,6 @@ describe("CodexOAuthRefresher", () => {
 
       expect(result!.outcome).toBe("rotated");
       expect(rig.spawnHandle.invocations).toHaveLength(2);
-      expect(rig.sseCalls.some((c) => c.event === "codex_account_authenticated")).toBe(true);
       expect(reauthEvents).toEqual(["codex-default"]);
     });
 

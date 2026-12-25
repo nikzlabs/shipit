@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import { stripAnsi } from "../../../shared/strip-ansi.js";
 import { randomUUID } from "node:crypto";
 import * as pty from "node-pty";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { scrubHarnessEnvCredentials } from "../../../shared/spawn-routing.js";
 import {
   ANTIGRAVITY_SPAWN_ENV,
@@ -14,7 +14,6 @@ import { antigravityStderrErrorText } from "../../../shared/antigravity-stream.j
 import { ensureConfigDir } from "../agent-auth-base.js";
 import {
   createCliLineRelay,
-  credentialParseFailure,
   withoutSubmittedCodes,
   sanitizeAuthDiagnostic,
   type CliLineRelay,
@@ -55,10 +54,7 @@ const SIGN_IN_PROMPT = "Reply with the single word pong.";
  */
 const SIGN_IN_COLS = 80;
 
-// Match either host the sign-in link can use.
-export const GOOGLE_AUTH_URL_PATTERN = /https:\/\/(?:accounts\.google\.com|antigravity\.google)\/[^\s"']+/;
-
-/** The same URL, but only once something after it proves it is complete. */
+/** Matches only once something after the URL proves it is complete. */
 const TERMINATED_AUTH_URL_PATTERN =
   /(https:\/\/(?:accounts\.google\.com|antigravity\.google)\/[^\s"']+)[\s"']/;
 
@@ -102,20 +98,6 @@ function tokenExistsAt(home: string): boolean {
  */
 function wasSignalled(signal?: number): boolean {
   return typeof signal === "number" && signal !== 0;
-}
-
-function readTokenFile(home: string): Record<string, unknown> | null {
-  const file = antigravityTokenPath(home);
-  try {
-    if (!existsSync(file)) return null;
-    const parsed: unknown = JSON.parse(readFileSync(file, "utf-8"));
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : null;
-  } catch (err) {
-    console.warn("[antigravity-auth] could not parse the token file:", credentialParseFailure(err));
-    return null;
-  }
 }
 
 function jwtPayload(jwt: unknown): Record<string, unknown> | null {
@@ -310,11 +292,6 @@ export class AntigravityAuthManager
       message: sanitized,
     };
     this.emit("log", payload);
-  }
-
-  readIdentity(credentialDir?: string): { externalId: string; email?: string } | null {
-    const parsed = readTokenFile(this.homeFor(credentialDir));
-    return parsed ? extractAntigravityIdentity(parsed) : null;
   }
 
   start(opts?: AgentAuthStartOptions): void {

@@ -301,7 +301,7 @@ describe("sendReview", () => {
     const dbManager = new DatabaseManager(":memory:");
     try {
       const store = new FileReviewStore(dbManager);
-      const draft = store.createDraft("s1", "plan.md", "markdown", "h");
+      const draft = store.createDraft("s1", "plan.md", "markdown");
       store.addSelectionComment(draft.id, "alpha", "", "", "first");
 
       const sending = sendReview(store, draft.id, dir);

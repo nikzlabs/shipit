@@ -410,10 +410,6 @@ describe("the verified base is shared read-only, never a session's writable dir 
       expect(subpath, `${mount.Target} mounts the whole workspace volume`).toBeTruthy();
       expect(reaches(subpath!, baseSubpath), `${mount.Target} reaches the base at ${subpath}`).toBe(false);
     }
-
-    for (const shape of exposureShapes(baseSubpath)) {
-      expect(reaches(shape, baseSubpath), `${shape} should count as exposure`).toBe(true);
-    }
   });
 });
 

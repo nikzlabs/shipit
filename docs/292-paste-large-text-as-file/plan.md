@@ -40,14 +40,11 @@ the clipboard. The image branch is checked first and returns, so such a paste
 produces one image chip, not an image chip plus a `pasted-text.txt`.
 
 **The filename is a fixed base, not a timestamp.** `saveUploadedFile`
-deduplicates on write (`deduplicateFilename` in
+deduplicates on write (in
 `orchestrator/services/files.ts`), so a second paste becomes `pasted-text-1.txt`
 — confirmed live in the dogfood instance. A predictable name reads better in
-chat and in the agent's prompt than a timestamp does. Note the deduplication is
-check-then-write with no serialization across requests, so two *simultaneous*
-uploads of the same name can still pick the same free name and overwrite each
-other. That race predates this feature and applies to any same-named upload; a
-fixed base name makes it easier to reach, not newly possible.
+chat and in the agent's prompt than a timestamp does. Each name is claimed with
+an exclusive create, so two simultaneous uploads cannot overwrite each other.
 
 **The paste is measured in characters, the file in bytes.** Characters, not
 `String.length`: that counts UTF-16 code units, so 1,000 emoji would convert at
@@ -68,7 +65,7 @@ undo path, so the design is smaller for it, not larger.
 | `src/client/components/MessageInput/MessageInput.tsx` | `handlePaste` — the new branch, after the image branch. |
 | `src/client/components/MessageInput/hooks/useUploadBackend.ts` | `handleAddFiles`, unchanged — chat mode POSTs, overlay mode buffers. |
 | `src/client/hooks/useFileUpload.ts` | Unchanged — chips, POST, draft persistence, `UploadRef`s. |
-| `src/server/orchestrator/services/files.ts` | Unchanged — `deduplicateFilename` is what makes a fixed base name safe. |
+| `src/server/orchestrator/services/files.ts` | Unchanged — the numbered suffix in `saveUploadedFile` is what makes a fixed base name safe. |
 
 ## Tests
 

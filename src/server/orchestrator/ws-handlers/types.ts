@@ -1,13 +1,9 @@
-import type { LoginIntegrationId } from "../../shared/catalogue/types.js";
 import type { WsServerMessage, LogSource } from "../../shared/types.js";
 import type { GitManager } from "../../shared/git.js";
-import type { RepoGit } from "../repo-git.js";
 import type { SessionManager } from "../sessions.js";
 import type { ChatHistoryManager } from "../chat-history.js";
 import type { GitHubAuthManager } from "../github-auth.js";
 import type { UsageManager } from "../usage.js";
-import type { AuthManager } from "../agents/claude/auth-manager.js";
-import type { AgentAuthManager } from "../agent-auth-manager.js";
 import type { PrepareRunParamsFn } from "../agent-run-params-prep.js";
 import type { SystemPromptScope } from "../global-system-prompt.js";
 import type { CredentialStore } from "../credential-store.js";
@@ -30,12 +26,10 @@ import type { PrStatusPoller } from "../pr-status-poller.js";
 import type { ReleaseStatusPoller } from "../release-status-poller.js";
 import type { AgentId, AgentProcess } from "../../shared/types.js";
 import type { SubscriptionLimitsMap } from "../../shared/types.js";
-import type { SessionRunnerInterface, SessionRunnerRegistry, QueuedMessage, SystemTurnDeps } from "../session-runner.js";
+import type { SessionRunnerInterface, SessionRunnerRegistry, SystemTurnDeps } from "../session-runner.js";
 import type { GenerateText } from "../non-turn-model.js";
 import type { RequestedRestartTurn } from "../services/agent-restart-request.js";
 import type { QuotaContinuationManager } from "../services/quota-continuation.js";
-
-export type { QueuedMessage };
 
 export interface ActivateSessionOptions {
   /**
@@ -61,12 +55,9 @@ export interface ConnectionCtx {
   getActiveDir: () => string;
   getActiveGitManager: () => GitManager;
   getActiveAppSessionId: () => string | undefined;
-  setActiveAppSessionId: (id: string | undefined) => void;
   getActiveSessionDir: () => string | null;
-  setActiveSessionDir: (dir: string | null) => void;
   activateSession: (sessionId: string, opts?: ActivateSessionOptions) => void | Promise<void>;
 
-  checkGitIdentity: (dir: string) => void;
   readSystemPrompt: (scope: SystemPromptScope) => Promise<string | undefined>;
   scheduleAutoPush: (git: GitManager, sessionId?: string) => void;
   clearLogBuffer: () => void;
@@ -86,18 +77,14 @@ export interface RunnerCtx {
   getRunner: () => SessionRunnerInterface | null;
   getRunnerRegistry: () => SessionRunnerRegistry;
   attachToRunner: (runner: SessionRunnerInterface) => void;
-  detachFromRunner: () => void;
 }
 
 export interface AppCtx {
   sessionManager: SessionManager;
   chatHistoryManager: ChatHistoryManager;
   createGitManager: (dir: string) => GitManager;
-  createRepoGit: (dir: string) => RepoGit;
   githubAuthManager: GitHubAuthManager;
   usageManager: UsageManager;
-  authManager: AuthManager;
-  authManagers: Map<LoginIntegrationId, AgentAuthManager>;
   runParamsPreps?: Map<AgentId, PrepareRunParamsFn>;
   agentRegistry: AgentRegistry;
   credentialStore: CredentialStore;
@@ -155,7 +142,6 @@ export interface AppCtx {
   getSubscriptionLimitsSnapshot?: () => SubscriptionLimitsMap;
   /** until is epoch milliseconds. */
   markSessionAccountExhausted?: (sessionId: string, until: number, routeId?: string) => void;
-  nudgeClaudeOAuthRefresh?: () => void;
   onAgentAuthRequired?: (agentId: AgentId, accountId?: string) => void;
   ensureAgentTokenFresh?: (agentId: AgentId, accountId?: string) => Promise<boolean>;
   removeSessionLogs?: (sessionId: string) => void;
@@ -163,6 +149,5 @@ export interface AppCtx {
 
   workspaceDir: string;
   sessionsRoot: string;
-  defaultAgentId: AgentId;
   credentialsDir: string;
 }

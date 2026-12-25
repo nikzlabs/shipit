@@ -1,7 +1,7 @@
 import type { SessionManager } from "../sessions.js";
 import type { PrStatusPoller } from "../pr-status-poller.js";
 
-export interface AdoptReleaseBranchDeps {
+interface AdoptReleaseBranchDeps {
   sessionManager: SessionManager;
   prStatusPoller?: PrStatusPoller;
   sseBroadcast: (event: string, data: unknown) => void;

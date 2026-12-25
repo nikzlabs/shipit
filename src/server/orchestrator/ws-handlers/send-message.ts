@@ -31,10 +31,6 @@ import { takeOfferedActions } from "../services/session-status.js";
 import { nextSendOrder } from "../queue-identity.js";
 import { returnLateEntry, sentBeforeStop } from "../queue-return.js";
 
-export { CONTEXT_WINDOW_TOKENS, wireAgentListeners, extractToolResults } from "./agent-listeners.js";
-export { runAgentWithMessage } from "./agent-execution.js";
-export { postTurnCommit } from "./post-turn.js";
-
 type FullCtx = ConnectionCtx & RunnerCtx & AppCtx;
 
 type WsSendMessage = Extract<WsClientMessage, { type: "send_message" }>;
@@ -430,7 +426,6 @@ async function decideAndRunSend(
   const userText = msg.text;
 
   const effectiveSessionId = msg.sessionId ?? ctx.getActiveAppSessionId();
-  let agentSessionId: string | undefined;
   if (effectiveSessionId) {
     const previousSessionId = ctx.getActiveAppSessionId();
     if (previousSessionId && effectiveSessionId !== previousSessionId) {
@@ -452,7 +447,6 @@ async function decideAndRunSend(
       skipResetEligibleSignal: effectiveSessionId === previousSessionId,
     });
     const session = ctx.sessionManager.get(effectiveSessionId);
-    agentSessionId = session?.agentSessionId;
 
     if (session?.warm) {
       // Pin before graduation starts automatic naming.
@@ -579,7 +573,6 @@ async function decideAndRunSend(
       userText,
       images: allImages,
       validatedFiles,
-      agentSessionId,
       permissionMode: msg.permissionMode,
       isNewSession: !msg.sessionId,
       uploadPaths,
@@ -718,8 +711,6 @@ export async function handleAnswerQuestion(ctx: FullCtx, msg: WsAnswerQuestion):
   }
 
   const capturedSessionId = ctx.getActiveAppSessionId();
-  const session = capturedSessionId ? ctx.sessionManager.get(capturedSessionId) : undefined;
-  const agentSessionId = session?.agentSessionId ?? capturedSessionId ?? undefined;
 
   const turnRunner = resolveRunner(ctx, capturedSessionId);
   if (turnRunner) turnRunner.running = true;
@@ -735,7 +726,6 @@ export async function handleAnswerQuestion(ctx: FullCtx, msg: WsAnswerQuestion):
   await endClaimIfSetupFails(turnRunner, (claim) => runAgentWithMessage(ctx, {
     userText: answerText,
     validatedFiles: [],
-    ...(agentSessionId !== undefined ? { agentSessionId } : {}),
     ...(capturedPermissionMode !== undefined ? { permissionMode: capturedPermissionMode } : {}),
     ...(msg.resetMergedBranch !== undefined ? { resetMergedBranch: msg.resetMergedBranch } : {}),
     ...(msg.dictated ? { dictated: true } : {}),

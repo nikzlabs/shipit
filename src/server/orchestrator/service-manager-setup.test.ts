@@ -543,7 +543,7 @@ describe("applyShipitConfigChange", () => {
       const deps = makeLiveDeps(mgr);
       const releaseQueue = holdStackQueue();
 
-      adoptExistingServiceManager(makeRunner(), mgr as unknown as ServiceManager, { ...deps, installPromise: null });
+      adoptExistingServiceManager(makeRunner(), mgr as unknown as ServiceManager, { ...deps, installPromise: null, onInstallDecision: () => {} });
       await new Promise((resolve) => setImmediate(resolve));
       deps.serviceManagers.delete("s1");
       await releaseQueue();
@@ -557,7 +557,7 @@ describe("applyShipitConfigChange", () => {
       const resetSessionNetwork = vi.fn(async () => {});
 
       adoptExistingServiceManager(makeRunner(), mgr as unknown as ServiceManager, {
-        ...deps, installPromise: null, resetSessionNetwork,
+        ...deps, installPromise: null, onInstallDecision: () => {}, resetSessionNetwork,
       });
       deps.serviceManagers.delete("s1");
       await new Promise((resolve) => setImmediate(resolve));
@@ -955,7 +955,7 @@ describe("joinSessionNetworkEndpoints", () => {
         if (opts.agentFails) throw new Error("No container found for session abc");
         joined.push(`agent:${name}`);
       },
-      getDockerClient: () => ({
+      dockerClient: {
         getNetwork: (name: string) => ({
           connect: async () => {
             if (opts.orchestratorFails) throw new Error("network not found");
@@ -963,7 +963,7 @@ describe("joinSessionNetworkEndpoints", () => {
             return undefined;
           },
         }),
-      }),
+      },
     };
     return { joiner, joined };
   }
@@ -1003,7 +1003,7 @@ describe("joinSessionNetworkEndpoints", () => {
     };
     const joiner = {
       connectToNetwork: async () => missing(),
-      getDockerClient: () => ({ getNetwork: () => ({ connect: async () => missing() }) }),
+      dockerClient: { getNetwork: () => ({ connect: async () => missing() }) },
     };
 
     afterEach(() => {
@@ -1038,7 +1038,7 @@ describe("joinSessionNetworkEndpoints", () => {
       };
       const otherNetwork = {
         connectToNetwork: async () => other(),
-        getDockerClient: () => ({ getNetwork: () => ({ connect: async () => other() }) }),
+        dockerClient: { getNetwork: () => ({ connect: async () => other() }) },
       };
 
       await expect(
@@ -1052,9 +1052,9 @@ describe("joinSessionNetworkEndpoints", () => {
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
       const noContainer = {
         connectToNetwork: async () => { throw new Error("No container found for session abc"); },
-        getDockerClient: () => ({
+        dockerClient: {
           getNetwork: () => ({ connect: async () => { throw new Error("connect ECONNREFUSED /var/run/docker.sock"); } }),
-        }),
+        },
       };
 
       await expect(
@@ -1181,7 +1181,7 @@ describe("buildServiceManager egress wiring (docs/319-api-reach-through-host)", 
       isEgressContained: () => contained,
       isEgressDnsContained: () => false,
       isEgressProxyContained: () => false,
-      getDockerClient: () => ({}),
+      dockerClient: {},
     } as unknown as SessionContainerManager;
     const clone = path.join(tmpDir, "session", "workspace");
     fs.mkdirSync(clone, { recursive: true });

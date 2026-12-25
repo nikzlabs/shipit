@@ -46,40 +46,8 @@ import { NO_HOST_ADDRESS_OPTION } from "./egress-firewall.js";
 import { localBlockActive } from "./local-block.js";
 import { stackLabel } from "./stack-label.js";
 
-export {
-  respond,
-  forbidden,
-  badRequest,
-  readBody,
-  parseJsonObjectBody,
-  forwardToDocker,
-  pipeToDocker,
-  PARENT_SESSION_LABEL,
-  MAX_BODY_SIZE,
-  DOCKER_SOCKET,
-  CONTAINER_NAME_RE,
-} from "./docker-proxy-helpers.js";
-export type {
-  SessionInfo,
-  DockerProxyDeps,
-  Route,
-  RequestContext,
-} from "./docker-proxy-helpers.js";
-export {
-  containerBelongsToSession,
-  networkBelongsToSession,
-  volumeBelongsToSession,
-  getExecParentContainerId,
-  resolveUnderWorkspace,
-} from "./docker-proxy-auth.js";
-export {
-  sanitizeBuildRequest,
-  sanitizeContainerCreate,
-  sanitizeExecCreate,
-  pinMountPaths,
-  verifyContainerMountPaths,
-} from "./docker-proxy-sanitize.js";
-export { findAmbiguousFieldCasing } from "./docker-proxy-field-casing.js";
+export { PARENT_SESSION_LABEL } from "./docker-proxy-helpers.js";
+export type { SessionInfo, DockerProxyDeps } from "./docker-proxy-helpers.js";
 
 function firstLine(error: unknown): string {
   return (error instanceof Error ? error.message : String(error)).split("\n", 1)[0] ?? "";

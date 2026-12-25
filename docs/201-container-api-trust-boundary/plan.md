@@ -79,9 +79,9 @@ the two direct-curl endpoints advertised in `agent-instructions.ts:318`.
   `/api/marketplaces/*` + `/api/plugins/*`, `/api/voice/*` (the non-session ones),
   `/api/limits/*`, `/api/updates/*`, `/api/host/*`, `/api/provider-accounts`.
 - **Non-allowlisted `/api/sessions/:id/*` routes the UI uses**: `history`, `files`,
-  `docs`, `usage`, `status`, `worktrees`, `workspace-state`, `git/log|diff|diff-vs-branch|
-  push|pull|merge|rebase|rebase/abort|rollback`, `pr/merge|auto-merge|fix-ci|quick|review|
-  description|comments|merge-method|auto-fix-pause|threads/*`, `container/health|restart`,
+  `docs`, `usage`, `status`, `worktrees`, `git/log|diff|diff-vs-branch|
+  push|pull|rebase|rebase/abort|rollback`, `pr/merge|auto-merge|fix-ci|quick|review|
+  comments|merge-method|auto-fix-pause|threads/*`, `container/health|restart`,
   `agent/kill|dispatch`, `agent/container/restart`, `diagnostics`, `preview-status|
   preview-errors`, `present/:id/content`, `file-reviews/*`, `agent-reviews/*`.
 - **Any `/api/sessions/<otherSessionId>/*`** — cross-session access, even to an

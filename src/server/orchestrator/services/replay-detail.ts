@@ -6,7 +6,7 @@ import type { PersistedMessage } from "../chat-history.js";
  * Inline budget for one tool input or one tool result. Anything longer is written to a
  * file and named in the replay instead (`docs/144-rewind-fork-ux` U8, resolved 2026-09-22).
  */
-export const INLINE_DETAIL_LIMIT = 500;
+const INLINE_DETAIL_LIMIT = 500;
 
 const TRANSCRIPT_FILE = "transcript.md";
 
@@ -166,5 +166,3 @@ export function detailLines(
 export function openSpill(target: ReplaySpillTarget | undefined): SpillWriter | null {
   return target ? new SpillWriter(target) : null;
 }
-
-export type { SpillWriter };

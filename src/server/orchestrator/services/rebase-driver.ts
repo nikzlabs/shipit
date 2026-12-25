@@ -1,10 +1,9 @@
 import { randomUUID } from "node:crypto";
 import type { GitManager, RebaseConflictFile } from "../../shared/git.js";
 import type { GitHubAuthManager } from "../github-auth.js";
-import type { AgentProcess, AgentId, BranchSyncedCard } from "../../shared/types.js";
+import type { AgentProcess, BranchSyncedCard } from "../../shared/types.js";
 import type { ChatHistoryManager } from "../chat-history.js";
 import type { SessionManager } from "../sessions.js";
-import type { UsageManager } from "../usage.js";
 import type { SessionRunnerInterface } from "../session-runner.js";
 import { residentBackgroundWork } from "../turn-admission.js";
 import { takeSessionHold, type SessionHold } from "../session-hold.js";
@@ -63,8 +62,6 @@ export interface RebaseDriverDeps {
   runner: SessionRunnerInterface;
   sessionManager: SessionManager;
   chatHistoryManager: ChatHistoryManager;
-  usageManager: UsageManager;
-  agentFactory?: (agentId: AgentId) => AgentProcess;
   sseBroadcast: (event: string, data: unknown) => void;
   /** Marks the dispatch boundary for automatic attempt accounting. */
   onAgentSpawned?: () => void;
@@ -88,7 +85,7 @@ export interface RebaseDriverDeps {
   agentMergeClaims?: Pick<AgentMergeClaimStore, "get" | "retarget"> | undefined;
 }
 
-export interface RebasePrStatusPoller {
+interface RebasePrStatusPoller {
   notifyAutoPush(sessionId: string): void;
   forceRefreshSession(sessionId: string): Promise<void>;
 }
@@ -102,11 +99,10 @@ export type RebaseFlowOutcome =
     forcePushed: boolean;
     /** Present only when the agent armed a note during conflict resolution. */
     followup?: RebaseFollowup;
-  }
-  | { status: "aborted"; reason: string };
+  };
 
 /** A pending `gh pr merge --auto` request armed at the commit the rebase started from. */
-export interface ArmedMerge {
+interface ArmedMerge {
   prNumber: number;
   sha: string;
 }
@@ -930,7 +926,7 @@ interface StepProcess {
 }
 
 /** The process tree gets SIGKILL 5 s after SIGTERM (`shared/kill-child.ts`). */
-export const STEP_PROCESS_EXIT_TIMEOUT_MS = 15_000;
+const STEP_PROCESS_EXIT_TIMEOUT_MS = 15_000;
 
 /**
  * docs/329-user-steers-every-turn — the step is an ordinary turn, so the user can steer it.
@@ -1101,7 +1097,7 @@ function dispatchRebaseResolutionTurn(
   });
 }
 
-export const AUTO_RESOLVE_ATTEMPT_TIMEOUT_MS = 10 * 60 * 1000;
+const AUTO_RESOLVE_ATTEMPT_TIMEOUT_MS = 10 * 60 * 1000;
 
 // A deferred failure retries every minute, so log each distinct raw error once per runner.
 const lastLoggedAutoResolveFailure = new WeakMap<SessionRunnerInterface, string>();
@@ -1231,7 +1227,7 @@ export async function runAutoResolveAttempt(
         return { outcome: "deferred", didWork: false, suppressEmit: true };
       }
       // A push needs the settle window even when no rebase was needed.
-      return { outcome: "success", forcePushed: result.status !== "aborted" && "forcePushed" in result ? result.forcePushed : false, didWork: true };
+      return { outcome: "success", forcePushed: result.forcePushed, didWork: true };
     } catch (err) {
       if (err instanceof ServiceError && err.statusCode === 409) {
         // Background work started inside the pre-flight window: the same persistent

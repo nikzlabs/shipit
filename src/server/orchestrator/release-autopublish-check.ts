@@ -3,12 +3,6 @@ import type { GitManager } from "../shared/git.js";
 
 const WORKFLOW_PATH = ".github/workflows/release.yml";
 
-export interface AutoPublishAssessment {
-  canAutoPublish: boolean;
-  workflowPresent: boolean;
-  warning: string | null;
-}
-
 export function workflowAutoPublishesOnMerge(yamlText: string | null, branch: string): boolean {
   if (!yamlText) return false;
   let doc: unknown;
@@ -74,19 +68,10 @@ function globToRegExp(pattern: string): RegExp {
   return new RegExp(`^${out}$`);
 }
 
-// The caller must fetch first: Actions uses the workflow on the pushed branch.
-export async function assessMergeAutoPublish(git: GitManager, branch: string): Promise<AutoPublishAssessment> {
+/** The warning when a merge will not publish, else null. The caller must fetch first: Actions uses the pushed branch's workflow. */
+export async function assessMergeAutoPublish(git: GitManager, branch: string): Promise<string | null> {
   const yamlText = await git.showFileAtRef(`origin/${branch}`, WORKFLOW_PATH);
-  const workflowPresent = yamlText !== null;
-  const canAutoPublish = workflowAutoPublishesOnMerge(yamlText, branch);
-  if (canAutoPublish) {
-    return { canAutoPublish: true, workflowPresent, warning: null };
-  }
-  return {
-    canAutoPublish: false,
-    workflowPresent,
-    warning: buildWarning(branch, workflowPresent),
-  };
+  return workflowAutoPublishesOnMerge(yamlText, branch) ? null : buildWarning(branch, yamlText !== null);
 }
 
 /**

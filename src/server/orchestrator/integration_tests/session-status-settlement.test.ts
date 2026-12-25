@@ -178,7 +178,6 @@ describe("Integration: the status-card settlement and its ask (docs/303)", () =>
 
   it("takes the card back to current when the asked turn calls the tool, and drops the ask", async () => {
     const client = await TestClient.connect(port);
-    const { stop } = pump(client);
 
     await turnThatWritesTheCard(client, "Do the billing routes");
     const writer = lastClaude;
@@ -203,13 +202,11 @@ describe("Integration: the status-card settlement and its ask (docs/303)", () =>
     expect(followUps()).toHaveLength(0);
     expect(runnerFor(client.sessionId)?.queueLength).toBe(0);
 
-    stop();
     client.close();
   });
 
   it("keeps ONE outstanding ask however many turns ignore it, and spends no turn (req 15, 38)", async () => {
     const client = await TestClient.connect(port);
-    const { stop } = pump(client);
 
     await turnThatWritesTheCard(client, "Do the billing routes");
     const writer = lastClaude;
@@ -232,7 +229,6 @@ describe("Integration: the status-card settlement and its ask (docs/303)", () =>
     expect(card(client.sessionId)?.fresh).toBe(false);
     expect(card(client.sessionId)?.nudgePending).toBe(true);
 
-    stop();
     client.close();
   });
 
@@ -245,7 +241,6 @@ describe("Integration: the status-card settlement and its ask (docs/303)", () =>
    */
   it("neither asks nor marks stale after a compaction the user asked for (req 36)", async () => {
     const client = await TestClient.connect(port);
-    const { stop } = pump(client);
 
     await turnThatWritesTheCard(client, "Do the billing routes");
     const writer = lastClaude;
@@ -264,13 +259,11 @@ describe("Integration: the status-card settlement and its ask (docs/303)", () =>
     expect(card(client.sessionId)?.fresh).toBe(true);
     expect(card(client.sessionId)?.status).toContain("Billing routes done");
 
-    stop();
     client.close();
   }, SLOW_CI_MS);
 
   it("does not ask about a turn that ended with a question (req 13)", async () => {
     const client = await TestClient.connect(port);
-    const { stop } = pump(client);
 
     await turnThatWritesTheCard(client, "Do the billing routes");
     const writer = lastClaude;
@@ -310,13 +303,11 @@ describe("Integration: the status-card settlement and its ask (docs/303)", () =>
     expect(card(client.sessionId)?.nudgePending).toBeUndefined();
     expect(runnerFor(client.sessionId)?.queueLength).toBe(0);
 
-    stop();
     client.close();
   });
 
   it("lets a queued successor run next, with nothing queued behind it", async () => {
     const client = await TestClient.connect(port);
-    const { stop } = pump(client);
 
     await turnThatWritesTheCard(client, "Do the billing routes");
     const writer = lastClaude;
@@ -347,7 +338,6 @@ describe("Integration: the status-card settlement and its ask (docs/303)", () =>
     expect(card(client.sessionId)?.fresh).toBe(true);
     expect(runnerFor(client.sessionId)?.queueLength).toBe(0);
 
-    stop();
     client.close();
   });
 
@@ -358,7 +348,6 @@ describe("Integration: the status-card settlement and its ask (docs/303)", () =>
 
     it("settles once for agent_result and done together", async () => {
       const client = await TestClient.connect(port);
-      const { stop } = pump(client);
 
       await turnThatWritesTheCard(client, "Do the billing routes");
       const writer = lastClaude;
@@ -379,7 +368,6 @@ describe("Integration: the status-card settlement and its ask (docs/303)", () =>
       expect(card(client.sessionId)?.turnSeq).toBe(2);
       expect(runnerFor(client.sessionId)?.queueLength).toBe(0);
 
-      stop();
       client.close();
     });
 
@@ -476,7 +464,6 @@ describe("Integration: the status-card settlement and its ask (docs/303)", () =>
 
     it("retires a resident spawned across a toggle and respawns it with the other prompt (req 21)", async () => {
       const client = await TestClient.connect(port);
-      const { stop } = pump(client);
 
       client.send({ type: "send_message", text: "Do the billing routes" });
       const first = await waitForClaude(() => lastClaude);
@@ -512,7 +499,6 @@ describe("Integration: the status-card settlement and its ask (docs/303)", () =>
       expect(second.lastSystemPrompt).toContain("## Proposing optional follow-up actions");
       expect(second.lastSystemPrompt).not.toContain("## Session status");
 
-      stop();
       client.close();
     });
   });
@@ -524,7 +510,6 @@ describe("Integration: the status-card settlement and its ask (docs/303)", () =>
 
     it("is today's behaviour: no card, no mark, no follow-up, and the action tool in the prompt", async () => {
       const client = await TestClient.connect(port);
-      const { stop } = pump(client);
 
       client.send({ type: "send_message", text: "Do the billing routes" });
       const agent = await waitForClaude(() => lastClaude);
@@ -546,13 +531,11 @@ describe("Integration: the status-card settlement and its ask (docs/303)", () =>
       expect(agents).toHaveLength(1);
       expect(runnerFor(client.sessionId)?.queueLength).toBe(0);
 
-      stop();
       client.close();
     });
 
     it("leaves a card stored from before the toggle exactly as it was", async () => {
       const client = await TestClient.connect(port);
-      const { stop } = pump(client);
 
       credentialStore.setSessionStatusCard(true);
       await turnThatWritesTheCard(client, "Do the billing routes");
@@ -573,7 +556,6 @@ describe("Integration: the status-card settlement and its ask (docs/303)", () =>
       expect(followUps()).toHaveLength(0);
       expect(runnerFor(client.sessionId)?.queueLength).toBe(0);
 
-      stop();
       client.close();
     });
   });
@@ -585,7 +567,6 @@ describe("Integration: the status-card settlement and its ask (docs/303)", () =>
   describe("the card reaches the turn (req 35)", () => {
     it("asks for the first card when none is stored yet (req 22, 38)", async () => {
       const client = await TestClient.connect(port);
-      const { stop } = pump(client);
 
       client.send({ type: "send_message", text: "Do the billing routes" });
       const agent = await waitForClaude(() => lastClaude);
@@ -593,13 +574,11 @@ describe("Integration: the status-card settlement and its ask (docs/303)", () =>
       expect(agent.lastPrompt).toContain("no status card yet");
       expect(agent.lastPrompt).toContain("Do the billing routes");
 
-      stop();
       client.close();
     });
 
     it("puts the stored card, its manual steps and its offers into the next turn's prompt", async () => {
       const client = await TestClient.connect(port);
-      const { stop } = pump(client);
 
       await turnThatWritesTheCard(client, "Do the billing routes");
       const writer = lastClaude;
@@ -627,13 +606,11 @@ describe("Integration: the status-card settlement and its ask (docs/303)", () =>
       expect(next.lastPrompt.indexOf("</session_status_card>"))
         .toBeLessThan(next.lastPrompt.indexOf("Now the webhook"));
 
-      stop();
       client.close();
     });
 
     it("carries it on a message that waited in the queue behind a running turn", async () => {
       const client = await TestClient.connect(port);
-      const { stop } = pump(client);
 
       await turnThatWritesTheCard(client, "Do the billing routes");
       const writer = lastClaude;
@@ -651,7 +628,6 @@ describe("Integration: the status-card settlement and its ask (docs/303)", () =>
       expect(drained.lastPrompt).toContain("<session_status_card>");
       expect(drained.lastPrompt).toContain("Billing routes done");
 
-      stop();
       client.close();
     });
 

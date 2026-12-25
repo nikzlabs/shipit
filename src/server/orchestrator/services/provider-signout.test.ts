@@ -6,6 +6,7 @@ import path from "node:path";
 import { CredentialStore } from "../credential-store.js";
 import { ProviderAccountManager, providerAccountCredentialRoot } from "../provider-account-manager.js";
 import { SessionManager } from "../sessions.js";
+import type { DatabaseManager } from "../../shared/database.js";
 import { createTestDatabaseManager } from "../integration_tests/test-helpers.js";
 import { writeSessionAccountMarker } from "../session-credentials.js";
 import { signOutProvider } from "./settings.js";
@@ -15,6 +16,7 @@ import type { SessionRunnerRegistry } from "../session-runner.js";
 describe("signOutProvider", () => {
   let root: string;
   let accounts: ProviderAccountManager;
+  let dbManager: DatabaseManager;
   let sessions: SessionManager;
   let runningSessionIds: Set<string>;
   let residentAgents: Map<string, { killed: boolean; cleared: boolean }>;
@@ -81,7 +83,8 @@ describe("signOutProvider", () => {
       ["anthropic-oauth", stubAuthManager("claude")],
       ["openai-chatgpt", stubAuthManager("codex")],
     ]));
-    sessions = new SessionManager(createTestDatabaseManager());
+    dbManager = createTestDatabaseManager();
+    sessions = new SessionManager(dbManager);
     runningSessionIds = new Set();
     residentAgents = new Map();
   });
@@ -155,7 +158,14 @@ describe("signOutProvider", () => {
     connectAccount("A");
     sessions.track("s1", "s1");
     sessions.setAgentId("s1", "claude");
-    sessions.setProviderRoute("s1", "reserved", "claude-env-oauth");
+    dbManager.db
+      .prepare(
+        `UPDATE sessions
+         SET provider_route_kind = 'reserved', provider_route_id = 'claude-env-oauth',
+             provider_route_billing_mode = 'sub'
+         WHERE id = 's1'`,
+      )
+      .run();
     seedSessionCredentials("s1", "env-token");
 
     signOutProvider(accounts, sessions, registry(), "claude", { credentialsDir: root });

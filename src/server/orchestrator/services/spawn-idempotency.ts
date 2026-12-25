@@ -57,8 +57,4 @@ export class SpawnClaims<T> {
       if (claim.settled && claim.claimedAt <= cutoff) this.claims.delete(key);
     }
   }
-
-  get size(): number {
-    return this.claims.size;
-  }
 }

@@ -147,14 +147,9 @@ Create `src/server/orchestrator/agents/<id>/` with these files:
   a centralized refresh loop (Claude does; Codex `docs/154-codex-oauth-refresh-readiness`
   may add one).
 
-- **`run-params-prep.ts`** — exports a `PrepareRunParamsFn`. Identity is
-  fine if the backend has no Claude-style settings file or
-  `SHIPIT_AUTO_CREATE_PR` env-var wiring:
-
-  ```ts
-  import type { PrepareRunParamsFn } from "../../agent-run-params-prep.js";
-  export const prepareCursorRunParams: PrepareRunParamsFn = (params) => params;
-  ```
+- **`run-params-prep.ts`** *(optional)* — exports a `PrepareRunParamsFn`, for
+  a backend with a Claude-style settings file or `SHIPIT_AUTO_CREATE_PR`
+  env-var wiring. Without an entry, the params pass through unchanged.
 
 - **`system-prompt.ts`** — exports the "Parallel sessions" fragment for the
   agent's system prompt. Copy Codex's wording if the backend has no
@@ -170,8 +165,8 @@ Create `src/server/orchestrator/agents/<id>/` with these files:
 
 ## Step 4 — Wire it into `buildAgentRuntime()`
 
-`src/server/orchestrator/agents/index.ts` builds the four runtime tables.
-Adding Cursor is four new map entries:
+`src/server/orchestrator/agents/index.ts` builds the runtime tables.
+Adding Cursor is a new entry in each one it needs:
 
 ```ts
 import * as cursor from "./cursor/index.js";
@@ -259,8 +254,6 @@ The whole point of the per-agent folders is that this list is short:
   `runParamsPreps`, and the limits-registry map.
 - `services/marketplace.ts`, `services/skills.ts`, `services/settings.ts` —
   consume capability flags via `agentRegistry`, not hardcoded branches.
-- `agent-instructions.ts` — reads the parallel-sessions fragment from the
-  runtime map.
 - `session-agent-run-params.ts` — calls the per-agent prep hook via the map.
 - `wireEventHandlers` / `shutdown-manager.ts` — iterate the auth-manager map.
 

@@ -17,55 +17,6 @@ import {
 } from "./test-helpers.js";
 import { DatabaseManager } from "../../shared/database.js";
 
-describe("Integration: Session management", () => {
-  let app: FastifyInstance;
-  let tmpDir: string;
-  let sessionManager: SessionManager;
-  let dbManager: DatabaseManager;
-
-  beforeEach(async () => {
-    dbManager = createTestDatabaseManager();
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-session-mgmt-"));
-
-    sessionManager = new SessionManager(dbManager);
-
-    app = await buildApp({
-      credentialStore: createTestCredentialStore(tmpDir),
-      createGitManager: (dir: string) => new GitManager(dir),
-      sessionManager,
-      authManager: new StubAuthManager() as unknown as AuthManager,
-      agentFactory: () => new FakeClaudeProcess() as any,
-      workspaceDir: tmpDir,
-      serveStatic: false,
-    });
-
-    await app.listen({ port: 0, host: "127.0.0.1" });
-  });
-
-  afterEach(async () => {
-    await app.close();
-    dbManager.close();
-    await new Promise((r) => setTimeout(r, 50));
-    try {
-      fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-    } catch {
-      // Ignore cleanup errors.
-    }
-  });
-
-  it("bootstrap returns empty session list initially", async () => {
-    const res = await app.inject({ method: "GET", url: "/api/bootstrap" });
-    expect(res.statusCode).toBe(200);
-    expect(res.json().sessions).toEqual([]);
-  });
-
-  it("POST /api/sessions is removed (standalone sessions no longer supported)", async () => {
-    const res = await app.inject({ method: "POST", url: "/api/sessions", payload: { title: "Test" } });
-    expect(res.statusCode).toBe(404);
-  });
-
-});
-
 describe("Integration: bootstrap sessions remoteUrl caching", () => {
   let app: FastifyInstance;
   let tmpDir: string;
@@ -98,6 +49,12 @@ describe("Integration: bootstrap sessions remoteUrl caching", () => {
     } catch {
       // Ignore cleanup errors
     }
+  });
+
+  it("bootstrap returns empty session list initially", async () => {
+    const res = await app.inject({ method: "GET", url: "/api/bootstrap" });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().sessions).toEqual([]);
   });
 
   it("bootstrap returns cached remoteUrl from session metadata", async () => {

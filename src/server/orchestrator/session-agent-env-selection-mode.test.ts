@@ -38,7 +38,6 @@ function makeSessionManager(opts: {
   providerRouteKind?: "account" | "reserved";
   providerRouteId?: string;
 }) {
-  const setProviderRouteCalls: { kind: string; routeId: string }[] = [];
   const session = {
     id: "s1",
     agentPinned: opts.agentPinned,
@@ -46,16 +45,12 @@ function makeSessionManager(opts: {
     providerRouteId: opts.providerRouteId,
     workspaceDir: "/tmp/s1",
   };
-  const sm = {
+  return {
     get: () => session,
     setAgentId: () => {},
     setAgentPinned: () => { session.agentPinned = true; },
-    setProviderRoute: (_id: string, kind: string, routeId: string) => {
-      setProviderRouteCalls.push({ kind, routeId });
-    },
     setAgentSessionId: () => {},
   } as unknown as SessionManager;
-  return { sm, setProviderRouteCalls };
 }
 
 describe("account selection mode at turn time (docs/260-turn-level-account-routing reqs 1, 8 + docs/150-multiple-provider-subscriptions req 21)", () => {
@@ -85,7 +80,7 @@ describe("account selection mode at turn time (docs/260-turn-level-account-routi
       return { ok: true as const, route: { kind: "account" as const, id: ordered[0]!.id } };
     });
     const markAccountUsed = vi.fn();
-    const { sm, setProviderRouteCalls } = makeSessionManager({ agentPinned: false });
+    const sm = makeSessionManager({ agentPinned: false });
 
     const result = await prepareSessionAgentEnvironment(
       new FakeRunner() as unknown as SessionRunnerInterface,
@@ -102,7 +97,7 @@ describe("account selection mode at turn time (docs/260-turn-level-account-routi
         },
       },
     );
-    return { setProviderRouteCalls, markAccountUsed, selectAccountForTurn, turnRoute: result.turnRoute };
+    return { markAccountUsed, selectAccountForTurn, turnRoute: result.turnRoute };
   }
 
   it("gives the router the previous turn's account as current when the process ended (req 8)", async () => {
@@ -136,15 +131,13 @@ describe("account selection mode at turn time (docs/260-turn-level-account-routi
   });
 
   it("strict routes the turn to the highest-ranked account even when it is the busiest", async () => {
-    const { turnRoute, setProviderRouteCalls } = await routeTurn("strict");
+    const { turnRoute } = await routeTurn("strict");
     expect(turnRoute?.id).toBe("acct-first");
-    expect(setProviderRouteCalls).toHaveLength(0);
   });
 
   it("balanced routes the turn to the least-recently-used account instead", async () => {
-    const { turnRoute, setProviderRouteCalls } = await routeTurn("balanced");
+    const { turnRoute } = await routeTurn("balanced");
     expect(turnRoute?.id).toBe("acct-second");
-    expect(setProviderRouteCalls).toHaveLength(0);
   });
 
   it("stamps the account the turn resolved onto — the key balancing sorts by", async () => {
@@ -155,7 +148,7 @@ describe("account selection mode at turn time (docs/260-turn-level-account-routi
   it("a warm-up call selects nothing at all (docs/260 §5b)", async () => {
     const selectAccountForTurn = vi.fn();
     const markAccountUsed = vi.fn();
-    const { sm, setProviderRouteCalls } = makeSessionManager({ agentPinned: true });
+    const sm = makeSessionManager({ agentPinned: true });
 
     await prepareSessionAgentEnvironment(new FakeRunner() as unknown as SessionRunnerInterface, {
       sessionId: "s1",
@@ -170,6 +163,5 @@ describe("account selection mode at turn time (docs/260-turn-level-account-routi
 
     expect(selectAccountForTurn).not.toHaveBeenCalled();
     expect(markAccountUsed).not.toHaveBeenCalled();
-    expect(setProviderRouteCalls).toHaveLength(0);
   });
 });

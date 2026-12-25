@@ -44,7 +44,14 @@ describe("applyModelRetirement", () => {
 
   it("keeps the pinned credential route, because its owner has not changed", () => {
     pinRetired({ serviceId: "openai", billingMode: "sub", modelId: "gpt-5.6" });
-    mgr.setProviderRoute("s1", "account", "acct_1");
+    dbManager.db
+      .prepare(
+        `UPDATE sessions
+         SET provider_route_kind = 'account', provider_route_id = 'acct_1',
+             provider_route_service_id = 'openai', provider_route_billing_mode = 'sub'
+         WHERE id = 's1'`,
+      )
+      .run();
 
     applyModelRetirement(mgr, mgr.get("s1"), "codex");
 

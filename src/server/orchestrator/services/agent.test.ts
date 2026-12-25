@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { dispatchAgentMessage } from "./agent.js";
 
 describe("dispatchAgentMessage authentication", () => {
-  it("admits a Claude provider account even when the legacy singleton auth manager is false", async () => {
+  it("admits a session whose agent registry reports runnable models", async () => {
     const dispatch = vi.fn();
     const refreshAuth = vi.fn();
     const runner = {
@@ -19,8 +19,6 @@ describe("dispatchAgentMessage authentication", () => {
         refreshAuth,
         get: () => ({ hasRunnableModels: true }),
       },
-      credentialStore: {},
-      authManager: { authenticated: false, checkCredentials: vi.fn() },
       sessionManager: { get: () => ({ warm: false }) },
       graduation: {},
     };
@@ -28,7 +26,6 @@ describe("dispatchAgentMessage authentication", () => {
     await expect(dispatchAgentMessage(deps as never, "session", { text: "continue" }))
       .resolves.toEqual({ ok: true, queued: false });
     expect(refreshAuth).toHaveBeenCalledWith("claude");
-    expect(deps.authManager.checkCredentials).not.toHaveBeenCalled();
     expect(dispatch).toHaveBeenCalledOnce();
   });
 });
@@ -47,8 +44,6 @@ describe("dispatchAgentMessage image admission (planning#460)", () => {
         }),
       },
       agentRegistry: { refreshAuth: vi.fn(), get: () => ({ hasRunnableModels: true }) },
-      credentialStore: {},
-      authManager: { authenticated: true, checkCredentials: vi.fn() },
       sessionManager: { get: () => session },
       graduation: {},
     };

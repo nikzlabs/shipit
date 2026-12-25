@@ -22,13 +22,13 @@ export interface ServiceEventTarget {
  * together (`listAllComposeProjects`), so its cost does not grow with the session count — which is
  * the whole point of docs/332 req 5.
  */
-export const BACKSTOP_INTERVAL_MS = 5 * 60_000;
+const BACKSTOP_INTERVAL_MS = 5 * 60_000;
 
 /** A listing that never settles would latch `backstopInFlight` and stop every later reconcile. */
 export const BACKSTOP_LISTING_TIMEOUT_MS = 30_000;
 
 /** A heal is one network inspect and at most one connect; it must not outlive a sweep. */
-export const HEAL_TIMEOUT_MS = 15_000;
+const HEAL_TIMEOUT_MS = 15_000;
 
 function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;

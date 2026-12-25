@@ -131,12 +131,9 @@ export async function getBootstrapData(deps: {
 }
 
 export async function fullReset(
-  sessionManager: SessionManager,
-  usageManager: UsageManager,
   runnerRegistry: SessionRunnerRegistry,
   workspaceDir: string,
-  repoStore?: RepoStore,
-  databaseManager?: DatabaseManager,
+  databaseManager: DatabaseManager,
   composeStopPromises?: Map<string, Promise<void>>,
   credentialsDir?: string,
   serviceManagers?: Map<string, ServiceManager>,
@@ -161,13 +158,7 @@ export async function fullReset(
     await Promise.allSettled([...composeStopPromises.values()]);
   }
 
-  if (databaseManager) {
-    databaseManager.clearAll();
-  } else {
-    sessionManager.clear();
-    usageManager.clear();
-    if (repoStore) repoStore.clear();
-  }
+  databaseManager.clearAll();
 
   // Keep the emptied database files so the open SQLite connection remains valid.
   const preservePatterns = new Set([".shipit.db", ".shipit.db-wal", ".shipit.db-shm"]);

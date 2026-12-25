@@ -263,7 +263,7 @@ describe("wireAgentListeners", () => {
     const live = emitted.find((m) => m.type === "turn_usage_update")?.turn?.atApiRatesUsd;
     // Haiku 5.5: the short request at $0.1/M, the long one and the unlisted output at 5x.
     expect(live).toBeCloseTo((50_000 * 0.1 + 150_000 * 0.5 + 1_000 * 2.5) / 1e6, 12);
-    expect(usageManager.getSessionTurns("session-1")[0].atApiRatesUsd).toBe(live);
+    expect(usageManager.getPerTurnUsage("session-1")[0].atApiRatesUsd).toBe(live);
     runner.dispose({ force: true });
     db.close();
   });

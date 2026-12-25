@@ -700,19 +700,6 @@ describe("ChatHistoryManager", () => {
       });
     });
 
-    it("keeps a consult row through clearInProgress", () => {
-      const mgr = new ChatHistoryManager(dbManager);
-      mgr.replaceInProgress("sess-1", turnRows(
-        { role: "assistant", text: "consulting" },
-        card("spawn-a", { status: "success" }),
-      ));
-      mgr.clearInProgress("sess-1");
-
-      const all = new ChatHistoryManager(dbManager).load("sess-1");
-      expect(all.map((m) => m.text)).toEqual([""]);
-      expect(all[0].subAgentConsult).toMatchObject({ cardId: "card-spawn-a", status: "success" });
-    });
-
     it("never leaves two rows for one card, and lets the terminal copy win", () => {
       const mgr = new ChatHistoryManager(dbManager);
       mgr.replaceInProgress("sess-1", turnRows(
@@ -1177,7 +1164,7 @@ describe("ChatHistoryManager", () => {
       const mgr = new ChatHistoryManager(dbManager);
       mgr.append("sess-1", proposal("set-a"));
 
-      const merged = mgr.updateSettingsProposalCard("sess-1", "set-a", {
+      const merged = mgr.updateDecisionCard("settingsProposal", "sess-1", "set-a", {
         phase: "applied",
         resolvedAt: "2026-06-05T00:05:00.000Z",
         outcome: "Multi-agent sessions is on",
@@ -1199,7 +1186,7 @@ describe("ChatHistoryManager", () => {
     it("returns null for a card it does not hold, so a caller cannot emit a phantom card", () => {
       const mgr = new ChatHistoryManager(dbManager);
       mgr.append("sess-1", proposal("set-a"));
-      expect(mgr.updateSettingsProposalCard("sess-1", "set-missing", { phase: "applied" })).toBeNull();
+      expect(mgr.updateDecisionCard("settingsProposal", "sess-1", "set-missing", { phase: "applied" })).toBeNull();
     });
 
     it("skips an unparseable row rather than losing the readable cards beside it", () => {
@@ -1217,7 +1204,7 @@ describe("ChatHistoryManager", () => {
         .prepare("INSERT INTO messages (session_id, role, content, settings_proposal) VALUES (?, 'assistant', '', ?)")
         .run("sess-1", "{not json");
       mgr.append("sess-1", proposal("set-a"));
-      expect(mgr.updateSettingsProposalCard("sess-1", "set-a", { phase: "dismissed" })?.phase).toBe("dismissed");
+      expect(mgr.updateDecisionCard("settingsProposal", "sess-1", "set-a", { phase: "dismissed" })?.phase).toBe("dismissed");
       expect(mgr.getSettingsProposalCard("sess-1", "set-a")?.phase).toBe("dismissed");
     });
   });
@@ -1501,17 +1488,6 @@ describe("ChatHistoryManager", () => {
     expect(mgr.delete("nonexistent")).toBe(false);
   });
 
-  it("lists session IDs that have stored history", () => {
-    const mgr = new ChatHistoryManager(dbManager);
-    mgr.append("sess-a", { role: "user", text: "A" });
-    mgr.append("sess-b", { role: "user", text: "B" });
-
-    const ids = mgr.listSessions();
-    expect(ids).toContain("sess-a");
-    expect(ids).toContain("sess-b");
-    expect(ids).toHaveLength(2);
-  });
-
   it("loads persisted history across manager instances", () => {
     const mgr1 = new ChatHistoryManager(dbManager);
     mgr1.append("sess-1", { role: "user", text: "Persisted" });
@@ -1612,39 +1588,6 @@ describe("ChatHistoryManager", () => {
       const id = mgr.updateLastMessage("nonexistent", { text: "ghost" });
       expect(id).toBeNull();
       expect(mgr.load("nonexistent")).toEqual([]);
-    });
-  });
-
-  describe("truncate", () => {
-    it("keeps only the first N messages", () => {
-      const mgr = new ChatHistoryManager(dbManager);
-      mgr.append("sess-1", { role: "user", text: "A" });
-      mgr.append("sess-1", { role: "assistant", text: "B" });
-      mgr.append("sess-1", { role: "user", text: "C" });
-      mgr.append("sess-1", { role: "assistant", text: "D" });
-
-      const kept = mgr.truncate("sess-1", 2);
-      expect(kept).toHaveLength(2);
-      expect(kept[0].text).toBe("A");
-      expect(kept[1].text).toBe("B");
-
-      const loaded = mgr.load("sess-1");
-      expect(loaded).toHaveLength(2);
-    });
-
-    it("returns all messages when count exceeds total", () => {
-      const mgr = new ChatHistoryManager(dbManager);
-      mgr.append("sess-1", { role: "user", text: "Only one" });
-
-      const kept = mgr.truncate("sess-1", 10);
-      expect(kept).toHaveLength(1);
-      expect(kept[0].text).toBe("Only one");
-    });
-
-    it("returns empty for a session with no messages", () => {
-      const mgr = new ChatHistoryManager(dbManager);
-      const kept = mgr.truncate("nonexistent", 5);
-      expect(kept).toEqual([]);
     });
   });
 
@@ -1811,11 +1754,6 @@ describe("ChatHistoryManager", () => {
         run: (mgr) => mgr.finalizeInProgress("s1"),
       },
       {
-        what: "clearInProgress drops an aborted turn",
-        seed: (mgr) => mgr.append("s1", { role: "assistant", text: "partial", inProgress: true }),
-        run: (mgr) => mgr.clearInProgress("s1"),
-      },
-      {
         what: "updateLastMessage stamps the commit hash",
         seed: (mgr) => mgr.append("s1", { role: "assistant", text: "done" }),
         run: (mgr) => expect(mgr.updateLastMessage("s1", { commitHash: "abc123" })).not.toBeNull(),
@@ -1880,14 +1818,6 @@ describe("ChatHistoryManager", () => {
           { toolUseId: "toolu_bg1", status: "completed", summary: "## Report" },
           { content: "## Report" },
         )).not.toBeNull(),
-      },
-      {
-        what: "truncate drops the tail",
-        seed: (mgr) => {
-          mgr.append("s1", { role: "user", text: "one" });
-          mgr.append("s1", { role: "assistant", text: "two" });
-        },
-        run: (mgr) => expect(mgr.truncate("s1", 1)).toHaveLength(1),
       },
       {
         what: "markRolledBackFromIndex greys out a turn",

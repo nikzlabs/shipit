@@ -52,7 +52,7 @@ import { chownToSessionWorker, identityForSession } from "./session-worker-uid.j
 // Separate from session networks, which expose the worker's credential broker.
 export const PLUGIN_CLI_NETWORK = "shipit-plugin-cli";
 export const PLUGIN_CLI_LABEL = "shipit-plugin-cli";
-export const DEFAULT_PLUGIN_CLI_TIMEOUT_MS = 15 * 60_000;
+const DEFAULT_PLUGIN_CLI_TIMEOUT_MS = 15 * 60_000;
 
 // Replaced per command by the manifest's `cli.<cmd>.memory`, then the project's `overrides.commands.<cmd>.memory`.
 export const DEFAULT_PLUGIN_CLI_MEMORY_BYTES = 2 * 1024 * 1024 * 1024;
@@ -101,7 +101,7 @@ export interface PluginCliResult {
 }
 
 /** Where one call's time went. `commandMs` runs from the container's start to its exit; the rest is ShipIt's. */
-export interface PluginCliTimings {
+interface PluginCliTimings {
   prepareMs: number;
   networkMs: number;
   networkReused: boolean;

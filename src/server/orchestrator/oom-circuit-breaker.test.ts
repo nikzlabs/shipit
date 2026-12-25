@@ -100,16 +100,6 @@ describe("createOomCircuitBreaker", () => {
     expect(second.tripped).toBe(false);
   });
 
-  it("forget is equivalent to reset for the public surface", () => {
-    const { breaker } = mkBreaker();
-    breaker.recordOom("s");
-    breaker.recordOom("s");
-    breaker.recordOom("s");
-    breaker.forget("s");
-    expect(breaker.isTripped("s")).toBe(false);
-    expect(breaker.getState("s").countInWindow).toBe(0);
-  });
-
   it("recordOom returns the latest lastOomAt", () => {
     const { breaker, advance, at } = mkBreaker();
     breaker.recordOom("s");

@@ -34,7 +34,6 @@ describe("RemediationArbiter", () => {
   it("release(pushed:true) arms await-fresh-signal on the acted head", () => {
     arb.claim("s1", "sha1", "auto-resolve");
     arb.release("s1", "auto-resolve", { pushed: true });
-    expect(arb.lastActedHeadSha("s1")).toBe("sha1");
     expect(arb.shouldSuppress("s1", "sha1")).toBe(true);
     expect(arb.claim("s1", "sha1", "auto-fix")).toBe(false);
   });
@@ -44,7 +43,6 @@ describe("RemediationArbiter", () => {
     arb.release("s1", "auto-resolve", { pushed: true });
     expect(arb.shouldSuppress("s1", "sha1")).toBe(true);
     expect(arb.shouldSuppress("s1", "sha2")).toBe(false);
-    expect(arb.lastActedHeadSha("s1")).toBeUndefined();
     expect(arb.shouldSuppress("s1", "sha1")).toBe(false);
   });
 
@@ -70,7 +68,6 @@ describe("RemediationArbiter", () => {
     arb.claim("s1", "sha1", "auto-fix");
     arb.release("s1", "auto-fix", { pushed: true });
     arb.delete("s1");
-    expect(arb.lastActedHeadSha("s1")).toBeUndefined();
     expect(arb.shouldSuppress("s1", "sha1")).toBe(false);
     expect(arb.isClaimed("s1")).toBe(false);
   });

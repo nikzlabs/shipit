@@ -3,7 +3,6 @@ import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
 import { SessionRunner } from "./session-runner.js";
 import type { SystemTurnDeps } from "./session-runner.js";
 import type { AgentId } from "../shared/types.js";
@@ -99,13 +98,6 @@ describe("post-turn auto-push arm ordering", () => {
   beforeEach(() => {
     order = [];
     repoDir = fs.mkdtempSync(path.join(os.tmpdir(), "shipit-push-arm-"));
-    const git = (...args: string[]) => execFileSync("git", args, { cwd: repoDir, stdio: "pipe" });
-    git("init", "-q", "-b", "main");
-    git("config", "user.email", "t@t.t");
-    git("config", "user.name", "T");
-    fs.writeFileSync(path.join(repoDir, "README.md"), "x\n");
-    git("add", "-A");
-    git("commit", "-qm", "initial");
   });
 
   afterEach(() => {

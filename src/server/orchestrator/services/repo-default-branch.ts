@@ -8,7 +8,7 @@ interface DefaultBranchReader {
   getDefaultBranch(remote?: string): Promise<string>;
 }
 
-export interface RepoDefaultBranchDeps {
+interface RepoDefaultBranchDeps {
   repoStore: RepoStore;
   createRepoGit: (dir: string) => DefaultBranchReader;
   getBareCacheDir: (repoUrl: string) => string;

@@ -74,8 +74,7 @@ This works because:
 
 - `SessionRunner.enqueue(msg)` adds to the queue regardless of agent state
 - The `done` event handler in `send-message.ts` checks `runner.messageQueue`, dequeues, and calls `runClaudeWithMessage()` recursively
-- If the agent is idle, we call `handleSendMessage()` directly (same as `diff_comment` and `init_preview_config` do today)
-- The fix prompt appears in the chat as a user message, so the user sees what happened
+- If the agent is idle, we call `handleSendMessage()` directly- The fix prompt appears in the chat as a user message, so the user sees what happened
 
 **Flow:**
 
@@ -173,16 +172,9 @@ This is the **manual** fix trigger. Clicking "Fix CI Issues" calls this endpoint
 3. For each failed check, fetch detailed logs via GitHub REST API
 4. Construct the fix prompt (see below)
 5. Send to Claude via `handleSendMessage()` or `runner.enqueue()` depending on agent state
-6. Return `{ status: "sent" | "queued", attemptNumber: N }`
+6. Reply with 204
 
-**Response:**
-
-```typescript
-{ status: "sent" | "queued"; attemptNumber: number }
-```
-
-- `"sent"` — agent was idle, fix prompt sent immediately
-- `"queued"` — agent was busy, fix prompt queued (will execute when current turn ends)
+**Response:** 204 with no body. An idle agent gets the fix prompt immediately; a busy one gets it when the current turn ends.
 
 ### Fetching check run logs via REST API
 
@@ -424,8 +416,8 @@ Both are thin wrappers around `apiPost()`. The store state updates come from SSE
 
 ### Integration tests (`pr-ci-fix.test.ts`)
 
-- `POST .../pr/fix-ci` — happy path: fetches logs, sends fix prompt to Claude, returns `{ status: "sent" }`
-- `POST .../pr/fix-ci` — agent busy: returns `{ status: "queued" }`, fix prompt sent after turn ends
+- `POST .../pr/fix-ci` — happy path: fetches logs, sends fix prompt to Claude, returns 204
+- `POST .../pr/fix-ci` — agent busy: returns 204, fix prompt sent after turn ends
 - `POST .../pr/fix-ci` — no failed checks: returns 400
 - `POST .../pr/fix-ci` — no GitHub auth: returns 401
 - `POST .../pr/auto-fix` — toggle on: updates state, triggers fix if CI currently failed

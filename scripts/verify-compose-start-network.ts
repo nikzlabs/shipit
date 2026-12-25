@@ -118,7 +118,6 @@ async function verify(policy: EgressPolicy): Promise<void> {
     await contain();
     fs.writeFileSync(overrideFile, generateComposeOverride(composeServices, {
       sessionId,
-      composeConfig: { file: "docker-compose.yml", dockerSocket: false },
       ...(contained ? { containEgress: true, containDns: true, containProxy: true } : {}),
       isolateNetwork: true,
       netnsHolders: holders,

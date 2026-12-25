@@ -6,7 +6,7 @@ import { safeSimpleGit } from "../../shared/git-hooks-guard.js";
 import { resolveGitTreeUid } from "../../shared/git-tree-uid.js";
 import type { GitManager } from "../../shared/git.js";
 import type { AgentRegistry } from "../../shared/agent-registry.js";
-import { frontmatterField, scanSkillsDir } from "../../shared/skill-scan.js";
+import { scanSkillsDir } from "../../shared/skill-scan.js";
 import type {
   AgentId,
   InstallMarker,
@@ -478,11 +478,11 @@ async function estimatePluginContextBytes(
 }
 
 // The flat layout is discoverable by scanSkillsDir.
-export function targetSkillDirName(pluginName: string, skillName: string): string {
+function targetSkillDirName(pluginName: string, skillName: string): string {
   return `${pluginName}__${skillName}`;
 }
 
-export function skillsRootFor(
+function skillsRootFor(
   workspaceDir: string,
   agentId: AgentId,
   agentRegistry: AgentRegistry,
@@ -623,11 +623,3 @@ export function rewriteFrontmatterName(body: string, newName: string): string {
     : `name: ${newName}\n${original}`;
   return body.replace(match[0], `---\n${replaced}\n---`);
 }
-
-export const _internals = {
-  FRONTMATTER_RE,
-  inRepoSourcePath,
-  rewriteFrontmatterName,
-  sha256,
-  frontmatterField,
-};

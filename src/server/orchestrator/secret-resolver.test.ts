@@ -625,6 +625,7 @@ describe("resolveSecrets — Phase 2 extended syntax", () => {
     expect(result.declared).toEqual([
       { name: "STRIPE_KEY", services: ["api"] },
     ]);
+    expect(result.agentValues).toEqual({});
     expect(result.missingRequiredByService).toEqual({});
   });
 
@@ -654,8 +655,6 @@ describe("resolveSecrets — Phase 3 agent injection", () => {
       userSecrets: { DATABASE_URL: "postgres://u:p@db:5432/app", STRIPE_KEY: "sk_test" },
     });
     expect(result.agentValues).toEqual({ DATABASE_URL: "postgres://u:p@db:5432/app" });
-    expect(result.agentEnv).toContain('DATABASE_URL="postgres://u:p@db:5432/app"');
-    expect(result.agentEnv).not.toContain("STRIPE_KEY");
   });
 
   it("excludes agent: true entries with no value", () => {
@@ -668,20 +667,7 @@ describe("resolveSecrets — Phase 3 agent injection", () => {
     ];
     const result = resolveSecrets({ services, userSecrets: {} });
     expect(result.agentValues).toEqual({});
-    expect(result.agentEnv).toBe("");
     expect(result.missingRequiredByService.api).toEqual(["DATABASE_URL"]);
-  });
-
-  it("returns empty agentEnv string when no agent entries exist", () => {
-    const services: ComposeService[] = [
-      { name: "api", secrets: ["STRIPE_KEY"] },
-    ];
-    const result = resolveSecrets({
-      services,
-      userSecrets: { STRIPE_KEY: "sk_test" },
-    });
-    expect(result.agentValues).toEqual({});
-    expect(result.agentEnv).toBe("");
   });
 
   it("de-duplicates when the same name is agent: true in multiple services", () => {
@@ -702,8 +688,6 @@ describe("resolveSecrets — Phase 3 agent injection", () => {
       userSecrets: { DATABASE_URL: "postgres://x" },
     });
     expect(result.agentValues).toEqual({ DATABASE_URL: "postgres://x" });
-    const lines = result.agentEnv.trim().split("\n").filter((l) => !l.startsWith("#"));
-    expect(lines).toEqual(['DATABASE_URL="postgres://x"']);
   });
 });
 

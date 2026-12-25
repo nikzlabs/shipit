@@ -63,10 +63,6 @@ export function shouldCardEgressHost(sessionId: string, host: string): boolean {
   return true;
 }
 
-export function clearEgressPolicy(sessionId: string): void {
-  policies.delete(sessionId);
-}
-
 export function _resetEgressPolicies(): void {
   policies.clear();
 }

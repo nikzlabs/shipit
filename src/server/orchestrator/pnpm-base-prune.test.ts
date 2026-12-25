@@ -123,7 +123,7 @@ const SIMPLE_LOCK = {
   snapshots: { "better-sqlite3@11.0.0": {}, "semver@7.6.3": {} },
 };
 
-const SQLITE = { key: "better-sqlite3@11.0.0", name: "better-sqlite3", version: "11.0.0" };
+const SQLITE = { name: "better-sqlite3", version: "11.0.0" };
 
 describe("prunePnpmBase", () => {
   it("removes the package from the tree, its links and the carried lockfile", () => {
@@ -230,7 +230,7 @@ describe("prunePnpmBase", () => {
     );
 
     const result = prunePnpmBase(depDir, [
-      { key: "sharp@0.33.0", name: "sharp", version: "0.33.0" },
+      { name: "sharp", version: "0.33.0" },
     ]);
 
     expect(result).toMatchObject({ ok: true, remainingPackages: 1 });
@@ -291,7 +291,7 @@ describe("prunePnpmBase", () => {
 
     expect(
       prunePnpmBase(depDir, [
-        { key: "@scope/native@2.0.0", name: "@scope/native", version: "2.0.0" },
+        { name: "@scope/native", version: "2.0.0" },
       ]),
     ).toMatchObject({ ok: true, remainingPackages: 1 });
     expectGone(path.join(depDir, "@scope", "native"));
@@ -345,7 +345,7 @@ describe("prunePnpmBase", () => {
     );
 
     const result = prunePnpmBase(depDir, [
-      { key: "@esbuild/darwin-arm64@0.21.5", name: "@esbuild/darwin-arm64", version: "0.21.5" },
+      { name: "@esbuild/darwin-arm64", version: "0.21.5" },
     ]);
 
     expect(result).toMatchObject({ ok: true, removedDirs: [], remainingPackages: 1 });
@@ -364,7 +364,7 @@ describe("prunePnpmBase", () => {
     );
 
     expect(
-      prunePnpmBase(depDir, [{ key: "semver@7.5.0", name: "semver", version: "7.5.0" }]),
+      prunePnpmBase(depDir, [{ name: "semver", version: "7.5.0" }]),
     ).toMatchObject({ ok: true, removedDirs: [], removedLockKeys: [], remainingPackages: 1 });
   });
 

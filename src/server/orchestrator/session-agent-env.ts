@@ -62,9 +62,9 @@ import {
 import { CREDENTIAL_ROUTE_ENV_PREFIX } from "../shared/types/domain-types/credential-route.js";
 import { getErrorMessage } from "./validation.js";
 
-export const MCP_OAUTH_REFRESH_TIMEOUT_MS = 8_000;
+const MCP_OAUTH_REFRESH_TIMEOUT_MS = 8_000;
 export const PUSH_AGENT_SECRETS_TIMEOUT_MS = 12_000;
-export const ENSURE_TOKEN_FRESH_TIMEOUT_MS = 30_000;
+const ENSURE_TOKEN_FRESH_TIMEOUT_MS = 30_000;
 
 const TIMEOUT = Symbol("env-prep-timeout");
 
@@ -180,7 +180,7 @@ export type AccountAgentEnvSource = Pick<
   "getAllAgentEnv" | "getAllMcpOAuthTokens" | "listCredentialRoutes" | "getCredentialSecret"
 >;
 
-export interface AgentSecretsCapableRunner {
+interface AgentSecretsCapableRunner {
   sessionId: string;
   serviceManager?: Pick<ServiceManager, "getSecretsSnapshot"> | null;
   tryPushAgentSecrets(values: Record<string, string>): Promise<void>;

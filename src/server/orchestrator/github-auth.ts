@@ -93,12 +93,6 @@ export async function checkGitHubToken(token: string): Promise<GitHubTokenCheck>
   return { status: "indeterminate", detail: `HTTP ${res.status}` };
 }
 
-// Use checkGitHubToken before clearing a token; null here includes network errors.
-export async function validateGitHubToken(token: string): Promise<GitHubUserInfo | null> {
-  const result = await checkGitHubToken(token);
-  return result.status === "valid" ? result.user : null;
-}
-
 export class GitHubAuthManager extends EventEmitter {
   private _token: string | null = null;
   private _username: string | null = null;

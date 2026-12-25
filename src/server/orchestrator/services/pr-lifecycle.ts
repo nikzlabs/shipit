@@ -25,7 +25,6 @@ export async function emitPrLifecycleAfterCommit(args: {
   deps: PrLifecycleDeps;
   sessionId: string;
   sessionDir: string;
-  commitHash: string;
   emit: (msg: WsServerMessage) => void;
 }): Promise<void> {
   const { deps, sessionId, sessionDir, emit } = args;

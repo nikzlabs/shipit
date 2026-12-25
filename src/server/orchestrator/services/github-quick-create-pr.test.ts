@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { generatePrDescription, quickCreatePr } from "./github.js";
+import { quickCreatePr } from "./github.js";
 import type { GitManager } from "../../shared/git.js";
 import type { GitHubAuthManager } from "../github-auth.js";
 import type { ChatHistoryManager } from "../chat-history.js";
@@ -201,32 +201,6 @@ describe("quickCreatePr description fallback (docs/252 req 9)", () => {
       "s1", "Title", "/ws/s1", REMOTE,
     );
 
-    expect(generate).toHaveBeenCalledWith(
-      expect.any(String),
-      "/ws/s1",
-      { sessionId: "s1", purpose: "pr-description" },
-    );
-  });
-});
-
-describe("generatePrDescription fallback (docs/252 req 9)", () => {
-  it("returns the generic description when generation returns nothing", async () => {
-    const git = makeGit();
-    const { description } = await generatePrDescription(git, async () => "  ", "/ws/s1", "s1");
-    expect(description).toContain("## Summary");
-    expect(description).toContain("c1");
-  });
-
-  it("returns nothing at all when the branch has no commits to describe", async () => {
-    const git = makeGit({ log: vi.fn(async () => []) });
-    const { description } = await generatePrDescription(git, async () => "", "/ws/s1", "s1");
-    expect(description).toBe("");
-  });
-
-  it("forwards the session id and purpose so the generation is routed and attributed", async () => {
-    const git = makeGit();
-    const generate = vi.fn(async () => "## Summary\nbody");
-    await generatePrDescription(git, generate, "/ws/s1", "s1");
     expect(generate).toHaveBeenCalledWith(
       expect.any(String),
       "/ws/s1",

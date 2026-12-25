@@ -45,7 +45,7 @@ export interface ClaimSessionResult {
   sessionId: string;
   workspaceDir: string;
   fetchDurationMs: number;
-  claimPath: "reuse" | "warm" | "waiting" | "slow-clone";
+  claimPath: "reuse" | "warm" | "slow-clone";
 }
 
 export interface ClaimSessionOptions {
@@ -255,23 +255,6 @@ export function createClaimSessionService(deps: ClaimSessionDeps): Required<Clai
             const fetchDurationMs = await refreshClaimedSession(url, warmSession.workspaceDir, forceFetch);
             rewarmPool(url);
             return { sessionId, workspaceDir: warmSession.workspaceDir, fetchDurationMs };
-          }
-        }
-
-        const warmingPromise = skipWarm ? undefined : deps.waitForWarmSession?.(url);
-        if (warmingPromise) {
-          await warmingPromise;
-          const freshRepo = deps.repoStore.get(url);
-          if (freshRepo?.warmSessionId && !excluded.has(freshRepo.warmSessionId)) {
-            const warmSession = deps.sessionManager.get(freshRepo.warmSessionId);
-            if (warmSession?.workspaceDir) {
-              claimPath = "waiting";
-              const sessionId = freshRepo.warmSessionId;
-              deps.repoStore.setWarmSessionId(url, undefined);
-              const fetchDurationMs = await refreshClaimedSession(url, warmSession.workspaceDir, forceFetch);
-              rewarmPool(url);
-              return { sessionId, workspaceDir: warmSession.workspaceDir, fetchDurationMs };
-            }
           }
         }
 

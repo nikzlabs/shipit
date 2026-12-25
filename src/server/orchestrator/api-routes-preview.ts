@@ -24,7 +24,7 @@ export async function registerPreviewRoutes(
       return;
     }
     const runner = deps.runnerRegistry.get(request.params.id);
-    if (!runner?.previewStatusKnown) {
+    if (!runner) {
       return { known: false };
     }
     const status = runner.buildPreviewStatus();

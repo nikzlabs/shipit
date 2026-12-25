@@ -1,10 +1,7 @@
-import type { SessionManager } from "../sessions.js";
 import type { GitManager } from "../../shared/git.js";
 import type { GitHubAuthManager } from "../github-auth.js";
 import type { FileDiff } from "../../shared/types.js";
-import { scanFileTree } from "../../shared/file-tree.js";
 import { createLfsBlobResolver, parseLfsPointer, type LfsBlobResolver } from "../git-lfs-blob.js";
-import { stripRemoteUrlCredentials } from "../git-utils.js";
 import type { GitRemoteCredentialResolver } from "../../shared/git-remote-credential.js";
 import { LFS_UPLOAD_REFUSAL } from "../../shared/git-lfs-push.js";
 import { ServiceError } from "./types.js";
@@ -115,32 +112,6 @@ async function lfsMediaSide(
 
 export async function getGitLog(git: GitManager) {
   return git.log();
-}
-
-export async function getGitRemotes(git: GitManager) {
-  return git.getRemotes();
-}
-
-export async function getGitBranches(git: GitManager) {
-  const current = await git.getCurrentBranch();
-  let remote: string[] = [];
-  try {
-    remote = await git.listRemoteBranches();
-  } catch {
-    // No remote branches — that's fine
-  }
-  return { current, remote };
-}
-
-export async function getWorkspaceState(
-  git: GitManager,
-  dir: string,
-): Promise<{ gitLog: Awaited<ReturnType<typeof getGitLog>>; fileTree: Awaited<ReturnType<typeof scanFileTree>> }> {
-  const [gitLog, fileTree] = await Promise.all([
-    getGitLog(git),
-    scanFileTree(dir),
-  ]);
-  return { gitLog, fileTree };
 }
 
 export async function getTurnDiff(
@@ -325,29 +296,6 @@ export async function gitRollback(
 ): Promise<{ commitHash: string }> {
   await git.rollback(commitHash);
   return { commitHash };
-}
-
-export async function setGitRemote(
-  git: GitManager,
-  sessionManager: SessionManager,
-  sessionId: string,
-  name: string,
-  url: string,
-): Promise<{ remotes: { name: string; url: string }[] }> {
-  if (!name.trim() || !url.trim()) throw new ServiceError(400, "Remote name and URL are required");
-  const cleanUrl = stripRemoteUrlCredentials(url);
-  if (cleanUrl !== url.trim()) {
-    console.warn(
-      `[git] Dropped the credential embedded in the remote URL for ${name.trim()} — ShipIt never records `
-      + "one in a git config; access is supplied by the GitHub connection at fetch time.",
-    );
-  }
-  await git.addRemote(name.trim(), cleanUrl);
-  if (name.trim() === "origin") {
-    sessionManager.setRemoteUrl(sessionId, cleanUrl);
-  }
-  const remotes = await git.getRemotes();
-  return { remotes };
 }
 
 export async function gitPush(

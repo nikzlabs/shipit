@@ -20,7 +20,7 @@ import {
   createTestDatabaseManager,
 } from "./test-helpers.js";
 import { DatabaseManager } from "../../shared/database.js";
-import { AGENT_SYSTEM_INSTRUCTIONS, buildAgentSystemInstructions } from "../agent-instructions.js";
+import { buildAgentSystemInstructions } from "../agent-instructions.js";
 
 const CLAUDE_AGENT_INSTRUCTIONS = buildAgentSystemInstructions({ agentId: "claude" });
 const CLAUDE_OPS_AGENT_INSTRUCTIONS = buildAgentSystemInstructions({ agentId: "claude", isOps: true });
@@ -119,7 +119,6 @@ describe("Integration: System prompt", () => {
     await waitForClaude(() => lastClaude);
 
     expect(lastClaude.lastSystemPrompt).toBe(CLAUDE_AGENT_INSTRUCTIONS);
-    expect(typeof AGENT_SYSTEM_INSTRUCTIONS).toBe("string");
 
     client.close();
   });

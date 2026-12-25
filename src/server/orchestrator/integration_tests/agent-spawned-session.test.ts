@@ -28,10 +28,6 @@ import {
   createTestDatabaseManager,
   seedRepoCacheWithLocalBare,
 } from "./test-helpers.js";
-import {
-  getSpawnTelemetrySnapshot,
-  resetSpawnTelemetry,
-} from "../services/spawn-telemetry.js";
 
 const SPAWN_REPO_URL = "https://github.com/owner/spawn-remote-test.git";
 
@@ -58,7 +54,6 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
     dbManager = createTestDatabaseManager();
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "shipit-spawn-"));
     createdClaudes = [];
-    resetSpawnTelemetry();
     origGitTerminalPrompt = process.env.GIT_TERMINAL_PROMPT;
     process.env.GIT_TERMINAL_PROMPT = "0";
 
@@ -516,9 +511,18 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
     }
   });
 
+  function captureTelemetryLines(): () => string[] {
+    const logSpy = vi.spyOn(console, "log");
+    return () => {
+      const lines = logSpy.mock.calls.map(([line]) => String(line)).filter((line) => line.startsWith("[spawn-telemetry]"));
+      logSpy.mockRestore();
+      return lines;
+    };
+  }
+
   it("records a telemetry invocation for each spawn attempt, dimensioned by outcome and agent", { timeout: 30_000 }, async () => {
     const parentId = await createParentSession();
-    resetSpawnTelemetry();
+    const takeTelemetryLines = captureTelemetryLines();
 
     const ok1 = await app.inject({
       method: "POST",
@@ -541,14 +545,11 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
     });
     expect(notFound.statusCode).toBe(404);
 
-    const snap = getSpawnTelemetrySnapshot();
-    expect(snap.total).toBe(3);
-    expect(snap.byOutcome.success).toBe(1);
-    expect(snap.byOutcome.invalid_request).toBe(1);
-    expect(snap.byOutcome.parent_missing).toBe(1);
-    expect(snap.byParent[parentId]).toBe(2);
-    expect(snap.byTurn["turn-1"]).toBe(2);
-    expect(snap.byAgent.claude).toBeGreaterThanOrEqual(3);
+    expect(takeTelemetryLines()).toEqual([
+      expect.stringContaining(`outcome=success status=200 parent=${parentId} agent=claude turn=turn-1 `),
+      expect.stringContaining(`outcome=invalid_request status=400 parent=${parentId} agent=claude turn=turn-1 `),
+      expect.stringContaining("outcome=parent_missing status=404 parent=nonexistent agent=claude "),
+    ]);
   });
 
   async function spawnChild(parentId: string, opts: { prompt?: string } = {}): Promise<string> {
@@ -1248,7 +1249,7 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
       },
     });
     const parentId = await createParentSession();
-    resetSpawnTelemetry();
+    const takeTelemetryLines = captureTelemetryLines();
     const res = await app.inject({
       method: "POST",
       url: `/api/sessions/${parentId}/spawn`,
@@ -1256,8 +1257,7 @@ describe("Integration: agent-spawned sessions (docs/117)", () => {
     });
     expect(res.statusCode).toBe(200);
     expect(sessionManager.get((res.json() as { sessionId: string }).sessionId)?.agentId).toBe("codex");
-    expect(getSpawnTelemetrySnapshot().byAgent.codex).toBe(1);
-    expect(getSpawnTelemetrySnapshot().byAgent.claude ?? 0).toBe(0);
+    expect(takeTelemetryLines()).toEqual([expect.stringContaining(" agent=codex ")]);
   });
 
   it("does NOT refuse a partial call over a parent — the refusal narrowed (req 16)", { timeout: 15_000 }, async () => {

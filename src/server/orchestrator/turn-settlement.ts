@@ -70,7 +70,6 @@ export interface TurnSettlement extends TurnHandle {
   /** Only the first call resolves the handle. */
   settle(outcome: TurnOutcome): void;
   noteAdmission(admitted: TurnAdmission): void;
-  readonly isSettled: boolean;
 }
 
 export const TURN_COMPLETED: TurnOutcome = { status: "completed", errored: false };
@@ -247,7 +246,6 @@ export function createTurnSettlement(): TurnSettlement {
   let admitted: TurnAdmission = "started";
   return {
     settled: promise,
-    get isSettled() { return settled; },
     get admitted() { return admitted; },
     noteAdmission(next: TurnAdmission): void {
       admitted = next;

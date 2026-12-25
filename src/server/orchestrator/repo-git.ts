@@ -99,11 +99,9 @@ function credentialFreeRemote(url: string, context: string): string {
 export {
   type GitRemoteCredential,
   type GitRemoteCredentialResolver,
-  type RemoteOrigin,
   sanitizeGitEnv,
   gitCredentialConfig,
   gitCredentialEnv,
-  parseRemoteOrigin,
 } from "../shared/git-remote-credential.js";
 
 export class RepoGit {
@@ -163,12 +161,6 @@ export class RepoGit {
     // Falling back from a caller-scoped token to the host PAT would widen its access.
     if (this.explicitCredential) return run(this.gitFor(credential));
     return withPreemptiveAuthFallback(credential, what, (cred) => run(this.gitFor(cred)));
-  }
-
-  async clone(url: string, branch?: string): Promise<void> {
-    const args = ["clone", credentialFreeRemote(url, "clone"), "."];
-    if (branch) args.push("--branch", branch);
-    await this.withRemote("clone", "origin", url, (git) => git.raw(args));
   }
 
   async cloneBare(url: string): Promise<void> {
@@ -257,10 +249,6 @@ export class RepoGit {
     console.log("[git] Cloned from cache:", this.repoDir, "→", sessionDir);
   }
 
-  async fetch(remote: string, branch: string): Promise<void> {
-    await this.withRemote("fetch", remote, undefined, (git) => git.fetch(remote, branch, ["--force"]));
-  }
-
   async getDefaultBranch(remote = "origin"): Promise<string> {
     try {
       const head = await this.git.raw(["symbolic-ref", `refs/remotes/${remote}/HEAD`]);
@@ -323,19 +311,5 @@ export class RepoGit {
       }
       throw err;
     }
-  }
-
-  async isEmpty(): Promise<boolean> {
-    try {
-      const result = await this.git.log({ maxCount: 1 });
-      return result.all.length === 0;
-    } catch {
-      return true;
-    }
-  }
-
-  async createInitialCommit(): Promise<void> {
-    await this.git.commit("Initial commit", { "--allow-empty": null });
-    console.log("[git] Created initial commit in bare cache");
   }
 }

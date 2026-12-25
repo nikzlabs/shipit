@@ -14,14 +14,12 @@ import { getAgentCapabilities } from "../shared/agent-registry.js";
 import { emitNoticePostTurn } from "./chat-card-persistence.js";
 import type { PersistedMessage } from "./chat-history.js";
 
-export const POST_MERGE_COMPACTION_INSTRUCTIONS =
-  "The pull request for the work in this conversation has been merged, so that work is finished "
+export const POST_MERGE_COMPACT_PROMPT =
+  "/compact The pull request for the work in this conversation has been merged, so that work is finished "
   + "and is already in the base branch. Summarize for a session that is about to start NEW work in "
   + "the same repository: keep the user's standing preferences and instructions, the repository "
   + "conventions established here, and any question still unresolved. Reduce the shipped work to a "
   + "short statement of what it changed, and drop its step-by-step implementation detail.";
-
-export const POST_MERGE_COMPACT_PROMPT = `/compact ${POST_MERGE_COMPACTION_INSTRUCTIONS}`;
 
 export const MISSED_COMPACTION_NOTICE =
   "The context was not compacted; the agent continues with the context as it was.";

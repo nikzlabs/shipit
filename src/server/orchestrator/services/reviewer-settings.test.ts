@@ -62,7 +62,6 @@ describe("buildReviewerSettings (req 8)", () => {
     vi.resetModules();
   });
   afterEach(() => {
-    vi.restoreAllMocks();
     vi.doUnmock("../../shared/installed-harnesses.js");
   });
 
@@ -213,7 +212,6 @@ describe("resolveReviewerPinPatch (reqs 5, 8)", () => {
     vi.resetModules();
   });
   afterEach(() => {
-    vi.restoreAllMocks();
     vi.doUnmock("../../shared/installed-harnesses.js");
   });
 

@@ -88,7 +88,6 @@ export async function adoptInFlightTurn(
     emitUserEcho: false,
     persistUserMessage: () => { /* already persisted before the restart */ },
     isNewSession: false,
-    fallbackTitle: "Agent",
     // The starting HEAD died with the previous process; use working-tree auto-commit.
     turnStartHeadHash: null,
     drainNext,

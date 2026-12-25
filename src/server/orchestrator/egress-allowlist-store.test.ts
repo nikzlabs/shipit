@@ -141,7 +141,7 @@ describe("EgressAllowlistStore", () => {
       expect(store.effectiveBase()).toContain(aDefault);
 
       expect(store.suppressDefault(aDefault)).toBe(true);
-      expect(store.isDefaultSuppressed(aDefault)).toBe(true);
+      expect(store.listSuppressedDefaults()).toContain(aDefault);
       expect(store.hasSuppressedDefaults()).toBe(true);
       expect(store.effectiveBase()).not.toContain(aDefault);
 

@@ -32,7 +32,6 @@ import {
   ServiceError,
   recordSpawnInvocation,
   classifySpawnFailure,
-  createClaimSessionService,
   DEFAULT_MAX_SHIPIT_FIX_SESSIONS_PER_TURN,
 } from "./services/index.js";
 import type { AgentId } from "../shared/types.js";
@@ -58,7 +57,7 @@ export async function registerSessionSpawnRoutes(
   app: FastifyInstance,
   deps: ApiDeps,
 ): Promise<void> {
-  const { sessionManager, createGitManager, createRepoGit } = deps;
+  const { sessionManager, createGitManager } = deps;
 
   const graduationDeps = {
     sessionManager,
@@ -79,23 +78,6 @@ export async function registerSessionSpawnRoutes(
 
   // Collapses a retry of a spawn whose response was lost. docs/306-spawn-retry-safety.
   const spawnClaims = new SpawnClaims<SpawnOutcome>();
-
-  // Share the claim service: its per-repo lock lives in the instance's closure.
-  const claimSessionService = deps.claimSessionService ?? createClaimSessionService({
-    sessionManager,
-    repoStore: deps.repoStore,
-    createGitManager: deps.createGitManager,
-    createRepoGit,
-    githubAuthManager: deps.githubAuthManager,
-    getSharedRepoDir: deps.getSharedRepoDir,
-    createSessionDirFull: deps.createSessionDirFull,
-    sseBroadcast: deps.sseBroadcast,
-    ...(deps.warmSessionForRepo ? { warmSessionForRepo: deps.warmSessionForRepo } : {}),
-    ...(deps.waitForWarmSession ? { waitForWarmSession: deps.waitForWarmSession } : {}),
-    ...(deps.shouldSkipClaimFetch ? { shouldSkipClaimFetch: deps.shouldSkipClaimFetch } : {}),
-    ...(deps.containerManager ? { containerManager: deps.containerManager } : {}),
-    ...(deps.egressAllowlistStore ? { egressAllowlistStore: deps.egressAllowlistStore } : {}),
-  });
 
   app.get<{ Params: { id: string } }>("/api/sessions/:id/history", async (request, reply) => {
     const session = sessionManager.get(request.params.id);
@@ -268,7 +250,7 @@ export async function registerSessionSpawnRoutes(
         const result = await spawnChildSession(
           sessionManager,
           deps.runnerRegistry,
-          claimSessionService,
+          deps.claimSessionService,
           request.params.parentId,
           {
             prompt: effectivePrompt,

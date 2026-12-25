@@ -35,7 +35,6 @@ describe("Integration: Image upload", () => {
     lastClaude = null as any;
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-imageupload-"));
     sessions = new SessionManager(dbManager);
-    lastClaude = undefined as unknown as FakeClaudeProcess;
 
     app = await buildApp({
       credentialStore: createTestCredentialStore(tmpDir),

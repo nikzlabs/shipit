@@ -7,14 +7,14 @@ import {
   type ModelSelection,
 } from "../shared/catalogue/index.js";
 
-export interface RetirementSessionView {
+interface RetirementSessionView {
   id: string;
   model?: string;
   serviceId?: string;
   billingMode?: BillingMode;
 }
 
-export interface RetirementSessionWriter {
+interface RetirementSessionWriter {
   setModelSelection(id: string, selection: ModelSelection): void;
 }
 

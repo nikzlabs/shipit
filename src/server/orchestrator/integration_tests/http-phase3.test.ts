@@ -32,14 +32,12 @@ describe("Integration: Phase 3 HTTP endpoints", () => {
   let credentialStore: CredentialStore;
   let chatHistoryManager: ChatHistoryManager;
   let stubAuthManager: StubAuthManager;
-  let generateTextResult: string;
   let dbManager: DatabaseManager;
   let restoreGitTransports: () => void;
 
   beforeEach(async () => {
     dbManager = createTestDatabaseManager();
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-http-phase3-"));
-    generateTextResult = "## Summary\nTest PR description";
 
     // Block warm-session fetches to the fixture's fake GitHub URL.
     restoreGitTransports = pinGitToLocalTransports();
@@ -64,7 +62,6 @@ describe("Integration: Phase 3 HTTP endpoints", () => {
       chatHistoryManager,
       workspaceDir: tmpDir,
       serveStatic: false,
-      generateText: async () => generateTextResult,
     });
   });
 
@@ -202,130 +199,6 @@ describe("Integration: Phase 3 HTTP endpoints", () => {
     });
   });
 
-  describe("POST /api/sessions/:id/pr/description", () => {
-    it("generates a PR description", async () => {
-      await createSession("s1", "Session 1");
-
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/sessions/s1/pr/description",
-      });
-      expect(res.statusCode).toBe(200);
-      const body = res.json();
-      expect(body.description).toBe("## Summary\nTest PR description");
-    });
-
-    it("returns 404 for non-existent session", async () => {
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/sessions/nonexistent/pr/description",
-      });
-      expect(res.statusCode).toBe(404);
-    });
-  });
-
-  describe("POST /api/sessions/:id/fork", () => {
-    it("forks a session into a new branch", async () => {
-      await createSession("s1", "Session 1");
-
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/sessions/s1/fork",
-        payload: { branchName: "feature-1" },
-      });
-      expect(res.statusCode).toBe(200);
-      const body = res.json();
-      expect(body.session).toBeDefined();
-      expect(body.session.title).toContain("feature-1");
-      expect(body.parentSessionId).toBe("s1");
-      expect(body.sessions).toBeDefined();
-      expect(body.sessions.length).toBeGreaterThanOrEqual(2);
-    });
-
-    it("returns 400 for empty branch name", async () => {
-      await createSession("s1", "Session 1");
-
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/sessions/s1/fork",
-        payload: { branchName: "  " },
-      });
-      expect(res.statusCode).toBe(400);
-    });
-
-    it("returns 400 for invalid branch name", async () => {
-      await createSession("s1", "Session 1");
-
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/sessions/s1/fork",
-        payload: { branchName: "has spaces" },
-      });
-      expect(res.statusCode).toBe(400);
-    });
-
-    it("returns 404 for non-existent session", async () => {
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/sessions/nonexistent/fork",
-        payload: { branchName: "feature-1" },
-      });
-      expect(res.statusCode).toBe(404);
-    });
-  });
-
-  describe("POST /api/sessions/:id/git/merge", () => {
-    it("merges a session branch", async () => {
-      await createSession("s1", "Session 1");
-
-      const forkRes = await app.inject({
-        method: "POST",
-        url: "/api/sessions/s1/fork",
-        payload: { branchName: "to-merge" },
-      });
-      const childId = forkRes.json().session.id;
-      const childSession = sessionManager.get(childId);
-
-      if (childSession?.workspaceDir) {
-        fs.writeFileSync(path.join(childSession.workspaceDir, "new-file.txt"), "from fork");
-        const childGit = new GitManager(childSession.workspaceDir);
-        await childGit.autoCommit("commit on fork");
-      }
-
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/sessions/s1/git/merge",
-        payload: { sourceSessionId: childId },
-      });
-      expect(res.statusCode).toBe(200);
-      const body = res.json();
-      expect(body.success).toBe(true);
-      expect(body.message).toContain("to-merge");
-    });
-
-    it("returns 400 for empty source session ID", async () => {
-      await createSession("s1", "Session 1");
-
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/sessions/s1/git/merge",
-        payload: { sourceSessionId: "  " },
-      });
-      expect(res.statusCode).toBe(400);
-    });
-
-    it("returns 404 for non-existent source session", async () => {
-      await createSession("s1", "Session 1");
-
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/sessions/s1/git/merge",
-        payload: { sourceSessionId: "nonexistent" },
-      });
-      expect(res.statusCode).toBe(404);
-    });
-  });
-
   describe("POST /api/repos", () => {
     // Allow extra time for template creation's serial Git subprocesses.
     it("creates a repo with template when authenticated", async () => {
@@ -385,18 +258,6 @@ describe("Integration: Phase 3 HTTP endpoints", () => {
         payload: { repoName: "my-repo", templateId: "static-html" },
       });
       expect(res.statusCode).toBe(401);
-    });
-  });
-
-  describe("singleton subscription auth endpoints are gone", () => {
-    it.each([
-      ["POST", "/api/auth/start"],
-      ["POST", "/api/auth/code"],
-      ["POST", "/api/codex-auth/start"],
-      ["POST", "/api/codex-auth/cancel"],
-    ])("%s %s is not registered", async (method, url) => {
-      const res = await app.inject({ method: method as "POST", url, payload: {} });
-      expect(res.statusCode).toBe(404);
     });
   });
 });

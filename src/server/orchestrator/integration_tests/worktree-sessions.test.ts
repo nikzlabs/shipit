@@ -8,6 +8,7 @@ import { SessionManager } from "../sessions.js";
 import { AuthManager } from "../agents/claude/auth-manager.js";
 
 import type { FastifyInstance } from "fastify";
+import type { WsSessionForked } from "../../shared/types.js";
 import {
   TestClient,
   StubAuthManager,
@@ -99,66 +100,6 @@ describe("Integration: Session clones", () => {
     return sessionId;
   }
 
-  it("fork_session creates a cloned session via HTTP", async () => {
-    const client = await TestClient.connect(port);
-    await client.receive();
-
-    const parentId = await createAndActivateSession(client, "Parent session");
-    expect(parentId).toBeTruthy();
-    client.close();
-
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/fork`,
-      payload: { branchName: "feature-1" },
-    });
-    expect(res.statusCode).toBe(200);
-    const body = res.json();
-
-    expect(body.session.title).toContain("feature-1");
-    expect(body.parentSessionId).toBe(parentId);
-    expect(body.sessions.length).toBeGreaterThanOrEqual(2);
-  }, 15_000);
-
-  it("fork_session rejects empty branch name via HTTP", async () => {
-    const client = await TestClient.connect(port);
-    await client.receive();
-
-    const parentId = await createAndActivateSession(client, "Parent");
-    client.close();
-
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/fork`,
-      payload: { branchName: "  " },
-    });
-    expect(res.statusCode).toBe(400);
-  });
-
-  it("fork_session rejects invalid branch name characters via HTTP", async () => {
-    const client = await TestClient.connect(port);
-    await client.receive();
-
-    const parentId = await createAndActivateSession(client, "Parent");
-    client.close();
-
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/fork`,
-      payload: { branchName: "has spaces" },
-    });
-    expect(res.statusCode).toBe(400);
-  });
-
-  it("fork_session returns 404 for nonexistent session via HTTP", async () => {
-    const res = await app.inject({
-      method: "POST",
-      url: "/api/sessions/nonexistent/fork",
-      payload: { branchName: "feature" },
-    });
-    expect(res.statusCode).toBe(404);
-  });
-
   it("list sibling sessions returns 404 for nonexistent session", async () => {
     const res = await app.inject({ method: "GET", url: "/api/sessions/nonexistent/worktrees" });
     expect(res.statusCode).toBe(404);
@@ -185,13 +126,11 @@ describe("Integration: Session clones", () => {
     const parentId = await createAndActivateSession(client, "Parent");
     client.close();
 
-    const forkRes = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/fork`,
-      payload: { branchName: "to-archive" },
-    });
-    expect(forkRes.statusCode).toBe(200);
-    const childId = forkRes.json().session.id;
+    const parentClient = await TestClient.connect(port, parentId);
+    await parentClient.receiveType("preview_status");
+    parentClient.send({ type: "rewind_at_gap", gapPosition: 0, action: "fork", sessionName: "To archive" });
+    const { childSessionId: childId } = await parentClient.receiveType("session_forked") as WsSessionForked;
+    parentClient.close();
     const childSession = sessionManager.get(childId);
     const childDir = childSession!.workspaceDir!;
 
@@ -203,52 +142,5 @@ describe("Integration: Session clones", () => {
 
     // With no remote, unarchive cannot restore a deleted workspace.
     expect(fs.existsSync(childDir)).toBe(true);
-  }, 15_000);
-
-  it("merge_session returns 404 for nonexistent target session via HTTP", async () => {
-    const res = await app.inject({
-      method: "POST",
-      url: "/api/sessions/nonexistent/git/merge",
-      payload: { sourceSessionId: "anything" },
-    });
-    expect(res.statusCode).toBe(404);
-  });
-
-  it("merge_session merges a session branch into the parent session via HTTP", async () => {
-    const client = await TestClient.connect(port);
-    await client.receive();
-
-    const parentId = await createAndActivateSession(client, "Parent");
-    expect(parentId).toBeTruthy();
-    client.close();
-
-    const forkRes = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/fork`,
-      payload: { branchName: "to-merge" },
-    });
-    expect(forkRes.statusCode).toBe(200);
-
-    const childId = forkRes.json().session.id;
-    const childSession = sessionManager.get(childId);
-    const childDir = childSession!.workspaceDir!;
-
-    fs.writeFileSync(path.join(childDir, "feature.txt"), "new feature");
-    const childGit = new GitManager(childDir);
-    await childGit.autoCommit("Add feature");
-
-    const mergeRes = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/git/merge`,
-      payload: { sourceSessionId: childId },
-    });
-    expect(mergeRes.statusCode).toBe(200);
-    const body = mergeRes.json();
-    expect(body.success).toBe(true);
-    expect(body.message).toContain("to-merge");
-
-    const parentSession = sessionManager.get(parentId);
-    expect(parentSession).toBeDefined();
-    expect(fs.existsSync(path.join(parentSession!.workspaceDir!, "feature.txt"))).toBe(true);
   }, 15_000);
 });

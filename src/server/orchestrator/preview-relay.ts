@@ -19,10 +19,10 @@ import { attachStdio } from "./plugin-cli-run.js";
 import { isRelayNetworkHeld, registerPreviewRelay } from "./preview-relay-hooks.js";
 import { stackLabel, stackLabelFilters } from "./stack-label.js";
 
-export const DEFAULT_PREVIEW_RELAY_PORT = 4125;
+const DEFAULT_PREVIEW_RELAY_PORT = 4125;
 
 /** The `shipit-egress-` prefix is one the Docker proxy refuses from sessions. */
-export const PREVIEW_RELAY_LABEL = "shipit-egress-preview-relay";
+const PREVIEW_RELAY_LABEL = "shipit-egress-preview-relay";
 
 const GUARD_OWNER = "preview-relay";
 const RELAY_USER = "913:913";
@@ -48,7 +48,7 @@ const PARENT_SESSION_LABEL = "shipit-parent-session";
 const SERVICE_NAME_LABEL = "shipit-service-name";
 const ONE_OFF_LABEL = "com.docker.compose.oneoff";
 
-export interface PreviewRelaySession {
+interface PreviewRelaySession {
   /** The services the project marks with `x-shipit-webrtc: true`. */
   webrtcServices(): string[];
   noteForService(name: string, text: string): void;

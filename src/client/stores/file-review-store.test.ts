@@ -58,7 +58,6 @@ function makeDraft(overrides?: Partial<FileReview>): FileReview {
     fileType: overrides?.fileType ?? "markdown",
     status: overrides?.status ?? "draft",
     comments: overrides?.comments ?? [],
-    docSnapshotHash: overrides?.docSnapshotHash ?? "h",
     createdAt: overrides?.createdAt ?? "2025-01-01T00:00:00Z",
     updatedAt: overrides?.updatedAt ?? "2025-01-01T00:00:00Z",
     sentAt: overrides?.sentAt,

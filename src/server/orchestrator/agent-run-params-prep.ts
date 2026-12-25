@@ -12,9 +12,6 @@ export type PrepareRunParamsFn = (
   input: PrepareRunParamsInput,
 ) => AgentRunParams;
 
-export { prepareClaudeRunParams } from "./agents/claude/run-params-prep.js";
-export { prepareCodexRunParams } from "./agents/codex/run-params-prep.js";
-
 export const identityPrepareRunParams: PrepareRunParamsFn = (params) => params;
 
 export function getPrepareRunParams(

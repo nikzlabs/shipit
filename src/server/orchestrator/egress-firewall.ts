@@ -131,16 +131,3 @@ export function extractNetworkGateways(networkInfo: unknown): string[] {
   }
   return [...out];
 }
-
-export function buildIpsetMembers(opts: { ips?: readonly string[]; cidrs?: readonly string[] }): string[] {
-  const members = new Set<string>();
-  for (const ip of opts.ips ?? []) {
-    const v = ip.trim();
-    if (v && isValidIp(v)) members.add(v);
-  }
-  for (const cidr of opts.cidrs ?? []) {
-    const v = cidr.trim();
-    if (v && isValidCidr(v)) members.add(v);
-  }
-  return [...members].sort();
-}

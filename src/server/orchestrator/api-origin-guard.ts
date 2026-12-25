@@ -54,10 +54,6 @@ export function parseOrigin(origin: string): { host: string; protocol: string } 
   }
 }
 
-export function parseOriginHost(origin: string): string | null {
-  return parseOrigin(origin)?.host ?? null;
-}
-
 // Enforce scheme only with a TLS signal; some terminating proxies omit that header.
 function requestIsSecure(request: FastifyRequest): boolean {
   const forwarded = headerValue(request.headers["x-forwarded-proto"])?.split(",")[0]?.trim();

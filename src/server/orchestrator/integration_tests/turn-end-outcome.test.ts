@@ -213,7 +213,6 @@ describe("last_turn_outcome (docs/324-scheduled-sessions req 31)", () => {
       emitUserEcho: false,
       persistUserMessage: vi.fn(),
       isNewSession: false,
-      fallbackTitle: "t",
       turnStartHeadHash: null,
       drainNext: vi.fn(async () => {}),
       emit: () => {},

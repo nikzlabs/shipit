@@ -40,7 +40,6 @@ function buildDeps(opts: { orphanedStacks?: string[] } = {}): {
     authManagers: new Map(),
     runnerRegistry: {
       disposeAll: vi.fn(() => { order.push("runnerRegistry.disposeAll"); }),
-      get: vi.fn(() => undefined),
     },
     serviceManagers,
     autoPushScheduler: {
@@ -65,18 +64,6 @@ describe("registerShutdownHook", () => {
 
     expect(serviceManagers.get("orphan")).toBeUndefined();
     expect(order).toContain("serviceManagers.stop:orphan");
-  });
-
-  it("leaves a stack alone while its session still has a live runner", async () => {
-    const { app, run } = captureOnClose();
-    const { deps, order } = buildDeps({ orphanedStacks: ["live"] });
-    (deps.runnerRegistry as unknown as { get: ReturnType<typeof vi.fn> }).get =
-      vi.fn(() => ({}) as never);
-
-    registerShutdownHook(app, deps);
-    await run();
-
-    expect(order).not.toContain("serviceManagers.stop:live");
   });
 
   it("disposes the container manager without destroying any container", async () => {

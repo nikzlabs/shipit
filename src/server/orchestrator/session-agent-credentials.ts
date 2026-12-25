@@ -17,7 +17,6 @@ import {
 } from "./token-sync-manager.js";
 import {
   AGENT_CREDENTIAL_PATHS,
-  SHARED_CREDENTIAL_PATHS,
   SUB_AGENT_HOME_SUBDIR,
   agentCredentialDirs,
   chownSessionCredentialsTree,
@@ -250,10 +249,7 @@ function provisionAgentCredentialsFromRoot(
 ): void {
   const dir = perSessionCredentialsDir(credentialsRoot, sessionId);
   fs.mkdirSync(dir, { recursive: true });
-  // Shared credentials and Git identity may have changed since the warm scaffold.
-  for (const rel of SHARED_CREDENTIAL_PATHS) {
-    copyCredentialPath(credentialsRoot, dir, rel);
-  }
+  // The Git identity may have changed since the warm scaffold.
   writeSessionGitConfig(credentialsRoot, sessionId);
   for (const rel of AGENT_CREDENTIAL_PATHS[agentId]) {
     if (replaceExistingProviderSubtree) {

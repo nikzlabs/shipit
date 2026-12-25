@@ -107,12 +107,6 @@ describe("RepoStore", () => {
     expect(list[1].url).toBe("https://github.com/a/repo.git");
   });
 
-  it("clear empties all data", () => {
-    store.add("https://github.com/owner/repo.git");
-    store.clear();
-    expect(store.list()).toHaveLength(0);
-  });
-
   it("has returns correct boolean", () => {
     expect(store.has("https://github.com/owner/repo.git")).toBe(false);
     store.add("https://github.com/owner/repo.git");

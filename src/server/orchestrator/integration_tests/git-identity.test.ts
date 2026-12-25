@@ -82,9 +82,6 @@ describe("Integration: git identity flow", () => {
   it("sends git_identity_required when no global identity is set", async () => {
     port = await startApp();
 
-    fs.mkdirSync(sessionDir, { recursive: true });
-    sessionManager.track(sessionId, "Test session", sessionDir);
-
     const client = await TestClient.connect(port, sessionId);
 
     const identityMsg = await client.receiveType("git_identity_required");
@@ -99,7 +96,6 @@ describe("Integration: git identity flow", () => {
     setGitIdentity("Test User", "test@example.com");
 
     await initSessionRepo();
-    sessionManager.track(sessionId, "Test session", sessionDir);
 
     const client = await TestClient.connect(port, sessionId);
 

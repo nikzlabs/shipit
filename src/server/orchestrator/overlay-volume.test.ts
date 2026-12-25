@@ -3,7 +3,7 @@ import type Docker from "dockerode";
 import {
   overlayVolumeName,
   overlayScopeHash,
-  overlayBaseDir,
+  overlayBaseGenDir,
   resolveVolumeMountpoint,
   createOverlayVolume,
   overlayDriverOpts,
@@ -22,12 +22,8 @@ function makeFakeDocker(opts: {
   inspect?: (name: string) => Promise<{ Mountpoint?: string }>;
   remove?: (name: string) => Promise<void>;
 } = {}) {
-  const created: { Name: string; Driver?: string; DriverOpts?: Record<string, string>; Labels?: Record<string, string> }[] = [];
   const removed: string[] = [];
   const docker = {
-    createVolume: vi.fn(async (config: { Name: string }) => {
-      created.push(config as (typeof created)[number]);
-    }),
     getVolume: (name: string) => ({
       inspect: async () =>
         opts.inspect ? opts.inspect(name) : { Mountpoint: `/var/lib/docker/volumes/${name}/_data` },
@@ -37,7 +33,7 @@ function makeFakeDocker(opts: {
       },
     }),
   };
-  return { docker: docker as unknown as Docker, created, removed };
+  return { docker: docker as unknown as Docker, removed };
 }
 
 function notFound(): Error & { statusCode: number } {
@@ -121,9 +117,9 @@ describe("overlay naming helpers", () => {
     expect(/^shipit-([a-f0-9-]{12})_/.exec(nm)?.[1]).toBe("abcdef012345");
   });
 
-  it("overlayBaseDir places the base under overlay-base/<hash>, not dep-cache", () => {
-    const dir = overlayBaseDir("/workspace", "0123456789abcdef");
-    expect(dir).toBe("/workspace/overlay-base/0123456789abcdef");
+  it("overlayBaseGenDir places the base under overlay-base/<hash>, not dep-cache", () => {
+    const dir = overlayBaseGenDir("/workspace", "0123456789abcdef", 1);
+    expect(dir).toBe("/workspace/overlay-base/0123456789abcdef/g1");
     expect(dir).not.toContain("dep-cache");
   });
 });
@@ -332,7 +328,6 @@ describe("createOverlayVolume", () => {
 
     const result = await createOverlayVolume(docker, rotated, {}, { releaseHolders: true });
 
-    expect(result.unchanged).toBe(false);
     expect(result.releasedHolders.sort()).toEqual(["assetgen-1", "dev-1"]);
     expect(removedContainers.sort()).toEqual(["assetgen-1", "dev-1"]);
     expect(store.get(rotated.volumeName)?.Options.o).toBe(overlayDriverOpts(rotated));
@@ -403,7 +398,7 @@ describe("createOverlayVolume", () => {
 
     await expect(createOverlayVolume(docker, { ...spec, volumeName: "v1" })).rejects.toThrow("boom");
     await expect(createOverlayVolume(docker, { ...spec, volumeName: "v2" }))
-      .resolves.toEqual({ unchanged: false, releasedHolders: [] });
+      .resolves.toEqual({ releasedHolders: [] });
   });
 });
 

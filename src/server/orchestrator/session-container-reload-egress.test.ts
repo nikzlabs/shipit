@@ -442,7 +442,6 @@ describe("reconcileAdoptedFirewalls (docs/319)", () => {
     const manager = await buildManager({ contained: false, extraHosts: [] });
     composeSessions(manager, { new: "no-resolv\n" });
     const docker = manager.dockerClient as unknown as { getContainer: ReturnType<typeof vi.fn> };
-    const readable = docker.getContainer.getMockImplementation()!;
     docker.getContainer.mockImplementationOnce(() => ({ inspect: vi.fn(async () => { throw new Error("daemon busy"); }) }));
     await manager.reconcileAdoptedFirewalls({ retryDelayMs: 0 });
     expect(containedSessions()).toEqual(["old", "new"]);
@@ -451,7 +450,6 @@ describe("reconcileAdoptedFirewalls (docs/319)", () => {
     docker.getContainer.mockImplementation(() => ({ inspect: vi.fn(async () => { throw new Error("daemon busy"); }) }));
     await manager.reconcileAdoptedFirewalls({ retryDelayMs: 0 });
     expect(containedSessions()).toEqual(["old"]);
-    docker.getContainer.mockImplementation(readable);
   });
 
   it("does not read the resolvers again after a refresh that failed", async () => {

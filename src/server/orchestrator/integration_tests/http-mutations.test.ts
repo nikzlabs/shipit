@@ -1019,13 +1019,10 @@ describe("Integration: Phase 2 HTTP mutation endpoints", () => {
     });
 
     it("posts a PR-level comment to the current-branch PR", async () => {
-      await createSession("s1", "Session 1");
+      const dir = await createSession("s1", "Session 1");
       await githubAuthManager.setToken("ghp_test");
-      await app.inject({
-        method: "POST",
-        url: "/api/sessions/s1/git/remotes",
-        payload: { name: "origin", url: "https://github.com/user/repo.git" },
-      });
+      await new GitManager(dir).addRemote("origin", "https://github.com/user/repo.git");
+      sessionManager.setRemoteUrl("s1", "https://github.com/user/repo.git");
       githubAuthManager.setPrData({
         url: "https://github.com/user/repo/pull/7",
         number: 7,
@@ -1042,54 +1039,6 @@ describe("Integration: Phase 2 HTTP mutation endpoints", () => {
       expect(res.statusCode).toBe(200);
       expect(res.json()).toMatchObject({ number: 7 });
       expect(githubAuthManager.lastIssueComment).toEqual({ pullNumber: 7, body: "Looks good to me" });
-    });
-  });
-
-  describe("POST /api/sessions/:id/git/remotes", () => {
-    it("adds a remote and returns remotes list", async () => {
-      await createSession("s1", "Session 1");
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/sessions/s1/git/remotes",
-        payload: { name: "origin", url: "https://github.com/user/repo.git" },
-      });
-      expect(res.statusCode).toBe(200);
-      const body = res.json();
-      expect(body.remotes).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({ name: "origin", url: "https://github.com/user/repo.git" }),
-        ]),
-      );
-    });
-
-    it("caches remoteUrl in session metadata when setting origin", async () => {
-      await createSession("s1", "Session 1");
-      await app.inject({
-        method: "POST",
-        url: "/api/sessions/s1/git/remotes",
-        payload: { name: "origin", url: "https://github.com/cached/url.git" },
-      });
-      expect(sessionManager.get("s1")?.remoteUrl).toBe("https://github.com/cached/url.git");
-    });
-
-    it("returns 400 for empty remote name", async () => {
-      await createSession("s1", "Session 1");
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/sessions/s1/git/remotes",
-        payload: { name: "", url: "https://github.com/user/repo.git" },
-      });
-      expect(res.statusCode).toBe(400);
-    });
-
-    it("returns 400 for empty url", async () => {
-      await createSession("s1", "Session 1");
-      const res = await app.inject({
-        method: "POST",
-        url: "/api/sessions/s1/git/remotes",
-        payload: { name: "origin", url: "" },
-      });
-      expect(res.statusCode).toBe(400);
     });
   });
 

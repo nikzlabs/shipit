@@ -1,8 +1,6 @@
 import type { AgentRegistry } from "../../shared/agent-registry.js";
-import type { CredentialStore } from "../credential-store.js";
 import type { SessionRunnerRegistry } from "../session-runner.js";
 import type { SessionManager } from "../sessions.js";
-import type { AuthManager } from "../agents/claude/auth-manager.js";
 import type {
   PermissionMode,
   ImageAttachment,
@@ -65,8 +63,6 @@ export interface DispatchAgentMessageResult {
 export interface DispatchAgentMessageDeps {
   runnerRegistry: SessionRunnerRegistry;
   agentRegistry: AgentRegistry;
-  credentialStore: CredentialStore;
-  authManager: AuthManager;
   sessionManager: SessionManager;
   graduation: Omit<GraduateSessionDeps, "runnerRegistry" | "sessionManager">;
   warmSessionForRepo?: (repoUrl: string) => Promise<void>;

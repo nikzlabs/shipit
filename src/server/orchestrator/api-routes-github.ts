@@ -31,7 +31,6 @@ import {
   viewWorkflow,
   mergePullRequest,
   agentMergePullRequest,
-  generatePrDescription,
   setGitHubToken,
   gitHubLogout,
   triggerCIFix,
@@ -337,10 +336,10 @@ export async function registerGitHubRoutes(
         if (rel.mechanism === "release-branch" && !plan.prerelease) {
           const branch = rel.branch ?? "stable";
           await git.fetch("origin");
-          const assessment = await assessMergeAutoPublish(git, branch);
+          const autoPublishWarning = await assessMergeAutoPublish(git, branch);
           // plan may already warn that the notes are missing (docs/309 req 10);
           // both describe the same release, so neither may silence the other.
-          const warnings = [plan.warning, assessment.warning].filter(Boolean);
+          const warnings = [plan.warning, autoPublishWarning].filter(Boolean);
           if (warnings.length > 0) plan.warning = warnings.join(" ");
         }
         // `plan` is read-only: proposing a release is the agent's act, not a
@@ -467,10 +466,10 @@ export async function registerGitHubRoutes(
         }
 
         if (result.kind === "pr-opened") {
-          const assessment = await assessMergeAutoPublish(git, result.releaseBranch);
+          const autoPublishWarning = await assessMergeAutoPublish(git, result.releaseBranch);
           // prepare may already warn that the notes won't publish (docs/309);
           // both describe the same merge, so neither may silence the other.
-          const warnings = [result.warning, assessment.warning].filter(Boolean);
+          const warnings = [result.warning, autoPublishWarning].filter(Boolean);
           if (warnings.length > 0) result.warning = warnings.join(" ");
         }
         return result;
@@ -1436,24 +1435,6 @@ export async function registerGitHubRoutes(
   );
 
   app.post<{ Params: { id: string } }>(
-    "/api/sessions/:id/pr/description",
-    async (request, reply) => {
-      const dir = resolveSessionDir(sessionManager, request.params.id, reply);
-      if (!dir) return;
-      try {
-        const git = createGitManager(dir);
-        return await generatePrDescription(git, deps.generateText, dir, request.params.id);
-      } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to generate description: ${getErrorMessage(err)}` });
-      }
-    },
-  );
-
-  app.post<{ Params: { id: string } }>(
     "/api/sessions/:id/pr/fix-ci",
     async (request, reply) => {
       try {
@@ -1461,7 +1442,7 @@ export async function registerGitHubRoutes(
           reply.code(500).send({ error: "PR status poller not available" });
           return;
         }
-        return await triggerCIFix(
+        await triggerCIFix(
           deps.githubAuthManager,
           deps.prStatusPoller,
           deps.runnerRegistry,
@@ -1471,6 +1452,7 @@ export async function registerGitHubRoutes(
           deps.credentialStore,
           deps.providerAccountManager,
         );
+        reply.code(204).send();
       } catch (err) {
         if (err instanceof ServiceError) {
           reply.code(err.statusCode).send({ error: err.message });

@@ -18,7 +18,7 @@ This design keeps `ServicePoller` as the thing that *reconciles one project*, an
 2. **One host-wide backstop**, every 5 minutes, for all sessions in one Engine API call (req 5).
 3. **A resync** whenever the event stream reconnects, because events are lost across a disconnect.
 
-Everything is in-process Engine API through dockerode (`service-manager.ts` already receives a client via `containerManager.getDockerClient()`); no step spawns a process.
+Everything is in-process Engine API through dockerode (`service-manager.ts` already receives a client via `containerManager.dockerClient`); no step spawns a process.
 
 ## The event source is the existing stream
 

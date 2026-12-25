@@ -15,7 +15,6 @@ import {
   discardWarmSession,
   archiveSession,
   ServiceError,
-  createClaimSessionService,
   ClaimAbortedError,
   refreshRepoDefaultBranch,
 } from "./services/index.js";
@@ -28,23 +27,6 @@ export async function registerSessionReposRoutes(
   deps: ApiDeps,
 ): Promise<void> {
   const { sessionManager, createGitManager, createRepoGit } = deps;
-
-  // Share the claim service: its per-repo lock lives in the instance's closure.
-  const claimSessionService = deps.claimSessionService ?? createClaimSessionService({
-    sessionManager,
-    repoStore: deps.repoStore,
-    createGitManager: deps.createGitManager,
-    createRepoGit,
-    githubAuthManager: deps.githubAuthManager,
-    getSharedRepoDir: deps.getSharedRepoDir,
-    createSessionDirFull: deps.createSessionDirFull,
-    sseBroadcast: deps.sseBroadcast,
-    ...(deps.warmSessionForRepo ? { warmSessionForRepo: deps.warmSessionForRepo } : {}),
-    ...(deps.waitForWarmSession ? { waitForWarmSession: deps.waitForWarmSession } : {}),
-    ...(deps.shouldSkipClaimFetch ? { shouldSkipClaimFetch: deps.shouldSkipClaimFetch } : {}),
-    ...(deps.containerManager ? { containerManager: deps.containerManager } : {}),
-    ...(deps.egressAllowlistStore ? { egressAllowlistStore: deps.egressAllowlistStore } : {}),
-  });
 
   app.get("/api/repos", async () => {
     return { repos: listRepos(deps.repoStore) };
@@ -325,7 +307,7 @@ export async function registerSessionReposRoutes(
       let clientGone = false;
       reply.raw.once("close", () => { clientGone = !reply.raw.writableFinished; });
       try {
-        const result = await claimSessionService.claim(url, {
+        const result = await deps.claimSessionService.claim(url, {
           isCancelled: () => clientGone,
           ...(typeof tabId === "string" && tabId.length > 0 && tabId.length <= 64 ? { tabId } : {}),
         });

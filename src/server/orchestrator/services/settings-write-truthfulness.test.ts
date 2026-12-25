@@ -236,7 +236,7 @@ describe("applyEgressHostRemove: `applied` means the host came off", () => {
     // changed (planning#537).
     expect(outcome.status).toBe("partial");
     expect(outcome.detail).toContain("operator");
-    expect(fx.store.isDefaultSuppressed(".github.com")).toBe(true);
+    expect(fx.store.listSuppressedDefaults()).toContain(".github.com");
     expect(fx.effective().map((entry) => entry.host)).toContain(".github.com");
 
     // Now nothing is left for this write to change, so `failed` is true of it.
@@ -282,7 +282,7 @@ describe("applyEgressHostRemove: `applied` means the host came off", () => {
 
     expect(outcome.status).toBe("failed");
     expect(fx.store.listHosts(EGRESS_GLOBAL_SCOPE)).toEqual(["openrouter.ai"]);
-    expect(fx.store.isDefaultSuppressed("openrouter.ai")).toBe(false);
+    expect(fx.store.listSuppressedDefaults()).not.toContain("openrouter.ai");
   });
 
   it("says the host is still reachable when a broader entry covers it", async () => {

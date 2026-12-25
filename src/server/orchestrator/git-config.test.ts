@@ -312,8 +312,6 @@ describe("git-config: setGlobalCredentialHelper / clearGlobalCredentialHelper", 
   });
 
   it("a fresh workspace (no local helper) authenticates against a private remote via the global helper", () => {
-    const captureDir = path.join(tmpDir, "capture");
-    fs.mkdirSync(captureDir);
     setGlobalCredentialHelper("the-test-token");
 
     const out = execSync("printf 'protocol=https\\nhost=github.com\\n\\n' | git credential fill", {

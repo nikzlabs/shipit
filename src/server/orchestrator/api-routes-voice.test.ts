@@ -31,7 +31,6 @@ function anthropicKeyRoute(): CredentialRoute {
  */
 function makeCredentialStore(backgroundWork: CredentialRoute[] = []) {
   const keys = new Map<string, string>();
-  let deliveryMode: "native" | "external" | "both" = "native";
   let webhook: { url: string; token: string } | null = null;
   return {
     getNonTurnModel: vi.fn(() => undefined),
@@ -56,10 +55,7 @@ function makeCredentialStore(backgroundWork: CredentialRoute[] = []) {
     getConfiguredVoiceProviders: vi.fn((): string[] =>
       [...keys.entries()].filter(([, v]) => v.trim()).map(([id]) => id),
     ),
-    getVoiceDeliveryMode: vi.fn(() => deliveryMode),
-    setVoiceDeliveryMode: vi.fn((m: "native" | "external" | "both") => {
-      deliveryMode = m;
-    }),
+    getVoiceDeliveryMode: vi.fn(() => "native" as const),
     getVoiceWebhook: vi.fn(() => webhook),
     setVoiceWebhook: vi.fn((url: string, token: string) => {
       webhook = { url, token };

@@ -10,10 +10,10 @@ import {
   USER_CODE_PATTERN,
   VERIFICATION_URL_PATTERN,
   extractCodexPlan,
-  type CodexAuthFailedEvent,
-  type CodexAuthPendingEvent,
   type SpawnFn,
 } from "./auth-manager.js";
+import type { AgentAuthFailedPayload } from "../../agent-auth-manager.js";
+import type { AgentAuthPendingDetails } from "../../../shared/types/ws-server-messages.js";
 import type { AgentAuthLogPayload, AgentAuthProgressPayload } from "../auth-diagnostics.js";
 import {
   collectDescendants,
@@ -116,11 +116,11 @@ describe("CodexAuthManager / startDeviceFlow", () => {
     expect(calls[0].args).toEqual(["login", "--device-auth"]);
   });
 
-  it("emits codex_auth_pending with URL + code parsed from stdout", async () => {
+  it("emits pending with URL + code parsed from stdout", async () => {
     const { proc, spawnFn } = makeSpawn();
     const mgr = new CodexAuthManager({ spawn: spawnFn, checkAuthFile: () => false });
-    const pending = new Promise<CodexAuthPendingEvent>((resolve) => {
-      mgr.once("codex_auth_pending", (ev: CodexAuthPendingEvent) => resolve(ev));
+    const pending = new Promise<AgentAuthPendingDetails>((resolve) => {
+      mgr.once("pending", resolve);
     });
 
     mgr.startDeviceFlow();
@@ -130,16 +130,19 @@ describe("CodexAuthManager / startDeviceFlow", () => {
     );
 
     const ev = await pending;
-    expect(ev.verificationUri).toBe("https://auth.openai.com/codex/device");
-    expect(ev.userCode).toBe("K8RE-8MIGC");
-    expect(ev.expiresInSec).toBeGreaterThan(0);
+    expect(ev).toEqual({
+      kind: "device-code",
+      verificationUri: "https://auth.openai.com/codex/device",
+      userCode: "K8RE-8MIGC",
+      expiresInSec: 900,
+    });
   });
 
-  it("emits codex_auth_pending only once even if URL/code re-printed", async () => {
+  it("emits pending only once even if URL/code re-printed", async () => {
     const { proc, spawnFn } = makeSpawn();
     const mgr = new CodexAuthManager({ spawn: spawnFn, checkAuthFile: () => false });
-    const events: CodexAuthPendingEvent[] = [];
-    mgr.on("codex_auth_pending", (ev: CodexAuthPendingEvent) => events.push(ev));
+    const events: AgentAuthPendingDetails[] = [];
+    mgr.on("pending", (ev) => events.push(ev));
 
     mgr.startDeviceFlow();
     emitStdout(proc.stdout, "https://auth.openai.com/codex/device\nK8RE-8MIGC\n");
@@ -151,21 +154,20 @@ describe("CodexAuthManager / startDeviceFlow", () => {
   it("strips ANSI escape codes before regex matching", async () => {
     const { proc, spawnFn } = makeSpawn();
     const mgr = new CodexAuthManager({ spawn: spawnFn, checkAuthFile: () => false });
-    const pending = new Promise<CodexAuthPendingEvent>((resolve) => {
-      mgr.once("codex_auth_pending", (ev: CodexAuthPendingEvent) => resolve(ev));
+    const pending = new Promise<AgentAuthPendingDetails>((resolve) => {
+      mgr.once("pending", resolve);
     });
     mgr.startDeviceFlow();
     emitStdout(proc.stdout, "\x1b[1mhttps://auth.openai.com/codex/device\x1b[0m\n\x1b[33mK8RE-8MIGC\x1b[0m\n");
     const ev = await pending;
-    expect(ev.verificationUri).toBe("https://auth.openai.com/codex/device");
-    expect(ev.userCode).toBe("K8RE-8MIGC");
+    expect(ev).toMatchObject({ verificationUri: "https://auth.openai.com/codex/device", userCode: "K8RE-8MIGC" });
   });
 
-  it("emits codex_auth_complete on exit code 0 + credentials on disk", async () => {
+  it("emits complete on exit code 0 + credentials on disk", async () => {
     const { proc, spawnFn } = makeSpawn();
     let credsOnDisk = false;
     const mgr = new CodexAuthManager({ spawn: spawnFn, checkAuthFile: () => credsOnDisk });
-    const complete = new Promise<void>((resolve) => mgr.once("codex_auth_complete", () => resolve()));
+    const complete = new Promise<void>((resolve) => mgr.once("complete", () => resolve()));
 
     mgr.startDeviceFlow();
     credsOnDisk = true;
@@ -174,43 +176,43 @@ describe("CodexAuthManager / startDeviceFlow", () => {
     await complete;
   });
 
-  it("emits codex_auth_failed when exit 0 but no credentials written", async () => {
+  it("emits failed when exit 0 but no credentials written", async () => {
     const { proc, spawnFn } = makeSpawn();
     const mgr = new CodexAuthManager({ spawn: spawnFn, checkAuthFile: () => false });
-    const failed = new Promise<CodexAuthFailedEvent>((resolve) => {
-      mgr.once("codex_auth_failed", (ev: CodexAuthFailedEvent) => resolve(ev));
+    const failed = new Promise<AgentAuthFailedPayload | undefined>((resolve) => {
+      mgr.once("failed", resolve);
     });
     mgr.startDeviceFlow();
     proc.emit("close", 0);
     const ev = await failed;
-    expect(ev.reason).toBe("error");
-    expect(ev.message).toMatch(/credentials/i);
+    expect(ev?.reason).toBe("error");
+    expect(ev?.message).toMatch(/credentials/i);
   });
 
-  it("emits codex_auth_failed on non-zero exit", async () => {
+  it("emits failed on non-zero exit", async () => {
     const { proc, spawnFn } = makeSpawn();
     const mgr = new CodexAuthManager({ spawn: spawnFn, checkAuthFile: () => false });
-    const failed = new Promise<CodexAuthFailedEvent>((resolve) => {
-      mgr.once("codex_auth_failed", (ev: CodexAuthFailedEvent) => resolve(ev));
+    const failed = new Promise<AgentAuthFailedPayload | undefined>((resolve) => {
+      mgr.once("failed", resolve);
     });
     mgr.startDeviceFlow();
     proc.emit("close", 1);
     const ev = await failed;
-    expect(ev.reason).toBe("error");
-    expect(ev.message).toMatch(/code 1/);
+    expect(ev?.reason).toBe("error");
+    expect(ev?.message).toMatch(/code 1/);
   });
 
-  it("emits codex_auth_failed when spawn throws", () => {
+  it("emits failed when spawn throws", () => {
     const failingSpawn: SpawnFn = () => {
       throw new Error("ENOENT");
     };
     const mgr = new CodexAuthManager({ spawn: failingSpawn, checkAuthFile: () => false });
-    const events: CodexAuthFailedEvent[] = [];
-    mgr.on("codex_auth_failed", (ev: CodexAuthFailedEvent) => events.push(ev));
+    const events: (AgentAuthFailedPayload | undefined)[] = [];
+    mgr.on("failed", (ev) => events.push(ev));
     mgr.startDeviceFlow();
     expect(events).toHaveLength(1);
-    expect(events[0].reason).toBe("error");
-    expect(events[0].message).toBe("ENOENT");
+    expect(events[0]?.reason).toBe("error");
+    expect(events[0]?.message).toBe("ENOENT");
   });
 
   it("does nothing when called twice in a row", () => {
@@ -224,8 +226,8 @@ describe("CodexAuthManager / startDeviceFlow", () => {
   it("re-emits the cached pending event when start is called against a running flow", async () => {
     const { proc, spawnFn } = makeSpawn();
     const mgr = new CodexAuthManager({ spawn: spawnFn, checkAuthFile: () => false });
-    const events: CodexAuthPendingEvent[] = [];
-    mgr.on("codex_auth_pending", (ev: CodexAuthPendingEvent) => events.push(ev));
+    const events: AgentAuthPendingDetails[] = [];
+    mgr.on("pending", (ev) => events.push(ev));
 
     mgr.startDeviceFlow();
     emitStdout(
@@ -240,43 +242,43 @@ describe("CodexAuthManager / startDeviceFlow", () => {
     expect(events[1]).toEqual(events[0]);
   });
 
-  it("getPendingEvent returns the live event while in-flight and null otherwise", async () => {
+  it("getPendingPayload returns the live event while in-flight and null otherwise", async () => {
     const { proc, spawnFn } = makeSpawn();
     const mgr = new CodexAuthManager({ spawn: spawnFn, checkAuthFile: () => false });
-    expect(mgr.getPendingEvent()).toBeNull();
+    expect(mgr.getPendingPayload()).toBeNull();
 
     mgr.startDeviceFlow();
-    expect(mgr.getPendingEvent()).toBeNull();
+    expect(mgr.getPendingPayload()).toBeNull();
 
     emitStdout(proc.stdout, "https://auth.openai.com/codex/device\nK8RE-8MIGC\n");
     await new Promise((r) => setImmediate(r));
-    const snap = mgr.getPendingEvent();
-    expect(snap).not.toBeNull();
-    expect(snap?.verificationUri).toBe("https://auth.openai.com/codex/device");
-    expect(snap?.userCode).toBe("K8RE-8MIGC");
+    expect(mgr.getPendingPayload()).toMatchObject({
+      verificationUri: "https://auth.openai.com/codex/device",
+      userCode: "K8RE-8MIGC",
+    });
 
     mgr.cancel();
-    expect(mgr.getPendingEvent()).toBeNull();
+    expect(mgr.getPendingPayload()).toBeNull();
   });
 
   it("clears the cached pending event on successful completion", async () => {
     const { proc, spawnFn } = makeSpawn();
     let credsOnDisk = false;
     const mgr = new CodexAuthManager({ spawn: spawnFn, checkAuthFile: () => credsOnDisk });
-    const complete = new Promise<void>((resolve) => mgr.once("codex_auth_complete", () => resolve()));
+    const complete = new Promise<void>((resolve) => mgr.once("complete", () => resolve()));
 
     mgr.startDeviceFlow();
     emitStdout(proc.stdout, "https://auth.openai.com/codex/device\nK8RE-8MIGC\n");
     await new Promise((r) => setImmediate(r));
-    expect(mgr.getPendingEvent()).not.toBeNull();
+    expect(mgr.getPendingPayload()).not.toBeNull();
 
     credsOnDisk = true;
     proc.emit("close", 0);
     await complete;
-    expect(mgr.getPendingEvent()).toBeNull();
+    expect(mgr.getPendingPayload()).toBeNull();
   });
 
-  it("emits codex_auth_failed with reason=timeout after the device-code TTL", async () => {
+  it("emits failed with reason=timeout after the device-code TTL", async () => {
     vi.useFakeTimers();
     const { proc, spawnFn } = makeSpawn();
     const mgr = new CodexAuthManager({
@@ -284,13 +286,13 @@ describe("CodexAuthManager / startDeviceFlow", () => {
       checkAuthFile: () => false,
       timeoutMs: 1000,
     });
-    const failed = new Promise<CodexAuthFailedEvent>((resolve) => {
-      mgr.once("codex_auth_failed", (ev: CodexAuthFailedEvent) => resolve(ev));
+    const failed = new Promise<AgentAuthFailedPayload | undefined>((resolve) => {
+      mgr.once("failed", resolve);
     });
     mgr.startDeviceFlow();
     vi.advanceTimersByTime(1001);
     const ev = await failed;
-    expect(ev.reason).toBe("timeout");
+    expect(ev?.reason).toBe("timeout");
     expect(proc.killed).toBe(true);
   });
 });
@@ -311,7 +313,7 @@ describe("CodexAuthManager / cancel + signOut", () => {
     const { proc, spawnFn } = makeSpawn();
     const mgr = new CodexAuthManager({ spawn: spawnFn, checkAuthFile: () => false });
     let failedFired = false;
-    mgr.on("codex_auth_failed", () => { failedFired = true; });
+    mgr.on("failed", () => { failedFired = true; });
     mgr.startDeviceFlow();
     mgr.cancel();
     proc.emit("close", 0);
@@ -417,13 +419,13 @@ describe.skipIf(!fs.existsSync("/proc/1/stat"))("CodexAuthManager tree teardown 
       // the fixture is ready would fail correct code on a loaded box.
       timeoutMs: 10_000,
     });
-    const failed = new Promise<CodexAuthFailedEvent>((resolve) => {
-      mgr.once("codex_auth_failed", (ev: CodexAuthFailedEvent) => resolve(ev));
+    const failed = new Promise<AgentAuthFailedPayload | undefined>((resolve) => {
+      mgr.once("failed", resolve);
     });
     mgr.startDeviceFlow();
     const roster = await readyRoster();
 
-    expect((await failed).reason).toBe("timeout");
+    expect((await failed)?.reason).toBe("timeout");
     await expectAllDead(roster);
   }, 40_000);
 });
@@ -753,9 +755,9 @@ describe("what the Codex sign-in reports to the panel", () => {
     mgr.startDeviceFlow({ accountId: "acct-1", credentialDir: diagDir() });
     const stale = procs[0];
     const logs: AgentAuthLogPayload[] = [];
-    const pending: CodexAuthPendingEvent[] = [];
+    const pending: AgentAuthPendingDetails[] = [];
     mgr.on("log", (p) => logs.push(p));
-    mgr.on("codex_auth_pending", (ev: CodexAuthPendingEvent) => pending.push(ev));
+    mgr.on("pending", (ev) => pending.push(ev));
 
     // Both halves of the guard: every kill path clears `this.proc` BEFORE the
     // signal, so a dead run is already foreign whether or not a successor

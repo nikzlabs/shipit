@@ -234,13 +234,6 @@ The client connects to `ws[s]://host/ws/sessions/{sessionId}?agent=claude`. The 
 4. Replay turn event buffer (all events from current turn)
 5. Send queue status if messages are queued
 6. Send session_status if agent is running
-7. Send preview_status ONLY IF runner.previewStatusKnown === true
-   (otherwise, the runner will emit it later when SSE delivers state)
-8. If previewStatusKnown === false:
-   Register a one-shot "message" listener on the runner. When the first
-   preview_status arrives, re-send it in a separate microtask (queueMicrotask)
-   so it survives React 18 batching where rapid setLastMessage calls drop
-   intermediate messages.
 ```
 
 ### Client-Side (on WS open)

@@ -288,14 +288,7 @@ describe("auto-resolve-conflicts integration", () => {
           runner,
           sessionManager: app.sessionManager,
           chatHistoryManager: app.chatHistoryManager,
-          usageManager: app.usageManager,
           sseBroadcast: () => { /* noop */ },
-          // In-process runners need this fallback factory.
-          agentFactory: () => {
-            const c = new FakeClaudeProcess();
-            latestClaude = c;
-            return c as unknown as never;
-          },
           timeoutMs: 800,
         },
         base,

@@ -284,7 +284,7 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
     if (previewsStopped) announcePreviewsStopped(sessionId);
     // The agent can be the last container on the network of a stack that stopped before it (docs/091).
     releaseSessionNetworkQueued(
-      containerManager.getDockerClient(), sessionId, () => serviceManagers.has(sessionId),
+      containerManager.dockerClient, sessionId, () => serviceManagers.has(sessionId),
     );
   });
   if (containerManager) announceEgressOnContainerStart(containerManager, sseBroadcast);
@@ -795,7 +795,6 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
     reportStoppedBackgroundJobs: reportStoppedBackgroundJobsForTurn,
     markCredentialRouteAuthFailed,
     clearCredentialRouteAuthFailed,
-    nudgeClaudeOAuthRefresh,
     onAgentAuthRequired,
     ensureAgentTokenFresh,
     publishOverlayBases,
@@ -946,13 +945,11 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
     containerManager,
     ...(repoPrefetcher ? { onRepoMainAdvanced: (url: string) => repoPrefetcher.prefetchRepo(url) } : {}),
     chatHistoryManager,
-    usageManager,
     credentialStore,
     drainQueueForSession,
     autoPushScheduler,
     agentMergeClaims,
     issueTriggers,
-    ...(agentFactory ? { agentFactory } : {}),
   });
   prStatusPollerRef.ref = prStatusPoller;
 
@@ -1228,7 +1225,7 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
 
   const startupTimer = scheduleStartupTasks({
     repoStore, sessionManager, chatHistoryManager, usageManager,
-    containerManager, getBareCacheDir, warmSessionForRepo, credentialStore,
+    containerManager, warmSessionForRepo, credentialStore,
   }, migratedRepoUrls);
 
   // Shared with the routes: its per-repo lock lives in the instance's closure.
@@ -1420,42 +1417,33 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
     ...meta,
     deps,
     defaultAgentId, workspaceDir, stateDir, credentialsDir, shouldServeStatic,
-    autoPushDebounceMs, sessionsRoot, agentFactory, localAgentFactory,
+    sessionsRoot, agentFactory,
     createGitManager, createRepoGit, databaseManager, sessionManager,
     repoStore, chatHistoryManager, usageManager, authManager, codexAuthManager,
-    xaiAuthManager, antigravityAuthManager,
     credentialStore, providerAccountManager, agentRegistry, githubAuthManager,
     secretStore, reviewStore, egressAllowlistStore, presentStore,
     generateText: effectiveGenerateText,
     isTestMode, runtimeMode,
     containerManager, dockerProxyServer, sessionImages, dockerForStats,
-    getBareCacheDir, getDepCacheDir,
+    getBareCacheDir,
     marketplaceStore,
     sseClients, sseBroadcast,
-    logStore, getLogBuffer, clearLogBuffer, removeLogBuffer, broadcastLog, removeSessionLogs,
+    logStore, getLogBuffer, clearLogBuffer, broadcastLog, removeSessionLogs,
     oomBreaker, loopDetector,
     cleanupContainer, backgroundHarnessRunner,
-    effectiveRunnerFactory,
     serviceManagers, composeStopPromises, stopRetainedStack, composeWarnings, composeNotConfigured,
     latestMemoryStats, latestHostCpu,
-    registryHolder, enforceIdleContainerLimit,
+    enforceIdleContainerLimit,
     autoPushScheduler,
-    dockerSecretsConfig, serviceEnvDir,
-    prStatusPollerRef,
     claudeOAuthRefresherRef, codexOAuthRefresherRef,
-    nudgeClaudeOAuthRefresh, nudgeCodexOAuthRefresh,
-    agentAuthRequiredHooks, onAgentAuthRequired,
-    ensureTokenFreshHooks, ensureAgentTokenFresh,
-    readSystemPromptApp,
-    agentRuntime, authManagers, limitsProviders, runParamsPreps,
-    publishOverlayBases,
-    activatePluginRepos,
+    onAgentAuthRequired,
+    ensureAgentTokenFresh,
+    authManagers, runParamsPreps,
     refreshPluginReposForSession,
     runPluginCommandForSession,
     projectComposeAccess,
     runnerRegistry,
     repoPrefetcher,
-    drainQueueForSession,
     mergeWatchManager,
     sessionInbox,
     sessionInboxStore,
@@ -1474,7 +1462,6 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
     markSessionAccountExhausted,
     createSessionDir,
     warmSessionForRepo, waitForWarmSession, ensureStandbyForWarmSession, repairWarmPreview, refreshWarmSession,
-    migratedRepoUrls,
     startupTimer,
     agentMergeClaims,
     agentMergeExecutor,

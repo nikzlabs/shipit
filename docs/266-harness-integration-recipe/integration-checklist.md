@@ -55,7 +55,7 @@ unchecked.
 - [ ] Every required `Record<AgentId, …>` table (the compiler lists them
       once the union is widened)
 - [ ] `buildLocalAgentFactory` switch
-- [ ] The four `buildAgentRuntime` Maps + the local
+- [ ] The three `buildAgentRuntime` Maps + the local
       `PARALLEL_SESSIONS_SECTIONS` map (NOT compiler-forced)
 
 **5 — Silent sites**

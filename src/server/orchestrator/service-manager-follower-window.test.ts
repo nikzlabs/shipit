@@ -60,7 +60,7 @@ describe("ServiceManager log-follower replay window (#2426)", () => {
     vi.restoreAllMocks();
   });
 
-  function makeManager(opts: { seedStore?: boolean } = {}) {
+  function makeManager() {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "svc-follow-"));
     storeRoot = fs.mkdtempSync(path.join(os.tmpdir(), "svc-follow-store-"));
     const workspaceDir = path.join(tmpDir, "workspace");
@@ -68,25 +68,22 @@ describe("ServiceManager log-follower replay window (#2426)", () => {
     fs.writeFileSync(path.join(workspaceDir, "docker-compose.yml"), MANUAL_COMPOSE);
 
     const logStore = new LogStore(storeRoot);
-    const order: string[] = [];
     const mgr = testServiceManager({
       sessionId: "test-session",
       workspaceDir,
       serviceEnvDir: path.join(tmpDir, "service-env"),
       composeConfig: { file: "docker-compose.yml", dockerSocket: false },
       composeRunner: async (args: string[]) => {
-        if (args.includes("up")) { order.push("up"); spawnCalls.push(["__up__"]); }
-        if (args.includes("stop")) { order.push("stop"); spawnCalls.push(["__stop__"]); }
+        if (args.includes("up")) spawnCalls.push(["__up__"]);
       },
       composeQuery: async () => {
-        order.push("query");
         spawnCalls.push(["__query__"]);
         return "";
       },
       pollIntervalMs: 0,
       logStore,
     });
-    return { mgr, logStore, order, seed: opts.seedStore ?? false };
+    return { mgr, logStore };
   }
 
   async function seedChannel(logStore: InstanceType<typeof LogStore>): Promise<void> {

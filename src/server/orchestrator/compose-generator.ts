@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
 import { isScalar, parse as parseYaml, parseDocument, stringify as stringifyYaml, visit } from "yaml";
-import type { ComposeConfig } from "../shared/shipit-config.js";
 import type { SecretRequirement } from "../shared/types/domain-types.js";
 import { identityForSession, sessionWorkerUid } from "./session-worker-uid.js";
 import { isSessionUid, SESSION_UID_MIN, SESSION_UID_MAX } from "./session-uid-allocator.js";
@@ -63,7 +62,7 @@ export interface WorkspaceMountRecord {
 }
 
 /** Reserved volume name: a service mounting it gets the session's own /persist (docs/317). */
-export const PERSIST_VOLUME = "persist";
+const PERSIST_VOLUME = "persist";
 
 export interface PersistVolume {
   /** The session's scratch directory (the agent's /persist) inside the workspace volume. */
@@ -74,7 +73,6 @@ export interface PersistVolume {
 
 export interface ComposeOverrideOptions {
   sessionId: string;
-  composeConfig: ComposeConfig;
   workspaceVolume?: string;
   workspaceSubpath?: string;
   /** Daemon-side path of this session's workspace; required once a mount names a subdirectory of it. */
@@ -125,7 +123,7 @@ export const SESSION_WORKSPACE_VOLUME_ALIAS = "shipit-session-workspace";
 
 const RESERVED_VOLUME_NAMES: readonly string[] = [WORKSPACE_VOLUME_ALIAS, SESSION_WORKSPACE_VOLUME_ALIAS];
 
-export const DOCKER_SOCKET_PATH = "/var/run/docker.sock";
+const DOCKER_SOCKET_PATH = "/var/run/docker.sock";
 
 const OPS_PROXY_REPOSITORY = "tecnativa/docker-socket-proxy";
 const OPS_PROXY_DIGEST = "sha256:9e4b9e7517a6b660f2cc903a19b257b1852d5b3344794e3ea334ff00ae677ac2";
@@ -150,7 +148,7 @@ const SOCKET_SETTING_HINT = "the user turns it on with \"Give this project's ser
   + "(`project.allowDockerSocket`) in Project Settings → Deployments → Agent permissions";
 
 /** Open sessions only; NET_RAW is left off because ShipIt drops it from every service. */
-export const SAFE_ADDED_CAPABILITIES: ReadonlySet<string> = new Set([
+const SAFE_ADDED_CAPABILITIES: ReadonlySet<string> = new Set([
   "NET_ADMIN", "SYS_PTRACE", "IPC_LOCK", "SYS_NICE",
   // Docker's default set.
   "AUDIT_WRITE", "CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "KILL", "MKNOD",
@@ -474,7 +472,7 @@ export function validateResolvedModel(model: unknown, ctx: ResolvedModelContext)
  * does not mount `persist`. Accepts `persist:/t`, `persist/sub:/t`, and the long form with
  * `source: persist` and an optional `volume.subpath`.
  */
-export function persistSubpathOf(serviceName: string, vol: unknown): string | null {
+function persistSubpathOf(serviceName: string, vol: unknown): string | null {
   if (typeof vol === "string") {
     if (!vol.includes(":")) return null;
     const source = vol.split(":")[0];
@@ -1606,7 +1604,7 @@ function persistVolumeOptions(existing: unknown, subpath: string): Record<string
  * The /persist subdirectory a resolved mount names, or null. `config --no-consistency` keeps
  * ShipIt's `persist/<sub>:/t` short form as the undeclared volume source `persist/<sub>`.
  */
-export function resolvedPersistSubpath(serviceName: string, vol: unknown): string | null {
+function resolvedPersistSubpath(serviceName: string, vol: unknown): string | null {
   if (!isMapping(vol) || vol.type !== "volume" || typeof vol.source !== "string") return null;
   if (vol.source === PERSIST_VOLUME) return persistSubpathOf(serviceName, vol);
   if (!vol.source.startsWith(`${PERSIST_VOLUME}/`)) return null;
@@ -2008,21 +2006,13 @@ function mountsSessionWorkspace(volumes: unknown): boolean {
       && (vol as Record<string, unknown>).source === SESSION_WORKSPACE_VOLUME_ALIAS));
 }
 
-function volumeSourceTarget(vol: unknown): { source: string | null; target: string | null } {
+function volumeTarget(vol: unknown): string | undefined {
   if (typeof vol === "string") {
     const parts = vol.split(":");
     // Anonymous volumes still have targets and must participate in deduplication.
-    if (parts.length >= 2) return { source: parts[0], target: parts[1] };
-    return { source: null, target: parts[0] ?? null };
+    return parts[1] ?? parts[0];
   }
-  if (vol && typeof vol === "object") {
-    const obj = vol as Record<string, unknown>;
-    return {
-      source: typeof obj.source === "string" ? obj.source : null,
-      target: typeof obj.target === "string" ? obj.target : null,
-    };
-  }
-  return { source: null, target: null };
+  return isMapping(vol) && typeof vol.target === "string" ? vol.target : undefined;
 }
 
 function depDirWithinMount(mountSubdir: string, depDir: string): string | null {
@@ -2249,7 +2239,7 @@ export function generateComposeOverride(
       if (overlayMounts.length > 0) {
         const overlayTargets = new Set(overlayMounts.map((m) => m.target as string));
         const existing = (entry.volumes as unknown[] | undefined) ?? [];
-        const kept = existing.filter((v) => !overlayTargets.has(volumeSourceTarget(v).target ?? ""));
+        const kept = existing.filter((v) => !overlayTargets.has(volumeTarget(v) ?? ""));
         entry.volumes = [...kept, ...overlayMounts];
       }
     }

@@ -236,17 +236,12 @@ describe("liveManifestReader", () => {
   });
 
   it("returns the self manifest without touching the state dir", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "plugin-creds-flat-"));
-    try {
-      const selfExports = [
-        { name: "probe", cli: {}, installInputs: [], depDirs: [], credentials: [{ name: "PROBE_KEY", optional: false }], hosts: [], settings: {} },
-      ];
-      const repos: DeclaredPluginRepo[] = [{ name: "dev", source: { kind: "self" } }];
-      const read = liveManifestReader(repos, selfExports, () => null);
-      expect(read("dev")).toEqual(selfExports);
-      expect(read("other")).toBeNull();
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
+    const selfExports = [
+      { name: "probe", cli: {}, installInputs: [], depDirs: [], credentials: [{ name: "PROBE_KEY", optional: false }], hosts: [], settings: {} },
+    ];
+    const repos: DeclaredPluginRepo[] = [{ name: "dev", source: { kind: "self" } }];
+    const read = liveManifestReader(repos, selfExports, () => null);
+    expect(read("dev")).toEqual(selfExports);
+    expect(read("other")).toBeNull();
   });
 });

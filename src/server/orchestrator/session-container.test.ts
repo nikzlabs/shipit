@@ -21,7 +21,7 @@ import {
 } from "./overlay-session.js";
 import { overlayScopeHash } from "./overlay-volume.js";
 import { OVERLAY_POINTER_SUBDIR } from "./overlay-base.js";
-import { allowEgressHost, clearEgressPolicy } from "./egress-policy.js";
+import { allowEgressHost, _resetEgressPolicies } from "./egress-policy.js";
 import { TEST_CREDENTIALS_DIR } from "./credentials-test-helpers.js";
 import { expectInvalidShipitConfig } from "../shared/shipit-config-test-guard.js";
 
@@ -485,7 +485,7 @@ describe("SessionContainerManager", () => {
     }
 
     try {
-      await manager.prepareComposeServiceStart("test-session-1", ["web"]);
+      await manager.prepareComposeServiceStart("test-session-1");
     } finally {
       if (previousEnforce === undefined) delete process.env.SESSION_EGRESS_ENFORCE;
       else process.env.SESSION_EGRESS_ENFORCE = previousEnforce;
@@ -526,7 +526,7 @@ describe("SessionContainerManager", () => {
         return [];
       }) as any);
       manager.emit("service_exited", "test-session-1", info);
-      const prepared = manager.prepareComposeServiceStart("test-session-1", ["web"]);
+      const prepared = manager.prepareComposeServiceStart("test-session-1");
       manager.emit("service_exited", "test-session-1", info);
       await new Promise((resolve) => setTimeout(resolve, 20));
       expect(list).toHaveBeenCalledTimes(1);
@@ -575,7 +575,7 @@ describe("SessionContainerManager", () => {
       expect(policy.sidecarImage).toBe("egress-sidecar:test");
       expect(policy.dnsEnabled).toBe(true);
       expect(policy.proxyEnabled).toBe(true);
-      clearEgressPolicy("test-session-1");
+      _resetEgressPolicies();
     });
 
     it("reports an Open session as uncontained, with nothing to snapshot", () => {
@@ -585,7 +585,7 @@ describe("SessionContainerManager", () => {
 
       expect(policy.contained).toBe(false);
       expect(policy.allowOnceHosts).toEqual([]);
-      clearEgressPolicy("test-session-1");
+      _resetEgressPolicies();
     });
 
     it("reports uncontained when the deployment does not enforce at all", () => {
@@ -610,7 +610,7 @@ describe("SessionContainerManager", () => {
       expect(policy.contained).toBe(true);
       expect(policy.allowOnceHosts).toEqual([]);
       expect(policy.config?.base).toEqual(["lifeline.example"]);
-      clearEgressPolicy("test-session-1");
+      _resetEgressPolicies();
     });
   });
 

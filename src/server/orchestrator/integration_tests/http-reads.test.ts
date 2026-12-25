@@ -159,31 +159,6 @@ describe("Integration: Phase 1 GET endpoints", () => {
     expect(body.commits[0]).toHaveProperty("message");
   });
 
-  it("GET /api/sessions/:id/git/remotes returns remotes", async () => {
-    await createSession("s1", "Session 1");
-
-    const res = await app.inject({ method: "GET", url: "/api/sessions/s1/git/remotes" });
-    expect(res.statusCode).toBe(200);
-    const body = res.json();
-    expect(body).toHaveProperty("remotes");
-    expect(Array.isArray(body.remotes)).toBe(true);
-  });
-
-  it("GET /api/sessions/:id/git/branches returns current branch", async () => {
-    const dir = await createSession("s1", "Session 1");
-    const git = new GitManager(dir);
-    fs.writeFileSync(path.join(dir, "file.txt"), "data");
-    await git.autoCommit("Initial commit");
-
-    const res = await app.inject({ method: "GET", url: "/api/sessions/s1/git/branches" });
-    expect(res.statusCode).toBe(200);
-    const body = res.json();
-    expect(body).toHaveProperty("current");
-    expect(body).toHaveProperty("remote");
-    expect(typeof body.current).toBe("string");
-    expect(Array.isArray(body.remote)).toBe(true);
-  });
-
   it("GET /api/sessions/:id/git/diff returns diff between commits", async () => {
     const dir = await createSession("s1", "Session 1");
     const git = new GitManager(dir);
@@ -288,29 +263,6 @@ describe("Integration: Phase 1 GET endpoints", () => {
     const body = res.json();
     expect(body).toHaveProperty("repos");
     expect(body.repos.length).toBeGreaterThan(0);
-  });
-
-  it("GET /api/sessions/:id/workspace-state returns gitLog and fileTree", async () => {
-    const dir = await createSession("s1", "Session 1");
-    const git = new GitManager(dir);
-    fs.writeFileSync(path.join(dir, "file.txt"), "data");
-    await git.autoCommit("Initial commit");
-
-    const res = await app.inject({ method: "GET", url: "/api/sessions/s1/workspace-state" });
-    expect(res.statusCode).toBe(200);
-    const body = res.json();
-    expect(body).toHaveProperty("gitLog");
-    expect(body).toHaveProperty("fileTree");
-    expect(Array.isArray(body.gitLog)).toBe(true);
-    expect(body.gitLog.length).toBeGreaterThan(0);
-    expect(Array.isArray(body.fileTree)).toBe(true);
-    const names = body.fileTree.map((n: any) => n.name);
-    expect(names).toContain("file.txt");
-  });
-
-  it("GET /api/sessions/:id/workspace-state returns 404 for missing session", async () => {
-    const res = await app.inject({ method: "GET", url: "/api/sessions/nonexistent/workspace-state" });
-    expect(res.statusCode).toBe(404);
   });
 
   it("GET /api/sessions/:id/history returns empty messages for new session", async () => {

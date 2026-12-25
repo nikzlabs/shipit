@@ -35,23 +35,17 @@ export interface WorkerHttpOpts {
 }
 
 export class WorkerTimeoutError extends Error {
-  readonly path: string;
-  readonly timeoutMs: number;
   constructor(path: string, timeoutMs: number) {
     super(`Worker request timed out after ${timeoutMs}ms: ${path}`);
     this.name = "WorkerTimeoutError";
-    this.path = path;
-    this.timeoutMs = timeoutMs;
   }
 }
 
 export class WorkerAbortedError extends Error {
-  readonly path: string;
   readonly reason: string | undefined;
   constructor(path: string, reason?: string) {
     super(reason ? `Worker request aborted: ${path} (${reason})` : `Worker request aborted: ${path}`);
     this.name = "WorkerAbortedError";
-    this.path = path;
     this.reason = reason;
   }
 }

@@ -57,7 +57,7 @@ describe("ensureBareCache", () => {
     expect(recovered).toBe(true);
     expect(git).toBeDefined();
     expect(fs.existsSync(path.join(cacheDir, "HEAD"))).toBe(true);
-    expect(await git.isEmpty()).toBe(false);
+    expect(await git.readHead()).not.toBe("unknown");
   });
 
   it("re-clones when the cache directory exists but is empty", async () => {

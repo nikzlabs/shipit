@@ -81,10 +81,6 @@ export class RemediationArbiter {
     }
   }
 
-  lastActedHeadSha(sessionId: string): string | undefined {
-    return this.entries.get(sessionId)?.actedHeadSha;
-  }
-
   delete(sessionId: string): void {
     this.entries.delete(sessionId);
   }

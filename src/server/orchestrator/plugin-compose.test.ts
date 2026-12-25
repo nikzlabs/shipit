@@ -1042,7 +1042,6 @@ services:
 
     const yaml = generateComposeOverride([toComposeService(build(services).services[0])], {
       sessionId: "session-1",
-      composeConfig: { file: "docker-compose.yml", dockerSocket: false },
     });
     const doc = parseYaml(yaml) as { services: Record<string, { labels: Record<string, string> }> };
     expect(doc.services.probe.labels["shipit-plugin-settings"]).toBe(second);
@@ -1141,7 +1140,6 @@ describe("override emission", () => {
     const built = build(services);
     const yaml = generateComposeOverride([toComposeService(built.services[0])], {
       sessionId: "session-1",
-      composeConfig: { file: "docker-compose.yml", dockerSocket: false },
     });
     const doc = parseYaml(yaml) as {
       services: Record<string, Record<string, unknown>>;
@@ -1175,7 +1173,6 @@ ${fragmentEnvironment}
 `);
       const yaml = generateComposeOverride([toComposeService(build(collect(SELF_USE).services).services[0])], {
         sessionId: "session-1",
-        composeConfig: { file: "docker-compose.yml", dockerSocket: false },
       });
       const doc = parseYaml(yaml) as { services: Record<string, { user: string; environment: Record<string, string> }> };
       expect(doc.services.probe.user).toBe("2000006:2000006");
@@ -1200,7 +1197,6 @@ ${fragmentEnvironment}
     });
     const yaml = generateComposeOverride([toComposeService(built.services[0])], {
       sessionId: "session-1",
-      composeConfig: { file: "docker-compose.yml", dockerSocket: false },
       workspaceVolume: "shipit-ws",
       workspaceSubpath: "sessions/s1/workspace",
       workspaceDevice: "/var/lib/docker/volumes/shipit-ws/_data/sessions/s1/workspace",
@@ -1231,7 +1227,6 @@ ${fragmentEnvironment}
       });
     const yaml = generateComposeOverride([toComposeService(built.services[0])], {
       sessionId: "session-1",
-      composeConfig: { file: "docker-compose.yml", dockerSocket: false },
     });
     const doc = parseYaml(yaml) as { volumes: Record<string, unknown> };
     expect(doc.volumes["shipit-x_plugin-mine"]).toEqual({

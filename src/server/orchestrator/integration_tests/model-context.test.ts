@@ -20,7 +20,6 @@ import {
   createTestDatabaseManager,
 } from "./test-helpers.js";
 import { DatabaseManager } from "../../shared/database.js";
-import { CONTEXT_WINDOW_TOKENS } from "../index.js";
 
 describe("Integration: Model context & token tracking", () => {
   let app: FastifyInstance;
@@ -166,9 +165,5 @@ describe("Integration: Model context & token tracking", () => {
 
     lastClaude.emit("done", 0);
     client.close();
-  });
-
-  it("context window constant is 200k tokens", () => {
-    expect(CONTEXT_WINDOW_TOKENS).toBe(200000);
   });
 });

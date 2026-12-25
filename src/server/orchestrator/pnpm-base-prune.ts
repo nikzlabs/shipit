@@ -53,8 +53,6 @@ const BIN_DIR = ".bin";
 const INSTALL_STATE_PREFIX = ".pnpm-workspace-state";
 
 export interface PrunablePackage {
-  /** The canonical `name@version` the tarball scan named. */
-  key: string;
   name: string;
   version: string;
 }
@@ -67,8 +65,6 @@ export interface PruneSuccess {
   removedState: string[];
   /** `packages:` / `snapshots:` keys removed from the carried lockfile. */
   removedLockKeys: string[];
-  /** Dep-dir-relative paths of the symlinks removed alongside them. */
-  removedLinks: string[];
   /** Virtual-store directories the base still carries; zero means it shares nothing. */
   remainingPackages: number;
 }
@@ -383,13 +379,13 @@ export function prunePnpmBase(depDir: string, packages: readonly PrunablePackage
     }
 
     const removedSet = new Set(removedDirs);
-    const removedLinks = linksInto(depDir, removedSet);
-    for (const rel of removedLinks) fs.rmSync(path.join(depDir, rel), { force: true });
+    for (const rel of linksInto(depDir, removedSet)) fs.rmSync(path.join(depDir, rel), { force: true });
 
     const removedLockKeys = rewriteCarriedLock(depDir, beforeLock, targets).map(describeKey);
     const removedState = dropCarriedInstallState(depDir);
 
     const detail = verifyPrune(depDir, {
+      packages,
       targets,
       before,
       removedDirs: removedSet,
@@ -404,7 +400,6 @@ export function prunePnpmBase(depDir: string, packages: readonly PrunablePackage
       removedDirs,
       removedState,
       removedLockKeys,
-      removedLinks,
       remainingPackages: before.size - removedDirs.length,
     };
   } catch (err) {
@@ -546,6 +541,7 @@ export function findPruneRemnants(
 function verifyPrune(
   depDir: string,
   expected: {
+    packages: readonly PrunablePackage[];
     targets: ReadonlySet<string>;
     before: ReadonlyMap<string, StoreEntry>;
     removedDirs: ReadonlySet<string>;
@@ -554,13 +550,7 @@ function verifyPrune(
     lockfileVersion: unknown;
   },
 ): string | null {
-  const remnant = findPruneRemnants(
-    depDir,
-    [...expected.targets].map((key) => {
-      const at = key.lastIndexOf("@");
-      return { key, name: key.slice(0, at), version: key.slice(at + 1) };
-    }),
-  );
+  const remnant = findPruneRemnants(depDir, expected.packages);
   if (remnant !== null) return remnant;
 
   const after = virtualStore(depDir);

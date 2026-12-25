@@ -20,7 +20,6 @@ export interface SecretResolution {
   refusedByService: Record<string, RefusedSecret[]>;
   declaredNames: string[];
   declared: DeclaredSecret[];
-  agentEnv: string;
   agentValues: Record<string, string>;
   perServiceValues: Record<string, Record<string, string>>;
   platformSourceWarnings: PlatformSourceWarning[];
@@ -120,10 +119,6 @@ export function resolveSecrets(opts: {
     .sort((a, b) => a.name.localeCompare(b.name))
     .map((d) => ({ ...d, services: [...d.services].sort() }));
 
-  const agentEntries = Object.entries(agentValues)
-    .map(([key, value]) => ({ key, value }));
-  const agentEnv = agentEntries.length > 0 ? renderEnvFile(agentEntries) : "";
-
   return {
     perServiceEnv,
     missingByService,
@@ -131,7 +126,6 @@ export function resolveSecrets(opts: {
     refusedByService,
     declaredNames: declared.map((d) => d.name),
     declared,
-    agentEnv,
     agentValues,
     perServiceValues,
     platformSourceWarnings,

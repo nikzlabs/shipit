@@ -1,7 +1,7 @@
 import type { ProviderRouteKind } from "../shared/types/domain-types/provider.js";
 import type { BillingMode } from "../shared/catalogue/types.js";
 import { EventEmitter } from "node:events";
-import type { AgentProcess, AgentId, TerminalProcess, AgentRunParams, SessionInfo, SessionMessageOrigin } from "../shared/types.js";
+import type { AgentProcess, AgentId, AgentRunParams, SessionInfo, SessionMessageOrigin } from "../shared/types.js";
 import type { WsServerMessage, WsQueueRow, ImageAttachment, FileContextRef, UploadRef, PermissionMode, ClaudeContentBlockToolUse, SkillInfo } from "../shared/types.js";
 import type { PresentStateEntry } from "../shared/types/ws-server-messages.js";
 import type { SessionServiceMcp } from "./service-mcp.js";
@@ -75,13 +75,6 @@ import {
 } from "./turn-settlement.js";
 import { PostTurnHold } from "./post-turn-hold.js";
 import { beginTurnSetup, currentTurnPhase, endOwnClaim, setSteerRefused } from "./turn-stop-request.js";
-export {
-  prepareDispatch,
-  queuedMessageToDispatchOptions,
-  type PreparedDispatch,
-  type AgentDispatchInit,
-} from "./prepared-dispatch.js";
-export type { TurnHandle, TurnOutcome, TurnOutcomeStatus } from "./turn-settlement.js";
 export { DISPATCH_SETUP_FAILURE } from "./turn-settlement.js";
 
 export interface ToolResultEntry {
@@ -125,7 +118,7 @@ export interface SteeredMessage {
   agentInterface?: AgentInterfaceProvenance;
   messageOrigin?: SessionMessageOrigin;
   images?: { data: string; mediaType: string }[];
-  files?: { path: string; contentPreview: string; startLine?: number; endLine?: number }[];
+  files?: { path: string; contentPreview: string }[];
   uploadPaths?: string[];
   /** A re-queued steer keeps its dispatch's docs/322 class. */
   automatic?: boolean;
@@ -811,8 +804,6 @@ export interface SessionRunnerInterface extends EventEmitter<SessionRunnerEvents
   /** Ask the process owner before destructive actions; the local running mirror can be stale. */
   hasTurnInFlight?(): Promise<boolean>;
 
-  getTerminal(): TerminalProcess | null;
-  setTerminal(t: TerminalProcess | null): void;
   appendTerminalOutput(data: string): void;
   getTerminalOutputBuffer(): string;
   clearTerminalOutputBuffer(): void;
@@ -842,9 +833,6 @@ export interface SessionRunnerInterface extends EventEmitter<SessionRunnerEvents
   detachViewer(): void;
   readonly lastViewerDetachAt: number;
   buildPreviewStatus(): WsServerMessage;
-  /** Do not send a preview snapshot until this is true. */
-  readonly previewStatusKnown: boolean;
-  waitForPreviewStatus(): Promise<void>;
 
   setServiceManager?(mgr: ServiceManager | null): void;
   /** Also call after orchestrator-side rewrites: in-container inotify may miss them. */
@@ -912,7 +900,6 @@ export class SessionRunner extends EventEmitter<SessionRunnerEvents> implements 
   private _awaitingUserAnswer = false;
   private _messageQueue: QueuedMessage[] = [];
   activeDeliveryId: string | undefined;
-  private _terminal: TerminalProcess | null = null;
   private _terminalOutputBuffer = "";
   private static readonly MAX_TERMINAL_BUFFER = 10_000;
   private _turnEventBuffer: WsServerMessage[] = [];
@@ -1105,8 +1092,6 @@ export class SessionRunner extends EventEmitter<SessionRunnerEvents> implements 
     return queueSnapshot(this._messageQueue);
   }
 
-  getTerminal(): TerminalProcess | null { return this._terminal; }
-  setTerminal(t: TerminalProcess | null): void { this._terminal = t; }
   appendTerminalOutput(data: string): void {
     this._terminalOutputBuffer += data;
     if (this._terminalOutputBuffer.length > SessionRunner.MAX_TERMINAL_BUFFER) {
@@ -1152,8 +1137,6 @@ export class SessionRunner extends EventEmitter<SessionRunnerEvents> implements 
   buildPreviewStatus(): WsServerMessage {
     return { type: "preview_status", running: false, port: 5173, url: "http://localhost:5173", sessionId: this.sessionId };
   }
-  readonly previewStatusKnown: boolean = true;
-  async waitForPreviewStatus(): Promise<void> { /* always known */ }
 
   private _systemTurnDeps: SystemTurnDeps | null = null;
 
@@ -1227,7 +1210,6 @@ export class SessionRunner extends EventEmitter<SessionRunnerEvents> implements 
     }
     this._subAgentHandles.clear();
     if (this.agent) { this.agent.kill(); this.agent = null; }
-    if (this._terminal) { this._terminal.kill(); this._terminal = null; }
     settleDroppedQueueEntries(withoutHeldEntries(this._messageQueue), "runner disposed");
     this._messageQueue.length = 0;
     this._turnEventBuffer = [];

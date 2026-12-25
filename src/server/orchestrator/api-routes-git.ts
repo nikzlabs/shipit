@@ -10,16 +10,11 @@ import type { GitManager } from "../shared/git.js";
 
 import {
   getGitLog,
-  getGitRemotes,
-  getGitBranches,
   getTurnDiff,
   getDiffVsBranch,
-  getWorkspaceState,
   gitRollback,
-  setGitRemote,
   gitPush,
   gitPull,
-  mergeSession,
   rebaseAbort,
   runRebaseFlow,
   syncFailureAlreadyExplained,
@@ -212,39 +207,6 @@ export async function registerGitRoutes(
     },
   );
 
-  app.get<{ Params: { id: string } }>("/api/sessions/:id/git/remotes", async (request, reply) => {
-    const dir = resolveSessionDir(sessionManager, request.params.id, reply);
-    if (!dir) return;
-    try {
-      const git = createGitManager(dir);
-      return { remotes: await getGitRemotes(git) };
-    } catch (err) {
-      reply.code(500).send({ error: `Failed to get remotes: ${getErrorMessage(err)}` });
-    }
-  });
-
-  app.get<{ Params: { id: string } }>("/api/sessions/:id/git/branches", async (request, reply) => {
-    const dir = resolveSessionDir(sessionManager, request.params.id, reply);
-    if (!dir) return;
-    try {
-      const git = createGitManager(dir);
-      return await getGitBranches(git);
-    } catch (err) {
-      reply.code(500).send({ error: `Failed to get branches: ${getErrorMessage(err)}` });
-    }
-  });
-
-  app.get<{ Params: { id: string } }>("/api/sessions/:id/workspace-state", async (request, reply) => {
-    const dir = resolveSessionDir(sessionManager, request.params.id, reply);
-    if (!dir) return;
-    try {
-      const git = createGitManager(dir);
-      return await getWorkspaceState(git, dir);
-    } catch (err) {
-      reply.code(500).send({ error: `Failed to get workspace state: ${getErrorMessage(err)}` });
-    }
-  });
-
   app.post<{ Params: { id: string }; Body: { commitHash: string } }>(
     "/api/sessions/:id/git/rollback",
     async (request, reply) => {
@@ -265,24 +227,6 @@ export async function registerGitRoutes(
           return;
         }
         reply.code(500).send({ error: `Rollback failed: ${getErrorMessage(err)}` });
-      }
-    },
-  );
-
-  app.post<{ Params: { id: string }; Body: { name: string; url: string } }>(
-    "/api/sessions/:id/git/remotes",
-    async (request, reply) => {
-      const dir = resolveSessionDir(sessionManager, request.params.id, reply);
-      if (!dir) return;
-      try {
-        const git = createGitManager(dir);
-        return await setGitRemote(git, sessionManager, request.params.id, request.body.name, request.body.url);
-      } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to set remote: ${getErrorMessage(err)}` });
       }
     },
   );
@@ -329,28 +273,6 @@ export async function registerGitRoutes(
     },
   );
 
-  app.post<{ Params: { id: string }; Body: { sourceSessionId: string } }>(
-    "/api/sessions/:id/git/merge",
-    async (request, reply) => {
-      const dir = resolveSessionDir(sessionManager, request.params.id, reply);
-      if (!dir) return;
-      try {
-        const merged = await mergeSession(
-          sessionManager, createGitManager, dir, request.body.sourceSessionId,
-          gitRemoteCredentialResolver(deps.githubAuthManager),
-        );
-        onWorkspaceRewritten(deps.runnerRegistry.get(request.params.id), "session-merge");
-        return merged;
-      } catch (err) {
-        if (err instanceof ServiceError) {
-          reply.code(err.statusCode).send({ error: err.message });
-          return;
-        }
-        reply.code(500).send({ error: `Failed to merge: ${getErrorMessage(err)}` });
-      }
-    },
-  );
-
   app.post<{ Params: { id: string }; Body: { baseBranch: string } }>(
     "/api/sessions/:id/git/rebase",
     async (request, reply) => {
@@ -381,8 +303,6 @@ export async function registerGitRoutes(
             runner,
             sessionManager: deps.sessionManager,
             chatHistoryManager: deps.chatHistoryManager,
-            usageManager: deps.usageManager,
-            agentFactory: deps.agentFactory,
             sseBroadcast: deps.sseBroadcast,
             recordSyncCard: true,
             userStarted: true,
@@ -499,9 +419,6 @@ export async function registerGitRoutes(
       const baseBranch = manager.getBaseBranch(sessionId);
       const session = sessionManager.get(sessionId);
       const summary = deps.prStatusPoller?.getStatus(sessionId);
-      const headSha = summary?.headBranch
-        ? ""
-        : "";
 
       if (mergeable && baseBranch && session) {
         const pollSummary = summary ?? {
@@ -521,7 +438,8 @@ export async function registerGitRoutes(
           autoMergeEnabled: false,
         };
         // docs/322 — the user's click, so a question the agent is waiting on does not hold it.
-        manager.handleTransition(sessionId, pollSummary, baseBranch, headSha, undefined, { byUser: true })
+        // The PR summary carries no head SHA.
+        manager.handleTransition(sessionId, pollSummary, baseBranch, "", undefined, { byUser: true })
           .catch((err: unknown) => {
             console.error(`[auto-resolve] retry handleTransition error for ${sessionId}:`, err);
           });

@@ -19,13 +19,13 @@ export interface TimerView {
   due: string;
 }
 
-export interface TimerNoteView extends TimerView {
+interface TimerNoteView extends TimerView {
   /** How late the note reaches the agent, once that is worth saying (req 16). */
   late?: string;
 }
 
 /** Under this it counts as on time: the runner looks every 30 seconds, and a container has to start. */
-export const TIMER_LATE_AFTER_MS = 2 * 60_000;
+const TIMER_LATE_AFTER_MS = 2 * 60_000;
 
 function viewOf(timer: SessionTimer, timeZone: string | undefined): TimerView {
   return { id: timer.id, note: timer.note, dueAt: timer.dueAt, due: formatTimerTime(timer.dueAt, timeZone) };
@@ -80,7 +80,7 @@ export function listSessionTimers(deps: SessionTimersDeps, sessionId: string): T
   return deps.timers.armed(sessionId).map((timer) => viewOf(timer, zone));
 }
 
-export type ReadTimersResult =
+type ReadTimersResult =
   | { timers: TimerNoteView[] }
   /** The notes wait for the user's reply too (req 17), so that this turn cannot use them up. */
   | { timers: []; waiting: number };

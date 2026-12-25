@@ -134,7 +134,7 @@ Given a provider's `mcpUrl`:
 5. Validate `S256 ∈ code_challenge_methods_supported` (we always send S256);
    throw a clear error otherwise.
 6. Return a normalized record:
-   `{ authorizationEndpoint, tokenEndpoint, registrationEndpoint?, codeChallengeMethods }`.
+   `{ authorizationEndpoint, tokenEndpoint, registrationEndpoint? }`.
 
 Cache the discovered metadata in-memory with a short TTL (endpoints are stable;
 re-discovering on every connect is cheap and avoids staleness). No need to
@@ -280,9 +280,8 @@ mcpOAuthClients?: Record<
 ```
 
 New `CredentialStore` methods mirroring the `mcpOAuth` accessors:
-`getMcpOAuthClient(source)`, `setMcpOAuthClient(source, client)`,
-`deleteMcpOAuthClient(source)`, and inclusion in `clear()`. Persistence piggybacks
-on the existing `save()`.
+`getMcpOAuthClient(source)` and `setMcpOAuthClient(source, client)`. Persistence
+piggybacks on the existing `save()`.
 
 Why this over the alternatives:
 - Keeps "I have a registered client" cleanly separate from "I have live tokens",
@@ -313,9 +312,7 @@ benefit now that we have the cache.
   Refresh-path correctness).
 - **Disconnect:** `deleteMcpOAuthTokens(source)` drops the tokens. We **keep**
   `mcpOAuthClients[source]` so reconnect skips re-registration — the registered
-  public client is harmless without tokens. (A future "forget this provider
-  entirely" affordance can call `deleteMcpOAuthClient`.)
-
+  public client is harmless without tokens.
 ## UX (unchanged surface, working button)
 
 Settings → MCP Servers → "One-click connections" (`McpServerSettings.tsx:336–389`)
@@ -380,8 +377,7 @@ step again.
   (`{ clientId; clientSecret?; registeredAt }`); `registrationEndpoint` already
   present on `McpOAuthProviderConfig`.
 - `src/server/orchestrator/credential-store.ts` — add `mcpOAuthClients` to
-  `CredentialData` plus `getMcpOAuthClient` / `setMcpOAuthClient` /
-  `deleteMcpOAuthClient`, and wire it into `clear()`.
+  `CredentialData` plus `getMcpOAuthClient` / `setMcpOAuthClient`.
 - `src/server/shipit-docs/secrets.md` — the agent-facing platform-credentials doc
   (there is **no** `mcp.md` today). Its `source:` table (`:121`) lists only
   `claude_oauth` / `github_token` and never mentions the MCP OAuth

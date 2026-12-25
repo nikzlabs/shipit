@@ -157,7 +157,7 @@ export const WITHHELD_SHAPES: readonly { shape: string; pattern: RegExp }[] = [
   { shape: "session: memory breaker tripped", pattern: /^Session disabled — / },
 ];
 
-export function classifyWithheldLine(text: string): string | null {
+function classifyWithheldLine(text: string): string | null {
   return WITHHELD_SHAPES.find((s) => s.pattern.test(text))?.shape ?? null;
 }
 

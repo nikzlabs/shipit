@@ -30,7 +30,6 @@ export interface StartupDeps {
   chatHistoryManager: ChatHistoryManager;
   usageManager: UsageManager;
   containerManager: SessionContainerManager | null;
-  getBareCacheDir: (repoUrl: string) => string;
   warmSessionForRepo: (repoUrl: string) => Promise<void>;
   credentialStore?: CredentialStore;
 }

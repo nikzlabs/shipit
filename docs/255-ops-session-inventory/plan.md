@@ -69,7 +69,7 @@ leaks by default:
 
 ¹ `remoteUrl` goes through a local `sanitizeRemoteUrlForInventory`, **not** the
 repo's usual `git-utils.ts:stripUrlCredentials`, and the difference is the point.
-`setGitRemote` (`services/git.ts`) persists whatever string the user supplied,
+A `remoteUrl` starts as whatever string the user supplied,
 and `stripUrlCredentials` only rewrites well-formed `http(s)` — deliberately, since
 an scp-style `git@github.com:o/r.git` carries an SSH *user*, not a secret, which
 is the right call for the surfaces it was written for (showing a URL back to its

@@ -572,11 +572,11 @@ describe("git spawn coverage: every clone states both owners (planning#428)", ()
 
   const CLONE_SITES: Record<string, { count: number; source: string; destination: string }> = {
     "server/orchestrator/repo-git.ts": {
-      count: 3,
-      source: "Two clone from a URL (`clone`, `cloneBare`) — no local source tree, so nothing to "
-        + "own. The third (`cloneFromCache`) reads the shared bare cache and is the planning#428 "
+      count: 2,
+      source: "One clones from a URL (`cloneBare`) — no local source tree, so nothing to "
+        + "own. The other (`cloneFromCache`) reads the shared bare cache and is the planning#428 "
         + "site: enforced ShipIt-owned by `ensureSharedTreeOwnedByShipIt` before the clone.",
-      destination: "The URL clones write into `baseDir` itself — the cache dir, root-owned. "
+      destination: "The URL clone writes into `baseDir` itself — the cache dir, root-owned. "
         + "`cloneFromCache`'s destination is a session workspace, handed over object-aware.",
     },
     "server/orchestrator/plugin-generations.ts": {

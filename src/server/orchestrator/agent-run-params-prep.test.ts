@@ -3,10 +3,9 @@ import type { AgentRunParams } from "../shared/types.js";
 import {
   getPrepareRunParams,
   identityPrepareRunParams,
-  prepareClaudeRunParams,
-  prepareCodexRunParams,
   type PrepareRunParamsFn,
 } from "./agent-run-params-prep.js";
+import { prepareClaudeRunParams } from "./agents/claude/run-params-prep.js";
 
 const baseParams: AgentRunParams = {
   prompt: "hello",
@@ -56,22 +55,11 @@ describe("prepareClaudeRunParams", () => {
   });
 });
 
-describe("prepareCodexRunParams", () => {
-  it("is identity — Codex has no run-params-prep-time fields today", () => {
-    const out = prepareCodexRunParams(baseParams, { autoCreatePrActive: true });
-    expect(out).toBe(baseParams);
-    expect(out.settingsPath).toBeUndefined();
-    expect(out.autoCreatePr).toBeUndefined();
-  });
-});
-
 describe("getPrepareRunParams", () => {
   it("returns the matching hook from the registry", () => {
     const map = new Map<string, PrepareRunParamsFn>();
     map.set("claude", prepareClaudeRunParams);
-    map.set("codex", prepareCodexRunParams);
     expect(getPrepareRunParams(map as never, "claude")).toBe(prepareClaudeRunParams);
-    expect(getPrepareRunParams(map as never, "codex")).toBe(prepareCodexRunParams);
   });
 
   it("falls back to identity when the map is undefined", () => {

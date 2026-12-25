@@ -46,7 +46,6 @@ export function accumulateAssistantGroups(
     last.text += text;
     last.toolUse.push(...toolBlocks);
   }
-  runner.chatMessageGroups = groups;
 }
 
 export function attachSubagentAssistant(
@@ -55,14 +54,12 @@ export function attachSubagentAssistant(
   text: string,
   toolBlocks: ClaudeContentBlockToolUse[],
 ): void {
-  const groups = runner.chatMessageGroups;
-  const parentGroup = findGroupContainingTool(groups, parentToolUseId);
+  const parentGroup = findGroupContainingTool(runner.chatMessageGroups, parentToolUseId);
   if (parentGroup) {
     parentGroup.subagentEvents = [
       ...(parentGroup.subagentEvents ?? []),
       { kind: "assistant", parentToolUseId, text, toolUse: toolBlocks },
     ];
-    runner.chatMessageGroups = groups;
   }
 }
 
@@ -71,14 +68,12 @@ export function attachSubagentToolResults(
   parentToolUseId: string,
   toolResults: ToolResultEntry[],
 ): void {
-  const groups = runner.chatMessageGroups;
-  const parentGroup = findGroupContainingTool(groups, parentToolUseId);
+  const parentGroup = findGroupContainingTool(runner.chatMessageGroups, parentToolUseId);
   if (parentGroup) {
     parentGroup.subagentEvents = [
       ...(parentGroup.subagentEvents ?? []),
       { kind: "tool_result", parentToolUseId, toolResults },
     ];
-    runner.chatMessageGroups = groups;
   }
 }
 
@@ -90,7 +85,6 @@ export function attachToolResultsToGroup(
   if (groups.length > 0) {
     const last = groups[groups.length - 1];
     last.toolResults = [...(last.toolResults ?? []), ...toolResults];
-    runner.chatMessageGroups = groups;
   }
 }
 

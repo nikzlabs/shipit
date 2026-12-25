@@ -217,14 +217,6 @@ function directSuccessorsOf(selection: ModelSelection): ModelSelection[] {
   }));
 }
 
-export function harnessForSelection(
-  selection: ModelSelection,
-  credentials: readonly ConfiguredCredential[],
-  opts: HarnessSearchOpts = {},
-): { harnessId: AgentId; selection: ModelSelection } | undefined {
-  return harnessesForSelection(selection, credentials, opts)[0];
-}
-
 export function harnessesPreferring(avoidHarnessId?: AgentId): readonly HarnessDef[] {
   const harnesses = allHarnesses();
   if (!avoidHarnessId) return harnesses;

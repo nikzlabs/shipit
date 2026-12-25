@@ -343,7 +343,6 @@ function proxyHttpAttempt(
           } else if (Array.isArray(csp)) {
             outHeaders["content-security-policy"] = csp.map((policy) => allowPreviewBootstrapInCsp(policy, allowed));
           }
-          delete outHeaders["content-length"];
           delete outHeaders["content-encoding"];
           delete outHeaders["transfer-encoding"];
           outHeaders["content-length"] = String(Buffer.byteLength(html));

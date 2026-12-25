@@ -205,8 +205,8 @@ sites:
   branch by the other route.
 
 **The fork is the only way to start a session on a shared branch**, and it is
-refused as well (req 8). `POST /api/sessions/:id/fork` takes its branch name
-from the caller and validated only characters; the fork's clone carries no local
+refused as well (req 8). `forkSession` takes its branch name
+from the caller; the fork's clone carries no local
 copy of the default branch, so `git checkout -b main` would succeed. The check
 runs before the clone, and only for a session that has a remote — without one
 `getDefaultBranch()` answers `"main"` from its own fallback, which is no

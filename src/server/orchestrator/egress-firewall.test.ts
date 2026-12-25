@@ -5,7 +5,6 @@ import {
   isValidIp,
   isValidCidr,
   parseGitHubMetaCidrs,
-  buildIpsetMembers,
   extractNetworkSubnets,
 } from "./egress-firewall.js";
 
@@ -79,28 +78,6 @@ describe("parseGitHubMetaCidrs", () => {
     expect(parseGitHubMetaCidrs(null)).toEqual([]);
     expect(parseGitHubMetaCidrs("nope")).toEqual([]);
     expect(parseGitHubMetaCidrs(undefined)).toEqual([]);
-  });
-});
-
-describe("buildIpsetMembers", () => {
-  it("combines resolved IPs and CIDRs, validated and de-duplicated, sorted", () => {
-    const members = buildIpsetMembers({
-      ips: ["140.82.112.3", "140.82.112.3", "1.2.3.4"],
-      cidrs: ["192.30.252.0/22"],
-    });
-    expect(members).toEqual(["1.2.3.4", "140.82.112.3", "192.30.252.0/22"]);
-  });
-
-  it("drops invalid IPs/CIDRs (a bad dig line must not poison the set)", () => {
-    const members = buildIpsetMembers({
-      ips: ["140.82.112.3", "256.0.0.1", "", "  "],
-      cidrs: ["192.30.252.0/22", "10.0.0.0/99", "garbage"],
-    });
-    expect(members).toEqual(["140.82.112.3", "192.30.252.0/22"]);
-  });
-
-  it("handles empty input", () => {
-    expect(buildIpsetMembers({})).toEqual([]);
   });
 });
 

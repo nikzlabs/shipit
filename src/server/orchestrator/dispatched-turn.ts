@@ -395,8 +395,6 @@ async function runDispatchedTurnInner(
       ? validatedFiles.map((f) => ({
           path: f.path,
           contentPreview: f.content.slice(0, 200),
-          startLine: f.startLine,
-          endLine: f.endLine,
         }))
       : undefined;
 
@@ -544,7 +542,6 @@ async function runDispatchedTurnInner(
               })
           : () => { /* already persisted, shown before, or silent */ },
       isNewSession: false,
-      fallbackTitle: text.slice(0, 80) || "Agent",
       turnStartHeadHash: null,
       drainNext,
       emit: (m) => runner.emitMessage(m),

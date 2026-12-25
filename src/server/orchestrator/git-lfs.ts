@@ -29,7 +29,6 @@ export interface LfsResult {
   usesLfs: boolean;
   failure?: LfsFailure;
   warning?: string;
-  durationMs?: number;
 }
 
 // Registered once so every provisioning and rewrite path receives credentials.
@@ -148,7 +147,7 @@ export async function materializeLfsContent(
   const refusal = credential?.lfsHostRefusal;
   if (res.code === 0) {
     console.log(`[git-lfs] Pulled LFS content for ${workspaceDir} in ${durationMs}ms`);
-    return { status: "materialized", usesLfs: true, durationMs, ...(refusal ? { warning: refusal } : {}) };
+    return { status: "materialized", usesLfs: true, ...(refusal ? { warning: refusal } : {}) };
   }
 
   const output = res.stderr || res.stdout;
@@ -161,7 +160,6 @@ export async function materializeLfsContent(
   return {
     status: "failed",
     usesLfs: true,
-    durationMs,
     failure,
     warning:
       `This repository uses Git LFS and \`git lfs pull\` ${reason}. ${failureAdvice(failure)}${refusal ? ` ${refusal}` : ""}`,

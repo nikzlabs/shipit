@@ -6,7 +6,7 @@ import path from "node:path";
 import { killProcessTree } from "../../../shared/kill-child.js";
 import { getErrorMessage } from "../../validation.js";
 
-export const CODEX_HOME_INIT_TIMEOUT_MS = 20_000;
+const CODEX_HOME_INIT_TIMEOUT_MS = 20_000;
 
 const inFlight = new Map<string, Promise<void>>();
 
@@ -87,8 +87,4 @@ export async function ensureCodexHomeInitialized(codexHome: string): Promise<voi
 
   inFlight.set(key, run);
   return run;
-}
-
-export function resetCodexHomeInitForTests(): void {
-  inFlight.clear();
 }

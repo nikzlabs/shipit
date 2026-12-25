@@ -18,33 +18,6 @@ export interface SpawnTelemetryRecord {
   errorMessage?: string;
 }
 
-interface SpawnTelemetryCounters {
-  total: number;
-  byOutcome: Record<SpawnOutcome, number>;
-  byAgent: Partial<Record<AgentId, number>>;
-  byTurn: Record<string, number>;
-  byParent: Record<string, number>;
-}
-
-function emptyCounters(): SpawnTelemetryCounters {
-  return {
-    total: 0,
-    byOutcome: {
-      success: 0,
-      quota_per_turn: 0,
-      quota_per_parent: 0,
-      invalid_request: 0,
-      parent_missing: 0,
-      error: 0,
-    },
-    byAgent: {},
-    byTurn: {},
-    byParent: {},
-  };
-}
-
-let counters: SpawnTelemetryCounters = emptyCounters();
-
 export function classifySpawnFailure(
   statusCode: number,
   errorMessage: string,
@@ -58,14 +31,6 @@ export function classifySpawnFailure(
 }
 
 export function recordSpawnInvocation(record: SpawnTelemetryRecord): void {
-  counters.total += 1;
-  counters.byOutcome[record.outcome] += 1;
-  counters.byAgent[record.agentId] = (counters.byAgent[record.agentId] ?? 0) + 1;
-  if (record.spawnedByTurn) {
-    counters.byTurn[record.spawnedByTurn] = (counters.byTurn[record.spawnedByTurn] ?? 0) + 1;
-  }
-  counters.byParent[record.parentSessionId] = (counters.byParent[record.parentSessionId] ?? 0) + 1;
-
   const parts = [
     `outcome=${record.outcome}`,
     `status=${record.statusCode}`,
@@ -79,18 +44,4 @@ export function recordSpawnInvocation(record: SpawnTelemetryRecord): void {
     parts.push(`error="${truncated}"`);
   }
   console.log(`[spawn-telemetry] ${parts.join(" ")}`);
-}
-
-export function getSpawnTelemetrySnapshot(): SpawnTelemetryCounters {
-  return {
-    total: counters.total,
-    byOutcome: { ...counters.byOutcome },
-    byAgent: { ...counters.byAgent },
-    byTurn: { ...counters.byTurn },
-    byParent: { ...counters.byParent },
-  };
-}
-
-export function resetSpawnTelemetry(): void {
-  counters = emptyCounters();
 }

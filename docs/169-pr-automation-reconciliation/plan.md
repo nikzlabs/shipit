@@ -211,8 +211,7 @@ acts and pushes, the other stays suppressed until fresh code (a new head SHA) la
    reset-on-push logic rather than duplicating it.
 3. **Stale-signal guard.** A manager must not fire on a signal (failed CI / conflicting
    mergeable) whose head SHA predates the last push the arbiter recorded. The arbiter
-   exposes `lastActedHeadSha(sessionId)` so a manager can drop a transition whose
-   `headSha` matches an already-acted head.
+   enforces this itself: `shouldSuppress()` and `claim()` refuse an already-acted head.
 4. Auto-merge consults the arbiter as a cheap precondition: skip a merge while a
    remediation claim is held (auto-merge's own preconditions — green CI, mergeable —
    already make collision rare, so this is belt-and-suspenders, not a rewrite).

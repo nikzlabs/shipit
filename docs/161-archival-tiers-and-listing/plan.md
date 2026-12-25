@@ -853,7 +853,7 @@ If we land this in slices, the highest-value, lowest-risk first step is
 ## Key files
 
 - `src/server/orchestrator/sessions.ts` — `list()`, `listAll()`,
-  `listMergedNotArchivedByRemoteUrl()`, schema/migration.
+  schema/migration.
 - `src/server/orchestrator/services/session.ts` — `archiveSession`,
   `unarchiveSession`, `markMergedAndPruneExcess`; new tier transitions + guards.
 - `src/server/orchestrator/checkout-durability.ts` — the one rule every path

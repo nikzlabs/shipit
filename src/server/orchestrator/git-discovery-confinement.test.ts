@@ -100,10 +100,8 @@ describe("confineGitDiscovery", () => {
 
     await expect(cache.setRemoteUrl(INNER_URL)).rejects.toThrow(/not a git repository/);
     await expect(cache.fetchCache(0)).rejects.toThrow(/not in a git directory|not a git repository/);
-    await expect(cache.createInitialCommit()).rejects.toThrow(/not a git repository/);
     expect(await cache.readHead()).toBe("unknown");
     expect(await cache.resolveDefaultBranchCommit()).toBeNull();
-    expect(await cache.isEmpty()).toBe(true);
     expect(await cache.isAncestor(head, head)).toBe(false);
 
     expect(outerState()).toEqual(before);
@@ -114,7 +112,6 @@ describe("confineGitDiscovery", () => {
     const cache = new RepoGit(emptyCache, CREDENTIAL);
 
     await expect(cache.deleteBranch("main")).rejects.toThrow(/not a git repository/);
-    await expect(cache.fetch("origin", "main")).rejects.toThrow(/not a git repository/);
 
     expect(outerState()).toEqual(before);
   });

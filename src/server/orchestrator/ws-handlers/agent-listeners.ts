@@ -18,7 +18,6 @@ import { openCodeAccountContextWindow } from "../../shared/opencode-spawn-shapin
 import {
   getAgentCapabilities,
   getContextWindowForModel,
-  DEFAULT_CONTEXT_WINDOW_TOKENS,
 } from "../../shared/agent-registry.js";
 import type { VoiceNotePayload, VoiceNoteSource } from "../../shared/types/voice-note-types.js";
 import { emitChatCard, emitNoticeInTurn, finalizeTurnRows, persistTurnInProgress, savedBeforeReplay } from "../chat-card-persistence.js";
@@ -82,7 +81,6 @@ export interface AgentListenerDeps {
   markSessionAccountExhausted?: (sessionId: string, until: number, routeId?: string) => void;
   markCredentialRouteAuthFailed?: (routeId: string) => void;
   clearCredentialRouteAuthFailed?: (routeId: string) => void;
-  nudgeClaudeOAuthRefresh?: () => void;
   onAgentAuthRequired?: (agentId: AgentId, accountId?: string) => void;
   deliverVoiceNote?: (
     payload: VoiceNotePayload,
@@ -90,8 +88,6 @@ export interface AgentListenerDeps {
     source: VoiceNoteSource,
   ) => void;
 }
-
-export const CONTEXT_WINDOW_TOKENS = DEFAULT_CONTEXT_WINDOW_TOKENS;
 
 // Whitespace-tolerant because the trimmed chunks it is matched across lose a split space.
 const MISSING_CONVERSATION = /No\s*conversation\s*found\s*with\s*session\s*ID/i;
@@ -124,7 +120,6 @@ function resumeFailureMessage(stderr: string): string | null {
 export interface WireListenersOpts {
   isNewSession: boolean;
   persistUserMessage: (sessionId: string) => void;
-  fallbackTitle?: string;
   /** Required at runtime despite the optional type. */
   capturedSessionId?: string;
   /** Read after environment preparation; wiring precedes failover. */

@@ -9,13 +9,7 @@ import { BACKEND_TEMPLATES } from "./templates-backend.js";
 import { PYTHON_TEMPLATES } from "./templates-python.js";
 import { OPS_TEMPLATE, OPS_TEMPLATE_ID } from "./templates-ops.js";
 
-export { OPS_TEMPLATE, OPS_TEMPLATE_ID, buildOpsInvestigationSeed } from "./templates-ops.js";
-
-export { UNIVERSAL_GITIGNORE } from "./template-gitignores.js";
-export { FRONTEND_TEMPLATES } from "./templates-frontend.js";
-export { FULLSTACK_TEMPLATES } from "./templates-fullstack.js";
-export { BACKEND_TEMPLATES } from "./templates-backend.js";
-export { PYTHON_TEMPLATES } from "./templates-python.js";
+export { OPS_TEMPLATE_ID, buildOpsInvestigationSeed } from "./templates-ops.js";
 
 const EMPTY_TEMPLATE: ProjectTemplate = {
   id: "empty",

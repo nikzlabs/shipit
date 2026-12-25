@@ -233,7 +233,7 @@ No per-session interval (CLAUDE.md, "never per-session polling").
      over-budget pass would otherwise stop it and lose the one attempt.
    - **The fire waits for the worker and the install** (`whenReadyForAgent`),
      at most until the cache expires. A fresh process starts only after both
-     (`startAgentOnWorker`), and `bootSessionRunner` stops waiting for the
+     (`_startAgentViaProxy`), and `bootSessionRunner` stops waiting for the
      worker after 30 s, so the re-check of step 5 drops a compaction whose
      cache expired meanwhile.
    - **The memory budget is not checked before a wake.** Req 8 sets the order

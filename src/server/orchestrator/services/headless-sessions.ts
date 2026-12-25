@@ -53,13 +53,13 @@ import { prepareDispatch, type PreparedDispatch } from "../prepared-dispatch.js"
 import { resolveUserRole } from "./session-role.js";
 import { buildIssueSeedPrompt } from "../../shared/issue-ref.js";
 
-export interface HeadlessUploadInput {
+interface HeadlessUploadInput {
   filename: string;
   data: Buffer;
 }
 
 /** Use only the pointer: branch names must not publish private issue titles. */
-export function issueBranchBase(identifier: string): string {
+function issueBranchBase(identifier: string): string {
   return identifier
     .trim()
     .toLowerCase()

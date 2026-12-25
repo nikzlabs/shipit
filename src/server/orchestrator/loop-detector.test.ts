@@ -13,7 +13,6 @@ describe("SessionLoopDetector", () => {
     expect(d.recordContainerStarted("s1")).toBeNull();
     clock.advance(1_000);
     expect(d.recordContainerStarted("s1")).toBeNull();
-    expect(d.countInWindow("s1")).toBe(2);
   });
 
   it("alerts when threshold reached within window", () => {
@@ -52,7 +51,6 @@ describe("SessionLoopDetector", () => {
     d.recordContainerStarted("s1");
     d.recordContainerStarted("s1");
     clock.advance(70_000);
-    expect(d.countInWindow("s1")).toBe(0);
     expect(d.recordContainerStarted("s1")).toBeNull();
   });
 
@@ -73,7 +71,6 @@ describe("SessionLoopDetector", () => {
     d.recordContainerStarted("s1");
     d.recordContainerStarted("s1");
     d.forget("s1");
-    expect(d.countInWindow("s1")).toBe(0);
     expect(d.recordContainerStarted("s1")).toBeNull();
     expect(d.recordContainerStarted("s1")).toBeNull();
     expect(d.recordContainerStarted("s1")).not.toBeNull();

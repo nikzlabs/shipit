@@ -282,7 +282,7 @@ describe("Integration: lazy transcript bodies (planning#269)", () => {
   it("a rewind takes the row and its body away together", async () => {
     expect((await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/tool-results/bash-1` })).statusCode).toBe(200);
 
-    history.truncate(sessionId, 1);
+    history.saveMessages(sessionId, history.load(sessionId).slice(0, 1));
 
     const { messages } = await loadHistory();
     expect(messages).toHaveLength(1);

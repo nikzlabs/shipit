@@ -165,8 +165,8 @@ interface MountSpec {
 
 export { DEP_CACHE_CONTAINER_PATH };
 
-export const ANDROID_SDK_ROOT = "/opt/android-sdk";
-export const JAVA_HOME = "/opt/java";
+const ANDROID_SDK_ROOT = "/opt/android-sdk";
+const JAVA_HOME = "/opt/java";
 
 // A base records its storeDir in .modules.yaml and refuses another, so every session maps its own
 // private store to this one container path (docs/276 FINDINGS).

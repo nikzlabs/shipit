@@ -1801,10 +1801,9 @@ instead of a repeat.
     branch, which is what a successful abort leaves and what a cherry-pick
     conflict leaves too.
 
-  The Pull route (`POST /git/pull`) and the session-merge route
-  (`POST /git/merge`) are refused the same way and do not use the mechanism.
-  Nothing in the product calls either route: the client does not, no agent
-  command does, and the container guard blocks them. So that gap is open only
+  The Pull route (`POST /git/pull`) is refused the same way and does not use the
+  mechanism. Nothing in the product calls it: the client does not, no agent
+  command does, and the container guard blocks it. So that gap is open only
   to a direct call of the HTTP API. The `reset --hard` paths (reset to base,
   rollback) are never refused; the copies they delete come back, not awaited,
   when the activation round that `onWorkspaceRewritten` starts settles. A
@@ -2444,8 +2443,8 @@ coherent in one UI.
   atomic symlink publish, pruning. It runs no plugin-authored code — install
   is container-side (see §1b). ✓ `services/plugin-activation.ts` is its lifecycle
   half, triggered from `service-manager-setup.ts` on session activation and on
-  a `shipit.yaml` edit. `readActiveManifest` reads the live commit's own
-  `exports.plugins` through the same `active` symlink: the generation record
+  a `shipit.yaml` edit. `readGenerationManifestAt` reads the live commit's own
+  `exports.plugins` from the directory `resolveLiveGenerations` returned: the generation record
   carries export NAMES only, which answers "is this selector real?" and nothing
   about what an export *declares* (req 23's credentials, later settings and
   hosts).
@@ -2462,8 +2461,8 @@ coherent in one UI.
   previous repository left — before the fetch that can fail. req 15's "the prior
   generation stays live" means the prior generation of THIS plugin; another
   repository's files are not a degraded version of it, so a re-point whose new
-  source fails reads as unavailable. **Both readers take the expected source**:
-  `readActiveManifest` resolves through the same symlink, so a re-pointed
+  source fails reads as unavailable. **Manifest reads take the expected source too**:
+  `resolveLiveGenerations` follows the same symlink, so a re-pointed
   declaration would otherwise validate a consumer's selectors, settings and
   declared credentials against the PREVIOUS repository's manifest.
 
@@ -2476,7 +2475,7 @@ coherent in one UI.
   and hands every reader that verified `{dir, record}` handle; the service build
   does the same, so a fragment and the tree its services mount cannot disagree.
   Two properties come with it: the identity check runs where the link is
-  resolved rather than once per reader, and `readActiveManifest`'s own three
+  resolved rather than once per reader, and a manifest read's three
   traversals collapse to one.
 
   The lookup resolves a repository on **first ask**, not for the whole list up
@@ -2516,7 +2515,7 @@ coherent in one UI.
   errors, the atomic settings write, and the manifest resolver that reads a
   tracked import from the live generation and a `repo: self` import from the
   project's own parsed manifest. Reading a live checkout's manifest goes through
-  the generation engine's `readActiveManifest` — the one **orchestrator-side**
+  the generation engine's `readGenerationManifestAt` — the one **orchestrator-side**
   entry point, shared with `plugin-credentials.ts`; this module had its own copy
   of that parse until the two slices landed days apart, and a third copy is how a
   fix to manifest handling starts reaching only some of its readers. The
@@ -2525,7 +2524,7 @@ coherent in one UI.
   makes `session/` ↔ `orchestrator/` imports a hard error in both directions,
   type imports included, because they are different processes — and for plugins
   it is also the "the orchestrator says *when*, never *what*" split. So: fold an
-  orchestrator-side reader into `readActiveManifest`; do not try to fold the
+  orchestrator-side reader into `readGenerationManifestAt`; do not try to fold the
   container's. Prepared from `services/plugin-activation.ts`
   at the end of every round; its issues are re-derived, not stored, by
   `api-routes-plugin-repos.ts`. ✓ `src/server/shared/plugin-contract.ts` holds

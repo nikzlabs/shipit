@@ -23,8 +23,8 @@ import type { TickTrigger } from "../claude/oauth-refresher.js";
 const SAFETY_MARGIN_MS = 45 * 60 * 1000;
 const STARTUP_OVERDUE_DELAY_MS = 1_000;
 const RETRY_NOW_MS: readonly number[] = [STARTUP_OVERDUE_DELAY_MS];
-const RATE_LIMIT_BACKOFF_MS: readonly number[] = [60_000, 120_000, 300_000, 600_000, 1_800_000];
-const GENERIC_BACKOFF_MS: readonly number[] = [30_000, 60_000, 300_000, 900_000];
+const RATE_LIMIT_BACKOFF_MS: readonly number[] = [120_000, 300_000, 600_000, 1_800_000];
+const GENERIC_BACKOFF_MS: readonly number[] = [60_000, 300_000, 900_000];
 const REFRESH_TIMEOUT_MS = 30_000;
 const EXIT_GRACE_MS = 5_000;
 
@@ -141,7 +141,6 @@ export interface CodexRefreshResult {
 }
 
 export interface CodexOAuthRefresherEvents {
-  refreshed: [accountId: string, freshness: number];
   account_unauthenticated: [accountId: string];
   account_reauthenticated: [accountId: string];
 }
@@ -164,7 +163,6 @@ interface RefreshRun {
 }
 
 interface AccountState {
-  accountId: string;
   timer: ReturnType<typeof setTimeout> | null;
   inFlight: Promise<CodexRefreshResult> | null;
   failureCount: number;
@@ -296,7 +294,7 @@ export class CodexOAuthRefresher extends EventEmitter<CodexOAuthRefresherEvents>
       clearTimeout(state.timer);
       state.timer = null;
     }
-    const idx = Math.min(state.failureCount, schedule.length - 1);
+    const idx = Math.min(Math.max(state.failureCount - 1, 0), schedule.length - 1);
     state.retryNotBefore = this.deps.now() + schedule[idx];
     state.timer = setTimeout(() => {
       state.timer = null;
@@ -426,9 +424,7 @@ export class CodexOAuthRefresher extends EventEmitter<CodexOAuthRefresherEvents>
     } catch (err) {
       console.error(`[codex-oauth-refresh] account=${accountId} repush failed:`, err);
     }
-    this.emit("refreshed", accountId, after);
     if (wasUnauthenticated) {
-      this.deps.sseBroadcast("codex_account_authenticated", { accountId });
       this.emit("account_reauthenticated", accountId);
     }
     this.scheduleAccount(accountId);
@@ -502,7 +498,6 @@ export class CodexOAuthRefresher extends EventEmitter<CodexOAuthRefresherEvents>
     if (state.emittedUnauthenticated && this.accountStatus(accountId) !== "ready") return;
     state.emittedUnauthenticated = true;
     this.emit("account_unauthenticated", accountId);
-    this.deps.sseBroadcast("codex_account_unauthenticated", { accountId });
     this.deps.sseBroadcast("agent_auth_failed", { loginId: "openai-chatgpt", accountId, reason });
   }
 
@@ -519,7 +514,6 @@ export class CodexOAuthRefresher extends EventEmitter<CodexOAuthRefresherEvents>
     } catch (err) {
       console.error(`[codex-oauth-refresh] account=${accountId} recovery repush failed:`, err);
     }
-    this.deps.sseBroadcast("codex_account_authenticated", { accountId });
     this.emit("account_reauthenticated", accountId);
   }
 
@@ -739,7 +733,6 @@ export class CodexOAuthRefresher extends EventEmitter<CodexOAuthRefresherEvents>
     let state = this.accounts.get(accountId);
     if (!state) {
       state = {
-        accountId,
         timer: null,
         inFlight: null,
         failureCount: 0,
@@ -755,14 +748,12 @@ export class CodexOAuthRefresher extends EventEmitter<CodexOAuthRefresherEvents>
 
   _inspectForTest(accountId: string): Readonly<Pick<AccountState, "failureCount" | "emittedUnauthenticated">> & {
     hasTimer: boolean;
-    hasInFlight: boolean;
   } {
     const state = this.ensureAccountState(accountId);
     return {
       failureCount: state.failureCount,
       emittedUnauthenticated: state.emittedUnauthenticated,
       hasTimer: state.timer !== null,
-      hasInFlight: state.inFlight !== null,
     };
   }
 

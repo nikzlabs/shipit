@@ -102,7 +102,7 @@ const NOISE_PATTERNS: RegExp[] = [
   /^Getting action download info$/,
 ];
 
-export function stripCILogBloat(log: string): string {
+function stripCILogBloat(log: string): string {
   const lines = log.split("\n");
 
   let end = lines.length;
@@ -136,7 +136,7 @@ const ERROR_PATTERNS: RegExp[] = [
   /^STDERR:/i,
 ];
 
-export function extractErrorLines(cleanLog: string, maxLines = 30): string[] {
+function extractErrorLines(cleanLog: string, maxLines = 30): string[] {
   const lines = cleanLog.split("\n");
   const errors: string[] = [];
 
@@ -229,7 +229,7 @@ export async function triggerCIFix(
   credentialsDir: string | undefined,
   credentialStore: CredentialStore | undefined,
   providerAccountManager?: ProviderAccountManager,
-): Promise<{ status: "sent" | "queued"; attemptNumber: number }> {
+): Promise<void> {
   if (!githubAuth.authenticated) throw new ServiceError(401, "Not authenticated with GitHub");
 
   const prStatus = prStatusPoller.getStatus(sessionId);
@@ -266,7 +266,6 @@ export async function triggerCIFix(
     });
   }
 
-  const queued = runner.running;
   runner.dispatch(prepareDispatch({
     text: prompt,
     agentInterface: undefined,
@@ -286,5 +285,4 @@ export async function triggerCIFix(
     compactContext: undefined,
     silent: undefined,
   }));
-  return { status: queued ? "queued" : "sent", attemptNumber: 1 };
 }

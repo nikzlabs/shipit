@@ -13,7 +13,7 @@ Implements [requirements.md](./requirements.md).
 `/{repo}/new` navigates instantly and claims its session in the background
 (`useSessionActivation`, `claimSession`). How long that takes depends entirely on what
 the warm pool has: `claim-session.ts` reports a `claimPath` of `reuse` | `warm` |
-`waiting` | `slow-clone`, and the last of those is a full clone. So the window is
+`slow-clone`, and the last of those is a full clone. So the window is
 milliseconds when a warm session is waiting and tens of seconds when none is — which is
 exactly the split the report names, and why the problem looked intermittent.
 

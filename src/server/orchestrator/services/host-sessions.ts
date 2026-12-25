@@ -2,7 +2,7 @@ import type { SessionInfo } from "../../shared/types.js";
 import type { SessionManager } from "../sessions.js";
 import { ServiceError } from "./types.js";
 
-export const DEFAULT_HOST_SESSION_LIMIT = 200;
+const DEFAULT_HOST_SESSION_LIMIT = 200;
 export const MAX_HOST_SESSION_LIMIT = 500;
 
 const CONTAINER_ID_SLICE = 12;

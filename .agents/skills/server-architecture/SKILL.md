@@ -145,19 +145,19 @@ Handlers receive a `ctx` object combining three interfaces (see `ws-handlers/typ
 **`ConnectionCtx`** — per-connection communication and session management:
 - `send()`, `broadcastLog()`, `sseBroadcast()`
 - `getActiveDir()`, `getActiveSessionDir()`, `getActiveAppSessionId()`
-- `activateSession()`, `checkGitIdentity()`, `scheduleAutoPush()`
+- `activateSession()`, `scheduleAutoPush()`
 
 **`RunnerCtx`** — per-session runner delegation:
 - `agentFactory(agentId)`
 - `getActiveAgentId()` / `setActiveAgentId()`, `getSelectedModel()` / `setSelectedModel()`, `getSelectedReasoning()` / `setSelectedReasoning()` — per-connection identifiers that don't depend on runner state
-- `getRunner()`, `getRunnerRegistry()`, `attachToRunner()`, `detachFromRunner()`
+- `getRunner()`, `getRunnerRegistry()`, `attachToRunner()`
 
 **Turn state is NOT on the context.** There are no `getIsClaudeRunning()`, `getAccumulatedText()`, `getTurnSummary()`, `getChatMessageGroups()`, `getMessageQueue()`, or `clearMessageQueue()` accessors — they were removed because they silently no-op'd after a WS disconnect. Resolve a runner with `resolveRunner(ctx)` (which prefers the registry) and read/write it directly: `runner.running`, `runner.turnSummary = "…"`. See `CLAUDE.md` → *WebSocket lifecycle MUST NOT affect server behavior*.
 
 **`AppCtx`** — app-level managers and factories:
 - `sessionManager`, `chatHistoryManager`, etc.
-- `createGitManager()`, `createRepoGit()`, `createSessionDir()`
-- `workspaceDir`, `sessionsRoot`, `defaultAgentId`
+- `createGitManager()`, `createSessionDir()`
+- `workspaceDir`, `sessionsRoot`
 
 ### Handler Files
 
@@ -206,7 +206,7 @@ All types live in `src/server/shared/types/`:
 | `deployment-types.ts` | `GitHubDeploymentStatus` |
 | `github-types.ts` | `WsGitHubStatus`, `WsGitHubPushResult`, … (GitHub WS server messages) |
 | `terminal-types.ts` | `TerminalProcess`, `WsTerminalStart`, … |
-| `usage-types.ts` | `UsageTurn`, `TurnUsage`, `SessionUsage`, `WeeklyUsage` |
+| `usage-types.ts` | `TurnUsage`, `SessionUsage`, `WeeklyUsage` |
 | `attachment-types.ts` | `ImageAttachment`, `FileContextRef` |
 
 Types are shared between server and client (client imports from `../../server/shared/types.js`).

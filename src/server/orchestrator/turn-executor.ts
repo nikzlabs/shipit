@@ -118,7 +118,7 @@ export interface TurnInput {
   userEcho?: {
     clientRequestId?: string;
     images?: { data?: string; mediaType: string; src?: string }[];
-    files?: { path: string; contentPreview: string; startLine?: number; endLine?: number }[];
+    files?: { path: string; contentPreview: string }[];
     uploadPaths?: string[];
     userReview?: { filePaths: string[]; commentCount: number };
     whileAnswerWaits?: boolean;
@@ -136,7 +136,6 @@ export interface TurnInput {
   attemptLedger?: readonly RefusedAttempt[];
   /** Shared by a turn's attempts; `rowId` is the user row the first one wrote (docs/007 req 5). */
   persistGuard?: { done: boolean; rowId?: number };
-  fallbackTitle: string;
   // Initial turn only. Adopted turns resample into the executor's mutable value.
   turnStartHeadHash: string | null;
   readTurnStartHeadHash?: () => Promise<string | null>;
@@ -1150,7 +1149,6 @@ export async function executeAgentTurn(
   wireAgentListeners(agent, runner, deps.listenerDeps, {
     isNewSession: input.isNewSession,
     persistUserMessage: persistUserMessageOnce,
-    fallbackTitle: input.fallbackTitle,
     capturedSessionId: sessionId,
     getCapturedRouteId: () => capturedCredentialRoute?.providerRouteId,
     getCapturedRouteKind: () => capturedCredentialRoute?.providerRouteKind,

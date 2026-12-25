@@ -87,25 +87,4 @@ describe("Integration: Preview config and session-switch cleanup", () => {
     clientA.close();
     clientB.close();
   });
-
-  it("init_preview_config sends a message to Claude", async () => {
-    const client = await TestClient.connect(port);
-    await client.receive();
-
-    client.send({ type: "send_message", text: "hello" });
-    const claude1 = await waitForClaude(() => lastClaude);
-    claude1.finish();
-
-    try {
-      while (true) await client.receive(200);
-    } catch { /* done */ }
-
-    client.send({ type: "init_preview_config" });
-    const claude2 = await waitForClaude(() => lastClaude, claude1);
-
-    expect(claude2.runCalled).toBe(true);
-    claude2.finish();
-
-    client.close();
-  });
 });

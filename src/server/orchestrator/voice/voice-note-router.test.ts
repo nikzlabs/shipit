@@ -306,8 +306,6 @@ describe("routeVoiceNote", () => {
     expect(hasAuthoredVoiceNoteThisTurn(runner)).toBe(true);
     resetVoiceNoteTurnState(runner);
     expect(hasAuthoredVoiceNoteThisTurn(runner)).toBe(false);
-    const res = await route(base(), { runner, sessionId: "s1", credentialStore, source: "authored", idFactory: deterministicId });
-    expect(res.native).toBe(true);
   });
 
   it("external mode with no webhook configured does not post", async () => {

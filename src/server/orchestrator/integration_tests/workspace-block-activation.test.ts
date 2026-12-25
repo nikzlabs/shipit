@@ -4,17 +4,13 @@
  * a session with an attached viewer, and the per-repo sidebar cap can hide a resolved
  * session that only a `/session/<id>` URL reaches.
  */
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import http from "node:http";
 import { buildApp } from "../index.js";
 
-vi.mock("../templates.js", async (importOriginal) => {
-  const mod = await importOriginal() as Record<string, unknown>;
-  return { ...mod, generatePackageLock: vi.fn().mockResolvedValue(undefined) };
-});
 import { GitManager } from "../../shared/git.js";
 import { SessionManager } from "../sessions.js";
 import type { AuthManager } from "../agents/claude/auth-manager.js";

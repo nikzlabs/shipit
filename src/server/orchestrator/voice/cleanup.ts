@@ -24,7 +24,7 @@ export type CleanupErrorCode =
   | "too-long"
   | "preamble";
 
-export interface CleanupResult {
+interface CleanupResult {
   text: string;
   cleanupErrorCode?: CleanupErrorCode;
 }

@@ -38,7 +38,6 @@ export const ABANDONED_DRAFT_RECLAIM_AFTER_MS = 10 * 60 * 1000;
 
 interface Candidate {
   sessionId: string;
-  runner: SessionRunnerInterface | undefined;
   idleSince: number;
   /** docs/333-idle-compaction req 8 — stopped after every session that does not wait. */
   waitsForCompaction?: boolean;
@@ -272,7 +271,7 @@ export function createIdleEnforcer(
         continue;
       }
       const runner = runnerRegistry.get(sessionId);
-      const stopped = stopAgentContainer({ sessionId, runner, idleSince: runner?.lastViewerDetachAt ?? 0 }, now, usage);
+      const stopped = stopAgentContainer({ sessionId, idleSince: runner?.lastViewerDetachAt ?? 0 }, now, usage);
       if (!stopped) {
         need -= usage[sessionId]?.agentBytes ?? 0;
         continue;
@@ -292,7 +291,6 @@ export function createIdleEnforcer(
       if (!isReclaimable(sc.sessionId, runner)) continue;
       tier1.push({
         sessionId: sc.sessionId,
-        runner,
         idleSince: runner?.lastViewerDetachAt ?? 0,
         waitsForCompaction: idleCompaction?.isWaiting(sc.sessionId) ?? false,
       });
@@ -340,7 +338,7 @@ export function createIdleEnforcer(
         const runner = runnerRegistry.get(sessionId);
         if (!isReclaimable(sessionId, runner)) continue;
         if (runner) { tier1At.delete(sessionId); continue; }
-        tier2.push({ sessionId, runner: undefined, idleSince: tier1At.get(sessionId) ?? 0 });
+        tier2.push({ sessionId, idleSince: tier1At.get(sessionId) ?? 0 });
       }
       tier2.sort(byReclaimOrder);
 

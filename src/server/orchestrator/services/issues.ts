@@ -47,7 +47,7 @@ import {
 } from "./issue-relations.js";
 
 // Linear can assign a non-terminal type to its Duplicate state, so match the name.
-export function isDuplicateStatus(name?: string): boolean {
+function isDuplicateStatus(name?: string): boolean {
   return name?.trim().toLowerCase() === "duplicate";
 }
 

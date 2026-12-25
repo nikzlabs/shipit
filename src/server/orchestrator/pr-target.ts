@@ -5,8 +5,6 @@ import { ServiceError } from "./services/types.js";
 import { repoId } from "./git-utils.js";
 import type { SessionInfo } from "../shared/types.js";
 
-export { repoFlagToUrl };
-
 export interface PrTargetOverride {
   cwd?: string;
   repo?: string;

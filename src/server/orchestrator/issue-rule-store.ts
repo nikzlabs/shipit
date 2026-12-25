@@ -11,7 +11,7 @@ import type {
   SessionStartParams,
 } from "../shared/types.js";
 
-export type RuleEventState = "ignored" | "pending" | IssueRuleActivity["outcome"];
+type RuleEventState = "ignored" | "pending" | IssueRuleActivity["outcome"];
 
 export interface RuleEvent {
   ruleId: string;

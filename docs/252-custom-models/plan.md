@@ -833,8 +833,7 @@ the behaviour it replaced, so no existing caller changed and no displayed number
 
 What landed: `usage_turns` gains `service_id`, `billing_mode` and the four rate columns
 (`rate_input`, `rate_output`, `rate_cache_read`, `rate_cache_write`) under an all-or-nothing
-`CHECK`; `RecordedTurn` gains `attribution` and `costSource`, and `record()`'s trailing bag is
-now `RecordedTurnExtra`, derived from `RecordedTurn` so the two cannot drift. **A single
+`CHECK`; `record()`'s trailing bag, `RecordedTurnExtra`, gains `attribution` and `costSource`. **A single
 `attribution` object rather than six loose fields**, so the all-or-nothing rule holds in the
 type system as well as in SQL — the `CHECK` is the backstop for anything that reaches SQL by
 another route. SQLite cannot add a table-level `CHECK` with `ALTER TABLE`, so the migration is
@@ -4186,7 +4185,7 @@ CLI's variable holds the turn's key, so the shell has no variable of that name.
 | `shared/types/usage-limits-types.ts` | `SubscriptionLimits` — already keyed by `routeId` |
 | `orchestrator/agents/*/limits-provider.ts` | The two first-party readers, built per-`AgentId` because each belongs to its CLI's own vendor; each declares the `(service, mode)` it reports for (req 10) |
 | `orchestrator/limits/zai-limits-provider.ts` | GLM's plan quota (planning#339) — the first reader that is not a harness's, pulled over HTTP rather than event-fed, with a deliberately fail-closed parser for an undocumented endpoint |
-| `orchestrator/usage.ts` | `RecordedTurn` — token/cost accounting, distinct from quota |
+| `orchestrator/usage.ts` | `RecordedTurnExtra` — token/cost accounting, distinct from quota |
 | `orchestrator/service-routing.ts` | The resolver: configured credentials, per-mode turn routing (including which of a subscription's string credentials), the spawn identity, and `firstEligibleSelectionForHarness` — the default for a session that never picked a model (planning#353). Phase 7's second caller |
 | `orchestrator/credential-failure-policy.ts` | req 12's branch — `sub` fails over, `key` stops — asked by every gate so it cannot be drawn twice |
 | `orchestrator/turn-attribution.ts` | The `cost_usd` rule, shared by both usage writers |

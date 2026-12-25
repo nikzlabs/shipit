@@ -265,10 +265,6 @@ export function stopHealthMonitor(state: HealthMonitorState): void {
   }
 }
 
-export function resetHealthMonitor(state: HealthMonitorState): void {
-  state.stopped = false;
-}
-
 function scheduleRestart(deps: HealthDeps, state: HealthMonitorState): void {
   if (state.stopped || state.restartTimer) return;
   state.restartTimer = setTimeout(() => {

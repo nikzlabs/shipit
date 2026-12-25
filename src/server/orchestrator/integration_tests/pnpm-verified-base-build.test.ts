@@ -610,7 +610,7 @@ snapshots:
     const stateBytes = fs.readFileSync(path.join(modules, stateFile!));
 
     const pruned = prunePnpmBase(modules, [
-      { key: `${ROOT}@${VERSION}`, name: ROOT, version: VERSION },
+      { name: ROOT, version: VERSION },
     ]);
     expect(pruned).toMatchObject({ ok: true, remainingPackages: 1, removedState: [stateFile] });
     expect(fs.existsSync(path.join(modules, ".pnpm", `${ROOT}@${VERSION}`))).toBe(false);

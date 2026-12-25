@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import http from "node:http";
 import { SessionWorker } from "../../session/session-worker.js";
-import { ContainerSessionRunner, truncateTerminalBuffer } from "../container-session-runner.js";
+import { ContainerSessionRunner } from "../container-session-runner.js";
+import { truncateTerminalBuffer } from "../terminal-buffer.js";
 import type { WsServerMessage } from "../../shared/types.js";
 import type { TerminalProcess } from "../../session/terminal.js";
 import type { FileWatcher } from "../../session/file-watcher.js";

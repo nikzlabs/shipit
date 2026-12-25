@@ -14,7 +14,6 @@ vi.mock("node:child_process", async (importOriginal) => ({
 const {
   ensureCodexHomeInitialized,
   isCodexHomeInitialized,
-  resetCodexHomeInitForTests,
 } = await import("./home-init.js");
 
 function fakeCodex(codexHome: string, opts: { writesState?: boolean; delayMs?: number } = {}) {
@@ -49,7 +48,6 @@ describe("codex home-init", () => {
     codexHome = path.join(dir, ".codex");
     fs.mkdirSync(codexHome);
     spawnMock.mockReset();
-    resetCodexHomeInitForTests();
     vi.spyOn(console, "log").mockImplementation(() => {});
     vi.spyOn(console, "warn").mockImplementation(() => {});
   });

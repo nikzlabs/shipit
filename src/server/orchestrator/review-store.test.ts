@@ -15,19 +15,17 @@ describe("FileReviewStore", () => {
     dbManager.close();
   });
 
-  it("creates a markdown draft with snapshot fields populated", () => {
+  it("creates a markdown draft", () => {
     const draft = store.createDraft(
       "session-1",
       "docs/001-foo/plan.md",
       "markdown",
-      "abc123hash",
     );
 
     expect(draft.sessionId).toBe("session-1");
     expect(draft.filePath).toBe("docs/001-foo/plan.md");
     expect(draft.fileType).toBe("markdown");
     expect(draft.status).toBe("draft");
-    expect(draft.docSnapshotHash).toBe("abc123hash");
     expect(draft.comments).toEqual([]);
     expect(draft.id).toBeTruthy();
     expect(draft.sentAt).toBeUndefined();
@@ -38,28 +36,26 @@ describe("FileReviewStore", () => {
       "session-1",
       "src/server/api.ts",
       "code",
-      "hash",
     );
 
     expect(draft.fileType).toBe("code");
   });
 
   it("returns the existing draft when called twice for the same (session, file)", () => {
-    const first = store.createDraft("s1", "plan.md", "markdown", "h1");
-    const second = store.createDraft("s1", "plan.md", "markdown", "h2");
+    const first = store.createDraft("s1", "plan.md", "markdown");
+    const second = store.createDraft("s1", "plan.md", "markdown");
 
     expect(second.id).toBe(first.id);
-    expect(second.docSnapshotHash).toBe("h1");
   });
 
   it("creates separate drafts for the same file in different sessions", () => {
-    const a = store.createDraft("s1", "plan.md", "markdown", "h");
-    const b = store.createDraft("s2", "plan.md", "markdown", "h");
+    const a = store.createDraft("s1", "plan.md", "markdown");
+    const b = store.createDraft("s2", "plan.md", "markdown");
     expect(a.id).not.toBe(b.id);
   });
 
   it("adds a selection-anchored comment with the right kind and quoted text", () => {
-    const draft = store.createDraft("s1", "plan.md", "markdown", "h");
+    const draft = store.createDraft("s1", "plan.md", "markdown");
     const comment = store.addSelectionComment(
       draft.id,
       "The introduction",
@@ -81,7 +77,7 @@ describe("FileReviewStore", () => {
   });
 
   it("adds a line-anchored comment with the right kind and line", () => {
-    const draft = store.createDraft("s1", "src/foo.ts", "code", "h");
+    const draft = store.createDraft("s1", "src/foo.ts", "code");
     const comment = store.addLineComment(draft.id, 42, "SQL injection risk");
 
     expect(comment.kind).toBe("line");
@@ -94,7 +90,7 @@ describe("FileReviewStore", () => {
   });
 
   it("supports both line and selection comments inside the same review", () => {
-    const draft = store.createDraft("s1", "plan.md", "markdown", "h");
+    const draft = store.createDraft("s1", "plan.md", "markdown");
     store.addSelectionComment(draft.id, "the intro", "", "", "selection one");
     store.addLineComment(draft.id, 1, "line one");
 
@@ -104,7 +100,7 @@ describe("FileReviewStore", () => {
   });
 
   it("updates comment text and preserves anchor fields", () => {
-    const draft = store.createDraft("s1", "plan.md", "markdown", "h");
+    const draft = store.createDraft("s1", "plan.md", "markdown");
     const comment = store.addSelectionComment(draft.id, "anchored phrase", "", "", "Original");
     store.updateComment(draft.id, comment.id, "Updated");
 
@@ -115,7 +111,7 @@ describe("FileReviewStore", () => {
   });
 
   it("deletes a comment without affecting siblings", () => {
-    const draft = store.createDraft("s1", "plan.md", "markdown", "h");
+    const draft = store.createDraft("s1", "plan.md", "markdown");
     const c1 = store.addSelectionComment(draft.id, "one", "", "", "first");
     const c2 = store.addSelectionComment(draft.id, "two", "", "", "second");
 
@@ -127,7 +123,7 @@ describe("FileReviewStore", () => {
   });
 
   it("marks a review as sent with sentAt populated", () => {
-    const draft = store.createDraft("s1", "plan.md", "markdown", "h");
+    const draft = store.createDraft("s1", "plan.md", "markdown");
     store.addSelectionComment(draft.id, "anchor", "", "", "feedback");
 
     store.markSent(draft.id);
@@ -138,7 +134,7 @@ describe("FileReviewStore", () => {
   });
 
   it("stores the send note on the sent review", () => {
-    const draft = store.createDraft("s1", "plan.md", "markdown", "h");
+    const draft = store.createDraft("s1", "plan.md", "markdown");
     store.addSelectionComment(draft.id, "anchor", "", "", "feedback");
 
     store.markSent(draft.id, "  Keep the structure.  ");
@@ -147,17 +143,17 @@ describe("FileReviewStore", () => {
   });
 
   it("stores no note when the note is absent or whitespace only", () => {
-    const a = store.createDraft("s1", "a.md", "markdown", "h");
+    const a = store.createDraft("s1", "a.md", "markdown");
     store.markSent(a.id);
     expect(store.getReview(a.id)!.note).toBeUndefined();
 
-    const b = store.createDraft("s1", "b.md", "markdown", "h");
+    const b = store.createDraft("s1", "b.md", "markdown");
     store.markSent(b.id, "   \n  ");
     expect(store.getReview(b.id)!.note).toBeUndefined();
   });
 
   it("refuses to mark an already-sent review sent again", () => {
-    const draft = store.createDraft("s1", "plan.md", "markdown", "h");
+    const draft = store.createDraft("s1", "plan.md", "markdown");
     store.addSelectionComment(draft.id, "anchor", "", "", "feedback");
 
     expect(store.markSent(draft.id, "first")).toBe(true);
@@ -166,17 +162,17 @@ describe("FileReviewStore", () => {
   });
 
   it("starts a fresh draft after the previous one is sent", () => {
-    const first = store.createDraft("s1", "plan.md", "markdown", "h");
+    const first = store.createDraft("s1", "plan.md", "markdown");
     store.markSent(first.id);
 
-    const next = store.createDraft("s1", "plan.md", "markdown", "h");
+    const next = store.createDraft("s1", "plan.md", "markdown");
     expect(next.id).not.toBe(first.id);
     expect(next.status).toBe("draft");
     expect(store.getDraft("s1", "plan.md")?.id).toBe(next.id);
   });
 
   it("deletes a draft and its comments", () => {
-    const draft = store.createDraft("s1", "plan.md", "markdown", "h");
+    const draft = store.createDraft("s1", "plan.md", "markdown");
     store.addSelectionComment(draft.id, "anchor", "", "", "x");
 
     store.deleteDraft(draft.id);
@@ -186,7 +182,7 @@ describe("FileReviewStore", () => {
   });
 
   it("does not delete a sent review via deleteDraft", () => {
-    const draft = store.createDraft("s1", "plan.md", "markdown", "h");
+    const draft = store.createDraft("s1", "plan.md", "markdown");
     store.markSent(draft.id);
     store.deleteDraft(draft.id);
 
@@ -201,7 +197,7 @@ describe("FileReviewStore", () => {
       VALUES (?, ?, ?, 'markdown', 'sent', ?, '[]', ?, ?)
     `).run(oldId, "s1", "plan.md", "h1", oldTime, oldTime);
 
-    const second = store.createDraft("s1", "plan.md", "markdown", "h2");
+    const second = store.createDraft("s1", "plan.md", "markdown");
 
     const reviews = store.listReviews("s1", "plan.md");
     expect(reviews).toHaveLength(2);
@@ -210,7 +206,7 @@ describe("FileReviewStore", () => {
   });
 
   it("persists data across store instances sharing the same database", () => {
-    const draft = store.createDraft("s1", "plan.md", "markdown", "h");
+    const draft = store.createDraft("s1", "plan.md", "markdown");
     store.addSelectionComment(draft.id, "anchor", "", "", "Persisted");
 
     const store2 = new FileReviewStore(dbManager);
@@ -222,8 +218,8 @@ describe("FileReviewStore", () => {
   });
 
   it("isolates reviews between sessions", () => {
-    const a = store.createDraft("s1", "plan.md", "markdown", "h");
-    const b = store.createDraft("s2", "plan.md", "markdown", "h");
+    const a = store.createDraft("s1", "plan.md", "markdown");
+    const b = store.createDraft("s2", "plan.md", "markdown");
     store.addSelectionComment(a.id, "anchor", "", "", "for s1");
     store.addSelectionComment(b.id, "anchor", "", "", "for s2");
 
@@ -236,7 +232,7 @@ describe("FileReviewStore", () => {
   });
 
   it("surfaces legacy section rows as selection comments via the migration", () => {
-    const draft = store.createDraft("s1", "plan.md", "markdown", "h");
+    const draft = store.createDraft("s1", "plan.md", "markdown");
     const now = new Date().toISOString();
     dbManager.db.prepare(`
       INSERT INTO file_review_comments
@@ -254,9 +250,9 @@ describe("FileReviewStore", () => {
   });
 
   it("leaves the retained source column at its 'human' default on insert", () => {
-    const draft = store.createDraft("s1", "plan.md", "markdown", "h");
+    const draft = store.createDraft("s1", "plan.md", "markdown");
     const selection = store.addSelectionComment(draft.id, "anchor", "", "", "note");
-    const codeDraft = store.createDraft("s1", "src/foo.ts", "code", "h");
+    const codeDraft = store.createDraft("s1", "src/foo.ts", "code");
     const line = store.addLineComment(codeDraft.id, 3, "note");
 
     const sources = dbManager.db.prepare(
@@ -268,7 +264,7 @@ describe("FileReviewStore", () => {
   });
 
   it("reads a historical source='ai' row back as an ordinary comment", () => {
-    const draft = store.createDraft("s1", "plan.md", "markdown", "h");
+    const draft = store.createDraft("s1", "plan.md", "markdown");
     dbManager.db.prepare(`
       INSERT INTO file_review_comments
         (id, review_id, kind, quoted_text, context_before, context_after, text, source, created_at)

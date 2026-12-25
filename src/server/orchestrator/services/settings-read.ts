@@ -416,8 +416,6 @@ export interface ProjectedValue {
   value: unknown;
   display: Rendered;
   notes: Rendered[];
-  /** A `withheld` projection: the declaration gives the read no value at all. */
-  withheld?: RefusalReason;
 }
 
 /**
@@ -434,7 +432,7 @@ export function projectSettingValue(
   const outcome = projectSetting(declaration, raw);
   const display = formatSetting(declaration, outcome);
   if (!outcome.readable) {
-    return { value: null, display, notes: [renderOwn(outcome.explanation)], withheld: outcome.reason };
+    return { value: null, display, notes: [renderOwn(outcome.explanation)] };
   }
   const notes = projectionNotes(declaration);
   // Shortening applies to what the door emitted, never to the stored value, and

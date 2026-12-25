@@ -9,7 +9,7 @@ import type { AgentRegistry } from "../../shared/agent-registry.js";
 import type { AgentId } from "../../shared/types.js";
 import type { MarketplaceStore } from "../marketplace-store.js";
 import type { ClaimSessionService } from "./claim-session.js";
-import { graduateSession, type GraduateSessionDeps } from "./graduate-session.js";
+import { graduateSession } from "./graduate-session.js";
 import { installPlugin, withWorkspaceLock } from "./marketplace.js";
 import { agentCreatePr, activatePendingAutoMergeForPr } from "./github.js";
 import { ServiceError } from "./types.js";
@@ -27,7 +27,6 @@ export interface InstallPluginAsSessionDeps {
   sseBroadcast: (event: string, data: unknown) => void;
   defaultAgentId: AgentId;
   prStatusPoller?: PrStatusPoller;
-  ensureAgentTokenFresh?: (agentId: AgentId, accountId?: string) => Promise<boolean>;
 }
 
 export interface InstallPluginAsSessionOptions {
@@ -121,16 +120,7 @@ export async function installPluginAsSession(
   });
 
   // Explicit names prevent AI naming without chat context.
-  const graduationDeps: GraduateSessionDeps = {
-    sessionManager: deps.sessionManager,
-    runnerRegistry: deps.runnerRegistry,
-    repoStore: deps.repoStore,
-    createGitManager: deps.createGitManager,
-    sseBroadcast: deps.sseBroadcast,
-    ...(deps.prStatusPoller ? { prStatusPoller: deps.prStatusPoller } : {}),
-    ...(deps.ensureAgentTokenFresh ? { ensureAgentTokenFresh: deps.ensureAgentTokenFresh } : {}),
-  };
-  graduateSession(graduationDeps, {
+  graduateSession(deps, {
     sessionId,
     userText: title,
     agentId,

@@ -454,7 +454,7 @@ fail-safe for the manual-`git reset` path and no-ops here (it has already cleare
 | Persist | `src/server/orchestrator/sessions.ts` | `SessionRow.merged_head_sha` + `fromRow` parse + setter |
 | Type | `src/server/shared/types/*` | `SessionInfo.mergedHeadSha?: string`; transient `resetEligible?: boolean` |
 | Detection + action | `src/server/orchestrator/services/pre-turn-reset.ts` (new) | `autoResetMergedBranchOnContinue` — gate → fetch → re-gate → `reset --hard origin/<base>` → return `{ moved, base, prNumber, prUrl, fromSha, toSha }` + agent prefix; fail-safe |
-| Eligibility | `src/server/orchestrator/services/pre-turn-reset.ts` + session/PR state plumbing | `computeResetEligible(session, git)` (safety-only); surface `resetEligible` on activation + post-turn |
+| Eligibility | `src/server/orchestrator/services/pre-turn-reset.ts` + session/PR state plumbing | `computeResetBlocker(session, prStatus, git)` (safety-only); surface `resetEligible` on activation + post-turn |
 | Git primitives | `src/server/shared/git.ts` | Reuse `getHeadHash`, `fetch`; add/confirm a `reset --hard origin/<base>` helper; `isClean()`, detached-HEAD / in-progress-sequencer checks for the repo-state clauses |
 | Global setting | `src/server/orchestrator/credential-store.ts` (+ settings UI) | `getAutoResetMergedBranch()` (default on), sibling of `getAutoResolveConflicts`/`getAutoFixCi`; settings toggle |
 | Pre-turn wiring | `src/server/orchestrator/ws-handlers/agent-execution.ts` | Call the helper between session-track and `executeAgentTurn`; prepend the prefix to `prompt`; honor the per-send override |
@@ -476,7 +476,7 @@ fail-safe for the manual-`git reset` path and no-ops here (it has already cleare
 - `pre-turn-reset.test.ts` (new) — gate matrix: non-merged → no-op; merged but
   `HEAD !== mergedHeadSha` → no-op; missing SHA / base → no-op; dirty tree → no-op;
   merged + eligible + checked → fetch + reset + returns move info & prefix; unticked
-  → no-op; git throw → fail-safe no-op; `computeResetEligible` truth table.
+  → no-op; git throw → fail-safe no-op; `computeResetBlocker` truth table.
 - Integration — a continue turn on an eligible session resets the branch and the
   post-turn docs/216 hook settles the PR card; a continue with new commits leaves the
   branch alone (docs/202); the per-send override threads through.
@@ -641,8 +641,7 @@ minutes after the merge, the reset did not fire, and the post-turn auto-push
 to no PR. The user worked it out themselves ("Pr was actually already merged");
 the second time they had reported "changes are missing from the merged PR".
 
-- **The skip reports its clause.** `computeResetEligible` is now a thin wrapper
-  over `computeResetBlocker`, which returns *which* clause refused instead of a
+- **The skip reports its clause.** `computeResetBlocker` returns *which* clause refused instead of a
   bare boolean — one implementation, so the explanation can't drift from the
   gate. On a **merged** session, `autoResetMergedBranchOnContinue` turns that
   clause into three surfaces: a `[pre-turn-reset] skipped for <id> (<clause>)`

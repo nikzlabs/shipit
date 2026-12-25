@@ -1278,7 +1278,7 @@ on top of the simplified install path.
 > **Dep-dir retargeting progress (Phases 1–4b on the branch, flag still OFF).** Config read+validate
 > (`agent.dep-dirs`), the per-dep-dir scope key + `buildOverlaySpecs` (N mounts at `/workspace/<dep-dir>`
 > subpaths), the N-spec container plumbing + flag-gated populator (`prepareOverlaySpecs` +
-> `validDepDirsForOverlay`), the per-dep-dir snapshot producer/transport (`dep-snapshot.ts`,
+> `classifyDepDirsForOverlay`), the per-dep-dir snapshot producer/transport (`dep-snapshot.ts`,
 > `overlay-snapshot.ts`), and the **per-dep-dir publish-after-install orchestration**
 > (`overlay-publish.ts` → `publishDepDirOverlayBases`, wired into `setupServiceManager`'s install seam
 > via a `publishOverlayBases` hook constructed in `index.ts`) are all landed and unit-tested. Each dep
