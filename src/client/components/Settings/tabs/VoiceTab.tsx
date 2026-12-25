@@ -35,10 +35,8 @@ type CleanupStatus =
   | { state: "ready"; model: CleanupModel | null; offer: VoiceKeyOffer | null };
 
 /**
- * Names the user's own choice and links to it — the line it replaced named a
- * provider ShipIt picked, which described a decision the user could neither see
- * nor change. The second sentence is the wait: a direct call is quick, and a
- * harness run is the case worth warning about.
+ * Says how long to expect: a harness run takes seconds, which reads as a fault without a
+ * warning.
  */
 function cleanupModelLine(model: CleanupModel) {
   return (
@@ -68,24 +66,10 @@ function cleanupModelLine(model: CleanupModel) {
 }
 
 /**
- * "Voice" settings tab (docs/144) — dictation + playback + voice notes.
- *
- * Every control on it is generated from a declaration
- * (docs/308-data-driven-settings): the rows, their order and their sections come
- * from the catalogue, four of them through components that own logic a value
- * writer has no shape for — the provider-key list, the TTS trio, hands-free and
- * the webhook pair. What is left here is chrome the declarations do not carry
- * (inventory.md P12): the link to the Keyboard tab, and the cleanup status with
- * the key-adoption offer inside it.
- *
- * Two things that status says which the model's name does not
- * (docs/299-direct-provider-calls reqs 5 and 6). **How long a dictation will
- * wait**, because a harness run takes seconds and several seconds of silence
- * after speaking is indistinguishable from a fault. And **the voice key that is
- * not a model provider**: cleanup moved onto the background-work choice, which
- * cannot see a key stored for speech, so the tab offers to adopt it rather than
- * writing a background-work choice the user never made (docs/252-custom-models
- * req 9). Declining leaves cleanup unavailable, and the line then says so.
+ * The settings rows come from declarations (docs/308-data-driven-settings); this tab adds the
+ * Keyboard link, the missing-key note, the cleanup status and the key offer.
+ * The key offer asks because choosing a background-work model is the user's decision
+ * (docs/252-custom-models req 9).
  */
 export function VoiceTab() {
   const cleanupEnabled = useSettingsStore((s) => s.cleanupEnabled);
@@ -110,12 +94,7 @@ export function VoiceTab() {
     }
   };
 
-  /*
-    Re-read whenever the stored keys change, which is what saving or clearing one
-    does: a key the user just added can be the one cleanup could adopt. The key
-    list owns that fetch now, so this watches its answer rather than being called
-    by it.
-  */
+  // A key the user just added can be the one cleanup could adopt.
   // eslint-disable-next-line no-restricted-syntax -- status fetch on mount and on a key change
   useEffect(() => {
     void refreshCleanupStatus();

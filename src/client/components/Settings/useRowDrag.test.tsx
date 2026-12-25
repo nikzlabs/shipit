@@ -22,8 +22,7 @@ function Rows({ ids, onReorder, disabled }: { ids: string[]; onReorder: (next: s
   );
 }
 
-// `preventDefault` a real browser refuses the drop and never fires `drop` at
-// all, so a test that skipped it would pass over a control that cannot work.
+// Fires dragOver first: without its `preventDefault` a real browser never fires drop.
 function drag(sourceId: string, targetId: string) {
   const dataTransfer = { effectAllowed: "", setData: () => {}, getData: () => sourceId };
   fireEvent.dragStart(screen.getByTestId(`grip-${sourceId}`), { dataTransfer });
@@ -34,8 +33,6 @@ function drag(sourceId: string, targetId: string) {
 
 describe("useRowDrag", () => {
   it("hands back the complete new order, not a move-one verb", () => {
-
-    // tab — must fail loudly instead of silently demoting it to the end.
     const onReorder = vi.fn();
     render(<Rows ids={["a", "b", "c"]} onReorder={onReorder} />);
 

@@ -1,11 +1,6 @@
 /**
- * The Software Updates chrome: the running version, the update actions and what
- * the last check found.
- *
- * None of it is a setting, so none of it is declared — it is a tab's own content
- * placed around the generated rows (inventory.md P12). It is the *note* on the
- * Software Updates section, so the release channel renders beneath it, inside
- * the section it belongs to, as the generated row it now is.
+ * The Software Updates section's note: running version, update actions and the last check's
+ * result. None of it is a setting.
  */
 
 // eslint-disable-next-line no-restricted-imports -- useEffect: re-read the update status when the channel it describes changes (external system sync)
@@ -85,17 +80,8 @@ export function UpdatePanel() {
     }
   };
 
-  /*
-    The channel moved, so what is on screen describes the channel the user just
-    left. Asking again is what keeps the changelog and the downgrade warning
-    beside the choice that produced them — the write's own answer used to carry
-    them, and a generated row's writer awaits its response and does nothing else
-    with it (plan.md → One writer).
-
-    Only when something IS on screen: with nothing shown there is nothing stale
-    to repair, and a hydrated value arriving after this panel mounted would
-    otherwise fetch on its own.
-  */
+  // After a channel change, a shown result describes the old channel, so check again. With
+  // nothing shown, a value hydrated after mount must not trigger a fetch.
   const checkedChannel = useRef(channel);
   // eslint-disable-next-line no-restricted-syntax -- external system sync: re-read the update status the channel this panel shows has moved away from
   useEffect(() => {

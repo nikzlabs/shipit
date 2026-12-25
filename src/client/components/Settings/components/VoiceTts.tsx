@@ -54,12 +54,6 @@ export function VoiceTts() {
   const speeds = providerSpeeds(provider);
   const providerLabel = getVoiceProvider(provider)?.label ?? provider;
 
-  /*
-    The repair, and the reason this is a component. Each of the three is written
-    by `saveSetting` under its own declaration, so the store, the storage key and
-    the record all still come from the catalogue — only the decision to write
-    them together is here.
-  */
   const changeProvider = (next: string) => {
     void saveSetting(PROVIDER, next);
     if (!isValidVoice(next, voice)) void saveSetting(VOICE, defaultVoiceFor(next));

@@ -3,14 +3,7 @@
  * words, the *Managed by ShipIt* badge, and whatever the connection itself has
  * to say beneath them.
  *
- * It is presentation and nothing else — no store, no fetch, no key of its own.
- * The two cards it serves differ in what a connection MEANS (an account, a set
- * of reachable teams) and in the route that stores the credential; the frame
- * around that was the same twice.
- *
- * The label and the description are the DECLARATION's, marked so the coverage
- * walk compares them against it — a card that wrote its own words is exactly
- * what docs/308-data-driven-settings removes.
+ * Presentation only: no store, no fetch. The label and description come from the declaration.
  */
 
 import type { ReactNode } from "react";

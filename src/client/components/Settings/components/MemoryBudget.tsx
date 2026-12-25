@@ -1,12 +1,6 @@
 /**
  * The memory budget: stored in MB, shown in GB, saved on a button
  * (docs/308-data-driven-settings req 3, inventory.md P4).
- *
- * The first setting with a `component`. It is one because of the unit and the
- * explicit commit, and neither is worth a field on the value type for a single
- * setting — so what is custom here is the control, and nothing else: the words
- * are the declaration's, and the value goes to the store the declaration names,
- * through the same writer every generated row uses.
  */
 
 import { useRef, useState } from "react";

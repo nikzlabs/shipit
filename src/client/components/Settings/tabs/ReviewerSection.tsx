@@ -1,49 +1,9 @@
 /**
- * docs/261 phase 3 (reqs 1, 5, 8) — where the user configures **who reviews the
- * work**.
- *
- * Until this tab existed the reviewer was half a setting: a per-harness stored
- * default supplied the model and the level, and the agent supplied the harness
- * itself by writing `--agent codex`, because a line in `CLAUDE.md` told it to.
- * Here the whole reviewer is one thing the user configures once (req 1), and
- * there are two of them so reviewing works whichever model is implementing
- * (req 4).
- *
- * Four decisions you can read straight off the markup:
- *
- *  - **Each slot says whether it is `Auto-configured` or `Pinned`, and what it
- *    currently resolves to** (req 8). That is a requirement, not a badge: a
- *    reviewer that changed because a service was added has to be legible rather
- *    than surprising, and the state is what tells the user their untouched slot
- *    is still following the install.
- *  - **The derived default is a labelled option, not a blank.** The first row
- *    of the model menu names what auto-configuration resolves to today. An
- *    empty picker that silently works is exactly what this replaces.
- *  - **The server sends the resolution; this file never re-derives it.** Which
- *    harness runs a model (req 3), which level it reviews at (req 5) and which
- *    slot is furthest from the implementer (req 4) are all the server's rules.
- *    A second implementation here is how the tab starts promising something
- *    other than what reviews.
- *  - **Pinning is atomic** (req 8). Editing *either* control pins the whole
- *    resolved tuple, and *Reset to auto* is the only way back. A half-pinned
- *    slot — a pinned level over a still-derived model — is not expressible, on
- *    the wire or here.
- *
- * **docs/264 phase 2 made this a SECTION rather than a tab.** The tab it used to
- * own is now `RolesSettings`, which renders this below the list of pinned roles: the
- * reviewer is one role among many (docs/264-agent-roles req 2), and the only one whose
- * params are two ranked candidates rather than one tuple — which is exactly why
- * it keeps its own cards instead of becoming a row. Nothing below changed;
- * the outer padding and scroll container moved to the tab.
- *
- * **Phase 6 (reqs 11, 12, 13) changed what is selectable here.** The tab shipped
- * with the service as a *report* — named on the resolution line, and again as a
- * group header inside one flat menu holding every eligible model of every
- * service. Now the service is its own control carrying its billing-mode pill
- * (req 11), the model menu lists only that service's models (req 12), and all
- * three controls are the shared `Picker` the composer renders (req 13). What a
- * reviewer *is* did not change: still `(service, billing mode, model)` plus a
- * level, still one atomic pin.
+ * The two ranked reviewer slots (docs/261), rendered by `RolesSettings`.
+ * The server sends each slot's resolution; never re-derive the harness, level or ranking
+ * here.
+ * Pinning is atomic: editing any control pins the whole tuple. Reset to auto and the
+ * Auto-configured menu row undo it.
  */
 
 import { useRef, useState, type ReactNode } from "react";
@@ -128,29 +88,11 @@ export function ReviewerSection({
   metadata,
 }: {
   agentList?: AgentOption[];
-  /**
-   * docs/264 phase 2 (reqs 8, 9) — the reviewer's description and standing
-   * instructions, which are ordinary role metadata and editable like any other
-   * role's. Rendered between the section's own prose and the two slot cards,
-   * because it describes the reviewer rather than either candidate.
-   *
-   * A slot rather than state of this file's own: what the reviewer IS lives in
-   * the roles list, and the editor that writes it belongs to `RolesSettings`. Passing
-   * the node keeps this file about the two ranked candidates, which is the one
-   * thing here that is not shaped like every other role.
-   */
+  /** The reviewer's description and standing instructions, edited by `RolesSettings`. */
   metadata?: ReactNode;
 }) {
   const reviewers = useSettingsStore((s) => s.reviewers);
-  /**
-   * The slots with a write in flight — a SET, not one slot id.
-   *
-   * A single slot id looked sufficient because a user edits one control at a
-   * time, and it is not: starting a second write overwrites the first slot's id,
-   * so the first control re-enables mid-flight, and whichever request finishes
-   * first clears the flag for the one still running. Cross-backend review found
-   * it. The two slots are independently editable, so busy is per slot.
-   */
+  /** A set, not one id: both slots can have a write in flight. */
   const [saving, setSaving] = useState<ReadonlySet<string>>(() => new Set());
 
   const latestWrite = useRef(0);
@@ -158,16 +100,7 @@ export function ReviewerSection({
   const models = eligibleModelsOf(agentList);
   const services = servicesOf(models);
 
-  /**
-   * Write one slot and adopt the server's answer for BOTH.
-   *
-   * Nothing is optimistic here, unlike `BackgroundWorkSection`'s pin. Two
-   * reasons, and the second is the requirement: the resolution carries a
-   * derived harness and a derived level this file must not guess (req 8's "the
-   * server sends the resolution"), and slot 2 is ranked *against* slot 1, so
-   * editing one slot legitimately changes what the other reports. A local guess
-   * would have to reimplement the ranking to stay honest.
-   */
+  /** Not optimistic: slot 2 is ranked against slot 1, so one edit can change both. */
   const save = async (slot: string, value: ReviewerPinPatch | null) => {
     const write = ++latestWrite.current;
     setSaving((prev) => new Set(prev).add(slot));
@@ -307,8 +240,6 @@ function ReviewerSlotCard({
       ? (resolved?.reasoningLabel ?? view.pin.reasoningEffort)
       : view.pin?.reasoningEffort;
 
-  // to auto* affordance's subject — because "what would happen if I un-pinned
-
   const autoDetail = pinned
     ? "follow this install again"
     : resolved
@@ -327,12 +258,6 @@ function ReviewerSlotCard({
               <h3 className="text-sm font-medium text-(--color-text-primary)">
                 {SLOT_TITLE[view.slot] ?? view.slot}
               </h3>
-              {/*
-                Req 8's visible state. `info` for pinned and the neutral grey
-                for auto-configured, because auto is the resting state and a
-                coloured badge on it would read as a warning about the case
-                nobody has touched.
-              */}
               <Badge
                 variant={pinned ? "info" : "default"}
                 className="px-1.5 text-[10px]"
@@ -341,50 +266,9 @@ function ReviewerSlotCard({
                 {pinned ? "Pinned" : "Auto-configured"}
               </Badge>
             </div>
-            {/*
-              Req 8's other half — what the slot currently resolves to, in one
-              line: service, billing mode, model, the DERIVED harness (req 3)
-              and the reasoning level (req 5). All four, because a reviewer that
-              named a model and left the harness or the level unsaid is exactly
-              the half-configured thing this feature replaces.
-
-              The billing pill sits beside the service name, the way a service
-              card states the same pair — a model is selected by `(service,
-              billing mode, model)`, so the mode qualifies the service rather
-              than the row.
-
-              **The harness is a PREDICTION, and it is worded as one.** The
-              service, the billing mode and the model are settled — the slot
-              names them, or `resolveReviewerSlots` derives them once and every
-              review uses that answer. The harness does not settle here. This
-              view is implementer-independent by design — `resolveSlotPlan(plan,
-              …, undefined)` — while review time passes the implementer's
-              harness as `avoidHarnessId`, so a model both harnesses can carry
-              resolves to the picker's first harness HERE and to the other one
-              THERE. Stating it flat ("running on Claude Code") read as a
-              promise that a Codex review then broke, and the user reported it
-              as their settings change failing to apply.
-
-              **The reasoning level follows the same derivation, and where it
-              cannot survive it is NAMED rather than left to be discovered**
-              (planning#352). `buildTarget` keeps a pinned level only where the
-              selection it resolved onto offers it, and re-derives it otherwise —
-              a pin applies partially, because refusing the review would lose it
-              over a level nobody chose deliberately and substituting invisibly
-              is what req 5 rules out. The value stated here is this view's own
-              resolution; every harness where the pinned level does NOT survive
-              is listed after it, including this one, since a review derives its
-              own harness and a note scoped to the one named here would stay
-              silent about exactly the crossing that made this a defect.
-
-              So the rule is stated and the value is given as its no-conflict
-              case. Dropping the harness instead would have been the smaller
-              diff and the wrong one: `--agent codex` in a repository's
-              CLAUDE.md is the half-configured thing this feature took away, and
-              Settings is where the reviewers are supposed to explain
-              themselves. A reviewer screen silent about the harness gives the
-              axis back to nobody.
-            */}
+            {/* The harness is a prediction, because a review prefers another harness than the
+                implementer's, which this view does not know. Each harness that replaces the
+                pinned level is listed after it. */}
             <div
               className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-(--color-text-tertiary)"
               data-testid={`reviewer-resolution-${view.slot}`}
@@ -400,16 +284,8 @@ function ReviewerSlotCard({
                     · {resolved.label} at{" "}
                     {resolved.reasoningLabel ?? resolved.reasoningEffort}
                   </span>
-                  {/*
-                    "preferring", not "differing": `harnessesPreferring` moves
-                    the avoided harness to the BACK of the search rather than
-                    removing it, so a review can still land on it when it is the
-                    only routable one. And the named value is qualified by "with
-                    no session to avoid" because that is literally this view's
-                    derivation (`avoidHarnessId: undefined`) — not by "unless the
-                    reviewed session is on it", which would promise a switch that
-                    the fallback does not guarantee.
-                  */}
+                  {/* "Preferring", because the avoided harness is still used when it is the
+                      only routable one. */}
                   <span data-testid={`reviewer-harness-${view.slot}`}>
                     · harness selected per review, preferring one the reviewed session is
                     not on — {resolved.harnessName} with no session to avoid
@@ -437,12 +313,6 @@ function ReviewerSlotCard({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/*
-            First control, first question: who pays (req 11). It is deliberately
-            ahead of the model, because it is what bounds the model list — and
-            because "is this my subscription or my card" is answerable here
-            without opening anything.
-          */}
           <ServiceSelector
             services={services}
             selected={resolved}
@@ -450,13 +320,7 @@ function ReviewerSlotCard({
             disabled={busy}
             idPrefix={`reviewer-${view.slot}`}
           />
-          {/*
-            req 14 — no models, no control. The auto row alone is not a choice:
-            it restates the state the card's own line above already reports, and
-            on an install with no service that is the whole menu. The *Reset to
-            auto* button below stays, so a slot pinned to a model whose
-            credential went away can still be un-pinned with nothing to pick.
-          */}
+          {/* No models, no control; Reset to auto below still un-pins a stranded slot. */}
           {serviceModels.length > 0 && (
             <ModelMenu
               slot={view.slot}
@@ -471,19 +335,12 @@ function ReviewerSlotCard({
                   serviceId: model.serviceId,
                   billingMode: model.billingMode,
                   modelId: model.modelId,
-
-                  // stays atomic either way.
                 })
               }
               onReset={() => onSave(null)}
             />
           )}
 
-          {/* docs/274 req 14 — the levels THIS reviewer's selection honours, not
-              the harness's raw vocabulary. A harness can declare levels and send
-              none on a given row (grok, key-billed), and the server re-derives
-              such a level on arrival — so offering it here would render a
-              control whose every value is replaced by the one already shown. */}
           {reasoning && reviewerLevels().length > 0 && (
             <ReasoningMenu
               slot={view.slot}
@@ -575,14 +432,7 @@ function ModelMenu({
       menuWidth="w-72"
       disabled={disabled}
     >
-      {/*
-        The derived default as a LABELLED option (req 8), always first and never
-        a blank. On an auto slot it names what auto currently resolves to; on a
-        pinned slot it is the way back. The second line is `PickerOption`'s
-        `detail` — on one line the resolved value is what gets truncated, which
-        turns the labelled option back into the bare "Auto-configured" the
-        requirement exists to replace.
-      */}
+      {/* `detail` gives the resolved value its own line, so it has the full row width. */}
       <PickerOption
         label="Auto-configured"
         detail={autoDetail}
