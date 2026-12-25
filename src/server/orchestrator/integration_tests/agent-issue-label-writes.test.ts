@@ -330,15 +330,26 @@ describe("Integration: issue label writes (planning#232 create, planning#88 edit
     expect(repoLabels[0].name).toBe("Safety");
     expect(await writeCardsInHistory()).toHaveLength(3);
 
-    // An edit of another label does not make a retry of this one a new write.
-    repoLabels.push({ name: "bug", color: "d73a4a" });
-    await app.inject({
+    client.close();
+  });
+
+  it("tells labels apart by name, without case", async () => {
+    const client = await TestClient.connect(port, sessionId);
+    await client.receive();
+    repoLabels.push({ name: "area", color: "111111" }, { name: "area::ui", color: "111111" });
+    const recolor = (name: string, color: string) => app.inject({
       method: "POST",
       url: `/api/sessions/${sessionId}/issue/label/edit`,
-      payload: { tracker: DECLARED_TRACKER, name: "bug", color: "#8b5cf6" },
+      payload: { tracker: DECLARED_TRACKER, name, color },
     });
-    expect((await rename("security", "Safety")).statusCode).toBe(200);
-    expect(await writeCardsInHistory()).toHaveLength(4);
+    await recolor("area::ui", "#222222");
+    await recolor("area", "#222222");
+    // A retry, which an edit of another label does not make a new write.
+    expect((await recolor("area::ui", "#222222")).statusCode).toBe(200);
+    expect(labelPatchCount).toBe(2);
+    await recolor("Area", "#333333");
+    await recolor("area", "#222222");
+    expect(labelPatchCount).toBe(4);
     client.close();
   });
 

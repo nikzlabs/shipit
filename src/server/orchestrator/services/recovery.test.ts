@@ -117,6 +117,7 @@ function makeStubRegistry(initial: Record<string, SessionRunnerInterface>, fresh
   const runners = new Map<string, SessionRunnerInterface>(Object.entries(initial));
   return {
     get: (sid: string) => runners.get(sid),
+    whileReplacing: (_sid: string, restart: () => Promise<unknown>) => restart(),
     dispose: (sid: string, opts?: { force?: boolean }) => {
       disposeCalls.push({ sessionId: sid, force: opts?.force });
       runners.delete(sid);
@@ -399,6 +400,7 @@ describe("restartAgent (docs/127)", () => {
     const runners = new Map<string, SessionRunnerInterface>([["rescue-1", r0]]);
     const registry = {
       get: (sid: string) => runners.get(sid),
+      whileReplacing: (_sid: string, restart: () => Promise<unknown>) => restart(),
       dispose: (sid: string, opts?: { force?: boolean }) => {
         disposeCalls.push({ sessionId: sid, force: opts?.force });
         runners.delete(sid);
@@ -522,12 +524,12 @@ describe("recovery clears BOTH the OOM breaker and the loop detector", () => {
 });
 
 describe("a restart flushes the killed turn's work before the runner goes away", () => {
-  function makeFlushDeps(opts: { ahead: number }) {
+  function makeFlushDeps(opts: { ahead: number; commitHash?: string }) {
     const calls: string[] = [];
     const autoCommit = async () => {
       calls.push("autoCommit");
       return {
-        commitHash: null,
+        commitHash: opts.commitHash ?? null,
         parentHash: null,
         conflictedFiles: [],
         rebaseInProgress: false,
@@ -588,10 +590,9 @@ describe("a restart flushes the killed turn's work before the runner goes away",
     expect(calls).toEqual(["autoCommit", "scheduleAutoPush", "dispose"]);
   });
 
-  // The ordinary terminal sequence is memoized and arms its own push. A second
-  // flush cannot be ordered against it, and arming mid-PR-push is the
-  // non-fast-forward rejection the post-turn ordering exists to avoid.
-  it("stands aside when the ordinary post-turn sequence is already running", async () => {
+  // The ordinary terminal sequence is memoized and arms its own push. Arming mid-PR-push is
+  // the non-fast-forward rejection the post-turn ordering exists to avoid.
+  it("arms no push when the ordinary post-turn sequence runs and has committed", async () => {
     const oldRunner = makeStubRunner("rescue-1", false);
     (oldRunner as unknown as { postTurnWorkInFlight: boolean }).postTurnWorkInFlight = true;
     const registry = makeStubRegistry({ "rescue-1": oldRunner }, makeStubRunner("rescue-1", false));
@@ -608,14 +609,14 @@ describe("a restart flushes the killed turn's work before the runner goes away",
       "rescue-1",
     );
 
-    expect(calls).toEqual([]);
+    expect(calls).toEqual(["autoCommit"]);
   });
 
-  it("commits a turn that was still running when an earlier turn's push was in flight", async () => {
+  it("commits and pushes edits that no post-turn sequence committed, also while one is in flight", async () => {
     const oldRunner = makeStubRunner("rescue-1", false);
-    Object.assign(oldRunner, { postTurnWorkInFlight: true, running: true });
+    Object.assign(oldRunner, { postTurnWorkInFlight: true, turnCommitPending: true });
     const registry = makeStubRegistry({ "rescue-1": oldRunner }, makeStubRunner("rescue-1", false));
-    const { calls, postInterruptCommitDeps } = makeFlushDeps({ ahead: 1 });
+    const { calls, postInterruptCommitDeps } = makeFlushDeps({ ahead: 1, commitHash: "abc1234" });
     await restartContainer(
       {
         sessionManager,

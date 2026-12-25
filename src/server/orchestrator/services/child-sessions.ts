@@ -930,12 +930,13 @@ async function deriveTerminalOutcome(
   if (child.archived || child.userArchived || sessionManager.isArchiving(childSessionId)) return "archived";
 
   let runner = runnerRegistry.get(childSessionId);
-  if (!runner && runnerRegistry.isBeingReplaced(childSessionId)) return "running";
   if (!isRunnerIdle(runner) && runner) {
     // Probe even without a viewer, so a missed worker event cannot leave the running flag stuck.
     await runner.verifyRunningState();
     runner = runnerRegistry.get(childSessionId);
   }
+  // A restart can still hand queued messages, or a follow-up turn, to the runner it makes.
+  if (runner?.sessionHold || runnerRegistry.isBeingReplaced(childSessionId)) return "running";
   if (isRunnerIdle(runner)) {
     const errored = (runner?.lastTurnErrored ?? false) || child.lastTurnErrored === true;
     return errored ? "error" : "idle";

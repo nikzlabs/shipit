@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -337,28 +337,24 @@ describe("Integration: rewind and fork", () => {
     client.close();
   });
 
-  it("points a restored message at its own upload when a later upload took the name", async () => {
+  it("keeps a message that arrives while the rewind takes its uploads away", async () => {
     const { sessionId, sessionDir } = await createSession();
-    const uploadsDir = path.join(sessionDir, "uploads");
-    fs.mkdirSync(uploadsDir, { recursive: true });
-    fs.writeFileSync(path.join(uploadsDir, "image.png"), "first");
+    fs.mkdirSync(path.join(sessionDir, "uploads"), { recursive: true });
+    fs.writeFileSync(path.join(sessionDir, "uploads", "a.txt"), "a");
     chatHistoryManager.append(sessionId, { role: "assistant", text: "kept", agentMessageId: "msg-kept" });
-    chatHistoryManager.append(sessionId, {
-      role: "user", text: "discard",
-      files: [{ path: "/uploads/image.png", contentPreview: "" }], uploadPaths: ["/uploads/image.png"],
+    chatHistoryManager.append(sessionId, { role: "user", text: "discard", uploadPaths: ["/uploads/a.txt"] });
+    const rename = fs.promises.rename;
+    const spy = vi.spyOn(fs.promises, "rename").mockImplementation(async (from, to) => {
+      chatHistoryManager.append(sessionId, { role: "user", text: "new message" });
+      return rename(from, to);
     });
     const client = await TestClient.connect(port, sessionId);
     await client.receiveType("preview_status");
     client.send({ type: "rewind_at_gap", gapPosition: 1, action: "chat" });
     await client.receiveType("rewind_complete");
-    fs.writeFileSync(path.join(uploadsDir, "image.png"), "second");
-
-    client.send({ type: "rewind_restore_request", sessionId });
-    await client.receiveType("rewind_restored");
-    expect(chatHistoryManager.load(sessionId)[1]).toMatchObject({
-      files: [{ path: "/uploads/image-1.png" }], uploadPaths: ["/uploads/image-1.png"],
-    });
-    expect(fs.readFileSync(path.join(uploadsDir, "image-1.png"), "utf-8")).toBe("first");
+    expect(spy).toHaveBeenCalledOnce();
+    spy.mockRestore();
+    expect(chatHistoryManager.load(sessionId).map((m) => m.text)).toEqual(["kept", "new message"]);
     client.close();
   });
 

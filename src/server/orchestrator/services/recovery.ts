@@ -138,18 +138,16 @@ function announceRunnerReplaced(
 }
 
 /**
- * Before the dispose: `runPostInterruptCommit` does nothing on a disposed runner. Skipped while the
- * turn's ordinary post-turn sequence runs, which arms its own push; a second one could race the PR
- * flow's push (docs/307-branch-ahead-self-heal, section 4). With `running` still true, that sequence
- * is an earlier turn's. Bounded so the restart cannot hang; a late flush re-reads `disposed` inside
- * the workspace lock, and its push is session-keyed.
+ * Before the dispose: `runPostInterruptCommit` does nothing on a disposed runner. It also runs beside
+ * an ordinary post-turn sequence, which can be an earlier turn's, or wait for an exit that this kill
+ * hides. Bounded so the restart cannot hang; a late flush re-reads `disposed` inside the workspace
+ * lock, and its push is session-keyed.
  */
 async function commitBeforeDispose(
   deps: Pick<RecoveryDeps, "postInterruptCommitDeps">,
   runner: RecoveryRunner | undefined,
 ): Promise<void> {
   if (!runner || !deps.postInterruptCommitDeps) return;
-  if (runner.postTurnWorkInFlight && !runner.running) return;
   try {
     await withTimeout(
       runPostInterruptCommit({ deps: deps.postInterruptCommitDeps, runner }),
@@ -160,7 +158,14 @@ async function commitBeforeDispose(
   }
 }
 
-export async function restartContainer(
+export function restartContainer(
+  ...args: Parameters<typeof replaceContainer>
+): ReturnType<typeof replaceContainer> {
+  const [deps, sessionId] = args;
+  return deps.runnerRegistry.whileReplacing(sessionId, () => replaceContainer(...args));
+}
+
+async function replaceContainer(
   deps: RecoveryDeps,
   sessionId: string,
   opts: RestartContainerOpts = {},
@@ -218,7 +223,7 @@ export async function restartContainer(
 
   await commitBeforeDispose(deps, runner);
 
-  deps.runnerRegistry.dispose(sessionId, { force: true, replacementFollows: true });
+  deps.runnerRegistry.dispose(sessionId, { force: true });
 
   emit("destroying_container");
   const existing = deps.containerManager.get(sessionId);
@@ -342,7 +347,14 @@ export interface RestartAgentOpts {
   carryQueue?: boolean;
 }
 
-export async function restartAgent(
+export function restartAgent(
+  ...args: Parameters<typeof replaceAgent>
+): ReturnType<typeof replaceAgent> {
+  const [deps, sessionId] = args;
+  return deps.runnerRegistry.whileReplacing(sessionId, () => replaceAgent(...args));
+}
+
+async function replaceAgent(
   deps: RecoveryDeps,
   sessionId: string,
   opts: RestartAgentOpts = {},
@@ -398,7 +410,7 @@ export async function restartAgent(
 
   // The disposed handler leaves the ServiceManager alive for the replacement to adopt.
   if (runner) runner.preserveComposeOnDispose = true;
-  deps.runnerRegistry.dispose(sessionId, { force: true, replacementFollows: true });
+  deps.runnerRegistry.dispose(sessionId, { force: true });
 
   emit("destroying_container");
   const existing = deps.containerManager.get(sessionId);

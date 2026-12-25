@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { saveUploadedFile } from "./services/files.js";
 import { expireStashesOfEarlierProcess, restoreRewoundUploads, stashRewoundUploads } from "./rewound-uploads.js";
 
 describe("rewound uploads", () => {
@@ -27,16 +28,28 @@ describe("rewound uploads", () => {
     expect(fs.existsSync(path.join(uploads, "a.txt"))).toBe(false);
     expect(stashes()).toEqual(["s1"]);
     await vi.waitFor(() => expect(stashes()).toEqual([]));
-    expect(restoreRewoundUploads(uploads, "s1").size).toBe(0);
+    restoreRewoundUploads(uploads, "s1");
     expect(fs.readdirSync(uploads)).toEqual([]);
   });
 
-  it("keeps both files when a later upload took the name", async () => {
+  it("gives a new upload another name while an undo can bring the old file back", async () => {
     await stashRewoundUploads(uploads, "s1", ["a.txt"]);
-    fs.writeFileSync(path.join(uploads, "a.txt"), "second");
-    expect(restoreRewoundUploads(uploads, "s1")).toEqual(new Map([["a.txt", "a-1.txt"]]));
-    expect(fs.readFileSync(path.join(uploads, "a.txt"), "utf-8")).toBe("second");
-    expect(fs.readFileSync(path.join(uploads, "a-1.txt"), "utf-8")).toBe("first");
+    expect((await saveUploadedFile(uploads, "a.txt", Buffer.from("second"))).name).toBe("a-1.txt");
+    restoreRewoundUploads(uploads, "s1");
+    expect(fs.readFileSync(path.join(uploads, "a.txt"), "utf-8")).toBe("first");
+    expect(fs.readFileSync(path.join(uploads, "a-1.txt"), "utf-8")).toBe("second");
+  });
+
+  it("keeps the old file apart when the rewind takes it away during the upload", async () => {
+    const writeFile = fs.promises.writeFile;
+    const spy = vi.spyOn(fs.promises, "writeFile").mockImplementationOnce(async (...args) => {
+      await stashRewoundUploads(uploads, "s1", ["a.txt"]);
+      return writeFile(...args);
+    });
+    expect((await saveUploadedFile(uploads, "a.txt", Buffer.from("second"))).name).toBe("a-1.txt");
+    spy.mockRestore();
+    restoreRewoundUploads(uploads, "s1");
+    expect(fs.readFileSync(path.join(uploads, "a.txt"), "utf-8")).toBe("first");
   });
 
   it("deletes what an earlier process stashed, after the time its undo can still have", async () => {

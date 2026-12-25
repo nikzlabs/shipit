@@ -4,6 +4,7 @@ import { DatabaseManager } from "../../shared/database.js";
 import { SessionManager } from "../sessions.js";
 import { SessionRunnerRegistry, type SessionRunnerInterface } from "../session-runner.js";
 import { waitForChildIdle, registerMergeWatch } from "./child-sessions.js";
+import { takeSessionHold, type SessionHold } from "../session-hold.js";
 import { ServiceError } from "./types.js";
 
 class StubRunner extends EventEmitter {
@@ -11,6 +12,7 @@ class StubRunner extends EventEmitter {
   queueLength = 0;
   lastTurnErrored = false;
   viewerCount = 0;
+  sessionHold: SessionHold | null = null;
   dispose(): void {}
   backgroundWorkDescriptions: string[] = [];
   disposed = false;
@@ -162,14 +164,34 @@ describe("waitForChildIdle (docs/182)", () => {
       stub.running = true;
       const registry = registryWith(stub);
       const poll = () => waitForChildIdle(sessionManager, registry, PARENT, CHILD, { timeoutMs: 10_000, segmentMs: 40 });
-      registry.dispose(CHILD, { force: true, replacementFollows: true });
-      stub.disposed = true;
-      stub.emit("disposed");
+      await registry.whileReplacing(CHILD, async () => {
+        stub.disposed = true;
+        stub.emit("disposed");
+        expect((await poll()).outcome).toBe("pending");
+        stub.disposed = false;
+        stub.running = false;
+        // A viewer that reconnects can make the next runner before the restart hands it the queue.
+        registry.getOrCreate(CHILD, "/tmp/child", "claude");
+        expect((await poll()).outcome).toBe("pending");
+      });
+      stub.sessionHold = takeSessionHold(registry.getOrCreate(CHILD, "/tmp/child", "claude"));
       expect((await poll()).outcome).toBe("pending");
-      stub.disposed = false;
-      stub.running = false;
-      registry.getOrCreate(CHILD, "/tmp/child", "claude");
+      stub.sessionHold = null;
       expect((await poll()).outcome).toBe("idle");
+    });
+
+    it("does not call the child idle when a restart starts during the check of its worker", async () => {
+      const stub = new StubRunner();
+      stub.running = true;
+      const registry = registryWith(stub);
+      let finishRestart = () => {};
+      stub.verifyEffect = () => {
+        void registry.whileReplacing(CHILD, () => new Promise<void>((resolve) => { finishRestart = resolve; }));
+        stub.disposed = true;
+      };
+      const result = await waitForChildIdle(sessionManager, registry, PARENT, CHILD, { timeoutMs: 10_000, segmentMs: 40 });
+      expect(result.outcome).toBe("pending");
+      finishRestart();
     });
 
     it("reports the child's own state to a caller that does not poll", async () => {

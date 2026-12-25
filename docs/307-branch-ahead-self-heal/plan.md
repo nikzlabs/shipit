@@ -109,14 +109,15 @@ tooltip, and the invisible case is precisely managed auto-merge, where
 `runnerRegistry.dispose(sessionId, { force: true })` first, and
 `runPostInterruptCommit` opens with `if (runner.disposed) return` — so the
 restart path had no commit-or-push flush at all. It now runs one before the
-dispose, bounded by `RESTART_FLUSH_TIMEOUT_MS` so the restart button cannot hang
+dispose, as `restartContainer` ("Restart all") does, bounded by `RESTART_FLUSH_TIMEOUT_MS` so the restart button cannot hang
 on a GitHub round trip.
 
-Two guards make that bound safe. The flush **stands aside** when
-`runner.postTurnWorkInFlight` — the ordinary terminal sequence is memoized and
-arms its own push, and a second flush can only order its own arm against itself,
-which is how a debounced plain push ends up racing the PR flow's synchronous one.
-And a flush that overruns the timeout keeps running, so `postTurnCommit` now
+Two guards make that bound safe. When `runner.postTurnWorkInFlight` and the flush
+finds nothing to commit, it **arms no push** — the ordinary terminal sequence is
+memoized and arms its own, and a second flush can only order its own arm against
+itself, which is how a debounced plain push ends up racing the PR flow's synchronous
+one. The commit itself always runs: the work in flight can be an earlier turn's, or
+wait for a process exit that the restart hides. And a flush that overruns the timeout keeps running, so `postTurnCommit` now
 takes `abortIfStale`, re-read **inside** the workspace lock: a flush that wins
 the lock after its runner was replaced abandons the commit rather than sweeping
 the replacement's edits up under the dead turn's summary.

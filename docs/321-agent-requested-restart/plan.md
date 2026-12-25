@@ -52,8 +52,8 @@ streaming result and `done`, non-streaming `done`, adapter error, failed auth
 heal, failed quota retry — and it always runs before `signalIdleIfIdle`. So one
 hook covers every path, in this order, verified against the code:
 
-- The local commit is done, and `restartAgent` skips its own flush while the
-  post-turn lease is held, so nothing is committed twice.
+- The local commit is done, and this caller gives `restartAgent` no commit
+  dependencies, so nothing is committed twice.
 - The PR card and release flow have already emitted on the live runner.
 - The auto-push is armed. It runs host-side (`pushToOrigin` through `GitManager`)
   from the session-keyed scheduler, so disposing the runner does not cancel it.

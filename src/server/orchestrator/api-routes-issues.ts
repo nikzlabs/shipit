@@ -791,7 +791,9 @@ export async function registerIssueRoutes(
       reply.code(400).send({ error: unnamed });
       return;
     }
-    const sameLabel = (name: string): string => `${sessionId}::${trackerId}::${dedup.verb}::${name}::`;
+    // Trackers match label names without case. Quoted, so that `area` is not the start of `area::ui`.
+    const sameLabel = (name: string): string =>
+      `${sessionId}::${trackerId}::${dedup.verb}::${JSON.stringify(name.toLowerCase())}::`;
     const dedupKey = `${sameLabel(dedup.target)}${createHash("sha256")
       .update(dedup.content)
       .digest("hex")}`;

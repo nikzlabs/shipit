@@ -30,31 +30,26 @@ export async function stashRewoundUploads(
   removeLater(dir, keepMs);
 }
 
-/**
- * Puts the files back, and returns the new name of each one whose name a later upload took.
- * Synchronous, so that no turn starts between it and the restore of the messages.
- */
-export function restoreRewoundUploads(uploadsDir: string, stashId: string): Map<string, string> {
+/** Synchronous, so that no turn starts between it and the restore of the messages. */
+export function restoreRewoundUploads(uploadsDir: string, stashId: string): void {
   const dir = stashDir(uploadsDir, stashId);
-  const renamed = new Map<string, string>();
-  if (!fsSync.existsSync(dir)) return renamed;
+  if (!fsSync.existsSync(dir)) return;
   for (const name of fsSync.readdirSync(dir)) {
-    const { name: base, ext } = path.parse(name);
-    for (let attempt = 0; ; attempt++) {
-      const target = attempt === 0 ? name : `${base}-${attempt}${ext}`;
-      try {
-        // A link and not a rename, which would replace the later upload.
-        fsSync.linkSync(path.join(dir, name), path.join(uploadsDir, target));
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code === "EEXIST") continue;
-        throw err;
-      }
+    try {
+      // A link and not a rename, which would replace a file that is there.
+      fsSync.linkSync(path.join(dir, name), path.join(uploadsDir, name));
       fsSync.unlinkSync(path.join(dir, name));
-      if (attempt > 0) renamed.set(name, target);
-      break;
+    } catch (err) {
+      console.warn(`[rewind] could not bring back the upload ${name}:`, getErrorMessage(err));
     }
   }
-  return renamed;
+}
+
+/** Whether an undo can still bring a file of this name back, so a new upload needs another one. */
+export async function isRewoundUploadName(uploadsDir: string, name: string): Promise<boolean> {
+  const root = path.join(path.dirname(uploadsDir), REWOUND_UPLOADS_DIR);
+  const stashIds = await fs.readdir(root).catch(() => []);
+  return stashIds.some((stashId) => fsSync.existsSync(path.join(root, stashId, name)));
 }
 
 /** A restart loses the timers. An undo made before it still works until it expires. */

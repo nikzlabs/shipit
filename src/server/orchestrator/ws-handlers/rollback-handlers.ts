@@ -117,19 +117,6 @@ async function stashUploadsOfMessages(
   await stashRewoundUploads(uploadsDir, stashId, names);
 }
 
-function withRenamedUploads(messages: PersistedMessage[], renamed: ReadonlyMap<string, string>): PersistedMessage[] {
-  if (renamed.size === 0) return messages;
-  const current = (uploadPath: string): string => {
-    const name = uploadPath.startsWith("/uploads/") ? renamed.get(path.basename(uploadPath)) : undefined;
-    return name ? `/uploads/${name}` : uploadPath;
-  };
-  return messages.map((msg) => ({
-    ...msg,
-    ...(msg.files ? { files: msg.files.map((file) => ({ ...file, path: current(file.path) })) } : {}),
-    ...(msg.uploadPaths ? { uploadPaths: msg.uploadPaths.map(current) } : {}),
-  }));
-}
-
 async function copyUploadsForFork(messages: PersistedMessage[], sourceUploadsDir: string, targetUploadsDir: string): Promise<void> {
   await fs.mkdir(targetUploadsDir, { recursive: true });
   await Promise.all(collectUploadPaths(messages).map((p) => {
@@ -311,9 +298,10 @@ export async function handleRewindAtGap(ctx: RewindCtx, msg: WsRewindAtGap): Pro
         resumeAt: priorResumeAt,
         uploadsStashId,
       });
-      if (sessionDir) await stashUploadsOfMessages(removed, truncated, path.join(path.dirname(sessionDir), "uploads"), uploadsStashId);
       ctx.chatHistoryManager.saveMessages(sessionId, truncated);
       applyChatRewind(ctx, sessionId, chatPlan.resumeAt, runner);
+      // Last: a turn can start during it, and the save would delete that turn's rows.
+      if (sessionDir) await stashUploadsOfMessages(removed, truncated, path.join(path.dirname(sessionDir), "uploads"), uploadsStashId);
       ctx.send({
         type: "rewind_complete",
         gapPosition,
@@ -412,9 +400,10 @@ export async function handleRewindAtGap(ctx: RewindCtx, msg: WsRewindAtGap): Pro
           resumeAt: priorResumeAt,
           uploadsStashId,
         });
-        if (sessionDir) await stashUploadsOfMessages(removed, truncated, path.join(path.dirname(sessionDir), "uploads"), uploadsStashId);
         ctx.chatHistoryManager.saveMessages(sessionId, truncated);
         applyChatRewind(ctx, sessionId, chatPlan.resumeAt, runner);
+        // Last: a turn can start during it, and the save would delete that turn's rows.
+        if (sessionDir) await stashUploadsOfMessages(removed, truncated, path.join(path.dirname(sessionDir), "uploads"), uploadsStashId);
         ctx.send({
           type: "rewind_complete",
           gapPosition,
@@ -482,7 +471,6 @@ export async function handleRewindAtGap(ctx: RewindCtx, msg: WsRewindAtGap): Pro
       await rollbackAndRestoreLfs(ctx.getActiveGitManager(), sessionDir, rollbackHash, ctx.getRunnerRegistry().get(sessionId));
       const truncated = allMessages.slice(0, gapPosition);
       const removed = allMessages.slice(gapPosition);
-      if (sessionDir) await stashUploadsOfMessages(removed, truncated, path.join(path.dirname(sessionDir), "uploads"), uploadsStashId);
       ctx.chatHistoryManager.saveMessages(sessionId, truncated);
       ctx.chatHistoryManager.append(sessionId, {
         role: "assistant",
@@ -491,6 +479,8 @@ export async function handleRewindAtGap(ctx: RewindCtx, msg: WsRewindAtGap): Pro
         noticeLevel: "info",
       });
       applyChatRewind(ctx, sessionId, chatPlan.resumeAt, runner);
+      // Last: a turn can start during it, and the save would delete that turn's rows.
+      if (sessionDir) await stashUploadsOfMessages(removed, truncated, path.join(path.dirname(sessionDir), "uploads"), uploadsStashId);
       ctx.send({
         type: "rewind_complete",
         gapPosition,
@@ -535,8 +525,7 @@ export async function handleRewindRestoreRequest(ctx: RewindCtx, msg: WsRewindRe
     if (snapshot.action === "chat" || snapshot.action === "both") {
       const workspaceDir = ctx.sessionManager.get(targetSessionId)?.workspaceDir;
       if (snapshot.uploadsStashId && workspaceDir) {
-        const renamed = restoreRewoundUploads(path.join(path.dirname(workspaceDir), "uploads"), snapshot.uploadsStashId);
-        snapshot.messages = withRenamedUploads(snapshot.messages, renamed);
+        restoreRewoundUploads(path.join(path.dirname(workspaceDir), "uploads"), snapshot.uploadsStashId);
       }
     }
     // docs/007 req 4 — no turn ran since the rewind (D8), so the stored conversation still

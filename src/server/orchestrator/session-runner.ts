@@ -1297,7 +1297,6 @@ export class SessionRunnerRegistry {
     }
     this._onRunnerCreated?.(runner);
     this.runners.set(sessionId, runner);
-    this.replacing.delete(sessionId);
     if (this.orphanedViewers.delete(sessionId)) {
       this._onViewersOrphaned?.(sessionId, this.incarnation(sessionId));
     }
@@ -1323,17 +1322,22 @@ export class SessionRunnerRegistry {
       .map(([id]) => id);
   }
 
-  dispose(
-    sessionId: string,
-    { replacementFollows, ...opts }: { force?: boolean; preserveAgent?: boolean; replacementFollows?: boolean } = {},
-  ): void {
-    if (replacementFollows) this.replacing.add(sessionId);
+  dispose(sessionId: string, opts?: { force?: boolean; preserveAgent?: boolean }): void {
     this.runners.get(sessionId)?.dispose(opts);
   }
 
-  /** A restart took the runner away and has not made the next one yet, which can take over its queue. */
+  /** While a restart runs, the next runner can still take over the queue of the one it stopped. */
   isBeingReplaced(sessionId: string): boolean {
     return this.replacing.has(sessionId);
+  }
+
+  async whileReplacing<T>(sessionId: string, restart: () => Promise<T>): Promise<T> {
+    this.replacing.add(sessionId);
+    try {
+      return await restart();
+    } finally {
+      this.replacing.delete(sessionId);
+    }
   }
 
   disposeAll(opts?: { preserveAgent?: boolean }): void {
