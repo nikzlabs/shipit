@@ -647,7 +647,7 @@ instead.
 - a finding the parent must coordinate across children.
 
 **When not to.** Routine progress, anything already visible in your PR, or a
-question for the *user* (that's `voice_note`). The parent's agent has to read
+question for the *user* (that's `AskUserQuestion`). The parent's agent has to read
 and judge each report, so batch your findings into one report rather than
 sending a stream — the shim rate-limits a runaway sender (5 per 10 minutes).
 

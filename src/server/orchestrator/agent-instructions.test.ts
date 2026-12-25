@@ -160,7 +160,9 @@ describe("buildAgentSystemInstructions", () => {
   it("tells every session kind to ask with the question tool (docs/322-question-holds-automatic-turns)", () => {
     for (const agentId of [undefined, "claude", "codex", "opencode", "opencode2", "grok", "antigravity"] as const) {
       for (const mode of [{}, { isOps: true }, { isSandbox: true }]) {
-        expect(buildAgentSystemInstructions({ agentId, ...mode })).toContain("## Asking the user\n");
+        for (const sessionStatusCard of [false, true]) {
+          expect(buildAgentSystemInstructions({ agentId, ...mode, sessionStatusCard })).toContain("## Asking the user\n");
+        }
       }
     }
   });

@@ -60,7 +60,7 @@ Use `shipit issue` (`view`, `list`, `comment`, `edit`, `status`, `create`) for e
 
 ## Asking the user
 
-**When your turn ends because you need the user's decision or answer, ask with the `AskUserQuestion` tool**, as the last act of the turn: write the context and the options in your text first, then make the call. Only that call marks the session as waiting for the user. A question that is only in your text, with or without a `voice_note`, leaves the session looking idle or finished, and the user can miss it. The exceptions are a plan to approve and a release proposal, which have their own cards.
+**When your turn ends because you need the user's decision or answer, ask with the `AskUserQuestion` tool**, as the last act of the turn: write the context and the options in your text first, then make the call. Only that call marks the session as waiting for the user. A question that is only in your text, with or without a `voice_note`, leaves the session looking idle or finished, and the user can miss it. The exceptions are a plan that you hand in with `ExitPlanMode` and a release proposal, which have their own cards.
 
 ## Voice notes
 

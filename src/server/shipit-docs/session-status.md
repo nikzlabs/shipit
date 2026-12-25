@@ -42,7 +42,8 @@ space there; a heading or a list does not.
   session is about, how far it got, what is done and what you have identified but
   not started.
 - **`needsYou`** — a **list**, one entry per thing **only the user** can do by
-  hand: a credential to paste, a choice to make, a button to press outside ShipIt.
+  hand: a credential to paste, a button to press outside ShipIt. A decision you
+  need is not a manual step: ask it with `AskUserQuestion`.
   The card shows it under "Manual steps", each entry with its own "I've done this"
   toggle and note field, so write one self-contained action per entry, never a
   paragraph covering several. Before you write a ShipIt action here, look for the
