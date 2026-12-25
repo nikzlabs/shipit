@@ -142,8 +142,12 @@ export function registerPresentFilesRoutes(
       let artifact: { content: string; mimeType: string; title?: string };
       try {
         artifact = await readArtifactContent(meta);
-      } catch {
-        return reply.code(404).send({ error: "Presentation file is no longer on disk" });
+      } catch (err) {
+        const { code } = err as NodeJS.ErrnoException;
+        if (code === "ENOENT" || code === "ENOTDIR") {
+          return reply.code(404).send({ error: "Presentation file is no longer on disk" });
+        }
+        return reply.code(500).send({ error: "Presentation file could not be read" });
       }
       return reply.header("Cache-Control", "no-store").send(artifact);
     },

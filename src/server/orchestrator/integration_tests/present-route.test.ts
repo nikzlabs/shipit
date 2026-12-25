@@ -69,6 +69,19 @@ describe("Integration: the user's own Present tab routes", () => {
     expect(res.json<{ error: string }>().error).toContain("Could not read file");
   });
 
+  it("marks content whose file is gone, apart from a session that is not active", async () => {
+    const url = `/api/sessions/${sessionId}/present/pres_1/content`;
+    useRunner({ proxyPresentRaw: async () => { throw new Error("Presentation file is no longer on disk"); } });
+    const gone = await app.inject({ method: "GET", url });
+    expect(gone.statusCode).toBe(404);
+    expect(gone.json()).toMatchObject({ code: "artifact_gone" });
+
+    useRunner(undefined);
+    const inactive = await app.inject({ method: "GET", url });
+    expect(inactive.statusCode).toBe(404);
+    expect(inactive.json()).not.toHaveProperty("code");
+  });
+
   it("removes an entry by its id", async () => {
     const removePresentation = vi.fn(async (_id: string) => {});
     useRunner({ removePresentation });

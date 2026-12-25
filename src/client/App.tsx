@@ -196,6 +196,7 @@ import { useGitHubGateVisible } from "./utils/github-connection.js";
 import type { SendCommentsPayload } from "./components/FilePreviewModal.js";
 import { Spinner } from "./components/Spinner.js";
 import { runSend } from "./utils/send-handler.js";
+import { newSessionDraftKey } from "./voice/draft-transcripts.js";
 import { deleteUploadFromServer } from "./hooks/useFileUpload.js";
 import { removeDraftUploads } from "./utils/local-storage.js";
 import { sessionFileUrlPath } from "./utils/session-file-path.js";
@@ -500,10 +501,17 @@ export default function App() {
   const handleSend = useCallback(
     (payload: SendPayload): boolean =>
       runSend(
-        { send, requestPermission, disableAutoFix, navigate, isNewSessionRoute },
+        {
+          send,
+          requestPermission,
+          disableAutoFix,
+          navigate,
+          isNewSessionRoute,
+          newSessionRepoSlug,
+        },
         payload,
       ),
-    [send, requestPermission, disableAutoFix, navigate, isNewSessionRoute],
+    [send, requestPermission, disableAutoFix, navigate, isNewSessionRoute, newSessionRepoSlug],
   );
 
   const handleRequestRewindPreview = useCallback(
@@ -1271,7 +1279,7 @@ export default function App() {
     (historyLoaded || showNewSessionView);
   // The route slug stays stable through claim and repo-list loading, preserving drafts.
   const messageInputFocusKey = showNewSessionView
-    ? `new:${newSessionRepoSlug}`
+    ? newSessionDraftKey(newSessionRepoSlug ?? "")
     : wsSessionId;
 
   const previewVisible =

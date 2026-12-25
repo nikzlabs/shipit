@@ -5,6 +5,7 @@ import { useSettingsStore } from "../stores/settings-store.js";
 import { usePrStore } from "../stores/pr-store.js";
 import { useFileStore } from "../stores/file-store.js";
 import { useUiStore } from "../stores/ui-store.js";
+import { draftKeyOf, newSessionDraftKey, transcriptOrigin } from "../voice/draft-transcripts.js";
 import type { SendPayload } from "../components/MessageInput/MessageInput.js";
 import { REVIEW_NEEDS_SUB_AGENTS } from "./review-command.js";
 
@@ -287,6 +288,27 @@ describe("a /review whose frame never left the browser is a refusal too", () => 
     runSend(d, payload({ text: "/review" }));
 
     expect(useSettingsStore.getState().pendingFiles).toEqual([{ path: "src/b.ts" }]);
+  });
+});
+
+describe("dictation that is still running when a new-session draft is sent", () => {
+  const onNewRoute = () => deps({ isNewSessionRoute: true, newSessionRepoSlug: "org/repo" });
+
+  it("follows the draft into the session that the send opens", () => {
+    const recording = transcriptOrigin(newSessionDraftKey("org/repo"));
+    runSend(onNewRoute(), payload({ text: "hello" }));
+    expect(draftKeyOf(recording)).toBe("s1");
+    expect(draftKeyOf(transcriptOrigin(newSessionDraftKey("org/repo")))).toBe("new:org/repo");
+  });
+
+  it("stays in the draft after a goal command, which opens no session", () => {
+    useUiStore.setState({
+      agentList: [{ id: "codex", name: "Codex", installed: true, hasRunnableModels: true, models: [], supportsReview: true, supportsGoals: true }],
+      activeAgentId: "codex",
+    });
+    const recording = transcriptOrigin(newSessionDraftKey("org/repo"));
+    runSend(onNewRoute(), payload({ text: "/goal clear" }));
+    expect(draftKeyOf(recording)).toBe("new:org/repo");
   });
 });
 
