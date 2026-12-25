@@ -97,6 +97,57 @@ describe("GitManager push — docs/213 secret-scan guard on unpublished commits"
     expect(await git.scanUnpublishedCommits(BRANCH)).toEqual([]);
   });
 
+  it.each(["push", "forcePush"] as const)("%s refuses a branch with a secret in an earlier commit message", async (method) => {
+    await commit("a.txt", "a\n", `first\n\ncalled with ${FAKE_PAT}`);
+    await commit("b.txt", "b\n", "second");
+
+    let refusal: unknown;
+    try {
+      await git[method]("origin", BRANCH);
+    } catch (err) {
+      refusal = err;
+    }
+
+    expect(refusal).toBeInstanceOf(SecretPushRefusedError);
+    expect((refusal as SecretPushRefusedError).findings).toMatchObject([{ rule: "github-pat", file: "(commit message)" }]);
+    expect((refusal as Error).message).not.toContain(FAKE_PAT);
+    expect(await remoteHas(BRANCH)).toBe(false);
+  });
+
+  it("pushes a commit whose message line carries the allow marker", async () => {
+    await commit("a.txt", "a\n", `first\n\nsample ${FAKE_PAT} gitleaks:allow`);
+    await git.push("origin", BRANCH);
+    expect(await remoteHas(BRANCH)).toBe(true);
+  });
+
+  it("scans the message of a merge and of an empty commit", async () => {
+    await commit("a.txt", "a\n", "branch side");
+    await simpleGit(workspace).checkout("main");
+    await commit("b.txt", "b\n", "base side");
+    await simpleGit(workspace).checkout(BRANCH);
+    await simpleGit(workspace).raw(["merge", "--no-ff", "-m", `merge ${FAKE_PAT}`, "main"]);
+    expect(await git.scanUnpublishedCommits(BRANCH)).toMatchObject([{ file: "(commit message)" }]);
+
+    await simpleGit(workspace).reset(["--hard", "HEAD~1"]);
+    expect(await git.scanUnpublishedCommits(BRANCH)).toEqual([]);
+    await simpleGit(workspace).raw(["commit", "--allow-empty", "-m", `empty ${FAKE_PAT}`]);
+    expect(await git.scanUnpublishedCommits(BRANCH)).toMatchObject([{ file: "(commit message)" }]);
+  });
+
+  it("accepts a published message after a rebase, but scans one that was changed", async () => {
+    await commit("a.txt", "a\n", `published ${FAKE_PAT}`);
+    await simpleGit(workspace).push(["-u", "origin", BRANCH]);
+    await simpleGit(workspace).checkout("main");
+    await commit("base.txt", "base\n", "base moves");
+    await git.push("origin", "main");
+    await simpleGit(workspace).checkout(BRANCH);
+    await simpleGit(workspace).rebase(["main"]);
+    expect(await git.scanUnpublishedCommits(BRANCH)).toEqual([]);
+
+    await simpleGit(workspace).raw(["commit", "--amend", "-m", `reworded ${FAKE_PAT}`]);
+    expect(await git.scanUnpublishedCommits(BRANCH)).toMatchObject([{ file: "(commit message)" }]);
+  });
+
   it("takes from a merge only what neither side holds", async () => {
     await commit("shared.txt", "one\n", "branch side");
     await simpleGit(workspace).checkout("main");
