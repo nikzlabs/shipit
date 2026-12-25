@@ -106,11 +106,6 @@ describe("the Linear credential row", () => {
     expect(screen.getByTestId("linear-status")).toHaveTextContent("Credential connected");
   });
 
-  /*
-    The box stays editable while the request is out, so a token typed in SINCE
-    the save is the user's unsaved work. Clearing unconditionally erased it —
-    the rule slices 3 and 4 settled for every other write in this feature.
-  */
   it("clears only the token that was sent", async () => {
     render(<LinearCredential settingKey={KEY} />);
     await waitFor(() => expect(screen.getByTestId("linear-status")).toBeInTheDocument());
@@ -169,11 +164,6 @@ describe("the Linear credential row", () => {
     expect(screen.getByTestId("linear-status")).toHaveTextContent("Not connected");
   });
 
-  /*
-    The card this replaced cleared the row whatever the route answered, so a
-    refused disconnect reported "not connected" for a credential the server was
-    still holding — and nothing else on screen could contradict it.
-  */
   it("keeps reporting the connection when the disconnect is refused", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     stubFetch([TEAM]);

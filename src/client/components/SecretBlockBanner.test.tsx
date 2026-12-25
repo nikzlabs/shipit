@@ -50,6 +50,15 @@ describe("SecretBlockBanner", () => {
     expect(screen.getByRole("status").textContent).toMatch(/including later, unrelated work/);
   });
 
+  it("says that work is committed but not pushed when the secret is in a commit", () => {
+    useSessionStore.getState().setSecretBlock(block({ committed: true }));
+    render(<SecretBlockBanner />);
+    const text = screen.getByRole("status").textContent;
+    expect(text).toContain("Pushes are blocked");
+    expect(text).toMatch(/rewrite the\s+commit/);
+    expect(text).not.toContain("Nothing has been committed");
+  });
+
   it("pluralizes across multiple findings", () => {
     useSessionStore.getState().setSecretBlock(
       block({

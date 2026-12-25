@@ -43,17 +43,9 @@ export interface ReadOnlyWorkspaceCheckDeps extends WorkspaceBlockDeps {
 }
 
 /**
- * The one kind a read-only inspection decides completely, and therefore the only
- * one its callers may raise or withdraw.
- *
- * `secret` needs `autoCommit`'s scan and `blocked-by-push` needs a push attempt, so
- * a clean read-only inspection is no evidence about either. `unreadable` is the
- * subtle one: `git status` sees an omitted *directory*, but an unreadable FILE
- * looks merely modified and is only discovered when `git add` fails — and the
- * stored marker does not say which variant it was. So a marker of any other kind
- * belongs to the janitor, and an inspection leaves the session entirely alone
- * rather than overwrite it with a kind it can see or withdraw it on evidence it
- * lacks.
+ * The only kind a read-only inspection decides completely, so the only one its callers
+ * may raise or withdraw. `secret` needs `autoCommit`'s scan, and an unreadable FILE looks merely modified until `git add` fails (the marker
+ * does not say whether it was a file). An inspection leaves any other marker alone.
  */
 const INSPECTABLE_KIND: WorkspaceBlockKind = "conflict";
 
@@ -63,10 +55,8 @@ const inFlight = new Set<string>();
 type CheckoutVerdict = "not-inspected" | "inspected" | "blocked" | "cleared";
 
 /**
- * The shared body of every read-only caller: the ownership rule, the inspection,
- * and the write. Activation and the startup sweep differ in *which* checkouts they
- * reach, never in how one is judged — a second predicate here would be a second
- * classifier, which req 2 of docs/298-broken-workspace-visibility rules out.
+ * Activation and the startup sweep must both judge a checkout here: a second predicate
+ * would be a second classifier (docs/298-broken-workspace-visibility req 2).
  */
 async function evaluateCheckout(
   deps: ReadOnlyWorkspaceCheckDeps,
@@ -100,16 +90,11 @@ async function evaluateCheckout(
 }
 
 /**
- * docs/298 — evaluate the checkout when the user opens the session.
+ * Covers the session the user has open: the janitor reads only a checkout it is about to
+ * evict, and an attached viewer stops that (docs/298-broken-workspace-visibility).
  *
- * The disk janitor is the other writer, and it only ever looks at a session idle
- * enough to evict: an attached viewer stops the tier ladder, and the per-repo
- * sidebar cap can hide a resolved session that a `/session/<id>` URL still opens.
- * So the moment the marker is most useful — the user is looking at the broken
- * session — was the one moment nothing set it.
- *
- * Read-only by construction: `inspectCheckoutBlock`, never `ensureCheckoutDurable`,
- * because opening a tab must not commit and push the user's uncommitted work.
+ * Read-only: never `ensureCheckoutDurable`, because opening a tab must not commit and
+ * push the user's work.
  */
 export async function refreshWorkspaceBlockOnActivation(
   deps: ReadOnlyWorkspaceCheckDeps,
@@ -151,19 +136,11 @@ export interface WorkspaceSweepResult {
 const SWEEP_TAG = "startup";
 
 /**
- * docs/298 — re-establish every marker once, after the orchestrator boots.
+ * One pass after boot, for a session that is not eligible for eviction and that nobody
+ * opens: neither the janitor nor activation reads it
+ * (docs/298-broken-workspace-visibility).
  *
- * The other two writers are both reached by an event: the janitor only inspects a
- * checkout it is *about to evict* (`escalateDiskTiers` passes over anything not
- * currently eligible to descend), and activation needs the user to open the tab. A
- * session that is `hot` because it was viewed yesterday sits between the two and is
- * evaluated by neither — which is how the incident session stayed unmarked across
- * two janitor passes after a redeploy. A redeploy is when an operator expects the
- * truth to be re-established, so this is the trigger that closes the gap; a
- * periodic health pass was considered for it and deliberately not built.
- *
- * Read-only, like activation: a redeploy must not commit and push anybody's
- * uncommitted work.
+ * Read-only: a redeploy must not commit and push the user's work.
  */
 export async function sweepWorkspaceBlocksAtStartup(
   deps: WorkspaceSweepDeps,

@@ -82,13 +82,7 @@ beforeEach(() => {
   useSettingsStore.setState({ settingValues: initialSettingValues() });
 });
 
-/*
-  The containment toggle is a generated row now (docs/308-data-driven-settings
-  slice 2), so it is found by the label its declaration carries, and its value
-  is the one `refreshOwnRouteSettings` read from `GET /api/egress/settings` —
-  not the copy this panel's own allowlist view carries. A test that wants the
-  toggle off therefore says so through the record, the way hydration does.
-*/
+// The toggle reads `settingValues`, not the allowlist view, so tests seed it there.
 function containmentToggle(): HTMLElement {
   return screen.getByRole("switch", { name: "Contain outbound network access" });
 }
@@ -248,8 +242,6 @@ describe("SettingsEgress (docs/172, planning#92)", () => {
   });
 
   it("loads the GLOBAL allowlist (no ?session=) even when a session is active", async () => {
-
-    // session in scope, so the server never returns "This session" rows.
     useSessionStore.setState({ sessionId: "s1" });
     const impl = stubFetch([], { withSession: true });
     render(<SettingsEgress />);

@@ -676,7 +676,8 @@ export class PrStatusPoller {
     const prByBranch = new Map<string, GraphQLPrNode>();
     let observedChecksThisPoll = false;
     for (const node of prNodes) {
-      prByBranch.set(node.headRefName, node);
+      // A fork can use any branch name; only a head in this repository can be a session's branch.
+      if (!node.isCrossRepository) prByBranch.set(node.headRefName, node);
       if (!observedChecksThisPoll) {
         const contexts = node.commits.nodes[0]?.commit?.statusCheckRollup?.contexts?.nodes;
         if (contexts && contexts.length > 0) observedChecksThisPoll = true;
@@ -685,7 +686,7 @@ export class PrStatusPoller {
 
     // parsePrNode assumes open; terminal aliases must go through REST verification.
     for (const node of focusedByPrNumber.values()) {
-      if (node.state !== "OPEN") continue;
+      if (node.state !== "OPEN" || node.isCrossRepository) continue;
       if (!prByBranch.has(node.headRefName)) prByBranch.set(node.headRefName, node);
     }
     if (observedChecksThisPoll) {
@@ -716,6 +717,10 @@ export class PrStatusPoller {
       if (sessionRepoKey !== repoKey) continue;
       if (this.tracker.mergedSessions.has(session.id)) continue;
       if (!session.branch) continue;
+
+      // A record made before forks were told apart.
+      const known = this.tracker.lastKnown.get(session.id);
+      if (known && focusedByPrNumber.get(known.prNumber)?.isCrossRepository) this.clearPersisted(session.id);
 
       const bulkNode = prByBranch.get(session.branch);
 
@@ -790,7 +795,11 @@ export class PrStatusPoller {
           });
 
         if (!this.remediationArbiter.isClaimed(session.id)) {
-          this.autoMerge.handleManaged(session.id, summary, owner, repo, { checkoutMissing }).catch((err: unknown) => {
+          this.autoMerge.handleManaged(session.id, summary, owner, repo, {
+            checkoutMissing,
+            checkedSha: extractHeadSha(prNode),
+            headSha: extractCurrentHeadOid(prNode),
+          }).catch((err: unknown) => {
             console.error(`[pr-poller] Managed auto-merge error for ${session.id}:`, err);
           });
         }

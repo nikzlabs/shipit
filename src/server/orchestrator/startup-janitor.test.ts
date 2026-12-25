@@ -977,7 +977,7 @@ describe("runDiskJanitor", () => {
   });
 
   function buildGitHubStub(
-    branches: Record<string, { name: string; states: string[] }[]>,
+    branches: Record<string, { name: string; states: string[]; tip?: string; fork?: boolean }[]>,
     opts: { authenticated?: boolean; token?: string | null } = {},
   ) {
     return {
@@ -995,7 +995,12 @@ describe("runDiskJanitor", () => {
           const nodes = repoBranches.flatMap((b) =>
             b.states
               .filter((s) => s === "OPEN" || s === "MERGED")
-              .map((state) => ({ state, headRefName: `shipit/${b.name}` })),
+              .map((state) => ({
+                state,
+                headRefName: `shipit/${b.name}`,
+                headRefOid: `merged-${b.name}`,
+                isCrossRepository: b.fork === true,
+              })),
           );
           return {
             data: {
@@ -1014,7 +1019,7 @@ describe("runDiskJanitor", () => {
             repository: {
               refs: {
                 pageInfo: { hasNextPage: false, endCursor: null },
-                nodes: repoBranches.map((b) => ({ name: b.name })),
+                nodes: repoBranches.map((b) => ({ name: b.name, target: { oid: b.tip ?? `merged-${b.name}` } })),
               },
             },
           },
@@ -1025,13 +1030,15 @@ describe("runDiskJanitor", () => {
 
   function buildRepoGitFactory(opts: { deleteFails?: boolean } = {}) {
     const deleted: string[] = [];
+    const expectedShas: (string | undefined)[] = [];
     const setRemoteUrlCalls: string[] = [];
     const credentials: (GitRemoteCredential | undefined)[] = [];
     const factory = (_dir: string, credential?: GitRemoteCredential) => {
       credentials.push(credential);
       return {
-        deleteBranch: (branch: string) => {
+        deleteBranch: (branch: string, expectedSha?: string) => {
           if (opts.deleteFails) return Promise.reject(new Error("push denied"));
+          expectedShas.push(expectedSha);
           deleted.push(branch);
           return Promise.resolve();
         },
@@ -1041,7 +1048,7 @@ describe("runDiskJanitor", () => {
         },
       } as unknown as ReturnType<NonNullable<Parameters<typeof runDiskJanitor>[0]["createRepoGit"]>>;
     };
-    return { factory, deleted, setRemoteUrlCalls, credentials };
+    return { factory, deleted, expectedShas, setRemoteUrlCalls, credentials };
   }
 
   const CREDENTIAL_FIELDS = {
@@ -1346,6 +1353,47 @@ describe("runDiskJanitor", () => {
     expect(result.orphanBranchesRemoved).toBe(1);
   });
 
+  it("keeps a branch that has moved past its merged pull request, and pins each deletion to the merged commit", async () => {
+    setup();
+    const sessionManager = new SessionManager(dbManager!);
+    const repoStore = new RepoStore(dbManager!);
+
+    const repoUrl = "https://github.com/example/repo.git";
+    repoStore.add(repoUrl);
+    fs.mkdirSync(path.join(tmpDir, "repo-cache", repoUrlToHash(repoUrl)), { recursive: true });
+
+    // Evicted, not archived: the remote branch is the only copy of the later commits.
+    underlyingDb!.prepare(
+      "INSERT INTO sessions (id, title, created_at, last_used_at, remote_url, branch, archived, user_archived, disk_tier) VALUES (?, ?, ?, ?, ?, ?, 0, 0, 'evicted')",
+    ).run(
+      "44444444-4444-4444-4444-444444444444", "Evicted", "2026-05-12", "2026-05-12",
+      repoUrl, "shipit/continued",
+    );
+
+    const githubAuthManager = buildGitHubStub({
+      "example/repo": [
+        { name: "continued", states: ["MERGED"], tip: "later-work" },
+        { name: "same-name-in-fork", states: ["MERGED"], fork: true },
+        { name: "old-merged", states: ["MERGED"] },
+      ],
+    });
+    const { factory, deleted, expectedShas } = buildRepoGitFactory();
+
+    const result = await runDiskJanitor({
+      sessionManager,
+      repoStore,
+      stateDir: tmpDir,
+      runDocker: () => Promise.resolve(""),
+      githubAuthManager,
+      createRepoGit: factory,
+      getBareCacheDir: (url) => path.join(tmpDir, "repo-cache", repoUrlToHash(url)),
+    });
+
+    expect(deleted).toEqual(["shipit/old-merged"]);
+    expect(expectedShas).toEqual(["merged-old-merged"]);
+    expect(result.orphanBranchesRemoved).toBe(1);
+  });
+
   it("preserves the branch of a hot merged session even when it fell out of the sidebar (docs/161)", async () => {
     setup();
     const sessionManager = new SessionManager(dbManager!);
@@ -1401,7 +1449,7 @@ describe("runDiskJanitor", () => {
                 pullRequests: {
                   pageInfo: { hasNextPage: false, endCursor: null },
                   nodes: [
-                    { state: "MERGED", headRefName: "shipit/old-merged" },
+                    { state: "MERGED", headRefName: "shipit/old-merged", headRefOid: "a1", isCrossRepository: false },
                   ],
                 },
               },
@@ -1413,7 +1461,7 @@ describe("runDiskJanitor", () => {
             repository: {
               refs: {
                 pageInfo: { hasNextPage: false, endCursor: null },
-                nodes: [{ name: "old-merged" }],
+                nodes: [{ name: "old-merged", target: { oid: "a1" } }],
               },
             },
           },
@@ -1459,7 +1507,7 @@ describe("runDiskJanitor", () => {
                 repository: {
                   pullRequests: {
                     pageInfo: { hasNextPage: true, endCursor: "cursor-1" },
-                    nodes: [{ state: "MERGED", headRefName: "shipit/branch-a" }],
+                    nodes: [{ state: "MERGED", headRefName: "shipit/branch-a", headRefOid: "a1" }],
                   },
                 },
               },
@@ -1470,7 +1518,7 @@ describe("runDiskJanitor", () => {
               repository: {
                 pullRequests: {
                   pageInfo: { hasNextPage: false, endCursor: null },
-                  nodes: [{ state: "MERGED", headRefName: "shipit/branch-b" }],
+                  nodes: [{ state: "MERGED", headRefName: "shipit/branch-b", headRefOid: "b1" }],
                 },
               },
             },
@@ -1481,7 +1529,7 @@ describe("runDiskJanitor", () => {
             repository: {
               refs: {
                 pageInfo: { hasNextPage: false, endCursor: null },
-                nodes: [{ name: "branch-a" }, { name: "branch-b" }],
+                nodes: [{ name: "branch-a", target: { oid: "a1" } }, { name: "branch-b", target: { oid: "b1" } }],
               },
             },
           },
@@ -1529,7 +1577,7 @@ describe("runDiskJanitor", () => {
               repository: {
                 pullRequests: {
                   pageInfo: { hasNextPage: true, endCursor: "cursor-1" },
-                  nodes: [{ state: "MERGED", headRefName: "shipit/reused" }],
+                  nodes: [{ state: "MERGED", headRefName: "shipit/reused", headRefOid: "r1" }],
                 },
               },
             },
@@ -1540,7 +1588,7 @@ describe("runDiskJanitor", () => {
             repository: {
               refs: {
                 pageInfo: { hasNextPage: false, endCursor: null },
-                nodes: [{ name: "reused" }],
+                nodes: [{ name: "reused", target: { oid: "r1" } }],
               },
             },
           },

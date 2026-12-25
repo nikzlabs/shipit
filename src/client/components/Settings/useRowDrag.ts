@@ -1,17 +1,6 @@
 /**
- * docs/252 req 21 — **the fallback order is changed by dragging a row.**
- *
- * It replaces a pair of carets per row, which cost two controls each and could
- * only ever say "one place up". It also replaces *Make primary*, and that is
- * the point rather than a side effect: "primary" was never a property to set —
- * `isPrimary` is stamped on read from position (`orderCredentialRoutes`,
- * `index === 0`) and the endpoint behind the button was `reorder([this,
- * …rest])`. A button that reorders, sitting beside the controls that reorder,
- * described the same fact twice.
- *
- * Native HTML5 drag events, no library: the list is two to four rows of one
- * line each, in a settings panel, so what a drag library buys — virtualization,
- * nested lists, pointer-sensor tuning, animated reflow — is all cost here.
+ * Drag to reorder a credential fallback list (docs/252-custom-models req 21). Native drag events: the
+ * lists are two to four short rows.
  *
  * **The reorder endpoint takes the complete set** and rejects a partial one
  * (`reorderCredentialRoutes`), so this hands back the whole order rather than a

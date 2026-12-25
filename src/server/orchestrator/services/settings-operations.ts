@@ -88,20 +88,12 @@ import { ServiceError } from "./types.js";
  * What a proposal card's Apply button actually runs
  * (docs/299-agent-settings-access req 4).
  *
- * A declaration says a setting MAY be proposed; this says what changing it
- * means. The two are deliberately separate, because a field-level declaration
- * is for **discovery** and is not the mutation unit (plan.md → The unit of a
- * change is the declared operation): picking a role's model rewrites the
- * service, the billing mode and the model id together and re-derives the
- * harness, so the operation is that whole tuple and a field-by-field write
- * would need invalid intermediate states.
- *
- * Three rules hold for every entry here.
+ * A declaration is for discovery; the operation here is the unit of a change
+ * (plan.md, The unit of a change is the declared operation).
  *
  * **The write is the shared layer's, never the store's.** Each operation ends in
- * a `settings-apply.ts` call, so a proposal does the whole act a route does —
- * the durable write, the broadcast, the live refresh — rather than a subset
- * somebody has to remember to complete.
+ * a `settings-apply.ts` call, so a proposal gets that layer's durable write,
+ * broadcast and live refresh. What a route adds around the call, a proposal does not get.
  *
  * **A collection is patched, never replaced.** The agent supplies one field; the
  * current stored object is read here and merged, because the agent cannot see
@@ -110,13 +102,11 @@ import { ServiceError } from "./types.js";
  *
  * **`domains` is a superset of what the write takes.** The decision handler
  * holds them across its baseline check and the write, so the nested acquisition
- * inside `settings-apply.ts` has to be the same set — which is why the payload
- * operations build their options once and derive both from them.
+ * inside `settings-apply.ts` may name no other domain. Payload operations get
+ * theirs from `domainsOfSave`.
  *
- * A declared-proposable setting with no operation here is refused at propose
- * time, by name. That is the honest answer — the read works, the change does not
- * yet — and it is deliberately not one of the catalogue's four refusal reasons,
- * which describe settings nobody can propose at all.
+ * A declared-proposable setting with no operation here is refused at propose time,
+ * by name.
  */
 
 export type SettingsOperationKind = SettingsProposalOperation;
@@ -137,7 +127,7 @@ export interface SettingsOperationDeps {
   agentMergeClaims?: AgentMergeClaimStore | undefined;
   serviceManagers?: Map<string, ServiceManager> | undefined;
   containerManager?: { reloadEgress(sessionId: string): Promise<boolean> } | undefined;
-  /** The two enable hooks the settings route supplies; a proposal does the same. */
+  /** Backs the auto-resolve and auto-fix hooks the settings route also supplies. */
   prStatusPoller?: { broadcastAllSnapshots(): void; withdrawAllAutoFix(): void } | undefined;
   /** docs/303 — a proposal that turns the status card on marks the stored cards stale, as the dialog does. */
   sessionManager?: SessionManager | undefined;
@@ -312,14 +302,10 @@ function settingIs(
 }
 
 /**
- * ShipIt's account of what an applied card did.
- *
- * A prose card's `display` is a character count, so `settingIs` would resolve it
- * to "Your Instructions is 305 characters" — true, and saying nothing about what
- * the user just approved. The shape of the edit is what the scrollback wants
- * (docs/299-agent-settings-access req 9). It overrides every operation's own
- * wording, which today costs nothing: `textChange` exists only for a `set` on a
- * prose declaration, and none of the bespoke-worded operations is one.
+ * ShipIt's account of what an applied card did. A prose card's `display` is a
+ * character count, so the size of the edit is reported instead
+ * (docs/299-agent-settings-access req 9). That overrides the operation's own wording,
+ * which is safe while no operation with its own wording writes prose.
  */
 export function appliedOutcome(
   operation: SettingsOperation,
@@ -351,10 +337,6 @@ export function echoSupplied(supplied: string): Rendered {
   const flat = renderOwn(supplied);
   return flat.length > SUPPLIED_ECHO_MAX ? renderLine(`${flat.slice(0, SUPPLIED_ECHO_MAX)}…`) : flat;
 }
-
-// ---------------------------------------------------------------------------
-// The global settings payload, and the panels that save through it
-// ---------------------------------------------------------------------------
 
 function saveOptions(
   deps: SettingsOperationDeps,
@@ -434,8 +416,6 @@ function savingOperation(
     applied: settingIs,
   };
 }
-
-// Roles ---------------------------------------------------------------------
 
 function storedRole(deps: SettingsOperationDeps, name: string | undefined): AgentRole | undefined {
   if (!name) return undefined;
@@ -656,8 +636,6 @@ const roleHarnessOperation: SettingsOperation = {
   },
 };
 
-// Creating a role -----------------------------------------------------------
-
 /**
  * A new role as a card proposes it (docs/299-agent-settings-access req 10). The
  * name is the `--add` address, so it is not here; the harness is optional
@@ -836,8 +814,6 @@ const roleDeleteOperation: SettingsOperation = {
   },
   applied: (target) => `deleted the ${echoSupplied(target.item ?? "")} role`,
 };
-
-// MCP servers ---------------------------------------------------------------
 
 /**
  * A new MCP server as a card proposes it (req 12). The name is the `--add`
@@ -1099,23 +1075,15 @@ const mcpDeleteOperation: SettingsOperation = {
   applied: (target) => `deleted the ${echoSupplied(target.item ?? "")} MCP server`,
 };
 
-// Reviewer slots ------------------------------------------------------------
-
 function reviewerPin(deps: SettingsOperationDeps, slot: string): Record<string, unknown> | null {
   const pin = requireCredentialStore(deps).getReviewerPin(slot as "first" | "second");
   return pin ? { ...pin } : null;
 }
 
 /**
- * Why a reviewer slot cannot take this level, if it cannot.
- *
- * `resolveReviewerPinPatch` is the shipped writer's own resolver, and it
- * SUBSTITUTES a default for a level the selection does not offer rather than
- * refusing one. That is right for the dialog, whose picker only offers real
- * levels, and wrong for a card: the card would say "is banana" and the store
- * would hold "high". So the resolver is run here first and its answer compared
- * with what was asked for — the write is refused when the two differ, rather
- * than applied as something the card did not describe.
+ * Why a reviewer slot cannot take this level, if it cannot. `resolveReviewerPinPatch`
+ * substitutes a default for a level the selection does not offer, so its answer is
+ * compared with the request: a card must not show one level and store another.
  */
 function reviewerLevelRefusal(
   deps: SettingsOperationDeps,
@@ -1211,11 +1179,9 @@ const reviewerModelCompanion: NonNullable<SettingsOperation["companion"]> = {
 };
 
 /**
- * A slot's model, and the level that rides on it. `resolveReviewerPinPatch`
- * SUBSTITUTES the slot's default for a level the new model does not offer, which
- * is right — the dialog's picker does the same — and has to be on the card. A
- * level the body names is the exception: it is checked rather than substituted,
- * so the card never says one level and stores another.
+ * A slot's model, and the level that rides on it. `resolveReviewerPinPatch` substitutes
+ * a default for a kept level the new model does not offer, so the card must show that
+ * change. A level the body names is checked, never substituted.
  */
 function reviewerModelOperation(): SettingsOperation {
   const pinPatch = (pin: Record<string, unknown> | null, value: unknown): Record<string, unknown> => {
@@ -1257,8 +1223,6 @@ function reviewerModelOperation(): SettingsOperation {
   };
 }
 
-// Services ------------------------------------------------------------------
-
 /** The `service:mode` key the Services panel stores these under. */
 function modeKey(target: SettingsOperationTarget): string {
   if (!target.item?.includes(":")) {
@@ -1278,21 +1242,12 @@ function modeAddressed(preflight?: SettingsOperation["preflight"]): SettingsOper
 }
 
 /**
- * Clearing the background-model pin, where clearing it is not a state the
- * setting can be left in.
+ * Refuses clearing the background-model pin while a model is eligible: the save hook
+ * (`services/settings.ts`) re-seeds a cleared pin at once, so the click cannot produce
+ * the "not set" a card would show (docs/299-agent-settings-access req 4).
  *
- * Unsetting the pin is what makes ShipIt seed one: `seedNonTurnModel` runs from
- * the save hook that stores the clear (`services/settings.ts`), so on an install
- * with an eligible model the value is a different pin before the write returns.
- * Building the payload no longer seeds — that was a read with a side effect
- * (planning#578) — and this refusal does not depend on it. A card saying
- * "not set" would therefore promise something the click cannot produce, and an
- * operation whose full effect cannot be displayed is refused rather than shown
- * wrong (docs/299-agent-settings-access req 4). The seeded model is NOT named
- * back: what the seed picks at apply time is not what it picks now, so naming
- * it would be a second claim the card cannot keep.
- *
- * Where nothing is eligible the clear is a real clear, and it is allowed.
+ * The seeded model is not named back, because the pick at apply time can differ. Where
+ * nothing is eligible, the clear is real and allowed.
  */
 function nonTurnClearRefusal(deps: SettingsOperationDeps, value: unknown): Rendered | null {
   if (value !== null) return null;
@@ -1429,10 +1384,6 @@ const roleNameOperation: SettingsOperation = savingOperation(
     },
   },
 );
-
-// ---------------------------------------------------------------------------
-// The registry
-// ---------------------------------------------------------------------------
 
 const OPERATIONS: Record<string, SettingsOperation> = {
   // Roles. A field is merged into the stored role; the role's own params ride
@@ -1704,14 +1655,8 @@ export function findOperation(
 }
 
 /**
- * The entry fields of a collection that a proposal CAN reach.
- *
- * A collection declaration is the aggregate — `roles`, `mcp.servers`,
- * `network.egress.hosts` — and a card never replaces a whole list, so the
- * aggregate carries no operation of its own while its entry fields do. Naming
- * them is what keeps `propose.allowed: true` on the aggregate honest: there is
- * somewhere for a proposal about it to go, and the refusal says where rather
- * than leaving the agent to discover it by attempting the change
+ * The entry fields of a collection that a proposal can reach. A card never replaces a
+ * whole list, so a refusal on the collection names these fields instead
  * (docs/299-agent-settings-access req 4).
  */
 export function proposableFieldsOf(collectionKey: string): string[] {
@@ -1721,7 +1666,7 @@ export function proposableFieldsOf(collectionKey: string): string[] {
     .map((declaration) => declaration.key);
 }
 
-/** What a `shipit settings propose` refusal says about a setting nothing can write yet. */
+/** The proposal operations this setting supports; empty when none. */
 export function operationsFor(key: string): SettingsOperationKind[] {
   const declaration = findSetting(key);
   if (!declaration) return [];

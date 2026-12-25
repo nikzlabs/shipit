@@ -311,7 +311,7 @@ async function waitForContainer(runner: SessionRunnerInterface): Promise<void> {
   }
 }
 
-/** Starts a session with a prompt and no viewer attached: Quick Capture, and later scheduled runs. */
+/** Starts a session with a prompt and no viewer attached: Quick Capture, scheduled runs and issue rules. */
 export async function createHeadlessSession(
   deps: HeadlessSessionDeps,
   opts: CreateHeadlessSessionOptions,

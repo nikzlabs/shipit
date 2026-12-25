@@ -1,58 +1,11 @@
 /**
- * docs/252 — how ShipIt picks between the credentials of one `(service,
- * billing mode)`.
- *
- * These two controls used to exist twice over. `ProviderAccountsCard` carried a
- * `SelectionModeControl` keyed by `credentialModeKey(nativeService(provider),
- * "sub")`, and `ServicesPanel` carried a `CredentialSelectionModeControl` keyed
- * by `credentialModeKey(service.id, billingMode)` — which, for Anthropic's
- * subscription, is **the same key**. Two components, two sets of copy, one
- * stored setting. Only one of them could ever be on screen at a time, so the
- * duplication was invisible until the two cards became one.
- *
- * So both are keyed by `(service, billing mode)` here and nowhere else. That is
- * also the key the server writes (`routingSettingsKeyFor`), so nothing about
- * the stored shape changes — this is the same setting, addressed once.
- *
- * **The cutoffs follow the QUOTA, not the delivery shape.** A cutoff is a
- * percentage of a reported quota, so it is offered exactly where one is
- * reported (`modeReportsQuota`) — which is a property of the mode. This used to
- * read "account-backed only", on the belief that only accounts report quota;
- * they do not. A snapshot is recorded per route and gated only on the mode
- * being a subscription, so an Anthropic plan supplied as a token reports its 5h
- * and 7d windows exactly as an account does, and the string-delivered walk now
- * applies the cutoffs to it (`stringSelectionFor`). GLM's coding plan is the
- * case that proves the rule is about the quota and not the delivery shape: it
- * had no cutoffs while `zai-plan-usage` was a declared id with no reader, and
- * gained them — with no change here — the moment planning#339 built one.
- *
- * **docs/252 req 19 — the band is one row, and none of its copy was deleted.**
- * It was two stacked radios with a hint under each, a dashed rule, and a
- * paragraph over two labelled number fields: five lines of prose for two
- * settings. Compacting it must not cost the sentences, because they are what
- * make the choice answerable — so each moved to the control it was already
- * describing, verbatim:
- *
- * | String | Where it is now |
- * |---|---|
- * | "How ShipIt picks between these {noun}s" | the segmented control's accessible name (`role="radiogroup"`) |
- * | "Use in order" + its hint | tooltip on the first segment, the option's own name as its first line |
- * | "Spread across {noun}s" + its hint | tooltip on the second segment, same shape |
- * | "Start new work on the next account once an account passes these…" | tooltip on both cutoff fields |
- *
- * Only one on-screen *label* shortens — the second segment reads **Spread
- * evenly**, because it sits in a 470px row beside the cutoffs — and its full
- * name leads its own tooltip, so nothing is available only in the short form.
- *
- * `WithTooltip` (Radix) rather than a `title` attribute, because a `title` never
- * opens on keyboard focus: with one, the copy this compaction promised to keep
- * would be unreachable without a mouse. A test asserts all four strings are
- * still reachable from the rendered band.
+ * Routing controls for one `(service, billing mode)`, the key the server stores under
+ * (docs/252-custom-models).
+ * Cutoffs are offered when the pool has several credentials and the mode reports a quota.
+ * Copy lives in `WithTooltip`, not `title`: a `title` never opens on keyboard focus.
  */
 
-// useEffect is used solely for its cleanup: a pending cutoff edit must be
-
-// eslint-disable-next-line no-restricted-imports -- unmount flush, see above
+// eslint-disable-next-line no-restricted-imports -- flush a pending cutoff edit on unmount
 import { useEffect, useRef, useState } from "react";
 import { loginForProvider } from "./ProviderAccountRows.js";
 import type { AgentId } from "../../../server/shared/types.js";
@@ -64,15 +17,8 @@ import { WithTooltip } from "../ui/tooltip.js";
 import { settingCopy, settingOptions } from "./setting-copy.js";
 
 /**
- * The declaration's words, with its collective noun swapped for the one this
- * card shows.
- *
- * **Every sentence in this band comes from the catalogue** (docs/299 req 7 — the
- * description the agent reads is the one the user reads). The catalogue writes
- * them about "credentials", which is what the setting stores, while docs/252
- * req 19 requires the band to name them the way the card does — a card of
- * provider accounts says accounts. This substitution is the one edit the dialog
- * may make to declared copy, and it makes no other.
+ * The one edit allowed to declared copy: the card's own noun replaces "credential"
+ * (docs/299-agent-settings-access req 7).
  */
 function withNoun(text: string, noun: string): string {
   return text.replace(/\b(credential)(s?)\b/gi, (match: string, _stem: string, plural: string) => {
@@ -82,11 +28,7 @@ function withNoun(text: string, noun: string): string {
   });
 }
 
-/**
- * One declared option, with no fallback: the segments render this setting's
- * declaration and an empty tooltip would be exactly the missing copy this band
- * is being fixed for, so an option that lost its words has to say so.
- */
+/** Throws instead of falling back, so that missing copy is visible. */
 function declaredOption(value: string): { label: string; description: string } {
   const option = settingOptions("services.accountSelectionMode").find((o) => o.value === value);
   if (!option?.description) throw new Error(`No declared copy for the "${value}" routing option`);
@@ -102,18 +44,6 @@ function TitledHint({ title, hint }: { title: string; hint: string }) {
   );
 }
 
-/**
- * docs/150-multiple-provider-subscriptions req 21 — how these credentials relate to each other.
- *
- * Worded around the credentials, not the algorithm: the real question a user
- * can answer is "are these two the same kind of thing or not?", and the
- * ordering behavior follows from that. Naming the mechanism instead ("least
- * recently used") would ask them to reason about scheduling to pick correctly.
- *
- * Rendered above the cutoffs because it changes what the cutoffs *mean*: under
- * balancing, work moves between credentials continuously and a cutoff is the
- * point one drops out of the rotation, rather than the point work leaves it.
- */
 export function CredentialSelectionModeControl({
   serviceId,
   billingMode,
@@ -184,24 +114,16 @@ export function CredentialSelectionModeControl({
 
   return (
     <div className="flex min-w-0 items-center gap-2">
-      {/*
-        The band's title, as the group's accessible name. It is announced on
-        focus and never drawn — see the module docstring for why it gets no
-        tooltip of its own.
-      */}
+      {/* An accessible name and no tooltip: the segments fill the group's box, so every hover
+          lands on a segment. */}
       <div
         role="radiogroup"
         aria-label={withNoun(settingCopy("services.accountSelectionMode").label, noun)}
         className="flex shrink-0 items-center gap-0.5 rounded-md bg-(--color-bg-primary) p-0.5"
         data-testid={`credential-selection-mode-${key}`}
       >
-        {/*
-          Only the second segment reads shorter than its declared name: it sits
-          in a 470px row beside the cutoffs. docs/252 req 19 keeps the full name
-          as its tooltip's first line, so nothing is available only in the short
-          form — and the short form is a truncation of the declared label, not a
-          second sentence about the setting.
-        */}
+        {/* The second label is shortened to fit the row; its full name leads the tooltip
+            (docs/252-custom-models req 19). */}
         {option("strict", "Use in order")}
         {option("balanced", "Spread evenly")}
       </div>
@@ -215,12 +137,6 @@ export function CredentialSelectionModeControl({
 const CUTOFF_KEYS = ["session", "weekly"] as const;
 type CutoffKey = (typeof CUTOFF_KEYS)[number];
 
-/**
- * Each cutoff's declaration — its tooltip copy as well as its binding. The two
- * fields carry a sentence each rather than one shared paragraph, because a
- * declaration is per field and each one names the window it governs (docs/299
- * req 7).
- */
 const CUTOFF_SETTINGS = {
   session: "services.failoverCutoff.session",
   weekly: "services.failoverCutoff.weekly",
@@ -252,16 +168,11 @@ async function saveCutoff(
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
   } catch (err) {
-
-    // value on screen — a slow failure must not clobber a newer edit or the
-
+    // Roll back only while the stored cutoff is still this failed save's value.
     const now = currentCutoffs(key);
     if (now[field] === value) {
       useSettingsStore.getState().setFailoverCutoffs(key, { ...now, [field]: before[field] });
     }
-
-    // function over the store because it is called from an unmount cleanup,
-
     const loginId = provider ? loginForProvider(provider) : undefined;
     if (loginId) {
       useSettingsStore.getState().setProviderAccountNotice(loginId, {
@@ -302,7 +213,7 @@ export function FailoverCutoffControls({
   const draftsRef = useRef(drafts);
   draftsRef.current = drafts;
 
-  // eslint-disable-next-line no-restricted-syntax -- cleanup on unmount; see above
+  // eslint-disable-next-line no-restricted-syntax -- flush a pending cutoff edit on unmount
   useEffect(() => () => {
     for (const field of CUTOFF_KEYS) {
       const raw = draftsRef.current[field];

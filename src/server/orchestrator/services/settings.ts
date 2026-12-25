@@ -85,17 +85,15 @@ export function nonTurnModelSeedCandidate(
  *
  * **It runs where eligibility CHANGES, never where the payload is read**
  * (planning#578): `app-di.ts` at boot, and `seedAndBuildAgentListPayload` below.
- * docs/252's plan chose the read path and was reversed there — read that
- * paragraph before moving this call, because the objection it raises is real and
- * is answered rather than dropped.
+ * The objection to this is answered in docs/252-custom-models/plan.md; read it before
+ * moving this call.
  *
  * Idempotent by construction, and that lives here rather than at a call site:
  * the emptiness check is inside `stampNonTurnModel` too, so a second call — or
  * a new one — cannot write over a value.
  *
- * Best-effort, and the retry window is now wider than it was: `stampNonTurnModel`
- * rolls a failed disk write back, and the next attempt is the next eligibility
- * change or the next boot rather than the next read of the settings payload.
+ * Best-effort: `stampNonTurnModel` rolls a failed disk write back, and the next
+ * attempt is the next eligibility change or the next boot.
  */
 export function seedNonTurnModel(
   credentialStore: CredentialStore | undefined,
@@ -505,10 +503,7 @@ export async function saveGlobalSettings(
       ? { onSessionStatusCardToggled: opts.onSessionStatusCardToggled } : {}),
   };
 
-  // Everything is validated before anything is written. A save that ends in a
-  // 400 must leave nothing behind: on the shipped path a rejected `roles` block
-  // could still have persisted an earlier toggle, and enabling auto-fix CI or
-  // auto-resolve is not something a failed request may do.
+  // Everything is validated before anything is written, so a 400 leaves nothing behind.
   const declaredWrites = validateDeclaredSettings(opts);
   for (const write of declaredWrites) {
     SAVE_HOOKS[write.declaration.key as GlobalSettingKey]?.check?.(write.value, hookCtx);
@@ -551,10 +546,8 @@ export async function saveGlobalSettings(
       }
       for (const [slot, pin] of reviewerWrites) credentialStore.setReviewerPin(slot, pin);
       if (roleWrites) {
-        // Re-planned here rather than reused from the validation pass above: a role
-        // plan carries an existence check, and another save can land in an await
-        // between the two. Planning and applying in one synchronous run is what the
-        // shipped `applyRoleWrites` gave for free.
+        // Re-planned here, in one synchronous run with the writes: a role plan carries an
+        // existence check, and another save can land in an await since the validation above.
         for (const plan of planRoleWrites(roleWrites, credentialStore, { credentialStore })) {
           // Create before deleting the old name so a crash cannot lose both
           // copies — and only delete once the create is DURABLE, because a

@@ -34,14 +34,8 @@ import {
  */
 
 /**
- * The agent's reason is untrusted text — it can come from a repository file, a
- * web page or a tool result by way of the agent. It is flattened to one line and
- * capped exactly as a bug-report title is (`services/bug-report.ts`), so it
- * cannot add lines to the card or push ShipIt's own words off it.
- *
- * This is presentation hygiene and NOT the secret defence: the projections are
- * that. Nothing in the reason is ever read back as a fact about the change —
- * the setting, `from` and `to` come from the registry and the server's own read.
+ * Untrusted text: flattened to one line and capped so it cannot add lines to the card.
+ * This is presentation hygiene, not the secret defence; the projections are that.
  */
 export const PROPOSAL_REASON_MAX = 200;
 
@@ -99,24 +93,15 @@ export interface PostSettingsProposalArgs {
 }
 
 /**
- * Write a proposal: the private row first, then the card.
+ * Write a proposal: the private row before the card, because a card clicked before its
+ * row exists loads nothing.
  *
- * The card's words — its label, its description and its breadcrumb — are read
- * off the declaration the TARGET names, so what the card says and what the
- * button writes cannot be two different settings. Everything else ShipIt
- * asserts (`from`, `to`) is the caller's own read through the catalogue's
- * projection door; the agent contributes only `reason`.
+ * Label, description and breadcrumb come from the target's declaration, never from the
+ * caller, so the card cannot describe another setting than the button writes. The agent
+ * contributes only `reason`.
  *
- * The order matters. A card the user can click before its row exists is a click
- * that loads nothing, so the row — which is what a decision loads, claims and
- * applies from — is written before anything reaches a viewer.
- *
- * The card goes out through `emitChatCard` and never a bare `emitMessage`: a
- * propose from a backgrounded `shipit agent run` can land after the turn has
- * ended, and `emitChatCard` is what decides between riding the in-progress turn
- * and appending an already-final row. Hand-rolling that at a post-turn call site
- * revives a finished turn as `in_progress=1`, which the next turn's
- * `replaceInProgress` then deletes wholesale (docs/236).
+ * Emit through `emitChatCard`, never a bare `emitMessage`: a propose can land after
+ * its turn has ended.
  */
 export function postSettingsProposal(
   deps: Pick<SettingsProposalDeps, "chatHistoryManager" | "proposals">,
@@ -127,8 +112,6 @@ export function postSettingsProposal(
   args: PostSettingsProposalArgs,
 ): SettingsProposalCard {
   const { sessionId } = args;
-  // Resolved here rather than accepted from the caller, so the words on the card
-  // and the setting the button writes cannot be two different settings.
   const declaration = findSetting(args.target.key);
   if (!declaration) {
     throw new ServiceError(400, `No ShipIt setting is called "${args.target.key}".`);

@@ -175,7 +175,7 @@ describe("registerMergeWatch — arm-time archived guards (docs/196)", () => {
     }
   });
 
-  it("refuses to arm a watch on an archived CHILD (existing guard, still holds)", () => {
+  it("refuses to arm a watch on an archived CHILD", () => {
     sessionManager.archive(CHILD);
     expect(() => registerMergeWatch(sessionManager, PARENT, CHILD)).toThrow(/Child session is archived/);
   });

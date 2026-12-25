@@ -91,8 +91,6 @@ describe("checkResetPreconditions — the branch must be the session's own", () 
     expect(skip?.detail).toContain("default branch");
   });
 
-  // The `session.branch &&` guard let an unrecorded branch pass on ANY branch.
-  // Ownership is unknown here, so the shared-branch check has to stand alone.
   it("refuses the default branch even when no session branch is recorded", async () => {
     const session = makeSession();
     delete session.branch;
@@ -290,11 +288,8 @@ describe("autoResetMergedBranchOnContinue", () => {
     expect(out.agentPrefix).toContain("do not re-apply");
   });
 
-  /**
-   * docs/218 req 6 — the message AFTER a decline carries no intent at all (its
-   * control is gone), so `intent === undefined` follows the global setting. The
-   * decline has to be re-read from the session or the very next message undoes it.
-   */
+  // docs/218-auto-reset-merged-branch-on-continue req 6: the message after a decline carries no
+  // intent, so the decline is read from the session.
   it("does not reset a merge whose continuation the user already declined", async () => {
     const git = makeGit();
     const out = await autoResetMergedBranchOnContinue(
@@ -726,25 +721,12 @@ describe("isResetEligible (composer-control signal)", () => {
     expect(await isResetEligible(makeDeps({ createGitManager: () => git }), "s1", "/ws")).toBe(false);
   });
 
-  /**
-   * docs/218 req 6 — the offer belongs to one merge. Without this the branch is
-   * still merged, still clean and still on the merged tip after a declined
-   * continuation, so the pure state predicate says "eligible" again and the very
-   * next message resets AND compacts (the compaction reads this same predicate).
-   */
   describe("a declined continuation (docs/218 req 6)", () => {
     it("is false once the user declined this merge's continuation", async () => {
       const session = makeSession({ mergeContinueDeclinedAnchor: declinedAnchor() });
       expect(await isResetEligible(makeDeps({ getSession: () => session }), "s1", "/ws")).toBe(false);
     });
 
-    /**
-     * The identity must exist for EVERY eligible merged session, not just ones
-     * with a merge anchor. `computeResetBlocker` calls a session eligible
-     * whenever HEAD is contained in `origin/<base>`, with no `mergedHeadSha` at
-     * all — so keying the decline on that sha alone recorded nothing here, and
-     * the offer came back on the next message. Found by review.
-     */
     it("records a decline for a session that is eligible by ancestry alone", async () => {
       const noAnchor = makeSession();
       delete noAnchor.mergedHeadSha;
@@ -772,13 +754,7 @@ describe("isResetEligible (composer-control signal)", () => {
       expect(await isResetEligible(deps, "s1", "/ws")).toBe(true);
     });
 
-    /**
-     * Two pull requests CAN merge the same head — into different bases, say —
-     * so a head alone is not the merge. `mergedAt` is written once per merge
-     * (`markMerged` runs only while it is null) and cleared when the merge is
-     * retired, which is what makes the anchor a merge identity rather than a
-     * commit one. Found by review.
-     */
+    // Two merges can share a head (different bases), so `mergedAt` is part of the identity.
     it("is true again for a second merge that happens to reuse the head", async () => {
       const session = makeSession({
         mergedAt: "2026-07-01 09:00:00",

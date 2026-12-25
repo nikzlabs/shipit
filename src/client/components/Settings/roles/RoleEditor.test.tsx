@@ -155,8 +155,7 @@ describe("RoleEditor — the harness is a real control where the model has a cho
     await userEvent.click(screen.getByTestId("role-editor-harness-option-claude"));
     await userEvent.click(screen.getByTestId("role-editor-save"));
 
-    // `minimal` is Codex's level and not Claude Code's, so the draft cannot keep it
-
+    // Claude Code has no `minimal`, and Default is the one replacement that guesses nothing.
     const saved = savedParams(onSave);
     expect(saved).toMatchObject({ harnessId: "claude", modelId: "deepseek-flash" });
     expect(saved).not.toHaveProperty("reasoningEffort");
@@ -315,7 +314,7 @@ describe("RoleEditor — the whole role in one place", () => {
     await userEvent.click(screen.getByTestId("role-editor-reasoning-option-default"));
     await userEvent.click(screen.getByTestId("role-editor-save"));
 
-    // the server refuses it precisely so a client cannot mean Default that way.
+    // The server refuses a blank level, so Default must be sent by omission.
     expect(savedParams(onSave)).not.toHaveProperty("reasoningEffort");
   });
 

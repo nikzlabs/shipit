@@ -6,11 +6,7 @@ import type { SessionRunnerRegistry } from "../session-runner.js";
 import type { SessionInfo } from "../../shared/types.js";
 import type { InboxTold, SessionInbox } from "./session-inbox.js";
 
-/**
- * docs/314 req 7 — the delivery body is shared with the proposal card's route,
- * so this pins the thing that must NOT have travelled with it:
- * `sendChildMessage` still admits a direct child and nothing else.
- */
+// docs/314-session-message-proposal req 7: sendChildMessage admits a direct child and nothing else.
 
 const ROOT: SessionInfo = {
   id: "root-1",
@@ -45,12 +41,12 @@ function stubDeps(told: InboxTold = "started") {
   };
 }
 
-describe("sendChildMessage reach, after the docs/314 extraction", () => {
+describe("sendChildMessage reach", () => {
   it.each([
     ["a root session", ROOT],
     ["a sibling", SIBLING],
     ["a grandchild", GRANDCHILD],
-  ])("still refuses %s", async (_label, target) => {
+  ])("refuses %s", async (_label, target) => {
     const { deps, post, append } = stubDeps();
     await expect(sendChildMessage(
       { ...deps, sessionManager: stubSessionManager([target]) },

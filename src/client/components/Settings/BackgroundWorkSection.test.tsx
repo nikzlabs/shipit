@@ -12,11 +12,6 @@ const KEY = "services.nonTurnModel" as const;
 type Pin = { serviceId: string; billingMode: "sub" | "key"; modelId: string } | null;
 type Resolved = ReturnType<typeof useSettingsStore.getState>["nonTurnModelResolved"];
 
-/**
- * The pin is the declared value and the resolution beside it is not, so they are
- * seeded through two different doors: the record, and the one setter that is
- * left (docs/308 slice 6b).
- */
 function seed(pin: Pin, resolved: Resolved) {
   useSettingsStore.getState().setSettingValue(KEY, pin);
   useSettingsStore.getState().setNonTurnModelResolved(resolved);
@@ -26,12 +21,7 @@ function renderSection() {
   return render(<BackgroundWorkSection settingKey={KEY} />);
 }
 
-/**
- * The agent list is here for ONE thing: naming the harness in the derived line.
- * The options come from the server's `backgroundWorkModels` (docs/299 req 3),
- * which is why Claude Code below declares no eligible models and the pickers
- * are full anyway — that mismatch is the feature.
- */
+// No eligible models on purpose: the options must come from `backgroundWorkModels`.
 const agents: AgentOption[] = [
   {
     id: "claude",
@@ -112,17 +102,9 @@ describe("BackgroundWorkSection", () => {
     expect(section.textContent).not.toMatch(/default/i);
     expect(section.textContent).not.toMatch(/pinned/i);
 
-    // description carries only what they cannot.
     expect(section.textContent).not.toContain("Currently:");
   });
 
-  /**
-   * docs/299 req 3 — the pickers are the server's background-work list, not the
-   * union of the installed harnesses' models. `agents` here declares no eligible
-   * models at all, so a picker with rows in it can only have got them from the
-   * store: that is exactly the install where a model provider is reachable by a
-   * direct call and by nothing else.
-   */
   it("offers a model provider no installed harness can reach", async () => {
     const user = userEvent.setup();
     seed(null, {
@@ -137,11 +119,6 @@ describe("BackgroundWorkSection", () => {
     expect(screen.getByTestId("background-work-service-option-deepseek:key")).toBeTruthy();
   });
 
-  /**
-   * The line carries the consequence, not the provider — the control beside it
-   * already names that. Both states are rendered from one field, so neither can
-   * be read off the absence of the other.
-   */
   it("says the work is called directly where no harness runs it", () => {
     seed(null, {
       ...RESOLVED_FLASH,
@@ -208,13 +185,6 @@ describe("BackgroundWorkSection", () => {
     ]);
   });
 
-  /**
-   * The triple is the unit, and where it goes comes from the declaration
-   * (docs/308 slice 6b): the shared writer builds `PUT /api/settings` with the
-   * declared `wire`, and this component names no path, no method and no field.
-   * The record moves with it, and the named field the rest of the app reads is a
-   * view over the record.
-   */
   it("sends the whole triple to the declared destination when the user pins a model", async () => {
     const user = userEvent.setup();
     const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({}) }));
@@ -236,11 +206,6 @@ describe("BackgroundWorkSection", () => {
     expect(useSettingsStore.getState().nonTurnModel).toEqual(pinned);
   });
 
-  /**
-   * docs/261 phase 6 — changing the service is a pin like any other, and it
-   * carries a model, because a slot with a service and no model is not a
-   * setting anything can run.
-   */
   it("pins the new service's first model when the service changes", async () => {
     const user = userEvent.setup();
     const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({}) }));
@@ -285,8 +250,6 @@ describe("BackgroundWorkSection", () => {
 
     renderSection();
 
-    // the model picker has nothing to offer and req 14 removes it. What must not
-
     expect(screen.getByText(/gpt-5.4-mini can no longer run background work/)).toBeTruthy();
     // The panel cannot tell a missing credential from a carrier that cannot run
     // it, so it claims neither (docs/299-direct-provider-calls req 3).
@@ -296,13 +259,7 @@ describe("BackgroundWorkSection", () => {
     expect(screen.queryByTestId("background-work-model")).toBeNull();
   });
 
-  /*
-    The resolution no longer rides the write's own response — it arrives with the
-    next settings refresh — so the controls have to follow the PIN. Reading the
-    resolution first left them showing the model the user had just replaced: for
-    the round trip, and for ever if that refresh failed. Nothing here settles the
-    resolution, which is exactly the window.
-  */
+  // The stale resolution is on purpose: it arrives with the next settings refresh.
   it("shows the model just picked, before the resolution catches up", async () => {
     const user = userEvent.setup();
     vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({}) })));
@@ -320,13 +277,7 @@ describe("BackgroundWorkSection", () => {
     expect(screen.queryByTestId("background-work-execution")).toBeNull();
   });
 
-  /*
-    Sequencing two overlapping writes and rolling a refused one back to the value
-    the SERVER last accepted belongs to the shared writer, which
-    `declared-setting.test.tsx` covers over the declared booleans. What is left to
-    prove here is that a refusal reaches this control: it holds no copy of the
-    pin, so the record putting the old triple back is the whole of it.
-  */
+  // Write sequencing and rollback are covered in `declared-setting.test.tsx`.
   it("shows the stored model again when the write is refused", async () => {
     const user = userEvent.setup();
     const fetchMock = vi.fn(async () => ({ ok: false, status: 400 }));

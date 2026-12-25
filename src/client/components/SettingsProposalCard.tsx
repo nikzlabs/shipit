@@ -1,27 +1,11 @@
 /**
- * SettingsProposalCard — one ShipIt setting the agent proposes changing, and the
- * click that is the whole gate (docs/299-agent-settings-access req 4).
- *
- * Two shapes, and the split is the point. **Pending** is a full card: what the
- * setting is, where it lives, what it is now, what it would become, and two
- * buttons. Once the user has acted it **collapses in place** to one muted line
- * that stays in the scrollback — the card is persisted, so a proposal they
- * applied last week is still there, saying so.
- *
- * A prose value gets a third shape in place of the two chips (req 9): the card
- * says a change is proposed and how big it is, and the change itself is read in
- * a dialog the card opens. Chips cannot carry the user's own instructions, and
- * refusing every realistic change to them is what that limitation used to mean —
- * but pages of their own text do not belong in the scrollback either.
- *
- * Everything ShipIt asserts about the change comes from the server: the label,
- * the description and the breadcrumb are the registry's own words, `from` and
- * `to` are the server's own read, and `outcome` is ShipIt's account of what
- * happened. The agent contributes exactly one field, `reason`, which is shown
- * quoted and attributed so it can never read as ShipIt describing the change.
- *
- * Static payload, no store: every phase rides on the message row, so the card
- * renders identically live and after a reload.
+ * One ShipIt setting the agent proposes to change (docs/299-agent-settings-access req 4).
+ * Once acted on, it shows the outcome in place, with any details and, where it applies, the
+ * MCP sign-in.
+ * ShipIt supplies the setting's description and validates the proposed value. The agent's
+ * `reason` is shown quoted and attributed.
+ * A prose change opens in a dialog (req 9). Phases ride on the message row; only the MCP
+ * sign-in step reads live state.
  */
 
 import { useState } from "react";
@@ -115,17 +99,7 @@ const STANDARD_DETAIL: Partial<Record<SettingsProposalPhase, string>> = {
   unknown: "Check the setting. It is never retried on its own — the write may already have run.",
 };
 
-/**
- * A saved value is not always the one ShipIt uses, so an applied card says which
- * — reporting a global allowlist addition as a plain "Applied" would tell the
- * user the host is reachable now, in exactly the case where it is not.
- *
- * Both lines, never one instead of the other: they answer different questions.
- * The server's own detail is about the write ("the entry is off the list"), and
- * the effect is about this session ("its containment was fixed at start"), so
- * letting the first hide the second loses the half the user is usually
- * unblocking.
- */
+/** Both lines: `outcomeDetail` is about the write, and `effect` is about this session. */
 function subLines(card: SettingsProposalCardData): string[] {
   const lines = [card.outcomeDetail, card.effect?.state !== "live" ? card.effect?.detail : undefined]
     .filter((line): line is string => Boolean(line));
@@ -161,17 +135,7 @@ function sizeOf(side: { chars: number; lines: number }): string {
     side.lines === 1 ? "line" : "lines"}`;
 }
 
-/**
- * The whole before and the whole after, interleaved — full context, so this is
- * not a sample of what Apply would write.
- *
- * Three things about it are load-bearing rather than styling. It **scrolls
- * inside a bounded region**, so no length of proposed value outgrows the dialog.
- * Its lines are **plain text**, never markdown, so a heading or a link written
- * into the value cannot render as ShipIt's own chrome. And each changed line
- * **says which it is**, because colour and an `aria-hidden` glyph are the whole
- * distinction on screen.
- */
+/** Lines are plain text, never markdown, so a value cannot render as ShipIt's own chrome. */
 function DiffLines({ change }: { change: SettingsProposalTextChange }) {
   return (
     <pre
@@ -193,15 +157,8 @@ function DiffLines({ change }: { change: SettingsProposalTextChange }) {
 }
 
 /**
- * A prose change on the card: ShipIt's own summary of it, and the control that
- * opens it (docs/299-agent-settings-access req 9).
- *
- * The change itself is **not** in the transcript. An instructions rewrite is
- * pages of the user's own text, and the scrollback is where their conversation
- * lives — so the card says a change is proposed and how big it is, and the
- * reading happens in a dialog. The counts are the server's, so a value padded
- * with blank lines still reports its bulk here rather than hiding it behind a
- * button that looks cheap to skip.
+ * The size counts come from the server, so a value padded with blank lines still reports its
+ * bulk.
  */
 function TextChange({
   change,
@@ -334,8 +291,8 @@ export function SettingsProposalCard({ card, onDecide }: SettingsProposalCardPro
                     className="mt-1 flex flex-wrap items-center gap-2 text-xs"
                   >
                     <span className="text-(--color-text-secondary)">{change.label}</span>
-                    {/* A new role's standing instructions are prose, and get the
-                        main change's third shape rather than a chip (req 9). */}
+                    {/* A new role's standing instructions use the same diff dialog as the
+                        main prose change (req 9). */}
                     {change.textChange ? (
                       <TextChange change={change.textChange} label={change.label} className="" />
                     ) : (

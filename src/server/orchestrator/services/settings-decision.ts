@@ -27,36 +27,19 @@ import { getErrorMessage } from "../validation.js";
 import { ServiceError } from "./types.js";
 
 /**
- * What the user's click does (docs/299-agent-settings-access req 4, plan.md →
- * Applying).
+ * What the user's click does (docs/299-agent-settings-access req 4; plan.md, Applying).
  *
- * The card is the source of truth for what is applied, never the message: a
- * decision supplies a session, a card id and an action, and everything acted on
- * — the setting, the address, the value, the baseline — is loaded from the
- * private proposal row.
+ * The message supplies only a session, a card id and an action. Everything acted
+ * on is loaded from the private proposal row.
  *
- * **Dismiss is its own short path**: load, then one atomic `pending →
- * dismissed`. No lock, no re-read, no revalidation, because declining cannot
- * become stale and cannot fail validation whatever the setting is now. Its
- * durable write can still fail, like any other.
+ * Dismiss takes no lock and revalidates nothing: declining cannot become stale.
  *
- * **Apply** is claim, then lock, then check, then write, in that order:
+ * Apply claims `pending → applying` atomically, so two clicks produce one apply. It
+ * compares the baseline and revalidates inside the lock, so no dialog save can land
+ * between the check and the write.
  *
- *  1. claim `pending → applying` atomically, so two clicks produce one apply;
- *  2. take the target's conflict domains and hold them across everything below —
- *     a baseline checked outside the lock is a check a dialog save can land
- *     between, which is the overwrite the baseline exists to prevent;
- *  3. re-read the baseline over the WHOLE stored value and compare. Projections
- *     drop fields, so two stored configurations can share the `from` the card
- *     displays, and a target that changed only in a dropped field would compare
- *     equal and be overwritten;
- *  4. revalidate, because a card outlives its turn;
- *  5. apply through the shared layer, and write the terminal phase.
- *
- * **Settlement needs no runner.** A card is clicked hours after its turn as
- * often as during one, and the post-turn lease is 120 s — so every phase change
- * here goes through the transition contract, which writes the durable row
- * whether or not a runner exists.
+ * Settlement needs no runner: a card is often clicked long after its turn, so every
+ * phase change goes through the transition contract.
  */
 
 export type SettingsDecisionAction = "apply" | "dismiss";
@@ -102,22 +85,16 @@ const OUTCOME_PHASE: Record<ApplyOutcome["status"], SettingsProposalPhase> = {
   uncertain: "uncertain",
 };
 
-/**
- * What the setting says about itself once the write has run: whether the stored
- * value is the one ShipIt would now use (plan.md → Saved is not effective), and
- * whether it is the one the card promised.
- *
- * ONE read answers both, through the agent's own read surface rather than
- * re-derived, so the card and `shipit settings get` cannot disagree about the
- * same setting. A failure here costs the card those two lines and nothing else:
- * the write already happened.
- */
 interface AfterApply {
   effect?: SettingsProposalCard["effect"];
   /** Present when the store does not hold what the card named. */
   mismatch?: string;
 }
 
+/**
+ * Reads back through the agent's own surface, so the card and `shipit settings get`
+ * agree. A failure costs only the effect and mismatch lines: the write already happened.
+ */
 async function verifyAfterApply(
   deps: SettingsDecisionDeps,
   sessionId: string,
@@ -142,11 +119,8 @@ async function verifyAfterApply(
 }
 
 /**
- * The neighbouring fields the card displayed, read back at the same address.
- *
- * Under the same rules the target's own check follows: an unreadable setting or
- * an instance the read does not list says nothing, because not seeing a value
- * is not evidence about the write.
+ * The neighbouring fields the card displayed, read back at the same address. An
+ * unreadable or unlisted one is no evidence about the write, so it reports nothing.
  */
 async function sideChangeMismatch(
   deps: SettingsDecisionDeps,
@@ -180,23 +154,13 @@ async function sideChangeMismatch(
 }
 
 /**
- * The card promised a value; this is what the store now holds instead, or null
- * when the two agree (docs/299-agent-settings-access req 4).
+ * What the store holds instead of the value the card promised, or null when the two
+ * agree (docs/299-agent-settings-access req 4). It is read back because no check
+ * before the write sees what a writer does, such as a save hook that seeds a replacement.
  *
- * The prospective defences come first and catch more: a declared type answers
- * with the value the store will hold (`value-types.ts`), a projection that
- * would not emit the value refuses the card, and an operation that writes more
- * than its own field declares it as `alsoChanges`. None of them can see what a
- * WRITER does after they have run — a save hook seeding a replacement, a field
- * the write silently keeps — so the last word is the store's own, read back.
- *
- * **Not seeing a value is never evidence about the write**, which is the whole
- * shape of this check: every branch that cannot compare answers `null` rather
- * than reporting a failure it did not observe. Only a `set` is compared — a
- * membership card displays ShipIt's own wording rather than a value ("on the
- * global allowlist"), and those writers already answer from the resulting
- * membership, `applyEgressHostRemove` reporting `failed` for a host still on
- * the list.
+ * Not seeing a value is no evidence about the write, so every branch that cannot
+ * compare answers null. Only a `set` is compared: a membership card displays
+ * ShipIt's own wording, and its writer already answers from the resulting membership.
  */
 export function storedValueMismatch(
   declaration: AnySettingDeclaration,
@@ -219,13 +183,11 @@ export function storedValueMismatch(
   if (!stored) return null;
 
   if (card.textChange) {
-    // The card's `to` is ShipIt's SUMMARY of the prose — two sizes and a
-    // `+n −n` — so comparing what the card displays would pass any rewrite of
-    // the same length. What the click promised is the approved TEXT.
+    // `to` is a summary, so any rewrite of the same length would match it. Compare the
+    // approved text.
     const approved = typeof row.proposed === "string" ? row.proposed : "";
     const now = typeof stored.value === "string" ? stored.value : "";
-    // Neither side is quoted back: a prose card keeps the value out of the
-    // scrollback on purpose (req 9), and this line lands in the same place.
+    // Never quoted back: a prose card keeps the value out of the scrollback (req 9).
     return now === approved
       ? null
       : `${declaration.key} does not now hold the text this card showed.`;
@@ -411,14 +373,9 @@ function currentCard(
 }
 
 /**
- * Every card found mid-apply at boot, converted before any decision is accepted
- * (plan.md → Applying).
- *
- * It is **never retried**: ShipIt cannot know which side of the write it stopped
- * on, and the side effect may already have run. `unknown` says exactly that, and
- * the card tells the user to check the setting. Converting them BEFORE the
- * decision handler exists is what stops a card being actionable and mid-apply at
- * once — a second click on a card whose first apply is unaccounted for.
+ * Turns every card found mid-apply at boot into `unknown`, before any decision is
+ * accepted, so no card is actionable and mid-apply at once (plan.md, Applying).
+ * Never retried: the side effect may already have run.
  */
 export function recoverInterruptedProposals(deps: SettingsProposalDeps): number {
   const interrupted = deps.proposals.listByPhase("applying");

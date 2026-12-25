@@ -5,10 +5,6 @@
  * The words the dialog renders and the words the agent reads are the same
  * strings, because there is only one of them. A control reaches them through a
  * `SettingKey`, so one nobody declared has nothing it can name.
- *
- * This is the half of the old `setting-binding.ts` that survived slice 8: the
- * `data-setting` attributes it existed for went with the coverage walk
- * (docs/308-data-driven-settings req 12).
  */
 
 import {
@@ -24,7 +20,6 @@ export function settingOf(key: SettingKey): AnySettingDeclaration {
   return declaration;
 }
 
-/** The words the dialog shows and the agent reads, from the one place they live. */
 export function settingCopy(key: SettingKey): { label: string; description: string } {
   const { label, description } = settingOf(key);
   return { label, description };
@@ -36,7 +31,6 @@ export interface DeclaredOption {
   readonly description?: string;
 }
 
-/** A declared enum's options, for the control that offers them. */
 export function settingOptions(key: SettingKey): DeclaredOption[] {
   const { shape } = settingOf(key).type;
   return Array.isArray(shape.options) ? (shape.options as DeclaredOption[]) : [];

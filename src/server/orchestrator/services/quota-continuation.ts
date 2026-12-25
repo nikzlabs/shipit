@@ -1,10 +1,8 @@
-// A turn the CLI started on its own has no prompt to replay, so a quota refusal used to
-// end the session's autonomous work until a human sent a message. ShipIt starts a fresh
-// continuation turn instead — now if another credential is free, later when a bench ends.
-// docs/306-quota-continuation. A sign-in ShipIt renewed under such a turn stops it the same
-// way, and is continued the same way (docs/140-live-steering Phase 6.13). So is an automatic
-// wake that every credential refused for quota, at the reset the providers stated. And, when
-// the user turned it on, a turn that a temporary provider error ended (docs/342-transient-provider-retry).
+// Continues a stopped session with a fresh turn, never a replay: after a quota limit or a renewed
+// sign-in stopped a turn the CLI started itself (which has no prompt to replay), after every
+// credential refused an automatic wake for quota, or, when the user turned it on, after a temporary
+// provider error. docs/306-quota-continuation, docs/140-live-steering Phase 6.13,
+// docs/342-transient-provider-retry.
 
 import { randomUUID } from "node:crypto";
 
@@ -208,7 +206,7 @@ export class QuotaContinuationManager {
   }
 
   /**
-   * Phase 1: continue now, from the end of the stopped turn's terminal sequence. That position
+   * Continue now, from the end of the stopped turn's terminal sequence. That position
    * is the ordering guarantee, so — unlike the sweep — this does not test `agentBusy`: it runs
    * inside the post-turn hold it would be reading.
    */

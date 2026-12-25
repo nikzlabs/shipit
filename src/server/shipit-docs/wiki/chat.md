@@ -265,7 +265,10 @@ Three things stop and wait for an answer, and they look different on purpose.
 
 A permission prompt counts as you still working, so the session is not "waiting
 on the user" in the sidebar's sense and cannot be muted — see
-[sessions.md](sessions.md). A question does put the session in that state.
+[sessions.md](sessions.md). A question card does put the session in that state. A
+question that you only write in your text does not, also when you send a voice note
+with it: the sidebar can stay silent, and the session can move to **Recently
+resolved** when its pull request merges. So ask with `AskUserQuestion`.
 
 A permission prompt returns nothing to you while it waits. For a call of a
 **background subagent** of yours, ShipIt puts a `[ShipIt]` line in your running

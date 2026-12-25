@@ -34,12 +34,6 @@ afterEach(() => {
   });
 });
 
-/**
- * docs/252 req 17 — a card exists because a credential does, and there is no
- * longer any way to summon an empty one: the reveal these tests used to call
- * went with the hand-off that needed it. So a test that wants Anthropic's
- * subscription card connects an account, which is what a user does.
- */
 function connectAnthropicSubscription(status: "ready" | "authenticating" = "ready") {
   const now = Date.now();
   useSettingsStore.getState().setProviderAccounts([{
@@ -60,12 +54,6 @@ const defaultProps: SettingsProps = {
   onClose: vi.fn(),
 };
 
-
-/**
- * The harnesses come from the UI store now, not from a prop: the Services and
- * Roles panes are components their declarations name, and a registered component
- * takes the setting's key and nothing else (docs/308 slice 6b).
- */
 function renderSettings(agents: AgentOption[]) {
   useUiStore.setState({ agentList: agents });
   return render(<Settings {...defaultProps} />);
@@ -131,8 +119,6 @@ describe("Settings - Model providers → Anthropic subscription", () => {
   });
 
   it("lists no card at all for a subscription with no credential (req 17)", () => {
-
-    // card exists because a credential does.
     renderSettings([claudeUnauthed]);
     expect(screen.queryByTestId("service-card-anthropic:sub")).not.toBeInTheDocument();
   });
@@ -200,20 +186,8 @@ describe("Settings - Model providers → Anthropic subscription", () => {
     expect(screen.getByTestId("provider-account-cancel-login-acct-a")).not.toHaveAttribute("data-disabled");
   });
 
-  /**
-   * docs/150 — the Claude CLI-output buffer is keyed by account id, so a
-   * sign-in can only ever render its OWN attempt's output. It was one
-   * provider-wide buffer before, which read correctly only because the server
-   * refuses a second concurrent per-provider sign-in; the scoping lives in the
-   * data now.
-   *
-   * docs/252 req 19 moved WHERE it renders: the challenge left the row for the
-   * add-service dialog's step 3, because `AccountChallenge` returns `null`
-   * until the auth URL arrives and the row showed nothing in between. So the
-   * keying is asserted through the reconnect that opens that dialog — the
-   * account whose sign-in is running gets its own output, and the other
-   * account's rows carry none.
-   */
+  // CLI output is keyed by account id and renders in the sign-in dialog, so the check goes
+  // through Reconnect.
   it("renders the Claude CLI output of the account whose sign-in is running, and no other", async () => {
     const now = Date.now();
     const base = { serviceId: "anthropic" as const, billingMode: "sub" as const, via: "account" as const, isPrimary: false, status: "ready" as const, externalId: "ext", createdAt: now, updatedAt: now };
@@ -245,8 +219,6 @@ describe("Settings - Model providers → Anthropic subscription", () => {
     vi.unstubAllGlobals();
   });
 
-  // Sessions are never pinned to an account, so there is no replacement to
-
   it("disconnects the last account in one click with nothing to report (docs/260-turn-level-account-routing req 3)", async () => {
     const now = Date.now();
     useSettingsStore.getState().setProviderAccounts([
@@ -276,14 +248,6 @@ describe("Settings - Model providers → Anthropic subscription", () => {
     vi.unstubAllGlobals();
   });
 
-  /**
-   * docs/252 req 19/21 — the row is `label \u00b7 quota \u00b7 \u22ef`. It was a
-   * permanently-mounted rename input over the account's UUID, with a status
-   * pill and a *Primary* badge beside three ghost buttons; the name is now
-   * text, the badge is gone with the concept (`isPrimary` is stamped on read
-   * from position, so it was never a property to display), and a row that is
-   * fine says nothing at all.
-   */
   it("renders each account as one line of its own name, with no badge and no field", () => {
     const now = Date.now();
     useSettingsStore.getState().setProviderAccounts([
@@ -319,12 +283,7 @@ describe("Settings - Model providers → Anthropic subscription", () => {
       .toHaveTextContent("reconnect needed");
   });
 
-  /**
-   * docs/252 req 19 — the challenge renders in the add-service dialog, reached
-   * here by *Reconnect*, because that dialog is the one sign-in surface. The
-   * account-scoped code endpoint is what this really pins: a second account's
-   * code must not be submitted against the provider's singleton path.
-   */
+  // The code must go to the account-scoped endpoint, never the provider's singleton path.
   it("renders and submits the scoped Claude authorization flow for an authenticated secondary account", async () => {
     const now = Date.now();
     useSettingsStore.getState().setProviderAccounts([{
@@ -370,11 +329,6 @@ describe("Settings - Model providers → Anthropic subscription", () => {
 });
 
 describe("Settings - Integrations tab (GitHub)", () => {
-  /*
-    The connection is read from the store rather than passed in, because the
-    account is one fact with readers all over the app and a generated component
-    receives only its setting's key (docs/308-data-driven-settings slice 5).
-  */
   /*
     Only the GitHub routes: the other panels on this tab fetch on mount, and a
     stub that answered them all with the token response left the MCP store
@@ -769,8 +723,6 @@ describe("Settings - Advanced tab", () => {
     expect(screen.getByRole("button", { name: "Stable" })).toHaveAttribute("aria-pressed", "false");
   });
 
-  // The declaration carries the method, the path and the body field, so the
-  // generated row posts the same request the hand-written one did (P2).
   it("POSTs the chosen channel to the route its declaration names", async () => {
     act(() => {
       useSettingsStore.getState().setSettingValue("advanced.releaseChannel", "edge");
@@ -820,9 +772,7 @@ describe("Settings - Advanced tab", () => {
       await userEvent.click(screen.getByTestId("settings-check-updates"));
       await waitFor(() => expect(screen.getByText(/commits behind/)).toBeInTheDocument());
 
-      // The switch stores the channel, and what was on screen described the one
-      // just left — so the panel asks again and shows the new channel's answer,
-      // which is what the write's own response used to carry.
+      // Changing the channel makes the panel check again for the new channel.
       fetchSpy.mockImplementation((url: unknown) => Promise.resolve(
         String(url) === "/api/updates/check"
           ? new Response(JSON.stringify({

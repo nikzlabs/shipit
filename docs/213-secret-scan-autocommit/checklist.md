@@ -11,7 +11,7 @@
 - [x] `typecheck` + `lint:dev` clean, unit tests green
 - [x] Design doc + Linear issue (planning#171) cross-linked
 - [x] Review hardening: scan commit messages + file names; guard `commitPaths`; anchor the allowlist
-- [x] Guard agent self-commits (moved-HEAD scan before auto-push, ancestor-only to avoid rebase false-blocks)
+- [x] Guard agent self-commits, and keep a refused commit off the remote until it is rewritten (scan of unpublished commits in every push)
 - [x] `agentCreatePr` aborts on a secret refusal (typed `secretBlocked` from `flushPendingTurnCommit`)
 - [x] Use GitHub native secret scanning + push protection as the backstop instead of a custom gitleaks CI job (dropped the workflow + `.gitleaks.toml`)
 - [ ] (Settings, not code) Enable Secret scanning + Push protection in the ShipIt repo's Settings → Code security & analysis

@@ -195,11 +195,8 @@ describe("resolveSettingsProposal — stale", () => {
   });
 
   it("is stale when only a field the card never showed changed", async () => {
-    // The projection emits an MCP server's name, transport and enabled flag and
-    // nothing else, so this rewrite leaves the card's `from` reading exactly as
-    // it did. Comparing that displayed value instead of the stored revision
-    // makes this test pass with the defect in place — the whole reason the
-    // baseline is taken over the stored object.
+    // The rewrite changes only a field the card's `from` never shows, so comparing
+    // displayed values would apply over it.
     addMcpServer(
       fx.credentialStore,
       { name: "notion", type: "stdio", command: "notion-mcp", args: ["--token=first"] },

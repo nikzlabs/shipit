@@ -13,8 +13,9 @@ after your closing text.
 
 ## When a turn needs no call
 
-- A turn that ends with a question, or with a plan for the user to approve: make
-  the call on the turn after.
+- A turn that ends with a question card (`AskUserQuestion`), or with a plan for the
+  user to approve: make the call on the turn after. A question that is only in your
+  text is not a question card.
 - A turn that only answers the user's question — it looks something up, computes
   something, or explains something, and does not change the session's work. Write
   the answer in the chat and end the turn.
@@ -41,7 +42,8 @@ space there; a heading or a list does not.
   session is about, how far it got, what is done and what you have identified but
   not started.
 - **`needsYou`** — a **list**, one entry per thing **only the user** can do by
-  hand: a credential to paste, a choice to make, a button to press outside ShipIt.
+  hand: a credential to paste, a button to press outside ShipIt. A decision you
+  need is not a manual step: ask it with `AskUserQuestion`.
   The card shows it under "Manual steps", each entry with its own "I've done this"
   toggle and note field, so write one self-contained action per entry, never a
   paragraph covering several. Before you write a ShipIt action here, look for the

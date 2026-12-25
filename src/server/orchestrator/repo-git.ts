@@ -299,10 +299,13 @@ export class RepoGit {
   }
 
   // Pushes cannot succeed anonymously; do not replace an auth failure with a fallback error.
-  async deleteBranch(branchName: string): Promise<void> {
+  // Git refuses the deletion when the remote branch holds any commit but expectedSha.
+  async deleteBranch(branchName: string, expectedSha: string): Promise<void> {
     const git = this.gitFor(await this.remoteCredential("origin"));
     try {
-      await git.raw(["push", "origin", "--delete", branchName]);
+      await git.raw([
+        "push", `--force-with-lease=${branchName}:${expectedSha}`, "origin", "--delete", branchName,
+      ]);
       console.log("[git] Deleted remote branch:", branchName);
     } catch (err) {
       if (String(err).includes("remote ref does not exist")) {

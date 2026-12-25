@@ -1,0 +1,66 @@
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { getCheckStatus } from "./github-auth-checks.js";
+
+interface Check { status: string; conclusion: string | null }
+const PASSED: Check = { status: "completed", conclusion: "success" };
+
+function mockGitHub(opts: { checks?: Check[]; statuses?: string[]; failPage?: number; failPath?: string; failStatus?: number; failHeaders?: Record<string, string> }) {
+  const fetchMock = vi.fn(async (input: string | URL | Request) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    const perPage = Number(url.searchParams.get("per_page") ?? 30);
+    const page = Number(url.searchParams.get("page") ?? 1);
+    if (opts.failPath && url.pathname.endsWith(opts.failPath)) {
+      return new Response("{}", { status: opts.failStatus ?? 502, headers: opts.failHeaders ?? {} });
+    }
+    if (page === opts.failPage) return new Response("{}", { status: 502 });
+    const slice = <T>(all: T[]): T[] => all.slice((page - 1) * perPage, page * perPage);
+    const body = url.pathname.endsWith("/check-runs")
+      ? { total_count: opts.checks?.length ?? 0, check_runs: slice(opts.checks ?? []) }
+      : { statuses: slice((opts.statuses ?? []).map((state) => ({ state }))) };
+    return new Response(JSON.stringify(body), { status: 200 });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+const read = () => getCheckStatus("token", "owner", "repo", "sha");
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("getCheckStatus", () => {
+  it("counts a check run that fails on a later page", async () => {
+    mockGitHub({ checks: [...Array<Check>(130).fill(PASSED), { status: "completed", conclusion: "failure" }] });
+    expect(await read()).toEqual({ state: "failure", total: 131, passed: 130, failed: 1, pending: 0 });
+  });
+
+  it("counts a commit status on a later page", async () => {
+    mockGitHub({ statuses: [...Array<string>(100).fill("success"), "pending"] });
+    expect(await read()).toMatchObject({ state: "pending", total: 101 });
+  });
+
+  it("does not report success when a later page cannot be read", async () => {
+    mockGitHub({ checks: Array<Check>(130).fill(PASSED), failPage: 2 });
+    expect((await read()).state).toBe("pending");
+  });
+
+  it("does not report success when one of the two lists cannot be read", async () => {
+    mockGitHub({ statuses: ["success"], failPath: "/check-runs" });
+    expect((await read()).state).toBe("pending");
+  });
+
+  it("goes by the readable list when the token may not read the other", async () => {
+    mockGitHub({ statuses: ["success"], failPath: "/check-runs", failStatus: 403 });
+    expect((await read()).state).toBe("success");
+
+    mockGitHub({
+      statuses: ["success"], failPath: "/check-runs", failStatus: 403, failHeaders: { "x-ratelimit-remaining": "0" },
+    });
+    expect((await read()).state).toBe("pending");
+  });
+
+  it("makes one request per list when one page holds everything", async () => {
+    const fetchMock = mockGitHub({ checks: [PASSED], statuses: ["success"] });
+    expect(await read()).toMatchObject({ state: "success", total: 2 });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
