@@ -5,6 +5,7 @@ import { FilePreviewModal } from "./FilePreviewModal.js";
 import { useUiStore } from "../stores/ui-store.js";
 import { useSessionStore } from "../stores/session-store.js";
 import { useFileStore } from "../stores/file-store.js";
+import { useFileReviewStore } from "../stores/file-review-store.js";
 import type { AgentOption } from "../agent-types.js";
 
 vi.mock("monaco-editor", () => ({
@@ -79,6 +80,36 @@ describe("FilePreviewModal", () => {
       <FilePreviewModal filePath="src/index.ts" content="x" fileType="code" onClose={() => {}} />
     );
     expect(screen.queryByTestId("file-preview-size")).toBeNull();
+  });
+
+  it("offers a document on disk to the Present tab", async () => {
+    setupSessionAndAgents("claude");
+    const onOpenInPresent = vi.fn(async () => "The container is not running");
+    render(
+      <FilePreviewModal filePath="docs/plan.md" content="# Plan" fileType="markdown" fileOnDisk onClose={() => {}} onOpenInPresent={onOpenInPresent} />
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Open in Present tab" }));
+    expect(onOpenInPresent).toHaveBeenCalledExactlyOnceWith("docs/plan.md");
+    expect(await screen.findByRole("alert")).toHaveTextContent("The container is not running");
+  });
+
+  it("holds the move while a comment is still being written", () => {
+    setupSessionAndAgents("claude");
+    useFileReviewStore.setState({ composingByKey: { "session-1::docs/plan.md": ["editor"] } });
+    render(
+      <FilePreviewModal filePath="docs/plan.md" content="# Plan" fileType="markdown" fileOnDisk onClose={() => {}} onOpenInPresent={async () => null} />
+    );
+    expect(screen.getByRole("button", { name: "Open in Present tab" })).toBeDisabled();
+    useFileReviewStore.setState({ composingByKey: {} });
+  });
+
+  it.each([
+    ["a code file", { filePath: "src/a.ts", fileType: "code" as const, fileOnDisk: true }],
+    ["content that is not a file", { filePath: "plan.md", fileType: "markdown" as const, fileOnDisk: false }],
+  ])("does not offer %s to the Present tab", (_name, props) => {
+    setupSessionAndAgents("claude");
+    render(<FilePreviewModal {...props} content="x" onClose={() => {}} onOpenInPresent={async () => null} />);
+    expect(screen.queryByRole("button", { name: "Open in Present tab" })).toBeNull();
   });
 
   it("renders a close button", () => {

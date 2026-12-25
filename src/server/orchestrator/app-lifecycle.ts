@@ -1,5 +1,6 @@
 import { pinPreviewRelayImage, removePreviewRelay } from "./preview-relay.js";
 import { initLocalBlock, assertLoopbackOnlyWithoutBlock } from "./local-block.js";
+import { createLocalPresentOps } from "./local-present.js";
 import type { LoginIntegrationId } from "../shared/catalogue/types.js";
 import type { AgentMergeClaimStore } from "./agent-merge-claims.js";
 import {
@@ -531,6 +532,7 @@ export function buildRunnerFactory(
         sessionDir: o.sessionDir,
         defaultAgentId: o.defaultAgentId,
       });
+      if (presentStore) Object.assign(runner, createLocalPresentOps(runner, presentStore));
       if (localAgentFactory && sessionManager) {
         const homeDeps = {
           sessionManager,

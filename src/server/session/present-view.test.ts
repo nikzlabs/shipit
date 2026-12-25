@@ -1,14 +1,10 @@
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { inferPresentMimeType } from "../shared/present-file.js";
 import os from "node:os";
 import path from "node:path";
 import Fastify from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import {
-  registerPresentFilesRoutes,
-  renderPresentDocument,
-  inferPresentMimeType,
-  isBinaryPresentMime,
-} from "./present-view.js";
+import { registerPresentFilesRoutes, renderPresentDocument, isBinaryPresentMime } from "./present-view.js";
 import { PresentRegistry } from "./present-registry.js";
 
 describe("inferPresentMimeType", () => {
