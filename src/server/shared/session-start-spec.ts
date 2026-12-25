@@ -6,6 +6,9 @@ export const MAX_START_PROMPT_CHARS = 50_000;
 
 const PERMISSION_MODES: readonly PermissionMode[] = ["plan", "guarded", "auto"];
 
+export const readPermissionMode = (value: unknown): PermissionMode | undefined =>
+  PERMISSION_MODES.find((mode) => mode === value);
+
 /** Undefined means the value has the wrong shape. */
 type ParamReader<K extends keyof SessionStartParams> = (value: unknown) => SessionStartParams[K] | undefined;
 
@@ -26,7 +29,7 @@ const PARAM_READERS: { [K in keyof SessionStartParams]-?: ParamReader<K> } = {
   serviceId: text,
   billingMode: (value) => (value === "sub" || value === "key" ? value : undefined),
   reasoning: text,
-  permissionMode: (value) => PERMISSION_MODES.find((mode) => mode === value),
+  permissionMode: readPermissionMode,
   networkMode: (value) => (value === null || typeof value === "boolean" ? value : undefined),
   sshHosts: (value) =>
     Array.isArray(value) && value.every((id): id is string => typeof id === "string") ? [...new Set(value)] : undefined,

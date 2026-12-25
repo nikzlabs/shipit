@@ -94,6 +94,7 @@ const HTTP_INPUTS: {
     role: "role",
     dictated: { notAChoice: "it records that the prompt was dictated, not how the session runs" },
     networkMode: "networkMode",
+    permissionMode: "permissionMode",
   },
   "PUT /api/egress/session/:id": { override: "networkMode" },
   "PUT /api/sessions/:id/ssh-hosts": { granted: "sshHosts" },

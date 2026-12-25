@@ -473,6 +473,10 @@ async function runDispatchedTurnInner(
       agent.removeAllListeners();
     }
 
+    const permissionMode = opts.permissionMode === "guarded" && runner.guardedUnavailable
+      ? undefined
+      : opts.permissionMode;
+
     takes.handOver();
     await executeAgentTurn(runner, deps, agent, {
       agentId,
@@ -486,7 +490,7 @@ async function runDispatchedTurnInner(
       ...(activity !== undefined ? { activity } : {}),
       ...(turnStreams ? { useStreaming: true } : {}),
       ...(reuse ? { reuseExistingAgent: true } : {}),
-      ...(opts.permissionMode !== undefined ? { permissionMode: opts.permissionMode } : {}),
+      ...(permissionMode !== undefined ? { permissionMode } : {}),
       ...(isCompactRequest ? { compact: true } : {}),
       ...(nativeCommand ? { verbatimCommand: true } : {}),
       ...(opts.postTurn !== undefined ? { postTurn: opts.postTurn } : {}),
