@@ -49,7 +49,7 @@ export function resolveAgentDockerLimits(workspaceDir: string): AgentDockerLimit
   };
 }
 
-/** A sandbox has no `shipit.yaml`: its Docker access is the user's grant. Undefined for every other session. */
+/** A sandbox's Docker access is the user's grant, never its `shipit.yaml`. Undefined for every other session. */
 export function sandboxDockerAccess(session: Pick<SessionInfo, "kind" | "capabilities"> | undefined): boolean | undefined {
   return session?.kind === "sandbox" ? !!session.capabilities?.docker : undefined;
 }

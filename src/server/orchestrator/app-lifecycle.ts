@@ -16,6 +16,7 @@ import type { FastifyInstance } from "fastify";
 import { SessionContainerManager } from "./session-container.js";
 import { adoptedSessionInfo, sandboxDockerAccess } from "./container-config-builder.js";
 import { orchestratorCallbackHost } from "./egress-dns-install.js";
+import { orchestratorFallbackHosts } from "../shared/orchestrator-hosts.js";
 import { ContainerCreateCancelledError } from "./container-lifecycle.js";
 import type { ResolvedEgressConfig } from "./egress-allowlist.js";
 import { ContainerSessionRunner } from "./container-session-runner.js";
@@ -276,8 +277,8 @@ export async function setupContainerManager(
     : undefined;
   if (containerManager && sessionImages) {
     try {
-      // By name, on a fixed port: a session container keeps its DOCKER_HOST when ShipIt restarts.
-      const proxyHost = orchestratorCallbackHost();
+      // Not the callback host, which can be this container's own name and change when it is recreated.
+      const proxyHost = orchestratorFallbackHosts()[0] ?? orchestratorCallbackHost();
       const proxy = createDockerProxy({
         getSessionByContainerIp: (ip: string): DockerProxySessionInfo | undefined => {
           const sc = containerManager.getSessionByContainerIp(ip);

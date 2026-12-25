@@ -2,6 +2,7 @@ import { harnessesForLoginIntegration } from "../shared/catalogue/index.js";
 import type { LoginIntegrationId } from "../shared/catalogue/types.js";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { EventEmitter } from "node:events";
@@ -92,10 +93,14 @@ describe("the workspace volume is required for session containers", () => {
 });
 
 describe("the Docker proxy's address", () => {
-  it("is the same after a restart, as a running session container keeps its DOCKER_HOST", async () => {
-    vi.stubEnv("SHIPIT_ORCHESTRATOR_HOST", "shipit");
-    const start = async () => {
-      const setDockerProxy = vi.fn();
+  it("does not depend on this start, as a running session container keeps its DOCKER_HOST", async () => {
+    // Listens elsewhere: the real port can be in use on the machine that runs the tests.
+    const realListen = Reflect.get(net.Server.prototype, "listen") as (...args: unknown[]) => net.Server;
+    const listen = vi.spyOn(net.Server.prototype, "listen").mockImplementation(function (this: net.Server, ...args: unknown[]) {
+      return realListen.call(this, 0, ...args.slice(1));
+    });
+    const setDockerProxy = vi.fn();
+    try {
       const { dockerProxyServer } = await setupContainerManager({
         deps: {
           sessionContainerManager: {
@@ -110,15 +115,10 @@ describe("the Docker proxy's address", () => {
         runtimeMode: "containerized",
       });
       await new Promise((resolve) => { dockerProxyServer!.close(resolve); });
-      const [host, port] = setDockerProxy.mock.calls[0] as [string, number];
-      return `${host}:${port}`;
-    };
-    try {
-      const first = await start();
-      expect(first).toMatch(/^shipit:\d+$/);
-      expect(await start()).toBe(first);
+      expect(listen.mock.calls[0]?.[0]).toBe(2375);
+      expect(setDockerProxy.mock.calls[0]?.[0]).toBe("shipit");
     } finally {
-      vi.unstubAllEnvs();
+      listen.mockRestore();
     }
   });
 });

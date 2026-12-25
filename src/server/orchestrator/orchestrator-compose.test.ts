@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import { parse as parseYaml } from "yaml";
 
+import { orchestratorFallbackHosts } from "../shared/orchestrator-hosts.js";
 import { findReservedImage, shipitImages } from "./reserved-images.js";
 import { CONTAINER_BUILD_ID_LABEL } from "./session-container.js";
 
@@ -86,13 +87,13 @@ describe("orchestrator compose services declare an init shim (planning#613)", ()
   });
 });
 
-// Session containers outlive the orchestrator's, and its own hostname changes when it is recreated.
-describe("a session container keeps an orchestrator address that survives an update", () => {
+describe("session containers can find a recreated orchestrator by its service name", () => {
   it.each(orchestratorServices())("$file ($service)", ({ file, service }) => {
     const doc = parseYaml(fs.readFileSync(path.join(REPO_ROOT, file), "utf-8")) as {
       services: Record<string, { environment?: string[] }>;
     };
-    expect(composeValue(doc.services[service].environment, "SHIPIT_ORCHESTRATOR_HOST")).toBe(service);
+    const configured = composeValue(doc.services[service].environment, "SHIPIT_ORCHESTRATOR_FALLBACK_HOSTS");
+    expect(orchestratorFallbackHosts({ SHIPIT_ORCHESTRATOR_FALLBACK_HOSTS: configured })[0]).toBe(service);
   });
 });
 

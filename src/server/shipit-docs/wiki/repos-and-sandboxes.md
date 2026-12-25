@@ -400,9 +400,10 @@ containers`. So work it out:
 - **Docker:** `DOCKER_HOST` is set in your environment when the container was
   **started** with Docker access. Treat its absence as decisive and its presence
   as only suggestive: the honest reading is "this container was started with
-  it". The user can have revoked the grant since. The container keeps its access
-  until it restarts, or until ShipIt itself restarts; from then on each Docker
-  call is refused with *"Docker access not enabled for this session"*.
+  it". The user can have revoked the grant since: a revoke takes effect when the
+  container restarts, which also removes the variable. If ShipIt itself restarts
+  first, the container keeps the variable and each Docker call is refused with
+  *"Docker access not enabled for this session"*.
 - **GitHub:** a brokered operation refused with *"GitHub access is not granted
   for this sandbox session"* is the grant being absent, not a broken token. This
   one applies at once, so the refusal is always current.
