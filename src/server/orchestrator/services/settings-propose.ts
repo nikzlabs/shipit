@@ -53,12 +53,6 @@ import { ServiceError } from "./types.js";
  * It posts one card carrying one change and returns its id. It does not wait,
  * and nothing moves until the user clicks.
  *
- * **The server takes the snapshot.** The current value and the private baseline
- * are read HERE, in one read, rather than carried from the agent's earlier
- * `shipit settings get`. A value that moved in between would otherwise give the
- * card a `from` the baseline never saw — the card would tell the user it is
- * changing one thing while the apply compares against another.
- *
  * **Validated twice.** Everything below runs again at apply time
  * (`settings-decision.ts`), because a card outlives its turn: a model can leave
  * the catalogue and a harness be uninstalled between the card being written and
@@ -284,14 +278,9 @@ function knownAddresses(entry: SettingDetailEntry): string {
 }
 
 /**
- * A value the card cannot show truthfully, whatever its size — a bidi override
- * reorders the text on screen without changing a byte of what Apply writes.
- *
- * Only the PROSE path needs it. Everywhere else the card carries a
- * {@link Rendered} string, whose mint already escapes every format character
- * (planning#577); a diff's lines are the raw value, because the card renders
- * them as their own elements rather than on one line of the agent's output, and
- * escaping there would show the user something other than their instructions.
+ * Refuses a value the card cannot show truthfully, such as one with a bidi override.
+ * Only prose needs it: a diff's lines are the raw value, while every other value on the
+ * card is {@link Rendered}, which already escapes format characters.
  */
 function requireDisplayable(declaration: AnySettingDeclaration, side: string, text: string): void {
   const unshowable = unshowableCharacter(text);
@@ -304,13 +293,8 @@ function requireDisplayable(declaration: AnySettingDeclaration, side: string, te
 }
 
 /**
- * Neither side of a chip may be longer than a chip can show.
- *
- * Measured over the RENDERED text, which is what the card carries: a value is
- * quoted and its line breaks escaped on the way out (planning#577), so a short
- * value made mostly of newlines needs more room than its own length. The message
- * says "needs N characters to show in full" rather than "is N characters",
- * because those two numbers are not the same one.
+ * Neither side of a chip may be longer than a chip can show. Measured over the rendered
+ * text, which is longer than the value: quotes and escaped line breaks count.
  */
 function requireShowable(declaration: AnySettingDeclaration, side: string, text: Rendered): void {
   if (text.length <= CARD_VALUE_MAX) return;
@@ -322,26 +306,18 @@ function requireShowable(declaration: AnySettingDeclaration, side: string, text:
 }
 
 /**
- * The card's change body: two chips, or — for a prose setting whose text has
- * outgrown a chip — a full-context diff and a one-line summary in its place
- * (req 9).
+ * The card's change body: two chips, or a full-context diff with a one-line summary
+ * where a prose value has outgrown a chip (req 9).
  *
- * Only a `text` declaration takes the diff path. A diff is a prose
- * representation, and a collection whose formatted join runs long is a list
- * rather than a document; those keep the chip and its refusal.
+ * Only a `text` declaration takes the diff path. A long collection is a list, not a
+ * document, so it keeps the chip and its refusal.
  */
 function showableChange(
   declaration: AnySettingDeclaration,
   change: ProposedChange,
 ): { from: Rendered; to: Rendered; textChange?: SettingsProposalTextChange } {
-  // The RAW strings, not the rendered ones: a text setting with no value renders
-  // as "not set", which is ShipIt's own words and not a document to diff or to
-  // count. What DECIDES between the two shapes is the rendered length, because
-  // that is what a chip would have to carry — a value is quoted and its line
-  // breaks escaped on the way out (planning#577), so the chip runs out of room
-  // on prose the raw measure would call short enough. Deciding on the raw length
-  // would refuse a 150-character instructions rewrite for having newlines in it,
-  // which is req 9's own failure one notch smaller.
+  // Raw strings: a text setting with no value renders as "not set", which is not a
+  // document to diff or count. The rendered length decides, as in `requireShowable`.
   const before = typeof change.fromValue === "string" ? change.fromValue : "";
   const after = typeof change.proposedValue === "string" ? change.proposedValue : "";
   const prose = declaration.type.kind === "text"
@@ -352,11 +328,7 @@ function showableChange(
     return { from: change.from, to: change.to };
   }
   const textChange = requireReviewable(declaration, before, after);
-  // The prose moves into the diff and out of `from`/`to`, which keep ShipIt's
-  // own summary — what the collapsed line, `lastProposal` and the CLI's echo all
-  // want, and what stops the text being persisted three times over. A count is
-  // ShipIt's own words about a value rather than the value, so it is minted as
-  // such and never quoted.
+  // `from`/`to` carry ShipIt's summary, so the card holds the prose once, in the diff.
   return {
     from: renderOwn(summarizeText(before)),
     to: renderOwn(summarizeText(after)),
@@ -402,16 +374,9 @@ function requireReviewable(
 }
 
 /**
- * A value the declaration's own projection would not emit.
- *
- * A projection that drops a value formats it as "not set", so the card would say
- * the setting becomes nothing while the write stored what was typed — a role
- * renamed to `https://user:token@host/` is the worked case, since
- * `userNameProjection` names no URL back. It is the same test `hostPreflight`
- * makes of an allowlist entry (plan.md → an operation whose full effect cannot
- * be displayed is refused), and for the same second reason: the value is NOT
- * quoted back, because what was typed can carry a credential and this message
- * reaches the transcript as tool output.
+ * Refuses a value the projection would not emit: the card would show "not set" while
+ * the write stored what was typed. The value is never quoted back, because it can carry
+ * a credential and this message reaches the transcript.
  */
 function requireEmittable(declaration: AnySettingDeclaration, value: unknown): void {
   if (value === null || value === undefined || value === "") return;
@@ -549,10 +514,8 @@ function valueChange(
 }
 
 /**
- * Take the private baseline, refusing rather than writing a card whose apply
- * could never tell whether the value moved. A card with no baseline would go
- * `stale` on every click, which reads to the user as ShipIt refusing their own
- * button.
+ * Take the private baseline, or refuse: a card without one would go `stale` on every
+ * click.
  */
 async function requireBaseline(
   deps: SettingsProposeDeps,
@@ -580,11 +543,9 @@ export async function proposeSettingChange(
   const { declaration, operation, target } = resolved;
   const kind = input.operation ?? "set";
 
-  // The displayed value and the private baseline are ONE snapshot, taken under
-  // the target's own lock. Reading them separately lets a write land in
-  // between, which gives the card a `from` the baseline never saw: the user
-  // approves what the card shows, and the apply compares against something else
-  // and overwrites it (plan.md → Proposing: "the server takes the snapshot").
+  // The displayed value and the private baseline are one snapshot, read here under the
+  // target's lock. A write in between would give the card a `from` the baseline never
+  // saw, and the apply would overwrite it (plan.md, Proposing).
   const proposedValue = kind === "set"
     ? proposedValueOf(declaration, operation, input)
     : kind === "add" ? entryValueOf(operation, input) : false;

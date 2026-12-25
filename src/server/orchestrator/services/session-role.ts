@@ -34,13 +34,9 @@ function unavailableMessage(name: string, reason: "stranded" | "disconnected", d
 }
 
 /**
- * Every refusal this module raises, on ONE line — the same rule and the same
- * shape as `roles.ts` → `refuse` (docs/299-agent-settings-access req 2).
- * `shipit session create --role` reaches these from inside a session, and each
- * names either the supplied role name or the role's own stored harness,
- * service, model and level. {@link renderLine} for the same reason as there:
- * these lines embed a value another mint already quoted, and collapsing runs of
- * space would reach inside those quotes (planning#537).
+ * Every refusal on one line, as in `roles.ts` → `refuse` (docs/299-agent-settings-access req 2):
+ * `shipit session create --role` reaches these from inside a session. {@link renderLine} must not
+ * collapse spaces inside quoted values (planning#537).
  */
 function refuse(message: string): never {
   throw new ServiceError(400, renderLine(message));

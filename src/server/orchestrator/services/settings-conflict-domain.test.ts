@@ -7,17 +7,7 @@ import {
   withConflictDomains,
 } from "./settings-conflict-domain.js";
 
-/**
- * The lock the shared apply layer takes (docs/299-agent-settings-access,
- * plan.md → The target, and the lock).
- *
- * What it buys is ORDERING. There is deliberately no test here promising
- * conflict detection: the MCP editor captures a whole server object when it
- * opens and submits a complete configuration, so a form opened before another
- * write still overwrites it — in correct order. That is pre-existing
- * last-write-wins, which this neither introduces nor closes, and a test claiming
- * otherwise would be describing a guarantee nothing provides.
- */
+// Ordering only: the lock promises no conflict detection, so no test here does either.
 
 function deferred(): { promise: Promise<void>; resolve: () => void } {
   let resolve!: () => void;

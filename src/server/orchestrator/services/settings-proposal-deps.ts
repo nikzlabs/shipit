@@ -19,21 +19,6 @@ import type { SettingsProposalStore } from "../settings-proposal-store.js";
 import type { SettingsDecisionDeps } from "./settings-decision.js";
 import type { SettingsProposeDeps } from "./settings-propose.js";
 
-/**
- * One place the proposal path's dependencies are assembled
- * (docs/299-agent-settings-access req 4).
- *
- * The two callers see the same stores under different names — `propose` arrives
- * over HTTP with `ApiDeps`, a decision arrives over the WebSocket with the
- * connection context — and both have to reach the same stores, or a card could
- * be written against one view of the install and applied against another. So the
- * assembly lives here rather than at either call site.
- *
- * Where an install genuinely lacks the proposal store, both builders answer
- * `null` and the caller says so. That is the one state worth degrading for: every
- * other store is optional per entry inside the read and the apply themselves.
- */
-
 export interface SettingsProposalSource {
   sseBroadcast: (event: string, data: unknown) => void;
   workspaceDir: string;
@@ -103,9 +88,9 @@ function assemble(src: SettingsProposalSource, proposals: SettingsProposalStore)
 }
 
 /**
- * Everything both halves need. One builder rather than two, because a propose
- * and the decision that applies it have to resolve the same stores: the card is
- * written against this view and applied against it.
+ * Propose (HTTP) and the decision (WebSocket) must resolve the same stores, so both
+ * build their deps here (docs/299-agent-settings-access req 4). Null when the install
+ * has no proposal store.
  */
 export function settingsProposalDeps(
   src: SettingsProposalSource,

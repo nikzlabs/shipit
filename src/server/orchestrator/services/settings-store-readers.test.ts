@@ -105,18 +105,6 @@ afterEach(() => {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 
-/*
-  "Every declaration has a reader" used to be two runtime checks here. It is now
-  a TYPE: `BESPOKE_READERS` and `OWN_ROUTE_READERS` are keyed by
-  `BespokeSettingKey` / `OwnRouteSettingKey`, derived from the catalogue itself
-  (`settings-catalogue/registry.ts`). A declaration added without a reader is a
-  missing property and a reader for a setting nobody declared is an unknown one,
-  both at compile time — so the reader tables are a projection of the registry
-  rather than a second registry beside it (req 7). Restating that at run time
-  would only pin what `tsc` already refuses to compile.
-*/
-
-
 describe("roles", () => {
   beforeEach(() => {
     credentialStore.setRole("deep-dive", {
@@ -451,13 +439,8 @@ describe("MCP servers", () => {
   });
 
   it("reports arguments whose secret was never stored as NOT configured, as the runtime does", async () => {
-    // A provider's token is routinely passed as an argument, which is why this
-    // field is a `secretBag` at all — and `resolveMcpServer` substitutes `args`
-    // exactly as it does `env`, omitting the whole server when one reference is
-    // unresolved. A settings read answering "configured" here is the surface
-    // that exists to explain a blocker failing to see it (req 3). That the two
-    // layers agree on one configuration is pinned across the layer boundary, in
-    // `integration_tests/agent-settings-access.test.ts`.
+    // `resolveMcpServer` substitutes `args` as it does `env`. That both layers agree is
+    // pinned in `integration_tests/agent-settings-access.test.ts`.
     const config: McpStdioServerConfig = {
       name: "demo",
       type: "stdio",
@@ -488,11 +471,8 @@ describe("MCP servers", () => {
   });
 
   it("does not call a reference ShipIt does not store a blocker, and says it cannot tell", async () => {
-    // The worker AUGMENTS its own `process.env` with the pushed set rather than
-    // replacing it, and the pushed set is a Compose snapshot this read has no
-    // handle on — so `$secret:PATH` and `$secret:PROJECT_TOKEN` both resolve at
-    // run time for all this read knows. Reporting them as "cannot start" states
-    // a blocker the server does not have, which is req 3 pointing the wrong way.
+    // Any other name resolves in the session's environment, which this read cannot
+    // see, so "cannot start" could name a blocker the server does not have (req 3).
     addMcpServer(
       credentialStore,
       {
@@ -667,12 +647,6 @@ describe("SSH destinations", () => {
     grantedSshHostIds = [prod];
   });
 
-  /*
-    The gate for the third conformance review's first finding. The registry's
-    address, user and port are stored (`api-routes-ssh.ts:161`) and shown back on
-    the row, so they are settings — and until they were declared, this was the
-    whole of what the agent could learn about a destination: its name.
-  */
   it("reads where a granted destination is, who it logs in as and on which port", async () => {
     // The two text fields are quoted by `renderValue` (planning#577) and the
     // port is not, because a number cannot carry a line break. The item ADDRESS
@@ -683,14 +657,7 @@ describe("SSH destinations", () => {
     expect((await detail("integrations.sshHosts")).value).toEqual(["prod"]);
   });
 
-  /*
-    The read is the GRANT, never the registry, and this is the guard that matters
-    most because the hole it closes is older than the address and port fields.
-    `api-container-guard.ts` hard-denies `/api/ssh-hosts` to every container —
-    "a container has no business … reading the list" — while the settings routes
-    are container-accessible, so a whole-registry read here is that decision
-    undone through another door.
-  */
+  // The grant, never the registry: containers are denied `/api/ssh-hosts` (`api-container-guard.ts`).
   it("does not name a destination to a session that is granted none", async () => {
     register("staging");
     grantedSshHostIds = [];
@@ -853,18 +820,9 @@ describe("the global egress allowlist", () => {
   });
 
   /*
-    Revoking a sandbox's network capability saves WITHOUT rebuilding the
-    container (`services/session-settings.ts` → `updateSandboxCapabilities`,
-    which emits a `pendingRestart` card), so the resolver's `userHostsExcluded`
-    answers for the next start while the container is still enforcing the policy
-    it was configured with. Reading the exclusion off the resolver alone told
-    such a session it was sealed from the allowlist — req 3's exact failure, on
-    the surface that exists to explain a blocker.
-
-    The container's own `egressUserHostsExcluded` is what is in force, and it is
-    NOT the session's stored capabilities: `app-lifecycle.ts` snapshots those
-    before creation resolves egress, and `reloadEgress` re-applies the current
-    policy to a running container afterwards.
+    Revoking the capability does not rebuild the container, so the resolver (the
+    next start) and the container's own `egressUserHostsExcluded` (in force now)
+    can disagree.
   */
   describe("a policy that changed after the container was configured", () => {
     const applied = (
@@ -1016,16 +974,8 @@ describe("Project Settings", () => {
   });
 
   it("does not repeat back a secret NAME that is shaped like a credential", async () => {
-    /*
-      `PUT /api/secrets` takes any string as a key, and an item's ADDRESS is
-      projected through this collection — so before the shape gate a secret
-      called `https://user:TOKEN@host/path?token=TOKEN` came back whole: in the
-      index, in each item's address, in the one-line display and in `--json`.
-      The value column was hidden the whole time; the name was not.
-
-      Assembled rather than written as one literal, for the reason the MCP
-      fixture gives.
-    */
+    // `PUT /api/secrets` takes any string as a name, and the name is also the item's
+    // address. Assembled, for the reason the MCP fixture gives.
     const canary = new URL("https://host.test/path");
     canary.username = "user";
     canary.password = "SENTINEL";

@@ -27,7 +27,7 @@ export interface ArmSelfMergeWatchResult {
   replaced: boolean;
 }
 
-// A parent's watch on this session is stored apart (`mergeWatch`); this never reads or writes it.
+// A parent's watch on this session is stored apart (`mergeWatch`); arming never changes it.
 export async function armSelfMergeWatch(
   deps: SelfMergeWatchDeps,
   sessionId: string,

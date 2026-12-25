@@ -1364,8 +1364,7 @@ describe("rebase-driver: planning#369 up-to-date branch with unpushed commits", 
       return Promise.resolve({ status: "not-an-lfs-repo" as const, usesLfs: false });
     });
 
-    // Counted: a deadline that expires before the agent ever runs is measuring the
-    // wrong thing, which is exactly how this test used to pass.
+    // Counted: the deadline must expire after the agent ran.
     const runs = vi.fn();
     const hangingAgent = () => Object.assign(new EventEmitter(), {
       agentId: "claude" as const,
@@ -1380,8 +1379,7 @@ describe("rebase-driver: planning#369 up-to-date branch with unpushed commits", 
     const attemptDeps = {
       ...deps(git, runner, true),
       agentFactory: hangingAgent,
-      // Long enough that a loaded machine still reaches the dispatch: the assertion below is
-      // that the agent RAN, and under the full suite 250ms expired during the rebase itself.
+      // Long enough for a loaded machine to reach the dispatch.
       timeoutMs: 3_000,
       drainQueue: () => { order.push("drain"); },
     };
@@ -2896,7 +2894,7 @@ describe("rebase-driver: docs/303 post-rebase follow-up", () => {
     const attemptDeps = {
       ...baseDeps(git, runner, () => "unused"),
       agentFactory: hangingAgent,
-      // See the note on the other 3s deadline: 250ms expired before the dispatch under load.
+      // Long enough for a loaded machine to reach the dispatch.
       timeoutMs: 3_000,
     };
     wireSystemTurnDeps(attemptDeps);

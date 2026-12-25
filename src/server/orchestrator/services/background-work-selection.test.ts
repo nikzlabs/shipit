@@ -2,8 +2,8 @@
  * docs/299 phase 2d — the two halves that stand between a user and a direct
  * call: what the selector is allowed to offer, and what a save will accept.
  *
- * Both used to be answered by "which installed harness can run this", which is
- * the wrong question for a model provider ShipIt calls itself (req 3).
+ * Neither may depend on an installed harness, because ShipIt calls the provider itself
+ * (docs/299-direct-provider-calls req 3); hence the `isHarnessInstalled` mock below.
  */
 import { describe, it, expect, afterEach, vi } from "vitest";
 import fs from "node:fs";

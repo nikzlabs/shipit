@@ -182,9 +182,6 @@ export function settleSessionStatusCard(
     const stored = deps.sessionManager.get(sessionId)?.sessionStatus;
     if (!stored) return;
     if (turn.statusUpdated) {
-      // The call itself already made the card current and cleared the ask, so this turn
-      // has nothing left to say about either — and must not say it, since a successor may
-      // have written or missed in between and this settlement cannot tell.
       deps.sessionManager.setSessionStatus(sessionId, { ...stored, turnSeq: stored.turnSeq + 1 });
       return;
     }
@@ -252,29 +249,14 @@ export interface TurnStatusFacts {
   writeSeq: number;
 }
 
-/**
- * req 12, 38 — ShipIt checks at the end of each turn that the agent updated or confirmed
- * the card, and asks for the update when it did not. The ask is a line in the NEXT turn's
- * prompt, so it costs no turn and nothing it could preempt: every gate that existed only
- * because a nudge spent a turn and replaced the resident process — a steer, a queued
- * prompt, a running or queued successor, the nudge turn itself — is gone with it, and a
- * miss on any of those shapes is now asked about.
- *
- * What is left are the four exemptions that stand on their own terms. A driver-owned turn
- * (`postTurn: "none"`) is NOT among them any more: it does real work and its card is marked
- * stale, so its ask is recorded like any other and read by the next turn that carries a
- * prompt. Withholding it was about not starting a turn inside the driver's interval, and
- * there is no turn to start.
- */
+/** req 12, 38 — whether the next turn's prompt asks for the card. A driver-owned turn is asked about too: it does real work. */
 export function shouldCarryStatusNudge(facts: TurnStatusFacts): boolean {
   if (facts.statusUpdated) return false;
-  // A question card or a plan to approve: the turn is complete without one (req 13).
   if (facts.awaitingAnswer) return false;
   // A crash has its own recovery, and produced no work of the agent's to report. A turn
   // the user STOPPED is not that: it did the session's work, and a harness that answers a
   // stop by exiting rather than by a result must not be read as a crash.
   if (!facts.receivedResult && !facts.userStopped) return false;
-  // The harness answered by operating on the conversation, so the card is not behind (req 36).
   if (facts.harnessCommand) return false;
   return true;
 }
@@ -317,11 +299,7 @@ function offerBlock(offer: OfferedAction, detail: OfferDetail, turnSeq: number):
   ].join("\n");
 }
 
-/**
- * docs/303 req 48 — the notice names the way out. It used to stop at "you cannot repeat
- * every offer exactly" and forbid `replaceActions`, which left the agent able to SEE a
- * finished offer and unable to drop it: adding is the one thing that removes nothing.
- */
+/** docs/303-session-status-card req 48 — must name the way to get the full card, or the agent cannot drop an offer. */
 const REPLACE_UNSAFE =
   "This listing is incomplete, so you cannot repeat every offer exactly from it."
   + " Run `shipit session status` to get the whole card, every payload included, and then"
@@ -334,26 +312,18 @@ const REPLACE_UNSAFE =
  * a bare confirmation is the only honest call available, and an entry the agent
  * has forgotten cannot be dropped.
  *
- * `lastTurn` and the freshness mark are deliberately absent: the line describes
- * the turn that wrote it and every write rewrites or clears it (req 31), so
- * showing it invites carrying it forward, and whether the card currently reads
- * stale changes none of the contents being reconciled.
+ * `lastTurn` is absent because it is not a delta: showing it invites carrying it forward (req 31).
+ * The freshness mark is absent because it changes none of the contents being reconciled.
  *
- * The payload is listed because dropping one offer and keeping the rest means
- * sending the rest back with `replaceActions`, and an offer whose payload
- * differs by a byte arrives as a new untaken one (req 17).
+ * The payload is listed because a kept offer must be sent back exactly: one that differs by a
+ * byte arrives as a new untaken offer (req 17).
  *
- * The cap therefore falls on the PAYLOADS, never on the offers: req 35 asks that
- * the agent see each offer, and an offer it cannot see is one a replacement would
- * silently drop. When a payload is withheld the block says so and sends the agent to
- * `shipit session status` (req 48), which prints the card whole: a large card costs a
- * fetch before a replacement, not the power to make one.
+ * The cap therefore drops payloads before offers: a replacement would silently drop an offer the
+ * agent cannot see. `shipit session status` prints what the block withholds (req 48).
  *
- * req 39 — the instruction CLOSES the block, in the words the nudge used, because that
- * is where the measurement found an instruction is obeyed. req 40 — each manual step and
- * each offer carries its age in turns, so drift the agent has stopped seeing is visible.
- * req 38 — a session with no card carries the block too, asking for the first one: that
- * ask used to be the nudge turn's, and the nudge turn is gone.
+ * req 39 — the instruction closes the block, because that is where it was measured to be obeyed.
+ * req 40 — each manual step and each offer carries its age in turns, so that drift is visible.
+ * req 38 — a session with no card carries the block too, asking for the first one.
  */
 export function formatSessionStatusContext(card: SessionStatus | undefined): string {
   if (!card) return ["<session_status_card>", ABSENT, "</session_status_card>"].join("\n");
@@ -406,12 +376,9 @@ export function formatSessionStatusContext(card: SessionStatus | undefined): str
 }
 
 /**
- * docs/303 req 48 — an offer in the one shape that is copyable: the `actions` item the
- * tool takes, nothing server-owned beside it. Found by review — the readable listing
- * interpolates the values into lines of its own, so a payload holding a line like
- * `  payload: …` is indistinguishable from the field boundary, and two different offers
- * can render identically. A replacement built from that silently re-creates the offer it
- * meant to keep (req 17), which is the harm req 48 exists to remove.
+ * docs/303-session-status-card req 48 — an offer as the `actions` item the tool takes. Only the JSON
+ * is unambiguous: in the readable listing a payload line can look like a field boundary, and an
+ * offer copied wrongly comes back as a new one (req 17).
  */
 function copyableOffer(offer: OfferedAction): ActionChecklistItem {
   return {
@@ -424,15 +391,9 @@ function copyableOffer(offer: OfferedAction): ActionChecklistItem {
 }
 
 /**
- * docs/303 req 48 — the stored card, complete and uncapped: what `shipit session status`
- * prints. The per-turn block is bounded (req 35) and withholds payloads on a large card,
- * and `replaceActions` must repeat every kept offer exactly, so past the cap an offer the
- * agent could see was one it could not drop. This is the copy that makes dropping it
- * possible: the cap then costs reading room each turn, never reconciliation power.
- *
- * Unlike the block it carries `lastTurn`, because fetching the card is deliberate and the
- * line is part of what is stored; the label says it is not a delta, which is the thing
- * req 31 rules out and the reason the block omits it.
+ * docs/303-session-status-card req 48 — the stored card, uncapped, as `shipit session status` prints
+ * it: `replaceActions` must repeat every kept offer exactly, and the per-turn block can withhold
+ * payloads. It carries `lastTurn`, labelled as not a delta (req 31).
  */
 export function formatSessionStatusCardFull(card: SessionStatus): string {
   const lines = [
@@ -499,23 +460,13 @@ export function locateStatusContext(
 }
 
 /**
- * docs/303 req 35 — the block is a snapshot of standing state, and a TURN IS SUBMITTED
- * MORE THAN ONCE: a quota failover and an auth heal both
- * re-enter `executeAgentTurn` with the prompt composed for the first attempt. Frozen, that
- * prompt hands the retried attempt the card as it stood before the failed attempt's work —
- * the `session_status` write the tool reported as saved reads as discarded, and an offer
- * the user's submit already took reads as still outstanding, payload and all, so the agent
- * does it again. So each attempt swaps its own rendering in.
+ * docs/303-session-status-card req 35 — a retry (quota failover, auth heal) reuses the composed
+ * prompt, whose card predates the failed attempt's work, so each attempt swaps in its own rendering.
  *
- * `inserted` is the text AND the offset the composition site used, and the swap happens
- * only where the text still sits at that offset. Neither half alone is enough: without the
- * text a prompt composed WITHOUT a block (a compaction, a verbatim command, a driver-owned
- * turn) could be given one, and without the offset a search would rewrite the FIRST copy
- * of that text in the prompt — which a notice quoting an earlier block, or a user message
- * doing the same, can be.
+ * The swap needs both text and offset: without the text, a prompt composed without a block could be
+ * given one; without the offset, a search could hit a quoted copy.
  *
- * An empty `current` — the setting turned off mid-turn — leaves the prompt alone: with the
- * card off it is not ShipIt's to edit (req 21).
+ * An empty `current` (the setting turned off mid-turn) leaves the prompt alone (req 21).
  */
 export function refreshStatusContextInPrompt(
   prompt: string,

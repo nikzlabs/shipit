@@ -264,13 +264,8 @@ describe("makeNonTurnGenerateText", () => {
     expect(h.appended[0].nonTurnFailure?.pinned).toBe(true);
   });
 
-  /**
-   * docs/299-direct-provider-calls req 3. The notice states the cause the
-   * resolver reported. A Gemini subscription carried only by Antigravity —
-   * which refuses a tools-off run — fails with its credential present and its
-   * harness installed, and the damaging half of the old fixed sentence was
-   * sending that user to Settings to repair something that is fine.
-   */
+  // An Antigravity-only Gemini subscription has a valid credential, so the notice must not send
+  // the user to repair it (docs/299-direct-provider-calls req 3).
   it("never tells a user whose credential is present and working that it is gone", async () => {
     const { makeNonTurnGenerateText } = await import("./non-turn-work.js");
     const detailFor = async (routes: CredentialRoute[], pin: Record<string, string>) => {
@@ -723,11 +718,6 @@ describe("recordNonTurnUsage — what the selection says, not how it ran (docs/2
   });
 });
 
-/**
- * docs/299-direct-provider-calls reqs 2, 4 and 7. Both cases below fail before this feature: the
- * no-session one returned the pre-feature fallback, and the reclaimed-container
- * one reported "The session's container was not running."
- */
 describe("makeNonTurnGenerateText — a direct call needs no session and no container", () => {
   beforeEach(() => {
     vi.resetModules();

@@ -14,14 +14,7 @@ import {
 } from "./settings-operations.js";
 import { proposalFixture, type ProposalFixture } from "./settings-proposal-test-helpers.js";
 
-/**
- * What an Apply button runs (docs/299-agent-settings-access req 4).
- *
- * The registry is keyed by strings, so the first test is that every key names a
- * setting that exists and may be proposed: a typo there is an operation nothing
- * can ever reach, and propose would answer "ShipIt cannot change that yet" about
- * a setting it can.
- */
+/** What an Apply button runs (docs/299-agent-settings-access req 4). */
 
 const KINDS = ["set", "add", "remove"] as const;
 
@@ -190,11 +183,7 @@ describe("a refusal names stored values only through the projection that emits t
   });
 });
 
-/**
- * The three operations a declaration advertised before one existed
- * (docs/299-agent-settings-access req 4). Each is a narrow write: the field the
- * card names, and nothing beside it.
- */
+/** Each is a narrow write: the named field and nothing beside it. */
 describe("renaming what the user named themselves", () => {
   const pinned = {
     kind: "pinned",

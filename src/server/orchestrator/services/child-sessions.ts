@@ -90,21 +90,10 @@ function hasVisibleDirectChildren(sessionManager: SessionManager, sessionId: str
 /**
  * Does this child still hold a slot against the per-parent cap?
  *
- * `isSessionDone` decides "finished", the same predicate
- * `sendChildMessage` refuses on, so the word means one thing across the feature.
- * Two of its inputs are supplied more conservatively here than the sidebar needs:
- *
- * - **Busy, not running.** `agentBusy` (plus a non-empty queue) is what the idle
- *   enforcer refuses to reclaim on, so a child that costs a container and a child
- *   that costs a slot are the same child. `running` alone misses background tasks,
- *   brokered consults and post-turn work.
- * - **A live brood, not a visible one.** `hasVisibleDirectChildren` counts any
- *   non-archived descendant, which would pin a merged coordinator open forever on
- *   its own merged grandchildren — the exact permanent-slot shape this cap is
- *   being fixed for. The walk recurses on liveness instead.
- *
- * The descendant query runs only for a child that is otherwise finished: an
- * unfinished child holds its slot whatever its brood looks like.
+ * `isSessionDone` also decides whether a child message is refused; only its inputs differ here.
+ * `agentBusy` is what the idle enforcer refuses to reclaim; here a non-empty queue also counts.
+ * The walk recurses on liveness, unlike `hasVisibleDirectChildren`: finished
+ * grandchildren must not hold a merged coordinator's slot.
  */
 function isChildLive(
   sessionManager: SessionManager,
