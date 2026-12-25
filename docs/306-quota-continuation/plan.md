@@ -186,6 +186,14 @@ Both phases wake with the same prompt
 that ShipIt found a credential with quota left, and that the agent should read
 the conversation and the working tree and finish what was outstanding.
 
+**The continuation runs in the permission mode the stopped turn ran in**, for every cause.
+The entry stores it (`permissionMode`, absent for Auto), so it survives the wait, a restart
+and a refused continuation. The executor reads `runner.appliedPermissionMode` while the
+process still holds the runner's slot, because the runner clears the mode with the slot.
+The mode picked in the composer lives in the browser until a message is sent, and any
+message supersedes the entry, so only the user's own message can widen the mode. A
+refused automatic wake (`cause: "wake"`) resumes no turn and stores no mode.
+
 ## A second cause — a renewed sign-in
 
 Since docs/140-live-steering Phase 6.13 the same manager continues a CLI-started

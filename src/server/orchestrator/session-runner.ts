@@ -595,6 +595,7 @@ export interface SystemTurnDeps {
     agentId: AgentId;
     benchedRouteId?: string;
     cause?: StandDownCause;
+    permissionMode?: PermissionMode;
   }) => { continues: boolean };
   /** Start the continuation turn. Runs after the stood-down turn's terminal sequence. */
   continueAfterStandDown?: (sessionId: string) => Promise<void>;
@@ -607,6 +608,7 @@ export interface SystemTurnDeps {
     agentId: AgentId;
     kind: TransientProviderErrorKind;
     deliveryId?: string | undefined;
+    permissionMode?: PermissionMode;
   }) => void;
   /**
    * docs/235-agent-self-wake-liveness §9 — these jobs still ran when a one-shot turn's

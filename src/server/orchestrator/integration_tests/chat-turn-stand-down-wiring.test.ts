@@ -7,6 +7,7 @@ import { buildApp } from "../index.js";
 import { GitManager } from "../../shared/git.js";
 import { SessionManager } from "../sessions.js";
 import { ChatHistoryManager } from "../chat-history.js";
+import { testDispatch } from "./dispatch-test-helpers.js";
 import type { AuthManager } from "../agents/claude/auth-manager.js";
 import type { DatabaseManager } from "../../shared/database.js";
 import type { SystemTurnDeps } from "../session-runner.js";
@@ -46,6 +47,8 @@ describe("Integration: a composer turn can stand down into a continuation", () =
   let tmpDir: string;
   let dbManager: DatabaseManager;
   let lastClaude: FakeClaudeProcess = null as never;
+  let sessionManager: SessionManager;
+  let credentialStore: ReturnType<typeof createTestCredentialStore>;
 
   beforeEach(async () => {
     executorDeps.length = 0;
@@ -54,10 +57,12 @@ describe("Integration: a composer turn can stand down into a continuation", () =
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "shipit-stand-down-"));
     lastClaude = null as never;
 
+    sessionManager = new SessionManager(dbManager);
+    credentialStore = createTestCredentialStore(tmpDir);
     app = await buildApp({
-      credentialStore: createTestCredentialStore(tmpDir),
+      credentialStore,
       createGitManager: (dir: string) => new GitManager(dir),
-      sessionManager: new SessionManager(dbManager),
+      sessionManager,
       chatHistoryManager: new ChatHistoryManager(dbManager),
       authManager: new StubAuthManager() as unknown as AuthManager,
       agentFactory: () => {
@@ -107,5 +112,90 @@ describe("Integration: a composer turn can stand down into a continuation", () =
 
     continuation.initSession("turn-one");
     continuation.finish("turn-one");
+  });
+
+  it("does not take a steer into Plan during a Guarded turn for a refusal of Guarded", async () => {
+    const client = await TestClient.connect(port);
+    client.send({ type: "send_message", text: "Do the work", permissionMode: "guarded" });
+    const claude = await waitForClaude(() => lastClaude);
+    const runner = app.runnerRegistry.get(client.sessionId)!;
+    await waitFor(() => runner.appliedPermissionMode === "guarded", "the turn runs in Guarded");
+    runner.appliedPermissionMode = "plan";
+    claude.emit("event", { type: "agent_init", agentId: "claude", sessionId: "turn-one", tools: [], permissionMode: "plan" });
+    expect(runner.guardedUnavailable).toBe(false);
+    claude.finish("turn-one");
+  });
+
+  it("keeps the mode when a dispatched turn's process dies without a result", async () => {
+    credentialStore.setDeclaredSetting("advanced.retryTransientProviderErrors", true);
+    const client = await TestClient.connect(port);
+    client.send({ type: "send_message", text: "Hello" });
+    const first = await waitForClaude(() => lastClaude);
+    first.initSession("turn-one");
+    first.finish("turn-one");
+    const runner = app.runnerRegistry.get(client.sessionId)!;
+    await waitFor(() => !runner.running && !runner.agentBusy, "the first turn's teardown");
+    runner.dispatch(testDispatch({ text: "Do the work", permissionMode: "plan" }));
+    const claude = await waitForClaude(() => lastClaude, first);
+    claude.initSession("turn-one");
+    // The agent changed the mode, so the dispatch no longer tells it.
+    runner.appliedPermissionMode = "guarded";
+    claude.emit("event", { type: "agent_assistant", content: [{ type: "text", text: "Partial" }] });
+    claude.emit("log", "stderr", "API Error: 503 Service Unavailable");
+    claude.emit("done", 1);
+    const waiting = () => sessionManager.getQuotaResume(client.sessionId);
+    await waitFor(() => waiting() !== undefined, "the continuation is recorded");
+    expect(waiting()!.permissionMode).toBe("guarded");
+  });
+
+  it("takes Guarded as available when the process confirms it after a steer into Plan", async () => {
+    const client = await TestClient.connect(port);
+    client.send({ type: "send_message", text: "Do the work", permissionMode: "guarded" });
+    const claude = await waitForClaude(() => lastClaude);
+    const runner = app.runnerRegistry.get(client.sessionId)!;
+    await waitFor(() => runner.appliedPermissionMode === "guarded", "the turn runs in Guarded");
+    // An earlier account refused it.
+    runner.guardedUnavailable = true;
+    runner.appliedPermissionMode = "plan";
+    claude.emit("event", { type: "agent_init", agentId: "claude", sessionId: "turn-one", tools: [], permissionMode: "auto" });
+    expect(runner.guardedUnavailable).toBe(false);
+    claude.finish("turn-one");
+  });
+
+  it.each([
+    ["plan", "result"],
+    ["guarded", "result"],
+    ["plan", "process error"],
+    [undefined, "result"],
+  ] as const)("after a temporary provider error in %s mode (%s), the continuation runs in the same mode", async (permissionMode, how) => {
+    credentialStore.setDeclaredSetting("advanced.retryTransientProviderErrors", true);
+    const client = await TestClient.connect(port);
+    client.send({ type: "send_message", text: "Do the work", ...(permissionMode ? { permissionMode } : {}) });
+    const first = await waitForClaude(() => lastClaude);
+    first.initSession("turn-one");
+    const error = "API Error: 503 Service Unavailable";
+    if (how === "result") {
+      first.emit("event", { type: "agent_result", status: "error", error, sessionId: "turn-one" });
+      first.emit("done", 1);
+    } else {
+      first.emit("error", new Error(error));
+    }
+    const waiting = () => sessionManager.getQuotaResume(client.sessionId);
+    await waitFor(() => waiting() !== undefined, "the continuation is recorded");
+    const runner = executorRunners[0];
+    await waitFor(() => !runner?.running && !runner?.agentBusy, "the first turn's teardown");
+
+    // The wait is over.
+    sessionManager.setQuotaResume(client.sessionId, { ...waiting()!, notBefore: new Date(0).toISOString() });
+    await (executorDeps[0] as SystemTurnDeps).continueAfterStandDown?.(client.sessionId);
+    const continuation = await waitForClaude(() => lastClaude, first);
+
+    expect(continuation.lastPermissionMode).toBe(permissionMode);
+    // ShipIt dispatched this turn itself, and it fails too.
+    continuation.initSession("turn-one");
+    continuation.emit("event", { type: "agent_result", status: "error", error, sessionId: "turn-one" });
+    continuation.emit("done", 1);
+    await waitFor(() => waiting()?.transientRetry === 2, "the next continuation is recorded");
+    expect(waiting()!.permissionMode).toBe(permissionMode);
   });
 });

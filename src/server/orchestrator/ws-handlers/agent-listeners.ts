@@ -133,8 +133,10 @@ export interface WireListenersOpts {
   willRecoverAuth?: () => boolean;
   /** true means handled, including adopted turns healed without redispatch. */
   recoverAuth?: (surfaceFailure: () => void) => Promise<boolean>;
-  /** True from the moment recovery owns this process's teardown. */
+  /** True from the moment recovery, or `endAfterAuthFailure`, decides how the turn ends. */
   isRecoveringAuth?: () => boolean;
+  /** Runs the turn's terminal sequence after a sign-in failure without recovery. */
+  endAfterAuthFailure?: (surfaceFailure: () => void) => void;
   /** The CLI could not resume the stored conversation and is exiting; the card is posted. */
   onConversationNotFound?: () => void;
   /** docs/007 req 5 — this turn's conversation id was stored: the session keeps that conversation. */
@@ -224,6 +226,8 @@ export function wireAgentListeners(
   const adoptCliStartedTurn = (reason: string): void => {
     // On a disposed runner this would write over the rows of its replacement's turn.
     if (!runner || runner.disposed) return;
+    // A process killed for its failed sign-in still reports its jobs, but starts no turn.
+    if (opts.isRecoveringAuth?.()) return;
     // Task notifications also arrive mid-turn; resetting then would erase its history. A claim
     // still in setup is no turn yet: the claiming turn waits for this one (planning#703). Only on
     // a resident process — no next turn takes a one-shot one.
@@ -308,7 +312,10 @@ export function wireAgentListeners(
     }
   });
 
+  // The next turn can run before the killed process exits. A container runner drops this output itself.
+  let endedByAuthFailure = false;
   agent.on("event", (rawEvent: AgentEvent) => {
+    if (endedByAuthFailure) return;
     let event = rawEvent;
     if (event.type === "agent_rate_limits") {
       deps.recordAgentRateLimits?.(
@@ -661,9 +668,11 @@ export function wireAgentListeners(
         if (event.permissionMode === "auto") {
           runner.guardedUnavailable = false;
         } else if (
-          // Grok has the mode and reports none, which is not a refusal.
-          event.permissionMode !== undefined
-          || !getAgentCapabilities(event.agentId)?.supportedPermissionModes.includes("guarded")
+          // Another mode is no refusal when a steer changed it before this init, which can be the
+          // first one of a turn on a resident process. Grok has the mode and reports none.
+          runner.appliedPermissionMode === "guarded"
+          && (event.permissionMode !== undefined
+            || !getAgentCapabilities(event.agentId)?.supportedPermissionModes.includes("guarded"))
         ) {
           runner.guardedUnavailable = true;
           emitNoticeInTurn(
@@ -1039,12 +1048,18 @@ export function wireAgentListeners(
     }
   });
 
-  wireAuthRequiredHandler(agent, runner, deps, opts, emitToViewers);
+  wireAuthRequiredHandler(agent, runner, deps, {
+    ...opts,
+    endAfterAuthFailure: (surfaceFailure) => {
+      endedByAuthFailure = true;
+      opts.endAfterAuthFailure?.(surfaceFailure);
+    },
+  }, emitToViewers);
 
   // A Stop kills the CLI before any result, so the result handler's first-conversation
   // rule never runs; a CLI that saved the prompt at init still resumes with it.
   agent.on("done", () => {
-    if (runner && stoppedByUser(runner) && firstConversation && pendingIdHoldsPrompt) {
+    if (!endedByAuthFailure && runner && stoppedByUser(runner) && firstConversation && pendingIdHoldsPrompt) {
       persistAgentSessionIdIfReady();
     }
   });

@@ -532,6 +532,13 @@ Wherever an attempt's output is saved, a message its agent never read goes back 
 (`saveAttemptOutput`), with the permission mode it was sent with. A turn adopted after an orchestrator restart is not re-dispatched
 either, because its prompt is not known.
 
+A failure without recovery (a key, a reserved route, or a second failure after the retry) ends
+the turn through `endAfterAuthFailure` in the executor. The listener detaches the agent, and
+`ContainerSessionRunner` drops the exit of a detached process, so the `done` handler cannot be
+the one that commits, drains and settles. What the killed process still sends (local mode)
+changes neither the turn nor the runner. A failed sign-in counts as an
+errored turn, so `shipit session wait` does not report success for the child session.
+
 ## Key files
 
 ### 2026-08-02 incident follow-up — rejected resume and retry transcript durability
