@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import {
   viewPullRequestConversation, viewPullRequest, viewPullRequestResult, listPullRequests,
-  findPullRequest, findPullRequestAnyState, findPullRequestByNumber, convertPullRequestToDraft,
+  findPullRequest, findPullRequestAnyState, findPullRequestByNumber, convertPullRequestToDraft, disableAutoMerge,
 } from "./github-auth-prs.js";
 import { GITHUB_READ_TIMEOUT_MS } from "./github-api.js";
 import { mockGitHubPulls, mockGitHubThatNeverAnswers, type FakePr } from "./github-pulls-test-helpers.js";
@@ -80,6 +80,27 @@ describe("convertPullRequestToDraft", () => {
     mockSequence({ payload: { message: "Not Found" }, status: 404 });
     await expect(convertPullRequestToDraft("t", "o", "r", 7)).resolves.toMatchObject({ success: false });
     expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("disableAutoMerge", () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it("succeeds without a mutation when GitHub has no auto-merge armed", async () => {
+    const { urls } = mockFetchRecording({ node_id: "PR_1", auto_merge: null });
+    expect(await disableAutoMerge("t", "o", "r", 1)).toMatchObject({ success: true });
+    expect(urls).toEqual(["https://api.github.com/repos/o/r/pulls/1"]);
+  });
+
+  it.each([
+    ["GitHub confirms it", { disablePullRequestAutoMerge: { pullRequest: { autoMergeRequest: null } } }, true],
+    ["auto-merge is still armed", { disablePullRequestAutoMerge: { pullRequest: { autoMergeRequest: { enabledAt: "x" } } } }, false],
+    ["the answer holds no result", null, false],
+  ])("when %s", async (_name, data, success) => {
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response(JSON.stringify({ node_id: "PR_1", auto_merge: {} })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ data })));
+    expect((await disableAutoMerge("t", "o", "r", 1)).success).toBe(success);
   });
 });
 

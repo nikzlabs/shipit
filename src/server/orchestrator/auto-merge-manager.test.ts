@@ -68,7 +68,7 @@ describe("AutoMergeManager.handleManaged", () => {
     await manager.handleManaged("s1", makeSummary("none", "mergeable"), "o", "r");
 
     expect(mergePullRequest).toHaveBeenCalledTimes(1);
-    expect(mergePullRequest).toHaveBeenCalledWith("o", "r", 42, "squash", undefined);
+    expect(mergePullRequest).toHaveBeenCalledWith("o", "r", 42, "squash", undefined, expect.any(Function));
     const state = manager.get("s1");
     expect(state?.enabled).toBe(true);
     expect(state?.completed).toBe(true);
@@ -135,7 +135,7 @@ describe("AutoMergeManager.handleManaged", () => {
     expect(mergePullRequest).not.toHaveBeenCalled();
 
     await manager.handleManaged("s1", makeSummary("success", "mergeable"), "o", "r", { checkedSha: "b", headSha: "b" });
-    expect(mergePullRequest).toHaveBeenCalledWith("o", "r", 42, "squash", "b");
+    expect(mergePullRequest).toHaveBeenCalledWith("o", "r", 42, "squash", "b", expect.any(Function));
   });
 
   it("does NOT merge while checks are pending", async () => {
@@ -295,6 +295,53 @@ describe("AutoMergeManager.handleManaged", () => {
 
       expect(mergePullRequest).toHaveBeenCalledTimes(1);
       expect(resolveSync).toHaveBeenCalledWith("s1", "feature");
+    });
+
+    it.each<[string, (manager: AutoMergeManager, box: { runner?: { agentBusy: boolean; sessionHold?: object } }) => void]>([
+      ["the user turns auto-merge off", (manager) => { manager.setEnabled("s1", false); }],
+      ["the user picks another merge method", (manager) => { manager.setMergeMethod("s1", "rebase"); }],
+      ["the session is deleted", (manager) => { manager.delete("s1"); }],
+      ["a turn starts", (_manager, box) => { box.runner = { agentBusy: true }; }],
+      ["a branch rewrite takes the session", (_manager, box) => { box.runner = { agentBusy: false, sessionHold: {} }; }],
+    ])("does not merge when %s during the fetch", async (_what, change) => {
+      const mergePullRequest = vi.fn().mockResolvedValue({ success: true, message: "merged" });
+      const box: { runner?: { agentBusy: boolean; sessionHold?: object } } = { runner: { agentBusy: false } };
+      const manager: AutoMergeManager = new AutoMergeManager(
+        { mergePullRequest } as unknown as GitHubAuthManager,
+        vi.fn(),
+        () => box.runner as unknown as SessionRunnerInterface | undefined,
+        async () => {
+          change(manager, box);
+          return { state: "in-sync", ahead: 0, behind: 0 };
+        },
+      );
+      manager.setEnabled("s1", true);
+      manager.setManaged("s1", true);
+
+      await manager.handleManaged("s1", withSync("in-sync", 0, 0), "o", "r");
+
+      expect(mergePullRequest).not.toHaveBeenCalled();
+    });
+
+    it("withdraws the merge, without an error, when a turn starts while the pull request is read", async () => {
+      const box = { agentBusy: false };
+      const mergePullRequest = vi.fn(async (...args: unknown[]) => {
+        box.agentBusy = true;
+        const refusal = (args[5] as () => string | null)();
+        return refusal ? { success: false, message: refusal } : { success: true, message: "merged" };
+      });
+      const manager = new AutoMergeManager(
+        { mergePullRequest } as unknown as GitHubAuthManager,
+        vi.fn(),
+        () => box as unknown as SessionRunnerInterface,
+      );
+      manager.setEnabled("s1", true);
+      manager.setManaged("s1", true);
+
+      await manager.handleManaged("s1", withSync("in-sync", 0, 0), "o", "r");
+
+      expect(manager.get("s1")?.completed).toBeUndefined();
+      expect(manager.get("s1")?.error).toBeUndefined();
     });
 
     // The live gate is the last reading before an irreversible merge, and every

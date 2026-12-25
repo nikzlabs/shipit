@@ -52,9 +52,28 @@ describe("globToRegex", () => {
   });
 
   it("escapes regex metacharacters in literal segments", () => {
-    const re = globToRegex("src/foo.bar+test/file.ts");
-    expect(re.test("src/foo.bar+test/file.ts")).toBe(true);
-    expect(re.test("src/fooXbar+test/file.ts")).toBe(false);
+    const re = globToRegex("src/foo.bar(test)/file.ts");
+    expect(re.test("src/foo.bar(test)/file.ts")).toBe(true);
+    expect(re.test("src/fooXbar(test)/file.ts")).toBe(false);
+  });
+
+  it.each([
+    ["release/[0-9]+", ["release/1", "release/12"], ["release/", "release/x", "release/1.2"]],
+    ["v[12].[0-9]+.[0-9]+", ["v1.10.1", "v2.0.0"], ["v3.0.0", "v1.10"]],
+    ["v1.x?", ["v1.", "v1.x"], ["v1.xx", "v1.y"]],
+    ["*.jsx?", ["page.js", "page.jsx"], ["page.jsxx", "a/page.js"]],
+    ["**/v[0-9]+.js", ["v1.js", "a/b/v12.js"], ["nov1.js"]],
+    ["docs/**/*.md", ["docs/a.md", "docs/x/y/a.md"], ["docsa.md", "src/a.md"]],
+    ["[a-c]x", ["ax", "cx"], ["dx", "[a-c]x"]],
+    ["v*+", ["v", "v12"], ["w"]],
+    ["\\[draft\\]", ["[draft]"], ["d"]],
+    ["odd[", ["odd["], ["odd"]],
+    ["odd[z-a]", ["odd[z-a]"], ["oddz"]],
+    ["+x", ["+x"], ["x"]],
+  ])("reads %s as GitHub's filter syntax does", (pattern, matching, other) => {
+    const re = globToRegex(pattern);
+    expect(matching.filter((name) => !re.test(name))).toEqual([]);
+    expect(other.filter((name) => re.test(name))).toEqual([]);
   });
 });
 

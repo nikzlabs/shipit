@@ -62,6 +62,8 @@ export interface AutoMergeState {
   error?: PrAutoMergeError;
   /** Internal: merge call succeeded; keep enabled until polling confirms, and do not retry. */
   completed?: boolean;
+  /** Internal: the PR on which GitHub can hold its own auto-merge, also after ShipIt took the merge over. */
+  nativePr?: { owner: string; repo: string; number: number };
 }
 
 export interface PrCommentAuthor {

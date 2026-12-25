@@ -65,6 +65,10 @@ describe("repoFlagToUrl", () => {
     );
   });
 
+  it("accepts a host spelled in any case", () => {
+    expect(repoFlagToUrl("https://GitHub.com/octocat/hello")).toBe("https://github.com/octocat/hello.git");
+  });
+
   it("returns undefined for an unparseable value", () => {
     expect(repoFlagToUrl("not-a-repo")).toBeUndefined();
   });

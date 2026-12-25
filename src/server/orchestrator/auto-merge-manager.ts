@@ -109,6 +109,12 @@ export class AutoMergeManager {
     this.onChange(sessionId);
   }
 
+  /** agentBusy covers post-turn commits and pushes; the session hold covers branch rewrites. */
+  private sessionBusy(sessionId: string): boolean {
+    const runner = this.getRunner?.(sessionId);
+    return Boolean(runner?.agentBusy || runner?.sessionHold);
+  }
+
   /**
    * `opts.checkoutMissing`: the poller could not open the session's clone (for example, evicted or archived).
    * It holds the merge, because without a clone `branchSync` is undefined, which the poll-time gate below reads as
@@ -176,9 +182,7 @@ export class AutoMergeManager {
     }
     this.syncLogged.delete(sessionId);
 
-    // agentBusy covers post-turn commits and pushes; the session hold covers branch rewrites.
-    const runner = this.getRunner?.(sessionId);
-    if (runner?.agentBusy || runner?.sessionHold) {
+    if (this.sessionBusy(sessionId)) {
       if (!this.busyLogged.has(sessionId)) {
         this.busyLogged.add(sessionId);
         console.log(
@@ -189,6 +193,7 @@ export class AutoMergeManager {
     }
     this.busyLogged.delete(sessionId);
 
+    const { mergeMethod } = mergeState;
     // Fetch before merging: another clone can move the remote without updating our tracking ref.
     if (this.resolveSync) {
       const fresh = await this.resolveSync(sessionId, summary.headBranch)
@@ -211,8 +216,15 @@ export class AutoMergeManager {
       }
     }
 
+    // The user can change auto-merge, or a turn can start, during the awaits before the merge is sent.
+    const withdrawn = (): boolean =>
+      this.states.get(sessionId) !== mergeState || !mergeState.enabled || !mergeState.managed
+      || mergeState.mergeMethod !== mergeMethod || this.sessionBusy(sessionId);
+    if (withdrawn()) return;
+
     const result = await this.githubAuth.mergePullRequest(
-      owner, repo, summary.prNumber, mergeState.mergeMethod, opts.checkedSha,
+      owner, repo, summary.prNumber, mergeMethod, opts.checkedSha,
+      () => (withdrawn() ? "The merge was held back: auto-merge changed, or the session is busy." : null),
     );
 
     if (result.success) {
@@ -232,7 +244,7 @@ export class AutoMergeManager {
         );
       }
       this.onChange(sessionId);
-    } else {
+    } else if (!withdrawn()) {
       mergeState.error = {
         code: "no_branch_protection",
         message: result.message,

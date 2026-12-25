@@ -9,6 +9,7 @@ import type {
   NotableFileChange,
 } from "../../server/shared/types/github-types.js";
 import { useSettingsStore } from "./settings-store.js";
+import { useUiStore } from "./ui-store.js";
 import {
   getSavedMergeContinueOptOut,
   saveMergeContinueOptOut,
@@ -931,6 +932,7 @@ export const usePrStore = create<PrState>((set, get) => ({
         const data = await res.json().catch(() => ({})) as { error?: string };
         console.error("[pr-store] Auto-merge toggle failed:", data.error);
         revert();
+        useUiStore.getState().setToast({ message: data.error ?? "Failed to change auto-merge", variant: "error" });
         return;
       }
       const data = await res.json() as {
@@ -980,6 +982,7 @@ export const usePrStore = create<PrState>((set, get) => ({
     } catch (err) {
       console.error("[pr-store] Auto-merge toggle failed:", err);
       revert();
+      useUiStore.getState().setToast({ message: "Failed to change auto-merge", variant: "error" });
     }
   },
 
@@ -994,12 +997,14 @@ export const usePrStore = create<PrState>((set, get) => ({
         body: JSON.stringify({ method }),
       });
       if (!res.ok) {
-        const data = await res.json() as { error?: string };
+        const data = await res.json().catch(() => ({})) as { error?: string };
         console.error("[pr-store] Set merge method failed:", data.error);
+        useUiStore.getState().setToast({ message: data.error ?? "Failed to change the merge method", variant: "error" });
       }
 
     } catch (err) {
       console.error("[pr-store] Set merge method failed:", err);
+      useUiStore.getState().setToast({ message: "Failed to change the merge method", variant: "error" });
     }
   },
 

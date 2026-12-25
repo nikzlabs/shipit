@@ -8,6 +8,7 @@ import type {
 import type { GitHubDeploymentStatus } from "../shared/types/deployment-types.js";
 
 // GitHub rejects files(first: N) above 100; larger PRs have truncated file lists.
+const FILES_PAGE_SIZE = 100;
 const PR_LIGHT_FIELDS = `
         number
         title
@@ -27,7 +28,7 @@ const PR_LIGHT_FIELDS = `
         baseRefOid
         additions
         deletions
-        files(first: 100) {
+        files(first: ${FILES_PAGE_SIZE}) {
           nodes { path additions deletions changeType }
         }
         commits(last: 1) {
@@ -290,6 +291,10 @@ export function parseConversation(node: GraphQLPrNode): {
   return { issueComments, reviewThreads };
 }
 
+const FAILED_CONCLUSIONS: ReadonlySet<string | null> = new Set([
+  "FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE",
+]);
+
 export function parsePrNode(
   node: GraphQLPrNode,
   sessionId: string,
@@ -304,7 +309,7 @@ export function parsePrNode(
     for (const ctx of rollup.contexts.nodes) {
       if ("conclusion" in ctx && "name" in ctx && !("context" in ctx)) {
         if (ctx.conclusion === "SUCCESS") passed++;
-        else if (ctx.conclusion === "FAILURE" || ctx.conclusion === "CANCELLED" || ctx.conclusion === "TIMED_OUT") {
+        else if (FAILED_CONCLUSIONS.has(ctx.conclusion)) {
           failed++;
           failedChecks.push({
             name: ctx.name,
@@ -396,10 +401,10 @@ export function extractBaseSha(node: GraphQLPrNode): string | undefined {
   return node.baseRefOid;
 }
 
-/** At most 100 paths from this query; not a complete diff for larger PRs. */
+/** Empty when the list is unknown or can be cut off: a partial list must not rule a workflow out. */
 export function extractChangedFiles(node: GraphQLPrNode): string[] {
   const nodes = node.files?.nodes;
-  if (!nodes) return [];
+  if (!nodes || nodes.length >= FILES_PAGE_SIZE) return [];
   return nodes.map((f) => f.path).filter((p): p is string => typeof p === "string" && p.length > 0);
 }
 
@@ -472,6 +477,7 @@ export function prStatusEqual(a: PrStatusSummary, b: PrStatusSummary): boolean {
     a.checks.failed === b.checks.failed &&
     a.checks.pending === b.checks.pending &&
     a.checks.graceUntil === b.checks.graceUntil &&
+    failedChecksEqual(a.checks.failedChecks, b.checks.failedChecks) &&
     a.mergeable === b.mergeable &&
     a.reviewDecision === b.reviewDecision &&
     a.branchSync?.state === b.branchSync?.state &&
@@ -484,6 +490,13 @@ export function prStatusEqual(a: PrStatusSummary, b: PrStatusSummary): boolean {
     deploymentsEqual(a.deployments, b.deployments) &&
     conversationEqual(a, b)
   );
+}
+
+function failedChecksEqual(
+  a: PrStatusSummary["checks"]["failedChecks"] = [],
+  b: PrStatusSummary["checks"]["failedChecks"] = [],
+): boolean {
+  return a.length === b.length && a.every((c, i) => c.name === b[i].name && c.summary === b[i].summary);
 }
 
 function filesEqual(a?: PrStatusSummary["files"], b?: PrStatusSummary["files"]): boolean {

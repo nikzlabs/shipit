@@ -44,6 +44,9 @@ export interface GitHubRateLimitState {
   remaining: number | null;
 }
 
+/** For a limit that GitHub reports without an end: polling skips its query until `resetAt`, so it needs one. */
+const DEFAULT_RATE_LIMIT_WAIT_MS = 60_000;
+
 /** Long enough to cover a burst of search keystrokes, short enough to notice a new repo. */
 const USER_REPO_CACHE_TTL_MS = 5 * 60 * 1000;
 
@@ -411,9 +414,12 @@ export class GitHubAuthManager extends EventEmitter {
     pullNumber: number,
     method: "merge" | "squash" | "rebase" = "merge",
     expectedSha?: string,
+    beforeSend?: () => string | null,
   ): Promise<{ success: boolean; message: string }> {
     if (!this._token) return { success: false, message: "Not authenticated" };
     const pr = await viewPullRequestImpl(this._token, owner, repo, pullNumber);
+    const refusal = beforeSend?.();
+    if (refusal) return { success: false, message: refusal };
     return mergePullRequestImpl(
       this._token,
       owner,
@@ -458,7 +464,7 @@ export class GitHubAuthManager extends EventEmitter {
     repo: string,
     pullNumber: number,
     method: "MERGE" | "SQUASH" | "REBASE" = "MERGE",
-  ): Promise<{ success: boolean; message: string }> {
+  ): Promise<{ success: boolean; message: string; unanswered?: boolean }> {
     if (!this._token) return { success: false, message: "Not authenticated" };
     return enableAutoMergeImpl(this._token, owner, repo, pullNumber, method);
   }
@@ -711,6 +717,10 @@ export class GitHubAuthManager extends EventEmitter {
       ? Number.parseInt(retryAfterHeader, 10) * 1000
       : null;
 
+    const limitEndsAt = retryAfterMs !== null
+      ? Date.now() + retryAfterMs
+      : resetFromHeader ?? Date.now() + DEFAULT_RATE_LIMIT_WAIT_MS;
+
     const updatePrev = this._rateLimit;
     const updateState = (next: GitHubRateLimitState): void => {
       this._rateLimit = next;
@@ -727,8 +737,7 @@ export class GitHubAuthManager extends EventEmitter {
         `reset=${resetFromHeader ?? "?"} retryAfter=${retryAfterMs ?? "?"} requestId=${requestId ?? "?"} body=${truncated}`,
       );
       if (res.status === 403 || res.status === 429) {
-        const resetAt = retryAfterMs !== null ? Date.now() + retryAfterMs : resetFromHeader;
-        updateState({ limited: true, resetAt, remaining });
+        updateState({ limited: true, resetAt: limitEndsAt, remaining });
       } else {
         if (remaining !== null || resetFromHeader !== null) {
           updateState({ limited: this._rateLimit.limited, resetAt: this._rateLimit.resetAt, remaining });
@@ -755,7 +764,7 @@ export class GitHubAuthManager extends EventEmitter {
         `[github-auth] graphqlQuery RATE_LIMITED: remaining=${remaining ?? "?"} reset=${resetFromHeader ?? "?"} ` +
         `requestId=${requestId ?? "?"} errors=${JSON.stringify(errors)}`,
       );
-      updateState({ limited: true, resetAt: resetFromHeader, remaining: remaining ?? 0 });
+      updateState({ limited: true, resetAt: limitEndsAt, remaining: remaining ?? 0 });
       return null;
     }
 

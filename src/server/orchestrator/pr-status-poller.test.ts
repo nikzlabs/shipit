@@ -9,6 +9,7 @@ import {
   extractHeadSha,
   parseConversation,
   parsePrNode,
+  extractChangedFiles,
   prStatusEqual,
 } from "./pr-status-parser.js";
 import type { PrStatusSummary } from "../shared/types/github-types.js";
@@ -335,6 +336,36 @@ describe("parsePrNode — the rollup covers checks that the page does not list",
   it("reads a SUCCESS rollup as passed, and as no checks when none is counted", () => {
     expect(checksFor("SUCCESS", 100)).toMatchObject({ state: "success", total: 100 });
     expect(checksFor("SUCCESS", 0).state).toBe("none");
+  });
+
+  it.each(["ACTION_REQUIRED", "STARTUP_FAILURE"])("counts and names a check that concluded %s", (conclusion) => {
+    const { checks } = parsePrNode(makeGraphQLPrNode({
+      commits: { nodes: [{ commit: { statusCheckRollup: { state: "FAILURE", contexts: { nodes: [
+        { name: "broken", status: "COMPLETED", conclusion },
+        { name: "test", status: "COMPLETED", conclusion: "FAILURE" },
+        { name: "lint", status: "COMPLETED", conclusion: "SUCCESS" },
+      ] } } } }] },
+    }) as never, "s1");
+    expect(checks).toMatchObject({ state: "failure", total: 3, passed: 1, failed: 2 });
+    expect(checks.failedChecks?.map((c) => c.name)).toEqual(["broken", "test"]);
+  });
+
+  it("reads a full page of changed files as unknown, because it can be cut off", () => {
+    const changed = (count: number) => extractChangedFiles(makeGraphQLPrNode({
+      files: { nodes: Array.from({ length: count }, (_, i) => ({ path: `docs/${i}.md` })) },
+    }) as never);
+    expect(changed(99)).toHaveLength(99);
+    expect(changed(100)).toEqual([]);
+  });
+
+  it("sees a change of only which check failed", () => {
+    const failing = (name: string) => parsePrNode(makeGraphQLPrNode({
+      commits: { nodes: [{ commit: { statusCheckRollup: { state: "FAILURE", contexts: { nodes: [
+        { name, status: "COMPLETED", conclusion: "FAILURE" },
+      ] } } } }] },
+    }) as never, "s1");
+    expect(prStatusEqual(failing("lint"), failing("lint"))).toBe(true);
+    expect(prStatusEqual(failing("lint"), failing("test"))).toBe(false);
   });
 
   it("asks for a full page of checks", () => {

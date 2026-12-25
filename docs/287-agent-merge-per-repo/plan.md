@@ -263,8 +263,8 @@ quoted non-ASCII name is not dropped), and `CiGraceTracker.noWorkflowFiles()`
 returns true only when both trees a pull request's workflows come from were read
 and are empty:
 
-- the default branch (the bare cache, re-read on every decision rather than
-  cached, since a repository can add CI at any time); and
+- the default branch (the bare cache; its commit is checked on every decision and
+  the workflows are read again when it moved, since a repository can add CI at any time); and
 - the pull request's head commit, read from the session checkout by its pinned
   SHA — `pull_request` runs the workflows the pull request itself adds.
 
