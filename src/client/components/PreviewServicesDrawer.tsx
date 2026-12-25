@@ -243,7 +243,8 @@ interface PreviewServicesDrawerProps {
   /** Whether the Preview tab is currently visible — gates xterm mount so the
    *  log viewer never opens against a zero-size (hidden) container. */
   active: boolean;
-  send: (msg: WsClientMessage) => void;
+  /** False when the socket could not send. */
+  send: (msg: WsClientMessage) => boolean;
   onSendToAgent: (serviceName: string, status: string, logs: string) => void;
 
   onSelectPreviewPort: (port: number) => void;
@@ -301,27 +302,31 @@ export function PreviewServicesDrawer({
   // Keyed by session too: this drawer stays mounted across a session switch.
   const restartPendingRef = useRef<Set<string>>(new Set());
   const restartKey = useCallback((name: string) => `${sessionId ?? ""}\u0000${name}`, [sessionId]);
-  const send = useCallback((msg: WsClientMessage) => {
-    if (msg.type === "start_service" || msg.type === "stop_service") {
+  const send = useCallback((msg: WsClientMessage): boolean => {
+    const sent = sendToSession(msg);
+    if (sent && (msg.type === "start_service" || msg.type === "stop_service")) {
       restartPendingRef.current.delete(restartKey(msg.name));
     }
-    sendToSession(msg);
+    return sent;
   }, [sendToSession, restartKey]);
+  // The list a session is entered with is a cached one, and `send` can still be on the socket
+  // of the session before it. The new socket brings the next list.
+  const enteredWith = useRef({ sessionId, services });
   const handleRestart = useCallback((name: string) => {
-    send({ type: "stop_service", name });
-    restartPendingRef.current.add(restartKey(name));
+    if (send({ type: "stop_service", name })) restartPendingRef.current.add(restartKey(name));
   }, [send, restartKey]);
 
   // eslint-disable-next-line no-restricted-syntax -- reacts to the async service-status stream
   useEffect(() => {
+    if (enteredWith.current.sessionId !== sessionId) enteredWith.current = { sessionId, services };
+    if (enteredWith.current.services === services) return;
     if (restartPendingRef.current.size === 0) return;
     for (const svc of services) {
       if (!restartPendingRef.current.has(restartKey(svc.name))) continue;
+      // An unsent start stays pending until the reconnected socket brings the status again.
       if (svc.status === "stopped") send({ type: "start_service", name: svc.name });
-      // The stop failed, so a later stop is not this restart's.
-      else if (svc.status === "error") restartPendingRef.current.delete(restartKey(svc.name));
     }
-  }, [services, send, restartKey]);
+  }, [services, send, restartKey, sessionId]);
 
   const handleAskFix = useCallback((svc: ManagedServiceState) => {
     onSendToAgent(svc.name, svc.status, svc.error ?? "");

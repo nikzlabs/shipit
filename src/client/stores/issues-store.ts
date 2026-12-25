@@ -292,6 +292,7 @@ let warmGeneration = 0;
 
 // Only the newest read may land: an id can repeat in another repository, and an issue can be reopened.
 let issuesRequest = 0;
+const issuesRequestByTracker = new Map<TrackerId, number>();
 let detailRequest = 0;
 let commentsRequest = 0;
 
@@ -359,6 +360,7 @@ export const useIssuesStore = create<IssuesState>((set, get) => ({
   setRepoScope: (repoUrl) => {
     if (get().repoScope === repoUrl) return;
     issuesRequest++;
+    issuesRequestByTracker.clear();
     set((state) => ({
       repoScope: repoUrl,
 
@@ -442,6 +444,14 @@ export const useIssuesStore = create<IssuesState>((set, get) => ({
   fetchIssues: async (trackerId) => {
     const id = trackerId ?? get().activeTracker;
     const request = ++issuesRequest;
+    issuesRequestByTracker.set(id, request);
+    const isNewest = () => issuesRequestByTracker.get(id) === request;
+    // Trackers load side by side: `loading` ends with the last request, and `error` is the
+    // tracker's on screen.
+    const settled = (error: string | null) => ({
+      ...(request === issuesRequest ? { loading: false } : {}),
+      ...(get().activeTracker === id ? { error } : {}),
+    });
     set({ loading: true, error: null });
     try {
       const includeDone = get().includeDone ? "&includeDone=true" : "";
@@ -453,9 +463,9 @@ export const useIssuesStore = create<IssuesState>((set, get) => ({
         },
       );
       const body = (await res.json().catch(() => ({}))) as Partial<ListIssuesResult> & { error?: string };
-      if (request !== issuesRequest) return;
+      if (!isNewest()) return;
       if (!res.ok) {
-        set({ loading: false, error: body.error ?? `Failed to load issues (${res.status})` });
+        set(settled(body.error ?? `Failed to load issues (${res.status})`));
         return;
       }
       set((state) => {
@@ -463,8 +473,7 @@ export const useIssuesStore = create<IssuesState>((set, get) => ({
 
         const filters = id === state.activeTracker ? pruneFilters(state.filters, issues) : state.filters;
         return {
-          loading: false,
-          error: null,
+          ...settled(null),
           filters,
           issuesByTracker: { ...state.issuesByTracker, [id]: issues },
           incompleteByTracker: { ...state.incompleteByTracker, [id]: body.incomplete === true },
@@ -478,14 +487,13 @@ export const useIssuesStore = create<IssuesState>((set, get) => ({
         };
       });
     } catch (err) {
-      if (request !== issuesRequest) return;
-      set({ loading: false, error: err instanceof Error ? err.message : String(err) });
+      if (isNewest()) set(settled(err instanceof Error ? err.message : String(err)));
     }
   },
 
   fetchLabels: async (trackerId) => {
     const id = trackerId ?? get().activeTracker;
-    const { repoScope } = get();
+    const requestedFor = declarationScope(get);
     try {
       const params = sessionIdParam();
       const res = await fetch(
@@ -494,7 +502,7 @@ export const useIssuesStore = create<IssuesState>((set, get) => ({
       );
       if (!res.ok) return;
       const body = (await res.json().catch(() => ({}))) as Partial<ListLabelsResult>;
-      if (get().repoScope !== repoScope) return;
+      if (declarationScope(get) !== requestedFor) return;
       const labels = body.labels ?? [];
       set((state) => ({ labelsByTracker: { ...state.labelsByTracker, [id]: labels } }));
     } catch (err) {
@@ -689,7 +697,6 @@ async function applyIssueMutation(
 
   payload: Record<string, string | string[]>,
 ): Promise<string | null> {
-  const { repoScope } = useIssuesStore.getState();
   try {
     const sessionId = useSessionStore.getState().sessionId;
     const res = await fetch(endpoint, {
@@ -701,15 +708,16 @@ async function applyIssueMutation(
     if (!res.ok || !data.issue) {
       return data.error ?? `Request failed (${res.status})`;
     }
-    if (useIssuesStore.getState().repoScope !== repoScope) return null;
     const updated = data.issue;
+    // GitHub ids are numbers, so another repository's issue can have the same one.
+    const isUpdated = (i: TrackerIssue) => i.id === updated.id && i.url === updated.url;
     useIssuesStore.setState((state) => {
       const list = state.issuesByTracker[tracker];
       return {
         issuesByTracker: list
-          ? { ...state.issuesByTracker, [tracker]: list.map((i) => (i.id === updated.id ? updated : i)) }
+          ? { ...state.issuesByTracker, [tracker]: list.map((i) => (isUpdated(i) ? updated : i)) }
           : state.issuesByTracker,
-        detail: state.detail?.id === updated.id ? updated : state.detail,
+        detail: state.detail && isUpdated(state.detail) ? updated : state.detail,
       };
     });
     // A read that started before the write would land with the old values, so replace it.

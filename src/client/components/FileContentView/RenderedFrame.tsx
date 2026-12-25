@@ -20,13 +20,27 @@ export function svgToMarkup(content: string): string {
 const CSP_CONTENT = "connect-src 'none'; form-action 'none'";
 const CSP_META = `<meta http-equiv="Content-Security-Policy" content="${CSP_CONTENT}">`;
 
+// Tells a document from a fragment by how the text starts; it is not a place to insert at.
+const STARTS_DOCUMENT =
+  /^\s*(?:<!--(?:(?!-->)[\s\S])*-->\s*|<\?[^>]*>\s*)*<(?:!doctype|html|head|body)[\s/>]/i;
+
 /**
- * The page's own text is never searched for a place to insert at, because it can quote a head
- * tag in a script. After this head the parser ignores the page's own doctype and `<head>` tags,
- * still puts its metadata in the head, and merges the attributes of its `<html>` and `<body>`.
+ * Never search the page's text for a place to insert at: it can quote a head tag in a script.
+ * In front of a document our head stays open, so the parser goes on inside it: it ignores the
+ * page's own doctype and `<head>` tag, and closes the head where the page does. A fragment gets
+ * a body, because its scripts can expect one.
  */
-function withHead(html: string, additions: string): string {
-  return `<!doctype html><html><head>${additions}</head>${html}`;
+function withHead(content: string, additions: string): string {
+  const html = content.replace(/^\uFEFF/, "");
+  if (!STARTS_DOCUMENT.test(html)) {
+    return `<!doctype html><html><head>${additions}</head><body>${html}</body></html>`;
+  }
+  let openTag = "<head>";
+  if (/<head\s/i.test(html)) {
+    const head = new DOMParser().parseFromString(html, "text/html").head.cloneNode(false) as Element;
+    openTag = head.outerHTML.slice(0, -"</head>".length);
+  }
+  return `<!doctype html><html>${openTag}${additions}${html}`;
 }
 
 // JSON escaping alone does not stop an HTML parser from closing the script tag.

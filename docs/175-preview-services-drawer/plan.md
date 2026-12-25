@@ -104,7 +104,7 @@ backend or data-model changes; everything renders from the existing
   `start_service` once the service reports `stopped` on the status stream
   (sending both at once would race the still-running container). Tracked in a
   `restartPendingRef` set keyed by session and service, drained by an effect on the
-  `services` prop. A failed stop, or a Start or Stop from the user, drops the entry.
+  `services` prop. A Start or Stop from the user drops the entry.
 - **Crash affordance**: an errored service shows an error strip (with an `OOM`
   badge when the message matches `/oom/i`) and an **"Ask the agent to fix →"**
   link that prefills the composer via the existing `onSendToAgent` path.

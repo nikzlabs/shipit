@@ -123,6 +123,10 @@ describe("Settings", () => {
       await userEvent.type(await screen.findByTestId(`credential-${action}-input-cred_1`), "x{Escape}");
       expect(screen.queryByTestId(`credential-${action}-input-cred_1`)).toBeNull();
       expect(onClose).not.toHaveBeenCalled();
+
+      await userEvent.click(screen.getByLabelText("Manage DS"));
+      await userEvent.click(await screen.findByTestId(`credential-${action}-cred_1`));
+      expect(await screen.findByTestId(`credential-${action}-input-cred_1`)).toHaveValue(action === "rename" ? "DS" : "");
     });
   });
 

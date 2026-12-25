@@ -650,8 +650,8 @@ describe("issues-store warmTrackers retries while declarations are unreadable", 
 });
 
 describe("issues-store answers that outlived what they were asked for", () => {
-  const issueA = makeIssue({ id: "12", title: "A's 12" });
-  const issueB = makeIssue({ id: "12", title: "B's 12" });
+  const issueA = makeIssue({ id: "12", title: "A's 12", url: "https://github.com/acme/a/issues/12" });
+  const issueB = makeIssue({ id: "12", title: "B's 12", url: "https://github.com/acme/b/issues/12" });
 
   function deferredFetch() {
     const pending: ((body: unknown, status?: number) => void)[] = [];
@@ -705,6 +705,36 @@ describe("issues-store answers that outlived what they were asked for", () => {
     expect(useIssuesStore.getState().issuesByTracker.github).toEqual([issueB]);
   });
 
+  it("keeps the list of a tracker that was left before it answered", async () => {
+    const pending = deferredFetch();
+    const forGitHub = useIssuesStore.getState().fetchIssues("github");
+    const forLinear = useIssuesStore.getState().fetchIssues("linear:SHI");
+    pending[0]({ issues: [issueA] });
+    await forGitHub;
+    expect(useIssuesStore.getState()).toMatchObject({ issuesByTracker: { github: [issueA] }, loading: true });
+    pending[1]({ issues: [] });
+    await forLinear;
+    expect(useIssuesStore.getState().loading).toBe(false);
+  });
+
+  it("shows only the error of the tracker on screen", async () => {
+    const pending = deferredFetch();
+    const ask = () => [useIssuesStore.getState().fetchIssues("github"), useIssuesStore.getState().fetchIssues("linear:SHI")];
+    const first = ask();
+    pending[1]({ issues: [] });
+    pending[0]({ error: "GitHub is down" }, 502);
+    await Promise.all(first);
+    expect(useIssuesStore.getState()).toMatchObject({ error: "GitHub is down", loading: false });
+
+    const second = ask();
+    pending[3]({ error: "Linear is down" }, 502);
+    await second[1];
+    expect(useIssuesStore.getState().error).toBeNull();
+    pending[2]({ issues: [issueA] });
+    await second[0];
+    expect(useIssuesStore.getState()).toMatchObject({ error: null, loading: false });
+  });
+
   it("drops labels of the previous repository", async () => {
     const pending = deferredFetch();
     const forA = useIssuesStore.getState().fetchLabels();
@@ -717,7 +747,6 @@ describe("issues-store answers that outlived what they were asked for", () => {
   it("does not patch the new repository's issue with the result of a write to the previous one's", async () => {
     const pending = deferredFetch();
     const write = useIssuesStore.getState().setIssueStatus("github", issueA, "Done");
-    useIssuesStore.getState().setRepoScope("repo-b");
     useIssuesStore.setState({ issuesByTracker: { github: [issueB] }, detail: issueB });
     pending[0]({ issue: issueA });
     await expect(write).resolves.toBeNull();

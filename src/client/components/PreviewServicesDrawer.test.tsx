@@ -16,7 +16,7 @@ function svc(over: Partial<ManagedServiceState> & { name: string }): ManagedServ
 
 const baseProps = () => ({
   active: true,
-  send: vi.fn(),
+  send: vi.fn(() => true),
   onSendToAgent: vi.fn(),
   onSelectPreviewPort: vi.fn(),
   previewRunning: true,
@@ -193,21 +193,58 @@ describe("PreviewServicesDrawer", () => {
 
     it("does not start the same-named service of another session, and still starts its own", () => {
       const { props, rerender } = restartInSession("a");
-      const sendB = vi.fn();
+      const sendB = vi.fn(() => true);
+      rerender(<PreviewServicesDrawer services={web("stopped")} {...props} sessionId="b" send={sendB} />);
       rerender(<PreviewServicesDrawer services={web("stopped")} {...props} sessionId="b" send={sendB} />);
       expect(sendB).not.toHaveBeenCalledWith(start);
 
-      const sendA = vi.fn();
+      // Back in A, its cached list renders before the socket has moved from B.
+      const cached = web("stopped");
+      rerender(<PreviewServicesDrawer services={cached} {...props} sessionId="a" send={sendB} />);
+      expect(sendB).not.toHaveBeenCalledWith(start);
+
+      const sendA = vi.fn(() => true);
+      rerender(<PreviewServicesDrawer services={cached} {...props} sessionId="a" send={sendA} />);
+      expect(sendA).not.toHaveBeenCalled();
       rerender(<PreviewServicesDrawer services={web("stopped")} {...props} sessionId="a" send={sendA} />);
       expect(sendA).toHaveBeenCalledWith(start);
     });
 
-    it("is dropped when the stop fails", () => {
+    it("is dropped when the stop fails and the user starts the service", () => {
       const { props, rerender } = restartInSession("a");
       rerender(<PreviewServicesDrawer services={web("error")} {...props} />);
+      fireEvent.click(screen.getByRole("button", { name: "Start web" }));
       rerender(<PreviewServicesDrawer services={web("running")} {...props} />);
+      props.send.mockClear();
+      rerender(<PreviewServicesDrawer services={web("stopped")} {...props} />);
+      expect(props.send).not.toHaveBeenCalled();
+    });
+
+    it.each(["error", "starting"] as const)("survives a crash that reports %s after the click", (status) => {
+      const { props, rerender } = restartInSession("a");
+      rerender(<PreviewServicesDrawer services={web(status)} {...props} />);
+      rerender(<PreviewServicesDrawer services={web("stopped")} {...props} />);
+      expect(props.send).toHaveBeenCalledWith(start);
+    });
+
+    it("is not armed by a stop that could not be sent", () => {
+      const props = { ...baseProps(), sessionId: "a", send: vi.fn(() => false) };
+      const { rerender } = render(<PreviewServicesDrawer services={web("running")} {...props} />);
+      fireEvent.click(screen.getByRole("button", { name: "Expand services" }));
+      fireEvent.click(screen.getByRole("button", { name: "Restart web" }));
       rerender(<PreviewServicesDrawer services={web("stopped")} {...props} />);
       expect(props.send).not.toHaveBeenCalledWith(start);
+    });
+
+    it("waits for a start that could be sent", () => {
+      const { props, rerender } = restartInSession("a");
+      props.send.mockReturnValue(false);
+      rerender(<PreviewServicesDrawer services={web("stopped")} {...props} />);
+      props.send.mockReturnValue(true).mockClear();
+      rerender(<PreviewServicesDrawer services={web("stopped")} {...props} />);
+      expect(props.send).toHaveBeenCalledWith(start);
+      rerender(<PreviewServicesDrawer services={web("stopped")} {...props} />);
+      expect(props.send).toHaveBeenCalledTimes(1);
     });
 
     it("is dropped when the user presses Stop", () => {

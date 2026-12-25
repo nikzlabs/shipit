@@ -609,7 +609,7 @@ function StringCredentialRow({
             value={value}
             onChange={(e) => setValue(e.target.value)}
             data-escape-cancels
-            onKeyDown={(e) => { if (e.key === "Escape") setReplacing(false); }}
+            onKeyDown={(e) => { if (e.key === "Escape") { setReplacing(false); setValue(""); } }}
             placeholder="Paste the new key"
             aria-label={`New credential for ${route.label}`}
             className="min-w-0 flex-1 rounded border border-(--color-border-secondary) bg-(--color-bg-primary) px-1.5 py-0.5 text-xs text-(--color-text-primary) focus:border-(--color-border-focus) focus:outline-none"
