@@ -14,8 +14,7 @@ export function useTextareaSizing(
     if (SUPPORTS_FIELD_SIZING) return;
     const ta = textareaRef.current;
     if (!ta) return;
-
-    // grow, never shrink when the user deletes text).
+    // Reset first, or scrollHeight never shrinks when text is deleted.
     ta.style.height = "auto";
     const next = ta.scrollHeight;
     if (next > 0) ta.style.height = `${next}px`;

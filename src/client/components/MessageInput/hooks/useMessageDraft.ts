@@ -16,8 +16,7 @@ export function useMessageDraft({
 }) {
   const draftFocusKeyRef = useRef<string | undefined>(undefined);
   if (persistDraft && focusKey !== draftFocusKeyRef.current) {
-
-    // value because state updates from this branch haven't applied yet.
+    // Save the old draft now: `text` still belongs to the previous `focusKey`.
     if (draftFocusKeyRef.current) {
       saveDraftMessage(draftFocusKeyRef.current, text);
     }
@@ -25,8 +24,6 @@ export function useMessageDraft({
     const loaded = focusKey ? getSavedDraftMessage(focusKey) ?? "" : "";
     if (loaded !== text) setText(loaded);
   }
-
-  // Declared AFTER the prefill effect below in mount-time effect ordering so
 
   // eslint-disable-next-line no-restricted-syntax -- per-session draft persistence
   useEffect(() => {

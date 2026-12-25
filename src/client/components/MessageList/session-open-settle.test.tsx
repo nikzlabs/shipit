@@ -7,89 +7,17 @@ import { useSettingsStore } from "../../stores/settings-store.js";
 import type { SessionInfo, SessionStatus } from "../../../server/shared/types.js";
 
 /**
- * planning#595, second report — a session that opens still lands at the END once
- * its conversation has actually painted.
- *
- * `session-open-scroll.test.tsx` guards the first pin happening. This one guards
- * it LANDING, which is a different claim and the one the second report is about:
- * the pin measures a `content-visibility` estimate of a conversation that has
- * not painted, so it is thousands of pixels short at the moment the layout
- * effect finishes, and everything that closes that gap afterwards used to be
- * conditional. Measured in the dogfood instance over a 900-message transcript:
- * the pin landed at 79,714 of a real 84,075 and the corrections ran for a
- * further 760ms.
- *
- * ## The fake layout, and what it can fail on
- *
- * jsdom has no layout, so `scrollHeight` is modelled — but from the RENDERED
- * DOM, and in two stages, because the two stages ARE the defect: a row reports
- * `PLACEHOLDER_H` until the transcript is `paint()`ed and `ROW_H` afterwards,
- * exactly as a `[content-visibility:auto]` group reports its
- * `contain-intrinsic-size` until it renders. `scrollTop` clamps and fires
- * `scroll` on the clamp, as a real one does.
- *
- * Frames are pumped by hand (`frame()`): animation callbacks, then the clamp,
- * then a resize delivered to whoever observes the content element. This is a
- * MODEL and deliberately not a claim about Chrome's ordering — a real frame
- * fires pending scroll events before the animation callbacks, and a
- * programmatic `scrollTop` write queues a scroll event of its own, neither of
- * which this reproduces.
- *
- * What it cannot fail on, so nobody reads more into a green run than it says:
- * Chrome's decision about WHEN a group paints (the test picks the frame) and
- * the length of the plateau before it; deadline expiry, a backgrounded tab and
- * the settle loop's cap, since these frames run against the real clock and
- * cross no deadline deliberately; scroll anchoring;
- * `CompactLayout`'s competing `scrollTop` writes, which need row rectangles
- * jsdom does not give; real text measurement; and an interrupted deferred
- * render. Those were measured live in the dogfood instance instead, and the
- * numbers are in the PR.
- *
- * Of the fix, these cases distinguish the `ResizeObserver` pinning through the
- * open, its still standing down for a selection while it does, the hold
- * outlasting the plateau at the estimate, the scroll rule handing the view back
- * the moment the reader moves it, and hydration no longer being mistaken for an
- * appended user message. Every part is red on its own under one case or
- * another, here or in `useMessageScroll.test.tsx`; nothing is carried as
- * consistency alone.
- *
- * ## The third report, and the two sides it put on this file
- *
- * "If I scroll before the conversation is loaded, it is scrolled to the top."
- * The second cut kept that position on purpose; the report is that it must not.
- * Three cases hold the boundary: the gap scroll is DISCARDED at the commit that
- * first renders rows; a scroll once the rows are up is NOT (`leaves the reader
- * where they are once the conversation is on screen`); and a session that never
- * gets rows keeps the gap scroll, since no arrival will ever come to discard
- * it.
- *
- * They are not red for the same reasons, and the difference is worth stating.
- * The two gap-scroll cases fail against the previous cut — they are the
- * behaviour change. The other two are **non-regression** guards and pass
- * against it by construction; what each is red against is a WRONG way to make
- * the change. Exempting the gap from the scroll rule instead of discarding it
- * at the arrival turns the empty-session case red, and a hook that ignores
- * scrolls at all turns the post-arrival case red — but only because that case
- * grows the content after the reader scrolls (`growAfterPaint`). Without the
- * growth nothing even attempts a pin, and it passed against a hook with no
- * scroll handling at all. Both were found in review.
- *
- * `openSession` walks the switch as the fixture can drive it — the incoming
- * session's id commits while the OUTGOING rows are still rendered, a commit
- * whose reset makes those rows look like an arrival. (The client batches the id
- * and the clear into one commit, `session-actions.ts` `switchSession`, so this
- * shape is the fixture being pessimistic rather than a reproduction of it.)
- * Re-arming there would latch the open before the gap began, and the two
- * gap-scroll cases go back to keeping the position if the latch reads
- * `previousMessageCountRef` rather than the rows actually rendered last commit.
- *
- * Two of those live at the hook's level rather than here, because the geometry
- * has to be posed directly: telling our own echoed position from the reader's,
- * and the settle loop stopping for a selection. "lands at the end when a scroll
- * is reported while the height is still the estimate" below does NOT distinguish
- * the first — at that moment the position IS the bottom of the estimate and
- * reads near either way — and is here only because the open must survive the
- * event at all.
+ * A session that opens still lands at the END once its conversation has painted
+ * (planning#595).
+ * Rows report `PLACEHOLDER_H` until `painted` is true and `ROW_H` afterwards, as
+ * `content-visibility` groups do. Frames are pumped by hand: animation callbacks, then the
+ * clamp, then a resize. That is a model, not Chrome's order.
+ * Not covered: when Chrome paints a group, deadline expiry, a backgrounded tab, the settle
+ * loop's cap, scroll anchoring, `CompactLayout`'s own `scrollTop` writes, text measurement
+ * and interrupted deferred renders.
+ * The boundary: the first rows discard a scroll made in the loading gap. After that, or in a
+ * session that never gets rows, scrolling away from the bottom keeps the reader's position.
+ * Reasoning: docs/303-session-status-card/plan.md.
  */
 
 const VIEWPORT = 625;
@@ -259,11 +187,8 @@ function openSession(hooks: {
   /** Open a session that is mid-turn: its history ends with the user's own row. */
   endsInUser?: boolean;
   /**
-   * Grow the content after `afterPaint`, so the `ResizeObserver` fires again.
-   * Without it a case that asserts the reader is left alone asserts nothing:
-   * once the settle loop has ended and the height stops moving, no path even
-   * ATTEMPTS a pin, and the position survives a hook that ignores scrolls
-   * entirely. Found in review.
+   * Grow the content after `afterPaint`. Without it nothing attempts a pin, and a case about
+   * leaving the reader alone passes for a hook that ignores scrolls.
    */
   growAfterPaint?: boolean;
 } = {}): { top: number; fromBottom: number } {
@@ -337,12 +262,7 @@ describe("opening a session lands at the end once the conversation has painted",
   });
 
   it("obeys a selection made in the card while the conversation was loading", () => {
-    // The switch clears a selection that crossed it, because the conversation
-    // it was made in has gone. This one is made AFTER the switch, in the
-    // incoming session's own card — content that, for an idle session, is still
-    // on screen and is where the end of the conversation is. The reader is
-    // holding it, so the open does not move it. An earlier cut cleared it here
-    // and that is a reader's text destroyed to satisfy a scroll position.
+    // Made after the switch, in the incoming session's own card, so the reader is holding it.
     expect(openSession({
       duringGap: (scroller) => act(() => {
         const card = scroller.querySelector("[data-testid='session-status-card']")!;
@@ -356,12 +276,7 @@ describe("opening a session lands at the end once the conversation has painted",
   });
 
   it("lands at the end when the reader scrolled the card in the loading gap", () => {
-    // planning#595, third report: "if I scroll before the conversation is
-    // loaded, it is scrolled to the top". The second cut kept that position,
-    // reasoning that a card taller than the viewport is worth scrolling and a
-    // scroll is a scroll. It is not: there was no conversation on screen to
-    // hold a position IN, so the gesture cannot be the reader choosing where in
-    // it to be. The commit that ends the gap re-arms the open and discards it.
+    // No conversation was on screen, so the scroll cannot be a chosen position in it.
     expect(openSession({
       duringGap: (scroller) => act(() => {
         scroller.dispatchEvent(new Event("wheel"));
@@ -372,11 +287,7 @@ describe("opening a session lands at the end once the conversation has painted",
   });
 
   it("lands at the end after a gap scroll when the arriving history ends with the reader's own row", () => {
-    // The same gap scroll against a session opened mid-turn, before its first
-    // reply. It lands at the end for the ordinary reason above, and NOT via the
-    // appended-user-message path: hydration is not an append, and that path
-    // would also fire on an append after the open, where the reader's position
-    // does stand. Held apart by the two cases below.
+    // Hydration is not an append, so this must not go through the appended-user-message path.
     expect(openSession({
       endsInUser: true,
       duringGap: (scroller) => act(() => {
@@ -394,19 +305,11 @@ describe("opening a session lands at the end once the conversation has painted",
   });
 
   it("lands at the end when the conversation arrives already laid out", () => {
-    // A short conversation, or one Chrome sizes on the first pass: no estimate
-    // to correct, only the arrival. The arrival is itself a resize — card alone
-    // to card plus rows — so the observer still acts here; what the case holds
-    // is that the open does not depend on a LATER growth to land.
+    // The arrival is itself a resize, so the open does not depend on a later growth to land.
     expect(openSession({ duringGap: wheel, arrivesPainted: true }).fromBottom).toBe(0);
   });
 
   it("obeys a selection made in the conversation once it is on screen", () => {
-    // The boundary the open must not cross. A selection made in the rows that
-    // have just arrived is the reader holding content still, and every pinning
-    // path owes it the same stand-down it owes at any other moment — the open
-    // is a reason to place a conversation, never a licence to move text out
-    // from under a cursor.
     const result = openSession({
       beforePaint: (scroller) => act(() => {
         const row = scroller.querySelector("[data-compact-content]")!;
@@ -421,11 +324,8 @@ describe("opening a session lands at the end once the conversation has painted",
   });
 
   it("leaves the reader where they are once the conversation is on screen", () => {
-    // The other half of the promise, and the case that keeps the rest honest:
-    // the open must not go on overriding a reader who has taken the scroll. A
-    // gesture once the rows are up ends it, and their position stands — through
-    // a LATER growth, which is what makes the case fail on a hook that ignores
-    // the scroll rather than on one that has simply run out of things to do.
+    // The later growth is needed: without it the case passes for a hook that ignores the
+    // scroll.
     const result = openSession({
       growAfterPaint: true,
       afterPaint: (scroller) => {
@@ -441,12 +341,8 @@ describe("opening a session lands at the end once the conversation has painted",
   });
 
   it("keeps the reader's position through a clear and reload, after a switch that never went empty", () => {
-    // Found in review. The re-arm is latched at the arrival, and a switch whose
-    // commits never leave the transcript empty reaches no arrival to latch it —
-    // so a later clear-and-repopulate inside that session looked like a first
-    // arrival and discarded a position the reader had taken with the rows in
-    // front of them. Taking a position while a conversation is on screen latches
-    // it too, which is what that position MEANS.
+    // This switch never empties the transcript, so no arrival latches the open; a position
+    // taken with rows on screen must latch it too.
     show("s1");
     painted = true;
     const { container, rerender } = render(<MessageList messages={transcript("s1", 40)} isLoading={false} />);
@@ -475,12 +371,8 @@ describe("opening a session lands at the end once the conversation has painted",
   });
 
   it("leaves a scrolled card alone in a session that has no conversation at all", () => {
-    // The bound on discarding a gap scroll. A gap ends when the rows arrive,
-    // and in an empty session they never do — so the scroll still has to end
-    // the open there, or the card would be pinned to its end for as long as
-    // the session is displayed and every status update would yank a reader
-    // out of the paragraph they were on. The hold is discarded at the arrival,
-    // not suspended until one.
+    // The rows never arrive here, so the scroll itself must end the open, or every status
+    // update would move the reader.
     show("s1");
     painted = true;
     const { container } = render(<MessageList messages={[]} isLoading={false} />);

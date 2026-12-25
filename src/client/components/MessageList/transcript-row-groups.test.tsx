@@ -89,8 +89,6 @@ describe("MessageList — content-visibility sits on row groups", () => {
   });
 
   it("does not remount any row as messages are appended across a boundary", () => {
-
-    // affordable: it must only ever grow the last group.
     const base = transcript(19);
     const { rerender, container } = render(<MessageList messages={base} isLoading={false} />);
     expect(groupEls(container).length).toBe(1);
@@ -173,8 +171,8 @@ describe("MessageList — content-visibility sits on row groups", () => {
   });
 
   it("still bails out of unchanged rows, now that they have a group in between", () => {
-    // The grouping must not defeat planning#375's row memo. A group div is
-
+    // A group div is rebuilt on every render, inline `style` included; that must not defeat
+    // the row memo (planning#375).
     const base = transcript(45);
     const { rerender } = render(<MessageList messages={base} isLoading={false} />);
     for (let i = 0; i < 45; i++) expect(renders.get(`m-${i}`)).toBe(1);

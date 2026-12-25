@@ -32,8 +32,7 @@ describe("MessageInput — large paste becomes a file", () => {
   });
 
   it("cancels the browser's own insert so the text does not also land in the input", () => {
-    // jsdom never inserts pasted text, so an "input is empty" assertion would
-
+    // jsdom never inserts pasted text, so only `defaultPrevented` can prove this.
     render(<MessageInput surface="overlay" onSend={vi.fn().mockReturnValue(true)} disabled={false} />);
     const event = pasteText("x".repeat(LARGE_PASTE_THRESHOLD_CHARS));
     expect(event.defaultPrevented).toBe(true);
