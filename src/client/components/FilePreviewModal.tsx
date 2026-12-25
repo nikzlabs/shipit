@@ -48,7 +48,7 @@ export interface FilePreviewModalProps {
   onClose: () => void;
   onSendComments?: (payload: SendCommentsPayload) => void;
   onAskAgentReview?: (filePath: string) => void;
-  /** Moves the document to the Present tab. Resolves the reason when it cannot. Omitted where the session has no Present tab. */
+  /** Moves the document to the Present tab. Resolves the reason when it cannot. */
   onOpenInPresent?: (filePath: string) => Promise<string | null>;
 }
 

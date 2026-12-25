@@ -9,7 +9,7 @@ import {
   CaretRightIcon,
   DownloadSimpleIcon,
   SquaresFourIcon,
-  TrashIcon,
+  MinusCircleIcon,
 } from "@phosphor-icons/react";
 import { ICON_SIZE } from "../design-tokens.js";
 import { usePresentStore, type Presentation } from "../stores/present-store.js";
@@ -391,7 +391,7 @@ export function PresentPane({ isActiveTab, onSendComments, onAskAgentReview, onA
             <span className="hidden @2xl:inline">Download</span>
           </Button>
           {!galleryOpen && (
-            <WithTooltip label={review.composing ? "Finish your comment first" : "Remove from the Present tab. The file stays."}>
+            <WithTooltip label={review.composing ? "Finish your comment first" : "Remove from the Present tab. The file is not deleted."}>
               <Button
                 variant="ghost"
                 size="md"
@@ -400,7 +400,8 @@ export function PresentPane({ isActiveTab, onSendComments, onAskAgentReview, onA
                 className="shrink-0"
                 aria-label="Remove from Present tab"
               >
-                <TrashIcon size={ICON_SIZE.SM} />
+                <MinusCircleIcon size={ICON_SIZE.XS} />
+                <span className="hidden @2xl:inline">Remove</span>
               </Button>
             </WithTooltip>
           )}

@@ -39,11 +39,9 @@ import { ServiceRequestQueue } from "./service-request-queue.js";
 import { serviceRequestTimeoutMs, serviceTimeoutMessage } from "./service-request-timeouts.js";
 import { SseBroadcaster } from "./sse-broadcaster.js";
 import type { SseClient, WorkerSSEEvent } from "./sse-broadcaster.js";
-import { PresentRegistry, derivePresentId, type PresentMeta } from "./present-registry.js";
-import {
-  registerPresentFilesRoutes,
-  inferPresentMimeType,
-} from "./present-view.js";
+import { derivePresentId, inferPresentMimeType } from "../shared/present-file.js";
+import { PresentRegistry, type PresentMeta } from "./present-registry.js";
+import { registerPresentFilesRoutes } from "./present-view.js";
 import { McpConfigController } from "./mcp-config-controller.js";
 import { AgentController, type WorkerAgentFactory } from "./agent-controller.js";
 import { TerminalController } from "./terminal-controller.js";

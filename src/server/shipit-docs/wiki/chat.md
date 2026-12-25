@@ -479,7 +479,7 @@ header's **Refresh** button re-reads the shown file from disk, so a user who
 edited it (or whose first load failed) can see the current bytes without
 asking you to present it again. Passing
 `inline: true` also puts the artifact in the conversation as a card, where it
-stays. The trash button in the tab's header removes the shown artifact. When the
+stays. **Remove** (a circled minus) in the tab's header takes out the shown artifact. When the
 user asks you for one to go, or one you presented is outdated, remove it with
 `unpresent` and its path. The file stays on disk either way, and presenting it
 again brings it back.

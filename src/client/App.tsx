@@ -1917,7 +1917,7 @@ export default function App() {
             onClose={() => useFileStore.getState().closePreview()}
             onSendComments={handleFileSendComments}
             onAskAgentReview={handleAskAgentReview}
-            onOpenInPresent={isLocalMode ? undefined : openInPresent}
+            onOpenInPresent={openInPresent}
           />
         )}
         {editFile && (
