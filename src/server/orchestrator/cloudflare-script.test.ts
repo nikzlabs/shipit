@@ -13,7 +13,11 @@ const STUBS: Record<string, string> = {
   curl: `
 case "$*" in *" -o "*) while [ "$1" != "-o" ]; do shift; done; : > "$2" ;; *) echo '{}' ;; esac`,
   jq: `cat > /dev/null; [ -n "$STUB_API_FAILS" ] || echo stub-id`,
-  cloudflared: `case "$*" in "tunnel info"*) echo 11111111-2222-3333-4444-555555555555 ;; esac`,
+  cloudflared: `
+case "$*" in
+  "tunnel info"*) echo 11111111-2222-3333-4444-555555555555 ;;
+  "tunnel route dns shipit "*"$STUB_DNS_FAILS_FOR") [ -z "$STUB_DNS_ERROR" ] || { echo "Failed to add route: $STUB_DNS_ERROR" >&2; exit 1; } ;;
+esac`,
   ufw: 'echo "Status: active"',
   "apt-get": "",
   systemctl: "",
@@ -85,6 +89,61 @@ describe("deployment/vps/cloudflare.sh on a host that finished setup", () => {
     expect(status).not.toBe(0);
     expect(routed).toEqual([]);
     expect(calls).not.toContain("systemctl stop cloudflared");
+    expect(fs.readFileSync(conf(), "utf8")).toBe(before);
+  });
+
+  const tunnelConfig = () => path.join(dir, "etc/cloudflared/config.yml");
+
+  it.each<[string, Record<string, string>]>([
+    ["a changed domain", { SHIPIT_CF_DOMAIN: "b.example.com", ...TOKEN }],
+    ["a changed domain without Zero Trust", { SHIPIT_CF_DOMAIN: "b.example.com", SHIPIT_ALLOW_PUBLIC_UNAUTHENTICATED: "1" }],
+    ["the same domain", {}],
+    ["the wildcard only", { SHIPIT_CF_DOMAIN: "b.example.com", ...TOKEN, STUB_DNS_FAILS_FOR: "*.b.example.com" }],
+    ["a changed domain that was public", { SHIPIT_CF_DOMAIN: "b.example.com", ...TOKEN, WAS_PUBLIC: "1" }],
+  ])("leaves the running tunnel as it is when DNS cannot be set for %s", (_which, env) => {
+    if (env.WAS_PUBLIC) fs.writeFileSync(conf(), 'DOMAIN="a.example.com"\nREPO_URL=""\nZERO_TRUST_DONE=""\n');
+    fs.mkdirSync(path.dirname(tunnelConfig()), { recursive: true });
+    fs.writeFileSync(tunnelConfig(), "running");
+    const before = fs.readFileSync(conf(), "utf8");
+    const { status, output, calls } = run({ ...env, STUB_DNS_ERROR: "code: 10000, reason: Authentication error" });
+    expect(status).not.toBe(0);
+    expect(output).toContain("Authentication error");
+    expect(fs.readFileSync(tunnelConfig(), "utf8")).toBe("running");
+    expect(calls.filter((c) => /^systemctl (restart|stop)/.test(c))).toEqual([]);
+    expect(fs.readFileSync(conf(), "utf8")).toBe(before);
+  });
+
+  it.each<[string, Record<string, string>, string]>([
+    ["the first setup", { ...TOKEN }, "true"],
+    ["a change to a public domain", { SHIPIT_ALLOW_PUBLIC_UNAUTHENTICATED: "1" }, ""],
+  ])("finishes %s on a rerun after DNS failed", (which, extra, done) => {
+    if (which === "the first setup") fs.rmSync(conf());
+    const env = { SHIPIT_CF_DOMAIN: "b.example.com", ...extra };
+    expect(run({ ...env, STUB_DNS_ERROR: "code: 10000, reason: Authentication error" }).status).not.toBe(0);
+    const { status, output } = run(env);
+    expect(status, output).toBe(0);
+    expect(fs.readFileSync(conf(), "utf8")).toBe(`DOMAIN="b.example.com"\nREPO_URL=""\nZERO_TRUST_DONE="${done}"\n`);
+    expect(fs.readFileSync(tunnelConfig(), "utf8")).toContain('hostname: "b.example.com"');
+  });
+
+  it("goes on, with a warning, when the domain has a DNS record of its own", () => {
+    const { status, output } = run({
+      STUB_DNS_ERROR: "code: 1003, reason: An A, AAAA, or CNAME record with that host already exists.",
+    });
+    expect(status, output).toBe(0);
+    expect(output).toContain("WARNING: a.example.com already has a DNS record");
+    expect(fs.readFileSync(tunnelConfig(), "utf8")).toContain('hostname: "a.example.com"');
+  });
+
+  it.each(["b.example.com", "*.b.example.com"])("keeps the old domain when %s has a DNS record of its own", (taken) => {
+    const before = fs.readFileSync(conf(), "utf8");
+    const { status, output } = run({
+      SHIPIT_CF_DOMAIN: "b.example.com", ...TOKEN, STUB_DNS_FAILS_FOR: taken,
+      STUB_DNS_ERROR: "code: 1003, reason: An A, AAAA, or CNAME record with that host already exists.",
+    });
+    expect(status).not.toBe(0);
+    expect(output).toContain(`${taken} already has a DNS record`);
+    expect(fs.existsSync(tunnelConfig())).toBe(false);
     expect(fs.readFileSync(conf(), "utf8")).toBe(before);
   });
 

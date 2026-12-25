@@ -16,6 +16,7 @@ export {
   provisionProviderAccountCredentials,
   provisionSubAgentSpawnHome,
   readSessionAccountMarker,
+  requireSessionAccountMarker,
   readSessionResidentRoute,
   releaseSubAgentSpawnHome,
   removeSubAgentCredentials,

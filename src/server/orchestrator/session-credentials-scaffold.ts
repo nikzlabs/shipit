@@ -4,7 +4,7 @@ import path from "node:path";
 import type { AgentId } from "../shared/types/agent-types.js";
 import { GLOBAL_CREDENTIAL_FILENAME, writeContainerGitConfig } from "./git-config.js";
 import { chownToSessionWorker, chownTreeToSessionWorker, sealDirMode } from "./session-worker-uid.js";
-import { clearNonDirectories, copyFileIntoTree, copyIntoTree, readTreeText, writeTreeFile } from "../shared/session-tree.js";
+import { clearNonDirectories, copyFileIntoTree, copyIntoTree, withTreeFile, writeTreeFile } from "../shared/session-tree.js";
 
 export const SESSION_CREDENTIALS_SUBDIR = "sessions";
 
@@ -73,12 +73,16 @@ function isAgentId(key: string): key is AgentId {
   return Object.hasOwn(AGENT_CREDENTIAL_PATHS, key);
 }
 
-export function readSessionAccountMarker(
+/**
+ * Throws when the record is there and cannot be read. Use it before a credential is written: taken
+ * for "no account", such a record lets one account's token replace another's, or a newer one.
+ */
+export function requireSessionAccountMarker(
   credentialsRoot: string,
   sessionId: string,
 ): Partial<Record<AgentId, string>> {
   const dir = perSessionCredentialsDir(credentialsRoot, sessionId);
-  const raw = readTreeText(dir, SESSION_ACCOUNT_MARKER);
+  const raw = withTreeFile(dir, SESSION_ACCOUNT_MARKER, (file) => fs.readFileSync(file, "utf8"));
   if (raw === null) return {};
   try {
     const parsed = JSON.parse(raw) as unknown;
@@ -93,15 +97,29 @@ export function readSessionAccountMarker(
   }
 }
 
+/** For a caller that only compares the account: a record that cannot be read names none. */
+export function readSessionAccountMarker(
+  credentialsRoot: string,
+  sessionId: string,
+): Partial<Record<AgentId, string>> {
+  try {
+    return requireSessionAccountMarker(credentialsRoot, sessionId);
+  } catch (err) {
+    console.warn(`[session-credentials] could not read which accounts ${sessionId} holds:`, err);
+    return {};
+  }
+}
+
 export function writeSessionAccountMarker(
   credentialsRoot: string,
   sessionId: string,
   agentId: AgentId,
   accountId: string | null,
+  /** The record as already read, for a caller that must not fail on a second read. */
+  current = requireSessionAccountMarker(credentialsRoot, sessionId),
 ): void {
   const dir = perSessionCredentialsDir(credentialsRoot, sessionId);
   if (!fs.existsSync(dir)) return;
-  const current = readSessionAccountMarker(credentialsRoot, sessionId);
   if (accountId === null) {
     // eslint-disable-next-line @typescript-eslint/no-dynamic-delete -- keyed by the AgentId union, not arbitrary input
     delete current[agentId];
