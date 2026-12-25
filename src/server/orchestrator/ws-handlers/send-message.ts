@@ -618,6 +618,7 @@ function refuseArchived(ctx: FullCtx, sessionId: string): boolean {
 }
 
 export async function handleAnswerQuestion(ctx: FullCtx, msg: WsAnswerQuestion): Promise<void> {
+  const sendOrder = nextSendOrder();
   const answerText = msg.text?.trim()
     ? msg.text
     : Object.values(msg.answers).join(", ");
@@ -654,6 +655,7 @@ export async function handleAnswerQuestion(ctx: FullCtx, msg: WsAnswerQuestion):
     deliveryId: undefined,
     dictated: msg.dictated,
     clientRequestId: msg.requestId,
+    sendOrder,
   });
 
   // docs/329-user-steers-every-turn — an answer is a message from the user. A hold keeps it,

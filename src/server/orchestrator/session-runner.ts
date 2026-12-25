@@ -125,8 +125,6 @@ export interface SteeredMessage {
   /** In-memory replay-ack key. Without an ack at turn end, this steer is re-queued. */
   assembledPrompt?: string;
   delivered?: boolean;
-  /** docs/322 req 9 — sent before the release card of this turn, so it is no reply to it. */
-  beforeReleaseCard?: boolean;
   /** Without an ack, this steer is removed and NOT re-queued (`bestEffortSteer`). */
   bestEffort?: boolean;
   /** planning#691 — the bubble's id, which a re-queued steer keeps. */

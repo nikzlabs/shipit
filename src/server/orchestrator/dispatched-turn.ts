@@ -486,7 +486,8 @@ async function runDispatchedTurnInner(
       sessionId: runner.sessionId,
       persistGuard,
       prompt,
-      ...(attempt > 0 ? { continuesTurn: true } : {}),
+      // The first attempt already cleared the mark, so one that is set now came after it.
+      ...(attempt > 0 ? { continuesTurn: true, keepsAnswerHold: true } : {}),
       ...(insertedStatusContext ? { statusContext: insertedStatusContext } : {}),
       userText: text,
       ...(activity !== undefined ? { activity } : {}),

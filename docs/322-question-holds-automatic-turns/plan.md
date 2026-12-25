@@ -63,7 +63,7 @@ held", so a closed database cannot freeze the queue.
 - **`shipit release prepare --prerelease`**: its route posts the card at once, often in
   mid-turn, and saves the mark with it, so a retry, a restart or a turn that is already
   over does not lose it. A reply the agent reads inside that turn clears it at settlement;
-  a message sent before the card (`SteeredMessage.beforeReleaseCard`) does not.
+  a message sent before the card (`sentBeforeReleaseCard`, by send order) does not.
   `--confirm` itself clears nothing: the user's confirmation already did, and the mark can
   belong to a question by then. So an agent that proposes and tags in one turn, with no
   message from the user, leaves the session marked until the next one.
@@ -77,7 +77,9 @@ reply inside the turn, so the mark then stays until the user's next message.
 Codex can send text after its result, so the text is read once more before the release flow.
 Accepted limits there: an automatic turn already queued at the result starts anyway (the flow
 then has no proposal text either, so no card is posted), and a late `cancelled` marker leaves
-the mark until the user's next message.
+the mark until the user's next message. The same holds when the user restarts the container
+and replies while the old runner's flow still waits: that flow can set the mark again. A scheduled run that
+the replacement filed as finished in that moment stays finished.
 
 A question the agent writes only in its text sets no mark, also with a `voice_note`: the
 session then shows as idle, or as done once its PR merges. So the prompt tells every

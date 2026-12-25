@@ -78,7 +78,7 @@ import {
 import { releaseQueuedTurn } from "./queue-drain.js";
 import { endsOnReleaseProposal } from "./release-markers.js";
 import { POST_TURN_HOLD_MAX_MS } from "./post-turn-hold.js";
-import { publishAnswerHold } from "./turn-admission.js";
+import { publishAnswerHold, sentBeforeReleaseCard } from "./turn-admission.js";
 import { retireRewindUndo } from "./chat-history.js";
 import type { PersistedMessage } from "./chat-history.js";
 import { forgetHeldTurn, requeueHeldTurns } from "./held-turns.js";
@@ -623,7 +623,8 @@ export async function executeAgentTurn(
     !runner || thisTurnEpoch === undefined || runner.turnEpoch === thisTurnEpoch;
 
   const userRepliedInTurn = (): boolean =>
-    runner?.steeredMessages.some((s) => s.delivered && s.automatic !== true && !s.beforeReleaseCard) ?? false;
+    runner?.steeredMessages.some((s) =>
+      s.delivered && s.automatic !== true && !sentBeforeReleaseCard(runner, s.sendOrder)) ?? false;
 
   const persistGuard: { done: boolean; rowId?: number } = input.persistGuard ?? { done: false };
   const persistUserMessageOnce = (sid: string): boolean => {
@@ -1536,8 +1537,7 @@ export async function executeAgentTurn(
       }
       try {
         // Codex can send its last text after the result, so settlement did not see the proposal.
-        // A disposed runner's flow can end after the user replied on its replacement.
-        if (turnIsCurrent() && !runner.disposed && !turnFacts?.awaitingAnswer && endsOnReleaseProposal(turnText())) {
+        if (turnIsCurrent() && !turnFacts?.awaitingAnswer && endsOnReleaseProposal(turnText())) {
           publishAnswerHold(deps.answerHold, deps.listenerDeps, sessionId, true);
         }
         await deps.postTurnReleaseFlow(sessionId, runner.sessionDir, turnText(), emit);

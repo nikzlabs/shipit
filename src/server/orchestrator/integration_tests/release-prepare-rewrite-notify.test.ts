@@ -303,6 +303,22 @@ describe("Integration: a proposed prerelease waits for the user (docs/322 req 9)
     expect(waiting(sessionId)).toBe(false);
   });
 
+  it("does not take a message sent before the card as the answer when ShipIt handles it after the card", async () => {
+    credentialStore.setLiveSteering(true);
+    const { sessionId, claude } = await startRcTurn();
+    const runner = app.runnerRegistry.get(sessionId)!;
+    let release = (): void => {};
+    const verified = new Promise<boolean>((resolve) => { release = () => resolve(true); });
+    const verify = vi.spyOn(runner, "verifyRunningState").mockReturnValue(verified);
+    const steered = steer(sessionId, claude, "use the next patch version");
+    await vi.waitFor(() => expect(verify).toHaveBeenCalled(), 5000);
+    await prepare(sessionId);
+    release();
+    await steered;
+    await settle(sessionId, claude);
+    expect(waiting(sessionId)).toBe(true);
+  });
+
   it("marks it when the card arrives after the turn ended", async () => {
     const { sessionId, claude } = await startRcTurn();
     await settle(sessionId, claude);

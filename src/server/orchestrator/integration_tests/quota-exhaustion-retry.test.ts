@@ -212,6 +212,26 @@ describe("same-turn quota failover (docs/150-multiple-provider-subscriptions req
     dbManager.close();
   });
 
+  it("keeps the mark of a release card through a retry of an attempt without output (docs/322 req 9)", async () => {
+    const dbManager = createTestDatabaseManager();
+    const answerHold = new SessionManager(dbManager);
+    answerHold.track("s1");
+    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
+    const agents: FakeAgent[] = [];
+    const { deps } = makeDeps(agents);
+    runner.setSystemTurnDeps({ ...deps, answerHold });
+
+    runner.dispatch(testDispatch({ text: "cut an rc" }));
+    await waitFor(() => agents.length === 1 && agents[0]!.run.mock.calls.length === 1, "first agent run");
+    answerHold.setAwaitingAnswer("s1", true);
+    agents[0]!.emit("done", 1);
+    await waitFor(() => agents.length === 2 && agents[1]!.run.mock.calls.length === 1, "retry agent run");
+    expect(answerHold.isAwaitingAnswer("s1")).toBe(true);
+
+    runner.dispose({ force: true });
+    dbManager.close();
+  });
+
   it("tries each account once, then fails with the ledger-built all-refused report (docs/260-turn-level-account-routing reqs 6, 12)", async () => {
     const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
     const agents: FakeAgent[] = [];

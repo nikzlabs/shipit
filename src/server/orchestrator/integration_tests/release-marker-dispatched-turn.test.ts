@@ -159,26 +159,6 @@ describe("Integration: release marker in a turn started by the server", () => {
     client.close();
   });
 
-  it("leaves the mark alone when the runner was replaced before a late proposal is handled (docs/322 req 9)", async () => {
-    const { client, sessionId } = await openReleaseSession();
-    client.send({ type: "send_message", text: "cut a patch release", sessionId });
-    const claude = await waitForClaude(latest);
-    claude.initSession("agent-replaced");
-    claude.emit("event", { type: "result", subtype: "success", session_id: "agent-replaced" });
-    claude.emit("event", {
-      type: "assistant",
-      message: { content: [{ type: "text", text: `Proposing v0.5.2.\n\n${MARKER}` }] },
-    });
-    claude.emit("done", 0);
-    app.runnerRegistry.get(sessionId)!.dispose({ force: true });
-    await waitFor(
-      () => chatHistoryManager.load(sessionId).some((m) => m.releaseCard?.phase === "proposed"),
-      "the old runner's release flow",
-    );
-    expect(sessionManager.isAwaitingAnswer(sessionId)).toBe(false);
-    client.close();
-  });
-
   it("marks the session as waiting and holds automatic turns until the user replies (docs/322 req 9)", async () => {
     const reply = "Cancel the 0.5.2 release";
     const { client, sessionId } = await openReleaseSession();
