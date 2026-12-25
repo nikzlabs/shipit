@@ -590,7 +590,23 @@ describe("session-fork-merge: forkSession reports unresolved LFS content (planni
     );
   });
 
-  it("does not resolve one when the parent has no remote at all", async () => {
+  it("does not show the parent's local branch as a remote one when the refresh fails", async () => {
+    const { parentDir } = setupParent("offline");
+    const parentGit = (command: string): string =>
+      execSync(`git ${command}`, { cwd: parentDir, encoding: "utf8", stdio: "pipe" }).trim();
+    parentGit("branch shipit/other-local");
+    parentGit("commit --allow-empty -m Unpushed");
+    const { result, warnings } = await forkWithReport(parentDir, `file://${path.join(tmpDir, "gone.git")}`);
+    const refs = execSync("git for-each-ref --format='%(refname)' refs/remotes/origin", {
+      cwd: result.session.workspaceDir, encoding: "utf8",
+    });
+
+    expect(warnings.join("\n")).toContain("Could not refresh");
+    expect(refs).toContain("refs/remotes/origin/main");
+    expect(refs).not.toContain("shipit/parent-desc");
+  });
+
+  it("neither resolves one nor shows remote branches when the parent has no remote at all", async () => {
     const parentDir = path.join(tmpDir, "sandbox");
     fs.mkdirSync(parentDir, { recursive: true });
     execSync("git init -b main", { cwd: parentDir, stdio: "pipe" });
@@ -625,5 +641,9 @@ describe("session-fork-merge: forkSession reports unresolved LFS content (planni
     );
 
     expect(resolveTreeRemoteCredential).not.toHaveBeenCalled();
+    const [forkId] = fs.readdirSync(sessionsRoot);
+    expect(execSync("git for-each-ref refs/remotes/origin", {
+      cwd: path.join(sessionsRoot, forkId, "workspace"), encoding: "utf8",
+    })).toBe("");
   });
 });

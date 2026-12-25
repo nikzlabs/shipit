@@ -898,7 +898,8 @@ export async function markMergedAndPruneExcess(
     return { sessions: sessionManager.list() };
   }
 
-  if (createRepoGit && session.branch) {
+  // Without the merged commit, nothing shows that the branch holds no later work.
+  if (createRepoGit && session.branch && session.mergedHeadSha) {
     try {
       const cacheDir = getBareCacheDir(session.remoteUrl);
       const cacheGit = createRepoGit(cacheDir);

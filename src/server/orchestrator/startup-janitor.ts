@@ -695,7 +695,7 @@ async function sweepOrphanMergedBranches(
       const fullName = `shipit/${b.shortName}`;
       if (liveBranches.has(fullName)) return false;
       // A tip past the merged commit is work that no pull request holds.
-      return b.tip !== undefined && b.mergedHeads.has(b.tip) && !b.hasOpen;
+      return b.mergedHeads.has(b.tip) && !b.hasOpen;
     });
 
     if (branches.length > 0) {
@@ -734,7 +734,7 @@ async function sweepOrphanMergedBranches(
 
 interface ShipitBranch {
   shortName: string;
-  tip: string | undefined;
+  tip: string;
   hasOpen: boolean;
   mergedHeads: ReadonlySet<string>;
 }
@@ -757,7 +757,7 @@ async function fetchShipitBranchesWithPrStates(
     }
   `;
 
-  const branches: { name: string; tip: string | undefined }[] = [];
+  const branches: { name: string; tip: string }[] = [];
   let cursor: string | null = null;
   for (let page = 0; page < 50; page += 1) {
     const result: ShipitRefsQueryResult | null = await githubAuthManager.graphqlQuery(
@@ -765,7 +765,9 @@ async function fetchShipitBranchesWithPrStates(
     );
     const refs: ShipitRefsConnection | null | undefined = result?.data?.repository?.refs;
     if (!refs) break;
-    for (const node of refs.nodes) branches.push({ name: node.name, tip: node.target?.oid });
+    for (const node of refs.nodes) {
+      if (node.target) branches.push({ name: node.name, tip: node.target.oid });
+    }
     if (!refs.pageInfo.hasNextPage) break;
     cursor = refs.pageInfo.endCursor;
     if (!cursor) break;

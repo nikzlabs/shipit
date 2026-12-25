@@ -1818,6 +1818,36 @@ describe("PrStatusPoller", () => {
       vi.useRealTimers();
     });
 
+    it("drops a stored record of a pull request from a fork", async () => {
+      vi.useFakeTimers();
+      const foreign = makeGraphQLPrNode({ number: 666, isCrossRepository: true });
+      const stored = parsePrNode(foreign as never, "s1");
+      const sessionManager = makeSessionManager([
+        { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
+      ]);
+      vi.mocked(sessionManager.getAllPrStatuses).mockReturnValue([stored]);
+      const registry = makeFakeRegistry();
+      registry.setViewers("s1", 1);
+      const sseBroadcast = vi.fn();
+      const poller = new PrStatusPoller({
+        githubAuth: makeGitHubAuth({
+          data: { repository: { pullRequests: { nodes: [] }, coverage0: foreign } },
+        }),
+        sessionManager, sseBroadcast, runnerRegistry: registry,
+      });
+      poller.loadPersisted();
+      expect(poller.getStatus("s1")?.prNumber).toBe(666);
+
+      poller.trackSession("s1", "https://github.com/owner/repo");
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(poller.getStatus("s1")).toBeUndefined();
+      expect(sessionManager.setPrStatus).toHaveBeenCalledWith("s1", null);
+      expect(sseBroadcast).toHaveBeenCalledWith("pr_status", { updates: [], removals: ["s1"] });
+      poller.destroy();
+      vi.useRealTimers();
+    });
+
     it("asks GitHub whether each pull request comes from a fork", () => {
       expect(buildPrStatusQuery({ first: 5 })).toContain("isCrossRepository");
     });

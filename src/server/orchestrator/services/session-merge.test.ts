@@ -79,6 +79,7 @@ describe("markMergedAndPruneExcess — branch cleanup", () => {
 
   it("does not refresh credentials when GitHub auth is unauthenticated", async () => {
     const sessionId = trackMergedSession({ branch: "shipit/test-feature" });
+    sessionManager.setMergedHeadSha(sessionId, "merged1");
 
     const deleteBranch = vi.fn().mockResolvedValue(undefined);
     const setRemoteUrl = vi.fn().mockResolvedValue(undefined);
@@ -98,11 +99,12 @@ describe("markMergedAndPruneExcess — branch cleanup", () => {
     );
 
     expect(setRemoteUrl).not.toHaveBeenCalled();
-    expect(deleteBranch).toHaveBeenCalledWith("shipit/test-feature", undefined);
+    expect(deleteBranch).toHaveBeenCalledWith("shipit/test-feature", "merged1");
   });
 
   it("swallows deletion errors so post-merge handling continues", async () => {
     const sessionId = trackMergedSession({ branch: "shipit/broken" });
+    sessionManager.setMergedHeadSha(sessionId, "merged1");
 
     const deleteBranch = vi.fn().mockRejectedValue(new Error("network down"));
     const fakeRepoGit = {
@@ -140,6 +142,18 @@ describe("markMergedAndPruneExcess — branch cleanup", () => {
     );
 
     expect(result.sessions.find((s) => s.id === sessionId)?.mergedAt).toBeTruthy();
+  });
+
+  it("keeps the branch when the merged commit is unknown", async () => {
+    const sessionId = trackMergedSession({ branch: "shipit/test-feature" });
+    const createRepoGit = vi.fn();
+
+    await markMergedAndPruneExcess(
+      sessionManager, runnerRegistry, getBareCacheDir, sessionId, undefined, createRepoGit, undefined,
+    );
+
+    expect(createRepoGit).not.toHaveBeenCalled();
+    expect(sessionManager.get(sessionId)?.mergedAt).toBeTruthy();
   });
 
   it("skips branch deletion when the session has no branch recorded", async () => {

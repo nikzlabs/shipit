@@ -124,7 +124,12 @@ export class AutoMergeManager {
     summary: PrStatusSummary,
     owner: string,
     repo: string,
-    opts: { checkoutMissing?: boolean } = {},
+    opts: {
+      checkoutMissing?: boolean;
+      /** The commit that `summary.checks` describes, and the head GitHub reports, which can be newer. */
+      checkedSha?: string;
+      headSha?: string;
+    } = {},
   ): Promise<void> {
     const mergeState = this.states.get(sessionId);
     if (!mergeState?.enabled || !mergeState.managed) return;
@@ -143,6 +148,7 @@ export class AutoMergeManager {
     }
 
     if (summary.checks.state !== "success" && summary.checks.state !== "none") return;
+    if (opts.checkedSha && opts.headSha && opts.checkedSha !== opts.headSha) return;
 
     if (
       summary.reviewDecision === "review_required" ||
@@ -218,7 +224,7 @@ export class AutoMergeManager {
     }
 
     const result = await this.githubAuth.mergePullRequest(
-      owner, repo, summary.prNumber, mergeState.mergeMethod,
+      owner, repo, summary.prNumber, mergeState.mergeMethod, opts.checkedSha,
     );
 
     if (result.success) {

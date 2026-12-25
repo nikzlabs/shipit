@@ -6,7 +6,7 @@ ShipIt will not push the branch while any of its unpushed commits contains the m
 
 Fix it now:
 
-1. Find the commit: `git log -p --not --remotes=origin` shows every unpushed commit.
+1. Find the commit: `git log -p -c HEAD --not --remotes=origin` shows every unpushed commit.
 2. If it is a real credential, remove it from the file. Replace it with an environment variable read (`process.env.X` or the language equivalent) and, if the value is genuinely needed at runtime, tell the user to add it under Project Settings → Secrets. Never invent a placeholder that still looks like a token.
 3. If the credential was only ever an example, replace it with something that cannot be mistaken for real — a short, obviously-fake string with no valid prefix.
 4. Rewrite the commit so that no unpushed commit contains it. For the last commit, stage the fix and run `git commit --amend --no-edit`. For an older one, run `git reset --soft <the commit before it>` and commit again. Rewrite unpushed commits only, and do not push.

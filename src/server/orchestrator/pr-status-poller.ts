@@ -718,6 +718,10 @@ export class PrStatusPoller {
       if (this.tracker.mergedSessions.has(session.id)) continue;
       if (!session.branch) continue;
 
+      // A record made before forks were told apart.
+      const known = this.tracker.lastKnown.get(session.id);
+      if (known && focusedByPrNumber.get(known.prNumber)?.isCrossRepository) this.clearPersisted(session.id);
+
       const bulkNode = prByBranch.get(session.branch);
 
       if (bulkNode) {
@@ -791,7 +795,11 @@ export class PrStatusPoller {
           });
 
         if (!this.remediationArbiter.isClaimed(session.id)) {
-          this.autoMerge.handleManaged(session.id, summary, owner, repo, { checkoutMissing }).catch((err: unknown) => {
+          this.autoMerge.handleManaged(session.id, summary, owner, repo, {
+            checkoutMissing,
+            checkedSha: extractHeadSha(prNode),
+            headSha: extractCurrentHeadOid(prNode),
+          }).catch((err: unknown) => {
             console.error(`[pr-poller] Managed auto-merge error for ${session.id}:`, err);
           });
         }

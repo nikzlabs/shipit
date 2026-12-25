@@ -2,8 +2,11 @@ import { fetchGitHub } from "./github-api.js";
 
 const CHECKS_PAGE_SIZE = 100;
 const MAX_CHECKS_PAGES = 10;
+const FAILED_CONCLUSIONS: ReadonlySet<string | null> = new Set([
+  "failure", "cancelled", "timed_out", "action_required", "startup_failure",
+]);
 
-/** `complete: false` means entries exist that were not read; an unreadable first page reads as none. */
+/** `complete: false` means that entries can exist which were not read. */
 async function readCheckPages<T>(
   url: string,
   token: string,
@@ -13,12 +16,17 @@ async function readCheckPages<T>(
   for (let page = 1; page <= MAX_CHECKS_PAGES; page++) {
     try {
       const res = await fetchGitHub(`${url}?per_page=${CHECKS_PAGE_SIZE}&page=${page}`, token);
-      if (!res.ok) return { entries, complete: page === 1 };
+      if (!res.ok) {
+        // The answer to a token that may not read this list; a rate limit is also a 403.
+        const notPermitted = res.status === 404
+          || (res.status === 403 && res.headers.get("x-ratelimit-remaining") !== "0" && !res.headers.has("retry-after"));
+        return { entries, complete: page === 1 && notPermitted };
+      }
       const found = entriesOf(await res.json());
       entries.push(...found);
       if (found.length < CHECKS_PAGE_SIZE) return { entries, complete: true };
     } catch {
-      return { entries, complete: page === 1 };
+      return { entries, complete: false };
     }
   }
   return { entries, complete: false };
@@ -49,11 +57,12 @@ export async function getCheckStatus(
   );
   for (const check of checkRuns.entries) {
     if (check.conclusion === "success") passed++;
-    else if (check.conclusion === "failure" || check.conclusion === "cancelled" || check.conclusion === "timed_out") failed++;
+    else if (FAILED_CONCLUSIONS.has(check.conclusion)) failed++;
     else if (check.status !== "completed") pending++;
   }
 
-  if (!statuses.complete || !checkRuns.complete) pending++;
+  const partial = !statuses.complete || !checkRuns.complete;
+  if (partial && passed > 0) pending++;
 
   const total = passed + failed + pending;
   const state = total === 0 ? "none" as const : failed > 0 ? "failure" as const : pending > 0 ? "pending" as const : "success" as const;

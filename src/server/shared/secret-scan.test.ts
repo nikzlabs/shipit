@@ -36,6 +36,17 @@ function addedDiff(file: string, lines: string[]): string {
 }
 
 describe("scanDiffForSecrets — detection", () => {
+  it("counts a line of a merge only when it is new to every parent", () => {
+    const token = `ghp_${"B".repeat(36)}`;
+    const merge = (markers: string): string => [
+      "diff --combined a.ts", "--- a/a.ts", "+++ b/a.ts", "@@@ -1,1 -1,1 +1,3 @@@",
+      "  same", "+ from the other side", `${markers}const t = "${token}";`,
+    ].join("\n");
+    expect(scanDiffForSecrets(merge("++"))).toMatchObject([{ file: "a.ts", line: 3 }]);
+    expect(scanDiffForSecrets(merge("+ "))).toEqual([]);
+    expect(scanDiffForSecrets(merge(" +"))).toEqual([]);
+  });
+
   it("detects an Anthropic key in an added line", () => {
     const findings = scanDiffForSecrets(addedDiff("src/config.ts", [`const k = "${FAKE.anthropic}";`]));
     expect(findings).toHaveLength(1);

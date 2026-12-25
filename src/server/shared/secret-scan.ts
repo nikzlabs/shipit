@@ -118,6 +118,8 @@ export function scanDiffForSecrets(diff: string): SecretFinding[] {
   let currentFile = "(staged change)";
   let fileAllowlisted = false;
   let newLineNo = 0;
+  // A merge's combined diff has one marker column per parent; only a line that is new to all counts.
+  let parents = 1;
 
   for (const rawLine of diff.split("\n")) {
     if (rawLine.startsWith("+++ ")) {
@@ -144,12 +146,14 @@ export function scanDiffForSecrets(diff: string): SecretFinding[] {
     }
     if (rawLine.startsWith("--- ")) continue;
     if (rawLine.startsWith("@@")) {
+      parents = (/^@+/.exec(rawLine)?.[0].length ?? 2) - 1;
       const m = /\+(\d+)/.exec(rawLine);
       newLineNo = m ? parseInt(m[1], 10) : 0;
       continue;
     }
-    if (rawLine.startsWith("+")) {
-      const content = rawLine.slice(1);
+    const markers = rawLine.slice(0, parents);
+    if (markers === "+".repeat(parents)) {
+      const content = rawLine.slice(parents);
       if (!fileAllowlisted) {
         for (const { rule, match } of scanLine(content)) {
           const redacted = redactSecret(match);
@@ -171,7 +175,7 @@ export function scanDiffForSecrets(diff: string): SecretFinding[] {
       newLineNo++;
       continue;
     }
-    if (rawLine.startsWith(" ")) newLineNo++;
+    if (/^[ +]+$/.test(markers)) newLineNo++;
   }
 
   return findings;

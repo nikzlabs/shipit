@@ -276,11 +276,13 @@ A Codex review (planning#171) surfaced additional vectors, now closed:
   repo-relative paths, not a basename match — a stray `secret-scan.test.ts`
   elsewhere (or in a user repo) can't bypass the scan.
 - **Commits that ShipIt did not make, and commits it refused (req 1).** The
-  staged-diff scan covers only ShipIt's own commits. `GitManager.push` and the
-  force-pushes therefore scan every commit they would publish, one by one
-  (`scanUnpublishedCommits`), and throw `SecretPushRefusedError` on a finding. It
-  is the one place that every branch push by ShipIt goes through: auto-push, pull
-  request creation, merge, sync, and the push before a checkout is deleted. A
+  staged-diff scan covers only ShipIt's own commits. `GitManager.push`, the
+  force-pushes and the release-candidate tag push therefore scan every commit they
+  would publish, one by one (`scanUnpublishedCommits`), and throw
+  `SecretPushRefusedError` on a finding. Every push from a session's checkout goes
+  through them: auto-push, pull request creation, merge, sync, release, and the
+  push before a checkout is deleted. Of a merge, only a line that is new to every
+  parent counts. A
   commit that is already on the remote is not scanned, and neither is a rebased
   copy of one with the same patch, so rebasing published work is not refused. A scan that cannot run refuses the push.
   `post-turn.ts` runs the same scan when HEAD moved or a block stands, so the

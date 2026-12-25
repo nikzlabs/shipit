@@ -219,8 +219,7 @@ export async function postTurnCommit(
     const currentHeadHash = commitHash || await git.getHeadHash();
     const headMoved = Boolean(commitHash)
       || Boolean(opts.turnStartHeadHash && currentHeadHash && currentHeadHash !== opts.turnStartHeadHash);
-    // The auto-commit scan never sees a commit that the agent made, and one that was refused stays
-    // in the branch until it is rewritten, whatever later turns commit on top of it.
+    // Covers every commit that a push would publish; a standing block ends only when they are clean.
     const unpublishedFindings = headMoved || secretBlockedAtEntry ? await scanUnpublished(git) : [];
     const pushHeld = unpublishedFindings !== null && unpublishedFindings.length > 0;
     const blockedBy = secretFindings.length > 0 ? secretFindings : unpublishedFindings ?? [];

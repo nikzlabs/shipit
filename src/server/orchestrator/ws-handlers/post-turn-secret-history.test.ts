@@ -7,21 +7,19 @@ import { postTurnCommit } from "./post-turn.js";
 import { GitManager } from "../../shared/git.js";
 import { SessionManager } from "../sessions.js";
 import type { DatabaseManager } from "../../shared/database.js";
-import type { WsServerMessage } from "../../shared/types.js";
 import { createTestDatabaseManager } from "../integration_tests/test-helpers.js";
 
 // Built at runtime so this (non-allowlisted) test file carries no literal token.
 const FAKE_PAT = `ghp_${"A".repeat(36)}`;
 const BRANCH = "shipit/work";
 
-describe("postTurnCommit — a refused commit stays off the remote while the branch holds it", () => {
+describe("postTurnCommit — unpublished commits are scanned before a push", () => {
   let tmpDir: string;
   let workspace: string;
   let remote: string;
   let dbManager: DatabaseManager;
   let sessionManager: SessionManager;
   let armed: number;
-  let emitted: WsServerMessage[];
   let prompts: string[];
 
   const run = (cwd: string, ...args: string[]): string =>
@@ -48,7 +46,6 @@ describe("postTurnCommit — a refused commit stays off the remote while the bra
     sessionManager = new SessionManager(dbManager);
     sessionManager.track("s1", "Test", workspace);
     armed = 0;
-    emitted = [];
     prompts = [];
   });
 
@@ -74,7 +71,7 @@ describe("postTurnCommit — a refused commit stays off the remote while the bra
       {
         sessionDir: workspace,
         sessionId: "s1",
-        emit: (m) => emitted.push(m),
+        emit: () => undefined,
         turnSummary: "a turn",
         turnStartHeadHash,
         runner: { running: false, dispatch: (d: { text: string }) => prompts.push(d.text) } as never,
@@ -92,7 +89,7 @@ describe("postTurnCommit — a refused commit stays off the remote while the bra
   const cleanConfig = (): void => put("config.ts", "export const token = process.env.TOKEN;\n");
   const remoteBranch = (): string => run(remote, "branch", "--list", BRANCH);
 
-  it("stays refused after a later turn that only cleans the file", async () => {
+  it("keeps the block when the turn adds a commit", async () => {
     await turn(agentCommitsToken);
     expect(sessionManager.getSecretBlock("s1")).toBeDefined();
 
@@ -104,7 +101,7 @@ describe("postTurnCommit — a refused commit stays off the remote while the bra
     expect(sessionManager.getSecretBlock("s1")?.committed).toBe(true);
   });
 
-  it("stays refused after later turns that change nothing", async () => {
+  it("keeps the block across idle turns", async () => {
     await turn(agentCommitsToken);
     await turn(() => undefined);
     await turn(() => undefined);
@@ -114,7 +111,7 @@ describe("postTurnCommit — a refused commit stays off the remote while the bra
     expect(sessionManager.getSecretBlock("s1")).toBeDefined();
   });
 
-  it("scans the agent's own commit when ShipIt adds one on top in the same turn", async () => {
+  it("scans the agent's commit and ShipIt's commit of one turn", async () => {
     await turn(() => {
       agentCommitsToken();
       cleanConfig();
@@ -124,7 +121,7 @@ describe("postTurnCommit — a refused commit stays off the remote while the bra
     expect(sessionManager.getSecretBlock("s1")).toBeDefined();
   });
 
-  it("scans each commit of the turn, not only the turn's net change", async () => {
+  it("scans each commit of the turn", async () => {
     await turn(() => {
       agentCommitsToken();
       cleanConfig();
@@ -135,7 +132,7 @@ describe("postTurnCommit — a refused commit stays off the remote while the bra
     expect(sessionManager.getSecretBlock("s1")).toBeDefined();
   });
 
-  it("pushes and withdraws the block once the commit is rewritten without it", async () => {
+  it("pushes and withdraws the block once the commit is rewritten", async () => {
     await turn(agentCommitsToken);
     await turn(() => {
       cleanConfig();

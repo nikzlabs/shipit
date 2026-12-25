@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -81,6 +81,84 @@ describe("GitManager push — docs/213 secret-scan guard on unpublished commits"
     await git.forcePush("origin", BRANCH);
 
     expect(await git.getRefHash(`refs/remotes/origin/${BRANCH}`)).toBe(await git.getHeadHash());
+  });
+
+  it("force-pushes that rebase when another remote branch still holds the original commit", async () => {
+    await commit("fixture.txt", `${FAKE_PAT}\n`, "fixture");
+    await simpleGit(workspace).push(["-u", "origin", BRANCH]);
+    await simpleGit(workspace).push("origin", `${BRANCH}:shipit/stacked`);
+    await simpleGit(workspace).fetch("origin");
+    await simpleGit(workspace).checkout("main");
+    await commit("base.txt", "base\n", "base moves");
+    await git.push("origin", "main");
+    await simpleGit(workspace).checkout(BRANCH);
+    await simpleGit(workspace).rebase(["main"]);
+
+    expect(await git.scanUnpublishedCommits(BRANCH)).toEqual([]);
+  });
+
+  it("takes from a merge only what neither side holds", async () => {
+    await commit("shared.txt", "one\n", "branch side");
+    await simpleGit(workspace).checkout("main");
+    await commit("shared.txt", `${FAKE_PAT}\n`, "base side");
+    await simpleGit(workspace).push("origin", "main");
+    await simpleGit(workspace).checkout(BRANCH);
+
+    await git.mergeOverride("main");
+    expect(await git.scanUnpublishedCommits(BRANCH)).toEqual([]);
+
+    await simpleGit(workspace).reset(["--hard", "HEAD~1"]);
+    await expect(simpleGit(workspace).merge(["main"])).rejects.toThrow();
+    fs.writeFileSync(path.join(workspace, "shared.txt"), `merged ${FAKE_PAT}x\n`);
+    await simpleGit(workspace).add("-A").commit("resolve");
+    expect(await git.scanUnpublishedCommits(BRANCH)).toMatchObject([{ file: "shared.txt", line: 1 }]);
+  });
+
+  it("refuses a release tag on a commit that would publish a secret", async () => {
+    await commit("config.ts", `const t = "${FAKE_PAT}";\n`, "add");
+    await expect(git.createAndPushTag("v1.0.0-rc.1", "rc")).rejects.toBeInstanceOf(SecretPushRefusedError);
+    expect(await simpleGit(workspace).tags()).toMatchObject({ all: [] });
+
+    await git.createAndPushTag("v1.0.0-rc.1", "rc", "origin", "origin/main");
+    expect(await simpleGit(workspace).listRemote(["--tags", "origin"])).toContain("v1.0.0-rc.1");
+  });
+
+  it("publishes the scanned commit, not one made during the scan, and records the upstream", async () => {
+    await commit("a.txt", "a\n", "clean");
+    const scanned = await git.getHeadHash();
+    const scan = git.scanUnpublishedCommits.bind(git);
+    vi.spyOn(git, "scanUnpublishedCommits").mockImplementation(async (...args) => {
+      const findings = await scan(...args);
+      await commit("b.txt", "b\n", "made during the scan");
+      return findings;
+    });
+
+    await git.push("origin", BRANCH);
+
+    expect(await git.getRefHash(`refs/remotes/origin/${BRANCH}`)).toBe(scanned);
+    expect(await git.aheadBehind("@{upstream}")).toEqual({ ahead: 1, behind: 0 });
+  });
+
+  it("does not push a branch below the name in place of a missing branch", async () => {
+    await simpleGit(workspace).raw(["branch", "topic/sub"]);
+    await expect(git.push("origin", "topic")).rejects.toThrow(/src refspec/);
+    expect(await remoteHas("topic")).toBe(false);
+  });
+
+  it("refuses a rewinding force-push also when a tag has the branch's name", async () => {
+    await commit("a.txt", "a\n", "first");
+    await commit("b.txt", "b\n", "second");
+    await git.push("origin", BRANCH);
+    await simpleGit(workspace).raw(["tag", BRANCH, "HEAD"]);
+    await simpleGit(workspace).reset(["--hard", "HEAD~1"]);
+    await expect(git.forcePush("origin", BRANCH)).rejects.toThrow();
+    expect((await simpleGit(workspace).listRemote(["origin", `refs/heads/${BRANCH}`])).split("\t")[0])
+      .toBe(await git.getRefHash(`refs/tags/${BRANCH}`));
+  });
+
+  it("does not push a tag in place of a missing branch", async () => {
+    await simpleGit(workspace).raw(["tag", "shipit/tagged"]);
+    await expect(git.push("origin", "shipit/tagged")).rejects.toThrow(/src refspec/);
   });
 
   it("still leaves an unknown branch to git's own error", async () => {
