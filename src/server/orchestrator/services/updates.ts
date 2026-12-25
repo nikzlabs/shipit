@@ -285,13 +285,7 @@ export async function checkForUpdates(): Promise<UpdateStatus> {
   }
 }
 
-/**
- * The WRITE half only. It used to end with `checkForUpdates()`, which made a
- * routine network failure indistinguishable from a channel that never
- * changed — the read throws its own 503 long after the write has landed. The
- * caller composes the two, so each can report for itself (docs/299 → "Saved"
- * has to mean saved).
- */
+/** Write only: a failed update check must not look like a failed write, so the caller runs the check. */
 export async function writeReleaseChannel(channel: ReleaseChannel): Promise<void> {
   if (channel !== "stable" && channel !== "edge") {
     throw new ServiceError(400, `Invalid channel: ${String(channel)}`);

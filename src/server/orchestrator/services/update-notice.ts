@@ -61,14 +61,12 @@ export function currentUpdateNotice(store: UpdateNoticeStore, anchor: string): U
 }
 
 /**
- * Runs the check, records it, and broadcasts the result — the single act every
- * caller performs, so a manual check and the daily one cannot disagree about
- * when the day was last checked. Rethrows what `checkForUpdates` throws.
+ * Checks, records and broadcasts. The manual check and the daily one both go through this
+ * one act, so they agree on when the last check was. Rethrows what
+ * `checkForUpdates` throws.
  *
- * A git fetch is long enough for the record to change underneath it, so the
- * attempt doubles as a claim: written before the fetch, re-read after. A caller
- * whose claim was taken over returns its status but records nothing — it is
- * answering a question the install has stopped asking.
+ * The attempt is a claim: written before the fetch and re-read after it. A caller whose
+ * claim was taken over returns its status but records nothing.
  */
 export async function checkUpdatesAndRecord(deps: UpdateNoticeDeps): Promise<UpdateStatus> {
   const at = new Date(deps.now?.() ?? Date.now()).toISOString();
@@ -96,11 +94,7 @@ export async function checkUpdatesAndRecord(deps: UpdateNoticeDeps): Promise<Upd
   return status;
 }
 
-/**
- * Forgets what the last check found, without touching the dismissal. The
- * channel decides what "latest" means, so on a switch the old channel's answer
- * is not a worse answer — it is an answer to a different question.
- */
+/** On a channel switch the old result no longer applies, because the channel defines "latest"; the dismissal does. */
 export function invalidateUpdateResult(deps: UpdateNoticeDeps): void {
   const current = deps.store.getUpdateNotice(deps.anchor);
   if (!current?.result) return;

@@ -57,15 +57,9 @@ interface VoiceKeyAdoptionOffer {
 }
 
 /**
- * A voice key is stored for speech alone and buys no background work, so an
- * install whose only OpenAI key is that one lost cleanup when it moved onto the
- * background-work choice (docs/299-direct-provider-calls req 5). Adopting it as
- * an ordinary model-provider credential is the migration, following the
- * precedent docs/252-custom-models req 20 set for environment-supplied ones.
- *
- * The mapping is declared rather than inferred from ids that happen to match:
- * voice providers and model providers are separate catalogues, and most entries
- * of either appear in only one of them.
+ * Voice keys that can also serve as a model-provider credential
+ * (docs/299-direct-provider-calls req 5). Declared, not inferred from matching ids:
+ * voice providers and model providers are separate catalogues.
  */
 const ADOPTABLE_VOICE_KEYS: {
   voiceProviderId: string;
@@ -84,14 +78,9 @@ function unadoptedVoiceKeys(credentialStore: CredentialStore): AdoptableVoiceKey
 }
 
 /**
- * Adoption seeds background work only when nothing is set, so a pin ShipIt
- * cannot run keeps cleanup broken unless the pin is this very credential.
- * Offering adoption there would promise something it cannot deliver.
- *
- * The question is put to the resolver rather than answered again here: it reads
- * a pin through retirement, so a pin on a retired model that the adopted
- * credential still reaches by its declared successor is runnable, and a rule
- * restated in this file would call it dead.
+ * Adoption seeds background work only when nothing is set, so a pin the adopted key
+ * cannot run would make the offer false. Ask the resolver, which also follows a retired
+ * pin to its successor; do not restate its rule here.
  */
 function adoptionWouldRunCleanup(
   credentialStore: CredentialStore,
@@ -132,14 +121,10 @@ function findVoiceKeyAdoptionOffer(
 }
 
 /**
- * Takes the offer: the key becomes an ordinary model-provider credential —
- * visible, renameable, removable, ordered with the rest — and nothing about the
- * voice key changes, since speech still reads it from where it was.
- *
- * Writing the background-work choice is deliberately NOT done here. The caller
- * runs the existing seeding, which writes only when nothing is set
- * (`seedNonTurnModel`), because choosing a model on the user's behalf is what
- * docs/252-custom-models req 9 reserves for them.
+ * Takes the offer: the key also becomes an ordinary model-provider credential, and
+ * speech still reads the voice key. Does not choose a background-work model: the
+ * caller's `seedNonTurnModel` does that, only when none is set
+ * (docs/252-custom-models req 9).
  */
 export function adoptVoiceKeyAsCredential(
   credentialStore: CredentialStore,

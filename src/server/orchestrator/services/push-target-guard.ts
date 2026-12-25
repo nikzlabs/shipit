@@ -1,19 +1,7 @@
 /**
- * Refuse to publish a ref the session does not own.
- *
- * Every automatic push resolves its target with `getCurrentBranch()`, so the
- * target is whatever happens to be checked out — and nothing downstream asks
- * whether that is the session's own branch. A workspace sitting on the base
- * branch therefore aims the pull-request flow's force-push at `main` itself,
- * publishing a local `main` that was frozen at clone time and deleting every
- * merge since. GitHub keeps reporting those pull requests as merged, because it
- * records the merge on the pull request and not from the branch's contents, so
- * the loss surfaces only when somebody reads the base branch by hand.
- *
- * The checkout can reach the base branch without anything going wrong in
- * ShipIt: `git checkout main` is an ordinary command, and a workspace restore
- * for a session with no recorded branch leaves the clone on its default
- * checkout, which is the default branch.
+ * Refuses to publish a shared branch. Check the branch the push names, or the one checked out when
+ * it names none. A clone's local `main` is frozen at clone time, so publishing it can delete merged
+ * work (docs/312-base-branch-push-protection req 7).
  */
 export interface PushTargetGit {
   getDefaultBranch(): Promise<string>;
@@ -22,16 +10,9 @@ export interface PushTargetGit {
 
 export interface SharedBranchOptions {
   /**
-   * Refuse only a default branch a remote-tracking ref proves.
-   *
-   * `getDefaultBranch()` returns the literal "main" when it can read nothing, so
-   * a repository whose origin holds no refs yet reports a default it has never
-   * had. For a FORCE-push that guess is the right way to fail — an unreadable
-   * remote is not a cleared one. For an ORDINARY push it is wrong: a session
-   * created from a template starts on a local `main` with no recorded branch,
-   * and refusing there would stop a new project publishing its first branch
-   * onto the empty repository the user just pointed it at. Nothing on that
-   * remote can be destroyed, because nothing is on it.
+   * Refuse only a default branch that a remote-tracking ref proves: `getDefaultBranch()` guesses
+   * "main" for an empty remote, and an ordinary first push there must be allowed. A force-push
+   * keeps the guess, because an unreadable remote is not a cleared one.
    */
   requireVerifiedDefault?: boolean;
 }

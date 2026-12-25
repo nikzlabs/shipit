@@ -200,15 +200,11 @@ function renameOwnReferences(config: McpServerConfig, oldName: string): McpServe
 }
 
 /**
- * Reconciles a server's stored secrets to the keys its new config refers to,
- * plus whatever the save explicitly submits. A value comes from the submitted
- * secrets, else from the same key under the old name, else from what is already
- * stored; anything else in either namespace is dropped and reported as cleared.
- *
- * The carry-over is what makes a rename non-destructive. The edit form blanks
- * stored values and labels them "(unchanged)", so a renamed server submits no
- * replacement for them — deleting the old namespace outright lost credentials
- * the user could no longer see, and the form could not re-enter (planning#565).
+ * Keeps the secrets the new config references plus those submitted, and reports the rest as cleared,
+ * except a key another server still references.
+ * A value comes from the submitted secrets, else from the old name's key, else from the stored key.
+ * The old name counts because the edit form shows stored values only as "(unchanged)" and submits
+ * none, so a rename would lose them (planning#565).
  */
 function reconcileSecrets(
   credentialStore: CredentialStore,
@@ -231,10 +227,7 @@ function reconcileSecrets(
     if (value) keep.set(key, value);
   }
 
-  // Nothing in one server's namespace is private to it: a config may refer to a
-  // key stored under another server's name, and this edit is not that server's.
-  // Only implicit cleanup defers to that — a save that names the key and submits
-  // an empty value has asked for it, and is answered.
+  // A key another server references is cleared only by an explicit empty value.
   const usedElsewhere = new Set(
     Object.values(credentialStore.getAllMcpServers())
       .filter((s) => s.name !== oldName && s.name !== config.name)
@@ -315,12 +308,8 @@ export function updateMcpServer(
 }
 
 /**
- * One field of a stored server, and nothing else of it. Deliberately not
- * {@link updateMcpServer} with the stored config: that reconciles the stored
- * secrets against the config it is handed, so a secret the config does not
- * `$secret:`-reference — which {@link addMcpServer} accepts — is cleared by a
- * caller that meant to change one boolean (docs/299-agent-settings-access,
- * plan.md → Collections are patched, never replaced).
+ * Not {@link updateMcpServer}: that would clear stored secrets the config does not reference,
+ * which {@link addMcpServer} accepts (docs/299-agent-settings-access).
  */
 export function setMcpServerEnabled(
   credentialStore: CredentialStore,

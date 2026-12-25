@@ -1,8 +1,3 @@
-/**
- * docs/298-broken-workspace-visibility — the open-time half of the marker: the disk
- * janitor only ever looks at a session idle enough to evict, so a session the user
- * has open was the one case nothing evaluated.
- */
 import { afterEach, describe, it, expect, vi } from "vitest";
 import { chmod, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -114,11 +109,6 @@ describe("refreshWorkspaceBlockOnActivation", () => {
     expect(sessionManager.state.workspaceBlock).toBe("secret");
   });
 
-  /**
-   * `git status` reports an omitted DIRECTORY, but an unreadable FILE looks merely
-   * modified and is only found when `git add` fails — and the stored kind does not
-   * say which variant it was. So a clean inspection is not evidence of repair.
-   */
   it("keeps an unreadable marker, whose file variant it cannot detect", async () => {
     const sessionManager = makeSessionManager({ id: "s1", workspaceBlock: "unreadable" });
 
@@ -238,11 +228,6 @@ function makeSessionList(sessions: (Partial<SessionInfo> & { id: string })[]) {
   };
 }
 
-/**
- * docs/298 — the third writer: one pass after boot, because the janitor only ever
- * inspects a checkout it is about to evict and activation needs the user to open
- * the tab.
- */
 describe("sweepWorkspaceBlocksAtStartup", () => {
   const roots: string[] = [];
 

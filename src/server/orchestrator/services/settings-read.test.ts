@@ -15,7 +15,7 @@ import {
   isPayloadDeclaration,
 } from "../../shared/settings-catalogue/index.js";
 
-/** The own-route settings whose reader answers from this test's default deps. */
+/** Two own-route settings, both readable once an egress store is supplied. */
 const OWN_ROUTE_READ_KEYS = ["advanced.releaseChannel", "network.egressContained"];
 import {
   getSettingForAgent,
@@ -33,44 +33,20 @@ import {
 } from "./settings-read.js";
 
 /**
- * No field of the read may be a plain string — the guard that stops the next
- * one being added raw (docs/299-agent-settings-access req 2, planning#577).
+ * A new string-typed field on a read view must be {@link Rendered} or be listed in its
+ * assertion below, or typecheck fails (docs/299-agent-settings-access req 2, planning#577).
  *
- * `shipit settings list` and `get` are a line-oriented format, so every
- * free-text field of these views becomes a LINE of what an LLM parses. The
- * first version of this rule was applied field by field and missed the one that
- * was not a literal — an item's `notes`, which interpolated a credential
- * route's stored `status`. So the rule is stated as a TYPE here instead: a new
- * string-typed field on any of these views fails `npm run typecheck` until it
- * is either minted as {@link Rendered} or named below.
+ * The check looks through arrays, nested objects and unions. It does not catch a
+ * template-literal type.
  *
- * **It looks THROUGH arrays, nested objects and union members**, and took three
- * passes to get there: the first tested each direct property, so `notes:
- * string[]` — the exact regression it exists to prevent — passed it; the second
- * tested a union whole, so `string | null` passed; the third walked `{}` looking
- * for a dangerous key and found none, though `{}` accepts any string at all.
- * What it still does not catch is a template-literal type
- * (`` `status:${string}` ``), which is a string subtype no mint produces and
- * nothing here has ever declared — recorded as its edge rather than claimed
- * away.
- *
- * Three names are exempt, and the exemption is a decision rather than a claim
- * about what TypeScript prevents — nothing stops `String(x)` printing an
- * `unknown`. `value`, `shape` and `live` are the machine-readable half of the
- * response: the shim serializes `shape` and `live` through `renderJson` and
- * never prints `value` at all, `display` being the line that carries it. A
- * fourth name added here needs the same argument made at the renderer.
- *
- * `key` stays plain as a declared catalogue constant, and the address a caller
- * passes back. `items` is exempt on both entries only because it carries
- * `value` at one remove — `SettingItemView` has an assertion of its own below,
- * which is what actually covers an item's fields.
+ * `value`, `shape` and `live` are exempt as the machine-readable half: they are only
+ * printed through `renderJson`, which also escapes the line breaks plain JSON leaves. `key` is a catalogue
+ * constant. `items` is exempt because it carries `value`; `SettingItemView` has its own
+ * assertion.
  */
 type PlainStringIn<V> =
-  // Distributes, so a UNION is judged member by member: `string | null` fails
-  // `[V] extends [string]` as a whole and is a plain string in the half that
-  // matters. The first version of this guard tested the union whole and let
-  // every mixed field through.
+  // Distributes, so a union is judged member by member: `string | null` fails
+  // `[V] extends [string]` as a whole.
   V extends unknown
     ? [V] extends [string]
       // A branded string (`Rendered`) and a string literal are string SUBtypes,
@@ -271,7 +247,7 @@ describe("listSettingsForAgent", () => {
         : (declaration.scope === "project" ? "no_repository" : "read_failed");
       expect(reason, key).toBe(expected);
     }
-    // The payload settings and the two own-route readers all read.
+    // The payload settings and those two own-route settings all read.
     for (const declaration of ALL_SETTINGS) {
       if (!isPayloadDeclaration(declaration) && !OWN_ROUTE_READ_KEYS.includes(declaration.key)) continue;
       expect(unreadable, declaration.key).not.toHaveProperty(declaration.key);
@@ -487,7 +463,6 @@ describe("saved is not effective", () => {
     and at every future start. What that says nothing about is the container in
     front of the user: revoking the capability saves without rebuilding it
     (`updateSandboxCapabilities`), so a session that started open is still open.
-    Returning on the capability alone dropped that answer.
   */
   it("names the capability AND what the container it is running in is doing", async () => {
     const entry = await getSettingForAgent(
@@ -570,15 +545,8 @@ describe("saved is not effective", () => {
     expect(entry.effect.detail).toContain("cannot reach this machine, private networks or the tailnet");
   });
 
-  /*
-    The two non-active statuses are NOT the same answer, and reading them as one
-    was wrong in the case req 3 exists for. `no-sidecar` means enforcement is on
-    with no sidecar image, and `container-lifecycle.ts:747` THROWS rather than
-    start a contained session — so this setting is not irrelevant, it is what is
-    blocking the container, and turning it off is what unblocks it. Saying
-    "excluded — no session is contained whatever this is set to" sent the agent
-    to look somewhere else.
-  */
+  // `no-sidecar`: ShipIt refuses to create a contained container, so this setting is what
+  // blocks the session (req 3). An already running container is unaffected.
   describe("a no-sidecar install refuses to start a contained session", () => {
     const noSidecar = (
       over: Parameters<typeof egressStore>[0] = {},
@@ -626,12 +594,8 @@ describe("saved is not effective", () => {
       expect(entry.effect.detail).toContain("SESSION_EGRESS_SIDECAR_IMAGE");
     });
 
-    /*
-      The refusal answers what the NEXT start does, which is a different question
-      from what is true of the session now — so it rides the other answers rather
-      than replacing them. Each case below lost its own diagnosis when an earlier
-      version of this fix returned early on the refusal.
-    */
+    // The refusal says what the next start does, so it is appended to the answer about the
+    // session now and never replaces it.
     it("still names the sandbox capability, and the refusal that survives granting it", async () => {
       const entry = await getSettingForAgent(
         deps({
@@ -662,9 +626,8 @@ describe("saved is not effective", () => {
     });
 
     it("does not tell a session that is already running that it cannot run", async () => {
-      // The sidecar image can go away while a contained container is up:
-      // `container-lifecycle.ts:747` governs creation, not an existing
-      // container, which keeps the firewall and allowlist it started with.
+      // The sidecar image can go away while a contained container is up. The refusal
+      // governs creation; a running container keeps its firewall and allowlist.
       const entry = await getSettingForAgent(
         noSidecar({ globalEnabled: true }, { status: "running", egressContainedAtStart: true }),
         "s1",

@@ -69,9 +69,8 @@ describe("buildTextChange", () => {
   });
 
   it("still shows both versions whole when the change is too large to align", () => {
-    // Single-character lines are the shape that blows past MAX_DIFF_CELLS. The
-    // fallback says less about which lines survived and still displays
-    // everything the button would write.
+    // Exceeds MAX_DIFF_CELLS. A proposal this large is refused by its line limit, but only
+    // after the diff is built.
     const before = Array.from({ length: 1200 }, (_, i) => String(i % 7)).join("\n");
     const after = Array.from({ length: 1200 }, (_, i) => String((i + 3) % 7)).join("\n");
 

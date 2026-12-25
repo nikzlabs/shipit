@@ -70,36 +70,12 @@ import type { GlobalSettings } from "./types.js";
 import { ServiceError } from "./types.js";
 
 /**
- * The one door every ShipIt settings write goes through
- * (docs/299-agent-settings-access, plan.md → Apply goes through a shared layer).
- *
- * **Calling the service under a route does not inherit the route's behaviour**,
- * and that is the whole reason this exists. `EgressAllowlistStore.addHost`
- * writes one row, while unsuppressing a built-in default, the broadcast and —
- * for a *session* host only — the live reload all lived in the route, so a
- * second caller of the store got a row and none of the rest.
- * `saveGlobalSettings` broadcast nothing at all; the dialog only got away with
- * that because each toggle writes its own browser store before the PUT. Revoking
- * agent-merge cancels pending merge requests in the route, not in the store.
- *
- * So an operation here is **the whole act**: the durable write, everything the
- * shipped route did to make that write take effect, the conflict-domain lock,
- * and one settings broadcast. A caller that reached for the underlying service
- * and remembered to do the rest by hand is exactly the omission this removes —
- * the centralisation has to be of the act, not of a helper each caller must
- * remember to call. Where an operation needs something only its caller can
- * build — the credential propagation, a broadcast carrying status this layer
- * does not resolve — it is a **required** field of that operation's deps, so a
- * second caller cannot omit it. Optional would mean forgettable.
- *
- * What stays with the caller is what is not part of the write taking effect:
- * the quota refresh a replaced secret schedules, and the response body each
- * route shapes.
- *
- * Every operation reports an {@link ApplyOutcome} rather than returning `void`,
- * because "applied" must not be able to be false (plan.md → "Saved" has to mean
- * saved). Validation still throws {@link ServiceError}: a refused write changed
- * nothing and is not an outcome, it is a 400.
+ * One act for each settings write that a proposal and a route share: the durable write, its side
+ * effects, the conflict-domain lock and the broadcast (docs/299-agent-settings-access). Call this
+ * layer, not the service or store under it, which skips those. Where the write needs something only
+ * the caller can build to take effect, make that dep required, not optional. A refused write throws
+ * {@link ServiceError}; anything else is an {@link ApplyOutcome}. `applyRepoSettings` also returns
+ * `notFound`, which its caller must check.
  */
 
 /** The SSE event a settings write raises. Viewers refetch; nothing is pushed inline. */
@@ -109,13 +85,7 @@ export interface SettingsBroadcastDeps {
   sseBroadcast: (event: string, data: unknown) => void;
 }
 
-/**
- * Tell every viewer a setting moved.
- *
- * New work, not inherited: a broadcast does not reach a viewer that was away,
- * and the client's recovery refetch is the other half — the dialog can be open
- * on the home screen, where the session-scoped hydration path never runs.
- */
+/** A viewer that was away misses this; the client's recovery refetch covers it. */
 function broadcastSettingsChanged(deps: SettingsBroadcastDeps, keys: readonly string[]): void {
   deps.sseBroadcast(SETTINGS_CHANGED_EVENT, { keys: [...keys] });
 }
@@ -130,10 +100,6 @@ function outcomeOf(err: unknown): ApplyOutcome {
   if (err instanceof ServiceError) throw err;
   return applyFailed(getErrorMessage(err));
 }
-
-// ---------------------------------------------------------------------------
-// PUT /api/settings — the declared global scalars, plus the panels it carries
-// ---------------------------------------------------------------------------
 
 export interface GlobalSettingsWriteResult {
   settings: GlobalSettings;
@@ -203,19 +169,7 @@ export async function applyGitIdentity(
   });
 }
 
-// ---------------------------------------------------------------------------
-// Credential routing and provider accounts
-// ---------------------------------------------------------------------------
-
-/**
- * What a credential write needs beyond the store.
- *
- * `propagateCredentialChange` and `broadcastCredentialRoutes` are **required**,
- * not optional: they are half of what the shipped route did, and an optional
- * field is a field a second caller forgets. Making them part of the operation's
- * type is what stops the layer from being a helper each caller must remember to
- * pair with two more calls.
- */
+/** The side effects are required, not optional, so that no caller can forget them. */
 export interface CredentialApplyDeps extends SettingsBroadcastDeps {
   credentialStore: CredentialStore;
   /** Refresh every harness's auth, push agent env, release idle resident CLIs. */
@@ -365,10 +319,6 @@ export async function applyProviderAccountLabel(
     return { ...value, outcome };
   });
 }
-
-// ---------------------------------------------------------------------------
-// Egress — the allowlist and the global containment toggle
-// ---------------------------------------------------------------------------
 
 export interface EgressApplyDeps extends SettingsBroadcastDeps {
   egressAllowlistStore: EgressAllowlistStore;
@@ -544,10 +494,6 @@ export async function applyEgressGlobalEnabled(
   });
 }
 
-// ---------------------------------------------------------------------------
-// Release channel
-// ---------------------------------------------------------------------------
-
 export interface ReleaseChannelWriteResult<T> {
   /** The check that ran under the new channel, or null when it failed. */
   status: T | null;
@@ -560,18 +506,7 @@ export interface ReleaseChannelWriteResult<T> {
   checkError?: Error;
 }
 
-/**
- * The write and the update check are composed here rather than inside one
- * service call, because only that separates them. `checkForUpdates` throws a
- * 503 of its own when fetching fails — long after the channel has landed — and
- * a single call could not tell that from a channel that never moved.
- *
- * A failed check is therefore NOT a failed write (plan.md → "Saved" has to mean
- * saved), and re-raising it here lost that for every caller: the channel was
- * stored and the proposal card reported the change refused. So it is *returned*
- * beside an `applied` outcome, and the route that wants an update status raises
- * it itself.
- */
+/** A failed update check is returned, not thrown: the channel is already written. */
 export async function applyReleaseChannel(
   deps: SettingsBroadcastDeps,
   channel: "stable" | "edge",
@@ -597,10 +532,6 @@ export async function applyReleaseChannel(
     }
   });
 }
-
-// ---------------------------------------------------------------------------
-// Project settings — the repository row
-// ---------------------------------------------------------------------------
 
 export interface RepoSettingsApplyDeps extends SettingsBroadcastDeps {
   repoStore: RepoStore;
@@ -727,10 +658,6 @@ export async function applyRepoSettings(
     return { repo: deps.repoStore.get(url) ?? null, outcome: combineOutcomes(outcomes) };
   });
 }
-
-// ---------------------------------------------------------------------------
-// MCP servers
-// ---------------------------------------------------------------------------
 
 export interface McpApplyDeps extends SettingsBroadcastDeps {
   credentialStore: CredentialStore;

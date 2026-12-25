@@ -1,12 +1,11 @@
 /**
  * The SSH signer (docs/305-ssh-hosts, plan.md "the signer contract").
  *
- * Everything that decides whether ShipIt will sign lives here, because the
- * docs/201 bridge-IP guard identifies the *session*, not the process inside it
- * (`api-container-guard.ts:187`): the agent can call the sign route directly and
- * the design permits that. So the worker's socket enforces nothing and this does
- * all five checks, in order, refusing with a named reason that goes into the one
- * audit line every attempt produces (req 10).
+ * All five checks that decide whether ShipIt will sign live here. The docs/201
+ * bridge-IP guard (`getSessionByContainerIp` in `api-container-guard.ts`) identifies
+ * the *session*, not the process inside it, so the agent can call the sign route
+ * directly and the worker's socket enforces nothing. Each refusal names its reason in
+ * the one audit line every attempt produces (req 10).
  */
 
 import { randomUUID } from "node:crypto";
@@ -83,13 +82,8 @@ export interface SshSignRequest {
 /**
  * Rule 5 — bound a compromised agent to a nuisance rather than an oracle.
  *
- * The rate slot is taken synchronously, before the one step that can suspend
- * (the req 13 host-key scan), so a flood is bounded whether or not requests
- * interleave. Concurrency is bounded where it can actually cost something: the
- * scan is deduplicated per destination by {@link scansInFlight}, so N concurrent
- * first connections spawn one `ssh-keyscan`, not N. Every other step is
- * synchronous, and the stretch from re-reading the pin to recording it contains
- * no `await` — which is what makes the check-then-record atomic.
+ * The rate slot is taken synchronously, before the host-key scan (req 13) can suspend,
+ * so a flood is bounded even when requests interleave.
  */
 const RATE_WINDOW_MS = 60_000;
 const MAX_ATTEMPTS_PER_WINDOW = 60;

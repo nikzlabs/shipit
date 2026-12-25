@@ -202,25 +202,9 @@ function normalize(params: RolePinnedParams): RolePinnedParams {
 }
 
 /**
- * Every refusal this module raises, on ONE line
- * (docs/299-agent-settings-access req 2, planning#577).
- *
- * `shipit agent run --role` reaches these from inside a session, and each
- * message names stored text — a role's harness, service, billing mode, model
- * and level, or the name itself — none of which is gated to one line by the
- * write. Rendering at the raise rather than at each message is the point: the
- * first pass rendered the two messages it had found, and an override that
- * failed a step earlier walked straight past them.
- *
- * {@link renderLine} and not {@link renderOwn}: these lines embed a value
- * another mint already quoted, and collapsing runs of space reaches inside those
- * quotes — reporting a model id the role is not pinned to (planning#537).
- *
- * It covers this module's own EXITS and says nothing about what the module
- * RETURNS. {@link checkRolePinnedParams} hands its message back to a caller
- * that raises elsewhere — the settings preflight — and that caller printed it
- * unrendered for as long as this docstring read as though the whole file were
- * covered (planning#537). Hence the message's own {@link Rendered} type.
+ * Refusals embed stored role text and reach the agent, so the whole line is rendered here, at the
+ * raise (docs/299-agent-settings-access req 2). {@link renderLine}, not {@link renderOwn}: collapsing
+ * spaces would change a quoted model id (planning#537).
  */
 function refuse(message: string): never {
   throw new ServiceError(400, renderLine(message));
@@ -233,9 +217,6 @@ export function validateRolePinnedParams(
   purpose: RoleParamsPurpose = "run",
 ): RolePinnedParams {
   const checked = checkRolePinnedParams(params, deps, purpose);
-  // Flattened whole: the message names the STORED harness, service, billing
-  // mode, model and reasoning level of the role, none of which is gated to one
-  // line, and this error is a line the agent reads (req 2).
   if (!checked.ok) refuse(`${what} cannot run: ${checked.message}`);
   return checked.params;
 }
@@ -304,14 +285,7 @@ export function resolveRoleByName(
   return freezeTarget(role, params, true, chosen);
 }
 
-/**
- * Which roles exist, named through the projection door rather than joined raw
- * (docs/299-agent-settings-access req 2). A role name is arbitrary user text, so
- * this message is one of the agent-facing surfaces that enumerates stored
- * strings — and `shipit agent run --role` reaches it from inside a session.
- * `namesForMessage` is the same treatment the settings surface gives the same
- * store, and it reports what it will not name as a count.
- */
+/** Role names are user text, so list them through `namesForMessage` (docs/299-agent-settings-access req 2). */
 function unknownRole(name: string, deps: RoleDeps): ServiceError {
   const known = namesForMessage(deps.credentialStore.getRoles().map((role) => role.name));
   return new ServiceError(400, renderOwn(`Unknown role "${name}". Roles on this install: ${known}.`));
