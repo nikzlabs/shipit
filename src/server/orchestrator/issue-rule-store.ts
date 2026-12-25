@@ -191,8 +191,6 @@ export class IssueRuleStore {
     return this.db.prepare("DELETE FROM issue_rules WHERE id = ?").run(id).changes > 0;
   }
 
-  // -- events
-
   /** Keeps the first sight of an event: a comment's id already there is an edit (req 16). */
   addEvent(event: Omit<RuleEvent, "repoUrl">, state: "ignored" | "pending"): void {
     this.db.prepare(

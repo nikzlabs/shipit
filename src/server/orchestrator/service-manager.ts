@@ -604,8 +604,6 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
       takePolicyExit: (name, exit) => this.takePolicyExit(name, exit),
       restartNote: (name, ref, state) => this.restartNote(name, ref, state),
       isStoppedByUser: (name) => this.isStoppedByUser(name),
-      // The network heal used to run here, on every tick. Docker `network` events drive it now
-      // (docs/332), so a healthy refresh costs no network inspect per session.
       afterPoll: () => {
         this.checkInstallGateLiveness();
         this.armGateWatchdog();
@@ -623,10 +621,8 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
   }
 
   /**
-   * The host-wide listing failed, so this stack's state could not be confirmed. Reported rather
-   * than relisted per session: the docker-unreachable grace still has to start, but a hundred
-   * sessions each repeating a listing that can hang to its own timeout would take the better part
-   * of an hour to reach the last of them (docs/332).
+   * The host-wide listing failed: run the docker-unreachable grace without relisting per session
+   * (docs/332-event-driven-service-status).
    */
   noteListingFailed(): void {
     if (this._disposed) return;
@@ -1266,7 +1262,8 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
       this.emit("stack_error", error);
       throw err;
     } finally {
-      // Keep polling after a failed start so services can recover their status and address.
+      // Arms the optional test-only interval, after a failed start too. Production relies on Docker
+      // events (docs/332-event-driven-service-status).
       if (!this._disposed) this.poller.start();
     }
   }
@@ -1440,9 +1437,8 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
 
   private ensureLogFollower(name: string): void {
     if (this.logProcesses.has(name)) return;
-    // The budget bounds EVERY attempt, not just the self-armed ones: `onRunning` runs on each
-    // reconcile, so a follower that can never attach would otherwise spawn a process on every
-    // backstop for ever — periodic per-session process work, which is what docs/332 removes.
+    // Counts every attempt made here, not only the self-armed ones: `onRunning` calls this on each
+    // reconcile that finds the service running.
     const attempt = (this.followerRearmAttempts.get(name) ?? 0) + 1;
     if (attempt > MAX_LOG_FOLLOWER_REARMS) return;
     this.followerRearmAttempts.set(name, attempt);
@@ -2520,10 +2516,6 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     if (this.gateWatchdogCanAct()) this.poller.requestFollowUp(this.gateWatchdogSettleMs);
   }
 
-  /**
-   * Whether a held gate is one this watchdog could still reopen. A failed install holds its
-   * services indefinitely on purpose, so it must not keep asking for another look (docs/332).
-   */
   private gateWatchdogCanAct(): boolean {
     return !this._disposed && this.gatedServices.size > 0 && !this._installFailed;
   }
@@ -2761,10 +2753,8 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
   }
 
   /**
-   * No poll re-attaches a follower now, so one that died under a still-running container re-arms
-   * itself (docs/332). Bounded on purpose: a follower that cannot attach at all — docker gone, the
-   * container removed while the status still reads running — must not become a permanent timer on
-   * an otherwise idle session. Any byte of output proves attachment and restores the budget.
+   * Bounded: a follower that can never attach must not leave a permanent timer on an idle session
+   * (docs/332-event-driven-service-status). Output on stdout restores the budget; stderr does not.
    */
   private scheduleFollowerRearm(name: string): void {
     if (this._disposed) return;

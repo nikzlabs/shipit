@@ -1,26 +1,15 @@
 /**
- * docs/276 section 5 — the executable contract for the two surfaces a pnpm session shares with
- * other sessions: its **store** (now private) and the verified **base** (read-only lower).
+ * docs/276-shared-package-cache-integrity plan.md section 5: a pnpm session's store is private,
+ * and the verified base is mounted only as a lowerdir.
  *
- * The store cells run real pnpm against a local registry, so they measure pnpm's behaviour rather
- * than a model of it. The attack is H4, the one `verify-store-integrity` cannot see: the store's
- * index decides which bytes a package resolves to, so an attacker whose content is already in the
- * store legitimately — manifest intact, every blob hashing to its own name — only has to rename
- * the row onto the integrity everyone else asks for. Measured 2026-09-21 on pnpm 12.5.1 (see
- * FINDINGS.md): it fires against a shared store, and pnpm's own `strictStorePkgContentCheck`
- * does not catch it, because nothing about the entry is inconsistent.
+ * The store cells run real pnpm against a local registry. The attack (H4) renames the store-index
+ * row of the attacker's package onto the integrity that other sessions ask for. pnpm's checks
+ * pass, because the name, version and file digests are all consistent (FINDINGS.md). The store
+ * paths come from `sessionPnpmStoreDir`, so the fix cell fails if two sessions get the same store.
  *
- * The store paths come from `sessionPnpmStoreDir`, so the fix cell goes red if the store ever
- * goes back to a path two sessions share; its control runs the identical attack against one
- * shared store and shows the victim installing the attacker's code.
- *
- * The base cell covers what the ORCHESTRATOR wires: the base is every session's lowerdir and no
- * session's upper. The kernel half — that a write through the mount copies up instead of
- * reaching the base — is a property of overlayfs, measured on the services host by
- * `store-overlay-spike.sh` and `tree-overlay-spike.sh` (FINDINGS.md); it cannot run here, since
- * a session container has no Docker socket and cannot mount an overlay. That cell asserts the
- * mount SHAPE through `buildOverlaySpecs`; which sessions are selected for a base is the selection
- * gate's own test. The last describe covers planning#606's bin seed against real pnpm.
+ * The base cells check the mount shape only. A session container cannot mount an overlay, so
+ * `store-overlay-spike.sh` and `tree-overlay-spike.sh` in that folder measure on a host that a
+ * write copies up and does not reach the base.
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import http from "node:http";
@@ -119,9 +108,8 @@ function project(name: string): string {
 }
 
 /**
- * One session's install. `metadataCacheFor` gives each session its own `XDG_CACHE_HOME`, which
- * is what a session container has (its home is the container's own filesystem, never a bind) —
- * so a cell can never pass because one session read another's resolution metadata.
+ * One session's install, with its own `XDG_CACHE_HOME` as in a session container, so a cell cannot
+ * pass on another session's cached metadata.
  */
 async function install(dir: string, storeDir: string, sessionId: string): Promise<string> {
   const [bin, ...prefix] = pnpmCmd!;
@@ -235,10 +223,7 @@ afterAll(async () => {
 });
 
 describe.skipIf(!pnpmCmd)("Integration: pnpm store isolation (docs/276 section 5)", () => {
-  /**
-   * The attack, against the shape ShipIt had before the per-session store. Without this cell the
-   * fix cell could pass because the rewrite did nothing.
-   */
+  /** The control: the rewrite works against a shared store, so the fix cell does not pass on a no-op. */
   it("CONTROL: a manifest rewrite in a SHARED store reaches another session's install", async () => {
     const shared = path.join(root, "shared-store");
     const attacker = project("control-attacker");
@@ -279,7 +264,7 @@ describe.skipIf(!pnpmCmd)("Integration: pnpm store isolation (docs/276 section 5
 
     await install(victim, victimStore, "fix-b");
     expect(installed(victim)).toBe(LEGIT);
-    // And nothing of the attacker's reached the victim's store either.
+    // An index in each store shows that pnpm used these two paths.
     expect(fs.existsSync(path.join(attackerStore, "v11", "index.db"))).toBe(true);
     expect(fs.existsSync(path.join(victimStore, "v11", "index.db"))).toBe(true);
   }, PNPM_TIMEOUT_MS);
@@ -300,9 +285,8 @@ describe("the verified base is shared read-only, never a session's writable dir 
   }
 
   /**
-   * A write to the base would reach every session that mounts it, so the base may only ever be
-   * the lowerdir. Non-vacuity comes first: the two sessions must really be sharing one base, or
-   * "isolated" would be true of two unrelated directories.
+   * A write to the base would reach every session that mounts it, so the base may only be the
+   * lowerdir.
    */
   it("gives two sessions one shared lowerdir and their own upper and work dirs", () => {
     const idA = "11111111-1111-4111-8111-111111111111";
@@ -349,10 +333,8 @@ describe("the verified base is shared read-only, never a session's writable dir 
   }
 
   /**
-   * Whether mounting `mounted` would give the session any part of `base`. All three shapes count,
-   * and the third is the one an ancestor-only check misses: a mount of the generation directory
-   * itself, or of something inside it, hands over the shared tree just as surely as a mount of the
-   * directory above it.
+   * Whether mounting `mounted` would give the session any part of `base`: a directory above it, the
+   * base itself, or a path inside it.
    */
   function reaches(mounted: string, base: string): boolean {
     if (mounted === "") return true;
@@ -387,10 +369,8 @@ describe("the verified base is shared read-only, never a session's writable dir 
   });
 
   /**
-   * The production layout, which the bind cell above does not exercise: every mount is the SAME
-   * workspace volume, and the base lives inside that volume too — so a `Subpath` is the only thing
-   * confining a session to its own subtree. A mount with no Subpath, one naming a directory above
-   * the base, or one naming the generation itself would each hand over the shared base read-write.
+   * The production layout: the base is in the same workspace volume as the session's directories, so
+   * a mount's `Subpath` is the only thing that keeps the base out of the session's reach.
    */
   it("confines every workspace-volume mount to a subpath that cannot reach the base", () => {
     const spec = specFor(SESSION_ID);
@@ -414,17 +394,12 @@ describe("the verified base is shared read-only, never a session's writable dir 
 });
 
 /**
- * planning#606 — the seed set, measured against pnpm rather than against a model of it.
+ * planning#606: `pnpm add` over a mounted base chmods the `.bin` targets, which fails with EPERM on
+ * a file the session does not own. The seed copies the targets into the session's upper, so its list
+ * must contain every target that pnpm's own shims name.
  *
- * Any install that relinks `.bin` chmods every executable target **unconditionally**, and over a
- * mounted base those targets are lower files the session does not own, so `pnpm add` dies with
- * `ERR_PNPM_CMD_SHIM_CHMOD` … `Operation not permitted` (docs/276 req 9). The repair pre-copies
- * each target into the session's upper; what makes it work is that the list is COMPLETE, so the
- * cell below asserts that it contains every target pnpm's own shims name.
- *
- * The EPERM itself needs a real overlay under two uids and lives in
- * `docs/276-shared-package-cache-integrity/ineligible-sharing-host-spike.sh`; a session container
- * has no Docker socket and cannot mount one.
+ * The EPERM needs a real overlay under two uids, so
+ * `docs/276-shared-package-cache-integrity/ineligible-sharing-host-spike.sh` measures it on a host.
  */
 describe.skipIf(!pnpmCmd)("Integration: the pnpm bin seed (planning#606)", () => {
   /** A package as a `file:` tarball, so the cell needs no registry entry of its own. */

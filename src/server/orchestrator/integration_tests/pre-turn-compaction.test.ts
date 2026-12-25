@@ -212,11 +212,8 @@ describe("Integration: the pre-turn compaction of a merged session (docs/295)", 
   });
 
   /**
-   * docs/218 req 6 — only the first message after the merge can trigger either
-   * action. The declined turn leaves the session merged, clean and still on
-   * `mergedHeadSha`, which is exactly the eligible state, so before the decline
-   * was recorded the NEXT message reset the branch and compacted the context —
-   * with no control on screen by then to stop it.
+   * docs/218-auto-reset-merged-branch-on-continue req 6 — the declined turn leaves the branch
+   * eligible, so the recorded decline must stop a compaction before the next message.
    */
   it("does not compact a later message once the user declined this merge (docs/218 req 6)", async () => {
     const client = await TestClient.connect(port, SESSION_ID);
@@ -242,9 +239,8 @@ describe("Integration: the pre-turn compaction of a merged session (docs/295)", 
   });
 
   /**
-   * docs/218 req 6 again, for an offer that was ACCEPTED. The fixture has no
-   * origin, so the reset fails and the session stays merged, clean and on
-   * `mergedHeadSha` — which read as eligible, and the next message compacted again.
+   * docs/218-auto-reset-merged-branch-on-continue req 6 — the fixture has no origin, so the
+   * reset fails and the session still looks eligible.
    */
   it("compacts one time for a merge, also when the branch reset did not happen (docs/218 req 6)", async () => {
     const client = await TestClient.connect(port, SESSION_ID);
@@ -293,10 +289,6 @@ describe("Integration: the pre-turn compaction of a merged session (docs/295)", 
     client.close();
   });
 
-  /**
-   * An automatic turn whose steer the CLI did not take comes back as an "interactive"
-   * queue entry (`steerToQueuedMessage`), so this drain decides for it, not the dispatched one.
-   */
   it("does not compact a typed message under 200K tokens, though its box is ticked (req 15)", async () => {
     (app as unknown as { usageManager: UsageManager }).usageManager
       .record(SESSION_ID, 0, 1000, 100, 10, { contextTokens: 199_999 });
@@ -311,6 +303,10 @@ describe("Integration: the pre-turn compaction of a merged session (docs/295)", 
     client.close();
   });
 
+  /**
+   * An automatic steer that the CLI did not take can come back as an "interactive"
+   * queue entry (`steerToQueuedMessage`), so this drain decides for it, not the dispatched one.
+   */
   it("applies the 200K floor to an automatic entry that this drain runs (req 15)", async () => {
     beforeMerge();
     const client = await TestClient.connect(port, SESSION_ID);
@@ -602,13 +598,8 @@ describe("Integration: the pre-turn compaction of a merged session (docs/295)", 
   });
 
   /**
-   * A send activates the session, and activation used to push a freshly
-   * computed `reset_eligible`. That answer is a PRE-turn one that this very
-   * message is about to invalidate, and it landed on the composer about 10 ms
-   * after the send — cancelling the optimistic hide and putting both controls
-   * back on screen, re-ticked, while the turn they belonged to was still
-   * running. A viewer arriving still gets the signal; a send no longer
-   * manufactures one.
+   * A pre-turn `reset_eligible` echoed at a send would put the hidden controls back on screen
+   * during the turn.
    */
   it("does not echo reset_eligible back at a send (the controls stay hidden for the turn)", async () => {
     // Eligibility is only signalled for a repo-backed session, and a send is

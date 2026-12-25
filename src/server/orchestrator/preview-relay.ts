@@ -369,8 +369,6 @@ export class PreviewRelay {
     }
   }
 
-  // --- What Docker shows --------------------------------------------------
-
   /** The sessions whose marked services run now. One that is not in the right state is left out. */
   private async readSessions(): Promise<SessionNetwork[]> {
     const marked = [...this.deps.serviceManagers]
@@ -462,8 +460,6 @@ export class PreviewRelay {
     if (addresses.size === 0) throw new Error("ShipIt is not published on an IPv4 address of this machine");
     return [...addresses].sort();
   }
-
-  // --- Building it --------------------------------------------------------
 
   /** Returns the sessions the relay serves afterwards. */
   private async converge(wanted: SessionNetwork[]): Promise<SessionNetwork[]> {
@@ -713,8 +709,6 @@ export class PreviewRelay {
     }
     relay.firewall = `rules:${rules}`;
   }
-
-  // --- Taking it away -----------------------------------------------------
 
   private async tearDown(): Promise<void> {
     // The relay ends with its stdin, so it is closed even when Docker does not remove it.

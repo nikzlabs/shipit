@@ -25,11 +25,8 @@ export function globalSystemPromptPath(
 }
 
 /**
- * `ok` with no content means there are no instructions; `ok: false` means ShipIt
- * could not tell. The two used to be one answer, and a read of the setting then
- * reported an `EACCES` on an existing file as *empty instructions*
- * (docs/299-agent-settings-access req 1) — a made-up default the agent states to
- * the user as fact.
+ * `ok` with no content means there are no instructions; `ok: false` means the file could not be read,
+ * which must not be reported as empty instructions (docs/299-agent-settings-access/plan.md, "Reading").
  */
 export type GlobalSystemPromptRead =
   | { ok: true; content: string | undefined }
@@ -49,11 +46,8 @@ export async function readGlobalSystemPrompt(
 }
 
 /**
- * The instructions to send with a turn, or none. Separate from the read above
- * because it answers a different question: a turn still has to run when the file
- * cannot be read, while a READ of the setting has to say it could not be read.
- * Loud on purpose — dropping the user's global instructions silently is how this
- * failure went unnoticed.
+ * The instructions to send with a turn, or none. A turn still runs when the file cannot be read, so
+ * that case is logged and the turn carries none.
  */
 export async function globalSystemPromptForTurn(
   appWorkspaceDir: string,
@@ -69,18 +63,11 @@ export async function globalSystemPromptForTurn(
 }
 
 /**
- * Reports whether the instructions are what the caller asked for, and never
- * throws for a write it could not do (docs/299 → "Saved" has to mean saved).
+ * Returns a failed write as an outcome and does not throw, so a multi-setting save keeps the outcomes
+ * of its other settings (docs/299-agent-settings-access plan.md, "Saved" has to mean saved).
  *
- * Clearing used to swallow the `unlink` error, so "cleared" could be false while
- * the old instructions were still being sent to every agent. A write used to
- * throw, which was worse than swallowing in a different way: it abandoned a
- * multi-setting save part-way, losing both the outcomes already collected and
- * the broadcast for the settings that had landed.
- *
- * The content is staged and renamed over the target, so a failure part-way
- * cannot leave a truncated file — which is what lets a failure claim `failed`
- * rather than `uncertain`: the previous instructions are verifiably still there.
+ * The content is staged and renamed over the target, so after a failure the previous instructions are
+ * still in place, and the outcome is `failed` and not `uncertain`.
  */
 export async function writeGlobalSystemPrompt(
   appWorkspaceDir: string,

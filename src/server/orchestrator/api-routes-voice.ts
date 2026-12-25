@@ -21,16 +21,8 @@ function storedUrl(credentialStore: ApiDeps["credentialStore"]): { url: string }
   return { url: credentialStore.getVoiceWebhook()?.url ?? "" };
 }
 
-/**
- * Tell every viewer the webhook moved, as `PUT /api/settings` already does for
- * the settings it carries (`services/settings-apply.ts`).
- *
- * The webhook is now a declared row read on the `settings_changed` refresh, and
- * this route is the only thing that changes it — so without the broadcast a
- * second browser's save reaches an open dialog nowhere. The Voice tab used to
- * re-read the status whenever it was mounted, which covered less: it needed
- * somebody to leave the tab and come back.
- */
+// These routes are the webhook's only writers, so without this broadcast a settings dialog that is open
+// in another browser stays stale.
 function announceWebhookChange(deps: ApiDeps): void {
   deps.sseBroadcast(SETTINGS_CHANGED_EVENT, { keys: ["voice.webhook.url", "voice.webhook.token"] });
 }
@@ -175,11 +167,8 @@ export async function registerVoiceRoutes(app: FastifyInstance, deps: ApiDeps): 
       const storedToken = credentialStore.getVoiceWebhook()?.token ?? "";
       credentialStore.setVoiceWebhook(url, token || storedToken);
       announceWebhookChange(deps);
-      // The stored url, echoed under the field the declaration writes it through,
-      // because the shared writer records what the server ACCEPTED rather than
-      // what was sent (docs/308-data-driven-settings). Nothing echoes the token:
-      // it is `configuredOnly`, and a route that answered it would be the one
-      // place the browser could read it back.
+      // Echo the stored url, which can differ from what was sent. Never the token: it is
+      // `configuredOnly`, and no route may return it.
       return storedUrl(credentialStore);
     },
   );
@@ -190,12 +179,7 @@ export async function registerVoiceRoutes(app: FastifyInstance, deps: ApiDeps): 
     return storedUrl(credentialStore);
   });
 
-  /*
-    The own-route READ for both webhook halves (inventory.md P2): a GET of the
-    same path, answering under the same body field. It replaced
-    `/api/voice/webhook/status`, whose `{ configured, url }` said the same thing
-    in a second shape — a webhook exists exactly when a url is stored.
-  */
+  // The read side of the address that settings-catalogue/voice-settings.ts declares for the webhook.
   app.get("/api/voice/webhook", async () => storedUrl(credentialStore));
 
   app.post<{

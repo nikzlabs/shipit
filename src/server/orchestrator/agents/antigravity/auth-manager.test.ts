@@ -13,12 +13,9 @@ import type { AgentAuthLogPayload, AgentAuthProgressPayload } from "../auth-diag
 import type { AgentAuthPendingDetails } from "../../../shared/types/ws-server-messages.js";
 
 /**
- * Shaped like node-pty: one merged output stream, and `write` submits.
- *
- * **`signal` defaults to 0, because node-pty never omits it.** The fake used to
- * leave it `undefined` on a clean exit, so a manager testing `signal ===
- * undefined` for success passed every case here and could not succeed once —
- * measured 2026-09-16, probes/signin-exit-shape.md.
+ * Shaped like node-pty: one merged output stream, and `write` submits. `signal` defaults to 0,
+ * because node-pty reports 0 and not `undefined` on a clean exit
+ * (docs/301-antigravity-harness/probes/signin-exit-shape.md).
  */
 class FakePty {
   readonly written: string[] = [];
@@ -87,12 +84,7 @@ describe("AntigravityAuthManager", () => {
     expect(pending).toEqual([{ kind: "code-paste-url", verificationUri: SIGN_IN_URL }]);
   });
 
-  /**
-   * A pty chunk boundary lands wherever the buffer says. Matching one
-   * chunk emits a truncated link (split mid-query-string) or none at all (split
-   * inside the host) — and the user pastes a code against that link inside the
-   * CLI's 60-second window, so a broken one costs the whole attempt.
-   */
+  // A pty chunk can end inside the link, and a truncated link costs the user the whole attempt.
   it("waits for the whole URL when the output splits it across chunks", () => {
     start();
     const at = SIGN_IN_URL.indexOf("client_") + 7;
@@ -117,12 +109,8 @@ describe("AntigravityAuthManager", () => {
     expect(proc.written.join("")).toMatch(/^4\/0AY-code[\r\n]$/);
   });
 
-  /**
-   * node-pty reports SIGTERM as `{exitCode: 0, signal: 15}` (measured), so a
-   * cancelled flow that found an OLD token on disk would announce a sign-in
-   * that never happened. The child-process path this replaced reported a null
-   * exit code and could not.
-   */
+  // node-pty reports SIGTERM as `{exitCode: 0, signal: 15}`, so the exit code alone would read as a
+  // success over the old token.
   it("does not call a killed sign-in complete, even with a token already on disk", () => {
     writeToken({ auth_method: "consumer", token: { access_token: "old", expiry: "2030-01-01T00:00:00Z" } });
     start();
@@ -162,12 +150,7 @@ describe("AntigravityAuthManager", () => {
     expect(failed).toEqual([]);
   });
 
-  /**
-   * The sign-in rides a PRINT run, so a non-zero exit can be the prompt failing
-   * for its own reasons — quota, a blocked host — over a credential that is
-   * fine. Failing there strands a user who cannot connect a working account
-   * however often they retry, because every retry ends the same way.
-   */
+  // The sign-in is a print run, so the prompt can fail (quota, a blocked host) over a good credential.
   it("completes on a non-zero exit when the token was still written", () => {
     start();
     writeToken({ access_token: "a", expiry: "2030-01-01T00:00:00Z" });
@@ -175,12 +158,7 @@ describe("AntigravityAuthManager", () => {
     expect(completed).toBe(1);
   });
 
-  /**
-   * The eligibility check runs AFTER the exchange, so an ineligible account gets
-   * a perfectly good token and then Google's refusal. Calling that connected
-   * discards the only explanation the user gets (req 4) and leaves an account
-   * whose every turn fails — so a sentence from the CLI outranks the token.
-   */
+  // The eligibility check runs after the token is written, so a refusal outranks the token (req 4).
   it("fails a refusal that arrives over a token this run wrote", () => {
     start();
     writeToken({ access_token: "a", expiry: "2030-01-01T00:00:00Z" });
@@ -190,11 +168,7 @@ describe("AntigravityAuthManager", () => {
     expect(failed[0]?.message).toBe("Eligibility check failed: Your current account is not eligible.");
   });
 
-  /**
-   * req 4 keeps Google's sentence out of the generic rules, which is why the
-   * code has to be taken out of it by name: the panel's copy of that line is
-   * redacted, and the failure payload was publishing the same line whole.
-   */
+  // The message is the CLI's own sentence (req 4), and that sentence can quote the code.
   it("keeps the submitted code out of a refusal that quotes it back", () => {
     start();
     proc.emitData(`Sign in here: ${SIGN_IN_URL}\n`);
@@ -207,13 +181,7 @@ describe("AntigravityAuthManager", () => {
     );
   });
 
-  /**
-   * The refusal is read from the raw buffer, because req 4 wants Google's
-   * sentence and not the relay's cleaned-up copy — so the code inside it can
-   * still carry the CLI's own wrap, and an exact-string removal does not match
-   * `4/0AY\n-code`. The panel's copy of that same line was clean, which is the
-   * shape that hides this.
-   */
+  // The refusal is read from the raw buffer, so a code inside it can still carry the CLI's line wrap.
   it("keeps a code the CLI wrapped out of the refusal", () => {
     start();
     manager.submitCode("4/0AY-code");
@@ -224,12 +192,7 @@ describe("AntigravityAuthManager", () => {
     expect(failed[0]?.message).toContain("[code-redacted]");
   });
 
-  /**
-   * req 4's own example, copied from requirements.md. The redaction rules now
-   * run over the refusal — a `Error: token exchange failed: access_token=…`
-   * reached `failed.message` whole otherwise — and this is what says that does
-   * not cost the user the sentence naming the fix.
-   */
+  // req 4's own example, copied from requirements.md: the redaction rules must leave it unchanged.
   it("passes Google's eligibility sentence through byte for byte", () => {
     const sentence = "Eligibility check failed: Your current account is not eligible for"
       + " Antigravity. To use Antigravity you must be 18 years old or older. If you think you"
@@ -251,11 +214,8 @@ describe("AntigravityAuthManager", () => {
     expect(failed[0]?.message).toContain("token exchange failed");
   });
 
-  /**
-   * `fail()` clears the account and the attempt id, and the client drops a log
-   * line it cannot place against either — so the flush has to happen while the
-   * attempt still has a scope.
-   */
+  // `fail()` clears the account and the attempt id, and the client drops a line that matches neither,
+  // so the flush must come first.
   it("gives the timeout's flushed line an attempt to belong to", async () => {
     const bounded = new AntigravityAuthManager({ spawn: () => proc, timeoutMs: 10 });
     const seen: AgentAuthLogPayload[] = [];
@@ -270,12 +230,7 @@ describe("AntigravityAuthManager", () => {
     expect(flushed?.attemptId).not.toBe("unknown");
   });
 
-  /**
-   * A held line is held because it might be half a secret, and cancelling is
-   * when the user most wants to read why. The exit callback that flushes is
-   * gated on the process the manager has already detached, so nothing else
-   * drains it.
-   */
+  // The exit callback ignores a detached process, so the cancel itself must flush the held line.
   it("relays a held line when the sign-in is cancelled", () => {
     start();
     const line = "Error: the CLI refused to start the sign-in for this account.".padEnd(80, ".");
@@ -305,13 +260,8 @@ describe("AntigravityAuthManager", () => {
     expect(panel).toContain("[code-redacted]");
   });
 
-  /**
-   * The CLI wraps its own output at the width ShipIt spawned it with, so a
-   * whole physical line is still half a link — and the half carrying the query
-   * string looks like ordinary text to every whole-string rule. Reading the
-   * width back from the spawn is the point: a relay unwrapping at a different
-   * number is the same defect.
-   */
+  // The CLI wraps its output at the spawn width, so one physical line can hold half a link. The test
+  // reads the width from the spawn, because the relay must unwrap at the same number.
   it("redacts a link the CLI wrapped at the width it was spawned with", () => {
     start();
     const cols = spawnOpts?.cols ?? 0;
@@ -330,12 +280,7 @@ describe("AntigravityAuthManager", () => {
     expect(panel).toContain("https://accounts.google.com/o/oauth2/v2/auth?[redacted]");
   });
 
-  /**
-   * A save that died part-way moves the file's mtime like any other write. The
-   * completion claim is "a run signed in", so it is read as a credential, not
-   * as bytes — `isConfigured` keeps the looser test, which reports what the
-   * account has rather than what a run just did.
-   */
+  // A save that died part-way also moves the file's mtime, so the content must parse as a credential.
   it("does not read a half-written token file as a sign-in", () => {
     start();
     const file = antigravityTokenPath(home);
@@ -384,12 +329,8 @@ describe("AntigravityAuthManager", () => {
     expect(failed[0]?.message).toContain("authentication timed out");
   });
 
-  /**
-   * The exit handler clears `lastPendingDetails` before it composes the message,
-   * so reading the field there always said "without starting a sign-in" — the
-   * one sentence that is wrong once a link has been shown, and the sentence a
-   * user who pasted their code too late was given.
-   */
+  // The exit handler clears `lastPendingDetails` before it composes the message, so the message needs
+  // the value from before the clear.
   it("names the 60-second window when a link was shown but nothing was written", () => {
     start();
     proc.emitData(`Sign in here: ${SIGN_IN_URL}\n`);
@@ -416,12 +357,8 @@ describe("AntigravityAuthManager", () => {
     );
   });
 
-  /**
-   * Every other test here injects a fake, so replacing the production spawn with
-   * a pipe again would leave them all green — which is exactly how the defect
-   * shipped. This one drives the REAL spawn against a stub that reports what its
-   * stdin is, because "stdin is a character device" is the whole fix.
-   */
+  // The other tests that start a sign-in inject a fake, so this is the one that fails if the
+  // production spawn gives stdin a pipe.
   it("gives the real spawn a character device on stdin, not a pipe", async () => {
     const stub = path.join(home, "stub-cli.mjs");
     fs.writeFileSync(stub, [
@@ -450,12 +387,6 @@ describe("AntigravityAuthManager", () => {
     expect(manager.isConfigured({ credentialDir: home })).toBe(true);
   });
 
-  /**
-   * The sign-in diagnostics panel in Settings renders whatever a manager
-   * reports, for any harness. This one reported nothing, so an Antigravity
-   * login that failed left the user one summary sentence and no way to see what
-   * the CLI had said.
-   */
   describe("what the sign-in reports to the panel", () => {
     it("relays the CLI's own output, scoped to this login and account", () => {
       start();
@@ -490,11 +421,7 @@ describe("AntigravityAuthManager", () => {
       expect(progress.at(-1)).toMatchObject({ phase: "checking_credentials" });
     });
 
-    /**
-     * A pty echoes what is written to it, so the code comes back on the CLI's
-     * own output — which the panel now shows. The sanitizer's long-secret rule
-     * would probably catch it; a credential does not get a "probably".
-     */
+    // A pty echoes what is written to it, so the code comes back in the CLI's output.
     it("keeps the pasted code out of the CLI output the pty echoes back", () => {
       start();
       proc.emitData(`${SIGN_IN_URL} `);
@@ -505,12 +432,7 @@ describe("AntigravityAuthManager", () => {
       expect(logs.map((l) => l.message).join("\n")).toContain("Exchanging the code…");
     });
 
-    /**
-     * A chunk boundary lands wherever the pty buffer says, and both redactions
-     * are whole-string rules: a URL split at `&sta` / `te=…` leaves the second
-     * half looking like ordinary text, and a split echo stops matching the code
-     * that was submitted. Relaying whole lines is what makes either rule apply.
-     */
+    // The redactions match whole strings, so a link or a code split across two chunks must be joined first.
     it("redacts a secret the pty split across two chunks", () => {
       start();
       const url = `${SIGN_IN_URL}&state=private-state-value`;
@@ -529,12 +451,7 @@ describe("AntigravityAuthManager", () => {
       expect(panel, "leaked the authorization code").not.toContain("4/0AY-sec");
     });
 
-    /**
-     * A pty colours its echo, so an escape sequence can land inside the code —
-     * and split across two chunks neither half is recognisable, so the code no
-     * longer matches what was submitted. The sanitizer strips the reassembled
-     * escape, which puts the code back together in plain sight.
-     */
+    // An escape sequence can land inside the echoed code, and the sequence itself can split across chunks.
     it("keeps the code out when an escape sequence splits its echo", () => {
       start();
       proc.emitData(`${SIGN_IN_URL} `);
@@ -545,12 +462,8 @@ describe("AntigravityAuthManager", () => {
       expect(logs.map((l) => l.message).join("")).not.toContain("4/0AY-");
     });
 
-    /**
-     * The two redactions have to compose in one order only. Strip the escapes,
-     * take out the known code, THEN run the generic rules: run a generic rule
-     * first and it rewrites the long middle of the code, after which no exact
-     * match can recognise what is left, and the tail is published.
-     */
+    // A generic rule that runs before the code removal rewrites the code's middle, and then no exact
+    // match finds the tail.
     it("keeps a code's tail out when a generic rule would rewrite its middle", () => {
       const code = `4/0AY-${"A".repeat(40)}.private-tail`;
       start();
@@ -561,12 +474,8 @@ describe("AntigravityAuthManager", () => {
       expect(logs.map((l) => l.message).join("\n")).not.toContain(".private-tail");
     });
 
-    /**
-     * The code is taken out before the sanitizer runs, so the marker that
-     * replaces it is inside whatever the CLI printed. A URL match ends at the
-     * first space: a spaced marker cuts the link in half and everything after
-     * it is published as ordinary text.
-     */
+    // A URL match ends at the first space, so a marker with a space in it would publish the rest of the
+    // link.
     it("redacts a whole link even when the code was echoed inside it", () => {
       start();
       proc.emitData(`${SIGN_IN_URL} `);
@@ -578,10 +487,7 @@ describe("AntigravityAuthManager", () => {
       expect(panel, "leaked the rest of the link's query string").not.toContain("alice-hint");
     });
 
-    /**
-     * Only the latest code used to be remembered, so a second submission
-     * stripped the first one's protection off output still in the line buffer.
-     */
+    // The line buffer can still hold the first code when the user submits a second one.
     it("keeps redacting a code the user has already replaced", () => {
       start();
       proc.emitData(`${SIGN_IN_URL} `);
@@ -593,11 +499,7 @@ describe("AntigravityAuthManager", () => {
       expect(logs.map((l) => l.message).join("")).not.toContain("first-code-secret");
     });
 
-    /**
-     * A cancelled pty keeps draining, and by then the manager may be running the
-     * NEXT account's flow — so unguarded output lands on that account's panel,
-     * and its expired link can be replayed as that account's challenge.
-     */
+    // A cancelled pty can still emit output while the next account's sign-in runs.
     it("ignores a cancelled run's output instead of charging it to the next account", () => {
       start();
       const stale = proc;
@@ -613,11 +515,6 @@ describe("AntigravityAuthManager", () => {
       expect(pending, "replayed the cancelled run's link").toEqual([]);
     });
 
-    /**
-     * The one line that says which branch the exit took. It was on the terminal
-     * only, which the user cannot read — and a completed exchange reported as a
-     * failure is exactly the case where they need it (probes/signin-exit-shape.md).
-     */
     it("puts the line that explains the ending in the panel, not only the terminal", () => {
       start();
       proc.emitData(`${SIGN_IN_URL} `);
@@ -641,12 +538,7 @@ describe("the Antigravity token file", () => {
   const jwt = (payload: Record<string, unknown>): string =>
     `hdr.${Buffer.from(JSON.stringify(payload)).toString("base64url")}.sig`;
 
-  /**
-   * A real sign-in nests the credential under `token` — captured 2026-09-14 from
-   * a `consumer` sign-in. Read at the top level it returned null for every real
-   * file, so no Antigravity token was orderable and a rotated one was never
-   * published back (`token-freshness=unorderable outcome=stranded-rotation`).
-   */
+  // A real sign-in nests the credential under `token` (captured from a `consumer` sign-in).
   it("orders the nested shape a real sign-in writes", () => {
     expect(readAntigravityTokenFreshness({
       auth_method: "consumer",

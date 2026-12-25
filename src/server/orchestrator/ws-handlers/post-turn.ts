@@ -153,16 +153,8 @@ export async function postTurnCommit(
   }
 
   /**
-   * docs/298-broken-workspace-visibility req 6 — withdraw the marker once the
-   * workspace is repaired, which the disk janitor cannot see for a session the
-   * user is sitting in (an attached viewer never descends the tier ladder).
-   *
-   * The autoCommit result is NOT sufficient evidence on its own: it reports a
-   * clean tree without looking at `MERGE_HEAD` / `CHERRY_PICK_HEAD` /
-   * `REVERT_HEAD`, and a clean tree holding unfinished sequencer state is exactly
-   * the shape the janitor still refuses (`ensureCheckoutDurable`). So ask git the
-   * same two questions it does — only when there is a marker to withdraw, which
-   * keeps these calls off the ordinary turn's path.
+   * docs/298-broken-workspace-visibility req 6 — autoCommit can report a clean tree that still
+   * holds `MERGE_HEAD` / `CHERRY_PICK_HEAD` / `REVERT_HEAD`, so ask git before clearing.
    */
   async function clearWorkspaceBlockIfRepaired(
     git: ReturnType<AppCtx["createGitManager"]>,
@@ -278,13 +270,8 @@ export async function postTurnCommit(
         await pushUnlessMerged(git, currentHeadHash);
         return null;
       }
-      // Nothing moved this turn — but the branch can still carry commits that
-      // never reached the remote, from a push that was never armed or failed
-      // once. Arming was a side effect of *this* turn moving HEAD, so without
-      // this the state is permanent: every later turn lands here and does
-      // nothing, and the pull request stays unmergeable. Only `ahead` is safe
-      // to heal; a diverged branch stays held and is reported when a push it
-      // did arm is rejected.
+      // A push that was never armed or that failed leaves commits behind, and a turn that moves
+      // nothing would not arm one. Only `ahead` is safe to heal; a diverged branch stays held.
       if (!secretBlockedAtEntry && await branchAheadOfRemote(git)) {
         await pushUnlessMerged(git, null);
       }

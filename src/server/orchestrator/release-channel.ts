@@ -49,10 +49,8 @@ function normalizeChannel(raw: string | undefined): ReleaseChannel {
 }
 
 /**
- * An absent file means the default channel is in force; anything else means
- * ShipIt could not tell. Collapsing the two answered a failed read with `edge`,
- * which is a real channel — so an install tracking `stable` whose channel file
- * became unreadable READ as `edge` (docs/299-agent-settings-access req 1).
+ * An absent file means the default channel; any other read failure is unknown and must not be
+ * reported as a channel (docs/299-agent-settings-access/plan.md, "Reading").
  */
 export type ReleaseChannelRead =
   | { ok: true; channel: ReleaseChannel }

@@ -299,12 +299,8 @@ describe("prunePnpmBase", () => {
   });
 
   it("removes an edge from an importer whose directory contains a slash", () => {
-    // Found by `pruned-base-spike.sh` cell B against real pnpm: a workspace member's importer
-    // directory is `packages/x`, and a first draft that carried the reference as one joined
-    // string took it apart at the wrong slash and rewrote nothing. The prune then failed its own
-    // verification, which is the fail-safe working — but the base it refused was one it should
-    // have produced. Production-reachable since planning#414 admitted in-repo `workspace:`/`link:`,
-    // so a workspace repo now gets a base whose importers are exactly this shape.
+    // A workspace importer directory contains `/`, so a reference joined into one string cannot be split
+    // again.
     const depDir = writeTree(
       [
         { dir: "better-sqlite3@11.0.0", name: "better-sqlite3", version: "11.0.0" },
@@ -369,11 +365,8 @@ describe("prunePnpmBase", () => {
   });
 
   it("removes a package whose PATCHED manifest disagrees with the lockfile key", () => {
-    // Found by independent review 2026-09-21. `patchedDependencies` is admitted, and a patch can
-    // rewrite the installed manifest's name or version — while pnpm still names the directory
-    // from the lockfile key. Reading the manifest alone dropped the lock entries and KEPT the
-    // directory, unbuilt, and the verification agreed because it used the same parser. Red on the
-    // manifest-only implementation: `removedDirs` was `[]` and `ok` was still `true`.
+    // pnpm names the directory from the lockfile key, while a patch can rewrite the manifest's name or
+    // version.
     const depDir = writeTree(
       [
         {

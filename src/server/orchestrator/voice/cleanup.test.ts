@@ -49,9 +49,6 @@ describe("cleanTranscript", () => {
     expect(r.cleanupErrorCode).toBe("too-long");
   });
 
-  // The sole bound on an answer's length now that no runner is given an output
-  // budget: a cleaned transcript is the same message tidied, so its ceiling
-  // follows the transcript rather than a token cap nobody can size correctly.
   it("accepts an answer at the acceptable length and rejects the next character", async () => {
     const raw = "x".repeat(1234);
     const limit = acceptableCleanupLength(raw);

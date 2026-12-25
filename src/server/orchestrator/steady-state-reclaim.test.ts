@@ -318,9 +318,7 @@ describe("runSteadyStateReclaim", () => {
     expect(result.overlayBasesRemoved).toBe(2);
   });
 
-  // docs/276 section 5: the per-runtime shared store is retired, so EVERY tree under
-  // <stateDir>/pnpm-store is dead — no hash is exempt any more.
-  it("pnpm-store sweep reaps every aged-out retired store, exempting no hash", async () => {
+  it("pnpm-store sweep reaps aged-out retired stores", async () => {
     setup();
     const repoStore = new RepoStore(dbManager!);
 
@@ -721,12 +719,8 @@ describe("runSteadyStateReclaim", () => {
     });
 
     /**
-     * A claim's WHOLE lifetime can fall between the pass-wide Docker sample and the per-scope claim
-     * read: claim, mount, release. Neither reading holds it, and the generation a running container
-     * is on is deleted underneath it. The cover is a Docker re-check taken AFTER the per-scope claim
-     * read — under the scope lock nothing more can be claimed, so a generation not claimed there had
-     * a visible container before its release, and the re-check sees it
-     * (docs/276-shared-package-cache-integrity section 5; review, 2026-09-21).
+     * The per-scope Docker re-check must see a container whose claim was released mid-pass
+     * (docs/276-shared-package-cache-integrity section 5).
      */
     it("re-checks Docker after the per-scope claim read, covering a claim released mid-pass", async () => {
       setup();

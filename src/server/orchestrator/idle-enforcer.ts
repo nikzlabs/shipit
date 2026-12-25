@@ -69,7 +69,7 @@ export function createIdleEnforcer(
     runner: SessionRunnerInterface | undefined,
     opts: { ignoreViewers?: boolean } = {},
   ): boolean {
-    // docs/299 req 8: the cleanup container is never stopped. It has no runner
+    // docs/299-direct-provider-calls req 8: idle reclaim does not take the cleanup container. It has no runner
     // and no viewer, so without this it sorts first on every pass — and every
     // first dictation after a quiet period would pay a container start.
     if (isShipItOwnSession(sessionId)) return false;

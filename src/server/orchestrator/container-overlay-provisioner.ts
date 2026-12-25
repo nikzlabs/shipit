@@ -95,8 +95,8 @@ export async function prepareOverlaySpecs(
   const pnpm = isPnpmRepo(opts.workspaceDir);
   const declared = depDirsForSession({ workspaceDir: opts.workspaceDir });
   const { valid, dropped } = await classifyDepDirsForOverlay(declared, opts.workspaceDir);
-  // A dropped dir gets no overlay and no install (the marker pre-stamp refuses on a partial
-  // quorum), so say which one and why rather than leaving it out of the measurement line.
+  // A dropped dir gets no overlay, and a partly mounted set gets no install marker pre-stamp, so say
+  // which one and why.
   if (dropped.length > 0) {
     const listed = dropped.map((d) => `${d.depDir} (${d.reason})`).join(", ");
     console.warn(
@@ -105,16 +105,11 @@ export async function prepareOverlaySpecs(
     );
   }
   if (valid.length === 0) return [];
-  // A pnpm session whose checkout has no lockfile gets NO base lowerdir (docs/276 section 5,
-  // "Per-session install"): pnpm would synthesize the wanted graph from the base's carried
-  // `.pnpm/lock.yaml`, so mounting one would introduce a graph choice absent from the session's own
-  // inputs. One-shot at mount, deliberately not watched — a session that deletes its lockfile
-  // afterwards inherits the default-branch commit's graph, the repo's own trust boundary.
+  // Without a lockfile, pnpm would adopt the base's dependency graph. Checked once at mount, by design:
+  // a later deletion is not watched (docs/276-shared-package-cache-integrity plan.md section 5).
   if (pnpm && !hasPnpmLockfile(opts.workspaceDir)) return [];
-  // A checkout whose pnpm resolves a different store version would not fail on the base — it would
-  // RECREATE the whole tree over it (measured, `MIN_VERIFIED_BASE_PNPM_MAJOR`), whiteouting every
-  // base file into this session's upper and reinstalling privately on top. An ordinary private
-  // install is strictly cheaper, so such a session gets no lowerdir.
+  // A pnpm with another store version recreates the whole tree over the base, which costs more than a
+  // private install (`MIN_VERIFIED_BASE_PNPM_MAJOR`).
   if (pnpm && !usesVerifiedBaseCompatiblePnpm(opts.workspaceDir)) return [];
   const volumeMountpoint = await resolveVolumeMountpoint(deps.docker, deps.workspaceVolume);
   const stateDir = deps.stateDir;
@@ -145,12 +140,10 @@ export async function prepareOverlaySpecs(
     ...(namespace !== undefined ? { namespace } : {}),
     generationForScope: (scopeHash) => selected.get(scopeHash) ?? 0,
   });
-  // A pnpm session mounts ONLY a base the orchestrator's verifying builder published, and never
-  // falls back to an unverified one (docs/276 section 5) — so the gate reads the pointer of the
-  // scope each spec actually names, rather than recomputing the hash and risking drift from it.
-  // All-or-nothing: a partly-mounted set would leave one declared dep dir on the verified base
-  // and the next on a private install, with no single answer to what the session is running.
-  // Until every one has a published generation the session installs privately, as it does today.
+  // All or nothing: unless every spec's scope has a base pointer in the verified namespace, a pnpm
+  // session mounts none and installs privately (docs/276-shared-package-cache-integrity plan.md
+  // section 5). A pointer to a missing generation passes, and its spec uses the empty generation 0.
+  // Check the scope each spec names; a recomputed hash could drift from what is mounted.
   if (pnpm && !specs.every((s) => published.has(s.scopeHash))) {
     if (claimToken !== undefined) releaseOverlayBaseClaims(claimToken);
     return [];

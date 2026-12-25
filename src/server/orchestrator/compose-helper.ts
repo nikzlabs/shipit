@@ -99,7 +99,7 @@ export function composeHelperImage(): ComposeHelperImage {
  * After a helper run failed with "No such image": when Docker confirms the pinned id is gone (a
  * rebuild that moved the tag, an image cleanup), pins the id the name resolves to now. That is
  * the trust the startup pin already gives the name, which a project cannot move
- * (`validateComposeHelperImageUse`). Returns the current pin when the id is still there or another
+ * (`validateReservedImageUse`). Returns the current pin when the id is still there or another
  * run re-pinned first, and the reason when the name resolves to nothing; the pin stays then.
  * Concurrent callers share one bounded resolve.
  */

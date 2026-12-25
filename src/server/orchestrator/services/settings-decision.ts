@@ -29,8 +29,8 @@ import { ServiceError } from "./types.js";
 /**
  * What the user's click does (docs/299-agent-settings-access req 4; plan.md, Applying).
  *
- * The message supplies only a session, a card id and an action. Everything acted
- * on is loaded from the private proposal row.
+ * The message supplies only a card id and an action, and the connection the session.
+ * The target and the value are loaded from the private proposal row.
  *
  * Dismiss takes no lock and revalidates nothing: declining cannot become stale.
  *

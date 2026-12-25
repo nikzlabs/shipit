@@ -435,12 +435,9 @@ export function buildEnv(
     // docs/276 H3: import store files by copy so a store write cannot change an already-installed
     // file (req 4, req 11). Not `clone` — the strict reflink spelling, ENOTSUP on ext4.
     env.push("npm_config_package_import_method=copy");
-    // docs/276 section 5 "Scope and store": pnpm >= 11 reads only PNPM_CONFIG_*, and gets copy only
-    // where a verified base is mounted, because the import then crosses into the overlay. In the
-    // standard layout this changes nothing either way — the store is its own mount and `link()`
-    // refuses to cross one — but two non-default layouts CAN still hardlink (measured,
-    // FINDINGS.md), and neither can ever have a base, so gating keeps them off a copy that would
-    // cost ~1.8x the ext4 disk while protecting nothing: their store is already session-private.
+    // pnpm >= 11 reads only PNPM_CONFIG_*. Copy is set only over a verified base: the layouts where
+    // pnpm can hardlink have no base and a private store, so a copy there costs ext4 disk and protects
+    // nothing (docs/276-shared-package-cache-integrity plan.md section 2).
     if (config.overlaySpecs?.some((s) => s.scope.namespace === PNPM_VERIFIED_NAMESPACE)) {
       env.push("PNPM_CONFIG_PACKAGE_IMPORT_METHOD=copy");
     }
@@ -573,13 +570,9 @@ export function prepareOverlayDirs(
     // its own marker beside the upper is what makes that idempotent (planning#606).
     if (seedOverlayBinTargetsOnce(spec, { tag }) !== null) seeded.push(spec.depDir);
   }
-  // A verified pnpm base is published UNBUILT and gets no pre-stamp (`preStampInstallMarker`), so
-  // the session's own install has to run over it — and a marker written over some OTHER tree would
-  // skip it. A seed that ran is exactly the signal: it means this upper had no seed marker, so it
-  // is either brand new or predates the seed, which is the shape a session lands in when it GAINS
-  // this overlay. Flipping a mount gate back on puts every pnpm session there, whether its layers
-  // were discarded meanwhile (new upper) or held by a Compose service (old upper). Rotation drops
-  // the marker above, so this only reports what that did not already cover.
+  // A verified pnpm base is unbuilt, so the session's own install must run over it. A seed that ran
+  // means this upper had no seed marker, so an install marker can describe another tree and must go.
+  // Rotation drops the marker above; this covers the cases without a rotation.
   if (opts.workspaceDir && superseded.length === 0 && seeded.length > 0) {
     if (removeInstallMarkerForOverlayReset(opts.workspaceDir)) {
       console.log(
@@ -1078,10 +1071,10 @@ export async function createContainer(
       }
     }
     endRelease?.();
-    // Remove all requested volume names after the container, including plain volumes Docker substituted.
     if (unpublishedId) {
       try { await deps.docker.getContainer(unpublishedId).remove({ force: true }); } catch { /* may already be gone */ }
     }
+    // Remove all requested volume names after the container, including plain volumes Docker substituted.
     if (sc.overlayVolumeNames && !supersededByNewer) {
       for (const name of sc.overlayVolumeNames) {
         await removeOverlayVolume(deps.docker, name);

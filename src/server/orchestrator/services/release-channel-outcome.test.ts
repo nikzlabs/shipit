@@ -9,7 +9,7 @@ import type * as UpdatesModule from "./updates.js";
 import { ServiceError } from "./types.js";
 
 // The channel write lands before `checkForUpdates` runs, so a failed check must not read as a refused
-// change (docs/299-agent-settings-access req 4, plan.md → "Saved" has to mean saved). Separate file:
+// change (docs/299-agent-settings-access plan.md → "Saved" has to mean saved). Separate file:
 // only these tests mock updates.js.
 
 const updates = vi.hoisted(() => ({

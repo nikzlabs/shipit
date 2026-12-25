@@ -6,25 +6,13 @@ import type {
 } from "../shared/types.js";
 
 /**
- * The private half of a settings proposal (docs/299-agent-settings-access
- * plan.md → Persistence).
+ * The private half of a settings proposal (docs/299-agent-settings-access plan.md → Persistence).
  *
- * It exists because the card cannot hold everything a decision needs.
- * Transcript projection returns a message's fields unless something strips them
- * (`transcript-projection.ts`), so anything on the card reaches every viewer and
- * every replay — and the **baseline** apply compares against must not. The
- * baseline is a revision over the WHOLE stored value, not the displayed `from`:
- * projections drop fields, so two stored configurations can share a `from`, and
- * a target that changed only in a dropped field would compare equal and apply
- * anyway.
- *
- * The row also carries the target and the proposed value, because a decision
- * message supplies only a session and a card id — everything it acts on is
- * loaded from here rather than taken from the client.
- *
- * `phase` is deliberately kept in two places: here, where a decision loads and
- * claims it, and on the card, which is what the user reads.
- * `settings-proposal.ts` is the one writer of both, so they move together.
+ * - `baseline` is a revision over the whole stored value, because the displayed `from` can omit
+ *   fields. It must not go on the card, whose fields reach viewers unless the projection strips them.
+ * - A decision message supplies only a card id and an action; the target and the value are loaded from
+ *   here.
+ * - The card holds `phase` too. `services/card-claim.ts` makes the phase changes, to both together.
  */
 
 export interface SettingsProposalRow {
@@ -38,17 +26,13 @@ export interface SettingsProposalRow {
   from: unknown;
   /** The value to write. */
   proposed: unknown;
-  /**
-   * A server-only revision over the whole stored value, taken when the card was
-   * written. Never emitted anywhere.
-   */
+  /** Server-only: the revision over the whole stored value when the card was written. Never emitted. */
   baseline?: unknown;
   createdAt: string;
   resolvedAt?: string;
   /**
-   * Whether the agent has been told this card was resolved (req 8). Set only
-   * once a turn carrying the notice settled as a real agent turn, never at
-   * prompt assembly — see `services/settings-outcome-notice.ts`.
+   * Whether the agent has been told this card was resolved (docs/299-agent-settings-access req 8). Set
+   * only after the agent gave a result for the prompt that carried the notice, never at prompt assembly.
    */
   agentNotified: boolean;
 }
@@ -99,9 +83,8 @@ function fromRow(row: ProposalRow): SettingsProposalRow {
 }
 
 /**
- * A card the user has finished with: everything except the two phases that are
- * still waiting on somebody. `applying` is excluded because the decision is
- * mid-flight and its own terminal write is what the agent needs to hear about.
+ * Phases that still wait on somebody. `applying` is one: its own terminal write is what the agent must
+ * hear about.
  */
 const UNRESOLVED_PHASES: readonly SettingsProposalPhase[] = ["pending", "applying"];
 
@@ -153,13 +136,8 @@ export class SettingsProposalStore {
   }
 
   /**
-   * The last proposal about a SETTING, whatever instance it named.
-   *
-   * An item-addressed lookup cannot answer for an entry that does not exist yet
-   * or no longer does — a pending card to add an allowlist host names a host the
-   * read does not list, and a card that removed one names a host that has gone.
-   * Reporting the setting's own last proposal is what keeps those visible to an
-   * agent told to read before it proposes.
+   * The last proposal about a setting, whichever item it named. That includes an entry that is not added
+   * yet or is already removed, which a caller that looks up each listed item misses.
    */
   latestForKey(key: string, repoUrl?: string): SettingsProposalRow | null {
     const row = this.db.prepare(
@@ -171,21 +149,14 @@ export class SettingsProposalStore {
   }
 
   /**
-   * Run `fn` with this row and the transcript row committing together. Both live
-   * in the same database, and a phase that lands in one and not the other is the
-   * split the transition contract exists to prevent: a private row left
-   * `pending` under a transcript that says `applying` is a card the next click
-   * claims a second time.
+   * Commits this row and the transcript row together. Otherwise a row left `pending` under a card that
+   * says `applying` could be claimed a second time.
    */
   transaction<T>(fn: () => T): T {
     return this.db.transaction(fn)();
   }
 
-  /**
-   * Scoped by session as well as card: a card id is the client's to name, and a
-   * decision arriving under the wrong session must not reach another session's
-   * proposal.
-   */
+  /** Scoped by session, because the card id comes from the client. */
   setPhase(
     sessionId: string,
     cardId: string,
@@ -200,13 +171,7 @@ export class SettingsProposalStore {
     return res.changes > 0;
   }
 
-  /**
-   * Move a card out of ONE phase, and only from that phase.
-   *
-   * This is what makes two clicks on one card produce one apply: the update is
-   * the test, so the second caller changes no rows and is told so. A read of the
-   * phase followed by a write would leave a gap for the rival click to land in.
-   */
+  /** Moves a card only out of `from`. The update is the test, so only one of two clicks wins. */
   claimPhase(
     sessionId: string,
     cardId: string,
@@ -224,10 +189,8 @@ export class SettingsProposalStore {
   }
 
   /**
-   * One session's resolved cards the agent has not been told about, oldest
-   * first (req 8). A **read**, not a consume: marking here is what loses an
-   * outcome for good when the turn then fails to reach the agent, so the
-   * acknowledgement is a separate call the turn's settlement makes.
+   * One session's resolved cards the agent has not been told about, oldest first. A read, not a consume:
+   * marking here would lose the outcome if the turn then failed to reach the agent.
    */
   listUnnotifiedResolved(sessionId: string): SettingsProposalRow[] {
     const placeholders = UNRESOLVED_PHASES.map(() => "?").join(", ");
@@ -241,11 +204,7 @@ export class SettingsProposalStore {
     return rows.map(fromRow);
   }
 
-  /**
-   * Record that the agent has been told about these cards. Session-scoped for
-   * the same reason every other write here is: a card id names a row in one
-   * session's transcript.
-   */
+  /** Records that the agent has been told about these cards. Scoped by session, like `setPhase`. */
   markAgentNotified(sessionId: string, cardIds: readonly string[]): void {
     if (cardIds.length === 0) return;
     const stmt = this.db.prepare(

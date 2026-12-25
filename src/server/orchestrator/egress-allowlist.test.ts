@@ -56,39 +56,18 @@ describe("hostMatchesEntry", () => {
 const allows = (list: readonly string[], host: string): boolean =>
   list.some((entry) => hostMatchesEntry(host, entry));
 
-/**
- * Entries are EXACT unless they start with a dot, so the bare host does not
- * cover a prefixed one — which is how account-mode Antigravity was left
- * unreachable: the allowlist carried `cloudcode-pa.googleapis.com`, read from
- * the binary's compiled hosts, and a real account turn (2026-09-14, 1.1.27)
- * sent every `loadCodeAssist` and `streamGenerateContent` to
- * `daily-cloudcode-pa.googleapis.com` instead.
- */
 describe("the hosts an agent CLI must reach to run at all", () => {
   it("allows the backend Antigravity's account mode was observed calling", () => {
     expect(allows(EGRESS_DEFAULT_ALLOWLIST, "daily-cloudcode-pa.googleapis.com")).toBe(true);
   });
 
-  /**
-   * The CLI checks eligibility AFTER exchanging the code, so a blocked
-   * `userinfo` call fails a sign-in that already wrote a good token — and the
-   * refusal outranks the token, correctly, so the account never connects.
-   * Observed in the dogfood on 2026-09-16: `Eligibility check failed: Get
-   * "https://www.googleapis.com/oauth2/v2/userinfo": … server misbehaving`.
-   */
   it("allows the eligibility check Antigravity's sign-in makes after the exchange", () => {
     for (const list of [EGRESS_DEFAULT_ALLOWLIST, EGRESS_LIFELINE_ALLOWLIST]) {
       expect(allows(list, "www.googleapis.com")).toBe(true);
     }
   });
 
-  /**
-   * That check then fetches the account's profile picture, and a signed-in
-   * account failed every TURN without it: `Eligibility check failed: failed to
-   * get profile picture: … lookup lh3.googleusercontent.com … server
-   * misbehaving` (dogfood, 2026-09-16). The shard is chosen per account, so
-   * every one of them has to resolve, not the one this account happened to get.
-   */
+  // The shard is chosen per account, so each one must resolve.
   it.each(["lh3.googleusercontent.com", "lh5.googleusercontent.com"])(
     "allows the profile picture the eligibility check fetches (%s)",
     (host) => {

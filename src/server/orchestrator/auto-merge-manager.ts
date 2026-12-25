@@ -110,14 +110,9 @@ export class AutoMergeManager {
   }
 
   /**
-   * `opts.checkoutMissing` — the session's clone is known to be gone from disk
-   * (disk-evicted, or archived, which deletes a repo-backed checkout outright).
-   * Hold: the poll-time gate below reads `undefined` as "cannot tell, don't
-   * block", because that reading is stale by design — so an `ahead`/`diverged`
-   * block that WOULD have fired is indistinguishable from `in-sync`, and ShipIt
-   * would merge a remote branch that may be missing the session's last commits.
-   * Until the crash in `pollRepo` was fixed this was unreachable: the throw
-   * aborted the poll before any merge. Fixing the crash is what exposes it.
+   * `opts.checkoutMissing`: the poller could not open the session's clone (for example, evicted or archived).
+   * It holds the merge, because without a clone `branchSync` is undefined, which the poll-time gate below reads as
+   * "don't block", so unpushed commits could be left out of the merge.
    */
   async handleManaged(
     sessionId: string,
@@ -198,15 +193,8 @@ export class AutoMergeManager {
     if (this.resolveSync) {
       const fresh = await this.resolveSync(sessionId, summary.headBranch)
         .catch(() => undefined);
-      // No answer holds here, unlike the poll-time gate above. Most causes are
-      // ordinary (no checkout, a different branch or a detached HEAD checked
-      // out, no tracking ref yet) and the hold clears on the poll after the
-      // cause does — no user action, and nothing terminal is recorded. The
-      // cause that is NOT ordinary is a failed fetch, which is correlated with
-      // the outage that leaves commits unpushed in the first place; merging on
-      // it ships the branch without them, and nothing can undo that. Reaching
-      // this on a failed fetch takes `requireFetch` at the resolver: the shared
-      // helper otherwise answers from the stale refs this reading replaces.
+      // Unlike at the poll-time gate, no answer holds the merge: a failed fetch gives none, and the same
+      // outage can have kept commits from being pushed. A merge cannot be undone; a later poll tries again.
       if (!fresh) {
         console.log(
           `[auto-merge] Holding merge of PR #${summary.prNumber} (${owner}/${repo}) for ${sessionId}:`

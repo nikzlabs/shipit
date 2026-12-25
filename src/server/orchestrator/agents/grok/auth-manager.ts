@@ -235,23 +235,9 @@ export class XaiAuthManager extends EventEmitter<AgentAuthManagerEvents> impleme
   }
 
   /**
-   * What the panel in Settings shows, and the only record a failed sign-in
-   * leaves the user: the CLI's own words.
-   *
-   * **The three steps are a composition ORDER, not three passes.** Terminal
-   * escapes come off first, so an escape sitting inside the code cannot hide its
-   * shape; the known secret is removed next, while it is still intact; the
-   * generic rules run last, over text that no longer contains it. Every other
-   * order has a hole — redacting before the strip loses the `\b` the pattern
-   * needs, and redacting after the generic rules asks an exact match to
-   * recognise a string those rules may already have rewritten (measured on the
-   * Antigravity manager, whose long submitted code came out as
-   * `4/[redacted].private-tail`).
-   */
-  /**
-   * Everything this manager prints about the CLI goes through here, not only
-   * what the panel shows: a credential kept off the screen and written to the
-   * orchestrator's log is still a credential in a log.
+   * The order matters: strip escapes first, because one can hide the `\b` the code
+   * pattern needs; remove the code while it is intact; then run the generic rules,
+   * which may rewrite it. Use this for terminal output too, not only the panel.
    */
   private redacted(text: string): string {
     return sanitizeAuthDiagnostic(
@@ -333,8 +319,7 @@ export class XaiAuthManager extends EventEmitter<AgentAuthManagerEvents> impleme
         stdio: ["ignore", "pipe", "pipe"],
       });
     } catch (err) {
-      // Redacted everywhere it goes: the panel's copy was, the failure card's
-      // and the terminal's were not, and a spawn error quotes what it was given.
+      // A spawn error can quote what it was given, so redact it before any use.
       const msg = this.redacted(err instanceof Error ? err.message : String(err));
       console.warn("[xai-auth] Failed to spawn grok login:", msg);
       this.emitDiagnosticLog("error", "shipit", `Could not spawn the Grok CLI: ${msg}`);
@@ -373,7 +358,6 @@ export class XaiAuthManager extends EventEmitter<AgentAuthManagerEvents> impleme
       this.handleOutput(text);
       relay.push(source, text);
     };
-    // Grok 1.0.1 prints the challenge on stderr.
     proc.stdout?.on("data", (chunk: Buffer) => consume("cli_stdout", chunk));
     proc.stderr?.on("data", (chunk: Buffer) => consume("cli_stderr", chunk));
 
@@ -387,9 +371,7 @@ export class XaiAuthManager extends EventEmitter<AgentAuthManagerEvents> impleme
 
     proc.on("close", (code) => {
       console.log("[xai-auth] Process exited with code", code);
-      // Guard first: the old handler nulled `this.proc`, `lastPendingEvent` and
-      // the timeout before asking whether this process was still the live one,
-      // so a late close tore down whatever flow had replaced it.
+      // Guard first: a late close must not tear down the flow that replaced this one.
       if (this.proc !== proc) return;
       this.proc = null;
       relay.flush();

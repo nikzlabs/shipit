@@ -81,19 +81,12 @@ export class PrStatusPoller {
   private prStateListener?: (sessionId: string) => void;
 
   /**
-   * A session's checkout as a GitManager, or `undefined` when it is not on
-   * disk. The local clone only ever *enriches* GitHub's answer here, so its
-   * absence must degrade — and the absence is routine: the disk janitor
-   * reclaims an idle session's tree (`diskTier: "evicted"`, docs/183).
+   * A session's checkout as a GitManager, or `undefined` when it cannot be opened. An absent
+   * checkout is routine: the disk janitor evicts idle ones (docs/161-archival-tiers-and-listing).
    *
-   * The guard has to sit at construction rather than around the callers'
-   * awaits, because `new GitManager(dir)` reaches simple-git's
-   * `gitInstanceFactory`, which throws `GitConstructError` SYNCHRONOUSLY on an
-   * absent baseDir. Unguarded, one evicted checkout threw past `pollRepo`'s
-   * per-session loop and killed the whole repo's poll — no PR-state broadcast,
-   * auto-fix, auto-merge or missing-PR verify for any session on it — on every
-   * tick, forever. try/catch and not an `existsSync` precheck: the janitor can
-   * reclaim the tree in between.
+   * `new GitManager` throws synchronously on an absent directory, and an uncaught throw here would
+   * stop the poll of the whole repo. An `existsSync` check is not enough: the janitor can reclaim
+   * the tree in between.
    */
   private openSessionGit(dir: string | undefined): GitManager | undefined {
     if (!dir || !this.createGitManager) return undefined;
@@ -102,9 +95,7 @@ export class PrStatusPoller {
       this.absentCheckoutLogged.delete(dir);
       return git;
     } catch (err: unknown) {
-      // Deduplicated, not silent: an evicted checkout is expected, but an
-      // unexpected factory failure would otherwise vanish. Per-tick logging is
-      // the noise this replaces.
+      // Log once per directory while it is unavailable, not on every tick.
       if (!this.absentCheckoutLogged.has(dir)) {
         this.absentCheckoutLogged.add(dir);
         console.log(`[pr-poller] Skipping local git for ${dir} (checkout unavailable):`, getErrorMessage(err));
@@ -321,13 +312,8 @@ export class PrStatusPoller {
   }
 
   /**
-   * Push a branch that is already ahead of its remote, when nothing else will.
-   *
-   * The poll tick supplies the `sync` it just read; a caller without one (the
-   * tests, and any future manual trigger) lets this read it. Every decision —
-   * idle, not already armed, backed off, not stacked on a merged PR — lives in
-   * `BranchAheadHealer`, and the push itself goes through the same scheduler
-   * the turn path uses, so there is still exactly one push route.
+   * Schedules a push for a branch that is ahead of its remote, if `BranchAheadHealer` allows it.
+   * `sync` is read here when the caller has none.
    */
   async healBranchAhead(
     sessionId: string,
@@ -342,7 +328,7 @@ export class PrStatusPoller {
     // The checkout is the authority on which branch a push would send, and the
     // session record can be empty or stale; `readBranchSync` re-checks anyway.
     const branch = sync ? null : await git.currentBranchOrNull().catch(() => null);
-    // An unreadable state goes to the healer too, so it forgets any back-off.
+    // The healer skips an unreadable state and keeps its back-off.
     const reading = sync ?? (branch ? await readBranchSync(git, branch) : undefined);
     const outcome = await this.branchHealer.heal({
       sessionId,
@@ -756,7 +742,7 @@ export class PrStatusPoller {
 
         // Match the local diff dialog while GitHub's diff indexing catches up.
         const localGit = this.openSessionGit(session.workspaceDir);
-        // Distinguish "no clone on disk" from "no factory wired" — only the
+        // Distinguish "the clone cannot be opened" from "no factory wired" — only the
         // former is evidence, and it is what holds the managed merge below.
         const checkoutMissing = Boolean(this.createGitManager && session.workspaceDir && !localGit);
         if (localGit) {

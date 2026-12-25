@@ -72,7 +72,7 @@ export async function startStartupMonitors(
   if (!isTestMode) issueWatcher.start();
 
   // Held for the process: the first dictation after a quiet period must not pay
-  // a container start (docs/299 req 8). Creation is off the boot critical path.
+  // a container start (docs/299-direct-provider-calls req 8). Creation is off the boot critical path.
   if (cleanupContainer) {
     void cleanupContainer.start().catch((err: unknown) => {
       console.error("[cleanup-container] startup failed:", err);

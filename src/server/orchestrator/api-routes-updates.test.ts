@@ -1,12 +1,3 @@
-/**
- * The read half of `advanced.releaseChannel`'s own route
- * (docs/308-data-driven-settings, inventory.md P2).
- *
- * The declaration carries one path and one body field, and the dialog uses both
- * for the write AND for the read — so this endpoint exists to make an own-route
- * setting readable from its declaration alone.
- */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Fastify from "fastify";
 import { registerUpdateRoutes } from "./api-routes-updates.js";
@@ -49,11 +40,6 @@ describe("GET /api/updates/channel", () => {
     expect(res.json()[store.bodyField]).toBe("stable");
   });
 
-  /*
-    The default channel is a real channel, so answering it for a file ShipIt
-    could not read would tell a `stable` install it is on `edge` — the same
-    reason `readChannelOutcome` reports the failure instead of collapsing it.
-  */
   it("refuses rather than answering the default when the channel cannot be read", async () => {
     channel.readChannelOutcome.mockResolvedValue({ ok: false, error: new Error("EACCES") });
 

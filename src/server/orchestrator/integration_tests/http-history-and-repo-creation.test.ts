@@ -24,7 +24,7 @@ import { CredentialStore } from "../credential-store.js";
 import { initGlobalGitConfig, setGitIdentity } from "../git-config.js";
 import type { UsageManager } from "../usage.js";
 
-describe("Integration: Phase 3 HTTP endpoints", () => {
+describe("Integration: session history and repo creation over HTTP", () => {
   let app: FastifyInstance;
   let tmpDir: string;
   let sessionManager: SessionManager;

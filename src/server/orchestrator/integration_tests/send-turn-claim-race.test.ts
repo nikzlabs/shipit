@@ -23,17 +23,9 @@ import {
 type AnyMsg = Record<string, unknown> & { type: string };
 
 /**
- * planning#575 — `handleSendMessage` used to read `running` before its awaits and
- * set it after them, so two sends could both pass the check and the SLOWER one
- * lost its own turn to the message sent after it, along with the per-message
- * flags that turn carried. The slowness is not artificial: attachments are
- * resolved inside that window, one file read at a time.
- *
- * The first test reproduces the inversion through that real timing difference
- * rather than an injected delay, so it is a race reproduction and not a proof
- * of the ordering — it was red on every one of six pre-fix runs. What the fix
- * makes deterministic is the other direction: order no longer depends on which
- * preamble finishes first.
+ * planning#575 — attachments are read before the turn is claimed, so a slow first send must still
+ * win over the send after it. The first test relies on a real timing race, so a pass does not prove
+ * the ordering.
  */
 describe("Integration: a send cannot be overtaken by the send after it (planning#575)", () => {
   let app: FastifyInstance;
@@ -130,10 +122,8 @@ describe("Integration: a send cannot be overtaken by the send after it (planning
     client.close();
   });
 
-  /**
-   * The claim is taken before work that can refuse the message, so every refusal
-   * has to give it back. A session that kept it would accept no further turn.
-   */
+  // The turn-claim gate is held across these refusals. A refusal that did not release it would block
+  // the session's later sends.
   it("still accepts the next turn after a send is refused for an unresolvable attachment", async () => {
     const client = await TestClient.connect(port);
     await client.receive();

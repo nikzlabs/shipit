@@ -19,9 +19,6 @@ import { runShim, type ShimIO } from "../../session/agent-shim/shipit.js";
 import { resolveMcpServer } from "../../session/mcp-resolve.js";
 import { addMcpServer } from "../services/mcp.js";
 
-// docs/299-agent-settings-access req 1: the agent reads ShipIt's settings
-// itself — the shim, the orchestrator route, and the catalogue projection.
-
 describe("Integration: agent settings access (docs/299)", () => {
   let app: FastifyInstance;
   let tmpDir: string;

@@ -138,17 +138,9 @@ export async function forkSession(
     // An unmappable URL leaves the parent as the fallback source.
   }
 
-  // A fork is the one path that takes its branch name from the caller, and the
-  // clone has no local copy of the default branch to collide with — so
-  // `checkout -b main` would succeed and leave the session aimed at the base
-  // (docs/312-base-branch-push-protection req 8). Asked before the clone, so a
-  // refusal leaves no workspace behind.
-  //
-  // Resolved through `resolveForkOriginHead`, not `getDefaultBranch()`: an older
-  // parent's own `origin/HEAD` can point at its parent's feature branch, which is
-  // the reason `inheritOriginHead` below prefers the bare cache. Reading the
-  // weaker source here would let a fork named `main` past a guard that the very
-  // next step then corrects.
+  // The clone may have no local default branch to collide with, so `checkout -b main` could succeed
+  // (docs/312-base-branch-push-protection req 8). Checked before the clone, so a refusal leaves no workspace.
+  // Use resolveForkOriginHead, not getDefaultBranch(): an older fork's own origin/HEAD can be wrong.
   if (activeSession?.remoteUrl) {
     const originHead = await resolveForkOriginHead(activeSessionDir, bareCacheDir);
     const defaultBranch = originHead ? /^refs\/remotes\/origin\/(.+)$/.exec(originHead)?.[1] : undefined;

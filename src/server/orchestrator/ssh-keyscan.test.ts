@@ -51,11 +51,6 @@ describe("parseKeyscanOutput", () => {
 });
 
 describe("scanSshHostKey", () => {
-  /**
-   * `ssh-keyscan -t` names a key family, not a blob type. OpenSSH 9.x happens
-   * to accept `ssh-ed25519` too; older ones answer "Unknown key type" and the
-   * destination would never pin.
-   */
   it("asks for the address and port it was given, with the family name of the key type", async () => {
     const child = stageChild();
     const pending = scanSshHostKey({ address: "prod.example.com", port: 2222, keyType: "ssh-ed25519" });
@@ -110,10 +105,7 @@ describe("scanSshHostKey", () => {
       .resolves.toEqual({ keys: [], failure: "scan-failed" });
   });
 
-  /**
-   * `-T 5` bounds one connection attempt, not the process. A hung child would
-   * otherwise hold a sign request open for as long as it liked.
-   */
+  // `-T` bounds one connection attempt, not the process, so a hung child needs its own kill.
   it("kills a hung scan and reports a timeout", async () => {
     vi.useFakeTimers();
     const child = stageChild();
@@ -125,10 +117,8 @@ describe("scanSshHostKey", () => {
   });
 
   /**
-   * `killChild`, not `child.kill()`: a spawn that never exec'd has no pid, and
-   * `child.kill()` on it signals an arbitrary unrelated process
-   * (`shared/kill-child.ts`). The timeout test above cannot see the difference,
-   * because its fake always has one.
+   * `child.kill()` on a spawn with no pid can signal an unrelated process (`shared/kill-child.ts`).
+   * The timeout test above cannot see this, because its fake has a pid.
    */
   it("does not signal a child that never got a pid", async () => {
     vi.useFakeTimers();
