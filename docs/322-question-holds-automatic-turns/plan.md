@@ -53,6 +53,13 @@ Both writes go through `SystemTurnDeps.answerHold` (the `SessionManager`), and
 the runner reads it back as `runner.answerHold`. A failed read counts as "not
 held", so a closed database cannot freeze the queue.
 
+A question the agent writes only in its text sets no mark, also with a `voice_note`: the
+session then shows as idle, or as done once its PR merges. So the prompt tells every
+session to ask with the question tool (`prompts/skeleton.md`, "Asking the user"). The rule
+is a prompt, not a guarantee. The user chose it on 2026-12-24 over marking a turn that ends
+on a voice note, and over a background model that reads each final message; both can hold
+automatic turns by mistake.
+
 ## What is automatic
 
 A dispatch says so with `AgentDispatchOptions.automatic`, carried through

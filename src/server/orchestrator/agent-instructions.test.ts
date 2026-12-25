@@ -151,6 +151,16 @@ describe("buildAgentSystemInstructions", () => {
     }
   });
 
+  it("tells every session kind to ask with the question tool (docs/322-question-holds-automatic-turns)", () => {
+    for (const agentId of [undefined, "claude", "codex", "opencode", "opencode2", "grok", "antigravity"] as const) {
+      for (const mode of [{}, { isOps: true }, { isSandbox: true }]) {
+        for (const sessionStatusCard of [false, true]) {
+          expect(buildAgentSystemInstructions({ agentId, ...mode, sessionStatusCard })).toContain("## Asking the user\n");
+        }
+      }
+    }
+  });
+
   it("docs/305 req 6 — every session kind, ops included, gets the SSH destinations section", () => {
     const fragment = fs.readFileSync(new URL("./prompts/ssh-hosts.md", import.meta.url), "utf8").trim();
     for (const opts of [{}, { agentId: "claude" as const }, { agentId: "codex" as const }]) {
