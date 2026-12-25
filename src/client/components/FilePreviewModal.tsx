@@ -1,6 +1,6 @@
 // eslint-disable-next-line no-restricted-imports -- useEffect: reset view mode on file change
 import { useEffect, useCallback, useState } from "react";
-import { RobotIcon, DownloadSimpleIcon, PencilSimpleIcon } from "@phosphor-icons/react";
+import { RobotIcon, DownloadSimpleIcon, PencilSimpleIcon, PresentationChartIcon } from "@phosphor-icons/react";
 import { ICON_SIZE } from "../design-tokens.js";
 import { Dialog, DialogContent, DialogTitle } from "./ui/dialog.js";
 import { Button, buttonVariants } from "./ui/button.js";
@@ -15,6 +15,7 @@ import { kindFromPreviewType, supportsSourceToggle } from "../utils/file-content
 import { isEditableFilePath, type FilePreviewType } from "../utils/file-preview-type.js";
 import { sessionFileUrlPath } from "../utils/session-file-path.js";
 import { WithTooltip } from "./ui/tooltip.js";
+import { Spinner } from "./Spinner.js";
 import { formatBytes } from "../utils/format-bytes.js";
 
 export interface SendCommentsPayload {
@@ -47,6 +48,8 @@ export interface FilePreviewModalProps {
   onClose: () => void;
   onSendComments?: (payload: SendCommentsPayload) => void;
   onAskAgentReview?: (filePath: string) => void;
+  /** Moves the document to the Present tab. Resolves the reason when it cannot. */
+  onOpenInPresent?: (filePath: string) => Promise<string | null>;
 }
 
 export function FilePreviewModal({
@@ -62,6 +65,7 @@ export function FilePreviewModal({
   onClose,
   onSendComments,
   onAskAgentReview,
+  onOpenInPresent,
 }: FilePreviewModalProps) {
   const sessionId = useSessionStore((s) => s.sessionId) ?? "";
   const kind = kindFromPreviewType(fileType, filePath);
@@ -74,8 +78,10 @@ export function FilePreviewModal({
     !!fileOnDisk && !!sessionId && sessionGraduated && isEditableFilePath(filePath);
 
   const [viewMode, setViewMode] = useState<ViewMode>("rendered");
+  const [presenting, setPresenting] = useState(false);
+  const [presentError, setPresentError] = useState<string | null>(null);
   // eslint-disable-next-line no-restricted-syntax -- reset toggle when the previewed file changes
-  useEffect(() => { setViewMode("rendered"); }, [filePath]);
+  useEffect(() => { setViewMode("rendered"); setPresentError(null); }, [filePath]);
 
   const review = useFileReviewControls({
     filePath,
@@ -84,6 +90,15 @@ export function FilePreviewModal({
     onSendComments,
     onAskAgentReview,
   });
+
+  const showPresent = !!onOpenInPresent && !!fileOnDisk && !!sessionId && kind === "markdown";
+  const handlePresent = async () => {
+    if (!onOpenInPresent) return;
+    setPresenting(true);
+    setPresentError(null);
+    setPresentError(await onOpenInPresent(filePath));
+    setPresenting(false);
+  };
 
   const handleClose = useCallback(() => {
     review.discardEmptyDraftNow();
@@ -145,6 +160,20 @@ export function FilePreviewModal({
                   </Button>
                 </WithTooltip>
               )}
+              {showPresent && (
+                <WithTooltip label={review.composing ? "Finish your comment first" : "Open in the Present tab"}>
+                  <Button
+                    variant="secondary"
+                    size="md"
+                    aria-label="Open in Present tab"
+                    onClick={() => { void handlePresent(); }}
+                    disabled={presenting || review.composing}
+                  >
+                    {presenting ? <Spinner size={ICON_SIZE.SM} /> : <PresentationChartIcon size={ICON_SIZE.SM} />}
+                    <span className="ml-1 max-md:hidden">Present</span>
+                  </Button>
+                </WithTooltip>
+              )}
               {showEdit && (
                 <WithTooltip label="Edit file">
                   <Button
@@ -183,6 +212,9 @@ export function FilePreviewModal({
               ))}
             </div>
           </div>
+          {presentError && (
+            <p role="alert" className="px-6 pb-2.5 text-xs text-(--color-error)">{presentError}</p>
+          )}
           {showSiblingTabs && siblings && (
             <div
               className="flex px-4 overflow-x-auto overflow-y-hidden overscroll-x-contain"
@@ -236,7 +268,7 @@ export function FilePreviewModal({
           <FileReviewFooter
             commentCount={review.commentCount}
             history={review.history}
-            canSend={review.canSend}
+            canSend={review.canSend && !presenting}
             composing={review.composing}
             onSend={review.handleSend}
             onCancel={handleClose}

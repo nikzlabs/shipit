@@ -37,6 +37,10 @@ Before/after screenshots belong here, not on a PR — an image can't go in a PR
 body at all ([github.md](github.md)), so present them and describe the change in
 words in the PR body.
 
+The user can add a markdown file to the tab too, with **Present** in the document
+viewer, and remove any entry with **Remove** in the tab's header. So the
+tab can hold entries that you did not present, and miss ones that you did.
+
 ## Removing an artifact — `unpresent`
 
 When an artifact is outdated, superseded, or was presented by mistake, take it

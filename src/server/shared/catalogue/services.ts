@@ -94,10 +94,7 @@ const VERCEL_PRICES = {
   qwen38max: { input: 2, output: 6, cacheRead: 0.25, cacheWrite: 2.5 },
   v4flash: { input: 0.2, output: 0.4, cacheRead: 0.04, cacheWrite: 0.2 },
   glm52: { input: 1.1, output: 3.851, cacheRead: 0.275, cacheWrite: 1.1 },
-  // 2026-09-10. The one DERIVED figure in this file: Vercel headlines the
-  // OFF-peak rate (0.15/0.6/0.003) plus `peak_pricing.multiplier: 2`, so this is
-  // its own published rate on the peak tier {@link DEEPSEEK_PRICES} explains.
-  // It lands on DeepSeek's published peak rate exactly.
+  // Vercel lists the off-peak rate; doubled by its `peak_pricing.multiplier` (2026-09-10).
   v41flash: { input: 0.3, output: 1.2, cacheRead: 0.006, cacheWrite: 0.3 },
 } as const;
 
@@ -118,9 +115,7 @@ const OPENCODE_ZEN_PRICES = {
 // Same sources/date as Zen; Go's subscription comparison rates differ.
 const OPENCODE_GO_PRICES = {
   v4flash: { input: 0.22, output: 0.66, cacheRead: 0.007, cacheWrite: 0.22 },
-  // 2026-09-10, live models.dev. Go publishes ONE rate per model rather than a
-  // peak/off-peak pair, so there is no tier to choose — verbatim, even though it
-  // equals DeepSeek's off-peak figure.
+  // models.dev, 2026-09-10. Go publishes one rate, so equality with DeepSeek's off-peak figure is intended.
   v41flash: { input: 0.15, output: 0.6, cacheRead: 0.003, cacheWrite: 0.15 },
   glm5x: { input: 1.4, output: 4.4, cacheRead: 0.26, cacheWrite: 1.4 },
   kimiK3: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3 },
@@ -271,9 +266,8 @@ export const SERVICES = [
           { id: "gpt-5.2", styles: [O_RESP], successors: { [O_RESP]: "gpt-6.1-sol" } },
         ],
         models: [
-          // `harnesses` here tracks OpenCode's own ChatGPT-route model filter,
-          // transcribed and checked against the pinned binary by
-          // `opencode-subscription-models.test.ts`. Absent means every carrier.
+          // Set `harnesses` on a row OpenCode's ChatGPT route refuses
+          // (`opencode-subscription-models.test.ts`).
           // Keep Sol first: Astra may be hidden by account entitlement.
           { id: "gpt-6.1-sol", label: "GPT-6.1 Sol", ...MODEL_IDENTITIES.gpt61sol, styles: [O_RESP], contextWindow: { default: 1_050_000 }, price: OPENAI_PRICES.gpt61sol, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
           { id: "gpt-6.3-astra", label: "GPT-6.3 Astra", ...MODEL_IDENTITIES.gpt63astra, styles: [O_RESP], contextWindow: { default: 1_050_000 }, price: OPENAI_PRICES.gpt63astra, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
@@ -409,14 +403,8 @@ export const SERVICES = [
           [A_MSG]: "https://api.deepseek.com/anthropic",
         },
         credentials: [{ via: "string", storageEnv: "DEEPSEEK_API_KEY", directCall: {} }],
-        // ✅ 2026-09-10 — V4 Flash is RETIRED at DeepSeek's own endpoint, per the
-        // vendor table these prices come from: the old id is "still accepted",
-        // served by V4.1 Flash and billed at its rate. That is why the row could
-        // not simply be left alone — a pin on it kept taking turns while ShipIt
-        // named the wrong model, priced it at a retired rate and refused images
-        // V4.1 can read. A retirement record fixes all three (req 13).
-        // V4 Pro left the same day; both point at V4.1 Flash, the only row left.
-        // The vendor routes `deepseek-v4-pro` there itself from 2026-09-14.
+        // DeepSeek serves both old ids with V4.1 Flash at its rate (V4 Flash from
+        // 2026-09-10, V4 Pro from 2026-09-14), so a pin on either moves there (req 13).
         retired: [
           {
             id: "deepseek-v4-flash",
@@ -437,10 +425,7 @@ export const SERVICES = [
             },
           },
         ],
-        // ✅ 2026-09-10 — `deepseek-flash` MEASURED on all three styles against
-        // the real endpoint: all 200, with an impossible id answering 400 on
-        // every one, so each is validated routing and not a silent default.
-        // Evidence: `pair-verification.md`.
+        // ✅ 2026-09-10 — all three styles verified live (`pair-verification.md`).
         models: [
           { id: "deepseek-flash", label: "V4.1 Flash", ...MODEL_IDENTITIES.deepseekV41Flash, styles: [O_CC, O_RESP, A_MSG], contextWindow: ONE_M, price: DEEPSEEK_PRICES.v41flash },
         ],
@@ -535,12 +520,9 @@ export const SERVICES = [
           { id: "anthropic/claude-fable-5.1", label: "Fable 5.1", ...MODEL_IDENTITIES.fable51, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: ANTHROPIC_PRICES.fable51 },
           // Listed by the gateway 2026-11-09 at Anthropic's rates; styles carried over from 5.1, not probed.
           { id: "anthropic/claude-fable-5.2", label: "Fable 5.2", ...MODEL_IDENTITIES.fable52, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: ANTHROPIC_PRICES.fable52, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
-          // ❌ 2026-09-10 — `deepseek/deepseek-v4.1-flash` is absent by
-          // measurement, not oversight: OpenRouter lists it, but a live request
-          // 404s on "Paid model training violation (account settings)" where the
-          // two rows below answered 200 on the same key. Every provider fronting
-          // it there trains on prompts, which the default privacy setting
-          // excludes. Add it when a non-training provider serves the model.
+          // No `deepseek/deepseek-v4.1-flash` row: every OpenRouter provider for it trains on
+          // prompts, so the default privacy setting makes it 404 (2026-09-10,
+          // `pair-verification.md`). Add it when a non-training provider serves it.
           { id: "deepseek/deepseek-v4-flash", label: "DeepSeek V4 Flash", ...MODEL_IDENTITIES.deepseekV4Flash, styles: [A_MSG, O_CC, O_RESP], contextWindow: ONE_M, price: OPENROUTER_PRICES.v4flash },
           { id: "z-ai/glm-5.2", label: "GLM-5.2", ...MODEL_IDENTITIES.glm52, styles: [A_MSG, O_CC], contextWindow: ONE_M, price: OPENROUTER_PRICES.glm52 },
           { id: "x-ai/grok-4.6", label: "Grok 4.6", ...MODEL_IDENTITIES.grok46, styles: [A_MSG, O_CC], contextWindow: HALF_M, price: OPENROUTER_PRICES.grok46 },
@@ -699,12 +681,9 @@ export const SERVICES = [
             // Same secret as Zen, separate delivery name for the subscription route.
             storageEnv: "OPENCODE_GO_KEY",
             carriers: ["opencode2", "opencode", "codex"],
-            // Go refused a generic HTTP-library agent with 403/1010 and a
-            // session-less request with 400 MissingSessionID when docs/252
-            // measured it, so a direct call names ShipIt and carries a session.
-            // Probed again 2026-09-13: both now answer 401 before either check,
-            // so the headers cannot be re-verified without a live key. The
-            // session id identifies one conversation, so it is minted per call.
+            // Go rejects a request without a named user agent and a session header
+            // (`pair-verification.md`). Since 2026-09-13 it answers 401 first, so checking
+            // that again needs a live key. The id names one conversation: minted per call.
             directCall: {
               headers: { "User-Agent": "ShipIt" },
               perCallIdHeaders: ["x-opencode-session"],
@@ -726,11 +705,8 @@ export const SERVICES = [
           { id: "glm-5.2", label: "GLM-5.2", ...MODEL_IDENTITIES.glm52, styles: [O_CC], contextWindow: ONE_M, price: OPENCODE_GO_PRICES.glm5x },
           { id: "kimi-k3", label: "Kimi K3", ...MODEL_IDENTITIES.kimiK3, styles: [O_CC], contextWindow: ONE_M, price: OPENCODE_GO_PRICES.kimiK3 },
           { id: "deepseek-v4-flash", label: "DeepSeek V4 Flash", ...MODEL_IDENTITIES.deepseekV4Flash, styles: [O_CC], contextWindow: ONE_M, price: OPENCODE_GO_PRICES.v4flash },
-          // ✅ 2026-09-10 — MEASURED: a live chat-completions turn on `/zen/go/v1`
-          // returned 200, against an impossible-id control answering 401 on the
-          // same route. Go's own model list names "DeepSeek V4.1 Flash" too. Go
-          // rejects a request lacking a named user agent or an `x-opencode-session`
-          // header before it looks at the model — `pair-verification.md`.
+          // ✅ 2026-09-10 — a live chat-completions turn on `/zen/go/v1` returned 200
+          // (`pair-verification.md`).
           { id: "deepseek-flash", label: "DeepSeek V4.1 Flash", ...MODEL_IDENTITIES.deepseekV41Flash, styles: [O_CC], contextWindow: ONE_M, price: OPENCODE_GO_PRICES.v41flash },
           { id: "ox-alpha-free", label: "Ox Alpha Free", ...MODEL_IDENTITIES.oxAlpha, styles: [O_CC], contextWindow: ONE_M, price: OPENCODE_GO_PRICES.oxAlpha, reasoningEfforts: ["max", "high", "low"] },
           { id: "gpt-6-luna", label: "GPT-6 Luna", ...MODEL_IDENTITIES.gpt6luna, styles: [O_RESP], contextWindow: { default: 1_050_000 }, price: OPENCODE_GO_PRICES.gpt6luna },

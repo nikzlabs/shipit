@@ -1,11 +1,3 @@
-
-import { createHash } from "node:crypto";
-
-export function derivePresentId(sessionId: string, resolvedPath: string): string {
-  const digest = createHash("sha1").update(`${sessionId}\0${resolvedPath}`).digest("hex");
-  return `pres_${digest.slice(0, 32)}`;
-}
-
 export interface PresentMeta {
   presentId: string;
   resolvedPath: string;

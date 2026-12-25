@@ -58,11 +58,7 @@ head -c 40 "$C/proj/$PROBE_REL" 2>/dev/null | grep -q . && cbytes=present || cby
 echo "control        rc=$crc  probe=$cbytes  (expect rc=0 present)"
 
 # --- h2: poison bytes in place, PRESERVING mtime ---
-# pnpm's fast path skips re-hashing when the store file's mtime matches what
-# index.db recorded (second granularity), so the poison must preserve mtime to
-# defeat verify-store-integrity. This is the attacker's real move (touch -r is
-# trivial). A control that bumps mtime by >=1s instead fails closed — so this
-# cell asserts the INSTALLED BYTES, not just rc, and does not assume timing.
+# Assert the INSTALLED BYTES, not only rc (mtime fast path: see the header).
 H2="$SCRATCH/h2"; warm "$H2"
 ino=$(stat -c %i "$H2/proj/$PROBE_REL"); e=$(find "$H2/store" -inum "$ino" | head -1); s=$(stat -c %s "$e")
 mt0=$(stat -c %Y "$e")

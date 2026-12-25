@@ -244,7 +244,7 @@ describe("OpenCode 2 context window", () => {
     }
   });
 
-  // Measured on 2.2.5: the login then caps input at 272K (GPT-6) or 500K (GPT-6.1 and later).
+  // Measured on 2.2.5: the login then caps input at 272K, or 500K for gpt-6.1-sol.
   it("gives a ChatGPT login the catalogue window, for OpenCode 2 to cap", () => {
     const chatgpt = (modelId: string, harness: "opencode" | "opencode2") =>
       (opencodeAccountConfig(modelId, harness) as { provider: { openai: { models: Record<string, Limited> } } }).provider.openai.models[modelId];

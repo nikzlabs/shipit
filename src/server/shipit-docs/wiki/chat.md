@@ -466,7 +466,9 @@ commit like any other.
 
 **The Present tab** renders a self-contained file — a diagram, a mockup, a
 chart, a rendered document — with no dev server. Write the file, then call
-`present`; `/shipit-docs/present.md` is the full reference. The conditions worth
+`present`; `/shipit-docs/present.md` is the full reference. The user
+can also put a document there without you: **Present** in the header of the
+document viewer, which always opens the tab. For what you present, the conditions worth
 knowing, because users ask: **the Present tab only exists once the session has
 at least one artifact**, and ShipIt takes the user to it exactly once — when the
 session's *very first* artifact arrives and it is not inline. Everything after
@@ -480,9 +482,10 @@ header's **Refresh** button re-reads the shown file from disk, so a user who
 edited it (or whose first load failed) can see the current bytes without
 asking you to present it again. Passing
 `inline: true` also puts the artifact in the conversation as a card, where it
-stays. The user has no button to remove an artifact from the tab; when they ask
-for one to go, or one you presented is outdated, remove it with `unpresent`
-and its path. The file stays on disk.
+stays. **Remove** (a circled minus) in the tab's header takes out the shown artifact. When the
+user asks you for one to go, or one you presented is outdated, remove it with
+`unpresent` and its path. The file stays on disk either way, and presenting it
+again brings it back.
 
 Use it. A diagram you described in prose is a diagram the user did not see.
 

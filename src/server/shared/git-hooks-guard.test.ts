@@ -94,10 +94,8 @@ describe("git hooks guard", () => {
     );
   });
 
-  // Reversed by docs/266-orchestrator-git-trust-boundary E4 (req 9): once
-  // orchestrator git runs at the tree owner's uid, this ONE operation runs the
-  // project's own hooks. Every other case in this file still must not — that
-  // narrowness is what the rest of the file now guards.
+  // The one operation where project hooks run, because orchestrator git runs at the tree
+  // owner's uid (docs/266-orchestrator-git-trust-boundary req 9); no other case here may.
   it("GitManager.autoCommit DOES run the project's commit hooks (E4, req 9)", async () => {
     const git = new GitManager(tmpDir);
     await git.init();

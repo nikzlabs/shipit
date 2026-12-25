@@ -37,10 +37,8 @@ export const MODEL_VISION: Record<CanonicalModelKey, VisionSupport> = {
   "glm-5.2": "no",
   "glm-5.3": "no",
 
-  // The successor to the row above, and the opposite verdict. The only MEASURED
-  // entry in this table: a 16x16 solid-red PNG sent to `deepseek-flash` at
-  // DeepSeek's own endpoint came back "Red" (2026-09-10). Both public sources
-  // agree, as does the vendor's own table (Vision ✓ here, ✗ for V4 Pro).
+  // Successor of deepseek-v4-flash with the opposite verdict: a red PNG sent to
+  // DeepSeek's own endpoint came back "Red" (2026-09-10).
   "deepseek-v4.1-flash": "yes",
 
   // Google's model pages describe the Gemini 3 line as natively multimodal

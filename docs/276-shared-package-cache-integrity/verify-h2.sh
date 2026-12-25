@@ -83,11 +83,9 @@ pnpm_cmd() {
   echo "$bin"
 }
 
-# ---------------------------------------------------------------------------
 # Per-version setup: build a pristine store, and locate the store entry that
 # backs the probe file by inode (a content grep finds a plausible file, not
 # the right one).
-# ---------------------------------------------------------------------------
 setup_version() {
   local PNPM="$1" root="$2"
   rm -rf "$root"; mkdir -p "$root"
@@ -121,11 +119,9 @@ make_poisons() {
   [ "$(stat -c %s "$root/poison-samelen")" = "$n" ] || say "  !! same-length poison is not the same length"
 }
 
-# ---------------------------------------------------------------------------
 # One cell. Returns a classification plus the mechanism signal (was the store
 # entry repaired, i.e. did pnpm re-download?).
 #   $1 pnpm cmd  $2 root  $3 store-state  $4 network  $5 verify  $6 poison
-# ---------------------------------------------------------------------------
 trial() {
   local PNPM="$1" root="$2" STATE="$3" NET="$4" VERIFY="$5" POISON="$6"
   local REL proj store rc out verdict repaired
@@ -179,9 +175,6 @@ trial() {
   rm -rf "$proj/node_modules"
 }
 
-# ---------------------------------------------------------------------------
-# Sweep
-# ---------------------------------------------------------------------------
 [ -n "$TSV_OUT" ] && printf 'pnpm\tstore_state\tnetwork\tverify\tpoison\tverdict\tstore_after\tcontrol\tcell\n' > "$TSV_OUT"
 
 IFS=',' read -r -a VERSIONS <<< "$PNPM_VERSIONS"

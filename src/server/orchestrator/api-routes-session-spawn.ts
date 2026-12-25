@@ -150,6 +150,62 @@ export async function registerSessionSpawnRoutes(
     return { stats: getUsageStats(deps.usageManager) };
   });
 
+  app.post<{
+    Params: { id: string };
+    Body: { file?: string };
+  }>("/api/sessions/:id/present", async (request, reply) => {
+    const file = request.body?.file;
+    if (typeof file !== "string" || file.length === 0) {
+      reply.code(400).send({ error: "file is required" });
+      return;
+    }
+    if (!sessionManager.get(request.params.id)) {
+      reply.code(404).send({ error: "Session not found" });
+      return;
+    }
+    const runner = deps.runnerRegistry.get(request.params.id);
+    if (!runner) {
+      reply.code(404).send({ error: "Session is not active" });
+      return;
+    }
+    const presenter = runner as { presentFile?: (file: string) => Promise<unknown> };
+    if (typeof presenter.presentFile !== "function") {
+      reply.code(501).send({ error: "The Present tab is not supported on this runner" });
+      return;
+    }
+    try {
+      return await presenter.presentFile(file);
+    } catch (err) {
+      const message = getErrorMessage(err);
+      reply.code(message.startsWith("Could not read file") ? 404 : 500).send({ error: message });
+    }
+  });
+
+  app.delete<{
+    Params: { id: string; presentId: string };
+  }>("/api/sessions/:id/present/:presentId", async (request, reply) => {
+    if (!sessionManager.get(request.params.id)) {
+      reply.code(404).send({ error: "Session not found" });
+      return;
+    }
+    const runner = deps.runnerRegistry.get(request.params.id);
+    if (!runner) {
+      reply.code(404).send({ error: "Session is not active" });
+      return;
+    }
+    const presenter = runner as { removePresentation?: (presentId: string) => Promise<void> };
+    if (typeof presenter.removePresentation !== "function") {
+      reply.code(501).send({ error: "The Present tab is not supported on this runner" });
+      return;
+    }
+    try {
+      await presenter.removePresentation(request.params.presentId);
+      return { ok: true };
+    } catch (err) {
+      reply.code(500).send({ error: getErrorMessage(err) });
+    }
+  });
+
   app.get<{
     Params: { id: string; presentId: string };
   }>("/api/sessions/:id/present/:presentId/content", async (request, reply) => {

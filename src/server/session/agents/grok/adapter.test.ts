@@ -1328,7 +1328,6 @@ describe("GrokAdapter — goals", () => {
     expect(order).toEqual(["result"]);
   });
 
-  // The prompt carries file context and any pre-turn prefix, so an exact match would miss this.
   // WS frames are not serialised, so a user can send a turn while a control spawn runs.
   it("refuses to start a turn while a goal command is still running on that session", async () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), "grok-goal-test-"));

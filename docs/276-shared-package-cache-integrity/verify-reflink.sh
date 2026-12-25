@@ -115,7 +115,7 @@ say "  store entry for probe: $ENTRY_REL"
 say "  store size: $(du -sh "$PRISTINE" | cut -f1)"
 say ""
 
-[ -n "$TSV_OUT" ] && printf 'method\tfs\tinode_shared\tpoison_reaches_installed\tstore_kb\tnm_kb\tcombined_dedup_kb\tinstall_ms\tstatus\n' > "$TSV_OUT"
+[ -n "$TSV_OUT" ] && printf 'method\tfs\tinode_shared\tpoison_reaches_installed\tstore_kb\tnm_kb\treal_disk_kb\tinstall_ms\tstatus\n' > "$TSV_OUT"
 
 # Filesystem used-space in KB for the scratch mount. This, not du, is what sees
 # through BOTH hardlinks and reflinks.
@@ -173,9 +173,9 @@ run_method() {
 }
 
 say "--- import methods ---"
-say "  (COMBINED is a single du across store+node_modules; it is the only figure"
-say "   that sees through hardlinks. 'poison-reaches' overwrites the backing store"
-say "   entry and re-reads the installed file, with no install in between.)"
+say "  (REAL-DISK-COST is the df used-space delta of the install; du cannot see"
+say "   reflinks. 'poison-reaches' overwrites the backing store entry and re-reads"
+say "   the installed file, with no install in between.)"
 say ""
 for M in hardlink clone clone-or-copy copy; do run_method "$M"; done
 say ""
@@ -184,7 +184,7 @@ say "=== what the result means ==="
 say "hardlink       expect inode-shared=yes and poison-reaches=YES. This is today's"
 say "               behaviour and the hole docs/276 calls H3."
 say "clone          on a reflink filesystem: inode-shared=no, poison-reaches=no, and"
-say "               COMBINED close to hardlink's. That is the copy-on-write claim, confirmed."
+say "               REAL-DISK-COST close to hardlink's. That is the copy-on-write claim, confirmed."
 say "               On ext4 it does not degrade — it fails with 'Operation not"
 say "               supported (os error 95)', which is why ShipIt must never set it"
 say "               unconditionally."
@@ -192,7 +192,7 @@ say "clone-or-copy  the safe spelling: reflink where available, full copy otherw
 say "copy           the ext4 fallback. Same isolation, full disk cost."
 say ""
 say "Option E is CONFIRMED if clone/clone-or-copy show poison-reaches=no while"
-say "COMBINED stays near hardlink's. It is REFUTED if COMBINED tracks 'copy' —"
+say "REAL-DISK-COST stays near hardlink's. It is REFUTED if it tracks 'copy' —"
 say "that would mean the reflink is not actually sharing extents here."
 [ -n "$TSV_OUT" ] && say "TSV written to $TSV_OUT"
 

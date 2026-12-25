@@ -189,7 +189,7 @@ export const SERVICES_SETTINGS = {
     type: text({ maxLength: 200, noun: "Account name", required: true, trim: true }),
     store: { kind: "bespoke", ownedBy: "provider accounts (PATCH /api/provider-accounts/:provider/:accountId)" },
     emits: userText("The name the user gave their own account, which is how they refer to it."),
-    // `Settings/ProviderAccountRows.tsx:761` — a rename is a label write, not a login.
+    // A rename is a label write, not a login.
     propose: { kind: "yes" },
   }),
 

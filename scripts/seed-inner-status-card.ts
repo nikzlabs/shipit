@@ -59,8 +59,6 @@ export async function seedStatusCardSetting(
   }
 
   try {
-    // Read first: a PUT that changes nothing would still mark every stored card
-    // stale, which is the one thing this step must not do to the seeded card.
     const boot = await api(fetchImpl, baseUrl, "GET", "/api/bootstrap");
     const settings = (boot.body as { settings?: { sessionStatusCard?: unknown } } | null)?.settings;
     if (settings?.sessionStatusCard === true) {

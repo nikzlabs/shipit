@@ -1,22 +1,5 @@
-/**
- * Agent Interface SDK preview test service.
- *
- * Serves `index.html` — a page that reports the state of `window.shipit` and can
- * send a message to the session's agent — so the SDK can be exercised inside a
- * real ShipIt service preview. Run it as the `sdk-test` Compose service (see
- * docker-compose.yml) and open the preview.
- *
- * The page carries the shared bootstrap inline rather than waiting for the
- * preview proxy to inject it. `injectPreviewBootstrap` skips a response that
- * already contains the marker, so the page is byte-identical to what the proxy
- * would have added — and testing a bootstrap change does not require the
- * orchestrator serving the preview to be redeployed first.
- *
- * `--harness` additionally serves a stand-in ShipIt host on HARNESS_PORT that
- * embeds the page cross-origin (different port ⇒ different origin) and answers
- * the ready/visibility/agent_message protocol the way `PreviewFrame` does. That
- * is how the SDK is exercised in a plain browser, with no orchestrator running.
- */
+// Inlines the bootstrap so an SDK change can be tested before the orchestrator that serves
+// the preview ships it; the proxy skips a page that already has the marker. See README.md.
 
 import http from "node:http";
 import fs from "node:fs";

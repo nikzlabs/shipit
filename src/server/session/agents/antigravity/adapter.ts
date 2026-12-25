@@ -47,12 +47,7 @@ import {
 /** The CLI's own default is 5 minutes; a ShipIt turn routinely outlives that. */
 const PRINT_TIMEOUT = "180m";
 
-/**
- * `--effort` is REQUIRED whenever `--model` names a base id (probed on 1.2.2:
- * "--model gemini-3.8-flash requires --effort"). `high` is the one level every
- * offered model accepts, and it matches REVIEWER_DEFAULT_EFFORT so the two
- * cannot disagree.
- */
+/** The CLI refuses a base model id without `--effort` (probed on 1.2.2); every offered model accepts "high". */
 const DEFAULT_EFFORT = "high";
 
 /** The step ends when the subagent starts; its report never reaches the stream. */
@@ -281,13 +276,8 @@ export class AntigravityAdapter
       this.emit("error", err);
     });
 
-    /**
-     * `exit` carries the real exit code; `close` waits for every inherited pipe.
-     * A CLI descendant (an MCP server, or a browser under one) that keeps stdout
-     * open leaves `close` pending indefinitely, and killProcessTree cannot reach
-     * a descendant of a handle that has already exited — so settling on `close`
-     * alone strands the turn with no result and no `done`.
-     */
+    // `close` can stay pending when a descendant (an MCP server, a browser) holds stdout, and
+    // killProcessTree cannot reach it once the CLI exited, so `exit` must settle the turn too.
     this.proc.on("exit", (code) => {
       this.exited = true;
       this.exitCode = code;
@@ -377,15 +367,10 @@ export class AntigravityAdapter
       if (raw.step_update) this.handleStep(raw.step_update);
       return;
     }
-    // `result.status` and `result.error` describe the CONVERSATION, not this
-    // turn: a recovered 503 reports ERROR with a complete answer, and a resumed
-    // turn repeats the PREVIOUS turn's error. Only the duration is turn-local.
+    // The status and error describe the conversation, not this turn: see emitTerminalResult.
     this.sawResult = true;
     const seconds = raw.result?.duration_seconds;
     if (typeof seconds === "number") this.resultDurationMs = Math.round(seconds * 1000);
-    // Kept, never trusted on its own: read only once the exit code has already
-    // ruled the turn a failure, so a stale one on a SUCCESSFUL resumed turn can
-    // never reach the user.
     this.resultErrorText = raw.result?.error;
     this.resultStatus = raw.result?.status;
     if (!this.resultKillTimer && this.proc) {
@@ -428,11 +413,7 @@ export class AntigravityAdapter
     const index = step.step_index ?? -1;
     const rawName = step.tool_info?.name ?? step.tool_name;
     if (!rawName) return;
-    // ERROR is terminal too. Falling through to the ACTIVE branch left the call
-    // with no result at all — a tool card stuck "running" forever, the CLI's own
-    // error text never shown, and the id leaked. Observed on 1.1.27 on two
-    // different tools with two different messages (probes/review.ndjson,
-    // probes/tour-no-add-dir.ndjson), so it is not one tool's quirk.
+    // ERROR is terminal too (observed on 1.1.27); without a result the card stays "running".
     if (step.state === "DONE" || step.state === "ERROR") {
       const id = this.stepToolUseIds.get(index);
       this.stepToolUseIds.delete(index);
@@ -485,16 +466,10 @@ export class AntigravityAdapter
   }
 
   /**
-   * docs/301's outcome rule, applied once: the turn succeeded only when the
-   * process exited 0 AND a `result` envelope arrived. A truncated stream is an
-   * error turn by construction, whatever text preceded it — partial output never
-   * implies success.
-   *
-   * The error TEXT and the OUTCOME are decided separately, which is what makes
-   * `result.error` usable at all: it describes the conversation and can be a
-   * previous turn's, but it is consulted only once the exit code has already
-   * ruled THIS turn a failure — and under `--output-format stream-json` on the
-   * pinned version it is the only place a refusal's text appears.
+   * Success needs a `result` envelope and exit 0; partial output never implies it. The
+   * envelope describes the conversation and can repeat an earlier turn's error, so its error
+   * text is used only for a failed turn. Its status decides only in place of an exit code,
+   * for a process we reaped after its result (docs/301-antigravity-harness).
    */
   private emitTerminalResult(): void {
     const exitCode = this.exitCode;
@@ -503,14 +478,8 @@ export class AntigravityAdapter
     // killed by the OS mid-turn, still has an outcome the user must see; only an
     // interrupt is silent.
     if (this.interrupted) return;
-    /**
-     * Reaping establishes who sent the signal, never whether the turn worked —
-     * an eligibility refusal delivers an error envelope and can still sit there
-     * until the grace expires. When we killed a process that never exited, there
-     * is no exit code to read, so the envelope's own `status` decides: it is the
-     * only signal left, and inventing a success would drop Google's refusal
-     * (req 4). This is the one place the envelope rules on an outcome.
-     */
+    // Reaping says who sent the signal, not whether the turn worked: a refusal can also sit
+    // until the grace expires (req 4).
     const ok = this.sawResult
       && (exitCode === 0
         || (exitCode === null && this.reapedAfterResult && this.resultStatus === "SUCCESS"));

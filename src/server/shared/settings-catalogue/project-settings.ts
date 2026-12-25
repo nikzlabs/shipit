@@ -21,9 +21,7 @@ function secretNames(raw: unknown): string[] {
 /**
  * The per-repository **Project Settings** dialog, which req 5 names alongside
  * the global one (docs/299-agent-settings-access, requirements.md resolved
- * 2026-09-13). It holds two of the things agent-facing docs still tell the agent
- * to ask the user for by hand: the agent-merge permission
- * (`shipit-docs/github.md:263`) and the secrets a repository's services need.
+ * 2026-09-13).
  *
  * **Every declaration here is addressed by repository, and that repository is
  * resolved from the session's own binding — never from anything the agent

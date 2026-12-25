@@ -427,17 +427,42 @@ describe("PresentPane", () => {
     expect(await screen.findByText("Hello heading")).toBeInTheDocument();
   });
 
-  it("offers no way to destroy a presentation from the pane", () => {
-    // The pane must never let the user delete an artifact: closing it would
-
+  it.each([
+    ["removes the shown artifact and keeps the rest", true, ["pres_two"]],
+    ["keeps the artifact and says why when the removal fails", false, ["pres_one", "pres_two"]],
+  ])("%s", async (_name, ok, left) => {
+    useSessionStore.getState().setSessionId("sess_1");
     seedPresentations();
+    usePresentStore.getState().setContent("pres_one", "1");
+    usePresentStore.getState().setContent("pres_two", "2");
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      new Response(JSON.stringify(ok ? { ok: true } : { error: "no container" }), { status: ok ? 200 : 500 }));
     render(<PresentPane isActiveTab />);
-    expect(screen.queryByLabelText("Dismiss presentation")).not.toBeInTheDocument();
-    expect(usePresentStore.getState().presentations.map((p) => p.presentId)).toEqual([
-      "pres_one",
-      "pres_two",
-    ]);
+    usePresentStore.getState().setActiveIndex(0);
+    fireEvent.click(await screen.findByLabelText("Remove from Present tab"));
+
+    await vi.waitFor(() => expect(screen.getByLabelText("Remove from Present tab")).toBeEnabled());
+    expect(fetchMock).toHaveBeenCalledWith("/api/sessions/sess_1/present/pres_one", { method: "DELETE" });
+    expect(usePresentStore.getState().presentations.map((p) => p.presentId)).toEqual(left);
+    expect(useUiStore.getState().toast?.message ?? "").toContain(ok ? "" : "no container");
   });
+});
+
+it("a late removal answer keeps an artifact that was presented again", async () => {
+  useSessionStore.getState().setSessionId("sess_1");
+  usePresentStore.getState().hydrate([meta({ presentId: "pres_one" })]);
+  usePresentStore.getState().setContent("pres_one", "1");
+  let answer = () => {};
+  vi.spyOn(globalThis, "fetch").mockImplementation((_url, init) => init?.method === "DELETE"
+    ? new Promise((resolve) => { answer = () => resolve(new Response("{}")); })
+    : Promise.resolve(new Response(JSON.stringify({ content: "2" }))));
+  render(<PresentPane isActiveTab />);
+  fireEvent.click(screen.getByLabelText("Remove from Present tab"));
+  usePresentStore.getState().clear("pres_one");
+  usePresentStore.getState().addOrReplace({ ...meta({ presentId: "pres_one" }), createdAt: "2026-05-31T00:01:00.000Z" });
+  answer();
+  await flush();
+  expect(usePresentStore.getState().presentations).toHaveLength(1);
 });
 
 describe("mimeTypeToExtension", () => {
