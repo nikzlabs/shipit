@@ -368,9 +368,9 @@ this one runs. The store directory (`.pnpm-store/`) is auto-excluded from git pe
 session, so it never lands in a commit. It is enabled by default and shares the
 overlay's `OVERLAY_DEP_STORE` operator kill switch.
 
-When ShipIt has built and verified a shared `node_modules` **base** for the repo, the session
-mounts it read-only under its own writable layer and installs on top of it. Otherwise it installs
-privately. When a repo gets no base, and what a base leaves out:
+When ShipIt has built and verified a shared `node_modules` **base** for the repo, an eligible
+session mounts it read-only under its own writable layer and installs on top of it. Any other
+session installs privately. When a session gets no base, and what a base leaves out:
 [environment.md](environment.md#the-pnpm-store-is-yours-alone).
 
 > **Patching an installed package** works normally: an edit inside `node_modules`
