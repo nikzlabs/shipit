@@ -979,7 +979,8 @@ export async function disableAutoMerge(
   );
 
   if (!prRes.ok) return { success: false, message: "Failed to fetch PR details" };
-  const prData = (await prRes.json()) as { node_id: string };
+  const prData = (await prRes.json()) as { node_id: string; auto_merge?: unknown };
+  if (prData.auto_merge === null) return { success: true, message: "Auto-merge was not enabled" };
   const nodeId = prData.node_id;
 
   const graphqlRes = await fetchGitHubGraphQL(
@@ -993,10 +994,16 @@ export async function disableAutoMerge(
   );
 
   if (!graphqlRes.ok) return { success: false, message: "Failed to disable auto-merge" };
-  const graphqlData = (await graphqlRes.json()) as { errors?: { message: string }[] };
+  const graphqlData = (await graphqlRes.json()) as {
+    data?: { disablePullRequestAutoMerge?: { pullRequest?: { autoMergeRequest: unknown } | null } | null } | null;
+    errors?: { message: string }[];
+  };
 
   if (graphqlData.errors) {
     return { success: false, message: graphqlData.errors[0]?.message ?? "Unknown error" };
+  }
+  if (graphqlData.data?.disablePullRequestAutoMerge?.pullRequest?.autoMergeRequest !== null) {
+    return { success: false, message: "GitHub did not confirm it" };
   }
 
   return { success: true, message: "Auto-merge disabled" };

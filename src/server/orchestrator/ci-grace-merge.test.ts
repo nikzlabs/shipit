@@ -183,6 +183,33 @@ describe("a pull request with no workflow file to fire", () => {
     expect(await noWorkflowFiles(t, first)).toBe(false);
   });
 
+  it("waits for a pull-request workflow added to the default branch after other workflows were read", async () => {
+    const t = new CiGraceTracker(() => bare);
+    commit(".github/workflows/deploy.yml", "on:\n  push:\n    branches: [main]\n");
+    publishBase();
+    await t.ensureWorkflowsLoaded(REPO, REPO_URL);
+    const pr = { repoKey: REPO, headSha: SHA, headBranch: "shipit/feature", baseBranch: "main" };
+    expect(t.shouldWaitForMergeChecks({ ...pr, prNumber: 7 })).toBe(false);
+
+    commit(".github/workflows/ci.yml", "on: pull_request\n");
+    publishBase();
+    await t.ensureWorkflowsLoaded(REPO, REPO_URL);
+    expect(t.shouldWaitForMergeChecks({ ...pr, prNumber: 7 })).toBe(true);
+  });
+
+  it("stops expecting checks when the default branch loses its last workflow", async () => {
+    const t = new CiGraceTracker(() => bare);
+    commit(".github/workflows/ci.yml", "on: pull_request\n");
+    publishBase();
+    await t.ensureWorkflowsLoaded(REPO, REPO_URL);
+
+    git(["-C", work, "rm", "--quiet", ".github/workflows/ci.yml"]);
+    const head = commit("src/a.ts", "x");
+    publishBase();
+    expect(await noWorkflowFiles(t, head)).toBe(true);
+    expect(t.shouldForcePending({ sessionId: "s1", repoKey: REPO, headSha: head })).toBe(false);
+  });
+
   it("is false when the default branch cannot be read", async () => {
     const head = commit("src/a.ts", "x");
     expect(await noWorkflowFiles(new CiGraceTracker(() => path.join(tmpDir, "missing.git")), head)).toBe(false);

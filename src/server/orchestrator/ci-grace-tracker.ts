@@ -1,6 +1,7 @@
 import {
   listWorkflowFiles,
   loadAndParseWorkflows,
+  readDefaultBranchCommit,
   workflowAppliesToPr,
   type ParsedWorkflow,
 } from "./workflow-loader.js";
@@ -9,7 +10,8 @@ export const NO_CHECKS_GRACE_MS = 20_000;
 
 export class CiGraceTracker {
   private parsedWorkflows = new Map<string, ParsedWorkflow[]>();
-  // Not cached like parsedWorkflows: a repository can add CI at any time.
+  // A repository can add CI at any time, so a read is reused only for the same default-branch commit.
+  private readAtCommit = new Map<string, string>();
   private reposWithoutWorkflows = new Set<string>();
   private loadingPromises = new Map<string, Promise<void>>();
   private repoHasObservedChecks = new Map<string, boolean>();
@@ -26,7 +28,6 @@ export class CiGraceTracker {
   }
 
   async ensureWorkflowsLoaded(repoKey: string, repoUrl: string | undefined): Promise<void> {
-    if (this.parsedWorkflows.has(repoKey)) return;
     if (!this.getSharedRepoDir || !repoUrl) return;
     const existing = this.loadingPromises.get(repoKey);
     if (existing) {
@@ -36,15 +37,21 @@ export class CiGraceTracker {
     const promise = (async () => {
       try {
         const repoDir = this.getSharedRepoDir!(repoUrl);
-        const parsed = await loadAndParseWorkflows(repoDir);
+        const commit = await readDefaultBranchCommit(repoDir);
+        if (commit && this.readAtCommit.get(repoKey) === commit) return;
+        this.readAtCommit.delete(repoKey);
+        const parsed = await loadAndParseWorkflows(repoDir, commit ?? undefined);
         if (parsed?.length === 0) {
           this.reposWithoutWorkflows.add(repoKey);
+          this.parsedWorkflows.delete(repoKey);
         } else {
           this.reposWithoutWorkflows.delete(repoKey);
           if (parsed) this.parsedWorkflows.set(repoKey, parsed);
         }
+        if (commit && parsed) this.readAtCommit.set(repoKey, commit);
       } catch {
         // Leave uncached so the next poll retries.
+        this.readAtCommit.delete(repoKey);
         this.reposWithoutWorkflows.delete(repoKey);
       } finally {
         this.loadingPromises.delete(repoKey);

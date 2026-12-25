@@ -337,6 +337,28 @@ describe("parsePrNode — the rollup covers checks that the page does not list",
     expect(checksFor("SUCCESS", 0).state).toBe("none");
   });
 
+  it.each(["ACTION_REQUIRED", "STARTUP_FAILURE"])("counts and names a check that concluded %s", (conclusion) => {
+    const { checks } = parsePrNode(makeGraphQLPrNode({
+      commits: { nodes: [{ commit: { statusCheckRollup: { state: "FAILURE", contexts: { nodes: [
+        { name: "broken", status: "COMPLETED", conclusion },
+        { name: "test", status: "COMPLETED", conclusion: "FAILURE" },
+        { name: "lint", status: "COMPLETED", conclusion: "SUCCESS" },
+      ] } } } }] },
+    }) as never, "s1");
+    expect(checks).toMatchObject({ state: "failure", total: 3, passed: 1, failed: 2 });
+    expect(checks.failedChecks?.map((c) => c.name)).toEqual(["broken", "test"]);
+  });
+
+  it("sees a change of only which check failed", () => {
+    const failing = (name: string) => parsePrNode(makeGraphQLPrNode({
+      commits: { nodes: [{ commit: { statusCheckRollup: { state: "FAILURE", contexts: { nodes: [
+        { name, status: "COMPLETED", conclusion: "FAILURE" },
+      ] } } } }] },
+    }) as never, "s1");
+    expect(prStatusEqual(failing("lint"), failing("lint"))).toBe(true);
+    expect(prStatusEqual(failing("lint"), failing("test"))).toBe(false);
+  });
+
   it("asks for a full page of checks", () => {
     expect(buildPrStatusQuery({ first: 5 })).toContain("contexts(first: 100)");
   });

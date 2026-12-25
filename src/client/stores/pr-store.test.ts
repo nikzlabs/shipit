@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { usePrStore, selectActiveAutoMerge } from "./pr-store.js";
+import { useUiStore } from "./ui-store.js";
 import type { PrCardState } from "./pr-store.js";
 import type { PrStatusSummary } from "../../server/shared/types/github-types.js";
 
@@ -411,6 +412,7 @@ describe("pr-store", () => {
 
       expect(usePrStore.getState().autoMergeBySession.s1?.enabled).toBe(false);
       expect(usePrStore.getState().cardBySession.s1?.autoMerge?.enabled).toBe(false);
+      expect(useUiStore.getState().toast?.message).toBe("boom");
     });
   });
 

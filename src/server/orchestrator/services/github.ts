@@ -1579,6 +1579,23 @@ export async function activatePendingAutoMergeForPr(
   prStatusPoller.setAutoMergeManaged(sessionId, false);
 }
 
+/** Throws while GitHub can still merge the PR, so no caller reports auto-merge as off or arms another. */
+async function disarmNativeAutoMerge(
+  githubAuth: GitHubAuthManager,
+  prStatusPoller: PrStatusPoller,
+  sessionId: string,
+  owner: string,
+  repo: string,
+  prNumber: number,
+): Promise<void> {
+  const result = await githubAuth.disableAutoMerge(owner, repo, prNumber);
+  if (result.success || prWentTerminalDuringCall(prStatusPoller, sessionId, prNumber)) return;
+  throw new ServiceError(
+    502,
+    `Auto-merge is still on for PR #${prNumber}: GitHub did not turn it off (${result.message}). Try again.`,
+  );
+}
+
 export async function toggleAutoMerge(
   githubAuth: GitHubAuthManager,
   prStatusPoller: PrStatusPoller,
@@ -1651,7 +1668,7 @@ export async function toggleAutoMerge(
   } else {
     const currentState = prStatusPoller.getAutoMergeState(sessionId);
     if (!currentState?.managed) {
-      await githubAuth.disableAutoMerge(owner, repo, prStatus.prNumber);
+      await disarmNativeAutoMerge(githubAuth, prStatusPoller, sessionId, owner, repo, prStatus.prNumber);
     }
     if (!prWentTerminalDuringCall(prStatusPoller, sessionId, prStatus.prNumber)) {
       prStatusPoller.setAutoMergeEnabled(sessionId, false);
@@ -1667,30 +1684,39 @@ export async function updateMergeMethod(
   method: "squash" | "merge" | "rebase",
 ): Promise<{ mergeMethod: "squash" | "merge" | "rebase" }> {
   const autoMergeState = prStatusPoller.getAutoMergeState(sessionId);
-  prStatusPoller.setMergeMethod(sessionId, method);
-
-  // The managed loop reads this state at merge time; do not arm a second executor.
-  if (autoMergeState?.enabled && autoMergeState.managed) return { mergeMethod: method };
-
-  if (autoMergeState?.enabled) {
-    const prStatus = prStatusPoller.getStatus(sessionId);
-    if (prStatus) {
-      const urlMatch = /github\.com\/([^/]+)\/([^/]+)/.exec(prStatus.prUrl);
-      if (urlMatch) {
-        const [, owner, repo] = urlMatch;
-        // A session that became live must move from native to managed merging.
-        if (prStatusPoller.hasLiveRunner(sessionId)) {
-          await githubAuth.disableAutoMerge(owner, repo, prStatus.prNumber);
-          prStatusPoller.setAutoMergeManaged(sessionId, true, { managedReason: "session-live" });
-          return { mergeMethod: method };
-        }
-        await githubAuth.disableAutoMerge(owner, repo, prStatus.prNumber);
-        const graphqlMethod = method === "merge" ? "MERGE" as const : method === "squash" ? "SQUASH" as const : "REBASE" as const;
-        await githubAuth.enableAutoMerge(owner, repo, prStatus.prNumber, graphqlMethod);
-      }
-    }
+  // The managed loop reads the method at merge time; do not arm a second executor.
+  const native = autoMergeState?.enabled && !autoMergeState.managed;
+  const prStatus = native ? prStatusPoller.getStatus(sessionId) : undefined;
+  const target = prStatus ? parseRepoFromPrUrl(prStatus.prUrl) : null;
+  if (!prStatus || !target) {
+    prStatusPoller.setMergeMethod(sessionId, method);
+    return { mergeMethod: method };
   }
 
+  const { owner, repo } = target;
+  await disarmNativeAutoMerge(githubAuth, prStatusPoller, sessionId, owner, repo, prStatus.prNumber);
+  prStatusPoller.setMergeMethod(sessionId, method);
+  if (prWentTerminalDuringCall(prStatusPoller, sessionId, prStatus.prNumber)) return { mergeMethod: method };
+
+  // The user can turn auto-merge off during either call.
+  const turnedOff = (): boolean => !prStatusPoller.getAutoMergeState(sessionId)?.enabled;
+  if (turnedOff()) return { mergeMethod: method };
+
+  // A session that became live must move from native to managed merging.
+  if (prStatusPoller.hasLiveRunner(sessionId)) {
+    prStatusPoller.setAutoMergeManaged(sessionId, true, { managedReason: "session-live" });
+    return { mergeMethod: method };
+  }
+
+  const result = await githubAuth.enableAutoMerge(owner, repo, prStatus.prNumber, GRAPHQL_MERGE_METHOD[method]);
+  if (turnedOff()) {
+    if (result.success) await disarmNativeAutoMerge(githubAuth, prStatusPoller, sessionId, owner, repo, prStatus.prNumber);
+    return { mergeMethod: method };
+  }
+  if (!result.success && !prWentTerminalDuringCall(prStatusPoller, sessionId, prStatus.prNumber)) {
+    const settingsUrl = `https://github.com/${owner}/${repo}/settings`;
+    prStatusPoller.setAutoMergeManaged(sessionId, true, { settingsUrl, reason: result.message });
+  }
   return { mergeMethod: method };
 }
 

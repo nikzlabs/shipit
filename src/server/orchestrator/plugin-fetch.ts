@@ -25,7 +25,7 @@ const TOKEN_USERNAME = "x-access-token";
 const GITHUB_ORIGIN = "https://github.com";
 
 export function parseGitHubRepoUrl(repoUrl: string): PluginRepoSource | null {
-  const match = /^https:\/\/github\.com\/([^/]+)\/([^/]+?)(?:\.git)?\/?$/.exec(repoUrl.trim());
+  const match = /^https:\/\/github\.com\/([^/]+)\/([^/]+?)(?:\.git)?\/?$/i.exec(repoUrl.trim());
   if (!match) return null;
   return { owner: match[1], repo: match[2] };
 }

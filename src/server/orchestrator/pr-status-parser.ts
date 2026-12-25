@@ -290,6 +290,10 @@ export function parseConversation(node: GraphQLPrNode): {
   return { issueComments, reviewThreads };
 }
 
+const FAILED_CONCLUSIONS: ReadonlySet<string | null> = new Set([
+  "FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE",
+]);
+
 export function parsePrNode(
   node: GraphQLPrNode,
   sessionId: string,
@@ -304,7 +308,7 @@ export function parsePrNode(
     for (const ctx of rollup.contexts.nodes) {
       if ("conclusion" in ctx && "name" in ctx && !("context" in ctx)) {
         if (ctx.conclusion === "SUCCESS") passed++;
-        else if (ctx.conclusion === "FAILURE" || ctx.conclusion === "CANCELLED" || ctx.conclusion === "TIMED_OUT") {
+        else if (FAILED_CONCLUSIONS.has(ctx.conclusion)) {
           failed++;
           failedChecks.push({
             name: ctx.name,
@@ -472,6 +476,7 @@ export function prStatusEqual(a: PrStatusSummary, b: PrStatusSummary): boolean {
     a.checks.failed === b.checks.failed &&
     a.checks.pending === b.checks.pending &&
     a.checks.graceUntil === b.checks.graceUntil &&
+    failedChecksEqual(a.checks.failedChecks, b.checks.failedChecks) &&
     a.mergeable === b.mergeable &&
     a.reviewDecision === b.reviewDecision &&
     a.branchSync?.state === b.branchSync?.state &&
@@ -484,6 +489,13 @@ export function prStatusEqual(a: PrStatusSummary, b: PrStatusSummary): boolean {
     deploymentsEqual(a.deployments, b.deployments) &&
     conversationEqual(a, b)
   );
+}
+
+function failedChecksEqual(
+  a: PrStatusSummary["checks"]["failedChecks"] = [],
+  b: PrStatusSummary["checks"]["failedChecks"] = [],
+): boolean {
+  return a.length === b.length && a.every((c, i) => c.name === b[i].name && c.summary === b[i].summary);
 }
 
 function filesEqual(a?: PrStatusSummary["files"], b?: PrStatusSummary["files"]): boolean {

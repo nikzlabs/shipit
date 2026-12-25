@@ -368,6 +368,73 @@ describe("mergePullRequest — the merge record", () => {
   });
 });
 
+describe("GitHub does not disarm its own auto-merge", () => {
+  const refusing = (over: object = {}) => ({
+    authenticated: true,
+    disableAutoMerge: vi.fn(async () => ({ success: false, message: "Failed to disable auto-merge" })),
+    enableAutoMerge: vi.fn(async () => ({ success: true, message: "" })),
+    ...over,
+  }) as unknown as GitHubAuthManager & { enableAutoMerge: ReturnType<typeof vi.fn> };
+
+  it("toggleAutoMerge reports the failure and keeps auto-merge shown as on", async () => {
+    const p = makePoller(summary(), { enabled: true, mergeMethod: "squash" });
+
+    await expect(toggleAutoMerge(refusing(), p.poller, "s1", false))
+      .rejects.toMatchObject({ statusCode: 502, message: expect.stringContaining("still on") as string });
+    expect(p.setAutoMergeEnabled).not.toHaveBeenCalled();
+  });
+
+  it("toggleAutoMerge has nothing to report when the PR merged meanwhile", async () => {
+    const p = makePoller(summary(), { enabled: true, mergeMethod: "squash" });
+    const githubAuth = refusing({
+      disableAutoMerge: vi.fn(async () => {
+        p.observeMerge();
+        return { success: false, message: "closed" };
+      }),
+    });
+
+    expect(await toggleAutoMerge(githubAuth, p.poller, "s1", false)).toMatchObject({ enabled: false });
+  });
+
+  it.each([true, false])("updateMergeMethod arms no second merge and keeps the method (live session: %s)", async (liveRunner) => {
+    const p = makePoller(summary(), { enabled: true, mergeMethod: "squash" }, { liveRunner });
+    const githubAuth = refusing();
+
+    await expect(updateMergeMethod(githubAuth, p.poller, "s1", "rebase")).rejects.toMatchObject({ statusCode: 502 });
+    expect(p.setAutoMergeManaged).not.toHaveBeenCalled();
+    expect(githubAuth.enableAutoMerge).not.toHaveBeenCalled();
+    expect(p.poller.getAutoMergeState("s1")?.mergeMethod).toBe("squash");
+  });
+
+  it("updateMergeMethod leaves nothing armed when the user turns auto-merge off meanwhile", async () => {
+    const p = makePoller(summary(), { enabled: true, mergeMethod: "squash" });
+    const calls: string[] = [];
+    const githubAuth = refusing({
+      disableAutoMerge: vi.fn(async () => { calls.push("off"); return { success: true, message: "" }; }),
+      enableAutoMerge: vi.fn(async () => {
+        calls.push("on");
+        p.poller.setAutoMergeEnabled("s1", false);
+        return { success: true, message: "" };
+      }),
+    });
+
+    await updateMergeMethod(githubAuth, p.poller, "s1", "rebase");
+    expect(calls).toEqual(["off", "on", "off"]);
+    expect(p.setAutoMergeManaged).not.toHaveBeenCalled();
+  });
+
+  it("updateMergeMethod lets ShipIt merge when GitHub does not arm again", async () => {
+    const p = makePoller(summary(), { enabled: true, mergeMethod: "squash" });
+    const githubAuth = refusing({
+      disableAutoMerge: vi.fn(async () => ({ success: true, message: "" })),
+      enableAutoMerge: vi.fn(async () => ({ success: false, message: "not allowed" })),
+    });
+
+    await updateMergeMethod(githubAuth, p.poller, "s1", "rebase");
+    expect(p.setAutoMergeManaged).toHaveBeenCalledWith("s1", true, expect.objectContaining({ reason: "not allowed" }));
+  });
+});
+
 describe("updateMergeMethod — does not hand a managed PR to GitHub", () => {
   function authStub() {
     return {

@@ -143,6 +143,17 @@ describe("GitHubAuthManager.mergePullRequestAttempt — beforeSend", () => {
     expect(methods.length).toBeGreaterThan(0);
   });
 
+  it("does not send a plain merge when the hook refuses", async () => {
+    const methods = trackFetch();
+    // Turned off while the pull request is read.
+    const out = await manager().mergePullRequest(
+      "o", "r", 7, "squash", "sha-head", () => (methods.includes("GET") ? "auto-merge is off" : null),
+    );
+
+    expect(out).toEqual({ success: false, message: "auto-merge is off" });
+    expect(methods).not.toContain("PUT");
+  });
+
   it("sends the merge when the hook allows it", async () => {
     const methods = trackFetch();
     const out = await manager().mergePullRequestAttempt(
