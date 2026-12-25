@@ -19,7 +19,8 @@ beforeEach(() => {
   });
 });
 
-// regardless of afterEach ordering.
+// Radix FocusScope queues a zero-delay focus restore on unmount, which throws if jsdom is torn
+// down first.
 afterEach(async () => {
   cleanup();
   await new Promise((resolve) => setTimeout(resolve, 0));

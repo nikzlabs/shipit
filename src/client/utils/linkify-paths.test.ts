@@ -61,8 +61,6 @@ describe("remarkLinkifyPaths", () => {
   });
 
   it("linkifies a path inside an inline-code span (the common backtick case)", () => {
-
-    // clickable. This is how paths most often appear, so it must work.
     expect(links(run("run `docs/foo/plan.md` then stop"))).toEqual([
       { url: "docs/foo/plan.md", text: "docs/foo/plan.md" },
     ]);

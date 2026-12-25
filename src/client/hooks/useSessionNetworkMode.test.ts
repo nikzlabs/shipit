@@ -67,8 +67,7 @@ describe("useSessionNetworkMode (docs/285)", () => {
   });
 
   it("reverts a failed write to the SERVER's value, not the last optimistic one", async () => {
-    // The two writes must OVERLAP, or this cannot fail on the bug: if the first
-
+    // The two writes must overlap, or the wrong fallback also looks right.
     const puts: ((v: Response) => void)[] = [];
     vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
       if (init?.method === "PUT") {
@@ -97,8 +96,6 @@ describe("useSessionNetworkMode (docs/285)", () => {
   });
 
   it("does not release Send past a write the server DID accept", async () => {
-    // The ordering a remembered fallback cannot survive: an older write
-
     let serverOverride: boolean | null = null;
     const puts: { resolve: (v: Response) => void; body: boolean | null }[] = [];
     vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
@@ -171,9 +168,7 @@ describe("useSessionNetworkMode (docs/285)", () => {
   });
 
   it("bars Send while a write is in flight and releases it on success", async () => {
-    // The GET reflects what the PUT persisted, because the real server does. A
-    // stub whose read contradicts its own write cannot tell a correct re-read
-
+    // GET must reflect what the PUT stored, as the real server does.
     let stored: boolean | null = null;
     let releasePut: ((v: Response) => void) | null = null;
     vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
@@ -326,8 +321,6 @@ describe("useSessionNetworkMode — the barrier only opens on a known value (doc
   });
 
   it("stays barred when the recovery read ALSO fails", async () => {
-
-    // value on screen is still the optimistic one the server never accepted —
 
     let allowGet = true;
     vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {

@@ -9,13 +9,8 @@ import { resumeSessionInternal, resetSessionState } from "../stores/actions/sess
 import { repoLabelToNewPath, shouldAdoptClaimedSession } from "../utils/repo-label.js";
 
 /**
- * Session resume/claim/routing logic extracted from App: the four route-sync
- * effects (init-from-URL, URL↔store reconciliation, auto-claim on `/{slug}/new`,
- * redirect-home for an unknown slug) plus the new-session claim handlers.
- *
- * The effects are race-condition sensitive — their relative ordering and
- * dependency arrays are preserved exactly. `disableAutoFix` and `navigate` are
- * passed in so the hook reuses App's instances.
+ * Route-to-session sync and new-session claims. The effects are race-sensitive: do not reorder
+ * them or change their dependencies.
  */
 export function useSessionActivation(params: {
   urlSessionId: string | undefined;
@@ -50,7 +45,7 @@ export function useSessionActivation(params: {
   const claimAbortRef = useRef<AbortController | null>(null);
   const previousNewSessionRouteRef = useRef<string | undefined>(undefined);
 
-  // eslint-disable-next-line no-restricted-syntax -- existing usage; mount-only, see above
+  // eslint-disable-next-line no-restricted-syntax -- existing usage; mount-only, because a later run would reopen the templates panel
   useEffect(() => {
     if (urlSessionId) {
       useSessionStore.getState().setSessionId(urlSessionId);
@@ -58,11 +53,11 @@ export function useSessionActivation(params: {
     if (!urlSessionId && !isNewSessionRoute) {
       useUiStore.getState().setShowTemplates(true);
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only by design — the URL->store sync for later changes is the separate effect below (see above)
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only by design — the URL->store sync for later changes is the separate effect below
   }, []);
 
-  // after the route is already on a different session, and the URL must win.
-
+  // A late claim can set the store after the route has moved on; the URL must win, so keep
+  // `sessionId` in the dependencies.
   // eslint-disable-next-line no-restricted-syntax -- existing usage
   useEffect(() => {
     const newSessionRouteKey = isNewSessionRoute ? newSessionRepoSlug : undefined;
@@ -119,8 +114,7 @@ export function useSessionActivation(params: {
       useSessionStore.getState().setSessionId(undefined);
       resetSessionState();
       useUiStore.getState().setShowTemplates(false);
-      // On mobile, a new session must land in the chat panel — otherwise the
-
+      // On mobile, land in the chat panel, not behind the session drawer.
       if (!opts?.preserveMobileView) {
         useUiStore.getState().setMobileSidebarOpen(false);
         useUiStore.getState().setMobilePanel("chat");

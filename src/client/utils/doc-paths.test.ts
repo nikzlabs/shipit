@@ -210,17 +210,7 @@ describe("hasTrackedPlanSiblingIn", () => {
   });
 });
 
-/**
- * A repeated path must not become its own sibling.
- *
- * `hasTrackedSiblingIn` answers from a per-directory count minus one for the
- * doc itself, where the scan it replaced excluded *every* entry matching the
- * queried path. Those agree only while paths are unique, so the index counts
- * each tracked path once rather than each entry. `listDocs` emits one entry per
- * file on disk, so this guards the utility's contract for any array, not a
- * state production can reach — which is exactly why it needs a test rather than
- * a reader noticing.
- */
+// The count subtracts one for the doc itself, so a repeated path must be counted once.
 describe("buildDocIndex with a repeated path", () => {
   it("does not let a duplicate entry make a doc its own tracked sibling", () => {
     const entries: DocEntry[] = [
@@ -240,24 +230,8 @@ describe("buildDocIndex with a repeated path", () => {
   });
 });
 
-/**
- * The grouping `DocsViewer` runs in its render body, over a doc list the size of
- * a real repository's.
- *
- * This is a **cost** guard, and it is here because the cost was the bug. The
- * predicates used to take the doc list and answer by scanning it, and
- * `hasTrackedSibling` scanned it once per candidate sibling (it called
- * `isTracked` — itself a scan — before the cheap same-directory test), so
- * grouping n docs of which u are untracked was O(u²·n). Measured in Chrome on
- * this repository's list (n = 866, u = 96): 342–486 ms, paid on every render of
- * a component that re-renders with its parent — i.e. once per streamed token
- * while the Docs tab was open. Indexed, the same grouping is ~3 ms.
- *
- * The budget is deliberately far above what a correct implementation needs and
- * far below what the quadratic one costs, so neither CI load nor a fast machine
- * can decide the result. On the shape below the pre-fix implementation takes
- * seconds; the indexed one takes single-digit milliseconds.
- */
+// Cost guard: grouping once scanned the whole list per doc on every render (about 400 ms at 866
+// docs). The limit is far above the indexed cost.
 describe("grouping cost over a repository-sized doc list", () => {
 
   function repoSizedList(): DocEntry[] {

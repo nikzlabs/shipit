@@ -550,20 +550,9 @@ export default function App() {
   }, [apiPost]);
 
   /**
-   * Start the service a previewed page's embed names
-   * (docs/313-embedded-preview-services req 5). `PreviewFrame` has already
-   * established that the request came from the active, visible slot's own
-   * window; what is left is the checks that need state the page does not hold.
-   *
-   * The cooldown is what makes two embeds of one stopped service in a single
-   * document send one start: both see `stopped` in the same tick, because the
-   * server cannot have answered in between.
-   *
-   * It is keyed by **session and** name, and is recorded only once the send
-   * succeeds. `App` outlives a session switch, so a name-only key let one
-   * session's start suppress another session's — permanently, since the page
-   * asks once per embed and never retries. A `send` that returns false is a
-   * closed socket and must not burn the window either.
+   * docs/313-embedded-preview-services req 5. The cooldown stops two embeds of one stopped
+   * service from sending two starts. Key by session as well as name, because `App` outlives a
+   * switch and a page asks only once, and record only a send that succeeded.
    */
   const embedStartsRef = useRef<Map<string, number>>(new Map());
   const handleEmbedStartService = useCallback((name: string) => {
@@ -745,9 +734,8 @@ export default function App() {
       const pm = useSettingsStore
         .getState()
         .getPermissionMode(session.sessionId);
-      // docs/295 — a card button is the user's own click, in the view the
-      // post-merge checkboxes are in. This frame carried neither flag, so an
-      // untick the user was still looking at was ignored.
+      // docs/295: a card button is the user's own click, so it carries the post-merge choices
+      // (`sendUserTurn`).
       return sendUserTurn({
         sessionId: session.sessionId,
         frame: {
@@ -1687,8 +1675,8 @@ export default function App() {
                 `/api/sessions/${sessionId}/schedule-proposals/${cardId}/${action}`,
                 timeZone ? { timeZone } : undefined,
               );
-              // With no runner on this session the route emits no WS update, so apply the
-              // response itself — scoped, in case the user switched.
+              // For every card decision below: with no runner on the session the route emits no
+              // WS update, so apply the response itself, scoped in case the user switched.
               if (useSessionStore.getState().sessionId !== sessionId) return;
               applyScheduleProposalUpdate(cardId, res.card);
             }}
@@ -1697,7 +1685,6 @@ export default function App() {
               const res = await apiPost<{ card: IssueRuleProposalCardData }>(
                 `/api/sessions/${sessionId}/issue-rule-proposals/${cardId}/${action}`,
               );
-              // As for the schedule proposal: no runner, no WS update.
               if (useSessionStore.getState().sessionId !== sessionId) return;
               applyIssueRuleProposalUpdate(cardId, res.card);
             }}
@@ -1706,7 +1693,6 @@ export default function App() {
               const res = await apiPost<{ card: ScheduleNotesAccessCardData }>(
                 `/api/sessions/${sessionId}/schedule-notes-access/${cardId}/${action}`,
               );
-              // As for the proposal above: no runner, no WS update.
               if (useSessionStore.getState().sessionId !== sessionId) return;
               applyScheduleNotesAccessUpdate(cardId, res.card);
             }}
@@ -1719,7 +1705,6 @@ export default function App() {
                 `/api/sessions/${sessionId}/repo-session-proposals/${cardId}/start`,
                 options,
               );
-              // Same reason as the decline below: no runner, no WS update.
               if (!res?.startedSessionId || useSessionStore.getState().sessionId !== sessionId) return;
               applyRepoSessionProposalUpdate({
                 cardId,
@@ -1733,8 +1718,6 @@ export default function App() {
               const res = await apiPost<{ declinedAt?: string }>(
                 `/api/sessions/${sessionId}/repo-session-proposals/${cardId}/decline`,
               );
-              // With no runner on this session the route emits no WS update, so
-              // apply the response itself — scoped, in case the user switched.
               if (useSessionStore.getState().sessionId !== sessionId) return;
               applyRepoSessionProposalUpdate({
                 cardId,
@@ -1747,9 +1730,6 @@ export default function App() {
               const res = await apiPost<{ deliveredAt?: string; queued?: boolean }>(
                 `/api/sessions/${sessionId}/session-message-proposals/${cardId}/deliver`,
               );
-              // The route delivers even with no runner on this session, and with
-              // no runner it emits no WS update — so apply the response itself.
-              // Scoped, because the user may have switched sessions meanwhile.
               if (useSessionStore.getState().sessionId !== sessionId) return;
               applySessionMessageProposalUpdate({
                 cardId,
@@ -1763,7 +1743,6 @@ export default function App() {
               const res = await apiPost<{ declinedAt?: string }>(
                 `/api/sessions/${sessionId}/session-message-proposals/${cardId}/decline`,
               );
-              // Same reason as the delivery above: no runner, no WS update.
               if (useSessionStore.getState().sessionId !== sessionId) return;
               applySessionMessageProposalUpdate({
                 cardId,

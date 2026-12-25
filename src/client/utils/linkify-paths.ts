@@ -1,33 +1,8 @@
 /**
- * `remarkLinkifyPaths` — auto-link bare repository file references in prose.
- *
- * The agent (and humans) routinely mention repo files inline without markdown
- * link syntax — "Design doc: docs/155-foo/plan.md", "see src/server/git.ts:42".
- * `parseRepoFileLink` already turns an *explicit* `[label](src/foo.ts:42)` link
- * into an in-app file-preview click, but a bare path in prose stayed plain text.
- * This remark plugin closes that gap: it walks the mdast, finds text that looks
- * like a `dir/.../name.ext` path, and wraps each match in a `link` node whose
- * `url` is the raw path. From there the normal `a` → `MarkdownLink` →
- * `parseRepoFileLink` pipeline handles the click identically to an explicit link.
- *
- * Design notes:
- * - **No new dependency.** We do a small manual recursive walk instead of pulling
- *   in `unist-util-visit` (transitive-only here), keeping the strict dependency
- *   policy untouched.
- * - **Runs after `remark-gfm`.** GFM's autolink-literal turns bare URLs into
- *   `link` nodes first; we never descend into existing `link` nodes, so a URL
- *   tail like `example.com/x/y.md` is left alone.
- * - **Text *and inline code*.** A path is linkified whether it sits in prose
- *   (`text`) or in a backtick span (`inlineCode`). Inline code is the *common*
- *   way paths appear ("see `docs/foo/plan.md`"), so excluding it made the
- *   feature look broken; a linkified inline-code path is wrapped back in an
- *   `inlineCode` child so it stays monospace, just clickable. **Fenced** code
- *   (the `code` block node) stays verbatim — a fenced block is literal
- *   code/output, not a reference, so we never touch it.
- * - **Requires a slash + extension.** Demanding at least one `dir/` segment and a
- *   letter-led extension keeps everyday prose ("and/or", "TCP/IP", "1.2.3", a
- *   bare `README`) from being mistaken for a path. A root-level file with no
- *   directory (`package.json`) is intentionally not linked.
+ * Links bare `dir/name.ext` paths in prose and inline code. Must run after remark-gfm, so that
+ * URLs are already `link` nodes, which are skipped. Requires a slash and a letter-led
+ * extension, so `and/or`, `1.2.3` and a bare `package.json` do not match. Fenced code stays
+ * verbatim.
  */
 
 import type { InlineCode, Link, Root, RootContent, Text } from "mdast";
@@ -67,11 +42,6 @@ function linkifyValue(value: string, code: boolean): (Text | InlineCode | Link)[
   return out;
 }
 
-/**
- * In-place walk: replace path-bearing `text` and `inlineCode` nodes, never
- * descend into existing links. Fenced `code` blocks are leaf nodes we don't
- * match here, so they stay verbatim.
- */
 function transform(node: { children: RootContent[] }): void {
   const { children } = node;
   for (let i = 0; i < children.length; i++) {

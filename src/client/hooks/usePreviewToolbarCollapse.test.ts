@@ -26,9 +26,7 @@ function layout({
   const probe = () => {
     const labels = labelWidths.slice(stage).reduce((a, b) => a + b, 0);
     const fixed = iconsWidth + labels;
-    // The address takes the remainder, never more than the full URL and never
-
-    // cannot save it.
+    // The address takes the remainder, never more than the full URL.
     const addressWidth = Math.max(0, Math.min(addressNatural, panel - fixed));
     return {
       overflows: fixed > panel,
@@ -65,9 +63,6 @@ describe("resolveCollapseStage", () => {
   });
 
   it("gives up EVERY label before letting the address go under its minimum", () => {
-
-    // the address must be at or above its minimum. This is the rule the whole
-
     for (let panel = 700; panel >= 300; panel -= 5) {
       const { apply, probe } = layout({ panel });
       const stage = resolveCollapseStage(ADDRESS_MIN_PX, apply, probe);
@@ -103,8 +98,6 @@ describe("resolveCollapseStage", () => {
   });
 
   it("shrinks the address rather than hiding it once the labels are gone", () => {
-
-    // address degrades by getting shorter, never by disappearing.
     const { apply, probe } = layout({ panel: 300 });
     const stage = resolveCollapseStage(ADDRESS_MIN_PX, apply, probe);
     expect(stage).toBe(MAX_COLLAPSE_STAGE);
@@ -114,30 +107,22 @@ describe("resolveCollapseStage", () => {
   });
 
   it("does not collapse a roomy toolbar just because the URL is short", () => {
-
     for (const natural of [8, 40, 90, 129]) {
       expect(stageAt(1200, ADDRESS_MIN_PX, { addressNatural: natural })).toBe(0);
     }
   });
 
   it("still protects a long URL that is genuinely being squeezed", () => {
-
-    // address is cut short, or the protection would never fire at all.
     expect(stageAt(520, ADDRESS_MIN_PX, { addressNatural: 400 })).toBeGreaterThan(0);
   });
 
   it("does not spend stages on a long URL that already has its minimum", () => {
-
-    // truncation alone must not buy a stage — only truncation *below* the
-
     const { apply, probe } = layout({ panel: 1200, addressNatural: 5000 });
     expect(resolveCollapseStage(ADDRESS_MIN_PX, apply, probe)).toBe(0);
     expect(probe().addressTruncated).toBe(true);
   });
 
   it("does not collapse for a starved address when there is no address at all", () => {
-
-    // width must not read as "starved" — that would collapse a bar that fits.
     const probe = () => ({ overflows: false, addressWidth: null, addressTruncated: false });
     expect(resolveCollapseStage(ADDRESS_MIN_PX, () => {}, probe)).toBe(0);
   });

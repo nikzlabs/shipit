@@ -196,7 +196,7 @@ export function PresentPane({ isActiveTab, onSendComments, onAskAgentReview, onA
   useEffect(() => {
     if (!isActiveTab) return;
     return () => { discardOutgoing(); };
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- `discardOutgoing` is captured at effect-setup on purpose so the cleanup targets the OUTGOING file (see above)
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `discardOutgoing` is captured at effect-setup on purpose so the cleanup targets the OUTGOING file
   }, [activePresentId, isActiveTab]);
 
   useEventListener(isActiveTab ? window : null, "keydown", (e) => {

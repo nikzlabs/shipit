@@ -114,9 +114,6 @@ describe("preview target memory (planning#478)", () => {
     });
 
     it("pins from the effective status when preview_status lags service_status", () => {
-
-      // synthetic status (`deriveEffectivePreviewStatus`), so the pin must come
-
       usePreviewStore.getState().setServices([svc("dev", 3000)]);
       expect(usePreviewStore.getState().previewTargetMemory["session-a"]).toEqual({
         service: "dev",
@@ -136,8 +133,6 @@ describe("preview target memory (planning#478)", () => {
 
   describe("another service starting or restarting", () => {
     it("does not move the pane when a second service comes up first in the list", () => {
-
-      // port flips to it the moment it is running. The pane must not follow.
       const web = svc("web", 3000);
       usePreviewStore.getState().setServices([svc("api", 4000, "stopped"), web]);
       usePreviewStore.getState().setStatus(statusFor(web));
@@ -210,9 +205,6 @@ describe("preview target memory (planning#478)", () => {
     });
 
     it("falls back only when the remembered service has no port to wait on", () => {
-
-      // to show. It cannot be reached by pinning (which resolves a service FROM
-
       usePreviewStore.getState().setServices([
         svc("web", 3000),
         { name: "worker", status: "running", preview: "manual" },
@@ -246,8 +238,6 @@ describe("preview target memory (planning#478)", () => {
       usePreviewStore.getState().restoreSession("session-a");
       usePreviewStore.getState().setServices([web, svc("api", 4000, "starting")]);
       usePreviewStore.getState().setStatus(statusFor(web));
-      // Still A's own service, waiting — never `web`, which is the one that
-
       expect(usePreviewStore.getState().selectedPort).toBe(4000);
 
       usePreviewStore.getState().updateService(api);

@@ -8,8 +8,7 @@ export const handleTurnUsageUpdate: Handler<WsTurnUsageUpdate> = (_ctx, data) =>
 
   useSessionStore.getState().appendTurnUsage(data.sessionId, data.turn);
 
-  // session on screen, so a message for another session must not move it
-
+  // `contextTokens` is a session-less global for the session on screen (planning#482).
   if (data.sessionId !== useSessionStore.getState().sessionId) return;
   useUiStore.getState().setContextTokens(turnContextTokens(data.turn));
 };

@@ -248,8 +248,7 @@ describe("model selection seed (docs/252)", () => {
   });
 
   it("leaves a legacy id the catalogue cannot place readable and unmigrated", () => {
-    // A versioned slug the picker never surfaced. The seed must still work —
-
+    // A versioned slug the picker never surfaced.
     localStorage.setItem(KEY, "claude-sonnet-4-20250514");
     expect(getSavedModelSelection()).toBeUndefined();
     expect(getSavedModelId()).toBe("claude-sonnet-4-20250514");

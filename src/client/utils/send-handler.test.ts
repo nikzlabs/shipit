@@ -1,5 +1,3 @@
-
-
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { runSend, type SendDeps } from "./send-handler.js";
 import { useSessionStore } from "../stores/session-store.js";
@@ -128,9 +126,6 @@ describe("a /goal command starts no turn (docs/154 req 4)", () => {
 });
 
 describe("a refused /review dispatches nothing and says so (docs/293 req 4)", () => {
-
-  // a message that was never sent. `resolveReviewRequest` can prove the DECISION
-
   it("refuses with no session", () => {
     useSessionStore.setState({ sessionId: undefined });
     const d = deps();
@@ -228,7 +223,6 @@ describe("an accepted /review carries its attachments and cleans up after itself
 
   it("leaves the tick boxes off the frame when the user unticked nothing", () => {
 
-    // never saw would silently disable both actions.
     useFileStore.setState({ previewFile: "src/a.ts" });
     const d = deps();
 
@@ -240,8 +234,6 @@ describe("an accepted /review carries its attachments and cleans up after itself
   });
 
   it("graduates the URL only once the send has gone out", () => {
-
-    // moment the frame is handed to the socket, the route must not have moved
 
     useFileStore.setState({ previewFile: "src/a.ts" });
     let navigatedBeforeDispatch: boolean | undefined;
@@ -262,9 +254,6 @@ describe("an accepted /review carries its attachments and cleans up after itself
 });
 
 describe("a /review whose frame never left the browser is a refusal too", () => {
-
-  // rolls its bubble back and toasts "try again in a moment". The user cannot do
-
   it("reports the refusal instead of clearing", () => {
     useFileStore.setState({ previewFile: "src/a.ts" });
     const d = deps({ send: vi.fn().mockReturnValue(false) });
@@ -326,8 +315,6 @@ describe("an ordinary send", () => {
   });
 
   it("is accepted even when the socket refuses it, because the frame is stashed", () => {
-    // The asymmetry with `/review` above, stated so it cannot drift silently:
-
     const d = deps({ send: vi.fn().mockReturnValue(false) });
 
     expect(runSend(d, payload({ text: "hello" }))).toBe(true);
@@ -339,8 +326,6 @@ describe("/compact carries nothing and takes nothing away (docs/294 reqs 5-6)", 
   it("sends no attachments and leaves the @-mentioned files attached", () => {
     useSettingsStore.setState({ pendingFiles: [{ path: "src/b.ts" }] });
     const d = deps();
-
-    // anything. Without them the assertion below cannot fail, including against
 
     expect(
       runSend(

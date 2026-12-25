@@ -109,8 +109,6 @@ describe("dispatchMessage — transcript session scoping", () => {
   });
 
   it("applies the secret-scan commit block only to its owning active session", () => {
-
-    // session's view, so a foreign block must not raise it here.
     const block = {
       findings: [{ rule: "github-pat", description: "PAT", file: "a.ts", line: 1, redacted: "ghp_…" }],
       at: "2026-08-04T12:00:00.000Z",

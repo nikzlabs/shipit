@@ -63,13 +63,6 @@ describe("handleBackgroundTasks (docs/235)", () => {
     expect(s.activity).toBeUndefined();
   });
 
-  /**
-   * The two axes stay separate: `activeRunnerSessions` means "a turn is in
-   * flight" and gates PR actions. It must be untouched in BOTH directions —
-   * pending work must not widen it, and a drain must not clear it. The drain
-   * landing ~1ms before the CLI's self-wake is exactly the regression that made
-   * a running session read as idle.
-   */
   it("never touches the running-runner set", () => {
     handleBackgroundTasks(ctx, tasks());
     expect(useSessionStore.getState().activeRunnerSessions.has("s1")).toBe(false);
@@ -79,10 +72,6 @@ describe("handleBackgroundTasks (docs/235)", () => {
     expect(useSessionStore.getState().activeRunnerSessions.has("s1")).toBe(true);
   });
 
-  /**
-   * Mid-turn the turn owns the chat surfaces. A background job starting must not
-   * replace the live tool label, and one draining must not clear the spinner.
-   */
   it("leaves the chat surfaces alone while a turn is running", () => {
     useSessionStore.setState({
       activeRunnerSessions: new Set(["s1"]),

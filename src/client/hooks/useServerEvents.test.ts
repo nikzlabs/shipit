@@ -314,8 +314,6 @@ describe("useServerEvents — session_attention background work", () => {
     expect(useSessionStore.getState().backgroundTaskSessions.has("other")).toBe(false);
   });
 
-  // The two live forms share one event name, so each must apply only its own
-
   it("leaves the awaiting-permission set alone", () => {
     renderHook(() => useServerEvents());
     const es = FakeEventSource.last!;
@@ -418,8 +416,6 @@ describe("useServerEvents — Claude auth diagnostics", () => {
 
     expect(Object.keys(diagnostics)).toEqual(["acct-a"]);
   });
-
-  // docs/150 — a second account's attempt gets its own buffer. It cannot happen
 
   it("keeps two accounts' diagnostics apart", () => {
     renderHook(() => useServerEvents());
@@ -598,8 +594,7 @@ describe("useServerEvents — SSE reconnect after a failed connection", () => {
     expect(FakeEventSource.created).toBe(1);
   });
 
-  // Must stay last: the reload guard in the hook is module-level and latches
-
+  // Must stay last: the module-level reload guard latches once fired.
   it("reloads the page when the reconnected orchestrator advertises a new build id", () => {
     vi.stubGlobal("__SHIPIT_CLIENT_BUILD_ID__", "old-build");
     reloadForUpdate.mockClear();
@@ -613,7 +608,6 @@ describe("useServerEvents — SSE reconnect after a failed connection", () => {
     });
     const reconnected = FakeEventSource.last!;
 
-    // there is no second stream and `system_info` is never re-delivered.
     expect(reconnected).not.toBe(stranded);
 
     act(() => {
@@ -710,10 +704,7 @@ describe("useServerEvents — foreground reconnect", () => {
     expect(FakeEventSource.created).toBe(1);
   });
 
-  // The two channels must agree on what a resume is, or they drift back apart:
-
-  // bare window `focus` — which the preview iframe fires on every load — cannot
-
+  // Focus that returns from the preview iframe must not tear the stream down.
   it("does not tear down a live stream on an iframe focus steal", () => {
     const hasFocus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
     renderHook(() => useServerEvents());
@@ -780,16 +771,6 @@ describe("useServerEvents — foreground reconnect", () => {
   });
 });
 
-/**
- * The auth redirect, in BOTH directions.
- *
- * `resolveAuthedSelection` moves the picker off a harness with no usable
- * credential and persists the move, because the seed is what the next session is
- * created from. It was also permanent: a Claude account that went `auth_failed`
- * for a few minutes — which the OAuth refresher classifies optimistically and
- * `markProviderAccountReauthenticated` exists to undo — silently moved every
- * future session to Codex, with nothing on screen ever saying so.
- */
 describe("useServerEvents — agent_list auth redirect and its undo", () => {
   const model = (modelId: string, serviceId: string) => ({
     modelId,
@@ -885,8 +866,6 @@ describe("useServerEvents — agent_list auth redirect and its undo", () => {
   });
 
   it("leaves a deliberate pick made while the harness was down alone", () => {
-    // Choosing Codex while Claude is unreachable means it — the restore must not
-
     localStorage.setItem("vibe-agent-id", "claude");
     localStorage.setItem("vibe-model-id", "claude-opus-5");
     renderHook(() => useServerEvents());
@@ -901,14 +880,7 @@ describe("useServerEvents — agent_list auth redirect and its undo", () => {
   });
 });
 
-/**
- * The park describes the SEED, never the session being viewed.
- *
- * `activeAgentId` is synced to whichever session is open (`useConnectionSync`),
- * on purpose. Reading it as "the harness the user chose for new sessions" made
- * the redirect park a pair the user never picked, and made it re-announce itself
- * on every reconnect. Both were found by cross-backend review.
- */
+// `activeAgentId` follows the open session, so the park must be computed from the saved seed.
 describe("useServerEvents — the redirect acts on the seed, not the viewed session", () => {
   const model = (modelId: string, serviceId: string) => ({
     modelId,

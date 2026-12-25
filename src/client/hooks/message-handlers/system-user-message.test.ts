@@ -12,16 +12,6 @@ beforeEach(() => {
   useSessionStore.setState({ messages: [] });
 });
 
-/**
- * `system_user_message` carries the user message a starting turn is answering to
- * every attached viewer. Two producers share the type and the handler must keep
- * them apart:
- *
- *  - a server-initiated dispatch (Fix CI, Create PR) — no `clientRequestId`,
- *    reconciled against an optimistic `pendingDispatch` bubble by text;
- *  - a user-typed WS message — carries the sender's `clientRequestId`, which the
- *    SENDING tab matches and every other viewer does not.
- */
 describe("handleSystemUserMessage (dispatch echo)", () => {
   it("appends when there is no optimistic bubble to reconcile", () => {
     handleSystemUserMessage(ctx, {
@@ -65,8 +55,6 @@ describe("handleSystemUserMessage (dispatch echo)", () => {
 
 describe("handleSystemUserMessage (user-typed echo)", () => {
   it("appends the message for a viewer that did not send it", () => {
-
-    // never on screen.
     handleSystemUserMessage(ctx, {
       type: "system_user_message",
       sessionId: "s1",
@@ -145,8 +133,6 @@ describe("handleSystemUserMessage (user-typed echo)", () => {
   });
 
   it("keeps the id on the appended bubble so a replayed echo does not duplicate it", () => {
-
-    // be delivered twice to a viewer that never sent it.
     const echo = {
       type: "system_user_message" as const,
       sessionId: "s1",

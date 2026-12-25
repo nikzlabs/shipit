@@ -1,5 +1,3 @@
-
-
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { renderHook, act, cleanup } from "@testing-library/react";
 import {
@@ -25,8 +23,6 @@ describe("useReleaseStoppedPreviews", () => {
   });
 
   it("never releases the session the user is looking at", () => {
-
-    // under them is exactly what this must not do.
     const drop = vi.fn(() => []);
     renderHook(() => useReleaseStoppedPreviews("session-active", drop));
 
@@ -36,8 +32,6 @@ describe("useReleaseStoppedPreviews", () => {
   });
 
   it("still releases when no session is active", () => {
-    // `sessionId` is undefined before a session is selected. `undefined` must
-
     const drop = vi.fn(() => []);
     renderHook(() => useReleaseStoppedPreviews(undefined, drop));
 
@@ -75,8 +69,6 @@ describe("useReleaseStoppedPreviews", () => {
 
 describe("usePreviewsStopped", () => {
   it("invokes the latest handler, not the one bound at mount", () => {
-
-    // subscription; the flip side is that it must still be the current one.
     const first = vi.fn();
     const second = vi.fn();
     const { rerender } = renderHook(

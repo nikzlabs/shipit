@@ -6,18 +6,8 @@ import { useSettingsStore } from "../stores/settings-store.js";
 import type { ReviewerSlotView } from "../../server/shared/types/agent-types.js";
 
 /**
- * docs/261 phase 3 (req 8) — the `agent_list` SSE really does apply `reviewers`.
- *
- * This exists because of a hole cross-backend review found: `ReviewerTab`'s
- * "follows a pushed re-resolution" test sets the store directly, so it passes
- * whether or not anything ever pushes. The re-broadcast is the mechanism req 8's
- * visible state depends on — an auto-configured reviewer has to improve while
- * the tab is open — and this is the only test that fails if this hop drops the
- * field.
- *
- * Driven through the REAL handler, with `EventSource` stubbed at the global:
- * the hook constructs its own, so a fake global is the seam, and asserting on
- * the handler's effect is what makes this different from a source scan.
+ * docs/261-configurable-reviewer req 8: the `agent_list` SSE applies `reviewers`; the Reviewer
+ * section's own tests set the store directly.
  */
 
 type Listener = (event: MessageEvent) => void;

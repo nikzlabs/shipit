@@ -1,30 +1,7 @@
 /**
- * docs/272-user-selectable-roles req 15 — **when the user picks a role, the browser's own
- * seeds become the role's.**
- *
- * The three composer pickers display a *seed* whenever there is no active
- * session to describe (`seedFromHistory`), which is exactly the state
- * `/{repo}/new` and Quick Capture are in. Without this, choosing a role and then
- * asking for "Adjust parameters…" showed whatever the seeds happened to hold —
- * the harness and model of some earlier session — while the session the role
- * created would run something else entirely. The controls req 15 promises to
- * bring back would have been showing the wrong values.
- *
- * Writing the seeds makes one set of numbers true everywhere: the pickers, the
- * connect params, and the session the role starts. It is also a second path to
- * the same result — a session started while `?role=` could not be applied still
- * runs the role's parameters, because the seeds now carry them.
- *
- * **The values come from the server's own resolution** (`RoleView.resolved`),
- * never from the stored params: which harness can run which model and which
- * level it declares are catalogue rules, and re-deriving them in the browser is
- * the second implementation docs/264 kept out of it. A role that cannot run
- * carries no `resolved`, and nothing is written — it could not have been
- * selected either.
- *
- * Not undone on leaving a role, deliberately: a role is a starting point (req 3),
- * so stepping off it does not restore what the seeds held beforehand, any more
- * than changing the model by hand restores the previous one.
+ * Picking a role makes the browser's seeds the role's, so that the pickers and the new session
+ * agree (docs/272-user-selectable-roles req 15). Uses the server's `resolved`, never the stored
+ * params. Leaving a role does not restore the old seeds (req 3).
  */
 
 import {

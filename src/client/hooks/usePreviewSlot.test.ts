@@ -23,8 +23,7 @@ describe("buildSubdomainUrl", () => {
     );
   });
 
-  it("builds subdomains for dotless and Tailscale hosts (no auto/always mode anymore)", () => {
-
+  it("builds subdomains for dotless and Tailscale hosts", () => {
     expect(buildSubdomainUrl("session-a", 3000, "shipit:4123")).toBe(
       "http://session-a--3000.shipit:4123/",
     );
@@ -62,8 +61,6 @@ describe("buildSubdomainUrl", () => {
   });
 
   it("uses the explicit protocol when provided (docs/216 sslip override forces http:)", () => {
-    // The Tailscale sslip override passes "http:" so previews never inherit an
-
     expect(buildSubdomainUrl("session-a", 3000, "100-64-1-2.sslip.io", "http:")).toBe(
       "http://session-a--3000.100-64-1-2.sslip.io/",
     );

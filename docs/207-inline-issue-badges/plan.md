@@ -85,7 +85,7 @@ now has no gate logic of its own.
      `SHI-319` tail of `roadmap#SHI-319`. The name form's lookbehind also
      rejects a leading `/`, so a GitHub short form (`owner/repo#42`) isn't
      half-matched as `repo#42`; the bare-key branch's lookbehind is unchanged
-     (it still permits a leading `#`, so `issue #planning#5` keeps badging).
+     (it still permits a leading `#`, so `issue #SHI-5` keeps badging).
 2. `react-markdown`'s default `urlTransform` would strip the unknown
    `shipit-issue:` scheme to `""`, losing the token — so `message-markdown.tsx`
    passes a small `urlTransform` that passes that scheme through and delegates

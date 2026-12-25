@@ -44,26 +44,9 @@ export function resetSessionState() {
 }
 
 /**
- * docs/291-composer-before-claim — **give back a message the browser is still
- * holding, when the session it was typed for stops being the one we are on.**
- *
- * `sendUserMessage`'s callers stash a frame rather than dropping it when the socket
- * is not open yet — a message typed on `/{repo}/new` moments after the claim lands,
- * or one caught by a reconnect. `useConnectionSync` then flushes it *addressed from
- * the store*:
- *
- * ```ts
- * if (send({ ...pending, sessionId } as WsClientMessage)) …
- * ```
- *
- * So a stash the user has moved away from is not merely stranded — it is **sent
- * into whatever session the store holds by then**. That is why this exists and why
- * it is not simply `setPendingWsMessage(undefined)`: it undoes exactly what
- * `sendUserMessage` did — the bubble (matched on the `requestId` the stash carries),
- * the spinner, the stash itself — and says so, because a message that silently
- * evaporates is half of the failure it is here to prevent.
- *
- * A no-op when nothing is held, so callers do not have to check first.
+ * docs/291-composer-before-claim: a stashed message is flushed to whatever session the store
+ * then holds, so leaving its session must drop the stash, its bubble or queue row and the
+ * spinner, and tell the user. A no-op when nothing is held.
  */
 export function discardHeldFirstMessage(reason: string) {
   const session = useSessionStore.getState();
@@ -84,8 +67,8 @@ export function resumeSessionInternal(sessionId: string) {
 
   const outgoingSessionId = useSessionStore.getState().sessionId;
 
-  // so hydration re-runs. On a real switch that is safe because the new session
-
+  // The socket does not move for the same id, so no attach would restore a cleared transcript
+  // (planning#467).
   if (outgoingSessionId === sessionId) return;
 
   discardHeldFirstMessage(
@@ -105,11 +88,8 @@ export function resumeSessionInternal(sessionId: string) {
   session.setContainerFreshness(null);
   session.setRestartScheduled(false);
 
-  // because `setStatus("connecting")` is then a no-op and the effect never
-
+  // Queues the incoming attach snapshot until its `GET /history` baseline lands.
   session.setHistoryLoaded(false);
-
-  // its spinner into the incoming one (it's never persisted, so history reload
 
   session.setCompacting(false);
 

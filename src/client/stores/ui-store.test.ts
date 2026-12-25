@@ -45,8 +45,6 @@ describe("useUiStore.reset", () => {
   });
 
   it("does NOT write the seed back to localStorage", () => {
-    // `setActiveAgentId`'s contract: an internal sync must never move the global
-
     useUiStore.setState({ activeAgentId: "codex" });
     localStorage.setItem("vibe-agent-id", "claude");
 

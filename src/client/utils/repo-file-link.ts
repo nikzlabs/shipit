@@ -1,21 +1,5 @@
 import { CONTAINER_WORKSPACE_DIR } from "../../server/shared/fs-constants.js";
 
-/**
- * Repo file-link detection for markdown surfaces (chat, docs, PR bodies).
- *
- * The agent routinely references repository files in prose using the
- * `path/to/file.ts:line` convention (see CLAUDE.md). When such a reference is
- * written as a markdown link `[label](src/foo.ts:12)`, react-markdown renders a
- * plain `<a href="src/foo.ts:12">`. With `target="_blank"` that href resolves
- * against the current page (`/sessions/<id>/...`) and 404s — the "session link
- * that doesn't work". Instead we detect these relative paths and route the
- * click into the in-app file preview modal.
- *
- * Genuine external links (`https://`, `mailto:`, protocol-relative `//host`)
- * and in-page anchors (`#section`) are left untouched so they keep opening in a
- * new tab / scrolling as before.
- */
-
 export interface RepoFileLink {
 
   path: string;
@@ -63,6 +47,11 @@ function decodeHref(path: string): string {
   });
 }
 
+/**
+ * Reads a markdown href as a repo file (`path:line`, `path#L12`), or `null` for a `scheme://`
+ * or `//` URL, a mailto or tel link, or an in-page anchor. A bare colon is not a scheme here:
+ * `README.md:12` is a file.
+ */
 export function parseRepoFileLink(href: string | undefined | null): RepoFileLink | null {
   if (!href) return null;
 
@@ -82,8 +71,6 @@ export function parseRepoFileLink(href: string | undefined | null): RepoFileLink
     path = path.slice(0, hashIdx);
   }
   path = path.split("?")[0];
-
-  // Trailing :line (and optional :col). Note `filename.ext:12` is intentionally
 
   const lineMatch = LINE_SUFFIX.exec(path);
   if (lineMatch) {

@@ -119,7 +119,6 @@ describe("useForegroundSignal", () => {
     expect(onForeground).toHaveBeenCalledTimes(1);
   });
 
-  // it is unexplained, so it must not spend the previous classification.
   it("does not reuse an external blur for a later unexplained focus", () => {
     const { onForeground } = setup({ live: true });
     blurToAnotherWindow();
@@ -159,10 +158,6 @@ describe("useForegroundSignal", () => {
     fire(window, "focus");
     expect(onForeground).toHaveBeenCalledTimes(1);
   });
-
-  // The escape hatch above must not become a new storm: an iframe-return focus
-
-  // reloading preview cannot turn the backoff ladder into one retry per second
 
   it("does not let an iframe focus storm hammer a closed connection", () => {
     const { onForeground } = setup({ live: false });

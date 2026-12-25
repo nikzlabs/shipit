@@ -68,7 +68,6 @@ describe("handleNonTurnFailureCard (docs/252 req 9)", () => {
     expect("detail" in card).toBe(false);
   });
 
-  // like it never happened once the user acknowledged one instance.
   it("marks a card dismissed without removing it", () => {
     handleNonTurnFailureCard(ctx, message());
     handleNonTurnFailureDismissed(ctx, {

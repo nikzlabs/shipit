@@ -18,11 +18,6 @@ const modelInfo = (sessionId: string, model: string, contextWindowTokens: number
   contextWindowTokens,
 });
 
-/**
- * `modelInfo` is a session-less global read by the dial for the session on
- * screen, and — unlike the token count — nothing rewrites it until a turn
- * starts, so a foreign write stays visible.
- */
 describe("handleModelInfo — session scoping", () => {
   beforeEach(() => {
     useSessionStore.getState().reset();
@@ -44,11 +39,6 @@ describe("handleModelInfo — session scoping", () => {
     expect(useUiStore.getState().modelInfo?.model).toBe("claude-opus-4-8");
   });
 
-  /**
-   * The hole socket teardown cannot close: `useMessageHandler` drains into a
-   * local array, so a batch that moves the active session part-way through
-   * still dispatches the rest of the parent's messages.
-   */
   it("does not follow the parent's model onto a child adopted mid-batch", () => {
     useSessionStore.setState({ sessionId: "parent" });
     handleModelInfo(ctx, modelInfo("parent", "gpt-5.6-sol", 272_000));

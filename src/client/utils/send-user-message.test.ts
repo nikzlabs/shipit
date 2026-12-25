@@ -58,13 +58,6 @@ describe("sendUserMessage — optimistic active-runner marking", () => {
   });
 });
 
-/**
- * A `dispatch` that reports `false` means the frame never left the browser —
- * `useWebSocket.send` drops silently on a non-OPEN socket. The optimistic state
- * must be rolled back rather than left as a permanent bubble + spinner, and the
- * caller must learn about it so it can't render a "Submitted" ack (the
- * action-checklist card bug).
- */
 describe("sendUserMessage — a message sent into a running turn (docs/339)", () => {
   beforeEach(() => {
     useSessionStore.getState().reset();
@@ -131,8 +124,6 @@ describe("sendUserMessage — undelivered send rolls back", () => {
   });
 
   it("restores a genuinely-running turn's spinner rather than forcing it off", () => {
-
-    // send must not make the running turn look finished.
     useSessionStore.setState({
       sessionId: "sess-1",
       isLoading: true,
@@ -149,17 +140,7 @@ describe("sendUserMessage — undelivered send rolls back", () => {
   });
 });
 
-/**
- * The same silent-drop class as the block above, one layer earlier — and this
- * one never even reached `dispatch`, so the delivery boolean could not catch it.
- *
- * A ShipIt instance reached over plain HTTP on a non-localhost origin is not a
- * secure context, so the browser withholds `crypto.randomUUID`. Minting the
- * request id used to call it directly: the `TypeError` aborted the send before
- * `dispatch` ran, while `MessageInput.handleSubmit` (which does not await
- * `onSend`) went on to clear the textarea. The user saw the composer empty with
- * no bubble, no spinner and no toast — every send, on every http:// deployment.
- */
+// `crypto.randomUUID` is missing in an insecure context; see random-id.ts.
 describe("sendUserMessage — insecure context (no crypto.randomUUID)", () => {
   const bubble: ChatMessage = { role: "user", text: "hello" };
 

@@ -1,5 +1,3 @@
-
-
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
   pluginsAttention,
@@ -56,7 +54,6 @@ describe("plugin-repos store", () => {
     expect(usePluginReposStore.getState().snapshot).toBeNull();
   });
 
-  // so response order must not decide which declaration the tab gates on.
   it("an older same-session response cannot overwrite a newer one", async () => {
     const bodies = [
       snapshot({ warnings: ["stale"] }),
@@ -193,8 +190,6 @@ describe("tab gating and attention (plan §3)", () => {
     });
     expect(pluginsAttention(snapshot({ repos: [{ ...card, uses: [use("grantable")] }] }))).toBe(true);
     expect(pluginsAttention(snapshot({ repos: [{ ...card, uses: [use("allowed")] }] }))).toBe(false);
-
-    // user should be told about: the plugin cannot do its job either way.
     expect(pluginsAttention(snapshot({ repos: [{ ...card, uses: [use("blocked-by-deployment")] }] }))).toBe(true);
     expect(pluginsAttention(snapshot({ repos: [{ ...card, uses: [use("blocked-by-session")] }] }))).toBe(true);
 
@@ -225,9 +220,7 @@ describe("allowHost", () => {
   const captureFetch = (grantResponse: Response): ReturnType<typeof vi.fn> => {
     const impl = vi.fn(async (url: string) =>
       url === "/api/egress/hosts"
-        ?                                                                        
-
-          grantResponse.clone()
+        ? grantResponse.clone()
         : new Response(JSON.stringify(snapshot()), { status: 200 }),
     );
     globalThis.fetch = impl as unknown as typeof fetch;
@@ -275,8 +268,6 @@ describe("allowHost", () => {
   });
 
   it("refetches on failure too, and rethrows", async () => {
-
-    // the card must be re-read rather than left asserting the old answer.
     const impl = captureFetch(new Response("{}", { status: 503 }));
     await expect(usePluginReposStore.getState().allowHost("fal.run", "session")).rejects.toThrow();
     expect(impl.mock.calls.map((c) => c[0])).toContain("/api/plugin-repos?sessionId=sess-a");
@@ -366,9 +357,6 @@ describe("refreshRepo", () => {
   });
 
   it("refetches the snapshot on success AND on failure", async () => {
-
-    // issue row and the status becomes `degraded` — so the stale snapshot must
-
     for (const response of [
       rowResponse({ status: "activated", after: "new" }),
       new Response(JSON.stringify({ error: "nope" }), { status: 400 }),
@@ -383,9 +371,7 @@ describe("refreshRepo", () => {
   });
 
   it("a refresh finishing after a session switch does not strand the new session", async () => {
-    // The two must OVERLAP for this to reproduce: a B fetch that has already
-    // landed cannot be invalidated retroactively. B's GET is therefore still in
-
+    // Keep B's GET in flight while the refresh ends: only an overlap can invalidate it.
     const gate = (): [Promise<void>, () => void] => {
       let open!: () => void;
       const held = new Promise<void>((resolve) => { open = resolve; });

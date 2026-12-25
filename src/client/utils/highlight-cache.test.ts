@@ -39,16 +39,12 @@ describe("highlightCached", () => {
   });
 
   it("caches a null as readily as a rendering", () => {
-
-    // it must not be re-derived on every remount of a Haskell block.
     expect(highlightCached("main = putStrLn \"hi\"", "haskell")).toBeNull();
     expect(highlightCached("main = putStrLn \"hi\"", "haskell")).toBeNull();
     expect(calls).toHaveLength(1);
   });
 
   it("keeps declared and undeclared language apart", () => {
-    // The key is the text alone, so an entry stored under one language must not
-
     highlightCached(TS, "");
     expect(calls).toHaveLength(1);
 
@@ -63,8 +59,6 @@ describe("highlightCached", () => {
   const PLAIN = "plaintext";
 
   it("is bounded, and evicts the least recently used block", () => {
-
-    // cache. The touched one must survive; the first filler must not.
     highlightCached("KEEP", PLAIN);
     for (let i = 0; i < HIGHLIGHT_CACHE_LIMITS.MAX_ENTRIES * 2; i++) {
       highlightCached(`filler ${i}`, PLAIN);

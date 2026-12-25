@@ -484,14 +484,8 @@ describe("issues-store fetchTrackers change reporting (planning#323)", () => {
   });
 });
 
-/**
- * A tracker response describes the session/repository that was current when it
- * was requested. One that outlives its subject must be dropped, not written:
- * `trackers` IS `trackerDestinations()`, the context every inline issue badge
- * resolves against, so a slow response from the previous session landing last
- * turns the new session's `planning#147` back into plain text. This needs no
- * disk eviction — just two overlapping requests across a switch.
- */
+// `trackers` is what inline issue badges resolve against, so a late answer from the previous
+// session must be dropped.
 describe("issues-store fetchTrackers drops responses that outlived their scope", () => {
   const originalFetchLocal = globalThis.fetch;
   const ownRepo: TrackerInfo = { id: "github", label: "GitHub", configured: true, kind: "github" };
@@ -655,13 +649,8 @@ describe("issues-store warmTrackers retries while declarations are unreadable", 
   });
 });
 
-/**
- * planning#327 — an open issue must not survive into a repository that doesn't
- * declare its tracker (docs/248-declared-issue-trackers req 11: an undeclared destination fails
- * closed). Two halves: `setRepoScope` covers the switch itself (synchronous,
- * before the new declarations are known), `fetchTrackers` is the authoritative
- * check once they land.
- */
+// planning#327, docs/248-declared-issue-trackers req 11: an undeclared destination fails
+// closed.
 describe("issues-store repo scoping (planning#327)", () => {
   const roadmap: TrackerInfo = {
     id: "linear:SHI",
@@ -739,8 +728,6 @@ describe("issues-store repo scoping (planning#327)", () => {
     const s = useIssuesStore.getState();
     expect(s.selected).toBeNull();
     expect(s.detail).toBeNull();
-    // Unreachable entries go; the still-declared tracker's cache stays, because
-
     expect(s.issuesByTracker["linear:SHI"]).toBeUndefined();
     expect(s.statusesByTracker["linear:SHI"]).toBeUndefined();
     expect(s.labelsByTracker["linear:SHI"]).toBeUndefined();

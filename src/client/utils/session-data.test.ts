@@ -503,20 +503,6 @@ describe("loadSessionHistory — background-task hydration", () => {
   });
 });
 
-/**
- * The reported bug: switch away from the browser window, come back, and part
- * of the transcript is gone — but a full page reload brings it back, so the
- * rows were only missing from client memory (docs/237 tells the two causes
- * apart by exactly that question).
- *
- * `useWebSocket` force-reconnects on foreground, so a history load issued for
- * the outgoing socket can still be in flight when the incoming socket opens
- * and issues its own. Nothing cancelled the first one, and its `setMessages`
- * lands whenever it lands — so a response read BEFORE the running turn's
- * latest persist boundary could overwrite a fresher transcript and take the
- * turn's tail with it. Live events only append after that, so the hole never
- * healed.
- */
 describe("loadSessionHistory — a superseded load must not clobber the transcript", () => {
   let resolvers: ((value: unknown) => void)[];
 
@@ -560,8 +546,6 @@ describe("loadSessionHistory — a superseded load must not clobber the transcri
     await second;
     expect(useSessionStore.getState().messages.map((m) => m.text))
       .toEqual(["GROUP-ONE", "GROUP-TWO"]);
-
-    // A answers late, carrying the older snapshot. It must be discarded: this
 
     resolvers[0](historyPayload(["GROUP-ONE"]));
     await first;
@@ -647,8 +631,6 @@ describe("loadSessionHistory — a superseded load is cancelled, not just discar
     await vi.waitFor(() => expect(calls.length).toBe(1));
     calls[0].resolve(historyPayload(["ONE"]));
     await first;
-
-    // The second load has nothing to supersede, so it must not fire an abort
 
     const second = loadSessionHistory("s1");
     await vi.waitFor(() => expect(calls.length).toBe(2));
@@ -751,8 +733,6 @@ describe("loadSessionHistory — revalidates instead of re-downloading", () => {
 
   it("does not evict the session the user keeps coming back to", async () => {
 
-    // being revisited is the one that never gets re-inserted, and it ages out
-
     useSessionStore.getState().setSessionId("favourite");
     await loadSessionHistory("favourite");
 
@@ -767,24 +747,6 @@ describe("loadSessionHistory — revalidates instead of re-downloading", () => {
     expect(requests[requests.length - 1].headers["If-None-Match"]).toBe('"v1"');
   });
 });
-
-/**
- * planning#467 — what a `304` install may and may not cost.
- *
- * The install itself is unconditional: it is the switch-back baseline restore,
- * and it is what wipes client-only rows. What must NOT survive is its price.
- * `TranscriptRow` takes its message as the `anchor` prop — "the row's catch-all
- * change signal" — so a freshly-mapped `ChatMessage` per row is a memo miss per
- * row, and planning#375 measured that whole-transcript re-render at 92 ms over
- * ~2,000 rows. Re-mapping the SAME cached payload paid it again on every
- * foreground reconnect, which planning#324 made cheaper and therefore more
- * frequent.
- *
- * These assert on object identity rather than on render counts on purpose: the
- * identity is the contract `transcript-row-memo.test.tsx` and
- * `visual-elements.ts:reuseUnchanged` consume, and a test that counted renders
- * here would pass against a `messages` array rebuilt row-for-row.
- */
 
 function issueWriteCard(cardId: string, undoState: IssueWriteCard["undoState"]): IssueWriteCard {
   return {
@@ -802,6 +764,8 @@ function issueWriteCard(cardId: string, undoState: IssueWriteCard["undoState"]):
   };
 }
 
+// These tests assert identity, not render counts: the memoized transcript rows compare message
+// objects (planning#467).
 describe("loadSessionHistory — a validated 304 re-installs the same rows, not copies of them", () => {
   let requests: { headers: Record<string, string> }[];
   let etag: string;
@@ -856,7 +820,6 @@ describe("loadSessionHistory — a validated 304 re-installs the same rows, not 
     await loadSessionHistory("s1");
     const rows = [...useSessionStore.getState().messages];
 
-    // install genuinely has to run. It must still not rebuild the rows.
     useSessionStore.getState().setMessages([]);
     await loadSessionHistory("s1");
 
@@ -894,8 +857,6 @@ describe("loadSessionHistory — a validated 304 re-installs the same rows, not 
 
   it("still seeds ALL FOUR card stores on a 304, over replay-created drafts", async () => {
 
-    // ETag says nothing about — so a cached body must not excuse them. PR #2536
-
     etag = '"cards"';
     body = {
       messages: [{
@@ -916,10 +877,7 @@ describe("loadSessionHistory — a validated 304 re-installs the same rows, not 
     expect(useEgressPromptStore.getState().cards.e1?.phase).toBe("approved");
     expect(useIssueWriteStore.getState().cards.w1?.undoState).toBe("undone");
 
-    // write. Reached here by clearing the stores first, because today's
-    // `upsertCard` is deliberately non-clobbering and so cannot demote a card
-    // that survived in memory. The seed must not depend on that: it is the
-
+    // Clear first: `upsertCard` never overwrites a card that is still in memory.
     usePermissionStore.getState().reset();
     useBugReportStore.getState().reset();
     useEgressPromptStore.getState().reset();
@@ -942,12 +900,6 @@ describe("loadSessionHistory — a validated 304 re-installs the same rows, not 
   });
 });
 
-/**
- * planning#375 — the file tree moved out of the history response. It must still
- * be session-scoped: a fire-and-forget fetch through the file store had no
- * active-session check, so a slow response for the session the user just LEFT
- * would land afterwards and overwrite the one they switched to.
- */
 describe("loadSessionHistory — the file tree is session-scoped", () => {
   let treeResolvers: Record<string, (v: unknown) => void>;
 

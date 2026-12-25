@@ -35,16 +35,8 @@ export interface AttentionInputs {
   autoFixPaused?: boolean;
   autoResolvePaused?: boolean;
   /**
-   * The session's PR has reached a terminal state — merged or
-   * closed-without-merge — it hasn't been reopened (worked in) since, and no
-   * question waits for the user. This is
-   * the SAME signal that demotes the row into the sidebar's "Recently resolved"
-   * group (`isWorkResolved`, which for a scheduled run is its finish). It
-   * is passed in — rather than re-derived from the pr-store `status.prState` —
-   * so the grouping and the attention marker can never disagree: a just-merged
-   * row whose pr-store status still reads `open` (or carries a stale CI
-   * `failure`) would otherwise wear the amber "needs attention" bar in the very
-   * group that means "done".
+   * `isWorkResolved`, not `pr-store` state: that store can lag, and a row in "Recently
+   * resolved" must never show the attention marker.
    */
   resolved: boolean;
 
@@ -128,9 +120,6 @@ export function computeAttentionReason({
   awaitingAnswer,
   timerArmed,
 }: AttentionInputs): string | null {
-
-  // count, and the notification watcher all go quiet together precisely because
-
   if (muted) return null;
 
   const checks = card?.checks;
@@ -140,8 +129,8 @@ export function computeAttentionReason({
   const prState = status?.prState;
   const mergeable = status?.mergeable;
 
-  // other reason — including the `isAgentRunning` short-circuit below, because
-
+  // Before `isAgentRunning`: the agent counts as running while it is held inside the gated
+  // call.
   if (awaitingPermission) return "Needs your approval to continue";
 
   // docs/298-broken-workspace-visibility reqs 3-5 — a workspace ShipIt cannot
@@ -153,7 +142,6 @@ export function computeAttentionReason({
 
   if (isAgentRunning) return null;
 
-  // resolve signal, so a row in "Recently resolved" never wears the bar.
   if (resolved) return null;
 
   // Before every rule that waits for other work to end: none of that work answers the question,
@@ -163,8 +151,6 @@ export function computeAttentionReason({
   if (hasBackgroundTasks) return null;
 
   if (runReason) return runReason;
-
-  // merged PR whose row hasn't been regrouped yet must still be silent. This
 
   if (prState === "merged" || prState === "closed") return null;
   if (card?.phase === "merged" || card?.phase === "closed") return null;

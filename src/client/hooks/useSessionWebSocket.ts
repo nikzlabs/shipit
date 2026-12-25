@@ -15,8 +15,7 @@ export function useSessionWebSocket(sessionId: string | undefined): UseWebSocket
     const params = new URLSearchParams({ agent });
     if (model) params.set("model", model);
 
-    // as, which is the ambiguity a bare id cannot resolve once two services
-
+    // Two services can offer the same model id, so send which one was picked.
     const selection = getSavedModelSelection();
     if (selection && selection.modelId === model) {
       params.set("service", selection.serviceId);

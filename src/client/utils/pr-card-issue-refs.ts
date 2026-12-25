@@ -1,25 +1,8 @@
 /**
- * Combine the issue references a PR card should surface, from the two sources
- * that are already available client-side (docs/206) — no server round-trip:
- *
- *  - **PR body** — `Closes`/`Fixes`/`Resolves` (→ `closes`) and `Refs`/
- *    `References` (→ `refs`), via the shared {@link parsePrBodyIssueRefs}.
- *  - **Session origin** — the issue a session was started from, recovered from
- *    its first user message via the shared {@link extractIssueRefsFromText}
- *    (→ `origin`).
- *
- * Each reference is then resolved against the destinations this session can
- * reach (docs/248-declared-issue-trackers req 11), so the chip knows whether there is an inline view to
- * open. A reference that names nothing declared still renders — it is what the
- * PR body says, and hiding it would be worse than showing it — but as a legible
- * badge rather than a link into a tracker ShipIt cannot reach.
- *
- * The lists are merged and deduped by destination + id (falling back to the
- * display identifier for an unresolved one). When the same issue shows up under
- * more than one source, the **strongest intent wins** (`closes` > `refs` >
- * `origin`) — a PR that both closes an issue and was started from it reads as
- * `Closes`. Result order is closing references first, then refs, then origin, so
- * the most committal links lead the chip row.
+ * Issue references for a PR card, from the PR body and the session's first user message
+ * (docs/206). Processed strongest intent first, so duplicates keep it. A reference to an
+ * undeclared tracker still renders, but opens nothing in ShipIt
+ * (docs/248-declared-issue-trackers req 11).
  */
 
 import type { ParsedIssueRef } from "../../server/shared/issue-ref.js";

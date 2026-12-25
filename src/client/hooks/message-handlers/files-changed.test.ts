@@ -8,15 +8,6 @@ import { useUiStore } from "../../stores/ui-store.js";
 import type { HandlerContext } from "./types.js";
 import type { TrackerInfo, WsFilesChanged } from "../../../server/shared/types.js";
 
-/**
- * planning#323 — the browser's view of a repository's `issues.trackers`
- * declarations must follow a `shipit.yaml` edit, since the server re-reads the
- * file per request while the client only refetched on session change and
- * Issues-tab activation. The file watcher already delivers `files_changed` with
- * the changed paths (`FileWatcherController` → SSE `file_changes` →
- * `ContainerSessionRunner` → WS), so this handler is where the refresh hangs.
- */
-
 const ctx: HandlerContext = {
   terminalRef: { current: null },
   queuedMessageStash: new Map(),
@@ -108,9 +99,6 @@ describe("handleFilesChanged — tracker declarations (planning#323)", () => {
   });
 
   it("does not refetch the issue list when the declaration is unchanged", async () => {
-
-    // re-reads the cheap local tracker list, but must not spend a tracker-API
-
     useIssuesStore.setState({ trackers: [tracker()] });
     stubFetch([tracker()]);
 

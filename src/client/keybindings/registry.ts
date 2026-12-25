@@ -1,5 +1,3 @@
-
-
 export type KeybindingId =
   | "toggle-shortcuts"
   | "new-session"
@@ -57,9 +55,7 @@ export const KEYBINDINGS: readonly KeybindingDef[] = [
     requiresSecondModifier: true,
   },
   {
-
-    // the browser level, where a page cannot preventDefault it, so that chord
-    // would simply never fire for a large share of users.
+    // Not mod+shift+a: macOS Chrome reserves it for tab search, so the page never sees it.
     id: "toggle-attention-view",
     label: "Show sessions that need you",
     group: "Sessions",
@@ -156,10 +152,8 @@ function parseChord(chord: string): ParsedChord {
 }
 
 /**
- * Strict validity for a chord that's safe to bind to a *global* hotkey: it must
- * have a base key plus a strong modifier (Ctrl/Cmd/Mod). Generalized from the
- * old `isValidQuickCaptureHotkey`. Pass `requireSecondModifier` for hotkeys
- * that fire while typing.
+ * A base key plus Ctrl/Cmd/Mod. Pass `requireSecondModifier` for hotkeys that fire while
+ * typing.
  */
 export function isValidChord(chord: string, requireSecondModifier = false): boolean {
   const p = parseChord(chord);

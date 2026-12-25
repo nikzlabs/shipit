@@ -49,8 +49,6 @@ beforeEach(() => {
 
 describe("handleModelSelectionChanged", () => {
   it("moves the session onto the confirmed service even when the model id is unchanged", () => {
-
-    // on the service the user just left — invisible, because the id agrees.
     handleModelSelectionChanged(ctx, message());
     const updated = useSessionStore.getState().sessions.find((s) => s.id === "s1");
     expect(updated?.serviceId).toBe("vercel");
@@ -66,8 +64,6 @@ describe("handleModelSelectionChanged", () => {
   });
 
   it("clears the service and mode when the server could not place the model id", () => {
-    // The stored invariant: a selection either names a real catalogue row or
-
     handleModelSelectionChanged(ctx, message({ selection: null, modelId: "some-legacy-slug" }));
     const updated = useSessionStore.getState().sessions.find((s) => s.id === "s1");
     expect(updated?.serviceId).toBeUndefined();
@@ -106,10 +102,6 @@ describe("handleModelSelectionChanged", () => {
     });
 
     it("is left alone when SHIPIT dropped the role, not the user (req 12)", () => {
-      // A connect-time clear says a parameter of THIS session had to move. It
-      // says nothing about what the user wants to start their next session on,
-      // and writing it here took their default role away over one session's
-      // retired model — while still clearing the role from the row it names.
       useSessionStore.setState({
         sessions: [session({ roleName: "deep dive" }), session({ id: "s2" })],
       });
@@ -127,8 +119,6 @@ describe("handleModelSelectionChanged", () => {
     });
 
     it("does not make an agent-started child's role the user's default either", () => {
-
-      // one the user never selected in this browser.
       useSessionStore.setState({ sessions: [session({ agentPinned: true }), session({ id: "s2" })] });
       handleModelSelectionChanged(ctx, message({ roleName: "triage" }));
       expect(localStorage.getItem("shipit-role-name")).toBe("deep dive");
@@ -154,9 +144,6 @@ describe("handleModelSelectionChanged", () => {
   });
 
   it("records that the server answered — including when it REFUSED and changed nothing", () => {
-
-    // leaves the row exactly as it was, so "the row now matches" cannot be the
-
     const before = useSessionStore.getState().modelSelectionEcho.s1 ?? 0;
     handleModelSelectionChanged(
       ctx,

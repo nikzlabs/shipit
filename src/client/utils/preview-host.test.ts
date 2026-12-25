@@ -1,8 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { resolvePreviewHost, suggestWildcardHost } from "./preview-host.js";
 
-// jsdom defaults window.location.protocol to "http:". Tests that care about the
-// non-override protocol pass-through stub it explicitly.
+// jsdom defaults window.location.protocol to "http:".
 afterEach(() => {
   vi.unstubAllEnvs();
 });
@@ -54,9 +53,6 @@ describe("resolvePreviewHost (docs/216)", () => {
   });
 
   it("VITE_API_HOST takes precedence over the tailnet override", () => {
-
-    // and keeps the page protocol — this is why the VPS prod image must leave
-
     vi.stubEnv("VITE_API_HOST", "localhost:3001");
     expect(resolvePreviewHost("node.tailnet.ts.net", "100-64-1-2.sslip.io")).toEqual({
       host: "localhost:3001",

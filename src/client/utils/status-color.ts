@@ -1,20 +1,8 @@
 /**
- * Contrast-adaptive status colors (docs/170).
- *
- * Trackers hand us each status's own color (Linear's per-state hex), but those
- * are tuned for the tracker's UI — several Linear defaults (Backlog/Todo/
- * Duplicate) are near-white grays that vanish on a light theme, and a light
- * accent like "In Progress" yellow is barely there on white too. Rather than a
- * fixed outline ring (which only papers over the edge) we correct the color at
- * the source: keep its hue + saturation and nudge its LIGHTNESS away from the
- * surface — darker on a light surface, lighter on a dark one — by the minimum
- * needed to clear a target contrast ratio. Colors that already read fine (e.g.
- * a dark indigo "Done") come back untouched. The same status therefore shows a
- * darker shade on a light theme and a brighter one on a dark theme, and the dot
- * needs no ring because the fill itself now contrasts.
- *
- * Only hex colors are adapted; CSS-var tokens (priority colors, type fallbacks)
- * pass through unchanged — those are already theme-tuned by their `--color-*`.
+ * Tracker status colors are tuned for the tracker's own UI, and some vanish on our themes
+ * (docs/170). Keep hue and saturation, and move lightness away from the surface in small steps
+ * until the target contrast or the lightness limit. Non-hex colors (CSS-var tokens) pass
+ * through: they are already tuned per theme.
  */
 
 /** Minimum contrast ratio a status color must reach against its surface. */

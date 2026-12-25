@@ -1,17 +1,6 @@
 /**
- * Push-to-talk dictation hook (docs/144).
- *
- * Owns the STT state machine: hotkey hold/release, mic capture, the
- * transcribe round-trip, and the resulting transcript. It is deliberately
- * **mode-agnostic** — it produces a transcript and notifies subscribers;
- * the consumer (MessageInput for Mode A, QuickCaptureOverlay for Mode B)
- * decides where to splice it.
- *
- * Review-before-send is enforced here by omission: the only output is
- * `onTranscript(cb: (text: string) => void)`. The hook has no concept of
- * "send" and is never given a reference to one, so auto-submit cannot be
- * wired without redesigning this contract (see plan "review-before-send
- * is mandatory").
+ * Push-to-talk dictation (docs/144). Consumers get the transcript through `onTranscript` and
+ * must only put it into a draft: the user reviews dictated text before it is sent.
  */
 
 // eslint-disable-next-line no-restricted-imports -- global keyboard + media lifecycle with cleanup
@@ -114,7 +103,8 @@ export function useVoiceInput(options: UseVoiceInputOptions): VoiceInputApi {
   const [cleanupWarning, setCleanupWarning] = useState<string | null>(null);
   const [canRetryTranscription, setCanRetryTranscription] = useState(false);
 
-  // on dismiss/abort so we never resend stale audio into the wrong session.
+  // Kept for a resend. Dismiss and abort clear it, to avoid carrying it into another session; a
+  // transcription already running is not stopped.
   const pendingAudioRef = useRef<{ blob: Blob; mimeType: string } | null>(null);
   const captureRef = useRef<ActiveCapture | null>(null);
   const subscribersRef = useRef<Set<(text: string) => void>>(new Set());

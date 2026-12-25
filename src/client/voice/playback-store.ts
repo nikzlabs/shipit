@@ -6,11 +6,6 @@
  * and frees the previous one. Synthesized audio blobs are cached per
  * `(turnId, voice, speed)` so re-pressing Play is instant and doesn't
  * re-hit the TTS endpoint.
- *
- * The store is locked by type to the same contract as the input hook: it
- * accepts a turn id and text, nothing else. It has no reference to the
- * chat store and cannot mark turns read or trigger follow-ups — its only
- * job is producing audio from text.
  */
 
 import { create } from "zustand";

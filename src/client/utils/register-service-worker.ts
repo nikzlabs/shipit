@@ -1,5 +1,3 @@
-
-
 export function registerServiceWorker(): void {
   if (typeof navigator === "undefined" || !navigator.serviceWorker) return;
 
@@ -14,8 +12,7 @@ export function registerServiceWorker(): void {
 
         await registration.update();
       } catch {
-        // A failed registration must never break the app — it just means no
-
+        // Best effort: the app works without a service worker.
       }
     })();
   });

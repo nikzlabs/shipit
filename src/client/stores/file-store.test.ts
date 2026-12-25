@@ -1,5 +1,3 @@
-
-
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { useFileStore, markUploadDeleted, clearUploadTombstone, noteUploadsChanged } from "./file-store.js";
 import { useSessionStore } from "./session-store.js";
@@ -67,8 +65,6 @@ describe("file-store upload tombstones", () => {
     });
 
     it("retains a freshly re-uploaded file once its tombstone is cleared", async () => {
-
-      // clearUploadTombstone, so the file must survive the next hydrate.
       markUploadDeleted("/uploads/data.csv");
       clearUploadTombstone("/uploads/data.csv");                                
       stubUploadsFetch([uploaded("data.csv")]);
@@ -78,8 +74,6 @@ describe("file-store upload tombstones", () => {
       const uploads = useFileStore.getState().sessionUploads;
       expect(uploads).toHaveLength(1);
       expect(uploads[0].path).toBe("/uploads/data.csv");
-
-      // surfaces it in the /uploads panel but never as an input chip.
       expect(uploads[0].pending).toBe(false);
     });
 
@@ -111,8 +105,6 @@ describe("file-store upload tombstones", () => {
     }
 
     it("never resurrects a chip from disk — every hydrated file is non-pending", async () => {
-
-      // to reappear as an input chip after a reload/reconnect. It must not.
       stubUploadsFetch([uploaded("sent.png"), uploaded("old.csv")]);
 
       await useFileStore.getState().hydrateUploads(SESSION_ID);
@@ -123,8 +115,6 @@ describe("file-store upload tombstones", () => {
     });
 
     it("preserves an in-memory pending upload (attached, not yet sent) across hydrate", async () => {
-
-      // chip must survive hydration even though its file is already on disk.
       useFileStore.getState().addSessionUploads([pendingUpload("draft.png")]);
       stubUploadsFetch([uploaded("draft.png")]);
 
