@@ -34,11 +34,13 @@ interface ConflictSignal {
   mergeable: PrMergeableState;
   baseBranch: string;
   baseSha?: string;
+  headSha?: string;
 }
 
 export class AutoConflictResolveManager extends AutoRemediationManager<ConflictSignal> {
   private lastKnownMergeable = new Map<string, "mergeable" | "conflicting">();
   private baseBranchCache = new Map<string, string>();
+  private headShaCache = new Map<string, string>();
   /**
    * The `nextEligibleAt` an in-force background-work deferral wrote. Identity, not a flag:
    * `state.lastError` is sticky across a later reasonless deferral, so keying the idle
@@ -86,6 +88,10 @@ export class AutoConflictResolveManager extends AutoRemediationManager<ConflictS
     return this.baseBranchCache.get(sessionId);
   }
 
+  getLastKnownHeadSha(sessionId: string): string | undefined {
+    return this.headShaCache.get(sessionId);
+  }
+
   protected classify(signal: ConflictSignal): "fire" | "resolved" | "ignore" {
     if (signal.mergeable === "unknown") return "ignore";
     return signal.mergeable === "conflicting" ? "fire" : "resolved";
@@ -96,6 +102,7 @@ export class AutoConflictResolveManager extends AutoRemediationManager<ConflictS
       this.lastKnownMergeable.set(sessionId, signal.mergeable);
     }
     if (signal.baseBranch) this.baseBranchCache.set(sessionId, signal.baseBranch);
+    if (signal.headSha) this.headShaCache.set(sessionId, signal.headSha);
   }
 
   protected cachedTriggerActive(sessionId: string): boolean {
@@ -115,6 +122,7 @@ export class AutoConflictResolveManager extends AutoRemediationManager<ConflictS
   protected override onDelete(sessionId: string): void {
     this.lastKnownMergeable.delete(sessionId);
     this.baseBranchCache.delete(sessionId);
+    this.headShaCache.delete(sessionId);
     this.backgroundWorkCooldown.delete(sessionId);
   }
 
@@ -147,6 +155,7 @@ export class AutoConflictResolveManager extends AutoRemediationManager<ConflictS
       mergeable: current.mergeable,
       baseBranch,
       ...(baseSha ? { baseSha } : {}),
+      ...(headSha ? { headSha } : {}),
     };
     return this.runTransition(sessionId, signal, headSha, opts);
   }
