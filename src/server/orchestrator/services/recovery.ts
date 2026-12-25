@@ -137,6 +137,29 @@ function announceRunnerReplaced(
   });
 }
 
+/**
+ * Before the dispose: `runPostInterruptCommit` does nothing on a disposed runner. Skipped while the
+ * turn's ordinary post-turn sequence runs, which arms its own push; a second one could race the PR
+ * flow's push (docs/307-branch-ahead-self-heal, section 4). With `running` still true, that sequence
+ * is an earlier turn's. Bounded so the restart cannot hang; a late flush re-reads `disposed` inside
+ * the workspace lock, and its push is session-keyed.
+ */
+async function commitBeforeDispose(
+  deps: Pick<RecoveryDeps, "postInterruptCommitDeps">,
+  runner: RecoveryRunner | undefined,
+): Promise<void> {
+  if (!runner || !deps.postInterruptCommitDeps) return;
+  if (runner.postTurnWorkInFlight && !runner.running) return;
+  try {
+    await withTimeout(
+      runPostInterruptCommit({ deps: deps.postInterruptCommitDeps, runner }),
+      RESTART_FLUSH_TIMEOUT_MS,
+    );
+  } catch (err) {
+    console.warn(`[rescue] pre-restart commit did not finish for ${runner.sessionId}:`, err);
+  }
+}
+
 export async function restartContainer(
   deps: RecoveryDeps,
   sessionId: string,
@@ -193,7 +216,9 @@ export async function restartContainer(
     }
   }
 
-  deps.runnerRegistry.dispose(sessionId, { force: true });
+  await commitBeforeDispose(deps, runner);
+
+  deps.runnerRegistry.dispose(sessionId, { force: true, replacementFollows: true });
 
   emit("destroying_container");
   const existing = deps.containerManager.get(sessionId);
@@ -363,20 +388,7 @@ export async function restartAgent(
     }
   }
 
-  // Before the dispose: `runPostInterruptCommit` does nothing on a disposed runner. Skipped while the
-  // ordinary post-turn sequence runs, which arms its own push; a second one could race the PR flow's
-  // push (docs/307-branch-ahead-self-heal, section 4). Bounded so the restart cannot hang; a late
-  // flush re-reads `disposed` inside the workspace lock, and its push is session-keyed.
-  if (runner && !runner.postTurnWorkInFlight && deps.postInterruptCommitDeps) {
-    try {
-      await withTimeout(
-        runPostInterruptCommit({ deps: deps.postInterruptCommitDeps, runner }),
-        RESTART_FLUSH_TIMEOUT_MS,
-      );
-    } catch (err) {
-      console.warn(`[restart-agent] pre-restart commit did not finish for ${sessionId}:`, err);
-    }
-  }
+  await commitBeforeDispose(deps, runner);
 
   // Dispose settles every queued entry as dropped, so take them first.
   const carried: QueuedMessage[] = [];
@@ -386,7 +398,7 @@ export async function restartAgent(
 
   // The disposed handler leaves the ServiceManager alive for the replacement to adopt.
   if (runner) runner.preserveComposeOnDispose = true;
-  deps.runnerRegistry.dispose(sessionId, { force: true });
+  deps.runnerRegistry.dispose(sessionId, { force: true, replacementFollows: true });
 
   emit("destroying_container");
   const existing = deps.containerManager.get(sessionId);

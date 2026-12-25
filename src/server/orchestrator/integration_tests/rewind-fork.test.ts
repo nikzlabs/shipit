@@ -302,6 +302,66 @@ describe("Integration: rewind and fork", () => {
     client.close();
   });
 
+  it.each([
+    { action: "chat", commit: false },
+    { action: "both", commit: false },
+    { action: "both", commit: true },
+  ] as const)("brings back the discarded uploads with the messages: $action, commit: $commit", async ({ action, commit }) => {
+    const { sessionId, sessionDir, workspaceDir } = await createSession();
+    const upload = path.join(sessionDir, "uploads", "discarded.txt");
+    fs.mkdirSync(path.dirname(upload), { recursive: true });
+    fs.writeFileSync(upload, "uploaded\n");
+    const git = new GitManager(workspaceDir);
+    const parentCommitHash = (await git.getHeadHash())!;
+    let commitHash: string | undefined;
+    if (commit) {
+      fs.writeFileSync(path.join(workspaceDir, "feature.txt"), "changed\n");
+      commitHash = (await git.autoCommit("change feature")).commitHash ?? undefined;
+    }
+
+    chatHistoryManager.append(sessionId, { role: "user", text: "keep" });
+    chatHistoryManager.append(sessionId, { role: "assistant", text: "kept response", agentMessageId: "msg-kept" });
+    chatHistoryManager.append(sessionId, { role: "user", text: "discard", uploadPaths: ["/uploads/discarded.txt"] });
+    if (commit) chatHistoryManager.append(sessionId, { role: "assistant", text: "done", commitHash, parentCommitHash });
+
+    const client = await TestClient.connect(port, sessionId);
+    await client.receiveType("preview_status");
+    client.send({ type: "rewind_at_gap", gapPosition: 2, action });
+    await client.receiveType("rewind_complete");
+    expect(fs.existsSync(upload)).toBe(false);
+
+    client.send({ type: "rewind_restore_request", sessionId });
+    await client.receiveType("rewind_restored");
+    expect(fs.readFileSync(upload, "utf-8")).toBe("uploaded\n");
+
+    client.close();
+  });
+
+  it("points a restored message at its own upload when a later upload took the name", async () => {
+    const { sessionId, sessionDir } = await createSession();
+    const uploadsDir = path.join(sessionDir, "uploads");
+    fs.mkdirSync(uploadsDir, { recursive: true });
+    fs.writeFileSync(path.join(uploadsDir, "image.png"), "first");
+    chatHistoryManager.append(sessionId, { role: "assistant", text: "kept", agentMessageId: "msg-kept" });
+    chatHistoryManager.append(sessionId, {
+      role: "user", text: "discard",
+      files: [{ path: "/uploads/image.png", contentPreview: "" }], uploadPaths: ["/uploads/image.png"],
+    });
+    const client = await TestClient.connect(port, sessionId);
+    await client.receiveType("preview_status");
+    client.send({ type: "rewind_at_gap", gapPosition: 1, action: "chat" });
+    await client.receiveType("rewind_complete");
+    fs.writeFileSync(path.join(uploadsDir, "image.png"), "second");
+
+    client.send({ type: "rewind_restore_request", sessionId });
+    await client.receiveType("rewind_restored");
+    expect(chatHistoryManager.load(sessionId)[1]).toMatchObject({
+      files: [{ path: "/uploads/image-1.png" }], uploadPaths: ["/uploads/image-1.png"],
+    });
+    expect(fs.readFileSync(path.join(uploadsDir, "image-1.png"), "utf-8")).toBe("first");
+    client.close();
+  });
+
   it("rewinds code and chat while persisting the rollback notice at the kept boundary", async () => {
     const { sessionId, workspaceDir } = await createSession();
     const git = new GitManager(workspaceDir);

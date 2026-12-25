@@ -511,17 +511,18 @@ export class GitHubTracker implements Tracker {
   }
 
   async listChangesSince(since: string, want: { labels: boolean; statuses: boolean }): Promise<RecentChanges> {
-    const events = (await this.fetchBackTo<GitHubIssueEventNode>("issues/events", since))
+    const eventNodes = await this.fetchBackTo<GitHubIssueEventNode>("issues/events", since);
+    const events = eventNodes
       .flatMap((node) => {
         const event = toRecentEvent(node);
         const wanted = event && (event.kind === "label" ? want.labels : want.statuses);
         return wanted && node.issue && !node.issue.pull_request ? [{ node, event, issue: node.issue.number }] : [];
       });
     // GitHub reports the labels of a new issue as events, but not that it is open.
-    const created = want.statuses
-      ? (await this.fetchBackTo<GitHubNewIssueNode>("issues?state=all&sort=created&direction=desc", since))
-          .filter((node) => !node.pull_request)
+    const createdNodes = want.statuses
+      ? await this.fetchBackTo<GitHubNewIssueNode>("issues?state=all&sort=created&direction=desc", since)
       : [];
+    const created = createdNodes.filter((node) => !node.pull_request);
     const closed = events.filter(({ node }) => node.event === "closed");
     const byMerge = closed.length > 0 ? await this.closedByMerge([...new Set(closed.map((e) => e.issue))]) : new Set<string>();
 
@@ -543,7 +544,8 @@ export class GitHubTracker implements Tracker {
         createdAt: node.created_at,
       })),
     ];
-    return { changes, readThrough: changes.map((c) => c.createdAt).sort().at(-1) ?? null };
+    // Also past what no rule wants, or a busy repository is read from the same point each time.
+    return { changes, readThrough: [...eventNodes, ...createdNodes].map((node) => node.created_at).sort().at(-1) ?? null };
   }
 
   /** A list that GitHub gives newest first and cannot filter by time. */

@@ -316,6 +316,32 @@ describe("Integration: issue label writes (planning#232 create, planning#88 edit
     client.close();
   });
 
+  it("renaming a label again after it was renamed back writes again", async () => {
+    const client = await TestClient.connect(port, sessionId);
+    await client.receive();
+    const rename = (name: string, newName: string) => app.inject({
+      method: "POST",
+      url: `/api/sessions/${sessionId}/issue/label/edit`,
+      payload: { tracker: DECLARED_TRACKER, name, newName },
+    });
+    await rename("security", "Safety");
+    await rename("Safety", "security");
+    await rename("security", "Safety");
+    expect(repoLabels[0].name).toBe("Safety");
+    expect(await writeCardsInHistory()).toHaveLength(3);
+
+    // An edit of another label does not make a retry of this one a new write.
+    repoLabels.push({ name: "bug", color: "d73a4a" });
+    await app.inject({
+      method: "POST",
+      url: `/api/sessions/${sessionId}/issue/label/edit`,
+      payload: { tracker: DECLARED_TRACKER, name: "bug", color: "#8b5cf6" },
+    });
+    expect((await rename("security", "Safety")).statusCode).toBe(200);
+    expect(await writeCardsInHistory()).toHaveLength(4);
+    client.close();
+  });
+
   it("two edits to DIFFERENT labels each get their own write and card", async () => {
     const client = await TestClient.connect(port, sessionId);
     await client.receive();

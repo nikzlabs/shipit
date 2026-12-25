@@ -927,9 +927,10 @@ async function deriveTerminalOutcome(
 ): Promise<"idle" | "error" | "archived" | "running"> {
   const child = sessionManager.get(childSessionId);
   if (child?.parentSessionId !== parentSessionId) return "archived";
-  if (child.archived || child.userArchived) return "archived";
+  if (child.archived || child.userArchived || sessionManager.isArchiving(childSessionId)) return "archived";
 
   let runner = runnerRegistry.get(childSessionId);
+  if (!runner && runnerRegistry.isBeingReplaced(childSessionId)) return "running";
   if (!isRunnerIdle(runner) && runner) {
     // Probe even without a viewer, so a missed worker event cannot leave the running flag stuck.
     await runner.verifyRunningState();
@@ -1005,7 +1006,12 @@ export async function waitForChildIdle(
       })();
     };
     const onIdle = (): void => reDerive();
-    const onDisposed = (): void => finish("archived");
+    // A restart or a failed start disposes the runner too, and the child's state settles only
+    // after it. An archive disposes the runner before the row says so.
+    const onDisposed = (): void => {
+      if (segmented && !sessionManager.isArchiving(childSessionId)) finish("pending");
+      else reDerive();
+    };
     const timer = setTimeout(() => {
       // Recheck at the deadline in case the idle event was missed.
       void (async () => {

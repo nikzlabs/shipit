@@ -671,6 +671,11 @@ export async function registerIssueRoutes(
   const writesInFlight = new Map<string, Promise<{ result: unknown } | { error: unknown }>>();
   type ActiveRunner = NonNullable<ReturnType<typeof deps.runnerRegistry.get>>;
 
+  function isUndone(sessionId: string, result: unknown): boolean {
+    const { cardId } = result as { cardId: string };
+    return deps.chatHistoryManager.findIssueWriteCard(sessionId, cardId)?.undoState === "undone";
+  }
+
   function pruneWrites(now: number): void {
     for (const [key, entry] of recentWrites) {
       if (now - entry.at > WRITE_DEDUP_WINDOW_MS) recentWrites.delete(key);
@@ -682,9 +687,11 @@ export async function registerIssueRoutes(
    * `record` is synchronous, so writes are stored and outdated in the order they finished.
    */
   async function writeOnce<T>(
-    { sessionId, dedupKey, reuseFinished, reply, fallback }: {
+    { sessionId, dedupKey, outdates, reuseFinished, reply, fallback }: {
       sessionId: string;
       dedupKey: string;
+      /** The starts of the keys of earlier writes whose value this one replaces. */
+      outdates?: string[];
       reuseFinished: boolean;
       reply: FastifyReply;
       fallback: string;
@@ -695,7 +702,7 @@ export async function registerIssueRoutes(
     const now = Date.now();
     pruneWrites(now);
     const cached = reuseFinished ? recentWrites.get(dedupKey) : undefined;
-    if (cached) {
+    if (cached && !isUndone(sessionId, cached.result)) {
       cached.at = now;
       return cached.result;
     }
@@ -715,6 +722,7 @@ export async function registerIssueRoutes(
             return { error };
           }
           const result = record(runner, written, github);
+          for (const key of recentWrites.keys()) if (outdates?.some((start) => key.startsWith(start))) recentWrites.delete(key);
           if (reuseFinished) recentWrites.set(dedupKey, { at: Date.now(), result });
           return { result };
         } finally {
@@ -768,7 +776,7 @@ export async function registerIssueRoutes(
     trackerId: string,
     trackerName: string | undefined,
     verb: "label" | "label-edit",
-    dedup: { verb: string; target: string; content: string },
+    dedup: { verb: string; target: string; newName?: string; content: string },
     reply: FastifyReply,
     fallback: string,
     run: (github: GitHubTrackerContext) => Promise<LabelWrite>,
@@ -783,10 +791,15 @@ export async function registerIssueRoutes(
       reply.code(400).send({ error: unnamed });
       return;
     }
-    const dedupKey = `${sessionId}::${trackerId}::${dedup.verb}::${dedup.target}::${createHash("sha256")
+    const sameLabel = (name: string): string => `${sessionId}::${trackerId}::${dedup.verb}::${name}::`;
+    const dedupKey = `${sameLabel(dedup.target)}${createHash("sha256")
       .update(dedup.content)
       .digest("hex")}`;
-    return writeOnce({ sessionId, dedupKey, reuseFinished: true, reply, fallback }, run, (runner, write) => {
+    // Also the new name's: renaming back outdates the first rename.
+    const outdates = verb === "label-edit"
+      ? { outdates: [dedup.target, ...(dedup.newName ? [dedup.newName] : [])].map(sameLabel) }
+      : {};
+    return writeOnce({ sessionId, dedupKey, ...outdates, reuseFinished: true, reply, fallback }, run, (runner, write) => {
       const card = emitLabelCard(runner, sessionId, trackerId, verb, write, trackerName);
       return {
         ok: true,
@@ -804,7 +817,9 @@ export async function registerIssueRoutes(
     issueId: string,
     reply: FastifyReply,
     fallback: string,
-    dedup: { verb: string; content: string; skip?: boolean },
+    // `sets`: the write replaces a value, so an identical one after another value is not a retry.
+    // `part`: what it writes to within the issue.
+    dedup: { verb: string; part?: string; content: string; sets?: boolean; skip?: boolean },
     run: (github: GitHubTrackerContext) => Promise<IssueWriteOutcome>,
   ): Promise<unknown> {
     const mismatch = rejectMismatchedTrackerName(sessionId, trackerId, trackerName);
@@ -812,10 +827,11 @@ export async function registerIssueRoutes(
       reply.code(400).send({ error: mismatch });
       return;
     }
-    const dedupKey = `${sessionId}::${trackerId}::${dedup.verb}::${issueId}::${createHash("sha256")
+    const sameTarget = `${sessionId}::${trackerId}::${dedup.verb}::${issueId}::${dedup.part ?? ""}::`;
+    const dedupKey = `${sameTarget}${createHash("sha256")
       .update(dedup.content)
       .digest("hex")}`;
-    return writeOnce({ sessionId, dedupKey, reuseFinished: !dedup.skip, reply, fallback }, run, (runner, outcome, github) => {
+    return writeOnce({ sessionId, dedupKey, ...(dedup.sets ? { outdates: [sameTarget] } : {}), reuseFinished: !dedup.skip, reply, fallback }, run, (runner, outcome, github) => {
       for (const creation of outcome.labelCreations ?? []) {
         emitLabelCard(runner, sessionId, trackerId, "label", creation, trackerName);
       }
@@ -856,11 +872,6 @@ export async function registerIssueRoutes(
           ? { createdLabels: outcome.labelCreations.map((c) => c.label.name) }
           : {}),
       };
-      if (dedup.skip) {
-        // This edit can outdate an earlier cached one, for example a title it changed as well.
-        const sameIssue = `${sessionId}::${trackerId}::${dedup.verb}::${issueId}::`;
-        for (const key of recentWrites.keys()) if (key.startsWith(sameIssue)) recentWrites.delete(key);
-      }
       return result;
     });
   }
@@ -958,6 +969,7 @@ export async function registerIssueRoutes(
       const dedup = {
         verb: "label-edit",
         target: name.trim(),
+        ...(newName !== undefined ? { newName: newName.trim() } : {}),
         content: JSON.stringify(patch),
       };
       return handleLabelWrite(
@@ -1000,7 +1012,7 @@ export async function registerIssueRoutes(
         reply.code(400).send({ error: "tracker, id, commentId and body are required" });
         return;
       }
-      const dedup = { verb: "comment-edit", content: JSON.stringify({ commentId, body }) };
+      const dedup = { verb: "comment-edit", part: commentId, content: body, sets: true };
       return handleWrite(request.params.sessionId, tracker, trackerName, id, reply, "Failed to edit comment", dedup, (github) =>
         editCommentForTracker(credentialStore, tracker, id, commentId, body, trackerFetchImpl, github),
       );
@@ -1036,6 +1048,7 @@ export async function registerIssueRoutes(
       const dedup = {
         verb: "edit",
         content: JSON.stringify({ ...patch, createMissingLabels: createMissingLabels === true, linkRequests }),
+        sets: true,
         // A cached answer would hide an add after a remove.
         skip: hasLinks,
       };
@@ -1057,7 +1070,7 @@ export async function registerIssueRoutes(
         reply.code(400).send({ error: "tracker, id and status are required" });
         return;
       }
-      return handleWrite(request.params.sessionId, tracker, trackerName, id, reply, "Failed to set status", { verb: "status", content: status }, (github) =>
+      return handleWrite(request.params.sessionId, tracker, trackerName, id, reply, "Failed to set status", { verb: "status", content: status, sets: true }, (github) =>
         setIssueStatusForTracker(credentialStore, tracker, id, status, trackerFetchImpl, github),
       );
     },
@@ -1073,7 +1086,7 @@ export async function registerIssueRoutes(
         reply.code(400).send({ error: "tracker and id are required" });
         return;
       }
-      return handleWrite(request.params.sessionId, tracker, trackerName, id, reply, "Failed to set assignee", { verb: "assign", content: JSON.stringify(assignee) }, async (github) => {
+      return handleWrite(request.params.sessionId, tracker, trackerName, id, reply, "Failed to set assignee", { verb: "assign", content: JSON.stringify(assignee), sets: true }, async (github) => {
         const outcome = await setIssueAssigneeForTracker(credentialStore, tracker, id, assignee, trackerFetchImpl, github);
         if (assignee?.trim().toLowerCase() !== "me") dropIssueClaims(sessionManager, github, tracker as TrackerId, id);
         return outcome;

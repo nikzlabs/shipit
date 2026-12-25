@@ -521,7 +521,7 @@ describe("recovery clears BOTH the OOM breaker and the loop detector", () => {
   });
 });
 
-describe("restartAgent — the killed turn's work is flushed before the runner goes away", () => {
+describe("a restart flushes the killed turn's work before the runner goes away", () => {
   function makeFlushDeps(opts: { ahead: number }) {
     const calls: string[] = [];
     const autoCommit = async () => {
@@ -564,7 +564,7 @@ describe("restartAgent — the killed turn's work is flushed before the runner g
     return { calls, postInterruptCommitDeps };
   }
 
-  it("commits and arms the push before disposing the runner", async () => {
+  it.each([["restartAgent", restartAgent], ["restartContainer", restartContainer]] as const)("%s commits and arms the push before disposing the runner", async (_name, restart) => {
     const oldRunner = makeStubRunner("rescue-1", false);
     const registry = makeStubRegistry({ "rescue-1": oldRunner }, makeStubRunner("rescue-1", false));
     const { calls, postInterruptCommitDeps } = makeFlushDeps({ ahead: 1 });
@@ -574,7 +574,7 @@ describe("restartAgent — the killed turn's work is flushed before the runner g
       originalDispose(sid, o);
     };
 
-    await restartAgent(
+    await restart(
       {
         sessionManager,
         containerManager: makeStubContainerManager({ hasExisting: true, finalState: "running" }),
@@ -609,6 +609,24 @@ describe("restartAgent — the killed turn's work is flushed before the runner g
     );
 
     expect(calls).toEqual([]);
+  });
+
+  it("commits a turn that was still running when an earlier turn's push was in flight", async () => {
+    const oldRunner = makeStubRunner("rescue-1", false);
+    Object.assign(oldRunner, { postTurnWorkInFlight: true, running: true });
+    const registry = makeStubRegistry({ "rescue-1": oldRunner }, makeStubRunner("rescue-1", false));
+    const { calls, postInterruptCommitDeps } = makeFlushDeps({ ahead: 1 });
+    await restartContainer(
+      {
+        sessionManager,
+        containerManager: makeStubContainerManager({ hasExisting: true, finalState: "running" }),
+        runnerRegistry: registry,
+        defaultAgentId: "claude" as never,
+        postInterruptCommitDeps,
+      },
+      "rescue-1",
+    );
+    expect(calls).toEqual(["autoCommit", "scheduleAutoPush"]);
   });
 
   it("still restarts when no commit deps are wired", async () => {

@@ -1,5 +1,6 @@
 import type { WsRewindRestored } from "../../../server/shared/types.js";
 import { useSessionStore } from "../../stores/session-store.js";
+import { useFileStore, noteUploadsChanged } from "../../stores/file-store.js";
 import { useGitStore } from "../../stores/git-store.js";
 import { useUiStore } from "../../stores/ui-store.js";
 import { loadSessionHistory } from "../../utils/session-data.js";
@@ -17,6 +18,10 @@ export const handleRewindRestored: Handler<WsRewindRestored> = (_ctx, data) => {
   if (currentSessionId === data.sessionId) {
     void loadSessionHistory(data.sessionId);
 
+    if (data.action === "chat" || data.action === "both") {
+      noteUploadsChanged(data.sessionId);
+      void useFileStore.getState().hydrateUploads(data.sessionId);
+    }
     if (data.action === "code" || data.action === "both") {
       useGitStore.getState().fetchLog(data.sessionId).catch((err: unknown) => console.warn("[git-log-refresh]", err));
     }
