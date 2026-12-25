@@ -550,18 +550,26 @@ publisher refuses a repo whose committed manifest declares an older major
 away; and `prepareOverlaySpecs` mounts no base for a **checkout** that declares one, which covers a
 branch that downgrades pnpm under a repo whose default branch did not.
 
-**The declaration is two fields.** Measured on **corepack 0.34.6**, prompted by a second review that
-found reading `packageManager` alone leaves the gap open:
+**The declaration is two fields.** First measured on corepack 0.34.6, which refused a range; measured
+again on **corepack 0.36.0** (2026-12-25), which accepts one. Put each manifest in its own folder to
+repeat this: corepack also reads the `package.json` of parent folders.
 
 | manifest | corepack selects |
 |---|---|
 | `devEngines.packageManager: {name: pnpm, version: 10.28.2}`, no top-level pin | **pnpm 10.28.2** — the missed route |
 | both fields, disagreeing | refuses to run any pnpm at all |
-| `devEngines` with a **range** (`^10.0.0`) | refused: "expected a semver version" |
+| `devEngines` with `^10.0.0`, `10.x`, `10` or `>=9 <12` | **pnpm 10.34.10** — the newest match |
+| `devEngines` with `>=10`, only pnpm 10.28.2 cached | **pnpm 10.28.2** — a cached match wins over a newer release |
+| `devEngines` with `>=10`, empty cache | the newest release |
+| `v10.28.2` in either field | pnpm 10.28.2 |
+| `devEngines` with no version | corepack's default |
+| `devEngines` with a tag (`latest-10`) | refused: "not a valid semver range" |
 
-So the pin is `packageManager` if present, else an exact-version `devEngines.packageManager` naming
-pnpm; the other two shapes need no handling because they select nothing. One limit is left standing
-rather than engineered away: a manifest declaring neither is taken as the image's corepack default,
+So the declaration is `packageManager` if present, else a `devEngines.packageManager` naming pnpm, and
+the gates compare the **lowest major it allows**. A wide range such as `>=10` therefore gets no base,
+although a session with an empty cache would run a pnpm that reads it: when pnpm 10 does run, it
+recreates the whole tree in the session's upper. Refused shapes need no handling. One limit is left
+standing rather than engineered away: a manifest declaring neither is taken as the image's corepack default,
 so an `agent.install` command naming a version (`npx pnpm@10 install`) still recreates the tree.
 
 ## Finding: offline resolution needs metadata separate from the store

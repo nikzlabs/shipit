@@ -1365,8 +1365,9 @@ number req 7 is judged from. Seven things the paragraphs above left to the imple
   ends — the publisher on the committed manifest (no container spent on a base every session would
   discard) and `prepareOverlaySpecs` on the checkout's (a branch that downgrades pnpm under a repo
   whose default branch did not). **"Declares" is two fields, not one**: `packageManager`, else
-  `devEngines.packageManager`, which corepack honours on its own (measured on corepack 0.34.6, and
-  the gap an independent review found). The limit is stated rather than engineered away: a manifest
+  `devEngines.packageManager`, which corepack honours on its own, a version range included. Both
+  gates compare the lowest major the declaration allows (corepack 0.36.0, FINDINGS.md). The limit is
+  stated rather than engineered away: a manifest
   declaring neither is taken as the image's corepack default, so an `agent.install` command naming a
   version (`npx pnpm@10 install`) still recreates the tree — a command string is not a declaration,
   and parsing one is not worth what it would cost.

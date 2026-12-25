@@ -143,8 +143,9 @@ at pnpm's default and is not a cross-session protection — the private store is
 **A pnpm session may get a shared `node_modules` base**, when ShipIt has built and verified one
 for this repo, runtime and commit: a read-only tree under your own writable layer, so a warm
 session skips most of the download. Your layer is on top, so a write to any file in it copies
-that file up into your session and reaches no one else. A repo with no lockfile, pinned to
-pnpm 10 or older, or with no verified base published gets none and installs privately instead —
+that file up into your session and reaches no one else. A repo with no lockfile, whose
+`package.json` allows pnpm 10 or older (a range such as `>=10` counts), or with no verified base
+published gets none and installs privately instead —
 the install works either way, it is just not warm, and there is nothing to configure.
 
 **Everything you would do to `node_modules` still works, whether or not a base is under it.**

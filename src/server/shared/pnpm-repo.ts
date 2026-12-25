@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import semver from "semver";
+
 import { resolveShipitConfig } from "./shipit-config.js";
 import { readTreeFile } from "./session-tree.js";
 
@@ -75,30 +77,33 @@ export function hasPnpmLockfile(workspaceDir: string): boolean {
 export const MIN_VERIFIED_BASE_PNPM_MAJOR = 11;
 
 export interface DeclaredPnpm {
+  /** The lowest major that the declaration allows. */
   major: number;
   /** How the manifest says it, for the outcome that reports the refusal. */
   declaration: string;
 }
 
-/**
- * Corepack also selects from `devEngines.packageManager` when there is no top-level
- * `packageManager`. This reads only a version that starts with a number; corepack 0.36 also
- * accepts a range such as `^10.0.0`, which this misses.
- */
+// Corepack answers a range with the highest matching version it has cached, so a wide range such as
+// `>=10` can run its lowest major.
+function lowestMajor(version: string): number | null {
+  return !version || semver.validRange(version) === null ? null : (semver.minVersion(version)?.major ?? null);
+}
+
+/** Corepack selects from `devEngines.packageManager` when there is no top-level `packageManager`. */
 export function declaredPnpmFromManifest(manifest: unknown): DeclaredPnpm | null {
   const pkg = asRecord(manifest);
   if (!pkg) return null;
   const pinned = typeof pkg.packageManager === "string" ? pkg.packageManager.trim() : "";
-  const fromField = /^pnpm@(\d+)\./.exec(pinned);
-  if (fromField) return { major: Number(fromField[1]), declaration: pinned };
-  if (pinned) return null;
+  if (pinned) {
+    const major = pinned.startsWith("pnpm@") ? lowestMajor(pinned.slice("pnpm@".length)) : null;
+    return major === null ? null : { major, declaration: pinned };
+  }
 
   const dev = asRecord(asRecord(pkg.devEngines)?.packageManager);
   if (dev?.name !== "pnpm" || typeof dev.version !== "string") return null;
-  const fromDev = /^(\d+)\./.exec(dev.version.trim());
-  return fromDev
-    ? { major: Number(fromDev[1]), declaration: `devEngines.packageManager pnpm@${dev.version.trim()}` }
-    : null;
+  const version = dev.version.trim();
+  const major = lowestMajor(version);
+  return major === null ? null : { major, declaration: `devEngines.packageManager pnpm@${version}` };
 }
 
 /**

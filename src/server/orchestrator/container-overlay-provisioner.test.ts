@@ -400,11 +400,10 @@ describe("prepareOverlaySpecs — the pnpm consumer gates (docs/276 section 5)",
   // produced — it prints "Recreating node_modules" and reinstalls, which over an overlay whiteouts
   // every base file into this session's upper. A plain private install is strictly cheaper.
   it("gives a pnpm checkout pinned to an older store version no base lowerdir", async () => {
-    // Both declaration routes: measured on corepack 0.34.6 that `devEngines.packageManager` alone,
-    // with no top-level `packageManager`, selects pnpm 10.28.2.
     const pins = [
       { packageManager: "pnpm@10.28.2" },
       { devEngines: { packageManager: { name: "pnpm", version: "10.28.2" } } },
+      { devEngines: { packageManager: { name: "pnpm", version: "^10.0.0" } } },
     ];
     for (const [i, manifest] of pins.entries()) {
       const workspaceDir = await pnpmWorkspace({ lockfile: true, manifest });
