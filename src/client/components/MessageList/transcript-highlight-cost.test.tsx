@@ -4,37 +4,15 @@ import type { SearchMatch } from "../../hooks/useSearch.js";
 import type { ChatMessage } from "./types.js";
 
 /**
- * planning#375 (docs/265) — the memo chain, measured in the unit that hurts.
- *
- * `transcript-row-memo.test.tsx` guards the same contract one level up, but it
- * MOCKS `TranscriptRow`, so it is blind by construction to everything the row
- * renders: `MarkdownContent`'s memo, `CodeBlock`'s memo, and the `useMemo` that
- * highlights. A change that leaves the row bailing out correctly while
- * remounting something inside it passes that test and still costs a syntax
- * highlight per update.
- *
- * **Two probes, because there are two different questions.**
- *
- * `attempts` counts calls reaching `highlightCached` — every one is a call the
- * chain of `memo` + `useMemo` failed to stop. That is the right probe for the
- * memo chain and the obvious one is wrong: the cache absorbs repeats, so a
- * broken chain measured at the highlighter would show up as *zero* extra work
- * and every assertion here would pass while the property it names was broken
- * (found in review).
- *
- * `runs` counts calls reaching `highlightCode`, the real work behind the cache.
- * That is the right probe for the one thing the memo chain cannot cover — a
- * fiber that does not survive — and it is deliberately NOT a spy on
- * `highlight.js`: `syntax-highlight.ts` imports `highlight.js/lib/core`, a
- * different module instance from the full build, so such a spy intercepts
- * nothing and reads 0 forever.
- *
- * Both layers are left real underneath, so the tests run the production path.
- *
- * If one of these goes red, the failure is almost certainly a REMOUNT: the memos
- * compare strings by value, so a code block with unchanged text cannot re-enter
- * the factory while it stays mounted. Look for a changed `key`, a component type
- * built during render, or a conditional that swaps the subtree.
+ * The memo chain, measured in syntax highlights (planning#375,
+ * docs/265-transcript-render-cost). `transcript-row-memo.test.tsx` mocks the row, so it
+ * cannot see this.
+ * `attempts` counts calls to `highlightCached`, which the memo chain did not stop; the cache
+ * would hide them in `runs`.
+ * `runs` counts calls to `highlightCode`, the real work. Do not spy on `highlight.js`
+ * instead: production imports `highlight.js/lib/core`, so such a spy intercepts nothing.
+ * A red test usually means a remount: a changed `key`, a component type built during render,
+ * or a swapped subtree.
  */
 
 const attempts: { code: string; language: string }[] = [];
@@ -139,7 +117,6 @@ describe("MessageList — a transcript update does not re-highlight unchanged co
     const { rerender } = render(<MessageList messages={build()} isLoading={false} />);
     expect(highlightAttempts()).toBe(1);
 
-    // block's text is byte-identical, so the highlight must not be re-attempted.
     for (let i = 0; i < 5; i++) rerender(<MessageList messages={build()} isLoading={false} />);
 
     expect(highlightAttempts()).toBe(1);
@@ -200,7 +177,6 @@ describe("MessageList — a transcript update does not re-highlight unchanged co
     const { rerender } = render(<MessageList messages={[first]} isLoading={false} />);
     expect(highlightAttempts()).toBe(1);
 
-    // first block must not be re-highlighted to pay for it.
     const second = bot(`And another:\n\n\`\`\`\n${CODE}\nconst extra = 1;\n\`\`\``);
     rerender(<MessageList messages={[first, second]} isLoading={false} />);
 
@@ -222,8 +198,6 @@ describe("MessageList — a remount does not re-run the highlighter", () => {
     const first = render(<MessageList messages={base} isLoading={false} />);
     expect(highlightRuns()).toBe(1);
     first.unmount();
-
-    // A remount is what a `useMemo` cannot cover, and the transcript reaches it
 
     render(<MessageList messages={base} isLoading={false} />);
 

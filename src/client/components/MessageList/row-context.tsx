@@ -89,26 +89,13 @@ const CALLBACK_KEYS = Object.keys(CALLBACK_KEY_SET) as CallbackKey[];
 const RowHandlersContext = createContext<RowHandlers | null>(null);
 
 /**
- * Publish the current handlers behind one object whose identity never changes.
- *
- * Each callback becomes a permanent wrapper that forwards to the latest one,
- * and the indirection is the whole point — reading the ref inline at render
- * time is NOT a substitute. A row renders its children with these functions: it
- * hands `onAnswerQuestion` to a `ToolUseItem`, `onRewind` to a `RewindPoint`. A
- * row that dereferenced a ref during render would keep handing its children the
- * callback captured at its last render, so a memoized row that never re-renders
- * would hold a stale closure — stable identity bought with a correctness bug.
- * A wrapper is stable AND current, so a row can bail out and still reach this
- * render's handler when the user eventually clicks.
- *
- * Optionality is preserved through a getter rather than flattened to
- * always-defined, because several cards branch on whether a handler EXISTS to
- * decide whether to draw a control at all (and `MessageList` derives
- * `hasRewindControls` the same way). Handing them a wrapper where the parent
- * passed nothing would draw buttons that do nothing.
- *
- * The ref write happens during render on purpose: a row rendering in the SAME
- * pass must forward to this pass's handlers, and an effect would land too late.
+ * Publishes the current handlers behind one object whose identity never changes.
+ * Each callback is a permanent wrapper that forwards to the latest one, because a memoized
+ * row may never render again. Reading the ref inline during render is not a substitute: the
+ * row would hand its children a stale callback.
+ * The getters return `undefined` for a missing handler, because cards draw a control only if
+ * it exists. The ref is written during render, because rows in the same pass need this pass's
+ * handlers.
  */
 export function RowHandlersProvider({ value, children }: { value: RowHandlers; children: ReactNode }) {
   const ref = useRef<RowHandlers>(value);

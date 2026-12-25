@@ -70,8 +70,6 @@ describe("MessageList — memoized rows bail out", () => {
       rerender(<MessageList messages={[head[0], { ...head[1], text }]} isLoading />);
     }
 
-    // The row above the streaming one never re-rendered — this is the whole
-
     expect(renders.get("m-0")).toBe(1);
     expect(renders.get("m-1")).toBe(4);
   });
@@ -94,7 +92,6 @@ describe("MessageList — memoized rows bail out", () => {
     );
     expect(renders.get("m-0")).toBe(1);
 
-    // (row-context.tsx), so they must not invalidate a single row.
     rerender(<MessageList messages={base} isLoading={false} onSendFollowUp={() => true} />);
     expect(renders.get("m-0")).toBe(1);
     expect(renders.get("m-1")).toBe(1);

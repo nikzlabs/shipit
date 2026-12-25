@@ -64,7 +64,6 @@ export function useUploadBackend({
     [localFiles],
   );
 
-  // that must happen when the item leaves the set, not during render.
   // eslint-disable-next-line no-restricted-syntax -- browser API cleanup tied to item lifetime
   useEffect(() => {
     const items = localUploadItems;
