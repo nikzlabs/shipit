@@ -84,9 +84,9 @@ export interface DeclaredPnpm {
 }
 
 // Corepack answers a range with the highest matching version it has cached, so a wide range such as
-// `>=10` can run its lowest major.
+// `>=10` can run its lowest major. A valid range without a readable minimum counts as the oldest.
 function lowestMajor(version: string): number | null {
-  return !version || semver.validRange(version) === null ? null : (semver.minVersion(version)?.major ?? null);
+  return !version || semver.validRange(version) === null ? null : (semver.minVersion(version)?.major ?? 0);
 }
 
 /** Corepack selects from `devEngines.packageManager` when there is no top-level `packageManager`. */
@@ -101,9 +101,8 @@ export function declaredPnpmFromManifest(manifest: unknown): DeclaredPnpm | null
 
   const dev = asRecord(asRecord(pkg.devEngines)?.packageManager);
   if (dev?.name !== "pnpm" || typeof dev.version !== "string") return null;
-  const version = dev.version.trim();
-  const major = lowestMajor(version);
-  return major === null ? null : { major, declaration: `devEngines.packageManager pnpm@${version}` };
+  const major = lowestMajor(dev.version);
+  return major === null ? null : { major, declaration: `devEngines.packageManager pnpm@${dev.version}` };
 }
 
 /**

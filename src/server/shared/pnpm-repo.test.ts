@@ -139,6 +139,10 @@ describe("declaredPnpmFromManifest / usesVerifiedBaseCompatiblePnpm", () => {
     [">=10", 10],
     ["^12 || ^10", 10],
     ["*", 0],
+    [" ", 0],
+    // Corepack runs pnpm 10 for these; semver finds no minimum version.
+    ["10.0.0 <10 || ^10.28.2", 0],
+    ["10.28.2 - 10.28.2-rc.1", 0],
     ["^11.0.0", 11],
     [">=12", 12],
   ])("reads the lowest major that the devEngines version %s allows", (version, major) => {

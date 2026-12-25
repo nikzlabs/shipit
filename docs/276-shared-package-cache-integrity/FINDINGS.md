@@ -557,8 +557,9 @@ repeat this: corepack also reads the `package.json` of parent folders.
 | manifest | corepack selects |
 |---|---|
 | `devEngines.packageManager: {name: pnpm, version: 10.28.2}`, no top-level pin | **pnpm 10.28.2** — the missed route |
-| both fields, disagreeing | refuses to run any pnpm at all |
-| `devEngines` with `^10.0.0`, `10.x`, `10` or `>=9 <12` | **pnpm 10.34.10** — the newest match |
+| both fields, disagreeing | refuses to run any pnpm at all; with `onFail` set to `warn` or `ignore`, `packageManager` wins |
+| `devEngines` with `^10.0.0`, `10.x` or `10`, empty cache | **pnpm 10.34.10** — the newest match |
+| `devEngines` with `>=9 <12` | pnpm 11.29.1 with an empty cache, **pnpm 10.34.10** with that one cached |
 | `devEngines` with `>=10`, only pnpm 10.28.2 cached | **pnpm 10.28.2** — a cached match wins over a newer release |
 | `devEngines` with `>=10`, empty cache | the newest release |
 | `v10.28.2` in either field | pnpm 10.28.2 |
