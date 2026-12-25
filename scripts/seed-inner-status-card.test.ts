@@ -39,8 +39,6 @@ describe("seedStatusCardSetting", () => {
     expect(puts(calls)[0].body).toEqual({ sessionStatusCard: true });
   });
 
-  // A PUT that changes nothing still marks every stored card stale (req 14),
-  // which is the one thing this step must not do to the card it is seeding for.
   it("writes nothing when it is already on", async () => {
     const calls: Call[] = [];
     const result = await seedStatusCardSetting({ fetchImpl: fakeFetch(calls, { on: true }), env: {} });

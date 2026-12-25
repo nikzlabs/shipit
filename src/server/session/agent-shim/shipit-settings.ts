@@ -35,13 +35,9 @@ interface SettingEntry {
 }
 
 /**
- * What the user last did about this setting, from any session
- * (docs/299-agent-settings-access req 8).
- *
- * Rendered in the TEXT output and not only in `--json`: the next-turn notice
- * deliberately carries no values and sends the agent here, so a phase visible
- * only to `--json` would leave plain `get` unable to answer the one question the
- * notice asked it to — whether the user has already dealt with this change.
+ * What the user last did about this setting, from any session. Shown in the text output
+ * too: the next-turn notice sends the agent here to learn whether the user already dealt
+ * with the change (docs/299-agent-settings-access req 8).
  */
 interface LastProposal {
   cardId?: string;
@@ -65,16 +61,8 @@ interface SettingItem {
 }
 
 /**
- * A value the read has already rendered, or a note that it recorded none.
- *
- * Every field of a settings response that becomes a LINE here — `display`, an
- * item's `address`, a proposal's `from` and `proposed`, a card's `from` and
- * `to`, and every note, label, summary, description and effect detail — leaves
- * the orchestrator as `Rendered` (planning#577), so re-QUOTING it here would
- * quote what is already quoted. It is re-MINTED all the same, with
- * {@link renderLine}, which keeps such text byte-for-byte: the brand does not
- * survive the HTTP hop, and "the orchestrator rendered this one" is a fact
- * about today's server rather than a property of the string that arrived.
+ * Already rendered and quoted by the orchestrator, so do not quote it again. Callers
+ * re-mint it with {@link renderLine}, because the brand does not survive HTTP (planning#577).
  */
 function proposalValue(value: string | undefined): string {
   return value ? value : "(not recorded)";
@@ -130,11 +118,7 @@ function effectMarker(entry: SettingEntry): string {
   // effect marker makes the index unreadable for the reader, not just for ShipIt.
   if (!entry.readable) return "";
   const detail = entry.effect?.detail ? ` — ${entry.effect.detail}` : "";
-  // A `live` setting normally has nothing to add, and marking every one of them
-  // would bury the settings that do. But `live` WITH a detail means the stored
-  // value is what the next use reads and that use fails — an install refusing to
-  // start a contained session is the case — so the detail is the whole point and
-  // dropping it left the text output saying the opposite of the JSON.
+  // `live` with a detail means the next use of the stored value fails, so the detail must show.
   if (state === "live") return detail ? `  [${entry.effect?.detail}]` : "";
   return `  [${state}${detail}]`;
 }
@@ -390,9 +374,7 @@ export async function handleSettingsGet(args: string[], deps: SettingsDeps): Pro
   // With no value there is nothing for an effect line to be about.
   if (entry.readable) {
     if (state === "live") {
-      // The detail is not optional trimming here: `live` carries one only when
-      // the next use of the stored value FAILS, and saying "yes" on its own
-      // would tell the user the opposite of what ShipIt just computed.
+      // Not optional: a `live` detail says why the next use fails.
       lines.push(renderLine(`In effect: yes — the stored value is what ShipIt uses next.${
         entry.effect?.detail ? ` ${entry.effect.detail}` : ""}`));
     } else if (state === "uncertain") {
@@ -418,10 +400,8 @@ export async function handleSettingsGet(args: string[], deps: SettingsDeps): Pro
   if (entry.shape && Object.keys(entry.shape).length > 0) {
     lines.push(renderLine(""), renderLine(`Accepts: ${renderJson(entry.shape)}`));
   }
-  // The dialog's box and the card answer different questions, so the smaller of
-  // the two is said out loud rather than left to a refusal
-  // (docs/299-agent-settings-access req 9). BOTH bounds, because the card
-  // enforces both and the combined one is the one an agent will get wrong.
+  // The card's bounds are smaller than the dialog's, and it enforces both
+  // (docs/299-agent-settings-access req 9).
   if (typeof entry.proposeMaxLength === "number") {
     lines.push(
       renderLine(""),

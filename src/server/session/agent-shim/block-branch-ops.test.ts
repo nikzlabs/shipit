@@ -745,9 +745,8 @@ describe("block-branch-ops.mjs", () => {
       `cat <<"END-TEXT"\npgrep -f ${JOB}\nEND-TEXT`,
       `cat <<\\EOF\npgrep -f ${JOB}\nEOF`,
       `cat <<A <<B\npgrep -f ${JOB}\nA\npgrep -f ${JOB}\nB`,
-      // `<<<` is a herestring and opens no body. The `pgrep` on the next line
-      // is what makes this load-bearing: reading the last two `<` as a heredoc
-      // opener swallowed that line, so the case passed while inspecting nothing.
+      // `<<<` is a herestring and opens no body, so the `pgrep` on the next line
+      // must still be inspected.
       `grep -q x <<<"${JOB}" && echo hit\npgrep -f '[${JOB[0]}]${JOB.slice(1)}'`,
       // A numeric delimiter is a delimiter, and `<<-` strips leading TABS only —
       // an indented `EOF` is data. Both misreadings ended a body early and let
@@ -755,8 +754,7 @@ describe("block-branch-ops.mjs", () => {
       `cat <<123\npgrep -f ${JOB}\n123`,
       `cat <<EOF\n  EOF\npgrep -f ${JOB}\nEOF`,
       // The other fix the refusal recommends: a pattern that cannot match its
-      // own literal. The check is a regex and not a substring test precisely so
-      // this works.
+      // own literal. A pattern with metacharacters is never judged.
       'until ! pgrep -f "[v]itest run src/server/orchestrator/services/"; do sleep 3; done',
       // Measured against the real pgrep: an alternation group does not match
       // its own literal, so this looks for `npm run` / `npm test`, neither of
@@ -772,11 +770,8 @@ describe("block-branch-ops.mjs", () => {
       // load-bearing: read as code, that separator would put the `pgrep` in
       // command position and refuse an `npm test`.
       `npm test # if it hangs ; pgrep -f ${JOB}`,
-      // A comment after a line continuation is still a comment. Verified
-      // against bash: it removes the `\<newline>`, so the `#` begins a comment
-      // that swallows the `;` too, and the whole line only echoes. Reading the
-      // continuation as a literal newline left that `;` as a real separator,
-      // which put the `pgrep` in command position and refused an echo.
+      // Bash removes a backslash-newline, so the `#` starts a comment that covers
+      // the `;` too. Read as a newline, it would put the `pgrep` in command position.
       `echo one \\\n# note ; pgrep -f ${JOB}`,
       // Command POSITION is what makes a word a command. These print text.
       `echo pgrep -f ${JOB}`,
@@ -844,10 +839,8 @@ describe("block-branch-ops.mjs", () => {
     }
 
     it("cannot be stalled by a pattern, because it compiles none", () => {
-      // `a(a+)+$` backtracks for seconds once compiled, which used to need a
-      // `vm.runInNewContext` deadline. A pattern carrying metacharacters is no
-      // longer judged at all, so the pathological case is answered by the same
-      // rule as every other non-literal and there is no deadline to lose.
+      // `a(a+)+$` backtracks for seconds once compiled; patterns with metacharacters
+      // are never judged.
       const command = `until ! pgrep -f "a(a+)+$"; do sleep 1; done ${"a".repeat(26)}`;
       const started = Date.now();
       const r = runHook(bash(command));

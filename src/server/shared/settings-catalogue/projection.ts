@@ -84,26 +84,10 @@ export function projectSetting(
 }
 
 /**
- * One line of text for a read, and the one mint of it.
- *
- * Takes the outcome, never the declaration's stored value: a formatter handed
- * the raw value is exactly how a projection gets bypassed in the one output
- * path nobody re-checks.
- *
- * The result is {@link Rendered} rather than a string, which is what carries the
- * rule past this file (planning#577): the fields that carry a VALUE into the
- * agent's line-oriented output are declared as that type, so shortening one
- * afterwards, or formatting a stored value some other way, is a type error
- * rather than the one line nobody re-checks.
- *
- * **Every free-text field of the read is that type, not only the value-bearing
- * ones.** The first version of this rule governed values and left ShipIt's own
- * prose — a note, an effect's detail — as plain strings, on the grounds that
- * those are literals in this repository. One of them was not: a credential
- * route's stored `status` was interpolated into a note, which is the same
- * forgery through the door beside this one. A fact about a value is not a
- * literal just because the sentence around it is, so the type carries the whole
- * line (`settings-read.ts` → the view types).
+ * Takes the projected outcome, never the declaration's stored value, which would bypass
+ * the projection. The result is {@link Rendered}, so nothing downstream can shorten or
+ * reformat it (planning#577). Notes and effect details are `Rendered` too, because a
+ * stored fact can sit inside ShipIt's own sentence (`settings-read.ts`).
  */
 export function formatSetting(
   declaration: AnySettingDeclaration,
@@ -124,46 +108,12 @@ export function formatSetting(
 }
 
 /**
- * A name the user chose, emitted only when it is shaped like a name.
+ * A name the user chose, emitted only when it is shaped like a name: no write path stops
+ * a URL pasted into a name box, and a URL can carry a credential. It is not a secret
+ * scanner, so a secret typed as a name passes (docs/299-agent-settings-access, plan.md).
  *
- * Naming a role, an MCP server or a missing secret is the whole of what the
- * agent has to tell the user, so these names are emitted deliberately — but
- * nothing constrains what they are made of. `PUT /api/secrets` takes any string
- * as a key (`api-routes-secrets.ts:46`) and a role name is only checked for
- * being non-blank and short enough (`services/role-settings.ts:200`), so
- * `https://user:token@host/path?token=…` is a storable name, and an item's
- * ADDRESS is where it leaves (`settings-read.ts` → `itemAddress`).
- *
- * This is the same judgement {@link hostEntryProjection} and
- * {@link mcpUrlProjection} already make: a URL carries a credential in its
- * userinfo and its query as a matter of routine, so a name wearing that shape is
- * named by nothing rather than repeated back. A name that fails here produces no
- * item at all and the read reports how many it left out.
- *
- * **What it does NOT do is decide whether a name is itself a secret**, and it
- * cannot: `Bearer ghp_…` typed into the name box passes, because nothing
- * separates it from a name someone meant. That is the deny-list the design
- * already rejected — "a token lives in a field called `args`", and the answer
- * there was an allowlist of derived values, not a scanner. Emitting the name is
- * the user's own decision (`requirements.md`, resolved 2026-09-13: secret NAMES
- * are in scope, secret values are not), the dialog and every service already
- * show it, and the `user_name` mark is what says a human chose that. What this
- * gate adds is that the one shape which carries a credential *without* anyone
- * choosing to — a URL pasted into a name box — is not repeated back.
- *
- * Deliberately permissive about what a name may CONTAIN — letters, digits,
- * spaces and the punctuation names actually use — because the point is to emit
- * the user's own words. What it excludes is URL-shaped punctuation
- * (`:` `/` `@` `?` `#` `%` `&` `=`) and a length no name has.
- *
- * **Emitted VERBATIM, never normalized.** The name is the ADDRESS a change
- * names, and the stores behind one look an item up exactly (`getRole` reads
- * `roles[name]`; a secret is a record key) while neither write path normalizes.
- * Trimming would advertise an address resolving to a different item or to none,
- * and `" helper "` beside `"helper"` would emit one address twice. A padded name
- * is named by nothing for the same reason, one step further on: `--item` is
- * trimmed before it is resolved (`services/settings-propose.ts:169`), so an
- * address with an edge space could not be proposed back whatever it emitted.
+ * Emitted verbatim, never normalized: the name is the address a change names, and the
+ * stores look it up exactly.
  */
 const NAME_MAX = 200;
 const USER_NAME = /^[\p{L}\p{N}][\p{L}\p{N} ._+()[\]-]*$/u;
@@ -184,11 +134,8 @@ export function userNameProjection(raw: unknown): string | null {
  * takes any non-blank string within a length limit — so one shaped like
  * `https://user:TOKEN@host` is storable, and the read emits no item for it.
  *
- * It lives here, beside the projection it is made of, because more than one
- * agent-facing surface enumerates the same stored names: a settings operation's
- * refusal, `shipit agent run --role` on an unknown name, and `shipit session
- * create --role`. The first of those had this protection and the other two
- * listed every stored name verbatim, which is one door closed and two open.
+ * Shared by settings refusals, `shipit agent run --role` and `shipit session create
+ * --role`.
  *
  * Each surviving name also goes through {@link renderAddress}, so the result is
  * {@link Rendered} and the whole message it lands in can be too. A name is the
@@ -228,14 +175,8 @@ export function userNamesProjection(raw: unknown): string[] {
 
 /**
  * An allowlist entry, but only when it is shaped like a host — a leading dot
- * for a subdomain match, then labels.
- *
- * `normalizeHost` trims, lowercases and drops a trailing dot and nothing else
- * (`egress-allowlist.ts:88`), and the dialog stores whatever was typed, so a
- * pasted `https://user:token@host/path?token=…` is a possible stored entry. Such
- * an entry matches no host — `hostMatchesEntry` compares whole labels — so
- * emitting nothing for it loses the reader nothing and keeps a pasted credential
- * out of every output.
+ * for a subdomain match, then labels. The dialog stores any text, so a pasted URL
+ * is possible; it matches no host and may carry a credential, so it is not emitted.
  *
  * Unlike {@link userNameProjection} this one may normalize, because the store
  * normalizes identically: `EgressAllowlistStore` puts every entry through
@@ -251,21 +192,9 @@ export function hostEntryProjection(raw: unknown): string | null {
 }
 
 /**
- * An SSH destination's address, when it is shaped like one.
- *
- * `hostEntryProjection` is the near neighbour and is deliberately NOT reused: it
- * refuses every IPv6 literal, and req 12 of docs/305-ssh-hosts admits one, so an
- * IPv6 destination would have had its address silently emitted as nothing. It
- * also admits a leading dot, which is an allowlist subdomain match and never an
- * address.
- *
- * `requireAddress` (`api-routes-ssh.ts:42`) already lowercases and shape-gates
- * what is stored, so this re-gate is defence in depth rather than the only
- * check — which is the same posture every projection here takes, because a
- * projection is the one door an emitted value leaves by. What it excludes is the
- * URL-shaped punctuation a credential travels in (`@ / ? # % & =` and
- * whitespace); the store normalizes identically, so an emitted address is the
- * stored one and addresses it back.
+ * An SSH destination's address, when it is shaped like one. `hostEntryProjection` would
+ * refuse an IPv6 literal (docs/305-ssh-hosts req 12) and admit a leading dot. The store
+ * normalizes identically, so an emitted address is the stored one.
  */
 // A colon is admitted only because an IPv6 literal is made of them; it may
 // begin and end the address (`::1`, `2001:db8::`) but a dot or a dash may not.
@@ -279,15 +208,8 @@ export function sshAddressProjection(raw: unknown): string | null {
 }
 
 /**
- * The remote account name a destination logs in as. `requireUser`
- * (`api-routes-ssh.ts:61`) allows letters, digits, dot, dash and underscore and
- * nothing else — `userNameProjection` is the wrong gate here because it requires
- * an alphanumeric first character, so a stored `_deploy` would be emitted as
- * nothing.
- *
- * Emitted VERBATIM for the same reason a name is: the signer compares this
- * string exactly, so a normalized form would describe a login ShipIt does not
- * use.
+ * The remote account name, emitted verbatim because the signer compares it exactly.
+ * `userNameProjection` would refuse a leading underscore.
  */
 const SSH_USER = /^[A-Za-z0-9._-]{1,64}$/;
 

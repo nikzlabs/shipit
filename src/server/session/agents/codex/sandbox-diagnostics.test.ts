@@ -2,17 +2,7 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { isBubblewrapFailure, isSandboxVeto } from "./sandbox-diagnostics.js";
 
-/**
- * These matchers run against text the AGENT produced, inside a repo whose own
- * source discusses this exact failure. So the load-bearing cases here are the
- * negative ones: a false positive pins a permanent, wrong diagnosis on a
- * healthy session and burns the once-per-process notice, where a miss costs
- * only the explanation.
- *
- * Every positive string is real: the bubblewrap line was reproduced in a
- * session container with `bwrap --ro-bind / / --dev /dev true`, and the veto
- * phrasings come from codex-cli 0.153.2's own string table.
- */
+// Positive strings are real: bwrap in a session container, the vetoes from codex-cli 0.153.2.
 describe("isBubblewrapFailure", () => {
   it("matches the kernel's refusal to make a namespace", () => {
     expect(isBubblewrapFailure(
@@ -40,13 +30,7 @@ describe("isBubblewrapFailure", () => {
     expect(isBubblewrapFailure("see docs on user namespaces and sandboxing")).toBe(false);
   });
 
-  /**
-   * The one that made this narrow. An agent reading ShipIt's own source hands
-   * the matcher the failure text verbatim — quoted, indented, inside a string
-   * literal — and an earlier version diagnosed a broken sandbox off a `cat`.
-   * Reading the real files, so this cannot rot into a hand-written imitation
-   * of them.
-   */
+  // Reads the real files, so the quoted failures cannot drift from them.
   it("ignores this repo's own source quoting the failure", () => {
     for (const file of ["./sandbox-diagnostics.ts", "./adapter.ts", "./sandbox-diagnostics.test.ts"]) {
       const source = readFileSync(new URL(file, import.meta.url), "utf-8");
@@ -70,12 +54,6 @@ describe("isSandboxVeto", () => {
     )).toBe(true);
   });
 
-  /**
-   * A veto is not automatically a SANDBOX veto. Codex's requirements layer
-   * governs web search, reviewers, browser use and more; announcing a broken
-   * sandbox because the admin restricted web search would be a fabricated
-   * diagnosis with a real symptom nowhere near it.
-   */
   it("does not fire on a veto of a setting ShipIt does not set", () => {
     expect(isSandboxVeto("`web_search_mode` is disallowed by requirements; falling back to required value")).toBe(false);
     expect(isSandboxVeto("`model_reasoning_effort` is not allowed by requirements from managed policy")).toBe(false);

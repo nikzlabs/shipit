@@ -108,14 +108,6 @@ describe("the settings registry", () => {
     }
   });
 
-  /*
-    Both of these shipped unmarked, and the mark is the whole of what review
-    reads: a `derived` projection with no `userText` claims its output is
-    something ShipIt computed. Neither is a leak — the SSH private key and a
-    credential's value stay withheld either way — and neither projection's
-    OUTPUT changes here. What changes is that the declaration now says the text
-    is the user's own, which is what `plan.md` requires of a free-text exception.
-  */
   it("marks the two collections whose shape gate emits the user's own text", () => {
     // Lowercase and hyphenated, because both projections lowercase what they
     // emit and a canary that came back altered would prove nothing.
@@ -160,13 +152,6 @@ describe("the settings registry", () => {
     }
   });
 
-  /*
-    `order` exists because three rows led tabs they cannot lead, and moving the
-    declaration — the free fix, and the one requirement 5 prefers — does not
-    reach them: a declaration moves only inside its own file, and every payload
-    scalar is in `GLOBAL_SETTINGS`, the registry's first source. So the ranks
-    below are the whole of what the field buys, and each one is load-bearing.
-  */
   it("places the Voice tab's sections so the provider keys every other one needs lead", () => {
     const sections = [...new Set(placedOnTab("voice").map((d) => d.section))];
 
@@ -190,20 +175,12 @@ describe("the settings registry", () => {
     expect(keys.length).toBeGreaterThan(1);
   });
 
-  // The one row on Advanced about the install rather than about a session's
-  // agent, and the last thing before the tab's hand-placed Reset Container.
   it("places the memory budget below every browser-stored row on Advanced", () => {
     const keys = placedOnTab("advanced").map((d) => d.key);
 
     expect(keys.at(-1)).toBe("advanced.memoryBudgetMb");
   });
 
-  /*
-    Free placement, and the shape to reach for first: all three declarations are
-    in one file, so the toggle leads by being declared first. Its disclosure is
-    a `rowNote` and renders beneath it wherever it sits — which is what slice 3
-    lacked when it put the toggle last, because only section notes existed then.
-  */
   it("leads the Instructions tab with the built-in-instructions toggle", () => {
     const keys = placedOnTab("instructions").map((d) => d.key);
 

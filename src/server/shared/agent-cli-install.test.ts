@@ -334,8 +334,7 @@ ${opts?.breakBin ? `printf '#!/bin/sh\\nexit 1\\n' > "node_modules/.bin/${opts.b
     const installDir = path.join(tmp, "opt/antigravity");
     const binary = path.join(installDir, "antigravity");
     expect(fs.readlinkSync(path.join(binDir, "antigravity"))).toBe(binary);
-    // The CLI's auto-updater has no off-switch; a non-writable install is the
-    // only thing that stops it, so this mode bit IS the version pin at runtime.
+    // The updater skips a non-writable install; AGY_CLI_DISABLE_AUTO_UPDATE covers root spawns.
     expect(fs.statSync(installDir).mode & 0o222).toBe(0);
     expect(fs.statSync(binary).mode & 0o222).toBe(0);
     expect(execFileSync(path.join(binDir, "antigravity"), ["--version"], { encoding: "utf8" }))

@@ -54,8 +54,8 @@ export type ProposeDescriptor =
  * and its reason is what review reads.
  *
  * A field-name deny-list cannot work here: an MCP entry takes arbitrary `args`,
- * `env`, `headers` and a URL, so a token lives in a field called `args`
- * (`services/mcp.ts:49`, `:63`). `derived` is the allowlist — its function is
+ * `env`, `headers` and a URL (`validateMcpServerConfig`), so a token lives in a
+ * field called `args`. `derived` is the allowlist — its function is
  * the only thing that produces output, so a field it does not read cannot leak.
  */
 export type Projection =
@@ -130,11 +130,8 @@ export type PayloadSettingStore<T> =
 /**
  * Written by a route of its own, so the settings payload does not carry it.
  *
- * An address rather than a sentence (inventory.md P2): the two settings stored
- * this way post *different* body shapes and neither carries a `wire`, so a
- * client reading a route string could work out neither the payload to send nor
- * the field to read back. The write is `method path` with
- * `{ [bodyField]: value }`; the read is a GET of the same path, answering the
+ * An address, so a client can do both halves from it: the write is `method path`
+ * with `{ [bodyField]: value }`; the read is a GET of the same path, answering the
  * same field.
  */
 export interface OwnRouteStore {
@@ -230,7 +227,7 @@ interface SettingDeclarationBase<T> {
    * only moves inside its own file, and every payload scalar is in
    * `GLOBAL_SETTINGS` — the registry's first source, and the one it cannot
    * leave without dropping out of the derived `GlobalSettings` types
-   * (`global-settings.ts:306`) — so a payload scalar leads its tab otherwise.
+   * (`StoredSettingsOf`) — so a payload scalar leads its tab otherwise.
    */
   readonly order?: number;
   /**
@@ -326,14 +323,8 @@ export function configuredOnly(): Projection {
 /**
  * Where a `derived` projection's output comes from — whose text it is.
  *
- * **Exactly one, and neither is optional** (docs/299-agent-settings-access
- * req 2). `userText` used to be an optional third argument, so a projection that
- * emitted the user's own text simply by forgetting it claimed to emit something
- * ShipIt computed, which is what review reads. Two shipped that way:
- * `integrations.sshHosts` emitted a destination's label and
- * `network.egress.hosts[].host` an allowlist entry, both unmarked. A required
- * argument is the only form of this rule that cannot be forgotten — omitting it
- * does not compile.
+ * Exactly one, and required, so user text cannot be emitted unmarked
+ * (docs/299-agent-settings-access req 2).
  */
 export type DerivedOrigin =
   /** The output is the user's own text; the reason it is shown anyway. */

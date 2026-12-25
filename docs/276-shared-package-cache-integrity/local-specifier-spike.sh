@@ -42,7 +42,6 @@ PNPM="pnpm --ignore-scripts"
 
 manifest(){ printf '{"name":"%s","version":"1.0.0","main":"index.js"%s}\n' "$1" "${2:-}"; }
 
-# ---------------------------------------------------------------- A: materialization
 hdr "A. what each protocol resolves to, and what lands on disk"
 mkdir -p "$R/a"/{packages/lib,vendor/linked,vendor/filed}
 cd "$R/a" || exit 2
@@ -71,7 +70,6 @@ else fail "file: target's source is not in the tree"; fi
 contains "file: gets a directory-resolution packages entry" \
   "$(sed -n '/^packages:/,$p' pnpm-lock.yaml | tr '\n' ' ')" "resolution: {directory: vendor/filed, type: directory}"
 
-# ---------------------------------------------------------------- B: manifests-only snapshot
 hdr "B. the builder's flags over a snapshot that stages manifests, not source"
 mkdir -p "$R/b"
 cd "$R/a" || exit 2
@@ -91,12 +89,10 @@ else
   fail "file: dependency was not truncated as expected (output: $(echo "$B_OUT" | tail -2))"
 fi
 
-# ---------------------------------------------------------------- C: injected
 hdr "C. injected — which resolution pnpm records"
 # $1 = extra pnpm-workspace.yaml lines; $2 = the app's lodash version. When it MATCHES what the
 # member resolves, pnpm can dedupe the injected copy back to a link; when it differs, it cannot.
-# Varying that is what separates "pnpm did not inject" from "pnpm deduped what it injected" —
-# the first draft held it constant and drew the wrong conclusion (found by independent review).
+# Varying that is what separates "pnpm did not inject" from "pnpm deduped what it injected".
 inject_case(){
   rm -rf "$R/c"; mkdir -p "$R/c/packages"/{lib,app}; cd "$R/c" || exit 2
   echo '{"name":"root","version":"1.0.0","private":true}' > package.json
@@ -117,9 +113,8 @@ contains "injectWorkspacePackages with dedupe off resolves as file:" \
 dedupeInjectedDeps: false
 ' 4.17.21)" "file:packages/lib"
 
-# ---------------------------------------------------------------- C2: a registry snapshot link
 hdr "C2. a REGISTRY package whose peer is a workspace member"
-# Found by independent review: a snapshot edge can carry a `link:` under a package the digest
+# A snapshot edge can carry a `link:` under a package the digest
 # check admits, so the snapshots loop cannot refuse the form outright. Its target is resolved
 # against the PROJECT ROOT, and stays root-relative even from a nested importer.
 rm -rf "$R/c2"; mkdir -p "$R/c2/packages"/{react,app}
@@ -138,7 +133,6 @@ contains "and the virtual-store link reaches the member" \
   "$(readlink "node_modules/.pnpm/$(ls node_modules/.pnpm | grep '^react-dom')/node_modules/react")" \
   "packages/react"
 
-# ---------------------------------------------------------------- D: containment
 hdr "D. targets outside the checkout"
 rm -rf "$R/d"; mkdir -p "$R/d"/{repo,outside}
 manifest out > "$R/d/outside/package.json"; echo 'module.exports="OUT"' > "$R/d/outside/index.js"
@@ -165,7 +159,6 @@ contains "an out-of-root workspace project is accepted by pnpm" \
   "$(sed -n '/^importers:/,/^packages:/p' pnpm-lock.yaml | tr '\n' ' ')" "../sibling/m:"
 check "and it links out of the checkout" "$(readlink node_modules/m)" "../../sibling/m"
 
-# ---------------------------------------------------------------- E: excludeLinksFromLockfile
 hdr "E. excludeLinksFromLockfile"
 rm -rf "$R/e"; mkdir -p "$R/e/repo"/{vendor/l,packages/w}
 manifest l > "$R/e/repo/vendor/l/package.json"
@@ -193,7 +186,6 @@ printf 'excludeLinksFromLockfile: true\n' > pnpm-workspace.yaml
 contains "lockfile false + config true fails frozen" \
   "$($PNPM install --frozen-lockfile 2>&1)" "ERR_PNPM_LOCKFILE_CONFIG_MISMATCH"
 
-# ---------------------------------------------------------------- F: a member's .bin target
 hdr "F. where a workspace member's .bin shim chmods"
 rm -rf "$R/f"; mkdir -p "$R/f/packages/lib"
 cd "$R/f" || exit 2

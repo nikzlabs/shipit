@@ -380,22 +380,22 @@ about shells, and it is worth knowing that the upstream fix this repository
 cannot make — keeping the command text out of the wrapper's argv — would retire
 this rule rather than change it.
 
-**Blocked:** a readable `pgrep -f` / `pkill -f` whose pattern, read as a regex,
-matches the command text it appears in. **Not blocked:** every form that
-excludes the caller (`-A`, `-P`, `-x`, `-v`, a uid or session filter), a bracket
-pattern (`'[v]itest'`) or an alternation that cannot match its own literal, a
-pattern only known at run time (`"$PAT"`), `pgrep` without `-f` (it matches a
-process *name*), an option the hook does not know, two operands, quoting that
-never closes, and a pattern this runtime does not read as a regex. The option
+**Blocked:** a readable `pgrep -f` / `pkill -f` whose pattern is a plain literal
+that appears in the command text. **Not blocked:** every form that
+excludes the caller (`-A`, `-P`, `-x`, `-v`, a uid or session filter), a pattern
+with any regex metacharacter or shell expansion (`'[v]itest'`, `'(a|b)'`,
+`"$PAT"`), `pgrep` without `-f` (it matches a
+process *name*), an option the hook does not know, two operands, and quoting that
+never closes. The option
 list is an allowlist on purpose: only options that provably cannot change
 whether the caller matches are understood, and anything else means no judgement,
 because refusing the fix would be the worst outcome available.
 
 Quoting is the line between code and data, so a loop inside `printf '…'`, an
 `echo "…"` or a heredoc body is left alone; `#` comments are dropped for the
-same reason. The match itself runs under a 100 ms `vm.runInNewContext` deadline
-it is allowed to lose — `a(a+)+$` backtracks for seconds and a `try` cannot
-interrupt it, and a hook that stalls is the failure this rule exists to prevent.
+same reason. The match itself is a substring test, which is sound: the harness
+embeds the command text in the process's argv, and an ERE without metacharacters
+matches only itself. No pattern is compiled, so none can stall the hook.
 
 **What the tokenizer has to get right, each found by a review hunting for false
 refusals.** Leaving the loop condition exposed four ways to refuse correct work,
@@ -418,12 +418,11 @@ because a loop condition is a small, tidy region and the whole command is not:
 - **A line continuation is removed, not turned into a newline.** Seeding a word
   with it hid the `#` on the next line from the comment test, so
   `echo one \` + `# note ; pgrep -f x` — which bash only echoes — was refused.
-- **`pgrep` compiles POSIX ERE; this compiles a JS `RegExp`.** They disagree:
-  ERE's `[[:digit:]]+` wants digits, JS reads it as a set of `[:digt` plus `]+`
-  and matches the pattern's own text. Bracket expressions and letter escapes are
-  declined rather than judged. Which letter escapes actually agree is a libc
-  detail — measured here, glibc's ERE does support `\w` — so the class is
-  declined whole and only misses are paid.
+- **`pgrep` compiles POSIX ERE, and JS has no equal.** An earlier version compiled
+  patterns as a JS `RegExp` and refused correct commands: ERE's `[[:digit:]]+`
+  wants digits, JS reads it as a set of `[:digt` plus `]+` and matches the
+  pattern's own text. So only literals are judged. The cost is a miss:
+  `pgrep -f '(myjob|other)'` does match its own text and is let through.
 - **A pipe means someone else reads the result — for `pgrep` only.**
   `pgrep -af x | grep -v '[p]grep'` filters the wrapper back out and is correct,
   and no reading of the filter is anything but a guess. `pkill` is not exempt:
@@ -531,7 +530,7 @@ planning#694 additions:
 
 | Test | What it covers |
 |---|---|
-| `src/server/session/agent-shim/block-branch-ops.test.ts` | Runs the real hook with `node`: ~15 blocked forms (incl. compound commands, env prefixes, git global options), ~15 allowed forms, and fail-open cases. planning#267 adds the destructive-git matrix: blocked-when-armed, untouched-when-not, sandbox-exempt, `shipit branch reset-to-base` allowed, and branch ops still getting the branch-op message. The third rule adds its own matrix: self-matching loops **and** one-shot checks blocked, every caller-excluding form allowed, the two message variants, and the backtracking deadline. planning#631 adds the remote/data matrix: git over `ssh` and git text in quoted data heredocs allowed, each paired with a check that the same git line is refused when it runs here; heredocs any other reader takes (shells, `source`, groups, captures, open or continued pipes), unquoted delimiters, commands chained after `ssh`, local substitutions and `ProxyCommand`, text that only looks like a heredoc opener, unreadable delimiters, and a `bash -c` git still refused; the same reading under the destructive guard. |
+| `src/server/session/agent-shim/block-branch-ops.test.ts` | Runs the real hook with `node`: ~15 blocked forms (incl. compound commands, env prefixes, git global options), ~15 allowed forms, and fail-open cases. planning#267 adds the destructive-git matrix: blocked-when-armed, untouched-when-not, sandbox-exempt, `shipit branch reset-to-base` allowed, and branch ops still getting the branch-op message. The third rule adds its own matrix: self-matching loops **and** one-shot checks blocked, every caller-excluding form allowed, the two message variants, and a pattern that would backtrack if compiled. planning#631 adds the remote/data matrix: git over `ssh` and git text in quoted data heredocs allowed, each paired with a check that the same git line is refused when it runs here; heredocs any other reader takes (shells, `source`, groups, captures, open or continued pipes), unquoted delimiters, commands chained after `ssh`, local substitutions and `ProxyCommand`, text that only looks like a heredoc opener, unreadable delimiters, and a `bash -c` git still refused; the same reading under the destructive guard. |
 | `src/server/orchestrator/session-agent-run-params.test.ts` | planning#267: the guard arms iff the session row carries `mergedHeadSha` (off when unmerged, cleared, missing, or sandbox). |
 | `src/server/orchestrator/agent-run-params-prep.test.ts` | planning#267: Claude's hook forwards `guardDestructiveGitActive` → `guardDestructiveGit`, defaulting false. |
 | `src/server/session/agents/claude/process.test.ts` | planning#267: `SHIPIT_GUARD_DESTRUCTIVE_GIT=1` is set in the spawn env iff `guardDestructiveGit` is true. |

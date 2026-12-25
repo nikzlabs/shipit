@@ -1,9 +1,10 @@
 // Live steering through the turn's private server (planning#707, docs/269-opencode-v2 req 6).
 // A steer goes into the session's inbox and the running turn reads it at its next step
 // boundary. Each steer ends, before `agent_result`, as exactly one `agent_steer_rejected`
-// when it is known not to be in OpenCode (the orchestrator re-queues it), else as one
-// `agent_user_replay`: the inbox is durable and the next turn reads a waiting item first,
-// so a steer whose state is unknown is never lost, and re-queuing it could run it twice.
+// (the orchestrator re-queues it) or one `agent_user_replay`. A steer of unknown state is
+// acknowledged, because the inbox is durable and the next turn reads a waiting item first.
+// The exception is a failed cancel or an unanswered post: that one is re-queued and may run
+// twice (plan.md, "Live steering").
 
 import type { AgentEvent } from "../agent-process.js";
 import {

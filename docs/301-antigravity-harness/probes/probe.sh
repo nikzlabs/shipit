@@ -36,7 +36,7 @@ if [ "$GROUP" = "reset" ]; then
   exit 0
 fi
 
-[ -x "$AGY" ] || { echo "binary missing; run ./run.sh first"; exit 1; }
+[ -x "$AGY" ] || { echo "binary missing: put the pinned antigravity binary at $AGY"; exit 1; }
 unset GOOGLE_API_KEY AGY_ADC_AUTH GOOGLE_APPLICATION_CREDENTIALS
 mkdir -p "$HOME1" "$WS" "$OUT"
 cd "$WS" || exit 1
