@@ -9,9 +9,8 @@ const TOOL_DESCRIPTION = [
   "read first. Use this when you need a decision you can't safely make yourself —",
   "picking between approaches, confirming a destructive action, resolving an",
   "ambiguous requirement. Each question renders as a card with selectable",
-  "options (plus a free-text 'Other'). Prefer this over asking in prose: the",
-  "structured card is",
-  "clearer and the answer is delivered reliably. Provide 2-4 concrete options",
+  "options (plus a free-text 'Other'). Use it instead of asking in prose: only",
+  "the card marks the session as waiting for the user. Provide 2-4 concrete options",
   "per question with short descriptions. This works in any mode.",
 ].join(" ");
 

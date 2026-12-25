@@ -91,8 +91,9 @@ const INSTRUCTIONS = [
   "Good actions are this-moment-specific (open a PR, file a follow-up issue,",
   "update the docs for the route you just added), not routine recurring commands",
   "(run the tests / lint). Don't emit a card every turn, don't pair a card with",
-  "the same suggestion in prose, and prefer plain text when an action is vague or",
-  "needs discussion. Cap at ~3–5 actions, at most one card per turn.",
+  "the same suggestion in prose, and do not put a vague action on it. When a choice",
+  "needs discussion, ask with `AskUserQuestion` instead. Cap at ~3–5 actions, at most",
+  "one card per turn.",
 ].join(" ");
 
 export const proposeActionsTool: ToolDescriptor = {

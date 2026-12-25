@@ -51,6 +51,8 @@ speak for itself on screen.
   about to see — so they can answer by ear without looking. If you skip the
   authored note, ShipIt derives a rougher headline from the interrupt so the
   user is never left silent — but the authored one is better. Author first.
+- **A note does not replace `AskUserQuestion`.** It marks nothing in the session list.
+  Only a question card or a plan to approve marks the session as waiting for the user.
 - **An approval card needs no note from you.** When a call of yours or of a
   subagent starts to wait for the user's approval, ShipIt sends a note itself:
   you wait inside the call and cannot.
