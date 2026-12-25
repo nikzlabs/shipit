@@ -1096,7 +1096,7 @@ export async function registerRoutes(
         ...(deps.trackerFetchImpl !== undefined ? { trackerFetchImpl: deps.trackerFetchImpl } : {}),
         repoStore, warmSessionForRepo, generateText,
         egressAllowlistStore,
-        settingsProposals, scheduleProposals, scheduleNotesRequests, sessionInboxStore, issueTriggers,
+        settingsProposals, version, scheduleProposals, scheduleNotesRequests, sessionInboxStore, issueTriggers,
         disarmNotices: sessionTimers.disarmNotices,
         secretStore, serviceManagers, agentMergeClaims,
         ...(scheduleRunner ? { scheduledRuns: scheduleRunner } : {}),

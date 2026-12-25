@@ -32,6 +32,7 @@ import type {
   SettingsProposalCard,
   SettingsProposalSideChange,
   SettingsProposalTarget,
+  VersionInfo,
 } from "../../shared/types.js";
 import type { ChatHistoryManager } from "../chat-history.js";
 import { MAX_CREDENTIAL_LABEL_LENGTH } from "../credential-store.js";
@@ -116,6 +117,7 @@ export type SettingsOperationTarget = SettingsProposalTarget;
 
 export interface SettingsOperationDeps {
   sseBroadcast: (event: string, data: unknown) => void;
+  version: VersionInfo | undefined;
   appWorkspaceDir: string;
   agentRegistry: AgentRegistry;
   credentialStore?: CredentialStore | undefined;
@@ -1456,7 +1458,10 @@ const OPERATIONS: Record<string, SettingsOperation> = {
   "advanced.releaseChannel::set": {
     domains: () => [releaseChannelDomain],
     async apply(deps, _target, value) {
-      const { outcome } = await applyReleaseChannel(deps, value as "stable" | "edge");
+      const { outcome } = await applyReleaseChannel(
+        { sseBroadcast: deps.sseBroadcast, credentialStore: requireCredentialStore(deps), version: deps.version },
+        value as "stable" | "edge",
+      );
       return outcome;
     },
     applied: settingIs,

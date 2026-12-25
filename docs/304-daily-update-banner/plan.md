@@ -104,7 +104,8 @@ devices: dismissing on the laptop broadcasts `dismissed: true` and the phone's
 banner disappears.
 
 `POST /api/updates/dismiss` sets `dismissed` and broadcasts. A channel switch
-first calls `invalidateUpdateResult`, which broadcasts `null` and drops the
+(`applyReleaseChannel`, from the dialog or from an applied proposal card)
+writes the channel, then calls `invalidateUpdateResult`, which broadcasts `null` and drops the
 stored result without touching the dismissal: the channel decides what "latest"
 means, so the old channel's answer is not a staler answer but an answer to a
 different question, and a check that then fails must not leave it standing.

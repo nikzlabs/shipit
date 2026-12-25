@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { handleSettingsProposalDecision } from "./settings-proposal-handlers.js";
 import { proposeSettingChange } from "../services/settings-propose.js";
 import {
+  FIXTURE_VERSION,
   proposalFixture,
   type ProposalFixture,
 } from "../services/settings-proposal-test-helpers.js";
@@ -29,6 +30,7 @@ function ctxFor(activeSessionId: string | undefined) {
     sessionManager: fx.sessions,
     chatHistoryManager: fx.history,
     settingsProposals: fx.proposals,
+    version: FIXTURE_VERSION,
     credentialStore: fx.credentialStore,
     egressAllowlistStore: fx.egressAllowlistStore,
     repoStore: fx.repoStore,

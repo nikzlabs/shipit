@@ -65,7 +65,13 @@ import {
   withConflictDomains,
 } from "./settings-conflict-domain.js";
 import type { ConflictDomain } from "./settings-conflict-domain.js";
-import { checkForUpdates, writeReleaseChannel } from "./updates.js";
+import {
+  checkUpdatesAndRecord,
+  invalidateUpdateResult,
+  updateNoticeDeps,
+  type UpdateNoticeSource,
+} from "./update-notice.js";
+import { writeReleaseChannel, type UpdateStatus } from "./updates.js";
 import type { GlobalSettings } from "./types.js";
 import { ServiceError } from "./types.js";
 
@@ -494,9 +500,9 @@ export async function applyEgressGlobalEnabled(
   });
 }
 
-export interface ReleaseChannelWriteResult<T> {
+export interface ReleaseChannelWriteResult {
   /** The check that ran under the new channel, or null when it failed. */
-  status: T | null;
+  status: UpdateStatus | null;
   outcome: ApplyOutcome;
   /**
    * The update check after the write threw. The channel is durable either way,
@@ -508,16 +514,19 @@ export interface ReleaseChannelWriteResult<T> {
 
 /** A failed update check is returned, not thrown: the channel is already written. */
 export async function applyReleaseChannel(
-  deps: SettingsBroadcastDeps,
+  deps: UpdateNoticeSource,
   channel: "stable" | "edge",
-): Promise<ReleaseChannelWriteResult<Awaited<ReturnType<typeof checkForUpdates>>>> {
+): Promise<ReleaseChannelWriteResult> {
   return withConflictDomains([releaseChannelDomain], async () => {
-    // A refused write — an unknown channel, no host repo — changed nothing and
-    // stays the caller's 4xx.
+    const noticeDeps = updateNoticeDeps(deps);
+    // A refused write — an unknown channel, no host repo — changed nothing and throws to the caller.
     await writeReleaseChannel(channel);
     broadcastSettingsChanged(deps, ["advanced.releaseChannel"]);
     try {
-      return { status: await checkForUpdates(), outcome: APPLIED };
+      // After the write, so a check of the old channel that ends during it cannot leave its result,
+      // and before the new check, which can fail (docs/304-daily-update-banner).
+      invalidateUpdateResult(noticeDeps);
+      return { status: await checkUpdatesAndRecord(noticeDeps), outcome: APPLIED };
     } catch (err) {
       console.error("[settings-apply] the release channel was written; checking for updates failed:", err);
       return {
