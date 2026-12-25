@@ -32,6 +32,7 @@ import { ServiceError } from "./types.js";
 import type { ClaimSessionService } from "./claim-session.js";
 import { handWorkspaceBackToWorker } from "../session-worker-uid.js";
 import { restoreLfsAfterTreeRewrite } from "../git-lfs.js";
+import { setLfsNotice, setStaleCodeNotice, type WorkspaceNoticeStore } from "../workspace-notices.js";
 import { prepareDispatch } from "../prepared-dispatch.js";
 import { isSessionDone } from "../../shared/session-resolution.js";
 import type { InboxTold, SessionInbox } from "./session-inbox.js";
@@ -180,6 +181,8 @@ export interface SpawnChildSessionOptions {
    * the id durably. A throw fails the spawn and the child is removed.
    */
   onChildClaimed?: (sessionId: string) => void;
+  /** Where the child's warning about its files goes, when `base` moves them after the claim. */
+  workspaceNotices?: WorkspaceNoticeStore;
 }
 
 export interface SpawnChildSessionResult {
@@ -445,9 +448,14 @@ async function claimAndStartChild(
       throw new ServiceError(400, `Failed to reset to base '${opts.base}': ${String(err)}`);
     }
     // Reset runs with smudge disabled; restore LFS content for the pinned commit.
-    await restoreLfsAfterTreeRewrite(newWorkspaceDir, `Pin to ${opts.base}`, (message) =>
+    const lfs = await restoreLfsAfterTreeRewrite(newWorkspaceDir, `Pin to ${opts.base}`, (message) =>
       console.warn(`[spawn] ${message}`),
     );
+    // The claim's warnings were about the default branch, not about this commit.
+    if (opts.workspaceNotices) {
+      setStaleCodeNotice(opts.workspaceNotices, newSessionId, null);
+      setLfsNotice(opts.workspaceNotices, newSessionId, lfs);
+    }
     handWorkspaceBackToWorker(newWorkspaceDir);
   }
 

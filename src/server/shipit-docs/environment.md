@@ -428,9 +428,9 @@ merged branch, a rewind, a pull, a merge from another session, a release prepare
 Those run a git with the LFS smudge filter turned off, so without the restore
 they would write pointer text over your assets.
 
-The restore is best-effort. When it fails, ShipIt says so — a toast for a sync, a
-note appended to the system message for a merged-branch reset — and then your
-assets ARE stubs. Treat that message as a job: run `git lfs pull` before reading,
+The restore is best-effort. When it fails, ShipIt says so — a warning in the
+user's chat for a new session or a sync, a note appended to the system message for
+a merged-branch reset — and then your assets ARE stubs. Treat that message as a job: run `git lfs pull` before reading,
 building with, or rendering any LFS-tracked file.
 
 **A session forked from an LFS repo tells you the same way.** If the fork's

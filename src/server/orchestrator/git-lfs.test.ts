@@ -132,7 +132,7 @@ describe("materializeLfsContent", () => {
     expect(result.status).toBe("binary-missing");
     expect(result.usesLfs).toBe(true);
     expect(result.warning).toMatch(/git-lfs/);
-    expect(result.warning).toMatch(/pointer stubs/);
+    expect(result.warning).toMatch(/placeholders/);
   });
 
   it("reports disabled — ahead of the binary probe — when SHIPIT_GIT_LFS=off", async () => {

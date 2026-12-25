@@ -10,6 +10,7 @@ import { generateBranchPrefix, fetchAndResolveDefaultBranch, syncLocalDefaultBra
 import { gitRemoteCredentialResolver } from "./services/github.js";
 import { handWorkspaceBackToWorker } from "./session-worker-uid.js";
 import { materializeLfsWithWarning } from "./git-lfs.js";
+import { setLfsNotice, type WorkspaceNoticeStore } from "./workspace-notices.js";
 import { getErrorMessage } from "./validation.js";
 import { reclaimRegenerableSessionDirs } from "./disk-utils.js";
 import { resolveShipitConfig } from "../shared/shipit-config.js";
@@ -24,6 +25,7 @@ import type { CreateSessionDir } from "./session-dir-factory.js";
 export interface WarmPoolDeps {
   repoStore: RepoStore;
   sessionManager: SessionManager;
+  chatHistoryManager: WorkspaceNoticeStore;
   createRepoGit: (dir: string) => RepoGit;
   githubAuthManager: GitHubAuthManager;
   containerManager: SessionContainerManager | null;
@@ -72,7 +74,7 @@ export function createWarmPool(
   refreshWarmSession: (opts: WarmPreviewTarget) => Promise<void>;
 } {
   const {
-    repoStore, sessionManager, createRepoGit,
+    repoStore, sessionManager, chatHistoryManager, createRepoGit,
     githubAuthManager, containerManager,
     credentialsDir, getBareCacheDir, getDepCacheDir, createSessionDir, sseBroadcast,
     oomBreaker, getMemoryStats, preStartPreview, previewWanted, refreshWarmClone, previewGate,
@@ -260,9 +262,6 @@ export function createWarmPool(
           await cacheGit.fetchCache();
         } catch (fetchErr) {
           console.warn("[warm] Cache fetch failed (non-fatal):", String(fetchErr));
-          sseBroadcast("error", {
-            message: `Repository cache for ${repoUrl} could not be refreshed — warm sessions may be based on stale code: ${getErrorMessage(fetchErr)}`,
-          });
         }
 
         await fs.rm(workspaceDir, { recursive: true, force: true });
@@ -279,11 +278,8 @@ export function createWarmPool(
           { resolveRemoteCredential: gitRemoteCredentialResolver(githubAuthManager) },
         );
         if (!fetched && !authError) {
-          // Auth failures already emit their own status.
+          // Not for the user yet: the claim fetches again, and says so when that fails too.
           console.warn(`[warm] Workspace fetch failed for ${appSessionId} — branching from the bare-cache snapshot, which may be stale`);
-          sseBroadcast("error", {
-            message: `Warm session for ${repoUrl} may be based on stale code — could not fetch the latest commits.`,
-          });
         }
         const branchArgs = ["checkout", "-b", branchPrefix];
         if (resetTarget) branchArgs.push(resetTarget);
@@ -291,8 +287,8 @@ export function createWarmPool(
 
         await syncLocalDefaultBranchToOrigin(workspaceDir);
         // Checkout restores LFS pointer stubs; materialize after it.
-        await materializeLfsWithWarning(workspaceDir, repoUrl, (message) =>
-          sseBroadcast("error", { message }),
+        const lfs = await materializeLfsWithWarning(workspaceDir, repoUrl, (message) =>
+          console.warn(`[warm] ${message}`),
         );
         handWorkspaceBackToWorker(workspaceDir);
 
@@ -305,6 +301,8 @@ export function createWarmPool(
         }
 
         sessionManager.setBranch(appSessionId, branchPrefix);
+        // A claim of a clone that is already current does not pull again, so the row waits here for it.
+        setLfsNotice(chatHistoryManager, appSessionId, lfs);
         repoStore.setWarmSessionId(repoUrl, appSessionId);
 
         // Claims may await cloning, but must not wait for standby/install/preview startup.

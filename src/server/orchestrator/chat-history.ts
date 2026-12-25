@@ -582,7 +582,7 @@ export class ChatHistoryManager {
 
   loadLatestAssistantText(sessionId: string): string | undefined {
     const row = this.db.prepare(
-      "SELECT content FROM messages WHERE session_id = ? AND role = 'assistant' AND content != '' ORDER BY id DESC LIMIT 1",
+      "SELECT content FROM messages WHERE session_id = ? AND role = 'assistant' AND content != '' AND notice = 0 ORDER BY id DESC LIMIT 1",
     ).get(sessionId) as { content: string } | undefined;
     return row?.content;
   }
@@ -1158,6 +1158,14 @@ export class ChatHistoryManager {
   deleteMessageById(sessionId: string, messageId: number): boolean {
     const result = this.db.prepare("DELETE FROM messages WHERE session_id = ? AND id = ?").run(sessionId, messageId);
     return result.changes > 0;
+  }
+
+  /** The session's one warning row with this id: replaced by `text`, or removed without one. */
+  setNotice(sessionId: string, noticeId: string, text: string | null): void {
+    this.db.transaction(() => {
+      this.db.prepare("DELETE FROM messages WHERE session_id = ? AND notice_id = ?").run(sessionId, noticeId);
+      if (text) this.append(sessionId, { role: "assistant", text, notice: true, noticeLevel: "warn", noticeId });
+    })();
   }
 
   createRewindSnapshot(sessionId: string, payload: RewindSnapshotPayload, now = Date.now()): RewindSnapshotInfo {

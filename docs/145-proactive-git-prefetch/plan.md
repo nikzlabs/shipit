@@ -90,8 +90,8 @@ the slightly-stale clone and let the fetch catch up concurrently.
   to keep the **bare cache** close to `origin/main` so *new* branches start from
   a recent point; it never reaches into live session clones.
 - **Preserve the W2 stale-clone visibility breadcrumb** — if we knowingly start
-  against a stale snapshot, the existing "may be based on stale code" surface
-  still applies.
+  against a stale snapshot, the session's chat says so (`setStaleCodeNotice` in
+  `workspace-notices.ts`).
 
 ## Implementation (2026-05-22)
 

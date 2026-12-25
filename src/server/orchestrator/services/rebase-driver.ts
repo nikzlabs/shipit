@@ -62,7 +62,6 @@ export interface RebaseDriverDeps {
   runner: SessionRunnerInterface;
   sessionManager: SessionManager;
   chatHistoryManager: ChatHistoryManager;
-  sseBroadcast: (event: string, data: unknown) => void;
   /** Marks the dispatch boundary for automatic attempt accounting. */
   onAgentSpawned?: () => void;
   /** The auto-resolve deadline closes the window itself; a hanging turn never reaches `finally`. */
@@ -359,16 +358,43 @@ class RebaseRunnerHold {
   }
 }
 
+/** The automatic path repeats; see `lastAbortNotice`. */
+const lastLfsNotice = new WeakMap<SessionRunnerInterface, string>();
+
 // The runner is no longer running; hold it against disposal during restoration.
-async function restoreLfsForSync(deps: RebaseDriverDeps, baseBranch: string): Promise<void> {
+async function restoreLfsForSync(
+  deps: RebaseDriverDeps, baseBranch: string, opts: { report: boolean },
+): Promise<void> {
   const { runner } = deps;
   runner.beginPostTurnWork();
   try {
-    await restoreLfsAfterTreeRewrite(runner.sessionDir, `Sync with ${baseBranch}`, (message) =>
-      deps.sseBroadcast("error", { message }),
-    );
+    let warning: string | undefined;
+    await restoreLfsAfterTreeRewrite(runner.sessionDir, `Sync with ${baseBranch}`, (message) => {
+      console.warn(`[rebase] ${message}`);
+      warning = message;
+    });
+    if (opts.report) persistLfsNotice(deps, warning);
   } finally {
     runner.endPostTurnWork();
+  }
+}
+
+function persistLfsNotice(deps: RebaseDriverDeps, warning: string | undefined): void {
+  const { runner } = deps;
+  if (!warning) {
+    lastLfsNotice.delete(runner);
+    return;
+  }
+  if (!deps.recordSyncCard && lastLfsNotice.get(runner) === warning) return;
+  try {
+    // A final row also when the automatic path's released queue has a turn running by now: that
+    // turn's setup resets the cards it records, and would drop the warning.
+    emitNoticePostTurn(
+      (m) => runner.emitMessage(m), deps.chatHistoryManager, runner.sessionId, warning, "warn",
+    );
+    lastLfsNotice.set(runner, warning);
+  } catch (err) {
+    console.error("[rebase] LFS notice failed:", getErrorMessage(err));
   }
 }
 
@@ -760,7 +786,8 @@ export async function runRebaseFlow(
       if (followupAttempt.id) closeFollowupWindow(runner.sessionId, followupAttempt.id);
       if (!abortNoticeReached) lastAbortNotice.delete(runner);
       // Aborts also restore LFS pointers; recover content before releasing queued turns.
-      if (worktreeRewritten) await restoreLfsForSync(deps, baseBranch);
+      // The automatic path restores again after this flow, so only that result is worth a warning.
+      if (worktreeRewritten) await restoreLfsForSync(deps, baseBranch, { report: deps.recordSyncCard === true });
       // Consume successful or prohibited pushes; a fallback on base would bypass the PR.
       if (published) {
         pendingPush.arm = null;
@@ -1260,7 +1287,7 @@ export async function runAutoResolveAttempt(
   if (timeoutHandle) clearTimeout(timeoutHandle);
   handWorkspaceBackToWorker(runner.sessionDir);
   // Timeout aborts can outlast the flow's restoration. Restore again before draining.
-  await restoreLfsForSync(deps, baseBranch);
+  await restoreLfsForSync(deps, baseBranch, { report: true });
   try {
     await deps.drainQueue?.();
   } catch (err) {

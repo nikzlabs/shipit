@@ -1439,6 +1439,7 @@ async function generatePrDescriptionFromContext(
     let charCount = 0;
     for (let i = messages.length - 1; i >= 0 && charCount < 2000; i--) {
       const msg = messages[i];
+      if (msg.notice) continue;
       const prefix = msg.role === "user" ? "User" : "Assistant";
       const text = msg.text.slice(0, 500);
       exchanges.unshift(`${prefix}: ${text}`);

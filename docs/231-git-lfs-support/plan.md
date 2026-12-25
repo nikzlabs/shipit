@@ -114,8 +114,10 @@ transfer.
 The issue's own framing — *"silent failure is the worst outcome here"* — drives
 the diagnostics. Any outcome that leaves stubs on disk produces a warning:
 
-- Provisioning paths broadcast it over SSE (`sseBroadcast("error", …)`), so it
-  surfaces as a toast rather than only in `journalctl`.
+- Provisioning paths write it into the session's own chat as a warning row
+  (`setLfsNotice` in `workspace-notices.ts`). A draft is prepared several times,
+  so the row is replaced or removed each time, never repeated. It was an SSE event
+  named `error` before, which the client never showed.
 - Restore paths have no broadcaster in scope and log instead.
 - `src/server/shipit-docs/environment.md` gains a **Git LFS** section teaching the
   agent to run `head -c 120 <asset>` and look for the
@@ -249,8 +251,8 @@ is what makes delivery exactly-once and what would otherwise let a spawn failure
 burn the only warning that the tree was rewritten. The doc's non-goal is struck
 through with the correction.
 
-**Where a failed restore is reported.** The rebase path has an SSE toast. The
-pre-turn reset has no toast in scope, so a restore that leaves stubs appends a
+**Where a failed restore is reported.** The rebase path writes a warning row
+into the session's chat. The pre-turn reset has none, so a restore that leaves stubs appends a
 sentence to the reset's **agent prefix** — the issue's own fallback ask, aimed at
 the one party about to read those files. The remaining sites log.
 
@@ -346,12 +348,12 @@ with a complete tree, every tracked file present, and each of those files holdin
 refusing outright. `forkSession` now takes two sinks (`ForkReportSinks`, wired by
 `forkReportSinks`), because the two readers are different:
 
-- `warn` → an SSE toast now, the same surface every other provisioning path's LFS
-  warning uses. A fork is user-initiated, so someone is looking. It also replaced
-  the fetch failure's bare `console.warn`.
+- `warn` → a warning row in the fork's own chat, as every other provisioning path's
+  LFS warning. The caller writes it, because a rewind-fork saves the fork's history
+  after `forkSession` returns. It also carries a failed fetch of the fork's branches.
 - `noticeForAgent` → a durable `pending_agent_notice` (docs/221's slot) on the
   **new** session, delivered as a `[System] …` line on its first turn — which may
-  be tomorrow, long after any toast. `buildLfsUnresolvedAgentNotice` names the
+  be tomorrow. `buildLfsUnresolvedAgentNotice` names the
   cause and teaches the one cheap check (`head -c 120 <path>` → look for
   `version https://git-lfs.github.com/spec/v1`), which is the check that
   distinguishes "this asset is a stub" from the misdiagnoses the original
@@ -373,7 +375,7 @@ Two constraints stated rather than left implied:
 - **A later `setPendingAgentNotice` still replaces an appended notice wholesale.**
   One slot cannot fix that direction, and widening it into a queue is not worth
   the window: it requires a manual sync of the fork *before its first turn*, the
-  user-facing toast has already fired, and docs/221's own contract already accepts
+  user already has the warning in the chat, and docs/221's own contract already accepts
   losing one notice to a crash. Named in Known gaps.
 - **The credential is offered only to `origin`'s own host** (`gitCredentialConfig`
   scopes `credential.<origin>.helper`). For GitHub that is right: the LFS *batch
@@ -559,8 +561,8 @@ binary is present.
   (planning#426). The LFS notice appends, so it never destroys one that is already
   pending, but `pending_agent_notice` is a single slot and a later
   `setPendingAgentNotice` replaces its whole contents. Reaching it needs a manual
-  "Sync with `<base>`" on a fork *before that fork's first turn*; the SSE toast has
-  already fired by then, and the agent-facing docs teach the `head -c 120` check
+  "Sync with `<base>`" on a fork *before that fork's first turn*; the user has
+  the warning in the chat by then, and the agent-facing docs teach the `head -c 120` check
   independently. A queue instead of a slot is the fix if this is ever observed —
   deliberately not built for a window this narrow.
 - **No LFS object sharing via the bare cache.** Every session clone pays its own

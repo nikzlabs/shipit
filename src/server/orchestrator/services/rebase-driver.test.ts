@@ -248,7 +248,7 @@ function wireSystemTurnDeps(
       sessionManager: deps.sessionManager,
       chatHistoryManager: deps.chatHistoryManager,
       usageManager: deps.usageManager,
-      sseBroadcast: deps.sseBroadcast,
+      sseBroadcast: () => { /* unused */ },
       broadcastLog: () => { /* rebase flow doesn't surface CLI log lines */ },
       getSelectedModel: () => deps.sessionManager.get(deps.runner.sessionId)?.model,
     },
@@ -311,7 +311,6 @@ describe("rebase-driver: runRebaseFlow", () => {
       chatHistoryManager: makeStubHistory(captured),
       agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
       usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
     }, "main");
 
     expect(result.status).toBe("up_to_date");
@@ -342,7 +341,6 @@ describe("rebase-driver: runRebaseFlow", () => {
       chatHistoryManager: makeStubHistory([]),
       agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
       usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
     }, "main");
 
     expect(result.status).toBe("rebased");
@@ -386,7 +384,6 @@ describe("rebase-driver: runRebaseFlow", () => {
       chatHistoryManager: makeStubHistory([]),
       agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
       usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
     }, "main");
 
     expect(result.status).toBe("rebased");
@@ -413,7 +410,6 @@ describe("rebase-driver: runRebaseFlow", () => {
       chatHistoryManager: makeStubHistory([]),
       agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
       usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
     }, "main");
 
     expect(result.status).toBe("rebased");
@@ -441,7 +437,6 @@ describe("rebase-driver: runRebaseFlow", () => {
       chatHistoryManager: makeStubHistory([]),
       agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
       usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
     }, "main");
 
     expect(reevaluate).not.toHaveBeenCalled();
@@ -474,7 +469,6 @@ describe("rebase-driver: runRebaseFlow", () => {
         chatHistoryManager: makeStubHistory([]),
         agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
         usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
       }, "main");
 
       expect(result.status).toBe("rebased");
@@ -514,7 +508,6 @@ describe("rebase-driver: runRebaseFlow", () => {
       chatHistoryManager: makeStubHistory([]),
       agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
       usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
     }, "main");
 
     expect(result.status).toBe("rebased");
@@ -553,7 +546,6 @@ describe("rebase-driver: runRebaseFlow", () => {
         return "Resolved shared.txt by merging both edits.";
       }) as unknown as AgentProcess,
       usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
     }, "main");
 
     expect(result.status).toBe("conflicts_resolved");
@@ -594,7 +586,6 @@ describe("rebase-driver: runRebaseFlow", () => {
         return new AskingRebaseAgent(() => "") as unknown as AgentProcess;
       },
       usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
     };
     wireSystemTurnDeps(deps, {
       answerHold: {
@@ -678,7 +669,6 @@ describe("rebase-driver: runRebaseFlow", () => {
       agentFactory: () =>
         new FakeToolUsingAgent(path.join(workDir, "shared.txt"), "merged result\n") as unknown as AgentProcess,
       usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
     }, "main");
 
     expect(result.status).toBe("conflicts_resolved");
@@ -717,7 +707,6 @@ describe("rebase-driver: runRebaseFlow", () => {
         chatHistoryManager: makeStubHistory([]),
         agentFactory: () => new FakeRebaseAgent(() => "ok") as unknown as AgentProcess,
         usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
       }, "main"),
     ).rejects.toThrow(/Cannot rebase while an agent turn is in progress/);
   });
@@ -739,7 +728,6 @@ describe("rebase-driver: runRebaseFlow", () => {
         chatHistoryManager: makeStubHistory([]),
         agentFactory: () => new FakeRebaseAgent(() => "ok") as unknown as AgentProcess,
         usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
       }, "nonexistent-branch-xyz"),
     ).rejects.toThrow(/Cannot resolve base branch/);
   });
@@ -756,7 +744,6 @@ describe("rebase-driver: runRebaseFlow", () => {
       chatHistoryManager: makeStubHistory([]),
       agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
       usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
     }, "main");
 
     expect(result.status).toBe("up_to_date");
@@ -777,7 +764,6 @@ describe("rebase-driver: runRebaseFlow", () => {
       chatHistoryManager: makeStubHistory([]),
       agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
       usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
     }, "main");
 
     expect(result.status).toBe("rebased");
@@ -805,7 +791,6 @@ describe("rebase-driver: runRebaseFlow", () => {
         return "Resolved.";
       }) as unknown as AgentProcess,
       usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
     }, "main");
 
     expect(result.status).toBe("conflicts_resolved");
@@ -826,7 +811,6 @@ describe("rebase-driver: runRebaseFlow", () => {
         chatHistoryManager: makeStubHistory([]),
         agentFactory: () => new FakeRebaseAgent(() => "ok") as unknown as AgentProcess,
         usageManager: makeStubUsageManager(),
-        sseBroadcast: () => {},
       }, "nonexistent-branch-xyz"),
     ).rejects.toThrow(/Cannot resolve base branch/);
 
@@ -847,7 +831,6 @@ describe("rebase-driver: runRebaseFlow", () => {
       chatHistoryManager: makeStubHistory([]),
       agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
       usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
     }, "main");
 
     expect(result.status).toBe("rebased");
@@ -870,7 +853,6 @@ describe("rebase-driver: runRebaseFlow", () => {
       chatHistoryManager: makeStubHistory([]),
       agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
       usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
     }, "main");
 
     expect(result.status).toBe("up_to_date");
@@ -896,7 +878,6 @@ describe("rebase-driver: runRebaseFlow", () => {
         return "Resolved.";
       }) as unknown as AgentProcess,
       usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
     }, "main");
 
     expect(result.status).toBe("conflicts_resolved");
@@ -922,7 +903,6 @@ describe("rebase-driver: runRebaseFlow", () => {
           throw new Error("agent died mid-resolution");
         }) as unknown as AgentProcess,
         usageManager: makeStubUsageManager(),
-        sseBroadcast: () => {},
       }, "main"),
     ).rejects.toThrow();
 
@@ -955,7 +935,6 @@ describe("rebase-driver: runRebaseFlow", () => {
       chatHistoryManager: makeStubHistory([]),
       agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
       usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
     }, "main");
 
     expect(handbacksBefore).toBe(0);
@@ -983,11 +962,77 @@ describe("rebase-driver: runRebaseFlow", () => {
       chatHistoryManager: makeStubHistory([]),
       agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
       usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
     }, "main");
 
     expect(heldDuringRestore).toBe(true);
     expect(runner.postTurnWorkInFlight).toBe(false);
+  });
+
+  it.each([
+    { path: "each manual sync", automatic: false, recovers: false, rows: 2 },
+    { path: "an automatic rebase, once while it repeats", automatic: true, recovers: false, rows: 1 },
+    { path: "an automatic rebase, but not when its second restore succeeds", automatic: true, recovers: true, rows: 0 },
+  ])("says in the chat that LFS files stayed stubs after $path", async ({ automatic, recovers, rows }) => {
+    const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
+    createCleanDivergence(bareDir, workDir);
+    execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
+    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    let restores = 0;
+    vi.mocked(restoreLfsAfterTreeRewrite).mockImplementation((_dir, operation, warn) => {
+      restores += 1;
+      if (recovers && restores % 2 === 0) return Promise.resolve({ status: "materialized" as const, usesLfs: true });
+      warn?.(`${operation}: LFS files are still stubs`);
+      return Promise.resolve({ status: "failed" as const, usesLfs: true });
+    });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const captured: Parameters<typeof makeStubHistory>[0] = [];
+
+    for (const file of ["one.txt", "two.txt"]) {
+      advanceOriginMain(bareDir, workDir, file, "new\n");
+      const deps = {
+        git,
+        githubAuthManager: makeStubAuth(true),
+        runner,
+        sessionManager: makeStubSessionManager(),
+        chatHistoryManager: makeStubHistory(captured),
+        agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
+        usageManager: makeStubUsageManager(),
+      };
+      if (automatic) await runAutoResolveAttempt(deps, "main");
+      else await runFlow({ ...deps, recordSyncCard: true }, "main");
+    }
+    expect(restores).toBe(automatic ? 4 : 2);
+
+    const notices = captured.filter((m) => m.text === "Sync with main: LFS files are still stubs");
+    expect(notices).toHaveLength(rows);
+  });
+
+  it("saves the LFS warning as a final row when the released queue has a turn running, whose setup would drop a card", async () => {
+    const { workDir, bareDir, git } = setupRepoWithRemote(tmpDir);
+    createCleanDivergence(bareDir, workDir);
+    execSync("git push -u origin feature", { cwd: workDir, stdio: "pipe" });
+    const runner = new SessionRunner({ sessionId: "s1", sessionDir: workDir, defaultAgentId: "claude" });
+    let restores = 0;
+    vi.mocked(restoreLfsAfterTreeRewrite).mockImplementation((_dir, operation, warn) => {
+      restores += 1;
+      if (restores === 2) runner.running = true;
+      warn?.(`${operation}: LFS files are still stubs`);
+      return Promise.resolve({ status: "failed" as const, usesLfs: true });
+    });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const captured: Parameters<typeof makeStubHistory>[0] = [];
+
+    await runAutoResolveAttempt({
+      git,
+      githubAuthManager: makeStubAuth(true),
+      runner,
+      sessionManager: makeStubSessionManager(),
+      chatHistoryManager: makeStubHistory(captured),
+    }, "main");
+
+    expect(captured.map((m) => m.text)).toContain("Sync with main: LFS files are still stubs");
+    expect(runner.recordedCards).toEqual([]);
+    runner.running = false;
   });
 
   it("nikzlabs/shipit#2349: does NOT restore when the flow throws before touching the worktree", async () => {
@@ -1003,7 +1048,6 @@ describe("rebase-driver: runRebaseFlow", () => {
         chatHistoryManager: makeStubHistory([]),
         agentFactory: () => new FakeRebaseAgent(() => "ok") as unknown as AgentProcess,
         usageManager: makeStubUsageManager(),
-        sseBroadcast: () => {},
       }, "nonexistent-branch-xyz"),
     ).rejects.toThrow(/Cannot resolve base branch/);
 
@@ -1070,7 +1114,6 @@ describe("rebase-driver: planning#369 PR status refresh after a push", () => {
     chatHistoryManager: makeStubHistory([]),
     agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
     usageManager: makeStubUsageManager(),
-    sseBroadcast: () => {},
     prStatusPoller,
   });
 
@@ -1187,7 +1230,6 @@ describe("rebase-driver: planning#369 up-to-date branch with unpushed commits", 
     chatHistoryManager: makeStubHistory([]),
     agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
     usageManager: makeStubUsageManager(),
-    sseBroadcast: () => {},
     prStatusPoller,
   });
 
@@ -1485,7 +1527,6 @@ describe("rebase-driver: docs/221 sync card + local base move", () => {
     chatHistoryManager: makeStubHistory(captured),
     agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
     usageManager: makeStubUsageManager(),
-    sseBroadcast: () => {},
   });
 
   it("clean rebase with recordSyncCard — emits a branch_synced_card, persists it, and advances local main", async () => {
@@ -1661,7 +1702,6 @@ describe("rebase-driver: docs/221 pending agent notice", () => {
     chatHistoryManager: makeStubHistory([]),
     agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
     usageManager: makeStubUsageManager(),
-    sseBroadcast: () => {},
   });
 
   it("clean manual sync that moved the branch records a notice for the next turn", async () => {
@@ -1810,7 +1850,6 @@ describe("rebase-driver: planning#338 displacement + queue hold", () => {
         chatHistoryManager: makeStubHistory(captured),
         agentFactory: () => new FakeSupersededAgent() as unknown as AgentProcess,
         usageManager: makeStubUsageManager(),
-        sseBroadcast: () => {},
       }, "main"),
     ).rejects.toThrow(/interrupted/);
 
@@ -1839,7 +1878,6 @@ describe("rebase-driver: planning#338 displacement + queue hold", () => {
           throw new Error("resolution agent crashed");
         }) as unknown as AgentProcess,
         usageManager: makeStubUsageManager(),
-        sseBroadcast: () => {},
       }, "main"),
     ).rejects.toThrow(/Agent error during rebase conflict resolution/);
 
@@ -1874,7 +1912,6 @@ describe("rebase-driver: planning#338 displacement + queue hold", () => {
         return "Ran the queued user turn.";
       }) as unknown as AgentProcess,
       usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
     }, "main");
 
     expect(result.status).toBe("conflicts_resolved");
@@ -1903,7 +1940,6 @@ describe("rebase-driver: planning#338 displacement + queue hold", () => {
         chatHistoryManager: makeStubHistory([]),
         agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
         usageManager: makeStubUsageManager(),
-        sseBroadcast: () => {},
       }, "main"),
     ).rejects.toThrow(/ShipIt is working on this session's branch/);
     expect(runner.sessionHold).toBe(other);
@@ -1927,7 +1963,6 @@ describe("rebase-driver: planning#338 displacement + queue hold", () => {
         chatHistoryManager: makeStubHistory(captured),
         agentFactory: () => new FakeSupersededAgent() as unknown as AgentProcess,
         usageManager: makeStubUsageManager(),
-        sseBroadcast: () => {},
       }, "main"),
     ).rejects.toThrow(/interrupted/);
     abortSpy.mockRestore();
@@ -2021,7 +2056,6 @@ describe("rebase-driver: planning#338 displacement + queue hold", () => {
         runner,
         sessionManager: makeStubSessionManager(),
         chatHistoryManager: makeStubHistory(captured),
-        sseBroadcast: () => {},
         recordSyncCard: true,
       }, "main"), { runner, git, captured });
 
@@ -2043,7 +2077,6 @@ describe("rebase-driver: planning#338 displacement + queue hold", () => {
         chatHistoryManager: makeStubHistory(captured),
         agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
         usageManager: makeStubUsageManager(),
-        sseBroadcast: () => {},
         recordSyncCard: true,
       }, "main"), { runner, git, captured });
 
@@ -2071,7 +2104,6 @@ describe("rebase-driver: planning#338 displacement + queue hold", () => {
         chatHistoryManager: makeStubHistory(captured),
         agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
         usageManager: makeStubUsageManager(),
-        sseBroadcast: () => {},
         recordSyncCard: true,
       }, "main"), { runner, git, captured });
 
@@ -2166,7 +2198,6 @@ describe("rebase-driver: nikzlabs/shipit#2751 auto-resolve against a busy reside
       chatHistoryManager: makeStubHistory(captured),
       agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
       usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
     };
   }
 
@@ -2254,7 +2285,6 @@ describe("rebase-driver: nikzlabs/shipit#2751 auto-resolve against a busy reside
       sessionManager: makeStubSessionManager(),
       chatHistoryManager: makeStubHistory(captured),
       usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
       ...(recordSyncCard ? { recordSyncCard } : {}),
     });
 
@@ -2355,7 +2385,6 @@ describe("rebase-driver: pre-rebase workspace preparation", () => {
       chatHistoryManager: makeStubHistory([]),
       agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
       usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
       recordSyncCard: true,
     }, "main");
 
@@ -2392,7 +2421,6 @@ describe("rebase-driver: pre-rebase workspace preparation", () => {
       chatHistoryManager: makeStubHistory([]),
       agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
       usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
       recordSyncCard: true,
       commitPendingWork,
     }, "main");
@@ -2424,7 +2452,6 @@ describe("rebase-driver: pre-rebase workspace preparation", () => {
       chatHistoryManager: makeStubHistory(captured),
       agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
       usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
       recordSyncCard: true,
       commitPendingWork: async (deferPushArm: (arm: () => void) => void) => {
         deferPushArm(armPush);
@@ -2460,7 +2487,6 @@ describe("rebase-driver: pre-rebase workspace preparation", () => {
       chatHistoryManager: makeStubHistory(captured),
       agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
       usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
     }, "main")).rejects.toMatchObject({ statusCode: 409 });
 
     expect(execSync("git rev-parse HEAD", { cwd: workDir }).toString().trim()).toBe(headBefore);
@@ -2488,7 +2514,6 @@ describe("rebase-driver: pre-rebase workspace preparation", () => {
       chatHistoryManager: makeStubHistory(captured),
       agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
       usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
       recordSyncCard: true,
     }, "main")).rejects.toMatchObject({ statusCode: 409 });
 
@@ -2511,7 +2536,6 @@ describe("rebase-driver: pre-rebase workspace preparation", () => {
       chatHistoryManager: makeStubHistory([]),
       agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
       usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
     }, "main")).rejects.toBeDefined();
 
     expect(runner.sessionHold).toBeNull();
@@ -2561,7 +2585,6 @@ describe("rebase-driver: pre-sync save — publication and handoff", () => {
       chatHistoryManager: makeStubHistory(captured),
       agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
       usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
       recordSyncCard: true,
       commitPendingWork: async (deferPushArm: (arm: () => void) => void) => {
         execSync("git add -A && git commit -m 'Save work before syncing with main'", {
@@ -2614,7 +2637,6 @@ describe("rebase-driver: pre-sync save — publication and handoff", () => {
       chatHistoryManager: makeStubHistory(captured),
       agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
       usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
       recordSyncCard: true,
       commitPendingWork: async (deferPushArm: (arm: () => void) => void) => {
         execSync("git add -A && git commit -m 'Save work before syncing with main'", {
@@ -2658,7 +2680,6 @@ describe("rebase-driver: pre-sync save — publication and handoff", () => {
       chatHistoryManager: makeStubHistory([]),
       agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
       usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
       recordSyncCard: true,
       commitPendingWork: async (deferPushArm: (arm: () => void) => void) => {
         execSync("git add -A && git commit -m 'Save work before syncing with main'", {
@@ -2694,7 +2715,6 @@ describe("rebase-driver: pre-sync save — publication and handoff", () => {
       chatHistoryManager: makeStubHistory(captured),
       agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
       usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
       recordSyncCard: true,
     }, "main")).rejects.toMatchObject({ statusCode: 409 });
 
@@ -2718,7 +2738,6 @@ describe("rebase-driver: pre-sync save — publication and handoff", () => {
       chatHistoryManager: makeStubHistory([]),
       agentFactory: () => new FakeRebaseAgent(() => "x") as unknown as AgentProcess,
       usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
       recordSyncCard: true,
     }, "main").catch((err: unknown) => err);
     expect(syncFailureAlreadyExplained(explained)).toBe(true);
@@ -2780,7 +2799,6 @@ describe("rebase-driver: docs/303 post-rebase follow-up", () => {
       chatHistoryManager: makeStubHistory([]),
       agentFactory: () => new FakeRebaseAgent(resolve) as unknown as AgentProcess,
       usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
     };
   }
 
@@ -3099,7 +3117,6 @@ describe("rebase-driver: planning#556 the runner is held across the rebase's pub
         return "Resolved shared.txt.";
       }) as unknown as AgentProcess,
       usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
     }, "main");
 
     expect(result.status).toBe("conflicts_resolved");
@@ -3138,7 +3155,6 @@ describe("rebase-driver: planning#556 the runner is held across the rebase's pub
       chatHistoryManager: makeStubHistory([]),
       agentFactory: resolvingAgentFactory(),
       usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
     }, "main");
 
     expect(result.status).toBe("conflicts_resolved");
@@ -3190,7 +3206,6 @@ describe("rebase-driver: planning#556 the runner is held across the rebase's pub
       chatHistoryManager: makeStubHistory([]),
       agentFactory: resolvingAgentFactory(),
       usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
     }, "main");
 
     expect(result.status).toBe("conflicts_resolved");
@@ -3278,7 +3293,6 @@ describe("rebase-driver: planning#556 leases that a neighbour can invalidate", (
         return "Resolved shared.txt.";
       }) as unknown as AgentProcess,
       usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
     }, "main");
 
     expect(result.status).toBe("conflicts_resolved");
@@ -3328,7 +3342,6 @@ describe("rebase-driver: planning#556 leases that a neighbour can invalidate", (
       chatHistoryManager: makeStubHistory([]),
       agentFactory: hangingAgent,
       usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
       timeoutMs: 3_000,
     };
     wireSystemTurnDeps(attemptDeps);
@@ -3392,7 +3405,6 @@ describe("rebase-driver: planning#556 leases that a neighbour can invalidate", (
       chatHistoryManager: makeStubHistory([]),
       agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
       usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
     }, "main");
 
     expect(result.status).toBe("rebased");
@@ -3445,7 +3457,6 @@ describe("rebase-driver: the flow releases its own hold, not one that changed ha
         chatHistoryManager: makeStubHistory([]),
         agentFactory: () => new FakeRebaseAgent(() => "Ran the queued user turn.") as unknown as AgentProcess,
         usageManager: makeStubUsageManager(),
-        sseBroadcast: () => {},
       },
     };
   }
@@ -3573,7 +3584,6 @@ describe("rebase-driver: a sync blocked by untracked files at paths a replayed c
         chatHistoryManager: makeStubHistory([]),
         agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
         usageManager: makeStubUsageManager(),
-        sseBroadcast: () => {},
         recordSyncCard: true,
       }, "main");
     } catch (e) {
@@ -3606,7 +3616,6 @@ describe("rebase-driver: a sync blocked by untracked files at paths a replayed c
       chatHistoryManager: makeStubHistory([]),
       agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
       usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
     };
     wireSystemTurnDeps(deps);
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -3717,7 +3726,6 @@ describe("rebase-driver: a .git/index.lock left by a git process that died (plan
       chatHistoryManager: makeStubHistory([]),
       agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
       usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
     };
   }
 
@@ -3926,7 +3934,6 @@ describe("rebase-driver: ShipIt's plugin-skill copies across a skills root that 
       chatHistoryManager: makeStubHistory(captured),
       agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
       usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
       recordSyncCard: true,
     };
   }
@@ -4150,7 +4157,6 @@ describe("rebase-driver: the hold a reconnect's banner reconcile relies on", () 
         return "resolved";
       }) as unknown as AgentProcess,
       usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
     }, "main");
 
     expect(samples.map((s) => s.at)).toEqual(expect.arrayContaining([
@@ -4201,7 +4207,6 @@ describe("rebase-driver: repeated automatic attempts that fail before any agent 
       chatHistoryManager: makeStubHistory([]),
       agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
       usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
     };
     wireSystemTurnDeps(deps);
     const attempts = { count: 0 };
@@ -4378,7 +4383,6 @@ describe("rebase-driver: the conflict-resolution turn is an ordinary turn", () =
         return agent as unknown as AgentProcess;
       },
       usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
     };
     wireSystemTurnDeps(deps, { steerInputs: () => ({ liveSteering: true, steeringCapable: true }) });
     return { git, runner, log, agents, deps };
@@ -4609,7 +4613,6 @@ describe("docs/343-agent-merge-cancel-notice: a pending merge request follows Sh
         return "Resolved shared.txt.";
       }) as unknown as AgentProcess,
       usageManager: makeStubUsageManager(),
-      sseBroadcast: () => {},
       agentMergeClaims: claims,
     };
   }

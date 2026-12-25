@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach, vi } from "vitest";
+import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -7,6 +7,8 @@ import { DatabaseManager } from "../../shared/database.js";
 import { GitManager } from "../../shared/git.js";
 import { SessionManager } from "../sessions.js";
 import { RepoStore } from "../repo-store.js";
+import { ChatHistoryManager } from "../chat-history.js";
+import { RepoGit as RealRepoGit } from "../repo-git.js";
 import type { RepoGit } from "../repo-git.js";
 import type { GitHubAuthManager } from "../github-auth.js";
 import type { SessionContainerManager } from "../session-container.js";
@@ -52,7 +54,7 @@ describe("createClaimSessionService", () => {
       githubAuthManager: { authenticated: false } as unknown as GitHubAuthManager,
       getSharedRepoDir: () => path.join(tmpDir, "repo-cache", "dormant"),
       createSessionDirFull: createSessionDirFactory({ sessionsRoot: path.join(tmpDir, "sessions"), sessionManager }),
-      sseBroadcast: () => {},
+      chatHistoryManager: { setNotice: () => {} },
     });
 
     await expect(service.claim(url)).rejects.toThrow("invalid index-pack output");
@@ -93,7 +95,7 @@ describe("createClaimSessionService", () => {
         sessionManager.track("fresh", title, workspaceDir, opts);
         return Promise.resolve({ appSessionId: "fresh", sessionDir: path.dirname(workspaceDir), workspaceDir });
       },
-      sseBroadcast: () => {},
+      chatHistoryManager: { setNotice: () => {} },
     });
 
     await expect(service.claim(url, { skipReuse: true, skipWarm: true })).rejects.toThrow("no clone here");
@@ -140,7 +142,7 @@ describe("createClaimSessionService", () => {
       githubAuthManager: { authenticated: false, markTokenInvalid: vi.fn() } as unknown as GitHubAuthManager,
       getSharedRepoDir: () => cacheDir,
       createSessionDirFull: () => { throw new Error("not reached"); },
-      sseBroadcast: () => {},
+      chatHistoryManager: { setNotice: () => {} },
     });
 
     expect(await service.refreshWarm(url, "warm-1")).toEqual({ headChanged: false });
@@ -185,7 +187,7 @@ describe("createClaimSessionService", () => {
       githubAuthManager: { authenticated: false } as unknown as GitHubAuthManager,
       getSharedRepoDir: () => path.join(tmpDir, "no-cache"),
       createSessionDirFull: () => { throw new Error("not reached"); },
-      sseBroadcast: () => {},
+      chatHistoryManager: { setNotice: () => {} },
     });
 
     const refresh = service.refreshWarm(url, "warm-1");
@@ -222,7 +224,7 @@ describe("createClaimSessionService", () => {
       githubAuthManager: { authenticated: false } as unknown as GitHubAuthManager,
       getSharedRepoDir: () => path.join(tmpDir, "repo-cache", "app"),
       createSessionDirFull: () => { throw new Error("not reached"); },
-      sseBroadcast: () => {},
+      chatHistoryManager: { setNotice: () => {} },
       previewState: (sessionId) => { asked.push(sessionId); return "running"; },
     });
 
@@ -259,7 +261,7 @@ describe("createClaimSessionService", () => {
       githubAuthManager: { authenticated: false } as unknown as GitHubAuthManager,
       getSharedRepoDir: () => path.join(tmpDir, "repo-cache", "app"),
       createSessionDirFull: () => { throw new Error("not reached"); },
-      sseBroadcast: () => {},
+      chatHistoryManager: { setNotice: () => {} },
       shouldSkipClaimFetch: () => { throw new Error("repository store is closed"); },
       containerManager: {
         isTrackedContainerRunning: () => Promise.reject(new Error("docker is down")),
@@ -277,5 +279,167 @@ describe("createClaimSessionService", () => {
     } finally {
       logged.mockRestore();
     }
+  });
+
+  describe("problems with the files a session starts from", () => {
+    const url = "https://github.com/example/app.git";
+    let remote: string;
+    let warmWorkspace: string;
+    let chatHistory: ChatHistoryManager;
+    let repoStore: RepoStore;
+    let cacheIsRecent: boolean;
+
+    const git = (cwd: string, ...args: string[]): string => execFileSync(
+      "git",
+      ["-c", "user.email=t@t.com", "-c", "user.name=t", "-c", "commit.gpgsign=false", ...args],
+      { cwd, encoding: "utf8" },
+    ).trim();
+    const rows = (sessionId: string) => chatHistory.load(sessionId).map((m) => [m.noticeId, m.noticeLevel]);
+
+    beforeEach(() => {
+      vi.spyOn(console, "log").mockImplementation(() => {});
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      vi.useFakeTimers({ toFake: ["Date"] });
+      cacheIsRecent = false;
+      tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "claim-session-"));
+      remote = path.join(tmpDir, "remote");
+      fs.mkdirSync(remote);
+      git(remote, "init", "-q", "-b", "main");
+      fs.writeFileSync(path.join(remote, "a.txt"), "a\n");
+      git(remote, "add", ".");
+      git(remote, "commit", "-q", "-m", "a");
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+      vi.restoreAllMocks();
+    });
+
+    /** A later press of New session, not the second claim that one press sends. */
+    const claimLater = (service: ReturnType<typeof setup>) => {
+      vi.setSystemTime(Date.now() + 60_000);
+      return service.claim(url, { tabId: "tab" });
+    };
+
+    function setup(waitForWarmSession: () => undefined = () => undefined) {
+      dbManager = new DatabaseManager(path.join(tmpDir, "test.db"));
+      const sessionManager = new SessionManager(dbManager);
+      chatHistory = new ChatHistoryManager(dbManager);
+      repoStore = new RepoStore(dbManager);
+      repoStore.add(url);
+      repoStore.setReady(url);
+      const cacheDir = path.join(tmpDir, "repo-cache", "app");
+      git(tmpDir, "clone", "-q", "--bare", remote, cacheDir);
+      warmWorkspace = path.join(tmpDir, "sessions", "warm-1", "workspace");
+      git(tmpDir, "clone", "-q", remote, warmWorkspace);
+      sessionManager.track("warm-1", "Warm session", warmWorkspace, { warm: true });
+      sessionManager.setRemoteUrl("warm-1", url);
+      repoStore.setWarmSessionId(url, "warm-1");
+      return createClaimSessionService({
+        sessionManager,
+        repoStore,
+        createGitManager: (dir) => new GitManager(dir),
+        createRepoGit: (dir) => new RealRepoGit(dir),
+        githubAuthManager: { authenticated: false, markTokenInvalid: vi.fn() } as unknown as GitHubAuthManager,
+        getSharedRepoDir: () => cacheDir,
+        createSessionDirFull: createSessionDirFactory({ sessionsRoot: path.join(tmpDir, "sessions"), sessionManager }),
+        chatHistoryManager: chatHistory,
+        shouldSkipClaimFetch: () => cacheIsRecent,
+        waitForWarmSession,
+      });
+    }
+
+    it("says once in the draft's chat that its code may be old, until a later claim gets the latest", async () => {
+      const service = setup();
+      git(warmWorkspace, "remote", "set-url", "origin", path.join(tmpDir, "gone"));
+
+      expect((await service.claim(url, { tabId: "tab" })).sessionId).toBe("warm-1");
+      expect((await claimLater(service)).claimPath).toBe("reuse");
+      expect(rows("warm-1")).toEqual([["workspace-stale-code", "warn"]]);
+      expect(chatHistory.load("warm-1")[0].text).toContain(`could not get the latest commits of ${url}`);
+
+      git(warmWorkspace, "remote", "set-url", "origin", remote);
+      await claimLater(service);
+      expect(rows("warm-1")).toEqual([]);
+    });
+
+    it("leaves the chat alone on the second claim of one press, whose page may already show it", async () => {
+      const service = setup();
+      git(warmWorkspace, "remote", "set-url", "origin", path.join(tmpDir, "gone"));
+      await service.claim(url, { tabId: "tab" });
+      git(warmWorkspace, "remote", "set-url", "origin", remote);
+
+      expect((await service.claim(url, { tabId: "tab" })).sessionId).toBe("warm-1");
+      expect(rows("warm-1")).toHaveLength(1);
+    });
+
+    it("also leaves it alone when that second claim had to wait long for the pool to refill", async () => {
+      const service = setup(() => { vi.setSystemTime(Date.now() + 10_000); return undefined; });
+      git(warmWorkspace, "remote", "set-url", "origin", path.join(tmpDir, "gone"));
+      await service.claim(url, { tabId: "tab" });
+      git(warmWorkspace, "remote", "set-url", "origin", remote);
+
+      await service.claim(url, { tabId: "tab" });
+      expect(rows("warm-1")).toHaveLength(1);
+    });
+
+    it("keeps the row while the files are behind, also when the clone's refs are current", async () => {
+      const service = setup();
+      fs.writeFileSync(path.join(remote, "a.txt"), "b\n");
+      git(remote, "commit", "-q", "-am", "b");
+      git(path.join(tmpDir, "repo-cache", "app"), "fetch", "-q", remote, "+refs/heads/*:refs/heads/*");
+      const reset = vi.spyOn(GitManager.prototype, "rollback").mockRejectedValue(new Error("index.lock exists"));
+      cacheIsRecent = true;
+
+      await service.claim(url, { tabId: "tab" });
+      await claimLater(service);
+      expect(rows("warm-1")).toEqual([["workspace-stale-code", "warn"]]);
+
+      reset.mockRestore();
+      await claimLater(service);
+      expect(rows("warm-1")).toEqual([]);
+    });
+
+    it("drops the row when the clone already matches a cache fetched moments ago", async () => {
+      const service = setup();
+      git(warmWorkspace, "remote", "set-url", "origin", path.join(tmpDir, "gone"));
+      await service.claim(url, { tabId: "tab" });
+      expect(rows("warm-1")).toHaveLength(1);
+
+      cacheIsRecent = true;
+      await claimLater(service);
+      expect(rows("warm-1")).toEqual([]);
+    });
+
+    it.each([false, true])("says it for a session cloned on the spot too (cache fetched recently: %s)", async (recent) => {
+      const service = setup();
+      cacheIsRecent = recent;
+      git(path.join(tmpDir, "repo-cache", "app"), "remote", "set-url", "origin", path.join(tmpDir, "gone"));
+      // The clone's origin is the repository's address, which does not answer here.
+      vi.stubEnv("GIT_CONFIG_COUNT", "1");
+      vi.stubEnv("GIT_CONFIG_KEY_0", `url.${path.join(tmpDir, "gone")}.insteadOf`);
+      vi.stubEnv("GIT_CONFIG_VALUE_0", url);
+
+      const claimed = await service.claim(url, { skipReuse: true, skipWarm: true });
+
+      expect(claimed.claimPath).toBe("slow-clone");
+      expect(rows(claimed.sessionId)).toEqual([["workspace-stale-code", "warn"]]);
+    });
+
+    it("says that Git LFS files are stubs, and nothing about the code when that is current", async () => {
+      fs.writeFileSync(path.join(remote, ".gitattributes"), "*.bin filter=lfs diff=lfs merge=lfs -text\n");
+      git(remote, "add", ".");
+      git(remote, "commit", "-q", "-m", "lfs");
+      vi.stubEnv("SHIPIT_GIT_LFS", "off");
+      const service = setup();
+
+      await service.claim(url, { tabId: "tab" });
+      await claimLater(service);
+
+      expect(rows("warm-1")).toEqual([["workspace-lfs", "warn"]]);
+      expect(chatHistory.load("warm-1")[0].text).toContain("keeps in Git LFS are small placeholders");
+    });
   });
 });

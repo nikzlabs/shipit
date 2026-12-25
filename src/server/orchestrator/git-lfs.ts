@@ -69,16 +69,16 @@ export function classifyPullFailure(output: string): LfsFailure {
 }
 
 function failureAdvice(failure: LfsFailure): string {
-  const stubs = "Some LFS-tracked files may still be pointer stubs rather than real content";
+  const stubs = "Some files that this repository keeps in Git LFS may be small placeholders instead of their real content";
   switch (failure) {
     case "no-credential":
       return `${stubs}. ShipIt could not present a credential to the LFS endpoint — `
-        + "reconnect GitHub in Settings, then re-run `git lfs pull` in the terminal.";
+        + "reconnect GitHub in Settings, then ask the agent to run `git lfs pull`.";
     case "access-denied":
       return `${stubs}. The LFS server refused the credential ShipIt presented — `
         + "the connected GitHub account may not have access to this repository's LFS storage.";
     default:
-      return `${stubs} — re-run \`git lfs pull\` in the terminal.`;
+      return `${stubs}. Ask the agent to run \`git lfs pull\`.`;
   }
 }
 
@@ -107,9 +107,9 @@ export async function materializeLfsContent(
       status: "disabled",
       usesLfs: true,
       warning:
-        "This repository uses Git LFS, but LFS downloads are disabled on this deployment " +
-        `(${LFS_MODE_ENV}=off) — LFS-tracked files are pointer stubs, not real content. ` +
-        "Run `git lfs pull` in the terminal to fetch them.",
+        "The files that this repository keeps in Git LFS are small placeholders, not their real content: " +
+        `LFS downloads are disabled on this deployment (${LFS_MODE_ENV}=off). ` +
+        "Ask the agent to run `git lfs pull` to fetch them.",
     };
   }
 
@@ -118,9 +118,8 @@ export async function materializeLfsContent(
       status: "binary-missing",
       usesLfs: true,
       warning:
-        "This repository uses Git LFS, but the `git-lfs` binary is not available — " +
-        "LFS-tracked files (images, audio, other large assets) are checked out as " +
-        "small pointer stubs instead of real content.",
+        "The files that this repository keeps in Git LFS are small placeholders, not their real content: " +
+        "the `git-lfs` binary is not available.",
     };
   }
 
@@ -162,7 +161,7 @@ export async function materializeLfsContent(
     usesLfs: true,
     failure,
     warning:
-      `This repository uses Git LFS and \`git lfs pull\` ${reason}. ${failureAdvice(failure)}${refusal ? ` ${refusal}` : ""}`,
+      `${failureAdvice(failure)}${refusal ? ` ${refusal}` : ""} (\`git lfs pull\` ${reason})`,
   };
 }
 
@@ -177,7 +176,7 @@ export async function materializeLfsWithWarning(
     result = await materializeLfsContent(workspaceDir, opts);
   } catch (err) {
     console.warn(`[git-lfs] Materialization threw for ${workspaceDir}:`, String(err));
-    return { status: "failed", usesLfs: true, failure: "other" };
+    result = { status: "failed", usesLfs: true, failure: "other", warning: failureAdvice("other") };
   }
   if (result.warning) warn(`${repoLabel}: ${result.warning}`);
   return result;

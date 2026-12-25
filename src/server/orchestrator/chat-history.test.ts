@@ -770,6 +770,15 @@ describe("ChatHistoryManager", () => {
     });
   });
 
+  it("does not report a notice as what the agent said last", () => {
+    const mgr = new ChatHistoryManager(dbManager);
+    mgr.setNotice("sess-1", "workspace-lfs", "Some files are placeholders.");
+    expect(mgr.loadLatestAssistantText("sess-1")).toBeUndefined();
+    mgr.append("sess-1", { role: "assistant", text: "Done." });
+    mgr.setNotice("sess-1", "workspace-lfs", "Some files are still placeholders.");
+    expect(mgr.loadLatestAssistantText("sess-1")).toBe("Done.");
+  });
+
   describe("replaceInProgress notice dedupe (double failover-notice incident)", () => {
     const notice = (noticeId: string, text = "Claude2 is out of quota."): PersistedMessage => ({
       role: "assistant",

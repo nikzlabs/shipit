@@ -104,8 +104,8 @@ non-root source refuses (planning#428).
 - **A user-facing surface for a lagging cache.** Requirement 5 asks for a report
   that names the cause, not a card in the chat transcript: after the repair the
   condition is self-healing and not user-actionable, and a session whose cache
-  genuinely cannot be refreshed already raises an SSE error on the warm-pool
-  path.
+  genuinely cannot be refreshed says in its chat that it may start from
+  older code.
 
 ## Provenance
 

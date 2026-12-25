@@ -256,6 +256,7 @@ export async function registerSessionSpawnRoutes(
             prompt: effectivePrompt,
             ...(body.title !== undefined ? { title: body.title } : {}),
             ...(sourceBase !== undefined ? { base: sourceBase } : {}),
+            workspaceNotices: deps.chatHistoryManager,
             target,
             ...(body.spawnedByTurn !== undefined ? { spawnedByTurn: body.spawnedByTurn } : {}),
             ...(body.detached ? { detached: true } : {}),

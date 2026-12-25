@@ -14,6 +14,7 @@ import { buildApp } from "../index.js";
 import { GitManager } from "../../shared/git.js";
 import { SessionManager } from "../sessions.js";
 import { RepoStore } from "../repo-store.js";
+import { ChatHistoryManager } from "../chat-history.js";
 import { AuthManager } from "../agents/claude/auth-manager.js";
 import type { GitHubAuthManager } from "../github-auth.js";
 import { DatabaseManager } from "../../shared/database.js";
@@ -153,6 +154,37 @@ describe("Integration: Ops ShipIt fix-session spawn (docs/162)", () => {
     const childWorkspace = path.join(tmpDir, "sessions", body.sessionId, "workspace");
     const childHead = execSync("git rev-parse HEAD", { cwd: childWorkspace, encoding: "utf8" }).trim();
     expect(childHead).toBe(buildSha);
+  });
+
+  it("warns about the files of the pinned commit, not those of the default branch", { timeout: 20_000 }, async () => {
+    const parentId = await createOpsParent();
+    github.setRepoWriteAccess(true);
+    const cacheDir = getRepoCacheDir(tmpDir, SHIPIT_REPO_URL);
+    const sourceDir = path.join(tmpDir, "deployed-source");
+    execSync(`git clone -q "${cacheDir}" "${sourceDir}"`);
+    process.env.SHIPIT_SOURCE_DIR = sourceDir;
+    // The default branch starts to use Git LFS after the deployed commit.
+    fs.writeFileSync(path.join(`${cacheDir}.origin`, ".gitattributes"), "*.bin filter=lfs\n");
+    execSync("git add . && git -c user.email=t@t.com -c user.name=Test commit -qm lfs --no-gpg-sign", { cwd: `${cacheDir}.origin` });
+    vi.stubEnv("SHIPIT_GIT_LFS", "off");
+    const setNotice = vi.spyOn(ChatHistoryManager.prototype, "setNotice");
+
+    try {
+      const res = await app.inject({
+        method: "POST",
+        url: `/api/sessions/${parentId}/spawn`,
+        payload: { prompt: "Fix it", title: "Fix it", shipitSource: true, spawnedByTurn: "turn-1" },
+      });
+
+      const { sessionId } = res.json() as { sessionId: string };
+      const lfs = setNotice.mock.calls.filter(([id, notice]) => id === sessionId && notice === "workspace-lfs");
+      expect(lfs.map(([, , text]) => text)).toEqual([expect.stringContaining("placeholders"), null]);
+      // The user is not told to update a branch that is pinned to this commit on purpose.
+      expect(setNotice).toHaveBeenCalledWith(sessionId, "workspace-stale-code", null);
+    } finally {
+      setNotice.mockRestore();
+      vi.unstubAllEnvs();
+    }
   });
 
   it("requires an explicit --title and uses it verbatim (not the incident-packet header)", { timeout: 20_000 }, async () => {
