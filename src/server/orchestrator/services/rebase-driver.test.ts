@@ -1028,8 +1028,6 @@ describe("rebase-driver: runRebaseFlow", () => {
       runner,
       sessionManager: makeStubSessionManager(),
       chatHistoryManager: makeStubHistory(captured),
-      agentFactory: () => new FakeRebaseAgent(() => "should not run") as unknown as AgentProcess,
-      usageManager: makeStubUsageManager(),
     }, "main");
 
     expect(captured.map((m) => m.text)).toContain("Sync with main: LFS files are still stubs");
