@@ -62,7 +62,6 @@ export class CiGraceTracker {
   shouldForcePending(args: {
     sessionId: string;
     repoKey: string;
-    repoUrl: string | undefined;
     headSha: string;
     headBranch?: string;
     baseBranch?: string;

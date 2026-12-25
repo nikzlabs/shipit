@@ -62,7 +62,7 @@ the poller has the child in scope at fire time.
 > message from another session, so docs/328 does not apply to it. The delivery
 > id, the attempt counter, the retry supervisor and `delivery-failed` are
 > therefore its alone. It also fires from the poller's `onMergeDetectedCb` (after
-> `markMergedAndPruneExcess`, so the wake can't race the remote-branch deletion)
+> `markMergedAndDeleteRemoteBranch`, so the wake can't race the remote-branch deletion)
 > instead of `onPrTerminalState`; arming always replaces (an idempotent "already
 > armed" would make chaining impossible), so settlements carry an expected
 > `watchId` (every watch has one since the 2026-10-10 rework); and terminal

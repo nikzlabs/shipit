@@ -256,9 +256,3 @@ describe("POST /api/sessions/:id/pr/compact-after-merge (docs/295 reqs 5, 16)", 
     expect(missing.statusCode).toBe(400);
   });
 });
-
-describe("PrStatusPoller auto-fix state", () => {
-  it("getAutoFixState returns undefined when not set", () => {
-    expect(prStatusPoller.getAutoFixState(sessionId)).toBeUndefined();
-  });
-});

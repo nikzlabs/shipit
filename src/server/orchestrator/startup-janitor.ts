@@ -61,9 +61,7 @@ export interface DiskJanitorResult {
   logDirsRemoved: number;
   orphanEgressSidecarsRemoved: number;
   orphanPluginInstallsRemoved: number;
-  orphanPnpmBaseBuildsRemoved: number;
   orphanComposeHelpersRemoved: number;
-  sharedTreeNodesReclaimed: number;
 }
 
 export const COLD_ARTIFACT_RETENTION_DAYS = 30;
@@ -79,9 +77,7 @@ export async function runDiskJanitor(deps: DiskJanitorDeps): Promise<DiskJanitor
     logDirsRemoved: 0,
     orphanEgressSidecarsRemoved: 0,
     orphanPluginInstallsRemoved: 0,
-    orphanPnpmBaseBuildsRemoved: 0,
     orphanComposeHelpersRemoved: 0,
-    sharedTreeNodesReclaimed: 0,
   };
   const runDocker = deps.runDocker ?? defaultRunDocker;
   const paceMs = deps.paceMs ?? 0;
@@ -97,7 +93,7 @@ export async function runDiskJanitor(deps: DiskJanitorDeps): Promise<DiskJanitor
       console.warn("[disk-janitor] orphan plugin-install sweep failed:", getMessage(err));
     }
     try {
-      result.orphanPnpmBaseBuildsRemoved = await reapOrphanPnpmBaseBuilds(
+      await reapOrphanPnpmBaseBuilds(
         deps.docker, deps.stateDir, { stackName: deps.stackName },
       );
     } catch (err) {
@@ -149,7 +145,7 @@ export async function runDiskJanitor(deps: DiskJanitorDeps): Promise<DiskJanitor
 
   // Repair object ownership drift that RepoGit's root-only check cannot detect.
   try {
-    result.sharedTreeNodesReclaimed = reclaimSharedTrees(deps.stateDir);
+    reclaimSharedTrees(deps.stateDir);
   } catch (err) {
     console.warn("[disk-janitor] shared-cache ownership pass failed:", getMessage(err));
   }
@@ -562,13 +558,10 @@ async function sweepDeadNmStores(
   return removed;
 }
 
-function reclaimSharedTrees(stateDir: string): number {
-  const roots = [bareCacheRoot(stateDir), getCatalogCacheRoot(stateDir)];
-  let reclaimed = 0;
-  for (const root of roots) {
-    reclaimed += reclaimSharedTreesUnder(root, "boot ownership pass").chowned;
+function reclaimSharedTrees(stateDir: string): void {
+  for (const root of [bareCacheRoot(stateDir), getCatalogCacheRoot(stateDir)]) {
+    reclaimSharedTreesUnder(root, "boot ownership pass");
   }
-  return reclaimed;
 }
 
 interface ShipitRefsConnection {

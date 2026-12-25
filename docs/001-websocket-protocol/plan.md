@@ -31,7 +31,6 @@ All HTTP endpoints are prefixed with `/api`. Session-scoped routes use `:id` to 
 | GET | `/api/sessions/:id/usage` | Aggregated usage/cost stats |
 | GET | `/api/sessions/:id/pr/status` | Pull request status and checks |
 | GET | `/api/sessions/:id/threads` | Conversation threads and checkpoints |
-| GET | `/api/sessions/:id/worktrees` | Sibling worktree sessions |
 | GET | `/api/sessions/:id/deploy/setup` | Deploy targets + project settings (combined) |
 | GET | `/api/sessions/:id/deploy/history` | Deployment history |
 

@@ -3,7 +3,7 @@ import type { TerminalPrFacts } from "./github-auth-prs.js";
 import type { SessionManager } from "./sessions.js";
 import type { SessionRunnerRegistry } from "./session-runner.js";
 import type { GitManager } from "../shared/git.js";
-import type { PrStatusSummary, AutoFixState, AutoMergeManagedReason, AutoMergeState, BranchSyncStatus, PrAutoMergeError } from "../shared/types/github-types.js";
+import type { PrStatusSummary, AutoMergeManagedReason, AutoMergeState, BranchSyncStatus, PrAutoMergeError } from "../shared/types/github-types.js";
 import { parseGitHubRemote } from "./git-utils.js";
 import { getErrorMessage } from "./validation.js";
 import { readBranchSync, resolveMergeSync } from "./services/branch-sync.js";
@@ -18,7 +18,6 @@ import {
   extractHeadSha,
   extractCurrentHeadOid,
   extractBaseSha,
-  extractFailedCheckRuns,
   extractChangedFiles,
   prStatusEqual,
 } from "./pr-status-parser.js";
@@ -32,13 +31,7 @@ import type { MergedPrInfo } from "./issue-lifecycle.js";
 import { PrSessionTracker } from "./pr-session-tracker.js";
 import { PollingGlobalGate } from "./polling-global-gate.js";
 import type { SessionRunnerInterface } from "./session-runner.js";
-import {
-  PrPollingSupervisor,
-  PR_STATUS_POLL_INTERVAL_MS,
-  PR_STATUS_SLOW_INTERVAL_MS,
-} from "./pr-polling-supervisor.js";
-
-export { PR_STATUS_POLL_INTERVAL_MS, PR_STATUS_SLOW_INTERVAL_MS };
+import { PrPollingSupervisor } from "./pr-polling-supervisor.js";
 
 export interface PrTerminalStateInfo {
   sessionId: string;
@@ -51,8 +44,6 @@ export interface PrTerminalStateInfo {
   /** When it merged or closed on GitHub, which can be well before the poller saw it. */
   endedAt?: string;
 }
-
-export { parsePrNode, extractHeadSha, extractCurrentHeadOid, extractBaseSha, extractFailedCheckRuns, extractChangedFiles };
 
 export class PrStatusPoller {
   private githubAuth: GitHubAuthManager;
@@ -456,10 +447,6 @@ export class PrStatusPoller {
     return this.tracker.lastKnown.get(sessionId);
   }
 
-  getAllStatuses(): PrStatusSummary[] {
-    return [...this.tracker.lastKnown.values()].map((s) => this.attachAutomationState(s));
-  }
-
   /** As a viewer sees them; `lastKnown` holds every PR a session ever had. */
   getStatusesFor(sessionIds: Iterable<string>): PrStatusSummary[] {
     const out: PrStatusSummary[] = [];
@@ -468,10 +455,6 @@ export class PrStatusPoller {
       if (summary) out.push(this.attachAutomationState(summary));
     }
     return out;
-  }
-
-  getAutoFixState(sessionId: string): AutoFixState | undefined {
-    return this.autoFix.get(sessionId);
   }
 
   /** docs/186 — a pause removes the fix turn that still waits; one that already runs finishes. */
@@ -724,7 +707,6 @@ export class PrStatusPoller {
           const force = this.graceTracker.shouldForcePending({
             sessionId: session.id,
             repoKey,
-            repoUrl: session.remoteUrl,
             headSha,
             headBranch: summary.headBranch,
             baseBranch: summary.baseBranch,
@@ -866,7 +848,6 @@ export class PrStatusPoller {
         sessionId,
         // Grace state is keyed by the tracked repo; a poll can pass a different API target.
         repoKey: this.tracker.sessionRepos.get(sessionId) ?? `${owner}/${repo}`,
-        repoUrl: this.sessionManager.get(sessionId)?.remoteUrl,
         headSha: "",
         headBranch: branch,
         baseBranch: pr.base,

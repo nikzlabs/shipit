@@ -1,9 +1,14 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { PrStatusPoller, PR_STATUS_POLL_INTERVAL_MS, PR_STATUS_SLOW_INTERVAL_MS, parsePrNode, extractHeadSha, extractBaseSha, extractFailedCheckRuns } from "./pr-status-poller.js";
+import { PrStatusPoller } from "./pr-status-poller.js";
+import { PR_STATUS_POLL_INTERVAL_MS, PR_STATUS_SLOW_INTERVAL_MS } from "./pr-polling-supervisor.js";
 import {
   buildPrStatusQuery,
+  extractBaseSha,
+  extractFailedCheckRuns,
   extractFocusedPrNodes,
+  extractHeadSha,
   parseConversation,
+  parsePrNode,
   prStatusEqual,
 } from "./pr-status-parser.js";
 import type { PrStatusSummary } from "../shared/types/github-types.js";
@@ -2102,7 +2107,7 @@ describe("PrStatusPoller", () => {
       );
     });
 
-    it("loadPersisted seeds lastKnown so archived sessions appear in getAllStatuses", () => {
+    it("loadPersisted seeds lastKnown so archived sessions appear in getStatusesFor", () => {
       const persisted = [
         {
           sessionId: "archived-1",
@@ -2130,7 +2135,7 @@ describe("PrStatusPoller", () => {
       poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast });
       poller.loadPersisted();
 
-      const all = poller.getAllStatuses();
+      const all = poller.getStatusesFor(["archived-1"]);
       expect(all).toHaveLength(1);
       expect(all[0]).toMatchObject({ sessionId: "archived-1", prState: "merged" });
     });
@@ -2165,7 +2170,7 @@ describe("PrStatusPoller", () => {
         poller.setAutoMergeEnabled("s1", true);
 
         expect(poller.getAutoMergeState("s1")?.enabled).toBe(true);
-        expect(poller.getAllStatuses()[0].autoMerge).toBeUndefined();
+        expect(poller.getStatusesFor(["s1"])[0].autoMerge).toBeUndefined();
       },
     );
 
@@ -2196,7 +2201,7 @@ describe("PrStatusPoller", () => {
       poller.loadPersisted();
       poller.setAutoMergeEnabled("s1", true);
 
-      expect(poller.getAllStatuses()[0].autoMerge?.enabled).toBe(true);
+      expect(poller.getStatusesFor(["s1"])[0].autoMerge?.enabled).toBe(true);
     });
 
     it("loadPersisted strips runtime-only autoFix/autoMerge fields", () => {
@@ -2227,7 +2232,7 @@ describe("PrStatusPoller", () => {
       poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast });
       poller.loadPersisted();
 
-      const all = poller.getAllStatuses();
+      const all = poller.getStatusesFor(["s1"]);
       expect(all[0].autoFix).toBeUndefined();
       expect(all[0].autoMerge).toBeUndefined();
     });
@@ -2247,7 +2252,7 @@ describe("PrStatusPoller", () => {
     });
   });
 
-  it("getAllStatuses returns current state", async () => {
+  it("getStatusesFor returns the current state of the sessions it knows", async () => {
     const graphqlResult = {
       data: { repository: { pullRequests: { nodes: [makeGraphQLPrNode()] } } },
     };
@@ -2261,7 +2266,7 @@ describe("PrStatusPoller", () => {
 
     await vi.advanceTimersByTimeAsync(0);
 
-    const statuses = poller.getAllStatuses();
+    const statuses = poller.getStatusesFor(["s1", "unknown"]);
     expect(statuses).toHaveLength(1);
     expect(statuses[0]).toMatchObject({ sessionId: "s1", prNumber: 42 });
   });
@@ -2423,22 +2428,6 @@ describe("extractFailedCheckRuns", () => {
 });
 
 describe("PrStatusPoller — auto-fix state", () => {
-  let pollerAF: PrStatusPoller;
-  let sseBroadcastAF: ReturnType<typeof vi.fn<(event: string, data: unknown) => void>>;
-
-  beforeEach(() => {
-    sseBroadcastAF = vi.fn<(event: string, data: unknown) => void>();
-    pollerAF = new PrStatusPoller({
-      githubAuth: { authenticated: false, graphqlQuery: vi.fn() } as unknown as GitHubAuthManager,
-      sessionManager: makeSessionManager([]),
-      sseBroadcast: sseBroadcastAF,
-    });
-  });
-
-  afterEach(() => {
-    pollerAF.destroy();
-  });
-
   function makeFailingNode() {
     return makeGraphQLPrNode({
       commits: {
@@ -2479,6 +2468,26 @@ describe("PrStatusPoller — auto-fix state", () => {
     });
   }
 
+  function makePendingNode() {
+    return makeGraphQLPrNode({
+      commits: {
+        nodes: [{
+          commit: {
+            oid: "sha-fail",
+            statusCheckRollup: {
+              state: "PENDING",
+              contexts: {
+                nodes: [
+                  { databaseId: 2, name: "test", status: "IN_PROGRESS", conclusion: null, title: null, detailsUrl: "https://example.com" },
+                ],
+              },
+            },
+          },
+        }],
+      },
+    });
+  }
+
   function makeRunningAutoFixPoller() {
     return makeRunningAutoFixHarness().poller;
   }
@@ -2496,7 +2505,7 @@ describe("PrStatusPoller — auto-fix state", () => {
     const poller = new PrStatusPoller({
       githubAuth,
       sessionManager,
-      sseBroadcast: sseBroadcastAF,
+      sseBroadcast: vi.fn(),
       runnerRegistry: registry,
       isAutoFixEnabled: () => true,
       fetchAndFixCb: () => new Promise<never>(() => { /* hang */ }),
@@ -2504,24 +2513,13 @@ describe("PrStatusPoller — auto-fix state", () => {
     return { poller, githubAuth };
   }
 
-  it("auto-fix loop flips state to running on a failing-CI poll", async () => {
+  it("a failing-CI poll starts a fix attempt and surfaces it on the summary", async () => {
     vi.useFakeTimers();
     const poller2 = makeRunningAutoFixPoller();
     poller2.trackSession("s1", "https://github.com/owner/repo");
     await vi.advanceTimersByTimeAsync(0);
 
-    expect(poller2.getAutoFixState("s1")).toMatchObject({ status: "running" });
-    poller2.destroy();
-    vi.useRealTimers();
-  });
-
-  it("getAllStatuses surfaces the auto-fix state on the summary", async () => {
-    vi.useFakeTimers();
-    const poller2 = makeRunningAutoFixPoller();
-    poller2.trackSession("s1", "https://github.com/owner/repo");
-    await vi.advanceTimersByTimeAsync(0);
-
-    const statuses = poller2.getAllStatuses();
+    const statuses = poller2.getStatusesFor(["s1"]);
     expect(statuses).toHaveLength(1);
     expect(statuses[0].autoFix).toMatchObject({ status: "running", maxAttempts: 3 });
     poller2.destroy();
@@ -2534,8 +2532,7 @@ describe("PrStatusPoller — auto-fix state", () => {
     poller2.trackSession("s1", "https://github.com/owner/repo");
     await vi.advanceTimersByTimeAsync(0);
 
-    expect(poller2.getAutoFixState("s1")).toMatchObject({ status: "running", attemptCount: 0 });
-    expect(poller2.getAllStatuses()[0].autoFix).toMatchObject({ attemptCount: 1, maxAttempts: 3 });
+    expect(poller2.getStatusesFor(["s1"])[0].autoFix).toMatchObject({ status: "running", attemptCount: 1, maxAttempts: 3 });
 
     poller2.destroy();
     vi.useRealTimers();
@@ -2546,15 +2543,24 @@ describe("PrStatusPoller — auto-fix state", () => {
     const { poller: poller2, githubAuth } = makeRunningAutoFixHarness();
     poller2.trackSession("s1", "https://github.com/owner/repo");
     await vi.advanceTimersByTimeAsync(0);
-    expect(poller2.getAllStatuses()[0].autoFix).toBeDefined();
+    expect(poller2.getStatusesFor(["s1"])[0].autoFix).toBeDefined();
 
     (githubAuth.graphqlQuery as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
       data: { repository: { pullRequests: { nodes: [makePassingNode()] } } },
     });
     await vi.advanceTimersByTimeAsync(31_000);
 
-    expect(poller2.getAllStatuses()[0].autoFix).toBeUndefined();
-    expect(poller2.getAutoFixState("s1")).toBeUndefined();
+    expect(poller2.getStatusesFor(["s1"])[0]).toMatchObject({ checks: { state: "success" } });
+    expect(poller2.getStatusesFor(["s1"])[0].autoFix).toBeUndefined();
+
+    // A pending summary shows any state that is left, so this sees that green deleted it.
+    (githubAuth.graphqlQuery as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+      data: { repository: { pullRequests: { nodes: [makePendingNode()] } } },
+    });
+    await vi.advanceTimersByTimeAsync(PR_STATUS_SLOW_INTERVAL_MS + PR_STATUS_POLL_INTERVAL_MS);
+
+    expect(poller2.getStatusesFor(["s1"])[0]).toMatchObject({ checks: { state: "pending" } });
+    expect(poller2.getStatusesFor(["s1"])[0].autoFix).toBeUndefined();
 
     poller2.destroy();
     vi.useRealTimers();

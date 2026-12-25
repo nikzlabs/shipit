@@ -31,8 +31,6 @@ import type { ServiceManager } from "../service-manager.js";
 
 export { forkSession, forkReportSinks, mergeSession, type ForkReportSinks } from "./session-fork-merge.js";
 export {
-  DEFAULT_MAX_ACTIVE_SPAWNED_SESSIONS,
-  DEFAULT_MAX_SPAWNED_SESSIONS_PER_TURN,
   DEFAULT_MAX_SHIPIT_FIX_SESSIONS_PER_TURN,
   DEFAULT_WAIT_FOR_CHILD_IDLE_MS,
   MAX_WAIT_FOR_CHILD_IDLE_MS,
@@ -46,16 +44,6 @@ export {
   ResolvedChildMessageError,
   waitForChildIdle,
   registerMergeWatch,
-} from "./child-sessions.js";
-export type {
-  SpawnChildSessionOptions,
-  SpawnChildSessionResult,
-  DiscardSpawnedChild,
-  ChildSessionView,
-  ChildViewProjections,
-  SendChildMessageResult,
-  WaitForChildIdleResult,
-  RegisterMergeWatchResult,
 } from "./child-sessions.js";
 
 export function getSessionStatus(
@@ -75,24 +63,6 @@ export function getChatHistory(
   sessionId: string,
 ) {
   return projectMessagesForWire(sessionId, chatHistoryManager.load(sessionId) as PersistedMessage[]);
-}
-
-export function listWorktrees(
-  sessionManager: SessionManager,
-  sessionId: string,
-): { sessionId: string; branch: string; path: string }[] {
-  const session = sessionManager.get(sessionId);
-  const siblings = session?.remoteUrl
-    ? sessionManager.findAllByRemoteUrl(session.remoteUrl)
-    : [session].filter(Boolean) as SessionInfo[];
-
-  const worktrees: { sessionId: string; branch: string; path: string }[] = [];
-  for (const s of siblings) {
-    if (s.workspaceDir && s.branch) {
-      worktrees.push({ sessionId: s.id, branch: s.branch, path: s.workspaceDir });
-    }
-  }
-  return worktrees;
 }
 
 export function listAllSessions(
@@ -495,9 +465,9 @@ export function setSessionPinned(
   return { session: updated, sessions: sessionManager.list() };
 }
 
-export const DEFAULT_MAX_KEEP_PREVIEW_RUNNING = 1;
+const DEFAULT_MAX_KEEP_PREVIEW_RUNNING = 1;
 
-export function resolveMaxKeepPreviewRunning(env: NodeJS.ProcessEnv = process.env): number {
+function resolveMaxKeepPreviewRunning(env: NodeJS.ProcessEnv = process.env): number {
   const raw = env.MAX_KEEP_PREVIEW_RUNNING?.trim();
   if (!raw) return DEFAULT_MAX_KEEP_PREVIEW_RUNNING;
   const parsed = Number(raw);
@@ -857,16 +827,12 @@ async function tearDownAndArchive(
   };
 }
 
-// Sidebar visibility handles excess merged sessions; this does not archive them.
-export async function markMergedAndPruneExcess(
+export async function markMergedAndDeleteRemoteBranch(
   sessionManager: SessionManager,
-  _runnerRegistry: SessionRunnerRegistry,
   getBareCacheDir: (url: string) => string,
   sessionId: string,
-  _pruneVolumes?: (sessionId: string) => Promise<void>,
   createRepoGit?: (dir: string) => RepoGit,
   githubAuthManager?: GitHubAuthManager,
-  _containerManager?: { destroy(sessionId: string): Promise<void> } | null,
 ): Promise<{ sessions: SessionInfo[] }> {
   sessionManager.markMerged(sessionId);
 

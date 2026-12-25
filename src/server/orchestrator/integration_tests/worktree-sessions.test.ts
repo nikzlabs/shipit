@@ -100,25 +100,6 @@ describe("Integration: Session clones", () => {
     return sessionId;
   }
 
-  it("list sibling sessions returns 404 for nonexistent session", async () => {
-    const res = await app.inject({ method: "GET", url: "/api/sessions/nonexistent/worktrees" });
-    expect(res.statusCode).toBe(404);
-  });
-
-  it("list sibling sessions returns empty for session without remoteUrl", async () => {
-    const client = await TestClient.connect(port);
-    await client.receive();
-
-    const sessionId = await createAndActivateSession(client, "Parent");
-
-    const res = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/worktrees` });
-    expect(res.statusCode).toBe(200);
-    const worktrees = res.json().worktrees;
-    expect(worktrees.length).toBe(0);
-
-    client.close();
-  });
-
   it("archiving a forked session with no remote keeps its workspace", async () => {
     const client = await TestClient.connect(port);
     await client.receive();

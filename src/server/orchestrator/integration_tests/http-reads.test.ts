@@ -207,16 +207,6 @@ describe("Integration: HTTP GET endpoints", () => {
     expect(body.pr).toBeNull();
   });
 
-  it("GET /api/sessions/:id/worktrees returns sibling session list", async () => {
-    await createSession("s1", "Session 1");
-
-    const res = await app.inject({ method: "GET", url: "/api/sessions/s1/worktrees" });
-    expect(res.statusCode).toBe(200);
-    const body = res.json();
-    expect(body).toHaveProperty("worktrees");
-    expect(Array.isArray(body.worktrees)).toBe(true);
-  });
-
   it("GET /api/sessions/:id/docs includes the issue pointer from frontmatter", async () => {
     const dir = await createSession("s-feat2", "Doc Session");
     const featureDir = path.join(dir, "docs", "001-test-feature");

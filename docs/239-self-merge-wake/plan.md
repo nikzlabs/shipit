@@ -92,7 +92,7 @@ exclusions there stay.
 ### Derived — implementation constraints, not requirements
 
 The reset safety gate; `merge-observed`, the retry supervisor and startup reconcile
-(inherited from docs/196, not built); firing after `markMergedAndPruneExcess`; the live
+(inherited from docs/196, not built); firing after `markMergedAndDeleteRemoteBranch`; the live
 open-PR lookup; arming replacing an existing self-watch; the self-watch's own column,
 apart from a parent's watch; explicit-mode bypass of docs/218's preference;
 `handWorkspaceBackToWorker`; the co-located prompt file and card persistence (repo-wide
@@ -121,7 +121,7 @@ all come by inheritance rather than reimplementation.
 is the session's own (`SessionInfo.selfMergeWatch`). Each arm path reads and writes only
 its own column, so neither can displace or block the other, and one merge delivers both:
 the parent's from `onPrTerminalState`, the session's own after
-`markMergedAndPruneExcess`. `SessionManager.listPendingMergeWatches` lists both, so a
+`markMergedAndDeleteRemoteBranch`. `SessionManager.listPendingMergeWatches` lists both, so a
 session can appear twice; `kind` tells them apart.
 
 > **Why — the 2026-10-10 incident.** The first design put both kinds in `merge_watch` and
@@ -200,7 +200,7 @@ could only infer from timing which watch a session held.
 
 ## Delivery
 
-**Fire from `onMergeDetectedCb`, after `markMergedAndPruneExcess` resolves.** Earlier —
+**Fire from `onMergeDetectedCb`, after `markMergedAndDeleteRemoteBranch` resolves.** Earlier —
 from `onPrTerminalState` — races the remote-branch deletion, so the agent could reset and
 push a branch about to be deleted. The callback's signature stays sessionId-only: the PR
 facts come from the `onPrTerminalState` event of the same merge, which

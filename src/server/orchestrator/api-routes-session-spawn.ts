@@ -11,7 +11,6 @@ import { recordCompactionRequest } from "./services/agent-compaction-request.js"
 import {
   getGitLog,
   getUsageStats,
-  listWorktrees,
   getChatHistory,
   spawnChildSession,
   SpawnRepositoryUntrustedError,
@@ -149,15 +148,6 @@ export async function registerSessionSpawnRoutes(
       return;
     }
     return { stats: getUsageStats(deps.usageManager) };
-  });
-
-  app.get<{ Params: { id: string } }>("/api/sessions/:id/worktrees", async (request, reply) => {
-    const session = sessionManager.get(request.params.id);
-    if (!session) {
-      reply.code(404).send({ error: "Session not found" });
-      return;
-    }
-    return { worktrees: listWorktrees(sessionManager, request.params.id) };
   });
 
   app.post<{

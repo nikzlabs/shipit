@@ -2,13 +2,13 @@
 
 ## Goal
 
-Complete the PR lifecycle. When CI passes, the user can merge from the inline card with their preferred merge method. Auto-merge uses GitHub's native auto-merge (GraphQL mutation) so it works even without a browser tab. After merge, the session is automatically archived.
+Complete the PR lifecycle. When CI passes, the user can merge from the inline card with their preferred merge method. Auto-merge uses GitHub's native auto-merge (GraphQL mutation) so it works even without a browser tab. After merge, the session is marked as merged.
 
 ## What ships
 
 1. **Merge button with method dropdown** on the inline card
 2. **Auto-merge toggle** — enables GitHub native auto-merge via GraphQL mutation
-3. **Post-merge archive** — card shows "merged" state, session auto-archived
+3. **Post-merge state** — card shows "merged" state, session marked as merged
 4. **Clear error messages** when GitHub repo settings prevent auto-merge
 
 ## Card rendering
@@ -231,12 +231,12 @@ When both toggles are on, the full autonomous loop runs:
 ```
 CI fails → auto-fix sends fix prompt → Claude fixes + pushes
   → CI re-runs → CI passes → GitHub auto-merges
-  → poller detects merge → session archived
+  → poller detects merge → session marked as merged
 ```
 
-This is the "fire and forget" mode. The user can close their browser and come back to a merged PR and archived session.
+This is the "fire and forget" mode. The user can close their browser and come back to a merged PR.
 
-## Post-merge: detect + archive
+## Post-merge: detect + mark as merged
 
 ### Detection
 
@@ -253,17 +253,14 @@ When merge is detected:
 2. Shows: `✓ PR #42 merged into main`
 3. "View PR" link remains
 
-### Session archive
+### Session after merge
 
-After merge (implemented in `markMergedAndPruneExcess` — `services/session.ts`):
+After merge (implemented in `markMergedAndDeleteRemoteBranch` — `services/session.ts`):
 
 1. Server calls `sessionManager.markMerged(sessionId)` — sets `merged_at` so the session shows as merged.
-2. Server deletes the remote head branch via `RepoGit.deleteBranch()` on the bare cache (best-effort; refreshes embedded credentials first, swallows "ref does not exist" and any push failure so housekeeping never blocks the merge flow). Many repos have GitHub's "automatically delete head branches" setting on, in which case this is a harmless no-op.
-3. Excess merged sessions beyond `MAX_MERGED_SESSIONS_PER_REPO = 3` (per repository) are archived — `archiveSession` disposes the runner, drops named volumes, and removes the workspace directory. The "keep the 3 most recent" ranking is by **most-recent activity** — `max(merged_at, last_used_at)` parsed in JS (the two columns use different on-disk formats, so a lexical SQL `MAX()` would be wrong) — **not merge time alone**. This protects a session merged long ago that the user has returned to (e.g. to open a follow-up PR): its bumped `last_used_at` keeps it out of the archive slice. `last_used_at` is refreshed at turn *start* (`runAgentWithMessage`) as well as turn end (`agent-listeners` on `agent_result`), so resuming work registers immediately. As a hard backstop, a session whose agent is **currently running** (`runnerRegistry.get(id)?.running`) is never auto-archived — archiving force-disposes the runner and would kill a live turn and delete the workspace mid-work.
-4. SSE broadcasts `session_list` update — sessions move to the archived section in the sidebar as they're pruned.
-5. The session remains readable (user can scroll chat history) but no new messages can be sent.
-
-Future work may allow reusing the archived session's context (chat history, file state) when starting a new session on the same repo. A janitor sweep for historical orphan branches (merged before the deletion hook existed) is also possible — would live alongside `disk-janitor.ts`.
+2. Server deletes the remote head branch via `RepoGit.deleteBranch()` on the bare cache (best-effort; swallows "ref does not exist" and any push failure so housekeeping never blocks the merge flow). Many repos have GitHub's "automatically delete head branches" setting on, in which case this is a harmless no-op.
+3. Nothing is archived. Resolved sessions beyond `MAX_MERGED_SESSIONS_PER_REPO` only leave the sidebar list (`filterVisibleInSidebar` in `sessions.ts`, docs/161-archival-tiers-and-listing).
+4. SSE broadcasts a `session_list` update.
 
 ## SSE broadcast shape
 
@@ -341,7 +338,7 @@ None — all changes fit into existing files.
 |---|---|
 | `src/server/shared/types/github-types.ts` | Add `PrAutoMergeError`, extend `PrStatusSummary` with `autoMerge` |
 | `src/server/orchestrator/github-auth.ts` | Add `disableAutoMerge()` GraphQL mutation |
-| `src/server/orchestrator/pr-status-poller.ts` | Detect merged PRs (missing from OPEN results), trigger session archive, manage `autoMerge` state |
+| `src/server/orchestrator/pr-status-poller.ts` | Detect merged PRs (missing from OPEN results), mark the session as merged, manage `autoMerge` state |
 | `src/server/orchestrator/api-routes.ts` | Add `POST .../pr/auto-merge`, `POST .../pr/merge-method` |
 | `src/server/orchestrator/services/github.ts` | Add `toggleAutoMerge()`, `updateMergeMethod()` |
 | `src/client/components/PrLifecycleCard.tsx` | Merge button + dropdown, auto-merge toggle, error messages with links, merged state |
@@ -359,8 +356,8 @@ None — all changes fit into existing files.
 - `POST .../pr/auto-merge` disable — calls `disableAutoMerge` mutation
 - `POST .../pr/merge-method` — updates stored preference, re-enables auto-merge with new method if active
 - `POST .../pr/merge` with `method` — merges with specified method
-- Poller detects merged PR → session archived, SSE broadcast sent
-- Combined flow: auto-fix + auto-merge both enabled → CI fails → fix → CI passes → merged → archived
+- Poller detects merged PR → session marked as merged, SSE broadcast sent
+- Combined flow: auto-fix + auto-merge both enabled → CI fails → fix → CI passes → merged
 
 ### Component tests
 

@@ -470,21 +470,21 @@ describe("ComposeCli — container-topology bracket", () => {
     tmp = undefined;
   });
 
-  function makeCli(bracketed: boolean, runner?: ComposeRunner, query?: ComposeQuery) {
+  function makeCli(bracketed: boolean) {
     let open = 0;
     const openWhileRunning: number[] = [];
-    const defaultRunner: ComposeRunner = async () => { openWhileRunning.push(open); };
+    const runner: ComposeRunner = async () => { openWhileRunning.push(open); };
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), "compose-bracket-"));
     const cli = new ComposeCli({
       sessionId: SID,
       workspaceDir: path.join(tmp, "workspace"),
       composeStateDir: path.join(tmp, "state", "compose"),
-      confined: confinedVia(runner ?? defaultRunner),
-      composeQuery: query ?? vi.fn(async () => ""),
-      composeRunner: runner ?? defaultRunner,
+      confined: confinedVia(runner),
+      composeQuery: vi.fn(async () => ""),
+      composeRunner: runner,
       ...(bracketed ? { onTopologyChange: () => { open++; return () => { open--; }; } } : {}),
     });
-    return { cli, openWhileRunning, open: () => open, observe: () => openWhileRunning.push(open) };
+    return { cli, openWhileRunning, open: () => open };
   }
 
   it("holds a bracket open across each `up`", async () => {

@@ -85,7 +85,7 @@ export function renderKnownHosts(entries: readonly AliasedSshHost[]): string {
  * what makes revocation work: a `.pub` left behind after a grant is removed
  * would keep `ssh <alias>` looking configured.
  */
-export function provisionSessionSsh(
+function provisionSessionSsh(
   credentialsRoot: string,
   sessionId: string,
   entries: readonly AliasedSshHost[],

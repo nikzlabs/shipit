@@ -7,9 +7,10 @@ description: Decouple session *visibility* in the sidebar from *disk reclamation
 
 > **Status note (Parts 1–3 shipped):** Part 1 (listing decoupled from disk),
 > Part 2 (the disk-idle escalation ladder), and Part 3 (fresh-fetch restore) are
-> implemented. `markMergedAndPruneExcess` is listing-only (no `fs.rm`, no
-> auto-archive); demotion out of the sidebar is the `filterVisibleInSidebar`
-> predicate's job. The full `hot → light → evicted` ladder now exists
+> implemented. `markMergedAndDeleteRemoteBranch` (named
+> `markMergedAndPruneExcess` when this plan was written) does not touch the
+> workspace and archives nothing; demotion out of the sidebar is the
+> `filterVisibleInSidebar` predicate's job. The full `hot → light → evicted` ladder now exists
 > (`escalateDiskTiers` in `disk-janitor.ts`): `hot → light` drops the
 > per-session `node_modules`/build volumes while keeping the checkout, and
 > `light → evicted` wipes the workspace (after auto-commit + push remediation of
@@ -855,7 +856,7 @@ If we land this in slices, the highest-value, lowest-risk first step is
 - `src/server/orchestrator/sessions.ts` — `list()`, `listAll()`,
   schema/migration.
 - `src/server/orchestrator/services/session.ts` — `archiveSession`,
-  `unarchiveSession`, `markMergedAndPruneExcess`; new tier transitions + guards.
+  `unarchiveSession`, `markMergedAndDeleteRemoteBranch`; new tier transitions + guards.
 - `src/server/orchestrator/checkout-durability.ts` — the one rule every path
   that deletes a checkout must clear (Part 5).
 - `src/server/orchestrator/repo-git.ts` — `fetchCache` (TTL bypass on restore),

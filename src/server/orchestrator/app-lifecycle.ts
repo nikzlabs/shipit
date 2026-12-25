@@ -41,7 +41,7 @@ import { getErrorMessage } from "./validation.js";
 import type { LogStore } from "./log-store.js";
 import { fetchCIFailureLogs, buildCIFixPrompt, dispatchAutoFix } from "./services/github.js";
 import type { AutoPushScheduler } from "./services/auto-push-scheduler.js";
-import { markMergedAndPruneExcess } from "./services/session.js";
+import { markMergedAndDeleteRemoteBranch } from "./services/session.js";
 import { announceResetStateOnMerge } from "./services/pre-turn-reset.js";
 import { runAutoResolveAttempt } from "./services/rebase-driver.js";
 import type { AutoResolveResult, RebaseAndResolveCb } from "./auto-conflict-resolve-manager.js";
@@ -866,9 +866,7 @@ export interface PrPollerDeps {
   createRepoGit: (dir: string) => RepoGit;
   createGitManager: (dir: string) => GitManager;
   getBareCacheDir: (repoUrl: string) => string;
-  pruneSessionVolumes?: (sessionId: string) => Promise<void>;
   onRepoMainAdvanced?: (repoUrl: string) => void;
-  containerManager?: SessionContainerManager | null;
   mergeWatchManager?: MergeWatchManager;
   chatHistoryManager?: ChatHistoryManager;
   credentialStore?: CredentialStore;
@@ -885,8 +883,8 @@ export function createPrStatusPoller(
 ): PrStatusPoller {
   const {
     deps, githubAuthManager, sessionManager, sseBroadcast,
-    runnerRegistry, defaultAgentId, createRepoGit, getBareCacheDir, pruneSessionVolumes,
-    onRepoMainAdvanced, containerManager, mergeWatchManager,
+    runnerRegistry, defaultAgentId, createRepoGit, getBareCacheDir,
+    onRepoMainAdvanced, mergeWatchManager,
     createGitManager, chatHistoryManager, credentialStore,
     drainQueueForSession, autoPushScheduler, agentMergeClaims, issueTriggers,
   } = pollerDeps;
@@ -1002,9 +1000,8 @@ export function createPrStatusPoller(
       : {}),
     onMergeDetectedCb: async (sessionId) => {
       try {
-        const result = await markMergedAndPruneExcess(
-          sessionManager, runnerRegistry, getBareCacheDir, sessionId,
-          pruneSessionVolumes, createRepoGit, githubAuthManager, containerManager,
+        const result = await markMergedAndDeleteRemoteBranch(
+          sessionManager, getBareCacheDir, sessionId, createRepoGit, githubAuthManager,
         );
         sseBroadcast("session_list", { sessions: result.sessions });
         console.log(`[pr-poller] Post-merge: marked ${sessionId} as merged`);

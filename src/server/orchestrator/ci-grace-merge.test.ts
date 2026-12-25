@@ -18,7 +18,7 @@ describe("shouldWaitForMergeChecks", () => {
   it("waits on the first sight of zero checks, with no CI history at all", () => {
     const t = tracker();
     expect(t.shouldWaitForMergeChecks({ repoKey: REPO, prNumber: 7, headSha: SHA })).toBe(true);
-    expect(t.shouldForcePending({ sessionId: "s1", repoKey: REPO, repoUrl: undefined, headSha: SHA })).toBe(false);
+    expect(t.shouldForcePending({ sessionId: "s1", repoKey: REPO, headSha: SHA })).toBe(false);
   });
 
   it("stops waiting once the window has passed", () => {

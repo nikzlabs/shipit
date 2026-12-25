@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { PrStatusPoller, PR_STATUS_POLL_INTERVAL_MS } from "./pr-status-poller.js";
+import { PrStatusPoller } from "./pr-status-poller.js";
+import { PR_STATUS_POLL_INTERVAL_MS } from "./pr-polling-supervisor.js";
 import {
   makeFakeRegistry,
   makeGraphQLPrNode,

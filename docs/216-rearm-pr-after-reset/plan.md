@@ -91,7 +91,7 @@ On a merged session with `headIsAtBase(prior.baseBranch)` true:
    docs/202 "Transport").
 
 On reload the card is reconstructed from server state: `mergedAt` and `pr_status`
-are now null, so the SSE snapshot (`getAllStatuses` → `applyPrStatusUpdates`
+are now null, so the SSE snapshot (`getStatusesFor` → `applyPrStatusUpdates`
 snapshot branch) prunes the merged card and nothing stale rehydrates — the
 "cleared" half of the deliverable. The next genuine new-work turn commits, the
 session is no longer merged, and the normal `emitPrLifecycleAfterCommit` flow (or
