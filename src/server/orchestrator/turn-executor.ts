@@ -3,7 +3,7 @@ import { desiredSpawnIdentity } from "./service-routing.js";
 import { withCodeMode } from "./code-mode.js";
 import { withAutoMemory } from "./claude-memory.js";
 import { withAutoCompactWindow } from "./claude-compact-window.js";
-import { requeueUndeliveredSteers, wireAgentListeners } from "./ws-handlers/agent-listeners.js";
+import { requeueUndeliveredSteers, saveAttemptOutput, wireAgentListeners } from "./ws-handlers/agent-listeners.js";
 import { createAgentStderrTail } from "./agent-stderr-tail.js";
 import {
   detectHardExhaustion,
@@ -641,8 +641,7 @@ export async function executeAgentTurn(
   // commits, nor retries, nor clears `running` (post-turn invariant 3).
   const finalizeAttemptOutput = (): Promise<void> =>
     postTurnStep("finalize-attempt-output", () => {
-      if (!runner) return;
-      finalizeTurnRows(deps.listenerDeps.chatHistoryManager, runner, sessionId, { skipEmpty: true });
+      if (runner) saveAttemptOutput(runner, deps.listenerDeps.chatHistoryManager, sessionId);
     });
   // The error listener stood down for recovery, so the outcome it records is recorded here.
   const noteErrorInFailedRecovery = (): Promise<void> =>
@@ -687,6 +686,8 @@ export async function executeAgentTurn(
       return false;
     }
   };
+  // Neither a turn the CLI started nor one adopted after a restart has its prompt here.
+  const promptUnknown = (): boolean => servingAdoptedTurn || input.adopt === true;
   const attemptAuthRecovery = async (surfaceFailure: () => void): Promise<boolean> => {
     let healed: boolean;
     try {
@@ -724,7 +725,7 @@ export async function executeAgentTurn(
       if (
         !recoveryRetryUsed
         && !runner?.disposed
-        && !servingAdoptedTurn
+        && !promptUnknown()
         && capturedCredentialRoute?.providerRouteKind === "account"
         && !!capturedCredentialRoute.providerRouteId
         && policy
@@ -756,7 +757,7 @@ export async function executeAgentTurn(
     }
     // An adopted turn does not own input.prompt. Heal it, but never rerun its predecessor.
     await settleHandovers();
-    if (servingAdoptedTurn) {
+    if (promptUnknown()) {
       console.log(
         `[turn] auth healed for ${sessionId}; adopted turn ends without re-dispatch (docs/140)`,
       );
@@ -768,7 +769,8 @@ export async function executeAgentTurn(
       }
       // Before the notice, so its row lands after the output the kill cut short.
       await finalizeAttemptOutput();
-      await postTurnStep("auth-stand-down", standDownAfterAuthHeal);
+      // An idle compaction has no work to continue.
+      if (!maintenanceTurn) await postTurnStep("auth-stand-down", standDownAfterAuthHeal);
       await settleTurnWithoutRedispatch();
       return true;
     }
@@ -1030,9 +1032,7 @@ export async function executeAgentTurn(
         capturedCredentialRoute?.providerRouteId,
       );
       // The error listener has not persisted this output yet; save it before retry resets it.
-      if (runner) {
-        finalizeTurnRows(deps.listenerDeps.chatHistoryManager, runner, sessionId, { skipEmpty: true });
-      }
+      if (runner) saveAttemptOutput(runner, deps.listenerDeps.chatHistoryManager, sessionId);
     } catch (prepErr) {
       console.error("[turn] quota-retry preparation failed; leaving the turn to the error path:", prepErr);
       return false;
@@ -1144,10 +1144,11 @@ export async function executeAgentTurn(
   deps.listenerDeps.sseBroadcast("session_list", { sessions: deps.listenerDeps.sessionManager.list() });
 
   // Before the listeners below, so `onError` can read the error that ended the turn.
-  agent.on("error", (err: Error) => {
+  const noteRecoveryError = (err: Error): void => {
     lastAgentError = err;
     if (authRecoveryFailed && turnIsCurrent()) void noteErrorInFailedRecovery();
-  });
+  };
+  agent.on("error", noteRecoveryError);
   // Also before them (docs/235 §9): a stopped process still sends a task notification, and
   // the listeners below adopt that as a new turn, which starts a new Stop record.
   let userStopSeen = false;
@@ -1658,6 +1659,11 @@ export async function executeAgentTurn(
       return;
     }
     if (event.type !== "agent_result") return;
+    // As for `done`: recovery decides how this turn ends.
+    if (automaticRecoveryInProgress) {
+      if (event.error) noteRecoveryError(new Error(event.error));
+      return;
+    }
     // Which turn this result ends is decided by the order events arrived in, so
     // it is taken BEFORE yielding: the await below can span a replay or a wake,
     // and a result must not answer a turn that began while it was waiting.
@@ -2082,7 +2088,8 @@ export async function executeAgentTurn(
       if (!runner || !(consumeSetupStop(runner) || runner.disposed)) return false;
       runner.wasInterrupted = true;
       // A disposed runner no longer hears its process, which a shutdown may have left alive on purpose.
-      if (input.reuseExistingAgent && !runner.disposed) agent.kill();
+      // A force-kill can have ended the resident already, and its exit is not heard again.
+      if (input.reuseExistingAgent && !runner.disposed && runner.getAgent() === agent) agent.kill();
       else agent.emit("done", 0);
       return true;
     };

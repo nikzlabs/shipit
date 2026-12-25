@@ -3,6 +3,15 @@ import { EventEmitter } from "node:events";
 import { SessionRunner } from "../session-runner.js";
 import type { SystemTurnDeps } from "../session-runner.js";
 import type { AgentId } from "../../shared/types.js";
+import type { WsServerMessage } from "../../shared/types.js";
+import { DatabaseManager } from "../../shared/database.js";
+import { ChatHistoryManager } from "../chat-history.js";
+import { persistTurnInProgress } from "../chat-card-persistence.js";
+import { executeAgentTurn } from "../turn-executor.js";
+import { killAgent } from "../services/recovery.js";
+import { deliverWaitingMessages } from "../dispatch-steering.js";
+import { noteTurnReady } from "../turn-stop-request.js";
+import { recordSteeredMessage } from "../ws-handlers/agent-message-builder.js";
 import { testDispatch } from "./dispatch-test-helpers.js";
 import { buildAccountFailoverNote } from "../account-failover-note.js";
 
@@ -140,6 +149,249 @@ async function waitFor(fn: () => boolean, label = "condition", timeoutMs = 2000)
   }
   throw new Error(`Timed out waiting for ${label}`);
 }
+
+describe("a turn whose sign-in is under repair keeps to itself (docs/179)", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  async function startHeal(opts: { route?: { kind: "account"; id: string }; steer?: string; silent?: boolean;
+    beforeFailure?: (runner: SessionRunner, deps: SystemTurnDeps) => Promise<void>;
+  } = {}) {
+    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
+    const agents: FakeAgent[] = [];
+    let endHeal!: (healed: boolean) => void;
+    const heal = new Promise<boolean>((resolve) => { endHeal = resolve; });
+    const { deps, sseBroadcast } = makeDeps(agents, vi.fn().mockReturnValue(heal), opts.route);
+    const history = new ChatHistoryManager(new DatabaseManager(":memory:"));
+    deps.listenerDeps.chatHistoryManager = history;
+    deps.routeProfile = vi.fn().mockReturnValue({ serviceId: "anthropic", billingMode: "sub" });
+    deps.buildRunParams = vi.fn(async (_s: string, _a: AgentId, prompt: string) => ({ prompt, cwd: "/tmp/s1" }));
+    if (opts.beforeFailure) deps.steerInputs = () => ({ liveSteering: true, steeringCapable: true });
+    runner.setSystemTurnDeps(deps);
+    const messages: WsServerMessage[] = [];
+    runner.on("message", (m) => messages.push(m));
+    const settled = vi.fn();
+    runner.dispatch(testDispatch({ text: "first", onTurnComplete: settled }));
+    await waitFor(() => agents[0]?.run.mock.calls.length === 1, "first agent run");
+    if (!opts.silent) agents[0]!.emit("event", { type: "agent_assistant", content: [{ type: "text", text: "First partial" }] });
+    if (opts.steer) recordSteeredMessage(runner, opts.steer, { assembledPrompt: opts.steer });
+    await opts.beforeFailure?.(runner, deps);
+    agents[0]!.emit("auth_required");
+    const settle = async () => { for (let i = 0; i < 20; i++) await flush(); };
+    const rows = () => history.load("s1").map((m) => m.text);
+    const prompts = () => agents.map((a) => a.run.mock.calls[0]?.[0]?.prompt as string | undefined);
+    return { runner, agents, deps, sseBroadcast, history, messages, settled, endHeal, settle, rows, prompts };
+  }
+
+  /** `reply` is the worker's: the failed sign-in has already killed the process, or it dies now. */
+  async function forceKill(
+    runner: SessionRunner, reply: "nothing to kill" | "killed", duringKill?: () => Promise<void>,
+  ): Promise<unknown> {
+    const target = Object.assign(runner, {
+      killAgentOnWorker: async () => {
+        await flush();
+        await duringKill?.();
+        if (reply === "nothing to kill") throw new Error("No agent running");
+        runner.setAgent(null);
+      },
+    });
+    return killAgent({
+      sessionManager: { get: () => ({}), dropPendingCompactionNote: vi.fn() } as never,
+      containerManager: null,
+      runnerRegistry: { get: () => target } as never,
+      defaultAgentId: "claude" as AgentId,
+    }, "s1", { stoppedByUser: true });
+  }
+
+  describe.each(["nothing to kill", "killed"] as const)("a force-kill during the heal (worker: %s)", (reply) => {
+    it.each([
+      ["fails", false, undefined],
+      ["fails with another account to try", false, { kind: "account" as const, id: "acct-a" }],
+      ["succeeds", true, undefined],
+    ])("ends the turn when the heal %s, and only then starts the next message", async (_name, healed, route) => {
+      const t = await startHeal({ route });
+      await expect(forceKill(t.runner, reply)).resolves.toEqual({ killed: true, noop: false });
+      t.runner.dispatch(testDispatch({ text: "newer" }));
+      await t.settle();
+      expect(t.runner.running).toBe(true);
+      expect(t.agents).toHaveLength(1);
+
+      t.endHeal(healed);
+      await waitFor(() => t.prompts().includes("newer"), "newer turn run");
+      await t.settle();
+      expect(t.prompts().filter((p) => p !== undefined)).toEqual(["first", "newer"]);
+      expect(t.deps.autoCommit).toHaveBeenCalledTimes(1);
+      expect(t.settled).toHaveBeenCalledTimes(1);
+      expect(t.runner.running).toBe(true);
+
+      const newer = t.agents.at(-1)!;
+      newer.emit("event", { type: "agent_assistant", content: [{ type: "text", text: "Newer answer" }] });
+      newer.emit("event", { type: "agent_result", status: "success", sessionId: "cli" });
+      newer.emit("done", 0);
+      await waitFor(() => !t.runner.running, "newer turn finished");
+      const notice = healed ? [] : [expect.stringContaining(route ? "could not authenticate" : "not authenticated")];
+      expect(t.rows()).toEqual(["first", "First partial", ...notice, "newer", "Newer answer"]);
+      t.runner.dispose({ force: true });
+    });
+
+    it("also ends the retry that the heal has already started to set up", async () => {
+      const t = await startHeal();
+      let ready!: () => void;
+      const setup = new Promise<void>((resolve) => { ready = resolve; });
+      t.deps.prepareAgentEnv = vi.fn().mockImplementation(async () => { await setup; return undefined; });
+      t.endHeal(true);
+      await waitFor(() => t.agents.length === 2, "retry setup");
+      await forceKill(t.runner, reply);
+      ready();
+      await waitFor(() => !t.runner.running, "turn ended");
+      await t.settle();
+      expect(t.prompts()).toEqual(["first", undefined]);
+      expect(t.settled).toHaveBeenCalledTimes(1);
+      t.runner.dispose({ force: true });
+    });
+  });
+
+  it("a force-kill that is answered when the retry already sets up ends the retry", async () => {
+    const t = await startHeal();
+    let ready!: () => void;
+    const setup = new Promise<void>((resolve) => { ready = resolve; });
+    t.deps.prepareAgentEnv = vi.fn().mockImplementation(async () => { await setup; return undefined; });
+    await forceKill(t.runner, "nothing to kill", async () => {
+      t.endHeal(true);
+      await waitFor(() => t.agents.length === 2, "retry setup");
+    });
+    ready();
+    await waitFor(() => !t.runner.running, "turn ended");
+    expect(t.prompts()).toEqual(["first", undefined]);
+    t.runner.dispose({ force: true });
+  });
+
+  it.each(["typed while the agent was busy", "sent to a turn by dispatch"])("an unread message %s keeps its permission mode", async (how) => {
+    const t = await startHeal({ beforeFailure: async (runner, deps) => {
+      Object.assign(runner.getAgent()!, { sendUserMessage: vi.fn() });
+      noteTurnReady(runner);
+      const message = { text: "unread", permissionMode: "plan", execution: "interactive" } as const;
+      if (how.startsWith("typed")) {
+        runner.enqueue(message);
+        await deliverWaitingMessages(runner, deps);
+      } else {
+        runner.dispatch(testDispatch(message));
+      }
+      await waitFor(() => runner.steeredMessages.length === 1, "steered");
+    } });
+    t.agents[0]!.emit("done", 0);
+    t.endHeal(false);
+    await waitFor(() => t.agents[1]?.run.mock.calls.length === 1, "queued turn run");
+    expect(t.prompts()[1]).toBe("unread");
+    expect(t.runner.appliedPermissionMode).toBe("plan");
+    t.runner.dispose({ force: true });
+  });
+
+  it("an unread message stays a row when the queue is full", async () => {
+    const t = await startHeal({ steer: "unread" });
+    for (let i = 0; i < 50; i++) t.runner.enqueue({ text: `queued ${i}`, execution: "interactive" });
+    t.endHeal(true);
+    await waitFor(() => t.agents[1]?.run.mock.calls.length === 1, "retry run");
+    expect(t.rows()).toEqual(["first", "First partial", "unread"]);
+    t.runner.dispose({ force: true });
+  });
+
+  it.each([
+    ["fails", false, ["first", "queued"]],
+    ["succeeds", true, ["first", "first"]],
+  ])("a result during a heal that %s does not start the queue", async (_name, healed, prompts) => {
+    const t = await startHeal();
+    t.runner.dispatch(testDispatch({ text: "queued" }));
+    // The order of the OpenCode 2 adapter when its account sync fails.
+    t.agents[0]!.emit("event", { type: "agent_result", status: "error", sessionId: "cli", error: "Credentials expired." });
+    t.agents[0]!.emit("done", 1);
+    await t.settle();
+    expect(t.agents).toHaveLength(1);
+    expect(t.runner.running).toBe(true);
+    expect(t.messages.some((m) => m.type === "session_status" && !m.running)).toBe(false);
+    expect(t.messages.some((m) => m.type === "agent_event" && m.event.type === "agent_result")).toBe(false);
+
+    t.endHeal(healed);
+    await waitFor(() => t.agents[1]?.run.mock.calls.length === 1, "next run");
+    await t.settle();
+    expect(t.prompts()).toEqual(prompts);
+    expect(t.runner.running).toBe(true);
+    if (!healed) expect(t.runner.lastTurnErrored).toBe(true);
+    t.runner.dispose({ force: true });
+  });
+
+  it("a message that the retry's agent never read goes back to the queue when the retry fails sign-in too", async () => {
+    const t = await startHeal();
+    t.endHeal(true);
+    await waitFor(() => t.agents[1]?.run.mock.calls.length === 1, "retry run");
+    recordSteeredMessage(t.runner, "unread", { assembledPrompt: "unread" });
+    t.agents[1]!.emit("auth_required");
+    t.agents[1]!.emit("done", 0);
+    await waitFor(() => t.agents[2]?.run.mock.calls.length === 1, "queued turn run");
+    expect(t.prompts()).toEqual(["first", "first", "unread"]);
+    expect(t.rows().filter((text) => text === "unread")).toHaveLength(1);
+    t.runner.dispose({ force: true });
+  });
+
+  it.each([
+    ["the heal succeeds", true, undefined],
+    ["another account could take over", false, { kind: "account" as const, id: "acct-a" }],
+    ["it is an idle compaction", true, undefined, true],
+  ])("a turn adopted after a restart ends when %s, as its prompt is not known", async (_name, healed, route, silent?: boolean) => {
+    const t = await startHeal();
+    t.agents[0]!.emit("done", 0);
+    t.endHeal(false);
+    await waitFor(() => t.settled.mock.calls.length > 0, "first turn ended");
+    t.runner.residentRoute = route;
+    t.deps.ensureAgentTokenFresh = vi.fn().mockResolvedValue(healed);
+    t.deps.recordStandDown = vi.fn().mockReturnValue({ continues: false });
+    const adopted = makeFakeAgent();
+    t.runner.setAgent(adopted as never);
+    await executeAgentTurn(t.runner, t.deps, adopted as never, {
+      ...(silent ? { compact: true, silent: true } : {}),
+      agentId: "claude" as AgentId, sessionId: "s1", adopt: true, prompt: "", userText: "", emitUserEcho: false,
+      persistUserMessage: () => undefined, isNewSession: false, turnStartHeadHash: null,
+      drainNext: async () => {}, emit: (m) => { t.runner.emitMessage(m); },
+    });
+    const agentsBefore = t.agents.length;
+    adopted.emit("auth_required");
+    await waitFor(() => !t.runner.running, "adopted turn ended");
+    await t.settle();
+    expect(t.agents).toHaveLength(agentsBefore);
+    expect(t.deps.recordStandDown).toHaveBeenCalledTimes(healed && !silent ? 1 : 0);
+    t.runner.dispose({ force: true });
+  });
+
+  it("an unread message that was the only output leaves no row", async () => {
+    const t = await startHeal({ steer: "unread", silent: true });
+    persistTurnInProgress(t.history, t.runner, "s1");
+    expect(t.rows()).toEqual(["first", "unread"]);
+    t.endHeal(true);
+    await t.settle();
+    expect(t.rows()).toEqual(["first"]);
+    t.runner.dispose({ force: true });
+  });
+
+  it.each([
+    ["the heal fails", false, undefined, "done"],
+    ["the heal succeeds", true, undefined, "done"],
+    ["another account takes over", false, { kind: "account" as const, id: "acct-a" }, "done"],
+    ["the killed agent reports an error", true, undefined, "error"],
+  ])("a message the agent never read goes back to the queue when %s", async (_name, healed, route, end) => {
+    const t = await startHeal({ route, steer: "unread" });
+    if (end === "error") t.agents[0]!.emit("error", new Error("worker request aborted"));
+    t.agents[0]!.emit("done", 0);
+    t.endHeal(healed);
+    await waitFor(() => t.agents[1]?.run.mock.calls.length === 1, "next run");
+    await t.settle();
+
+    expect(t.messages.filter((m) => m.type === "message_queued" && m.text === "unread")).toHaveLength(1);
+    const reached = t.prompts()[1] === "unread" ? 1 : t.runner.messageQueue.filter((m) => m.text === "unread").length
+      + t.runner.steeredMessages.filter((s) => s.text === "unread").length;
+    expect(reached).toBe(1);
+    expect(t.rows().filter((text) => text === "unread")).toHaveLength(t.prompts()[1] === "unread" ? 1 : 0);
+    t.runner.dispose({ force: true });
+  });
+});
 
 describe("runtime-401 auto-retry (docs/179)", () => {
   afterEach(() => vi.restoreAllMocks());

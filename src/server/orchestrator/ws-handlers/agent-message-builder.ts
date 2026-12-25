@@ -7,6 +7,7 @@ import type {
   SteeredMessage,
   ToolResultEntry,
 } from "../session-runner.js";
+import { finalizeTurnRows, turnRowsFinalized } from "../chat-card-persistence.js";
 import { nextSendOrder, queueEntryId, requeueInSendOrder } from "../queue-identity.js";
 
 // Keep plan and question cards with the preceding text.
@@ -111,7 +112,7 @@ export function recordSteeredMessage(
   extra?: Pick<
     SteeredMessage,
     "images" | "files" | "uploadPaths" | "assembledPrompt" | "agentInterface" | "messageOrigin" | "automatic"
-    | "bestEffort" | "clientRequestId" | "sendOrder" | "steeredDispatch"
+    | "bestEffort" | "permissionMode" | "clientRequestId" | "sendOrder" | "steeredDispatch"
   >,
 ): string {
   const afterGroupIndex = runner.chatMessageGroups.filter((g) => g.text || g.toolUse.length > 0).length;
@@ -129,6 +130,7 @@ export function recordSteeredMessage(
       assembledPrompt: extra?.assembledPrompt,
       ...(extra?.automatic ? { automatic: true } : {}),
       ...(extra?.bestEffort ? { bestEffort: true } : {}),
+      ...(extra?.permissionMode !== undefined ? { permissionMode: extra.permissionMode } : {}),
       ...(extra?.steeredDispatch ? { steeredDispatch: true } : {}),
       clientRequestId,
       sendOrder: extra?.sendOrder ?? nextSendOrder(),
@@ -147,6 +149,7 @@ export function steerToQueuedMessage(s: SteeredMessage): QueuedMessage {
     ...(s.agentInterface ? { agentInterface: s.agentInterface } : {}),
     ...(s.messageOrigin ? { messageOrigin: s.messageOrigin } : {}),
     ...(s.automatic ? { automatic: true } : {}),
+    ...(s.permissionMode !== undefined ? { permissionMode: s.permissionMode } : {}),
     ...(s.clientRequestId !== undefined ? { clientRequestId: s.clientRequestId } : {}),
     ...(s.sendOrder !== undefined ? { sendOrder: s.sendOrder } : {}),
     ...(s.steeredDispatch ? { steeredDispatch: true } : {}),
@@ -182,4 +185,24 @@ export function requeueUndeliveredSteers(
     );
   }
   return requeued.length;
+}
+
+/** Saves what an attempt showed, once. A message its agent never read is no row of it, but waits again. */
+export function saveAttemptOutput(
+  runner: SessionRunnerInterface,
+  history: Parameters<typeof finalizeTurnRows>[0],
+  sessionId: string,
+): void {
+  if (turnRowsFinalized(runner)) return;
+  const steers = runner.steeredMessages;
+  try {
+    requeueUndeliveredSteers(runner, (m) => runner.emitMessage(m));
+  } catch (err) {
+    // The queue is full: what did not go back stays a row, so that it is not lost.
+    console.error(`[steer-requeue] ${sessionId}:`, err);
+    const queued = new Set(runner.messageQueue.map((m) => m.clientRequestId));
+    runner.steeredMessages = steers.filter((s) => !queued.has(s.clientRequestId));
+  }
+  // A requeued message can already have an in-progress row, also when it was the only output.
+  finalizeTurnRows(history, runner, sessionId, { skipEmpty: runner.steeredMessages.length === steers.length });
 }

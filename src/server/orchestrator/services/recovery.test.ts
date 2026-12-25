@@ -9,7 +9,7 @@ import { SessionRunnerRegistry, type SessionRunnerInterface } from "../session-r
 import type { ServiceManager } from "../service-manager.js";
 import type { PostInterruptCommitDeps } from "./post-interrupt-commit.js";
 import type { WsServerMessage, WsContainerRestarting } from "../../shared/types.js";
-import { beginTurnSetup } from "../turn-stop-request.js";
+import { beginTurnSetup, consumeSetupStop } from "../turn-stop-request.js";
 import { takeSessionHold } from "../session-hold.js";
 
 type StubRunner = SessionRunnerInterface & {
@@ -773,6 +773,32 @@ describe("killAgent — Stop, and a turn that started while it waited (docs/324-
     await expect(killAgent(deps, "rescue-1")).resolves.toEqual({ killed: true, noop: false });
     expect(runner.running).toBe(false);
     expect(dropped).toEqual(["rescue-1"]);
+  });
+
+  it("lets a turn in setup end itself, as Stop does", async () => {
+    const { runner, deps } = setupKill(() => { throw new Error("No agent running"); });
+    beginTurnSetup(runner);
+    await expect(killAgent(deps, "rescue-1", { stoppedByUser: true })).resolves.toEqual({ killed: true, noop: false });
+    expect(runner.running).toBe(true);
+    // A resident whose exit was missed must not hold the turn's end back.
+    expect(runner.getAgent()).toBeNull();
+    expect(consumeSetupStop(runner)).toBe(true);
+  });
+
+  it("does not stop a turn in setup when the kill is not the user's, as after a plugin install", async () => {
+    const { runner, deps } = setupKill(() => { throw new Error("No agent running"); });
+    beginTurnSetup(runner);
+    await expect(killAgent(deps, "rescue-1")).rejects.toMatchObject({ statusCode: 502 });
+    expect(consumeSetupStop(runner)).toBe(false);
+  });
+
+  it.each([
+    ["the worker cannot be reached", "connect ECONNREFUSED", true],
+    ["the worker has no process for a turn past its setup", "No agent running", false],
+  ])("reports a failure when %s", async (_name, message, inSetup) => {
+    const { runner, deps } = setupKill(() => { throw new Error(message); });
+    if (inSetup) beginTurnSetup(runner);
+    await expect(killAgent(deps, "rescue-1", { stoppedByUser: true })).rejects.toMatchObject({ statusCode: 502 });
   });
 
   it("leaves a turn that started while the kill was awaited running", async () => {
