@@ -528,7 +528,8 @@ describe("MonacoCommentWidgets", () => {
     try {
       textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", isComposing: true, bubbles: true }));
       expect(fake.zones.size).toBe(1);
-      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      const cancelButton = zone.domNode.querySelector("button")!;
+      cancelButton.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
       expect(onAdd).not.toHaveBeenCalled();
       expect(fake.zones.size).toBe(0);
       expect(closeDialog).not.toHaveBeenCalled();

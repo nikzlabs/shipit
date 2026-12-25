@@ -125,8 +125,6 @@ export function useVoiceInput(options: UseVoiceInputOptions): VoiceInputApi {
   // does too, but a second start can still take the request over.
   const pendingStartRef = useRef<{ origin: TranscriptOrigin; cancelled: boolean } | null>(null);
   const pttHeldRef = useRef(false);
-  const enabledRef = useRef(enabled);
-  enabledRef.current = enabled;
   const subscribersRef = useRef<Set<(text: string, origin?: TranscriptOrigin) => void>>(new Set());
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const startedAtRef = useRef(0);
@@ -224,7 +222,8 @@ export function useVoiceInput(options: UseVoiceInputOptions): VoiceInputApi {
 
   const startRecording = useCallback((opts?: { hotkeyHeld?: boolean }) => {
     if (!enabled) return;
-    if (opts?.hotkeyHeld) pttHeldRef.current = true;
+    // A clicked start also forgets a held key whose release was never seen.
+    if (opts?.hotkeyHeld || !captureRef.current) pttHeldRef.current = !!opts?.hotkeyHeld;
     if (captureRef.current) return;
     if (state === "transcribing") return;
     if (pendingStartRef.current) {
@@ -248,7 +247,7 @@ export function useVoiceInput(options: UseVoiceInputOptions): VoiceInputApi {
 
         if (pendingStartRef.current !== start) { capture.abort(); return; }
         pendingStartRef.current = null;
-        if (start.cancelled || !enabledRef.current || draftKeyOf(origin) !== sessionIdRef.current) {
+        if (start.cancelled || draftKeyOf(origin) !== sessionIdRef.current) {
           capture.abort();
           setState((s) => (s === "error" ? "idle" : s));
           return;
@@ -349,6 +348,11 @@ export function useVoiceInput(options: UseVoiceInputOptions): VoiceInputApi {
     if (start && draftKeyOf(start.origin) === sessionId) pendingStartRef.current = start;
     setCleanupWarning(null);
   }, [sessionId, abortRecording]);
+
+  // eslint-disable-next-line no-restricted-syntax -- turning voice input off removes every control that could stop the capture
+  useEffect(() => {
+    if (!enabled) abortRecording();
+  }, [enabled, abortRecording]);
 
   // eslint-disable-next-line no-restricted-syntax -- release MediaRecorder/timers on unmount
   useEffect(() => () => {

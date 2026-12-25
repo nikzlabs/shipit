@@ -66,7 +66,7 @@ describe("file-store upload tombstones", () => {
 
     it("retains a freshly re-uploaded file once its tombstone is cleared", async () => {
       markUploadDeleted(SESSION_ID, "/uploads/data.csv");
-      clearUploadTombstone(SESSION_ID, "/uploads/data.csv");                                
+      clearUploadTombstone(SESSION_ID, "/uploads/data.csv");
       stubUploadsFetch([uploaded("data.csv")]);
 
       await useFileStore.getState().hydrateUploads(SESSION_ID);

@@ -412,6 +412,19 @@ describe("useVoiceInput", () => {
       expect(result.current.state).toBe("recording");
     });
 
+    it("does not stop a clicked recording for a key whose release it never saw", async () => {
+      const { result } = renderHook(() => useVoiceInput({ enabled: true, hotkey: HOTKEY }));
+      press();
+      await flushMicrotasks();
+      act(() => { result.current.cancelRecording(); });
+      act(() => { result.current.startRecording(); });
+      await flushMicrotasks();
+
+      keyup({ key: " " });
+
+      expect(result.current.state).toBe("recording");
+    });
+
     it("stops a recording that the held key started in a view it opened", async () => {
       const { result } = renderHook(() => useVoiceInput({ enabled: true, hotkey: HOTKEY }));
       act(() => { result.current.startRecording({ hotkeyHeld: true }); });
@@ -423,6 +436,20 @@ describe("useVoiceInput", () => {
 
       expect(lastCapture?.stop).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it("stops recording when voice input is turned off", async () => {
+    const { result, rerender } = renderHook(
+      ({ enabled }: { enabled: boolean }) => useVoiceInput({ enabled }),
+      { initialProps: { enabled: true } },
+    );
+    act(() => { result.current.startRecording(); });
+    await flushMicrotasks();
+
+    rerender({ enabled: false });
+
+    expect(lastCapture?.abort).toHaveBeenCalledTimes(1);
+    expect(result.current.state).toBe("idle");
   });
 
   describe("while the browser has not granted the microphone yet", () => {

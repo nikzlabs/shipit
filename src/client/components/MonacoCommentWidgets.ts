@@ -162,9 +162,10 @@ export function createCommentWidgetManager(
 
   const editingIds = new Set<string>();
 
-  const escapeActions = new WeakMap<EventTarget, () => void>();
+  const escapeActions = new WeakMap<Element, () => void>();
   const onEscape = (e: KeyboardEvent): void => {
-    const cancel = e.key === "Escape" && e.target ? escapeActions.get(e.target) : undefined;
+    const input = e.key === "Escape" && e.target instanceof Element ? e.target.closest("[data-comment-input]") : null;
+    const cancel = input ? escapeActions.get(input) : undefined;
     if (!cancel) return;
     e.stopPropagation();
     if (!isImeKeydown(e)) cancel();
@@ -458,7 +459,8 @@ export function createCommentWidgetManager(
           saveEdit();
         }
       });
-      escapeActions.set(textarea, endEdit);
+      card.dataset.commentInput = "";
+      escapeActions.set(card, endEdit);
 
       editButtons.appendChild(cancelBtn);
       editButtons.appendChild(saveBtn);
@@ -627,7 +629,8 @@ export function createCommentWidgetManager(
         submit();
       }
     });
-    escapeActions.set(textarea, removeInputZone);
+    wrapper.dataset.commentInput = "";
+    escapeActions.set(wrapper, removeInputZone);
 
     buttons.appendChild(cancelBtn);
     buttons.appendChild(addBtn);

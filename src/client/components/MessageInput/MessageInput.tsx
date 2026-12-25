@@ -470,7 +470,7 @@ export function MessageInput({
     // The voice hotkey can open this overlay on an install that cannot run a turn. Clear the
     // flag either way.
     if (quickCaptureAutoMic && voiceInputEnabled) {
-      if (!inert) voice.startRecording({ hotkeyHeld: true });
+      if (!inert) voice.startRecording({ hotkeyHeld: quickCaptureAutoMic === "hotkey" });
       useUiStore.getState().setQuickCaptureAutoMic(false);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `voice.startRecording`'s identity changes with the recorder's own state, so depending on it would re-run this one-shot arm-the-mic effect mid-recording
