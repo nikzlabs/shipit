@@ -103,6 +103,9 @@ description: Connect user MCP servers (Linear, Notion, Sentry, etc.) to the inne
 > the managed block each turn so removed servers do not linger. For stdio
 > server env, resolved secret values are supplied through the Codex child
 > process environment (`env_vars`) instead of being persisted in `config.toml`.
+> Codex forwards a variable under its own name only, so each value rides under a
+> name of its server (`SHIPIT_MCP_<NAME>_ENV_<n>`) and the server starts through
+> `sh`, which gives it the configured name: two servers can use one name.
 > For HTTP Bearer auth, ShipIt emits Codex's canonical
 > `bearer_token_env_var` and stores only the token in the per-run environment;
 > non-Bearer/custom HTTP headers still use `env_http_headers`. Secrets embedded

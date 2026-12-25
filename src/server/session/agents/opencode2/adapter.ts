@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { killChild, killProcessTree } from "../../../shared/kill-child.js";
 import { OPENCODE2_TOOL_NAMES } from "../../../shared/agent-registry.js";
@@ -41,6 +42,7 @@ import {
 import { SHIPIT_PROVIDER_ID } from "../../../shared/spawn-routing.js";
 import { parseOpencodeLine, OpencodeTurnAccumulator, type OpencodeEvent, type OpencodeToolPart } from "../../../shared/opencode-stream.js";
 import { shipitToolSpec } from "../../mcp-tool-spec.js";
+import { exitCodeOf } from "../exit-code.js";
 import { writeOpencodeTurnFiles, type OpencodeTurnFiles } from "../opencode/turn-files.js";
 import { OpenCodeSubscriptionLimits } from "../opencode/subscription-limits.js";
 import { opencode2ToolResultEvent, opencode2ToolUseEvent } from "./opencode2-tool-normalizer.js";
@@ -448,14 +450,16 @@ export class Opencode2Adapter
     this.stderrBuffer = "";
     this.armWatchdog();
     return new Promise<number>((resolve) => {
+      const stdoutText = new StringDecoder("utf8");
       proc.stdout?.on("data", (chunk: Buffer) => {
         this.armWatchdog();
-        this.buffer += chunk.toString("utf-8");
+        this.buffer += stdoutText.write(chunk);
         this.drainLines();
       });
+      const stderrText = new StringDecoder("utf8");
       proc.stderr?.on("data", (chunk: Buffer) => {
         this.armWatchdog();
-        this.stderrBuffer += chunk.toString("utf-8");
+        this.stderrBuffer += stderrText.write(chunk);
         this.drainStderrLines();
       });
       proc.on("error", (err) => {
@@ -470,7 +474,7 @@ export class Opencode2Adapter
         this.drainLines(true);
         this.drainStderrLines(true);
         this.proc = null;
-        void this.settleClient(exitCode, signal, handle).finally(() => resolve(exitCode ?? 0));
+        void this.settleClient(exitCode, signal, handle).finally(() => resolve(exitCodeOf(exitCode, signal)));
       });
       // Stdin avoids Linux's 128 KiB per-argument limit; `run` blocks until it closes.
       proc.stdin?.write(params.prompt);

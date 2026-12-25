@@ -59,6 +59,52 @@ function createMockChildProcess() {
   return proc;
 }
 
+describe.each([
+  ["ClaudeProcess", ClaudeProcess],
+  ["StreamingClaudeProcess", StreamingClaudeProcess],
+])("%s output and exit", (_name, Process) => {
+  function start() {
+    const mockProc = createMockChildProcess();
+    mockChildSpawn.mockReturnValue(mockProc);
+    const claude = new Process();
+    const events: unknown[] = [];
+    const done: number[] = [];
+    claude.on("event", (e) => events.push(e));
+    claude.on("done", (code) => done.push(code));
+    claude.run({ prompt: "test" });
+    return { mockProc, claude, events, done };
+  }
+
+  it("keeps a character that two chunks of stdout hold", () => {
+    const { mockProc, events } = start();
+    const event = { type: "assistant", message: { content: [{ type: "text", text: "日本語 é 🎉" }] } };
+    for (const byte of Buffer.from(`${JSON.stringify(event)}\n`)) mockProc.stdout.emit("data", Buffer.from([byte]));
+    mockProc.simulateExit(0);
+    expect(events).toEqual([event]);
+  });
+
+  it("keeps a character that two chunks of stderr hold", () => {
+    const { mockProc, claude } = start();
+    let logged = "";
+    claude.on("log", (_source: string, text: string) => { logged += text; });
+    for (const byte of Buffer.from("échec\n")) mockProc.stderr.emit("data", Buffer.from([byte]));
+    mockProc.simulateExit(1);
+    expect(logged).toBe("échec");
+  });
+
+  it.each([["SIGKILL", 137], ["SIGTERM", 143]])("reports a non-zero exit code when %s killed the CLI", (signal, code) => {
+    const { mockProc, done } = start();
+    mockProc.emit("close", null, signal);
+    expect(done).toEqual([code]);
+  });
+
+  it("keeps the CLI's own exit code", () => {
+    const { mockProc, done } = start();
+    mockProc.emit("close", 0, null);
+    expect(done).toEqual([0]);
+  });
+});
+
 describe("ClaudeProcess", () => {
   beforeEach(() => {
     vi.clearAllMocks();

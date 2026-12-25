@@ -67,20 +67,17 @@ export function fileChangeKindLabel(kind: unknown): string {
   return "update";
 }
 
-// Codex 0.136.0 sends raw file content in add changes, despite naming the field diff.
+// Codex sends raw file content for add and delete, despite naming the field diff
+// (`format_file_change_diff` in codex-rs app-server-protocol).
 export function normalizeFileChangeDiff(change: { diff?: string }, kind: string): string | undefined {
   if (typeof change.diff !== "string" || !change.diff) return undefined;
-  if (kind === "add" && !looksLikeUnifiedDiff(change.diff)) {
+  if (kind === "add") {
     return contentToAddedDiff(change.diff) || undefined;
   }
-  if (kind === "delete" && !looksLikeUnifiedDiff(change.diff)) {
+  if (kind === "delete") {
     return contentToDeletedDiff(change.diff) || undefined;
   }
   return change.diff;
-}
-
-function looksLikeUnifiedDiff(diff: string): boolean {
-  return /^(?:diff --git |@@|--- |\+\+\+ |\+|-)/m.test(diff);
 }
 
 export function contentToAddedDiff(content: string): string {

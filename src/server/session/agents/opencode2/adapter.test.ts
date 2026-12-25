@@ -192,6 +192,27 @@ afterEach(() => {
 });
 
 describe("Opencode2Adapter — per-turn server", () => {
+  it("keeps a character that two chunks of stdout or stderr hold", async () => {
+    const h = start(makeAdapter(), PARAMS);
+    const logs: string[] = [];
+    h.adapter.on("log", (_source, text) => logs.push(text));
+    await announce(h);
+    const line = JSON.stringify({ type: "error", sessionID: SESSION, error: { data: { message: "límite 日本 🎉" } } });
+    for (const byte of Buffer.from(`${line}\n`)) h.client().stdout.emit("data", Buffer.from([byte]));
+    for (const byte of Buffer.from("échec\n")) h.client().stderr.emit("data", Buffer.from([byte]));
+    h.client().emit("close", 1, null);
+    await h.done;
+    expect(h.events.find((e) => e.type === "agent_result")).toMatchObject({ error: "límite 日本 🎉" });
+    expect(logs).toContain("échec");
+  });
+
+  it("reports a non-zero exit code when a signal killed the CLI", async () => {
+    const h = start(makeAdapter(), PARAMS);
+    await announce(h);
+    h.client().emit("close", null, "SIGKILL");
+    expect(await h.done).toBe(137);
+  });
+
   it("starts a private server, sends the turn to it, and reads every step's usage from it", async () => {
     const h = start(makeAdapter(), { ...PARAMS, reasoningEffort: "high", sessionId: SESSION });
     await announce(h);
