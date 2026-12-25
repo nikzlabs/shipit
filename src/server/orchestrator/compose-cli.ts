@@ -537,7 +537,10 @@ const COMPOSE_ENV_PASSTHROUGH = [
   "COMPOSE_DOCKER_CLI_BUILD",
 ] as const;
 
-/** Required for every Docker command that parses a Compose file, including log readers. */
+/**
+ * Required for a `docker` child that parses a Compose file: `compose-generator.ts` relies on this
+ * environment to hold no orchestrator credentials.
+ */
 export function composeSpawnEnv(
   source: NodeJS.ProcessEnv = process.env,
 ): NodeJS.ProcessEnv {
@@ -648,7 +651,7 @@ const COMPOSE_BUILD_LINE =
 
 const BUILDKIT_STEP_LINE = /^\s*(?:#\d+\s|=>)/;
 
-/** `defaultComposeRunner`'s own rejection text, ahead of the first line of the command's stderr. */
+/** The text that `ConfinedCompose` puts before the first line of stderr when a command fails. */
 const RUNNER_FAILURE_PREFIX = /^docker compose \S+ failed \(exit [^)]*\): /;
 
 // The name carries an id on some daemon versions and not others. Requiring the surrounding daemon
@@ -657,9 +660,8 @@ const ACTIVE_ENDPOINTS_LINE =
   /(?:Error response from daemon|while removing network).*?\bnetwork ([^\s"]+?)(?: id [0-9a-f]+)? has active endpoints/;
 
 /**
- * The network a failed `up` could not remove. A rejected `up` reports the tail of its whole
- * stderr, build output included, so a build that echoes a daemon error — even a complete one —
- * must not be able to trigger a destructive recovery against a healthy network.
+ * The network a failed `up` could not remove. A match on this session's network starts a
+ * destructive recovery, so build output that quotes a daemon error, even a complete one, must not match.
  */
 export function extractActiveEndpointNetwork(message: string): string | undefined {
   for (const raw of message.split("\n")) {

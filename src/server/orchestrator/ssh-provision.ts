@@ -128,16 +128,10 @@ function provisionSessionSsh(
 }
 
 /**
- * `~/.ssh` is inside the subtree mounted into the container, so the agent owns
- * it and can replace it with a symlink. This runs as the orchestrator, which
- * then writes and — worse — *deletes* through that link: pointed at `../..` it
- * resolves to the shared credentials root, where the sweep below removes every
- * entry it does not recognize, including other sessions' credentials.
- *
- * So the directory is materialized before anything reads or writes inside it,
- * exactly as `materializeCredentialDestination` already does for the agent
- * credential paths (`session-credentials-scaffold.ts`). `lstat` is the check:
- * `existsSync` and a plain `mkdirSync` both follow the link and see success.
+ * The agent owns this path and can replace it with a symlink. The orchestrator writes and deletes
+ * here, so through a link the sweep could remove other sessions' credentials. Call this before
+ * anything reads or writes inside the directory. Use `lstat`, because `existsSync` and a plain
+ * `mkdirSync` follow the link and see success.
  */
 function materializeSshDir(dir: string): void {
   const stat = fs.lstatSync(dir, { throwIfNoEntry: false });
@@ -167,16 +161,11 @@ export interface SshGrantSource {
 }
 
 /**
- * Write `~/.ssh` from the session's durable grant. Called on a grant edit, when
- * a granted destination changes, and at every turn's environment preparation —
- * a derive-and-rewrite rather than a patch, so a container recreated without any
- * of those events still gets the current config.
+ * Writes `~/.ssh` from the session's durable grant. It also runs in the environment preparation of
+ * each turn in a session container, so a recreated container gets the current config.
  */
 export function provisionSessionSshFromGrant(deps: SshGrantSource, sessionId: string): void {
-  // The WHOLE body is best-effort, reads included. This runs inside a turn's
-  // environment preparation, where a throw would take the turn down over a
-  // feature the session may not even use — and the reads are the part that
-  // reaches outside this module.
+  // Best-effort, the reads included: a throw during a turn's environment preparation would fail the turn.
   try {
     const granted = new Set(deps.sessionManager.get(sessionId)?.sshHosts ?? []);
     const hosts = deps.credentialStore.listSshHosts().filter((h) => granted.has(h.id));
