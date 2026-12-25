@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import { execSync } from "node:child_process";
@@ -18,7 +18,7 @@ import { SessionManager } from "../sessions.js";
 import { ChatHistoryManager } from "../chat-history.js";
 import { UsageManager } from "../usage.js";
 import { CredentialStore } from "../credential-store.js";
-import { MAX_AUTO_RESOLVE_ATTEMPTS } from "../auto-conflict-resolve-manager.js";
+import { AUTO_RESOLVE_SETTLE_MS, MAX_AUTO_RESOLVE_ATTEMPTS } from "../auto-conflict-resolve-manager.js";
 import type { PrStatusSummary } from "../../shared/types/github-types.js";
 import type { WsServerMessage } from "../../shared/types.js";
 
@@ -345,5 +345,107 @@ describe("auto-resolve-conflicts integration", () => {
 
     const resolveAgent = await waitForClaude(() => latestClaude, claudeBefore);
     expect(resolveAgent).not.toBe(claudeBefore);
+  });
+
+  describe("8. a Retry that pushed is not repeated on GitHub's stale conflict verdict", () => {
+    afterEach(() => { vi.useRealTimers(); });
+
+    async function retryThatPushes(): Promise<{
+      poll: (headSha: string) => Promise<void>;
+      idle: () => Promise<void>;
+      attempts: () => number;
+    }> {
+      credentialStore.setAutoResolveConflicts(true);
+      const { sessionId } = await createSession();
+      const manager = app.prStatusPoller!.autoConflictResolveManager!;
+      let attempts = 0;
+      manager.setRebaseAndResolveCb(async () => {
+        attempts++;
+        return attempts === 1
+          ? { outcome: "error", lastError: "boom", didWork: true }
+          : { outcome: "success", forcePushed: true, didWork: true };
+      });
+      const poll = (headSha: string) =>
+        manager.handleTransition(sessionId, makeConflictingSummary(sessionId), "main", headSha, "base-1");
+
+      await poll("sha-1");
+      await waitFor(() => manager.get(sessionId)?.lastError === "boom", "first attempt written back");
+
+      const res = await app.inject({ method: "POST", url: `/api/sessions/${sessionId}/auto-resolve/retry` });
+      expect(res.statusCode).toBe(200);
+      await waitFor(() => manager.get(sessionId)?.settleUntil !== undefined, "retry written back");
+      expect(attempts).toBe(2);
+      return { poll, idle: () => manager.onRunnerIdle(sessionId), attempts: () => attempts };
+    }
+
+    function passSettleWindow(): void {
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + AUTO_RESOLVE_SETTLE_MS + 1 });
+    }
+
+    it("when the poll still reports the head from before the push", { timeout: 10_000 }, async () => {
+      const { poll, attempts } = await retryThatPushes();
+      passSettleWindow();
+      await poll("sha-1");
+      expect(attempts()).toBe(2);
+    });
+
+    it("when the poll reports the pushed head with the old verdict", { timeout: 10_000 }, async () => {
+      const { poll, attempts } = await retryThatPushes();
+      await poll("sha-2");
+      passSettleWindow();
+      await poll("sha-2");
+      expect(attempts()).toBe(2);
+    });
+
+    it("when a turn ends after polls of both heads", { timeout: 10_000 }, async () => {
+      const { poll, idle, attempts } = await retryThatPushes();
+      await poll("sha-1");
+      await poll("sha-2");
+      passSettleWindow();
+      await idle();
+      expect(attempts()).toBe(2);
+    });
+
+    it.each([
+      ["both heads", ["sha-1", "sha-2"]],
+      ["only the pushed head", ["sha-2"]],
+    ])("but a Retry that waited for a running attempt still fires after polls of %s", { timeout: 10_000 }, async (_name, heads) => {
+      credentialStore.setAutoResolveConflicts(true);
+      const { sessionId } = await createSession();
+      const manager = app.prStatusPoller!.autoConflictResolveManager!;
+      const received: { byUser?: boolean }[] = [];
+      let finishFirst: () => void = () => { /* set below */ };
+      const firstDone = new Promise<void>((resolve) => { finishFirst = resolve; });
+      manager.setRebaseAndResolveCb(async (_sid, _base, opts) => {
+        received.push(opts ?? {});
+        if (received.length > 1) return { outcome: "error", lastError: "boom", didWork: true };
+        await firstDone;
+        return { outcome: "success", forcePushed: true, didWork: true };
+      });
+      const conflicting = makeConflictingSummary(sessionId);
+      const poll = (headSha: string, summary = conflicting, baseSha = "base-1") =>
+        manager.handleTransition(sessionId, summary, "main", headSha, baseSha);
+
+      await poll("sha-1");
+      // A resolved verdict drops the state, so the Retry meets the arbiter claim, not the 409.
+      await poll("sha-1", { ...conflicting, mergeable: "mergeable" });
+      await poll("sha-1");
+      const res = await app.inject({ method: "POST", url: `/api/sessions/${sessionId}/auto-resolve/retry` });
+      expect(res.statusCode).toBe(200);
+      await waitFor(() => manager.get(sessionId)?.byUser === true, "retry deferred");
+      finishFirst();
+      await waitFor(() => manager.get(sessionId)?.settleUntil !== undefined, "first attempt written back");
+
+      for (const head of heads) await poll(head);
+      passSettleWindow();
+      await manager.onRunnerIdle(sessionId);
+      await poll("sha-2");
+      await waitFor(() => manager.get(sessionId)?.lastError === "boom", "retry written back");
+      expect(received).toEqual([{ byUser: false }, { byUser: true }]);
+
+      // The settled pair must not outlive the Retry: a moved base would clear its error cooldown.
+      await poll("sha-2", conflicting, "base-2");
+      expect(received).toHaveLength(2);
+    });
   });
 });
