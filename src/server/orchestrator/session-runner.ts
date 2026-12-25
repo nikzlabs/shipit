@@ -609,7 +609,8 @@ export interface SystemTurnDeps {
     kind: TransientProviderErrorKind;
     deliveryId?: string | undefined;
     permissionMode?: PermissionMode;
-  }) => void;
+    /** True when a continuation follows. */
+  }) => boolean;
   /**
    * docs/235-agent-self-wake-liveness §9 — these jobs still ran when a one-shot turn's
    * process ended. Runs last in that turn's terminal sequence, because it can start a turn.

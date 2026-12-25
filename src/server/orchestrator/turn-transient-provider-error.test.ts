@@ -6,7 +6,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { SessionRunner } from "./session-runner.js";
 import type { SystemTurnDeps } from "./session-runner.js";
-import { executeAgentTurn } from "./turn-executor.js";
+import { executeAgentTurn, type TurnInput } from "./turn-executor.js";
 import type { AgentId } from "../shared/types.js";
 
 // docs/342-transient-provider-retry — the executor's half: it reports the error, never re-sends
@@ -58,7 +58,7 @@ describe("a temporary provider error ends a turn (docs/342-transient-provider-re
   function harness() {
     const agents: FakeAgent[] = [];
     const runner = new SessionRunner({ sessionId: "s1", sessionDir: repoDir, defaultAgentId: "claude" as AgentId });
-    const recordTransientProviderError = vi.fn();
+    const recordTransientProviderError = vi.fn(() => true);
     const ensureAgentTokenFresh = vi.fn().mockResolvedValue(true);
     const onAgentAuthRequired = vi.fn();
     const deps: SystemTurnDeps = {
@@ -75,7 +75,7 @@ describe("a temporary provider error ends a turn (docs/342-transient-provider-re
         sessionManager: {
           setAgentSessionId: vi.fn(),
           setLastTurnErrored: vi.fn(),
-          get: vi.fn(() => ({ id: "s1", agentId: "claude" })),
+          get: vi.fn(() => ({ id: "s1", agentId: "claude", agentSessionId: "a1" })),
           track: vi.fn(),
           touchUnlessResolved: vi.fn(),
           setMuted: vi.fn(),
@@ -97,7 +97,7 @@ describe("a temporary provider error ends a turn (docs/342-transient-provider-re
       },
       buildRunParams: vi.fn().mockResolvedValue({ prompt: "p", cwd: repoDir }),
     };
-    const start = (agent: FakeAgent, deliveryId?: string) =>
+    const start = (agent: FakeAgent, deliveryId?: string, useStreaming = false, over: Partial<TurnInput> = {}) =>
       executeAgentTurn(runner, deps, agent as never, {
         agentId: "claude" as AgentId,
         sessionId: "s1",
@@ -109,8 +109,9 @@ describe("a temporary provider error ends a turn (docs/342-transient-provider-re
         turnStartHeadHash: null,
         drainNext: async () => {},
         emit: () => {},
-        useStreaming: false,
+        useStreaming,
         ...(deliveryId ? { deliveryId } : {}),
+        ...over,
       });
     return { agents, runner, deps, start, recordTransientProviderError, ensureAgentTokenFresh, onAgentAuthRequired };
   }
@@ -201,6 +202,81 @@ describe("a temporary provider error ends a turn (docs/342-transient-provider-re
     first.emit("log", "stderr", "Error: ENOSPC: no space left on device");
     first.emit("error", new Error("The agent stopped before finishing (exit 1). The work so far is preserved"));
     await waitFor(() => !h.runner.running, "turn settled");
+
+    expect(h.recordTransientProviderError).not.toHaveBeenCalled();
+    h.runner.dispose({ force: true });
+  });
+
+  it("reports the error of a turn the CLI started after one that failed the same way", async () => {
+    const h = harness();
+    const agent = makeFakeAgent();
+    const fail = () => agent.emit("event", { type: "agent_result", status: "error", error: CLAUDE_CODE_403 });
+
+    await h.start(agent, undefined, true);
+    fail();
+    await waitFor(() => !h.runner.running && !h.runner.agentBusy, "first turn settled");
+    agent.emit("event", { type: "agent_assistant", content: [{ type: "text", text: "A background task ended." }] });
+    expect(h.runner.running).toBe(true);
+    fail();
+    await waitFor(() => h.recordTransientProviderError.mock.calls.length === 2, "the second error is recorded");
+    h.runner.dispose({ force: true });
+  });
+
+  it.each([
+    ["reports", "API Error: 503 Service Unavailable", "after some work", 1],
+    ["does not report", "Error: ENOSPC: no space left on device", "after some work", 0],
+    // The conversation may not hold the prompt.
+    ["does not report", "API Error: 503 Service Unavailable", "before any work", 0],
+    ["does not report", "API Error: 503 Service Unavailable", "after the CLI's own text", 0],
+    ["does not report", "API Error: 503 Service Unavailable", "after the CLI only read the prompt", 0],
+  ])("%s a process that exits without a result on the stderr line %s %s", async (_l, line, when, times) => {
+    const h = harness();
+    const agent = makeFakeAgent();
+
+    await h.start(agent);
+    if (when === "after the CLI only read the prompt") {
+      agent.emit("event", { type: "agent_user_replay", text: "p" });
+    } else if (when !== "before any work") {
+      const synthetic = when === "after the CLI's own text";
+      agent.emit("event", { type: "agent_assistant", content: [{ type: "text", text: "Partial" }], synthetic });
+    }
+    agent.emit("log", "stderr", line);
+    agent.emit("done", 1);
+    await waitFor(() => !h.runner.running, "turn settled");
+
+    expect(h.recordTransientProviderError).toHaveBeenCalledTimes(times);
+    h.runner.dispose({ force: true });
+  });
+
+  it.each([[true, "interrupted"], [false, "no-result"]] as const)(
+    "settles an adopted delivery so that only one owner continues it (recorded: %s)",
+    async (recorded, status) => {
+      const h = harness();
+      h.recordTransientProviderError.mockReturnValue(recorded);
+      const agent = makeFakeAgent();
+      const onTurnComplete = vi.fn();
+
+      await h.start(agent, "d1", true, { adopt: true, onTurnComplete });
+      agent.emit("event", { type: "agent_assistant", content: [{ type: "text", text: "Partial" }] });
+      agent.emit("log", "stderr", "API Error: 503 Service Unavailable");
+      agent.emit("done", 1);
+      await waitFor(() => onTurnComplete.mock.calls.length > 0, "the delivery settles");
+
+      expect(onTurnComplete).toHaveBeenCalledWith(expect.objectContaining({ status }));
+      h.runner.dispose({ force: true });
+    },
+  );
+
+  it("does not report the exit of a process whose turn had its result", async () => {
+    const h = harness();
+    const agent = makeFakeAgent();
+
+    await h.start(agent, undefined, true);
+    agent.emit("event", { type: "agent_result", status: "success" });
+    await waitFor(() => !h.runner.running, "turn settled");
+    agent.emit("log", "stderr", "API Error: 503 Service Unavailable");
+    agent.emit("done", 1);
+    await waitFor(() => !h.runner.agentBusy, "exit handled");
 
     expect(h.recordTransientProviderError).not.toHaveBeenCalled();
     h.runner.dispose({ force: true });

@@ -6,7 +6,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { SessionRunner } from "./session-runner.js";
 import type { SystemTurnDeps } from "./session-runner.js";
-import { executeAgentTurn } from "./turn-executor.js";
+import { executeAgentTurn, type TurnInput } from "./turn-executor.js";
 import { buildParkedFailoverNotice } from "./account-failover-note.js";
 import type { AgentId, SessionInfo } from "../shared/types.js";
 
@@ -80,6 +80,7 @@ describe("same-turn quota failover (docs/252 phase 5, req 12)", () => {
         sessionManager: {
           setAgentSessionId: vi.fn(),
           setLastTurnErrored: vi.fn(),
+          setLastTurnOutcome: vi.fn(),
           get: vi.fn(() => ({ id: "s1", agentId: "claude", ...session })),
           track: vi.fn(),
           touchUnlessResolved: vi.fn(),
@@ -105,7 +106,7 @@ describe("same-turn quota failover (docs/252 phase 5, req 12)", () => {
     return { agents, deps, runner, markSessionAccountExhausted };
   }
 
-  const start = (runner: SessionRunner, deps: SystemTurnDeps, agent: FakeAgent) =>
+  const start = (runner: SessionRunner, deps: SystemTurnDeps, agent: FakeAgent, over: Partial<TurnInput> = {}) =>
     executeAgentTurn(runner, deps, agent as never, {
       agentId: "claude" as AgentId,
       sessionId: "s1",
@@ -118,7 +119,119 @@ describe("same-turn quota failover (docs/252 phase 5, req 12)", () => {
       drainNext: async () => {},
       emit: () => {},
       useStreaming: true,
+      ...over,
     });
+
+  // A turn adopted after a restart has no prompt here to send again (docs/306-quota-continuation).
+  describe.each([
+    ["a result", (agent: FakeAgent) => agent.emit("event", { type: "agent_result", status: "error", error: EXHAUSTED })],
+    ["an adapter error", (agent: FakeAgent) => agent.emit("error", new Error(`JSON-RPC error -32000: ${EXHAUSTED}`))],
+    ["a one-shot result", (agent: FakeAgent) => {
+      agent.emit("event", { type: "agent_result", status: "error", error: EXHAUSTED });
+      agent.emit("done", 1);
+    }],
+  ])("an adopted turn refused with %s", (label, refuse) => {
+    const useStreaming = label !== "a one-shot result";
+    const adopted = { adopt: true, prompt: "", userText: "", useStreaming };
+    const session = { billingMode: "sub", providerRouteBillingMode: "sub", serviceId: "anthropic", agentSessionId: "a1" } as Partial<SessionInfo>;
+
+    it("continues with a turn of ShipIt's own, on a benched account", async () => {
+      const { agents, deps, runner, markSessionAccountExhausted } = harness(session);
+      const recordStandDown = vi.fn(() => ({ continues: true }));
+      const continueAfterStandDown = vi.fn(async () => {});
+      Object.assign(deps, { recordStandDown, continueAfterStandDown });
+      const agent = makeFakeAgent();
+
+      await start(runner, deps, agent, adopted);
+      refuse(agent);
+      await waitFor(() => continueAfterStandDown.mock.calls.length > 0 || agents.length > 0, "the turn ends");
+
+      expect(agents).toHaveLength(0);
+      expect(recordStandDown).toHaveBeenCalledTimes(1);
+      expect(continueAfterStandDown).toHaveBeenCalledTimes(1);
+      expect(markSessionAccountExhausted).toHaveBeenCalledTimes(1);
+      runner.dispose({ force: true });
+    });
+
+    it.each(["stopped by the user", "on a disposed runner"])("does not continue one %s", async (how) => {
+      const { agents, deps, runner } = harness(session);
+      const recordStandDown = vi.fn(() => ({ continues: true }));
+      Object.assign(deps, { recordStandDown });
+      const agent = makeFakeAgent();
+      const onTurnComplete = vi.fn();
+
+      await start(runner, deps, agent, { ...adopted, onTurnComplete });
+      if (how === "on a disposed runner") runner.dispose({ force: true });
+      else runner.wasInterrupted = true;
+      refuse(agent);
+      await waitFor(() => onTurnComplete.mock.calls.length > 0, "the turn ends");
+
+      expect(agents).toHaveLength(0);
+      expect(recordStandDown).not.toHaveBeenCalled();
+      runner.dispose({ force: true });
+    });
+
+    it("tells the owner of its delivery not to send it again", async () => {
+      const { deps, runner } = harness(session);
+      const onTurnEnd = vi.fn();
+      Object.assign(deps, { recordStandDown: () => ({ continues: false }), onTurnEnd });
+      const agent = makeFakeAgent();
+      const onTurnComplete = vi.fn();
+
+      await start(runner, deps, agent, { ...adopted, deliveryId: "d1", onTurnComplete });
+      refuse(agent);
+      await waitFor(() => onTurnComplete.mock.calls.length > 0, "the delivery settles");
+
+      expect(onTurnComplete).toHaveBeenCalledWith(expect.objectContaining({ status: "interrupted" }));
+      // An issue rule reads a refused first turn as a failed start and sends its prompt again.
+      expect(onTurnEnd).toHaveBeenCalledWith(expect.objectContaining({ outcome: "errored", submitted: true }));
+      runner.dispose({ force: true });
+    });
+
+    it("leaves the continuation to the sweep when the runner is disposed during the teardown", async () => {
+      const { deps, runner } = harness(session);
+      const continueAfterStandDown = vi.fn(async () => {});
+      Object.assign(deps, { recordStandDown: () => ({ continues: true }), continueAfterStandDown });
+      let torndown = false;
+      deps.commitTurn = async () => { runner.dispose({ force: true }); torndown = true; return null; };
+      const agent = makeFakeAgent();
+
+      await start(runner, deps, agent, adopted);
+      refuse(agent);
+      await waitFor(() => torndown, "the commit");
+      for (let i = 0; i < 20; i++) await flush();
+      expect(continueAfterStandDown).not.toHaveBeenCalled();
+    });
+
+    it("does not continue a new conversation that never got its prompt", async () => {
+      const { deps, runner } = harness({ ...session, agentSessionId: undefined });
+      const recordStandDown = vi.fn(() => ({ continues: true }));
+      Object.assign(deps, { recordStandDown });
+      const agent = makeFakeAgent();
+
+      await start(runner, deps, agent, adopted);
+      refuse(agent);
+      await waitFor(() => !runner.running, "the turn ends");
+
+      expect(recordStandDown).not.toHaveBeenCalled();
+      runner.dispose({ force: true });
+    });
+
+    it("does not continue an idle compaction", async () => {
+      const { agents, deps, runner } = harness(session);
+      const recordStandDown = vi.fn(() => ({ continues: true }));
+      Object.assign(deps, { recordStandDown });
+      const agent = makeFakeAgent();
+
+      await start(runner, deps, agent, { ...adopted, compact: true, silent: true });
+      refuse(agent);
+      await waitFor(() => !runner.running || agents.length > 0, "the turn ends");
+
+      expect(agents).toHaveLength(0);
+      expect(recordStandDown).not.toHaveBeenCalled();
+      runner.dispose({ force: true });
+    });
+  });
 
   it("does NOT retry a turn billed to a metered key", async () => {
     const session = { billingMode: "key", providerRouteBillingMode: "key", serviceId: "deepseek" };

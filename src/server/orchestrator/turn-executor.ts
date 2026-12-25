@@ -548,7 +548,10 @@ export async function executeAgentTurn(
     if (turnCompleteFired) return;
     // Superseding resets wasInterrupted; the latched superseded flag must take precedence.
     settleTurn(
-      agentErrored
+      // The watch that sent an adopted delivery would send it again beside the continuation.
+      input.adopt === true && continuationRecorded
+        ? turnInterrupted("ShipIt continues this work with a turn of its own")
+        : agentErrored
         ? erroredOutcome()
         : ownResultSeen()
           ? completedOutcome()
@@ -987,6 +990,11 @@ export async function executeAgentTurn(
 
   // At most one automatic continuation per stand-down; the wake runs after this turn's teardown.
   let continuationPending = false;
+  let continuationRecorded = false;
+  // A schedule and an issue rule read a refused first turn as a failed start, and an issue rule then
+  // sends its prompt again. An error after the prompt went in is no failed start.
+  const refusedOutcome = (): LastTurnOutcome =>
+    input.adopt === true && continuationRecorded ? "errored" : "quota-refused";
 
   // A declined retry still needs an explanation, and quota text must not become a commit subject.
   const retireOnSpentAccount = (opts: {
@@ -1009,11 +1017,20 @@ export async function executeAgentTurn(
     if (opts.benchUntil !== undefined) {
       deps.listenerDeps.markSessionAccountExhausted?.(sessionId, opts.benchUntil, routeId);
     }
+    if (runner && (runner.disposed || runner.wasInterrupted || stoppedByUser(runner))) return;
+    // A new conversation that never got its prompt: a continuation would not know its work.
+    if (
+      input.adopt === true && !agentAnswered
+      && deps.listenerDeps.sessionManager.get(sessionId)?.agentSessionId === undefined
+    ) return;
+    // An idle compaction has no work to continue. During a handover the flag is still the turn before's.
+    if (maintenanceTurn && rearmInFlight === null && gatedResults === 0) return;
     const label = routeId ? (deps.routeLabel?.(routeId) ?? routeId) : "This account";
     // The stand-down kills no process, so no background task stopped.
     parkFailoverNotice(FAILED_SUB_AGENTS_NOTICE);
     // The turn's prompt cannot be replayed, but ShipIt can start a turn of its own, so ask
     // the router before deciding what to tell the user (docs/306-quota-continuation, superseding docs/140).
+    continuationRecorded = deps.recordStandDown !== undefined;
     continuationPending = deps.recordStandDown?.({
       sessionId,
       agentId,
@@ -1082,6 +1099,7 @@ export async function executeAgentTurn(
   let transientErrorNoted = false;
   const noteTransientProviderError = (errorText: string | undefined, permissionMode: PermissionMode | undefined): void => {
     if (transientErrorNoted || maintenanceTurn || input.compact === true || sawAuthRequired) return;
+    if (runner?.disposed) return;
     if (!turnIsCurrent() || (runner && (runner.wasInterrupted || stoppedByUser(runner)))) return;
     // A queued message continues the session anyway, and would cancel the continuation.
     if ((runner?.queueLength ?? 0) > 0) return;
@@ -1089,9 +1107,10 @@ export async function executeAgentTurn(
     if (!kind || !deps.recordTransientProviderError) return;
     transientErrorNoted = true;
     try {
-      deps.recordTransientProviderError({
+      const recorded = deps.recordTransientProviderError({
         sessionId, agentId, kind, deliveryId: input.deliveryId, ...withMode(permissionMode),
       });
+      if (recorded) continuationRecorded = true;
     } catch (err) {
       console.error(`[turn] recording the temporary provider error of ${sessionId} failed:`, err);
     }
@@ -1100,6 +1119,8 @@ export async function executeAgentTurn(
   const runContinuation = async (): Promise<void> => {
     if (!continuationPending) return;
     continuationPending = false;
+    // The runner's replacement is not ready for it; the sweep continues the session.
+    if (runner?.disposed) return;
     // A turn that drained during teardown supersedes this one; the manager holds that rule.
     await deps.continueAfterStandDown?.(sessionId);
   };
@@ -1282,7 +1303,7 @@ export async function executeAgentTurn(
       // docs/306 continuation is a new turn, which records how it ends.
       const quota = isQuotaRefusal(lastAgentError);
       if (!(quota && continuationPending)) {
-        recordTurnEnd(quota ? "quota-refused" : "errored", lastAgentError?.message);
+        recordTurnEnd(quota ? refusedOutcome() : "errored", lastAgentError?.message);
       }
       if (!quota) {
         const message = lastAgentError?.message;
@@ -1384,6 +1405,11 @@ export async function executeAgentTurn(
     runner.endPostTurnWork(lease);
   };
 
+  let agentAnswered = false;
+  agent.on("event", (event: AgentEvent) => {
+    if (event.type === "agent_assistant" && !event.synthetic) agentAnswered = true;
+  });
+
   let sawAuthRequired = false;
   agent.on("auth_required", () => { sawAuthRequired = true; });
 
@@ -1463,9 +1489,10 @@ export async function executeAgentTurn(
     return turnIsCurrent() ? runner.accumulatedText : (resultTurnText ?? "");
   };
   let servingAdoptedTurn = false;
-  // Adoption already counts while its async handover still awaits the predecessor's teardown.
+  // Adoption already counts while its async handover still awaits the predecessor's teardown. So does
+  // a turn adopted after a restart: here, too, no prompt is held that could be sent again.
   const servingCliStartedTurn = (): boolean =>
-    servingAdoptedTurn || rearmInFlight !== null || gatedResults > 0;
+    promptUnknown() || rearmInFlight !== null || gatedResults > 0;
 
   let drainFired = false;
   // Fired vs. settled: the flag is set before the commit this awaits, so only `drainSettled`
@@ -1698,6 +1725,8 @@ export async function executeAgentTurn(
     sawOwnResult = false;
     harnessCommandTurn = false;
     maintenanceTurn = false;
+    transientErrorNoted = false;
+    continuationRecorded = false;
     thisTurnEpoch = runner?.turnEpoch;
   };
 
@@ -1814,7 +1843,7 @@ export async function executeAgentTurn(
     event: Extract<AgentEvent, { type: "agent_result" }>,
   ): EmptyTurnReason | null => {
     if (event.numTurns === undefined) return null;
-    if (!runner || !turnIsCurrent() || input.adopt || servingCliStartedTurn()) return null;
+    if (!runner || !turnIsCurrent() || servingCliStartedTurn()) return null;
     if (!resultIsTheAgentsOwn(event)) return null;
     if (runner.accumulatedText.trim() || runner.turnSummary.trim() || runner.accumulatedToolUse.length > 0) return null;
     if (runner.wasInterrupted || stoppedByUser(runner)) return "stopped";
@@ -1896,7 +1925,7 @@ export async function executeAgentTurn(
       await postTurnStep("quota-stand-down", () => {
         retireOnSpentAccount({ summaryIsTheNotice: !event.error, permissionMode: endedMode });
       });
-      if (!continuationPending) recordTurnEnd("quota-refused", refusal);
+      if (!continuationPending) recordTurnEnd(refusedOutcome(), refusal);
     } else {
       empty = settlesThisTurn ? emptyTurnReason(event) : null;
       recordTurnEnd(resultIsTheAgentsOwn(event) ? "ok" : "errored", event.error, empty ?? undefined);
@@ -2049,6 +2078,9 @@ export async function executeAgentTurn(
 
       // `sawOwnResult`, not `receivedResult`: an adopted CLI turn keeps its predecessor's result.
       if (!sawOwnResult && !agentErrored && !wasSuperseded) {
+        // A dispatched turn's exit hook raised an adapter error, which `onError` classified. Without an
+        // answer the stored conversation may not hold the prompt, so a continuation would not know its work.
+        if (!conversationNotFound && agentAnswered) noteTransientProviderError(stderrProviderError, modeAtFailure);
         // A stopped turn ended as the user asked; any other exit without a result is an error.
         recordTurnEnd(
           (runner?.wasInterrupted ?? false) ? "ok" : "errored",
@@ -2115,6 +2147,8 @@ export async function executeAgentTurn(
       if (runner && postTurn !== "none" && runner.queueLength > 0) {
         await postTurnStep("release-queued", () => { releaseQueuedTurn(runner); });
       }
+      // Stopped background jobs sent a notification, which supersedes this; their report wakes the agent.
+      await postTurnStep("continuation", runContinuation);
     } finally {
       settleTurn(turnNoResult(`agent process exited (code ${code}) without settling the turn`));
       if (!errorPathOwnsHold) releasePostTurn();

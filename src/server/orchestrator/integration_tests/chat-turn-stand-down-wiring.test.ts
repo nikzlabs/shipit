@@ -166,6 +166,7 @@ describe("Integration: a composer turn can stand down into a continuation", () =
     ["plan", "result"],
     ["guarded", "result"],
     ["plan", "process error"],
+    ["guarded", "exit without a result"],
     [undefined, "result"],
   ] as const)("after a temporary provider error in %s mode (%s), the continuation runs in the same mode", async (permissionMode, how) => {
     credentialStore.setDeclaredSetting("advanced.retryTransientProviderErrors", true);
@@ -177,8 +178,12 @@ describe("Integration: a composer turn can stand down into a continuation", () =
     if (how === "result") {
       first.emit("event", { type: "agent_result", status: "error", error, sessionId: "turn-one" });
       first.emit("done", 1);
-    } else {
+    } else if (how === "process error") {
       first.emit("error", new Error(error));
+    } else {
+      first.emit("event", { type: "agent_assistant", content: [{ type: "text", text: "Partial" }] });
+      first.emit("log", "stderr", error);
+      first.emit("done", 1);
     }
     const waiting = () => sessionManager.getQuotaResume(client.sessionId);
     await waitFor(() => waiting() !== undefined, "the continuation is recorded");

@@ -53,7 +53,8 @@ a new `cause: "transient"` on that entry rather than a new subsystem.
 
 - **Executor** (`turn-executor.ts`): on an errored result, and on the adapter-error path,
   `noteTransientProviderError` classifies the error text and calls
-  `deps.recordTransientProviderError` once per turn. Skipped for a stopped turn, a
+  `deps.recordTransientProviderError` once per turn; a turn that a resident CLI starts later counts
+  as a new one. Skipped for a stopped turn, a
   compaction, a turn that raised `auth_required`, a turn no longer current, or when a
   message is already queued (it continues the session anyway). It re-dispatches
   nothing and calls nothing on the auth side.
@@ -77,7 +78,9 @@ a new `cause: "transient"` on that entry rather than a new subsystem.
   ShipIt's own summary, so the executor also classifies each stderr line as it arrives.
   When the error text itself does not classify, it uses the LAST stderr line, and only
   if it is a provider error and no agent event came after it — an earlier 503 the CLI
-  recovered from does not count.
+  recovered from does not count. A turn without that hook (a composer turn, or one adopted after a
+  restart) raises no adapter error, so `done` classifies the same line — only when the agent had
+  answered something, because otherwise the stored conversation may not hold the prompt.
 - **Prompt**: `prompts/transient-error-continuation-wake.md` starts with
   `[ShipIt] The last model call failed with a temporary provider error` and tells the
   agent not to repeat tool calls that already ran.
