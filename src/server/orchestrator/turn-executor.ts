@@ -2130,7 +2130,10 @@ export async function executeAgentTurn(
         agentId,
         prompt,
         turnRoute,
-        input.compact ? { compact: true } : undefined,
+        {
+          ...(input.compact ? { compact: true } : {}),
+          ...(input.permissionMode !== undefined ? { permissionMode: input.permissionMode } : {}),
+        },
       );
       console.log(`[turn] build-run-params for ${sessionId} took ${Date.now() - paramsBegan}ms; spawning agent`);
       submittedPrompt = runParams.prompt;

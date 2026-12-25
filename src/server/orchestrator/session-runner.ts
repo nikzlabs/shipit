@@ -497,7 +497,7 @@ export interface SystemTurnDeps {
     agentId: AgentId,
     prompt: string,
     turnRoute?: { kind: ProviderRouteKind; id: string },
-    opts?: { compact?: boolean },
+    opts?: { compact?: boolean; permissionMode?: PermissionMode },
   ) => Promise<AgentRunParams>;
   /** Restore a delivery's completion callback when adopting a turn after restart. */
   rebindDelivery?: (deliveryId: string) => ((outcome: TurnOutcome) => void) | undefined;

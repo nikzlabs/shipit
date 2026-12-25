@@ -403,11 +403,13 @@ export function createRunnerRegistry(
         listenerDeps,
         buildRunParams: async (sessionId, agentId, prompt, turnRoute, runParamOpts) => {
           const session = sessionManager.get(sessionId);
+          const permissionMode = runParamOpts?.permissionMode;
           if (!credentialStore) {
             return {
               prompt,
               cwd: runner.sessionDir,
               ...(session?.agentSessionId !== undefined ? { sessionId: session.agentSessionId } : {}),
+              ...(permissionMode !== undefined ? { permissionMode } : {}),
             };
           }
           return buildAgentRunParams({
@@ -426,6 +428,7 @@ export function createRunnerRegistry(
             ...(turnRoute ? { turnRoute } : {}),
             sessionDir: runner.sessionDir,
             ...(session?.agentSessionId !== undefined ? { agentSessionId: session.agentSessionId } : {}),
+            ...(permissionMode !== undefined ? { permissionMode } : {}),
             ...(runParamOpts?.compact ? { compact: true } : {}),
             serviceMcp: runner.serviceMcp?.() ?? null,
           });

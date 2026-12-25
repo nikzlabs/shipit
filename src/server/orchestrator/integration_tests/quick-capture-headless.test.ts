@@ -168,6 +168,32 @@ describe("Integration: quick-capture headless sessions", () => {
     }).trim()).toBe(body.branch);
   });
 
+  it.each(["json", "multipart"])("starts the agent in the permission mode of a %s request", { timeout: 15_000 }, async (kind) => {
+    await waitFor(() => !!repoStore.get(REPO_URL)?.warmSessionId, 10_000, "warm session");
+    const fields = { repoUrl: REPO_URL, initialPrompt: "Look around", agent: "claude", permissionMode: "plan" };
+    const { payload, boundary } = buildMultipart(fields, []);
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/sessions/headless",
+      ...(kind === "json"
+        ? { payload: fields }
+        : { payload, headers: { "content-type": `multipart/form-data; boundary=${boundary}` } }),
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    await waitFor(() => createdAgents.some((agent) => agent.runCalled), 5000, "headless agent start");
+    expect(createdAgents[0].lastPermissionMode).toBe("plan");
+  });
+
+  it("refuses an unknown permission mode", async () => {
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/sessions/headless",
+      payload: { repoUrl: REPO_URL, initialPrompt: "Look around", permissionMode: "wide-open" },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(createdAgents).toHaveLength(0);
+  });
+
   it("drops the image and says so when the new session's model cannot see (planning#460)", { timeout: 15_000 }, async () => {
     await waitFor(() => !!repoStore.get(REPO_URL)?.warmSessionId, 10_000, "warm session");
 

@@ -404,8 +404,6 @@ describe("ToolUseItem lazy tool input (docs/244)", () => {
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     expect(fetchMock.mock.calls[0]![0]).toBe("/api/sessions/session-1/tool-inputs/t1");
-
-    // because the fetch brought it back.
     await waitFor(() => expect(screen.getByText("description")).toBeInTheDocument());
     expect(screen.getByLabelText("Tool output")).toHaveTextContent("echo one two three");
   });

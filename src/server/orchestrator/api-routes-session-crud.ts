@@ -20,7 +20,8 @@ import {
   headlessSessionDeps,
   ServiceError,
 } from "./services/index.js";
-import type { AgentId, IssueRef } from "../shared/types.js";
+import type { AgentId, IssueRef, PermissionMode } from "../shared/types.js";
+import { readPermissionMode } from "../shared/session-start-spec.js";
 import type { BillingMode } from "../shared/catalogue/index.js";
 import { getErrorMessage } from "./validation.js";
 import { markIssueStartedFromSeed } from "./issue-lifecycle.js";
@@ -43,6 +44,7 @@ export interface HeadlessSessionBody {
   dictated?: boolean;
   /** true: contained; false: open; null or absent: inherit. */
   networkMode?: boolean | null;
+  permissionMode?: PermissionMode;
 }
 
 export interface SandboxSessionBody {
@@ -423,6 +425,7 @@ export async function registerSessionCrudRoutes(
       let armAutoMerge = false;
       let dictated = false;
       let networkMode: boolean | null | undefined;
+      let requestedMode: unknown;
       const uploadInputs: { filename: string; data: Buffer }[] = [];
 
       if (request.isMultipart()) {
@@ -470,6 +473,9 @@ export async function registerSessionCrudRoutes(
                 if (value === "true") networkMode = true;
                 else if (value === "false") networkMode = false;
                 break;
+              case "permissionMode":
+                requestedMode = value;
+                break;
               default:
                 break;
             }
@@ -508,6 +514,12 @@ export async function registerSessionCrudRoutes(
           return;
         }
         networkMode = body.networkMode;
+        requestedMode = body.permissionMode;
+      }
+      const permissionMode = readPermissionMode(requestedMode);
+      if (requestedMode !== undefined && permissionMode === undefined) {
+        reply.code(400).send({ error: "permissionMode must be plan, guarded or auto" });
+        return;
       }
 
       try {
@@ -524,6 +536,7 @@ export async function registerSessionCrudRoutes(
               ...(role !== undefined && role !== "" ? { role } : {}),
               armAutoMerge,
               ...(networkMode !== undefined ? { networkMode } : {}),
+              ...(permissionMode !== undefined ? { permissionMode } : {}),
             },
             prompt: initialPrompt,
             ...(issueRef !== undefined ? { issueRef } : {}),

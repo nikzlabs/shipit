@@ -176,6 +176,8 @@ export function QuickCaptureOverlay({
         ? { networkMode: networkMode === "contained" }
         : {}),
 
+      ...(permissionMode !== "auto" ? { permissionMode } : {}),
+
       ...(payload.dictated ? { dictated: true } : {}),
       ...(payload.deferredFiles.length > 0 ? { files: payload.deferredFiles } : {}),
     };

@@ -57,7 +57,6 @@ export function ToolCallGroup({ items, isStreaming }: {
           isLast={isLast}
           isStreaming={isStreaming}
           isQuestionDisabled
-          grouped
         />
       ))}
     </div>
@@ -70,7 +69,7 @@ export function inputText(value: unknown): string | null {
   return typeof value === "string" ? value : JSON.stringify(value).slice(0, COMMAND_SUMMARY_CHARS);
 }
 
-export function ToolUseItem({ tool, result, isLast, isStreaming, onAnswerQuestion, onSendFollowUp, isQuestionDisabled, grouped: _grouped, planContent, askedAgain }: { tool: ToolUseBlock; result?: ToolResultBlock; isLast: boolean; isStreaming: boolean; onAnswerQuestion?: AnswerQuestionFn; onSendFollowUp?: (text: string) => void; isQuestionDisabled: boolean; grouped?: boolean; planContent?: string; askedAgain?: boolean }) {
+export function ToolUseItem({ tool, result, isLast, isStreaming, onAnswerQuestion, onSendFollowUp, isQuestionDisabled, planContent, askedAgain }: { tool: ToolUseBlock; result?: ToolResultBlock; isLast: boolean; isStreaming: boolean; onAnswerQuestion?: AnswerQuestionFn; onSendFollowUp?: (text: string) => void; isQuestionDisabled: boolean; planContent?: string; askedAgain?: boolean }) {
   // IMPORTANT: all hooks must be called before any conditional `return` below.
 
   const [showModal, setShowModal] = useState(false);
@@ -247,9 +246,7 @@ export function ToolUseItem({ tool, result, isLast, isStreaming, onAnswerQuestio
             variant="ghost"
             size="icon"
             onClick={() => setShowModal(true)}
-
-            // vertical padding so revealing it on hover never grows the row.
-
+            // Text line height and no vertical padding, so that revealing it on hover does not grow a row with text.
             className="hidden group-hover/tool:inline-flex ml-1 cursor-pointer h-4 py-0"
             aria-label={hasResult ? "Show output" : "Show input"}
           >
@@ -300,19 +297,12 @@ function patchKindVerb(kind?: string): string {
  * eye; the one-word `label` keeps the verb visible (not hover-only) so it reads
  * on touch too. Labels are kept to a single word so the line never wraps.
  *
- * Only tools that actually reach `FormattedToolName` are listed — the read-only
- * / fetch tools that fall through to the compact one-liner. These are Claude's
- * PascalCase names; Codex emits only `shell` and `apply_patch` on this surface,
- * both handled before we ever look here, so it needs no entry.
+ * Only tools that reach `FormattedToolName` need an entry.
  *
  * Intentionally absent:
  *   - Bash / shell → command tools render flush with no icon (see `isCommandTool`).
  *   - Edit / Write / apply_patch → file changes render as DiffBlocks; their glyph
  *     comes from `VerbBadge` (DiffBlock.tsx), not this map.
- *   - Task → subagent calls render as a dedicated `SubagentCall` element.
- * Earlier this map also carried lowercase canonical aliases (`grep`, `glob`,
- * `file_*`, `web_*`, `browser`); they were dropped because no backend emits them
- * on this surface — an unknown name correctly falls through to the text fallback.
  */
 const TOOL_ICONS: Record<string, { Icon: Icon; label: string }> = {
   Read: { Icon: ScrollIcon, label: "Read" },
@@ -358,8 +348,7 @@ interface PresentToolResult {
   title?: string;
 }
 
-// Exported for the docs/244 req-4 guard: the projection must never slice a
-
+// Exported for the docs/244-lazy-tool-result-bodies req 4 guard, which must drive the real parser.
 export function parsePresentToolResult(tool: ToolUseBlock, result: ToolResultBlock | undefined): PresentToolResult | null {
   if (!isPresentTool(tool.name)) return null;
   if (!result) return null;

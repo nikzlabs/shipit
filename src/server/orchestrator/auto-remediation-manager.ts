@@ -193,6 +193,12 @@ export abstract class AutoRemediationManager<TSignal> {
     }
     state.lastHeadSha = headSha;
 
+    // A user's Retry that waited for the attempt that pushed must still fire.
+    if (byUser) {
+      delete state.postPushSettledHeadSha;
+      delete state.postPushSettledBaseSha;
+    }
+
     if (
       state.postPushSettledHeadSha !== undefined
       && headSha === state.postPushSettledHeadSha
@@ -200,6 +206,11 @@ export abstract class AutoRemediationManager<TSignal> {
       const expectedBaseSha = state.postPushSettledBaseSha;
       const currentBaseSha = this.signalBaseSha(signal);
       if (!expectedBaseSha || !currentBaseSha || currentBaseSha === expectedBaseSha) {
+        // A deferral left by a poll of the old head would re-fire on the next idle.
+        if (state.status === "deferred") {
+          state.status = "idle";
+          this.onChange(sessionId);
+        }
         return;
       }
       this.clearBudget(state);

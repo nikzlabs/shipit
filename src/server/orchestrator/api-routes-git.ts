@@ -416,6 +416,7 @@ export async function registerGitRoutes(
 
       const mergeable = manager.getLastKnownMergeable(sessionId);
       const baseBranch = manager.getBaseBranch(sessionId);
+      const headSha = manager.getLastKnownHeadSha(sessionId) ?? "";
       const session = sessionManager.get(sessionId);
       const summary = deps.prStatusPoller?.getStatus(sessionId);
 
@@ -437,8 +438,8 @@ export async function registerGitRoutes(
           autoMergeEnabled: false,
         };
         // docs/322 — the user's click, so a question the agent is waiting on does not hold it.
-        // The PR summary carries no head SHA.
-        manager.handleTransition(sessionId, pollSummary, baseBranch, "", undefined, { byUser: true })
+        // Without the head SHA, a push by this attempt would not suppress GitHub's stale verdict.
+        manager.handleTransition(sessionId, pollSummary, baseBranch, headSha, undefined, { byUser: true })
           .catch((err: unknown) => {
             console.error(`[auto-resolve] retry handleTransition error for ${sessionId}:`, err);
           });

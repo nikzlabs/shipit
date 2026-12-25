@@ -121,6 +121,85 @@ describe("Integration: POST /api/sessions/:id/agent/dispatch", () => {
     client.close();
   });
 
+  describe("the agent process starts in the permission mode of its message", () => {
+    const dispatch = (sessionId: string, payload: Record<string, unknown>) =>
+      app.inject({ method: "POST", url: `/api/sessions/${sessionId}/agent/dispatch`, payload });
+    const nextClaude = async (after: FakeClaudeProcess | null) => {
+      await waitFor(() => lastClaude !== after && lastClaude?.runCalled, "agent run");
+      return lastClaude;
+    };
+    const finish = (claude: FakeClaudeProcess) => {
+      claude.emit("event", { type: "result", subtype: "success", session_id: "cli" });
+      claude.emit("done", 0);
+    };
+
+    it.each(["plan", "guarded", "auto", undefined])("%s", async (permissionMode) => {
+      const client = await TestClient.connect(port);
+      await client.receive();
+      await dispatch(client.sessionId!, { text: "go", ...(permissionMode ? { permissionMode } : {}) });
+      expect((await nextClaude(null)).lastPermissionMode).toBe(permissionMode);
+      client.close();
+    });
+
+    it("also for a message that waited in the queue, and not for the one after it", async () => {
+      credentialStore.setLiveSteering(false);
+      const client = await TestClient.connect(port);
+      await client.receive();
+      const id = client.sessionId!;
+      await dispatch(id, { text: "first" });
+      const first = await nextClaude(null);
+      await dispatch(id, { text: "second", permissionMode: "plan" });
+      await dispatch(id, { text: "third" });
+      finish(first);
+      const second = await nextClaude(first);
+      expect([second.lastPrompt, second.lastPermissionMode]).toEqual([expect.stringContaining("second"), "plan"]);
+      finish(second);
+      const third = await nextClaude(second);
+      expect([third.lastPrompt, third.lastPermissionMode]).toEqual([expect.stringContaining("third"), undefined]);
+      client.close();
+    });
+
+    it("stays Guarded for a CLI that reports no mode", async () => {
+      credentialStore.setLiveSteering(false);
+      const client = await TestClient.connect(port);
+      await client.receive();
+      const id = client.sessionId!;
+      await dispatch(id, { text: "first", permissionMode: "guarded" });
+      const first = await nextClaude(null);
+      first.emit("event", { type: "system", subtype: "init", session_id: "cli" });
+      finish(first);
+      await dispatch(id, { text: "second", permissionMode: "guarded" });
+      expect((await nextClaude(first)).lastPermissionMode).toBe("guarded");
+      client.close();
+    });
+
+    it("says that Guarded is not available on a harness without it, whose CLI reports no mode", async () => {
+      const client = await TestClient.connect(port);
+      await client.receive();
+      const id = client.sessionId!;
+      await dispatch(id, { text: "first", permissionMode: "guarded" });
+      const first = await nextClaude(null);
+      first.emit("event", { type: "agent_init", agentId: "codex", sessionId: "cli", tools: [] });
+      expect(chatHistoryManager.load(id).some((m) => m.text.includes("Guarded mode isn't available"))).toBe(true);
+      client.close();
+    });
+
+    it("falls back to Auto after the CLI refused Guarded mode", async () => {
+      credentialStore.setLiveSteering(false);
+      const client = await TestClient.connect(port);
+      await client.receive();
+      const id = client.sessionId!;
+      await dispatch(id, { text: "first", permissionMode: "guarded" });
+      const first = await nextClaude(null);
+      expect(first.lastPermissionMode).toBe("guarded");
+      first.emit("event", { type: "system", subtype: "init", session_id: "cli", permissionMode: "bypassPermissions" });
+      finish(first);
+      await dispatch(id, { text: "second", permissionMode: "guarded" });
+      expect((await nextClaude(first)).lastPermissionMode).toBeUndefined();
+      client.close();
+    });
+  });
+
   it("404 — an unknown session id returns not active", async () => {
     const res = await app.inject({
       method: "POST",

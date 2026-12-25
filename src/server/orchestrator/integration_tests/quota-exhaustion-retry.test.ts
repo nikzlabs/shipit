@@ -192,6 +192,22 @@ describe("same-turn quota failover (docs/150-multiple-provider-subscriptions req
     runner.dispose({ force: true });
   });
 
+  it("starts the retry in the turn's permission mode", async () => {
+    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
+    const agents: FakeAgent[] = [];
+    const { deps } = makeDeps(agents);
+    deps.buildRunParams = vi.fn(async (_s: string, _a: AgentId, prompt: string, _route, opts) => ({
+      prompt, cwd: "/tmp/s1", ...(opts?.permissionMode ? { permissionMode: opts.permissionMode } : {}),
+    }));
+    runner.setSystemTurnDeps(deps);
+    runner.dispatch(testDispatch({ text: "do work", permissionMode: "plan" }));
+    await waitFor(() => agents[0]?.run.mock.calls.length === 1, "first agent run");
+    agents[0]!.emit("event", { type: "agent_result", error: QUOTA_ERROR, sessionId: "agent-sid" });
+    await waitFor(() => agents[1]?.run.mock.calls.length === 1, "retry agent run");
+    expect(agents.map((a) => (a.run.mock.calls[0]![0] as { permissionMode?: string }).permissionMode)).toEqual(["plan", "plan"]);
+    runner.dispose({ force: true });
+  });
+
   it("keeps the mark of a release card the first attempt raised (docs/322 req 9)", async () => {
     const dbManager = createTestDatabaseManager();
     const answerHold = new SessionManager(dbManager);

@@ -21,48 +21,8 @@ import { credentialStatusWord, isUnconnectedAttempt } from "../../utils/credenti
 import { useRowDrag } from "./useRowDrag.js";
 
 /**
- * docs/150-multiple-provider-subscriptions req 16 / docs/252 — the account rows of an account-backed
- * subscription, and the sign-in they share with the add-service dialog.
- *
- * **Nothing here adds an account any more** (docs/252 req 17). The card's "Add
- * account" button is gone; what is left in its place is
- * {@link createAccount}, {@link startAccountLogin} and {@link AccountChallenge},
- * called and rendered by `AddServiceDialog`, which is the one way in. The challenge is a
- * shared component rather than a copy per host for the reason docs/150-multiple-provider-subscriptions req 16
- * exists: a user's first account was once connected by different code than
- * their second.
- *
- * This **was** `ProviderAccountsCard`: a card of its own, with its own header,
- * its own status dot, its own routing controls and its own collapsed API-key
- * disclosure. It rendered in three places — the Claude tab, the Codex tab and
- * Settings → Model providers — and in the last of those it sat *outside* the card
- * list, borderless and titled after the harness vendor, so the one screen that
- * lists credentials showed two different card languages at once.
- *
- * It is now a **body**, not a card. `ServiceCard` owns the chrome for every
- * `(service, billing mode)` alike, `CredentialRouting` owns the routing
- * controls (which were a duplicate of the string-delivered ones keyed on the
- * same setting), and what is left here is the part that is genuinely specific:
- * the rows and the notices they produce. The per-vendor Settings tabs are gone,
- * so Services is the only host.
- *
- * **And the sign-in is not rendered here at all any more** (docs/252 req 19).
- * The row hosted `AccountChallenge` inline, which returns `null` until the auth
- * URL arrives — so between pressing *Reconnect* and the URL landing, the row
- * showed nothing. That is the same "it looks stuck" gap the dialog's step 3 was
- * built to close, so reconnect goes there instead of getting a second, poorer
- * copy of it: `onReconnect` asks `ServicesPanel` to open the one dialog on the
- * one step. What is left of the flow here is `createAccount`,
- * `startAccountLogin`, `AccountChallenge` and `AuthPanel` — exported for that
- * dialog, rendered by it, and by nothing else.
- *
- * Both providers' challenges keep to one slot in it, keyed by
- * {@link providerAccountAuthKey}, so two concurrent sign-ins can't overwrite
- * each other.
- *
- * Pay-as-you-go API keys stay deliberately out of the account list: they are
- * not subscriptions, they never participate in failover (req 12), and they bill
- * differently. They are their own `(service, key)` card one row down.
+ * The account rows of an account-backed subscription, and the sign-in pieces that
+ * the add-service dialog renders (docs/252-custom-models req 17).
  */
 
 export function serviceIdForProvider(provider: AgentId): string {
@@ -80,18 +40,9 @@ export function serviceNameForProvider(provider: AgentId): string {
 }
 
 /**
- * Harnesses whose sign-in spawns their CLI and reports what it prints. Read
- * ONLY to decide whether to reserve the output disclosure's place before the
- * first line arrives ({@link AuthCliOutput}) — never to decide whether output is
- * shown, which is decided by whether there is any.
- *
- * **Spawning a CLI and being a device-code flow are independent.** Codex and
- * Grok are both: ShipIt runs `codex login --device-auth` / `grok login
- * --device-auth` and reads the challenge off the CLI's own output, so they fill
- * this panel like any other. OpenCode is the one harness absent by right — it
- * has no auth manager and no login integration at all (its Zen service takes a
- * pasted key, and its subscription path carries the Codex account), so nothing
- * will ever report under it.
+ * Harnesses whose sign-in runs their CLI. Used only to reserve the output
+ * disclosure before the first line: output that arrives is shown for any harness.
+ * OpenCode is absent because it has no login of its own.
  */
 const CLI_DRIVEN_SIGN_INS: ReadonlySet<AgentId> = new Set<AgentId>([
   "claude",
@@ -188,13 +139,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-/**
- * Start (or restart) the provider's login for an account that already exists.
- *
- * Exported because the add-service dialog needs it as its own step — see
- * {@link createAccount} for why the two are not one call — and because a failed
- * attempt is retried by calling it again on the same account.
- */
+/** Separate from {@link createAccount}, so that a failed attempt can be retried on the same account. */
 export const startAccountLogin = (provider: AgentId, accountId: string): Promise<unknown> =>
   request(`/api/provider-accounts/${provider}/${accountId}/login`, { method: "POST" });
 
@@ -249,15 +194,7 @@ const CHALLENGE_BOX =
 
 const PULSE = "animate-pulse rounded bg-(--color-bg-secondary)";
 
-/**
- * **One panel per sign-in, and everything about the sign-in is in it.**
- *
- * The same bordered box in every state — waiting, challenge, failure — so what
- * changes as a login proceeds is the box's *contents* and never the page around
- * it. Anything that rendered under the box (a live line, a disclosure, a status)
- * both moved the layout and gave the user two places to look; the rule is now
- * simply that there is one place.
- */
+/** Shared by the waiting, challenge and failure states of a sign-in, so that the box stays and its contents change. */
 export function AuthPanel({
   busy,
   testId,
@@ -275,21 +212,9 @@ export function AuthPanel({
 }
 
 /**
- * The panel before the provider's code has arrived: **the same box, at the same
- * size**, saying where the sign-in has got to and pulsing for the rest.
- *
- * It shares {@link AuthPanel} with the real thing rather than approximating it,
- * because the whole job here is that nothing moves when the code lands — a
- * placeholder of a different height is the jump it exists to remove. For the
- * same reason it takes the `shape`: the two providers put different things in
- * that box (OpenAI a code to read, Anthropic a field to paste into), so one
- * placeholder can only be right for one of them.
- *
- * **`status` is what stops it reading as stuck.** A pulse says "something is
- * loading"; it does not say the thing is still going, and Anthropic's wizard
- * runs about six seconds. So ShipIt's phase message takes the slot the button
- * will occupy, and `children` — the collapsed output buffer — sits under it
- * INSIDE the box.
+ * Stands in for {@link AccountChallenge} until the link arrives, with the same box
+ * and slot heights, so that the button and the field appear where their
+ * placeholders were.
  */
 export function ChallengePlaceholder({
   shape,
@@ -331,34 +256,14 @@ export function ChallengePlaceholder({
   );
 }
 
-/**
- * **Where a sign-in has got to, in ShipIt's own words** — the phase message the
- * server broadcasts as the wizard advances.
- *
- * Returned as data rather than rendered, because it belongs *inside*
- * {@link ChallengePlaceholder}: the transient part of a sign-in is one panel,
- * not a stack of things near one.
- */
+/** ShipIt's own message about the phase of the sign-in, not the CLI's output. */
 export function useAuthStatus(accountId: string | undefined): string | undefined {
   const all = useSettingsStore((s) => s.authDiagnostics);
   const diagnostics = (accountId ? all[accountId] : undefined) ?? EMPTY_AUTH_DIAGNOSTICS;
   return diagnostics.message ?? undefined;
 }
 
-/**
- * **The CLI's own words, for whichever harness is running the sign-in.**
- *
- * This was `ClaudeAuthOutput`, rendered behind `provider === "claude"`, so an
- * Antigravity login that failed left the user one summary sentence and nothing
- * to read. Nothing about it was Claude-specific except the gate and the label:
- * the SSE layer forwards `progress` and `log` from every auth manager, and a
- * harness that reports neither still renders nothing here — `entries` stays
- * empty and there is no record to open.
- *
- * Labelled by HARNESS, not by service: this is the output of the `antigravity`
- * / `claude` CLI, and the service that owns the account is "Google" or
- * "Anthropic" — a name the user would not recognise on a terminal dump.
- */
+/** Labelled by harness, not by service, because the log describes that CLI's sign-in. */
 export function AuthCliOutput({
   provider,
   accountId,
@@ -370,30 +275,14 @@ export function AuthCliOutput({
 
   evenWhenEmpty?: boolean;
 }) {
-  // Read the map, then index — never `accountId ? useSettingsStore(...) : …`,
-
   const allDiagnostics = useSettingsStore((s) => s.authDiagnostics);
   const diagnostics = (accountId ? allDiagnostics[accountId] : undefined)
     ?? EMPTY_AUTH_DIAGNOSTICS;
-  /**
-   * **Open/closed is held in the store, not by the `<details>` element.**
-   *
-   * One sign-in renders this disclosure from two different components — the
-   * waiting panel, then the challenge — so the element is destroyed and rebuilt
-   * at the moment the code arrives. Left to itself it comes back closed: a user
-   * reading the output had it snap shut under them, and the panel jumped by the
-   * height of what they were reading. Keyed by account, so two rows cannot
-   * share one answer.
-   */
+  // Held in the store, because the waiting panel and the challenge each render
+  // this disclosure during one sign-in, and local state would close it between them.
   const open = useSettingsStore((s) => (accountId ? s.authOutputOpen[accountId] ?? false : false));
   const setOpen = useSettingsStore((s) => s.setAuthOutputOpen);
   const { entries } = diagnostics;
-  /**
-   * An empty disclosure is held open only for a sign-in that will fill it. Once
-   * a line has landed the panel renders for ANY harness — that is the whole
-   * point — but reserving the slot before the first line is a claim that one is
-   * coming, and for a sign-in that spawns no CLI it never is.
-   */
   if (entries.length === 0 && !(evenWhenEmpty && CLI_DRIVEN_SIGN_INS.has(provider))) return null;
 
   return (
@@ -406,19 +295,7 @@ export function AuthCliOutput({
       <summary className="cursor-pointer select-none text-xs text-(--color-text-link) transition-colors hover:text-(--color-accent)">
         {harnessNames[provider]} CLI output{entries.length > 0 ? ` (${entries.length})` : ""}
       </summary>
-      {/*
-        **Pinned to the newest line, by `flex-col-reverse` rather than by a
-        scroll effect.** In a reversed column the scroll origin *is* the bottom,
-        so a single growing child keeps its end in view while the log streams —
-        and a user who scrolls up to read stays where they put themselves, which
-        an effect that assigns `scrollTop` on every append would fight. It also
-        needs no effect at all, which this codebase restricts on purpose.
-
-        `--font-size-code` (13px) is the size a code block in the chat reads at,
-        and this is not that: it is a diagnostic dump, skimmed for the one line
-        that explains a failure, and at 13px three entries filled the panel.
-        10/14 mono fits a legible page of it in the same space.
-      */}
+      {/* `flex-col-reverse` keeps the newest line in view without fighting a user who scrolled up. */}
       <div
         className="mt-2 flex max-h-48 flex-col-reverse overflow-auto rounded-md border border-(--color-border-secondary) bg-(--color-bg-secondary) p-2"
         data-testid={`provider-account-diagnostics-scroll-${accountId ?? "pending"}`}
@@ -444,32 +321,12 @@ const CHALLENGE_DEADLINE: Partial<Record<AgentId, string>> = {
   antigravity: "The code expires about 60 seconds after this link appears. If it lapses, start again.",
 };
 
-/**
- * **The sentence is two lines, and the box that holds the sign-in still has to
- * reserve them** (docs/252-custom-models req 26). Asked here rather than
- * duplicated, so the reserve and the sentence cannot disagree about which
- * providers have one: adding a deadline to a harness makes its box taller by
- * itself.
- */
+/** The deadline takes two lines, which the sign-in's fixed-height box must reserve (docs/252-custom-models req 26). */
 export function challengeHasDeadline(provider: AgentId): boolean {
   return CHALLENGE_DEADLINE[provider] !== undefined;
 }
 
-/**
- * The provider's login challenge — **one implementation, and now one host.**
- *
- * It renders inside `AddServiceDialog` and nowhere else: docs/252 req 19 moved
- * reconnect into that dialog, so the copy that used to sit on the account row
- * is gone rather than kept in step. It stays a component in this module because
- * docs/150-multiple-provider-subscriptions req 16 already paid for the alternative once — a user's first account
- * connected by different code than their second — and because the dialog is not
- * the natural owner of the two providers' difference: Anthropic hands back an
- * authorization code the user pastes into ShipIt, OpenAI shows a user code the
- * user types on OpenAI's page, and that difference is the only branch.
- *
- * It owns the code input and the submit, and reports a failure through
- * `onError` so each host can put it where that host puts failures.
- */
+/** The only challenge UI, so that a first and a later account connect the same way (docs/150-multiple-provider-subscriptions req 16). */
 export function AccountChallenge({
   provider,
   account,
@@ -484,27 +341,13 @@ export function AccountChallenge({
   const auths = useSettingsStore((s) => s.providerAccountAuths);
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
-  /**
-   * **What was submitted, not that something was.** The POST only hands the code
-   * to the CLI, so it returns in milliseconds while the sign-in runs on for
-   * seconds — a button that snaps back is indistinguishable from a click that
-   * missed, and one that stays down forever strands anyone whose resolving event
-   * never arrives (an SSE drop leaves the challenge mounted, and the dialog
-   * offers "Try again" only when no challenge is pending). So the confirmation
-   * is a line of its own, the button stays usable for a retry, and holding the
-   * challenge it belongs to retires it the moment a new link replaces this one.
-   */
+  // The submitted code is spent, not the challenge: a different code re-enables the
+  // button in case the event that ends this sign-in is lost, and a new link retires both.
   const [submittedFor, setSubmittedFor] = useState<{ uri: string; code: string } | null>(null);
   const loginId = loginForProvider(provider);
   const pendingAuth = loginId ? auths[providerAccountAuthKey(loginId, account.id)] ?? null : null;
   if (!pendingAuth) return null;
   const submitted = submittedFor?.uri === pendingAuth.verificationUri;
-  /**
-   * **The button answers the click; the line answers the challenge.** Disabling
-   * on `submitted` alone would strand anyone whose resolving event never
-   * arrives, so it is THIS code that is spent, not the challenge: editing the
-   * box hands the button straight back, and a new link retires both.
-   */
   const alreadySent = submitted && submittedFor?.code === code.trim();
 
   const submit = async () => {
@@ -568,17 +411,7 @@ export function AccountChallenge({
               Submit code
             </Button>
           </div>
-          {/*
-            **The confirmation's line is reserved, not added.** It arrives on a
-            click, and a panel that grows under the pointer at that moment is the
-            thing `ChallengePlaceholder`'s `h-8` slot already exists to prevent
-            one step earlier: the rule for this box is that its contents change
-            and its size does not. `h-4` + `truncate` is one line at `text-xs`,
-            whatever the sentence and however narrow the dialog. The slot is
-            inside the paste branch because the device-code shape has nothing to
-            submit, so there it would reserve space for a line that can never
-            arrive.
-          */}
+          {/* Reserved, so that the confirmation does not grow the panel under the pointer. */}
           <div className="h-4">
             {submitted ? (
               <p
@@ -596,12 +429,7 @@ export function AccountChallenge({
         <p className="text-xs text-(--color-text-secondary)">{CHALLENGE_DEADLINE[provider]}</p>
       ) : null}
 
-      {/* A CLI-driven sign-in is the one that strands users, so its record stays
-        reachable — docs/150 — and it belongs to the attempt that produced it, so
-        it is read by account id. Inside the panel, because the panel is where
-        the sign-in is. Every harness, because every CLI-driven sign-in can fail
-        in a way only its own output explains; one that reports nothing renders
-        nothing. */}
+      {/* For every harness: some sign-in failures are explained only by the CLI's own output. */}
       <AuthCliOutput provider={provider} accountId={account.id} />
     </AuthPanel>
   );
@@ -624,18 +452,7 @@ export function ProviderAccountRows({
   agent: AgentOption | undefined;
 
   billingMode: string;
-  /**
-   * Re-run the sign-in for an account, **in the add-service dialog** (req 19).
-   *
-   * A callback rather than a login started here, because the surface reconnect
-   * needs already exists and there must be exactly one of it. This row used to
-   * `POST …/login` itself and render `AccountChallenge` inline — and that
-   * component returns `null` until the auth URL arrives, so between the click
-   * and the URL the row showed nothing at all. The dialog's step 3 closed that
-   * gap already: the waiting skeleton, the CLI output buffer, the code field
-   * and the failure state are all there. `ServicesPanel` owns the one mount
-   * site, so what travels up here is the request, not a second dialog.
-   */
+  /** Opens the add-service dialog, the only sign-in surface: do not start a login here. */
   onReconnect: (accountId: string) => void;
 }) {
   const accounts = useProviderAccounts(provider);
@@ -699,19 +516,7 @@ export function ProviderAccountRows({
     }
   };
 
-  /**
-   * docs/150-multiple-provider-subscriptions req 2 — the fallback order, now set by dropping a row (req 21).
-   *
-   * *Make primary* went with the carets, and deleting it was the point rather
-   * than a consequence: "primary" was never a property. `isPrimary` is stamped
-   * on read from position, every writer stores `false`, and the endpoint behind
-   * that button was this same reorder with the account moved to the front — a
-   * button that reordered, beside the controls that reorder.
-   *
-   * Sends the whole order rather than "move this one": the server rejects a
-   * partial list, so a card rendered before another tab added an account fails
-   * visibly instead of quietly demoting it to the end.
-   */
+  // The server requires every account exactly once, so one added or removed meanwhile fails the reorder.
   const reorderAccounts = async (nextIds: string[]) => {
     const moved = nextIds.find((id, index) => accounts[index]?.id !== id);
     setSavingId(moved ?? null);
@@ -785,16 +590,6 @@ export function ProviderAccountRows({
         />
       )}
 
-      {/*
-        There is no empty state here any more (req 19). It used to print "No
-        {service} subscription connected. Add one with Add a service." — above a
-        connected credential of that same service, whenever the card held a
-        supplied key and no account. Its docstring assumed the only way to reach
-        it was a notice holding an empty card open, which stopped being true
-        when the two delivery shapes became one card. A card that reaches zero
-        accounts and has nothing else to say is removed by the panel, so the box
-        was never the thing keeping it on screen.
-      */}
       {accounts.length > 0 && (
         <div className="space-y-1">
           {accounts.map((account) => {
@@ -880,9 +675,6 @@ export function ProviderAccountRows({
                   </>
                 }
               >
-                {/* Rename opens the field the row used to hold permanently —
-                    which was most of its 120px, for something done once per
-                    account and often never. */}
                 {renaming && (
                   <input
                     autoFocus
@@ -912,22 +704,9 @@ export function ProviderAccountRows({
 }
 
 /**
- * The escape hatch for credentials ShipIt holds and cannot use.
- *
- * Not the same thing as a row's **Disconnect**, which is why it survived the
- * card's removal rather than being folded into one. Disconnect deletes ONE
- * account; this is deliberately provider-wide (docs/150 req 19) — it clears
- * every account's credentials *and* the singleton pre-account path, which is
- * where a legacy install's unscoped OAuth tokens sit with no row to reach them
- * from. Cross-backend review caught this being dropped with the vendor tab that
- * used to host it. Only Anthropic's route also clears the API key, so only its
- * label says "credential": elsewhere a pasted key has a row of its own.
- *
- * The gate is account-derived, which the old one was not: it hung off
- * `agent.hasRunnableModels`, a HARNESS-wide flag that goes true as soon as any
- * unrelated service has a credential — the same flag that made the old status
- * dot green above "No subscription connected yet" (audit D5). "Rows exist and
- * none of them can authenticate" is the state this button is actually for.
+ * Provider-wide, unlike a row's Disconnect: it also clears credentials from
+ * before accounts existed that were never migrated and so have no row. Only Anthropic's route also clears
+ * the API key, hence the two button labels.
  */
 function ClearStoredCredentials({
   provider,

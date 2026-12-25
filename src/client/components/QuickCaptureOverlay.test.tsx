@@ -212,6 +212,17 @@ describe("QuickCaptureOverlay", () => {
     expect(startQuickSessionMock.mock.calls[0][0]).toMatchObject({ repoUrl: lastQuickUrl });
   });
 
+  it.each([["plan", "plan"], ["guarded", "guarded"], ["auto", undefined]] as const)("starts the session in the mode the composer shows: %s", (mode, sent) => {
+    const url = "https://github.com/acme/a.git";
+    useRepoStore.setState({ repos: [repo(url)], activeRepoUrl: url });
+    useSettingsStore.setState({ permissionMode: mode });
+    openOverlay();
+    render(<QuickCaptureOverlay onAddRepo={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Send mock" }));
+    useSettingsStore.setState({ permissionMode: "auto" });
+    expect(startQuickSessionMock.mock.calls[0][0].permissionMode).toBe(sent);
+  });
+
   it("falls back to the current context when the remembered repo is no longer available", () => {
     const currentUrl = "https://github.com/acme/product.git";
     localStorage.setItem(LAST_QUICK_SESSION_REPO_KEY, "https://github.com/acme/removed.git");
