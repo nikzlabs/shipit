@@ -233,6 +233,103 @@ describe("runtime-401 auto-retry (docs/179)", () => {
     runner.dispose({ force: true });
   });
 
+  it.each([
+    ["exits", []],
+    ["reports a process error and exits", ["error"]],
+  ])("reports a failed heal before the queued turn starts, and leaves that turn running, when the killed agent %s", async (_name, before) => {
+    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
+    const agents: FakeAgent[] = [];
+    const seen: string[] = [];
+    let failHeal!: () => void;
+    const heal = new Promise<boolean>((resolve) => { failHeal = () => resolve(false); });
+    const { deps, sseBroadcast, persistUserRow } = makeDeps(agents, vi.fn().mockReturnValue(heal));
+    sseBroadcast.mockImplementation((event: string) => { seen.push(event); });
+    runner.on("message", (m) => {
+      if (m.type === "error") seen.push("error");
+      if (m.type === "system_user_message") seen.push(`prompt: ${m.text}`);
+      if (m.type === "session_status") seen.push(`running: ${m.running}`);
+    });
+    runner.setSystemTurnDeps(deps);
+
+    runner.dispatch(testDispatch({ text: "do work" }));
+    await waitFor(() => agents[0]?.run.mock.calls.length === 1, "first agent run");
+    runner.dispatch(testDispatch({ text: "next message" }));
+    seen.length = 0;
+
+    agents[0]!.emit("auth_required");
+    for (const event of before) agents[0]!.emit(event, new Error("worker request aborted"));
+    agents[0]!.emit("done", 0);
+    for (let i = 0; i < 20; i++) await flush();
+    expect(agents).toHaveLength(1);
+    failHeal();
+    await waitFor(() => agents[1]?.run.mock.calls.length === 1, "queued turn run");
+    for (let i = 0; i < 20; i++) await flush();
+
+    expect(runner.running).toBe(true);
+    expect(seen.filter((e) => e === "error")).toHaveLength(1);
+    expect(seen.indexOf("error")).toBeLessThan(seen.indexOf("prompt: next message"));
+    expect(seen.slice(seen.indexOf("prompt: next message"))).not.toContain("running: false");
+    expect(seen).not.toContain("session_agent_finished");
+    const rows = persistUserRow.mock.calls.map((call) => call[1] as { text: string; isError?: boolean });
+    expect(rows.map((r) => (r.isError ? "error" : r.text))).toEqual(["do work", "error", "next message"]);
+    expect(runner.getTurnEventBuffer().some((m) => m.type === "error")).toBe(false);
+
+    runner.dispose({ force: true });
+  });
+
+  it.each(["during the heal", "during the commit after it"])("settles a failed heal as errored when the killed agent reports a process error %s", async (when) => {
+    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
+    const agents: FakeAgent[] = [];
+    const { deps } = makeDeps(agents, vi.fn().mockResolvedValue(false));
+    const fail = () => agents[0]!.emit("error", new Error("worker request aborted"));
+    // A failed write of the outcome must not cost the commit.
+    vi.mocked(deps.listenerDeps.sessionManager.setLastTurnErrored).mockImplementation(() => { throw new Error("db locked"); });
+    deps.autoCommit = vi.fn().mockImplementation(async () => {
+      if (when !== "during the heal") fail();
+      return { commitHash: null, parentHash: null, conflictedFiles: [], rebaseInProgress: false, secretFindings: [] };
+    });
+    runner.setSystemTurnDeps(deps);
+    const onTurnSettled = vi.fn();
+    runner.dispatch(testDispatch({ text: "do work", onTurnComplete: onTurnSettled }));
+    await waitFor(() => agents[0]?.run.mock.calls.length === 1, "first agent run");
+
+    agents[0]!.emit("auth_required");
+    if (when === "during the heal") fail();
+    agents[0]!.emit("done", 0);
+    await waitFor(() => onTurnSettled.mock.calls.length > 0, "turn settled");
+
+    expect(onTurnSettled.mock.calls[0]![0]).toMatchObject({ status: "errored" });
+    expect(runner.lastTurnErrored).toBe(true);
+    expect(deps.autoCommit).toHaveBeenCalledTimes(1);
+    runner.dispose({ force: true });
+  });
+
+  it("ends the turn and runs the queue when recovery throws after the killed agent reported an error", async () => {
+    const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
+    const agents: FakeAgent[] = [];
+    const { deps, persistUserRow } = makeDeps(agents, vi.fn().mockResolvedValue(false), { kind: "account", id: "acct-a" });
+    runner.setSystemTurnDeps(deps);
+    runner.dispatch(testDispatch({ text: "do work" }));
+    await waitFor(() => agents[0]?.run.mock.calls.length === 1, "first agent run");
+    runner.dispatch(testDispatch({ text: "next message" }));
+    deps.routeProfile = vi.fn().mockReturnValueOnce({ serviceId: "anthropic", billingMode: "sub" })
+      .mockImplementationOnce(() => { throw new Error("route lookup failed"); })
+      .mockReturnValue({ serviceId: "anthropic", billingMode: "sub" });
+
+    agents[0]!.emit("auth_required");
+    agents[0]!.emit("error", new Error("worker request aborted"));
+    agents[0]!.emit("done", 0);
+    await waitFor(() => agents[1]?.run.mock.calls.length === 1, "queued turn run");
+
+    expect(vi.mocked(deps.routeProfile).mock.results.map((r) => r.type)).toContain("throw");
+    expect(deps.autoCommit).toHaveBeenCalled();
+    expect(deps.listenerDeps.sessionManager.setLastTurnErrored).toHaveBeenCalledWith("s1", true);
+    expect(runner.running).toBe(true);
+    const rows = persistUserRow.mock.calls.map((call) => call[1] as { text: string; isError?: boolean });
+    expect(rows.map((r) => (r.isError ? "error" : r.text))).toEqual(["do work", "error", "next message"]);
+    runner.dispose({ force: true });
+  });
+
   it("continues the same logical turn on the next healthy subscription account after a confirmed auth failure", async () => {
     const runner = new SessionRunner({ sessionId: "s1", sessionDir: "/tmp/s1", defaultAgentId: "claude" as AgentId });
     const agents: FakeAgent[] = [];
