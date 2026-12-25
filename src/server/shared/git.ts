@@ -1169,7 +1169,7 @@ export class GitManager {
     const currentBranch = branch ?? (await this.getCurrentBranch());
     try {
       const out = await this.withRemoteRead(
-        remote, "remoteBranchSha", (git) => git.listRemote(["--heads", remote, currentBranch]),
+        remote, "remoteBranchSha", (git) => git.listRemote(["--heads", remote, `refs/heads/${currentBranch}`]),
       );
       const line = out
         .split("\n")
@@ -1341,11 +1341,11 @@ export class GitManager {
     }
   }
 
-  /** Whether the branch contains `sha`, or did at a tip that its reflog still names. */
-  async branchHasContained(branch: string, sha: string): Promise<boolean> {
+  /** Whether the branch contains `sha`, or did at a tip that its reflog still names; `base` counts as contained. */
+  async branchHasContained(branch: string, sha: string, base?: string): Promise<boolean> {
     const ref = `refs/heads/${branch}`;
     const tips = (await this.git.raw(["log", "-g", "--format=%H", ref, "--"])).split("\n").filter(Boolean);
-    const missing = await this.git.raw(["rev-list", "--max-count=1", sha, "--not", ref, ...new Set(tips), "--"]);
+    const missing = await this.git.raw(["rev-list", "--max-count=1", sha, "--not", ref, ...(base ? [base] : []), ...new Set(tips), "--"]);
     return missing.trim() === "";
   }
 

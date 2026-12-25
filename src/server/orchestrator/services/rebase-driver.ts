@@ -64,8 +64,8 @@ export interface RebaseDriverDeps {
   chatHistoryManager: ChatHistoryManager;
   /** Marks the dispatch boundary for automatic attempt accounting. */
   onAgentSpawned?: () => void;
-  /** Automatic attempts: nobody chose to replace commits that only the remote branch has. */
-  keepRemoteCommits?: boolean;
+  /** Automatic attempts: an up-to-date branch that cannot be pushed is an error, or it would retry for ever. */
+  failOnUnpushableRemote?: boolean;
   /** The auto-resolve deadline closes the window itself; a hanging turn never reaches `finally`. */
   onFollowupWindowOpened?: (attemptId: string) => void;
   /** The auto-resolve deadline releases the flow's own hold, never a later one. */
@@ -566,17 +566,17 @@ async function prepareWorkspaceForRebase(
 class RemoteBranchRefusal extends Error {}
 
 /** The remote head that the push may replace; null when none is known, which makes it a plain push. */
-async function replaceableRemoteHead(git: GitManager): Promise<string | null> {
+async function replaceableRemoteHead(git: GitManager, baseRef: string): Promise<string | null> {
   const branch = await git.currentBranchOrNull();
   if (!branch) throw new RemoteBranchRefusal("this session's checkout is not on a branch");
-  const remoteHead = await git.getRefHash(`refs/remotes/origin/${branch}`)
-    ?? await git.remoteBranchSha("origin", branch);
+  // Not the tracking ref, which can outlive a branch that was deleted on the remote.
+  const remoteHead = await git.remoteBranchSha("origin", branch);
   if (!remoteHead) return null;
   // Git fails on a commit that this clone does not have at all.
-  if (!(await git.branchHasContained(branch, remoteHead).catch(() => false))) {
+  if (!(await git.branchHasContained(branch, remoteHead, baseRef).catch(() => false))) {
     throw new RemoteBranchRefusal(
       "the branch on GitHub has commits that this session does not have, so ShipIt did not rebase over them. "
-      + "Pull them into this session, then retry",
+      + "Pull them into this session first (you can ask the agent), then try again",
     );
   }
   return remoteHead;
@@ -633,11 +633,11 @@ export async function runRebaseFlow(
 
     const baseSha = await git.getRefHash(baseRef);
     const headBefore = await git.getHeadHash();
-    const remoteHead = deps.keepRemoteCommits ? await replaceableRemoteHead(git) : undefined;
     const baseMove = await syncLocalBaseRef(git, baseBranch);
 
     const isAncestor = await git.isAncestor(baseRef, "HEAD");
     if (isAncestor) {
+      const remoteHead = deps.failOnUnpushableRemote ? await replaceableRemoteHead(git, baseRef) : null;
       if (remoteHead && !(await git.isAncestor(remoteHead, "HEAD"))) {
         throw new RemoteBranchRefusal(
           "the branch on GitHub was moved back to commits that this session has replaced, or this session's "
@@ -655,6 +655,10 @@ export async function runRebaseFlow(
       runner.emitMessage({ type: "rebase_complete", sessionId: runner.sessionId, forcePushed, upToDate: true, baseMoved: cardEmitted });
       return { status: "up_to_date", forcePushed, headSha: headBefore, baseSha };
     }
+
+    const remoteHead = await replaceableRemoteHead(git, baseRef).catch((err: unknown) => {
+      throw recordSync && err instanceof RemoteBranchRefusal ? refuseSync(deps, baseBranch, `${err.message}.`) : err;
+    });
 
     runner.emitMessage({ type: "rebase_started", sessionId: runner.sessionId, baseBranch });
 
@@ -891,7 +895,7 @@ async function tryForcePush(
   deps: RebaseDriverDeps,
   baseBranch: string,
   /** Lease against the verified SHA so a later remote commit cannot be overwritten; null pushes without force. */
-  expectedRemoteSha?: string | null,
+  expectedRemoteSha: string | null,
 ): Promise<UpToDatePushOutcome> {
   const { git, githubAuthManager, runner } = deps;
   if (!githubAuthManager.authenticated) return "not-pushed";
@@ -905,9 +909,7 @@ async function tryForcePush(
       console.warn(`[rebase] refusing to force-push '${branch}': ${shared.role}, not a session branch`);
       return "refused";
     }
-    const message = expectedRemoteSha === undefined
-      ? await git.forcePush()
-      : await git.forcePushWithLease("origin", branch, expectedRemoteSha);
+    const message = await git.forcePushWithLease("origin", branch, expectedRemoteSha);
     runner.emitMessage({ type: "github_push_result", success: true, message, branch });
     notifyPrStatusPollerOfPush(deps);
     return "pushed";
@@ -921,6 +923,13 @@ async function tryForcePush(
         reason: "non_fast_forward",
         message: "Force push rejected — remote moved since the last fetch. Try rebasing again.",
       });
+      // The client drops that event while the rebase banner is up.
+      persistSyncNotice(
+        deps,
+        `The sync with \`${baseBranch}\` finished in this session, but the branch was not pushed: the branch on GitHub `
+        + "changed in the meantime, or ShipIt could not check it. Nothing on GitHub was overwritten. Ask the agent "
+        + "to compare the two versions of the branch and bring them together.",
+      );
     } else {
       const text = failure === "lfs"
         ? "Force push rejected: the remote refused it because its Git LFS objects were not uploaded (GH008). Run `git lfs push origin HEAD` in the terminal, then push again."
@@ -1234,7 +1243,7 @@ export async function runAutoResolveAttempt(
   let flowHold: SessionHold | null = null;
   const wrappedDeps: RebaseDriverDeps = {
     ...deps,
-    keepRemoteCommits: true,
+    failOnUnpushableRemote: true,
     onAgentSpawned: () => { didSpawn = true; },
     onSessionHoldTaken: (taken) => { flowHold = taken; },
     onFollowupWindowOpened: (attemptId) => {

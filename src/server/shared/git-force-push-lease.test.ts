@@ -121,6 +121,14 @@ describe("GitManager force-push lease (post-merge follow-up push)", () => {
     expect(remoteTip("feature")).not.toBe(driftedTip);
   });
 
+  it("remoteBranchSha() does not answer for a branch whose name only ends the same way", async () => {
+    run("git push origin HEAD:refs/heads/alice/only-here", workDir);
+    const git = new GitManager(workDir);
+
+    expect(await git.remoteBranchSha("origin", "only-here")).toBeNull();
+    expect(await git.remoteBranchSha("origin", "alice/only-here")).toBe(headOf(workDir));
+  });
+
   it("forcePushWithLease() still REJECTS when the remote genuinely moved underneath the expected sha", async () => {
     const staleExpected = remoteTip("feature");
 

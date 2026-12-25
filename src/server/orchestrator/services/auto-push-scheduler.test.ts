@@ -24,6 +24,7 @@ function fakeGit(overrides: Partial<Record<keyof GitManager, unknown>> = {}): Gi
     aheadBehind: vi.fn(async () => ({ ahead: 1, behind: 1 })),
     mergeBase: vi.fn(async () => "abc1234"),
     commitSubjects: vi.fn(async () => []),
+    branchHasContained: vi.fn(async () => true),
     ...overrides,
   } as unknown as GitManager;
 }
@@ -741,6 +742,20 @@ describe("auto-push scheduler — a rejected push leaves a transcript notice", (
     expect(runner.emitMessage).toHaveBeenCalledWith(
       expect.objectContaining({ type: "git_push_rejected", reason: "non_fast_forward" }),
     );
+  });
+
+  it("withholds the rebase banner when somebody else pushed the remote's commits", async () => {
+    const runner = fakeRunner();
+    const deps = makeDeps({ getRunner: () => runner });
+    createAutoPushScheduler(deps).schedule(
+      divergedGit({ ahead: 2, behind: 1 }, { branchHasContained: vi.fn(async () => false) }),
+      "s1",
+    );
+
+    await fireDebounce();
+
+    expect(runner.emitMessage.mock.calls.map((c) => (c[0] as { type: string }).type))
+      .not.toContain("git_push_rejected");
   });
 
   it("withholds the rebase banner when the shape could not be measured", async () => {

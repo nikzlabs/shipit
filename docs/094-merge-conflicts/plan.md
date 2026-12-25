@@ -407,11 +407,10 @@ Auto-commit (stash) uncommitted changes before rebase, restore after. Use `git s
 Each commit in the rebase may produce conflicts. The agent loop must handle repeated conflict/resolve/continue cycles. Set a max iteration count (e.g., 10) to prevent infinite loops.
 
 ### Force push and open PR
-`--force-with-lease` is safe: it only succeeds if the remote ref matches what we last fetched. If someone else pushed to the branch (shouldn't happen for ShipIt branches), the force push fails and we surface the error.
+If someone else pushed to the branch, the rebase does not start and the user is asked to pull their commits first; if the push arrives during the rebase, the lease refuses the force push. See docs/146-auto-resolve-conflicts-on-idle, "Commits that only the remote branch has".
 
 ### No GitHub auth
-Rebase is a local operation and works without GitHub auth. Force push requires auth. If auth is missing, the rebase still completes locally — the branch is updated — but force push is skipped. The next time auto-push runs (after auth is configured), it will use `--force-with-lease` if the local branch has been rebased.
-
+Rebase is a local operation and works without GitHub auth. Force push requires auth. If auth is missing, the rebase still completes locally — the branch is updated — but force push is skipped.
 ### Session container restart during rebase
 If the container restarts mid-rebase, `isRebaseInProgress()` detects the state on reconnect. The orchestrator can either abort (safe) or resume.
 
