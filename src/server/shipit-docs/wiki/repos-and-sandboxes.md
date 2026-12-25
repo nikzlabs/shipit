@@ -399,12 +399,10 @@ containers`. So work it out:
   which is not the same as what this container is running under (below).
 - **Docker:** `DOCKER_HOST` is set in your environment when the container was
   **started** with Docker access. Treat its absence as decisive and its presence
-  as only suggestive: the Docker proxy re-checks the grant on every request, so
-  the variable can be there while each call is refused — while a restart is
-  pending, and also after ShipIt itself has restarted, which re-derives a
-  session's Docker access without consulting the sandbox grant. The honest
-  reading is "this container was started with it"; if a Docker call is then
-  refused, say that rather than assuming the grant is off.
+  as only suggestive: the honest reading is "this container was started with
+  it". The user can have revoked the grant since. The container keeps its access
+  until it restarts, or until ShipIt itself restarts; from then on each Docker
+  call is refused with *"Docker access not enabled for this session"*.
 - **GitHub:** a brokered operation refused with *"GitHub access is not granted
   for this sandbox session"* is the grant being absent, not a broken token. This
   one applies at once, so the refusal is always current.

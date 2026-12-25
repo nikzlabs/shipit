@@ -87,7 +87,7 @@ The orchestrator runs a single Docker API proxy server (`http.createServer`) bou
 
 **Request flow:**
 
-1. Session's `docker` CLI sends HTTP request to `DOCKER_HOST=tcp://{orchestrator-bridge-ip}:{proxy-port}`
+1. Session's `docker` CLI sends HTTP request to `DOCKER_HOST=tcp://{orchestrator-host}:2375`. The name and the port are fixed (`orchestratorCallbackHost`, `DOCKER_PROXY_PORT`), so a session container that keeps running finds the proxy again after ShipIt restarts or is recreated
 2. Proxy resolves source IP → session ID via `SessionContainerManager`'s container metadata
 3. Proxy verifies the resolved session has `dockerAccess: true` — rejects with 403 otherwise (all session containers share the bridge network, so non-Docker sessions can technically reach the proxy)
 4. Proxy inspects the request and applies policy

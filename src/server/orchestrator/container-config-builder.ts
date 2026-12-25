@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import { resolveShipitConfig, type ShipitConfig } from "../shared/shipit-config.js";
+import type { SessionInfo } from "../shared/types.js";
 
 // Limits are ceilings, not reservations; allow two heavy sessions to share usable RAM.
 const PER_SESSION_USABLE_FRACTION = 0.5;
@@ -45,6 +46,33 @@ export function resolveAgentDockerLimits(workspaceDir: string): AgentDockerLimit
     cpuQuota: deriveSessionCpuSizing().cpuQuota,
     pidsLimit: PIDS_LIMIT,
     dockerAccess: cfg.compose?.dockerSocket ?? false,
+  };
+}
+
+/** A sandbox has no `shipit.yaml`: its Docker access is the user's grant. Undefined for every other session. */
+export function sandboxDockerAccess(session: Pick<SessionInfo, "kind" | "capabilities"> | undefined): boolean | undefined {
+  return session?.kind === "sandbox" ? !!session.capabilities?.docker : undefined;
+}
+
+export interface AdoptedSessionInfo {
+  workspaceDir: string;
+  dockerAccess: boolean;
+  resourceLimits?: { memory: number; cpuQuota: number; pidsLimit: number };
+}
+
+/** What adoption records for a running container; it must match what a create would give the session. */
+export function adoptedSessionInfo(
+  session: Pick<SessionInfo, "kind" | "capabilities" | "workspaceDir"> | undefined,
+): AdoptedSessionInfo | undefined {
+  if (!session?.workspaceDir) return undefined;
+  const limits = resolveAgentDockerLimits(session.workspaceDir);
+  const dockerAccess = sandboxDockerAccess(session) ?? limits.dockerAccess;
+  return {
+    workspaceDir: session.workspaceDir,
+    dockerAccess,
+    ...(dockerAccess ? {
+      resourceLimits: { memory: limits.memoryLimit, cpuQuota: limits.cpuQuota, pidsLimit: limits.pidsLimit },
+    } : {}),
   };
 }
 

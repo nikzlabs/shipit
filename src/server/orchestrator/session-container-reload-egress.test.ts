@@ -243,10 +243,31 @@ describe("reloadEgress — SSH CIDR grants", () => {
     process.env = savedEnv;
   });
 
+  // An adopted container's firewall can hold a grant that this process never applied.
+  it("rebuilds an adopted agent's firewall when its last grant was revoked", async () => {
+    let config: ResolvedEgressConfig = {
+      contained: true, extraHosts: [], extraCidrs: ["100.83.12.47/32"], sshTargets: [{ address: "100.83.12.47", port: 22 }],
+    };
+    const manager = await buildManager(() => config);
+    await manager.reconcileAdoptedFirewalls({ retryDelayMs: 0 });
+    expect(installEgressFirewall).not.toHaveBeenCalled();
+
+    config = { contained: true, extraHosts: [], extraCidrs: [], sshTargets: [] };
+    await manager.reloadEgress(SESSION_ID);
+    expect(installEgressFirewall).toHaveBeenCalledTimes(1);
+    expect(installEgressFirewall.mock.calls[0][1]).toMatchObject({ sshTargets: [] });
+
+    await manager.reloadEgress(SESSION_ID);
+    expect(installEgressFirewall).toHaveBeenCalledTimes(1);
+  });
+
   it("adds a newly granted address without rebuilding the firewall", async () => {
-    const manager = await buildManager({
-      contained: true, extraHosts: [], extraCidrs: ["100.83.12.47/32"],
-    });
+    let cidrs: string[] = [];
+    const manager = await buildManager(() => ({ contained: true, extraHosts: [], extraCidrs: [...cidrs] }));
+    await manager.reloadEgress(SESSION_ID);
+    installEgressFirewall.mockClear();
+
+    cidrs = ["100.83.12.47/32"];
     await manager.reloadEgress(SESSION_ID);
 
     expect(allowEgressToSubnets).toHaveBeenCalledTimes(1);
@@ -318,7 +339,7 @@ describe("reloadEgress — open policy with the local block", () => {
     let targets: { address: string; port: number }[] = [];
     const manager = await buildManager(() => ({ contained: false, extraHosts: [], sshTargets: [...targets] }));
     await expect(manager.reloadEgress(SESSION_ID)).resolves.toBe(false);
-    expect(installEgressFirewall).not.toHaveBeenCalled();
+    installEgressFirewall.mockClear();
 
     targets = [{ address: "10.0.0.5", port: 2222 }];
     await expect(manager.reloadEgress(SESSION_ID)).resolves.toBe(true);

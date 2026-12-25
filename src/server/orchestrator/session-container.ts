@@ -938,16 +938,19 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
   ): Promise<boolean> {
     const contained = policy === "contained";
     const next = contained ? cfg.extraCidrs ?? [] : [];
+    // An adopted container's firewall can hold any grant, so rebuild it once.
+    const unknown = !sc.appliedSshCidrs || !sc.appliedSshTargets;
     const previous = sc.appliedSshCidrs ?? [];
     const nextSet = new Set(next);
     const removed = previous.filter((c) => !nextSet.has(c));
     const added = next.filter((c) => !previous.includes(c));
     const nextTargets = sshTargetKeys(cfg.sshTargets);
     const targetsChanged = nextTargets.join(",") !== [...(sc.appliedSshTargets ?? [])].sort().join(",");
-    if (removed.length === 0 && added.length === 0 && !targetsChanged) return false;
+    const changed = removed.length > 0 || added.length > 0 || targetsChanged;
+    if (!changed && !unknown) return false;
 
     const labels = { ...this.baseLabels(), "shipit-parent-session": sessionId };
-    if (removed.length > 0 || targetsChanged) {
+    if (unknown || removed.length > 0 || targetsChanged) {
       await installEgressFirewall(this.docker, {
         agentContainerId: sc.id,
         sidecarImage,
@@ -974,7 +977,7 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
     sc.appliedSshCidrs = [...next];
     sc.appliedSshTargets = nextTargets;
     sc.firewallPolicy = policy;
-    return true;
+    return changed;
   }
 
   private baseLabels(): Record<string, string> {

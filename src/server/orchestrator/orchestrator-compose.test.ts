@@ -86,6 +86,16 @@ describe("orchestrator compose services declare an init shim (planning#613)", ()
   });
 });
 
+// Session containers outlive the orchestrator's, and its own hostname changes when it is recreated.
+describe("a session container keeps an orchestrator address that survives an update", () => {
+  it.each(orchestratorServices())("$file ($service)", ({ file, service }) => {
+    const doc = parseYaml(fs.readFileSync(path.join(REPO_ROOT, file), "utf-8")) as {
+      services: Record<string, { environment?: string[] }>;
+    };
+    expect(composeValue(doc.services[service].environment, "SHIPIT_ORCHESTRATOR_HOST")).toBe(service);
+  });
+});
+
 // The orchestrator pins the images it uses at start, so an update that rebuilt only
 // another image must still restart it (planning#626).
 describe("an update starts the orchestrator with every image it built", () => {

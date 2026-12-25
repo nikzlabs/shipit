@@ -91,6 +91,38 @@ describe("the workspace volume is required for session containers", () => {
   });
 });
 
+describe("the Docker proxy's address", () => {
+  it("is the same after a restart, as a running session container keeps its DOCKER_HOST", async () => {
+    vi.stubEnv("SHIPIT_ORCHESTRATOR_HOST", "shipit");
+    const start = async () => {
+      const setDockerProxy = vi.fn();
+      const { dockerProxyServer } = await setupContainerManager({
+        deps: {
+          sessionContainerManager: {
+            reapStandbyContainers: async () => 0,
+            reconcileAdoptedFirewalls: async () => {},
+            setDockerProxy,
+          } as unknown as SessionContainerManager,
+        },
+        isTestMode: false,
+        credentialsDir: TEST_CREDENTIALS_DIR,
+        sessionManager: { allIds: () => [] } as unknown as SessionManager,
+        runtimeMode: "containerized",
+      });
+      await new Promise((resolve) => { dockerProxyServer!.close(resolve); });
+      const [host, port] = setDockerProxy.mock.calls[0] as [string, number];
+      return `${host}:${port}`;
+    };
+    try {
+      const first = await start();
+      expect(first).toMatch(/^shipit:\d+$/);
+      expect(await start()).toBe(first);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});
+
 function makeContainerManager(opts: {
   containers: FakeContainer[];
   standby?: Set<string>;

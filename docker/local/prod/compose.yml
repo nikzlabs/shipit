@@ -42,6 +42,8 @@ services:
       - SESSION_WORKER_IMAGE=shipit-session-worker:prod
       - SESSION_WORKER_DOCKER_IMAGE=shipit-session-worker:docker
       - DOCKER_STACK=shipit-prod
+      # Use stable service DNS so sessions survive orchestrator replacement.
+      - SHIPIT_ORCHESTRATOR_HOST=shipit
       - SHIPIT_DEPLOYMENT=local
       - SESSION_EGRESS_SIDECAR_IMAGE=shipit-egress-sidecar:prod
       - SESSION_COMPOSE_HELPER_IMAGE=shipit-compose-helper:prod
