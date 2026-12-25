@@ -658,7 +658,11 @@ export function wireAgentListeners(
       if (opts.requestedPermissionMode === "guarded" && runner && isFirstInit) {
         if (event.permissionMode === "auto") {
           runner.guardedUnavailable = false;
-        } else {
+        } else if (
+          // Grok has the mode and reports none, which is not a refusal.
+          event.permissionMode !== undefined
+          || !getAgentCapabilities(event.agentId)?.supportedPermissionModes.includes("guarded")
+        ) {
           runner.guardedUnavailable = true;
           emitNoticeInTurn(
             runner,

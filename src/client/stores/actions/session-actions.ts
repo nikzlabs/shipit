@@ -14,7 +14,7 @@ import { useScheduleStore } from "../schedule-store.js";
 import { useIssuesStore } from "../issues-store.js";
 import { usePluginReposStore } from "../plugin-repos-store.js";
 import { dropPredictedQueueEntry } from "../../utils/predicted-queue.js";
-import type { AgentId, SessionInfo } from "../../../server/shared/types.js";
+import type { AgentId, PermissionMode, SessionInfo } from "../../../server/shared/types.js";
 
 function sessionRepoUrl(sessionId?: string): string | null {
   const session = useSessionStore.getState();
@@ -173,6 +173,7 @@ export async function createHeadlessSession(opts: {
    * (req 8). Like `armAutoMerge`, never persisted.
    */
   networkMode?: boolean;
+  permissionMode?: PermissionMode;
 
   dictated?: boolean;
 
