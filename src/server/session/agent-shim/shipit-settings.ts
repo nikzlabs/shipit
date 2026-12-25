@@ -400,7 +400,7 @@ export async function handleSettingsGet(args: string[], deps: SettingsDeps): Pro
   if (entry.shape && Object.keys(entry.shape).length > 0) {
     lines.push(renderLine(""), renderLine(`Accepts: ${renderJson(entry.shape)}`));
   }
-  // The card's bounds are smaller than the dialog's, and it enforces both
+  // The card enforces both bounds, and they can be smaller than the dialog's
   // (docs/299-agent-settings-access req 9).
   if (typeof entry.proposeMaxLength === "number") {
     lines.push(

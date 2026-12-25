@@ -3,8 +3,8 @@
 // boundary. Each steer ends, before `agent_result`, as exactly one `agent_steer_rejected`
 // (the orchestrator re-queues it) or one `agent_user_replay`. A steer of unknown state is
 // acknowledged, because the inbox is durable and the next turn reads a waiting item first.
-// The exception is a failed cancel or an unanswered post: that one is re-queued and may run
-// twice (plan.md, "Live steering").
+// The exception: after an unanswered post, or a failed cancel when the inbox does not show it
+// waiting, it is re-queued and may run twice (plan.md, "Live steering").
 
 import type { AgentEvent } from "../agent-process.js";
 import {

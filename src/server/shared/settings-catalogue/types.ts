@@ -323,7 +323,7 @@ export function configuredOnly(): Projection {
 /**
  * Where a `derived` projection's output comes from — whose text it is.
  *
- * Exactly one, and required, so user text cannot be emitted unmarked
+ * Required, so user text cannot be emitted unmarked by forgetting it
  * (docs/299-agent-settings-access req 2).
  */
 export type DerivedOrigin =

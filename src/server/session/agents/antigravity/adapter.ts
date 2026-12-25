@@ -466,10 +466,10 @@ export class AntigravityAdapter
   }
 
   /**
-   * Success needs exit 0 and a `result` envelope; partial output never implies it. The
+   * Success needs a `result` envelope and exit 0; partial output never implies it. The
    * envelope describes the conversation and can repeat an earlier turn's error, so its error
-   * text is used only for a failed turn, and its status decides only when we reaped a process
-   * that never exited (docs/301-antigravity-harness).
+   * text is used only for a failed turn. Its status decides only in place of an exit code,
+   * for a process we reaped after its result (docs/301-antigravity-harness).
    */
   private emitTerminalResult(): void {
     const exitCode = this.exitCode;

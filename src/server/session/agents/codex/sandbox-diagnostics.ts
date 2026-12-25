@@ -17,7 +17,7 @@ const REQUIREMENT_VETO = [
   /\brequirements\b[^.\n]{0,40}\bdo(?:es)? not allow\b/i,
 ];
 
-/** The settings `CODEX_SANDBOX_ARGS` sets: a veto of any other must not raise a sandbox alarm. */
+/** Names a sandbox veto uses: a veto of any other setting must not raise a sandbox alarm. */
 const SANDBOX_SETTING = /\b(?:sandbox_mode|approval_policy|permission_profile|landlock|sandbox)\b/i;
 
 /** Whether output from a FAILED tool call shows bubblewrap failing to start. */
@@ -38,7 +38,7 @@ export function isSandboxVeto(text: string): boolean {
  */
 const POLICY_SOURCES = "/etc/codex/requirements.toml, or an enterprise-managed Codex policy";
 
-/** Names no culprit: the evidence shows the sandbox could not start, not why it ran. */
+/** The evidence shows the sandbox could not start, not why it ran, so the cause is given only as likely. */
 export const BUBBLEWRAP_NOTICE =
   "**Codex's sandbox could not start in this container.** Bubblewrap needs a new "
   + "user namespace, and a ShipIt session container drops `CAP_SYS_ADMIN`, so any "

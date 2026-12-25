@@ -241,7 +241,7 @@ export class CodexEventHandler {
         if (!text) break;
         // Log every warning: the transcript notice is once per process, so a second veto must survive here.
         this.ctx.emitLog("server", text);
-        // The user can fix the other warnings in their own config; this one is a policy ShipIt cannot reach.
+        // Only a sandbox veto reaches the transcript: a policy ShipIt cannot reach overruled its setting.
         if (isSandboxVeto(text)) this.noticeOnce("veto", sandboxVetoNotice(text));
         break;
       }

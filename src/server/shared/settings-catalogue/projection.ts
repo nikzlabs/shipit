@@ -108,8 +108,8 @@ export function formatSetting(
 }
 
 /**
- * A name the user chose, emitted only when it is shaped like a name: no write path stops
- * a URL pasted into a name box, and a URL can carry a credential. It is not a secret
+ * A name the user chose, emitted only when it is shaped like a name: a URL can carry a
+ * credential, and secret and role names accept one on write. It is not a secret
  * scanner, so a secret typed as a name passes (docs/299-agent-settings-access, plan.md).
  *
  * Emitted verbatim, never normalized: the name is the address a change names, and the

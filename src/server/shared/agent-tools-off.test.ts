@@ -86,7 +86,7 @@ describe("tools-off shaping", () => {
     }
   });
 
-  // The loop above skips refused ids, so only this catches a refused harness that still returns args.
+  // The loop above skips refused ids; this catches any refused harness that still returns args.
   it.each(KNOWN_AGENT_IDS)("%s is measured or refused, never assumed", (agentId) => {
     const refusal = toolsOffRefusal(agentId);
     if (refusal === undefined) expect(Array.isArray(toolsOffArgs(agentId))).toBe(true);

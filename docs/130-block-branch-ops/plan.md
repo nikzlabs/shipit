@@ -383,7 +383,7 @@ this rule rather than change it.
 **Blocked:** a readable `pgrep -f` / `pkill -f` whose pattern is a plain literal
 that appears in the command text. **Not blocked:** every form that
 excludes the caller (`-A`, `-P`, `-x`, `-v`, a uid or session filter), a pattern
-with any regex metacharacter or shell expansion (`'[v]itest'`, `'(a|b)'`,
+with a regex metacharacter, a `$` or a backtick (`'[v]itest'`, `'(a|b)'`,
 `"$PAT"`), `pgrep` without `-f` (it matches a
 process *name*), an option the hook does not know, two operands, and quoting that
 never closes. The option

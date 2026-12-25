@@ -771,7 +771,7 @@ describe("block-branch-ops.mjs", () => {
       // command position and refuse an `npm test`.
       `npm test # if it hangs ; pgrep -f ${JOB}`,
       // Bash removes a backslash-newline, so the `#` starts a comment that covers
-      // the `;` too. Read as a newline, it would put the `pgrep` in command position.
+      // the `;` too. Missing the comment would put the `pgrep` in command position.
       `echo one \\\n# note ; pgrep -f ${JOB}`,
       // Command POSITION is what makes a word a command. These print text.
       `echo pgrep -f ${JOB}`,
@@ -808,9 +808,7 @@ describe("block-branch-ops.mjs", () => {
       // Piped onward, the consumer decides what a match means — and filtering
       // the wrapper back out is a correct way to write this.
       `pgrep -af ${JOB} | grep -v '[p]grep'`,
-      // pgrep compiles POSIX ERE and this hook compiles a JS RegExp. Reading
-      // `[[:digit:]]+` as JS does finds a match the real pgrep never makes, and
-      // a letter escape is declined as a class rather than enumerated.
+      // Regex patterns are never judged: JS and POSIX ERE read these differently.
       "pgrep -f '[[:digit:]]+'",
       "pgrep -f '\\w+'",
       // The shape the refusal recommends instead.
@@ -824,8 +822,8 @@ describe("block-branch-ops.mjs", () => {
       // reject itself, and picking one of them would be a guess.
       `until ! pgrep -f ${JOB} second_operand; do sleep 1; done`,
       // Shapes this cannot read, where a guess would refuse correct work: an
-      // option it does not know, quoting that never closes, and a pattern the
-      // runtime does not read as a regex.
+      // option it does not know, quoting that never closes, and a pattern
+      // that is not a literal.
       `until ! pgrep --future-flag val -f ${JOB}; do sleep 1; done`,
       `until ! pgrep -f "${JOB}; do sleep 1; done`,
       `until ! pgrep -f "${JOB}[" ; do sleep 1; done`,

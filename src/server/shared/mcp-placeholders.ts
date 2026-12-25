@@ -1,6 +1,7 @@
 /**
- * Config stores references, never values: `$secret:<agentEnv key>` or
- * `$platform:<MCP OAuth source>` (docs/299-agent-settings-access req 3).
+ * A credential ShipIt manages is stored in the config as a reference, never as its value:
+ * `$secret:<agentEnv key>` or `$platform:<MCP OAuth source>`
+ * (docs/299-agent-settings-access req 3).
  */
 export function substituteMcpPlaceholders(
   value: string,

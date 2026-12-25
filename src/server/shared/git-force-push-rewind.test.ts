@@ -1,5 +1,5 @@
-// A force-push must never move a remote branch strictly backwards; see
-// `refuseRewindingForcePush` in git.ts.
+// A force-push must not move a remote branch strictly backwards unless the caller sets
+// `allowRewind`; see `refuseRewindingForcePush` in git.ts.
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
