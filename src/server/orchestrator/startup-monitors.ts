@@ -8,7 +8,7 @@ import {
   setupContainerHealthMonitoring,
   registerShutdownHook,
 } from "./app-lifecycle.js";
-import { resolveAgentDockerLimits } from "./session-container.js";
+import { adoptedSessionInfo } from "./container-config-builder.js";
 import { PreviewRelay, previewRelayImage, previewRelayPort } from "./preview-relay.js";
 import { PreviewRelayCredentials } from "./preview-relay-credentials.js";
 import { ServiceEventRouter } from "./service-event-router.js";
@@ -119,20 +119,7 @@ export async function startStartupMonitors(
         runnerRegistry,
         broadcastLog,
         chatHistoryManager,
-        sessionInfoResolver: (sessionId) => {
-          const session = sessionManager.get(sessionId);
-          if (!session?.workspaceDir) return undefined;
-          const limits = resolveAgentDockerLimits(session.workspaceDir);
-          return {
-            workspaceDir: session.workspaceDir,
-            dockerAccess: limits.dockerAccess,
-            resourceLimits: limits.dockerAccess ? {
-              memory: limits.memoryLimit,
-              cpuQuota: limits.cpuQuota,
-              pidsLimit: limits.pidsLimit,
-            } : undefined,
-          };
-        },
+        sessionInfoResolver: (sessionId) => adoptedSessionInfo(sessionManager.get(sessionId)),
       })
     : null;
   // Concurrent reconciliation could race disposal against adoption of the same runner.

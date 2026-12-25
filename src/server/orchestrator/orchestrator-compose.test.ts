@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import { parse as parseYaml } from "yaml";
 
+import { orchestratorFallbackHosts } from "../shared/orchestrator-hosts.js";
 import { findReservedImage, shipitImages } from "./reserved-images.js";
 import { CONTAINER_BUILD_ID_LABEL } from "./session-container.js";
 
@@ -83,6 +84,16 @@ describe("orchestrator compose services declare an init shim (planning#613)", ()
     // children, so a git reparented onto it stays a zombie for the container's life. Session
     // containers set the same flag (container-lifecycle.ts).
     expect(init).toBe(true);
+  });
+});
+
+describe("session containers can find a recreated orchestrator by its service name", () => {
+  it.each(orchestratorServices())("$file ($service)", ({ file, service }) => {
+    const doc = parseYaml(fs.readFileSync(path.join(REPO_ROOT, file), "utf-8")) as {
+      services: Record<string, { environment?: string[] }>;
+    };
+    const configured = composeValue(doc.services[service].environment, "SHIPIT_ORCHESTRATOR_FALLBACK_HOSTS");
+    expect(orchestratorFallbackHosts({ SHIPIT_ORCHESTRATOR_FALLBACK_HOSTS: configured })[0]).toBe(service);
   });
 });
 

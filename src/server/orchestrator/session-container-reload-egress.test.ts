@@ -267,6 +267,27 @@ describe("reloadEgress — SSH CIDR grants", () => {
     expect(installEgressFirewall).toHaveBeenCalledTimes(1);
   });
 
+  it.each(["restart", "re-adoption"])("rebuilds when the last grant is revoked after a %s", async (how) => {
+    let config: ResolvedEgressConfig = {
+      contained: true, extraHosts: [], extraCidrs: ["100.83.12.47/32"], sshTargets: [{ address: "100.83.12.47", port: 22 }],
+    };
+    const manager = await buildManager(() => config);
+    if (how === "restart") {
+      await manager.reconcileAdoptedFirewalls({ retryDelayMs: 0 });
+    } else {
+      await manager.markContainerGone(SESSION_ID, "agent-container-1");
+      await expect(manager.adoptRunningContainer(SESSION_ID, () => ({ workspaceDir: "/w", dockerAccess: false }))).resolves.toBe(true);
+    }
+    config = { ...config, extraHosts: ["fal.run"] };
+    await manager.reloadEgress(SESSION_ID);
+    expect(installEgressFirewall).not.toHaveBeenCalled();
+
+    config = { contained: true, extraHosts: [], extraCidrs: [], sshTargets: [] };
+    await manager.reloadEgress(SESSION_ID);
+    expect(installEgressFirewall).toHaveBeenCalledTimes(1);
+    expect(installEgressFirewall.mock.calls[0][1]).toMatchObject({ sshTargets: [] });
+  });
+
   it("rebuilds when one of several is revoked, and keeps the rest", async () => {
     let cidrs = ["10.0.0.1/32", "10.0.0.2/32"];
     const manager = await buildManager(() => ({
@@ -540,6 +561,21 @@ describe("reconcileAdoptedFirewalls — a kept contained agent's sidecars", () =
     await manager.reconcileAdoptedFirewalls({ retryDelayMs: 0 });
     expect(reloadEgressSidecars).not.toHaveBeenCalled();
     expect(allowEgressToSubnets).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([true, false])("makes a kept resolver forget a previous ShipIt's address (saved mode contained: %s)", async (contained) => {
+    const manager = await buildManager({ contained, extraHosts: [] });
+    const docker = manager.dockerClient as unknown as ReturnType<typeof createMockDocker>;
+    const list = docker.listContainers as ReturnType<typeof vi.fn>;
+    list.mockImplementation(async (opts: { filters: { label: string[] } }) =>
+      opts.filters.label.includes(`${EGRESS_RESOLVER_LABEL}=${SESSION_ID}`) ? [{ Id: "resolver-1" }] : []);
+    const kill = vi.fn(async () => {});
+    const original = docker.getContainer.getMockImplementation()!;
+    docker.getContainer.mockImplementation((id: string) => ({ ...original(id), ...(id === "resolver-1" ? { kill } : {}) }));
+
+    await manager.reconcileAdoptedFirewalls({ retryDelayMs: 0 });
+
+    expect(kill).toHaveBeenCalledWith({ signal: "SIGHUP" });
   });
 
   it("keeps the ops Docker proxy's name for an adopted ops session", async () => {
