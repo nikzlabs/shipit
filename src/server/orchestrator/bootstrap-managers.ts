@@ -1002,6 +1002,10 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
     },
   });
   releaseStatusPollerRef.ref = releaseStatusPoller;
+  releaseStatusPoller.restore(
+    chatHistoryManager.listReleaseCards(),
+    (sessionId) => sessionManager.get(sessionId)?.remoteUrl,
+  );
 
   let limitsRegistry: LimitsRegistry | null = null;
 

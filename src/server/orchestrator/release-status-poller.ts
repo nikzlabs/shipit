@@ -108,6 +108,22 @@ export class ReleaseStatusPoller {
     return false;
   }
 
+  /**
+   * Takes up the saved cards after an orchestrator restart, oldest first. A session has one tracked
+   * release: its newest one that still changes, else its newest proposal, which a marker can cancel.
+   */
+  restore(saved: ReleaseStatusSummary[], repoUrlOf: (sessionId: string) => string | undefined): void {
+    for (const card of saved) {
+      const active = ACTIVE_PHASES.has(card.phase);
+      if (!active && card.phase !== "proposed") continue;
+      const kept = this.cards.get(card.sessionId);
+      if (kept && ACTIVE_PHASES.has(kept.phase) && !active) continue;
+      this.cards.set(card.sessionId, card);
+      this.resolveRepo(card.sessionId, repoUrlOf(card.sessionId));
+    }
+    this.ensureSupervisor();
+  }
+
   /** The supervisor can have stopped while the session's card was not polled. */
   notifySessionRestored(): void {
     this.ensureSupervisor();
