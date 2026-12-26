@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import ts from "typescript";
 import { parse as parseYaml } from "yaml";
 import { listTemplates, getTemplate, applyTemplate, generatePackageLock, OPS_TEMPLATE_ID } from "./templates.js";
 import { parseComposeContent, validateResolvedModel, TRUSTED_OPS_PROXY_IMAGE } from "./compose-generator.js";
@@ -403,6 +404,39 @@ describe("Node templates keep dependency installs single-writer", () => {
       expect(shipitYaml.agent?.install).toContain("npm install");
     });
   }
+});
+
+describe("templates that build with tsc", () => {
+  const REPO_TYPES = path.resolve(import.meta.dirname, "../../../node_modules/@types/node");
+  const tscTemplates = listTemplates().map((t) => getTemplate(t.id)!).filter((t) => {
+    const manifest = t.files["package.json"];
+    return manifest && (JSON.parse(manifest) as { scripts?: { build?: string } }).scripts?.build === "tsc";
+  });
+  let dir: string;
+  afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); });
+
+  it.each(tscTemplates)("$id compiles with only the packages it declares", (t) => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "template-build-"));
+    for (const [name, content] of Object.entries(t.files)) {
+      fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+      fs.writeFileSync(path.join(dir, name), content);
+    }
+    const { devDependencies } = JSON.parse(t.files["package.json"]!) as { devDependencies: Record<string, string> };
+    // @types/express depends on @types/node.
+    if (devDependencies["@types/node"] || devDependencies["@types/express"]) {
+      fs.mkdirSync(path.join(dir, "node_modules/@types"), { recursive: true });
+      fs.symlinkSync(REPO_TYPES, path.join(dir, "node_modules/@types/node"));
+    }
+    const config = ts.getParsedCommandLineOfConfigFile(path.join(dir, "tsconfig.json"), { noEmit: true }, {
+      ...ts.sys, onUnRecoverableConfigFileDiagnostic: () => {},
+    })!;
+    const program = ts.createProgram(config.fileNames, config.options, {
+      ...ts.createCompilerHost(config.options), getCurrentDirectory: () => dir,
+    });
+    // The frameworks are not installed here: an unresolved import, and the implicit `any`s it leaves.
+    const errors = ts.getPreEmitDiagnostics(program).filter((d) => d.code !== 2307 && d.code !== 7006);
+    expect(errors.map((d) => ts.flattenDiagnosticMessageText(d.messageText, "\n"))).toEqual([]);
+  });
 });
 
 describe("generatePackageLock", () => {

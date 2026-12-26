@@ -150,7 +150,8 @@ is a red build rather than a divergence nobody sees.
   was unconditional, so on a host that fails the probe a `curl | bash` install
   died at `set -e` — the same defect docs/271 req 8 fixed for the access
   question, in the one branch that runs only on the hosts least able to recover.
-  With no answer and no terminal it keeps containment **on** (req 12).
+  With no answer and no terminal it keeps containment **on** (req 12), or an
+  opt-out that an earlier install saved.
 - `--describe` beside the existing `--dry-run`.
 
 ### Early validation of the answers

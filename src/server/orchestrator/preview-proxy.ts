@@ -175,6 +175,31 @@ const HMR_WS_PATCH = `<script>(function(){` +
   `}` +
   `})()</script>`;
 
+const BEFORE_HEAD = [/<!doctype[^>]*>/iy, startTag("html"), startTag("head")];
+const COMMENTS_AND_SPACE = /(?:\s+|<!--(?:-?>|[^]*?--!?>)|<\?[^>]*>)*/y;
+
+function startTag(name: string): RegExp {
+  return new RegExp(`<${name}(?=[\\s/>])(?:[^>"']|"[^"]*"|'[^']*')*>`, "iy");
+}
+
+/**
+ * Where the head's content starts. Each part counts only in its place at the start of the document: a
+ * `<head>` further on can be text in a script. The browser opens a missing head at the first script.
+ * Never before the doctype, which would put the page in quirks mode.
+ */
+function endOfHeadStart(html: string): number {
+  let at = 0;
+  const take = (pattern: RegExp): void => {
+    pattern.lastIndex = at;
+    if (pattern.test(html)) at = pattern.lastIndex;
+  };
+  for (const part of BEFORE_HEAD) {
+    take(COMMENTS_AND_SPACE);
+    take(part);
+  }
+  return at;
+}
+
 /**
  * `servicePorts` is the session's declared service→port map, which turns
  * `shipit-preview://<service>/<path>` into a real URL inside the page
@@ -193,9 +218,7 @@ export function injectPreviewBootstrap(
     scripts += buildEmbedResolverScript(servicePorts);
   }
   if (webrtc && !html.includes(WEBRTC_RELAY_MARKER)) scripts += buildWebrtcRelayScript(webrtc);
-  const headIdx = html.search(/<head[^>]*>/i);
-  if (headIdx === -1) return scripts + html;
-  const insertAt = html.indexOf(">", headIdx) + 1;
+  const insertAt = endOfHeadStart(html);
   return html.slice(0, insertAt) + scripts + html.slice(insertAt);
 }
 
@@ -216,19 +239,33 @@ function scriptHash(body: string): string {
   return `'sha256-${createHash("sha256").update(body).digest("base64")}'`;
 }
 
+/** A nonce, a hash or 'strict-dynamic' makes the browser ignore 'unsafe-inline'. */
+function inlineScriptsRun(sources: string[]): boolean {
+  const lower = sources.map((source) => source.toLowerCase());
+  return lower.includes("'unsafe-inline'")
+    && !lower.some((source) => /^'(?:(?:nonce|sha256|sha384|sha512)-[\w+/-]+={0,2}|strict-dynamic)'$/.test(source));
+}
+
 export function allowPreviewBootstrapInCsp(csp: string, opts: { webrtc?: boolean } = {}): string {
   const hashes = opts.webrtc ? [...INJECTED_SCRIPT_HASHES, WEBRTC_RELAY_HASH] : INJECTED_SCRIPT_HASHES;
   return csp.split(",").map((policy) => {
     const directives = policy.split(";").map((part) => part.trim()).filter(Boolean);
     const find = (name: string) => directives.findIndex((part) => part.split(/\s+/)[0].toLowerCase() === name);
     const allow = (index: number) => {
-      const tokens = directives[index].split(/\s+/).filter((token) => token !== "'none'");
-      for (const hash of hashes) if (!tokens.includes(hash)) tokens.push(hash);
-      directives[index] = tokens.join(" ");
+      const [name, ...sources] = directives[index].split(/\s+/);
+      if (inlineScriptsRun(sources)) return;
+      const kept = sources.filter((source) => source.toLowerCase() !== "'none'");
+      directives[index] = [name, ...new Set([...kept, ...hashes])].join(" ");
     };
     const scriptSrc = find("script-src");
-    if (scriptSrc === -1) directives.push(`script-src ${hashes.join(" ")}`);
-    else allow(scriptSrc);
+    const defaultSrc = find("default-src");
+    if (scriptSrc !== -1) {
+      allow(scriptSrc);
+    } else if (defaultSrc !== -1) {
+      // Scripts fall back to default-src, so a script-src of their own must keep its sources.
+      const sources = directives[defaultSrc].split(/\s+/).slice(1);
+      if (!inlineScriptsRun(sources)) allow(directives.push(["script-src", ...sources].join(" ")) - 1);
+    }
     // An explicit script-src-elem, not script-src, governs inline <script> elements.
     const scriptSrcElem = find("script-src-elem");
     if (scriptSrcElem !== -1) allow(scriptSrcElem);
@@ -312,6 +349,15 @@ function proxyHttpAttempt(
     delete fwdHeaders["if-modified-since"];
   }
 
+  // One reset can reach both the request and its response.
+  let failed = false;
+  const fail = (err: NodeJS.ErrnoException): void => {
+    if (failed || rawRes.writableEnded) return;
+    failed = true;
+    if (rawRes.headersSent) rawRes.destroy();
+    else onUnreachable(err);
+  };
+
   const proxyReq = http.request(
     {
       hostname: containerIp,
@@ -321,7 +367,6 @@ function proxyHttpAttempt(
       headers: fwdHeaders,
     },
     (proxyRes) => {
-      if (onSuccess) onSuccess();
       const ct = proxyRes.headers["content-type"] || "";
       const isHtml = method === "GET" && ct.includes("text/html");
 
@@ -329,6 +374,7 @@ function proxyHttpAttempt(
         const chunks: Buffer[] = [];
         proxyRes.on("data", (chunk: Buffer) => chunks.push(chunk));
         proxyRes.on("end", () => {
+          onSuccess?.();
           const html = injectPreviewBootstrap(Buffer.concat(chunks).toString("utf-8"), servicePorts, webrtc?.relay);
           const outHeaders = { ...proxyRes.headers };
           if (webrtc) {
@@ -349,22 +395,20 @@ function proxyHttpAttempt(
           rawRes.writeHead(proxyRes.statusCode ?? 200, withOriginIsolation(outHeaders));
           rawRes.end(html);
         });
+        // The server died before the end of the page; nothing of it was sent yet.
+        proxyRes.on("error", fail);
       } else {
+        onSuccess?.();
         rawRes.writeHead(proxyRes.statusCode ?? 502, withOriginIsolation(proxyRes.headers));
-        proxyRes.pipe(rawRes);
+        // Closes the browser's side too when the server dies, so a cut response reads as a failed load.
+        pipeline(proxyRes, rawRes, () => {});
       }
     },
   );
 
   limitConnectTime(proxyReq, PREVIEW_CONNECT_TIMEOUT_MS);
 
-  proxyReq.on("error", (err: NodeJS.ErrnoException) => {
-    if (rawRes.headersSent) {
-      rawRes.end();
-      return;
-    }
-    onUnreachable(err);
-  });
+  proxyReq.on("error", fail);
 
   if (hasBody) rawReq.pipe(proxyReq);
   else proxyReq.end();
