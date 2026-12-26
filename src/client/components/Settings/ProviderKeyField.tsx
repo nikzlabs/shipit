@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Button } from "../ui/button.js";
 import type { VoiceProviderInfo } from "../../../server/shared/voice-catalog.js";
+import { responseError } from "../../utils/response-error.js";
 import { inputClass } from "./shared.js";
 
 /**
@@ -55,7 +56,7 @@ export function ProviderKeyField({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ provider: provider.id }),
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) throw await responseError(res);
       await onChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't clear key");

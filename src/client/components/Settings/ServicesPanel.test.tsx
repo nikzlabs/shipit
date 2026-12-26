@@ -1179,7 +1179,7 @@ describe("ServicesPanel credential-row errors (docs/257 req 5)", () => {
     await openRowMenu("cred_1");
     await userEvent.click(screen.getByTestId("credential-remove-cred_1"));
     await waitFor(() => {
-      expect(screen.getByTestId("credential-error-cred_1")).toBeInTheDocument();
+      expect(screen.getByTestId("credential-error-cred_1")).toHaveTextContent("nope");
     });
     expect(useUiStore.getState().toast).toBeNull();
   });
@@ -1194,9 +1194,30 @@ describe("ServicesPanel credential-row errors (docs/257 req 5)", () => {
     await userEvent.type(screen.getByTestId("credential-replace-input-cred_1"), "sk-new");
     await userEvent.click(screen.getByTestId("credential-replace-submit-cred_1"));
     await waitFor(() => {
-      expect(screen.getByTestId("credential-error-cred_1")).toBeInTheDocument();
+      expect(screen.getByTestId("credential-error-cred_1")).toHaveTextContent("nope");
     });
     expect(useUiStore.getState().toast).toBeNull();
+  });
+
+  it("reports a failed reorder with the server's reason", async () => {
+    useSettingsStore.getState().setCredentialRoutes([
+      route({ id: "cred_1", serviceId: "zai", billingMode: "sub", via: "string", priority: 0, isPrimary: true }),
+      route({ id: "cred_2", serviceId: "zai", billingMode: "sub", via: "string", priority: 1 }),
+    ]);
+    renderPanel();
+    dragRowOnto("cred_2", "cred_1");
+    expect(await screen.findByTestId("credential-reorder-error-zai:sub")).toHaveTextContent("nope");
+  });
+
+  it("falls back to the status when the answer has no reason", async () => {
+    vi.stubGlobal("fetch", () => Promise.resolve(new Response("<html>", { status: 502 })));
+    useSettingsStore.getState().setCredentialRoutes([
+      route({ id: "cred_1", serviceId: "deepseek", billingMode: "key", via: "string" }),
+    ]);
+    renderPanel();
+    await openRowMenu("cred_1");
+    await userEvent.click(screen.getByTestId("credential-remove-cred_1"));
+    expect(await screen.findByTestId("credential-error-cred_1")).toHaveTextContent("HTTP 502");
   });
 });
 

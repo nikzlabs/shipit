@@ -16,6 +16,7 @@ import { useEffect, useState } from "react";
 import { CheckSquareIcon, SquareIcon, TerminalWindowIcon } from "@phosphor-icons/react";
 import { ICON_SIZE } from "../design-tokens.js";
 import { useUiStore } from "../stores/ui-store.js";
+import { errorText, responseError } from "../utils/response-error.js";
 import { beginSessionSettingWrite } from "../utils/session-setting-writes.js";
 import type { SessionSshHostsView } from "../../server/shared/types.js";
 
@@ -32,25 +33,35 @@ function asView(body: unknown): SessionSshHostsView | null {
 
 export function SessionSshHostGrants({ sessionId, open }: { sessionId: string; open: boolean }) {
   const [view, setView] = useState<SessionSshHostsView | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   // eslint-disable-next-line no-restricted-syntax -- external system sync: read grants when the dialog opens
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
+    setLoadError(null);
     void (async () => {
       try {
         const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/ssh-hosts`);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if (!res.ok) throw await responseError(res);
         const body = asView(await res.json());
         if (!cancelled && body) setView(body);
       } catch (err) {
         console.error("[ssh-hosts] failed to read this session's grants:", err);
+        if (!cancelled) setLoadError(errorText(err));
       }
     })();
     return () => { cancelled = true; };
   }, [sessionId, open]);
 
+  if (loadError) {
+    return (
+      <p role="alert" className="text-xs text-(--color-error)">
+        Could not load the SSH destinations: {loadError}
+      </p>
+    );
+  }
   if (!view || view.hosts.length === 0) return null;
 
   const toggle = async (hostId: string) => {

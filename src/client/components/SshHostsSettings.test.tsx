@@ -1,5 +1,6 @@
+import { StrictMode } from "react";
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
-import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { SshHostsSettings } from "./SshHostsSettings.js";
 import { useUiStore } from "../stores/ui-store.js";
 import type { SshHostPublic } from "../../server/shared/types.js";
@@ -156,5 +157,92 @@ describe("SshHostsSettings — editing a destination", () => {
 
     await waitFor(() => expect(screen.getByText(/Saving forgets the recorded server key/)).toBeTruthy());
     expect(screen.queryByText(/Changing the address or port forgets/)).toBeNull();
+  });
+});
+
+describe("SshHostsSettings — failures", () => {
+  afterEach(() => {
+    cleanup();
+    globalThis.fetch = originalFetch;
+    vi.restoreAllMocks();
+  });
+
+  it("says that the destinations could not be loaded, and loads them on Try again", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const answers = [Response.json({ error: "Database is locked" }, { status: 500 }), Response.json({ hosts: [host] })];
+    globalThis.fetch = vi.fn(async () => answers.shift()!) as typeof fetch;
+    render(<SshHostsSettings />);
+
+    expect((await screen.findByRole("alert")).textContent).toContain("Database is locked");
+    expect(screen.queryByText(/No destinations yet/)).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await screen.findByText("tailnet-box");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("does not say that there are no destinations after a failed load, also when the one just added is removed", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    globalThis.fetch = ((_url: RequestInfo | URL, init?: RequestInit) => Promise.resolve(
+      !init?.method ? Response.json({ error: "Database is locked" }, { status: 500 })
+        : Response.json(init.method === "POST" ? { host } : { deleted: true }))) as typeof fetch;
+    render(<SshHostsSettings />);
+    await screen.findByRole("alert");
+    fireEvent.click(screen.getByTestId("ssh-host-add"));
+    for (const [label, value] of [["Name", "tailnet-box"], ["Address", "box"], ["User", "nik"]] as const) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    }
+    fireEvent.click(screen.getByTestId("ssh-host-save"));
+    fireEvent.click(await screen.findByTestId("ssh-host-remove"));
+    await waitFor(() => expect(screen.queryByText("tailnet-box")).toBeNull());
+    expect(screen.queryByText(/No destinations yet/)).toBeNull();
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+  });
+
+  it("keeps a destination added while the list was still loading", async () => {
+    let answerFirst = () => {};
+    let added = false;
+    globalThis.fetch = ((_url: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "POST") { added = true; return Promise.resolve(Response.json({ host })); }
+      if (added) return Promise.resolve(Response.json({ hosts: [host] }));
+      return new Promise<Response>((resolve) => { answerFirst = () => resolve(Response.json({ hosts: [] })); });
+    }) as typeof fetch;
+    render(<SshHostsSettings />);
+    fireEvent.click(screen.getByTestId("ssh-host-add"));
+    for (const [label, value] of [["Name", "tailnet-box"], ["Address", "box"], ["User", "nik"]] as const) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    }
+    fireEvent.click(screen.getByTestId("ssh-host-save"));
+    await screen.findByText("tailnet-box");
+    await act(async () => answerFirst());
+    expect(screen.getByText("tailnet-box")).toBeInTheDocument();
+  });
+
+  it("keeps the newer answer when an older load fails late", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    let failFirst = () => {};
+    const answers = [
+      new Promise<Response>((resolve) => { failFirst = () => resolve(new Response("", { status: 500 })); }),
+      Promise.resolve(Response.json({ hosts: [host] })),
+    ];
+    globalThis.fetch = (() => answers.shift()!) as typeof fetch;
+    render(<StrictMode><SshHostsSettings /></StrictMode>);
+    await screen.findByText("tailnet-box");
+    await act(async () => failFirst());
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it.each([
+    ["remove", "ssh-host-remove"],
+    ["forget the host key of", "ssh-host-forget-key"],
+  ])("gives the server's reason when it cannot %s a destination", async (_verb, button) => {
+    globalThis.fetch = ((_url: RequestInfo | URL, init?: RequestInit) => Promise.resolve(init?.method
+      ? Response.json({ error: "SSH host not found" }, { status: 404 })
+      : Response.json({ hosts: [host] }))) as typeof fetch;
+    useUiStore.getState().setToast(null);
+    render(<SshHostsSettings />);
+    await screen.findByText("tailnet-box");
+    fireEvent.click(screen.getByTestId(button));
+    await waitFor(() => expect(useUiStore.getState().toast?.message).toContain("SSH host not found"));
   });
 });

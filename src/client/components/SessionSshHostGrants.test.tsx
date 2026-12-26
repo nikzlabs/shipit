@@ -104,6 +104,13 @@ describe("SessionSshHostGrants (docs/305 req 6)", () => {
     await waitFor(() => expect(screen.queryByTestId("session-ssh-hosts")).toBeNull());
   });
 
+  it("says so when the grants cannot be read", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "Session not found" }, { status: 404 })));
+    render(<SessionSshHostGrants sessionId="s1" open />);
+    expect((await screen.findByRole("alert")).textContent).toBe("Could not load the SSH destinations: Session not found");
+  });
+
   it("does not read anything while the dialog is closed", () => {
     const { fetchMock } = stubFetch({ sessionId: "s1", hosts: [host("a", "prod")], granted: [] });
     render(<SessionSshHostGrants sessionId="s1" open={false} />);

@@ -7,7 +7,7 @@
  */
 
 // eslint-disable-next-line no-restricted-imports -- useEffect: load the account-wide registry when this panel mounts (external system sync)
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   HardDrivesIcon,
   KeyIcon,
@@ -19,7 +19,9 @@ import {
 import { ICON_SIZE } from "../design-tokens.js";
 import { Button } from "./ui/button.js";
 import { CopyButton } from "./ui/copy-button.js";
+import { Alert } from "./ui/banner.js";
 import { useUiStore } from "../stores/ui-store.js";
+import { errorText, responseError } from "../utils/response-error.js";
 import { SettingCopy, settingCopy } from "./Settings/declared.js";
 import type { SettingKey } from "../../server/shared/settings-catalogue/index.js";
 import type { SshHostPublic } from "../../server/shared/types.js";
@@ -131,26 +133,37 @@ type Editor = { kind: "add" } | { kind: "edit"; id: string } | null;
 
 export function SshHostsSettings() {
   const [hosts, setHosts] = useState<SshHostPublic[] | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [editor, setEditor] = useState<Editor>(null);
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState<HostForm>(EMPTY_FORM);
 
+  const latestLoad = useRef(0);
+  const load = async () => {
+    const mine = ++latestLoad.current;
+    try {
+      const res = await fetch("/api/ssh-hosts");
+      if (!res.ok) throw await responseError(res);
+      const body = (await res.json()) as { hosts: SshHostPublic[] };
+      if (latestLoad.current !== mine) return;
+      setHosts(body.hosts);
+      setLoadError(null);
+    } catch (err) {
+      console.error("[ssh-hosts] failed to read the registry:", err);
+      if (latestLoad.current === mine) setLoadError(errorText(err));
+    }
+  };
+
   // eslint-disable-next-line no-restricted-syntax -- external system sync: read the registry on mount
   useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      try {
-        const res = await fetch("/api/ssh-hosts");
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const body = (await res.json()) as { hosts: SshHostPublic[] };
-        if (!cancelled) setHosts(body.hosts);
-      } catch (err) {
-        console.error("[ssh-hosts] failed to read the registry:", err);
-        if (!cancelled) setHosts([]);
-      }
-    })();
-    return () => { cancelled = true; };
+    void load();
   }, []);
+
+  const retryLoad = async () => {
+    setBusy(true);
+    await load();
+    setBusy(false);
+  };
 
   const save = async () => {
     if (!editor) return;
@@ -181,6 +194,8 @@ export function SshHostsSettings() {
       );
       setForm(EMPTY_FORM);
       setEditor(null);
+      // The list is not known yet, and an answer on its way can predate this destination.
+      if (hosts === null) void load();
     } catch (err) {
       const verb = editingId ? "save the changes to" : "add";
       useUiStore.getState().setToast({ message: `Could not ${verb} the SSH host: ${String(err)}` });
@@ -198,7 +213,7 @@ export function SshHostsSettings() {
     setBusy(true);
     try {
       const res = await fetch(`/api/ssh-hosts/${encodeURIComponent(host.id)}`, { method: "DELETE" });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) throw await responseError(res);
       setHosts((prev) => (prev ?? []).filter((h) => h.id !== host.id));
     } catch (err) {
       useUiStore.getState().setToast({ message: `Could not remove ${host.label}: ${String(err)}` });
@@ -215,9 +230,10 @@ export function SshHostsSettings() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ forgetHostKey: true }),
       });
-      const body = (await res.json()) as { host?: SshHostPublic };
-      if (!res.ok || !body.host) throw new Error(`HTTP ${res.status}`);
-      setHosts((prev) => (prev ?? []).map((h) => (h.id === host.id ? body.host! : h)));
+      if (!res.ok) throw await responseError(res);
+      const saved = ((await res.json()) as { host?: SshHostPublic }).host;
+      if (!saved) throw new Error("The server did not return the destination");
+      setHosts((prev) => (prev ?? []).map((h) => (h.id === host.id ? saved : h)));
     } catch (err) {
       useUiStore.getState().setToast({ message: `Could not forget the host key: ${String(err)}` });
     } finally {
@@ -231,7 +247,18 @@ export function SshHostsSettings() {
     <div className="flex flex-col gap-2" data-testid="ssh-hosts-settings">
       <SettingCopy settingKey="integrations.sshHosts" heading />
 
-      {hosts?.length === 0 && editor === null && (
+      {loadError && (
+        <Alert variant="error" role="alert" className="items-center">
+          <span className="min-w-0 flex-1 break-words">
+            Could not load the saved destinations: {loadError}
+          </span>
+          <Button variant="secondary" size="md" disabled={busy} onClick={() => void retryLoad()}>
+            Try again
+          </Button>
+        </Alert>
+      )}
+
+      {hosts?.length === 0 && !loadError && editor === null && (
         <p className="text-xs text-(--color-text-tertiary)">
           No destinations yet. ShipIt generates a key per destination; you install its public line on the server.
         </p>
