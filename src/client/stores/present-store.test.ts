@@ -253,6 +253,16 @@ describe("present-store", () => {
     expect(unseenCount).toBe(0);
   });
 
+  it("focusById closes the gallery, which would cover the presentation", () => {
+    usePresentStore.getState().addOrReplace(makePresent());
+    usePresentStore.getState().addOrReplace(makePresent({ presentId: "p2" }));
+    usePresentStore.getState().setGalleryOpen(true);
+    expect(usePresentStore.getState().focusById("missing")).toBe(false);
+    expect(usePresentStore.getState().galleryOpen).toBe(true);
+    usePresentStore.getState().focusById("p1");
+    expect(usePresentStore.getState().galleryOpen).toBe(false);
+  });
+
   it("focusById returns false when the presentation is not loaded", () => {
     usePresentStore.getState().addOrReplace(makePresent());
     expect(usePresentStore.getState().focusById("missing")).toBe(false);

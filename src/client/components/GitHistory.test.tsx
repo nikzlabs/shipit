@@ -92,7 +92,7 @@ describe("GitHistory", () => {
   });
 
   describe("clicking a commit opens diff", () => {
-    it("calls onViewDiff with commit hash and parent hash when clicked", () => {
+    it("asks for the diff of the clicked commit alone", () => {
       const onViewDiff = vi.fn();
       render(
         <GitHistory
@@ -106,21 +106,8 @@ describe("GitHistory", () => {
       );
 
       fireEvent.click(screen.getByText("second"));
-      expect(onViewDiff).toHaveBeenCalledWith("commit2", "commit1");
-    });
-
-    it("passes null as parent hash for the last commit", () => {
-      const onViewDiff = vi.fn();
-      render(
-        <GitHistory
-          commits={[makeCommit({ hash: "only-commit", message: "only" })]}
-          onRefresh={onRefresh}
-          onViewDiff={onViewDiff}
-        />
-      );
-
-      fireEvent.click(screen.getByText("only"));
-      expect(onViewDiff).toHaveBeenCalledWith("only-commit", null);
+      fireEvent.click(screen.getByText("first"));
+      expect(onViewDiff.mock.calls).toEqual([["commit2"], ["commit1"]]);
     });
 
     it("does not crash when onViewDiff is not provided", () => {

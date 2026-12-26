@@ -1,7 +1,7 @@
 import { WarningCircleIcon } from "@phosphor-icons/react";
 import { ICON_SIZE } from "../design-tokens.js";
 import type { DockerMemoryStats } from "../../server/shared/types.js";
-import { isUnderBannerPressure, memoryUsedFraction, targetsOf } from "../../server/orchestrator/memory-pressure.js";
+import { isUnderBannerPressure, isUnderEvictionPressure, memoryUsedFraction, targetsOf } from "../../server/orchestrator/memory-pressure.js";
 
 interface MemoryPressureBannerProps {
   stats: DockerMemoryStats | null;
@@ -25,7 +25,8 @@ export function MemoryPressureBanner({ stats }: MemoryPressureBannerProps) {
   const total = formatGiB(budgetBytes);
   const budgetIsSet = budgetBytes < stats.totalBytes;
 
-  const isCritical = fraction >= 0.90;
+  // A budget warns at 90% too, but nothing is stopped before it is reached (docs/284).
+  const isCritical = budgetIsSet ? isUnderEvictionPressure(stats) : fraction >= 0.90;
   const tone = isCritical
     ? "bg-(--color-error-subtle) text-(--color-error) border-(--color-error)/30"
     : "bg-(--color-warning-subtle) text-(--color-warning) border-(--color-warning)/30";

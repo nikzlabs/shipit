@@ -292,6 +292,56 @@ describe("IssuesViewer", () => {
     expect(props.onOpenIssue).not.toHaveBeenCalled();
   });
 
+  it("starts a session, and does not open the issue, when Start session is pressed from the keyboard", async () => {
+    const user = userEvent.setup();
+    const issue = makeIssue();
+    const props = defaultProps({ issues: [issue] });
+    render(<IssuesViewer {...props} />);
+    screen.getByRole("button", { name: /Start session/i }).focus();
+    await user.keyboard("{Enter}");
+    await user.keyboard(" ");
+    expect(props.onStartSession).toHaveBeenCalledTimes(2);
+    expect(props.onOpenIssue).not.toHaveBeenCalled();
+  });
+
+  it("picks another repository from the keyboard without opening the issue", async () => {
+    const user = userEvent.setup();
+    const repo = (name: string): RepoInfo => ({ url: `https://github.com/o/${name}.git`, status: "ready", addedAt: "", lastUsedAt: "" });
+    const issue = makeIssue();
+    const props = defaultProps({ issues: [issue], repos: [repo("one"), repo("two")], targetRepoUrl: repo("one").url });
+    render(<IssuesViewer {...props} />);
+    screen.getByRole("button", { name: "Start session in another repository" }).focus();
+    await user.keyboard("{Enter}");
+    await screen.findByRole("menu");
+    await user.keyboard("{ArrowDown}{Enter}");
+    expect(props.onStartSession).toHaveBeenCalledWith(issue, repo("two").url);
+    expect(props.onOpenIssue).not.toHaveBeenCalled();
+  });
+
+  it("opens the issue on Enter and Space when the row itself has the focus", async () => {
+    const user = userEvent.setup();
+    const props = defaultProps({ issues: [makeIssue()] });
+    render(<IssuesViewer {...props} />);
+    screen.getByRole("button", { name: /^Open SHI-1/ }).focus();
+    await user.keyboard("{Enter}");
+    await user.keyboard(" ");
+    expect(props.onOpenIssue).toHaveBeenCalledTimes(2);
+  });
+
+  it("says that issues are loading on the first load, not that filters hide them", () => {
+    render(<IssuesViewer {...defaultProps({ loading: true })} />);
+    expect(screen.getByText("Loading issues…")).toBeInTheDocument();
+    expect(screen.queryByText(/No issues match your filters/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
+    expect(screen.getByTestId("issue-count").textContent).toBe("");
+  });
+
+  it("keeps the no-match message while loaded issues refresh", () => {
+    const props = defaultProps({ issues: [makeIssue()], filters: emptyFilters({ query: "zzz" }), loading: true });
+    render(<IssuesViewer {...props} />);
+    expect(screen.getByText(/No issues match your filters/)).toBeInTheDocument();
+  });
+
   it("fires onStartSession for the clicked issue", () => {
     const issue = makeIssue();
     const props = defaultProps({ issues: [issue] });

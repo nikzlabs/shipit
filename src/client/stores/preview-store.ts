@@ -681,6 +681,7 @@ export const usePreviewStore = create<PreviewState>((set, get) => ({
     set((state) => ({
       ...initialState,
       sessionSnapshots: {},
+      servicesDrawerExpanded: state.servicesDrawerExpanded,
 
       previewPaths: state.previewPaths,
 

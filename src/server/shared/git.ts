@@ -240,6 +240,8 @@ const HOOK_OUTPUT_LIMIT = 4096;
  */
 const HOOK_STREAM_FLUSH_MS = 150;
 
+const GIT_EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
 type HookedSpawnOutcome =
   | { spawnFailed: true }
   | { code: number | null; output: string; timedOut: boolean };
@@ -1004,6 +1006,12 @@ export class GitManager {
         },
       );
     });
+  }
+
+  /** What a commit is compared with to show its own changes: the empty tree for a root commit. */
+  async firstParentOrEmptyTree(commit: string): Promise<string> {
+    const line = await this.git.raw(["rev-list", "--parents", "--max-count=1", "--end-of-options", commit]);
+    return line.trim().split(" ")[1] ?? GIT_EMPTY_TREE;
   }
 
   async diffNameStatus(fromCommit: string, toCommit: string): Promise<{ status: string; path: string; oldPath?: string }[]> {

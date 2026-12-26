@@ -13,7 +13,8 @@ import type { DocEntry } from "../../server/shared/types.js";
 import { compareDocsByRecency } from "../../server/shared/doc-sort.js";
 import { buildDocIndex, hasTrackedPlanSiblingIn, hasTrackedSiblingIn, isTrackedIn } from "../utils/doc-paths.js";
 import { parseIssueRef } from "../../server/shared/issue-ref.js";
-import { resolveUiIssueRef } from "../stores/issues-store.js";
+import { resolveIssueRef } from "../../server/shared/issue-ref-resolution.js";
+import { toTrackerDestinations, useIssuesStore } from "../stores/issues-store.js";
 import type { TrackerId } from "../../server/shared/types.js";
 
 export type OpenDocIssue = (ref: {
@@ -59,7 +60,8 @@ function ChecklistProgressBadge({
 }
 
 function IssueChip({ issue, onOpenIssue }: { issue: string; onOpenIssue?: OpenDocIssue }) {
-  const resolution = resolveUiIssueRef(issue);
+  const trackers = useIssuesStore((s) => s.trackers);
+  const resolution = resolveIssueRef(issue, toTrackerDestinations(trackers));
   const ref = resolution.ok ? resolution.ref : parseIssueRef(issue);
 
   if (onOpenIssue && resolution.ok) {

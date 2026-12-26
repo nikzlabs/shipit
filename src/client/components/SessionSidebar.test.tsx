@@ -312,6 +312,19 @@ describe("SessionSidebar", () => {
     useRepoStore.setState({ addRepo: original });
   });
 
+  it("says so when the request to retry a clone fails", async () => {
+    const original = useRepoStore.getState().addRepo;
+    useRepoStore.setState({ addRepo: vi.fn().mockRejectedValue(new Error("Failed to fetch")) });
+    const failed: RepoInfo = { url: repoA.url, status: "failed", cloneError: "No access.", addedAt: now, lastUsedAt: now };
+    render(<SessionSidebar {...defaultProps} repos={[failed]} />);
+    const retry = screen.getByRole("button", { name: "Retry cloning repo" });
+    fireEvent.click(retry);
+    expect(retry).toBeDisabled();
+    expect(await screen.findByText("Retry failed: Failed to fetch")).toBeTruthy();
+    expect(retry).toBeEnabled();
+    useRepoStore.setState({ addRepo: original });
+  });
+
   it("shows kebab menu on repo header with View All Sessions, Project Settings and Remove Repository", async () => {
     const user = userEvent.setup();
     render(<SessionSidebar {...defaultProps} />);

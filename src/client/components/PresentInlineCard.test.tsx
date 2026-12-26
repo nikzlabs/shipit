@@ -324,5 +324,6 @@ describe("PresentInlineCard", () => {
     fireEvent.click(screen.getByRole("button", { name: /open/i }));
     expect(useUiStore.getState().rightTab).toBe("present");
     expect(usePresentStore.getState().activePresentIndex).toBe(0);
+    expect(usePresentStore.getState().galleryOpen).toBe(false);
   });
 });
