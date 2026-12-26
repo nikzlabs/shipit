@@ -48,6 +48,25 @@ describe("shipit release plan", () => {
     expect(out.exitCode).toBe(0);
   });
 
+  it.each(["plan", "prepare"])("sends an empty version to %s, so that it is refused and not taken as a patch", async (command) => {
+    const out = await makeRunner().run(["release", command, ""], {
+      [`POST /agent-ops/release/${command}`]: { status: 400, body: { error: "Unknown bump" } },
+    });
+    expect(out.calls[0]?.body).toEqual({ bump: "" });
+    expect(out.exitCode).toBe(1);
+  });
+
+  it.each([
+    ["plan", "minor", "--prerelease=false"],
+    ["prepare", "minor", "--prerelease", "--confirm=false"],
+    ["prepare", "--prerelease=major", "--confirm"],
+    ["prepare", "minor", "--prerelease", "--confirm", "false"],
+  ])("refuses a value for a switch, which would be read as on: %s %s %s", async (...args) => {
+    const out = await makeRunner().run(["release", ...args], {});
+    expect(out.calls).toEqual([]);
+    expect(out.exitCode).not.toBe(0);
+  });
+
   it("emits raw JSON with --json", async () => {
     const { run } = makeRunner();
     const out = await run(["release", "plan", "--json"], {

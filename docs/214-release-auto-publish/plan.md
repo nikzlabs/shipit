@@ -354,7 +354,9 @@ PR), rather than erroring — so even bootstrapping needs no manual git.
 The release card learns the PR-merge lifecycle: `release-types.ts` gains
 `pr_open`/`pr_merged` phases + `prNumber`/`prUrl`/`releaseBranch`; the poller polls
 the PR until merged, then falls into the existing tag/release polling
-(`gating → published → released`).
+(`gating → published → released`), reading the checks of the merge commit. Failed
+checks end it as `failed` when two polls in a row see them with none pending:
+another workflow can fail on that commit while the release still publishes.
 
 **Mechanism-aware confirm message.** The `proposed` card's "Confirm & publish"
 button injects a chat reply that becomes the agent's marching orders, so its
@@ -479,7 +481,7 @@ flow — **not** the project-template grid (docs/171 Phase 3).
    `version-source-path` config field.
 
 **`scripts/release.ts` fate:** kept as the maintainer-on-`stable` fallback (local
-bump + tag) — still works, handy for manual/bootstrap cases — but once Phase 2
+bump, and a tag only for an rc) — still works, handy for manual/bootstrap cases — but once Phase 2
 lands, `RELEASING.md` documents `shipit release prepare` + merge as the *primary*
 path and the script as the fallback.
 

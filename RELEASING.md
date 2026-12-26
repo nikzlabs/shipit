@@ -145,11 +145,13 @@ chat-driven path is conflict-proof:
 2. Bump the version source:
    ```sh
    # edit package.json "version" to 0.3.0 (and refresh package-lock.json)
+   # write the release notes to .release-notes/v0.3.0.md: CI does not publish without them
+   git add .release-notes/v0.3.0.md
    git commit -am "Release v0.3.0"
    ```
    `npm run release -- 0.3.0` (`scripts/release.ts`) still works as a local
    convenience to rewrite `package.json` + `package-lock.json` and commit — but
-   **do not push a tag**; the version bump is all you need on the branch.
+   **do not push a tag**; the version bump and the notes file are all you need on the branch.
 3. Open a PR with **base `stable`** and merge it once green:
    ```sh
    git push -u origin release/0.3.0
@@ -217,7 +219,8 @@ A conservative `stable` channel can lag a critical fix. Ship **only** the fix:
    ```sh
    git checkout -B release/0.2.1 origin/stable
    git cherry-pick <fix-sha-from-main>
-   # bump package.json to 0.2.1
+   # bump package.json to 0.2.1 and write .release-notes/v0.2.1.md
+   git add .release-notes/v0.2.1.md
    git commit -am "Release v0.2.1"
    git push -u origin release/0.2.1
    gh pr create --base stable -t "Release v0.2.1" --label fix
@@ -236,7 +239,8 @@ triggers `release.yml`, which tags + publishes:
 
 ```sh
 git checkout -b stable <release-commit>   # e.g. main at the release point
-# bump package.json to 0.1.0
+# bump package.json to 0.1.0 and write .release-notes/v0.1.0.md
+git add .release-notes/v0.1.0.md
 git commit -am "Release v0.1.0"
 git push -u origin stable
 ```

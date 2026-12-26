@@ -1,5 +1,5 @@
 #!/usr/bin/env tsx
-/** Bump package versions and create the matching release commit and tag. */
+/** Bump the package version and commit it. Only a release candidate is tagged here: CI tags a final release. */
 import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -9,7 +9,9 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(__dirname, "..");
 const pkgPath = resolve(repoRoot, "package.json");
 
-const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+const NUMBER = "(?:0|[1-9]\\d*)";
+const IDENTIFIER = `(?:${NUMBER}|\\d*[A-Za-z-][0-9A-Za-z-]*)`;
+const SEMVER = new RegExp(`^${NUMBER}\\.${NUMBER}\\.${NUMBER}(?:-${IDENTIFIER}(?:\\.${IDENTIFIER})*)?$`);
 
 function fail(message: string): never {
   console.error(`release: ${message}`);
@@ -87,20 +89,27 @@ execFileSync("npm", ["version", version, "--no-git-tag-version", "--allow-same-v
 
 git(["add", "package.json", "package-lock.json"]);
 git(["commit", "-m", `Release ${tag}`]);
-git(["tag", "-a", tag, "-m", tag]);
-
-console.log(`
-Created commit "Release ${tag}" and annotated tag ${tag}.
-
-Next — push the current branch and the tag (the tag push triggers
-.github/workflows/release.yml). Cut releases from \`stable\` (see RELEASING.md):
-
-  git push origin HEAD
-  git push origin ${tag}
-`);
 
 if (prerelease) {
-  console.log(
-    "This is a prerelease: the workflow publishes it as a GitHub prerelease. CI never moves `stable`.",
-  );
+  git(["tag", "-a", tag, "-m", tag]);
+  console.log(`
+Created commit "Release ${tag}" and annotated tag ${tag}.
+
+Next — push the tag (see RELEASING.md). It triggers .github/workflows/release.yml,
+which publishes a GitHub prerelease:
+
+  git push origin ${tag}
+`);
+} else {
+  console.log(`
+Created commit "Release ${tag}". Do not tag it: CI creates ${tag} when the release PR merges.
+
+Next (see RELEASING.md):
+
+  1. Write the release notes to .release-notes/${tag}.md and commit them. Without them, CI does not publish.
+  2. Push it to a release branch and open a PR into \`stable\`. Merging it is the release:
+
+  git push origin HEAD:refs/heads/release/${version}
+  gh pr create --base stable --head release/${version} -t "Release ${tag}"
+`);
 }

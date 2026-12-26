@@ -698,6 +698,8 @@ export interface PullRequestDetail {
   author: { login: string } | null;
   labels: { name: string; color: string; description: string }[];
   createdAt: string; updatedAt: string; mergedAt: string | null;
+  /** Set only when merged: on an open PR, GitHub reports a test merge here. */
+  mergeCommitSha?: string;
 }
 
 export async function viewPullRequest(
@@ -731,6 +733,7 @@ export async function viewPullRequestResult(
     user?: { login?: string } | null;
     labels?: { name?: string; color?: string; description?: string | null }[] | null;
     created_at?: string; updated_at?: string; merged_at?: string | null;
+    merge_commit_sha?: string | null;
   };
   return {
     ok: true,
@@ -757,6 +760,7 @@ export async function viewPullRequestResult(
       createdAt: pr.created_at ?? "",
       updatedAt: pr.updated_at ?? "",
       mergedAt: pr.merged_at ?? null,
+      ...(pr.merged && pr.merge_commit_sha ? { mergeCommitSha: pr.merge_commit_sha } : {}),
     },
   };
 }

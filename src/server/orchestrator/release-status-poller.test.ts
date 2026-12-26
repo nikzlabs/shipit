@@ -16,8 +16,9 @@ function makeFakeGitHub() {
     authenticated: true,
     checks: { state: "none", total: 0, passed: 0, failed: 0, pending: 0 } as Checks,
     release: null as ReleaseByTag | null,
-    pr: null as { state: "open" | "closed"; merged: boolean } | null,
+    pr: null as { state: "open" | "closed"; merged: boolean; mergeCommitSha?: string } | null,
     checkStatusCalls: 0,
+    checkedRefs: [] as string[],
     releaseCalls: 0,
     prCalls: 0,
   };
@@ -25,8 +26,9 @@ function makeFakeGitHub() {
     get authenticated() {
       return state.authenticated;
     },
-    async getCheckStatus(): Promise<Checks> {
+    async getCheckStatus(_owner: string, _repo: string, ref: string): Promise<Checks> {
       state.checkStatusCalls++;
+      state.checkedRefs.push(ref);
       return state.checks;
     },
     async getReleaseByTag(): Promise<ReleaseByTag | null> {
@@ -143,6 +145,30 @@ describe("ReleaseStatusPoller", () => {
     expect(poller.getStatus("s1")?.phase).toBe("released");
   });
 
+  it("pr_open → failed when the publish workflow fails on the merge commit", async () => {
+    const ctx = makePoller();
+    poller = ctx.poller;
+    ctx.state.pr = { state: "closed", merged: true, mergeCommitSha: "merge123" };
+    ctx.state.checks = { state: "failure", total: 3, passed: 1, failed: 1, pending: 1 };
+    poller.markPrOpened("s1", REPO, {
+      version: "0.3.0", tag: "v0.3.0", prerelease: false,
+      prNumber: 42, prUrl: "https://github.com/owner/repo/pull/42", releaseBranch: "stable",
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(poller.getStatus("s1")?.phase).toBe("gating");
+
+    ctx.state.checks = { state: "failure", total: 3, passed: 2, failed: 1, pending: 0 };
+    await vi.advanceTimersByTimeAsync(RELEASE_POLL_INTERVAL_MS);
+    expect(poller.getStatus("s1")?.phase).toBe("gating");
+    await vi.advanceTimersByTimeAsync(RELEASE_POLL_INTERVAL_MS);
+    expect(poller.getStatus("s1")).toMatchObject({ phase: "failed", prNumber: 42 });
+    expect(new Set(ctx.state.checkedRefs)).toEqual(new Set(["merge123"]));
+
+    const calls = ctx.state.checkStatusCalls;
+    await vi.advanceTimersByTimeAsync(3 * RELEASE_POLL_INTERVAL_MS);
+    expect(ctx.state.checkStatusCalls).toBe(calls);
+  });
+
   it("pr_open → failed when the PR is closed without merging", async () => {
     const ctx = makePoller();
     poller = ctx.poller;
@@ -161,7 +187,7 @@ describe("ReleaseStatusPoller", () => {
     ctx.state.checks = { state: "failure", total: 2, passed: 1, failed: 1, pending: 0 };
     ctx.state.release = null;
     poller.markTagged("s1", REPO, { tag: "v0.3.0", version: "0.3.0", prerelease: false, sha: "abc123" });
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(RELEASE_POLL_INTERVAL_MS);
     expect(poller.getStatus("s1")?.phase).toBe("failed");
   });
 
