@@ -5,6 +5,7 @@ import {
 } from "./release-status-poller.js";
 import type { GitHubAuthManager } from "./github-auth.js";
 import type { SessionRunnerInterface, SessionRunnerRegistry } from "./session-runner.js";
+import type { ReleasePhase } from "../shared/types/release-types.js";
 import type { ReleaseByTag } from "./github-auth-releases.js";
 
 const REPO = "https://github.com/owner/repo";
@@ -86,6 +87,23 @@ describe("ReleaseStatusPoller", () => {
     expect(lastCard(ctx.cards)?.cardId).toBe("release:s1:v0.3.0");
     expect(ctx.state.checkStatusCalls).toBe(0);
     expect(ctx.state.releaseCalls).toBe(0);
+  });
+
+  it("restore keeps the newest release that still changes, and announces nothing", () => {
+    const ctx = makePoller();
+    poller = ctx.poller;
+    const saved = (sessionId: string, version: string, phase: ReleasePhase) => ({
+      sessionId, cardId: `release:${sessionId}:v${version}`, phase, version, tag: `v${version}`, prerelease: false,
+    });
+    poller.restore([
+      saved("s1", "0.3.0", "pr_open"), saved("s1", "0.4.0", "gating"),
+      saved("s1", "0.5.0", "proposed"), saved("s1", "0.6.0", "cancelled"),
+      saved("s2", "0.3.0", "proposed"), saved("s2", "0.4.0", "proposed"),
+    ], () => REPO);
+
+    expect(poller.getStatus("s1")?.tag).toBe("v0.4.0");
+    expect(poller.getStatus("s2")?.tag).toBe("v0.4.0");
+    expect(ctx.cards).toEqual([]);
   });
 
   it("propose carries the mechanism onto the card (docs/214)", async () => {

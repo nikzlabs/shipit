@@ -399,6 +399,9 @@ MUST be persisted" line. Decision: when `prepare` opens the PR, persist the card
 via the `emitChatCard` recipe (`docs/188`/`docs/191`) so it survives reload/switch
 and the poller rehydrates phase from the live PR + tag/Release polls on restart.
 This is a required part of Phase 2, not an afterthought.
+At startup `ReleaseStatusPoller.restore` takes up each session's newest card that still changes, else its
+newest proposal, so that a cancel still reaches it. A card of an archived session is restored too, and polled
+only after the session is unarchived.
 
 ## Any repo — scaffold the workflow
 
