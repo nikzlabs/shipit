@@ -1,9 +1,9 @@
 // eslint-disable-next-line no-restricted-imports -- useEffect: selection listener + DOM measurement, CSS Custom Highlight painting
 import { useState, useEffect, type Dispatch, type RefObject, type SetStateAction } from "react";
-import { offsetWithin } from "../utils/anchoring.js";
+import { selectionContext } from "../utils/anchoring.js";
+import type { MarkdownBlock } from "../utils/markdown.js";
 import type { PendingSelection, SelectionSnapshot } from "../types.js";
 
-const CONTEXT_CHARS = 50;
 const HIGHLIGHT_NAME = "shipit-pending-comment";
 
 function blockIndexForNode(node: Node, container: HTMLElement): number | null {
@@ -21,6 +21,7 @@ function blockIndexForNode(node: Node, container: HTMLElement): number | null {
 export function useMarkdownSelection(
   containerRef: RefObject<HTMLDivElement | null>,
   pendingSelection: PendingSelection | null,
+  blocks: MarkdownBlock[],
 ): {
   snapshot: SelectionSnapshot | null;
   setSnapshot: Dispatch<SetStateAction<SelectionSnapshot | null>>;
@@ -66,28 +67,18 @@ export function useMarkdownSelection(
         setSnapshot(null);
         return;
       }
-      const fullText = container.textContent ?? "";
-      const startOffset = offsetWithin(container, range.startContainer, range.startOffset);
-      const endOffset = startOffset + quotedText.length;
-      const contextBefore =
-        startOffset > 0 ? fullText.slice(Math.max(0, startOffset - CONTEXT_CHARS), startOffset) : "";
-      const contextAfter =
-        endOffset < fullText.length
-          ? fullText.slice(endOffset, Math.min(fullText.length, endOffset + CONTEXT_CHARS))
-          : "";
       setSnapshot({
         first: rects[0],
         last: rects[rects.length - 1],
         quotedText,
-        contextBefore,
-        contextAfter,
+        ...selectionContext(container, range, quotedText, blocks),
         range: range.cloneRange(),
         blockIndex,
       });
     };
     document.addEventListener("selectionchange", handler);
     return () => document.removeEventListener("selectionchange", handler);
-  }, [pendingSelection, containerRef]);
+  }, [pendingSelection, containerRef, blocks]);
 
   // Keep the range visible after focus moves to the comment input.
   // eslint-disable-next-line no-restricted-syntax -- not a data effect; registers a side-effecting CSS highlight

@@ -184,6 +184,7 @@ import {
   siblingTabLabel,
   isPlanPath,
 } from "./utils/doc-paths.js";
+import { CREATE_PR_PROMPT } from "./utils/create-pr.js";
 import { dispatchAgentMessage } from "./utils/dispatch-agent-message.js";
 import type { ReviewerSlotView, RoleView } from "../server/shared/types/agent-types.js";
 import type { AgentInterfaceProvenance } from "../server/shared/agent-interface-sdk/protocol.js";
@@ -606,14 +607,12 @@ export default function App() {
     if (createPrInFlight.current) return;
     const sid = useSessionStore.getState().sessionId;
     if (!sid) return;
-    const text =
-      "Please create a pull request for the changes in this session.";
     requestPermission();
     useUiStore.getState().setShowTemplates(false);
     createPrInFlight.current = true;
     void dispatchAgentMessage({
       sessionId: sid,
-      text,
+      text: CREATE_PR_PROMPT,
       activity: "Creating PR…",
       // A ShipIt button the user pressed — carries their post-merge ticks.
       userInitiated: true,

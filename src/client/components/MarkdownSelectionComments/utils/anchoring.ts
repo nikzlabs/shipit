@@ -46,15 +46,50 @@ export function locateInBlocks(
   return firstMatchBlock;
 }
 
-export function offsetWithin(root: Node, node: Node, offsetInNode: number): number {
-  let offset = 0;
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  while (walker.nextNode()) {
-    const text = walker.currentNode as Text;
-    if (text === node) {
-      return offset + offsetInNode;
-    }
-    offset += text.data.length;
-  }
-  return -1;
+const CONTEXT_CHARS = 50;
+
+function occurrences(text: string, quote: string): number[] {
+  const found: number[] = [];
+  for (let at = text.indexOf(quote); at !== -1; at = text.indexOf(quote, at + 1)) found.push(at);
+  return found;
+}
+
+/** The text shown for a range, without the label and button that ShipIt draws above a code block. */
+function documentText(range: Range): string {
+  const content = range.cloneContents();
+  for (const header of content.querySelectorAll("[data-code-header]")) header.remove();
+  return content.textContent ?? "";
+}
+
+/**
+ * The text around a selection, taken from the same text `locateInBlocks` searches: the page also
+ * holds comment cards, the frontmatter header and code-block buttons. Empty when that text does
+ * not contain the quote as selected.
+ */
+export function selectionContext(
+  container: HTMLElement,
+  range: Range,
+  quotedText: string,
+  blocks: MarkdownBlock[],
+): Pick<SelectionCommentData, "contextBefore" | "contextAfter"> {
+  const none = { contextBefore: "", contextAfter: "" };
+  const wrappers = [...container.querySelectorAll("[data-markdown-block-index]")];
+  const index = wrappers.findIndex((wrapper) => wrapper.contains(range.startContainer));
+  const markdown = wrappers[index]?.firstElementChild;
+  if (!markdown?.contains(range.startContainer)) return none;
+
+  // The same words can repeat within the block, so count the ones before the selection.
+  const block = document.createRange();
+  block.selectNodeContents(markdown);
+  const lead = block.cloneRange();
+  lead.setEnd(range.startContainer, range.startOffset);
+  const start = documentText(lead).length;
+  const earlier = occurrences(documentText(block), quotedText).filter((at) => at < start).length;
+  const inBlock = occurrences(blocks[index].textContent, quotedText)[earlier];
+  if (inBlock === undefined) return none;
+
+  const text = blocks.map((block) => block.textContent).join("");
+  const at = blocks.slice(0, index).reduce((sum, block) => sum + block.textContent.length, 0) + inBlock;
+  const end = at + quotedText.length;
+  return { contextBefore: text.slice(Math.max(0, at - CONTEXT_CHARS), at), contextAfter: text.slice(end, end + CONTEXT_CHARS) };
 }

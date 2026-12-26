@@ -556,7 +556,7 @@ export const CodeBlock = memo(({ code, language }: { code: string; language: str
 
   return (
     <div className="not-prose my-2 rounded-md overflow-hidden bg-(--color-bg-secondary) w-0 min-w-full">
-      <div className="flex items-center justify-between gap-2 px-3 py-1 border-b border-(--color-border-primary)">
+      <div data-code-header className="flex items-center justify-between gap-2 px-3 py-1 border-b border-(--color-border-primary)">
         <span className="text-xs text-(--color-text-secondary) truncate">
           {language || "code"}
         </span>

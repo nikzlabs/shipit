@@ -99,7 +99,7 @@ export function MarkdownSelectionComments({
   const pendingBlockIndexRef = useRef(pendingBlockIndex);
   pendingBlockIndexRef.current = pendingBlockIndex;
 
-  const { snapshot, setSnapshot } = useMarkdownSelection(containerRef, pendingSelection);
+  const { snapshot, setSnapshot } = useMarkdownSelection(containerRef, pendingSelection, blocks);
 
   // Use the captured selection because focus changes can clear the live one.
   const handleStartComment = useCallback((snap: SelectionSnapshot) => {
