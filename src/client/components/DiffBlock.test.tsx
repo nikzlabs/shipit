@@ -152,6 +152,40 @@ describe("DiffBlock", () => {
     });
   });
 
+  describe("unified diff lines that look like file headers", () => {
+    const rowClass = (text: string) =>
+      [...screen.getByLabelText("Diff view").querySelectorAll("pre:last-of-type > div")]
+        .find((row) => row.textContent === text)?.className;
+
+    it("counts and colours them inside a hunk", () => {
+      render(<DiffBlock filePath="q.sql" unifiedDiff={"@@ -1,2 +1,2 @@\n--- old comment\n+++ counter\n select 1;"} />);
+      expect(screen.getByText("+1")).toBeInTheDocument();
+      expect(screen.getByText("-1")).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: "Show diff" }));
+      expect(rowClass("--- old comment")).toContain("--color-error");
+      expect(rowClass("+++ counter")).toContain("--color-success");
+    });
+
+    it("counts them in an added or deleted file, which has no hunk line", () => {
+      render(<DiffBlock filePath="q.sql" unifiedDiff={"--- only a comment\n-select 1;"} label="Delete" />);
+      expect(screen.getByText("-2")).toBeInTheDocument();
+      cleanup();
+      render(<DiffBlock filePath="q.txt" unifiedDiff={"+++ first\n+second"} label="Write" />);
+      expect(screen.getByText("+2")).toBeInTheDocument();
+    });
+
+    it("leaves the real headers before the first hunk uncounted and uncoloured", () => {
+      render(<DiffBlock filePath="q.sql" unifiedDiff={"--- a/q.sql\n+++ b/q.sql\n@@ -1 +1 @@\n-a\n+b"} />);
+      expect(screen.getByText("+1")).toBeInTheDocument();
+      expect(screen.getByText("-1")).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: "Show diff" }));
+      expect(rowClass("--- a/q.sql")).toContain("--color-text-secondary");
+      expect(rowClass("+++ b/q.sql")).toContain("--color-text-secondary");
+    });
+  });
+
   describe("write-content highlighting", () => {
     const writeBody = () => screen.getByLabelText("Diff view").querySelector("code.hljs");
 

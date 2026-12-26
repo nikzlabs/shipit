@@ -26,14 +26,27 @@ export function countLines(text: string): number {
   return normalized ? normalized.split("\n").length : 0;
 }
 
+type DiffLineKind = "added" | "removed" | "hunk" | "other";
+
+/** File headers stand only before the first hunk; a diff with no hunk line is all content (an added or deleted file). */
+function classifyDiffLines(diff: string): { line: string; kind: DiffLineKind }[] {
+  const lines = diff.split("\n");
+  const firstHunk = lines.findIndex((line) => line.startsWith("@@"));
+  return lines.map((line, i) => {
+    if (line.startsWith("@@")) return { line, kind: "hunk" };
+    if (i < firstHunk) return { line, kind: "other" };
+    if (line.startsWith("+")) return { line, kind: "added" };
+    if (line.startsWith("-")) return { line, kind: "removed" };
+    return { line, kind: "other" };
+  });
+}
+
 function countDiffLines(diff: string): { added: number; removed: number } {
-  let added = 0;
-  let removed = 0;
-  for (const line of diff.split("\n")) {
-    if (line.startsWith("+") && !line.startsWith("+++")) added++;
-    else if (line.startsWith("-") && !line.startsWith("---")) removed++;
-  }
-  return { added, removed };
+  const lines = classifyDiffLines(diff);
+  return {
+    added: lines.filter(({ kind }) => kind === "added").length,
+    removed: lines.filter(({ kind }) => kind === "removed").length,
+  };
 }
 
 export function DiffBlock({ filePath, oldString, newString, isWrite, unifiedDiff, label, toolUseId, stats }: DiffBlockProps) {
@@ -161,25 +174,19 @@ function DiffModal({ filePath, oldString, newString, isWrite, unifiedDiff, verb,
   );
 }
 
+const DIFF_LINE_CLASS: Record<DiffLineKind, string> = {
+  added: "bg-(--color-success)/10 text-(--color-success)",
+  removed: "bg-(--color-error)/10 text-(--color-error)",
+  hunk: "text-(--color-text-tertiary)",
+  other: "text-(--color-text-secondary)",
+};
+
 function UnifiedDiff({ diff }: { diff: string }) {
-  const lines = diff.split("\n");
   return (
     <pre className="text-xs font-mono leading-relaxed whitespace-pre-wrap break-words">
-      {lines.map((line, i) => {
-        const isAdd = line.startsWith("+") && !line.startsWith("+++");
-        const isDel = line.startsWith("-") && !line.startsWith("---");
-        const isHunk = line.startsWith("@@");
-        const cls = isAdd
-          ? "bg-(--color-success)/10 text-(--color-success)"
-          : isDel
-            ? "bg-(--color-error)/10 text-(--color-error)"
-            : isHunk
-              ? "text-(--color-text-tertiary)"
-              : "text-(--color-text-secondary)";
-        return (
-          <div key={i} className={`${cls} pl-[1ch] [text-indent:-1ch]`}>{line || " "}</div>
-        );
-      })}
+      {classifyDiffLines(diff).map(({ line, kind }, i) => (
+        <div key={i} className={`${DIFF_LINE_CLASS[kind]} pl-[1ch] [text-indent:-1ch]`}>{line || " "}</div>
+      ))}
     </pre>
   );
 }
