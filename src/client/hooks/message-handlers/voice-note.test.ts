@@ -69,7 +69,7 @@ describe("handleVoiceNote (docs/163)", () => {
     useSettingsStore.setState({ voiceHandsFree: true });
     armAutoplay();
     handleVoiceNote(ctx, note());
-    expect(playSpy).toHaveBeenCalledWith("voice-1", note().headline);
+    expect(playSpy).toHaveBeenCalledWith("voice-1", note().headline, { autoplay: true });
   });
 
   it("autoplays every note when hands-free is on — there is no silent variant", () => {

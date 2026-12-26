@@ -29,6 +29,11 @@ type CompactRowView =
   | { hidden: boolean; collapseTools: boolean; closes?: ClosingControl; empty?: undefined; run?: undefined; first?: undefined; open?: undefined; search?: undefined }
   | { hidden: boolean; collapseTools: boolean; closes?: ClosingControl; empty: boolean; run: CompactRun; first: boolean; open: boolean; search: boolean };
 
+/** A failed or an abandoned start or delivery stays clickable, so only these states end the card. */
+function isSettledProposal(state: string | undefined): boolean {
+  return state === "started" || state === "delivered" || state === "declined";
+}
+
 /**
  * docs/299 req 12 — a card is kept while the product is waiting on a person,
  * and hides once they have acted. An action card is NOT decided here: it is
@@ -58,6 +63,8 @@ function useNeedsUser(): NeedsUser {
     if (m.scheduleProposal) return m.scheduleProposal.phase === "pending";
     if (m.issueRuleProposal) return m.issueRuleProposal.phase === "pending";
     if (m.scheduleNotesAccess) return m.scheduleNotesAccess.phase === "pending";
+    if (m.repoSessionProposal) return !isSettledProposal(m.repoSessionProposal.state);
+    if (m.sessionMessageProposal) return !isSettledProposal(m.sessionMessageProposal.state);
     if (m.releaseCard) return m.releaseCard.phase === "proposed";
     return false;
   }, [bugReports, permissions, egress]);

@@ -16,7 +16,7 @@ export interface VoicePlaybackApi {
   positionMs: number;
   durationMs: number;
   errorMessage: string | null;
-  play: (turnId: string, text: string) => Promise<void>;
+  play: (turnId: string, text: string, opts?: { autoplay?: boolean }) => Promise<void>;
   pause: () => void;
   resume: () => void;
   stop: () => void;

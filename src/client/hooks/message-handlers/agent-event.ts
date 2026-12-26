@@ -153,11 +153,9 @@ export const handleAgentEvent: Handler<WsAgentEvent> = (_ctx, data) => {
           return [
             ...prev.slice(0, -1),
             {
-              role: "assistant" as const,
+              ...last,
               text: last.text + textBlocks,
               toolUse: [...(last.toolUse ?? []), ...toolUseBlocks],
-              toolResults: last.toolResults,
-              streaming: true,
             },
           ];
         }

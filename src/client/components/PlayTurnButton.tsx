@@ -7,12 +7,16 @@ import { WithTooltip } from "./ui/tooltip.js";
 import { useVoicePlayback } from "../voice/use-voice-playback.js";
 import { useSettingsStore } from "../stores/settings-store.js";
 import { saveSetting } from "./Settings/declared-setting.js";
-
-const SPEEDS = [1, 1.25, 1.5, 2] as const;
+import { playableSpeed, providerSpeeds } from "../../server/shared/voice-catalog.js";
 
 export function PlayTurnButton({ turnId, text }: { turnId: string; text: string }) {
   const playback = useVoicePlayback();
-  const ttsSpeed = useSettingsStore((s) => s.ttsSpeed);
+  const ttsProvider = useSettingsStore((s) => s.ttsProvider);
+  const storedSpeed = useSettingsStore((s) => s.ttsSpeed);
+  const ttsSpeed = playableSpeed(ttsProvider, storedSpeed);
+  const offered = providerSpeeds(ttsProvider);
+  // Any speed in the provider's range can be stored, so show one that is not offered.
+  const speeds = offered.includes(ttsSpeed) ? offered : [...offered, ttsSpeed].sort((a, b) => a - b);
 
   const isActive = playback.playingTurnId === turnId;
   const state = isActive ? playback.state : "idle";
@@ -93,7 +97,7 @@ export function PlayTurnButton({ turnId, text }: { turnId: string; text: string 
         aria-label="Playback speed"
         data-testid="play-turn-speed"
       >
-        {SPEEDS.map((s) => (
+        {speeds.map((s) => (
           <option key={s} value={s} className="bg-(--color-bg-secondary) text-(--color-text-primary)">
             {s}×
           </option>

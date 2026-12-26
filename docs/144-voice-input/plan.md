@@ -311,8 +311,8 @@ completion.
 - Play / Pause toggle (the button itself).
 - Scrubber? *No* in v1 — a thin horizontal progress indicator is
   enough. Mobile-first; precise scrubbing isn't the use case.
-- Speed control (1×, 1.25×, 1.5×, 2×) — small dropdown, persisted
-  in settings. This is the difference between "listenable" and
+- Speed control — small dropdown with the speeds the chosen provider
+  offers (`providerSpeeds`), persisted in settings. This is the difference between "listenable" and
   "useful" for long prose, so it's v1 not deferred.
 - A "stop" affordance that resets position to 0 and frees the
   underlying `HTMLAudioElement`. (Pause leaves the element live so
@@ -916,6 +916,10 @@ the playback store. `play(turnId, text)`:
 3. Otherwise opens `POST /api/voice/speak`, wraps the response in a
    `MediaSource`, attaches it to a new `Audio`, starts playback.
 4. Stores `{ turnId, audioEl, blobUrl }` so step 2 works next time.
+
+A `play()` that a newer `play()` or `stop()` superseded changes nothing when it
+settles, whether it succeeds or fails. A failed one keeps `playingTurnId`, so
+that turn's button shows Retry.
 
 Like the input hook, the playback hook is **locked by type**: it accepts
 text and a turn id, nothing else. It has no reference to the chat store,

@@ -1,11 +1,12 @@
+import { useMemo } from "react";
 import { ArrowSquareOutIcon } from "@phosphor-icons/react";
 import { ICON_SIZE } from "../../design-tokens.js";
 import { Badge } from "../ui/badge.js";
 import type { ParsedFrontmatter } from "../../utils/markdown-frontmatter.js";
 import { parseIssueRef, type ParsedIssueRef } from "../../../server/shared/issue-ref.js";
-import type { ResolvedIssueRef } from "../../../server/shared/issue-ref-resolution.js";
+import { resolveIssueRef, type ResolvedIssueRef } from "../../../server/shared/issue-ref-resolution.js";
 import { useFileStore } from "../../stores/file-store.js";
-import { resolveUiIssueRef, useIssuesStore } from "../../stores/issues-store.js";
+import { toTrackerDestinations, useIssuesStore } from "../../stores/issues-store.js";
 import { useUiStore } from "../../stores/ui-store.js";
 
 function IssueChip({ issueRef, resolved }: { issueRef: ParsedIssueRef; resolved: ResolvedIssueRef | null }) {
@@ -55,6 +56,8 @@ function IssueChip({ issueRef, resolved }: { issueRef: ParsedIssueRef; resolved:
 }
 
 export function FrontmatterHeader({ fm }: { fm: ParsedFrontmatter }) {
+  const trackers = useIssuesStore((s) => s.trackers);
+  const destinations = useMemo(() => toTrackerDestinations(trackers), [trackers]);
   const hasContent = fm.issues.length > 0 || !!fm.description || fm.extras.length > 0;
   if (!hasContent) return null;
 
@@ -63,7 +66,7 @@ export function FrontmatterHeader({ fm }: { fm: ParsedFrontmatter }) {
       {fm.issues.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
           {fm.issues.map((pointer) => {
-            const resolution = resolveUiIssueRef(pointer);
+            const resolution = resolveIssueRef(pointer, destinations);
             return (
               <IssueChip
                 key={pointer}
