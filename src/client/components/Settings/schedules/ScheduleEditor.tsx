@@ -16,6 +16,7 @@ import { useUiStore } from "../../../stores/ui-store.js";
 import { useRepoStore } from "../../../stores/repo-store.js";
 import { saveSchedule } from "../../../stores/schedule-store.js";
 import { parseRepoLabel } from "../../../utils/repo-label.js";
+import { errorText, responseError } from "../../../utils/response-error.js";
 import { nextRuns, timingProblem, timingToCron } from "../../../../server/shared/schedule-timing.js";
 import { START_PARAM_LABELS } from "../../../../server/shared/session-start-labels.js";
 import { reasoningOptionsFor } from "../../../../server/shared/catalogue/index.js";
@@ -652,6 +653,7 @@ function groupByService(models: EligibleModelOption[]) {
 /** As Session settings grants them (docs/305-ssh-hosts); shown only when the registry has any. */
 function SshHostsField({ selected, onChange }: { selected: string[]; onChange: (ids: string[]) => void }) {
   const [hosts, setHosts] = useState<SshHostPublic[] | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   // eslint-disable-next-line no-restricted-syntax -- external system sync: read the registry when the editor opens
   useEffect(() => {
@@ -659,16 +661,26 @@ function SshHostsField({ selected, onChange }: { selected: string[]; onChange: (
     void (async () => {
       try {
         const res = await fetch("/api/ssh-hosts");
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if (!res.ok) throw await responseError(res);
         const body = (await res.json()) as { hosts: SshHostPublic[] };
         if (!cancelled) setHosts(body.hosts);
       } catch (err) {
         console.error("[schedules] failed to read the SSH destinations:", err);
-        if (!cancelled) setHosts([]);
+        if (!cancelled) setLoadError(errorText(err));
       }
     })();
     return () => { cancelled = true; };
   }, []);
+
+  if (loadError) {
+    return (
+      <Field label={START_PARAM_LABELS.sshHosts.label}>
+        <p role="alert" className="text-xs text-(--color-error)">
+          Could not load the SSH destinations: {loadError}. The schedule keeps the ones it has.
+        </p>
+      </Field>
+    );
+  }
 
   // A destination removed from the registry stays listed, so the user can take it off.
   const unknown = hosts ? selected.filter((id) => !hosts.some((host) => host.id === id)) : [];

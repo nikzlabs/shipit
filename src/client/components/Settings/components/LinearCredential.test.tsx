@@ -27,7 +27,7 @@ function stubFetch(teams: { id: string; key: string; name: string }[] | null) {
     if (url === "/api/trackers/linear/teams") {
       return Promise.resolve(teams
         ? { ok: true, json: () => Promise.resolve({ teams }) }
-        : { ok: false, json: () => Promise.resolve({ error: "Connect Linear first" }) });
+        : { ok: false, status: 400, json: () => Promise.resolve({ error: "Connect Linear first" }) });
     }
     return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
   });
@@ -104,6 +104,43 @@ describe("the Linear credential row", () => {
 
     await waitFor(() => expect(screen.getByTestId("linear-connected")).toBeInTheDocument());
     expect(screen.getByTestId("linear-status")).toHaveTextContent("Credential connected");
+  });
+
+  it("keeps a stored credential, and its Disconnect, when Linear does not answer", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(Response.json({ error: "Linear API error (503)" }, { status: 502 }))));
+    render(<LinearCredential settingKey={KEY} />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Linear API error (503)");
+    expect(screen.getByTestId("linear-status")).toHaveTextContent("Credential stored");
+    expect(screen.getByTestId("trackers-disconnect")).toBeInTheDocument();
+    expect(screen.queryByTestId("linear-connected")).toBeNull();
+  });
+
+  it.each([
+    ["ShipIt answers with an error", () => Promise.resolve(new Response("<html>", { status: 502 })), "HTTP 502"],
+    ["a proxy answers with its own page", () => Promise.resolve(new Response("<html>")), "The answer could not be read"],
+    ["the request fails", () => Promise.reject(new Error("Failed to fetch")), "Failed to fetch"],
+  ])("does not say 'Not connected' when %s, because it does not know", async (_when, answer, reason) => {
+    vi.stubGlobal("fetch", vi.fn(answer));
+    render(<LinearCredential settingKey={KEY} />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(reason);
+    expect(screen.getByTestId("linear-status")).toHaveTextContent("Connection not checked");
+    expect(screen.queryByTestId("trackers-disconnect")).toBeNull();
+  });
+
+  it("drops the failed check once a new token connects", async () => {
+    fetchMock = vi.fn((url: string) => Promise.resolve(url === "/api/trackers/linear/teams"
+      ? Response.json({ error: "Linear API error (401)" }, { status: 502 })
+      : Response.json({ teams: [TEAM] })));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<LinearCredential settingKey={KEY} />);
+    await screen.findByRole("alert");
+
+    await paste("lin_api_new");
+
+    await waitFor(() => expect(screen.getByTestId("linear-status")).toHaveTextContent("Credential connected"));
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("clears only the token that was sent", async () => {

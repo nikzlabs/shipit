@@ -195,6 +195,21 @@ describe("ScheduleEditor — editing one parameter", () => {
     expect(await savedParams()).toEqual({ ...params, permissionMode: "plan" });
   });
 
+  it("does not call a saved SSH destination removed when the list cannot be loaded", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const answer = globalThis.fetch as unknown as (url: string, init?: RequestInit) => Promise<Response>;
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => url === "/api/ssh-hosts"
+      ? Promise.resolve(Response.json({ error: "Database is locked" }, { status: 500 }))
+      : answer(url, init)));
+    const params: SessionStartParams = { sshHosts: ["host-1"] };
+    render(<ScheduleEditor schedule={schedule({ spec: { target: { kind: "repo", repoUrl: REPO }, params, prompt: "p" } })} onClose={vi.fn()} />);
+
+    expect(await screen.findByText(/Could not load the SSH destinations: Database is locked/)).toBeInTheDocument();
+    expect(screen.queryByText(/No longer in Settings/)).toBeNull();
+    expect(await savedParams()).toEqual(params);
+    logged.mockRestore();
+  });
+
   it("offers the permission modes a role's own model can take, not the composer's", async () => {
     saveModelId("claude-opus-5");
     useSettingsStore.getState().setRoles([{

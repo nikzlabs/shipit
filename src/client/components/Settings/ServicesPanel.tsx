@@ -40,6 +40,7 @@ import { useUiStore } from "../../stores/ui-store.js";
 import { ServiceLogo } from "../ServiceLogo.js";
 import { SubscriptionLimitPill } from "../SubscriptionLimitsBadge.js";
 import { isUnconnectedAttempt } from "../../utils/credential-state.js";
+import { responseError } from "../../utils/response-error.js";
 import { CredentialRowShell } from "./CredentialRowShell.js";
 import { useRowDrag, type RowDragProps } from "./useRowDrag.js";
 import {
@@ -337,7 +338,7 @@ function ServiceModeCard({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ routeIds }),
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) throw await responseError(res);
       const data = (await res.json()) as { routes: CredentialRoute[] };
       useSettingsStore.getState().setCredentialRoutes(data.routes);
     } catch (err) {
@@ -489,7 +490,7 @@ function StringCredentialRow({
     setError("");
     try {
       const res = await fetch(`/api/credential-routes/${route.id}`, { method: "DELETE" });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) throw await responseError(res);
       const data = (await res.json()) as { routes: CredentialRoute[] };
       useSettingsStore.getState().setCredentialRoutes(data.routes);
     } catch (err) {
@@ -509,7 +510,7 @@ function StringCredentialRow({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) throw await responseError(res);
       const data = (await res.json()) as { routes: CredentialRoute[] };
       useSettingsStore.getState().setCredentialRoutes(data.routes);
       setValue("");

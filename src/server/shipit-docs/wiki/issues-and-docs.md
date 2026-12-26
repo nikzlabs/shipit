@@ -81,7 +81,7 @@ The controls above the list, and when each exists:
 | Control | When it is there | Does |
 |---|---|---|
 | Sub-tab per tracker | One per reachable tracker (above) | Switches tracker |
-| Issue count | Always | `N issues`, or `N of M` while a filter is on. Blank while declarations load, and **Not connected** when the tracker is not configured |
+| Issue count | Always | `N issues`, or `N of M` while a filter is on. Blank while declarations or the first list load, and **Not connected** when the tracker is not configured |
 | **Show done** | Only once the tracker is connected | Adds the finished issues, which are hidden by default: completed on both trackers, closed-as-not-planned on GitHub, and **duplicates**. **A canceled Linear issue stays hidden either way** — the tracker query excludes it, so do not send a user here to find one |
 | **Sort & group** | Only once the tracker is connected | See below. A dot on the button means the sort is not the default |
 | **Refresh** | Always | Re-reads the tracker |

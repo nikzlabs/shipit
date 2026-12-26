@@ -5,7 +5,7 @@
  * Workspace-scoped: the token and the teams it reaches. Which team a repository uses is that
  * repository's `shipit.yaml`.
  * The team lookup is how the row knows that it is connected: a missing Issues tab does not
- * mean a missing credential.
+ * mean a missing credential. A lookup that fails does not answer that question.
  */
 
 // eslint-disable-next-line no-restricted-imports -- external system sync: which teams the stored token reaches, read once when the row appears
@@ -14,6 +14,7 @@ import { Button } from "../../ui/button.js";
 import { ICON_SIZE } from "../../../design-tokens.js";
 import { useIssuesStore } from "../../../stores/issues-store.js";
 import { settingRequest } from "../../../stores/setting-values.js";
+import { errorText } from "../../../utils/response-error.js";
 import { settingOf } from "../setting-copy.js";
 import { inputClass } from "../shared.js";
 import { ConnectedServiceCard, ConnectionStatus } from "./ConnectedServiceCard.js";
@@ -47,6 +48,7 @@ export function LinearCredential({ settingKey }: { settingKey: SettingKey }) {
   const [connected, setConnected] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [checkError, setCheckError] = useState<string | null>(null);
   /**
    * Bumped by a successful connect or disconnect, so a team lookup that started earlier is
    * discarded.
@@ -58,17 +60,16 @@ export function LinearCredential({ settingKey }: { settingKey: SettingKey }) {
     try {
       const res = await fetch(TEAMS_PATH, { headers: { Accept: "application/json" } });
       if (generation.current !== mine) return;
-      if (!res.ok) {
-        setConnected(false);
-        setTeams(null);
-        return;
-      }
-      const data = (await res.json()) as { teams?: LinearTeam[] };
+      const data = (await res.json().catch(() => null)) as { error?: string; teams?: LinearTeam[] } | null;
       if (generation.current !== mine) return;
-      setConnected(true);
-      setTeams(data.teams ?? []);
-    } catch {
-      /* ignore — the row falls back to "not connected" and its connect box */
+      if (res.ok && !data?.teams) throw new Error("The answer could not be read");
+      // The route answers 400 only when no token is stored, and 502 with a reason when Linear
+      // refused the stored one or did not answer. A proxy's own 502 has no such reason.
+      setConnected(res.ok || (res.status === 502 && data?.error !== undefined));
+      setTeams(data?.teams ?? null);
+      setCheckError(res.ok || res.status === 400 ? null : data?.error ?? `HTTP ${res.status}`);
+    } catch (err) {
+      if (generation.current === mine) setCheckError(errorText(err));
     }
   };
 
@@ -98,6 +99,7 @@ export function LinearCredential({ settingKey }: { settingKey: SettingKey }) {
       generation.current += 1;
       setTeams(data.teams ?? []);
       setConnected(true);
+      setCheckError(null);
       /*
         Only the value that was SENT is cleared: the box stays editable while
         the request is out, so one typed in since is the user's unsaved work and
@@ -120,6 +122,7 @@ export function LinearCredential({ settingKey }: { settingKey: SettingKey }) {
       generation.current += 1;
       setConnected(false);
       setTeams(null);
+      setCheckError(null);
       void useIssuesStore.getState().fetchTrackers();
     } catch (err) {
       setError("Failed to disconnect Linear");
@@ -154,10 +157,17 @@ export function LinearCredential({ settingKey }: { settingKey: SettingKey }) {
       )}
 
       <ConnectionStatus
-        connected={connected}
-        detail={connected ? "Credential connected" : "Not connected"}
+        connected={connected && !checkError}
+        detail={checkError
+          ? connected ? "Credential stored" : "Connection not checked"
+          : connected ? "Credential connected" : "Not connected"}
         testId="linear-status"
       />
+      {checkError && (
+        <p role="alert" className="text-xs text-(--color-error)">
+          Could not check the credential: {checkError}
+        </p>
+      )}
 
       {connected && teams && teams.length > 0 && (
         <div className="space-y-1" data-testid="linear-connected">
