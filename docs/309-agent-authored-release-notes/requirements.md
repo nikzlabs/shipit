@@ -41,9 +41,8 @@ requirement is a candidate: it can be struck without argument.
    as they stand — the user does not have to have edited them for them to count
    as accepted. Drafting notes is therefore a **precondition** for cutting a
    release, not an optional extra.
-   - 6a. *[stated]* **Prereleases are the one named gap.** A prerelease tags an
-     existing commit and so cannot carry a notes file; it keeps the generated
-     list. This is recorded, not hidden — a prerelease reaches no install
+   - 6a. *[stated]* **Prereleases are the one named gap.** A prerelease
+     needs no notes file; it keeps the generated list. This is recorded, not hidden — a prerelease reaches no install
      automatically, so it is never the notes anyone reads to decide whether to
      update. Every **final** release is covered with no exception, including a
      hand-pushed final tag. The user's answer named release candidates, which is
@@ -141,6 +140,11 @@ requirement is a candidate: it can be struck without argument.
   skips prereleases) and edge tracks `main`, not tags (`RELEASING.md:188`), so
   testers pin the tag by hand — and **no rc has ever been cut here**
   (`git tag --list 'v*-*'` is empty across v0.1.0…v0.4.1). → req 6a.
+- 2026-12-26 — **Which commit does a release candidate's tag name?** The user
+  chose a small commit of its own with the candidate's version, because the
+  release workflow refuses a tag that differs from `package.json`. Req 6a gave
+  "tags an existing commit" as its reason, which no longer holds; its rule did
+  not change: a prerelease still publishes the generated list. → req 6a.
 - 2026-09-18 — **"How exactly does it check that stable is behind? stable
   commits are squashed, 1 per release."** The user was right and the answer
   above was wrong about the mechanism. `isDowngrade = behindBy === 0`

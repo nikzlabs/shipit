@@ -201,9 +201,24 @@ function rewriteTomlVersion(raw: string, sectionRes: RegExp[], newVersion: strin
     const versionRe = /^(\s*version\s*=\s*")([^"]+)(")/m;
     if (!versionRe.test(body)) continue;
     const newBody = body.replace(versionRe, `$1${newVersion}$3`);
-    return raw.slice(0, section.index) + raw.slice(section.index).replace(body, newBody);
+    return raw.slice(0, section.index) + raw.slice(section.index).replace(body, () => newBody);
   }
   return null;
+}
+
+/** Null for a lockfile that cannot be parsed. */
+export function rewriteNodeLockfile(raw: string, newVersion: string): string | null {
+  try {
+    const parsed = JSON.parse(raw) as { version?: unknown; packages?: Record<string, { version?: unknown }> };
+    if (typeof parsed.version === "string") parsed.version = newVersion;
+    const rootPkg = parsed.packages?.[""];
+    if (rootPkg && typeof rootPkg.version === "string") rootPkg.version = newVersion;
+    const indent = detectJsonIndent(raw);
+    const out = JSON.stringify(parsed, null, indent);
+    return raw.endsWith("\n") ? `${out}\n` : out;
+  } catch {
+    return null;
+  }
 }
 
 function bumpNodeLockfile(root: string, pkgPath: string, newVersion: string): void {
@@ -214,16 +229,37 @@ function bumpNodeLockfile(root: string, pkgPath: string, newVersion: string): vo
   } catch {
     return;
   }
+  const next = rewriteNodeLockfile(raw, newVersion);
+  if (next === null) return;
   try {
-    const parsed = JSON.parse(raw) as { version?: unknown; packages?: Record<string, { version?: unknown }> };
-    if (typeof parsed.version === "string") parsed.version = newVersion;
-    const rootPkg = parsed.packages?.[""];
-    if (rootPkg && typeof rootPkg.version === "string") rootPkg.version = newVersion;
-    const indent = detectJsonIndent(raw);
-    const out = JSON.stringify(parsed, null, indent);
-    fs.writeFileSync(lockPath, raw.endsWith("\n") ? `${out}\n` : out, "utf8");
+    fs.writeFileSync(lockPath, next, "utf8");
   } catch {
-    // Leave unreadable lockfiles unchanged.
+    // A lockfile that cannot be written does not stop the release.
+  }
+}
+
+/** Null when the content has no version field to change. */
+export function rewriteVersionInContent(
+  source: Exclude<VersionSourceType, "tag">,
+  raw: string,
+  newVersion: string,
+): string | null {
+  switch (source) {
+    case "package.json":
+      return rewritePackageJson(raw, newVersion);
+    case "Cargo.toml":
+      return rewriteTomlVersion(raw, [/\[package\]([\s\S]*?)(?=\n\[|\s*$)/], newVersion);
+    case "pyproject.toml":
+      return rewriteTomlVersion(
+        raw,
+        [/\[project\]([\s\S]*?)(?=\n\[|\s*$)/, /\[tool\.poetry\]([\s\S]*?)(?=\n\[|\s*$)/],
+        newVersion,
+      );
+    case "VERSION": {
+      const lines = raw.split("\n");
+      lines[0] = newVersion;
+      return lines.join("\n");
+    }
   }
 }
 
@@ -241,29 +277,7 @@ export function writeVersionToSource(
   }
   const raw = readSource(root, detected.path);
 
-  let next: string | null;
-  switch (detected.source) {
-    case "package.json":
-      next = rewritePackageJson(raw, newVersion);
-      break;
-    case "Cargo.toml":
-      next = rewriteTomlVersion(raw, [/\[package\]([\s\S]*?)(?=\n\[|\s*$)/], newVersion);
-      break;
-    case "pyproject.toml":
-      next = rewriteTomlVersion(
-        raw,
-        [/\[project\]([\s\S]*?)(?=\n\[|\s*$)/, /\[tool\.poetry\]([\s\S]*?)(?=\n\[|\s*$)/],
-        newVersion,
-      );
-      break;
-    case "VERSION": {
-      const lines = raw.split("\n");
-      lines[0] = newVersion;
-      next = lines.join("\n");
-      break;
-    }
-  }
-
+  const next = rewriteVersionInContent(detected.source, raw, newVersion);
   if (next === null) {
     throw new Error(`Could not locate the version field in ${detected.path} to rewrite.`);
   }
