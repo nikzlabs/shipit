@@ -73,6 +73,16 @@ describe.each(INSTALLERS)("$name setup.sh — a saved containment opt-out", ({ s
     }
   });
 
+  it("is used without a terminal on a host that cannot contain", () => {
+    const saved = containmentStep({ capable: false, saved: "SESSION_EGRESS_ENFORCE=0\n" });
+    expect(saved.status, saved.out).toBe(0);
+    expect(saved.enforced).toBe(false);
+    expect(saved.out).toContain("using the answer saved");
+    fs.rmSync(envFile);
+    const inherited = containmentStep({ capable: false, inherited: "0" });
+    expect(inherited.out, "a variable of the shell is no answer").not.toContain("using the answer saved");
+  });
+
   if (script.includes("vps")) {
     it("is not reported as on where the host cannot contain", () => {
       const kept = containmentStep({ capable: false, saved: "SESSION_EGRESS_ENFORCE=0\n" });

@@ -579,6 +579,9 @@ else
         exit 1
         ;;
     esac
+  elif (unset SESSION_EGRESS_ENFORCE; egress_opted_out); then
+    echo "  No terminal to ask on — using the answer saved in $SHIPIT_ENV_FILE."
+    echo "    Egress containment DISABLED. Sessions will run with UNRESTRICTED outbound network."
   else
     # Non-interactive installs fail closed without an explicit opt-out.
     echo "  Non-interactive install (no terminal to prompt). To install without" >&2

@@ -677,6 +677,25 @@ describe("applyShipitConfigChange", () => {
     expect(runner.emitMessage).toHaveBeenCalledWith({ type: "compose_error", sessionId: "s1", message: "" });
   });
 
+  it("keeps the report of an invalid shipit.yaml that becomes unreadable, with one dispose listener", () => {
+    expectInvalidShipitConfig(() => {
+      writeConfig("compose: [not, a, path]\n");
+    });
+    const runner = makeRunner();
+    const deps = makeDeps("");
+    setupServiceManager(runner, deps);
+    const listeners = vi.mocked(runner.on).mock.calls.length;
+    applyShipitConfigChange(runner, deps);
+    expect(vi.mocked(runner.on).mock.calls).toHaveLength(listeners);
+
+    fs.rmSync(path.join(tmpDir, "shipit.yaml"));
+    fs.mkdirSync(path.join(tmpDir, "shipit.yaml"));
+    applyShipitConfigChange(runner, deps);
+    expect(deps.composeWarnings.get("s1")).toContain("shipit.yaml is invalid");
+    expect(deps.composeNotConfigured.has("s1")).toBe(false);
+    fs.rmdirSync(path.join(tmpDir, "shipit.yaml"));
+  });
+
   it.each(["compose: other.yml\n", "agent:\n  install: npm ci\n"])("applies a corrected shipit.yaml to a stack retained while it was invalid: %j", (corrected) => {
     expectInvalidShipitConfig(() => {
       writeConfig("compose: [not, a, path]\n");
@@ -693,6 +712,8 @@ describe("applyShipitConfigChange", () => {
     fs.mkdirSync(path.join(tmpDir, "shipit.yaml"));
     applyShipitConfigChange(runner, deps);
     expect(deps.serviceManagers.has("s1")).toBe(true);
+    expect(deps.composeNotConfigured.has("s1")).toBe(false);
+    expect(deps.composeWarnings.get("s1")).toContain("shipit.yaml is invalid");
     fs.rmdirSync(path.join(tmpDir, "shipit.yaml"));
 
     writeConfig(corrected);
@@ -707,6 +728,185 @@ describe("applyShipitConfigChange", () => {
       expect(mgr.stop).toHaveBeenCalled();
     }
     expect(deps.composeWarnings.has("s1")).toBe(false);
+  });
+
+  describe("a stack retained while shipit.yaml was invalid", () => {
+    function refuseSetup(extra: Record<string, unknown> = {}) {
+      expectInvalidShipitConfig(() => {
+        writeConfig("compose: [not, a, path]\n");
+      });
+      const runner = makeRunner();
+      const mgr = Object.assign(makeFakeManager(), { on: vi.fn(), off: vi.fn(), setSecretsLoader: vi.fn() }, extra);
+      const deps = makeLiveDeps(mgr);
+      mgr.startError = "an earlier Compose failure";
+      setupServiceManager(runner, deps);
+      const disposeListeners = () =>
+        vi.mocked(runner.on).mock.calls.filter(([event]) => (event as string) === "disposed").map(([, fn]) => fn as () => void);
+      return { runner, mgr, deps, disposeListeners };
+    }
+
+    it("reconciles only after the stop for a changed network policy", async () => {
+      let stopped!: () => void;
+      const stop = vi.fn(async () => new Promise<void>((resolve) => { stopped = resolve; }));
+      const { runner, mgr, deps } = refuseSetup({ stop, updateEgressContainment: vi.fn(() => true) });
+
+      writeConfig("compose: other.yml\n");
+      applyShipitConfigChange(runner, deps);
+      expect(stop).toHaveBeenCalledTimes(1);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(mgr.reconcile).not.toHaveBeenCalled();
+
+      stopped();
+      await vi.waitFor(() => expect(mgr.reconcile).toHaveBeenCalledTimes(1));
+    });
+
+    it("holds a second change back until that stop is done", async () => {
+      let stopped!: () => void;
+      const stop = vi.fn(async () => new Promise<void>((resolve) => { stopped = resolve; }));
+      const { runner, mgr, deps } = refuseSetup({ stop, updateEgressContainment: vi.fn(() => true) });
+      writeConfig("compose: other.yml\n");
+      applyShipitConfigChange(runner, deps);
+      writeConfig("compose: third.yml\n");
+      applyShipitConfigChange(runner, deps);
+      await vi.waitFor(() => expect(stop).toHaveBeenCalledTimes(1));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(mgr.reconcile).not.toHaveBeenCalled();
+      stopped();
+      await vi.waitFor(() => expect(mgr.reconcile).toHaveBeenCalled());
+    });
+
+    it("queues plugin changes of the same setup behind that stop", async () => {
+      let stopped!: () => void;
+      const stop = vi.fn(async () => new Promise<void>((resolve) => { stopped = resolve; }));
+      const { runner, mgr, deps } = refuseSetup({
+        stop,
+        updateEgressContainment: vi.fn(() => true),
+        setPluginServices: vi.fn(() => true),
+        refreshSecretsStatus: vi.fn(async () => { /* no secrets store in tests */ }),
+      });
+      writeConfig("compose: other.yml\n");
+      applyShipitConfigChange(runner, {
+        ...deps,
+        resolvePluginServices: vi.fn(async () => [] as never),
+        activatePluginRepos: vi.fn((sessionId: string, _dir: string, settled: (id: string) => void) => settled(sessionId)) as never,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(mgr.reconcile).not.toHaveBeenCalled();
+      stopped();
+      await vi.waitFor(() => expect(mgr.reconcile).toHaveBeenCalled());
+    });
+
+    it("gets the corrected file from the next runner too", async () => {
+      const { mgr, deps } = refuseSetup();
+      writeConfig("compose: other.yml\n");
+      setupServiceManager(makeRunner(), deps);
+      expect(mgr.composeFile).toBe("other.yml");
+      await vi.waitFor(() => expect(mgr.reconcile).toHaveBeenCalledTimes(1));
+    });
+
+    it("reconciles with the plugin services of the corrected file", async () => {
+      const setPluginServices = vi.fn((_services: unknown) => true);
+      const { runner, mgr, deps } = refuseSetup({ setPluginServices });
+      writeConfig("compose: other.yml\n");
+      applyShipitConfigChange(runner, { ...deps, resolvePluginServices: vi.fn(async () => [] as never) });
+      await vi.waitFor(() => expect(mgr.reconcile).toHaveBeenCalledTimes(1));
+      expect(setPluginServices).toHaveBeenCalledTimes(1);
+      expect(setPluginServices.mock.invocationCallOrder[0]).toBeLessThan(mgr.reconcile.mock.invocationCallOrder[0]);
+    });
+
+    it("is not revived by a correction that was overtaken by the removal of Compose", async () => {
+      let resolved!: () => void;
+      const resolvePluginServices = vi.fn(async () => { await new Promise<void>((r) => { resolved = r; }); return [] as never; });
+      const { runner, mgr, deps } = refuseSetup({ setPluginServices: vi.fn(() => true) });
+      writeConfig("compose: other.yml\n");
+      applyShipitConfigChange(runner, { ...deps, resolvePluginServices });
+      await vi.waitFor(() => expect(resolvePluginServices).toHaveBeenCalled());
+      writeConfig("agent:\n  install: npm ci\n");
+      applyShipitConfigChange(runner, deps);
+      resolved();
+      await vi.waitFor(() => expect(runner.emitMessage).toHaveBeenCalledWith({ type: "plugin_repos_updated", sessionId: "s1" }));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(mgr.reconcile).not.toHaveBeenCalled();
+    });
+
+    it("is the only stack that setup removes: another one waits for an edit", () => {
+      writeConfig("agent:\n  install: npm ci\n");
+      const mgr = makeFakeManager();
+      const deps = makeLiveDeps(mgr);
+      setupServiceManager(makeRunner(), deps);
+      expect(deps.serviceManagers.has("s1")).toBe(true);
+      expect(mgr.stop).not.toHaveBeenCalled();
+    });
+
+    it("is stopped by the next runner when the corrected file has no Compose", () => {
+      const { mgr, deps } = refuseSetup();
+      writeConfig("agent:\n  install: npm ci\n");
+      setupServiceManager(makeRunner(), deps);
+      expect(deps.serviceManagers.has("s1")).toBe(false);
+      expect(mgr.stop).toHaveBeenCalledTimes(1);
+    });
+
+    it("activates plugins and reports a missing Compose section once", () => {
+      const { runner, deps } = refuseSetup();
+      writeConfig("agent:\n  install: npm ci\n");
+      runner.emitMessage.mockClear();
+      const activatePluginRepos = vi.fn();
+      applyShipitConfigChange(runner, { ...deps, activatePluginRepos });
+      expect(activatePluginRepos).toHaveBeenCalledTimes(1);
+      expect(runner.emitMessage.mock.calls.filter(([m]) => (m as { type: string }).type === "compose_not_configured")).toHaveLength(1);
+    });
+
+    it("is corrected from one read of the file", () => {
+      const { runner, mgr, deps } = refuseSetup();
+      writeConfig("agent:\n  install: npm ci\n");
+      runner.emitMessage.mockClear();
+      let lookups = 0;
+      const get = deps.sessionManager.get.bind(deps.sessionManager);
+      deps.sessionManager.get = (id) => {
+        if (++lookups === 2) expectInvalidShipitConfig(() => { writeConfig("compose: [not, a, path]\n"); });
+        return get(id);
+      };
+      applyShipitConfigChange(runner, deps);
+      expect(lookups).toBe(2);
+      expect(mgr.stop).toHaveBeenCalledTimes(1);
+      expect(runner.emitMessage).not.toHaveBeenCalledWith(
+        expect.objectContaining({ message: expect.stringContaining("is invalid") }),
+      );
+    });
+
+    it("keeps the reason of a failed reconcile for a viewer that attaches later", async () => {
+      const { runner, mgr, deps } = refuseSetup({
+        emit: vi.fn(),
+        reconcile: vi.fn(async () => { throw new Error("no such file: other.yml"); }),
+      });
+      writeConfig("compose: other.yml\n");
+      applyShipitConfigChange(runner, deps);
+      await vi.waitFor(() => expect(mgr.startError).toBe("no such file: other.yml"));
+    });
+
+    it("reconciles once where the network policy is unchanged", async () => {
+      const { runner, mgr, deps } = refuseSetup();
+      writeConfig("compose: docker-compose.yml\n");
+      applyShipitConfigChange(runner, deps);
+      await vi.waitFor(() => expect(mgr.reconcile).toHaveBeenCalledTimes(1));
+    });
+
+    it("is stopped with a runner that never adopted it", () => {
+      const { mgr, deps, disposeListeners } = refuseSetup();
+      for (const fn of disposeListeners()) fn();
+      expect(deps.serviceManagers.has("s1")).toBe(false);
+      expect(mgr.stop).toHaveBeenCalledTimes(1);
+    });
+
+    it("reports the configuration error, once for each invalid edit", () => {
+      const { runner, mgr, deps, disposeListeners } = refuseSetup();
+      expect(mgr.startError).toBeNull();
+      const before = disposeListeners().length;
+      runner.emitMessage.mockClear();
+      applyShipitConfigChange(runner, deps);
+      expect(runner.emitMessage).toHaveBeenCalledTimes(1);
+      expect(disposeListeners()).toHaveLength(before);
+    });
   });
 
   it("falls back to full setup when no ServiceManager exists yet", () => {
