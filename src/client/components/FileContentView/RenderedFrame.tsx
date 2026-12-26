@@ -10,7 +10,8 @@ export function svgToMarkup(content: string): string {
   const meta = content.slice("data:".length, comma);
   const data = content.slice(comma + 1);
   try {
-    return /;base64/i.test(meta) ? atob(data) : decodeURIComponent(data);
+    if (!/;base64/i.test(meta)) return decodeURIComponent(data);
+    return new TextDecoder().decode(Uint8Array.from(atob(data), (char) => char.charCodeAt(0)));
   } catch {
     return content;
   }
@@ -19,18 +20,27 @@ export function svgToMarkup(content: string): string {
 const CSP_CONTENT = "connect-src 'none'; form-action 'none'";
 const CSP_META = `<meta http-equiv="Content-Security-Policy" content="${CSP_CONTENT}">`;
 
-function injectCsp(html: string): string {
-  const head = /<head[^>]*>/i.exec(html);
-  if (head?.index !== undefined) {
-    const at = head.index + head[0].length;
-    return `${html.slice(0, at)}${CSP_META}${html.slice(at)}`;
+// Tells a document from a fragment by how the text starts; it is not a place to insert at.
+const STARTS_DOCUMENT =
+  /^\s*(?:<!--(?:(?!-->)[\s\S])*-->\s*|<\?[^>]*>\s*)*<(?:!doctype|html|head|body)[\s/>]/i;
+
+/**
+ * Never search the page's text for a place to insert at: it can quote a head tag in a script.
+ * In front of a document our head stays open, so the parser goes on inside it: it ignores the
+ * page's own doctype and `<head>` tag, and closes the head where the page does. A fragment gets
+ * a body, because its scripts can expect one.
+ */
+function withHead(content: string, additions: string): string {
+  const html = content.replace(/^\uFEFF/, "");
+  if (!STARTS_DOCUMENT.test(html)) {
+    return `<!doctype html><html><head>${additions}</head><body>${html}</body></html>`;
   }
-  const htmlTag = /<html[^>]*>/i.exec(html);
-  if (htmlTag?.index !== undefined) {
-    const at = htmlTag.index + htmlTag[0].length;
-    return `${html.slice(0, at)}<head>${CSP_META}</head>${html.slice(at)}`;
+  let openTag = "<head>";
+  if (/<head\s/i.test(html)) {
+    const head = new DOMParser().parseFromString(html, "text/html").head.cloneNode(false) as Element;
+    openTag = head.outerHTML.slice(0, -"</head>".length);
   }
-  return `<!doctype html><html><head>${CSP_META}</head><body>${html}</body></html>`;
+  return `<!doctype html><html>${openTag}${additions}${html}`;
 }
 
 // JSON escaping alone does not stop an HTML parser from closing the script tag.
@@ -41,16 +51,10 @@ function jsonForScript(value: unknown): string {
     .replace(/&/g, "\\u0026");
 }
 
-function injectScrollToFragment(html: string, fragment: string): string {
-  const script = `<script>(function(){var id=${jsonForScript(fragment)};`
+function scrollToFragmentScript(fragment: string): string {
+  return `<script>(function(){var id=${jsonForScript(fragment)};`
     + `function go(){var el=document.getElementById(id);if(el)el.scrollIntoView();}`
     + `if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",go);else go();})()</script>`;
-  const head = /<head[^>]*>/i.exec(html);
-  if (head?.index !== undefined) {
-    const at = head.index + head[0].length;
-    return `${html.slice(0, at)}${script}${html.slice(at)}`;
-  }
-  return `${script}${html}`;
 }
 
 const HEIGHT_REPORT_SCRIPT =
@@ -67,15 +71,6 @@ const HEIGHT_REPORT_SCRIPT =
   + "if(document.body)ro.observe(document.body);"
   + "else document.addEventListener('DOMContentLoaded',function(){ro.observe(document.body);});}"
   + "})()</script>";
-
-function injectHeightReport(html: string): string {
-  const head = /<head[^>]*>/i.exec(html);
-  if (head?.index !== undefined) {
-    const at = head.index + head[0].length;
-    return `${html.slice(0, at)}${HEIGHT_REPORT_SCRIPT}${html.slice(at)}`;
-  }
-  return `${HEIGHT_REPORT_SCRIPT}${html}`;
-}
 
 /**
  * Report clicks on ShipIt-scheme links to the embedder, because the sandboxed frame cannot
@@ -98,24 +93,6 @@ export const LINK_CLICK_SCRIPT =
   + "if(e.type==='click'&&!e.button)parent.postMessage({source:s,type:'link_click',href:href},'*');}"
   + "document.addEventListener('click',on,true);"
   + "document.addEventListener('auxclick',on,true);})()</script>";
-
-function injectLinkClicks(html: string): string {
-  const head = /<head[^>]*>/i.exec(html);
-  if (head?.index !== undefined) {
-    const at = head.index + head[0].length;
-    return `${html.slice(0, at)}${LINK_CLICK_SCRIPT}${html.slice(at)}`;
-  }
-  return `${LINK_CLICK_SCRIPT}${html}`;
-}
-
-function injectAgentInterface(html: string): string {
-  const head = /<head[^>]*>/i.exec(html);
-  if (head?.index !== undefined) {
-    const at = head.index + head[0].length;
-    return `${html.slice(0, at)}${AGENT_INTERFACE_SDK_SCRIPT}${html.slice(at)}`;
-  }
-  return `${AGENT_INTERFACE_SDK_SCRIPT}${html}`;
-}
 
 export function RenderedFrame({
   kind,
@@ -151,11 +128,13 @@ export function RenderedFrame({
       : "";
     srcDoc = `<!doctype html><html><head>${CSP_META}${svgFit}${reportHeight ? HEIGHT_REPORT_SCRIPT : ""}</head><body style="${bodyStyle}">${markup}</body></html>`;
   } else {
-    const secured = injectCsp(content);
-    const withSdk = enableAgentInterface ? injectAgentInterface(secured) : secured;
-    const withLinks = shipitLinks ? injectLinkClicks(withSdk) : withSdk;
-    const withHeight = reportHeight ? injectHeightReport(withLinks) : withLinks;
-    srcDoc = scrollTo ? injectScrollToFragment(withHeight, scrollTo) : withHeight;
+    srcDoc = withHead(content, [
+      CSP_META,
+      scrollTo ? scrollToFragmentScript(scrollTo) : "",
+      reportHeight ? HEIGHT_REPORT_SCRIPT : "",
+      shipitLinks ? LINK_CLICK_SCRIPT : "",
+      enableAgentInterface ? AGENT_INTERFACE_SDK_SCRIPT : "",
+    ].join(""));
   }
 
   return (

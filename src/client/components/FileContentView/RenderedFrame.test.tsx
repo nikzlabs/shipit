@@ -1,6 +1,7 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { render, cleanup, screen } from "@testing-library/react";
-import { LINK_CLICK_SCRIPT, RenderedFrame } from "./RenderedFrame.js";
+import { AGENT_INTERFACE_SDK_SCRIPT } from "../../../server/shared/agent-interface-sdk/bootstrap.js";
+import { LINK_CLICK_SCRIPT, RenderedFrame, svgToMarkup } from "./RenderedFrame.js";
 
 afterEach(cleanup);
 
@@ -15,6 +16,76 @@ function srcDoc(fragment?: string): string {
   );
   return screen.getByTitle("Rendered content").getAttribute("srcdoc") ?? "";
 }
+
+describe("RenderedFrame — what it adds to a page", () => {
+  const ADDED = [
+    "content_height", "link_click", "scrollIntoView", "Content-Security-Policy",
+    AGENT_INTERFACE_SDK_SCRIPT.replace(/<\/?script[^>]*>/g, ""),
+  ];
+  const pages = {
+    "a normal page": "<!doctype html><html lang='nl'><head><title>T</title></head><body class='c'><p>x</p></body></html>",
+    "no head tag": "<!doctype html><title>T</title><p>x</p>",
+    "<head> quoted in a script": "<title>T</title><p>x</p><script>const page = '<html><head></head>';</script>",
+    "<head> quoted in a comment": "<!-- no <head> here --><html><title>T</title><p>x</p></html>",
+    "a page that starts with <header>": "<header>Hi</header><p>x</p>",
+    "noscript in the head": "<head><noscript><style>p{color:red}</style></noscript><title>T</title></head><body><p>x</p></body>",
+    "a > inside an attribute": "<html data-a='a>b'><head data-b='<head>'><title>T</title></head><p>x</p></html>",
+  };
+
+  it.each(Object.entries(pages))("lands in the head and leaves the page's own text alone: %s", (_name, content) => {
+    render(<RenderedFrame kind="html" content={content} enableAgentInterface reportHeight shipitLinks scrollTo="x" />);
+    const srcdoc = screen.getByTitle("Rendered content").getAttribute("srcdoc") ?? "";
+    expect(srcdoc).toContain(content);
+    const doc = new DOMParser().parseFromString(srcdoc, "text/html");
+    for (const added of ADDED) {
+      expect(doc.head.innerHTML, added).toContain(added);
+      expect(doc.body.innerHTML, added).not.toContain(added);
+    }
+    if (content.includes("<title>")) expect(doc.title).toBe("T");
+    expect(doc.body.querySelector("p")?.textContent).toBe("x");
+  });
+
+  function parsed(content: string): Document {
+    render(<RenderedFrame kind="html" content={content} />);
+    return new DOMParser().parseFromString(
+      screen.getByTitle("Rendered content").getAttribute("srcdoc") ?? "", "text/html",
+    );
+  }
+
+  it("leaves the head of a document whole, after a byte order mark and around noscript", () => {
+    const doc = parsed(`\uFEFF${pages["noscript in the head"]}`);
+    expect(doc.head.querySelector("noscript + title")).not.toBeNull();
+    expect(doc.body.innerHTML).toBe("<p>x</p>");
+  });
+
+  it("parses a document that omits its html and head tags as the browser does", () => {
+    const doc = parsed("<!doctype html><title>T</title><template id='t'></template><header>Hi</header>");
+    expect(doc.head.querySelector("template")).not.toBeNull();
+    expect(doc.body.innerHTML).toBe("<header>Hi</header>");
+  });
+
+  it("gives a fragment a body before its first script runs", () => {
+    const doc = parsed("<script>document.body.append('hi')</script>");
+    expect(doc.body.querySelector("script")?.textContent).toContain("append");
+  });
+
+  it("keeps the page's own html, head and body attributes", () => {
+    render(<RenderedFrame kind="html" content="<html lang='nl'><head data-theme='da&quot;rk'></head><body class='c'></body></html>" />);
+    const srcdoc = screen.getByTitle("Rendered content").getAttribute("srcdoc") ?? "";
+    const doc = new DOMParser().parseFromString(srcdoc, "text/html");
+    expect(doc.documentElement.lang).toBe("nl");
+    expect(doc.head.dataset.theme).toBe('da"rk');
+    expect(doc.body.className).toBe("c");
+  });
+});
+
+describe("svgToMarkup", () => {
+  it("reads a base64 SVG as UTF-8", () => {
+    const svg = "<svg><text>café 日本</text></svg>";
+    const base64 = btoa(String.fromCharCode(...new TextEncoder().encode(svg)));
+    expect(svgToMarkup(`data:image/svg+xml;base64,${base64}`)).toBe(svg);
+  });
+});
 
 describe("RenderedFrame — fragment scrolling", () => {
   it("injects nothing when no fragment was addressed", () => {

@@ -273,9 +273,10 @@ issuesByTracker[tracker]  (normalized TrackerIssue[], priority-sorted)
   avoids a chip that matches nothing.
 - A single top-level **Clear filters** resets all four facets + search.
 
-**Persistence across reloads.** The whole `filters` object is workspace-scoped
-reference state (it is *not* cleared on a session switch — `issues-store.reset()`
-isn't part of `session-actions.ts`), so it persists to `localStorage` under
+**Persistence across reloads.** The whole `filters` object survives a page load and a
+switch between sessions of one repository. A switch to another repository clears it with
+the rest of the list (`setRepoScope`); the first scope after a page load replaces no
+repository, so it keeps the saved filters. The object persists to `localStorage` under
 `shipit-issue-filters` and rehydrates on the next page load. The three facets are
 `Set`s, so they serialize to arrays and back (`getSavedIssueFilters` /
 `saveIssueFilters` in `utils/local-storage.ts`); priorities are validated against

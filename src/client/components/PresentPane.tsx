@@ -207,6 +207,7 @@ export function PresentPane({ isActiveTab, onSendComments, onAskAgentReview, onA
       return;
     }
     if (e.key === "Escape") {
+      if (e.defaultPrevented) return;
       if (usePresentStore.getState().galleryOpen) usePresentStore.getState().setGalleryOpen(false);
       return;
     }

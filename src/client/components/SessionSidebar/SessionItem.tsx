@@ -177,6 +177,7 @@ export function SessionItem({ session, isCurrent, onResume, onSelectCurrent, onA
             type="text"
             value={editingTitle}
             onChange={(e) => setEditingTitle(e.target.value)}
+            data-escape-cancels
             onKeyDown={(e) => { if (e.key === "Escape") cancelEditing(); }}
             onBlur={submitRename}
             onClick={(e) => e.stopPropagation()}

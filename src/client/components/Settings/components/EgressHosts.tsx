@@ -73,6 +73,7 @@ function AllowlistRow({
           autoCapitalize="off"
           autoCorrect="off"
           onChange={(e) => setDraft(e.target.value)}
+          data-escape-cancels
           onKeyDown={(e) => {
             if (e.key === "Enter") { e.preventDefault(); commit(); }
             if (e.key === "Escape") { setDraft(entry.host); setEditing(false); }
