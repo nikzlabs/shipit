@@ -32,6 +32,15 @@ export interface GitManagerOptions {
 const DEFAULT_WORKSPACE_DIR = "/workspace";
 const STDERR_TAIL_LIMIT = 8192;
 const SCAN_COMMITS_PER_CALL = 500;
+// The secret scan parses this output, so the repository's own diff settings must not shape it.
+const SCAN_GIT_CONFIG = [
+  "core.quotePath=false", "core.bigFileThreshold=512m", "diff.suppressBlankEmpty=false", "log.showRoot=true",
+  "log.showSignature=false",
+].flatMap((setting) => ["-c", setting]);
+const SCAN_DIFF_OPTIONS = [
+  "--no-color", "--no-ext-diff", "--no-textconv", "--submodule=short", "--src-prefix=a/", "--dst-prefix=b/",
+  "--find-renames", "-l1000", "--diff-algorithm=myers", "--indent-heuristic", "--no-relative", "-O/dev/null", "--unified=3",
+];
 
 // pnpm can relocate its store to the workspace mountpoint despite store-dir config.
 // Claude's worktree tools create agent worktrees under .claude/worktrees/, which
@@ -595,7 +604,7 @@ export class GitManager {
 
   async stagedDiff(): Promise<string> {
     try {
-      return await this.git.diff(["--cached"]);
+      return await this.git.raw([...SCAN_GIT_CONFIG, "diff", "--cached", ...SCAN_DIFF_OPTIONS]);
     } catch {
       return "";
     }
@@ -611,7 +620,7 @@ export class GitManager {
     branch: string | null, remote = "origin", ref = `refs/heads/${branch ?? ""}`,
   ): Promise<SecretFinding[]> {
     const listed = async (...args: string[]): Promise<string[]> =>
-      (await this.git.raw(["rev-list", ...args, "--"])).split("\n").filter(Boolean);
+      (await this.git.raw([...SCAN_GIT_CONFIG, "rev-list", ...args, "--"])).split("\n").filter(Boolean);
     const tracking = `refs/remotes/${remote}/${branch ?? ""}`;
     const unpublished = await listed(ref, "--not", `--remotes=${remote}`);
     if (unpublished.length === 0) return [];
@@ -624,7 +633,7 @@ export class GitManager {
     let patches = "";
     for (let i = 0; i < commits.length; i += SCAN_COMMITS_PER_CALL) {
       patches += await this.git.raw([
-        "log", "--no-walk=unsorted", "--patch", "--format=", "--no-color", "--no-ext-diff", "--no-textconv",
+        ...SCAN_GIT_CONFIG, "log", "--no-walk=unsorted", "--patch", "--format=", ...SCAN_DIFF_OPTIONS,
         "--diff-merges=combined", ...commits.slice(i, i + SCAN_COMMITS_PER_CALL), "--",
       ]);
     }

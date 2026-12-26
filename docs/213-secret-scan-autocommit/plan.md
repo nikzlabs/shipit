@@ -274,6 +274,10 @@ A Codex review (planning#171) surfaced additional vectors, now closed:
   placeholder so the raw path is never echoed into a finding/notice/log.
 - **`commitPaths`.** The path-scoped marketplace-install commit now runs the same
   staged-diff scan and refuses (unstage + return null) on a finding.
+- **Fixed diff format.** The scan decides per file where a diff's content starts and
+  ends, from git's own `diff --` line. Both scans pin the git settings that shape the
+  diff (`SCAN_GIT_CONFIG`, `SCAN_DIFF_OPTIONS` in `git.ts`), so a repository's own
+  colour, prefix, quoting or submodule setting does not change the result.
 - **Anchored allowlist.** `ALLOWLIST_PATH_PATTERNS` is anchored to EXACT
   repo-relative paths, not a basename match — a stray `secret-scan.test.ts`
   elsewhere (or in a user repo) can't bypass the scan.

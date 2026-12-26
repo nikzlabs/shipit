@@ -136,10 +136,18 @@ export function scanDiffForSecrets(diff: string): SecretFinding[] {
   let newLineNo = 0;
   // A merge's combined diff has one marker column per parent; only a line that is new to all counts.
   let parents = 1;
+  // Every content line has a marker column, so only git's own "diff --" line can start a new file.
+  let inHeader = true;
 
   for (const rawLine of diff.split("\n")) {
-    if (rawLine.startsWith("+++ ")) {
-      const target = rawLine.slice(4).trim();
+    if (rawLine.startsWith("diff --")) {
+      inHeader = true;
+      currentFile = "(staged change)";
+      fileAllowlisted = false;
+      continue;
+    }
+    if (inHeader && rawLine.startsWith("+++ ")) {
+      const target = rawLine.slice(4).replace(/\t$/, "");
       currentFile = target.replace(/^b\//, "");
       if (currentFile === "/dev/null") currentFile = "(staged change)";
       fileAllowlisted = isAllowlistedPath(currentFile);
@@ -160,8 +168,9 @@ export function scanDiffForSecrets(diff: string): SecretFinding[] {
       }
       continue;
     }
-    if (rawLine.startsWith("--- ")) continue;
+    if (inHeader && rawLine.startsWith("--- ")) continue;
     if (rawLine.startsWith("@@")) {
+      inHeader = false;
       parents = (/^@+/.exec(rawLine)?.[0].length ?? 2) - 1;
       const m = /\+(\d+)/.exec(rawLine);
       newLineNo = m ? parseInt(m[1], 10) : 0;
@@ -174,10 +183,7 @@ export function scanDiffForSecrets(diff: string): SecretFinding[] {
         for (const { rule, match } of scanLine(content)) {
           const redacted = redactSecret(match);
           const key = `${currentFile}|${rule.id}|${redacted}`;
-          if (seen.has(key)) {
-            newLineNo++;
-            continue;
-          }
+          if (seen.has(key)) continue;
           seen.add(key);
           findings.push({
             rule: rule.id,

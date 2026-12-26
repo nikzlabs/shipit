@@ -63,6 +63,16 @@ describe("GitManager push — docs/213 secret-scan guard on unpublished commits"
     expect(await remoteHas(BRANCH)).toBe(false);
   });
 
+  it.each([
+    ["the line itself", `++ ${FAKE_PAT}\n`, 1],
+    ["a line after it", `++ b/docs/213-secret-scan-autocommit/plan.md\n${FAKE_PAT}\n`, 2],
+  ])("decides per file where its content starts and ends: %s", async (_name, content, line) => {
+    await commit("notes.txt", content, "notes");
+    await commit("other.txt", "other\n", "next");
+    await expect(git.push("origin", BRANCH)).rejects.toMatchObject({ findings: [{ file: "notes.txt", line }] });
+    expect(await remoteHas(BRANCH)).toBe(false);
+  });
+
   it("pushes a commit whose line carries the allow marker", async () => {
     await commit("config.ts", `const t = "${FAKE_PAT}"; // gitleaks:allow\n`, "add");
     await git.push("origin", BRANCH);
@@ -81,6 +91,25 @@ describe("GitManager push — docs/213 secret-scan guard on unpublished commits"
     await git.forcePush("origin", BRANCH);
 
     expect(await git.getRefHash(`refs/remotes/origin/${BRANCH}`)).toBe(await git.getHeadHash());
+  });
+
+  it("accepts a rebased published patch whatever the repository sets for core.bigFileThreshold", async () => {
+    const filler = "filler line\n".repeat(20);
+    await simpleGit(workspace).checkout("main");
+    await commit("fixture.txt", filler, "base");
+    await git.push("origin", "main");
+    await simpleGit(workspace).checkout(BRANCH);
+    await simpleGit(workspace).raw(["merge", "--ff-only", "main"]);
+    await commit("fixture.txt", `${filler}${FAKE_PAT}\n`, "fixture");
+    await simpleGit(workspace).push(["-u", "origin", BRANCH]);
+    await simpleGit(workspace).checkout("main");
+    await commit("fixture.txt", `first\n${filler}`, "base moves");
+    await git.push("origin", "main");
+    await simpleGit(workspace).checkout(BRANCH);
+    await simpleGit(workspace).rebase(["main"]);
+    await simpleGit(workspace).addConfig("core.bigFileThreshold", "32");
+
+    expect(await git.scanUnpublishedCommits(BRANCH)).toEqual([]);
   });
 
   it("force-pushes that rebase when another remote branch still holds the original commit", async () => {
@@ -191,6 +220,24 @@ describe("GitManager push — docs/213 secret-scan guard on unpublished commits"
     expect(await git.scanUnpublishedCommits(BRANCH)).toMatchObject([{ file: "shared.txt", line: 1 }]);
   });
 
+  it("finds the file and line in a merge that also changes a later file", async () => {
+    await commit("a.txt", "one\n", "branch side");
+    await commit("b.txt", "one\nsame\n", "branch side");
+    await simpleGit(workspace).addConfig("diff.context", "0");
+    await simpleGit(workspace).checkout("main");
+    await commit("a.txt", "two\n", "base side");
+    await commit("b.txt", "two\nsame\n", "base side");
+    await simpleGit(workspace).push("origin", "main");
+    await simpleGit(workspace).checkout(BRANCH);
+    await expect(simpleGit(workspace).merge(["main"])).rejects.toThrow();
+    fs.writeFileSync(path.join(workspace, "a.txt"), `+ b/docs/213-secret-scan-autocommit/plan.md\n${FAKE_PAT}\n`);
+    fs.writeFileSync(path.join(workspace, "b.txt"), `same\n${FAKE_PAT}\n`);
+    await simpleGit(workspace).add("-A").commit("resolve");
+    expect(await git.scanUnpublishedCommits(BRANCH)).toMatchObject([
+      { file: "a.txt", line: 2 }, { file: "b.txt", line: 2 },
+    ]);
+  });
+
   it("refuses a release tag on a commit that would publish a secret", async () => {
     await commit("config.ts", `const t = "${FAKE_PAT}";\n`, "add");
     await expect(git.createAndPushTag("v1.0.0-rc.1", "rc")).rejects.toBeInstanceOf(SecretPushRefusedError);
@@ -278,6 +325,116 @@ describe("GitManager.autoCommit — docs/213 secret-scan guard", () => {
     expect(fs.readFileSync(file, "utf-8")).toContain(FAKE_PAT);
     const staged = await simpleGit(tmpDir).diff(["--cached"]);
     expect(staged.trim()).toBe("");
+  });
+
+  it.each([
+    ["the line itself", `++ ${FAKE_PAT}\n`, 1],
+    ["a line after it", `++ b/docs/213-secret-scan-autocommit/plan.md\n${FAKE_PAT}\n`, 2],
+  ])("decides per file where its content starts and ends: %s", async (_name, content, line) => {
+    const git = new GitManager(tmpDir);
+    await git.init();
+    fs.writeFileSync(path.join(tmpDir, "notes.txt"), content);
+    const result = await git.autoCommit("notes");
+    expect(result.commitHash).toBeNull();
+    expect(result.secretFindings).toMatchObject([{ file: "notes.txt", line }]);
+  });
+
+  it.each([
+    ["color.ui", "always"], ["diff.noprefix", "true"], ["diff.mnemonicPrefix", "true"],
+    ["core.quotePath", "true"], ["diff.suppressBlankEmpty", "true"], ["log.showRoot", "false"],
+  ])("scans the same whatever the repository sets for %s", async (key, value) => {
+    const git = new GitManager(tmpDir);
+    await simpleGit(tmpDir).init();
+    await simpleGit(tmpDir).addConfig("user.name", "Test").addConfig("user.email", "test@test.com").addConfig(key, value);
+    const allowed = path.join(tmpDir, "docs/213-secret-scan-autocommit");
+    const nested = path.join(tmpDir, "b/docs/213-secret-scan-autocommit");
+    for (const dir of [allowed, nested]) fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(allowed, "é.md"), `${FAKE_PAT}\n`);
+    fs.writeFileSync(path.join(nested, "a.md"), "one\n\n");
+    await simpleGit(tmpDir).add("-A").commit("root");
+    expect(await git.scanUnpublishedCommits(null, "origin", "HEAD")).toEqual([]);
+
+    fs.writeFileSync(path.join(nested, "a.md"), `one\n\n${FAKE_PAT}\n`);
+    fs.writeFileSync(path.join(allowed, "é.md"), `more\n${FAKE_PAT}\n`);
+    const expected = [{ file: "b/docs/213-secret-scan-autocommit/a.md", line: 3 }];
+    expect((await git.autoCommit("add")).secretFindings).toMatchObject(expected);
+
+    await simpleGit(tmpDir).add("-A").commit("add");
+    expect(await git.scanUnpublishedCommits(null, "origin", "HEAD")).toMatchObject(expected);
+    await simpleGit(tmpDir).raw(["reset", "--soft", "HEAD~1"]);
+    await simpleGit(tmpDir).raw(["commit", "--amend", "-m", "root"]);
+    expect(await git.scanUnpublishedCommits(null, "origin", "HEAD")).toMatchObject([{ ...expected[0] }]);
+  });
+
+  it.each([
+    ["core.bigFileThreshold", "32"], ["diff.renames", "copies"],
+  ])("finds the same added lines whatever the repository sets for %s", async (key, value) => {
+    const git = new GitManager(tmpDir);
+    await git.init();
+    await simpleGit(tmpDir).addConfig("user.name", "Test").addConfig("user.email", "test@test.com").addConfig(key, value);
+    const docs = path.join(tmpDir, "docs/213-secret-scan-autocommit");
+    fs.mkdirSync(docs, { recursive: true });
+    const sample = `sample\n${FAKE_PAT}\n${"filler line\n".repeat(5)}`;
+    fs.writeFileSync(path.join(docs, "sample.md"), sample);
+    await simpleGit(tmpDir).add("-A").commit("base");
+    expect(await git.scanUnpublishedCommits(null, "origin", "HEAD")).toEqual([]);
+
+    fs.writeFileSync(path.join(docs, "sample.md"), `${sample}more\n`);
+    fs.writeFileSync(path.join(tmpDir, "copy.txt"), sample);
+    const expected = [{ file: "copy.txt", line: 2 }];
+    expect((await git.autoCommit("copy")).secretFindings).toMatchObject(expected);
+    await simpleGit(tmpDir).add("-A").commit("copy");
+    expect(await git.scanUnpublishedCommits(null, "origin", "HEAD")).toMatchObject(expected);
+  });
+
+  it.each(["myers", "histogram", "patience"])("decides on a moved line the same with diff.algorithm %s", async (algorithm) => {
+    const git = new GitManager(tmpDir);
+    await simpleGit(tmpDir).init();
+    await simpleGit(tmpDir).addConfig("user.name", "Test").addConfig("user.email", "test@test.com")
+      .addConfig("diff.algorithm", algorithm);
+    fs.writeFileSync(path.join(tmpDir, "a.txt"), `${FAKE_PAT}\nsame\nsame\n`);
+    await simpleGit(tmpDir).add("-A").commit("base");
+    fs.writeFileSync(path.join(tmpDir, "a.txt"), `same\nsame\n${FAKE_PAT}\n`);
+    expect((await git.autoCommit("move")).secretFindings).toMatchObject([{ file: "a.txt", line: 3 }]);
+  });
+
+  it.each([["diff.renameLimit", "1"], ["diff.indentHeuristic", "false"]])("tells added from unchanged lines the same whatever the repository sets for %s", async (key, value) => {
+    const git = new GitManager(tmpDir);
+    await simpleGit(tmpDir).init();
+    await simpleGit(tmpDir).addConfig("user.name", "Test").addConfig("user.email", "test@test.com").addConfig(key, value);
+    const put = (name: string, content: string): void => fs.writeFileSync(path.join(tmpDir, name), content);
+    const filler = (word: string): string => `${word} filler line\n`.repeat(9);
+    put("one.txt", `${FAKE_PAT}\n${filler("one")}`);
+    put("two.txt", filler("two"));
+    put("block.txt", `${FAKE_PAT}\nb\n`);
+    await simpleGit(tmpDir).add("-A").commit("base");
+    for (const name of ["one", "two"]) {
+      fs.renameSync(path.join(tmpDir, `${name}.txt`), path.join(tmpDir, `${name}-new.txt`));
+      fs.appendFileSync(path.join(tmpDir, `${name}-new.txt`), "more\n");
+    }
+    expect((await git.autoCommit("rename")).secretFindings).toEqual([]);
+
+    put("block.txt", `${FAKE_PAT}\n\n${FAKE_PAT}\nb\n`);
+    expect((await git.autoCommit("block")).secretFindings).toMatchObject([{ file: "block.txt", line: 1 }]);
+  });
+
+  it("does not scan the content of a submodule that only moved", async () => {
+    const lib = path.join(tmpDir, "lib-origin");
+    const work = path.join(tmpDir, "work");
+    for (const dir of [lib, work]) fs.mkdirSync(dir);
+    const git = new GitManager(work);
+    await new GitManager(lib).init();
+    await git.init();
+    await simpleGit(work).raw(["clone", lib, "lib"]);
+    for (const dir of [work, path.join(work, "lib")]) {
+      await simpleGit(dir).addConfig("user.name", "Test").addConfig("user.email", "test@test.com");
+    }
+    await simpleGit(work).add("-A").commit("add lib");
+    await simpleGit(work).addConfig("diff.submodule", "diff");
+    fs.writeFileSync(path.join(work, "lib/a.txt"), `${FAKE_PAT}\n`);
+    await simpleGit(path.join(work, "lib")).add("-A").commit("in lib");
+    expect((await git.autoCommit("move lib")).commitHash).toBeTruthy();
+    expect(await git.scanUnpublishedCommits(null, "origin", "HEAD")).toEqual([]);
   });
 
   it("commits normally once the secret is removed", async () => {
