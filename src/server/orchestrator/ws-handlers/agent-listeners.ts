@@ -137,6 +137,8 @@ export interface WireListenersOpts {
   isRecoveringAuth?: () => boolean;
   /** Runs the turn's terminal sequence after a sign-in failure without recovery. */
   endAfterAuthFailure?: (surfaceFailure: () => void) => void;
+  /** The next turn has claimed `running` and has not reached its executor yet. */
+  newerTurnPrepares?: () => boolean;
   /** The CLI could not resume the stored conversation and is exiting; the card is posted. */
   onConversationNotFound?: () => void;
   /** docs/007 req 5 — this turn's conversation id was stored: the session keeps that conversation. */

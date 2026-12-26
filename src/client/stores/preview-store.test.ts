@@ -172,6 +172,14 @@ describe("preview-store device viewport", () => {
       expect(usePreviewStore.getState().customSize).toBeNull();
       expect(usePreviewStore.getState().sessionSnapshots["session-a"]).toBeUndefined();
     });
+
+    it("keeps the user's last choice for the Services drawer", () => {
+      const before = usePreviewStore.getState().servicesDrawerExpanded;
+      usePreviewStore.getState().setServicesDrawerExpanded(!before);
+      usePreviewStore.getState().reset();
+      expect(usePreviewStore.getState().servicesDrawerExpanded).toBe(!before);
+      usePreviewStore.getState().setServicesDrawerExpanded(before);
+    });
   });
 });
 

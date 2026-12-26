@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { render, screen, cleanup, fireEvent } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { IssueWriteCard } from "./IssueWriteCard.js";
 import { useIssueWriteStore } from "../stores/issue-write-store.js";
 import type { IssueWriteCard as IssueWriteCardData } from "../../server/shared/types.js";
@@ -182,6 +183,19 @@ describe("IssueWriteCard (docs/189)", () => {
     render(<IssueWriteCard cardId={CARD_ID} onOpen={onOpen} />);
     fireEvent.keyDown(screen.getByTestId("issue-write-card"), { key: "Enter" });
     expect(onOpen).toHaveBeenCalledOnce();
+  });
+
+  it("undoes, and does not open the issue, when Undo is pressed from the keyboard", async () => {
+    const user = userEvent.setup();
+    const onUndo = vi.fn();
+    const onOpen = vi.fn();
+    seed();
+    render(<IssueWriteCard cardId={CARD_ID} onUndo={onUndo} onOpen={onOpen} />);
+    screen.getByRole("button", { name: /^undo$/i }).focus();
+    await user.keyboard("{Enter}");
+    await user.keyboard(" ");
+    expect(onUndo).toHaveBeenCalledTimes(2);
+    expect(onOpen).not.toHaveBeenCalled();
   });
 
   it("collapses to a struck-through summary with no Undo once undone", () => {

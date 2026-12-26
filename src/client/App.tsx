@@ -992,19 +992,17 @@ export default function App() {
     [apiGet],
   );
 
-  const GIT_EMPTY_TREE = "4b825dc642cb6404f32168ace2c04d9f6e8f59b6";
-
   const handleViewDiff = useCallback(
-    async (commitHash: string, parentHash: string | null) => {
+    async (commitHash: string) => {
       const sid = useSessionStore.getState().sessionId;
       if (!sid) return;
-      const from = parentHash ?? GIT_EMPTY_TREE;
       try {
         const res = await fetch(
-          `/api/sessions/${sid}/git/diff?from=${encodeURIComponent(from)}&to=${encodeURIComponent(commitHash)}`,
+          `/api/sessions/${sid}/git/diff?to=${encodeURIComponent(commitHash)}`,
         );
         if (!res.ok) return;
         const data = (await res.json()) as TurnDiffData;
+        if (useSessionStore.getState().sessionId !== sid) return;
         const commitMsg = useGitStore
           .getState()
           .commits.find((c) => c.hash === commitHash)?.message;
@@ -2109,7 +2107,7 @@ export default function App() {
             return false;
           }}
           onClose={() => useRepoStore.getState().setAddRepoDialogOpen(false)}
-          onAdd={async (url) => (await useRepoStore.getState().addRepo(url))?.url}
+          onAdd={async (url) => (await useRepoStore.getState().addRepo(url)).url}
           onRepoReady={(url) => {
             useRepoStore.getState().setActiveRepoUrl(url);
             void navigate(repoLabelToNewPath(url));

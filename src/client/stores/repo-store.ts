@@ -57,7 +57,8 @@ interface RepoState {
   toggleHiddenReposCollapsed: () => void;
   reset: () => void;
 
-  addRepo: (url: string) => Promise<RepoInfo | null>;
+  /** Rejects with the reason when the request fails; a clone that fails later is on the row. */
+  addRepo: (url: string) => Promise<RepoInfo>;
   removeRepo: (url: string) => Promise<boolean>;
 
   setRepoHidden: (url: string, hidden: boolean) => Promise<boolean>;
@@ -248,50 +249,42 @@ export const useRepoStore = create<RepoState>((set, get) => ({
 
   addRepo: async (url) => {
     const version = get().repoListVersion;
-    try {
-      const res = await fetch("/api/repos", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        },
-        body: JSON.stringify({ url }),
-      });
-      if (!res.ok) return null;
-      const data = await res.json() as { repo?: RepoInfo };
-      if (data.repo) {
-        const repo = data.repo;
+    const res = await fetch("/api/repos", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({ url }),
+    });
+    const data = await res.json().catch(() => ({})) as { repo?: RepoInfo; error?: string };
+    if (!res.ok || !data.repo) throw new Error(data.error ?? `HTTP ${res.status}`);
+    const repo = data.repo;
 
-        const buffered = pendingStatusUpdates.get(repo.url);
-        if (buffered) {
-          repo.status = buffered;
-          pendingStatusUpdates.delete(repo.url);
-        }
-        set((state) => {
-          // Each change of the row sends a list, so one that arrived since the request is newer
-          // than this answer: the clone can have failed, or another tab removed the repository.
-          if (state.repoListVersion !== version) return state;
-          const existing = state.repos.findIndex((r) => r.url === repo.url);
-          if (existing >= 0) {
-
-            const row = state.repos[existing];
-            const merged = {
-              ...repo,
-              status: row.status === "ready" && repo.status === "cloning" ? "ready" as const : repo.status,
-            };
-            const updated = [...state.repos];
-            updated[existing] = merged;
-            return { repos: updated };
-          }
-          return { repos: [repo, ...state.repos] };
-        });
-        return data.repo;
-      }
-      return null;
-    } catch (err) {
-      console.error("[repo-store] addRepo failed:", err);
-      return null;
+    const buffered = pendingStatusUpdates.get(repo.url);
+    if (buffered) {
+      repo.status = buffered;
+      pendingStatusUpdates.delete(repo.url);
     }
+    set((state) => {
+      // Each change of the row sends a list, so one that arrived since the request is newer
+      // than this answer: the clone can have failed, or another tab removed the repository.
+      if (state.repoListVersion !== version) return state;
+      const existing = state.repos.findIndex((r) => r.url === repo.url);
+      if (existing >= 0) {
+
+        const row = state.repos[existing];
+        const merged = {
+          ...repo,
+          status: row.status === "ready" && repo.status === "cloning" ? "ready" as const : repo.status,
+        };
+        const updated = [...state.repos];
+        updated[existing] = merged;
+        return { repos: updated };
+      }
+      return { repos: [repo, ...state.repos] };
+    });
+    return repo;
   },
 
   reorderRepos: async (urls) => {

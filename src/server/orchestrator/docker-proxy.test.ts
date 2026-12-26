@@ -1523,6 +1523,16 @@ describe("Docker API proxy", () => {
       expect(hc?.CpuPeriod).toBe(100_000);
     });
 
+    it.each([
+      [{ CpuPeriod: 50_000 }, { CpuPeriod: 50_000, CpuQuota: 100_000 }],
+      [{ CpuPeriod: 50_000, CpuQuota: 200_000 }, { CpuPeriod: 50_000, CpuQuota: 100_000 }],
+      [{ CpuPeriod: 50_000, CpuQuota: 25_000 }, { CpuPeriod: 50_000, CpuQuota: 25_000 }],
+    ])("caps the quota for the period in use: %j", async (asked, applied) => {
+      const res = await makeRequest(proxyUrl, "POST", "/v1.41/containers/create", { Image: "alpine", HostConfig: asked });
+      expect(res.status).toBe(201);
+      expect(daemon.containers.get((res.body as any).Id)?.hostConfig).toMatchObject(applied);
+    });
+
     it("caps resource values that exceed session limits", async () => {
       const res = await makeRequest(proxyUrl, "POST", "/v1.41/containers/create", {
         Image: "alpine",

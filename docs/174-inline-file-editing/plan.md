@@ -133,7 +133,7 @@ Response body:
 Server behavior:
 
 - Resolve paths with the same workspace-boundary checks as `getFileContent`.
-- Refuse upload paths (`uploads/`), path traversal, directories, binary targets,
+- Refuse upload paths (`/uploads/`), path traversal, directories, binary targets,
   and files over the existing text preview size limit unless a separate edit
   limit is deliberately chosen.
 - Validate `content` is a string.

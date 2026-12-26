@@ -127,7 +127,8 @@ export async function getTurnDiff(
   stats: { totalInsertions: number; totalDeletions: number; filesChanged: number };
 }> {
   const changedFiles = await git.diffNameStatus(fromCommit, toCommit);
-  const diffSummary = await git.diffSummary(`${fromCommit}...${toCommit}`);
+  // Two dots, as the file list above: three need a merge base, which the empty tree does not have.
+  const diffSummary = await git.diffSummary(`${fromCommit}..${toCommit}`);
 
   const statsMap = new Map<string, { insertions: number; deletions: number; binary: boolean }>();
   for (const f of diffSummary) {

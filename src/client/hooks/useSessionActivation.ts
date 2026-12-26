@@ -5,7 +5,7 @@ import type { SessionInfo } from "../../server/shared/types.js";
 import { useSessionStore } from "../stores/session-store.js";
 import { useUiStore } from "../stores/ui-store.js";
 import { useRepoStore } from "../stores/repo-store.js";
-import { resumeSessionInternal, resetSessionState } from "../stores/actions/session-actions.js";
+import { resumeSessionInternal, resetSessionState, scopeIssuesOnLeave, scopeIssuesToSession } from "../stores/actions/session-actions.js";
 import { repoLabelToNewPath, shouldAdoptClaimedSession } from "../utils/repo-label.js";
 
 /**
@@ -64,8 +64,9 @@ export function useSessionActivation(params: {
     if (newSessionRouteKey && previousNewSessionRouteRef.current !== newSessionRouteKey) {
       previousNewSessionRouteRef.current = newSessionRouteKey;
       if (sessionId) {
+        scopeIssuesOnLeave(sessionId);
         useSessionStore.getState().setSessionId(undefined);
-        resetSessionState();
+        resetSessionState(newSessionRepoUrl);
         disableAutoFix();
       }
       return;
@@ -84,7 +85,7 @@ export function useSessionActivation(params: {
       disableAutoFix();
       useUiStore.getState().setShowTemplates(true);
     }
-  }, [urlSessionId, sessionId, isNewSessionRoute, newSessionRepoSlug, disableAutoFix]);
+  }, [urlSessionId, sessionId, isNewSessionRoute, newSessionRepoSlug, newSessionRepoUrl, disableAutoFix]);
 
   // eslint-disable-next-line no-restricted-syntax -- existing usage
   useEffect(() => {
@@ -92,7 +93,10 @@ export function useSessionActivation(params: {
     const ac = new AbortController();
     void (async () => {
       const result = await useRepoStore.getState().claimSession(newSessionRepoUrl, ac.signal);
-      if (result && !ac.signal.aborted) useSessionStore.getState().setSessionId(result.sessionId);
+      if (result && !ac.signal.aborted) {
+        useSessionStore.getState().setSessionId(result.sessionId);
+        scopeIssuesToSession(result.sessionId);
+      }
     })();
     return () => ac.abort();
   }, [isNewSessionRoute, newSessionRepoUrl, newSessionRepoReady, sessionId]);
@@ -111,8 +115,9 @@ export function useSessionActivation(params: {
       const ac = new AbortController();
       claimAbortRef.current = ac;
 
+      scopeIssuesOnLeave(useSessionStore.getState().sessionId);
       useSessionStore.getState().setSessionId(undefined);
-      resetSessionState();
+      resetSessionState(repoUrl);
       useUiStore.getState().setShowTemplates(false);
       // On mobile, land in the chat panel, not behind the session drawer.
       if (!opts?.preserveMobileView) {

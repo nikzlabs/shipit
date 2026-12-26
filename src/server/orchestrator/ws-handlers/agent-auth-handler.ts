@@ -43,6 +43,7 @@ export function wireAuthRequiredHandler(
       && opts.getCapturedRouteKind?.() === "reserved"
       && !!turnSessionId;
 
+    const newerTurnPrepares = opts.newerTurnPrepares?.() ?? false;
     // Set the executor's recovery decision before kill can trigger its done handler.
     const willRecover =
       failurePolicy.stopsOnFailure || !failurePolicy.vendorOwnedRecovery
@@ -130,7 +131,7 @@ export function wireAuthRequiredHandler(
         runner.clearBackgroundTasks();
       }
       // Keep recovery visibly busy until re-dispatch.
-      if (!willRecover) runner.running = false;
+      if (!willRecover && !newerTurnPrepares) runner.running = false;
     }
 
     if (willRecover && opts.recoverAuth) {
@@ -147,7 +148,7 @@ export function wireAuthRequiredHandler(
       return;
     }
     try {
-      surfaceReauth({ queueDrained: false });
+      surfaceReauth({ queueDrained: newerTurnPrepares });
     } finally {
       opts.endAfterAuthFailure?.(surfaceAuthError);
     }

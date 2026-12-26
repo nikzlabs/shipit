@@ -236,7 +236,7 @@ export const usePresentStore = create<PresentState>((set) => ({
     const idx = usePresentStore.getState().presentations.findIndex((p) => p.presentId === presentId);
     if (idx < 0) return false;
     rememberActive(presentId);
-    set({ activePresentIndex: idx, unseenCount: 0 });
+    set({ activePresentIndex: idx, unseenCount: 0, galleryOpen: false });
     return true;
   },
 

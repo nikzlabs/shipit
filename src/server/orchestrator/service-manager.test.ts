@@ -3943,6 +3943,59 @@ describe("ServiceManager install gate (x-shipit-depends-on-install)", () => {
     expect(mgr.getService("web")?.status).toBe("running");
   });
 
+  describe("a secrets refresh", () => {
+    const COMPOSE = "services:\n  web:\n    image: node:20\n    ports: ['5173:5173']\n"
+      + "  db:\n    image: postgres:16\n    ports: ['5432:5432']\n    x-shipit-depends-on-install: false\n";
+
+    it("leaves a service held while install runs", async () => {
+      const dir = setup();
+      writeCompose(dir, COMPOSE);
+      const { mgr, upCalls } = makeManager(dir);
+      mgr.setInstallRunning(true);
+      await mgr.start();
+      upCalls.length = 0;
+
+      await mgr.refreshSecrets();
+
+      expect(upNames(upCalls)).toEqual(["db"]);
+    });
+
+    it("leaves a service held after install failed, until the user starts it", async () => {
+      const dir = setup();
+      writeCompose(dir, COMPOSE);
+      const { mgr, upCalls } = makeManager(dir);
+      mgr.setInstallRunning(true);
+      await mgr.start();
+      mgr.setInstallRunning(false, { failed: true });
+      await flushMicrotasks();
+      const heldError = mgr.getService("web")?.error;
+      expect(heldError).toBeTruthy();
+      upCalls.length = 0;
+
+      await mgr.refreshSecrets();
+      expect(upNames(upCalls)).toEqual(["db"]);
+      expect(mgr.getService("web")).toMatchObject({ status: "error", error: heldError });
+
+      await mgr.startService("web");
+      upCalls.length = 0;
+      await mgr.refreshSecrets();
+      expect(upNames(upCalls).sort()).toEqual(["db", "web"]);
+    });
+
+    it("still reaches a held service that the user started during the install", async () => {
+      const dir = setup();
+      writeCompose(dir, COMPOSE);
+      const { mgr, upCalls } = makeManager(dir);
+      mgr.setInstallRunning(true);
+      await mgr.start();
+      await mgr.startService("web");
+      upCalls.length = 0;
+
+      await mgr.refreshSecrets();
+      expect(upNames(upCalls).sort()).toEqual(["db", "web"]);
+    });
+  });
+
   async function timingLines(run: () => Promise<void> | void): Promise<string[]> {
     const seen: string[] = [];
     const spy = vi.spyOn(console, "log").mockImplementation((msg: unknown) => {

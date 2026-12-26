@@ -9,6 +9,7 @@ import {
   providerSupports,
   isValidVoice,
   defaultVoiceFor,
+  playableSpeed,
   providerSpeeds,
 } from "./voice-catalog.js";
 
@@ -68,6 +69,13 @@ describe("voice helpers", () => {
     expect(defaultVoiceFor("openai")).toBe("alloy");
     expect(defaultVoiceFor("elevenlabs")).toBe("21m00Tcm4TlvDq8ikWAM");
     expect(defaultVoiceFor("deepgram")).toBe("");
+  });
+  it("playableSpeed keeps a speed in the provider's range and replaces one outside it with 1", () => {
+    expect(playableSpeed("openai", 1.5)).toBe(1.5);
+    expect(playableSpeed("elevenlabs", 0.7)).toBe(0.7);
+    expect(playableSpeed("elevenlabs", 1.5)).toBe(1);
+    expect(playableSpeed("elevenlabs", 0.25)).toBe(1);
+    expect(playableSpeed("bogus", 3)).toBe(3);
   });
   it("providerSpeeds returns the speed set, [1] as fallback", () => {
     expect(providerSpeeds("openai")).toEqual([1, 1.25, 1.5, 2]);

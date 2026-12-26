@@ -36,7 +36,6 @@ export async function openInPresent(filePath: string): Promise<string | null> {
     const present = usePresentStore.getState();
     present.addOrReplace(body as Presentation);
     present.focusById(body.presentId);
-    present.setGalleryOpen(false);
     revealWorkspaceTab("present");
     useFileStore.getState().closePreview();
     return null;

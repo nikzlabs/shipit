@@ -26,7 +26,7 @@ All HTTP endpoints are prefixed with `/api`. Session-scoped routes use `:id` to 
 | GET | `/api/sessions/:id/docs` | List markdown docs in workspace |
 | GET | `/api/sessions/:id/docs/*path` | Markdown doc content |
 | GET | `/api/sessions/:id/git/log` | Git commit history |
-| GET | `/api/sessions/:id/git/diff?from=&to=` | Turn diff between two commits |
+| GET | `/api/sessions/:id/git/diff?from=&to=` | Diff between two commits; without `from`, the changes of `to` itself |
 | GET | `/api/sessions/:id/status` | Session runtime status (running, queue length) |
 | GET | `/api/sessions/:id/usage` | Aggregated usage/cost stats |
 | GET | `/api/sessions/:id/pr/status` | Pull request status and checks |

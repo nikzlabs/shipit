@@ -1889,6 +1889,94 @@ describe("PrStatusPoller", () => {
     });
   });
 
+  describe("an auto-merge that GitHub holds and ShipIt has no state for (after a restart)", () => {
+    const REMOTE = "https://github.com/owner/repo";
+    const result = (autoMergeRequest: { mergeMethod: string } | null) => ({
+      data: { repository: { pullRequests: { nodes: [makeGraphQLPrNode({ autoMergeRequest })] } } },
+    });
+
+    async function pollArmed() {
+      vi.useFakeTimers();
+      githubAuth = makeGitHubAuth(result({ mergeMethod: "REBASE" }));
+      const sessions = makeSessionManager([{ id: "s1", branch: "shipit/abc-feature", remoteUrl: REMOTE }]);
+      // The snapshot from before the restart already says "armed", so the summary itself does not change.
+      vi.mocked(sessions.getAllPrStatuses).mockReturnValue([
+        parsePrNode(makeGraphQLPrNode({ autoMergeRequest: { mergeMethod: "REBASE" } }) as never, "s1"),
+      ]);
+      poller = new PrStatusPoller({ githubAuth, sessionManager: sessions, sseBroadcast });
+      poller.loadPersisted();
+      poller.trackSession("s1", REMOTE);
+      await vi.advanceTimersByTimeAsync(0);
+    }
+
+    const poll = async (request: { mergeMethod: string } | null) => {
+      vi.mocked(githubAuth.graphqlQuery).mockResolvedValue(result(request));
+      await poller.forceRefreshSession("s1");
+    };
+
+    afterEach(() => { poller.destroy(); vi.useRealTimers(); });
+
+    it("shows it as on, with GitHub's merge method, and does not merge by itself", async () => {
+      await pollArmed();
+      expect(poller.getAutoMergeState("s1")).toMatchObject({
+        enabled: true, mergeMethod: "rebase", nativePr: { owner: "owner", repo: "repo", number: 42 },
+      });
+      expect(poller.getAutoMergeState("s1")?.managed).toBeFalsy();
+      expect(sseBroadcast).toHaveBeenCalledWith("pr_status", {
+        updates: [expect.objectContaining({ autoMerge: expect.objectContaining({ enabled: true, mergeMethod: "rebase" }) as object })],
+      });
+      expect(githubAuth.mergePullRequest).not.toHaveBeenCalled();
+    });
+
+    it("shows it as off when GitHub no longer holds it", async () => {
+      await pollArmed();
+      await poll(null);
+      expect(poller.getAutoMergeState("s1")).toMatchObject({ enabled: false });
+      expect(poller.getAutoMergeState("s1")?.nativePr).toBeUndefined();
+      await poll({ mergeMethod: "SQUASH" });
+      expect(poller.getAutoMergeState("s1")).toMatchObject({ enabled: true, mergeMethod: "squash" });
+    });
+
+    it("tells a browser that stayed open when nothing is armed any more", async () => {
+      await pollArmed();
+      poller.untrackSession("s1");
+      sseBroadcast.mockClear();
+      vi.mocked(githubAuth.graphqlQuery).mockResolvedValue(result(null));
+      poller.trackSession("s1", REMOTE);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sseBroadcast).toHaveBeenCalledWith("pr_status", {
+        updates: [expect.objectContaining({ autoMerge: expect.objectContaining({ enabled: false }) as object })],
+      });
+    });
+
+    it("follows the pull request that replaces an armed one, and the user's method", async () => {
+      await pollArmed();
+      vi.mocked(githubAuth.graphqlQuery).mockResolvedValue({ data: { repository: { pullRequests: { nodes: [
+        makeGraphQLPrNode({ number: 43, url: "https://github.com/owner/repo/pull/43", autoMergeRequest: { mergeMethod: "REBASE" } }),
+      ] } } } });
+      await poller.forceRefreshSession("s1");
+      expect(poller.getAutoMergeState("s1")?.nativePr?.number).toBe(43);
+
+      poller.setMergeMethod("s1", "squash");
+      await poll({ mergeMethod: "REBASE" });
+      expect(poller.getAutoMergeState("s1")?.mergeMethod).toBe("squash");
+    });
+
+    it("does not turn on again what the user turned off", async () => {
+      await pollArmed();
+      poller.setAutoMergeEnabled("s1", false);
+      await poll({ mergeMethod: "REBASE" });
+      expect(poller.getAutoMergeState("s1")?.enabled).toBe(false);
+    });
+
+    it("leaves an auto-merge that ShipIt manages alone", async () => {
+      await pollArmed();
+      poller.setAutoMergeManaged("s1", true, { managedReason: "session-live" });
+      await poll(null);
+      expect(poller.getAutoMergeState("s1")).toMatchObject({ enabled: true, managed: true });
+    });
+  });
+
   describe("clears auto-merge arming when the PR goes terminal", () => {
     async function pollUntilTerminal(restResult: unknown) {
       const withPr = { data: { repository: { pullRequests: { nodes: [makeGraphQLPrNode()] } } } };

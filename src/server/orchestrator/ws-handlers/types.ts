@@ -135,6 +135,8 @@ export interface AppCtx {
   getSubscriptionLimitsSnapshot?: () => SubscriptionLimitsMap;
   /** until is epoch milliseconds. */
   markSessionAccountExhausted?: (sessionId: string, until: number, routeId?: string) => void;
+  markCredentialRouteAuthFailed?: (routeId: string) => void;
+  clearCredentialRouteAuthFailed?: (routeId: string) => void;
   onAgentAuthRequired?: (agentId: AgentId, accountId?: string) => void;
   ensureAgentTokenFresh?: (agentId: AgentId, accountId?: string) => Promise<boolean>;
   removeSessionLogs?: (sessionId: string) => void;

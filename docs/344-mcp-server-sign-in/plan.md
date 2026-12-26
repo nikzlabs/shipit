@@ -70,7 +70,10 @@ the registry's origin.
   records its callback too, and is registered again when the callback changes.
 - A client is reused only when a sign-in with it succeeded, for the same issuer
   and callback URL. One that the server forgot (`invalid_client`) is dropped, so
-  the next Connect registers again.
+  the next Connect registers again. So does the Connect after a sign-in
+  that did not complete: a server can refuse the client on
+  its own page, which ShipIt does not see. Both rules hold for a registered
+  provider's cached client too.
 - The record holds the tokens, client, token endpoint and method, and the
   binding: server URL, issuer, `resource`, callback. It is in the credential
   store, encrypted as the rest of it.

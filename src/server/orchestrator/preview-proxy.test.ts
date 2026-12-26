@@ -103,6 +103,22 @@ describe("injectPreviewBootstrap", () => {
     expect(injectPreviewBootstrap("<main>App</main>")).toMatch(/^<script>/);
   });
 
+  it.each([
+    ["a head", '<!doctype html>\n<html lang="en">\n<head>', "<title>App</title></head><body></body></html>"],
+    ["a head after comments", "\uFEFF<!-- <head> --><!DOCTYPE html><!--\n<head>--><HTML><HEAD\n>", "<title>App</title></HEAD>"],
+    ["a > in an attribute", '<!doctype html><html data-a="a>b"><head data-b=\'<head>\'>', "<title>App</title></head>"],
+    ["an XML declaration", '<?xml version="1.0"?>\n<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "x"><html><head>', "<title>App</title></head>"],
+    ["a header but no head", "<!doctype html><html>", "<header>App</header>"],
+    ["a doctype and nothing else", "<!doctype html>\n", "<main>App</main>"],
+    ["a head quoted in a comment", "<!doctype html><html><!-- <head> -->", "<body>App</body>"],
+    ["a head quoted in a script", "<!doctype html>", '<script>const page = "<head></head>";</script><p>App</p>'],
+    ["no document tags", "", "<main>App</main>"],
+  ])("puts the scripts before the page's own content: %s", (_case, before, after) => {
+    const out = injectPreviewBootstrap(before + after);
+    expect(out.startsWith(`${before}<script>`)).toBe(true);
+    expect(out.endsWith(`</script>${after}`)).toBe(true);
+  });
+
   it("does not inject a second SDK into an already-instrumented document", () => {
     const once = injectPreviewBootstrap("<html><head></head></html>");
     const twice = injectPreviewBootstrap(once);
@@ -940,13 +956,38 @@ describe("allowPreviewBootstrapInCsp", () => {
     const result = allowPreviewBootstrapInCsp("SCRIPT-SRC 'self'; script-src-elem\t'none', Script-Src-Elem 'self'");
     const [first, second] = result.split(", ").map((policy) => policy.split("; "));
     expect(first).toHaveLength(2);
-    expect(second.map((part) => part.split(" ")[0])).toEqual(["Script-Src-Elem", "script-src"]);
+    expect(second.map((part) => part.split(" ")[0])).toEqual(["Script-Src-Elem"]);
     for (const part of [...first, ...second]) expect(part.match(/'sha256-[^']+'/g)).toHaveLength(3);
     expect(result).not.toContain("'none'");
   });
 
   it("adds a script directive when only default-src exists", () => {
     expect(allowPreviewBootstrapInCsp("default-src 'none'")).toMatch(/script-src 'sha256-/);
+  });
+
+  // A browser ignores 'unsafe-inline' beside a hash, so adding one would stop the page's own scripts.
+  it.each([
+    "script-src 'self' 'unsafe-inline'",
+    "script-src 'unsafe-inline' 'nonce-'",
+    "script-src 'self'; script-src-elem 'self' 'UNSAFE-INLINE'",
+    "default-src 'self' 'unsafe-inline'",
+    "frame-ancestors 'self'",
+  ])("leaves the directive alone where inline scripts already run: %s", (policy) => {
+    const governing = policy.split("; ").at(-1);
+    const result = allowPreviewBootstrapInCsp(policy).split("; ");
+    expect(result).toContain(governing);
+    expect(result).toHaveLength(policy.split("; ").length);
+  });
+
+  it.each(["'nonce-abc'", "'sha256-abc='", "'strict-dynamic'"])("adds the hashes where %s turns 'unsafe-inline' off", (source) => {
+    const result = allowPreviewBootstrapInCsp(`script-src 'unsafe-inline' ${source}`);
+    expect(result).toContain(source);
+    expect(result.match(/'sha256-[^']{20,}'/g)).toHaveLength(3);
+  });
+
+  it("keeps the sources that scripts had from default-src", () => {
+    expect(allowPreviewBootstrapInCsp("default-src 'self' https://cdn.example"))
+      .toMatch(/^default-src 'self' https:\/\/cdn\.example; script-src 'self' https:\/\/cdn\.example 'sha256-/);
   });
 
   // The embed resolver's map rides as an attribute precisely so the hashed body

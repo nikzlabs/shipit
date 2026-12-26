@@ -44,6 +44,13 @@ describe("createLocalPresentOps", () => {
     await expect(ops.proxyPresentRaw(entry.presentId)).rejects.toThrow("not found");
   });
 
+  it("presents an uploaded document", async () => {
+    await mkdir(path.join(root, "uploads"));
+    await writeFile(path.join(root, "uploads", "notes.md"), "uploaded");
+    const { presentId } = await ops.presentFile("/uploads/notes.md");
+    expect((await ops.proxyPresentRaw(presentId)).content).toBe("uploaded");
+  });
+
   it.each(["missing.md", "../outside.md"])("refuses %s", async (file) => {
     await expect(ops.presentFile(file)).rejects.toThrow("Could not read file");
     expect(store.listForClient("s1")).toEqual([]);

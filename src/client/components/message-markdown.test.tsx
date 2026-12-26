@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { render, screen, cleanup } from "@testing-library/react";
+import { act, render, screen, cleanup } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MarkdownContent, MarkdownDocumentPathProvider } from "./message-markdown.js";
 import { useFileStore } from "../stores/file-store.js";
@@ -150,6 +150,16 @@ describe("MarkdownContent tracker-issue links", () => {
     });
     expect(setRightTab).toHaveBeenCalledWith("issues");
     expect(setMobilePanel).toHaveBeenCalledWith("preview");
+  });
+
+  it("opens an issue URL in the app when its tracker loads after the message rendered", async () => {
+    const openIssue = vi.fn().mockResolvedValue(undefined);
+    useIssuesStore.setState({ trackers: [], openIssue });
+    render(<MarkdownContent text="[SHI-137](https://linear.app/shipit-ai/issue/SHI-137)" />);
+    act(() => { useIssuesStore.setState({ trackers: [LINEAR_CONNECTED] }); });
+
+    await userEvent.click(screen.getByText("SHI-137"));
+    expect(openIssue).toHaveBeenCalledWith(expect.objectContaining({ tracker: "linear:SHI", id: "SHI-137" }));
   });
 
   it("links out (no in-app open) when the tracker is NOT connected", async () => {

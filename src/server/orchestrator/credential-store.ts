@@ -644,6 +644,14 @@ export class CredentialStore {
     this.save();
   }
 
+  deleteMcpOAuthClient(source: string): void {
+    if (this.data.mcpOAuthClients && source in this.data.mcpOAuthClients) {
+      // eslint-disable-next-line @typescript-eslint/no-dynamic-delete -- keyed by provider source id
+      delete this.data.mcpOAuthClients[source];
+      this.save();
+    }
+  }
+
   getGithubToken(): string | null {
     const token = this.data.githubToken;
     if (typeof token === "string" && token.trim()) {

@@ -69,6 +69,7 @@ import {
   workerHasLiveTurn,
   workerHasLiveWork,
 } from "./restart-turn-reattach.js";
+import { expireStashesOfEarlierProcess } from "./rewound-uploads.js";
 import { ScheduleStore } from "./schedule-store.js";
 import { ScheduleRunner } from "./schedule-runner.js";
 import { mountableRunDir, ScheduleNotes } from "./schedule-notes.js";
@@ -1224,6 +1225,7 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
   });
 
   await failInterruptedClones({ repoStore, getSharedRepoDir: getBareCacheDir });
+  void expireStashesOfEarlierProcess(sessionsRoot);
 
   const startupTimer = scheduleStartupTasks({
     repoStore, sessionManager, chatHistoryManager, usageManager,
@@ -1438,6 +1440,8 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
     enforceIdleContainerLimit,
     autoPushScheduler,
     claudeOAuthRefresherRef, codexOAuthRefresherRef,
+    markCredentialRouteAuthFailed,
+    clearCredentialRouteAuthFailed,
     onAgentAuthRequired,
     ensureAgentTokenFresh,
     authManagers, runParamsPreps,

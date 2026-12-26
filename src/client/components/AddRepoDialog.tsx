@@ -14,7 +14,7 @@ import { GitHubTokenForm } from "./GitHubTokenForm.js";
 interface AddRepoDialogProps {
   open: boolean;
   onClose: () => void;
-  /** Resolves with the stored URL, which differs from a typed `owner/name`. */
+  /** Resolves with the stored URL, which differs from a typed `owner/name`. Rejects with the reason to show. */
   onAdd: (url: string) => Promise<string | undefined>;
   onCreateNew: () => void;
   onRepoReady?: (url: string) => void;
@@ -29,14 +29,20 @@ export function AddRepoDialog({ open, onClose, onAdd, onCreateNew, onRepoReady, 
   const [query, setQuery] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [pendingUrl, setPendingUrl] = useState<string | null>(null);
+  const [addError, setAddError] = useState<string | null>(null);
   const [loadingRepos, setLoadingRepos] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 
+  /** Goes up on each opening, so an answer from an earlier one is ignored. */
+  const openingRef = useRef(0);
   const prevOpenRef = useRef(false);
   if (open && !prevOpenRef.current) {
+    openingRef.current += 1;
     setQuery("");
+    setSubmitting(false);
     setPendingUrl(null);
+    setAddError(null);
     if (githubAuthenticated && searchResults.length === 0) {
       setLoadingRepos(true);
       queueMicrotask(() => {
@@ -76,23 +82,25 @@ export function AddRepoDialog({ open, onClose, onAdd, onCreateNew, onRepoReady, 
   };
 
   const handleSelect = async (url: string) => {
+    const opening = openingRef.current;
     setSubmitting(true);
+    setAddError(null);
     try {
-      setPendingUrl(await onAdd(url) ?? url);
+      const stored = await onAdd(url);
+      if (openingRef.current !== opening) return;
+      setPendingUrl(stored ?? url);
+    } catch (err) {
+      if (openingRef.current !== opening) return;
+      setPendingUrl(null);
+      setAddError(`Could not add ${parseRepoLabel(url)}. ${err instanceof Error ? err.message : String(err)}`);
     } finally {
-      setSubmitting(false);
+      if (openingRef.current === opening) setSubmitting(false);
     }
   };
 
   const handleSubmitUrl = async () => {
     const url = query.trim();
-    if (!url) return;
-    setSubmitting(true);
-    try {
-      setPendingUrl(await onAdd(url) ?? url);
-    } finally {
-      setSubmitting(false);
-    }
+    if (url) await handleSelect(url);
   };
 
   const isCloning = pendingRepo?.status === "cloning";
@@ -126,6 +134,12 @@ export function AddRepoDialog({ open, onClose, onAdd, onCreateNew, onRepoReady, 
             <Alert variant="warning" className="mb-3 items-center">
               <Spinner size={ICON_SIZE.SM} className="text-(--color-warning)" />
               <span>Cloning repository...</span>
+            </Alert>
+          )}
+
+          {addError && (
+            <Alert variant="error" role="alert" className="mb-3">
+              <span className="min-w-0 break-words">{addError}</span>
             </Alert>
           )}
 

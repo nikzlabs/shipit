@@ -248,6 +248,7 @@ export async function registerRoutes(
     runnerRegistry, repoPrefetcher, mergeWatchManager,
     refreshPluginReposForSession, runPluginCommandForSession, projectComposeAccess,
     prStatusPoller, releaseStatusPoller, limitsRegistry, recordAgentRateLimits, markSessionAccountExhausted,
+    markCredentialRouteAuthFailed, clearCredentialRouteAuthFailed,
     runRequestedRestartForTurn,
     runRequestedCompactionForTurn,
     quotaContinuationManager,
@@ -284,6 +285,7 @@ export async function registerRoutes(
     quotaContinuation: quotaContinuationManager,
     kickDiskEscalation,
     cancelAutoPush: (sessionId: string) => autoPushScheduler.cancel(sessionId),
+    onBranchPublished: autoPushScheduler.branchPublished,
     scheduleAutoPush: (git: GitManager, sessionId?: string) => autoPushScheduler.schedule(git, sessionId),
     repoStore,
     createGitManager,
@@ -805,8 +807,10 @@ export async function registerRoutes(
       };
       containerManager?.on("container_started", onContainerStarted);
 
+      let socketClosed = false;
       const attachToRunner = (runner: SessionRunnerInterface) => {
-        if (attachedRunner === runner) return;
+        // The close handler has detached already, so nothing would remove this viewer again.
+        if (socketClosed || attachedRunner === runner) return;
         detachFromRunner();
         attachedRunner = runner;
         runnerMessageListener = (msg: WsServerMessage) => { send(msg); };
@@ -887,7 +891,7 @@ export async function registerRoutes(
           });
         }
         const warning = composeWarnings.get(runner.sessionId);
-        if (warning && !mgr) {
+        if (warning && !mgr?.startError) {
           send({
             type: "compose_error",
             sessionId: runner.sessionId,
@@ -1116,6 +1120,8 @@ export async function registerRoutes(
         recordAgentRateLimits,
         markSessionAccountExhausted,
         getSubscriptionLimitsSnapshot: () => limitsRegistry?.getSnapshot() ?? {},
+        markCredentialRouteAuthFailed,
+        clearCredentialRouteAuthFailed,
         onAgentAuthRequired,
         ensureAgentTokenFresh,
         workspaceDir, sessionsRoot, credentialsDir,
@@ -1466,6 +1472,7 @@ export async function registerRoutes(
 
       socket.on("close", () => {
         console.log(`[ws] session client disconnected: ${sessionId}`);
+        socketClosed = true;
         stopKeepalive();
         containerManager?.off("container_started", onContainerStarted);
         offDetailsChanged();

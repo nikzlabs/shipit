@@ -426,11 +426,11 @@ export async function sanitizeContainerCreate(
       // `--cpus`: Docker refuses it beside a quota or a period. The limit is a quota per 100 ms.
       hostConfig.NanoCpus = Math.min(nanoCpus, limits.cpuQuota * 10_000);
     } else {
-      if (!currentCpuQuota || currentCpuQuota <= 0 || currentCpuQuota > limits.cpuQuota) {
-        hostConfig.CpuQuota = limits.cpuQuota;
-      }
-      if (!currentPeriod || currentPeriod <= 0 || currentPeriod > 100_000) {
-        hostConfig.CpuPeriod = 100_000;
+      const period = !currentPeriod || currentPeriod <= 0 || currentPeriod > 100_000 ? 100_000 : currentPeriod;
+      const maxQuota = Math.floor(limits.cpuQuota * period / 100_000);
+      hostConfig.CpuPeriod = period;
+      if (!currentCpuQuota || currentCpuQuota <= 0 || currentCpuQuota > maxQuota) {
+        hostConfig.CpuQuota = maxQuota;
       }
     }
     // A sibling of a docker-access session is scheduled against the orchestrator, so it inherits

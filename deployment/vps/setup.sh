@@ -248,7 +248,7 @@ resolve_harnesses() {
   fi
 }
 
-# An omitted egress answer keeps containment enabled.
+# An omitted egress answer keeps containment enabled, or the opt-out that an earlier install saved.
 EGRESS_ANSWER=""
 egress_answer_valid() {
   case "$1" in
@@ -487,7 +487,8 @@ Answers (set before the command; an answered question is not asked)
   SHIPIT_ACCESS       cloudflare, tailscale, both, or none
   SHIPIT_HARNESSES    which agent CLIs to install, comma-separated
   SHIPIT_EGRESS       on|off — asked only if this host cannot contain the agent
-                      network. Unset keeps containment ON.
+                      network. Unset keeps containment ON, or an opt-out
+                      saved by an earlier install; "on" ends that.
   SHIPIT_CF_DOMAIN, SHIPIT_CF_API_TOKEN, SHIPIT_CF_ACCOUNT_ID,
   SHIPIT_CF_ALLOWED_EMAIL   the Cloudflare answers, when access includes it.
                             The token is a secret: never log or store it.
@@ -743,10 +744,23 @@ persist_egress_enforce() {
   fi
 }
 
+# What the next deploy would read: an earlier install can have saved the opt-out.
+egress_opted_out() {
+  [ "$( { [ ! -f "$SHIPIT_ENV_FILE" ] || . "$SHIPIT_ENV_FILE"; } >/dev/null 2>&1; printf '%s' "${SESSION_EGRESS_ENFORCE:-}")" = "0" ]
+}
+
 echo ""
 echo "==> Checking agent egress containment support..."
 if egress_host_capable; then
-  echo "    Agent egress containment: enabled (default-deny allowlist)."
+  if [ "$EGRESS_ANSWER" = "on" ] && egress_opted_out; then
+    persist_egress_enforce 1
+  fi
+  if egress_opted_out; then
+    echo "    Agent egress containment: DISABLED by SESSION_EGRESS_ENFORCE=0 (in $SHIPIT_ENV_FILE or this shell)."
+    echo "    This host can run it. To turn it on, re-run with SHIPIT_EGRESS=on."
+  else
+    echo "    Agent egress containment: enabled (default-deny allowlist)."
+  fi
 else
   echo ""
   echo "  WARNING: this host can't run the egress containment sidecar."
@@ -767,6 +781,9 @@ else
   elif [ -t 0 ]; then
     read -rp "  Proceed with egress containment DISABLED? [y/N]: " EGRESS_DISABLE
     EGRESS_DISABLE="${EGRESS_DISABLE:-N}"
+  elif (unset SESSION_EGRESS_ENFORCE; egress_opted_out); then
+    EGRESS_DISABLE="y"
+    echo "  No terminal to ask on — using the answer saved in $SHIPIT_ENV_FILE."
   else
     echo "  No terminal to ask on and no SHIPIT_EGRESS answer — keeping containment ON."
   fi
@@ -777,6 +794,7 @@ else
       echo "    Re-enable later by removing that line and re-running deploy.sh."
       ;;
     *)
+      if egress_opted_out; then persist_egress_enforce 1; fi
       echo "    Keeping egress containment ON (secure default). Sessions will fail to"
       echo "    start until this host can run the NET_ADMIN sidecar. To override later,"
       echo "    set SESSION_EGRESS_ENFORCE=0 in $SHIPIT_ENV_FILE and re-run deploy.sh."

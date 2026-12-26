@@ -555,6 +555,34 @@ describe("collapsed turns", () => {
     expect(screen.getByText("Released")).not.toBeVisible();
   });
 
+  it("keeps a session or message proposal until the user started, sent or declined it (req 12)", () => {
+    compactOn();
+    type Repo = NonNullable<ChatMessage["repoSessionProposal"]>;
+    type Message = NonNullable<ChatMessage["sessionMessageProposal"]>;
+    const data = (repo: Repo["state"], message: Message["state"]): ChatMessage[] => [
+      user("Split it"),
+      { ...bot(""), repoSessionProposal: {
+        cardId: "p1", repo: "acme/api", repoUrl: "https://example.test/acme/api.git", registered: true,
+        title: "Fix the API", prompt: "Fix it", createdAt: "2026-01-01T00:00:00Z", state: repo,
+      } },
+      { ...bot(""), sessionMessageProposal: {
+        cardId: "p2", targetSessionId: "s2", targetTitle: "Other", message: "Look", createdAt: "2026-01-01T00:00:00Z", state: message,
+      } },
+      bot("Proposed both"), user("Next"), bot("Working now"),
+    ];
+    const { rerender } = render(<MessageList messages={data(undefined, undefined)} isLoading={false} />);
+    const shown = () => ["repo-session-proposal-card", "session-message-proposal-card"]
+      .map((id) => !screen.getByTestId(id).closest("[hidden]"));
+    expect(shown()).toEqual([true, true]);
+    for (const [repo, message, visible] of [
+      ["failed", "failed", true], ["starting", "delivering", true],
+      ["started", "delivered", false], ["declined", "declined", false],
+    ] as const) {
+      rerender(<MessageList messages={data(repo, message)} isLoading={false} />);
+      expect(shown(), `${repo}, ${message}`).toEqual([visible, visible]);
+    }
+  });
+
   it("hides a question and a plan approval that a later message has superseded (req 2)", () => {
     compactOn();
     // No tool is kept, not even one with no result: the Codex worker emits the

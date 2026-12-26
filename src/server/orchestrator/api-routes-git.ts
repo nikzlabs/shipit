@@ -168,19 +168,21 @@ export async function registerGitRoutes(
     }
   });
 
-  app.get<{ Params: { id: string }; Querystring: { from: string; to: string } }>(
+  app.get<{ Params: { id: string }; Querystring: { from?: string; to: string } }>(
     "/api/sessions/:id/git/diff",
     async (request, reply) => {
       const dir = resolveSessionDir(sessionManager, request.params.id, reply);
       if (!dir) return;
       const { from, to } = request.query;
-      if (!from || !to) {
-        reply.code(400).send({ error: "Query params 'from' and 'to' are required" });
+      if (!to) {
+        reply.code(400).send({ error: "Query param 'to' is required" });
         return;
       }
       try {
         const git = createGitManager(dir);
-        return await getTurnDiff(git, from, to, gitRemoteCredentialResolver(deps.githubAuthManager));
+        // Only git knows a commit's parent: the log the client has is capped, and flattens merges.
+        const base = from || await git.firstParentOrEmptyTree(to);
+        return await getTurnDiff(git, base, to, gitRemoteCredentialResolver(deps.githubAuthManager));
       } catch (err) {
         reply.code(500).send({ error: `Failed to get diff: ${getErrorMessage(err)}` });
       }
@@ -306,6 +308,7 @@ export async function registerGitRoutes(
             recordSyncCard: true,
             userStarted: true,
             prStatusPoller: deps.prStatusPoller,
+            onBranchPublished: deps.onBranchPublished,
             agentMergeClaims: deps.agentMergeClaims,
             // Use runner.sessionDir exactly: the driver shares a mutex keyed by this string.
             commitPendingWork: (deferPushArm) => savePendingWorkForSync({

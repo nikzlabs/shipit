@@ -4,12 +4,16 @@ import { DatabaseManager } from "../../shared/database.js";
 import { SessionManager } from "../sessions.js";
 import { SessionRunnerRegistry, type SessionRunnerInterface } from "../session-runner.js";
 import { waitForChildIdle, registerMergeWatch } from "./child-sessions.js";
+import { takeSessionHold, type SessionHold } from "../session-hold.js";
 import { ServiceError } from "./types.js";
 
 class StubRunner extends EventEmitter {
   running = false;
   queueLength = 0;
   lastTurnErrored = false;
+  viewerCount = 0;
+  sessionHold: SessionHold | null = null;
+  dispose(): void {}
   backgroundWorkDescriptions: string[] = [];
   disposed = false;
   verifyCalls = 0;
@@ -134,6 +138,74 @@ describe("waitForChildIdle (docs/182)", () => {
     stub.emit("idle");
     const result = await waitPromise;
     expect(result.outcome).toBe("idle");
+  });
+
+  describe("when the child's runner goes away", () => {
+    function disposeAfterStart(opts: { segmentMs?: number }) {
+      const stub = new StubRunner();
+      stub.running = true;
+      const waitPromise = waitForChildIdle(sessionManager, registryWith(stub), PARENT, CHILD, { timeoutMs: 10_000, ...opts });
+      const dispose = async (): Promise<void> => {
+        await new Promise((r) => setTimeout(r, 20));
+        stub.disposed = true;
+        stub.emit("disposed");
+      };
+      return { waitPromise, dispose };
+    }
+
+    it("asks the caller to poll again when the child is not archived: a restart or a failed start", async () => {
+      const { waitPromise, dispose } = disposeAfterStart({ segmentMs: 5_000 });
+      await dispose();
+      expect(await waitPromise).toMatchObject({ outcome: "pending", idle: false });
+    });
+
+    it("does not call the child idle before a restart has made the runner that takes over its queue", async () => {
+      const stub = new StubRunner();
+      stub.running = true;
+      const registry = registryWith(stub);
+      const poll = () => waitForChildIdle(sessionManager, registry, PARENT, CHILD, { timeoutMs: 10_000, segmentMs: 40 });
+      await registry.whileReplacing(CHILD, async () => {
+        stub.disposed = true;
+        stub.emit("disposed");
+        expect((await poll()).outcome).toBe("pending");
+        stub.disposed = false;
+        stub.running = false;
+        // A viewer that reconnects can make the next runner before the restart hands it the queue.
+        registry.getOrCreate(CHILD, "/tmp/child", "claude");
+        expect((await poll()).outcome).toBe("pending");
+      });
+      stub.sessionHold = takeSessionHold(registry.getOrCreate(CHILD, "/tmp/child", "claude"));
+      expect((await poll()).outcome).toBe("pending");
+      stub.sessionHold = null;
+      expect((await poll()).outcome).toBe("idle");
+    });
+
+    it("does not call the child idle when a restart starts during the check of its worker", async () => {
+      const stub = new StubRunner();
+      stub.running = true;
+      const registry = registryWith(stub);
+      let finishRestart = () => {};
+      stub.verifyEffect = () => {
+        void registry.whileReplacing(CHILD, () => new Promise<void>((resolve) => { finishRestart = resolve; }));
+        stub.disposed = true;
+      };
+      const result = await waitForChildIdle(sessionManager, registry, PARENT, CHILD, { timeoutMs: 10_000, segmentMs: 40 });
+      expect(result.outcome).toBe("pending");
+      finishRestart();
+    });
+
+    it("reports the child's own state to a caller that does not poll", async () => {
+      const { waitPromise, dispose } = disposeAfterStart({});
+      sessionManager.setLastTurnErrored(CHILD, true);
+      await dispose();
+      expect(await waitPromise).toMatchObject({ outcome: "error", idle: false });
+    });
+
+    it("reports archived while an archive tears the child down, before the row says so", async () => {
+      const { waitPromise, dispose } = disposeAfterStart({ segmentMs: 5_000 });
+      await sessionManager.whileArchiving(CHILD, dispose);
+      expect(await waitPromise).toMatchObject({ outcome: "archived", idle: true });
+    });
   });
 });
 

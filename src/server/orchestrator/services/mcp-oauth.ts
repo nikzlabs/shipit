@@ -54,10 +54,14 @@ export class InMemoryOAuthStateStore {
   private readonly TTL_MS = 10 * 60 * 1000;
   private readonly store = new Map<string, OAuthFlowState>();
   private readonly epochs = new Map<string, number>();
+  /** By source: the clients whose last sign-in did not complete. */
+  private readonly unfinishedClients = new Map<string, Set<string>>();
 
   put(state: string, value: OAuthFlowState): void {
     this.evictExpired();
     this.store.set(state, value);
+    const unfinished = this.unfinishedClients.get(value.source) ?? new Set();
+    this.unfinishedClients.set(value.source, unfinished.add(value.clientId));
   }
 
   take(state: string): OAuthFlowState | undefined {
@@ -77,6 +81,18 @@ export class InMemoryOAuthStateStore {
 
   epoch(source: string): number {
     return this.epochs.get(source) ?? 0;
+  }
+
+  /**
+   * An earlier sign-in with this client did not complete. A server that forgot the client can say so
+   * on its own page alone, which ShipIt does not see, so the next sign-in registers a new one.
+   */
+  isClientUnfinished(source: string, clientId: string): boolean {
+    return this.unfinishedClients.get(source)?.has(clientId) === true;
+  }
+
+  clientCompleted(source: string, clientId: string): void {
+    this.unfinishedClients.get(source)?.delete(clientId);
   }
 
   sourceOf(state: string): string | undefined {
@@ -194,7 +210,8 @@ export async function startOAuthFlow(opts: {
   } else {
     const cached = opts.credentialStore.getMcpOAuthClient(provider.id);
     // A client is registered for one callback; ShipIt reached at another address needs its own.
-    if (cached && (cached.redirectUri === opts.redirectUri || !registrationEndpoint)) {
+    if (cached && (!registrationEndpoint
+      || (cached.redirectUri === opts.redirectUri && !opts.stateStore.isClientUnfinished(provider.id, cached.clientId)))) {
       clientId = cached.clientId;
       clientSecret = cached.clientSecret;
     } else if (registrationEndpoint) {
@@ -308,6 +325,7 @@ export async function startServerOAuthFlow(opts: {
     previous?.clientId
     && previous.server?.issuer === meta.issuer
     && previousRedirect === opts.redirectUri
+    && (!meta.registrationEndpoint || !opts.stateStore.isClientUnfinished(source, previous.clientId))
   ) {
     client = clientOf(previous);
   } else if (meta.registrationEndpoint) {
@@ -326,6 +344,7 @@ export async function startServerOAuthFlow(opts: {
       if (!(err instanceof RedirectRefusedError) || loopback === undefined) throw err;
       // ShipIt's own address is tried first each time, so a server that starts accepting it ends the paste step.
       client = previous?.clientId && previous.server?.issuer === meta.issuer && previousRedirect === loopback
+        && !opts.stateStore.isClientUnfinished(source, previous.clientId)
         ? clientOf(previous)
         : await register(loopback);
       redirectUri = loopback;
@@ -581,6 +600,7 @@ export async function handleOAuthCallback(opts: {
     connectedAt: new Date().toISOString(),
     ...(flow.server ? { server: binding as McpServerGrantBinding } : {}),
   });
+  opts.stateStore.clientCompleted(flow.source, flow.clientId);
   return { source: flow.source, label: provider?.label ?? flow.server?.name ?? flow.source };
 }
 
@@ -603,6 +623,9 @@ function saveTokens(credentialStore: CredentialStore, source: string, tokens: OA
 }
 
 function forgetClient(credentialStore: CredentialStore, source: string, clientId: string): void {
+  if (credentialStore.getMcpOAuthClient(source)?.clientId === clientId) {
+    credentialStore.deleteMcpOAuthClient(source);
+  }
   const current = credentialStore.getMcpOAuthTokens(source);
   if (current?.clientId === clientId && current.server) {
     const { clientId: _id, clientSecret: _secret, ...rest } = current;

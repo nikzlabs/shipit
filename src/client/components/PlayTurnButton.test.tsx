@@ -20,6 +20,7 @@ vi.mock("../voice/use-voice-playback.js", () => ({
 }));
 
 import { PlayTurnButton } from "./PlayTurnButton.js";
+import { useSettingsStore } from "../stores/settings-store.js";
 
 function setPlayback(overrides: Partial<VoicePlaybackApi>) {
   Object.assign(playbackApi, overrides);
@@ -34,6 +35,7 @@ beforeEach(() => {
     errorMessage: null,
   });
   vi.clearAllMocks();
+  useSettingsStore.setState({ ttsProvider: "openai", ttsSpeed: 1 });
 });
 
 afterEach(() => {
@@ -106,5 +108,17 @@ describe("PlayTurnButton", () => {
   it("exposes a labelled playback speed selector", () => {
     render(<PlayTurnButton turnId="t1" text="hello" />);
     expect(screen.getByRole("combobox", { name: "Playback speed" })).toBeInTheDocument();
+  });
+
+  it.each([
+    ["the provider's own speeds", "elevenlabs", 0.8, ["0.8", "0.9", "1", "1.1", "1.2"], "0.8"],
+    ["speed 1 for a stored speed the provider refuses", "elevenlabs", 1.5, ["0.8", "0.9", "1", "1.1", "1.2"], "1"],
+    ["a stored speed that is not offered", "openai", 0.8, ["0.8", "1", "1.25", "1.5", "2"], "0.8"],
+  ])("shows %s", (_name, ttsProvider, ttsSpeed, options, shown) => {
+    useSettingsStore.setState({ ttsProvider, ttsSpeed });
+    render(<PlayTurnButton turnId="t1" text="hello" />);
+    const select = screen.getByRole<HTMLSelectElement>("combobox", { name: "Playback speed" });
+    expect([...select.options].map((o) => o.value)).toEqual(options);
+    expect(select.value).toBe(shown);
   });
 });

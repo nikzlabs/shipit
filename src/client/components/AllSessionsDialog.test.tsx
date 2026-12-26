@@ -60,6 +60,17 @@ describe("AllSessionsDialog", () => {
     expect(screen.queryByText("Archive")).toBeNull();
   });
 
+  it("cancels only the rename on Escape, not the dialog", async () => {
+    const user = userEvent.setup();
+    const props = { ...defaultProps(), sessions: [baseSession({ title: "Active one" })] };
+    render(<AllSessionsDialog {...props} />);
+    await user.click(screen.getByLabelText("Session actions"));
+    await user.click(await screen.findByText("Rename"));
+    await user.type(await screen.findByLabelText("Session name"), "x{Escape}");
+    expect(screen.queryByLabelText("Session name")).toBeNull();
+    expect(props.onClose).not.toHaveBeenCalled();
+  });
+
   it("offers Rename + Archive in the row overflow for non-archived sessions", async () => {
     const user = userEvent.setup();
     const props = defaultProps();

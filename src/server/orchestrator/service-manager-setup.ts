@@ -241,12 +241,16 @@ export function adoptExistingServiceManager(
     onInstallDecision: (fn: (decision: WorkerInstallDecision) => void) => void;
     composeConfig?: { file: string; dockerSocket: boolean };
     noProjectCompose?: boolean;
+    /** Set where the stack can run an older definition: runs before the reconcile that this then needs. */
+    refreshDefinition?: () => Promise<void>;
     secretsLoader?: () => Promise<Record<string, string>>;
     containServicesFn?: (serviceNames: string[]) => Promise<void>;
     firewallPolicy?: EgressPolicy;
     containServiceDns?: boolean;
     containServiceProxy?: boolean;
     resetSessionNetwork?: () => Promise<void>;
+    /** Gets the end of the stop for a changed network policy. It does not reject. */
+    onPolicyStop?: (done: Promise<void>) => void;
     prepareContainedStartFn?: (serviceNames: string[]) => Promise<void>;
     session?: SessionInfo;
     workspaceDir?: string;
@@ -268,9 +272,9 @@ export function adoptExistingServiceManager(
   mgr.on("stack_error", stackErrorListener);
 
   // Claim refresh can change the warm stack's definition before its watcher starts.
-  const wasPreStartedWarm = mgr.preStartedWarm;
-  if (wasPreStartedWarm) {
-    mgr.preStartedWarm = false;
+  const definitionStale = mgr.preStartedWarm || deps.refreshDefinition !== undefined;
+  mgr.preStartedWarm = false;
+  if (definitionStale) {
     if (deps.composeConfig && typeof mgr.updateComposeConfig === "function") {
       mgr.updateComposeConfig(deps.composeConfig, { noProjectCompose: deps.noProjectCompose ?? false });
     }
@@ -301,9 +305,13 @@ export function adoptExistingServiceManager(
   }
   const reconcileStack = async (restoreManual: boolean): Promise<void> => {
     await serializeStackOp(runner.sessionId, async () => {
+      await deps.refreshDefinition?.();
       if (!ownsStack(serviceManagers, runner.sessionId, mgr)) return;
       try {
         await mgr.reconcile();
+      } catch (err) {
+        mgr.startError = getErrorMessage(err);
+        throw err;
       } finally {
         // A failed automatic service must not keep the manual ones down.
         if (restoreManual) await restartServicesStoppedByTransition(runner, mgr, runningAtAdoption, broadcastLog);
@@ -318,6 +326,7 @@ export function adoptExistingServiceManager(
         throw normalized;
       })
     : Promise.resolve();
+  deps.onPolicyStop?.(policyTransition.catch(() => undefined));
   // The new container must exist before reconnecting it to the surviving network.
   if (containerManager && isContainerRunner(runner)) {
     const networkName = `shipit-session-${runner.sessionId}`;
@@ -348,7 +357,7 @@ export function adoptExistingServiceManager(
           // Disposal resolves the readiness wait too, and another manager can have the network by now.
           if (serviceManagers.get(runner.sessionId) === mgr) await deps.resetSessionNetwork?.();
         }
-        if (containmentChanged || overlayChanged || wasPreStartedWarm) {
+        if (containmentChanged || overlayChanged || definitionStale) {
           await reconcileStack(containmentChanged || overlayRemovedServices);
         }
         try {
@@ -369,7 +378,7 @@ export function adoptExistingServiceManager(
         const error = err instanceof Error ? err : new Error(msg);
         mgr.emit("stack_error", error);
       });
-  } else if (containmentChanged || wasPreStartedWarm) {
+  } else if (containmentChanged || definitionStale) {
     void (async () => {
       await policyTransition;
       if (serviceManagers.get(runner.sessionId) === mgr) await deps.resetSessionNetwork?.();
@@ -731,9 +740,15 @@ export interface ServiceSetupDeps {
   }) => Promise<DepDirPublishOutcome[]>;
 }
 
+/** Runners whose setup met an invalid shipit.yaml: a stack retained for the session is not adopted yet. */
+const setupRefused = new WeakSet<SessionRunnerInterface>();
+/** The stacks they did not adopt. A later runner can be the one that applies the corrected file. */
+const unadoptedStacks = new WeakSet<ServiceManager>();
+
 export function setupServiceManager(
   runner: SessionRunnerInterface,
   deps: ServiceSetupDeps,
+  parsedConfig?: ShipitConfig,
 ): void {
   const {
     sessionManager,
@@ -758,10 +773,33 @@ export function setupServiceManager(
 
   let shipitConfig;
   try {
-    shipitConfig = resolveShipitConfig(workspaceDir);
-  } catch {
+    shipitConfig = parsedConfig ?? resolveShipitConfig(workspaceDir);
+  } catch (err) {
+    console.warn(`[compose:${runner.sessionId}] shipit.yaml is invalid — install and Compose setup skipped`);
+    const message = `shipit.yaml is invalid — no install or service was started:\n${getErrorMessage(err)}`;
+    composeWarnings.set(runner.sessionId, message);
+    runner.emitMessage({ type: "compose_error", sessionId: runner.sessionId, message });
+    const retained = serviceManagers.get(runner.sessionId);
+    // A viewer that attaches gets the newest reason, not an earlier Compose failure.
+    if (retained) {
+      retained.startError = null;
+      unadoptedStacks.add(retained);
+    }
+    if (setupRefused.has(runner)) return;
+    setupRefused.add(runner);
+    runner.on("disposed", () => {
+      composeWarnings.delete(runner.sessionId);
+      if (!setupRefused.has(runner)) return;
+      const mgr = serviceManagers.get(runner.sessionId);
+      if (!mgr || (isContainerRunner(runner) && runner.preserveComposeOnDispose)) return;
+      serviceManagers.delete(runner.sessionId);
+      const removeVolumes = isContainerRunner(runner) && runner.removeVolumesOnDispose;
+      trackComposeStop(composeStopPromises, runner.sessionId, mgr, { removeVolumes });
+    });
     return;
   }
+
+  setupRefused.delete(runner);
 
   // Store warnings for viewers that attach after setup emits them.
   if (shipitConfig.warnings.length > 0) {
@@ -773,6 +811,10 @@ export function setupServiceManager(
     composeWarnings.delete(runner.sessionId);
     runner.emitMessage({ type: "compose_error", sessionId: runner.sessionId, message: "" });
   }
+
+  // Queued before anything below can reconcile: adoption can stop the stack first.
+  let adoptionStop: Promise<void> = Promise.resolve();
+  if (serviceManagers.has(runner.sessionId)) void serializeStackOp(runner.sessionId, async () => adoptionStop);
 
   deps.activatePluginRepos?.(runner.sessionId, workspaceDir, emitPluginReposUpdated(runner, deps));
   runner.on("disposed", () => clearActivationState(runner.sessionId));
@@ -872,6 +914,11 @@ export function setupServiceManager(
 
   const pluginsMayProvideServices = shipitConfig.plugins.uses.length > 0;
   if (!shipitConfig.compose && !pluginsMayProvideServices) {
+    const removed = serviceManagers.get(runner.sessionId);
+    if (removed && unadoptedStacks.has(removed) && composeRemovalIsTrustworthy(workspaceDir)) {
+      serviceManagers.delete(runner.sessionId);
+      trackComposeStop(composeStopPromises, runner.sessionId, removed);
+    }
     composeNotConfigured.add(runner.sessionId);
     runner.emitMessage({ type: "compose_not_configured", sessionId: runner.sessionId });
     runner.on("disposed", () => composeNotConfigured.delete(runner.sessionId));
@@ -906,8 +953,17 @@ export function setupServiceManager(
       workspaceDir,
       composeConfig: shipitConfig.compose ?? DEFAULT_COMPOSE_CONFIG,
       noProjectCompose: !shipitConfig.compose,
+      refreshDefinition: unadoptedStacks.delete(existing)
+        ? async () => {
+            if ((await resolvePluginServicesInto(runner, workspaceDir, existing, deps)).changed) {
+              runner.emitMessage({ type: "plugin_repos_updated", sessionId: runner.sessionId });
+            }
+          }
+        : undefined,
+      onPolicyStop: (done) => { adoptionStop = done; },
     });
-    composeWarnings.delete(runner.sessionId);
+    // The next edit clears the migration warning of this one, so it must find it.
+    if (!parsedConfig) composeWarnings.delete(runner.sessionId);
     return;
   }
 
@@ -1087,14 +1143,16 @@ export function applyShipitConfigChange(
     composeNotConfigured,
   } = deps;
 
+  const session = sessionManager.get(runner.sessionId);
+  const workspaceDir = session?.workspaceDir ?? runner.sessionDir;
+  // Unreadable reads as empty, which is no correction.
+  if (setupRefused.has(runner) && !composeRemovalIsTrustworthy(workspaceDir)) return;
+
   const mgr = serviceManagers.get(runner.sessionId);
   if (!mgr) {
     setupServiceManager(runner, deps);
     return;
   }
-
-  const session = sessionManager.get(runner.sessionId);
-  const workspaceDir = session?.workspaceDir ?? runner.sessionDir;
 
   let shipitConfig;
   try {
@@ -1103,6 +1161,11 @@ export function applyShipitConfigChange(
     const message = `shipit.yaml is invalid — keeping the previous configuration:\n${getErrorMessage(err)}`;
     composeWarnings.set(runner.sessionId, message);
     runner.emitMessage({ type: "compose_error", sessionId: runner.sessionId, message });
+    return;
+  }
+
+  if (setupRefused.has(runner)) {
+    setupServiceManager(runner, deps, shipitConfig);
     return;
   }
 

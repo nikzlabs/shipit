@@ -110,6 +110,7 @@ compose: docker-compose.yml
             "@hono/node-server": "^1.0.0",
           },
           devDependencies: {
+            "@types/node": "^24.0.0",
             typescript: "^5.6.0",
             tsx: "^4.0.0",
           },
@@ -189,6 +190,7 @@ compose: docker-compose.yml
             fastify: "^5.0.0",
           },
           devDependencies: {
+            "@types/node": "^24.0.0",
             typescript: "^5.6.0",
             tsx: "^4.0.0",
           },
@@ -266,6 +268,7 @@ compose: docker-compose.yml
             start: "node dist/index.js",
           },
           devDependencies: {
+            "@types/node": "^24.0.0",
             typescript: "^5.6.0",
             tsx: "^4.0.0",
           },
@@ -297,6 +300,8 @@ const name = args[0] || "World";
 
 console.log(\`Hello, \${name}!\`);
 console.log("Edit src/index.ts to build your CLI tool.");
+
+export {};
 `,
       ".gitignore": UNIVERSAL_GITIGNORE,
     },

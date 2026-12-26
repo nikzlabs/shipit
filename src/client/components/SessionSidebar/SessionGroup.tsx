@@ -294,18 +294,33 @@ export function OrphanSessionGroup({
 }
 
 function CloneFailedNotice({ repo, repoName }: { repo: RepoInfo; repoName: string }) {
+  const [retryError, setRetryError] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
+  const retry = async () => {
+    setRetrying(true);
+    setRetryError(null);
+    try {
+      await useRepoStore.getState().addRepo(repo.url);
+    } catch (err) {
+      setRetryError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRetrying(false);
+    }
+  };
   return (
     <Alert variant="error" role="alert" className="mx-2 flex-col px-2.5" data-testid="clone-failed-notice">
       <span className="min-w-0 max-w-full break-words">
         <span className="font-semibold">Could not clone this repository.</span>{" "}
         <span className="text-(--color-text-secondary)">{repo.cloneError}</span>
       </span>
+      {retryError && <span className="min-w-0 max-w-full break-words">Retry failed: {retryError}</span>}
       <Button
         variant="secondary"
         size="md"
         className="text-xs"
         aria-label={`Retry cloning ${repoName}`}
-        onClick={() => { void useRepoStore.getState().addRepo(repo.url); }}
+        onClick={() => { void retry(); }}
+        disabled={retrying}
       >
         Retry
       </Button>

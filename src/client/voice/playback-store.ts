@@ -10,6 +10,7 @@
 
 import { create } from "zustand";
 import { useSettingsStore } from "../stores/settings-store.js";
+import { playableSpeed } from "../../server/shared/voice-catalog.js";
 
 export type PlaybackState = "idle" | "loading" | "playing" | "paused" | "error";
 
@@ -19,13 +20,16 @@ interface PlaybackStore {
   positionMs: number;
   durationMs: number;
   errorMessage: string | null;
-  play: (turnId: string, text: string) => Promise<void>;
+  /** `autoplay`: nobody pressed Play, so a browser block is not an error (docs/163-voice-notes). */
+  play: (turnId: string, text: string, opts?: { autoplay?: boolean }) => Promise<void>;
   pause: () => void;
   resume: () => void;
   stop: () => void;
 }
 
 let audioEl: HTMLAudioElement | null = null;
+/** The newest `play()` or `stop()`; an older `play()` that settles late must change nothing. */
+let currentRequest = 0;
 const blobCache = new Map<string, string>();
 
 const MAX_CACHED_BLOBS = 32;
@@ -45,6 +49,12 @@ function rememberBlobUrl(key: string, url: string): void {
   }
 }
 
+function forgetBlobUrl(key: string): void {
+  const url = blobCache.get(key);
+  if (url) URL.revokeObjectURL(url);
+  blobCache.delete(key);
+}
+
 export const usePlaybackStore = create<PlaybackStore>((set, get) => {
   function teardownAudio(): void {
     if (audioEl) {
@@ -57,7 +67,7 @@ export const usePlaybackStore = create<PlaybackStore>((set, get) => {
     }
   }
 
-  function attachListeners(el: HTMLAudioElement): void {
+  function attachListeners(el: HTMLAudioElement, key: string): void {
     el.onloadedmetadata = () => {
       set({ durationMs: Number.isFinite(el.duration) ? el.duration * 1000 : 0 });
     };
@@ -69,6 +79,7 @@ export const usePlaybackStore = create<PlaybackStore>((set, get) => {
       set({ state: "idle", playingTurnId: null, positionMs: 0 });
     };
     el.onerror = () => {
+      forgetBlobUrl(key);
       teardownAudio();
       set({ state: "error", errorMessage: "Playback failed" });
     };
@@ -81,8 +92,12 @@ export const usePlaybackStore = create<PlaybackStore>((set, get) => {
     durationMs: 0,
     errorMessage: null,
 
-    play: async (turnId, text) => {
-      const { ttsProvider, ttsVoice, ttsSpeed } = useSettingsStore.getState();
+    play: async (turnId, text, opts) => {
+      const { ttsProvider, ttsVoice, ttsSpeed: storedSpeed } = useSettingsStore.getState();
+      const ttsSpeed = playableSpeed(ttsProvider, storedSpeed);
+      const request = ++currentRequest;
+      const superseded = () => request !== currentRequest;
+      const fail = () => { set({ state: "error", errorMessage: "Couldn't play — try again" }); };
 
       teardownAudio();
       set({ state: "loading", playingTurnId: turnId, positionMs: 0, durationMs: 0, errorMessage: null });
@@ -103,6 +118,7 @@ export const usePlaybackStore = create<PlaybackStore>((set, get) => {
             body: JSON.stringify({ text, voice: ttsVoice, speed: ttsSpeed, provider: ttsProvider }),
           });
           if (res.status === 204) {
+            if (superseded()) return;
             set({ state: "idle", playingTurnId: null });
             return;
           }
@@ -110,31 +126,37 @@ export const usePlaybackStore = create<PlaybackStore>((set, get) => {
             let detail = "";
             try { detail = ((await res.json()) as { error?: string }).error ?? ""; } catch { /* ignore */ }
             console.error(`Voice speak failed (${res.status})`, detail);
-            set({ state: "error", errorMessage: "Couldn't play — try again", playingTurnId: null });
+            if (!superseded()) fail();
             return;
           }
           const blob = await res.blob();
+          if (superseded()) return;
           url = URL.createObjectURL(blob);
           rememberBlobUrl(key, url);
         } catch (err) {
           console.error("Voice speak error", err);
-          set({ state: "error", errorMessage: "Couldn't play — try again", playingTurnId: null });
+          if (!superseded()) fail();
           return;
         }
       }
 
-      if (get().playingTurnId !== turnId) return;
-
       const el = new Audio(url);
       audioEl = el;
-      attachListeners(el);
+      attachListeners(el, key);
       try {
         await el.play();
-        if (get().playingTurnId === turnId) set({ state: "playing" });
+        if (!superseded()) set({ state: "playing" });
       } catch (err) {
+        if (superseded()) return;
         console.error("Audio play() rejected", err);
         teardownAudio();
-        set({ state: "error", errorMessage: "Couldn't play — try again", playingTurnId: null });
+        const blocked = err instanceof DOMException && err.name === "NotAllowedError";
+        if (!blocked) forgetBlobUrl(key);
+        if (blocked && opts?.autoplay) {
+          set({ state: "idle", playingTurnId: null });
+          return;
+        }
+        fail();
       }
     },
 
@@ -147,12 +169,20 @@ export const usePlaybackStore = create<PlaybackStore>((set, get) => {
 
     resume: () => {
       if (audioEl && get().state === "paused") {
-        void audioEl.play();
+        const el = audioEl;
         set({ state: "playing" });
+        el.play().catch((err: unknown) => {
+          // `pause()` rejects a pending play() with an AbortError.
+          if (audioEl !== el || (err instanceof DOMException && err.name === "AbortError")) return;
+          console.error("Audio play() rejected", err);
+          teardownAudio();
+          set({ state: "error", errorMessage: "Couldn't play — try again" });
+        });
       }
     },
 
     stop: () => {
+      currentRequest++;
       teardownAudio();
       set({ state: "idle", playingTurnId: null, positionMs: 0, durationMs: 0 });
     },

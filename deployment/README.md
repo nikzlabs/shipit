@@ -51,7 +51,7 @@ your answer. Two of them matter more than the rest:
   Answering `off` there means a prompt-injected agent could send your credentials out, and ShipIt
   stays reachable on loopback only (see *Sessions cannot reach this machine* below). With **no**
   answer the install keeps containment **on** — an agent cannot disable it by leaving the question
-  out.
+  out. A later run keeps an opt-out that was saved, and says so; `SHIPIT_EGRESS=on` ends it.
 
 **3. The install runs with the answers as variables.** Same command everyone else uses:
 
@@ -68,7 +68,7 @@ the machine changes.
 | Variable | Installer | Answers |
 |---|---|---|
 | `SHIPIT_HARNESSES` | both | which agent CLIs to install (`claude`, `codex`, `opencode`, `opencode2`, `grok`, `antigravity`) |
-| `SHIPIT_EGRESS` | both | `on` or `off` — the containment question, asked only on a host that cannot contain the agent network |
+| `SHIPIT_EGRESS` | both | `on` or `off` — the containment question, asked only on a host that cannot contain the agent network. On a host that can, `on` also ends an opt-out that an earlier install saved |
 | `SHIPIT_ACCESS` | VPS | `cloudflare`, `tailscale`, both, or `none` |
 | `SHIPIT_CF_DOMAIN` | VPS | the domain Cloudflare publishes ShipIt at |
 | `SHIPIT_CF_API_TOKEN` | VPS | **secret** — the Cloudflare token that creates the Zero Trust application |
