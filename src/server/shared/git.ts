@@ -1385,7 +1385,8 @@ export class GitManager {
     }
   }
 
-  async createAndPushTag(tag: string, message: string, remote = "origin", ref?: string): Promise<void> {
+  /** Resolves with the commit that the tag names. */
+  async createAndPushTag(tag: string, message: string, remote = "origin", ref?: string): Promise<string> {
     const sha = (await this.git.revparse([`${ref ?? "HEAD"}^{commit}`])).trim();
     const findings = await this.scanUnpublishedCommits(null, remote, sha);
     if (findings.length > 0) throw new SecretPushRefusedError(findings);
@@ -1410,6 +1411,7 @@ export class GitManager {
       throw err;
     }
     console.log("[git] created + pushed tag", tag);
+    return sha;
   }
 
   async commitPaths(paths: string[], message: string): Promise<string | null> {

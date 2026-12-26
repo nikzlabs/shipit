@@ -298,7 +298,8 @@ describe("GitManager.push in a repository that tracks files with Git LFS", () =>
     const oid = /oid sha256:([0-9a-f]{64})/.exec(run("git cat-file -p HEAD:art.png", workDir))?.[1] ?? "";
     const git = new GitManager(workDir);
 
-    await git.createAndPushTag("v1.0.0-rc.1", "rc");
+    const head = run("git rev-parse HEAD", workDir).trim();
+    expect(await git.createAndPushTag("v1.0.0-rc.1", "rc")).toBe(head);
     expect(run("git tag --list", bareDir)).toContain("v1.0.0-rc.1");
     expect(fs.existsSync(path.join(bareDir, "lfs", "objects", oid.slice(0, 2), oid.slice(2, 4), oid))).toBe(true);
 

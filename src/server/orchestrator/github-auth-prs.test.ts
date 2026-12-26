@@ -296,6 +296,14 @@ describe("viewPullRequest", () => {
       createdAt: "2026-08-01T00:00:00Z", updatedAt: "2026-08-02T00:00:00Z", mergedAt: null,
     });
   });
+
+  it.each([[true, "abc"], [false, undefined]])("gives the merge commit only of a merged PR (merged: %s)", async (merged, sha) => {
+    mockFetch({
+      html_url: "u", number: 3, base: { ref: "main" }, head: { ref: "feat" }, title: "T", body: "",
+      state: merged ? "closed" : "open", draft: false, merged, additions: 0, deletions: 0, merge_commit_sha: "abc",
+    });
+    expect((await viewPullRequest("tok", "o", "r", 3))?.mergeCommitSha).toBe(sha);
+  });
 });
 
 describe("listPullRequests", () => {

@@ -50,7 +50,7 @@ function makeGit(over: GitOverrides = {}) {
     getDefaultBranch: vi.fn(async () => "main"),
     listTags: vi.fn(async () => [] as string[]),
     tipCommitMessage: vi.fn(async () => null),
-    createAndPushTag: vi.fn(async () => {}),
+    createAndPushTag: vi.fn(async () => "abc123def456"),
     getHeadHash: vi.fn(async () => "abc123def456"),
     // Three different reads land here — version lookup, notes recovery, and the
     // workflow probe. A fake answering them alike could not fail on reading the
@@ -420,6 +420,58 @@ describe("prepareRelease — prerelease path is unaffected by the guard (docs/21
     expect(res.kind).toBe("prerelease-tagged");
     expect(calls.createAndPushTag).toHaveBeenCalled();
     expect(calls.countCommitsAhead).not.toHaveBeenCalled();
+  });
+});
+
+describe("the requested version is the version that is released", () => {
+  const prerelease = { releaseBranch: "stable", prerelease: true, confirm: true };
+
+  it.each(["0.4.0", "v0.4.0"])("refuses to tag the final version %s as a prerelease", async (bump) => {
+    const { git, calls } = makeGit();
+    await expect(prepareRelease(git, githubAuth, { dir, bump, ...prerelease })).rejects.toMatchObject({ statusCode: 400 });
+    await expect(planRelease(git, { dir, bump, prerelease: true })).rejects.toThrow(/0\.4\.0-rc\.1/);
+    expect(calls.createAndPushTag).not.toHaveBeenCalled();
+  });
+
+  it.each(["0.4.0-rc.1", "1.2.3--rc.1", "prerelease"])("refuses a final release PR for the prerelease %s", async (bump) => {
+    const { git, calls } = makeGit({ diffFiles: 4 });
+    await expect(
+      prepareRelease(git, githubAuth, { dir, bump, releaseBranch: "stable", from: "main" }),
+    ).rejects.toThrow(/--prerelease/);
+    expect(calls.createBranchFrom).not.toHaveBeenCalled();
+  });
+
+  it("still tags an explicit release candidate", async () => {
+    const { git, calls } = makeGit();
+    await prepareRelease(git, githubAuth, { dir, bump: "0.4.0-rc.3", ...prerelease });
+    expect(calls.createAndPushTag).toHaveBeenCalledWith("v0.4.0-rc.3", expect.anything(), "origin", undefined);
+  });
+
+  it.each(["1.0", "mjaor", "0.4.", "1..0", "01.2.3", "1.2.3-rc..1", "1.2.3+build.1", ""])("refuses the unknown bump %s", async (bump) => {
+    const { git, calls } = makeGit({ diffFiles: 4 });
+    await expect(planRelease(git, { dir, bump })).rejects.toMatchObject({ statusCode: 400 });
+    await expect(planRelease(git, { dir, bump, prerelease: true })).rejects.toMatchObject({ statusCode: 400 });
+    await expect(
+      prepareRelease(git, githubAuth, { dir, bump, releaseBranch: "stable", from: "main" }),
+    ).rejects.toMatchObject({ message: expect.stringContaining(bump) as string });
+    expect(calls.createBranchFrom).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["minor", "0.3.0-rc.1"],
+    ["major", "1.0.0-rc.1"],
+    ["patch", "0.2.1-rc.1"],
+    [undefined, "0.2.1-rc.1"],
+  ])("cuts the release candidate of a %s bump", async (bump, version) => {
+    const { git } = makeGit();
+    expect((await planRelease(git, { dir, bump, prerelease: true })).version).toBe(version);
+  });
+
+  it("reports the commit that the tag names, not the session's HEAD", async () => {
+    const { git, calls } = makeGit();
+    calls.createAndPushTag.mockResolvedValue("ta99ed");
+    const res = await prepareRelease(git, githubAuth, { dir, ...prerelease, from: "main" });
+    expect(res).toMatchObject({ kind: "prerelease-tagged", sha: "ta99ed" });
   });
 });
 

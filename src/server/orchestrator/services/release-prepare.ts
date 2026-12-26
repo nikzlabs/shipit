@@ -1,5 +1,6 @@
 import path from "node:path";
 import { rm } from "node:fs/promises";
+import semver from "semver";
 import type { GitManager } from "../../shared/git.js";
 import { restoreLfsAfterTreeRewrite } from "../git-lfs.js";
 import type { GitHubAuthManager } from "../github-auth.js";
@@ -126,12 +127,28 @@ async function computePlan(
   bump: string | undefined,
   prerelease: boolean,
 ): Promise<{ version: string; bumpType: ReleaseBumpType | "explicit" }> {
-  if (bump && bump.includes(".") && parseSemVer(bump)) {
-    return { version: bump.replace(/^v/, ""), bumpType: "explicit" };
+  const explicit = semver.parse(bump);
+  // The tag would keep build metadata, and package.json would not.
+  if (explicit?.build.length === 0) {
+    if (prerelease && explicit.prerelease.length === 0) {
+      throw new ServiceError(
+        400,
+        `${bump} is a final version, and --prerelease tags release candidates only. Pass the candidate ` +
+          `(for example ${explicit.version}-rc.1), or drop --prerelease to release ${bump}.`,
+      );
+    }
+    return { version: explicit.version, bumpType: "explicit" };
+  }
+  if (bump !== undefined && !BUMP_TYPES.has(bump)) {
+    throw new ServiceError(
+      400,
+      `Unknown bump or version "${bump}". Pass patch, minor, major, or a full version such as 1.0.0.`,
+    );
   }
 
   if (prerelease) {
-    const candidate = computeNextVersion(current, "prerelease");
+    const nextCore = bump === "major" || bump === "minor" ? bump : "prerelease";
+    const candidate = computeNextVersion(current, nextCore);
     if (!candidate) throw new ServiceError(400, `Could not parse the current version "${current}".`);
     const parsed = parseSemVer(candidate)!;
     const core = `${parsed.major}.${parsed.minor}.${parsed.patch}`;
@@ -144,7 +161,7 @@ async function computePlan(
     return { version: `${core}-rc.${maxN + 1}`, bumpType: "prerelease" };
   }
 
-  const bumpType = (bump && BUMP_TYPES.has(bump) ? bump : "patch") as ReleaseBumpType;
+  const bumpType = (bump ?? "patch") as ReleaseBumpType;
   const next = computeNextVersion(current, bumpType);
   if (!next) throw new ServiceError(400, `Could not parse the current version "${current}".`);
   return { version: next, bumpType };
@@ -263,6 +280,13 @@ export async function prepareRelease(
     return preparePrerelease(git, { version, tag, detected, from: args.from, confirm: args.confirm ?? false });
   }
 
+  if (semver.prerelease(version)) {
+    throw new ServiceError(
+      400,
+      `${version} is a prerelease, and a release PR ships final versions only. Pass --prerelease to tag it instead.`,
+    );
+  }
+
   const pluginSkills = args.restorePluginSkills ? presentPluginSkillCopies(args.dir) : [];
   try {
     return await prepareFinalRelease(git, githubAuth, args, detected, version, tag, bumpType);
@@ -359,8 +383,7 @@ async function preparePrerelease(
     await git.fetch("origin");
     ref = `origin/${opts.from}`;
   }
-  await git.createAndPushTag(opts.tag, `Release ${opts.tag}`, "origin", ref);
-  const sha = (await git.getHeadHash()) ?? "";
+  const sha = await git.createAndPushTag(opts.tag, `Release ${opts.tag}`, "origin", ref);
   return {
     kind: "prerelease-tagged",
     version: opts.version,

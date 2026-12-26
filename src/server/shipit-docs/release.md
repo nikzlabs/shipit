@@ -264,7 +264,9 @@ rc's do **not** go through the maintenance branch (they must not advance the
 stable line). For a `release-branch` repo, cut an rc with
 **`shipit release prepare --prerelease`** (then re-run with `--confirm` to push
 the `vX.Y.Z-rc.N` tag — a tag push is always confirmation-gated); CI publishes it
-as a GitHub *prerelease*. The by-hand equivalent is pushing a `vX.Y.Z-rc.N` tag
+as a GitHub *prerelease*. The candidate is for the next patch; pass `minor`,
+`major` or a full `X.Y.Z-rc.N` for another one. A final version with
+`--prerelease`, or a candidate without it, is refused. The by-hand equivalent is pushing a `vX.Y.Z-rc.N` tag
 with `"prerelease": true` in the marker. For a `tag-triggered` repo, set
 `"prerelease": true` and use a `vX.Y.Z-rc.N` tag the same way.
 

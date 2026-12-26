@@ -333,7 +333,11 @@ export class ReleaseStatusPoller {
       if (current.tag !== card.tag || current.phase !== "pr_open") return;
       if (!pr) return;
       if (pr.merged) {
-        this.setCard({ ...current, phase: "pr_merged" });
+        this.setCard({
+          ...current,
+          phase: "pr_merged",
+          ...(pr.mergeCommitSha ? { commitSha: pr.mergeCommitSha } : {}),
+        });
         void this.pollSession(sessionId).catch((err: unknown) => {
           console.error(`[release-poller] post-merge poll error for ${sessionId}:`, err);
         });
@@ -379,7 +383,10 @@ export class ReleaseStatusPoller {
       return;
     }
 
-    if (checks?.state === "failure") {
+    // Another workflow on the same commit can fail before the release workflow registers its next job,
+    // so a failure counts only when the poll before saw it settled too.
+    const settledFailure = (c: ReleaseStatusSummary["checks"]) => c?.state === "failure" && c.pending === 0;
+    if (checks && settledFailure(checks) && settledFailure(current.checks)) {
       this.setCard({
         ...current,
         phase: "failed",

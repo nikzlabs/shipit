@@ -17,7 +17,14 @@ function report(io: ShimIO, body: Record<string, unknown>, json: boolean, lines:
   success(io, lines.join("\n"));
 }
 
+/** parseFlags drops the value of a switch, so `--confirm=false` would confirm. */
+function refuseSwitchValues(args: string[], io: ShimIO): void {
+  const arg = args.find((a) => /^--(?:confirm|prerelease|bootstrap|allow-empty|json)=/.test(a));
+  if (arg) fail(io, `${arg.split("=")[0]} takes no value: pass it to turn it on, or leave it out.`);
+}
+
 export async function handleReleasePlan(args: string[], deps: RunDeps): Promise<void> {
+  refuseSwitchValues(args, deps.io);
   const parsed = parseFlags(args, {
     values: { "--version-source-path": "versionSourcePath" },
     booleans: { "--json": "json", "--prerelease": "prerelease" },
@@ -26,7 +33,8 @@ export async function handleReleasePlan(args: string[], deps: RunDeps): Promise<
     fail(deps.io, `Unsupported flag for shipit release plan: ${parsed.unsupported[0]}\n${REJECTED_HELP}`);
   }
   const payload: Record<string, unknown> = {};
-  if (parsed.positional[0]) payload.bump = parsed.positional[0];
+  if (parsed.positional.length > 1) fail(deps.io, `Unexpected argument: ${parsed.positional[1]}`);
+  if (parsed.positional[0] !== undefined) payload.bump = parsed.positional[0];
   if (parsed.booleans.has("prerelease")) payload.prerelease = true;
   if (parsed.values.versionSourcePath) payload.versionSourcePath = parsed.values.versionSourcePath;
 
@@ -47,6 +55,7 @@ export async function handleReleasePlan(args: string[], deps: RunDeps): Promise<
 }
 
 export async function handleReleasePrepare(args: string[], deps: RunDeps): Promise<void> {
+  refuseSwitchValues(args, deps.io);
   const parsed = parseFlags(args, {
     values: {
       "--from": "from",
@@ -68,7 +77,8 @@ export async function handleReleasePrepare(args: string[], deps: RunDeps): Promi
   }
 
   const payload: Record<string, unknown> = {};
-  if (parsed.positional[0]) payload.bump = parsed.positional[0];
+  if (parsed.positional.length > 1) fail(deps.io, `Unexpected argument: ${parsed.positional[1]}`);
+  if (parsed.positional[0] !== undefined) payload.bump = parsed.positional[0];
   if (parsed.booleans.has("prerelease")) payload.prerelease = true;
   if (parsed.booleans.has("confirm")) payload.confirm = true;
   if (parsed.booleans.has("bootstrap")) payload.bootstrap = true;
