@@ -875,18 +875,14 @@ export const usePrStore = create<PrState>((set, get) => ({
   },
 
   toggleAutoMerge: async (sessionId, enabled) => {
-
     const prevAutoMerge = get().autoMergeBySession[sessionId];
     const prevCardAutoMerge = get().cardBySession[sessionId]?.autoMerge;
-
     const armedForPrNumber = livePrNumber(get(), sessionId);
+    const base = selectActiveAutoMerge(get(), sessionId) ?? { mergeMethod: "squash" as const };
+    const optimistic = { ...base, enabled, armedForPrNumber };
 
     set((state) => {
       const existing = state.cardBySession[sessionId];
-      const base = selectActiveAutoMerge(state, sessionId)
-        ?? { enabled: false, mergeMethod: "squash" as const };
-
-      const optimistic = { ...base, enabled, armedForPrNumber };
       return {
         autoMergeBySession: {
           ...state.autoMergeBySession,
@@ -919,6 +915,18 @@ export const usePrStore = create<PrState>((set, get) => ({
       });
     };
 
+    const failed = (message = "Failed to change auto-merge") => {
+      // The status stream can confirm Off while the HTTP request is still waiting for GitHub.
+      const current = get().autoMergeBySession[sessionId];
+      if (current === optimistic) {
+        revert();
+      } else if (!enabled && armedForPrNumber !== undefined
+        && current?.armedForPrNumber === armedForPrNumber && !current.enabled) {
+        message = `Auto-merge is off in ShipIt. GitHub may still merge PR #${armedForPrNumber}.`;
+      }
+      useUiStore.getState().setToast({ message, variant: "error" });
+    };
+
     try {
       const res = await fetch(`/api/sessions/${sessionId}/pr/auto-merge`, {
         method: "POST",
@@ -931,8 +939,7 @@ export const usePrStore = create<PrState>((set, get) => ({
       if (!res.ok) {
         const data = await res.json().catch(() => ({})) as { error?: string };
         console.error("[pr-store] Auto-merge toggle failed:", data.error);
-        revert();
-        useUiStore.getState().setToast({ message: data.error ?? "Failed to change auto-merge", variant: "error" });
+        failed(data.error);
         return;
       }
       const data = await res.json() as {
@@ -941,7 +948,9 @@ export const usePrStore = create<PrState>((set, get) => ({
         managed?: boolean;
         managedReason?: AutoMergeManagedReason;
         reason?: string;
+        warning?: string;
       };
+      if (data.warning) useUiStore.getState().setToast({ message: data.warning, variant: "error" });
       set((state) => {
         const existing = state.cardBySession[sessionId];
 
@@ -981,8 +990,7 @@ export const usePrStore = create<PrState>((set, get) => ({
       });
     } catch (err) {
       console.error("[pr-store] Auto-merge toggle failed:", err);
-      revert();
-      useUiStore.getState().setToast({ message: "Failed to change auto-merge", variant: "error" });
+      failed();
     }
   },
 
