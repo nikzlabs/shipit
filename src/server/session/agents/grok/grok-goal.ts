@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { randomUUID } from "node:crypto";
+import { StringDecoder } from "node:string_decoder";
 import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import type {
   AgentGoal,
@@ -187,8 +188,9 @@ function runOneGoalPrompt(opts: GrokGoalControlOptions, prompt: string, deadline
       else resolve(result);
     };
 
+    const stdoutText = new StringDecoder("utf8");
     proc.stdout?.on("data", (chunk: Buffer) => {
-      buffer += chunk.toString("utf-8");
+      buffer += stdoutText.write(chunk);
       const lines = buffer.split("\n");
       buffer = lines.pop() ?? "";
       for (const line of lines) {

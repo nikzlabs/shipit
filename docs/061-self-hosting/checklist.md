@@ -24,7 +24,7 @@
 
 ### Core proxy infrastructure
 - [x] Create `src/server/orchestrator/docker-proxy.ts` with `createDockerProxy(deps)`
-- [x] Bind to Docker bridge gateway IP (resolved via `docker network inspect bridge` at startup)
+- [x] Listen on port 2375 in the orchestrator's container
 - [x] Source IP → session lookup via `containerManager.getSessionByContainerIp()` returning `{ sessionId, hostWorkspaceDir, dockerAccess }`
 - [x] `dockerAccess` gate: reject requests from non-Docker sessions with 403
 - [x] Request body size limit (10 MB); `POST /build` piped through without buffering
@@ -100,7 +100,7 @@
 - [x] Add `dockerAccess: boolean` to `ContainerConfig`
 - [x] Build `Dockerfile.session-worker.docker` — base image + Docker CLI binary (no daemon)
 - [x] In `create()`, when `dockerAccess` is true: use Docker-capable image
-- [x] Set `DOCKER_HOST=tcp://{orchestrator-bridge-ip}:{proxy-port}` env var
+- [x] Set `DOCKER_HOST=tcp://shipit:2375` env var
 - [x] Create session-specific bridge network `shipit-session-{sessionId}`
 - [x] Set `COMPOSE_PROJECT_NAME=shipit-{sessionId-prefix}` env var
 

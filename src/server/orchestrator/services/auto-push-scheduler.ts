@@ -39,6 +39,8 @@ export interface AutoPushScheduler {
   schedule(git: GitManager, sessionId: string | undefined): void;
   /** Cancel only after a synchronous push has replaced this one. */
   cancel(sessionId: string | undefined): void;
+  /** Another flow pushed the branch. An armed push stays: it can carry a newer commit. */
+  branchPublished: (sessionId: string) => void;
   cancelAll(): void;
   pending(sessionId: string): boolean;
 }
@@ -207,6 +209,7 @@ export function createAutoPushScheduler(deps: AutoPushDeps): AutoPushScheduler {
       arm(git, sessionId, deps.debounceMs);
     },
     cancel,
+    branchPublished: (sessionId) => { notifiedDiverged.delete(sessionId); },
     cancelAll(): void {
       for (const sessionId of [...timers.keys()]) {
         // Shutdown drops unreplaced pushes; report each commit left local.

@@ -53,6 +53,7 @@ const GUARDED_FIELDS: readonly string[] = [
   "Memory",
   "CpuQuota",
   "CpuPeriod",
+  "NanoCpus",
   "CpuShares",
   "PidsLimit",
   // sanitizeContainerCreate: fields it deletes. An alias survives the delete.
@@ -74,6 +75,9 @@ const GUARDED_FIELDS: readonly string[] = [
   // POST /volumes/create.
   "Driver",
   "DriverOpts",
+  // POST /networks/create: the address range.
+  "IPAM",
+  "Config",
   // POST /networks/{id}/connect and /disconnect: the container the ownership check reads.
   "Container",
 ];

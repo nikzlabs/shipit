@@ -110,6 +110,13 @@ describe("QuickCaptureOverlay on a non-runnable install (docs/257 req 3)", () =>
     render(<QuickCaptureOverlay onAddRepo={vi.fn()} />);
     expect(screen.getByPlaceholderText(LIVE_PLACEHOLDER)).not.toBeDisabled();
     expect(screen.getByLabelText("Add files")).not.toBeDisabled();
-    expect(startRecording).toHaveBeenCalled();
+    expect(startRecording).toHaveBeenCalledWith({ hotkeyHeld: false });
+  });
+
+  it("tells the recorder that the hotkey that opened it is still held", () => {
+    useSettingsStore.setState({ canRunTurns: true });
+    useUiStore.setState({ quickCaptureAutoMic: "hotkey" });
+    render(<QuickCaptureOverlay onAddRepo={vi.fn()} />);
+    expect(startRecording).toHaveBeenCalledWith({ hotkeyHeld: true });
   });
 });

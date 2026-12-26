@@ -438,6 +438,8 @@ describe("AskUserQuestion", () => {
       fireEvent.click(screen.getByTestId("option-other"));
       const input = screen.getByTestId("other-input");
       fireEvent.change(input, { target: { value: "My custom answer" } });
+      fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+      expect(onAnswer).not.toHaveBeenCalled();
       fireEvent.keyDown(input, { key: "Enter" });
       expect(onAnswer).toHaveBeenCalledWith("t1", { "0": "My custom answer" }, "My custom answer");
     });

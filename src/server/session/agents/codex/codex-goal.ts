@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
 import type {
   AgentGoal,
   AgentGoalCommand,
@@ -94,8 +95,9 @@ export async function runCodexGoalControl(opts: GoalControlOptions): Promise<Age
     pending.clear();
   };
 
+  const stdoutText = new StringDecoder("utf8");
   proc.stdout?.on("data", (chunk: Buffer) => {
-    buffer += chunk.toString("utf-8");
+    buffer += stdoutText.write(chunk);
     const lines = buffer.split("\n");
     buffer = lines.pop() ?? "";
     for (const line of lines) {

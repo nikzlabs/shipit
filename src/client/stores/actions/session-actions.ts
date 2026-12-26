@@ -21,14 +21,26 @@ function sessionRepoUrl(sessionId?: string): string | null {
   const id = sessionId ?? session.sessionId;
   if (!id) return useRepoStore.getState().activeRepoUrl ?? null;
   const found = session.sessions.find((s) => s.id === id);
-  return found ? (found.remoteUrl ?? null) : `session:${id}`;
+  if (found) return found.remoteUrl ?? null;
+  // A claimed session is in no list before its first message.
+  const claimedFor = useRepoStore.getState().sessionRepoUrls[id];
+  return claimedFor === undefined ? `session:${id}` : claimedFor || null;
 }
 
-function scopeIssuesToSession(sessionId?: string) {
+export function scopeIssuesToSession(sessionId?: string) {
   useIssuesStore.getState().setRepoScope(sessionRepoUrl(sessionId));
 }
 
-export function resetSessionState() {
+/**
+ * A page opened on a session has not scoped its issues yet. Do it when that session is left,
+ * because the next scope decides whether the repository changes.
+ */
+export function scopeIssuesOnLeave(sessionId: string | undefined) {
+  if (sessionId && useIssuesStore.getState().repoScope === null) scopeIssuesToSession(sessionId);
+}
+
+/** `newSessionRepoUrl` is the repository of the session about to be claimed, if any. */
+export function resetSessionState(newSessionRepoUrl?: string) {
   useSessionStore.getState().reset();
   useGitStore.getState().reset();
   useFileStore.getState().reset();
@@ -37,10 +49,13 @@ export function resetSessionState() {
   useUiStore.getState().reset();
   usePreviewStore.getState().reset();
   usePresentStore.getState().reset();
+  // As in `resumeSessionInternal`: a file chip names a file of the session being left.
+  useSettingsStore.getState().clearPendingFiles();
 
   usePluginReposStore.getState().reset();
 
-  scopeIssuesToSession();
+  if (newSessionRepoUrl) useIssuesStore.getState().setRepoScope(newSessionRepoUrl);
+  else scopeIssuesToSession();
 }
 
 /**
@@ -76,6 +91,7 @@ export function resumeSessionInternal(sessionId: string) {
   );
   const preview = usePreviewStore.getState();
   if (outgoingSessionId) preview.snapshotSession(outgoingSessionId);
+  scopeIssuesOnLeave(outgoingSessionId);
 
   const session = useSessionStore.getState();
   session.setSessionId(sessionId);

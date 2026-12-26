@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
+import { StringDecoder } from "node:string_decoder";
 import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { killChild, killProcessTree } from "../../../shared/kill-child.js";
 import { ANTIGRAVITY_TOOLS_OFF_REFUSAL } from "../../../shared/agent-tools-off.js";
@@ -36,6 +37,7 @@ import { antigravityInstructionMessages } from "./instructions.js";
 import { antigravityToolArguments } from "./tool-arguments.js";
 import { antigravitySubagentInput, normalizeAntigravityToolCall } from "./antigravity-tool-normalizer.js";
 import { shipitToolSpec } from "../../mcp-tool-spec.js";
+import { exitCodeOf } from "../exit-code.js";
 import {
   AntigravityUsageAccumulator,
   antigravityStderrErrorText,
@@ -98,6 +100,7 @@ export class AntigravityAdapter
   /** Set when WE signalled a process that had delivered a result but not exited. */
   private reapedAfterResult = false;
   private exitCode: number | null = null;
+  private exitSignal: NodeJS.Signals | null = null;
   private exited = false;
   private settled = false;
   private drainTimer: NodeJS.Timeout | null = null;
@@ -126,6 +129,7 @@ export class AntigravityAdapter
     this.interrupted = false;
     this.reapedAfterResult = false;
     this.exitCode = null;
+    this.exitSignal = null;
     this.exited = false;
     this.settled = false;
     this.resultDurationMs = undefined;
@@ -260,13 +264,15 @@ export class AntigravityAdapter
       console.warn(`[antigravity] could not write the prompt to stdin: ${String(err)}`);
     }
 
+    const stdoutText = new StringDecoder("utf8");
     this.proc.stdout?.on("data", (chunk: Buffer) => {
-      this.buffer += chunk.toString("utf-8");
+      this.buffer += stdoutText.write(chunk);
       this.drainLines();
     });
 
+    const stderrText = new StringDecoder("utf8");
     this.proc.stderr?.on("data", (chunk: Buffer) => {
-      const text = chunk.toString("utf-8");
+      const text = stderrText.write(chunk);
       this.stderrAll += text;
       this.stderrBuffer += text;
       this.drainStderrLines();
@@ -278,9 +284,10 @@ export class AntigravityAdapter
 
     // `close` can stay pending when a descendant (an MCP server, a browser) holds stdout, and
     // killProcessTree cannot reach it once the CLI exited, so `exit` must settle the turn too.
-    this.proc.on("exit", (code) => {
+    this.proc.on("exit", (code, signal) => {
       this.exited = true;
       this.exitCode = code;
+      this.exitSignal = signal;
       if (this.drainTimer) clearTimeout(this.drainTimer);
       // Give the stream a moment to finish arriving, then settle regardless.
       this.drainTimer = setTimeout(() => {
@@ -307,7 +314,7 @@ export class AntigravityAdapter
     this.emitTerminalResult();
     this.cleanupTurnFiles();
     this.proc = null;
-    this.emit("done", this.exitCode ?? 0);
+    this.emit("done", this.reapedAfterResult ? this.exitCode ?? 0 : exitCodeOf(this.exitCode, this.exitSignal));
   }
 
   /** docs/209 disclosure: the CLI follows symlinked skill directories (probed). */

@@ -82,12 +82,27 @@ export function createServiceProxy(
     timer.unref();
   };
 
-  const drop = (err: unknown): void => {
+  // A close rejects every call on the client, so a dropped client with calls stays open until they end.
+  const calls = new Map<Client, number>();
+  const retired = new Set<Client>();
+
+  const drop = (failed: Client | null, err: unknown): void => {
     if (reachable) log(`lost ${url}: ${describe(err)}`);
     reachable = false;
-    const old = client;
     client = null;
-    if (old) void old.close().catch(() => undefined);
+    if (!failed) return;
+    if (calls.has(failed)) retired.add(failed);
+    else void failed.close().catch(() => undefined);
+  };
+
+  const endCall = (c: Client): void => {
+    const left = (calls.get(c) ?? 0) - 1;
+    if (left > 0) {
+      calls.set(c, left);
+      return;
+    }
+    calls.delete(c);
+    if (retired.delete(c)) void c.close().catch(() => undefined);
   };
 
   const setTools = (next: Tool[]): void => {
@@ -124,14 +139,22 @@ export function createServiceProxy(
       const page = await c.listTools(cursor ? { cursor } : undefined, { timeout: timing.connectTimeoutMs });
       all.push(...page.tools);
       cursor = page.nextCursor;
+      if (c !== client) break;
     } while (cursor);
     return all;
   };
 
   const runSync = async (): Promise<void> => {
+    let c: Client | null = null;
+    // A failed call can drop the connection while its list is read; that answer says nothing about a new one.
+    const replaced = (): boolean => c !== null && c !== client && !stopped;
     try {
-      client ??= await openClient();
-      const next = await listAll(client);
+      c = client ??= await openClient();
+      const next = await listAll(c);
+      if (replaced()) {
+        await runSync();
+        return;
+      }
       if (stopped) throw new Error("stopped");
       if (!reachable) log(`connected to ${url} (${next.length} tools)`);
       reachable = true;
@@ -139,7 +162,11 @@ export function createServiceProxy(
       setTools(next);
       schedule(timing.refreshMs);
     } catch (err) {
-      drop(err);
+      if (replaced()) {
+        await runSync();
+        return;
+      }
+      drop(c, err);
       schedule(retryMs);
       retryMs = Math.min(retryMs * 2, timing.retryMaxMs);
     }
@@ -171,6 +198,7 @@ export function createServiceProxy(
     if (!client) await sync();
     const c = client;
     if (!c) return unreachable("no connection");
+    calls.set(c, (calls.get(c) ?? 0) + 1);
     try {
       return await c.request(
         { method: "tools/call", params: req.params },
@@ -184,10 +212,14 @@ export function createServiceProxy(
         return { content: [{ type: "text", text: err.message }], isError: true };
       }
       // Not retried: the service can have done the work before the connection broke.
-      drop(err);
-      retryMs = timing.retryMinMs;
-      schedule(retryMs);
+      if (c === client) {
+        drop(c, err);
+        retryMs = timing.retryMinMs;
+        schedule(retryMs);
+      }
       return unreachable(describe(err));
+    } finally {
+      endCall(c);
     }
   });
 
@@ -200,9 +232,10 @@ export function createServiceProxy(
       stopped = true;
       if (timer) clearTimeout(timer);
       timer = null;
-      const old = client ?? opening;
+      const open = [client ?? opening, ...retired].filter((c) => c !== null);
       client = null;
-      await old?.close().catch(() => undefined);
+      retired.clear();
+      await Promise.all(open.map((c) => c.close().catch(() => undefined)));
     },
   };
 }

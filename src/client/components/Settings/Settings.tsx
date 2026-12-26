@@ -47,13 +47,6 @@ export function Settings({
   // eslint-disable-next-line no-restricted-syntax -- cleanup: drafts outlive this component, so closing has to drop them
   useEffect(() => () => { useSettingsStore.getState().clearSettingDrafts(); }, []);
 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      onClose();
-    }
-  };
-
   const dialogClass = activeTab === "skills"
     ? "rounded-lg border-(--color-border-secondary) max-w-5xl w-full md:mx-4 flex flex-col md:h-[80vh] max-md:h-full"
     : activeTab === "schedules"
@@ -65,7 +58,6 @@ export function Settings({
       <DialogContent
         className={dialogClass}
         data-testid="settings-backdrop"
-        onKeyDown={handleKeyDown}
       >
         <div className="flex items-center px-5 py-4 border-b border-(--color-border-secondary)">
           <DialogTitle className="text-lg font-semibold">Settings</DialogTitle>

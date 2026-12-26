@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import { randomUUID } from "node:crypto";
+import { StringDecoder } from "node:string_decoder";
 import { killChild, killProcessTree } from "../../../shared/kill-child.js";
 import type { ClaudeEvent, PermissionMode, ServiceRouting } from "../../../shared/types.js";
 import { stripAnsi } from "../../../shared/strip-ansi.js";
@@ -42,6 +43,7 @@ import {
   hideHarnessCredentialsFromShell,
 } from "../../../shared/spawn-routing.js";
 import { shipitToolSpec } from "../../mcp-tool-spec.js";
+import { exitCodeOf } from "../exit-code.js";
 
 const AUTH_ERROR_PATTERNS = [
   "not authenticated",
@@ -334,16 +336,18 @@ export class ClaudeProcess extends EventEmitter {
       this.watchdog = null;
     }, 30_000);
 
+    const stdoutText = new StringDecoder("utf8");
     this.proc.stdout?.on("data", (chunk: Buffer) => {
       this.clearWatchdog();
-      this.buffer += stripAnsi(chunk.toString("utf-8"));
+      this.buffer += stripAnsi(stdoutText.write(chunk));
       this.drainLines();
     });
 
     // Buffer lines: an auth phrase can span pipe chunks.
+    const stderrText = new StringDecoder("utf8");
     this.proc.stderr?.on("data", (chunk: Buffer) => {
       this.clearWatchdog();
-      this.stderrBuffer += stripAnsi(chunk.toString("utf-8"));
+      this.stderrBuffer += stripAnsi(stderrText.write(chunk));
       this.drainStderrLines();
     });
 
@@ -360,7 +364,7 @@ export class ClaudeProcess extends EventEmitter {
       this.stdinFailure = err;
     });
 
-    this.proc.on("close", (exitCode) => {
+    this.proc.on("close", (exitCode, signal) => {
       this.clearWatchdog();
       this.drainLines(true);
       this.drainStderrLines(true);
@@ -369,7 +373,7 @@ export class ClaudeProcess extends EventEmitter {
       }
       removeFileQuietly(this.systemPromptFile);
       this.systemPromptFile = null;
-      this.emit("done", exitCode ?? 0);
+      this.emit("done", exitCodeOf(exitCode, signal));
       this.proc = null;
     });
 
@@ -597,14 +601,16 @@ export class StreamingClaudeProcess extends EventEmitter {
 
     this.buffer = "";
 
+    const stdoutText = new StringDecoder("utf8");
     this.proc.stdout?.on("data", (chunk: Buffer) => {
       this.clearWatchdog();
-      this.buffer += chunk.toString("utf-8");
+      this.buffer += stdoutText.write(chunk);
       this.drainLines();
     });
 
+    const stderrText = new StringDecoder("utf8");
     this.proc.stderr?.on("data", (chunk: Buffer) => {
-      const text = chunk.toString("utf-8");
+      const text = stderrText.write(chunk);
       const trimmed = text.trim();
       if (!trimmed) return;
       this.checkAuthMessages(trimmed);
@@ -623,12 +629,12 @@ export class StreamingClaudeProcess extends EventEmitter {
       this.emit("log", "server", `Write to the Claude CLI failed (${err.code ?? "unknown"}). The message was not delivered.`);
     });
 
-    this.proc.on("close", (exitCode) => {
+    this.proc.on("close", (exitCode, signal) => {
       this.clearWatchdog();
       this.drainLines(true);
       removeFileQuietly(this.systemPromptFile);
       this.systemPromptFile = null;
-      this.emit("done", exitCode ?? 0);
+      this.emit("done", exitCodeOf(exitCode, signal));
       this.proc = null;
     });
 

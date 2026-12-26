@@ -1363,6 +1363,137 @@ describe("rebase-driver: planning#369 up-to-date branch with unpushed commits", 
     expect(await git.getRefHash("origin/feature")).toBe(racerSha);
   });
 
+  describe("when the session amended a commit that it already pushed", () => {
+    function setupAmendedCommit() {
+      const repo = setupUnpushedCommit(tmpDir);
+      execSync("git push origin feature && git commit --amend -m 'Reworded'", { cwd: repo.workDir, stdio: "pipe" });
+      const runner = new SessionRunner({ sessionId: "s1", sessionDir: repo.workDir, defaultAgentId: "claude" });
+      const manual = { ...deps(repo.git, runner, true), recordSyncCard: true, userStarted: true };
+      const remoteHead = () => execSync("git rev-parse refs/heads/feature", { cwd: repo.bareDir }).toString().trim();
+      return { ...repo, runner, manual, remoteHead };
+    }
+
+    it("a manual sync publishes the amended commit", async () => {
+      const { git, manual, remoteHead } = setupAmendedCommit();
+
+      const result = await runFlow(manual, "main");
+
+      expect(remoteHead()).toBe(await git.getHeadHash());
+      expect(result).toMatchObject({ status: "up_to_date", forcePushed: true });
+    });
+
+    it("a manual sync keeps a commit that somebody else pushed on top of the old one", async () => {
+      const { bareDir, manual, remoteHead } = setupAmendedCommit();
+      const racerSha = raceCommitOntoOriginFeature(bareDir);
+      const captured: { role: string; text: string }[] = [];
+
+      await expect(runFlow({ ...manual, chatHistoryManager: makeStubHistory(captured) }, "main")).rejects.toThrow("does not have");
+
+      expect(remoteHead()).toBe(racerSha);
+      expect(captured.map((m) => m.text)).toEqual([expect.stringContaining("Sync with `main` did not start")]);
+    });
+
+    it("a manual sync publishes it also when the clone does not track the branch", async () => {
+      const { git, workDir, manual, remoteHead } = setupAmendedCommit();
+      execSync(
+        "git config remote.origin.fetch +refs/heads/main:refs/remotes/origin/main && git update-ref -d refs/remotes/origin/feature",
+        { cwd: workDir, stdio: "pipe" },
+      );
+
+      const result = await runFlow(manual, "main");
+
+      expect(remoteHead()).toBe(await git.getHeadHash());
+      expect(result).toMatchObject({ forcePushed: true });
+    });
+
+    it("a manual sync keeps somebody else's commit also when the base gains it during the sync", async () => {
+      const { git, workDir, bareDir, manual, remoteHead } = setupAmendedCommit();
+      const racerSha = raceCommitOntoOriginFeature(bareDir);
+      const read = git.remoteBranchSha.bind(git);
+      vi.spyOn(git, "remoteBranchSha").mockImplementation(async (...args) => {
+        execSync("git update-ref refs/remotes/origin/main refs/remotes/origin/feature", { cwd: workDir, stdio: "pipe" });
+        return read(...args);
+      });
+
+      await expect(runFlow(manual, "main")).rejects.toThrow("does not have");
+
+      expect(remoteHead()).toBe(racerSha);
+    });
+
+    it("a manual sync says that nothing was pushed when the remote head cannot be read", async () => {
+      const { git, manual, remoteHead } = setupAmendedCommit();
+      const pushed = remoteHead();
+      const captured: { role: string; text: string }[] = [];
+      vi.spyOn(git, "remoteBranchSha").mockResolvedValue(null);
+
+      const result = await runFlow({ ...manual, chatHistoryManager: makeStubHistory(captured) }, "main");
+
+      expect(remoteHead()).toBe(pushed);
+      expect(result).toMatchObject({ forcePushed: false });
+      expect(captured.map((m) => m.text)).toContainEqual(expect.stringContaining("was not pushed"));
+    });
+
+    it("a manual sync says that nothing was pushed when GitHub refuses the push", async () => {
+      const { git, manual } = setupAmendedCommit();
+      const captured: { role: string; text: string }[] = [];
+      vi.spyOn(git, "forcePushWithLease").mockRejectedValue(new Error("remote: error: GH006: Protected branch update failed"));
+
+      const result = await runFlow({ ...manual, chatHistoryManager: makeStubHistory(captured) }, "main");
+
+      expect(result).toMatchObject({ forcePushed: false });
+      expect(captured.map((m) => m.text)).toContainEqual(expect.stringMatching(/was not pushed.*GH006/));
+    });
+
+    it("a manual sync publishes a branch that was deleted on the remote", async () => {
+      const { git, bareDir, manual, remoteHead } = setupAmendedCommit();
+      execSync("git update-ref -d refs/heads/feature", { cwd: bareDir, stdio: "pipe" });
+
+      const result = await runFlow(manual, "main");
+
+      expect(remoteHead()).toBe(await git.getHeadHash());
+      expect(result).toMatchObject({ forcePushed: true });
+    });
+
+    it("a manual sync keeps a commit that arrives after the check", async () => {
+      const { git, bareDir, manual, remoteHead } = setupAmendedCommit();
+      let racerSha = "";
+      const push = git.forcePushWithLease.bind(git);
+      vi.spyOn(git, "forcePushWithLease").mockImplementation(async (...args) => {
+        racerSha = raceCommitOntoOriginFeature(bareDir);
+        return push(...args);
+      });
+
+      const result = await runFlow(manual, "main");
+
+      expect(racerSha).not.toBe("");
+      expect(remoteHead()).toBe(racerSha);
+      expect(result).toMatchObject({ forcePushed: false });
+    });
+
+    it("a manual sync does not remove pushed commits from a session that only moved back", async () => {
+      const { git, workDir, manual, remoteHead } = setupAmendedCommit();
+      const pushed = remoteHead();
+      execSync("git reset --hard HEAD~1", { cwd: workDir, stdio: "pipe" });
+      const push = vi.spyOn(git, "forcePushWithLease");
+
+      const result = await runFlow(manual, "main");
+
+      expect(remoteHead()).toBe(pushed);
+      expect(result).toMatchObject({ forcePushed: false });
+      expect(push).not.toHaveBeenCalled();
+    });
+
+    it("an automatic attempt reports it and pushes nothing", async () => {
+      const { git, runner, remoteHead } = setupAmendedCommit();
+      const pushed = remoteHead();
+
+      const result = await runAutoResolveAttempt(deps(git, runner, true), "main");
+
+      expect(result).toMatchObject({ outcome: "error", lastError: expect.stringContaining("never pushed") });
+      expect(remoteHead()).toBe(pushed);
+    });
+  });
+
   it("remote moves between the ancestor check and the push — the lease rejects it", async () => {
     const { workDir, bareDir, git } = setupUnpushedCommit(tmpDir);
     const preRacer = await git.getRefHash("origin/feature");

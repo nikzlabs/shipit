@@ -86,7 +86,8 @@ interface UiState {
   sessionSettingsDialogOpen: boolean;
   quickCaptureOpen: boolean;
 
-  quickCaptureAutoMic: boolean;
+  /** `"hotkey"` when a held key opened the overlay, so that its release stops the recording. */
+  quickCaptureAutoMic: boolean | "hotkey";
   settingsTab: SettingsTab;
   /** docs/324-scheduled-sessions — the schedule Settings → Schedules opens at (`openScheduleSettings`). */
   settingsScheduleId: string | null;
@@ -134,7 +135,7 @@ interface UiState {
   setSettingsOpen: (open: boolean) => void;
   setSandboxDialogOpen: (open: boolean) => void;
   setSessionSettingsDialogOpen: (open: boolean) => void;
-  setQuickCaptureOpen: (open: boolean, autoMic?: boolean) => void;
+  setQuickCaptureOpen: (open: boolean, autoMic?: boolean | "hotkey") => void;
   setQuickCaptureAutoMic: (active: boolean) => void;
   setSettingsTab: (tab: SettingsTab) => void;
   setSettingsScheduleId: (id: string | null) => void;

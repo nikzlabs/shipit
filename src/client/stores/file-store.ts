@@ -7,24 +7,24 @@ import type { FilePreviewAction } from "../components/FilePreviewModal.js";
 import { getLocalStorageObject, getSavedDraftUploads, saveDraftUploads } from "../utils/local-storage.js";
 import { useSessionStore } from "./session-store.js";
 
-const DELETED_UPLOADS_KEY = "shipit:deletedUploads";
-function getDeletedUploads(): Set<string> {
-  return getLocalStorageObject<Set<string>>(DELETED_UPLOADS_KEY, new Set(), (parsed) => new Set(parsed as string[]));
+// Per session, because upload paths such as `/uploads/image.png` repeat across sessions.
+const DELETED_UPLOADS_KEY_PREFIX = "shipit:deletedUploads:";
+function getDeletedUploads(sessionId: string): Set<string> {
+  return getLocalStorageObject<Set<string>>(DELETED_UPLOADS_KEY_PREFIX + sessionId, new Set(), (parsed) => new Set(parsed as string[]));
 }
-export function markUploadDeleted(path: string) {
-  const set = getDeletedUploads();
+function saveDeletedUploads(sessionId: string, paths: Set<string>) {
+  if (paths.size > 0) localStorage.setItem(DELETED_UPLOADS_KEY_PREFIX + sessionId, JSON.stringify([...paths]));
+  else localStorage.removeItem(DELETED_UPLOADS_KEY_PREFIX + sessionId);
+}
+export function markUploadDeleted(sessionId: string, path: string) {
+  const set = getDeletedUploads(sessionId);
   set.add(path);
-  localStorage.setItem(DELETED_UPLOADS_KEY, JSON.stringify([...set]));
+  saveDeletedUploads(sessionId, set);
 }
 // A re-upload can reuse the path, so its old tombstone must go.
-export function clearUploadTombstone(path: string) {
-  const set = getDeletedUploads();
-  if (!set.delete(path)) return;
-  if (set.size > 0) localStorage.setItem(DELETED_UPLOADS_KEY, JSON.stringify([...set]));
-  else clearDeletedUploads();
-}
-function clearDeletedUploads() {
-  localStorage.removeItem(DELETED_UPLOADS_KEY);
+export function clearUploadTombstone(sessionId: string, path: string) {
+  const set = getDeletedUploads(sessionId);
+  if (set.delete(path)) saveDeletedUploads(sessionId, set);
 }
 
 interface FileState {
@@ -272,17 +272,14 @@ export const useFileStore = create<FileState>((set, get) => ({
         return;
       }
       const IMAGE_EXTS = /\.(png|jpe?g|gif|webp|svg)$/i;
-      const deletedPaths = getDeletedUploads();
+      const deletedPaths = getDeletedUploads(sessionId);
 
       const serverPaths = new Set(data.files.map((f) => f.path));
       let deletedChanged = false;
       for (const dp of deletedPaths) {
         if (!serverPaths.has(dp)) { deletedPaths.delete(dp); deletedChanged = true; }
       }
-      if (deletedChanged) {
-        if (deletedPaths.size > 0) localStorage.setItem(DELETED_UPLOADS_KEY, JSON.stringify([...deletedPaths]));
-        else clearDeletedUploads();
-      }
+      if (deletedChanged) saveDeletedUploads(sessionId, deletedPaths);
       // docs/294-upload-hydration-races req 4: do not prune a draft path only because the
       // listing lacks it, since another tab may have added it.
       const sentPaths = new Set<string>();

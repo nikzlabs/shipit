@@ -593,10 +593,11 @@ hook must handle:
 | Event | Behaviour |
 |---|---|
 | `keydown` with `event.repeat === true` | Ignore (autorepeat — first keydown already started recording) |
-| Recording started, `keyup` arrives | Stop recording, transcribe |
+| Recording started, `keyup` of **any** key of the hotkey | Stop recording, transcribe. Fingers lift in any order, so the release does not require the other keys to be held still |
+| Key released, window `blur` with the key held, or tab hidden **before the browser grants the microphone** | Drop the request: nothing is recorded, and the microphone is released as soon as it is granted. A second press before that takes the same request over |
 | Recording started, **window `blur`** | Stop recording, transcribe (user tabbed away) — **unless** the blur was caused by focus moving into an in-page `<iframe>` (`document.activeElement instanceof HTMLIFrameElement`), in which case keep recording. The preview pane hot-reloading after another session's agent edits files steals focus into its iframe and fires a window blur; finalizing there cut dictation short ("voice randomly stops" — most visible in the Mode-B overlay, whose recording is a click-to-stop toggle with no keyup to fall back on). A real tab/app switch leaves `activeElement` on `<body>`. |
 | Recording started, **`visibilitychange` to hidden** | Stop recording, transcribe (covers an actual tab hide, which the iframe-aware blur guard above intentionally does not) |
-| Recording started, **session switch** | Abort recording, discard captured audio, do not insert anything |
+| Recording started or requested, **session switch**, cancel or unmount | Abort recording, discard captured audio, do not insert anything |
 | Transcribing, **session switch** or the composer unmounts | Let the transcription finish and append the text to the saved draft of the session the recording was made in, never to the draft now on screen |
 | Recording duration < 250 ms | Discard, do not call the STT API (accidental tap) |
 | Long recordings | No client-side duration cap. Recording runs until the user releases the key / taps Stop, or one of the lifecycle stops above (blur/visibility/session switch) fires. The only ceiling is the 50 MB multipart upload limit (~50 min of Opus), well beyond any realistic dictation. |

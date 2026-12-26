@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import fs from "node:fs/promises";
 import type { AgentId, WsClientMessage } from "../../shared/types.js";
@@ -14,6 +15,7 @@ import { retireResident } from "../resident-spawn-guard.js";
 import type { SessionRunnerInterface } from "../session-runner.js";
 import { generateBranchSlug, generateBranchPrefix } from "../git-utils.js";
 import { restoreLfsAfterTreeRewrite } from "../git-lfs.js";
+import { restoreRewoundUploads, stashRewoundUploads } from "../rewound-uploads.js";
 import { addForkNotices, isWorkspaceNotice } from "../workspace-notices.js";
 import { onWorkspaceRewritten, type WorkspaceRewriteRunner } from "../workspace-rewrite.js";
 
@@ -100,20 +102,19 @@ function collectUploadPaths(messages: PersistedMessage[]): string[] {
 /**
  * An upload can be referenced by more than one message — it stays in the Files
  * tab and can be re-attached — so a discarded reference only earns a delete
- * when no retained message still points at the same file.
+ * when no retained message still points at the same file. The undo can still bring it back.
  */
-async function deleteUploadsFromMessages(
+async function stashUploadsOfMessages(
   removed: PersistedMessage[],
   retained: PersistedMessage[],
   uploadsDir: string,
+  stashId: string,
 ): Promise<void> {
   const stillReferenced = new Set(collectUploadPaths(retained).map((p) => path.basename(p)));
-  await Promise.all(
-    collectUploadPaths(removed)
-      .map((p) => path.basename(p))
-      .filter((name) => !stillReferenced.has(name))
-      .map((name) => fs.unlink(path.join(uploadsDir, name)).catch(() => {})),
-  );
+  const names = collectUploadPaths(removed)
+    .map((p) => path.basename(p))
+    .filter((name) => !stillReferenced.has(name));
+  await stashRewoundUploads(uploadsDir, stashId, names);
 }
 
 async function copyUploadsForFork(messages: PersistedMessage[], sourceUploadsDir: string, targetUploadsDir: string): Promise<void> {
@@ -283,6 +284,7 @@ export async function handleRewindAtGap(ctx: RewindCtx, msg: WsRewindAtGap): Pro
   }
   // The pending point the undo restores: normally none, another rewind's when two run back to back.
   const priorResumeAt = ctx.sessionManager.get(sessionId)?.agentResumeAt ?? null;
+  const uploadsStashId = randomUUID();
 
   try {
     if (action !== "fork") clearQueuedMessages(ctx, sessionId);
@@ -294,10 +296,12 @@ export async function handleRewindAtGap(ctx: RewindCtx, msg: WsRewindAtGap): Pro
         action: "chat",
         messages: allMessages,
         resumeAt: priorResumeAt,
+        uploadsStashId,
       });
-      if (sessionDir) await deleteUploadsFromMessages(removed, truncated, path.join(path.dirname(sessionDir), "uploads"));
       ctx.chatHistoryManager.saveMessages(sessionId, truncated);
       applyChatRewind(ctx, sessionId, chatPlan.resumeAt, runner);
+      // Last: a turn can start during it, and the save would delete that turn's rows.
+      if (sessionDir) await stashUploadsOfMessages(removed, truncated, path.join(path.dirname(sessionDir), "uploads"), uploadsStashId);
       ctx.send({
         type: "rewind_complete",
         gapPosition,
@@ -394,10 +398,12 @@ export async function handleRewindAtGap(ctx: RewindCtx, msg: WsRewindAtGap): Pro
           action: "chat",
           messages: allMessages,
           resumeAt: priorResumeAt,
+          uploadsStashId,
         });
-        if (sessionDir) await deleteUploadsFromMessages(removed, truncated, path.join(path.dirname(sessionDir), "uploads"));
         ctx.chatHistoryManager.saveMessages(sessionId, truncated);
         applyChatRewind(ctx, sessionId, chatPlan.resumeAt, runner);
+        // Last: a turn can start during it, and the save would delete that turn's rows.
+        if (sessionDir) await stashUploadsOfMessages(removed, truncated, path.join(path.dirname(sessionDir), "uploads"), uploadsStashId);
         ctx.send({
           type: "rewind_complete",
           gapPosition,
@@ -460,11 +466,11 @@ export async function handleRewindAtGap(ctx: RewindCtx, msg: WsRewindAtGap): Pro
         messages: allMessages,
         headHash,
         resumeAt: priorResumeAt,
+        uploadsStashId,
       });
       await rollbackAndRestoreLfs(ctx.getActiveGitManager(), sessionDir, rollbackHash, ctx.getRunnerRegistry().get(sessionId));
       const truncated = allMessages.slice(0, gapPosition);
       const removed = allMessages.slice(gapPosition);
-      if (sessionDir) await deleteUploadsFromMessages(removed, truncated, path.join(path.dirname(sessionDir), "uploads"));
       ctx.chatHistoryManager.saveMessages(sessionId, truncated);
       ctx.chatHistoryManager.append(sessionId, {
         role: "assistant",
@@ -473,6 +479,8 @@ export async function handleRewindAtGap(ctx: RewindCtx, msg: WsRewindAtGap): Pro
         noticeLevel: "info",
       });
       applyChatRewind(ctx, sessionId, chatPlan.resumeAt, runner);
+      // Last: a turn can start during it, and the save would delete that turn's rows.
+      if (sessionDir) await stashUploadsOfMessages(removed, truncated, path.join(path.dirname(sessionDir), "uploads"), uploadsStashId);
       ctx.send({
         type: "rewind_complete",
         gapPosition,
@@ -514,6 +522,12 @@ export async function handleRewindRestoreRequest(ctx: RewindCtx, msg: WsRewindRe
   }
 
   try {
+    if (snapshot.action === "chat" || snapshot.action === "both") {
+      const workspaceDir = ctx.sessionManager.get(targetSessionId)?.workspaceDir;
+      if (snapshot.uploadsStashId && workspaceDir) {
+        restoreRewoundUploads(path.join(path.dirname(workspaceDir), "uploads"), snapshot.uploadsStashId);
+      }
+    }
     // docs/007 req 4 — no turn ran since the rewind (D8), so the stored conversation still
     // holds every restored message; only the point the rewind left goes.
     if (snapshot.action === "chat") {

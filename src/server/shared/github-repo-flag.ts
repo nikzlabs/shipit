@@ -1,6 +1,6 @@
 export const REPO_FLAG_FORMS = "OWNER/NAME, github.com/OWNER/NAME, or https://github.com/OWNER/NAME";
 
-const REPO_FLAG_RE = /^(?:https?:\/\/)?(?:github\.com\/)?([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/;
+const REPO_FLAG_RE = /^(?:https?:\/\/)?(?:github\.com\/)?([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i;
 
 // Empty strings are supplied values; treating them as absent can target the wrong repo.
 export function isValidRepoFlag(repo: unknown): boolean {

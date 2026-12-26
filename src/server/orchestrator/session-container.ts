@@ -30,6 +30,7 @@ import {
   retireNetnsHolders,
   type ServiceNamespaceLease,
   type ServiceNamespaceSpec,
+  forgetResolvedNames,
 } from "./compose-netns-holder.js";
 import {
   startHealthMonitor,
@@ -504,6 +505,8 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
   async reconcileAdoptedFirewalls(opts: { attempts?: number; retryDelayMs?: number } = {}): Promise<void> {
     const sidecarImage = process.env.SESSION_EGRESS_SIDECAR_IMAGE;
     if (!sidecarImage) return;
+    // Before the first await: a revoke made meanwhile must find what the firewalls still admit.
+    for (const sc of this.containers.values()) this.recordAdoptedSshGrants(sc);
     const attempts = opts.attempts ?? 3;
     const retry = async (label: string, step: () => Promise<void>): Promise<void> => {
       for (let attempt = 1; attempt <= attempts; attempt++) {
@@ -521,6 +524,9 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
     };
     for (const sc of [...this.containers.values()]) {
       if (sc.status !== "running" || !sc.id) continue;
+      // A kept resolver can still answer with a previous ShipIt's address. The saved mode does not say
+      // whether there is one: a change of mode waits for the container's restart.
+      await retry(`[${sc.sessionId}] resolver cache`, () => forgetResolvedNames(this.docker, sc.sessionId));
       const cfg = this.resolveEgressConfig?.(sc.sessionId) ?? { contained: true, extraHosts: [] };
       const contained = egressEnforceEnabled() && cfg.contained;
       const policy: EgressPolicy | null = contained ? "contained" : localBlockActive() ? "open" : null;
@@ -573,6 +579,15 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
         if (stale) await this.containComposeServices(sessionId, [], true);
       });
     }
+  }
+
+  /** SSH grants are applied live, so an adopted firewall admits the ones saved at adoption. */
+  private recordAdoptedSshGrants(sc: SessionContainer): void {
+    if (sc.appliedSshCidrs) return;
+    const cfg = this.resolveEgressConfig?.(sc.sessionId) ?? { contained: true, extraHosts: [] };
+    const contained = egressEnforceEnabled() && cfg.contained;
+    sc.appliedSshCidrs = contained ? [...(cfg.extraCidrs ?? [])] : [];
+    sc.appliedSshTargets = sshTargetKeys(cfg.sshTargets);
   }
 
   /**
@@ -1638,7 +1653,10 @@ export class SessionContainerManager extends EventEmitter<SessionContainerManage
       resourceLimits?: { memory: number; cpuQuota: number; pidsLimit: number };
     } | undefined,
   ): Promise<boolean> {
-    return adoptRunningContainer(this.discoveryDeps(), sessionId, sessionInfoResolver);
+    const adopted = await adoptRunningContainer(this.discoveryDeps(), sessionId, sessionInfoResolver);
+    const sc = this.containers.get(sessionId);
+    if (adopted && sc) this.recordAdoptedSshGrants(sc);
+    return adopted;
   }
 
   /** Undefined means Docker could not answer, not that the container stopped. */

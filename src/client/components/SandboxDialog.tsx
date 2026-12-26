@@ -28,17 +28,15 @@ export function SandboxDialog({
 }) {
   const [caps, setCaps] = useState<SessionCapabilities>(DEFAULT_SANDBOX_CAPABILITIES);
 
-  // flow never carries stale toggles.
-  const reset = () => setCaps(DEFAULT_SANDBOX_CAPABILITIES);
+  // The dialog stays mounted while closed, so grants from an earlier opening must not carry over.
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) setCaps(DEFAULT_SANDBOX_CAPABILITIES);
+  }
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (next) reset();
-        onOpenChange(next);
-      }}
-    >
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="w-[460px] max-w-[92vw] p-0">
         <div className="flex items-center gap-2.5 px-5 pt-4.5 pb-1.5">
           <span className="w-8.5 h-8.5 rounded-lg bg-(--color-sandbox-subtle) text-(--color-sandbox) flex items-center justify-center shrink-0">

@@ -884,6 +884,29 @@ describe("GitHubAuthManager.graphqlQuery rate-limit handling", () => {
     expect(state.resetAt!).toBeLessThanOrEqual(before + 31_000);
   });
 
+  it.each([
+    ["HTTP 403", () => new Response("blocked", { status: 403 })],
+    ["HTTP 429", () => new Response("", { status: 429 })],
+    ["a rate-limit error in a 200", () => new Response(
+      JSON.stringify({ data: null, errors: [{ type: "SECONDARY_RATE_LIMITED" }] }), { status: 200 },
+    )],
+  ])("gives a limit an end when GitHub names none: %s", async (_name, answer) => {
+    vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(answer());
+    await mgr.graphqlQuery("query{ x }");
+    expect(mgr.getRateLimitState()).toMatchObject({ limited: true, resetAt: 1_060_000 });
+  });
+
+  it("honors retry-after on a rate-limit error in a 200", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(
+      JSON.stringify({ data: null, errors: [{ type: "SECONDARY_RATE_LIMITED" }] }),
+      { status: 200, headers: { "retry-after": "30" } },
+    ));
+    await mgr.graphqlQuery("query{ x }");
+    expect(mgr.getRateLimitState().resetAt).toBe(1_030_000);
+  });
+
   it("emits rate_limit_changed only on transitions", async () => {
     const events: unknown[] = [];
     mgr.on("rate_limit_changed", (e) => events.push(e));

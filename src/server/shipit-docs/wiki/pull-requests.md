@@ -236,7 +236,11 @@ Two related things a user will ask about:
   rebase and the branch stays as it was, as when the turn fails.
 - If a push is refused because the branch has fallen behind, ShipIt says so
   above the composer and offers **Update branch**, which is the same rebase. It
-  does not offer it when the branch on GitHub has commits this session never had.
+  does not offer it when the branch on GitHub has commits this session never had,
+  or when GitHub is only ahead of the session.
+  When the session only rewrote commits it had already pushed (an amend, for
+  example) and the base did not move, the button publishes the rewritten
+  commits; ShipIt never does that by itself.
 
 ## Merging
 
@@ -264,6 +268,8 @@ itself rather than handing it to GitHub — because the session is still working
 (so a later turn's changes would land after the pull request closed), because
 the branch has not reached GitHub yet, or because GitHub refused native
 auto-merge, which needs branch protection. An ⓘ beside the switch says which.
+When GitHub holds the auto-merge and does not turn it off, the switch stays on
+and a message says so.
 When a pull request has **no checks at all** and auto-merge is armed, the card
 warns in as many words that it will merge as soon as it is mergeable.
 

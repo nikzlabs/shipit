@@ -25,7 +25,6 @@ async function deadPort(): Promise<number> {
 
 function makeManager(
   getUrl: () => string,
-  onDisconnect: (attempt: number) => boolean = () => true,
 ): { manager: SseConnectionManager; disconnects: number[]; opens: () => number } {
   const disconnects: number[] = [];
   let openCount = 0;
@@ -35,7 +34,7 @@ function makeManager(
     workerReady: async () => undefined,
     onEvent: () => undefined,
     onOpen: () => { openCount++; },
-    onDisconnect: (attempt) => { disconnects.push(attempt); return onDisconnect(attempt); },
+    onDisconnect: (attempt) => { disconnects.push(attempt); },
     isDisposed: () => false,
     resourcesStarted: () => true,
   });
@@ -76,21 +75,6 @@ describe("SseConnectionManager.streamDownSince", () => {
 
     await until(() => disconnects.length >= 3);
     expect(manager.streamDownSince).toBe(latched);
-  });
-
-  it("latches even when onDisconnect aborts the reconnect schedule", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const port = await deadPort();
-    const { manager, disconnects } = makeManager(() => `http://127.0.0.1:${port}`, () => false);
-    managers.push(manager);
-
-    void manager.connect();
-    await until(() => disconnects.length >= 1);
-
-    expect(manager.streamDownSince).toBeGreaterThan(0);
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(disconnects).toEqual([1]);
-    expect(manager.streamDownSince).toBeGreaterThan(0);
   });
 
   it("resets to zero as soon as a stream opens", async () => {

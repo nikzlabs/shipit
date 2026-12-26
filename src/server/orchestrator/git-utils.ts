@@ -322,9 +322,9 @@ export async function isWorkspaceCloneInSyncWithCache(
 }
 
 export function parseGitHubRemote(url: string): { owner: string; repo: string } | null {
-  const httpsMatch = /github\.com\/([^/]+)\/([^/?#]+)/.exec(url);
+  const httpsMatch = /github\.com\/([^/]+)\/([^/?#]+)/i.exec(url);
   if (httpsMatch) return { owner: httpsMatch[1], repo: httpsMatch[2].replace(/\.git$/i, "") };
-  const sshMatch = /github\.com:([^/]+)\/([^/?#]+)/.exec(url);
+  const sshMatch = /github\.com:([^/]+)\/([^/?#]+)/i.exec(url);
   if (sshMatch) return { owner: sshMatch[1], repo: sshMatch[2].replace(/\.git$/i, "") };
   return null;
 }
