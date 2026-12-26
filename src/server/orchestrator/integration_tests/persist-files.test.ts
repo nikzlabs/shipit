@@ -100,6 +100,46 @@ describe("Integration: /persist in the Files panel", () => {
     expect(res.body).toBe("<h1>chart</h1>");
   });
 
+  it("downloads a file whose name a header cannot hold as it is", async () => {
+    for (const name of ["日本 報告.pdf", 'say "hi".txt', "100% (final)'s.txt"]) {
+      fs.writeFileSync(path.join(workspaceDir, name), "content");
+      const res = await app.inject({
+        method: "GET",
+        url: `/api/sessions/${sessionId}/files/download/${encodeURIComponent(name)}`,
+      });
+      expect(res.statusCode, name).toBe(200);
+      expect(res.body).toBe("content");
+      const disposition = String(res.headers["content-disposition"]);
+      expect(disposition).toMatch(/^attachment; filename="[^"\\]+"; filename\*=UTF-8''[\w!#$&+.^`|~%-]+$/);
+      expect(decodeURIComponent(disposition.split("UTF-8''")[1]!)).toBe(name);
+    }
+  });
+
+  it("reads an upload and a workspace folder named uploads through every read route", async () => {
+    const uploadsDir = path.join(path.dirname(workspaceDir), "uploads");
+    for (const [dir, content] of [[uploadsDir, "upload"], [path.join(workspaceDir, "uploads"), "workspace"]] as const) {
+      fs.mkdirSync(dir);
+      fs.writeFileSync(path.join(dir, "notes.md"), content);
+    }
+    const read = async (route: string, file: string) => {
+      const res = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/${route}/${file}` });
+      expect(res.statusCode, `${route} ${file}`).toBe(200);
+      return route === "files/download" ? res.body : (res.json() as { content: string }).content;
+    };
+    for (const route of ["files", "files/download", "docs"]) {
+      expect(await read(route, "%2Fuploads/notes.md"), route).toBe("upload");
+      expect(await read(route, "uploads/notes.md"), route).toBe("workspace");
+    }
+
+    const save = (file: string) => app.inject({
+      method: "PUT", url: `/api/sessions/${sessionId}/files/${file}`, payload: { content: "edited" },
+    });
+    expect((await save("%2Fuploads/notes.md")).statusCode).toBe(400);
+    expect((await save("uploads/notes.md")).statusCode).toBe(200);
+    expect(await read("files", "%2Fuploads/notes.md")).toBe("upload");
+    expect(await read("files", "uploads/notes.md")).toBe("edited");
+  });
+
   it("still serves a workspace folder named persist from the workspace", async () => {
     fs.mkdirSync(path.join(workspaceDir, "persist"));
     fs.writeFileSync(path.join(workspaceDir, "persist", "chart.html"), "workspace copy");

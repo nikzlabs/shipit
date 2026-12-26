@@ -56,12 +56,16 @@ export const OPS_SAFE_TEMPLATES: readonly { producer: string; pattern: RegExp }[
     pattern: /^A history rewrite has been in flight for \d+ deferred pushes — no longer holding this push back\.$/,
   },
   {
-    producer: "idle-enforcer: idle shutdown",
-    pattern: /^Session container shut down after (?:\d+s|idle period) idle \(workspace preserved\)\. Send a message to resume — a fresh container starts automatically\.$/,
+    producer: "idle-enforcer: agent container stopped, preview kept",
+    pattern: /^Agent container stopped to stay inside ShipIt's memory budget \(workspace preserved\)\. The preview is still running\. Send a message to resume — a fresh container starts automatically\.$/,
   },
   {
-    producer: "idle-enforcer: memory pressure",
-    pattern: /^Session container shut down to reclaim memory \(workspace preserved\)\. Send a message to resume\.$/,
+    producer: "idle-enforcer: container and services stopped",
+    pattern: /^Session container and preview services stopped (?:to reclaim memory|because this session is done) \(workspace preserved\)\. Send a message to resume — a fresh container starts automatically\.$/,
+  },
+  {
+    producer: "idle-enforcer: abandoned draft stopped",
+    pattern: /^Session container and preview services stopped because this new session was left without a first message \(workspace preserved\)\. Send a message to start — a fresh container starts automatically\.$/,
   },
   {
     producer: "app-lifecycle: container re-adopted",
@@ -81,12 +85,16 @@ export const OPS_SAFE_TEMPLATES: readonly { producer: string; pattern: RegExp }[
   },
   { producer: "agent-listeners: agent started", pattern: /^Agent process started$/ },
   {
-    producer: "misc-handlers: user interrupt",
-    pattern: /^Agent process interrupted by user$/,
+    producer: "agent-interrupt: user stop",
+    pattern: /^Agent (?:process stopped by user|turn stopped by user before it started)$/,
   },
   {
     producer: "agent-listeners: steer rejected",
-    pattern: /^Live steer rejected by [a-z0-9-]{1,32} \(turn not steerable\) — re-queued for the next turn\.$/,
+    pattern: /^Live steer rejected by [a-z0-9-]{1,32} — re-queued for the next turn\.$/,
+  },
+  {
+    producer: "agent-listeners: own turn during an open question",
+    pattern: /^Agent interrupted: its own turn started while it waits for the user's answer$/,
   },
   {
     producer: "agent-listeners: awaiting question",

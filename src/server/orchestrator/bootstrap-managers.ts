@@ -1440,6 +1440,8 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
     enforceIdleContainerLimit,
     autoPushScheduler,
     claudeOAuthRefresherRef, codexOAuthRefresherRef,
+    markCredentialRouteAuthFailed,
+    clearCredentialRouteAuthFailed,
     onAgentAuthRequired,
     ensureAgentTokenFresh,
     authManagers, runParamsPreps,

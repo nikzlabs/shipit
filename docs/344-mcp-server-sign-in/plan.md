@@ -70,7 +70,8 @@ the registry's origin.
   records its callback too, and is registered again when the callback changes.
 - A client is reused only when a sign-in with it succeeded, for the same issuer
   and callback URL. One that the server forgot (`invalid_client`) is dropped, so
-  the next Connect registers again.
+  the next Connect registers again. A registered provider's cached client is
+  dropped the same way, and after a sign-in with it that did not complete.
 - The record holds the tokens, client, token endpoint and method, and the
   binding: server URL, issuer, `resource`, callback. It is in the credential
   store, encrypted as the rest of it.

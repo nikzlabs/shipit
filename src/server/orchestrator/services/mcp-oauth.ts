@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import type { CredentialStore } from "../credential-store.js";
 import type {
   McpOAuthProviderConfig,
+  McpOAuthRegisteredClient,
   McpOAuthTokenAuthMethod,
   McpServerConfig,
   McpServerGrantBinding,
@@ -41,6 +42,8 @@ export interface OAuthFlowState {
   redirectUri: string;
   clientId: string;
   clientSecret?: string;
+  /** A registered provider's cached client, which the callback caches again. */
+  reusedClient?: McpOAuthRegisteredClient;
   /** Preserve discovered endpoints for the callback instead of resolving them again. */
   authorizationEndpoint: string;
   tokenEndpoint: string;
@@ -186,6 +189,7 @@ export async function startOAuthFlow(opts: {
 
   let clientId: string | undefined;
   let clientSecret: string | undefined;
+  let reusedClient: McpOAuthRegisteredClient | undefined;
 
   const envClientId = provider.clientIdEnv ? env[provider.clientIdEnv] : undefined;
   if (envClientId) {
@@ -197,6 +201,12 @@ export async function startOAuthFlow(opts: {
     if (cached && (cached.redirectUri === opts.redirectUri || !registrationEndpoint)) {
       clientId = cached.clientId;
       clientSecret = cached.clientSecret;
+      if (registrationEndpoint) {
+        // A provider that forgot the client can say so on its own page alone, so the client is
+        // cached again only when this sign-in completes.
+        opts.credentialStore.deleteMcpOAuthClient(provider.id);
+        reusedClient = cached;
+      }
     } else if (registrationEndpoint) {
       const registered = await registerOAuthClient({
         registrationEndpoint,
@@ -232,6 +242,7 @@ export async function startOAuthFlow(opts: {
     redirectUri: opts.redirectUri,
     clientId,
     ...(clientSecret !== undefined ? { clientSecret } : {}),
+    ...(reusedClient !== undefined ? { reusedClient } : {}),
     authorizationEndpoint,
     tokenEndpoint,
   }, provider.scopes);
@@ -581,6 +592,7 @@ export async function handleOAuthCallback(opts: {
     connectedAt: new Date().toISOString(),
     ...(flow.server ? { server: binding as McpServerGrantBinding } : {}),
   });
+  if (flow.reusedClient) opts.credentialStore.setMcpOAuthClient(flow.source, flow.reusedClient);
   return { source: flow.source, label: provider?.label ?? flow.server?.name ?? flow.source };
 }
 
@@ -603,6 +615,9 @@ function saveTokens(credentialStore: CredentialStore, source: string, tokens: OA
 }
 
 function forgetClient(credentialStore: CredentialStore, source: string, clientId: string): void {
+  if (credentialStore.getMcpOAuthClient(source)?.clientId === clientId) {
+    credentialStore.deleteMcpOAuthClient(source);
+  }
   const current = credentialStore.getMcpOAuthTokens(source);
   if (current?.clientId === clientId && current.server) {
     const { clientId: _id, clientSecret: _secret, ...rest } = current;

@@ -156,6 +156,58 @@ describe("services/mcp-oauth (docs/088 Phase 2, docs/139 DCR)", () => {
       }
     });
 
+    describe("after the server forgot the registered client", () => {
+      const connect = async (clientId: string) => {
+        _clearDiscoveryCache();
+        const { fetchImpl } = makeNotionDiscoveryFetch({ clientId });
+        const { authorizeUrl, state } = await startOAuthFlow({
+          source: "notion_oauth", stateStore, redirectUri: REDIRECT, credentialStore: store, env: {}, fetchImpl,
+        });
+        return { state, usedClient: new URL(authorizeUrl).searchParams.get("client_id") };
+      };
+      const invalidClient: typeof fetch = async () =>
+        new Response(JSON.stringify({ error: "invalid_client" }), { status: 401 });
+      const cacheClient = () => store.setMcpOAuthClient("notion_oauth", {
+        clientId: "old_cid", registeredAt: Date.now(), redirectUri: REDIRECT,
+      });
+
+      it("registers again after a refused code exchange", async () => {
+        const { state } = await connect("old_cid");
+        await expect(handleOAuthCallback({
+          input: { state, code: "c" }, stateStore, credentialStore: store, fetchImpl: invalidClient,
+        })).rejects.toThrow();
+        expect((await connect("new_cid")).usedClient).toBe("new_cid");
+      });
+
+      it("registers again after a refused refresh", async () => {
+        cacheClient();
+        store.setMcpOAuthTokens("notion_oauth", {
+          accessToken: "at", refreshToken: "rt", tokenType: "Bearer", clientId: "old_cid",
+        });
+        await expect(refreshOAuthTokens({
+          source: "notion_oauth", credentialStore: store, fetchImpl: invalidClient,
+        })).rejects.toThrow();
+        expect((await connect("new_cid")).usedClient).toBe("new_cid");
+      });
+
+      it("registers again when a sign-in with the cached client did not complete", async () => {
+        cacheClient();
+        expect((await connect("new_cid")).usedClient).toBe("old_cid");
+        expect((await connect("new_cid")).usedClient).toBe("new_cid");
+      });
+
+      it("keeps the client that completed a sign-in", async () => {
+        cacheClient();
+        const { state } = await connect("new_cid");
+        await handleOAuthCallback({
+          input: { state, code: "c" }, stateStore, credentialStore: store,
+          fetchImpl: async () => new Response(JSON.stringify({ access_token: "at", token_type: "Bearer" }), { status: 200 }),
+        });
+        disconnectMcpOAuth(store, "notion_oauth");
+        expect((await connect("new_cid")).usedClient).toBe("old_cid");
+      });
+    });
+
     it("operator env-var override wins over registration", async () => {
       const { fetchImpl, urls } = makeNotionDiscoveryFetch();
       const result = await startOAuthFlow({

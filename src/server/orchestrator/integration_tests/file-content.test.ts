@@ -159,7 +159,7 @@ describe("Integration: File content viewer", () => {
 
     const res = await app.inject({
       method: "GET",
-      url: `/api/sessions/${sessionId}/files/uploads/..%2Fnot-an-upload.txt`,
+      url: `/api/sessions/${sessionId}/files/%2Fuploads/..%2Fnot-an-upload.txt`,
     });
     expect(res.statusCode).toBe(400);
     expect(res.body).not.toContain("do not show");

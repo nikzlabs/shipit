@@ -14,6 +14,7 @@ import type { CredentialStore } from "../credential-store.js";
 import type { AgentEvent, AgentMcpWriteContext, AgentMcpWriteResult, AgentProcess } from "../../shared/types.js";
 import type { AgentPermissionResolvedEvent } from "../../shared/types/agent-types.js";
 import { beginTurnSetup, noteUserStop } from "../turn-stop-request.js";
+import { isOpsSafeLine } from "../services/host-session-logs.js";
 
 class FakeAgent extends EventEmitter {
   constructor(readonly agentId: AgentProcess["agentId"] = "codex") { super(); }
@@ -55,6 +56,13 @@ function deps(): AgentListenerDeps {
     broadcastLog: vi.fn(),
     getSelectedModel: vi.fn(() => "gpt-test"),
   };
+}
+
+/** docs/264: the wording of each line and its ops-safe template change together. */
+function expectOpsSafeLogs(d: AgentListenerDeps, count: number): void {
+  const lines = vi.mocked(d.broadcastLog).mock.calls.map((c) => c[1]);
+  expect(lines).toHaveLength(count);
+  expect(lines.filter((line) => !isOpsSafeLine(line))).toEqual([]);
 }
 
 describe("wireAgentListeners", () => {
@@ -771,10 +779,11 @@ describe("wireAgentListeners", () => {
     }
 
     it("a rejected steer re-queues the exact message and leaves the turn running", () => {
-      const { agent, runner } = wireWithSteers();
+      const { agent, runner, d } = wireWithSteers();
 
       agent.emit("event", { type: "agent_steer_rejected", text: "[from parent] change of scope" });
 
+      expectOpsSafeLogs(d, 1);
       expect(runner.running).toBe(true);
       expect(runner.getAgent()).toBe(agent);
       expect(runner.steeredMessages.map((m) => m.text)).toEqual(["earlier"]);
@@ -1937,7 +1946,8 @@ describe("wireAgentListeners — a CLI-started turn while the agent waits for an
       },
     } as never);
     runner.setAgent(agent as unknown as AgentProcess);
-    wireAgentListeners(agent as unknown as AgentProcess, runner, deps(), {
+    const d = deps();
+    wireAgentListeners(agent as unknown as AgentProcess, runner, d, {
       capturedSessionId: "session-held",
       isNewSession: false,
       persistUserMessage: vi.fn(),
@@ -1946,11 +1956,11 @@ describe("wireAgentListeners — a CLI-started turn while the agent waits for an
     });
     runner.running = true;
     agent.emit("event", { type: "agent_result", status: "success", sessionId: "session-held" } satisfies AgentEvent);
-    return { agent, runner, interrupt };
+    return { agent, runner, interrupt, d };
   }
 
   it("stops a turn the CLI starts on its own, and the turn still ends waiting for the user", () => {
-    const { agent, runner, interrupt } = wireHeld(true);
+    const { agent, runner, interrupt, d } = wireHeld(true);
     runner.running = false;
 
     agent.emit("event", { type: "agent_self_wake", taskId: "bg-1", status: "completed" } satisfies AgentEvent);
@@ -1958,6 +1968,7 @@ describe("wireAgentListeners — a CLI-started turn while the agent waits for an
     expect(interrupt).toHaveBeenCalledTimes(1);
     expect(runner.awaitingUserAnswer).toBe(true);
     expect(runner.wasInterrupted).toBe(true);
+    expectOpsSafeLogs(d, 1);
   });
 
   it("leaves it alone when nothing waits for the user", () => {

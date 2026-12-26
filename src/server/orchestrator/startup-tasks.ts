@@ -44,7 +44,8 @@ export async function runRepoMigration(
     const allSessions = sessionManager.listAll();
     const seenUrls = new Set<string>();
     for (const session of allSessions) {
-      if (session.remoteUrl && !seenUrls.has(session.remoteUrl)) {
+      // Removing a repository archives its sessions, so an archived one is no reason to add it back.
+      if (session.remoteUrl && !session.userArchived && !seenUrls.has(session.remoteUrl)) {
         seenUrls.add(session.remoteUrl);
         const repoDir = getSharedRepoDir(session.remoteUrl);
         // eslint-disable-next-line no-restricted-syntax -- stat existence-check idiom

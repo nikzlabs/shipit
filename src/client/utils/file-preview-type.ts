@@ -13,7 +13,7 @@ export function detectFilePreviewType(filePath: string): FilePreviewType {
 }
 
 export function isEditableFilePath(filePath: string): boolean {
-  if (filePath.startsWith("/uploads/") || filePath.startsWith("uploads/") || isPersistPath(filePath)) return false;
+  if (filePath.startsWith("/uploads/") || isPersistPath(filePath)) return false;
   const type = detectFilePreviewType(filePath);
   return type === "code" || type === "markdown";
 }

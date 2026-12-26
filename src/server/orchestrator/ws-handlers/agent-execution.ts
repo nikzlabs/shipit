@@ -612,6 +612,8 @@ async function composeAndRunAgentTurn(
     recordAgentRateLimits: ctx.recordAgentRateLimits,
     getSubscriptionLimitsSnapshot: ctx.getSubscriptionLimitsSnapshot,
     markSessionAccountExhausted: ctx.markSessionAccountExhausted,
+    markCredentialRouteAuthFailed: ctx.markCredentialRouteAuthFailed,
+    clearCredentialRouteAuthFailed: ctx.clearCredentialRouteAuthFailed,
     onAgentAuthRequired: ctx.onAgentAuthRequired,
     deliverVoiceNote: (payload, runner, source) =>
       void routeVoiceNote(payload, {

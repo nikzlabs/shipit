@@ -12,6 +12,7 @@ import {
   clearUnrecordedRepoAddresses,
   failInterruptedClones,
   runRemoteCredentialScrub,
+  runRepoMigration,
   retireWarmSessions,
   scheduleStartupTasks,
 } from "./startup-tasks.js";
@@ -57,6 +58,30 @@ beforeEach(() => {
 afterEach(() => {
   dbManager.close();
   fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+describe("runRepoMigration", () => {
+  const session = (id: string, url: string): void => {
+    sessionManager.track(id, id, path.join(tmpDir, id));
+    sessionManager.setRemoteUrl(id, url);
+    fs.mkdirSync(path.join(tmpDir, repoUrlToHash(url)), { recursive: true });
+  };
+  const migrate = () => runRepoMigration({
+    repoStore, sessionManager, getSharedRepoDir: (url) => path.join(tmpDir, repoUrlToHash(url)),
+  });
+
+  it("adds the repository of an existing session to an empty list", async () => {
+    session("s1", CLEAN);
+    expect(await migrate()).toEqual([CLEAN]);
+    expect(repoStore.get(CLEAN)?.status).toBe("ready");
+  });
+
+  it("does not bring back a repository the user removed, which archived its sessions", async () => {
+    session("s1", CLEAN);
+    sessionManager.archive("s1");
+    expect(await migrate()).toEqual([]);
+    expect(repoStore.list()).toEqual([]);
+  });
 });
 
 describe("failInterruptedClones", () => {

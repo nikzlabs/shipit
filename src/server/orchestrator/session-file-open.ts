@@ -22,6 +22,17 @@ export function resolvePersistPath(
   };
 }
 
+/** The session directory a path from the Files panel lies in: `/persist/…`, `/uploads/…`, or the workspace. */
+export function resolveSessionFilePath(
+  workspaceDir: string,
+  filePath: string,
+): { dir: string; relPath: string } {
+  if (filePath.startsWith("/uploads/")) {
+    return { dir: path.join(path.dirname(workspaceDir), "uploads"), relPath: filePath.slice("/uploads/".length) };
+  }
+  return resolvePersistPath(workspaceDir, filePath) ?? { dir: workspaceDir, relPath: filePath };
+}
+
 function isWithin(root: string, p: string): boolean {
   return p === root || p.startsWith(`${root}/`);
 }

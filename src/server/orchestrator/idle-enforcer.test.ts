@@ -6,6 +6,7 @@ import type { SessionRunnerInterface, SessionRunnerRegistry } from "./session-ru
 import type { SessionManager } from "./sessions.js";
 import type { DockerMemoryStats, SessionInfo } from "../shared/types.js";
 import type { WokenSession } from "./services/idle-compaction.js";
+import { isOpsSafeLine } from "./services/host-session-logs.js";
 
 const ID = "22222222-2222-4222-8222-222222222222";
 
@@ -59,11 +60,13 @@ function harness(
     get: (id: string) => (id === ID ? current() : undefined),
     dispose,
   } as unknown as SessionRunnerRegistry;
+  const logs: string[] = [];
   const enforce = createIdleEnforcer({
     containerManager, runnerRegistry, sessionManager, services, getMemoryStats: () => underBudget,
+    broadcastLog: (_id, _source, text) => { logs.push(text); },
     poolWarmSessionIds: () => new Set(opts.poolWarm ?? []),
   });
-  return { enforce, destroy, stopServices, dispose };
+  return { enforce, destroy, stopServices, dispose, logs };
 }
 
 describe("docs/316-done-sessions-return-memory — done sessions return their memory", () => {
@@ -77,10 +80,11 @@ describe("docs/316-done-sessions-return-memory — done sessions return their me
   }
 
   it("stops the container and the whole stack of a done session below the budget (reqs 3, 6)", () => {
-    const { enforce, destroy, stopServices } = harness([session()]);
+    const { enforce, destroy, stopServices, logs } = harness([session()]);
     afterWait(enforce);
     expect(stopServices).toHaveBeenCalledWith(ID);
     expect(destroy).toHaveBeenCalledWith(ID);
+    expect(logs.map(isOpsSafeLine), logs.join("\n")).toEqual([true]);
   });
 
   it("waits 10 minutes after the session becomes done (reqs 4, 9)", () => {
@@ -204,10 +208,11 @@ describe("abandoned warm drafts return their memory", () => {
   }
 
   it("stops the standby and the whole stack of a draft no tab ever opened, below the budget", () => {
-    const { enforce, destroy, stopServices } = harness([draft()], undefined, { standby: true });
+    const { enforce, destroy, stopServices, logs } = harness([draft()], undefined, { standby: true });
     afterWait(enforce);
     expect(stopServices).toHaveBeenCalledWith(ID);
     expect(destroy).toHaveBeenCalledWith(ID);
+    expect(logs.map(isOpsSafeLine), logs.join("\n")).toEqual([true]);
   });
 
   it("waits 10 minutes before it stops a draft", () => {
@@ -342,7 +347,9 @@ describe("docs/333-idle-compaction req 8 — sessions that wait for their idle c
       runners.get(id)!.turnEpoch += 1;
     });
     let stats: DockerMemoryStats = underBudget;
+    const logs: string[] = [];
     const enforce = createIdleEnforcer({
+      broadcastLog: (_id, _source, text) => { logs.push(text); },
       containerManager,
       runnerRegistry,
       sessionManager: {
@@ -375,7 +382,7 @@ describe("docs/333-idle-compaction req 8 — sessions that wait for their idle c
       await new Promise((r) => setImmediate(r));
     };
     return {
-      pass, fire, stopped, runners, waits, containerIds, woken, sessions, starting, preserved,
+      pass, fire, stopped, runners, waits, containerIds, woken, sessions, starting, preserved, logs,
       destroyed: containerManager.destroyAgentContainer as ReturnType<typeof vi.fn>,
     };
   }
@@ -385,6 +392,14 @@ describe("docs/333-idle-compaction req 8 — sessions that wait for their idle c
     await pass(150);
     expect([...stopped].sort()).toEqual([MIDDLE, NEWEST].sort());
     expect(fire).not.toHaveBeenCalled();
+  });
+
+  it("reports a stop for memory, with and without the preview, in lines an ops session can read", async () => {
+    const { pass, logs } = pressure([], [], [OLDEST]);
+    await pass(150);
+    expect(logs).toHaveLength(2);
+    expect(new Set(logs).size).toBe(2);
+    expect(logs.map(isOpsSafeLine), logs.join("\n")).toEqual([true, true]);
   });
 
   it("compacts a waiting session instead of stopping it, and counts its memory", async () => {

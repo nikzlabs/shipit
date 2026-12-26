@@ -2,7 +2,7 @@ import { etagFor, matchesIfNoneMatch } from "./http-etag.js";
 import path from "node:path";
 import { knownAgentId } from "../shared/catalogue/index.js";
 import type { FastifyInstance } from "fastify";
-import { readFileWithinRoot, resolvePersistPath } from "./session-file-open.js";
+import { readFileWithinRoot, resolveSessionFilePath } from "./session-file-open.js";
 import type { ApiDeps } from "./api-routes.js";
 import type { UploadedFile } from "../shared/types.js";
 import { resolveSessionDir } from "./api-routes.js";
@@ -83,6 +83,14 @@ async function commitManualEdit(
   }
 }
 
+/** RFC 6266: a header holds only Latin-1, so the real name goes in `filename*`, after an ASCII fallback. */
+function attachmentDisposition(filename: string): string {
+  const ascii = filename.replace(/[^\x20-\x7e]|["\\%]/g, "_");
+  const encoded = encodeURIComponent(filename)
+    .replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`;
+}
+
 export async function registerFileRoutes(
   app: FastifyInstance,
   deps: ApiDeps & { marketplaceStore?: MarketplaceStore },
@@ -115,10 +123,7 @@ export async function registerFileRoutes(
         return;
       }
       try {
-        const persist = resolvePersistPath(dir, filePath);
-        const upload = filePath.startsWith("uploads/");
-        const resolveDir = persist?.dir ?? (upload ? path.join(path.dirname(dir), "uploads") : dir);
-        const relPath = persist?.relPath ?? (upload ? filePath.slice("uploads/".length) : filePath);
+        const { dir: resolveDir, relPath } = resolveSessionFilePath(dir, filePath);
 
         if (request.query.raw === "true") {
           const ext = path.extname(filePath).slice(1).toLowerCase();
@@ -200,9 +205,9 @@ export async function registerFileRoutes(
         return;
       }
       try {
-        const persist = resolvePersistPath(dir, filePath);
-        const { stream, filename } = await openFileForDownload(persist?.dir ?? dir, persist?.relPath ?? filePath);
-        reply.header("Content-Disposition", `attachment; filename="${filename}"`);
+        const resolved = resolveSessionFilePath(dir, filePath);
+        const { stream, filename } = await openFileForDownload(resolved.dir, resolved.relPath);
+        reply.header("Content-Disposition", attachmentDisposition(filename));
         return await reply.send(stream);
       } catch (err) {
         if (err instanceof ServiceError) {
@@ -279,8 +284,8 @@ export async function registerFileRoutes(
         return;
       }
       try {
-        const persist = resolvePersistPath(dir, docPath);
-        const content = await getDocContent(persist?.dir ?? dir, persist?.relPath ?? docPath);
+        const resolved = resolveSessionFilePath(dir, docPath);
+        const content = await getDocContent(resolved.dir, resolved.relPath);
         return { path: docPath, content };
       } catch (err) {
         if (err instanceof ServiceError) {

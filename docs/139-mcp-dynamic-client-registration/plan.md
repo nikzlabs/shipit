@@ -313,6 +313,10 @@ benefit now that we have the cache.
 - **Disconnect:** `deleteMcpOAuthTokens(source)` drops the tokens. We **keep**
   `mcpOAuthClients[source]` so reconnect skips re-registration — the registered
   public client is harmless without tokens.
+- **Forgotten by the provider:** an `invalid_client` answer drops the cached
+  client. A reused client is also taken out of the cache until its sign-in
+  completes, because a provider can refuse it on its own page, which ShipIt does
+  not see. The connect after a sign-in that did not complete registers again.
 ## UX (unchanged surface, working button)
 
 Settings → MCP Servers → "One-click connections" (`McpServerSettings.tsx:336–389`)
