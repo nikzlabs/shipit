@@ -1904,6 +1904,13 @@ describe("rebase-driver: docs/221 pending agent notice", () => {
 });
 
 describe("rebase-driver: buildRebaseConflictPrompt", () => {
+  it("says what to do with files without markers, only when there is one", () => {
+    const marked = { path: "a.ts", content: "<<<<<<< HEAD\n" };
+    const text = "is missing or has no markers";
+    expect(buildRebaseConflictPrompt("main", [marked])).not.toContain(text);
+    expect(buildRebaseConflictPrompt("main", [marked, { path: "old.ts", content: "" }])).toContain(text);
+  });
+
   it("includes base branch and file list", () => {
     const prompt = buildRebaseConflictPrompt("main", [
       { path: "src/foo.ts", content: "" },

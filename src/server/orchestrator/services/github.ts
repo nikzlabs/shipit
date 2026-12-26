@@ -575,6 +575,7 @@ export async function quickCreatePr(
 
   const title = sessionTitle || head;
 
+  await freshenBaseRef(git, baseBranch, `pr-create ${sessionId}`);
   const description = await generatePrDescriptionFromContext(
     git, chatHistoryManager, generateText, sessionId, baseBranch, sessionDir,
   );
@@ -942,18 +943,8 @@ export async function agentCreatePr(
 
   let body = options.body?.trim() ?? "";
   if (!body && options.fill) {
-    try {
-      const log = await git.log(10);
-      body = [
-        "## Summary",
-        "Changes from ShipIt session.",
-        "",
-        "## Changes",
-        ...log.map((c) => `- ${c.message}`),
-      ].join("\n");
-    } catch {
-      body = "Changes from ShipIt session.";
-    }
+    await freshenBaseRef(git, baseBranch, `pr-create ${options.sessionId ?? head}`);
+    body = await basicPrDescription(git, baseBranch, 10);
   }
 
   const result = await githubAuthManager.createPullRequest({
@@ -1449,14 +1440,10 @@ async function generatePrDescriptionFromContext(
       charCount += text.length;
     }
 
-    const log = await git.log(20);
-    const diff = await git.diffSummary();
-
-    let diffStatLine = "";
-    try {
-      const stats = await git.diffStatVsBranch(baseBranch);
-      diffStatLine = `+${stats.insertions} -${stats.deletions}`;
-    } catch { /* ignore */ }
+    const commits = await prCommits(git, baseBranch, 20);
+    const diff = await git.diffSummary(`${prBaseRef(baseBranch)}...HEAD`);
+    const total = (key: "insertions" | "deletions"): number => diff.reduce((sum, f) => sum + f[key], 0);
+    const diffStatLine = diff.length > 0 ? `+${total("insertions")} -${total("deletions")}` : "";
 
     const prompt = [
       "Generate a pull request description for the following changes.",
@@ -1474,7 +1461,7 @@ async function generatePrDescriptionFromContext(
       diffStatLine ? `Total: ${diffStatLine}` : "",
       "",
       "## Commit log",
-      ...log.map((c) => `- ${c.message}`),
+      ...commits.map((c) => `- ${c.subject}`),
       "",
       "Write a concise GitHub PR description in markdown:",
       '1. A "## Summary" section (2-3 sentences explaining why)',
@@ -1489,22 +1476,31 @@ async function generatePrDescriptionFromContext(
     });
     if (generated.trim()) return generated;
     console.warn("[pr] Description generation returned nothing; using the generic fallback");
-    return await basicPrDescription(git);
+    return await basicPrDescription(git, baseBranch, 5);
   } catch (err) {
     console.warn("[pr] Failed to generate description:", err);
-    return await basicPrDescription(git);
+    return await basicPrDescription(git, baseBranch, 5);
   }
 }
 
-async function basicPrDescription(git: GitManager): Promise<string> {
+// No fallback to another branch: a missing base must not put its commits into the description.
+const prBaseRef = (baseBranch: string): string => `refs/remotes/origin/${baseBranch}`;
+
+/** Empty when the base branch is not known here. */
+function prCommits(git: GitManager, baseBranch: string, max: number): Promise<{ subject: string }[]> {
+  return git.commitSubjects(`${prBaseRef(baseBranch)}..HEAD`, max);
+}
+
+async function basicPrDescription(git: GitManager, baseBranch: string, maxCommits: number): Promise<string> {
   try {
-    const log = await git.log(5);
+    const commits = await prCommits(git, baseBranch, maxCommits);
+    if (commits.length === 0) return "Changes from ShipIt session.";
     return [
       "## Summary",
       "Changes from ShipIt session.",
       "",
       "## Changes",
-      ...log.map((c) => `- ${c.message}`),
+      ...commits.map((c) => `- ${c.subject}`),
     ].join("\n");
   } catch {
     return "Changes from ShipIt session.";
