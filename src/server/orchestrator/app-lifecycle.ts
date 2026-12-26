@@ -21,7 +21,7 @@ import { ContainerCreateCancelledError } from "./container-lifecycle.js";
 import type { ResolvedEgressConfig } from "./egress-allowlist.js";
 import { ContainerSessionRunner } from "./container-session-runner.js";
 import type { PresentStore } from "./present-store.js";
-import type { InProgressPersister } from "./chat-card-persistence.js";
+import { persistNoticeUnattached, type InProgressPersister } from "./chat-card-persistence.js";
 import type { SessionRunnerFactory, SessionRunnerRegistry } from "./session-runner.js";
 import { cleanupOrphanComposeResources } from "./container-discovery.js";
 import { warnIfAddressPoolIsSmall } from "./docker-address-pool.js";
@@ -45,6 +45,7 @@ import type { LogStore } from "./log-store.js";
 import { fetchCIFailureLogs, buildCIFixPrompt, dispatchAutoFix } from "./services/github.js";
 import type { AutoPushScheduler } from "./services/auto-push-scheduler.js";
 import { markMergedAndDeleteRemoteBranch } from "./services/session.js";
+import { isArchived } from "./archived-session.js";
 import { announceResetStateOnMerge } from "./services/pre-turn-reset.js";
 import { runAutoResolveAttempt } from "./services/rebase-driver.js";
 import type { AutoResolveResult, RebaseAndResolveCb } from "./auto-conflict-resolve-manager.js";
@@ -852,6 +853,7 @@ export interface PrPollerDeps {
   githubAuthManager: GitHubAuthManager;
   sessionManager: SessionManager;
   sseBroadcast: (event: string, data: unknown) => void;
+  browserConnected?: () => boolean;
   runnerRegistry: SessionRunnerRegistry;
   defaultAgentId: AgentId;
   createRepoGit: (dir: string) => RepoGit;
@@ -873,7 +875,7 @@ export function createPrStatusPoller(
   pollerDeps: PrPollerDeps,
 ): PrStatusPoller {
   const {
-    deps, githubAuthManager, sessionManager, sseBroadcast,
+    deps, githubAuthManager, sessionManager, sseBroadcast, browserConnected,
     runnerRegistry, defaultAgentId, createRepoGit, getBareCacheDir,
     onRepoMainAdvanced, mergeWatchManager,
     createGitManager, chatHistoryManager, credentialStore,
@@ -938,13 +940,18 @@ export function createPrStatusPoller(
       : {}),
     ensureRunner: async (sessionId) => {
       const session = sessionManager.get(sessionId);
-      if (!session?.workspaceDir) return undefined;
+      if (!session?.workspaceDir || isArchived(sessionManager, sessionId)) return undefined;
       return runnerRegistry.getOrCreate(
         sessionId,
         session.workspaceDir,
         session.agentId ?? defaultAgentId,
       );
     },
+    ...(browserConnected ? { browserConnected } : {}),
+    ...(chatHistoryManager
+      ? { persistNotice: (sessionId: string, message: string) =>
+          persistNoticeUnattached(chatHistoryManager, sessionId, message, "warn") }
+      : {}),
     ...(rebaseAndResolveCb ? { rebaseAndResolveCb } : {}),
     fetchAndFixCb: async (sessionId, owner, repo, failedChecks): Promise<AutoFixResult> => {
       const checkLabel = failedChecks.map((c) => `${c.name}#${c.databaseId}`).join(", ") || "(none)";

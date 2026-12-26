@@ -16,7 +16,7 @@ import { persistCardTransition } from "../chat-card-persistence.js";
 import type { SessionRunnerInterface } from "../session-runner.js";
 import { decideCompactBeforeTurn, runCompactionAhead, runAgentWithMessage } from "./agent-execution.js";
 import { resolveRunner } from "./resolve-runner.js";
-import { isArchived } from "../services/materialize-runner.js";
+import { isArchived } from "../archived-session.js";
 import { prepareSteer, shouldSteerMessage, userMessageWaits } from "../dispatch-steering.js";
 import { currentTurnPhase, turnInSetup, turnTakesMessages } from "../turn-stop-request.js";
 import { releaseQueuedTurn } from "../queue-drain.js";

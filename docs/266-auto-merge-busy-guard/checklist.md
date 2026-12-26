@@ -30,3 +30,12 @@
 - [x] `npm run test:dev`, `npm run lint:dev`, `npm run typecheck`
 - [x] Independent review against the constraints and req 7
 - [x] Review findings applied: lowercase the key (a remote whose casing differs from GitHub's canonical name missed on every merge); reword the observed line so it states its own bound instead of asserting "outside ShipIt"; emit it before the terminal persist so a crash cannot suppress it forever; type `method` closed at the formatter; test the manager's note wiring and assert the re-track really re-verified
+
+## Archived sessions (req 10–12, 2026-12-26)
+
+- [x] Both faults reproduced in failing tests first (`archived-auto-merge.test.ts`)
+- [x] Archive and eviction save the verified commit; the merge without a checkout needs it as the head
+- [x] No automatic work for an archived session, or one being archived; no merge while the archive runs
+- [x] The user is told: card, message on screen, transcript
+- [x] A restore on a new branch drops the arming
+- [x] Wiki

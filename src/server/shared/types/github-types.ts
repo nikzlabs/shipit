@@ -43,7 +43,8 @@ export interface CIFailureLog {
 }
 
 export interface PrAutoMergeError {
-  code: "auto_merge_not_enabled" | "no_branch_protection";
+  /** `held`: ShipIt holds its own merge until something changes; not a repository setting. */
+  code: "auto_merge_not_enabled" | "no_branch_protection" | "held";
   message: string;
   settingsUrl: string;
 }

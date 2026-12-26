@@ -113,11 +113,54 @@ That the managed loop covers the whole life of the PR is verified, not assumed:
   polling gate stays open for an armed managed state, so the supervisor would
   spin forever over a PR nothing merges. `pollRepo` now re-admits exactly the
   tracked sessions with an armed managed arming. Found in review; guarded by a
-  mutation-checked test.
+  mutation-checked test. The merge itself needs the check in the next section.
 - **No runner registry wired at all** (degraded setups, tests) — the callback is
   absent, which reads as not-busy. The "skip wiring when `runnerRegistry` is
   absent" contract is honoured in the direction that matters: an absent registry
   must never turn into a merge that never happens.
+
+## An archived or evicted session (req 10, req 11, req 12)
+
+**The commit that proves the branch complete.** Two paths delete a checkout: archiving
+(`services/session.ts`) and disk eviction (`tier-escalation.ts`). Both first run
+`ensureCheckoutDurable`, which commits, pushes, and refuses the deletion when the branch
+tip is not on the remote. Its answer names the branch and the commit on GitHub that it
+saw to hold the work, and both paths save that with
+`SessionManager.recordPublishedBranch` just before they delete the files.
+
+`handleManaged` merges an archived session, and any session with no checkout, only when
+the saved branch is the pull request's branch and the saved commit is its head. The merge
+request names that commit, so GitHub refuses a head that moved after the poll. An archived
+session whose files were kept has no saved commit, so its pull request is held: archive
+keeps files because something in them may not be on GitHub, and an unfinished merge does
+not show in a comparison of the branch.
+
+- The record is in memory, like the managed arming that needs it: a restart loses both.
+- When an evicted session is opened, the record goes only if the restored branch holds the
+  commit. If it does not, the branch was rewritten on GitHub, and the merge is held until
+  the user turns auto-merge off and on.
+- No merge is sent while an archive is in progress. The state is read again just before
+  the merge request, because an archive or a restore can begin during the preparation.
+
+**What the user sees when the merge cannot happen.** A hold that has stood for a minute
+becomes an auto-merge error with the code `held`, on the card and as "needs you" on the
+sidebar row. The minute is there because GitHub can show the old head, or an old conflict,
+just after a push. An archived session is in no list that shows its card, so its user also
+gets a notice in the transcript and a message that stays on screen until it is dismissed.
+With no browser connected, the next one gets the message, if the hold still stands. For an
+archived session the message also covers failed checks, a conflict and a refusal by GitHub,
+because nothing repairs those (req 12).
+
+A head that is newer than the saved commit is held even when it contains that commit, for
+example after **Update branch** on GitHub.
+
+**Automatic work (req 12).** `isArchived` (`archived-session.ts`) covers an
+archive in progress too. It is part of the per-session switch of CI auto-fix and conflict
+auto-resolve, and it is checked by `ensureRunner`, by the boot that every automatic wake
+uses (`wake-session.ts`), and by the restart of a reserved preview.
+
+**Restore.** A restore on a new branch drops the arming, so it does not reach the
+session's next pull request.
 
 ## Residual exposure, stated rather than fixed
 
@@ -144,6 +187,10 @@ identical shape.
 **The post-turn lease is bounded at 120 s** (`post-turn-hold.ts`) on purpose — a
 leaked hold would pin a container forever — so a push slower than that is
 unguarded. That bound is not this change's to move.
+
+**A container restart that an archive overtakes.** `restartAgent` (`services/recovery.ts`)
+makes its replacement runner without an archive check. Archive disposes one that appears
+before its end; one made after it stays.
 
 ## Logging (req 7)
 

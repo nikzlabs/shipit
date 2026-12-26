@@ -173,7 +173,7 @@ export function computeAttentionReason({
   if (ciFailed) return null;
 
   if (autoMerge?.error) {
-    return "Auto-merge needs repo configuration";
+    return autoMerge.error.code === "held" ? "Auto-merge is on hold" : "Auto-merge needs repo configuration";
   }
 
   if (checks?.state === "pending") return null;

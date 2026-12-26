@@ -392,7 +392,9 @@ git refused to commit, a detached HEAD, or a workspace it could not read — it
 all is never reclaimed either. The conversation is always kept.
 
 So the branch and the pull request survive archiving; they are on GitHub, which
-is what the check was for. One consequence to state plainly, because it
+is what the check was for. A pull request that ShipIt was to merge still merges, but
+ShipIt starts no work in an archived session: [pull-requests.md](pull-requests.md),
+"Merging". One consequence to state plainly, because it
 surprises people: **restoring gives the session a new branch**, cut fresh from
 the repository. It does not resume the old one — that work already shipped, or
 is still on the remote to be looked at. The exception is a session whose files

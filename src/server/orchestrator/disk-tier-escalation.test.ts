@@ -365,6 +365,7 @@ describe("escalateDiskTiers", () => {
     const sm = new SessionManager(dbManager!);
     const wsDir = path.join(tmpDir, "ws-clean");
     await initRepo(wsDir);
+    const head = (await simpleGit(wsDir).revparse(["HEAD"])).trim();
     insertSession({
       id: "old-light",
       lastUsedAt: daysAgo(DEFAULT_DISK_LADDER.evictUnmergedAfterMs / 86_400_000 + 1),
@@ -380,6 +381,7 @@ describe("escalateDiskTiers", () => {
     });
 
     expect(result.toEvicted).toBe(1);
+    expect(sm.publishedBranch("old-light")).toEqual({ branch: "main", sha: head });
     expect(result.evictBlockedByPush).toBe(0);
     expect(sm.get("old-light")?.diskTier).toBe("evicted");
     expect(fs.existsSync(wsDir)).toBe(false);

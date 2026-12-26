@@ -1,6 +1,6 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
-import { AutoMergeManager } from "./auto-merge-manager.js";
+import { AutoMergeManager, HOLD_SETTLE_MS } from "./auto-merge-manager.js";
 import { logMergeObserved, resetMergeAttribution } from "./services/merge-attribution.js";
 import type { GitHubAuthManager } from "./github-auth.js";
 import type { SessionRunnerInterface } from "./session-runner.js";
@@ -95,6 +95,92 @@ describe("AutoMergeManager.handleManaged", () => {
     // The hold is not terminal: once the checkout is back, the merge proceeds.
     await manager.handleManaged("s1", makeSummary("success", "mergeable"), "o", "r");
     expect(mergePullRequest).toHaveBeenCalledTimes(1);
+  });
+
+  describe("a session whose checkout ShipIt removed to save disk space", () => {
+    beforeEach(() => { vi.useFakeTimers(); });
+    afterEach(() => { vi.useRealTimers(); });
+
+    const gone = { checkoutMissing: true, checkedSha: "a", headSha: "a" };
+
+    it("merges the verified commit, and compares nothing with a clone", async () => {
+      const mergePullRequest = vi.fn().mockResolvedValue({ success: true, message: "merged" });
+      const resolveSync = vi.fn().mockResolvedValue(undefined);
+      const manager = new AutoMergeManager(
+        { mergePullRequest } as unknown as GitHubAuthManager, vi.fn(), undefined, resolveSync,
+      );
+      manager.setEnabled("s1", true);
+      manager.setManaged("s1", true);
+
+      await manager.handleManaged("s1", makeSummary("success", "mergeable"), "o", "r", {
+        ...gone, publishedBranch: { branch: "feature", sha: "a" },
+      });
+
+      expect(resolveSync).not.toHaveBeenCalled();
+      expect(mergePullRequest).toHaveBeenCalledWith("o", "r", 42, "squash", "a", expect.any(Function));
+    });
+
+    it("shows a lasting hold on the card, and clears it when the checkout is back", async () => {
+      const { manager } = makeManager();
+      manager.setEnabled("s1", true);
+      manager.setManaged("s1", true);
+      const poll = (opts: Parameters<typeof manager.handleManaged>[4]) =>
+        manager.handleManaged("s1", makeSummary("pending", "mergeable"), "o", "r", opts);
+
+      await poll(gone);
+      expect(manager.get("s1")?.error).toBeUndefined();
+      vi.advanceTimersByTime(HOLD_SETTLE_MS);
+      await poll(gone);
+      expect(manager.get("s1")?.error).toMatchObject({ code: "held", message: expect.stringContaining("Open the session") });
+
+      await poll({ checkedSha: "a", headSha: "a" });
+      expect(manager.get("s1")?.error).toBeUndefined();
+    });
+
+    it("leaves no hold on the card once auto-merge is off", async () => {
+      const { manager } = makeManager();
+      manager.setEnabled("s1", true);
+      manager.setManaged("s1", true);
+      await manager.handleManaged("s1", makeSummary("pending", "mergeable"), "o", "r", gone);
+      vi.advanceTimersByTime(HOLD_SETTLE_MS);
+      await manager.handleManaged("s1", makeSummary("pending", "mergeable"), "o", "r", gone);
+      expect(manager.get("s1")?.error).toBeDefined();
+      manager.setEnabled("s1", false);
+      expect(manager.get("s1")?.error).toBeUndefined();
+    });
+
+    it("holds a restored checkout that does not have the verified commit", async () => {
+      const { manager, mergePullRequest } = makeManager();
+      manager.setEnabled("s1", true);
+      manager.setManaged("s1", true);
+      await manager.handleManaged("s1", makeSummary("success", "mergeable"), "o", "r", {
+        checkedSha: "b", headSha: "b", publishedBranch: { branch: "feature", sha: "a" },
+      });
+      expect(mergePullRequest).not.toHaveBeenCalled();
+    });
+  });
+
+  it("tells an archived session's user of a conflict once, although GitHub works it out again", async () => {
+    vi.useFakeTimers();
+    try {
+      const onArchivedHold = vi.fn(() => true);
+      const manager = new AutoMergeManager(
+        { mergePullRequest: vi.fn() } as unknown as GitHubAuthManager, vi.fn(), undefined, undefined, onArchivedHold,
+      );
+      manager.setEnabled("s1", true);
+      manager.setManaged("s1", true);
+      const opts = {
+        checkoutMissing: true, archived: true, checkedSha: "a", headSha: "a",
+        publishedBranch: { branch: "feature", sha: "a" },
+      };
+      for (const mergeable of ["conflicting", "conflicting", "unknown", "conflicting", "conflicting"] as const) {
+        await manager.handleManaged("s1", makeSummary("success", mergeable), "o", "r", opts);
+        vi.advanceTimersByTime(HOLD_SETTLE_MS);
+      }
+      expect(onArchivedHold).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps auto-merge owning the session after a successful merge and does not re-merge", async () => {

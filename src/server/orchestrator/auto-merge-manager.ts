@@ -1,6 +1,7 @@
 import { noteMergePerformed } from "./services/merge-attribution.js";
 import type { GitHubAuthManager } from "./github-auth.js";
 import type { SessionRunnerInterface } from "./session-runner.js";
+import type { PublishedBranch } from "./checkout-durability.js";
 import type {
   AutoMergeManagedReason,
   AutoMergeState,
@@ -9,8 +10,37 @@ import type {
   PrStatusSummary,
 } from "../shared/types/github-types.js";
 
+interface ManagedMergeOptions {
+  /** The poller could not open the session's clone, for example because it was evicted or archived. */
+  checkoutMissing?: boolean;
+  /** The commit ShipIt saw on GitHub, complete, before it deleted a clone; kept while no clone is known to have it. */
+  publishedBranch?: PublishedBranch;
+  archived?: boolean;
+  /** Read again just before the merge is sent: false when the session was archived or restored meanwhile. */
+  unchanged?: () => boolean;
+  /** The commit that `summary.checks` describes, and the head GitHub reports, which can be newer. */
+  checkedSha?: string;
+  headSha?: string;
+}
+
+/** With no clone, or one that archive kept because its work may be incomplete on GitHub, a comparison proves nothing. */
+function needsPublishedBranch(opts: ManagedMergeOptions): boolean {
+  return opts.checkoutMissing === true || opts.archived === true;
+}
+
+/** A hold can be GitHub lagging behind a push; the user is told once it has stood this long. */
+export const HOLD_SETTLE_MS = 60_000;
+
 export class AutoMergeManager {
   private states = new Map<string, AutoMergeState>();
+  private holds = new Map<string, {
+    reason: string;
+    since: number;
+    told: boolean;
+    /** Only a new merge request can end it. */
+    refused: boolean;
+    undelivered?: string;
+  }>();
   private busyLogged = new Set<string>();
   private syncLogged = new Set<string>();
 
@@ -22,6 +52,11 @@ export class AutoMergeManager {
       sessionId: string,
       headBranch: string,
     ) => Promise<BranchSyncStatus | undefined>,
+    /**
+     * An archived session is in no list that shows its card, so it needs a message of its own.
+     * Returns false when no browser got it.
+     */
+    private readonly onArchivedHold?: (sessionId: string, message: string) => boolean,
   ) {}
 
   get(sessionId: string): AutoMergeState | undefined {
@@ -30,6 +65,7 @@ export class AutoMergeManager {
 
   delete(sessionId: string): void {
     this.states.delete(sessionId);
+    this.holds.delete(sessionId);
     this.busyLogged.delete(sessionId);
     this.syncLogged.delete(sessionId);
   }
@@ -42,12 +78,12 @@ export class AutoMergeManager {
     } else {
       state.enabled = enabled;
       delete state.followsGitHub;
+      this.holds.delete(sessionId);
       this.busyLogged.delete(sessionId);
       this.syncLogged.delete(sessionId);
       delete state.completed;
-      if (enabled) {
-        delete state.error;
-      } else {
+      if (enabled || state.error?.code === "held") delete state.error;
+      if (!enabled) {
         state.managed = false;
         delete state.managedReason;
         delete state.settingsUrl;
@@ -145,38 +181,97 @@ export class AutoMergeManager {
     return Boolean(runner?.agentBusy || runner?.sessionHold);
   }
 
-  /**
-   * `opts.checkoutMissing`: the poller could not open the session's clone (for example, evicted or archived).
-   * It holds the merge, because without a clone `branchSync` is undefined, which the poll-time gate below reads as
-   * "don't block", so unpushed commits could be left out of the merge.
-   */
+  /** What stops the merge until someone acts, in words for the user. */
+  private holdReason(summary: PrStatusSummary, opts: ManagedMergeOptions): string | undefined {
+    const published = opts.publishedBranch;
+    if (needsPublishedBranch(opts)) {
+      const next = opts.archived
+        ? "Restore the session and ask the agent to check the pull request."
+        : "Open the session, and ShipIt checks again.";
+      if (published?.branch !== summary.headBranch) {
+        return `ShipIt could not confirm that the branch on GitHub has all of this session's work. ${next}`;
+      }
+      if (published.sha !== opts.headSha) {
+        return "The branch on GitHub changed after ShipIt removed this session's files, so ShipIt cannot confirm that "
+          + `it still has all of the session's work. ${next}`;
+      }
+    } else if (published) {
+      return "The branch on GitHub no longer has commits that this session had before ShipIt removed its files. "
+        + "Check the pull request, then turn auto-merge off and on again.";
+    }
+    if (!opts.archived) return undefined;
+    if (summary.checks.state === "failure" && opts.checkedSha === opts.headSha) {
+      return "Its checks failed, and ShipIt does not fix an archived session. It still merges if the checks pass later. "
+        + "To have the agent fix it, restore the session.";
+    }
+    if (summary.mergeable === "conflicting") {
+      return `It conflicts with ${summary.baseBranch}, and ShipIt does not fix an archived session. `
+        + "To have the agent fix it, restore the session.";
+    }
+    return undefined;
+  }
+
+  private hold(
+    sessionId: string,
+    state: AutoMergeState,
+    summary: PrStatusSummary,
+    reason: string,
+    opts: { archived?: boolean; refused?: boolean },
+  ): void {
+    let hold = this.holds.get(sessionId);
+    if (hold?.reason !== reason) {
+      hold = { reason, since: Date.now(), told: false, refused: opts.refused === true };
+      this.holds.set(sessionId, hold);
+    }
+    if (hold.told || Date.now() - hold.since < HOLD_SETTLE_MS) return;
+    hold.told = true;
+    state.error = { code: "held", message: reason, settingsUrl: summary.prUrl };
+    this.onChange(sessionId);
+    if (!opts.archived || !this.onArchivedHold) return;
+    const message = `Auto-merge could not merge pull request #${summary.prNumber}. ${reason}`;
+    if (!this.onArchivedHold(sessionId, message)) hold.undelivered = message;
+  }
+
+  /** For a browser that connects now; a hold that ended meanwhile is not in it. */
+  takeUndeliveredHolds(): { sessionId: string; message: string }[] {
+    const taken: { sessionId: string; message: string }[] = [];
+    for (const [sessionId, hold] of this.holds) {
+      if (hold.undelivered === undefined) continue;
+      taken.push({ sessionId, message: hold.undelivered });
+      delete hold.undelivered;
+    }
+    return taken;
+  }
+
+  private endHold(sessionId: string, state: AutoMergeState): void {
+    this.holds.delete(sessionId);
+    if (state.error?.code !== "held") return;
+    delete state.error;
+    this.onChange(sessionId);
+  }
+
   async handleManaged(
     sessionId: string,
     summary: PrStatusSummary,
     owner: string,
     repo: string,
-    opts: {
-      checkoutMissing?: boolean;
-      /** The commit that `summary.checks` describes, and the head GitHub reports, which can be newer. */
-      checkedSha?: string;
-      headSha?: string;
-    } = {},
+    opts: ManagedMergeOptions = {},
   ): Promise<void> {
     const mergeState = this.states.get(sessionId);
     if (!mergeState?.enabled || !mergeState.managed) return;
 
     if (mergeState.completed) return;
 
-    if (opts.checkoutMissing) {
-      if (!this.syncLogged.has(sessionId)) {
-        this.syncLogged.add(sessionId);
-        console.log(
-          `[auto-merge] Holding merge of PR #${summary.prNumber} (${owner}/${repo}) for ${sessionId}:`
-          + " the session's checkout is not on disk, so its branch cannot be verified against GitHub",
-        );
+    const reason = this.holdReason(summary, opts);
+    if (reason) {
+      if (this.holds.get(sessionId)?.reason !== reason) {
+        console.log(`[auto-merge] Holding merge of PR #${summary.prNumber} (${owner}/${repo}) for ${sessionId}: ${reason}`);
       }
+      this.hold(sessionId, mergeState, summary, reason, { archived: opts.archived });
       return;
     }
+    // GitHub works out a conflict again whenever the base moves; until then nothing says that it ended.
+    if (summary.mergeable !== "unknown" && !this.holds.get(sessionId)?.refused) this.endHold(sessionId, mergeState);
 
     if (summary.checks.state !== "success" && summary.checks.state !== "none") return;
     if (opts.checkedSha && opts.headSha && opts.checkedSha !== opts.headSha) return;
@@ -225,7 +320,7 @@ export class AutoMergeManager {
 
     const { mergeMethod } = mergeState;
     // Fetch before merging: another clone can move the remote without updating our tracking ref.
-    if (this.resolveSync) {
+    if (this.resolveSync && !needsPublishedBranch(opts)) {
       const fresh = await this.resolveSync(sessionId, summary.headBranch)
         .catch(() => undefined);
       // Unlike at the poll-time gate, no answer holds the merge: a failed fetch gives none, and the same
@@ -249,17 +344,18 @@ export class AutoMergeManager {
     // The user can change auto-merge, or a turn can start, during the awaits before the merge is sent.
     const withdrawn = (): boolean =>
       this.states.get(sessionId) !== mergeState || !mergeState.enabled || !mergeState.managed
-      || mergeState.mergeMethod !== mergeMethod || this.sessionBusy(sessionId);
+      || mergeState.mergeMethod !== mergeMethod || this.sessionBusy(sessionId) || opts.unchanged?.() === false;
     if (withdrawn()) return;
 
     const result = await this.githubAuth.mergePullRequest(
-      owner, repo, summary.prNumber, mergeMethod, opts.checkedSha,
+      owner, repo, summary.prNumber, mergeMethod, opts.checkedSha ?? (needsPublishedBranch(opts) ? opts.headSha : undefined),
       () => (withdrawn() ? "The merge was held back: auto-merge changed, or the session is busy." : null),
     );
 
     if (result.success) {
       // Keep enabled until the merged poll arrives, or the open PR briefly asks for attention.
       mergeState.completed = true;
+      this.holds.delete(sessionId);
       delete mergeState.error;
       noteMergePerformed(owner, repo, summary.prNumber);
       console.log(
@@ -274,6 +370,8 @@ export class AutoMergeManager {
         );
       }
       this.onChange(sessionId);
+    } else if (!withdrawn() && opts.archived) {
+      this.hold(sessionId, mergeState, summary, `GitHub refused the merge: ${result.message}`, { archived: true, refused: true });
     } else if (!withdrawn()) {
       mergeState.error = {
         code: "no_branch_protection",

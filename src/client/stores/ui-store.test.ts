@@ -57,7 +57,7 @@ describe("useUiStore.reset", () => {
 describe("setToast with a toast that stays until dismissed", () => {
   const sticky = { message: "unsaved text", duration: Infinity };
   const passing = { message: "Pushed", duration: 8000 };
-  beforeEach(() => { useUiStore.setState({ toast: null, stashedToast: null }); });
+  beforeEach(() => { useUiStore.setState({ toast: null, stashedToasts: [] }); });
 
   it("puts it aside while a passing toast shows, and brings it back when that one clears", () => {
     useUiStore.getState().setToast(sticky);
@@ -71,6 +71,16 @@ describe("setToast with a toast that stays until dismissed", () => {
     useUiStore.getState().setToast(sticky);
     useUiStore.getState().setToast(null);
     expect(useUiStore.getState().toast).toBeNull();
+  });
+
+  it("is put aside, not lost, by another kind of toast that stays", () => {
+    const other = { message: "PR on hold", duration: Infinity, key: "pr" };
+    useUiStore.getState().setToast(sticky);
+    useUiStore.getState().setToast(passing);
+    useUiStore.getState().setToast(other);
+    expect(useUiStore.getState().toast).toBe(other);
+    useUiStore.getState().setToast(null);
+    expect(useUiStore.getState().toast).toBe(sticky);
   });
 
   it("is replaced, not stacked, by a newer toast of the same kind", () => {

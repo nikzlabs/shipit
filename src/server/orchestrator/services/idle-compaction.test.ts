@@ -116,7 +116,7 @@ function setup(opts: Setup = {}) {
         get: () => (container.status === "none" ? undefined : { status: "running", id: container.id }),
         isStandby: () => container.status === "standby",
       } as never;
-  const sessionManager = { get: (id: string) => sessions.get(id), listAll: () => [...sessions.values()] } as never;
+  const sessionManager = { get: (id: string) => sessions.get(id), isArchiving: () => false, listAll: () => [...sessions.values()] } as never;
   const deps: IdleCompactionDeps = {
     isEnabled: opts.enabled ?? (() => true),
     getCompactionMinimum: () => opts.minimum ?? 200_000,

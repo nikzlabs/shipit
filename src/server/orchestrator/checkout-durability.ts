@@ -4,6 +4,12 @@ import type { SecretFinding } from "../shared/secret-scan.js";
 import type { EvictBlockReason } from "./services/evict-blocked-notice.js";
 import { findSharedBranchRefusal } from "./services/push-target-guard.js";
 
+/** The branch a checkout was on, and the commit on GitHub that was seen to hold all of its commits. */
+export interface PublishedBranch {
+  branch: string;
+  sha: string;
+}
+
 /**
  * Whether a checkout can be deleted without losing work that exists nowhere else.
  *
@@ -14,7 +20,7 @@ import { findSharedBranchRefusal } from "./services/push-target-guard.js";
  * committed, `blocked-by-push` for commits that could not be sent to origin.
  */
 export type CheckoutDurability =
-  | { state: "durable" }
+  | { state: "durable"; published?: PublishedBranch }
   | { state: "blocked-by-dirty"; reason: EvictBlockReason }
   | { state: "blocked-by-push"; cause: "detached-head" }
   | { state: "blocked-by-push"; cause: "shared-branch"; message: string }
@@ -67,12 +73,10 @@ export async function inspectCheckoutBlock(git: GitManager): Promise<EvictBlockR
 }
 
 // Use the tracking ref: merged branches may be deleted remotely after a successful push.
-async function tipIsOnOrigin(git: GitManager, branch: string): Promise<boolean> {
-  const head = await git.getHeadHash();
-  if (!head) return true;
+async function originTipWith(git: GitManager, branch: string, head: string): Promise<string | null> {
   const remoteTip = await git.getRefHash(`refs/remotes/origin/${branch}`);
-  if (!remoteTip) return false;
-  return remoteTip === head || await git.isAncestor(head, remoteTip);
+  if (!remoteTip) return null;
+  return remoteTip === head || await git.isAncestor(head, remoteTip) ? remoteTip : null;
 }
 
 // Permission/I/O failures are not absence; a broken .git symlink still needs protection.
@@ -91,7 +95,11 @@ async function ensureBranchTipOnOrigin(git: GitManager): Promise<CheckoutDurabil
   const branch = await git.currentBranchOrNull();
   if (!branch) return { state: "blocked-by-push", cause: "detached-head" };
 
-  if (!(await tipIsOnOrigin(git, branch))) {
+  const head = await git.getHeadHash();
+  if (!head) return { state: "durable" };
+
+  let sha = await originTipWith(git, branch, head);
+  if (!sha) {
     // Refusing keeps the checkout, so the commits survive locally instead of going onto a shared
     // branch (docs/312-base-branch-push-protection req 7).
     const refusal = await findSharedBranchRefusal(git, branch, undefined, { requireVerifiedDefault: true });
@@ -105,8 +113,9 @@ async function ensureBranchTipOnOrigin(git: GitManager): Promise<CheckoutDurabil
         message: pushErr instanceof Error ? pushErr.message : String(pushErr),
       };
     }
+    sha = await originTipWith(git, branch, head);
   }
-  return { state: "durable" };
+  return { state: "durable", ...(sha ? { published: { branch, sha } } : {}) };
 }
 
 /**

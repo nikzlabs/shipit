@@ -101,6 +101,7 @@ function makeHarness(opts?: { accounts?: CredentialRoute[]; strings?: Credential
   const notices: { text: string; level: string }[] = [];
   const deps = {
     sessionManager: {
+      isArchiving: () => false,
       get: (id: string) => (id === session.value?.id ? session.value : undefined),
       getQuotaResume: (id: string) => {
         const json = resumes.get(id);

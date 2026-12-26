@@ -4,7 +4,7 @@
  * — which is precisely the state archiving keeps a checkout for. So a checkout holding
  * commits that reached no remote is restored where it stands.
  */
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -68,12 +68,15 @@ describe("unarchiveSession with a checkout that is on no remote", () => {
     sessionManager.setRemoteUrl(id, remoteDir);
     sessionManager.setBranch(id, "shipit/kept");
     sessionManager.archive(id, { keepCheckout: true });
+    const poller = { clearPersisted: vi.fn(), dropAutoMerge: vi.fn() };
 
     const { session } = await unarchiveSession(
       sessionManager, createRepoGit, () => path.join(tmpDir, "cache"),
-      githubAuthManager, repoStore, id, undefined, createGitManager,
+      githubAuthManager, repoStore, id, poller, createGitManager,
     );
 
+    // The branch, and so the pull request, stays the same.
+    expect(poller.dropAutoMerge).not.toHaveBeenCalled();
     expect(session.diskTier).toBe("hot");
     expect(session.archived).toBeFalsy();
     // The session opens exactly as it was left: same branch, same commits, same files.
@@ -159,11 +162,15 @@ describe("unarchiveSession with a checkout that is on no remote", () => {
     sessionManager.setBranch(id, "shipit/kept");
     sessionManager.archive(id);
     fs.writeFileSync(path.join(workspaceDir, "stale.txt"), "from the old checkout");
+    const poller = { clearPersisted: vi.fn(), dropAutoMerge: vi.fn() };
 
     await unarchiveSession(
       sessionManager, createRepoGit, () => path.join(tmpDir, "cache"),
-      githubAuthManager, repoStore, id, undefined, createGitManager,
+      githubAuthManager, repoStore, id, poller, createGitManager,
     );
+
+    // The next pull request comes from a new branch; the user did not turn auto-merge on for it.
+    expect(poller.dropAutoMerge).toHaveBeenCalledWith(id);
 
     expect(fs.existsSync(path.join(workspaceDir, "stale.txt"))).toBe(false);
   });

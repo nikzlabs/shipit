@@ -227,6 +227,12 @@ describe("computeAttentionReason", () => {
       ).toBe("Auto-merge needs repo configuration");
     });
 
+    it("does not blame the repository for a merge that ShipIt holds", () => {
+      const error = { code: "held", message: "x", settingsUrl: "y" };
+      expect(computeAttentionReason(inputs({ card: card({ autoMerge: { enabled: true, mergeMethod: "squash", error } }) })))
+        .toBe("Auto-merge is on hold");
+    });
+
     it("stays silent on an optimistically-merged card whose poller status is still open", () => {
       expect(
         computeAttentionReason(

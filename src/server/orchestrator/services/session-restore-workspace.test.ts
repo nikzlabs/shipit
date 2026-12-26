@@ -100,6 +100,27 @@ describe("restoreSessionWorkspace (planning#181)", () => {
     expect(sessionManager.get(id)?.diskTier).toBe("hot");
   });
 
+  it.each([
+    { remote: "still has", rewritten: false },
+    { remote: "lost", rewritten: true },
+  ])("keeps the verified commit only when GitHub $remote it", async ({ rewritten }) => {
+    const branch = "shipit/verified";
+    const sha = pushBranch(branch, "# verified\n");
+    if (rewritten) execSync(`git push ${remoteUrl} main:${branch} --force`, { cwd: seedDir, stdio: "ignore" });
+    const id = "sess-verified";
+    sessionManager.track(id, "Verified", path.join(tmpDir, "workspace-verified"));
+    sessionManager.setRemoteUrl(id, remoteUrl);
+    sessionManager.setBranch(id, branch);
+    sessionManager.setDiskTier(id, "evicted");
+    sessionManager.recordPublishedBranch(id, { branch, sha });
+
+    await restoreSessionWorkspace(
+      sessionManager, createRepoGit, () => cacheDir, githubAuthManager, repoStore, id,
+    );
+
+    expect(sessionManager.publishedBranch(id)).toEqual(rewritten ? { branch, sha } : undefined);
+  });
+
   it("restarts the disk-idle clock before it clones from the cache the disk janitor could reclaim", async () => {
     const id = "sess-dormant";
     const workspaceDir = path.join(tmpDir, "workspace-dormant");

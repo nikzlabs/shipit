@@ -104,6 +104,17 @@ describe("useServerEvents — session_agent_started", () => {
     expect(store.activeRunnerSessions.has("other")).toBe(true);
   });
 
+  it("keeps every held merge of an archived session on screen until it is dismissed", () => {
+    renderHook(() => useServerEvents());
+    act(() => {
+      FakeEventSource.last!.emit("archived_merge_held", { message: "First." });
+      FakeEventSource.last!.emit("archived_merge_held", { message: "Second." });
+    });
+    expect(useUiStore.getState().toast).toMatchObject({ message: "Second.", duration: Infinity });
+    act(() => { useUiStore.getState().setToast(null); });
+    expect(useUiStore.getState().toast).toMatchObject({ message: "First.", duration: Infinity });
+  });
+
   // planning#637 — a later turn is not in a rewind's snapshot, so undoing the rewind would remove it.
   describe("a rewind's undo", () => {
     const rewound = (sessionId: string): void => {

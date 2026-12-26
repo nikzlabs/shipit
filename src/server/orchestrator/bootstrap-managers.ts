@@ -939,7 +939,7 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
   mergeWatchManagerRef.ref = mergeWatchManager;
 
   const prStatusPoller = createPrStatusPoller({
-    deps, githubAuthManager, sessionManager, sseBroadcast,
+    deps, githubAuthManager, sessionManager, sseBroadcast, browserConnected: () => sseClients.size > 0,
     runnerRegistry, defaultAgentId, createRepoGit, createGitManager, getBareCacheDir,
     mergeWatchManager,
     ...(repoPrefetcher ? { onRepoMainAdvanced: (url: string) => repoPrefetcher.prefetchRepo(url) } : {}),

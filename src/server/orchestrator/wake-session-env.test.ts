@@ -20,7 +20,7 @@ function setup(resident: { alive: boolean; streaming: boolean }) {
     dispatch: vi.fn(() => ({ admitted: "started", settled: new Promise(() => {}) })),
   } as unknown as SessionRunnerInterface;
   const deps = {
-    sessionManager: {},
+    sessionManager: { get: () => undefined, isArchiving: () => false },
     runnerRegistry: { get: () => runner, getOrCreate: () => runner, dispose: vi.fn() },
     defaultAgentId: "claude",
     credentialsDir: "/tmp/creds",

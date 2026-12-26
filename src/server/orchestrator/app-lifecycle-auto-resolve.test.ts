@@ -5,12 +5,15 @@ import path from "node:path";
 import { GitManager } from "../shared/git.js";
 import type { AutoResolveResult, RebaseAndResolveCb } from "./auto-conflict-resolve-manager.js";
 
-const captured: { rebaseAndResolveCb?: RebaseAndResolveCb } = {};
+const captured: {
+  rebaseAndResolveCb?: RebaseAndResolveCb;
+  ensureRunner?: (sessionId: string) => Promise<unknown>;
+} = {};
 
 vi.mock("./pr-status-poller.js", () => ({
   PrStatusPoller: class {
-    constructor(opts: { rebaseAndResolveCb?: RebaseAndResolveCb }) {
-      captured.rebaseAndResolveCb = opts.rebaseAndResolveCb;
+    constructor(opts: typeof captured) {
+      Object.assign(captured, opts);
     }
     loadPersisted(): void {}
     trackSession(): void {}
@@ -56,6 +59,32 @@ beforeEach(() => {
 
 afterEach(() => {
   fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+describe("createPrStatusPoller: the runner for automatic work", () => {
+  it.each([
+    { state: "active", archived: false, archiving: false, runners: 1 },
+    { state: "archived", archived: true, archiving: false, runners: 0 },
+    { state: "being archived", archived: false, archiving: true, runners: 0 },
+  ])("makes $runners for a session that is $state", async ({ archived, archiving, runners }) => {
+    const getOrCreate = vi.fn(() => ({}));
+    createPrStatusPoller({
+      deps: {},
+      githubAuthManager: {},
+      sessionManager: {
+        list: () => [],
+        get: () => ({ id: "s1", workspaceDir: tmpDir, archived }),
+        isArchiving: () => archiving,
+      },
+      sseBroadcast: () => {},
+      runnerRegistry: { get: () => undefined, getOrCreate },
+      defaultAgentId: "claude",
+    } as unknown as PrPollerDeps);
+
+    await captured.ensureRunner?.("s1");
+
+    expect(getOrCreate).toHaveBeenCalledTimes(runners);
+  });
 });
 
 describe("createPrStatusPoller: auto-resolve against an evicted checkout", () => {
