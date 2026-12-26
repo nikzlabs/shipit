@@ -176,6 +176,7 @@ describe("services/mcp-oauth (docs/088 Phase 2, docs/139 DCR)", () => {
         await expect(handleOAuthCallback({
           input: { state, code: "c" }, stateStore, credentialStore: store, fetchImpl: invalidClient,
         })).rejects.toThrow();
+        expect(store.getMcpOAuthClient("notion_oauth")).toBeUndefined();
         expect((await connect("new_cid")).usedClient).toBe("new_cid");
       });
 
@@ -193,6 +194,17 @@ describe("services/mcp-oauth (docs/088 Phase 2, docs/139 DCR)", () => {
       it("registers again when a sign-in with the cached client did not complete", async () => {
         cacheClient();
         expect((await connect("new_cid")).usedClient).toBe("old_cid");
+        expect(store.getMcpOAuthClient("notion_oauth")?.clientId).toBe("old_cid");
+        expect((await connect("new_cid")).usedClient).toBe("new_cid");
+      });
+
+      it("does not take one client's completed sign-in for another's", async () => {
+        const older = await connect("older_cid");
+        await connect("refused_cid");
+        await handleOAuthCallback({
+          input: { state: older.state, code: "c" }, stateStore, credentialStore: store,
+          fetchImpl: async () => new Response(JSON.stringify({ access_token: "at", token_type: "Bearer" }), { status: 200 }),
+        });
         expect((await connect("new_cid")).usedClient).toBe("new_cid");
       });
 

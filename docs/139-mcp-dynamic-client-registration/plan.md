@@ -315,8 +315,8 @@ benefit now that we have the cache.
   public client is harmless without tokens.
 - **Forgotten by the provider:** an `invalid_client` answer drops the cached
   client. A provider can also refuse it on its own page, which ShipIt does not
-  see, so the connect after a sign-in that reused the client and did not complete
-  registers again.
+  see, so the connect after a sign-in that did not complete registers again.
+
 ## UX (unchanged surface, working button)
 
 Settings → MCP Servers → "One-click connections" (`McpServerSettings.tsx:336–389`)
@@ -325,7 +325,7 @@ with no operator config.
 
 1. Row shows label + description + **Connect Notion** (primary button).
 2. Click → button shows **"Connecting…"**. Server-side (invisible): discover →
-   register (first time only; cached thereafter) → build authorize URL.
+   register (first time, then only as in Lifecycle) → build authorize URL.
 3. Notion consent popup → user picks workspace → **Allow access**.
 4. Callback exchanges the code, popup posts back and closes.
 5. Row flips to **"● Connected"** with **Disconnect**; a `notion` server entry

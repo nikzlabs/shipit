@@ -140,6 +140,17 @@ describe("Integration: /persist in the Files panel", () => {
     expect(await read("files", "uploads/notes.md")).toBe("edited");
   });
 
+  it("refuses an uploads path that climbs into the rest of the session directory", async () => {
+    fs.mkdirSync(path.join(path.dirname(workspaceDir), "uploads"));
+    for (const route of ["files", "files/download", "docs"]) {
+      const res = await app.inject({
+        method: "GET", url: `/api/sessions/${sessionId}/${route}/%2Fuploads/..%2Fscratch%2Fnotes%2Fplan.md`,
+      });
+      expect(res.statusCode, route).toBe(400);
+      expect(res.body, route).not.toContain("# Plan");
+    }
+  });
+
   it("still serves a workspace folder named persist from the workspace", async () => {
     fs.mkdirSync(path.join(workspaceDir, "persist"));
     fs.writeFileSync(path.join(workspaceDir, "persist", "chart.html"), "workspace copy");
