@@ -1,6 +1,6 @@
 import type { WsServerMessage, ImageAttachment, FileAttachment, PermissionMode } from "../../shared/types.js";
 import type { ConnectionCtx, RunnerCtx, AppCtx } from "./types.js";
-import { getErrorMessage, resolveFileAttachments, resolveUploadRefs, formatFileContext } from "../validation.js";
+import { resolveFileAttachments, resolveUploadRefs, formatFileContext } from "../validation.js";
 import type { AgentListenerDeps } from "./agent-listeners.js";
 import { finalizeTurnRows } from "../chat-card-persistence.js";
 import { postTurnCommit } from "./post-turn.js";
@@ -40,6 +40,7 @@ import { buildPostTurnReleaseFlow } from "../services/release-flow.js";
 import { executeAgentTurn } from "../turn-executor.js";
 import { createPromptRepark, createPromptTakeLedger, type PromptTakeLedger } from "../turn-settlement.js";
 import { claimTakenBeforeSubmit, currentTurnPhase, endOwnClaim } from "../turn-stop-request.js";
+import { reportTurnSetupFailure } from "../turn-setup-failure.js";
 import {
   releaseResidentOnPendingRewind,
   releaseResidentOnSpawnChange,
@@ -107,11 +108,13 @@ export async function drainNextQueuedMessage(
   const claim = currentTurnPhase(runner);
 
   await startQueuedMessage(runner, next, (queued) =>
-    runQueuedInteractiveMessage(ctx, runner, capturedSessionId, capturedSessionDir, emit, queued, claim),
-  ).catch((err: unknown) => {
-    console.error("[queue] Error processing queued message:", getErrorMessage(err));
-    endOwnClaim(runner, claim);
-  });
+    runQueuedInteractiveMessage(ctx, runner, capturedSessionId, capturedSessionDir, queued, claim)
+      .catch((err: unknown) => {
+        endOwnClaim(runner, claim);
+        reportTurnSetupFailure(runner, ctx, queued, err);
+        throw err;
+      }),
+  );
 }
 
 function isCompactCommandFor(ctx: FullCtx, text: string): boolean {
@@ -212,7 +215,6 @@ async function runQueuedInteractiveMessage(
   runner: SessionRunnerInterface,
   capturedSessionId: string | undefined,
   capturedSessionDir: string | null | undefined,
-  emit: (msg: WsServerMessage) => void,
   next: QueuedMessage,
   claim: object | undefined,
 ): Promise<void> {
@@ -229,11 +231,7 @@ async function runQueuedInteractiveMessage(
   if (nextFileRefs) {
     const dir = capturedSessionDir ?? ctx.workspaceDir;
     const fileResult = await resolveFileAttachments(nextFileRefs, dir);
-    if (fileResult.error) {
-      emit({ type: "error", message: fileResult.error });
-      endOwnClaim(runner, claim);
-      return;
-    }
+    if (fileResult.error) throw new Error(fileResult.error);
     nextValidatedFiles = fileResult.files;
   }
   let allNextImages = nextImages;
@@ -241,37 +239,28 @@ async function runQueuedInteractiveMessage(
   if (nextUploadRefs) {
     const dir = capturedSessionDir ?? ctx.workspaceDir;
     const uploadResult = await resolveUploadRefs(nextUploadRefs, dir);
-    if (uploadResult.error) {
-      emit({ type: "error", message: uploadResult.error });
-      endOwnClaim(runner, claim);
-      return;
-    }
+    if (uploadResult.error) throw new Error(uploadResult.error);
     nextValidatedFiles = [...nextValidatedFiles, ...uploadResult.files];
     if (uploadResult.images.length > 0) {
       allNextImages = [...(allNextImages ?? []), ...uploadResult.images];
     }
   }
-  try {
-    await runAgentWithMessage(ctx, {
-      userText: next.text,
-      images: allNextImages,
-      validatedFiles: nextValidatedFiles,
-      permissionMode: next.permissionMode,
-      isNewSession: false,
-      uploadPaths: nextUploadRefs?.map((u) => u.path),
-      ...(next.dictated ? { dictated: true } : {}),
-      ...(next.resetMergedBranch !== undefined ? { resetMergedBranch: next.resetMergedBranch } : {}),
-      ...(isCompactCommandFor(ctx, next.text) ? { compact: true } : {}),
-      // A viewer that did not send it has the text alone from `dequeued`; the echo carries
-      // the attachments to the bubble with this id (planning#691).
-      userEcho: { clientRequestId: queueEntryId(next) },
-      queued: next,
-      claim,
-    });
-  } catch (err) {
-    console.error("[queue] Error processing queued message:", getErrorMessage(err));
-    endOwnClaim(runner, claim);
-  }
+  await runAgentWithMessage(ctx, {
+    userText: next.text,
+    images: allNextImages,
+    validatedFiles: nextValidatedFiles,
+    permissionMode: next.permissionMode,
+    isNewSession: false,
+    uploadPaths: nextUploadRefs?.map((u) => u.path),
+    ...(next.dictated ? { dictated: true } : {}),
+    ...(next.resetMergedBranch !== undefined ? { resetMergedBranch: next.resetMergedBranch } : {}),
+    ...(isCompactCommandFor(ctx, next.text) ? { compact: true } : {}),
+    // A viewer that did not send it has the text alone from `dequeued`; the echo carries
+    // the attachments to the bubble with this id (planning#691).
+    userEcho: { clientRequestId: queueEntryId(next) },
+    queued: next,
+    claim,
+  });
 }
 
 interface RunAgentWithMessageOpts {

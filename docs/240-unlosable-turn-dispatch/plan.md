@@ -638,6 +638,23 @@ What this does not cover:
 One behaviour change for callers: `releaseQueuedTurn` now returns `false` while a commit
 hold is open, where it used to start the entry. The executor's release follows it.
 
+## Fix H — a failed setup reaches the user
+
+A setup that threw settled its sender and wrote a log line, and no viewer heard of it: the chat
+kept its working state until a reload. `runDispatchedTurn` now reports the failure through
+`reportTurnSetupFailure`, so every way into it is covered, and the typed drain does the same.
+
+- **An error row, saved and emitted**, with the reason and the start of the message, which has
+  no row of its own yet. The `error` event ends a page's working state, so while another turn
+  holds `running` the report is a notice instead.
+- **No report** for a turn that went back in the queue, a silent turn, or a driver's
+  `postTurn: "none"` step. The last two have a sender that reports the failure itself.
+- **`session_agent_finished` comes after the queue.** `dispatchOnRunner` sends it only when it
+  still owned the claim and no queued turn started. A drain's failure needs none: the executor
+  that ran the drain sends its own.
+- **A drain that fails is repeated.** The executor drains once, and a resident process sends no
+  `done`, so `tryDrain` goes on to the next entry until one starts or none is left.
+
 ## Key files
 
 | Area | File | Change |
@@ -675,6 +692,7 @@ hold is open, where it used to start the entry. The executor's release follows i
 | Fix G — typed messages | `src/server/orchestrator/ws-handlers/send-message.ts`, `turn-admission.ts`, `dispatch-steering.ts` | `send_message` awaits `turnCommitSettled`; `answer_question` queues; a steer is decided again after its attachment reads; a dispatch that carries attachments is not steered |
 | Fix D — the race | `src/server/orchestrator/ws-handlers/send-message.ts` | Re-reads `runner.running` after `verifyRunningState`, so a released entry isn't raced for the `_agent` slot |
 | Fix D — banner scope | `src/server/shared/types/ws-server-messages/git.ts`, `services/rebase-driver.ts`, `api-routes-git.ts`, `client/hooks/message-handlers/rebase-*.ts` | `sessionId` on the four rebase lifecycle messages; handlers drop foreign ones (the guard `auto_resolve_started` already had) |
+| **Fix H** — the report | `src/server/orchestrator/turn-setup-failure.ts`, `dispatched-turn.ts`, `session-runner.ts`, `ws-handlers/agent-execution.ts` | `reportTurnSetupFailure`; a no-result retry that cannot start is reported and leaves the turn to its own teardown; `tryDrain` (`turn-executor.ts`) goes on to the next entry |
 
 ## Testing
 

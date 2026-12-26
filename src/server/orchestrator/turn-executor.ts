@@ -1592,7 +1592,23 @@ export async function executeAgentTurn(
       // release started — the hold's expiry, or an earlier turn's late commit — and that one
       // is still in setup, so only its claim on `running`, cleared just above, shows it.
       if (!turnIsCurrent() || runner?.running) return;
-      await input.drainNext();
+      // A queued turn can fail in setup, and nothing else starts what waits behind it.
+      let failed = false;
+      for (;;) {
+        const waiting = [...(runner?.messageQueue ?? [])];
+        try {
+          await input.drainNext();
+          break;
+        } catch (err) {
+          console.error(`[turn] a queued turn of ${sessionId} failed to start:`, err);
+          if (!turnIsCurrent() || runner?.running) return;
+          failed = true;
+          // With nothing taken from the queue, the next try would fail the same way.
+          if (waiting.every((entry) => runner?.messageQueue.includes(entry))) break;
+        }
+      }
+      // The failed turn can have held `running` past this turn's own finished step.
+      if (failed) broadcastFinishedIfIdle();
     } finally {
       drainSettled = true;
     }
