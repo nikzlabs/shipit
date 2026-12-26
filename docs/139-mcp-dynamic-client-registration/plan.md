@@ -286,8 +286,8 @@ piggybacks on the existing `save()`.
 Why this over the alternatives:
 - Keeps "I have a registered client" cleanly separate from "I have live tokens",
   so there is **no false-Connected risk** in `listMcpOAuthProviders`.
-- **Registers once per account/provider** and reuses the cached client on every
-  subsequent connect — no orphan client registrations accruing provider-side,
+- **Registers once per account/provider** and reuses the cached client on
+  subsequent connects (see Lifecycle for the exception) — no orphan client registrations accruing provider-side,
   and resilient to DCR rate limits (the same concern the `clientIdEnv` escape
   hatch exists for).
 - Tiny, self-contained addition that mirrors the existing `mcpOAuth` map; does
@@ -314,9 +314,9 @@ benefit now that we have the cache.
   `mcpOAuthClients[source]` so reconnect skips re-registration — the registered
   public client is harmless without tokens.
 - **Forgotten by the provider:** an `invalid_client` answer drops the cached
-  client. A reused client is also taken out of the cache until its sign-in
-  completes, because a provider can refuse it on its own page, which ShipIt does
-  not see. The connect after a sign-in that did not complete registers again.
+  client. A provider can also refuse it on its own page, which ShipIt does not
+  see, so the connect after a sign-in that reused the client and did not complete
+  registers again.
 ## UX (unchanged surface, working button)
 
 Settings → MCP Servers → "One-click connections" (`McpServerSettings.tsx:336–389`)

@@ -485,6 +485,13 @@ describe("sign-in to a hand-added MCP server (docs/344-mcp-server-sign-in)", () 
       expect(tokens().clientId).toBe("second-client");
     });
 
+    it("registers again after a sign-in with the stored client did not complete", async () => {
+      const first = tokens().clientId;
+      fake.config.registration.body = { client_id: "second-client" };
+      expect(new URL((await start()).authorizeUrl).searchParams.get("client_id")).toBe(first);
+      expect(new URL((await start()).authorizeUrl).searchParams.get("client_id")).toBe("second-client");
+    });
+
     it("works without an advertised lifetime, until the server rejects the token", async () => {
       patchTokens({ expiresAt: undefined, obtainedAt: new Date(Date.now() - 60_000).toISOString() });
       const { accessToken } = tokens();

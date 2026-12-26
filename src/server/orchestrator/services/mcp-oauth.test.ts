@@ -199,6 +199,7 @@ describe("services/mcp-oauth (docs/088 Phase 2, docs/139 DCR)", () => {
       it("keeps the client that completed a sign-in", async () => {
         cacheClient();
         const { state } = await connect("new_cid");
+        // Without this callback the next connect registers again (the test above).
         await handleOAuthCallback({
           input: { state, code: "c" }, stateStore, credentialStore: store,
           fetchImpl: async () => new Response(JSON.stringify({ access_token: "at", token_type: "Bearer" }), { status: 200 }),

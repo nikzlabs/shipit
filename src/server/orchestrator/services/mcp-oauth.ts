@@ -2,7 +2,6 @@ import crypto from "node:crypto";
 import type { CredentialStore } from "../credential-store.js";
 import type {
   McpOAuthProviderConfig,
-  McpOAuthRegisteredClient,
   McpOAuthTokenAuthMethod,
   McpServerConfig,
   McpServerGrantBinding,
@@ -42,8 +41,6 @@ export interface OAuthFlowState {
   redirectUri: string;
   clientId: string;
   clientSecret?: string;
-  /** A registered provider's cached client, which the callback caches again. */
-  reusedClient?: McpOAuthRegisteredClient;
   /** Preserve discovered endpoints for the callback instead of resolving them again. */
   authorizationEndpoint: string;
   tokenEndpoint: string;
@@ -57,6 +54,8 @@ export class InMemoryOAuthStateStore {
   private readonly TTL_MS = 10 * 60 * 1000;
   private readonly store = new Map<string, OAuthFlowState>();
   private readonly epochs = new Map<string, number>();
+  /** By source: the reused client whose sign-in has not completed. */
+  private readonly reusedClients = new Map<string, string>();
 
   put(state: string, value: OAuthFlowState): void {
     this.evictExpired();
@@ -80,6 +79,20 @@ export class InMemoryOAuthStateStore {
 
   epoch(source: string): number {
     return this.epochs.get(source) ?? 0;
+  }
+
+  /**
+   * False while an earlier sign-in with this client did not complete. A server that forgot the client can
+   * say so on its own page alone, which ShipIt does not see, so the next sign-in registers a new one.
+   */
+  mayReuseClient(source: string, clientId: string): boolean {
+    if (this.reusedClients.get(source) === clientId) return false;
+    this.reusedClients.set(source, clientId);
+    return true;
+  }
+
+  clientCompleted(source: string, clientId: string): void {
+    if (this.reusedClients.get(source) === clientId) this.reusedClients.delete(source);
   }
 
   sourceOf(state: string): string | undefined {
@@ -189,7 +202,6 @@ export async function startOAuthFlow(opts: {
 
   let clientId: string | undefined;
   let clientSecret: string | undefined;
-  let reusedClient: McpOAuthRegisteredClient | undefined;
 
   const envClientId = provider.clientIdEnv ? env[provider.clientIdEnv] : undefined;
   if (envClientId) {
@@ -198,15 +210,10 @@ export async function startOAuthFlow(opts: {
   } else {
     const cached = opts.credentialStore.getMcpOAuthClient(provider.id);
     // A client is registered for one callback; ShipIt reached at another address needs its own.
-    if (cached && (cached.redirectUri === opts.redirectUri || !registrationEndpoint)) {
+    if (cached && (!registrationEndpoint
+      || (cached.redirectUri === opts.redirectUri && opts.stateStore.mayReuseClient(provider.id, cached.clientId)))) {
       clientId = cached.clientId;
       clientSecret = cached.clientSecret;
-      if (registrationEndpoint) {
-        // A provider that forgot the client can say so on its own page alone, so the client is
-        // cached again only when this sign-in completes.
-        opts.credentialStore.deleteMcpOAuthClient(provider.id);
-        reusedClient = cached;
-      }
     } else if (registrationEndpoint) {
       const registered = await registerOAuthClient({
         registrationEndpoint,
@@ -242,7 +249,6 @@ export async function startOAuthFlow(opts: {
     redirectUri: opts.redirectUri,
     clientId,
     ...(clientSecret !== undefined ? { clientSecret } : {}),
-    ...(reusedClient !== undefined ? { reusedClient } : {}),
     authorizationEndpoint,
     tokenEndpoint,
   }, provider.scopes);
@@ -319,6 +325,7 @@ export async function startServerOAuthFlow(opts: {
     previous?.clientId
     && previous.server?.issuer === meta.issuer
     && previousRedirect === opts.redirectUri
+    && (!meta.registrationEndpoint || opts.stateStore.mayReuseClient(source, previous.clientId))
   ) {
     client = clientOf(previous);
   } else if (meta.registrationEndpoint) {
@@ -337,6 +344,7 @@ export async function startServerOAuthFlow(opts: {
       if (!(err instanceof RedirectRefusedError) || loopback === undefined) throw err;
       // ShipIt's own address is tried first each time, so a server that starts accepting it ends the paste step.
       client = previous?.clientId && previous.server?.issuer === meta.issuer && previousRedirect === loopback
+        && opts.stateStore.mayReuseClient(source, previous.clientId)
         ? clientOf(previous)
         : await register(loopback);
       redirectUri = loopback;
@@ -592,7 +600,7 @@ export async function handleOAuthCallback(opts: {
     connectedAt: new Date().toISOString(),
     ...(flow.server ? { server: binding as McpServerGrantBinding } : {}),
   });
-  if (flow.reusedClient) opts.credentialStore.setMcpOAuthClient(flow.source, flow.reusedClient);
+  opts.stateStore.clientCompleted(flow.source, flow.clientId);
   return { source: flow.source, label: provider?.label ?? flow.server?.name ?? flow.source };
 }
 
