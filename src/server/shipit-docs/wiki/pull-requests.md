@@ -270,8 +270,10 @@ itself rather than handing it to GitHub — because the session is still working
 (so a later turn's changes would land after the pull request closed), because
 the branch has not reached GitHub yet, or because GitHub refused native
 auto-merge, which needs branch protection. An ⓘ beside the switch says which.
-When GitHub holds the auto-merge and does not turn it off, the switch stays on
-and a message says so.
+Turning the switch off immediately stops ShipIt from merging. If GitHub might
+also have auto-merge enabled, ShipIt asks GitHub to cancel it. The switch stays
+off even if GitHub does not confirm. A warning tells you that GitHub may still
+merge the pull request.
 After ShipIt restarts, the switch shows the auto-merge that GitHub still holds.
 One that ShipIt was to perform itself is off after a restart.
 When a pull request has **no checks at all** and auto-merge is armed, the card

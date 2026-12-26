@@ -129,6 +129,22 @@ describe("POST /api/sessions/:id/pr/auto-merge", () => {
       mergeMethod: "squash",
     });
   });
+
+  it("can turn off a managed merge even after losing GitHub authentication", async () => {
+    vi.spyOn(githubAuth, "disableAutoMerge").mockResolvedValue({ success: false, message: "Not authenticated" });
+    prStatusPoller.setAutoMergeEnabled(sessionId, true).nativePr = { owner: "o", repo: "r", number: 42 };
+    prStatusPoller.setAutoMergeManaged(sessionId, true);
+
+    const res = await app.inject({
+      method: "POST",
+      url: `/api/sessions/${sessionId}/pr/auto-merge`,
+      payload: { enabled: false },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ enabled: false, warning: expect.stringContaining("GitHub") });
+    expect(prStatusPoller.getAutoMergeState(sessionId)).toMatchObject({ enabled: false, managed: false });
+  });
 });
 
 describe("POST /api/sessions/:id/pr/merge — agent-running guard", () => {

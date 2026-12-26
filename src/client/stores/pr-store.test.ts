@@ -397,6 +397,23 @@ describe("pr-store", () => {
       expect(usePrStore.getState().cardBySession.s1?.autoMerge?.enabled).toBe(true);
     });
 
+    it("shows a GitHub cancellation warning while keeping auto-merge off", async () => {
+      usePrStore.getState().applyPrStatusUpdates([makePrStatus({
+        autoMerge: { enabled: true, managed: true, mergeMethod: "rebase" },
+      })]);
+      const warning = "ShipIt stopped auto-merge. GitHub may still merge PR #1.";
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ enabled: false, mergeMethod: "rebase", warning })));
+      try {
+        await usePrStore.getState().toggleAutoMerge("s1", false);
+
+        expect(selectActiveAutoMerge(usePrStore.getState(), "s1")).toMatchObject({ enabled: false, mergeMethod: "rebase" });
+        expect(usePrStore.getState().cardBySession.s1?.autoMerge?.enabled).toBe(false);
+        expect(useUiStore.getState().toast?.message).toBe(warning);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
     it("reverts the optimistic flip when the request fails", async () => {
       usePrStore.getState().updateCard("s1", makeCard("open", {
         autoMerge: { enabled: false, mergeMethod: "squash" },
@@ -680,6 +697,26 @@ describe("pr-store", () => {
   });
 
   describe("toggleAutoMerge write-back races", () => {
+    it("keeps the Off received from ShipIt when the HTTP response is lost", async () => {
+      const autoMerge = { enabled: true, managed: true, mergeMethod: "squash" as const };
+      usePrStore.getState().applyPrStatusUpdates([makePrStatus({ autoMerge })]);
+      vi.stubGlobal("fetch", vi.fn(async () => {
+        usePrStore.getState().applyPrStatusUpdates([makePrStatus({
+          autoMerge: { ...autoMerge, enabled: false, managed: false },
+        })]);
+        throw new Error("Connection closed");
+      }));
+      try {
+        await usePrStore.getState().toggleAutoMerge("s1", false);
+
+        expect(selectActiveAutoMerge(usePrStore.getState(), "s1")?.enabled).toBe(false);
+        expect(usePrStore.getState().cardBySession.s1?.autoMerge?.enabled).toBe(false);
+        expect(useUiStore.getState().toast?.message).toContain("GitHub");
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
     it("drops the arming when the PR went terminal during the round-trip", async () => {
       usePrStore.getState().applyPrStatusUpdates([makePrStatus()]);
       globalThis.fetch = vi.fn().mockImplementation(async () => {
