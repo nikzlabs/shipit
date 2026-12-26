@@ -3,7 +3,7 @@ import type { TerminalPrFacts } from "./github-auth-prs.js";
 import type { SessionManager } from "./sessions.js";
 import type { SessionRunnerRegistry } from "./session-runner.js";
 import type { GitManager } from "../shared/git.js";
-import type { PrStatusSummary, AutoMergeManagedReason, AutoMergeState, BranchSyncStatus, PrAutoMergeError } from "../shared/types/github-types.js";
+import type { PrStatusSummary, AutoMergeState, BranchSyncStatus, PrAutoMergeError } from "../shared/types/github-types.js";
 import { parseGitHubRemote } from "./git-utils.js";
 import { getErrorMessage } from "./validation.js";
 import { readBranchSync, resolveMergeSync } from "./services/branch-sync.js";
@@ -24,7 +24,7 @@ import {
 } from "./pr-status-parser.js";
 import { AutoFixManager, MAX_AUTO_FIX_ATTEMPTS, type FetchAndFixCb } from "./auto-fix-manager.js";
 import { withdrawWaitingTurns } from "./queue-drain.js";
-import { AutoMergeManager } from "./auto-merge-manager.js";
+import { AutoMergeManager, type LeftAtRestart, type ManagedOptions } from "./auto-merge-manager.js";
 import { CiGraceTracker } from "./ci-grace-tracker.js";
 import { AutoConflictResolveManager, MAX_AUTO_RESOLVE_ATTEMPTS, type RebaseAndResolveCb } from "./auto-conflict-resolve-manager.js";
 import { RemediationArbiter } from "./auto-remediation-arbiter.js";
@@ -34,6 +34,8 @@ import { PollingGlobalGate } from "./polling-global-gate.js";
 import type { SessionRunnerInterface } from "./session-runner.js";
 import { PrPollingSupervisor } from "./pr-polling-supervisor.js";
 import { isArchived } from "./archived-session.js";
+import { classifyInspectedTree } from "./checkout-durability.js";
+import type { WorkAfterRestart } from "./restart-turn-reattach.js";
 
 export interface PrTerminalStateInfo {
   sessionId: string;
@@ -72,6 +74,7 @@ export class PrStatusPoller {
   private scheduleAutoPush?: (git: GitManager, sessionId: string) => void;
   private persistNotice?: (sessionId: string, message: string) => void;
   private browserConnected: () => boolean;
+  private workAfterRestart?: (sessionId: string) => Promise<WorkAfterRestart>;
   private readonly branchHealer: BranchAheadHealer;
   private prStateListener?: (sessionId: string) => void;
 
@@ -127,6 +130,8 @@ export class PrStatusPoller {
     autoPushArmed?: (sessionId: string) => boolean;
     persistNotice?: (sessionId: string, message: string) => void;
     browserConnected?: () => boolean;
+    /** Asks the session's worker, which can have work that no runner follows after a restart. */
+    workAfterRestart?: (sessionId: string) => Promise<WorkAfterRestart>;
   }) {
     this.githubAuth = opts.githubAuth;
     this.sessionManager = opts.sessionManager;
@@ -141,6 +146,7 @@ export class PrStatusPoller {
     this.scheduleAutoPush = opts.scheduleAutoPush;
     this.persistNotice = opts.persistNotice;
     this.browserConnected = opts.browserConnected ?? (() => true);
+    this.workAfterRestart = opts.workAfterRestart;
     const autoPushArmed = opts.autoPushArmed;
     this.branchHealer = new BranchAheadHealer({
       getRunner: (sessionId) => opts.runnerRegistry?.get(sessionId),
@@ -172,6 +178,8 @@ export class PrStatusPoller {
         return git ? resolveMergeSync(git, headBranch, "origin", { requireFetch: true }) : undefined;
       },
       (sessionId, message) => this.tellMergeHeld(sessionId, message),
+      (sessionId, stored) => this.sessionManager.setManagedAutoMerge(sessionId, stored),
+      (sessionId) => this.leftAtRestart(sessionId),
     );
     this.graceTracker = new CiGraceTracker(opts.getSharedRepoDir);
     if (opts.runnerRegistry) {
@@ -400,6 +408,31 @@ export class PrStatusPoller {
     }
   }
 
+  /** The turn can still run, or have ended while ShipIt was down, and then nothing committed its changes. */
+  private async leftAtRestart(sessionId: string): Promise<LeftAtRestart> {
+    const work = await this.workAfterRestart?.(sessionId) ?? "idle";
+    if (work !== "idle") return work;
+    const git = this.openSessionGit(this.sessionManager.get(sessionId)?.workspaceDir);
+    let complete: boolean | undefined;
+    try {
+      const tree = await git?.inspectWorkingTree();
+      if (git && tree) complete = tree.clean && await classifyInspectedTree(git, tree) === null;
+    } catch {
+      // No answer is "unknown" below.
+    }
+    // Last, because a runner that took the turn over meanwhile commits these changes.
+    const runner = this.runnerRegistry?.get(sessionId);
+    if (runner?.agentBusy || runner?.sessionHold) return "working";
+    if (complete === undefined) return "unknown";
+    return complete ? "nothing" : "uncommitted";
+  }
+
+  /** The pull request that ShipIt is to merge, when it knows which one. */
+  private armedPr(sessionId: string): number | undefined {
+    const state = this.autoMerge.get(sessionId);
+    return state?.enabled && state.managed ? state.prNumber : undefined;
+  }
+
   // Do not seed mergedSessions: polling must recheck persisted terminal states.
   loadPersisted(): void {
     const persisted = this.sessionManager.getAllPrStatuses();
@@ -408,6 +441,11 @@ export class PrStatusPoller {
       delete clean.autoFix;
       delete clean.autoMerge;
       this.tracker.lastKnown.set(snapshot.sessionId, clean);
+    }
+    for (const { sessionId, stored } of this.sessionManager.listManagedAutoMerges()) {
+      this.autoMerge.restore(sessionId, stored, {
+        evicted: this.sessionManager.get(sessionId)?.diskTier === "evicted" && !isArchived(this.sessionManager, sessionId),
+      });
     }
     // Retain old-PR suppression across restarts of re-armed sessions.
     for (const session of this.sessionManager.list()) {
@@ -531,10 +569,18 @@ export class PrStatusPoller {
   setAutoMergeManaged(
     sessionId: string,
     managed: boolean,
-    opts: { settingsUrl?: string; reason?: string; managedReason?: AutoMergeManagedReason } = {},
+    opts: ManagedOptions = {},
   ): void {
     this.autoMerge.setManaged(sessionId, managed, opts);
     if (managed) this.supervisor.ensure();
+  }
+
+  turnOffAutoMergeForOtherPr(sessionId: string, prNumber: number): boolean {
+    return this.autoMerge.turnOffForOther(sessionId, prNumber);
+  }
+
+  suspendManagedMerge(sessionId: string): void {
+    this.autoMerge.suspend(sessionId);
   }
 
   /** An idle runner can start a turn after arming; native auto-merge cannot gate it. */
@@ -585,16 +631,17 @@ export class PrStatusPoller {
     }
     const mergeState = this.autoMerge.get(summary.sessionId);
     if (mergeState && summary.prState !== "merged" && summary.prState !== "closed") {
+      const otherPr = mergeState.prNumber !== undefined && mergeState.prNumber !== summary.prNumber;
       result = {
         ...result,
         autoMerge: {
-          enabled: mergeState.enabled,
+          enabled: mergeState.enabled && !otherPr,
           mergeMethod: mergeState.mergeMethod,
-          managed: mergeState.managed,
+          managed: mergeState.managed && !otherPr,
           managedReason: mergeState.managedReason,
           settingsUrl: mergeState.settingsUrl,
           reason: mergeState.reason,
-          error: mergeState.error,
+          error: otherPr ? undefined : mergeState.error,
         },
       };
     }
@@ -811,8 +858,11 @@ export class PrStatusPoller {
             checkoutMissing,
             ...(publishedBranch ? { publishedBranch } : {}),
             archived,
-            unchanged: () => isArchived(this.sessionManager, session.id) === archived
-              && this.sessionManager.publishedBranch(session.id) === publishedBranch,
+            unchanged: () => {
+              const now = this.sessionManager.publishedBranch(session.id);
+              return isArchived(this.sessionManager, session.id) === archived
+                && now?.branch === publishedBranch?.branch && now?.sha === publishedBranch?.sha;
+            },
             checkedSha: extractHeadSha(prNode),
             headSha: extractCurrentHeadOid(prNode),
           }).catch((err: unknown) => {
@@ -843,12 +893,15 @@ export class PrStatusPoller {
         const verify = this.verifyMissingPr(session.id, owner, repo, session.branch)
           .then((outcome) => {
             // Keep probing after suppression: a new PR can open and merge between polls.
-            if (outcome !== "suppressed") this.tracker.verifiedAbsent.add(session.id);
+            // "absent" can be a failed read, and a merge that waits must not wait for nothing.
+            if (outcome !== "suppressed" && this.armedPr(session.id) === undefined) {
+              this.tracker.verifiedAbsent.add(session.id);
+            }
           })
           .catch((err: unknown) => {
             console.error(`[pr-poller] REST verify error for ${session.id}:`, err);
             // Avoid repeated failures; a forced refresh clears this debounce.
-            this.tracker.verifiedAbsent.add(session.id);
+            if (this.armedPr(session.id) === undefined) this.tracker.verifiedAbsent.add(session.id);
           })
           .finally(() => {
             this.tracker.inFlightVerify.delete(session.id);
@@ -869,7 +922,12 @@ export class PrStatusPoller {
     repo: string,
     branch: string,
   ): Promise<"absent" | "open" | "terminal" | "suppressed"> {
-    const pr = await this.githubAuth.findPullRequestAnyState(owner, repo, branch);
+    let pr = await this.githubAuth.findPullRequestAnyState(owner, repo, branch);
+    // It answers with the pull request updated last, which can be an older, finished one.
+    const armedPr = this.armedPr(sessionId);
+    if (pr && armedPr !== undefined && pr.number < armedPr) {
+      pr = await this.githubAuth.findPullRequestByNumber(owner, repo, armedPr);
+    }
     if (!pr) return "absent";
 
     const isMerged = pr.merged_at !== null;
@@ -885,7 +943,7 @@ export class PrStatusPoller {
     if (prState === "open") {
       const prev = this.tracker.lastKnown.get(sessionId);
       // Retain the richer GraphQL snapshot when one exists.
-      if (prev?.prState === "open") return "open";
+      if (prev?.prState === "open" && prev.prNumber === pr.number) return "open";
 
       this.tracker.mergedSessions.delete(sessionId);
       this.tracker.lastPrNodes.delete(sessionId);

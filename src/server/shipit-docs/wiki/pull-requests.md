@@ -272,8 +272,12 @@ the branch has not reached GitHub yet, or because GitHub refused native
 auto-merge, which needs branch protection. An ⓘ beside the switch says which.
 When GitHub holds the auto-merge and does not turn it off, the switch stays on
 and a message says so.
-After ShipIt restarts, the switch shows the auto-merge that GitHub still holds.
-One that ShipIt was to perform itself is off after a restart.
+Auto-merge stays on when ShipIt restarts, for example for an update. It belongs to the pull
+request it was turned on for. ShipIt turns it off, and says so in the session's transcript, when
+the branch has another pull request, when the restart left changes in the session that are not
+committed, or when it cannot tell: check the pull request, then turn it on again. Auto-merge that was turned on
+before the pull request existed is off after a restart. When ShipIt cannot compare the session's
+files with the branch on GitHub, auto-merge stays on, but nothing merges, and a message says so.
 **After the session is archived**, a pull request with ShipIt-managed auto-merge
 still merges when its checks pass, as long as its branch on GitHub is still at the
 commit that ShipIt saw there when it archived. It does not merge when ShipIt kept the

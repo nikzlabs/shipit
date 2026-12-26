@@ -62,6 +62,12 @@ export interface AutoMergeState {
   error?: PrAutoMergeError;
   /** Internal: merge call succeeded; keep enabled until polling confirms, and do not retry. */
   completed?: boolean;
+  /** Internal: the PR that a managed merge was turned on for; absent until the next poll when that PR is not known. */
+  prNumber?: number;
+  /** Internal: kept through a restart, so the session's files can hold work that ended while nobody saw it. */
+  unseenWork?: boolean;
+  /** Internal: kept through a restart, and no poll has read yet whether GitHub holds an auto-merge too. */
+  unreadGitHub?: boolean;
   /** Internal: the PR on which GitHub can hold its own auto-merge, also after ShipIt took the merge over. */
   nativePr?: { owner: string; repo: string; number: number };
   /** Internal: read from GitHub, not set through ShipIt, so each poll updates it until the user changes it here. */

@@ -67,6 +67,7 @@ import {
   stopWorkerAgent,
   unprobedAfterRestart,
   workerHasLiveTurn,
+  workAfterRestart,
   workerHasLiveWork,
 } from "./restart-turn-reattach.js";
 import { expireStashesOfEarlierProcess } from "./rewound-uploads.js";
@@ -949,6 +950,7 @@ export async function bootstrapManagers(args: BootstrapManagersDeps) {
     autoPushScheduler,
     agentMergeClaims,
     issueTriggers,
+    workAfterRestart: (sessionId) => workAfterRestart(containerManager, sessionId),
   });
   prStatusPollerRef.ref = prStatusPoller;
 

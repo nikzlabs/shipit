@@ -1139,7 +1139,9 @@ export async function registerGitHubRoutes(
         );
         if (result.managed && poller) {
           poller.setAutoMergeEnabled(request.params.id, true);
-          poller.setAutoMergeManaged(request.params.id, true, { managedReason: "session-live" });
+          poller.setAutoMergeManaged(request.params.id, true, {
+            prNumber: result.prNumber, managedReason: "session-live",
+          });
         }
         if ((result.success || result.autoMergeEnabled) && poller && session?.remoteUrl) {
           if (result.success) {

@@ -661,6 +661,8 @@ export interface WorkerAgentStatus {
   resident?: WorkerResidentSpawn;
   backgroundTaskCount?: number;
   backgroundTasks?: AgentBackgroundTasksEvent["tasks"];
+  /** A turn that waits to start, or a `shipit agent run`; absent on older workers. */
+  otherWork?: boolean;
   /** Busy, but does not assert replayability from turnStartSseSeq. */
   selfWakeActive?: boolean;
   /** A PTY exists; does not imply it is doing work. */

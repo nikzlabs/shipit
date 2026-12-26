@@ -1495,6 +1495,10 @@ const MIGRATIONS: Migration[] = [
     if (columns.some((c) => c.name === "in_progress_seq")) return;
     db.exec("ALTER TABLE transcript_revisions ADD COLUMN in_progress_seq INTEGER");
   },
+  (db) => {
+    addSessionColumnIfMissing(db, "managed_auto_merge");
+    addSessionColumnIfMissing(db, "published_branch");
+  },
 ];
 
 /** Guard tests that rewind user_version and replay later migrations. */
