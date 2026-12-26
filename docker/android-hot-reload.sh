@@ -34,15 +34,16 @@ sig() {
     -type f 2>/dev/null -printf '%T@ %p\n' | sort | md5sum
 }
 
+# Read before each build, so an edit made during it starts the next one.
+last="$(sig)"
 build_deploy
 echo "[android] watching for source changes (poll ${POLL_SECONDS}s)…"
-last="$(sig)"
 while true; do
   sleep "$POLL_SECONDS"
   now="$(sig)"
   if [ "$now" != "$last" ]; then
     echo "[android] change detected — rebuilding"
+    last="$now"
     build_deploy
-    last="$(sig)"
   fi
 done

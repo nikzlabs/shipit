@@ -1,7 +1,17 @@
 import crypto from "node:crypto";
+import path from "node:path";
 
 import { isPnpmRepo, PNPM_WORKSPACE_FILE } from "./pnpm-repo.js";
-import { readTreeFile } from "./session-tree.js";
+import { readTreeFile, readTreeText } from "./session-tree.js";
+
+// These run the install in another directory than the root, whose files the names below do not describe.
+const NODE_DIR_FLAG = /^(?:--?(?:config\.)?(?:prefix?|dir|cwd|lockfile(?:[-_]d|D)ir|C)=|-C(?!=))(?!(?:\.\/?)?$)/;
+const OTHER_DIR_FLAGS = new Map([
+  ["npm", NODE_DIR_FLAG],
+  ["pnpm", NODE_DIR_FLAG],
+  ["yarn", NODE_DIR_FLAG],
+  ["uv", /^--(?:directory|project)(?:$|=(?!\.\/?$))/],
+]);
 
 /** Unknown commands return null: a reinstall is safer than reusing stale output. */
 export function depInputsForCommand(command: string): string[] | null {
@@ -9,6 +19,7 @@ export function depInputsForCommand(command: string): string[] | null {
   if (tokens.length === 0) return null;
   const tool = tokens[0];
   const args = tokens.slice(1);
+  if (args.some((t) => OTHER_DIR_FLAGS.get(tool)?.test(t))) return null;
   // Flag values also count as positionals, conservatively rejecting forms like --prefix pkg.
   const positionals = args.filter((t) => !t.startsWith("-"));
 
@@ -55,16 +66,21 @@ function uvPipInputs(args: string[]): string[] | null {
   if (afterPip[0] === "install") return pipRequirementInputs(afterPip);
   if (afterPip[0] === "sync") {
     const files = afterPip.slice(1).filter((a) => !a.startsWith("-"));
-    return files.length > 0 ? files : null;
+    return files.length > 0 && !afterPip.some((a) => PIP_OTHER_INPUT.test(a)) ? files : null;
   }
   return null;
 }
+
+// Options that name an input this does not track. Their spaced forms are refused as positionals.
+const PIP_OTHER_INPUT =
+  /^(?:--(?:requirements|cons[a-z]*|overrides?|build-constraints?|excludes?|editable|group)=|-[bce].|-r=)/;
 
 function pipRequirementInputs(args: string[]): string[] | null {
   if (args[0] !== "install") return null;
   const files: string[] = [];
   for (let i = 1; i < args.length; i++) {
     const a = args[i];
+    if (PIP_OTHER_INPUT.test(a)) return null;
     if (a === "-r" || a === "--requirement") {
       const f = args[i + 1];
       if (!f || f.startsWith("-")) return null;
@@ -83,9 +99,41 @@ function pipRequirementInputs(args: string[]): string[] | null {
   return files.length > 0 ? files : null;
 }
 
+const PIP_COMMAND = /^\s*(?:uv\s+)?pip3?\s/;
+const REQUIREMENT_INCLUDE = /(?:^|\s)(?:-[rc]\s*=?|--(?:req|cons)[a-z]*(?:\s+|=))(\S.*?)\s*$/;
+const REQUIREMENT_EDITABLE = /(?:^|\s)(?:-e\s*|--editable(?:\s+|=))([^[\s;]+)/;
+
+/** Adds what a requirements file includes. False when that cannot be read as text. */
+function addRequirementIncludes(workspaceDir: string, file: string, files: Set<string>, included = false): boolean {
+  const text = readTreeText(workspaceDir, file);
+  // A file the command names may still be created, and stays listed so that its creation is seen.
+  if (text === null) return !included;
+  if (text.includes("\0")) return false;
+  // A comment line does not continue on the next line.
+  for (const raw of text.replace(/^\s*#.*$/gm, "").replace(/\\\r?\n/g, "").split(/\r?\n/)) {
+    const line = raw.replace(/(^|\s)#.*$/, "");
+    const include = REQUIREMENT_INCLUDE.exec(line)?.[1].replace(/^(["'])(.*)\1$/, "$2");
+    if (include !== undefined) {
+      if (/^https?:/.test(include)) continue;
+      const rel = path.posix.join(path.posix.dirname(file), include);
+      if (files.has(rel)) continue;
+      files.add(rel);
+      if (path.posix.isAbsolute(include) || !addRequirementIncludes(workspaceDir, rel, files, true)) return false;
+      continue;
+    }
+    // pip reads a project path from the working directory, not from the file's.
+    const project = REQUIREMENT_EDITABLE.exec(line)?.[1];
+    if (project !== undefined && !project.includes("://")) {
+      for (const name of ["pyproject.toml", "setup.py", "setup.cfg"]) files.add(path.posix.join(project, name));
+    }
+  }
+  return true;
+}
+
 /**
- * With `workspaceDir`, a pnpm repo's non-empty custom list, which replaces the defaults, gains
- * `pnpm-workspace.yaml`: it holds the build approvals (docs/276-shared-package-cache-integrity section 5).
+ * With `workspaceDir`, a requirements file adds the files it includes. A pnpm repo's non-empty
+ * custom list, which replaces the defaults, gains `pnpm-workspace.yaml`: it holds the build
+ * approvals (docs/276-shared-package-cache-integrity section 5).
  */
 export function resolveDepsHashInputs(
   installCommands: string[],
@@ -110,7 +158,11 @@ export function resolveDepsHashInputs(
   for (const cmd of installCommands) {
     const inputs = depInputsForCommand(cmd);
     if (inputs === null) return null;
-    for (const f of inputs) files.add(f);
+    for (const f of inputs) {
+      files.add(f);
+      if (workspaceDir === undefined || !PIP_COMMAND.test(cmd)) continue;
+      if (!addRequirementIncludes(workspaceDir, f, files)) return null;
+    }
   }
   return files.size > 0 ? [...files] : null;
 }
