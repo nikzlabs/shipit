@@ -1607,9 +1607,9 @@ export class ServiceManager extends EventEmitter<ServiceManagerEvents> {
     await this.syncSecrets(parsedServices, this.pluginServices);
 
     if (!this._started) return;
-    // Manual services retain their old values until explicitly restarted.
+    // Manual services retain their old values until explicitly restarted. The install gate starts what it holds.
     const autoNames = [...this.services.values()]
-      .filter(s => s.preview === "auto")
+      .filter(s => s.preview === "auto" && (!this.gatedServices.has(s.name) || this.startedPastGate.has(s.name)))
       .map(s => s.name);
     if (autoNames.length === 0) return;
     try {
