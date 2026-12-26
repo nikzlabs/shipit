@@ -1,4 +1,4 @@
-import { useSessionStore } from "../../../stores/session-store.js";
+import { useCreatePrRequested } from "../../../utils/create-pr.js";
 import { Spinner } from "../../Spinner.js";
 import type { PrCardState } from "../../../stores/pr-store.js";
 import { Button } from "../../ui/button.js";
@@ -16,8 +16,8 @@ export function ReadyPhase({
   creating?: boolean;
   onCreatePr?: () => void;
 }) {
-  const prCreationTurnRunning = useSessionStore((s) => s.isLoading && s.activity?.label === "Creating PR...");
-  const creating = Boolean(externalCreating) || prCreationTurnRunning;
+  const createPrRequested = useCreatePrRequested(sessionId);
+  const creating = Boolean(externalCreating) || createPrRequested;
   const ins = card.totalInsertions ?? 0;
   const del = card.totalDeletions ?? 0;
   const hasDiffStats = ins > 0 || del > 0;

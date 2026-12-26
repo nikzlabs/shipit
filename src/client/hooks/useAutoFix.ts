@@ -19,6 +19,7 @@ export function useAutoFix(params: {
   const autoFixRetries = usePreviewStore((s) => s.autoFixRetries);
   const autoFixRetriesRef = useRef(0);
   const autoFixCooldownRef = useRef(false);
+  const cooldownTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const autoFixErrorSignatureRef = useRef<string | null>(null);
 
   // eslint-disable-next-line no-restricted-syntax -- existing usage
@@ -48,11 +49,18 @@ export function useAutoFix(params: {
     [apiPost],
   );
 
+  // eslint-disable-next-line no-restricted-syntax -- clears the cooldown timer on unmount
+  useEffect(() => () => {
+    clearTimeout(cooldownTimerRef.current);
+    autoFixCooldownRef.current = false;
+  }, []);
+
   const prevErrorCountRef = useRef(0);
   // eslint-disable-next-line no-restricted-syntax -- existing usage
   useEffect(() => {
     if (!autoFixEnabled || isLoading || previewErrors.length === 0) {
       prevErrorCountRef.current = previewErrors.length;
+      if (!autoFixEnabled) autoFixRetriesRef.current = 0;
       return;
     }
     if (previewErrors.length <= prevErrorCountRef.current) {
@@ -79,14 +87,13 @@ export function useAutoFix(params: {
     }
 
     autoFixCooldownRef.current = true;
-    const timer = setTimeout(() => {
+    // Not cleared by this effect's cleanup: the fix starts a turn, which re-runs the effect.
+    cooldownTimerRef.current = setTimeout(() => {
       autoFixCooldownRef.current = false;
     }, 5000);
 
     const text = formatErrorForMessage(previewErrors);
     handleSendAutoFix(text);
-
-    return () => clearTimeout(timer);
   }, [previewErrors.length, autoFixEnabled, isLoading, previewErrors, handleSendAutoFix]);
 
   const handleToggleAutoFix = useCallback(() => {

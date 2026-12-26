@@ -81,6 +81,8 @@ Two things can start that without the user asking you in words:
 
 - **Create PR** on the card sends you a message asking for one, so a pull
   request always arrives through a normal turn you can see in the transcript.
+  The button reads **Creating PR...** and stays disabled while that message is
+  queued or its turn runs.
 - Settings → Advanced, under **Automation**, carries **"Auto-create PR after
   every meaningful turn"**. With it on, ShipIt opens the pull request itself
   after any turn that changed files, writing the title and body from the

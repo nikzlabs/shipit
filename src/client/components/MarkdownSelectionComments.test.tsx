@@ -465,6 +465,53 @@ issue: https://example.com/tickets/42
       ).toBeInTheDocument();
     });
 
+    it.each([
+      ["a comment card between them", "Same text\n\nSame text", 2, [0, 1], [0, 1]],
+      ["a frontmatter header", "---\ndescription: About this\n---\n\nSame text\n\nSame text", 2, [1], [1]],
+      ["a list between them", "Same text\n\n- a\n- b\n\nSame text", 3, [1], [2]],
+      ["a code block between them", "Same text\n\n```ts\nx\n```\n\nSame text", 3, [1], [2]],
+    ])("keeps comments on repeated text in place after a reload, with %s", async (_name, content, blockCount, picks, expected) => {
+      const saved: SelectionCommentData[] = [];
+      const onAddComment = (quotedText: string, contextBefore: string, contextAfter: string, text: string) => {
+        saved.push({ id: text, quotedText, contextBefore, contextAfter, text });
+        return Promise.resolve({ id: text });
+      };
+      const user = userEvent.setup();
+      const first = render(<MarkdownSelectionComments {...makeProps({ content, onAddComment })} />);
+      for (const [i, pick] of picks.entries()) {
+        const paragraphs = [...first.container.querySelectorAll<HTMLElement>(".prose p")].filter((p) => p.textContent === "Same text");
+        selectText(paragraphs[pick], "Same text");
+        fireEvent.mouseDown(screen.getByTitle("Comment on this selection"));
+        await user.type(screen.getByPlaceholderText(/Add a comment/), `note ${i}`);
+        await user.click(screen.getByText("Add"));
+        await waitFor(() => { expect(saved).toHaveLength(i + 1); });
+        first.rerender(<MarkdownSelectionComments {...makeProps({ content, onAddComment, comments: [...saved] })} />);
+      }
+      first.unmount();
+
+      const { container } = render(<MarkdownSelectionComments {...makeProps({ content, comments: saved })} />);
+      const blocks = [...container.querySelectorAll<HTMLElement>("[data-markdown-block-index]")];
+      expect(blocks).toHaveLength(blockCount);
+      expect(saved.map((c) => blocks.findIndex((b) => within(b).queryByText(c.text)))).toEqual(expected);
+    });
+
+    it("takes the context of the selected occurrence within one paragraph", () => {
+      const onAddComment = vi.fn();
+      const { container } = render(<MarkdownSelectionComments {...makeProps({ content: "One word, two word, three.", onAddComment })} />);
+      const node = textNodeContaining(container, "two word");
+      const range = document.createRange();
+      range.setStart(node, 14);
+      range.setEnd(node, 18);
+      Object.defineProperty(range, "getClientRects", { value: () => [{ width: 1, height: 1, top: 0, left: 0, right: 1, bottom: 1 }] });
+      window.getSelection()?.removeAllRanges();
+      window.getSelection()?.addRange(range);
+      fireEvent(document, new Event("selectionchange"));
+      fireEvent.mouseDown(screen.getByTitle("Comment on this selection"));
+      fireEvent.change(screen.getByPlaceholderText(/Add a comment/), { target: { value: "note" } });
+      fireEvent.click(screen.getByText("Add"));
+      expect(onAddComment).toHaveBeenCalledWith("word", "One word, two ", ", three.", "note");
+    });
+
     it("keeps a newly added duplicate-text comment pinned to the selected block after saving", async () => {
       function Harness() {
         const [comments, setComments] = useState<SelectionCommentData[]>([]);

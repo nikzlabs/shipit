@@ -13,6 +13,7 @@ import { useSettingsStore } from "../stores/settings-store.js";
 import type { PrMergeableState, PrReviewDecision, SessionInfo } from "../../server/shared/types.js";
 import type { NotableFileChange } from "../../server/shared/types/github-types.js";
 import { saveChangedDocsExpanded } from "../utils/local-storage.js";
+import { CREATE_PR_PROMPT } from "../utils/create-pr.js";
 
 function mockMatchMedia(isMobile: boolean) {
   Object.defineProperty(window, "matchMedia", {
@@ -46,7 +47,7 @@ beforeEach(() => {
   });
 
   useGitStore.getState().reset();
-  useSessionStore.setState({ activeRunnerSessions: new Set<string>(), isLoading: false, activity: undefined, sessions: [] });
+  useSessionStore.setState({ activeRunnerSessions: new Set<string>(), isLoading: false, activity: undefined, sessions: [], messages: [], queuedMessages: [], backgroundTaskSessions: new Map() });
   useCommentStore.setState({ commentsBySession: {} });
   useSettingsStore.setState({ autoFixCi: false });
 });
@@ -445,19 +446,25 @@ describe("PrLifecycleCard", () => {
     expect(screen.queryByText("Creating PR...")).not.toBeInTheDocument();
   });
 
-  it("shows ready phase create button as creating for a PR creation turn", () => {
-    useSessionStore.setState({ isLoading: true, activity: { label: "Creating PR..." } });
-    setCard("s1", {
-      cardId: "c1",
-      phase: "ready",
-      totalInsertions: 30,
-      totalDeletions: 2,
+  describe("Create PR while its request is with the agent", () => {
+    const request = { role: "user" as const, text: CREATE_PR_PROMPT };
+    const working = { isLoading: true, activeRunnerSessions: new Set(["s1"]), activity: { label: "Running command" } };
+
+    it.each([
+      ["runs, whatever the activity label says", { ...working, messages: [request, { role: "assistant" as const, text: "On it" }] }, true],
+      ["was just sent", { isLoading: true, messages: [request] }, true],
+      ["was steered into another turn", { ...working, messages: [{ role: "user" as const, text: "Fix it" }, { ...request, steered: true as const }] }, true],
+      ["waits in the queue", { ...working, messages: [], queuedMessages: [{ id: "q", text: CREATE_PR_PROMPT, position: 1 }] }, true],
+      ["ended", { isLoading: false, messages: [request] }, false],
+      ["ended and a background task still runs", { isLoading: true, backgroundTaskSessions: new Map([["s1", ["watch"]]]), messages: [request] }, false],
+      ["belongs to an earlier turn", { ...working, messages: [request, { role: "user" as const, text: "Next" }] }, false],
+    ])("when the request %s", (_name, state, creating) => {
+      useSessionStore.setState(state);
+      setCard("s1", { cardId: "c1", phase: "ready", totalInsertions: 30, totalDeletions: 2 });
+      render(<PrLifecycleCard sessionId="s1" onCreatePr={vi.fn()} />);
+      if (creating) expect(screen.getByRole("button", { name: /Creating PR/ })).toBeDisabled();
+      else expect(screen.getByRole("button", { name: "Create PR" })).toBeEnabled();
     });
-
-    render(<PrLifecycleCard sessionId="s1" />);
-
-    const button = screen.getByRole("button", { name: /Creating PR/i });
-    expect(button).toBeDisabled();
   });
 
   it("renders creating phase with spinner inside button", () => {

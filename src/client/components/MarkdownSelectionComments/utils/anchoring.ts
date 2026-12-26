@@ -46,15 +46,38 @@ export function locateInBlocks(
   return firstMatchBlock;
 }
 
-export function offsetWithin(root: Node, node: Node, offsetInNode: number): number {
-  let offset = 0;
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  while (walker.nextNode()) {
-    const text = walker.currentNode as Text;
-    if (text === node) {
-      return offset + offsetInNode;
-    }
-    offset += text.data.length;
-  }
-  return -1;
+const CONTEXT_CHARS = 50;
+
+/**
+ * The text around a selection, taken from the same text `locateInBlocks` searches: the page also
+ * holds comment cards, the frontmatter header and code-block buttons. Empty when that text does
+ * not contain the quote as selected.
+ */
+export function selectionContext(
+  container: HTMLElement,
+  range: Range,
+  quotedText: string,
+  blocks: MarkdownBlock[],
+): Pick<SelectionCommentData, "contextBefore" | "contextAfter"> {
+  const none = { contextBefore: "", contextAfter: "" };
+  const wrappers = [...container.querySelectorAll("[data-markdown-block-index]")];
+  const index = wrappers.findIndex((wrapper) => wrapper.contains(range.startContainer));
+  const markdown = wrappers[index]?.firstElementChild;
+  if (!markdown?.contains(range.startContainer)) return none;
+
+  // The same words can repeat within the block, so count the ones before the selection.
+  const lead = document.createRange();
+  lead.selectNodeContents(markdown);
+  lead.setEnd(range.startContainer, range.startOffset);
+  const start = lead.toString().length;
+  const shown = markdown.textContent ?? "";
+  let earlier = 0;
+  for (let at = shown.indexOf(quotedText); at !== -1 && at < start; at = shown.indexOf(quotedText, at + 1)) earlier++;
+
+  const text = blocks.map((block) => block.textContent).join("");
+  let at = blocks.slice(0, index).reduce((sum, block) => sum + block.textContent.length, 0) - 1;
+  do at = text.indexOf(quotedText, at + 1); while (at !== -1 && earlier-- > 0);
+  if (at === -1) return none;
+  const end = at + quotedText.length;
+  return { contextBefore: text.slice(Math.max(0, at - CONTEXT_CHARS), at), contextAfter: text.slice(end, end + CONTEXT_CHARS) };
 }

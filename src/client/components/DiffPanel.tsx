@@ -241,9 +241,16 @@ export function DiffPanel({ diff, onClose, commitMessage, onSendComments }: Diff
     editor.getModifiedEditor().onDidContentSizeChange(updateHeight);
     requestAnimationFrame(() => setTimeout(updateHeight, 100));
 
+    managersRef.current.get(file.path)?.dispose();
+
     // Detach models before disposal to avoid Monaco's teardown race.
     const originalDispose = editor.dispose.bind(editor);
     editor.dispose = () => {
+      // Collapsing or leaving the file drops an open comment box, so Send must not wait for it.
+      if (managersRef.current.get(file.path) === manager) {
+        manager.dispose();
+        managersRef.current.delete(file.path);
+      }
       const model = editor.getModel();
       editor.setModel(null);
       model?.original?.dispose();
@@ -251,7 +258,6 @@ export function DiffPanel({ diff, onClose, commitMessage, onSendComments }: Diff
       originalDispose();
     };
 
-    managersRef.current.get(file.path)?.dispose();
     const manager = createCommentWidgetManager(editor, {
       filePath: file.path,
       onAddComment: (line, text) => addLineComment(sessionId, file.path, line, text),
