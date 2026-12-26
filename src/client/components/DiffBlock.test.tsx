@@ -167,12 +167,16 @@ describe("DiffBlock", () => {
       expect(rowClass("+++ counter")).toContain("--color-success");
     });
 
-    it("counts them in an added or deleted file, which has no hunk line", () => {
+    it("counts and colours them in an added or deleted file, which has no hunk line", () => {
       render(<DiffBlock filePath="q.sql" unifiedDiff={"--- only a comment\n-select 1;"} label="Delete" />);
       expect(screen.getByText("-2")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Show diff" }));
+      expect(rowClass("--- only a comment")).toContain("--color-error");
       cleanup();
       render(<DiffBlock filePath="q.txt" unifiedDiff={"+++ first\n+second"} label="Write" />);
       expect(screen.getByText("+2")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Show diff" }));
+      expect(rowClass("+++ first")).toContain("--color-success");
     });
 
     it("leaves the real headers before the first hunk uncounted and uncoloured", () => {
