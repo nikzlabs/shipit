@@ -40,7 +40,9 @@ PreToolUse JSON envelope on stdin and:
   [What the git rules read](#what-the-git-rules-read-only-what-runs-in-this-container)).
 - Splits the rest on shell separators (`&&`, `||`, `;`, `|`,
   newlines) and inspects each segment that actually invokes `git` (stepping
-  past leading `VAR=value` env assignments and git's own global options).
+  past leading `VAR=value` env assignments and git's own global options). A
+  redirection is not an argument: it does not hide a branch move, and does not
+  make a `git branch` listing one (not read: `>|`, which is split as a pipe, and `>(…)`).
 - Blocks (exit 2, reason on stderr) when a segment is:
   - `git checkout -b` / `-B`
   - `git checkout <branch>` — only the unambiguous form; a name carrying `.`,

@@ -59,6 +59,53 @@ describe("depInputsForCommand — allowlist", () => {
     expect(depInputsForCommand("uv pip sync requirements.txt")).toEqual(["requirements.txt"]);
   });
 
+  it.each([
+    "npm ci --prefix=frontend",
+    "npm --prefix=frontend ci",
+    "npm ci -C=frontend",
+    "npm ci -prefix=frontend",
+    "npm ci --prefi=frontend",
+    "pnpm install --config.lockfile-dir=frontend",
+    "pnpm install --config.lockfileDir=frontend",
+    "npm ci --C=frontend",
+    "pnpm install --dir=pkg",
+    "pnpm install -Cpkg",
+    "pnpm install --lockfile-dir=pkg",
+    "yarn --cwd=pkg",
+    "yarn install --cwd=pkg",
+    "uv sync --project=api",
+    "uv sync --directory=api",
+    "uv pip install --directory=api -r requirements.txt",
+    "pip install -r requirements.txt --editable=.",
+    "pip install -r requirements.txt -e.",
+    "uv pip sync --directory requirements base.txt",
+  ])("rejects an install of another directory in the --flag=value form: %s", (command) => {
+    expect(depInputsForCommand(command)).toBeNull();
+  });
+
+  it("keeps the --flag=value forms that leave the inputs as they are", () => {
+    for (const flag of ["--prefix=.", "--prefix=./", "-C=.", "-cache=./npm-cache", "-color=false"]) {
+      expect(depInputsForCommand(`npm ci ${flag}`), flag).toEqual(["package.json", "package-lock.json"]);
+    }
+    expect(depInputsForCommand("uv sync --project=.")).toEqual(["pyproject.toml", "uv.lock"]);
+    expect(depInputsForCommand("npm ci --loglevel=error")).toEqual(["package.json", "package-lock.json"]);
+    expect(depInputsForCommand("pip install --prefix=/usr/local -r requirements.txt")).toEqual(["requirements.txt"]);
+  });
+
+  it.each([
+    "pip install -r requirements.txt --constraint=pins.txt",
+    "pip install -r requirements.txt -cpins.txt",
+    "uv pip sync requirements.txt --constraints=pins.txt",
+    "uv pip install -r requirements.txt --overrides=pins.txt",
+    "uv pip install -r requirements.txt --excludes=exclude.txt",
+    "uv pip install --group=dev -r requirements.txt",
+    "uv pip install -r=requirements.txt",
+    "uv pip install -r requirements.txt -bpins.txt",
+    "pip install -r requirements.txt --const=pins.txt",
+  ])("rejects an option that names another input, as its spaced form is: %s", (command) => {
+    expect(depInputsForCommand(command)).toBeNull();
+  });
+
   it("rejects non-pure / unrecognized commands (→ null, commit-only)", () => {
     expect(depInputsForCommand("npm install lodash")).toBeNull();
     expect(depInputsForCommand("npm run build")).toBeNull();
@@ -202,6 +249,72 @@ describe("computeDepsHash + computeInstallDepsHash", () => {
     expect(computeInstallDepsHash(dir, ["npm install"], null)).not.toBeNull();
     expect(computeInstallDepsHash(dir, ["npm run build"], null)).toBeNull();
     expect(computeInstallDepsHash(dir, ["npm run build"], ["package.json"])).not.toBeNull();
+  });
+});
+
+describe("requirement files that a requirements file includes", () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "depshash-pip-"));
+    fs.mkdirSync(path.join(dir, "requirements"));
+  });
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const write = (rel: string, text: string): void => fs.writeFileSync(path.join(dir, rel), text);
+
+  it.each([
+    ["pip install -r requirements/dev.txt", "-r base.txt"],
+    ["pip3 install -r requirements/dev.txt", "-rbase.txt  # shared"],
+    ["uv pip install -r requirements/dev.txt", "--requirement=base.txt"],
+    ["uv pip sync requirements/dev.txt", "--requirement ./base.txt"],
+    ["uv pip install -r requirements/dev.txt", "-r=base.txt"],
+    ["pip install -r requirements/dev.txt", "-r base.txt  # shared\r"],
+    ["pip install -r requirements/dev.txt", "--no-index -r base.txt"],
+    ["pip install -r requirements/dev.txt", "# pip install \\\n-r base.txt"],
+    ["pip install -r requirements/dev.txt", "--requirem=base.txt"],
+    ["pip install -r requirements/dev.txt", "-c \\\n  base.txt"],
+    ["pip install -r requirements/dev.txt", "--constraint 'base.txt'"],
+  ])("%s: %s changes the hash with the included file", (command, include) => {
+    write("requirements/dev.txt", `pytest\n${include}\n`);
+    write("requirements/base.txt", "flask==1\n");
+    const before = computeInstallDepsHash(dir, [command], null);
+    write("requirements/base.txt", "flask==2\n");
+    const after = computeInstallDepsHash(dir, [command], null);
+    expect(before).not.toBeNull();
+    expect(after).not.toBeNull();
+    expect(after).not.toBe(before);
+  });
+
+  it("follows includes of includes once each, and leaves out a URL", () => {
+    write("requirements/dev.txt", "-r base.txt\n-r https://example.test/r.txt\n# -r commented.txt\n");
+    write("requirements/base.txt", "-r dev.txt\n-r ../pins.txt\n");
+    write("pins.txt", "flask==1\n");
+    expect(resolveDepsHashInputs(["pip install -r requirements/dev.txt"], null, dir))
+      .toEqual(["requirements/dev.txt", "requirements/base.txt", "pins.txt"]);
+  });
+
+  it.each([`-r $\{DEP}.txt`, "-r /workspace/base.txt", "-c ../../outside.txt", "-r base.txt --no-index", "-r file:///r.txt", "\0\n-r base.txt"])(
+    "has no key for an include it cannot read: %s", (include) => {
+      write("requirements/base.txt", "flask==1\n");
+      write("requirements/dev.txt", `${include}\n`);
+      expect(computeInstallDepsHash(dir, ["pip install -r requirements/dev.txt"], null)).toBeNull();
+    },
+  );
+
+  it("lists a file the command names before it exists", () => {
+    expect(resolveDepsHashInputs(["pip install -r requirements.txt"], null, dir)).toEqual(["requirements.txt"]);
+  });
+
+  it("counts the metadata of an editable project, and nothing for one from a URL", () => {
+    // pip takes these paths from the working directory, not from the file's.
+    write("requirements/dev.txt", "-e .[dev]\n--editable ./lib\n-e git+https://example.test/x.git#egg=x\n");
+    expect(resolveDepsHashInputs(["pip install -r requirements/dev.txt"], null, dir)).toEqual([
+      "requirements/dev.txt",
+      "pyproject.toml", "setup.py", "setup.cfg",
+      "lib/pyproject.toml", "lib/setup.py", "lib/setup.cfg",
+    ]);
   });
 });
 

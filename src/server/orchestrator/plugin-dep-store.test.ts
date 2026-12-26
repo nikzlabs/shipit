@@ -97,6 +97,33 @@ describe("planPluginDepStore", () => {
     expect(moved?.dirs[0]!.scopeHash).not.toBe(first?.dirs[0]!.scopeHash);
   });
 
+  it("re-keys when a file that the requirements file includes changes", () => {
+    const plan = () => planPluginDepStore({
+      source: "acme/tools",
+      exports: [exportWith({ install: "pip install -r requirements.txt", depDirs: [".venv"] })],
+      checkoutDir,
+    }).plan;
+    fs.writeFileSync(path.join(checkoutDir, "requirements.txt"), "-r base.txt\n");
+    fs.writeFileSync(path.join(checkoutDir, "base.txt"), "flask==1\n");
+    const first = plan();
+    fs.writeFileSync(path.join(checkoutDir, "base.txt"), "flask==2\n");
+    const second = plan();
+    expect(first).toBeTruthy();
+    expect(second).toBeTruthy();
+    expect(second?.dirs[0]!.scopeHash).not.toBe(first?.dirs[0]!.scopeHash);
+  });
+
+  it("adds nothing to the inputs that a pnpm plugin declares", () => {
+    fs.writeFileSync(path.join(checkoutDir, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
+    fs.writeFileSync(path.join(checkoutDir, "pnpm-workspace.yaml"), "packages: []\n");
+    const { plan } = planPluginDepStore({
+      source: "acme/tools",
+      exports: [exportWith({ install: "pnpm install", installInputs: ["no-such-file.yaml"] })],
+      checkoutDir,
+    });
+    expect(plan).toBeFalsy();
+  });
+
   it("re-keys when the SET of selected exports changes", () => {
     seedCheckout("{}");
     const one = planPluginDepStore({ source: "acme/tools", exports: [exportWith()], checkoutDir }).plan;

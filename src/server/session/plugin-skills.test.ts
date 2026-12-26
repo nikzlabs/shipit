@@ -81,6 +81,16 @@ describe("materializePluginSkills", () => {
     expect(body).toContain("Body.");
   });
 
+  it.each(["$'", "$&", "$`", "$$"])("keeps the text %s of a description", (text) => {
+    fs.mkdirSync(path.join(checkoutDir, "skills", "quiet"), { recursive: true });
+    const rest = `description: write ${text} first\n---\n\nBody.\n`;
+    fs.writeFileSync(path.join(checkoutDir, "skills", "quiet", "SKILL.md"), `---\nname: quiet\n${rest}`);
+    materialize([{ alias: "tools", skillsDir: path.join(checkoutDir, "skills") }]);
+
+    expect(fs.readFileSync(path.join(roots()[0]!, NAMES.quiet, "SKILL.md"), "utf-8"))
+      .toBe(`---\nname: ${NAMES.quiet}\n${rest}`);
+  });
+
   it("adds a name to a skill whose frontmatter has none", () => {
     fs.mkdirSync(path.join(checkoutDir, "skills", "quiet"), { recursive: true });
     fs.writeFileSync(

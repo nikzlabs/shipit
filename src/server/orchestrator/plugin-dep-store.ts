@@ -161,6 +161,8 @@ export function planPluginDepStore(args: {
     const inputs = resolveDepsHashInputs(
       [command],
       e.installInputs.length > 0 ? e.installInputs : null,
+      // Only for the inferred inputs: an author's own list stays as declared.
+      e.installInputs.length > 0 ? undefined : args.checkoutDir,
     );
     if (inputs === null) return declined("unrecognized-install", { subject: e.name, detail: command });
     const hash = computeDepsHash(args.checkoutDir, inputs);
