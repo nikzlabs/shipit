@@ -86,6 +86,18 @@ export function turnErrored(detail?: string): TurnOutcome {
  */
 export const DISPATCH_SETUP_FAILURE = "dispatched turn failed to start";
 
+/** A failed pre-turn compaction, or a turn of the CLI's own, had put this turn back in the queue. */
+export function wentBackInQueue(
+  runner: Pick<SessionRunnerInterface, "messageQueue">,
+  { onTurnComplete, heldId, sendOrder }: Pick<QueuedMessage, "heldId" | "onTurnComplete" | "sendOrder">,
+): boolean {
+  // A held turn restored after a restart can have no callback; its saved row names it.
+  return runner.messageQueue.some((m) =>
+    (onTurnComplete !== undefined && m.onTurnComplete === onTurnComplete)
+    || (heldId !== undefined && m.heldId === heldId)
+    || (sendOrder !== undefined && m.sendOrder === sendOrder));
+}
+
 /**
  * Setup can fail before the executor owns settlement or cleanup, so its sender is told here.
  * Not when a failed pre-turn compaction had put the dispatch back in the queue: that one has
@@ -94,19 +106,14 @@ export const DISPATCH_SETUP_FAILURE = "dispatched turn failed to start";
  */
 export function settleDispatchSetupFailure(
   runner: Pick<SessionRunnerInterface, "messageQueue" | "answerHoldStore">,
-  chained: Pick<QueuedMessage, "heldId" | "onTurnComplete">,
+  chained: Pick<QueuedMessage, "heldId" | "onTurnComplete" | "sendOrder">,
   err: unknown,
 ): void {
-  const { onTurnComplete, heldId } = chained;
-  // A held turn restored after a restart can have no callback; its saved row names it.
-  const requeued = runner.messageQueue.some((m) =>
-    (onTurnComplete !== undefined && m.onTurnComplete === onTurnComplete)
-    || (heldId !== undefined && m.heldId === heldId));
-  if (requeued) return;
+  if (wentBackInQueue(runner, chained)) return;
   // Told it errored, the caller owns any retry; a saved copy would run it a second time.
   forgetHeldTurn(runner.answerHoldStore, chained);
   const detail = err instanceof Error ? err.message : String(err);
-  onTurnComplete?.(turnErrored(`${DISPATCH_SETUP_FAILURE}: ${detail}`));
+  chained.onTurnComplete?.(turnErrored(`${DISPATCH_SETUP_FAILURE}: ${detail}`));
 }
 
 export function turnQuotaRefused(resetsAt: readonly (string | null)[]): TurnOutcome {
