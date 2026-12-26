@@ -111,6 +111,58 @@ describe("scanDiffForSecrets — detection", () => {
   });
 });
 
+describe("scanDiffForSecrets — file boundaries", () => {
+  const file = (name: string, hunk: string, ...lines: string[]): string[] => [
+    `diff --git a/${name} b/${name}`, "index 1111111..2222222 100644", `--- a/${name}`, `+++ b/${name}`, hunk, ...lines,
+  ];
+
+  it("scans every added line", () => {
+    const diff = file("a.txt", "@@ -0,0 +1 @@", `+++ ${FAKE.githubPat}`).join("\n");
+    expect(scanDiffForSecrets(diff)).toMatchObject([{ rule: "github-pat", file: "a.txt", line: 1 }]);
+  });
+
+  it("keeps the file and the line number until the next file starts", () => {
+    const diff = [
+      ...file("a.txt", "@@ -1,2 +1,4 @@", "--- gone", "+++ b/docs/213-secret-scan-autocommit/plan.md", " same",
+        "\\ No newline at end of file", `+${FAKE.githubPat}`),
+      ...file("b.txt", "@@ -4 +4 @@", "-old", `+${FAKE.slack}`),
+    ].join("\n");
+    expect(scanDiffForSecrets(diff)).toMatchObject([
+      { rule: "github-pat", file: "a.txt", line: 3 },
+      { rule: "slack-token", file: "b.txt", line: 4 },
+    ]);
+  });
+
+  it("does the same in the combined diff of a merge", () => {
+    const diff = [
+      "diff --cc a.txt", "index 1111111,2222222..3333333", "--- a/a.txt", "+++ b/a.txt", "@@@ -1,1 -1,1 +1,3 @@@",
+      "+++ b/docs/213-secret-scan-autocommit/plan.md", "--- gone", `++${FAKE.githubPat}`,
+    ].join("\n");
+    expect(scanDiffForSecrets(diff)).toMatchObject([{ rule: "github-pat", file: "a.txt", line: 2 }]);
+  });
+
+  it("matches an allowed path against the exact file name", () => {
+    const lines = ["@@ -1 +1 @@", `+${FAKE.githubPat}`];
+    const allowed = "src/server/shared/secret-scan.ts";
+    // Git ends a name that holds a space with a tab.
+    expect(scanDiffForSecrets(file(`${allowed} \t`, lines[0], lines[1]).join("\n"))).toMatchObject([{ file: `${allowed} ` }]);
+    expect(scanDiffForSecrets(file("docs/213-secret-scan-autocommit/a b.md\t", lines[0], lines[1]).join("\n"))).toEqual([]);
+  });
+
+  it("applies an allowed path to that file only", () => {
+    const diff = [
+      ...file("docs/213-secret-scan-autocommit/plan.md", "@@ -1 +1 @@", `+${FAKE.githubPat}`),
+      ...file("a.txt", "@@ -1 +1 @@", `+${FAKE.githubPat}`),
+    ].join("\n");
+    expect(scanDiffForSecrets(diff)).toMatchObject([{ file: "a.txt" }]);
+  });
+
+  it("counts a line with a repeated secret once", () => {
+    const diff = file("a.txt", "@@ -0,0 +1,3 @@", `+${FAKE.githubPat}`, `+${FAKE.githubPat}`, `+${FAKE.slack}`).join("\n");
+    expect(scanDiffForSecrets(diff)).toMatchObject([{ line: 1 }, { rule: "slack-token", line: 3 }]);
+  });
+});
+
 describe("scanDiffForSecrets — no false positives", () => {
   it("ignores a bare scheme prefix without a token body (prose / placeholder)", () => {
     const lines = [
