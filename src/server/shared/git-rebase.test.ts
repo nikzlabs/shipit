@@ -144,6 +144,38 @@ describe("GitManager: rebase operations", () => {
     }
   });
 
+  it("reports a file that both sides renamed to different names, and can continue", async () => {
+    const { workDir, git } = await setupRepoWithRemote(tmpDir);
+    const run = (command: string): void => { execSync(command, { cwd: workDir, stdio: "pipe" }); };
+    run("git checkout -b session && git mv initial.txt session-name.txt && git commit -m session");
+    run("git checkout main && git mv initial.txt main-name.txt && git commit -m main && git checkout session");
+
+    const result = await git.rebase("main");
+
+    expect(result.status).toBe("conflicts");
+    const conflicts = result.status === "conflicts" ? result.conflicts : [];
+    expect(conflicts.map((c) => c.path).sort()).toEqual(["initial.txt", "main-name.txt", "session-name.txt"]);
+    expect(conflicts.find((c) => c.path === "initial.txt")?.content).toBe("");
+    fs.rmSync(path.join(workDir, "main-name.txt"));
+    run("git add -A");
+    expect(await git.rebaseContinue()).toEqual({ status: "clean" });
+    expect(fs.readdirSync(workDir)).toContain("session-name.txt");
+  });
+
+  it("stops in the same way at a later commit of the rebase", async () => {
+    const { workDir, git } = await setupRepoWithRemote(tmpDir);
+    const run = (command: string): void => { execSync(command, { cwd: workDir, stdio: "pipe" }); };
+    run("echo a > other.txt && git add -A && git commit -m other");
+    run("git checkout -b session && echo session > other.txt && git commit -am first");
+    run("git mv initial.txt session-name.txt && git commit -m second");
+    run("git checkout main && echo main > other.txt && git mv initial.txt main-name.txt && git commit -am main && git checkout session");
+
+    expect((await git.rebase("main")).status).toBe("conflicts");
+    run("echo merged > other.txt && git add -A");
+    const next = await git.rebaseContinue();
+    expect(next.status === "conflicts" && next.conflicts.map((c) => c.path)).toContain("initial.txt");
+  });
+
   it("gives no content for a conflicted link that leaves the checkout", async () => {
     const { git, workDir, bareDir } = await setupRepoWithRemote(tmpDir);
     fs.writeFileSync(path.join(tmpDir, "one"), "outside one");

@@ -70,7 +70,9 @@ function readConflictedFile(repoDir: string, file: string): string {
   try {
     return readTreeFile(repoDir, file).toString("utf-8");
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== undefined) throw err;
+    const code = (err as NodeJS.ErrnoException).code;
+    // A file that both sides renamed or moved is in conflict, but has no copy under its old name.
+    if (code !== undefined && !["ENOENT", "ENOTDIR", "EISDIR"].includes(code)) throw err;
     return "";
   }
 }
@@ -830,16 +832,24 @@ export class GitManager {
     deletions: number;
     files: { file: string; insertions: number; deletions: number; binary: boolean }[];
   }> {
-    const result = await this.git.diffSummary(["--numstat", range]);
+    // -z prints each name as it is, and the old and the new name of a rename apart.
+    const fields = (await this.git.raw(["diff", "--numstat", "-z", range, "--"])).split("\0");
+    const files: { file: string; insertions: number; deletions: number; binary: boolean }[] = [];
+    for (let i = 0; i < fields.length - 1; i++) {
+      const [added, deleted, ...name] = fields[i].split("\t");
+      let file = name.join("\t");
+      if (file === "") {
+        i += 2;
+        file = fields[i];
+      }
+      files.push({
+        file, insertions: Number(added) || 0, deletions: Number(deleted) || 0, binary: added === "-",
+      });
+    }
     return {
-      insertions: result.insertions,
-      deletions: result.deletions,
-      files: result.files.map((f) => ({
-        file: f.file,
-        insertions: (f as { insertions?: number }).insertions ?? 0,
-        deletions: (f as { deletions?: number }).deletions ?? 0,
-        binary: (f as { binary?: boolean }).binary === true,
-      })),
+      insertions: files.reduce((sum, f) => sum + f.insertions, 0),
+      deletions: files.reduce((sum, f) => sum + f.deletions, 0),
+      files,
     };
   }
 
@@ -944,9 +954,9 @@ export class GitManager {
     return { from, to };
   }
 
-  async diffSummary(range?: string): Promise<{ file: string; insertions: number; deletions: number; binary: boolean }[]> {
+  async diffSummary(range: string): Promise<{ file: string; insertions: number; deletions: number; binary: boolean }[]> {
     try {
-      const result = await this.numstatSummary(range ?? "HEAD~1...HEAD");
+      const result = await this.numstatSummary(range);
       return result.files;
     } catch {
       return [];
@@ -1065,16 +1075,17 @@ export class GitManager {
 
   async diffNameStatus(fromCommit: string, toCommit: string): Promise<{ status: string; path: string; oldPath?: string }[]> {
     try {
-      const output = await this.git.diff(["--name-status", fromCommit, toCommit]);
-      if (!output.trim()) return [];
-      return output.trim().split("\n").map((line) => {
-        const parts = line.split("\t");
-        const status = parts[0].charAt(0);
-        if (status === "R" && parts.length >= 3) {
-          return { status, path: parts[2], oldPath: parts[1] };
-        }
-        return { status, path: parts[1] };
-      });
+      const fields = (await this.git.raw(["diff", "--name-status", "-z", fromCommit, toCommit, "--"])).split("\0");
+      const entries: { status: string; path: string; oldPath?: string }[] = [];
+      for (let i = 0; i < fields.length - 1;) {
+        const status = fields[i++].charAt(0);
+        const first = fields[i++];
+        if (status === "R") entries.push({ status, path: fields[i++], oldPath: first });
+        // A copy is a new file; its source did not change.
+        else if (status === "C") entries.push({ status: "A", path: fields[i++] });
+        else entries.push({ status, path: first });
+      }
+      return entries;
     } catch {
       return [];
     }

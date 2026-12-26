@@ -129,11 +129,19 @@ export function buildRebaseConflictPrompt(
       "checks pass on it, so you do not need to arm it again.",
     ]
     : [];
+  // Without markers the agent has nothing to edit, and staging all keeps every copy of a renamed file.
+  const unmarked = conflicts.some((c) => !c.content.includes("<<<<<<<"))
+    ? ["", "A listed file that is missing or has no markers was renamed or deleted on one side, or is binary.",
+      "After a rename or a deletion, keep the content under the name that the merged result needs, and",
+      "delete the other copies. A binary file holds the version of only one side. Say in your reply which",
+      "changes are lost when it stays that way."]
+    : [];
   return [
     `Rebasing onto \`${baseBranch}\` — ${conflicts.length} conflict${conflicts.length === 1 ? "" : "s"} to resolve:`,
     fileList,
+    ...unmarked,
     "",
-    "Each file has standard git conflict markers (`<<<<<<<`, `=======`, `>>>>>>>`).",
+    `${unmarked.length > 0 ? "The other files have" : "Each file has"} standard git conflict markers (\`<<<<<<<\`, \`=======\`, \`>>>>>>>\`).`,
     "Edit them to produce the correct merged result. Don't run any git commands —",
     "just edit the files. After you finish, the orchestrator will stage your changes",
     "and continue the rebase.",
