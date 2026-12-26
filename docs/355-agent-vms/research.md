@@ -187,8 +187,27 @@ the KVM group written by hand:
 | Stop | the guest powers off cleanly, 7 s |
 | Restart | the app answers after 41 s, data kept |
 
+## With the KVM group added by ShipIt
+
+On 2026-12-26 the recipe ran again on the first server, after ShipIt was updated with the group
+change. The service had no `group_add`, and the session had open network access.
+
+| Check | Result |
+|---|---|
+| `/dev/kvm` in the service | QEMU opens it |
+| Service start until Docker answers | 55 s |
+| `docker run --privileged` | works |
+| k3s | installed and Ready in 17 s; all its system pods run |
+| An image built in the VM, run in k3s, opened from the session and through the preview proxy | HTTP 200 |
+| Stop | the guest powers off cleanly, 7 s |
+| Restart | the app answers after 42 s, data kept |
+
+One fault was found: a script that adds the service and starts it at once fails with
+`Unknown service: vm`, because ShipIt lists a new service about 0.9 s after the edit. Step 5 of
+the recipe now waits for it. The setup steps with this wait ran in one script, from an empty disk,
+in 31 s.
+
 ## Not tested
 
 - This recipe in a session with contained network access. The blocked sites above stand in for it.
-- A server where ShipIt adds the KVM group itself.
 - A sandbox session.
