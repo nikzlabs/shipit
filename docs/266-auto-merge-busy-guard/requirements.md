@@ -56,6 +56,11 @@ stranded on a branch with no open PR.
 11. Where that cannot be known, the user is told in ShipIt, not only in the log.
 12. Automatic work never starts an archived session. That includes a session whose
     archive is in progress.
+13. An auto-merge that ShipIt manages itself is still on after ShipIt restarts. The pull
+    request merges when it is ready, or the user sees why it does not.
+14. After a restart, ShipIt does not merge a pull request that merged or closed meanwhile,
+    another pull request on the same branch, or one whose auto-merge the user turned off.
+    In doubt it does not merge, and tells the user.
 
 ## Resolved questions
 
@@ -75,6 +80,9 @@ stranded on a branch with no open PR.
   The user approved reqs 10–12 after a code read found two faults: a CI fix or a
   conflict fix could start an archived session again, and the merge was held for
   ever once the checkout was gone, with only a log line.
+
+- **2026-12-26 — May a restart forget the auto-merge?** No. The user approved the work of
+  planning#398 with reqs 13 and 14.
 
 ## Open questions
 

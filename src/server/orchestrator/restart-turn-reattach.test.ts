@@ -8,6 +8,7 @@ import {
   stopWorkerAgent,
   unprobedAfterRestart,
   workerHasLiveTurn,
+  workAfterRestart,
   workerHasLiveWork,
 } from "./restart-turn-reattach.js";
 import type { SessionContainerManager } from "./session-container.js";
@@ -256,6 +257,32 @@ describe("stopWorkerAgent", () => {
     expect(await workerHasLiveTurn(ownWake.containerManager, "s1")).toBe(true);
     const silent = { get: () => ({ status: "running", workerUrl: "http://127.0.0.1:1" }) } as unknown as SessionContainerManager;
     expect(await workerHasLiveTurn(silent, "s1")).toBe(true);
+  });
+
+  it("tells work after a restart from no answer, also for a container that rediscovery missed", async () => {
+    const working = await workerWithResident({ turnActive: true });
+    expect(await workAfterRestart(working.containerManager, "s1")).toBe("working");
+    server?.close();
+    for (const [status, answer] of [
+      [{ otherWork: true }, "working"],
+      [{ otherWork: false, backgroundTaskCount: 1 }, "working"],
+      [{}, "unknown"],
+    ] as const) {
+      const worker = await workerWithResident({ turnActive: false, ...status });
+      expect(await workAfterRestart(worker.containerManager, "s1")).toBe(answer);
+      server?.close();
+    }
+    const idle = await workerWithResident({ turnActive: false, otherWork: false });
+    expect(await workAfterRestart(idle.containerManager, "s1")).toBe("idle");
+    expect(await workAfterRestart(null, "s1")).toBe("idle");
+
+    const untracked = (listContainers: () => Promise<unknown[]>) =>
+      ({ get: () => undefined, dockerClient: { listContainers } }) as unknown as SessionContainerManager;
+    expect(await workAfterRestart(untracked(async () => []), "s1")).toBe("idle");
+    expect(await workAfterRestart(untracked(async () => [{ Id: "c1" }]), "s1")).toBe("unknown");
+    expect(await workAfterRestart(untracked(async () => { throw new Error("docker is down"); }), "s1")).toBe("unknown");
+    const silent = { get: () => ({ status: "running", workerUrl: "http://127.0.0.1:1" }) } as unknown as SessionContainerManager;
+    expect(await workAfterRestart(silent, "s1")).toBe("unknown");
   });
 
   it("does nothing for a worker with no resident agent, or a session with no running container", async () => {

@@ -46,6 +46,7 @@ function makePoller(
       getAutoMergeState: () => autoMerge,
       setAutoMergeEnabled,
       setAutoMergeManaged,
+      turnOffAutoMergeForOtherPr: () => false,
       setMergeMethod: vi.fn((_sessionId: string, method: "squash" | "merge" | "rebase") => {
         if (autoMerge) autoMerge = { ...autoMerge, mergeMethod: method };
       }),
@@ -119,7 +120,7 @@ describe("arming while the session is live", () => {
 
     expect(enableAutoMerge).not.toHaveBeenCalled();
     expect(p.setAutoMergeEnabled).toHaveBeenCalledWith("s1", true);
-    expect(p.setAutoMergeManaged).toHaveBeenCalledWith("s1", true, { managedReason: "session-live" });
+    expect(p.setAutoMergeManaged).toHaveBeenCalledWith("s1", true, { prNumber: 42, managedReason: "session-live" });
     expect(result).toEqual({
       enabled: true,
       mergeMethod: "squash",
@@ -139,7 +140,7 @@ describe("arming while the session is live", () => {
 
     expect(result).not.toHaveProperty("reason");
     const managedCall = p.setAutoMergeManaged.mock.calls.at(-1);
-    expect(managedCall?.[2]).toEqual({ managedReason: "session-live" });
+    expect(managedCall?.[2]).toEqual({ prNumber: 42, managedReason: "session-live" });
     expect(managedCall?.[2]).not.toHaveProperty("settingsUrl");
   });
 
@@ -181,7 +182,7 @@ describe("arming while the session is live", () => {
           managed: true,
           managedReason: "branch-unsynced",
         });
-        expect(p.setAutoMergeManaged.mock.calls.at(-1)?.[2]).toEqual({ managedReason: "branch-unsynced" });
+        expect(p.setAutoMergeManaged.mock.calls.at(-1)?.[2]).toEqual({ prNumber: 42, managedReason: "branch-unsynced" });
       },
     );
 
@@ -213,7 +214,7 @@ describe("arming while the session is live", () => {
       await activatePendingAutoMergeForPr(githubAuth, p.poller, "s1", PR_URL, 42);
 
       expect(enableAutoMerge).not.toHaveBeenCalled();
-      expect(p.setAutoMergeManaged).toHaveBeenCalledWith("s1", true, { managedReason: "branch-unsynced" });
+      expect(p.setAutoMergeManaged).toHaveBeenCalledWith("s1", true, { prNumber: 42, managedReason: "branch-unsynced" });
     });
   });
 
@@ -225,7 +226,7 @@ describe("arming while the session is live", () => {
     await activatePendingAutoMergeForPr(githubAuth, p.poller, "s1", PR_URL, 42);
 
     expect(enableAutoMerge).not.toHaveBeenCalled();
-    expect(p.setAutoMergeManaged).toHaveBeenCalledWith("s1", true, { managedReason: "session-live" });
+    expect(p.setAutoMergeManaged).toHaveBeenCalledWith("s1", true, { prNumber: 42, managedReason: "session-live" });
   });
 
   it("arms GitHub native when the session has no live runner", async () => {
@@ -449,6 +450,7 @@ describe("turning auto-merge off reaches a merge that GitHub holds", () => {
       getAutoMergeState: (id: string) => manager.get(id),
       setAutoMergeEnabled: (id: string, enabled: boolean) => manager.setEnabled(id, enabled),
       setAutoMergeManaged: (id: string, managed: boolean, opts?: object) => { manager.setManaged(id, managed, opts); },
+      turnOffAutoMergeForOtherPr: (id: string, prNumber: number) => manager.turnOffForOther(id, prNumber),
       setMergeMethod: (id: string, method: "squash" | "merge" | "rebase") => { manager.setMergeMethod(id, method); },
       hasLiveRunner: () => box.liveRunner,
     } as unknown as PrStatusPoller;
@@ -608,6 +610,20 @@ describe("turning auto-merge off reaches a merge that GitHub holds", () => {
     expect(s.manager.get("s1")).toMatchObject({ enabled: true, mergeMethod: "squash" });
   });
 
+  it("but does not move auto-merge from one pull request to the next that ShipIt opens", async () => {
+    const s = setup({ status: summary({ prNumber: 41 }), liveRunner: true });
+    await toggleAutoMerge(s.githubAuth, s.poller, "s1", true);
+    await activatePendingAutoMergeForPr(s.githubAuth, s.poller, "s1", PR_URL, 42);
+    expect(s.manager.get("s1")?.enabled).toBe(false);
+  });
+
+  it("and keeps it on when ShipIt opens a pull request in another repository", async () => {
+    const s = setup({ status: summary(), liveRunner: true });
+    await toggleAutoMerge(s.githubAuth, s.poller, "s1", true);
+    await activatePendingAutoMergeForPr(s.githubAuth, s.poller, "s1", "https://github.com/o/other/pull/17", 17);
+    expect(s.manager.get("s1")).toMatchObject({ enabled: true, prNumber: 42 });
+  });
+
   it("and ShipIt does not take over a merge that it only read from GitHub", async () => {
     const s = setup({ status: summary(), liveRunner: true });
     s.manager.syncNative("s1", { mergeMethod: "squash", pr: { owner: "o", repo: "r", number: 42 } });
@@ -655,7 +671,7 @@ describe("updateMergeMethod — does not hand a managed PR to GitHub", () => {
 
     expect(githubAuth.disableAutoMerge).toHaveBeenCalledTimes(1);
     expect(githubAuth.enableAutoMerge).not.toHaveBeenCalled();
-    expect(p.setAutoMergeManaged).toHaveBeenCalledWith("s1", true, { managedReason: "session-live" });
+    expect(p.setAutoMergeManaged).toHaveBeenCalledWith("s1", true, { prNumber: 42, managedReason: "session-live" });
   });
 
   it("still re-points GitHub native for a quiet session", async () => {

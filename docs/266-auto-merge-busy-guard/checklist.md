@@ -39,3 +39,12 @@
 - [x] The user is told on screen and in the transcript; an evicted session's auto-merge goes off
 - [x] A restore from the archive drops the arming
 - [x] Wiki
+
+## Restart of ShipIt (req 13–14, 2026-12-26)
+
+- [x] The fault reproduced in failing tests first (`archived-auto-merge.test.ts`)
+- [x] The managed arming and the verified commit are in the session's row
+- [x] The arming names its pull request
+- [x] A restored arming waits for the session's worker, and does not merge past uncommitted changes
+- [x] Archived sessions with a saved arming are tracked after a restart
+- [x] Wiki

@@ -16,6 +16,7 @@ import { repoId, stripRemoteUrlCredentials } from "./git-utils.js";
 import type { QueuedMessage } from "./session-runner.js";
 import type { EmptyTurnReason, TurnOutcome } from "./turn-settlement.js";
 import type { PublishedBranch } from "./checkout-durability.js";
+import type { StoredAutoMerge } from "./auto-merge-manager.js";
 
 // Bill by the actual route, which can differ from the session's requested mode.
 export function billingModeForRoute(
@@ -944,22 +945,54 @@ export class SessionManager {
     return archived;
   }
 
-  private readonly publishedBranches = new Map<string, PublishedBranch>();
-
   /**
-   * Call before a checkout is deleted. A managed auto-merge reads it, and is in memory only too.
+   * Call before a checkout is deleted. A managed auto-merge reads it.
    * A session with files again can get new commits, so `setDiskTier` and `unarchive` forget it.
    */
   recordPublishedBranch(id: string, published: PublishedBranch): void {
-    this.publishedBranches.set(id, published);
+    this.db.prepare("UPDATE sessions SET published_branch = ? WHERE id = ?").run(JSON.stringify(published), id);
   }
 
   publishedBranch(id: string): PublishedBranch | undefined {
-    return this.publishedBranches.get(id);
+    const row = this.db.prepare("SELECT published_branch AS json FROM sessions WHERE id = ?")
+      .get(id) as { json: string | null } | undefined;
+    if (!row?.json) return undefined;
+    try {
+      return JSON.parse(row.json) as PublishedBranch;
+    } catch {
+      return undefined;
+    }
   }
 
   forgetPublishedBranch(id: string): void {
-    this.publishedBranches.delete(id);
+    this.db.prepare(
+      "UPDATE sessions SET published_branch = NULL WHERE id = ? AND published_branch IS NOT NULL",
+    ).run(id);
+  }
+
+  setManagedAutoMerge(id: string, stored: StoredAutoMerge | null): void {
+    if (stored) {
+      this.db.prepare("UPDATE sessions SET managed_auto_merge = ? WHERE id = ?").run(JSON.stringify(stored), id);
+    } else {
+      this.db.prepare(
+        "UPDATE sessions SET managed_auto_merge = NULL WHERE id = ? AND managed_auto_merge IS NOT NULL",
+      ).run(id);
+    }
+  }
+
+  listManagedAutoMerges(): { sessionId: string; stored: StoredAutoMerge }[] {
+    const rows = this.db.prepare(
+      "SELECT id, managed_auto_merge AS json FROM sessions WHERE managed_auto_merge IS NOT NULL",
+    ).all() as { id: string; json: string }[];
+    const out: { sessionId: string; stored: StoredAutoMerge }[] = [];
+    for (const row of rows) {
+      try {
+        out.push({ sessionId: row.id, stored: JSON.parse(row.json) as StoredAutoMerge });
+      } catch {
+        // Skip corrupt JSON.
+      }
+    }
+    return out;
   }
 
   private readonly archiving = new Set<string>();
@@ -989,10 +1022,9 @@ export class SessionManager {
       "SELECT user_archived, disk_tier FROM sessions WHERE id = ?",
     ).get(id) as { user_archived: number; disk_tier: string } | undefined;
     if (!row || (!row.user_archived && row.disk_tier !== "evicted")) return false;
-    this.publishedBranches.delete(id);
     // Another session may now own the preview slot; restore must not reclaim it.
     this.db.prepare(
-      "UPDATE sessions SET user_archived = 0, disk_tier = 'hot', keep_preview_running = 0, "
+      "UPDATE sessions SET user_archived = 0, disk_tier = 'hot', keep_preview_running = 0, published_branch = NULL, "
       + "archived_at = NULL, retained_data_bytes = NULL, retained_data_measured_at = NULL WHERE id = ?",
     ).run(id);
     return true;
@@ -1085,7 +1117,6 @@ export class SessionManager {
 
   delete(id: string): boolean {
     const watcher = this.getMergeWatch(id)?.parentSessionId;
-    this.publishedBranches.delete(id);
     const result = this.db.prepare("DELETE FROM sessions WHERE id = ?").run(id);
     if (watcher) this.armedListener(watcher);
     return result.changes > 0;
@@ -1117,7 +1148,7 @@ export class SessionManager {
   }
 
   setDiskTier(id: string, tier: "hot" | "light" | "evicted"): void {
-    if (tier !== "evicted") this.publishedBranches.delete(id);
+    if (tier !== "evicted") this.forgetPublishedBranch(id);
     this.db.prepare("UPDATE sessions SET disk_tier = ? WHERE id = ?").run(tier, id);
   }
 

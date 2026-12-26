@@ -1,4 +1,4 @@
-import type { SessionContainerManager } from "./session-container.js";
+import { CONTAINER_SESSION_ID_LABEL, type SessionContainerManager } from "./session-container.js";
 import type { SessionRunnerInterface, SessionRunnerRegistry } from "./session-runner.js";
 import type { SessionManager } from "./sessions.js";
 import type { ChatHistoryManager } from "./chat-history.js";
@@ -86,6 +86,34 @@ export async function workerHasLiveWork(
     return staleIdleHoldReason({ ...status, terminalActive: false }) !== null;
   } catch {
     return true;
+  }
+}
+
+export type WorkAfterRestart = "working" | "idle" | "unknown";
+
+/** Like `workerHasLiveWork`, but tells work from no answer, and asks Docker about a container that rediscovery missed. */
+export async function workAfterRestart(
+  containerManager: SessionContainerManager | null,
+  sessionId: string,
+): Promise<WorkAfterRestart> {
+  if (!containerManager) return "idle";
+  try {
+    const container = containerManager.get(sessionId);
+    if (!container) {
+      const running = await containerManager.dockerClient.listContainers({
+        filters: { label: [`${CONTAINER_SESSION_ID_LABEL}=${sessionId}`] },
+        abortSignal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+      });
+      return running.length > 0 ? "unknown" : "idle";
+    }
+    if (container.status !== "running") return "idle";
+    const status = await workerGet(container.workerUrl, "/agent/status", { timeoutMs: PROBE_TIMEOUT_MS }) as WorkerAgentStatus;
+    if (status.turnActive === true || status.otherWork === true) return "working";
+    // An older worker cannot say everything.
+    if (status.otherWork === undefined) return "unknown";
+    return staleIdleHoldReason({ ...status, terminalActive: false }) === null ? "idle" : "working";
+  } catch {
+    return "unknown";
   }
 }
 

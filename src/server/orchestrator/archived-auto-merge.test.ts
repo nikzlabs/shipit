@@ -5,6 +5,9 @@ import os from "node:os";
 import path from "node:path";
 import { execSync } from "node:child_process";
 import { archiveSession } from "./services/session.js";
+import { toggleAutoMerge } from "./services/github.js";
+import { ChatHistoryManager } from "./chat-history.js";
+import type { GitHubAuthManager } from "./github-auth.js";
 import { GitManager } from "../shared/git.js";
 import { SessionManager } from "./sessions.js";
 import type { DatabaseManager } from "../shared/database.js";
@@ -12,6 +15,7 @@ import { createTestDatabaseManager } from "./integration_tests/test-helpers.js";
 import { initGlobalGitConfig, setGitIdentity } from "./git-config.js";
 import type { SessionRunnerRegistry } from "./session-runner.js";
 import { PrStatusPoller } from "./pr-status-poller.js";
+import { createPrStatusPoller, type PrPollerDeps } from "./app-lifecycle.js";
 import { HOLD_SETTLE_MS } from "./auto-merge-manager.js";
 import { makeGitHubAuth, makeGraphQLPrNode } from "./pr-poller-test-helpers.js";
 
@@ -304,5 +308,434 @@ describe("a pull request that waits for managed auto-merge when its session is a
 
     expect(ensureRunner).not.toHaveBeenCalled();
     expect(persistNotice).toHaveBeenCalledExactlyOnceWith("s1", expect.stringContaining("conflicts with main"));
+  });
+});
+
+describe("managed auto-merge after ShipIt restarted", () => {
+  interface RestartOpts {
+    /** The open pull request on GitHub; none when it merged or closed meanwhile. */
+    node?: Record<string, unknown>;
+    found?: unknown;
+    workAfterRestart?: PrPollerDeps["workAfterRestart"];
+    browser?: boolean;
+  }
+
+  /** The next process: it knows only what the database and the files hold. */
+  function restart(opts: RestartOpts) {
+    poller?.destroy();
+    sessionManager = new SessionManager(dbManager);
+    const githubAuth = makeGitHubAuth({
+      data: { repository: { pullRequests: { nodes: opts.node ? [makeGraphQLPrNode(opts.node)] : [] } } },
+    }, opts.found);
+    poller = createPrStatusPoller({
+      deps: {} as PrPollerDeps["deps"],
+      githubAuthManager: githubAuth,
+      sessionManager,
+      sseBroadcast: vi.fn(),
+      browserConnected: () => opts.browser ?? true,
+      runnerRegistry,
+      defaultAgentId: "claude",
+      createRepoGit: vi.fn(),
+      createGitManager: (dir) => new GitManager(dir),
+      getBareCacheDir: () => path.join(tmpDir, "cache"),
+      chatHistoryManager: new ChatHistoryManager(dbManager),
+      ...(opts.workAfterRestart ? { workAfterRestart: opts.workAfterRestart } : {}),
+    });
+    return { poller, merge: vi.mocked(githubAuth.mergePullRequest), githubAuth };
+  }
+
+  const notices = () => JSON.stringify(new ChatHistoryManager(dbManager).load("s1"));
+  const shown = (p: PrStatusPoller) => p.getStatusesFor(["s1"])[0]?.autoMerge;
+
+  /** Auto-merge is on for #42, whose checks still run. */
+  async function armBefore(head: string): Promise<PrStatusPoller> {
+    const { poller: p } = armedPoller({ headRefOid: head, mergeable: "UNKNOWN" });
+    await p.forceRefreshSession("s1");
+    await settle();
+    return p;
+  }
+
+  function pushed(file: string): string {
+    const head = commit(file);
+    git(`push origin ${BRANCH}`);
+    return head;
+  }
+
+  it("shows it on the card at once, and merges the pull request", async () => {
+    const head = pushed("work.txt");
+    await armBefore(head);
+
+    const { poller: p, merge } = restart({ node: { headRefOid: head } });
+
+    expect(shown(p)).toMatchObject({ enabled: true, managed: true, managedReason: "session-live" });
+    await vi.waitFor(() => { expect(merge).toHaveBeenCalled(); });
+  });
+
+  it("merges an archived session's pull request at the commit that archive verified", async () => {
+    const head = commit("work.txt");
+    await armBefore(head);
+    await archive();
+
+    const { merge } = restart({ node: { headRefOid: head } });
+
+    await vi.waitFor(() => { expect(merge).toHaveBeenCalled(); });
+    expect(merge.mock.calls[0]?.[4]).toBe(head);
+  });
+
+  it("does not merge an archived session's pull request at another commit", async () => {
+    await armBefore(commit("work.txt"));
+    await archive();
+
+    const { poller: p, merge } = restart({ node: { headRefOid: "moved" } });
+    await pollPastSettle(p);
+
+    expect(merge).not.toHaveBeenCalled();
+    expect(notices()).toContain("changed after ShipIt removed this session's files");
+  });
+
+  it("does not tell the user again about a problem that they know", async () => {
+    await armBefore(commit("work.txt"));
+    await archive();
+    const first = restart({ node: { headRefOid: "moved" } });
+    await pollPastSettle(first.poller);
+    const known = notices();
+
+    const { poller: p } = restart({ node: { headRefOid: "moved" } });
+    await pollPastSettle(p);
+
+    expect(notices()).toBe(known);
+  });
+
+  it("tells the browser about a problem that none got before the restart", async () => {
+    await armBefore(commit("work.txt"));
+    await archive();
+    const first = restart({ node: { headRefOid: "moved" }, browser: false });
+    await pollPastSettle(first.poller);
+
+    const known = notices();
+
+    const { poller: p } = restart({ node: { headRefOid: "moved" }, browser: false });
+    await pollPastSettle(p);
+
+    expect(p.takeUndeliveredHolds()).toHaveLength(1);
+    expect(notices()).toBe(known);
+  });
+
+  it("turns it off when such a session is opened, also when another pull request showed first", async () => {
+    const head = pushed("work.txt");
+    await armBefore(head);
+    sessionManager.recordPublishedBranch("s1", { branch: BRANCH, sha: "lost" });
+    sessionManager.setDiskTier("s1", "evicted");
+    const { poller: p, merge, githubAuth } = restart({ node: { headRefOid: head, number: 43 } });
+    await p.forceRefreshSession("s1");
+    await settle();
+
+    sessionManager.setDiskTier("s1", "hot");
+    vi.mocked(githubAuth.graphqlQuery).mockResolvedValue({
+      data: { repository: { pullRequests: { nodes: [makeGraphQLPrNode({ headRefOid: head })] } } },
+    });
+    await p.forceRefreshSession("s1");
+    await vi.waitFor(() => { expect(shown(p)?.enabled).toBe(false); });
+
+    expect(merge).not.toHaveBeenCalled();
+  });
+
+  it("merges the pull request of a session whose files were removed to save disk space", async () => {
+    const head = pushed("work.txt");
+    await armBefore(head);
+    sessionManager.recordPublishedBranch("s1", { branch: BRANCH, sha: head });
+    fs.rmSync(workspaceDir, { recursive: true });
+    sessionManager.setDiskTier("s1", "evicted");
+
+    const { merge } = restart({ node: { headRefOid: head } });
+
+    await vi.waitFor(() => { expect(merge).toHaveBeenCalled(); });
+  });
+
+  it.each([false, true])("turns it off when such a session is opened before ShipIt compared the branch (second restart: %s)", async (again) => {
+    const head = pushed("work.txt");
+    await armBefore(head);
+    sessionManager.recordPublishedBranch("s1", { branch: BRANCH, sha: "lost" });
+    sessionManager.setDiskTier("s1", "evicted");
+
+    const first = restart({ node: { headRefOid: head } });
+    sessionManager.setDiskTier("s1", "hot");
+    // Also when ShipIt restarts again before it compared the branch.
+    const { poller: p, merge } = again ? restart({ node: { headRefOid: head } }) : first;
+    await p.forceRefreshSession("s1");
+    await settle();
+
+    expect(merge).not.toHaveBeenCalled();
+    expect(shown(p)?.enabled).toBe(false);
+    expect(notices()).toContain("Auto-merge is now off");
+  });
+
+  it.each(["merged", "closed"])("drops it when the pull request %s meanwhile", async (end) => {
+    const head = pushed("work.txt");
+    await armBefore(head);
+
+    const { poller: p, merge } = restart({ found: {
+      number: 42, url: "https://github.com/owner/repo/pull/42", title: "t", body: "", base: "main", state: "closed",
+      merged_at: end === "merged" ? "2026-12-26T10:00:00Z" : null, merge_commit_sha: null, head_sha: head,
+      additions: 1, deletions: 0,
+    } });
+
+    await vi.waitFor(() => { expect(p.getStatus("s1")?.prState).toBe(end); });
+    expect(merge).not.toHaveBeenCalled();
+    expect(sessionManager.listManagedAutoMerges()).toEqual([]);
+  });
+
+  it.each([false, true])("does not merge another pull request on the same branch, and tells the user (archived: %s)", async (archived) => {
+    const head = pushed("work.txt");
+    await armBefore(head);
+    if (archived) await archive();
+
+    const { poller: p, merge } = restart({ node: { headRefOid: head, number: 43 } });
+    await p.forceRefreshSession("s1");
+    expect(shown(p)).toMatchObject({ enabled: false, managed: false });
+    await pollPastSettle(p);
+
+    expect(merge).not.toHaveBeenCalled();
+    expect(sessionManager.listManagedAutoMerges()).toEqual([]);
+    expect(notices()).toContain("Auto-merge is now off for pull request #43. It was turned on for pull request #42.");
+  });
+
+  it("stays off when ShipIt stopped after the user turned it off", async () => {
+    const head = pushed("work.txt");
+    const before = await armBefore(head);
+    before.setAutoMergeEnabled("s1", false);
+
+    const { poller: p, merge } = restart({ node: { headRefOid: head } });
+    await p.forceRefreshSession("s1");
+    await settle();
+
+    expect(merge).not.toHaveBeenCalled();
+    expect(shown(p)?.enabled).toBe(false);
+  });
+
+  it("stays off when ShipIt stopped while GitHub was asked to turn its own auto-merge off", async () => {
+    const head = pushed("work.txt");
+    const before = await armBefore(head);
+    before.getAutoMergeState("s1")!.nativePr = { owner: "owner", repo: "repo", number: 42 };
+    let answer = (_: { success: boolean; message: string }): void => undefined;
+    const disableAutoMerge = vi.fn(() => new Promise<{ success: boolean; message: string }>((resolve) => { answer = resolve; }));
+    const toggle = toggleAutoMerge({ authenticated: true, disableAutoMerge } as unknown as GitHubAuthManager, before, "s1", false);
+    await vi.waitFor(() => { expect(disableAutoMerge).toHaveBeenCalled(); });
+
+    const { poller: p, merge } = restart({ node: { headRefOid: head } });
+    await p.forceRefreshSession("s1");
+    await settle();
+
+    expect(merge).not.toHaveBeenCalled();
+    expect(shown(p)?.enabled).toBe(false);
+    answer({ success: true, message: "" });
+    await toggle;
+  });
+
+  it("does not merge while the session's worker still works", async () => {
+    const head = pushed("work.txt");
+    await armBefore(head);
+    let working = true;
+
+    const { poller: p, merge } = restart({ node: { headRefOid: head }, workAfterRestart: async () => (working ? "working" : "idle") });
+    await pollPastSettle(p);
+    expect(merge).not.toHaveBeenCalled();
+    expect(shown(p)?.enabled).toBe(true);
+
+    working = false;
+    await p.forceRefreshSession("s1");
+    await vi.waitFor(() => { expect(merge).toHaveBeenCalled(); });
+  });
+
+  it("turns it off and tells the user when nobody can say whether the session still works", async () => {
+    const head = pushed("work.txt");
+    await armBefore(head);
+
+    const { poller: p, merge } = restart({ node: { headRefOid: head }, workAfterRestart: async () => "unknown" });
+    await pollPastSettle(p);
+
+    expect(merge).not.toHaveBeenCalled();
+    expect(shown(p)?.enabled).toBe(false);
+    expect(notices()).toContain("could not check whether the pull request has all of the session's work");
+  });
+
+  it("does not merge without a merge that the session did not finish", async () => {
+    pushed("work.txt");
+    git("checkout -b side HEAD~1");
+    commit("side.txt");
+    git(`checkout ${BRANCH}`);
+    const head = git("rev-parse HEAD");
+    await armBefore(head);
+    git("merge --no-commit --no-ff -s ours side");
+    expect(git("status --porcelain")).toBe("");
+
+    const { poller: p, merge } = restart({ node: { headRefOid: head } });
+    await pollPastSettle(p);
+
+    expect(merge).not.toHaveBeenCalled();
+    expect(shown(p)?.enabled).toBe(false);
+  });
+
+  it("looks for the end of the pull request again after GitHub did not answer", async () => {
+    const head = pushed("work.txt");
+    await armBefore(head);
+    const { poller: p, githubAuth } = restart({});
+    const find = vi.mocked(githubAuth.findPullRequestAnyState);
+    await vi.waitFor(() => { expect(find).toHaveBeenCalled(); });
+    await settle();
+    const before = find.mock.calls.length;
+
+    // The timer's poll, which does not force an answer as every public entry does.
+    await (p as unknown as { pollRepo(key: string, owner: string, repo: string): Promise<void> })
+      .pollRepo("owner/repo", "owner", "repo");
+
+    await vi.waitFor(() => { expect(find.mock.calls.length).toBeGreaterThan(before); });
+  });
+
+  it("stays on when GitHub answers with an older pull request of the branch", async () => {
+    const head = pushed("work.txt");
+    await armBefore(head);
+    const pr = {
+      url: "https://github.com/owner/repo/pull/41", title: "t", body: "", base: "main",
+      merged_at: null, merge_commit_sha: null, head_sha: head, additions: 1, deletions: 0,
+    };
+    const { poller: p, githubAuth } = restart({ found: { ...pr, number: 41, state: "closed" } });
+    const byNumber = vi.fn(async () => ({ ...pr, number: 42, state: "open" as const, head_ref: BRANCH }));
+    githubAuth.findPullRequestByNumber = byNumber;
+
+    await vi.waitFor(() => { expect(byNumber).toHaveBeenCalledWith("owner", "repo", 42); });
+    await settle();
+
+    expect(shown(p)?.enabled).toBe(true);
+  });
+
+  it.each([true, false])("asks GitHub to turn its own auto-merge off too, before the first poll (seen before the restart: %s)", async (seen) => {
+    const head = pushed("work.txt");
+    await armBefore(head);
+    if (seen) {
+      const { poller: polled } = restart({ node: {
+        headRefOid: head, mergeable: "UNKNOWN", autoMergeRequest: { enabledAt: "2026-12-26T10:00:00Z", mergeMethod: "SQUASH" },
+      } });
+      await polled.forceRefreshSession("s1");
+    }
+
+    const { poller: p } = restart({});
+    const disableAutoMerge = vi.fn(async () => ({ success: true, message: "" }));
+    await toggleAutoMerge({ authenticated: true, disableAutoMerge } as unknown as GitHubAuthManager, p, "s1", false);
+
+    expect(disableAutoMerge).toHaveBeenCalledWith("owner", "repo", 42);
+  });
+
+  it("finds another pull request that only the request by branch shows", async () => {
+    const head = pushed("work.txt");
+    await armBefore(head);
+
+    const { poller: p } = restart({ found: {
+      number: 43, url: "https://github.com/owner/repo/pull/43", title: "t", body: "", base: "main", state: "open",
+      merged_at: null, merge_commit_sha: null, head_sha: head, additions: 1, deletions: 0,
+    } });
+
+    await vi.waitFor(() => { expect(p.getStatus("s1")?.prNumber).toBe(43); });
+    expect(shown(p)?.enabled).toBe(false);
+  });
+
+  it("does not repeat that GitHub refused an archived session's merge", async () => {
+    const head = commit("work.txt");
+    await armBefore(head);
+    await archive();
+    const refuse = (r: ReturnType<typeof restart>) => {
+      r.merge.mockResolvedValue({ success: false, message: "Review required" });
+      return r.poller;
+    };
+    await pollPastSettle(refuse(restart({ node: { headRefOid: head } })));
+    const known = notices();
+    expect(known).toContain("Review required");
+
+    await pollPastSettle(refuse(restart({ node: { headRefOid: head } })));
+
+    expect(notices()).toBe(known);
+  });
+
+  it("tells the user while the branch cannot be compared with GitHub, and stays on", async () => {
+    const head = pushed("work.txt");
+    await armBefore(head);
+    git("remote set-url origin /nowhere");
+
+    const { poller: p, merge } = restart({ node: { headRefOid: head } });
+    await pollPastSettle(p);
+
+    await vi.waitFor(() => { expect(notices()).toContain("could not compare the session's files"); });
+    expect(merge).not.toHaveBeenCalled();
+    expect(shown(p)?.enabled).toBe(true);
+  });
+
+  it("gives way to an auto-merge that GitHub holds on another pull request", async () => {
+    const head = pushed("work.txt");
+    await armBefore(head);
+    const { poller: p } = restart({ node: {
+      headRefOid: head, number: 43, autoMergeRequest: { enabledAt: "2026-12-26T10:00:00Z", mergeMethod: "SQUASH" },
+    } });
+    await p.forceRefreshSession("s1");
+
+    expect(shown(p)).toMatchObject({ enabled: true });
+    expect(shown(p)?.managed).toBeFalsy();
+    expect(sessionManager.listManagedAutoMerges()).toEqual([]);
+  });
+
+  it("does not merge without changes that a turn left uncommitted, and tells the user", async () => {
+    const head = pushed("work.txt");
+    await armBefore(head);
+    fs.writeFileSync(path.join(workspaceDir, "late.txt"), "late");
+
+    const { poller: p, merge } = restart({ node: { headRefOid: head } });
+    await pollPastSettle(p);
+
+    expect(merge).not.toHaveBeenCalled();
+    expect(shown(p)?.enabled).toBe(false);
+    expect(notices()).toContain("changes that are not committed");
+
+    // The user looked at it and wants the merge all the same.
+    p.setAutoMergeEnabled("s1", true);
+    p.setAutoMergeManaged("s1", true, { prNumber: 42, managedReason: "session-live" });
+    await p.forceRefreshSession("s1");
+    await vi.waitFor(() => { expect(merge).toHaveBeenCalled(); });
+  });
+
+  it("does not merge without commits that are not on GitHub", async () => {
+    const head = pushed("work.txt");
+    await armBefore(head);
+    commit("late.txt");
+
+    const { poller: p, merge } = restart({ node: { headRefOid: head } });
+    await p.forceRefreshSession("s1");
+    await vi.waitFor(() => { expect(p.getStatus("s1")?.branchSync?.state).toBe("ahead"); });
+    await settle();
+
+    expect(merge).not.toHaveBeenCalled();
+    expect(shown(p)?.enabled).toBe(true);
+  });
+
+  it("does not come back after a restore from the archive", async () => {
+    const head = commit("work.txt");
+    const before = await armBefore(head);
+    await archive();
+    before.dropAutoMerge("s1");
+    sessionManager.unarchive("s1");
+
+    const { poller: p } = restart({ node: { headRefOid: head } });
+
+    expect(p.getAutoMergeState("s1")?.enabled).not.toBe(true);
+    expect(sessionManager.publishedBranch("s1")).toBeUndefined();
+  });
+
+  it("does not keep that a merge was sent, so an open pull request is merged again", async () => {
+    const head = pushed("work.txt");
+    const before = armedPoller({ headRefOid: head });
+    await before.poller.forceRefreshSession("s1");
+    await vi.waitFor(() => { expect(before.poller.getAutoMergeState("s1")?.completed).toBe(true); });
+
+    const { merge } = restart({ node: { headRefOid: head } });
+
+    await vi.waitFor(() => { expect(merge).toHaveBeenCalled(); });
   });
 });

@@ -135,7 +135,7 @@ keeps the files, it forgets any saved commit, so the pull request is held: somet
 files may not be on GitHub, and an unfinished merge does not show in a comparison of the
 branch.
 
-- The record is in memory, like the managed arming that needs it: a restart loses both.
+- The record is in the session's row (`published_branch`), so it survives a restart.
 - A session with files again can get new commits, so a restore and a new runner forget the record.
 - No merge is sent while an archive is in progress. The state is read again just before
   the merge request, because an archive or a restore can begin during the preparation.
@@ -168,19 +168,76 @@ idle compaction.
 **Restore.** A restore from the archive drops the arming. On a new branch it would reach the
 session's next pull request; in place, the files may hold work that GitHub lacks.
 
+## A restart of ShipIt (req 13, req 14)
+
+**What is kept.** `AutoMergeManager` saves a managed arming in the session's row
+(`managed_auto_merge`) in the same call that changes it, and `loadPersisted` restores it
+before the first poll. So the first snapshot that a browser gets shows the switch as on, and
+one that the user turned off is gone before ShipIt asks GitHub to cancel its own auto-merge, and
+before the click is answered.
+
+| Field | Kept | Why |
+|---|---|---|
+| pull request number, merge method | yes | the merge needs them |
+| `managedReason`, `settingsUrl`, `reason` | yes | the ⓘ beside the switch shows them |
+| `nativePr` | yes | turning the switch off must still reach GitHub |
+| the problems that the user was told of, and a message that no browser got yet | yes | a restart must not repeat or lose the message |
+| that the branch could not be verified | yes | a second restart must not lose the hold below |
+| `completed` | no | if the pull request is still open, the merge must be sent again (docs/077-managed-auto-merge) |
+| `error`, and since when a hold stands | no | the next poll finds them again |
+
+An auto-merge that GitHub holds is not saved: the first poll reads it from GitHub. The poller
+also tracks a session that the sidebar does not list, such as an archived one, when it has a
+saved arming.
+
+**One arming, one pull request.** The arming names its pull request, before and after a
+restart. When a poll shows another one on the branch, the card shows the switch as off,
+nothing merges, and after a minute auto-merge goes off with a message. The minute is there
+because GitHub can still list the previous pull request just after a new one opened. When
+ShipIt itself opens the other pull request, auto-merge goes off at once
+(`turnOffForOther`). When GitHub holds its own auto-merge on the newer one, the switch shows that.
+
+A pull request that merged or closed meanwhile takes the poller's usual terminal path, which
+clears the arming. While an arming waits, `verifyMissingPr` asks again at each poll, because one
+failed read must not leave it on, and it reads the armed pull request by its number when GitHub
+answers with an older one.
+
+**Work that ended unseen.** The runner registry is empty after a restart, so `agentBusy` proves
+nothing. For a restored arming, the merge first asks two things (`leftAtRestart`), until both
+are clear once. After that, the usual guards see all work that starts.
+
+- *Does the session's worker still work?* (`workAfterRestart`) A turn, background tasks and
+  `shipit agent run` count. This also covers the time before `reattachInFlightTurns` adopts a
+  turn. ShipIt waits while the worker works.
+- *Are there uncommitted changes, or an unfinished merge?* A turn that ended while ShipIt was
+  down has nobody to commit its changes.
+
+When there are such changes, or when the worker, Docker or git gives no answer, ShipIt turns
+auto-merge off after a minute and says so. When the user turns it on again, it merges without
+this check.
+
+Commits that were not pushed need nothing new: the comparison with GitHub holds the merge, and
+the poller pushes them. When the comparison itself fails for a minute, for example because each
+fetch fails, the user gets a message, and auto-merge stays on. This holds without a restart too.
+
+**An evicted session that is opened first.** GitHub can have lost commits while ShipIt was
+down, and a new clone hides that. Until a poll has compared the branch with the saved commit,
+opening the session turns auto-merge off, with a message.
+
+**Not kept: auto-merge that is turned on before its pull request exists.** It is not a managed
+merge yet. After a restart the switch is off, and the new pull request shows it as off.
+
 ## Residual exposure, stated rather than fixed
 
-Two windows remain. Both are named here because the alternative — a plan that
+These windows remain. They are named here because the alternative — a plan that
 claims a guarantee the code does not provide — is the failure mode this repo has
 shipped before.
 
-**An orchestrator restart loses a managed arming.** It lives in the
-`AutoMergeManager` map and is deliberately stripped from the persisted PR
-snapshot (`loadPersisted`); native arming survives because it lives on GitHub.
-This change moves more PRs onto the managed loop and so widens exposure to that
-pre-existing hole without creating it. Closing it means persisting the arming
-(and rehydrating it minus `completed`), which is its own change with its own
-risks — tracked in planning#398, not smuggled in here.
+**A repository that GitHub no longer lets ShipIt read** gives no poll result at all, so the card
+keeps its last state, auto-merge included, and nothing merges.
+
+**A pull request that closed and opened again while ShipIt was down** is the same open pull
+request at the first poll, so its auto-merge stays on.
 
 **The gate is read before an awaited round-trip.** `handleManaged` checks
 `agentBusy` and then awaits GitHub's merge, and a turn can start inside that
@@ -201,9 +258,6 @@ before its end; one made after it stays.
 **A turn already waiting when a parent is archived.** Archive ends the children first, and only
 then the parent's runner. Until then, a turn queued on that runner can still start; the archive
 stops it.
-
-**The arming names no pull request.** When an armed pull request closes and another opens on
-the same branch between two polls, the arming applies to the new one, archived or not.
 
 ## Logging (req 7)
 

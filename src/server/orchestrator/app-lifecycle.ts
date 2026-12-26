@@ -21,10 +21,11 @@ import { ContainerCreateCancelledError } from "./container-lifecycle.js";
 import type { ResolvedEgressConfig } from "./egress-allowlist.js";
 import { ContainerSessionRunner } from "./container-session-runner.js";
 import type { PresentStore } from "./present-store.js";
-import { persistNoticeUnattached, type InProgressPersister } from "./chat-card-persistence.js";
+import { emitNoticeInTurn, persistNoticeUnattached, type InProgressPersister } from "./chat-card-persistence.js";
 import type { SessionRunnerFactory, SessionRunnerRegistry } from "./session-runner.js";
 import { cleanupOrphanComposeResources } from "./container-discovery.js";
 import { warnIfAddressPoolIsSmall } from "./docker-address-pool.js";
+import type { WorkAfterRestart } from "./restart-turn-reattach.js";
 import { COMPOSE_HELPER_IMAGE_ENV, pinComposeHelperImage } from "./compose-helper.js";
 import { preservePartialTurnOnWorkerLoss } from "./startup-tasks.js";
 import { workerGet } from "./worker-http.js";
@@ -869,6 +870,7 @@ export interface PrPollerDeps {
   /** docs/343-agent-merge-cancel-notice — an auto-resolve rebase moves a pending merge request with it. */
   agentMergeClaims?: AgentMergeClaimStore;
   issueTriggers?: IssueTriggers;
+  workAfterRestart?: (sessionId: string) => Promise<WorkAfterRestart>;
 }
 
 export function createPrStatusPoller(
@@ -948,9 +950,13 @@ export function createPrStatusPoller(
       );
     },
     ...(browserConnected ? { browserConnected } : {}),
+    ...(pollerDeps.workAfterRestart ? { workAfterRestart: pollerDeps.workAfterRestart } : {}),
     ...(chatHistoryManager
-      ? { persistNotice: (sessionId: string, message: string) =>
-          persistNoticeUnattached(chatHistoryManager, sessionId, message, "warn") }
+      ? { persistNotice: (sessionId: string, message: string) => {
+          const runner = runnerRegistry.get(sessionId);
+          if (runner) emitNoticeInTurn(runner, sessionId, message, chatHistoryManager, "warn");
+          else persistNoticeUnattached(chatHistoryManager, sessionId, message, "warn");
+        } }
       : {}),
     ...(rebaseAndResolveCb ? { rebaseAndResolveCb } : {}),
     fetchAndFixCb: async (sessionId, owner, repo, failedChecks): Promise<AutoFixResult> => {
@@ -1040,10 +1046,14 @@ export function createPrStatusPoller(
   // Load before tracking so active sessions retain their snapshot until the first poll.
   prStatusPoller.loadPersisted();
 
-  for (const session of sessionManager.list()) {
-    if (session.remoteUrl) {
-      prStatusPoller.trackSession(session.id, session.remoteUrl);
-    }
+  const tracked = new Map<string, string | undefined>();
+  for (const session of sessionManager.list()) tracked.set(session.id, session.remoteUrl);
+  // The list leaves archived sessions out, and their pull requests can wait for a merge too.
+  for (const { sessionId } of sessionManager.listManagedAutoMerges()) {
+    tracked.set(sessionId, sessionManager.get(sessionId)?.remoteUrl);
+  }
+  for (const [sessionId, remoteUrl] of tracked) {
+    if (remoteUrl) prStatusPoller.trackSession(sessionId, remoteUrl);
   }
 
   return prStatusPoller;
