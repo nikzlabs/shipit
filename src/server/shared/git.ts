@@ -3,7 +3,8 @@ import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import {
-  scanCommitMessageForSecrets, scanDiffForSecrets, redactSecretsInText, type SecretFinding,
+  blobsWithoutPatch, mayHoldSecret, parseRawChanges, scanCommitMessageForSecrets, scanDiffForSecrets,
+  scanNewLinesForSecrets, redactSecretsInText, type SecretFinding,
 } from "./secret-scan.js";
 import {
   safeSimpleGit,
@@ -20,6 +21,7 @@ import {
   withPreemptiveAuthFallback,
 } from "./git-remote-credential.js";
 import { gitSpawnOverridesForTree, projectHooksAllowed } from "./git-tree-uid.js";
+import { readGitForScan, readTextBlobs } from "./git-scan-reads.js";
 import { LfsUploadError, pushLfsObjects } from "./git-lfs-push.js";
 import { appendTreeFile, readTreeFile, writeTreeFile } from "./session-tree.js";
 
@@ -32,14 +34,16 @@ export interface GitManagerOptions {
 const DEFAULT_WORKSPACE_DIR = "/workspace";
 const STDERR_TAIL_LIMIT = 8192;
 const SCAN_COMMITS_PER_CALL = 500;
+const SCAN_FILES_PER_CALL = 20;
 // The secret scan parses this output, so the repository's own diff settings must not shape it.
 const SCAN_GIT_CONFIG = [
   "core.quotePath=false", "core.bigFileThreshold=512m", "diff.suppressBlankEmpty=false", "log.showRoot=true",
   "log.showSignature=false",
 ].flatMap((setting) => ["-c", setting]);
 const SCAN_DIFF_OPTIONS = [
-  "--no-color", "--no-ext-diff", "--no-textconv", "--submodule=short", "--src-prefix=a/", "--dst-prefix=b/",
-  "--find-renames", "-l1000", "--diff-algorithm=myers", "--indent-heuristic", "--no-relative", "-O/dev/null", "--unified=3",
+  "--no-color", "--no-ext-diff", "--no-textconv", "--submodule=short", "--ignore-submodules=none",
+  "--src-prefix=a/", "--dst-prefix=b/",
+  "--find-renames", "-l1000", "--diff-algorithm=myers", "--indent-heuristic", "--no-relative", "-O/dev/null",
 ];
 
 // pnpm can relocate its store to the workspace mountpoint despite store-dir config.
@@ -418,7 +422,7 @@ export class GitManager {
     const unreadable: UnreadableWorkspace | null = omitted
       ?? (stagedOmitted ? { kind: "omitted", detail: stagedOmitted[1] } : null);
 
-    const secretFindings = scanDiffForSecrets(await this.stagedDiff());
+    const { findings: secretFindings } = await this.scanStaged();
     if (secretFindings.length > 0) {
       console.warn(
         "[git] autoCommit refused — likely secret(s) in staged diff:",
@@ -495,8 +499,7 @@ export class GitManager {
     }
     // The scan upstream ran on a different set of paths: whatever the hook
     // itself wrote has never been scanned, and this commit is auto-pushed.
-    const staged = await this.stagedDiff();
-    const findings = scanDiffForSecrets(staged);
+    const { findings, empty } = await this.scanStaged();
     if (findings.length > 0) {
       console.warn(
         "[git] autoCommit refused — likely secret(s) written by a failing project hook:",
@@ -509,7 +512,7 @@ export class GitManager {
       }
       return { kind: "secrets", findings };
     }
-    if (!staged.trim()) {
+    if (empty) {
       throw new Error(
         "A project git hook failed and left nothing to commit — the turn's work is in neither "
         + "the working tree nor the index, so no commit was made. A hook that stashes or reverts "
@@ -602,11 +605,47 @@ export class GitManager {
     };
   }
 
-  async stagedDiff(): Promise<string> {
+  /**
+   * Scan every change that `command` shows, and the names of the files. Throws when git cannot read
+   * them, because nothing unscanned may be committed or pushed. Git prints no lines for a file that
+   * attributes mark as binary, so the content of such a file is read when it is text.
+   */
+  private async scanChanges(
+    command: string[], revisions: string[] = [],
+  ): Promise<{ findings: SecretFinding[]; empty: boolean }> {
+    const read = (...options: string[]): Promise<string> => readGitForScan(this.workspaceDir, [
+      ...SCAN_GIT_CONFIG, ...command, ...SCAN_DIFF_OPTIONS, ...options, ...revisions, "--",
+    ]);
+    const changes = parseRawChanges(await read("--raw", "-z", "--no-abbrev"));
+    const patch = await read("--patch", "--unified=3", "--full-index");
+    const findings = scanDiffForSecrets(patch, changes.map(({ path: name }) => name));
+
+    const hidden = new Set(blobsWithoutPatch(patch));
+    const unread = changes.flatMap(({ blob, ...change }) => (blob && hidden.has(blob) ? [{ ...change, blob }] : []));
+    for (let i = 0; i < unread.length; i += SCAN_FILES_PER_CALL) {
+      const batch = unread.slice(i, i + SCAN_FILES_PER_CALL);
+      const texts = await readTextBlobs(this.workspaceDir, [...new Set(batch.map(({ blob }) => blob))]);
+      for (const { path: name, blob, oldBlobs } of batch) {
+        const content = texts.get(blob) ?? "";
+        if (!mayHoldSecret(content)) continue;
+        const earlier = await readTextBlobs(this.workspaceDir, [...new Set(oldBlobs)]);
+        findings.push(...scanNewLinesForSecrets(name, content, [...earlier.values()]));
+      }
+    }
+    return { findings, empty: patch.trim() === "" };
+  }
+
+  /** A failed scan unstages where it can, so that a later path-scoped commit does not pick up this work. */
+  private async scanStaged(): Promise<{ findings: SecretFinding[]; empty: boolean }> {
     try {
-      return await this.git.raw([...SCAN_GIT_CONFIG, "diff", "--cached", ...SCAN_DIFF_OPTIONS]);
-    } catch {
-      return "";
+      return await this.scanChanges(["diff", "--cached"]);
+    } catch (err) {
+      try {
+        await this.git.reset(["--mixed"]);
+      } catch (unstageErr) {
+        console.warn("[git] could not unstage after a failed secret scan:", String(unstageErr));
+      }
+      throw err;
     }
   }
 
@@ -620,7 +659,7 @@ export class GitManager {
     branch: string | null, remote = "origin", ref = `refs/heads/${branch ?? ""}`,
   ): Promise<SecretFinding[]> {
     const listed = async (...args: string[]): Promise<string[]> =>
-      (await this.git.raw([...SCAN_GIT_CONFIG, "rev-list", ...args, "--"])).split("\n").filter(Boolean);
+      (await readGitForScan(this.workspaceDir, [...SCAN_GIT_CONFIG, "rev-list", ...args, "--"])).split("\n").filter(Boolean);
     const tracking = `refs/remotes/${remote}/${branch ?? ""}`;
     const unpublished = await listed(ref, "--not", `--remotes=${remote}`);
     if (unpublished.length === 0) return [];
@@ -630,12 +669,13 @@ export class GitManager {
       const notRebased = new Set(await listed("--cherry-pick", "--right-only", `${tracking}...${ref}`));
       commits = commits.filter((sha) => notRebased.has(sha));
     }
-    let patches = "";
+    const found: SecretFinding[] = [];
     for (let i = 0; i < commits.length; i += SCAN_COMMITS_PER_CALL) {
-      patches += await this.git.raw([
-        ...SCAN_GIT_CONFIG, "log", "--no-walk=unsorted", "--patch", "--format=", ...SCAN_DIFF_OPTIONS,
-        "--diff-merges=combined", ...commits.slice(i, i + SCAN_COMMITS_PER_CALL), "--",
-      ]);
+      const { findings } = await this.scanChanges(
+        ["log", "--no-walk=unsorted", "--format=", "--diff-merges=combined"],
+        commits.slice(i, i + SCAN_COMMITS_PER_CALL),
+      );
+      found.push(...findings);
     }
     let flagged = (await this.commitMessages(unpublished))
       .map(({ sha, message }) => ({ message, findings: scanCommitMessageForSecrets(sha, message) }))
@@ -645,7 +685,7 @@ export class GitManager {
       const published = new Set(onRemote.map(({ message }) => message));
       flagged = flagged.filter(({ message }) => !published.has(message));
     }
-    return [...scanDiffForSecrets(patches), ...flagged.flatMap(({ findings }) => findings)];
+    return [...found, ...flagged.flatMap(({ findings }) => findings)];
   }
 
   private async commitMessages(commits: string[]): Promise<{ sha: string; message: string }[]> {
@@ -1428,7 +1468,7 @@ export class GitManager {
     await this.git.add(paths);
     const status = await this.git.status();
     if (status.isClean()) return null;
-    const secretFindings = scanDiffForSecrets(await this.stagedDiff());
+    const { findings: secretFindings } = await this.scanStaged();
     if (secretFindings.length > 0) {
       console.warn(
         "[git] commitPaths refused — likely secret(s) in staged diff:",

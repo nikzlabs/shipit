@@ -178,8 +178,10 @@ token *body*, not just a public prefix (`ghp_`, `sk-ant-`, `AKIA` in prose do
 ### Performance
 
 The scan is one synchronous regex pass over the **staged diff only** (added lines
-only), run once per commit. No full-tree walk, no network, no extra git
-round-trips beyond a single `git diff --cached`. It does not stall a turn.
+only), run once per commit: two `git diff --cached` reads, one for the names and one
+for the lines, and one `git cat-file` per 20 files whose lines git does not print, plus one per file that
+may hold a secret. No
+full-tree walk, no network. It does not stall a turn.
 
 ## Key files
 
@@ -269,9 +271,17 @@ A Codex review (planning#171) surfaced additional vectors, now closed:
   text, and the historical leak spread into commit messages too. `autoCommit`
   (and `commitPaths`) run the message through `redactSecretsInText` before
   writing it — clean code still commits, just with a redacted summary.
-- **File names.** `scanDiffForSecrets` also scans each added file's *path*; a
-  secret in a file name is detected and reported under a `(file name)`
-  placeholder so the raw path is never echoed into a finding/notice/log.
+- **File names.** The scan also covers the *path* of every changed file that still
+  exists after the change, with or without content of its own. A secret in a file
+  name is reported under a `(file name)` placeholder, and a finding in the file's
+  content shows the path redacted, so the raw path is never echoed into a
+  finding/notice/log.
+- **What counts as text.** Git attributes do not take a text file out of the scan: for a
+  file whose lines git does not print, its content decides, by git's own check for
+  binary content
+  (`GitManager.scanChanges`, `git-scan-reads.ts`).
+- **A scan that cannot run.** Then nothing is committed or pushed. For a turn, the user
+  sees the uncommitted-turn notice and the work stays in the working tree.
 - **`commitPaths`.** The path-scoped marketplace-install commit now runs the same
   staged-diff scan and refuses (unstage + return null) on a finding.
 - **Fixed diff format.** The scan decides per file where a diff's content starts and
