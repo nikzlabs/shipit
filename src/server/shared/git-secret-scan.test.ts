@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { simpleGit } from "simple-git";
 import { GitManager, SecretPushRefusedError } from "./git.js";
+import type { SecretFinding } from "./secret-scan.js";
 import { initGlobalGitConfig, setGitIdentity } from "../orchestrator/git-config.js";
 
 // Synthetic credential; this test file is allowlisted in secret-scan.ts.
@@ -416,6 +417,185 @@ describe("GitManager.autoCommit — docs/213 secret-scan guard", () => {
 
     put("block.txt", `${FAKE_PAT}\n\n${FAKE_PAT}\nb\n`);
     expect((await git.autoCommit("block")).secretFindings).toMatchObject([{ file: "block.txt", line: 1 }]);
+  });
+
+  describe("covers every changed file", () => {
+    let git: GitManager;
+    const put = (name: string, content: string | Buffer): void => {
+      fs.mkdirSync(path.dirname(path.join(tmpDir, name)), { recursive: true });
+      fs.writeFileSync(path.join(tmpDir, name), content);
+    };
+    const commitAll = async (message: string): Promise<void> => { await simpleGit(tmpDir).add("-A").commit(message); };
+    const bothScans = async (): Promise<SecretFinding[][]> => {
+      const staged = (await git.autoCommit("change")).secretFindings;
+      await commitAll("change");
+      return [staged, await git.scanUnpublishedCommits(null, "origin", "HEAD")];
+    };
+
+    beforeEach(async () => {
+      git = new GitManager(tmpDir);
+      await simpleGit(tmpDir).init();
+      await simpleGit(tmpDir).addConfig("user.name", "Test").addConfig("user.email", "test@test.com");
+    });
+
+    it.each(["* -diff\n", "* binary\n", "* diff=custom\n"])("scans a text file under the attributes %j", async (attributes) => {
+      await simpleGit(tmpDir).addConfig("diff.custom.binary", "true");
+      put(".gitattributes", attributes);
+      await commitAll("base");
+      put('dir/a "b é.txt', `one\n${FAKE_PAT}\n`);
+      put("image.bin", Buffer.from(`\0${FAKE_PAT}\n`));
+      for (const findings of await bothScans()) {
+        expect(findings).toHaveLength(1);
+        expect(findings[0]).toMatchObject({ rule: "github-pat", line: 2 });
+      }
+    });
+
+    it("scans only what is new in a renamed file under such attributes", async () => {
+      put(".gitattributes", "* -diff\n");
+      put("old.txt", `${FAKE_PAT} gitleaks:allow\n${"filler line\n".repeat(9)}`);
+      await commitAll("base");
+      fs.renameSync(path.join(tmpDir, "old.txt"), path.join(tmpDir, "new.txt"));
+      fs.appendFileSync(path.join(tmpDir, "new.txt"), `${FAKE_PAT}\n`);
+      for (const findings of await bothScans()) expect(findings).toMatchObject([{ file: "new.txt", line: 11 }]);
+    });
+
+    it("scans such a file in a merge, for what neither side holds", async () => {
+      put(".gitattributes", "* -diff\n");
+      await commitAll("base");
+      const base = (await git.getHeadHash())!;
+      await simpleGit(tmpDir).checkoutLocalBranch("side");
+      put("a.txt", `side ghp_${"S".repeat(36)}\n`);
+      await commitAll("side");
+      await simpleGit(tmpDir).raw(["update-ref", "refs/remotes/origin/side", "HEAD"]);
+      await simpleGit(tmpDir).raw(["checkout", "-b", "work", base]);
+      put("a.txt", "work\n");
+      await commitAll("work");
+      await expect(simpleGit(tmpDir).merge(["side"])).rejects.toThrow();
+      put("a.txt", `side ghp_${"S".repeat(36)}\n${FAKE_PAT}\n`);
+      await commitAll("resolve");
+      const findings = await git.scanUnpublishedCommits(null, "origin", "HEAD");
+      expect(findings).toMatchObject([{ file: "a.txt", line: 2 }]);
+    });
+
+    it("scans the name of a renamed, an empty and a binary file", async () => {
+      put("old.txt", "filler line\n".repeat(9));
+      await commitAll("base");
+      const token = (letter: string): string => `ghp_${letter.repeat(36)}`;
+      fs.renameSync(path.join(tmpDir, "old.txt"), path.join(tmpDir, `${token("A")}.txt`));
+      put(`${token("B")}y.txt`, "");
+      put(" ", "a name of one space\n");
+      put(`${token("C")}zz.bin`, Buffer.from("\0"));
+      for (const findings of await bothScans()) {
+        expect(findings.map(({ file }) => file)).toEqual(Array(3).fill("(file name)"));
+      }
+    });
+
+    it("does not report the name of a deleted file", async () => {
+      put(`${FAKE_PAT}.txt`, "x\n");
+      await commitAll("base");
+      fs.rmSync(path.join(tmpDir, `${FAKE_PAT}.txt`));
+      expect((await git.autoCommit("delete")).commitHash).toBeTruthy();
+    });
+
+    it("never repeats a secret from a file name", async () => {
+      put(`${FAKE_PAT}.txt`, `ghp_${"D".repeat(36)}\n`);
+      for (const findings of await bothScans()) {
+        expect(findings).toHaveLength(2);
+        expect(JSON.stringify(findings)).not.toContain(FAKE_PAT);
+      }
+    });
+
+    it.each(["autoCommit", "commitPaths"] as const)("%s makes no commit when the scan cannot run", async (method) => {
+      put("a.txt", "a\n");
+      put("b.txt", "b\n");
+      await commitAll("base");
+      const head = await git.getHeadHash();
+      const blob = (await simpleGit(tmpDir).revparse(["HEAD:a.txt"])).trim();
+      fs.rmSync(path.join(tmpDir, ".git/objects", blob.slice(0, 2), blob.slice(2)), { force: true });
+      put("a.txt", `${FAKE_PAT}\n`);
+      await expect(method === "autoCommit" ? git.autoCommit("change") : git.commitPaths(["a.txt"], "change"))
+        .rejects.toThrow(blob);
+      expect(await git.getHeadHash()).toBe(head);
+      expect(fs.readFileSync(path.join(tmpDir, "a.txt"), "utf-8")).toContain(FAKE_PAT);
+    });
+
+    it("keeps lines of a merge that either side holds, also when one side has no such file", async () => {
+      put(".gitattributes", "* -diff\n");
+      await commitAll("base");
+      const base = (await git.getHeadHash())!;
+      const sides = ["S", "W"].map((letter) => `ghp_${letter.repeat(36)}`);
+      for (const [i, token] of sides.entries()) {
+        await simpleGit(tmpDir).raw(["checkout", "-b", `side${i}`, base]);
+        put("both.txt", `${token}\n`);
+        put(`only${i}.txt`, `${token}\n`);
+        await commitAll("side");
+        await simpleGit(tmpDir).raw(["update-ref", `refs/remotes/origin/side${i}`, "HEAD"]);
+      }
+      await expect(simpleGit(tmpDir).merge(["side0"])).rejects.toThrow();
+      put("both.txt", `${sides.join("\n")}\n`);
+      put("only0.txt", `${sides[0]}\nmore\n`);
+      await commitAll("resolve");
+      expect(await git.scanUnpublishedCommits(null, "origin", "HEAD")).toEqual([]);
+    });
+
+    it("does not scan an earlier binary version of a text file", async () => {
+      put("a.dat", Buffer.from(`\0\n${FAKE_PAT}\n`));
+      await commitAll("binary");
+      put("a.dat", "text\n");
+      await commitAll("text");
+      expect(await git.scanUnpublishedCommits(null, "origin", "HEAD")).toEqual([]);
+      put("a.dat", `text\n${FAKE_PAT}\n`);
+      for (const findings of await bothScans()) expect(findings).toMatchObject([{ file: "a.dat", line: 2 }]);
+    });
+
+    it("scans the name of a submodule, whatever the repository sets for diff.ignoreSubmodules", async () => {
+      await simpleGit(tmpDir).addConfig("diff.ignoreSubmodules", "all");
+      put("a.txt", "a\n");
+      await commitAll("base");
+      const head = (await git.getHeadHash())!;
+      await simpleGit(tmpDir).raw(["update-index", "--add", "--cacheinfo", `160000,${head},${FAKE_PAT}`]);
+      await simpleGit(tmpDir).raw(["commit", "--allow-empty", "-m", "submodule"]);
+      expect(await git.scanUnpublishedCommits(null, "origin", "HEAD")).toMatchObject([{ file: "(file name)" }]);
+    });
+
+    it("scans a merge that moves a submodule under such attributes", async () => {
+      put(".gitattributes", "lib -diff\n");
+      await commitAll("base");
+      const raw = async (...args: string[]): Promise<string> => (await simpleGit(tmpDir).raw(args)).trim();
+      const base = await raw("rev-parse", "HEAD");
+      const withLib = async (digit: string, ...parents: string[]): Promise<string> => {
+        await raw("update-index", "--add", "--cacheinfo", `160000,${digit.repeat(40)},lib`);
+        return raw("commit-tree", await raw("write-tree"), ...parents.flatMap((sha) => ["-p", sha]), "-m", "lib");
+      };
+      const merge = await withLib("3", await withLib("1", base), await withLib("2", base));
+      expect(await git.scanUnpublishedCommits(null, "origin", merge)).toEqual([]);
+    });
+
+    it.each([true, false])("leaves nothing new staged when the scan fails (first commit exists: %s)", async (hasCommit) => {
+      if (hasCommit) await simpleGit(tmpDir).raw(["commit", "--allow-empty", "-m", "base"]);
+      await simpleGit(tmpDir).addConfig("diff.custom.xfuncname", "(");
+      put(".gitattributes", "* diff=custom\n");
+      await expect(git.autoCommit("change")).rejects.toThrow();
+      expect(await simpleGit(tmpDir).raw(["ls-files", "--stage"])).toBe("");
+    });
+
+    it.each(["", " ", "\u2028"])("never repeats a secret from a file name that git quotes, with %j in it", async (extra) => {
+      const key = "AKIAIOSFODNN7EXAMPLE";
+      put(`a\n${key}\t${extra}b.txt`, `${FAKE_PAT}\n`);
+      for (const findings of await bothScans()) {
+        expect(findings.map(({ rule }) => rule).sort()).toEqual(["aws-access-key-id", "github-pat"]);
+        expect(JSON.stringify(findings)).not.toContain(key);
+      }
+    });
+
+    it("still commits a turn that only deletes files when a project hook fails", async () => {
+      put("a.txt", "a\n");
+      put("b.txt", "b\n");
+      await commitAll("base");
+      fs.writeFileSync(path.join(tmpDir, ".git/hooks/pre-commit"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+      fs.rmSync(path.join(tmpDir, "a.txt"));
+      expect(await git.autoCommit("delete")).toMatchObject({ secretFindings: [], commitHash: expect.stringMatching(/^[\da-f]{40}$/) });
+    });
   });
 
   it("does not scan the content of a submodule that only moved", async () => {
