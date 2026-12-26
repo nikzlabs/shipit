@@ -758,6 +758,24 @@ export class ChatHistoryManager {
     })();
   }
 
+  /** Every session's release cards, oldest first. */
+  listReleaseCards(): ReleaseStatusSummary[] {
+    const rows = this.db.prepare(
+      "SELECT session_id, release_card FROM messages WHERE release_card IS NOT NULL ORDER BY id",
+    ).all() as { session_id: string; release_card: string }[];
+    const out: ReleaseStatusSummary[] = [];
+    for (const row of rows) {
+      try {
+        const card = JSON.parse(row.release_card) as ReleaseStatusSummary;
+        // A fork's copied history keeps the cards of its source session.
+        if (card.sessionId === row.session_id) out.push(card);
+      } catch {
+        // Skip corrupt cards.
+      }
+    }
+    return out;
+  }
+
   updateEgressPromptCard(
     sessionId: string,
     cardId: string,
