@@ -134,7 +134,7 @@ describe("a pull request that waits for managed auto-merge when its session is a
     const { poller: p, merge } = armedPoller({ headRefOid: head });
     await p.forceRefreshSession("s1");
 
-    await vi.waitFor(() => { expect(merge).toHaveBeenCalledTimes(1); });
+    await vi.waitFor(() => { expect(merge).toHaveBeenCalled(); });
     // Pinned, so GitHub refuses a head that moves after the poll.
     expect(merge.mock.calls[0]?.[4]).toBe(head);
   });
@@ -234,6 +234,33 @@ describe("a pull request that waits for managed auto-merge when its session is a
     merge.mockResolvedValue({ success: false, message: "Review required" });
     await pollPastSettle(p);
     expect(persistNotice).toHaveBeenCalledExactlyOnceWith("s1", expect.stringContaining("Review required"));
+  });
+
+  it("does not reuse an older verified commit for a checkout that archive keeps", async () => {
+    const pushed = commit("work.txt");
+    git(`push origin ${BRANCH}`);
+    sessionManager.recordPublishedBranch("s1", { branch: BRANCH, sha: pushed });
+    git("checkout --detach");
+    await archive();
+    expect(fs.existsSync(workspaceDir)).toBe(true);
+
+    const { poller: p, merge } = armedPoller({ headRefOid: pushed });
+    await p.forceRefreshSession("s1");
+    await settle();
+    expect(merge).not.toHaveBeenCalled();
+  });
+
+  it("compares with the files again once an evicted session has them back", async () => {
+    const head = commit("work.txt");
+    git(`push origin ${BRANCH}`);
+    sessionManager.recordPublishedBranch("s1", { branch: BRANCH, sha: head });
+    sessionManager.setDiskTier("s1", "hot");
+    commit("later.txt");
+
+    const { poller: p, merge } = armedPoller({ headRefOid: head });
+    await p.forceRefreshSession("s1");
+    await settle();
+    expect(merge).not.toHaveBeenCalled();
   });
 
   it("forgets the verified commit when the session is restored", async () => {

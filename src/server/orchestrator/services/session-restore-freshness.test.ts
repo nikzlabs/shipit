@@ -159,7 +159,7 @@ describe("unarchiveSession drops the previous pull request", () => {
     const cleared: string[] = [];
     const { session } = await unarchiveSession(
       sessionManager, createRepoGit, () => cacheDir, githubAuthManager, repoStore, id,
-      { clearPersisted: (s) => { cleared.push(s); sessionManager.setPrStatus(s, null); } },
+      { dropAutoMerge: () => {}, clearPersisted: (s) => { cleared.push(s); sessionManager.setPrStatus(s, null); } },
     );
 
     expect(session.mergedAt).toBeUndefined();
@@ -187,7 +187,7 @@ describe("unarchiveSession drops the previous pull request", () => {
 
     const { session } = await unarchiveSession(
       sessionManager, createRepoGit, () => cacheDir, githubAuthManager, repoStore, id,
-      { clearPersisted: () => {} },
+      { dropAutoMerge: () => {}, clearPersisted: () => {} },
     );
 
     const after = await computeResetBlocker(session, null, {} as unknown as GitManager);
@@ -212,7 +212,7 @@ describe("unarchiveSession drops the previous pull request", () => {
 
     const { session } = await unarchiveSession(
       sessionManager, createRepoGit, () => cacheDir, githubAuthManager, repoStore, id,
-      { clearPersisted: (s) => sessionManager.setPrStatus(s, null) },
+      { dropAutoMerge: () => {}, clearPersisted: (s) => sessionManager.setPrStatus(s, null) },
     );
 
     expect(sessionManager.getPrStatus(id)).toBeNull();
@@ -231,7 +231,7 @@ describe("unarchiveSession drops the previous pull request", () => {
 
     const { session } = await unarchiveSession(
       sessionManager, createRepoGit, () => cacheDir, githubAuthManager, repoStore, id,
-      { clearPersisted: () => {} },
+      { dropAutoMerge: () => {}, clearPersisted: () => {} },
     );
 
     expect(session.previousMergedPr).toBeUndefined();

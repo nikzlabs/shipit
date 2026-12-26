@@ -948,7 +948,7 @@ export class SessionManager {
 
   /**
    * Call before a checkout is deleted. A managed auto-merge reads it, and is in memory only too.
-   * It stays until a restored checkout is seen to hold the commit.
+   * A session with files again can get new commits, so `setDiskTier` and `unarchive` forget it.
    */
   recordPublishedBranch(id: string, published: PublishedBranch): void {
     this.publishedBranches.set(id, published);
@@ -1117,6 +1117,7 @@ export class SessionManager {
   }
 
   setDiskTier(id: string, tier: "hot" | "light" | "evicted"): void {
+    if (tier !== "evicted") this.publishedBranches.delete(id);
     this.db.prepare("UPDATE sessions SET disk_tier = ? WHERE id = ?").run(tier, id);
   }
 

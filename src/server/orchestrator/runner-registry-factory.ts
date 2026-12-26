@@ -256,6 +256,8 @@ export function createRunnerRegistry(
       sseBroadcast("runner_replaced", { sessionId, incarnation });
     },
     onRunnerCreated: (runner) => {
+      // Files that outlived a failed deletion can get new commits from here on.
+      sessionManager.forgetPublishedBranch(runner.sessionId);
       // A new container holds no earlier turn, so inherited in-progress rows belong to one
       // that ended with the old container; the next turn's replaceInProgress would delete
       // them (docs/240-turn-survives-orchestrator-restart).

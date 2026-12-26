@@ -43,6 +43,7 @@ interface Setup {
   nextTurnRouteId?: IdleCompactionDeps["nextTurnRouteId"];
   hasPreview?: IdleCompactionDeps["hasPreview"];
   onRunnerCreated?: (runner: SessionRunnerInterface) => void;
+  archiving?: boolean;
 }
 
 const cleanup: (() => void)[] = [];
@@ -116,7 +117,7 @@ function setup(opts: Setup = {}) {
         get: () => (container.status === "none" ? undefined : { status: "running", id: container.id }),
         isStandby: () => container.status === "standby",
       } as never;
-  const sessionManager = { get: (id: string) => sessions.get(id), isArchiving: () => false, listAll: () => [...sessions.values()] } as never;
+  const sessionManager = { get: (id: string) => sessions.get(id), isArchiving: () => opts.archiving === true, listAll: () => [...sessions.values()] } as never;
   const deps: IdleCompactionDeps = {
     isEnabled: opts.enabled ?? (() => true),
     getCompactionMinimum: () => opts.minimum ?? 200_000,
@@ -395,6 +396,14 @@ describe("firing — what drops it", () => {
     turn();
     await idle.fire(SESSION);
     enabled = true;
+    await idle.fire(SESSION);
+    await flushTurn();
+    expect(agents).toHaveLength(0);
+  });
+
+  it("drops it while the session is being archived", async () => {
+    const { idle, turn, agents } = setup({ archiving: true });
+    turn();
     await idle.fire(SESSION);
     await flushTurn();
     expect(agents).toHaveLength(0);

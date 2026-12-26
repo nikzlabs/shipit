@@ -119,6 +119,8 @@ async function reclaimToLight(
     }
   }
 
+  // An archive that began during the teardown above decides the tier itself.
+  if (sessionManager.isArchiving(session.id) || sessionManager.get(session.id)?.diskTier !== "hot") return false;
   sessionManager.setDiskTier(session.id, "light");
   console.log(`[disk-janitor] ${session.id}: hot → light (dropped deps, kept checkout)`);
   return true;

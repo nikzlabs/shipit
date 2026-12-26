@@ -114,6 +114,7 @@ function makeHarness(
   } as unknown as SessionRunnerRegistry;
 
   const sessionManager = {
+    isArchiving: () => false,
     get: (id: string) =>
       sessions.has(id)
         ? {

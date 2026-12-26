@@ -86,12 +86,13 @@ function clearPriorPrState(
   sessionId: string,
 ): void {
   sessionManager.clearPriorPrRecord(sessionId);
+  prStatusPoller?.dropAutoMerge(sessionId);
   prStatusPoller?.clearPersisted(sessionId);
 }
 
 export interface UnarchivePrStatusPoller {
   clearPersisted(sessionId: string): void;
-  dropAutoMerge?(sessionId: string): void;
+  dropAutoMerge(sessionId: string): void;
 }
 
 /**
@@ -284,8 +285,7 @@ async function unarchiveSessionImpl(
     await recreateSandboxWorkspaceIfGone(session.workspaceDir);
   }
 
-  // The new branch must not inherit the previous PR's auto-merge, merge record or snapshot.
-  prStatusPoller?.dropAutoMerge?.(sessionId);
+  // The new branch must not inherit the previous PR's merge record or snapshot.
   clearPriorPrState(sessionManager, prStatusPoller, sessionId);
 
   sessionManager.unarchive(sessionId);
@@ -367,7 +367,6 @@ async function restoreSessionWorkspaceImpl(
     // bare cache that was just fetched, so its local default already IS
     // `origin/<default>`.
     await syncLocalDefaultBranchToOrigin(session.workspaceDir);
-    await forgetPublishedBranchIfRestored(sessionManager, sessionId, session.workspaceDir);
     if (evicted) sessionManager.setDiskTier(sessionId, "hot");
     return false;
   }
@@ -437,7 +436,6 @@ async function restoreSessionWorkspaceImpl(
 
   await materializeLfsAndChown(session.workspaceDir, session.remoteUrl);
 
-  await forgetPublishedBranchIfRestored(sessionManager, sessionId, session.workspaceDir);
   sessionManager.setDiskTier(sessionId, "hot");
   // docs/298 — a fresh clone cannot be the broken checkout the marker described.
   sessionManager.setWorkspaceBlock(sessionId, null);
@@ -445,22 +443,6 @@ async function restoreSessionWorkspaceImpl(
     `[restoreSessionWorkspace] re-materialized workspace for ${sessionId} at ${session.workspaceDir}`,
   );
   return true;
-}
-
-/** Without the commit, the branch on GitHub was rewritten while the files were gone, and may lack work. */
-async function forgetPublishedBranchIfRestored(
-  sessionManager: SessionManager,
-  sessionId: string,
-  workspaceDir: string,
-): Promise<void> {
-  const published = sessionManager.publishedBranch(sessionId);
-  if (!published) return;
-  try {
-    const base = await safeSimpleGit(workspaceDir).raw(["merge-base", published.sha, "HEAD"]);
-    if (base.trim() === published.sha) sessionManager.forgetPublishedBranch(sessionId);
-  } catch {
-    // The clone does not have the commit.
-  }
 }
 
 export function renameSession(
@@ -808,6 +790,7 @@ async function tearDownAndArchive(
   if (session?.remoteUrl && session?.workspaceDir) {
     ownRetained = await retainOrReclaimCheckout(sessionManager, session, createGitManager);
     if (ownRetained) {
+      sessionManager.forgetPublishedBranch(sessionId);
       // Keep only what cannot be regenerated: dependency caches are not work.
       const { removed, message } = await reclaimBlockedSessionCaches(session.workspaceDir);
       if (message) console.warn(`[server] archive: cache reclaim failed for ${sessionId}:`, message);

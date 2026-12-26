@@ -9,6 +9,7 @@ import { workerGet, workerPost } from "./worker-http.js";
 import { getErrorMessage } from "./validation.js";
 import { getContainerFreshness } from "./container-freshness.js";
 import { sleep } from "./disk-utils.js";
+import { isArchived } from "./archived-session.js";
 
 export interface ReattachDeps {
   containerManager: SessionContainerManager | null;
@@ -141,7 +142,7 @@ export async function followWorkerTurn(
   sessionId: string,
 ): Promise<boolean> {
   const session = deps.sessionManager.get(sessionId);
-  if (!session?.workspaceDir || session.archived) return false;
+  if (!session?.workspaceDir || isArchived(deps.sessionManager, sessionId)) return false;
   const runner = deps.runnerRegistry.getOrCreate(
     sessionId,
     session.workspaceDir,

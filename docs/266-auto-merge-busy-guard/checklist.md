@@ -36,6 +36,6 @@
 - [x] Both faults reproduced in failing tests first (`archived-auto-merge.test.ts`)
 - [x] Archive and eviction save the verified commit; the merge without a checkout needs it as the head
 - [x] No automatic work for an archived session, or one being archived; no merge while the archive runs
-- [x] The user is told: card, message on screen, transcript
-- [x] A restore on a new branch drops the arming
+- [x] The user is told on screen and in the transcript; an evicted session's auto-merge goes off
+- [x] A restore from the archive drops the arming
 - [x] Wiki

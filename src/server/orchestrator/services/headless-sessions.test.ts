@@ -871,6 +871,8 @@ describe("createHeadlessSession", () => {
         permissionMode: "plan",
         deliveryId: "run-1",
       });
+      sessionManager.archive(appSessionId);
+      await expect(redispatchHeadlessPrompt(deps(), appSessionId, { params: {}, prompt: "x" })).rejects.toThrow("no longer exists");
       await expect(redispatchHeadlessPrompt(deps(), "missing", { params: {}, prompt: "x" }))
         .rejects.toMatchObject({ statusCode: 404 });
     });

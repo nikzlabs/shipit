@@ -230,19 +230,28 @@ describe("Integration: /api/events initial snapshot is authoritative", () => {
       mergeable = "MERGEABLE";
       await poller.forceRefreshSession("archived-1");
       sse = await SseTestClient.connect(port);
-      await expect(sse.waitFor("archived_merge_held", 200)).rejects.toThrow("timed out");
+      await expect(sse.waitFor("merge_held", 200)).rejects.toThrow("timed out");
       return;
     }
 
     sse = await SseTestClient.connect(port);
-    const { message } = await sse.waitFor("archived_merge_held");
+    const { message } = await sse.waitFor("merge_held");
     expect(message).toContain("Fix login");
     expect(message).toContain("#42");
     expect(message).toContain("conflicts with main");
     sse.close();
 
     sse = await SseTestClient.connect(port);
-    await expect(sse.waitFor("archived_merge_held", 200)).rejects.toThrow("timed out");
+    await expect(sse.waitFor("merge_held", 200)).rejects.toThrow("timed out");
+  });
+
+  it("forgets the commit that an eviction verified once a runner can change the files", async () => {
+    sessionManager.track("evicted-1", "Evicted", tmpDir);
+    sessionManager.setDiskTier("evicted-1", "evicted");
+    sessionManager.recordPublishedBranch("evicted-1", { branch: "b", sha: "a1" });
+    await start();
+    await app!.inject({ method: "POST", url: "/api/_test/runner/evicted-1/running", payload: { running: false } });
+    expect(sessionManager.publishedBranch("evicted-1")).toBeUndefined();
   });
 
   describe("the status card and the goal", () => {

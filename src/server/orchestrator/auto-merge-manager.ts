@@ -11,9 +11,9 @@ import type {
 } from "../shared/types/github-types.js";
 
 interface ManagedMergeOptions {
-  /** The poller could not open the session's clone, for example because it was evicted or archived. */
+  /** The session was evicted, or the poller could not open its clone. */
   checkoutMissing?: boolean;
-  /** The commit ShipIt saw on GitHub, complete, before it deleted a clone; kept while no clone is known to have it. */
+  /** The commit ShipIt saw on GitHub, complete, before it deleted the clone. */
   publishedBranch?: PublishedBranch;
   archived?: boolean;
   /** Read again just before the merge is sent: false when the session was archived or restored meanwhile. */
@@ -22,6 +22,9 @@ interface ManagedMergeOptions {
   checkedSha?: string;
   headSha?: string;
 }
+
+type HoldKind = "unverified" | "checks" | "conflict" | "review" | "refused";
+interface HoldReason { kind: HoldKind; text: string }
 
 /** With no clone, or one that archive kept because its work may be incomplete on GitHub, a comparison proves nothing. */
 function needsPublishedBranch(opts: ManagedMergeOptions): boolean {
@@ -33,14 +36,7 @@ export const HOLD_SETTLE_MS = 60_000;
 
 export class AutoMergeManager {
   private states = new Map<string, AutoMergeState>();
-  private holds = new Map<string, {
-    reason: string;
-    since: number;
-    told: boolean;
-    /** Only a new merge request can end it. */
-    refused: boolean;
-    undelivered?: string;
-  }>();
+  private holds = new Map<string, { kind: HoldKind; since: number; told: Set<HoldKind>; undelivered?: string }>();
   private busyLogged = new Set<string>();
   private syncLogged = new Set<string>();
 
@@ -52,11 +48,8 @@ export class AutoMergeManager {
       sessionId: string,
       headBranch: string,
     ) => Promise<BranchSyncStatus | undefined>,
-    /**
-     * An archived session is in no list that shows its card, so it needs a message of its own.
-     * Returns false when no browser got it.
-     */
-    private readonly onArchivedHold?: (sessionId: string, message: string) => boolean,
+    /** Returns false when no browser got the message. */
+    private readonly tellUser?: (sessionId: string, message: string) => boolean,
   ) {}
 
   get(sessionId: string): AutoMergeState | undefined {
@@ -82,8 +75,9 @@ export class AutoMergeManager {
       this.busyLogged.delete(sessionId);
       this.syncLogged.delete(sessionId);
       delete state.completed;
-      if (enabled || state.error?.code === "held") delete state.error;
-      if (!enabled) {
+      if (enabled) {
+        delete state.error;
+      } else {
         state.managed = false;
         delete state.managedReason;
         delete state.settingsUrl;
@@ -182,54 +176,58 @@ export class AutoMergeManager {
   }
 
   /** What stops the merge until someone acts, in words for the user. */
-  private holdReason(summary: PrStatusSummary, opts: ManagedMergeOptions): string | undefined {
-    const published = opts.publishedBranch;
+  private holdReason(summary: PrStatusSummary, opts: ManagedMergeOptions): HoldReason | undefined {
     if (needsPublishedBranch(opts)) {
-      const next = opts.archived
-        ? "Restore the session and ask the agent to check the pull request."
-        : "Open the session, and ShipIt checks again.";
+      const published = opts.publishedBranch;
       if (published?.branch !== summary.headBranch) {
-        return `ShipIt could not confirm that the branch on GitHub has all of this session's work. ${next}`;
+        return { kind: "unverified", text: "ShipIt could not confirm that the branch on GitHub has all of this session's work." };
       }
       if (published.sha !== opts.headSha) {
-        return "The branch on GitHub changed after ShipIt removed this session's files, so ShipIt cannot confirm that "
-          + `it still has all of the session's work. ${next}`;
+        return {
+          kind: "unverified",
+          text: "The branch on GitHub changed after ShipIt removed this session's files, so ShipIt cannot confirm that "
+            + "it still has all of the session's work.",
+        };
       }
-    } else if (published) {
-      return "The branch on GitHub no longer has commits that this session had before ShipIt removed its files. "
-        + "Check the pull request, then turn auto-merge off and on again.";
     }
     if (!opts.archived) return undefined;
     if (summary.checks.state === "failure" && opts.checkedSha === opts.headSha) {
-      return "Its checks failed, and ShipIt does not fix an archived session. It still merges if the checks pass later. "
-        + "To have the agent fix it, restore the session.";
+      return { kind: "checks", text: "Its checks failed. It still merges if they pass later." };
     }
     if (summary.mergeable === "conflicting") {
-      return `It conflicts with ${summary.baseBranch}, and ShipIt does not fix an archived session. `
-        + "To have the agent fix it, restore the session.";
+      return { kind: "conflict", text: `It conflicts with ${summary.baseBranch}.` };
     }
+    if (summary.reviewDecision === "changes_requested") return { kind: "review", text: "A reviewer asked for changes." };
     return undefined;
   }
 
-  private hold(
-    sessionId: string,
-    state: AutoMergeState,
-    summary: PrStatusSummary,
-    reason: string,
-    opts: { archived?: boolean; refused?: boolean },
-  ): void {
+  /** The message comes last, so that one that could not be saved is tried again at the next poll. */
+  private hold(sessionId: string, prNumber: number, reason: HoldReason, archived: boolean): void {
     let hold = this.holds.get(sessionId);
-    if (hold?.reason !== reason) {
-      hold = { reason, since: Date.now(), told: false, refused: opts.refused === true };
+    if (hold?.kind !== reason.kind) {
+      // One poll can show another problem and the next the first one again, which the user knows by then.
+      hold = { ...hold, kind: reason.kind, since: Date.now(), told: hold?.told ?? new Set() };
       this.holds.set(sessionId, hold);
+      console.log(`[auto-merge] Holding merge of PR #${prNumber} for ${sessionId}: ${reason.text}`);
     }
-    if (hold.told || Date.now() - hold.since < HOLD_SETTLE_MS) return;
-    hold.told = true;
-    state.error = { code: "held", message: reason, settingsUrl: summary.prUrl };
-    this.onChange(sessionId);
-    if (!opts.archived || !this.onArchivedHold) return;
-    const message = `Auto-merge could not merge pull request #${summary.prNumber}. ${reason}`;
-    if (!this.onArchivedHold(sessionId, message)) hold.undelivered = message;
+    if (hold.told.has(reason.kind) || Date.now() - hold.since < HOLD_SETTLE_MS) return;
+    if (archived) {
+      const message = `Auto-merge could not merge pull request #${prNumber}. ${reason.text} `
+        + "ShipIt does not work in an archived session. Restore it to have the agent finish the pull request.";
+      if (this.tellUser?.(sessionId, message) === false) hold.undelivered = message;
+      hold.told.add(reason.kind);
+      return;
+    }
+    this.turnOff(sessionId, prNumber, reason.text);
+  }
+
+  /** An opened session gets a new clone from GitHub, which matches the branch whatever it lost, so a hold would end. */
+  private turnOff(sessionId: string, prNumber: number, why: string): void {
+    this.tellUser?.(
+      sessionId,
+      `Auto-merge is now off for pull request #${prNumber}. ${why} Check the pull request, then turn auto-merge on again.`,
+    );
+    this.setEnabled(sessionId, false);
   }
 
   /** For a browser that connects now; a hold that ended meanwhile is not in it. */
@@ -241,13 +239,6 @@ export class AutoMergeManager {
       delete hold.undelivered;
     }
     return taken;
-  }
-
-  private endHold(sessionId: string, state: AutoMergeState): void {
-    this.holds.delete(sessionId);
-    if (state.error?.code !== "held") return;
-    delete state.error;
-    this.onChange(sessionId);
   }
 
   async handleManaged(
@@ -262,16 +253,25 @@ export class AutoMergeManager {
 
     if (mergeState.completed) return;
 
-    const reason = this.holdReason(summary, opts);
-    if (reason) {
-      if (this.holds.get(sessionId)?.reason !== reason) {
-        console.log(`[auto-merge] Holding merge of PR #${summary.prNumber} (${owner}/${repo}) for ${sessionId}: ${reason}`);
-      }
-      this.hold(sessionId, mergeState, summary, reason, { archived: opts.archived });
+    const held = this.holds.get(sessionId)?.kind;
+    // GitHub can say nothing on a problem for a while: it works out conflicts again when the base moves, and a new
+    // head first shows older checks. That does not end the problem.
+    if (held === "conflict" && summary.mergeable === "unknown") return;
+    if (held === "checks" && opts.checkedSha !== opts.headSha) return;
+    if (held === "unverified" && !needsPublishedBranch(opts)) {
+      this.turnOff(
+        sessionId, summary.prNumber,
+        "Before you opened the session, ShipIt could not confirm that the branch on GitHub has all of its work.",
+      );
       return;
     }
-    // GitHub works out a conflict again whenever the base moves; until then nothing says that it ended.
-    if (summary.mergeable !== "unknown" && !this.holds.get(sessionId)?.refused) this.endHold(sessionId, mergeState);
+    const reason = this.holdReason(summary, opts);
+    if (reason) {
+      this.hold(sessionId, summary.prNumber, reason, opts.archived === true);
+      return;
+    }
+    // Only a merge that GitHub accepts ends a refusal.
+    if (held !== "refused") this.holds.delete(sessionId);
 
     if (summary.checks.state !== "success" && summary.checks.state !== "none") return;
     if (opts.checkedSha && opts.headSha && opts.checkedSha !== opts.headSha) return;
@@ -371,7 +371,7 @@ export class AutoMergeManager {
       }
       this.onChange(sessionId);
     } else if (!withdrawn() && opts.archived) {
-      this.hold(sessionId, mergeState, summary, `GitHub refused the merge: ${result.message}`, { archived: true, refused: true });
+      this.hold(sessionId, summary.prNumber, { kind: "refused", text: `GitHub refused the merge: ${result.message}.` }, true);
     } else if (!withdrawn()) {
       mergeState.error = {
         code: "no_branch_protection",

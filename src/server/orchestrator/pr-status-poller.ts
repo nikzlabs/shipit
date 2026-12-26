@@ -70,6 +70,8 @@ export class PrStatusPoller {
   private onPrTerminalState?: (info: PrTerminalStateInfo) => Promise<void>;
   private createGitManager?: (dir: string) => GitManager;
   private scheduleAutoPush?: (git: GitManager, sessionId: string) => void;
+  private persistNotice?: (sessionId: string, message: string) => void;
+  private browserConnected: () => boolean;
   private readonly branchHealer: BranchAheadHealer;
   private prStateListener?: (sessionId: string) => void;
 
@@ -137,6 +139,8 @@ export class PrStatusPoller {
     this.isAutoResolveEnabled = opts.isAutoResolveEnabled ?? (() => false);
     this.isAutoFixEnabled = opts.isAutoFixEnabled ?? (() => false);
     this.scheduleAutoPush = opts.scheduleAutoPush;
+    this.persistNotice = opts.persistNotice;
+    this.browserConnected = opts.browserConnected ?? (() => true);
     const autoPushArmed = opts.autoPushArmed;
     this.branchHealer = new BranchAheadHealer({
       getRunner: (sessionId) => opts.runnerRegistry?.get(sessionId),
@@ -167,12 +171,7 @@ export class PrStatusPoller {
         const git = this.openSessionGit(this.sessionManager.get(sessionId)?.workspaceDir);
         return git ? resolveMergeSync(git, headBranch, "origin", { requireFetch: true }) : undefined;
       },
-      (sessionId, message) => {
-        opts.persistNotice?.(sessionId, message);
-        if (opts.browserConnected?.() === false) return false;
-        this.sseBroadcast("archived_merge_held", this.archivedHoldEvent(sessionId, message));
-        return true;
-      },
+      (sessionId, message) => this.tellMergeHeld(sessionId, message),
     );
     this.graceTracker = new CiGraceTracker(opts.getSharedRepoDir);
     if (opts.runnerRegistry) {
@@ -507,19 +506,25 @@ export class PrStatusPoller {
     return this.autoMerge.get(sessionId);
   }
 
-  private archivedHoldEvent(sessionId: string, message: string): { message: string } {
-    return { message: `Archived session “${this.sessionManager.get(sessionId)?.title ?? sessionId}”: ${message}` };
+  private mergeHeldEvent(sessionId: string, message: string): { sessionId: string; message: string } {
+    const kind = isArchived(this.sessionManager, sessionId) ? "Archived session" : "Session";
+    return { sessionId, message: `${kind} “${this.sessionManager.get(sessionId)?.title ?? sessionId}”: ${message}` };
   }
 
-  takeUndeliveredHolds(): { message: string }[] {
+  /** Returns false when no browser got it. */
+  private tellMergeHeld(sessionId: string, message: string): boolean {
+    this.persistNotice?.(sessionId, message);
+    if (!this.browserConnected()) return false;
+    this.sseBroadcast("merge_held", this.mergeHeldEvent(sessionId, message));
+    return true;
+  }
+
+  takeUndeliveredHolds(): { sessionId: string; message: string }[] {
     return this.autoMerge.takeUndeliveredHolds()
-      .map(({ sessionId, message }) => this.archivedHoldEvent(sessionId, message));
+      .map(({ sessionId, message }) => this.mergeHeldEvent(sessionId, message));
   }
 
   setAutoMergeEnabled(sessionId: string, enabled: boolean): AutoMergeState {
-    // Turned on by a user who can see the branch as it is now.
-    const tier = this.sessionManager.get(sessionId)?.diskTier;
-    if (enabled && tier && tier !== "evicted") this.sessionManager.forgetPublishedBranch(sessionId);
     return this.autoMerge.setEnabled(sessionId, enabled);
   }
 
@@ -759,9 +764,10 @@ export class PrStatusPoller {
 
         // Match the local diff dialog while GitHub's diff indexing catches up.
         const localGit = this.openSessionGit(session.workspaceDir);
-        // Distinguish "the clone cannot be opened" from "no factory wired" — only the
-        // former is evidence, and it is what holds the managed merge below.
-        const checkoutMissing = Boolean(this.createGitManager && session.workspaceDir && !localGit);
+        // "No factory wired" is no evidence. Neither is the clone of an evicted session: it is
+        // still being restored, or its deletion failed.
+        const checkoutMissing = session.diskTier === "evicted"
+          || Boolean(this.createGitManager && session.workspaceDir && !localGit);
         if (localGit) {
           try {
             const local = await localGit.diffStatVsBranch(summary.baseBranch);

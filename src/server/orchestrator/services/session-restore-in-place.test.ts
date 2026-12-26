@@ -75,8 +75,8 @@ describe("unarchiveSession with a checkout that is on no remote", () => {
       githubAuthManager, repoStore, id, poller, createGitManager,
     );
 
-    // The branch, and so the pull request, stays the same.
-    expect(poller.dropAutoMerge).not.toHaveBeenCalled();
+    // The files were kept because they may hold work that is not on GitHub.
+    expect(poller.dropAutoMerge).toHaveBeenCalledWith(id);
     expect(session.diskTier).toBe("hot");
     expect(session.archived).toBeFalsy();
     // The session opens exactly as it was left: same branch, same commits, same files.

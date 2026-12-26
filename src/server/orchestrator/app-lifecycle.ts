@@ -967,6 +967,7 @@ export function createPrStatusPoller(
       if (logs.length === 0) return noop("no_logs");
       // Turned off during the log fetch; once dispatched, turning it off withdraws it instead.
       if (sessionManager.get(sessionId)?.autoFixCiPaused) return noop("paused");
+      if (isArchived(sessionManager, sessionId)) return noop("archived");
       if (!credentialStore?.getAutoFixCi()) return noop("turned_off");
       const prompt = buildCIFixPrompt(logs);
       console.log(`[auto-fix] ${sessionId} ${owner}/${repo} — dispatching a fix turn for ${checkLabel}`);

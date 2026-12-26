@@ -52,6 +52,7 @@ import { ContainerSessionRunner } from "../container-session-runner.js";
 import { prepareDispatch, type PreparedDispatch } from "../prepared-dispatch.js";
 import { resolveUserRole } from "./session-role.js";
 import { buildIssueSeedPrompt } from "../../shared/issue-ref.js";
+import { isArchived } from "../archived-session.js";
 
 interface HeadlessUploadInput {
   filename: string;
@@ -529,7 +530,9 @@ export async function redispatchHeadlessPrompt(
 ): Promise<TurnHandle> {
   const { sessionManager, runnerRegistry, credentialsDir, credentialStore, providerAccountManager } = deps;
   const session = sessionManager.get(sessionId);
-  if (!session?.workspaceDir) throw new ServiceError(404, "The run's session no longer exists.");
+  if (!session?.workspaceDir || isArchived(sessionManager, sessionId)) {
+    throw new ServiceError(404, "The run's session no longer exists.");
+  }
   const agentId = session.agentId ?? deps.defaultAgentId;
   const runner = runnerRegistry.getOrCreate(sessionId, session.workspaceDir, agentId);
   if (credentialsDir && credentialStore) {

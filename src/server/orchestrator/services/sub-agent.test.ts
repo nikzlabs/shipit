@@ -166,6 +166,7 @@ function makeDeps(opts: {
   });
   const deps = {
     sessionManager: {
+      isArchiving: () => false,
       get: vi.fn((id: string) => (session?.id === id ? session : undefined)),
       list: vi.fn(() => opts.sessions ?? []),
     } as never,

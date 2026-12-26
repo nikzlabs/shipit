@@ -56,6 +56,7 @@ describe("createRunnerRegistry — /dep-cache wiring", () => {
       sessionManager: {
         get: (id: string) => ({ remoteUrl: remoteUrls[id] }),
         getPrStatus: () => undefined,
+        forgetPublishedBranch: () => {},
       } as never,
       repoStore: { isTrusted: () => true } as never,
       createGitManager: (() => ({})) as never,
@@ -93,7 +94,7 @@ describe("createRunnerRegistry — docs/288 merge-hold seeding", () => {
   function makeRegistry(isAgentMergeInFlight?: (sessionId: string) => boolean) {
     return createRunnerRegistry({
       effectiveRunnerFactory: undefined,
-      sessionManager: { get: () => undefined, getPrStatus: () => undefined } as never,
+      sessionManager: { get: () => undefined, getPrStatus: () => undefined, forgetPublishedBranch: () => {} } as never,
       repoStore: { isTrusted: () => true } as never,
       createGitManager: (() => ({})) as never,
       githubAuthManager: { authenticated: false } as never,
@@ -155,7 +156,7 @@ describe("createRunnerRegistry — background-work marker wiring", () => {
     const sseBroadcast = vi.fn();
     const registry = createRunnerRegistry({
       effectiveRunnerFactory: undefined,
-      sessionManager: { get: () => undefined, getPrStatus: () => undefined } as never,
+      sessionManager: { get: () => undefined, getPrStatus: () => undefined, forgetPublishedBranch: () => {} } as never,
       repoStore: { isTrusted: () => true } as never,
       createGitManager: (() => ({})) as never,
       githubAuthManager: { authenticated: false } as never,
@@ -227,7 +228,7 @@ describe("createRunnerRegistry — a runner with a new container keeps the old t
       effectiveRunnerFactory: (o) => new ContainerSessionRunner({
         sessionId: o.sessionId, sessionDir: o.sessionDir, defaultAgentId: o.defaultAgentId, workerUrl,
       }),
-      sessionManager: { get: () => undefined, getPrStatus: () => undefined } as never,
+      sessionManager: { get: () => undefined, getPrStatus: () => undefined, forgetPublishedBranch: () => {} } as never,
       repoStore: { isTrusted: () => true } as never,
       createGitManager: (() => ({})) as never,
       githubAuthManager: { authenticated: false } as never,
@@ -272,7 +273,7 @@ describe("createRunnerRegistry — a turn abandoned by its worker denies its per
     const sseBroadcast = vi.fn();
     const registry = createRunnerRegistry({
       effectiveRunnerFactory: undefined,
-      sessionManager: { get: () => undefined, getPrStatus: () => undefined } as never,
+      sessionManager: { get: () => undefined, getPrStatus: () => undefined, forgetPublishedBranch: () => {} } as never,
       repoStore: { isTrusted: () => true } as never,
       createGitManager: (() => ({})) as never,
       githubAuthManager: { authenticated: false } as never,
@@ -343,7 +344,7 @@ describe("createRunnerRegistry — a forced disposal keeps the turn it cuts off"
       effectiveRunnerFactory: (o) => new ContainerSessionRunner({
         sessionId: o.sessionId, sessionDir: o.sessionDir, defaultAgentId: o.defaultAgentId, workerUrl: "http://127.0.0.1:1",
       }),
-      sessionManager: { get: () => undefined, getPrStatus: () => undefined } as never,
+      sessionManager: { get: () => undefined, getPrStatus: () => undefined, forgetPublishedBranch: () => {} } as never,
       repoStore: { isTrusted: () => true } as never,
       createGitManager: (() => ({})) as never,
       githubAuthManager: { authenticated: false } as never,

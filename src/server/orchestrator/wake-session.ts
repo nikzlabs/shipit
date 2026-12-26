@@ -119,6 +119,7 @@ export async function wakeSessionWithTurn(
   });
 }
 
+/** Asked again after each wait, which can be long enough for an archive. */
 function refuseArchived(sessionManager: SessionManager, sessionId: string): void {
   if (isArchived(sessionManager, sessionId)) throw new Error(`session ${sessionId} is archived`);
 }
@@ -167,9 +168,7 @@ export async function bootSessionRunner(
   }
 
   // Recreate reclaimed workspaces before booting a container against them.
-  refuseArchived(sessionManager, session.id);
   if (deps.restoreWorkspace) await deps.restoreWorkspace(session.id);
-  // The restore can take long enough for an archive.
   refuseArchived(sessionManager, session.id);
 
   if (containerManager) {
@@ -214,6 +213,7 @@ export async function bootSessionRunner(
       }),
     ]);
   }
+  refuseArchived(sessionManager, session.id);
   if (runner.disposed) {
     throw new Error(`session ${session.id} container could not be resumed; wake-turn not delivered`);
   }
