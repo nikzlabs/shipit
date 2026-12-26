@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { readGitForScan, readTextBlobs } from "./git-scan-reads.js";
+import { readGit, readTextBlobs } from "./git-scan-reads.js";
 
 describe("git reads for the secret scan", () => {
   let dir: string;
@@ -17,8 +17,8 @@ describe("git reads for the secret scan", () => {
   afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
   it("rejects when git fails without a message", async () => {
-    await expect(readGitForScan(dir, ["-c", "alias.quiet=!exit 2", "quiet"])).rejects.toThrow("exit code 2");
-    await expect(readGitForScan(dir, ["-c", "alias.killed=!kill -9 $PPID", "killed"])).rejects.toThrow("SIGKILL");
+    await expect(readGit(dir, ["-c", "alias.quiet=!exit 2", "quiet"])).rejects.toThrow("exit code 2");
+    await expect(readGit(dir, ["-c", "alias.killed=!kill -9 $PPID", "killed"])).rejects.toThrow("SIGKILL");
   });
 
   it("reads the repository's own index, whatever the environment says", async () => {
@@ -26,7 +26,7 @@ describe("git reads for the secret scan", () => {
     execFileSync("git", ["add", "-A"], { cwd: dir });
     process.env.GIT_INDEX_FILE = path.join(dir, "other-index");
     try {
-      expect(await readGitForScan(dir, ["ls-files"])).toBe("a.txt\n");
+      expect(await readGit(dir, ["ls-files"])).toBe("a.txt\n");
     } finally {
       delete process.env.GIT_INDEX_FILE;
     }

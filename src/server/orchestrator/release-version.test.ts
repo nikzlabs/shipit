@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -13,6 +13,7 @@ import {
   parseVersionFromContent,
   detectVersionSource,
   detectAllVersionSources,
+  rewriteVersionInContent,
   writeVersionToSource,
 } from "./release-version.js";
 
@@ -257,6 +258,30 @@ describe("detectAllVersionSources", () => {
 });
 
 describe("writeVersionToSource", () => {
+  it("keeps a dollar sign in a TOML section as it is", () => {
+    const raw = '[package]\nversion = "1.0.0"\ndescription = "costs $& or $$"\n';
+    expect(rewriteVersionInContent("Cargo.toml", raw, "1.0.1")).toBe(raw.replace("1.0.0", "1.0.1"));
+  });
+
+  it("still bumps the manifest when the lockfile cannot be written", () => {
+    const checkout = fs.mkdtempSync(path.join(os.tmpdir(), "release-version-lock-"));
+    const file = path.join(checkout, "package.json");
+    fs.writeFileSync(file, JSON.stringify({ version: "1.0.0" }));
+    fs.writeFileSync(path.join(checkout, "package-lock.json"), JSON.stringify({ version: "1.0.0" }));
+    const write = fs.writeFileSync;
+    const spy = vi.spyOn(fs, "writeFileSync").mockImplementation((target, ...rest) => {
+      if (String(target).endsWith("package-lock.json")) throw new Error("EACCES");
+      write(target, ...rest);
+    });
+    try {
+      writeVersionToSource({ source: "package.json", path: file, version: "1.0.0" }, "1.0.1");
+    } finally {
+      spy.mockRestore();
+    }
+    expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual({ version: "1.0.1" });
+    fs.rmSync(checkout, { recursive: true, force: true });
+  });
+
   let dir: string;
   beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "release-write-"));

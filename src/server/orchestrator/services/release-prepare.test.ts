@@ -49,8 +49,11 @@ function makeGit(over: GitOverrides = {}) {
     listRemoteBranches: vi.fn(async () => over.remoteBranches ?? ["main", "stable"]),
     getDefaultBranch: vi.fn(async () => "main"),
     listTags: vi.fn(async () => [] as string[]),
+    listRemoteTags: vi.fn(async () => [] as string[]),
     tipCommitMessage: vi.fn(async () => null),
     createAndPushTag: vi.fn(async () => "abc123def456"),
+    resolveCommit: vi.fn(async (ref: string) => `commit of ${ref}`),
+    commitFilesOnto: vi.fn(async () => "b0b0b0"),
     getHeadHash: vi.fn(async () => "abc123def456"),
     // Three different reads land here — version lookup, notes recovery, and the
     // workflow probe. A fake answering them alike could not fail on reading the
@@ -409,7 +412,7 @@ describe("prepareRelease — prerelease path is unaffected by the guard (docs/21
   });
 
   it("cuts the rc tag with --confirm (still no guard)", async () => {
-    const { git, calls } = makeGit({ commitsAhead: 0 });
+    const { git, calls } = makeGit({ commitsAhead: 0, stableVersion: "0.2.0" });
     const res = await prepareRelease(git, githubAuth, {
       dir,
       bump: "patch",
@@ -420,6 +423,143 @@ describe("prepareRelease — prerelease path is unaffected by the guard (docs/21
     expect(res.kind).toBe("prerelease-tagged");
     expect(calls.createAndPushTag).toHaveBeenCalled();
     expect(calls.countCommitsAhead).not.toHaveBeenCalled();
+  });
+});
+
+describe("prepareRelease — the release candidate carries its own version", () => {
+  let tmpDir: string;
+  let workDir: string;
+  let bareDir: string;
+  let origGitConfigGlobal: string | undefined;
+
+  const sh = (cwd: string, cmd: string): string => execSync(cmd, { cwd, stdio: "pipe" }).toString().trim();
+  const atTag = (tag: string, file: string): string => sh(bareDir, `git show ${tag}:${file}`);
+  const cut = { releaseBranch: "stable", prerelease: true, confirm: true };
+
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "release-prepare-rc-"));
+    origGitConfigGlobal = process.env.GIT_CONFIG_GLOBAL;
+    initGlobalGitConfig(path.join(tmpDir, "credentials"));
+    setGitIdentity("Test User", "test@test.com");
+    bareDir = path.join(tmpDir, "bare.git");
+    workDir = path.join(tmpDir, "work");
+    fs.mkdirSync(bareDir);
+    sh(bareDir, "git init -q --bare -b main");
+    sh(tmpDir, `git clone -q ${bareDir} work`);
+    fs.writeFileSync(path.join(workDir, "package.json"), `${JSON.stringify({ name: "x", version: "0.8.0" }, null, 2)}\n`);
+    fs.writeFileSync(
+      path.join(workDir, "package-lock.json"),
+      `${JSON.stringify({ name: "x", version: "0.8.0", packages: { "": { name: "x", version: "0.8.0" } } }, null, 2)}\n`,
+    );
+    fs.writeFileSync(path.join(workDir, "app.txt"), "main\n");
+    sh(workDir, "git add -A && git commit -q -m Start && git push -q origin main && git checkout -q -b session");
+  });
+
+  afterEach(() => {
+    if (origGitConfigGlobal !== undefined) process.env.GIT_CONFIG_GLOBAL = origGitConfigGlobal;
+    else delete process.env.GIT_CONFIG_GLOBAL;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it("tags a commit that changes only the version, on top of the session's commit", async () => {
+    const head = sh(workDir, "git rev-parse HEAD");
+    const res = await prepareRelease(new GitManager(workDir), githubAuth, { dir: workDir, ...cut });
+
+    expect(res).toMatchObject({ kind: "prerelease-tagged", tag: "v0.8.1-rc.1", version: "0.8.1-rc.1" });
+    expect((JSON.parse(atTag("v0.8.1-rc.1", "package.json")) as { version: string }).version).toBe("0.8.1-rc.1");
+    expect(JSON.parse(atTag("v0.8.1-rc.1", "package-lock.json"))).toMatchObject({
+      version: "0.8.1-rc.1",
+      packages: { "": { version: "0.8.1-rc.1" } },
+    });
+    expect(sh(bareDir, "git rev-parse v0.8.1-rc.1^{commit}^")).toBe(head);
+    expect(sh(bareDir, "git diff --name-only v0.8.1-rc.1^ v0.8.1-rc.1")).toBe("package-lock.json\npackage.json");
+    expect(res).toMatchObject({ sha: sh(bareDir, "git rev-parse v0.8.1-rc.1^{commit}") });
+  });
+
+  it("leaves the session's branch, staged changes and files as they were, and pushes no branch", async () => {
+    fs.writeFileSync(path.join(workDir, "app.txt"), "unstaged\n");
+    fs.writeFileSync(path.join(workDir, "staged.txt"), "staged\n");
+    sh(workDir, "git add staged.txt");
+    const state = () => sh(workDir, "git rev-parse HEAD; git symbolic-ref HEAD; git status --porcelain; ls .git | grep -i index");
+    const before = state();
+
+    await prepareRelease(new GitManager(workDir), githubAuth, { dir: workDir, ...cut });
+
+    expect(state()).toBe(before);
+    expect(atTag("v0.8.1-rc.1", "app.txt")).toBe("main");
+    expect(sh(bareDir, "git for-each-ref --format='%(refname)' refs/heads")).toBe("refs/heads/main");
+  });
+
+  it("takes the files to change from the --from branch, not from the session", async () => {
+    sh(workDir, "git checkout -q -b next");
+    fs.writeFileSync(
+      path.join(workDir, "package.json"),
+      `${JSON.stringify({ name: "x", version: "0.8.0", private: true }, null, 2)}\n`,
+    );
+    sh(workDir, "git commit -q -am Next && git push -q origin next && git checkout -q session && git branch -q -D next");
+
+    await prepareRelease(new GitManager(workDir), githubAuth, { dir: workDir, ...cut, from: "next" });
+
+    expect(JSON.parse(atTag("v0.8.1-rc.1", "package.json"))).toEqual({ name: "x", version: "0.8.1-rc.1", private: true });
+    expect(sh(bareDir, "git rev-parse v0.8.1-rc.1^{commit}^")).toBe(sh(bareDir, "git rev-parse next"));
+  });
+
+  it("changes a version file in a subdirectory and keeps its file mode", async () => {
+    fs.mkdirSync(path.join(workDir, "app"));
+    fs.writeFileSync(path.join(workDir, "app/VERSION"), "1.4.0\n", { mode: 0o755 });
+    sh(workDir, "git add -A && git commit -q -m App");
+
+    await prepareRelease(new GitManager(workDir), githubAuth, { dir: workDir, ...cut, versionSourcePath: "app/VERSION" });
+
+    expect(atTag("v1.4.1-rc.1", "app/VERSION")).toBe("1.4.1-rc.1");
+    expect(sh(bareDir, "git ls-tree v1.4.1-rc.1 app/VERSION")).toMatch(/^100755 /);
+  });
+
+  it("tags the commit itself when it already has the candidate's version", async () => {
+    sh(workDir, "npm version 0.9.0-rc.1 --no-git-tag-version && git commit -q -am Bump");
+
+    const res = await prepareRelease(new GitManager(workDir), githubAuth, { dir: workDir, bump: "0.9.0-rc.1", ...cut });
+
+    expect(res).toMatchObject({ sha: sh(workDir, "git rev-parse HEAD") });
+  });
+
+  it("counts the candidates that other clones pushed", async () => {
+    await prepareRelease(new GitManager(workDir), githubAuth, { dir: workDir, ...cut });
+    const otherDir = path.join(tmpDir, "other");
+    sh(tmpDir, `git clone -q --no-tags ${bareDir} other`);
+    const other = new GitManager(otherDir);
+
+    expect((await planRelease(other, { dir: otherDir, prerelease: true })).tag).toBe("v0.8.1-rc.2");
+    expect(await prepareRelease(other, githubAuth, { dir: otherDir, ...cut })).toMatchObject({ tag: "v0.8.1-rc.2" });
+  });
+
+  it("tags the commit itself in a repository that keeps its version in tags only", async () => {
+    const res = await prepareRelease(new GitManager(workDir), githubAuth, { dir: workDir, ...cut, versionSource: "tag" });
+
+    expect(res).toMatchObject({ tag: "v0.8.1-rc.1", sha: sh(workDir, "git rev-parse HEAD") });
+  });
+
+  it("corrects a lockfile that was left at the old version", async () => {
+    sh(workDir, "npm version 0.9.0-rc.1 --no-git-tag-version && git checkout -q -- package-lock.json && git commit -q -am Bump");
+
+    await prepareRelease(new GitManager(workDir), githubAuth, { dir: workDir, bump: "0.9.0-rc.1", ...cut });
+
+    expect(JSON.parse(atTag("v0.9.0-rc.1", "package-lock.json"))).toMatchObject({ version: "0.9.0-rc.1" });
+  });
+
+  it.each([
+    ["nothing", "true"],
+    ["a directory", "mkdir VERSION && echo 1.0.0 > VERSION/a"],
+    ["a symlink", "echo 1.0.0 > real && ln -s real VERSION"],
+    ["an LFS pointer", "printf 'version https://git-lfs.github.com/spec/v1\\noid sha256:0\\nsize 6\\n' > VERSION"],
+  ])("refuses, and pushes nothing, when the commit has %s as the version file", async (_what, make) => {
+    sh(workDir, `${make} && git add -A && git commit -q --allow-empty -m Version && rm -rf VERSION`);
+    fs.writeFileSync(path.join(workDir, "VERSION"), "1.0.0\n");
+
+    await expect(
+      prepareRelease(new GitManager(workDir), githubAuth, { dir: workDir, ...cut, versionSourcePath: "VERSION" }),
+    ).rejects.toMatchObject({ statusCode: 400 });
+    expect(sh(bareDir, "git tag")).toBe("");
   });
 });
 
@@ -442,9 +582,9 @@ describe("the requested version is the version that is released", () => {
   });
 
   it("still tags an explicit release candidate", async () => {
-    const { git, calls } = makeGit();
+    const { git, calls } = makeGit({ stableVersion: "0.2.0" });
     await prepareRelease(git, githubAuth, { dir, bump: "0.4.0-rc.3", ...prerelease });
-    expect(calls.createAndPushTag).toHaveBeenCalledWith("v0.4.0-rc.3", expect.anything(), "origin", undefined);
+    expect(calls.createAndPushTag).toHaveBeenCalledWith("v0.4.0-rc.3", expect.anything(), "origin", "b0b0b0");
   });
 
   it.each(["1.0", "mjaor", "0.4.", "1..0", "01.2.3", "1.2.3-rc..1", "1.2.3+build.1", ""])("refuses the unknown bump %s", async (bump) => {
@@ -468,7 +608,7 @@ describe("the requested version is the version that is released", () => {
   });
 
   it("reports the commit that the tag names, not the session's HEAD", async () => {
-    const { git, calls } = makeGit();
+    const { git, calls } = makeGit({ stableVersion: "0.2.0" });
     calls.createAndPushTag.mockResolvedValue("ta99ed");
     const res = await prepareRelease(git, githubAuth, { dir, ...prerelease, from: "main" });
     expect(res).toMatchObject({ kind: "prerelease-tagged", sha: "ta99ed" });
