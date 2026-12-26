@@ -126,14 +126,6 @@ export class AutoMergeManager {
     this.save(sessionId);
   }
 
-  /** While GitHub is asked to turn its own auto-merge off, neither this process nor the next one merges. */
-  suspend(sessionId: string): void {
-    const state = this.states.get(sessionId);
-    if (!state) return;
-    state.managed = false;
-    this.save(sessionId);
-  }
-
   setEnabled(sessionId: string, enabled: boolean): AutoMergeState {
     let state = this.states.get(sessionId);
     if (!state) {

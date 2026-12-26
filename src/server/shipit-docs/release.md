@@ -123,7 +123,11 @@ below** (those are kept only to explain what the command does and as a fallback)
     After that the workflow is on the branch and every future merge auto-publishes.
   - **prerelease (rc):** `shipit release prepare --prerelease` proposes the rc;
     re-run with `--confirm` to cut + push the `vX.Y.Z-rc.N` tag (a tag push is
-    always confirmation-gated). CI publishes it as a GitHub prerelease.
+    always confirmation-gated). The tag names a new commit that changes only the
+    version, on top of the session's last commit or, with `--from <branch>`, that
+    branch on the remote. The commit is on no branch, and the session's branch and
+    files do not change. A commit that already has that version, or a repository with
+    `release.version-source: tag`, gets no extra commit. CI publishes it as a GitHub prerelease.
 
 There is intentionally **no** `shipit release tag`/`publish`/`push` — publishing
 is CI's job. The manual git in §3 below is the same thing done by hand; reach for
@@ -267,6 +271,7 @@ the `vX.Y.Z-rc.N` tag — a tag push is always confirmation-gated); CI publishes
 as a GitHub *prerelease*. The candidate is for the next patch; pass `minor`,
 `major` or a full `X.Y.Z-rc.N` for another one. A final version with
 `--prerelease`, or a candidate without it, is refused. The by-hand equivalent is pushing a `vX.Y.Z-rc.N` tag
+on a commit whose version file says `X.Y.Z-rc.N`,
 with `"prerelease": true` in the marker. For a `tag-triggered` repo, set
 `"prerelease": true` and use a `vX.Y.Z-rc.N` tag the same way.
 
@@ -334,8 +339,8 @@ both. Then:
 list: `prepare` refuses a release with no notes (before touching the branch, so
 the fix costs nothing), and CI fails the publish if the tag carries no notes
 file. Write the draft or the release does not go out. **Release candidates are
-the sole exception** — an rc tags an existing commit and so cannot carry a file,
-and it reaches no install automatically, so it keeps generated notes.
+the sole exception** — an rc reaches no install automatically, so it keeps
+generated notes.
 
 The file is version-stamped, so a release can never inherit the previous
 release's text.

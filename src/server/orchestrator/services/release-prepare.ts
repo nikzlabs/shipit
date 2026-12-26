@@ -33,6 +33,8 @@ import {
   readCargoTomlVersion,
   readPyprojectVersion,
   readVersionFile,
+  rewriteNodeLockfile,
+  rewriteVersionInContent,
   writeVersionToSource,
   type DetectedVersionSource,
   type VersionSourceType,
@@ -152,7 +154,9 @@ async function computePlan(
     if (!candidate) throw new ServiceError(400, `Could not parse the current version "${current}".`);
     const parsed = parseSemVer(candidate)!;
     const core = `${parsed.major}.${parsed.minor}.${parsed.patch}`;
-    const existing = await git.listTags(`v${core}-rc.*`);
+    // A fetch does not bring a candidate's tag, because its commit is on no branch.
+    const pattern = `v${core}-rc.*`;
+    const existing = [...(await git.listTags(pattern)), ...(await git.listRemoteTags("origin", pattern))];
     let maxN = 0;
     for (const tag of existing) {
       const m = /-rc\.(\d+)$/.exec(tag);
@@ -219,6 +223,8 @@ interface PrepareReleaseArgs extends PlanReleaseArgs {
   bootstrap?: boolean;
   allowEmpty?: boolean;
   confirm?: boolean;
+  /** The `release.version-source` of `shipit.yaml`. */
+  versionSource?: string;
   notes?: string;
   sessionId?: string;
   runnerRegistry?: SessionRunnerRegistry;
@@ -277,7 +283,15 @@ export async function prepareRelease(
   const tag = `v${version}`;
 
   if (args.prerelease) {
-    return preparePrerelease(git, { version, tag, detected, from: args.from, confirm: args.confirm ?? false });
+    return preparePrerelease(git, {
+      dir: args.dir,
+      version,
+      tag,
+      detected,
+      from: args.from,
+      confirm: args.confirm ?? false,
+      versionInTagOnly: args.versionSource === "tag",
+    });
   }
 
   if (semver.prerelease(version)) {
@@ -366,7 +380,15 @@ async function afterRefusedPick(
 
 async function preparePrerelease(
   git: GitManager,
-  opts: { version: string; tag: string; detected: DetectedVersionSource; from?: string; confirm: boolean },
+  opts: {
+    dir: string;
+    version: string;
+    tag: string;
+    detected: DetectedVersionSource;
+    from?: string;
+    confirm: boolean;
+    versionInTagOnly: boolean;
+  },
 ): Promise<PrepareReleaseResult> {
   if (!opts.confirm) {
     return {
@@ -378,12 +400,10 @@ async function preparePrerelease(
     };
   }
 
-  let ref: string | undefined;
-  if (opts.from) {
-    await git.fetch("origin");
-    ref = `origin/${opts.from}`;
-  }
-  const sha = await git.createAndPushTag(opts.tag, `Release ${opts.tag}`, "origin", ref);
+  if (opts.from) await git.fetch("origin");
+  const parent = await git.resolveCommit(opts.from ? `origin/${opts.from}` : "HEAD");
+  const commit = opts.versionInTagOnly ? parent : await commitCandidateVersion(git, { ...opts, parent });
+  const sha = await git.createAndPushTag(opts.tag, `Release ${opts.tag}`, "origin", commit);
   return {
     kind: "prerelease-tagged",
     version: opts.version,
@@ -392,6 +412,38 @@ async function preparePrerelease(
     prerelease: true,
     sha,
   };
+}
+
+/**
+ * The commit a candidate's tag names. The release workflow refuses a tag that differs from the version
+ * in its commit, and no branch may carry a candidate's version, so the bump gets a commit of its own.
+ */
+async function commitCandidateVersion(
+  git: GitManager,
+  opts: { dir: string; version: string; tag: string; detected: DetectedVersionSource; from?: string; parent: string },
+): Promise<string> {
+  const { source } = opts.detected;
+  if (source === "tag" || !opts.detected.path) return opts.parent;
+  const file = path.relative(opts.dir, opts.detected.path);
+  const raw = await git.showFileAtRef(opts.parent, file);
+  const current = raw === null ? null : parseVersionFromContent(source, raw);
+  // Git also answers for a symlink, a directory and an LFS pointer, and none of those is a version.
+  const next = raw !== null && current && parseSemVer(current) ? rewriteVersionInContent(source, raw, opts.version) : null;
+  if (next === null) {
+    throw new ServiceError(
+      400,
+      `${opts.from ? `The branch "${opts.from}"` : "The session's last commit"} has no version in "${file}", so ` +
+        `${opts.tag} cannot carry its own version. Nothing was tagged.`,
+    );
+  }
+  const files = next === raw ? [] : [{ path: file, content: next }];
+  if (source === "package.json") {
+    const lockFile = path.join(path.dirname(file), "package-lock.json");
+    const lockRaw = await git.showFileAtRef(opts.parent, lockFile);
+    const lockNext = lockRaw === null ? null : rewriteNodeLockfile(lockRaw, opts.version);
+    if (lockNext !== null && lockNext !== lockRaw) files.push({ path: lockFile, content: lockNext });
+  }
+  return files.length === 0 ? opts.parent : git.commitFilesOnto(opts.parent, files, `Release ${opts.tag}`);
 }
 
 async function prepareFinalRelease(

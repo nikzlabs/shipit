@@ -21,7 +21,8 @@ import {
   withPreemptiveAuthFallback,
 } from "./git-remote-credential.js";
 import { gitSpawnOverridesForTree, projectHooksAllowed } from "./git-tree-uid.js";
-import { readGitForScan, readTextBlobs } from "./git-scan-reads.js";
+import { readGit, readTextBlobs } from "./git-scan-reads.js";
+import { commitFilesOnto } from "./git-commit-files.js";
 import { LfsUploadError, pushLfsObjects } from "./git-lfs-push.js";
 import { appendTreeFile, readTreeFile, writeTreeFile } from "./session-tree.js";
 
@@ -615,7 +616,7 @@ export class GitManager {
   private async scanChanges(
     command: string[], revisions: string[] = [],
   ): Promise<{ findings: SecretFinding[]; empty: boolean }> {
-    const read = (...options: string[]): Promise<string> => readGitForScan(this.workspaceDir, [
+    const read = (...options: string[]): Promise<string> => readGit(this.workspaceDir, [
       ...SCAN_GIT_CONFIG, ...command, ...SCAN_DIFF_OPTIONS, ...options, ...revisions, "--",
     ]);
     const changes = parseRawChanges(await read("--raw", "-z", "--no-abbrev"));
@@ -661,7 +662,7 @@ export class GitManager {
     branch: string | null, remote = "origin", ref = `refs/heads/${branch ?? ""}`,
   ): Promise<SecretFinding[]> {
     const listed = async (...args: string[]): Promise<string[]> =>
-      (await readGitForScan(this.workspaceDir, [...SCAN_GIT_CONFIG, "rev-list", ...args, "--"])).split("\n").filter(Boolean);
+      (await readGit(this.workspaceDir, [...SCAN_GIT_CONFIG, "rev-list", ...args, "--"])).split("\n").filter(Boolean);
     const tracking = `refs/remotes/${remote}/${branch ?? ""}`;
     const unpublished = await listed(ref, "--not", `--remotes=${remote}`);
     if (unpublished.length === 0) return [];
@@ -1390,6 +1391,13 @@ export class GitManager {
     }
   }
 
+  async listRemoteTags(remote: string, pattern: string): Promise<string[]> {
+    const out = await this.withRemoteRead(remote, "listRemoteTags", (git) =>
+      git.listRemote(["--tags", "--refs", remote, `refs/tags/${pattern}`]),
+    );
+    return [...out.matchAll(/\trefs\/tags\/(.+)$/gm)].map((m) => m[1]);
+  }
+
   async tipCommitMessage(ref: string): Promise<string | null> {
     try {
       const out = await this.git.raw(["log", "-1", "--format=%B", ref]);
@@ -1443,6 +1451,15 @@ export class GitManager {
     } catch {
       return null;
     }
+  }
+
+  async resolveCommit(ref: string): Promise<string> {
+    return (await this.git.revparse(["--verify", "--end-of-options", `${ref}^{commit}`])).trim();
+  }
+
+  /** The commit is on no branch, and the session's branch, index and files stay as they are. */
+  async commitFilesOnto(parent: string, files: { path: string; content: string }[], message: string): Promise<string> {
+    return commitFilesOnto(this.workspaceDir, parent, files, message);
   }
 
   /** Resolves with the commit that the tag names. */

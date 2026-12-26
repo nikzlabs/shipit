@@ -121,7 +121,8 @@ the server's KVM group, whose number is different from server to server.
 
 ```sh
 sh vm/ssh.sh true 2>/dev/null || true
-shipit service start vm
+timeout 30 sh -c 'until shipit service list | grep -q "^vm "; do sleep 1; done'  # ShipIt reads the edited file
+shipit service start vm &&
 timeout 180 sh -c 'until sh vm/ssh.sh true 2>/dev/null; do sleep 2; done'
 sh vm/ssh.sh 'cloud-init status --wait'
 sh vm/ssh.sh 'docker version --format "{{.Server.Version}}"'

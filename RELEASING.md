@@ -75,8 +75,8 @@ A final release publishes **authored notes, or it does not publish**
 (docs/309-agent-authored-release-notes). GitHub's generated per-PR list is never
 the body of a final release — `shipit release prepare` refuses a release with no
 notes, and the publish job fails if the tag carries none. Release candidates are
-the sole exception: an rc tags an existing commit, so it cannot carry a notes
-file, and it reaches no install automatically.
+the sole exception: an rc keeps the generated list, because it reaches no install
+automatically.
 
 - In the propose turn the agent writes a compact summary of
   `git log origin/stable..origin/main` to **`RELEASE_NOTES.draft.md`** at the
@@ -193,18 +193,24 @@ tag path) never touch `main`.
 ## Release candidates (prereleases)
 
 rc's do **not** go through `stable` (they must not advance the stable channel, and
-the channel ignores `-rc.N` tags anyway). Cut an rc via the **tag path** — push a
-`vX.Y.Z-rc.N` tag directly:
+the channel ignores `-rc.N` tags anyway). Cut an rc via the **tag path**:
+`shipit release prepare --prerelease [--from main]`, then again with `--confirm`.
+It makes one commit on top of the source commit that changes only the version,
+tags that commit, and pushes the tag. The commit is on no branch, so `main` and
+`stable` keep their version. The workflow refuses a tag whose `package.json` has
+another version, so by hand the bump is needed too:
 
 ```sh
-git tag -a v0.3.0-rc.1 -m "Release v0.3.0-rc.1" <commit>
+git checkout --detach <commit>
+npm version 0.3.0-rc.1 --no-git-tag-version
+git commit -m "Release v0.3.0-rc.1" package.json package-lock.json
+git tag -a v0.3.0-rc.1 -m "Release v0.3.0-rc.1"
 git push origin v0.3.0-rc.1
 ```
 
 The release workflow's tag path publishes it as a **GitHub prerelease** with
-GitHub's generated per-PR notes — an rc tags an existing commit, so it has no
-commit of its own to carry a notes file, and it is the one release kind exempt
-from the authored-notes rule above. It reaches no install automatically (the
+GitHub's generated per-PR notes — it is the one release kind exempt from the
+authored-notes rule above. It reaches no install automatically (the
 stable channel resolves the latest **final** tag; edge tracks `main`), so testers
 point at the specific tag. When it looks good, fold the work into a `stable` bump
 PR and cut the final `v0.3.0` the normal (merge-triggered) way — that one does

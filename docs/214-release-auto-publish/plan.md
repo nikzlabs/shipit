@@ -341,6 +341,11 @@ cuts the rc by creating + pushing the `vX.Y.Z-rc.N` **tag** through the broker
 (`{n}` auto-increments from the highest existing rc) — the one case the agent
 "pushes a tag," but still via the command, never hand-run `git tag`. The tag path
 in CI publishes it as a GitHub prerelease. (Phase 2.)
+The tag names a commit of its own that changes only the version (`commitCandidateVersion` in
+`release-prepare.ts`, over `commitFilesOnto` in `shared/git-commit-files.ts`): `version-guard` refuses a
+tag that differs from `package.json`, and neither `main` nor `stable` may carry a candidate's version. The
+commit is on no branch and is built in a separate index, so the session's branch, index and files do not
+change. Because a fetch does not bring such a tag, `{n}` also counts the remote's tags.
 Because this path has **no PR-merge gate** (unlike final releases), the rc tag push
 is itself **confirmation-gated**: `prepare --prerelease` proposes (card/chat), and
 the tag is pushed only on explicit confirm — preserving `docs/171`'s "a tag push is

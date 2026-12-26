@@ -173,8 +173,8 @@ session's next pull request; in place, the files may hold work that GitHub lacks
 **What is kept.** `AutoMergeManager` saves a managed arming in the session's row
 (`managed_auto_merge`) in the same call that changes it, and `loadPersisted` restores it
 before the first poll. So the first snapshot that a browser gets shows the switch as on, and
-one that the user turned off is gone before the click is answered. While GitHub is asked to
-turn its own auto-merge off, the saved arming is already gone.
+one that the user turned off is gone before ShipIt asks GitHub to cancel its own auto-merge, and
+before the click is answered.
 
 | Field | Kept | Why |
 |---|---|---|

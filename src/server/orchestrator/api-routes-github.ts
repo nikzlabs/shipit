@@ -71,15 +71,19 @@ function readStringProp(obj: unknown, key: string): string | undefined {
   return undefined;
 }
 
-function readReleaseConfig(dir: string): { branch?: string; versionSourcePath?: string; mechanism?: string } {
+function readReleaseConfig(
+  dir: string,
+): { branch?: string; versionSource?: string; versionSourcePath?: string; mechanism?: string } {
   try {
     const config = resolveShipitConfig(dir);
     const release: unknown = config.release;
     const branch = readStringProp(release, "branch");
+    const versionSource = readStringProp(release, "versionSource");
     const versionSourcePath = readStringProp(release, "versionSourcePath");
     const mechanism = readStringProp(release, "mechanism");
     return {
       ...(branch ? { branch } : {}),
+      ...(versionSource ? { versionSource } : {}),
       ...(versionSourcePath ? { versionSourcePath } : {}),
       ...(mechanism ? { mechanism } : {}),
     };
@@ -406,6 +410,7 @@ export async function registerGitHubRoutes(
             allowEmpty: request.body?.allowEmpty,
             confirm: request.body?.confirm,
             versionSourcePath: request.body?.versionSourcePath ?? rel.versionSourcePath,
+            versionSource: rel.versionSource,
             notes: request.body?.notes,
             remoteUrl,
             sessionId: request.params.id,

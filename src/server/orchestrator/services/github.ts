@@ -1635,7 +1635,7 @@ function nativeAutoMergePr(prStatusPoller: PrStatusPoller, sessionId: string): N
   return resolved ? { ...resolved, number: prStatus.prNumber } : undefined;
 }
 
-/** Throws while GitHub can still merge the PR, so no caller reports auto-merge as off or arms another. */
+/** A method change needs confirmation before re-arming. An explicit Off stays off either way. */
 async function disarmNativeAutoMerge(
   githubAuth: GitHubAuthManager,
   prStatusPoller: PrStatusPoller,
@@ -1663,47 +1663,28 @@ async function applyAutoMergeToggle(
   managed?: boolean;
   managedReason?: AutoMergeManagedReason;
   reason?: string;
+  warning?: string;
 } | { error: PrAutoMergeError }> {
-  if (!githubAuth.authenticated) throw new ServiceError(401, "Not authenticated with GitHub");
-
-  if (!enabled) {
-    const nativePr = nativeAutoMergePr(prStatusPoller, sessionId);
-    if (nativePr) {
-      const state = prStatusPoller.getAutoMergeState(sessionId);
-      const managed = state?.managed;
-      // ShipIt must not merge by itself while GitHub is asked.
-      if (managed) prStatusPoller.suspendManagedMerge(sessionId);
-      try {
-        await disarmNativeAutoMerge(githubAuth, prStatusPoller, sessionId, nativePr);
-      } catch (err) {
-        // The setter also restarts polling, which can have stopped meanwhile.
-        if (managed && prStatusPoller.getAutoMergeState(sessionId) === state) {
-          prStatusPoller.setAutoMergeManaged(sessionId, true, state);
-        }
-        throw err;
-      }
-    }
-  }
-
   const prStatus = prStatusPoller.getStatus(sessionId);
-  if (!prStatus) {
-    const state = prStatusPoller.setAutoMergeEnabled(sessionId, enabled);
-    return {
-      enabled: state.enabled,
-      mergeMethod: state.mergeMethod,
-      managed: state.managed,
-      managedReason: state.managedReason,
-    };
-  }
-
-  const resolved = parseRepoFromPrUrl(prStatus.prUrl);
-  if (!resolved) throw new ServiceError(400, "Cannot parse repository from PR URL");
-  const { owner, repo } = resolved;
-
   const autoMergeState = prStatusPoller.getAutoMergeState(sessionId);
   const mergeMethod = autoMergeState?.mergeMethod ?? "squash";
 
   if (enabled) {
+    if (!githubAuth.authenticated) throw new ServiceError(401, "Not authenticated with GitHub");
+    if (!prStatus) {
+      const state = prStatusPoller.setAutoMergeEnabled(sessionId, true);
+      return {
+        enabled: state.enabled,
+        mergeMethod: state.mergeMethod,
+        managed: state.managed,
+        managedReason: state.managedReason,
+      };
+    }
+
+    const resolved = parseRepoFromPrUrl(prStatus.prUrl);
+    if (!resolved) throw new ServiceError(400, "Cannot parse repository from PR URL");
+    const { owner, repo } = resolved;
+
     const pr = { owner, repo, number: prStatus.prNumber };
     // Without a state no poll has read GitHub yet, so it can still hold an auto-merge from before a restart.
     const unreadPr = autoMergeState ? undefined : pr;
@@ -1750,11 +1731,30 @@ async function applyAutoMergeToggle(
     // It can still be ShipIt's own, for the pull request before this one.
     if (state.managed) prStatusPoller.setAutoMergeManaged(sessionId, false);
     return { enabled: true, mergeMethod };
-  } else {
-    // A merged PR has no state left, and this must not create one.
-    if (autoMergeState || !prWentTerminalDuringCall(prStatusPoller, sessionId, prStatus.prNumber)) prStatusPoller.setAutoMergeEnabled(sessionId, false);
+  }
+
+  if (!autoMergeState && (prStatus?.prState === "merged" || prStatus?.prState === "closed")) {
     return { enabled: false, mergeMethod };
   }
+  // Resolve the target before disabling clears managed ownership. Keep it until GitHub confirms.
+  const nativePr = nativeAutoMergePr(prStatusPoller, sessionId);
+  const state = prStatusPoller.setAutoMergeEnabled(sessionId, false);
+  if (nativePr) {
+    state.nativePr = nativePr;
+    try {
+      await disarmNativeAutoMerge(githubAuth, prStatusPoller, sessionId, nativePr);
+    } catch (err) {
+      if (!prWentTerminalDuringCall(prStatusPoller, sessionId, nativePr.number)) {
+        console.warn(`[auto-merge] Could not confirm cancellation for ${sessionId}:`, getErrorMessage(err));
+        return {
+          enabled: false,
+          mergeMethod,
+          warning: `Auto-merge is off in ShipIt. GitHub may still merge PR #${nativePr.number}.`,
+        };
+      }
+    }
+  }
+  return { enabled: false, mergeMethod };
 }
 
 async function applyMergeMethod(

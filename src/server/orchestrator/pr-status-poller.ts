@@ -579,10 +579,6 @@ export class PrStatusPoller {
     return this.autoMerge.turnOffForOther(sessionId, prNumber);
   }
 
-  suspendManagedMerge(sessionId: string): void {
-    this.autoMerge.suspend(sessionId);
-  }
-
   /** An idle runner can start a turn after arming; native auto-merge cannot gate it. */
   hasLiveRunner(sessionId: string): boolean {
     return this.runnerRegistry?.get(sessionId) !== undefined;

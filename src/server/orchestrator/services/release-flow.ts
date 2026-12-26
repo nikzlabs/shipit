@@ -19,9 +19,8 @@ function resolveMechanism(sessionDir: string): ReleaseMechanism | undefined {
  * The draft the proposed card links to, or why there is none (docs/309).
  *
  * `none` — no notes will be published, so the release is ready to confirm
- * without them (req 10a): a prerelease tags an existing commit and cannot carry
- * a file, and a repo whose workflow ignores `.release-notes/` publishes
- * GitHub's generated list.
+ * without them (req 10a): a prerelease, and a repo whose workflow ignores
+ * `.release-notes/`, publish GitHub's generated list.
  *
  * `missing` — the card is the confirm button and confirming accepts the notes
  * (req 4), so a release that will publish notes it does not have is not ready

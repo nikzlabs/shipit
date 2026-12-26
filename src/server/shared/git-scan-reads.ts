@@ -6,16 +6,29 @@ import { gitSpawnOverridesForTree } from "./git-tree-uid.js";
 const BINARY_CHECK_BYTES = 8000;
 const MAX_TEXT_BYTES = 512 * 1024 * 1024;
 
+interface GitRunOptions {
+  input?: string;
+  indexFile?: string;
+}
+
 /**
- * Run git for the secret scan. Rejects on every abnormal exit, also a silent one, which simple-git
- * reports as an empty success: the scan would then find nothing in changes it never saw.
+ * Rejects on every abnormal exit, also a silent one, which simple-git reports as an empty success:
+ * the secret scan would then find nothing in changes it never saw.
  */
-function streamGit(cwd: string, args: string[], onData: (chunk: Buffer) => void, input = ""): Promise<void> {
+function streamGit(
+  cwd: string,
+  args: string[],
+  onData: (chunk: Buffer) => void,
+  { input = "", indexFile }: GitRunOptions = {},
+): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = spawn("git", gitArgsWithHooksDisabled(args), {
       cwd,
       // As safeSimpleGit does, so that the scan sees the index and the objects of this repository.
-      env: Object.fromEntries(Object.entries(process.env).filter(([name]) => !isEnvBlockedFromGit(name))),
+      env: {
+        ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !isEnvBlockedFromGit(name))),
+        ...(indexFile ? { GIT_INDEX_FILE: indexFile } : {}),
+      },
       stdio: ["pipe", "pipe", "pipe"],
       ...gitSpawnOverridesForTree(cwd),
     });
@@ -33,7 +46,7 @@ function streamGit(cwd: string, args: string[], onData: (chunk: Buffer) => void,
     child.on("error", reject);
     child.on("close", (code, signal) => {
       if (code !== 0) {
-        reject(new Error(stderr.trim() || `git ended with ${signal ?? `exit code ${code}`} while its changes were read.`));
+        reject(new Error(stderr.trim() || `git ended with ${signal ?? `exit code ${code}`} before it finished.`));
       } else if (failure) {
         reject(failure instanceof Error ? failure : new Error("Could not read git's output."));
       } else {
@@ -46,9 +59,9 @@ function streamGit(cwd: string, args: string[], onData: (chunk: Buffer) => void,
   });
 }
 
-export async function readGitForScan(cwd: string, args: string[]): Promise<string> {
+export async function readGit(cwd: string, args: string[], options?: GitRunOptions): Promise<string> {
   const chunks: Buffer[] = [];
-  await streamGit(cwd, args, (chunk) => chunks.push(chunk));
+  await streamGit(cwd, args, (chunk) => chunks.push(chunk), options);
   return Buffer.concat(chunks).toString();
 }
 
@@ -84,6 +97,6 @@ export async function readTextBlobs(cwd: string, ids: string[]): Promise<Map<str
       if (blob.parts) texts.set(blob.id, Buffer.concat(blob.parts).toString());
       blob = null;
     }
-  }, `${ids.join("\n")}\n`);
+  }, { input: `${ids.join("\n")}\n` });
   return texts;
 }
