@@ -16,7 +16,7 @@ import { parseShipitLink, isShipitLinkHref, type ShipitLink } from "../utils/shi
 import { openShipitLink } from "../utils/open-shipit-link.js";
 import { useFileStore } from "../stores/file-store.js";
 import { useSessionStore } from "../stores/session-store.js";
-import { toTrackerDestinations, trackerDestinations, useIssuesStore } from "../stores/issues-store.js";
+import { toTrackerDestinations, useIssuesStore } from "../stores/issues-store.js";
 import { resolveIssueRef } from "../../server/shared/issue-ref-resolution.js";
 import { useUiStore } from "../stores/ui-store.js";
 
@@ -226,8 +226,8 @@ function ShipitPointer({ link, title, children }: {
  *     targets the bare `a` selector, which does not require `href`).
  *  4. **Everything else** keeps the default new-tab behaviour.
  *
- * The branches do not subscribe to stores, so the `MarkdownContent` memo holds; the tracker
- * branch reads `trackerDestinations()` once per render.
+ * It subscribes to `trackers`, as {@link IssueBadge} does, because a transcript can render
+ * before the trackers load.
  */
 function MarkdownLink({
   href,
@@ -242,6 +242,8 @@ function MarkdownLink({
   shipitLinks?: boolean;
 }) {
   const documentPath = useContext(MarkdownDocumentPathContext);
+  const trackers = useIssuesStore((s) => s.trackers);
+  const destinations = useMemo(() => toTrackerDestinations(trackers), [trackers]);
 
   if (isShipitLinkHref(href)) {
     // Without the opt-in the pointer renders as its label only.
@@ -254,7 +256,7 @@ function MarkdownLink({
     return <IssueBadge token={href.slice(ISSUE_LINK_SCHEME.length)}>{children}</IssueBadge>;
   }
 
-  const issueLink = parseTrackerIssueLink(href, trackerDestinations());
+  const issueLink = parseTrackerIssueLink(href, destinations);
   if (issueLink) {
     const openIssueInApp = (e: React.MouseEvent) => {
       const connected =

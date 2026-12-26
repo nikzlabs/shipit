@@ -323,9 +323,10 @@ function TranscriptRowInner({
           </div>
         )}
 
+        {/* The text is part of the id: a rewind puts another reply on the same row. */}
         {voicePlaybackEnabled && turnProse !== undefined && (
-          <div className="mt-1.5 flex items-center opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-            <PlayTurnButton turnId={msg.commitHash ?? `turn-${i}`} text={turnProse} />
+          <div className="mt-1.5 flex items-center opacity-0 group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100 transition-opacity">
+            <PlayTurnButton turnId={`${activeSessionId}:${i}:${turnProse}`} text={turnProse} />
           </div>
         )}
       </div>

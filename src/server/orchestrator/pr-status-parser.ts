@@ -401,6 +401,15 @@ export function extractBaseSha(node: GraphQLPrNode): string | undefined {
   return node.baseRefOid;
 }
 
+export function extractNativeAutoMergeMethod(node: GraphQLPrNode): "merge" | "squash" | "rebase" | undefined {
+  switch (node.autoMergeRequest?.mergeMethod) {
+    case "MERGE": return "merge";
+    case "SQUASH": return "squash";
+    case "REBASE": return "rebase";
+    default: return undefined;
+  }
+}
+
 /** Empty when the list is unknown or can be cut off: a partial list must not rule a workflow out. */
 export function extractChangedFiles(node: GraphQLPrNode): string[] {
   const nodes = node.files?.nodes;

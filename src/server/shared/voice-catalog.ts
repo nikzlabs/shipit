@@ -89,6 +89,12 @@ export function defaultVoiceFor(providerId: string): string {
   return providerVoices(providerId)[0]?.id ?? "";
 }
 
+/** A speed the provider accepts: a stored one it refuses falls back to 1, as Settings does on a provider change. */
+export function playableSpeed(providerId: string, speed: number): number {
+  const range = getVoiceProvider(providerId)?.speedRange;
+  return range && (speed < range.min || speed > range.max) ? 1 : speed;
+}
+
 export function providerSpeeds(providerId: string): number[] {
   return getVoiceProvider(providerId)?.speeds ?? [1];
 }
