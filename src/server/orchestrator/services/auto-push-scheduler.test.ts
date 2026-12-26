@@ -867,6 +867,20 @@ describe("auto-push scheduler — a rejected push leaves a transcript notice", (
     expect(appendedNotices(deps)).toHaveLength(2);
   });
 
+  it("ends the episode when another flow published the branch, and keeps a push that is armed", async () => {
+    const deps = makeDeps();
+    const scheduler = createAutoPushScheduler(deps);
+    scheduler.schedule(divergedGit(), "s1");
+    await fireDebounce();
+
+    scheduler.schedule(divergedGit(), "s1");
+    scheduler.branchPublished("s1");
+
+    expect(scheduler.pending("s1")).toBe(true);
+    await fireDebounce();
+    expect(appendedNotices(deps)).toHaveLength(2);
+  });
+
   it("does not end the episode merely because the next turn re-arms the push", async () => {
     const deps = makeDeps();
     const git = divergedGit();

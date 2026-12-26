@@ -331,6 +331,33 @@ describe("rebase flow: API + WS events", () => {
     expect(forceRefresh).toHaveBeenCalledWith(sessionId);
   });
 
+  it("amending pushed commits — offers Update branch each time, and the click publishes the branch", { timeout: 40_000 }, async () => {
+    await githubAuth.setToken("test-token");
+    const { sessionId, sessionDir } = await createSession();
+    const bareDir = path.join(tmpDir, "bare-remote.git");
+    const git = (args: string, cwd = sessionDir) => execSync(`git ${args}`, { cwd, stdio: "pipe" }).toString().trim();
+    execSync(`git init --bare -b main ${bareDir}`, { stdio: "pipe" });
+    git(`remote add origin ${bareDir}`);
+    git("push -u origin main");
+    git("checkout -b feature");
+    git("commit --allow-empty -m Feature");
+    git("push -u origin feature");
+
+    for (const round of ["one", "two"]) {
+      git(`commit --amend --allow-empty -m "Reworded ${round}"`);
+      client.send({ type: "send_message", text: `round ${round}` });
+      const claude = await waitForPrompt(`round ${round}`);
+      fs.writeFileSync(path.join(sessionDir, `${round}.txt`), round);
+      claude.finish("test-session-1");
+      await waitForMessage("git_push_rejected", 8_000);
+
+      expect((await postRebase(sessionId, "main")).status).toBe(200);
+
+      expect(await waitForMessage("rebase_complete", 8_000)).toMatchObject({ upToDate: true, forcePushed: true });
+      expect(git("rev-parse refs/heads/feature", bareDir)).toBe(git("rev-parse HEAD"));
+    }
+  });
+
   it("up-to-date branch — emits rebase_complete without rebase_started", { timeout: 20_000 }, async () => {
     const { sessionId, sessionDir } = await createSession();
 
