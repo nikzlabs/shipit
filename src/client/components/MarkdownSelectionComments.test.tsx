@@ -495,6 +495,20 @@ issue: https://example.com/tickets/42
       expect(saved.map((c) => blocks.findIndex((b) => within(b).queryByText(c.text)))).toEqual(expected);
     });
 
+    it.each([
+      ["inside a code block", "```ts\nconst ts = 1;\n```\n\nAbout ts here.", "pre", "const "],
+      ["before a code block in the same quote", "About ts.\n\n> The ts part\n>\n> ```ts\n> const ts = 1;\n> ```", "blockquote p", "About ts.The "],
+      ["after a code block in the same quote", "> ```ts\n> x\n> ```\n>\n> The ts part", "blockquote p", "xThe "],
+    ])("does not count a code block's label when it takes the context %s", (_name, content, selector, before) => {
+      const onAddComment = vi.fn();
+      const { container } = render(<MarkdownSelectionComments {...makeProps({ content, onAddComment })} />);
+      selectText(container.querySelector(selector)!, "ts");
+      fireEvent.mouseDown(screen.getByTitle("Comment on this selection"));
+      fireEvent.change(screen.getByPlaceholderText(/Add a comment/), { target: { value: "note" } });
+      fireEvent.click(screen.getByText("Add"));
+      expect(onAddComment.mock.calls[0].slice(0, 2)).toEqual(["ts", before]);
+    });
+
     it("takes the context of the selected occurrence within one paragraph", () => {
       const onAddComment = vi.fn();
       const { container } = render(<MarkdownSelectionComments {...makeProps({ content: "One word, two word, three.", onAddComment })} />);

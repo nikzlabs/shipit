@@ -48,6 +48,19 @@ export function locateInBlocks(
 
 const CONTEXT_CHARS = 50;
 
+function occurrences(text: string, quote: string): number[] {
+  const found: number[] = [];
+  for (let at = text.indexOf(quote); at !== -1; at = text.indexOf(quote, at + 1)) found.push(at);
+  return found;
+}
+
+/** The text shown for a range, without the label and button that ShipIt draws above a code block. */
+function documentText(range: Range): string {
+  const content = range.cloneContents();
+  for (const header of content.querySelectorAll("[data-code-header]")) header.remove();
+  return content.textContent ?? "";
+}
+
 /**
  * The text around a selection, taken from the same text `locateInBlocks` searches: the page also
  * holds comment cards, the frontmatter header and code-block buttons. Empty when that text does
@@ -66,18 +79,17 @@ export function selectionContext(
   if (!markdown?.contains(range.startContainer)) return none;
 
   // The same words can repeat within the block, so count the ones before the selection.
-  const lead = document.createRange();
-  lead.selectNodeContents(markdown);
+  const block = document.createRange();
+  block.selectNodeContents(markdown);
+  const lead = block.cloneRange();
   lead.setEnd(range.startContainer, range.startOffset);
-  const start = lead.toString().length;
-  const shown = markdown.textContent ?? "";
-  let earlier = 0;
-  for (let at = shown.indexOf(quotedText); at !== -1 && at < start; at = shown.indexOf(quotedText, at + 1)) earlier++;
+  const start = documentText(lead).length;
+  const earlier = occurrences(documentText(block), quotedText).filter((at) => at < start).length;
+  const inBlock = occurrences(blocks[index].textContent, quotedText)[earlier];
+  if (inBlock === undefined) return none;
 
   const text = blocks.map((block) => block.textContent).join("");
-  let at = blocks.slice(0, index).reduce((sum, block) => sum + block.textContent.length, 0) - 1;
-  do at = text.indexOf(quotedText, at + 1); while (at !== -1 && earlier-- > 0);
-  if (at === -1) return none;
+  const at = blocks.slice(0, index).reduce((sum, block) => sum + block.textContent.length, 0) + inBlock;
   const end = at + quotedText.length;
   return { contextBefore: text.slice(Math.max(0, at - CONTEXT_CHARS), at), contextAfter: text.slice(end, end + CONTEXT_CHARS) };
 }

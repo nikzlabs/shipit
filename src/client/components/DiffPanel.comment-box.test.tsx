@@ -11,14 +11,19 @@ const clickMargin = new Map<string, () => void>();
 const nothing = () => ({ dispose: () => {} });
 
 function fakeEditor(name: string) {
-  let alive = true;
+  let attached = true;
+  const zones = new Map<string, HTMLElement>();
   const modified = {
     getContentHeight: () => 100,
     onDidContentSizeChange: nothing,
-    // Monaco throws on a disposed editor, so the manager must go first.
     changeViewZones: (cb: (a: object) => void) => {
-      if (!alive) throw new Error("editor disposed");
-      cb({ addZone: (zone: { domNode: HTMLElement }) => { document.body.appendChild(zone.domNode); return "z"; }, removeZone: () => {}, layoutZone: () => {} });
+      // Like Monaco: without a model the callback does not run.
+      if (!attached) return;
+      cb({
+        addZone: (zone: { domNode: HTMLElement }) => { const id = String(zones.size); zones.set(id, document.body.appendChild(zone.domNode)); return id; },
+        removeZone: (id: string) => { zones.get(id)?.remove(); },
+        layoutZone: () => {},
+      });
     },
     onMouseDown: (handler: MouseDown) => {
       clickMargin.set(name, () => { handler({ target: { type: 2, position: { lineNumber: 1 } } }); });
@@ -33,7 +38,7 @@ function fakeEditor(name: string) {
     updateOptions: () => {},
     createDecorationsCollection: () => ({ clear: () => {}, set: () => {} }),
   };
-  return { getModifiedEditor: () => modified, getModel: () => null, setModel: () => {}, layout: () => {}, dispose: () => { alive = false; } };
+  return { getModifiedEditor: () => modified, getModel: () => null, setModel: () => { attached = false; }, layout: () => {}, dispose: () => {} };
 }
 
 vi.mock("@monaco-editor/react", () => ({
@@ -90,6 +95,7 @@ describe("DiffPanel — an open comment box whose file is closed", () => {
     expect(screen.queryByTestId("editor-one")).toBeNull();
     expect(send()).toBeEnabled();
     expect(screen.queryByText("Finish your comment first")).toBeNull();
+    expect(screen.queryByPlaceholderText(/Add a comment/)).toBeNull();
 
     collapse("one");
     openBox("one");

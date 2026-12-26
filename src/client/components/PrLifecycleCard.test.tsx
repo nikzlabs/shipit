@@ -452,6 +452,8 @@ describe("PrLifecycleCard", () => {
 
     it.each([
       ["runs, whatever the activity label says", { ...working, messages: [request, { role: "assistant" as const, text: "On it" }] }, true],
+      ["runs and another dispatch failed", { ...working, isLoading: false, messages: [request] }, true],
+      ["runs and another message is on its way", { ...working, messages: [request, { role: "user" as const, text: "Fix errors", pendingDispatch: true as const }] }, true],
       ["was just sent", { isLoading: true, messages: [request] }, true],
       ["was steered into another turn", { ...working, messages: [{ role: "user" as const, text: "Fix it" }, { ...request, steered: true as const }] }, true],
       ["waits in the queue", { ...working, messages: [], queuedMessages: [{ id: "q", text: CREATE_PR_PROMPT, position: 1 }] }, true],

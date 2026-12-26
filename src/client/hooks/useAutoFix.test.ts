@@ -4,9 +4,16 @@ import { useAutoFix } from "./useAutoFix.js";
 import type { PreviewError } from "./usePreviewErrors.js";
 import { usePreviewStore } from "../stores/preview-store.js";
 import { useSessionStore } from "../stores/session-store.js";
+import { resumeSessionInternal } from "../stores/actions/session-actions.js";
 
-const errors = (...messages: string[]): PreviewError[] =>
-  messages.map((message, i) => ({ id: i, type: "error", message, timestamp: "2026-01-01T00:00:00Z" }) as unknown as PreviewError);
+// One object per error, as the store keeps them.
+const made = new Map<string, PreviewError>();
+const errors = (...messages: string[]): PreviewError[] => messages.map((message, i) => {
+  const id = `${i}-${message}`;
+  const error = made.get(id) ?? { id, type: "error", message, timestamp: "2026-01-01T00:00:00Z" };
+  made.set(id, error);
+  return error;
+});
 
 let fetchMock: ReturnType<typeof vi.fn>;
 const dispatches = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/agent/dispatch")).length;
@@ -22,7 +29,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
-  usePreviewStore.setState({ autoFixEnabled: false, autoFixRetries: 0 });
+  usePreviewStore.getState().reset();
 });
 
 const setup = () => renderHook(
@@ -55,6 +62,44 @@ describe("useAutoFix", () => {
     wait(1000);
     rerender({ previewErrors: errors("a", "b", "c"), isLoading: false });
     expect(dispatches()).toBe(2);
+  });
+
+  it("still sends new errors when the full list no longer grows", () => {
+    const { rerender } = setup();
+    const [a, b, c, d] = errors("a", "b", "c", "d");
+    rerender({ previewErrors: [a, b, c], isLoading: false });
+    wait(5000);
+    rerender({ previewErrors: [b, c, d], isLoading: false });
+    expect(dispatches()).toBe(2);
+  });
+
+  it("does not send the errors a session already had when the user switches to it", () => {
+    act(() => {
+      usePreviewStore.setState({ errors: errors("old") });
+      usePreviewStore.getState().snapshotSession("s2");
+      usePreviewStore.setState({ errors: [] });
+    });
+    renderHook(() => useAutoFix({ previewErrors: usePreviewStore((s) => s.errors), isLoading: false, status: "open" }));
+    act(() => { usePreviewStore.getState().addError(errors("a")[0]); });
+    expect(dispatches()).toBe(1);
+    wait(5000);
+
+    act(() => { resumeSessionInternal("s2"); });
+    expect(usePreviewStore.getState().errors).toEqual(errors("old"));
+    expect(dispatches()).toBe(1);
+
+    act(() => { usePreviewStore.getState().addError(errors("new")[0]); });
+    expect(dispatches()).toBe(2);
+  });
+
+  it("turns itself off after three rounds of an error that keeps coming back", () => {
+    const { rerender } = setup();
+    for (let n = 1; n <= 5; n++) {
+      rerender({ previewErrors: errors(...Array<string>(n).fill("same")), isLoading: false });
+      wait(5000);
+    }
+    expect(dispatches()).toBe(3);
+    expect(usePreviewStore.getState().autoFixEnabled).toBe(false);
   });
 
   it("starts the three rounds again when the switch is turned off and on", () => {

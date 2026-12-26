@@ -55,18 +55,23 @@ export function useAutoFix(params: {
     autoFixCooldownRef.current = false;
   }, []);
 
-  const prevErrorCountRef = useRef(0);
+  // The newest error, not their count: a full list replaces its oldest entry and stays as long.
+  const lastErrorRef = useRef<PreviewError | undefined>(undefined);
+  const sessionId = useSessionStore((s) => s.sessionId);
+  const lastSessionRef = useRef(sessionId);
   // eslint-disable-next-line no-restricted-syntax -- existing usage
   useEffect(() => {
-    if (!autoFixEnabled || isLoading || previewErrors.length === 0) {
-      prevErrorCountRef.current = previewErrors.length;
+    const latest = previewErrors.at(-1);
+    // The errors of a session the user switched to are not new.
+    const switched = lastSessionRef.current !== sessionId;
+    lastSessionRef.current = sessionId;
+    if (!autoFixEnabled || isLoading || !latest || switched) {
+      lastErrorRef.current = latest;
       if (!autoFixEnabled) autoFixRetriesRef.current = 0;
       return;
     }
-    if (previewErrors.length <= prevErrorCountRef.current) {
-      return;
-    }
-    prevErrorCountRef.current = previewErrors.length;
+    if (latest === lastErrorRef.current) return;
+    lastErrorRef.current = latest;
 
     if (autoFixRetriesRef.current >= 3) {
       usePreviewStore.getState().disableAutoFix();
@@ -76,7 +81,8 @@ export function useAutoFix(params: {
 
     if (autoFixCooldownRef.current) return;
 
-    const sig = previewErrors.map((e) => e.message).join("|");
+    // Distinct messages: a repeat of the same error is the same set, or the limit is never reached.
+    const sig = [...new Set(previewErrors.map((e) => e.message))].sort().join("|");
     if (sig === autoFixErrorSignatureRef.current) {
       autoFixRetriesRef.current += 1;
       usePreviewStore.getState().setAutoFixRetries(autoFixRetriesRef.current);
@@ -94,7 +100,7 @@ export function useAutoFix(params: {
 
     const text = formatErrorForMessage(previewErrors);
     handleSendAutoFix(text);
-  }, [previewErrors.length, autoFixEnabled, isLoading, previewErrors, handleSendAutoFix]);
+  }, [sessionId, autoFixEnabled, isLoading, previewErrors, handleSendAutoFix]);
 
   const handleToggleAutoFix = useCallback(() => {
     const store = usePreviewStore.getState();
