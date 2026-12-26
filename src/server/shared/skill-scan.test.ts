@@ -40,6 +40,15 @@ describe("scanSkillsDir", () => {
     expect(skills).toEqual([{ name: "bare", description: undefined, source: "project" }]);
   });
 
+  it("reads the fields of a frontmatter that is several KB long", async () => {
+    const long = "é".repeat(3000);
+    writeSkill("skills", "dir-a", `---\ndescription: ${long}\nname: long\n---\nbody`);
+    writeSkill("skills", "hidden", `---\ndescription: ${long}\nuser-invocable: false\n---\nbody`);
+    expect(await scanSkillsDir(path.join(tmpDir, "skills"), "project")).toEqual([
+      { name: "long", dirName: "dir-a", description: long, source: "project" },
+    ]);
+  });
+
   it("exposes the source directory name when it diverges from the frontmatter name", async () => {
     writeSkill("skills", "writing-rules", `---\nname: writing-hookify-rules\n---\nbody`);
     writeSkill("skills", "matched", `---\nname: matched\n---\nbody`);

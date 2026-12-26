@@ -38,9 +38,43 @@ function unquote(token) {
   return m ? m[2] : token;
 }
 
+const QUOTED = String.raw`'[^']*'|"(?:\\.|[^"\\])*"|\\.`;
+const REDIRECTION = new RegExp(
+  String.raw`(${QUOTED})|(?:(?<!\S)\d{1,2}|&)?(?:>>|<<<|<<-?|<>|[<>])&?\s*(?:${QUOTED}|[^\s'"<>])*`,
+  "gs",
+);
+const WORD = new RegExp(String.raw`(?:${QUOTED}|\S)+`, "gs");
+
+/** Raw words, quotes included, without redirections: those say nothing about what git does. */
+function words(seg) {
+  return seg.replace(REDIRECTION, (all, quoted) => quoted ?? " ").match(WORD) ?? [];
+}
+
+/** The words of `git branch` that name a branch. `--format` and `--sort` take a value, and only change what a listing prints. */
+function branchOperands(rest) {
+  const operands = [];
+  for (let i = 0; i < rest.length; i++) {
+    if (rest[i] === "--format" || rest[i] === "--sort") i++;
+    else if (!rest[i].startsWith("-")) operands.push(rest[i]);
+  }
+  return operands;
+}
+
+/**
+ * The direct git invocations to judge in a segment. Both readings count, so leaving out a
+ * redirection never permits what the text as written is refused for. A `git branch` that names
+ * no branch is the exception, because there the redirection is what refuses it; a segment cut
+ * inside a quote, a redirection or a continued line cannot be read, and keeps both.
+ */
+function gitCommands(seg) {
+  const read = parseGit(words(seg));
+  const cut = /['"]|[<>]&?\s*$|\\$/.test(seg.replace(new RegExp(QUOTED, "gs"), "_"));
+  if (read?.sub === "branch" && !cut && branchOperands(read.rest).length === 0) return [read];
+  return [parseGit(seg.trim().split(/\s+/)), read].filter(Boolean).map((git) => ({ ...git, cut }));
+}
+
 /** Parse a direct git invocation, or return null. */
-function parseGit(seg) {
-  const tokens = seg.trim().split(/\s+/).filter(Boolean);
+function parseGit(tokens) {
   // Step past leading `VAR=value` env assignments.
   let i = 0;
   while (i < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[i])) i++;
@@ -59,11 +93,7 @@ function parseGit(seg) {
   };
 }
 
-function offends(seg) {
-  const parsed = parseGit(seg);
-  if (!parsed) return null;
-  const { sub, rest, positionals } = parsed;
-
+function offends({ sub, rest, positionals, cut }) {
   if (sub === "checkout") {
     if (rest.includes("-b") || rest.includes("-B")) {
       return "`git checkout -b` creates a new branch";
@@ -82,7 +112,7 @@ function offends(seg) {
       const name = unquote(positionals[0]);
       // A name carrying a path character, or one that IS a path here, may be a
       // restore. git itself treats that collision as ambiguous; so does this.
-      if (name && !/[./\\]/.test(name) && !existsSync(name)) {
+      if (name && !/[./\\\s]/.test(name) && !existsSync(name)) {
         return (
           "`git checkout <branch>` moves off the session branch. (To restore a file of that "
           + "name instead, write the pathspec form: `git checkout -- <path>`)"
@@ -118,7 +148,9 @@ function offends(seg) {
         "--points-at",
       ].includes(t),
     );
-    if (positionals.length > 0 && !isDelete && !isList) {
+    // The value of an option in a cut segment may hide the operand that was cut off.
+    const operands = cut ? positionals : branchOperands(rest);
+    if (operands.length > 0 && !isDelete && !isList) {
       return "`git branch` here would create or move a branch";
     }
     return null;
@@ -143,11 +175,7 @@ function offends(seg) {
 }
 
 /** Find destructive git forms blocked during merged-branch recovery. */
-function offendsDestructive(seg) {
-  const parsed = parseGit(seg);
-  if (!parsed) return null;
-  const { sub, rest, positionals } = parsed;
-
+function offendsDestructive({ sub, rest, positionals }) {
   if (sub === "reset" && rest.includes("--hard")) {
     return "`git reset --hard` discards this branch's state";
   }
@@ -707,7 +735,8 @@ try {
 }
 
 for (const seg of sandboxSession ? [] : segments(runsHere)) {
-  const reason = offends(seg);
+  const parsed = gitCommands(seg);
+  const reason = parsed.map(offends).find(Boolean);
   if (reason) {
     process.stderr.write(
       `Blocked: ${reason}.\n\n` +
@@ -720,7 +749,7 @@ for (const seg of sandboxSession ? [] : segments(runsHere)) {
     process.exit(2);
   }
 
-  const destructive = offendsDestructive(seg);
+  const destructive = parsed.map(offendsDestructive).find(Boolean);
   if (destructive && (await guardsDestructiveGit())) {
     process.stderr.write(
       `Blocked: ${destructive}.\n\n` +

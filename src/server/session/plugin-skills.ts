@@ -356,7 +356,7 @@ function rewriteSkillName(skillMdPath: string, name: string): void {
   const rewritten = /^name:.*$/m.test(frontmatter)
     ? frontmatter.replace(/^name:.*$/m, `name: ${name}`)
     : `name: ${name}\n${frontmatter}`;
-  fs.writeFileSync(skillMdPath, body.replace(match[0], `---\n${rewritten}\n---`));
+  fs.writeFileSync(skillMdPath, body.replace(match[0], () => `---\n${rewritten}\n---`));
 }
 
 function removeStaleSkills(workspaceDir: string, wanted: ReadonlySet<string>): string[] {

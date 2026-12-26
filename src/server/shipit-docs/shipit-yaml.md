@@ -211,11 +211,12 @@ command is a recognized pure dependency install:
 | `npm install` / `npm ci` / `npm i` | `package.json`, `package-lock.json` |
 | `pnpm install` | `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml` |
 | `yarn` / `yarn install` | `package.json`, `yarn.lock` |
-| `pip install -r <file>` | the named requirements file(s) |
+| `pip install -r <file>` | the named requirements file(s), the files they include with `-r` or `-c`, and the `pyproject.toml`, `setup.py` and `setup.cfg` of an `-e <dir>` they list. An include ShipIt cannot read (an absolute path, a variable, a path outside the workspace) turns content-keying off (an `https://` one is left out of the key instead), and so does a constraints file on the command line |
 | `uv sync` | `pyproject.toml`, `uv.lock` |
 
 If **any** `install` command is something else (a build, codegen, a custom
-script — e.g. `npx prisma generate`), content-keying is **disabled** and the skip
+script — e.g. `npx prisma generate` — or an install of another directory, such as
+`npm ci --prefix=frontend`), content-keying is **disabled** and the skip
 falls back to commit-only, because the install's output isn't fully described by
 those files. To opt back in, declare the inputs explicitly:
 

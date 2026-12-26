@@ -4,6 +4,8 @@ import { constants, type Dirent } from "node:fs";
 import { markerClaimsOwnership, PLUGIN_SKILL_MARKER } from "./plugin-skill-marker.js";
 import type { SkillInfo } from "./types.js";
 
+// A cut before the closing `---` loses every field, and published skills exceed 3 KB.
+const SNIFF_BYTES = 64 * 1024;
 const FRONTMATTER_RE = /^---\s*\n([\s\S]*?)\n---/;
 
 export function frontmatterField(fm: string, key: string): string | undefined {
@@ -18,8 +20,8 @@ async function sniff(fullPath: string): Promise<string | undefined> {
     // The session writes this file, and opening a FIFO without O_NONBLOCK never returns.
     const handle = await fs.open(fullPath, constants.O_RDONLY | constants.O_NONBLOCK);
     try {
-      const buf = Buffer.alloc(1024);
-      const { bytesRead } = await handle.read(buf, 0, 1024, 0);
+      const buf = Buffer.alloc(SNIFF_BYTES);
+      const { bytesRead } = await handle.read(buf, 0, SNIFF_BYTES, 0);
       return buf.toString("utf-8", 0, bytesRead);
     } finally {
       await handle.close();
