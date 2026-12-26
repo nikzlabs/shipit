@@ -130,7 +130,7 @@ describe("the content boundary (the one that matters)", () => {
         entry("2026-08-15T10:01:00.000Z", "server", "Agent process started"),
         entry("2026-08-15T10:02:00.000Z", "server", "Agent process exited with code 137"),
         entry("2026-08-15T10:03:00.000Z", "server", "Session container exited unexpectedly (exit 137)."),
-        entry("2026-08-15T10:04:00.000Z", "server", "Session container shut down after 900s idle (workspace preserved). Send a message to resume — a fresh container starts automatically."),
+        entry("2026-08-15T10:04:00.000Z", "server", "Session container and preview services stopped to reclaim memory (workspace preserved). Send a message to resume — a fresh container starts automatically."),
         entry("2026-08-15T10:05:00.000Z", "server", "Restarting reserved preview runtime (attempt 2/3)."),
       ]);
 
@@ -389,7 +389,7 @@ describe("queryHostSessionLogs (docs/264)", () => {
       const store = fakeStore([
         entry("2026-08-15T08:00:00.000Z", "server", "Agent process started"),
         entry("2026-08-15T10:00:00.000Z", "server", SAFE_LINE),
-        entry("not-a-timestamp", "server", "Agent process interrupted by user"),
+        entry("not-a-timestamp", "server", "Agent process stopped by user"),
         entry("2026-08-15T12:00:00.000Z", "server", "Agent process exited with code 0"),
       ]);
 
@@ -589,12 +589,12 @@ describe("template patterns vs the strings their producers actually build", () =
       why: "the `: <error>` form stays withheld, whatever its error",
     },
     {
-      text: "Live steer rejected by claude (turn not steerable) — re-queued for the next turn.",
+      text: "Live steer rejected by claude — re-queued for the next turn.",
       allowed: true,
       why: "the interpolated value is an AgentId from the registry",
     },
     {
-      text: "Live steer rejected by evil name (turn not steerable) — re-queued for the next turn.",
+      text: "Live steer rejected by evil name — re-queued for the next turn.",
       allowed: false,
       why: "a value with a space is not an AgentId",
     },
@@ -611,10 +611,10 @@ describe("template patterns vs the strings their producers actually build", () =
       why: "matched literally, so a different URL cannot ride the pattern",
     },
     {
-      text: "Session container shut down after 900s idle (workspace preserved). "
+      text: "Session container and preview services stopped because /workspace/secret (workspace preserved). "
         + "Send a message to resume — a fresh container starts automatically.",
-      allowed: true,
-      why: "idle-enforcer.ts, duration is ShipIt-computed",
+      allowed: false,
+      why: "idle-enforcer.ts gives a fixed list of reasons",
     },
     {
       text: "Agent process exited with code -1",

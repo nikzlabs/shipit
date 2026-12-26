@@ -6,7 +6,7 @@ describe("sessionFileUrlPath", () => {
   it("leaves plain workspace paths as they were", () => {
     expect(sessionFileUrlPath("src/app.ts")).toBe("src/app.ts");
     expect(sessionFileUrlPath("persist/app.ts")).toBe("persist/app.ts");
-    expect(sessionFileUrlPath("/uploads/a.png")).toBe("uploads/a.png");
+    expect(sessionFileUrlPath("uploads/a.png")).toBe("uploads/a.png");
   });
 
   it("encodes characters that end or change a URL path", () => {
@@ -14,7 +14,8 @@ describe("sessionFileUrlPath", () => {
     expect(sessionFileUrlPath("docs/why?/100%.md")).toBe("docs/why%3F/100%25.md");
   });
 
-  it("keeps the leading slash of a /persist path, encoded", () => {
+  it("keeps the leading slash of a /persist or /uploads path, encoded", () => {
+    expect(sessionFileUrlPath("/uploads/a.png")).toBe("%2Fuploads/a.png");
     expect(sessionFileUrlPath("/persist/notes/a b#1.md")).toBe("%2Fpersist/notes/a%20b%231.md");
   });
 });
@@ -28,6 +29,11 @@ describe("isPersistPath", () => {
 });
 
 describe("isEditableFilePath", () => {
+  it("does not offer editing for uploads, but does for a workspace folder of that name", () => {
+    expect(isEditableFilePath("/uploads/a.md")).toBe(false);
+    expect(isEditableFilePath("uploads/a.md")).toBe(true);
+  });
+
   it("does not offer editing for /persist files", () => {
     expect(isEditableFilePath("/persist/a.md")).toBe(false);
     expect(isEditableFilePath("persist/a.md")).toBe(true);

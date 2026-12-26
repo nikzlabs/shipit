@@ -3,7 +3,7 @@ import { derivePresentId, inferPresentMimeType } from "../shared/present-file.js
 import type { PresentStateEntry } from "../shared/types/ws-server-messages.js";
 import type { PresentStore } from "./present-store.js";
 import { getDocContent } from "./services/files.js";
-import { resolvePersistPath } from "./session-file-open.js";
+import { resolveSessionFilePath } from "./session-file-open.js";
 import type { SessionRunner } from "./session-runner.js";
 
 export interface LocalPresentOps {
@@ -22,8 +22,8 @@ export function createLocalPresentOps(
 ): LocalPresentOps {
   const { sessionId, sessionDir } = runner;
   const read = (file: string): Promise<string> => {
-    const persist = resolvePersistPath(sessionDir, file);
-    return getDocContent(persist?.dir ?? sessionDir, persist?.relPath ?? file);
+    const { dir, relPath } = resolveSessionFilePath(sessionDir, file);
+    return getDocContent(dir, relPath);
   };
   return {
     async presentFile(file) {

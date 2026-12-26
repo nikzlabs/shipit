@@ -224,7 +224,7 @@ describe("FilePreviewModal", () => {
       );
       expect(screen.getByLabelText("Download /uploads/my report #2.pdf")).toHaveAttribute(
         "href",
-        "/api/sessions/session-1/files/download/uploads/my%20report%20%232.pdf",
+        "/api/sessions/session-1/files/download/%2Fuploads/my%20report%20%232.pdf",
       );
     });
 

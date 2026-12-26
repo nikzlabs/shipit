@@ -286,8 +286,8 @@ piggybacks on the existing `save()`.
 Why this over the alternatives:
 - Keeps "I have a registered client" cleanly separate from "I have live tokens",
   so there is **no false-Connected risk** in `listMcpOAuthProviders`.
-- **Registers once per account/provider** and reuses the cached client on every
-  subsequent connect — no orphan client registrations accruing provider-side,
+- **Registers once per account/provider** and reuses the cached client on
+  subsequent connects (see Lifecycle for the exception) — no orphan client registrations accruing provider-side,
   and resilient to DCR rate limits (the same concern the `clientIdEnv` escape
   hatch exists for).
 - Tiny, self-contained addition that mirrors the existing `mcpOAuth` map; does
@@ -313,6 +313,10 @@ benefit now that we have the cache.
 - **Disconnect:** `deleteMcpOAuthTokens(source)` drops the tokens. We **keep**
   `mcpOAuthClients[source]` so reconnect skips re-registration — the registered
   public client is harmless without tokens.
+- **Forgotten by the provider:** an `invalid_client` answer drops the cached
+  client. A provider can also refuse it on its own page, which ShipIt does not
+  see, so the connect after a sign-in that did not complete registers again.
+
 ## UX (unchanged surface, working button)
 
 Settings → MCP Servers → "One-click connections" (`McpServerSettings.tsx:336–389`)
@@ -321,7 +325,7 @@ with no operator config.
 
 1. Row shows label + description + **Connect Notion** (primary button).
 2. Click → button shows **"Connecting…"**. Server-side (invisible): discover →
-   register (first time only; cached thereafter) → build authorize URL.
+   register (first time, then only as in Lifecycle) → build authorize URL.
 3. Notion consent popup → user picks workspace → **Allow access**.
 4. Callback exchanges the code, popup posts back and closes.
 5. Row flips to **"● Connected"** with **Disconnect**; a `notion` server entry

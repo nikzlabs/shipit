@@ -102,7 +102,7 @@ export async function writeFileContent(
   filePath: string,
   content: string,
 ): Promise<{ path: string; size: number }> {
-  if (filePath.startsWith("uploads/") || filePath.startsWith("/uploads/")) {
+  if (filePath.startsWith("/uploads/")) {
     throw new ServiceError(400, "Uploads cannot be edited");
   }
   if (Buffer.byteLength(content, "utf8") > MAX_TEXT_SIZE) {

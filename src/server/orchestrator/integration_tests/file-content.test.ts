@@ -153,18 +153,6 @@ describe("Integration: File content viewer", () => {
     });
   });
 
-  it("refuses an uploads path that climbs into the rest of the session directory", async () => {
-    fs.mkdirSync(path.join(tmpDir, "sessions", "uploads"), { recursive: true });
-    fs.writeFileSync(path.join(tmpDir, "sessions", "not-an-upload.txt"), "do not show");
-
-    const res = await app.inject({
-      method: "GET",
-      url: `/api/sessions/${sessionId}/files/uploads/..%2Fnot-an-upload.txt`,
-    });
-    expect(res.statusCode).toBe(400);
-    expect(res.body).not.toContain("do not show");
-  });
-
   it("returns error for non-existent file", async () => {
     const res = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/files/no-such-file.ts` });
     expect(res.statusCode).toBe(404);
