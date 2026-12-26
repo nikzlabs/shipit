@@ -16,7 +16,7 @@ export function GitHistory({
 }: {
   commits: GitCommit[];
   onRefresh: () => void;
-  onViewDiff?: (commitHash: string, parentHash: string | null) => void;
+  onViewDiff?: (commitHash: string) => void;
 }) {
   return (
     <div className="flex flex-col h-full">
@@ -39,11 +39,11 @@ export function GitHistory({
           <p className="text-xs text-(--color-text-secondary) py-2">No commits yet.</p>
         ) : (
           <div className="space-y-1">
-            {commits.map((commit, i) => (
+            {commits.map((commit) => (
               <div
                 key={commit.hash}
                 className={`flex items-start gap-2 rounded px-2 py-1.5 text-xs hover:bg-(--color-bg-hover) ${onViewDiff ? "cursor-pointer" : ""}`}
-                onClick={() => onViewDiff?.(commit.hash, commits[i + 1]?.hash ?? null)}
+                onClick={() => onViewDiff?.(commit.hash)}
               >
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5 flex-wrap">

@@ -38,3 +38,16 @@ describe("addRepo on a repository whose clone failed", () => {
     expect(useRepoStore.getState().repos).toEqual([]);
   });
 });
+
+describe("addRepo when the request fails", () => {
+  it("rejects with the server's reason", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "Not a valid repository URL" }, { status: 400 })));
+    await expect(useRepoStore.getState().addRepo(url)).rejects.toThrow("Not a valid repository URL");
+    expect(useRepoStore.getState().repos).toEqual([failed]);
+  });
+
+  it("rejects with the status when the answer gives no reason", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("<html>", { status: 502 })));
+    await expect(useRepoStore.getState().addRepo(url)).rejects.toThrow("HTTP 502");
+  });
+});

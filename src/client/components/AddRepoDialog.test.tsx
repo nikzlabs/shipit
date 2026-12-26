@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen, fireEvent, cleanup, waitFor } from "@testing-library/react";
+import { act, render, screen, fireEvent, cleanup, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AddRepoDialog } from "./AddRepoDialog.js";
 import type { RepoInfo } from "../../server/shared/types.js";
@@ -169,6 +169,40 @@ describe("AddRepoDialog", () => {
 
     fireEvent.click(screen.getByText("Add"));
     await waitFor(() => expect(onAdd).toHaveBeenCalledTimes(2));
+  });
+
+  it("shows why the request to add a repository failed, and clears it on the next try", async () => {
+    const onAdd = vi.fn().mockRejectedValueOnce(new Error("Not a valid repository URL")).mockResolvedValue(undefined);
+    render(<AddRepoDialog {...defaultProps} onAdd={onAdd} />);
+    fireEvent.change(screen.getByPlaceholderText("Search GitHub repos or paste a URL..."), { target: { value: "test/repo" } });
+    fireEvent.click(screen.getByText("Add"));
+    expect((await screen.findByRole("alert")).textContent).toBe("Could not add test/repo. Not a valid repository URL");
+
+    fireEvent.click(await screen.findByText("Add"));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(onAdd).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows a failed request for a repository picked from the results", async () => {
+    const cloneUrl = "https://github.com/alice/cool-app.git";
+    const onAdd = vi.fn().mockRejectedValue(new Error("Failed to fetch"));
+    const searchResults = [{ fullName: "alice/cool-app", description: null, private: false, cloneUrl }];
+    render(<AddRepoDialog {...defaultProps} onAdd={onAdd} searchResults={searchResults} />);
+    fireEvent.click(screen.getByText("alice/cool-app"));
+    expect((await screen.findByRole("alert")).textContent).toBe("Could not add alice/cool-app. Failed to fetch");
+  });
+
+  it("ignores the answer to a request from before the dialog was closed and opened again", async () => {
+    let reject = (_: Error) => {};
+    const onAdd = vi.fn(() => new Promise<string>((_, no) => { reject = no; }));
+    const { rerender } = render(<AddRepoDialog {...defaultProps} onAdd={onAdd} />);
+    fireEvent.change(screen.getByPlaceholderText("Search GitHub repos or paste a URL..."), { target: { value: "test/repo" } });
+    fireEvent.click(screen.getByText("Add"));
+    rerender(<AddRepoDialog {...defaultProps} onAdd={onAdd} open={false} />);
+    rerender(<AddRepoDialog {...defaultProps} onAdd={onAdd} />);
+    expect(screen.getByPlaceholderText("Search GitHub repos or paste a URL...")).toBeEnabled();
+    await act(async () => reject(new Error("HTTP 500")));
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("does not navigate when a failed repository is retried after the dialog closed", async () => {

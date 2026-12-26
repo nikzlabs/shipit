@@ -207,6 +207,8 @@ function IssueRow({
       aria-label={`Open ${issue.identifier}: ${issue.title}`}
       onClick={() => onOpenIssue(issue)}
       onKeyDown={(e) => {
+        // A control in the row, or in a menu it opened, handles its own keys.
+        if (e.target !== e.currentTarget) return;
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           onOpenIssue(issue);
@@ -435,6 +437,7 @@ export function IssuesViewer({
   const configured = activeInfo?.configured ?? false;
   // Tracker declarations are briefly empty while a repo switch loads.
   const declarationsPending = trackers.length === 0 && loading;
+  const firstLoad = declarationsPending || (configured && loading && issues.length === 0);
   const filterActive = anyFilterActive(filters);
   const showFilterBar = configured && issues.length > 0;
   const rowSurfaceLum = useSurfaceLuminance("--color-bg-primary");
@@ -479,7 +482,7 @@ export function IssuesViewer({
             data-testid="issue-count"
             title={configured && incomplete ? INCOMPLETE_LIST_TITLE : undefined}
           >
-            {declarationsPending ? (
+            {firstLoad ? (
               ""
             ) : !configured ? (
               "Not connected"
@@ -572,7 +575,7 @@ export function IssuesViewer({
           </div>
         )}
 
-        {declarationsPending ? (
+        {firstLoad ? (
           <div className="flex items-center justify-center h-full text-(--color-text-tertiary) text-sm">
             Loading issues…
           </div>
@@ -605,7 +608,7 @@ export function IssuesViewer({
               </div>
             </div>
           )
-        ) : issues.length === 0 && !loading ? (
+        ) : issues.length === 0 ? (
           <div className="flex items-center justify-center h-full text-(--color-text-tertiary) text-sm">
             No {includeDone ? "" : "open "}issues in {activeInfo?.binding?.name ?? "this team"}.
           </div>

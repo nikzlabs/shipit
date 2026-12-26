@@ -1,6 +1,7 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { render, screen, cleanup } from "@testing-library/react";
 import { MemoryPressureBanner } from "./MemoryPressureBanner.js";
+import { resolveMemoryTargets } from "../../server/orchestrator/memory-pressure.js";
 
 afterEach(cleanup);
 
@@ -52,6 +53,24 @@ describe("MemoryPressureBanner", () => {
     expect(banner.className).toContain("color-error");
 
     expect(banner.textContent).toMatch(/near OOM/i);
+  });
+
+  it("only warns between the warning level and a budget, when nothing is reclaimed yet", () => {
+    const stats = { totalBytes: 16 * GiB, ...resolveMemoryTargets(16 * GiB, 8 * 1024) };
+    render(<MemoryPressureBanner stats={{ ...stats, usedBytes: 7.3 * GiB }} />);
+    const banner = screen.getByTestId("memory-pressure-banner");
+    expect(banner.className).toContain("color-warning");
+    expect(banner.className).not.toContain("color-error");
+    expect(banner.textContent).toContain("7.3 GiB / 8.0 GiB budget (91%)");
+    expect(banner.textContent).not.toMatch(/being stopped/);
+  });
+
+  it("escalates once the budget is reached", () => {
+    const stats = { totalBytes: 16 * GiB, ...resolveMemoryTargets(16 * GiB, 8 * 1024) };
+    render(<MemoryPressureBanner stats={{ ...stats, usedBytes: 8 * GiB }} />);
+    const banner = screen.getByTestId("memory-pressure-banner");
+    expect(banner.className).toContain("color-error");
+    expect(banner.textContent).toMatch(/Idle sessions are being stopped/);
   });
 
   it("renders an alert role for assistive tech", () => {

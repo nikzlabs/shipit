@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
-import { render, screen, fireEvent, cleanup } from "@testing-library/react";
+import { act, render, screen, fireEvent, cleanup } from "@testing-library/react";
 import { DocsViewer } from "./DocsViewer.js";
 import * as docPaths from "../utils/doc-paths.js";
 import { useIssuesStore } from "../stores/issues-store.js";
@@ -125,6 +125,19 @@ describe("DocsViewer", () => {
         id: "TRACKER-28",
         url: LINEAR_URL,
       });
+    });
+
+    it("makes the chip clickable when the trackers arrive after the first render", () => {
+      const trackers = useIssuesStore.getState().trackers;
+      useIssuesStore.setState({ trackers: [] });
+      const onOpenIssue = vi.fn();
+      const props = { ...defaultProps(), onOpenIssue, files: [makeDoc({ issues: ["roadmap#TRACKER-1"] })] };
+      render(<DocsViewer {...props} />);
+      expect(screen.queryByRole("button", { name: "roadmap#TRACKER-1" })).toBeNull();
+
+      act(() => useIssuesStore.setState({ trackers }));
+      fireEvent.click(screen.getByRole("button", { name: "roadmap#TRACKER-1" }));
+      expect(onOpenIssue).toHaveBeenCalledOnce();
     });
 
     it("clicking the issue chip does not also open the doc modal", () => {

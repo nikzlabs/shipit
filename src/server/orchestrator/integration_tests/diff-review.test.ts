@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
+import { execSync } from "node:child_process";
 import { buildApp } from "../index.js";
 import { GitManager } from "../../shared/git.js";
 import { SessionManager } from "../sessions.js";
@@ -130,6 +131,40 @@ describe("Integration: Diff review", () => {
   it("GET /api/sessions/:id/git/diff returns 400 for missing commit params", async () => {
     const res = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/git/diff` });
     expect(res.statusCode).toBe(400);
+  });
+
+  it("GET /api/sessions/:id/git/diff without 'from' compares a commit with its first parent", async () => {
+    const run = (command: string) => execSync(command, { cwd: sessionDir, stdio: "pipe" });
+    fs.writeFileSync(path.join(sessionDir, "a.ts"), "one\n");
+    const { commitHash: base } = await git.autoCommit("Add a.ts");
+    run("git checkout -q -b side");
+    fs.writeFileSync(path.join(sessionDir, "side.ts"), "side\n");
+    await git.autoCommit("Add side.ts");
+    run(`git checkout -q -b trunk ${base}`);
+    fs.writeFileSync(path.join(sessionDir, "a.ts"), "one\ntwo\n");
+    const { commitHash: trunk } = await git.autoCommit("Change a.ts");
+    run("git merge -q --no-ff --no-gpg-sign -m merge side");
+    const merge = await git.getHeadHash();
+
+    const plain = (await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/git/diff?to=${trunk}` })).json();
+    expect(plain.fromCommit).toBe(base);
+    expect(plain.files.map((f: any) => f.path)).toEqual(["a.ts"]);
+
+    const merged = (await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/git/diff?to=${merge}` })).json();
+    expect(merged.fromCommit).toBe(trunk);
+    expect(merged.files.map((f: any) => f.path)).toEqual(["side.ts"]);
+  });
+
+  it("GET /api/sessions/:id/git/diff without 'from' shows a root commit as additions, with counts", async () => {
+    execSync("git checkout -q --orphan fresh && git rm -rfq --ignore-unmatch .", { cwd: sessionDir, stdio: "pipe" });
+    fs.writeFileSync(path.join(sessionDir, "root.ts"), "one\ntwo\n");
+    execSync("git add root.ts && git commit -q --no-gpg-sign -m root", { cwd: sessionDir, stdio: "pipe" });
+    const root = await git.getHeadHash();
+
+    const diff = (await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/git/diff?to=${root}` })).json();
+    expect(diff.files).toHaveLength(1);
+    expect(diff.files[0]).toMatchObject({ path: "root.ts", status: "added", insertions: 2, oldContent: "" });
+    expect(diff.stats).toEqual({ totalInsertions: 2, totalDeletions: 0, filesChanged: 1 });
   });
 
   it("GET /api/sessions/:id/git/diff handles multiple file changes", async () => {

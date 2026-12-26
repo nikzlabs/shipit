@@ -172,6 +172,7 @@ export function IssueWriteCard({ cardId, onUndo, onOpen }: IssueWriteCardProps) 
             tabIndex: 0,
             onClick: openIssue,
             onKeyDown: (e: KeyboardEvent) => {
+              if (e.target !== e.currentTarget) return;
               if (e.key === "Enter" || e.key === " ") {
                 e.preventDefault();
                 openIssue();
