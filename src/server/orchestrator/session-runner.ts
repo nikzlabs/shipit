@@ -433,6 +433,10 @@ export function dispatchOnRunner(
         dispatchOnRunner(runner, deps, queuedMessageToDispatchOptions(next));
       }
     }
+    // After the queue, so a turn that started from it is not shown as ended.
+    if (own && !runner.running && !runner.disposed) {
+      deps.listenerDeps.sseBroadcast("session_agent_finished", { sessionId: runner.sessionId });
+    }
   });
   return settlement;
 }

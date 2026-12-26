@@ -31,6 +31,7 @@ describe("Integration: POST /api/sessions/:id/agent/dispatch", () => {
   let sessionManager: SessionManager;
   let chatHistoryManager: ChatHistoryManager;
   let lastClaude: FakeClaudeProcess = null as any;
+  let factoryError: string | null = null;
   let dbManager: DatabaseManager;
   let stubAuth: StubAuthManager;
   let credentialStore: CredentialStore;
@@ -38,6 +39,7 @@ describe("Integration: POST /api/sessions/:id/agent/dispatch", () => {
   beforeEach(async () => {
     dbManager = createTestDatabaseManager();
     lastClaude = null as any;
+    factoryError = null;
     stubAuth = new StubAuthManager();
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "shipit-dispatch-"));
 
@@ -64,6 +66,7 @@ describe("Integration: POST /api/sessions/:id/agent/dispatch", () => {
       chatHistoryManager,
       authManager: stubAuth as unknown as AuthManager,
       agentFactory: () => {
+        if (factoryError) throw new Error(factoryError);
         lastClaude = new FakeClaudeProcess();
         return lastClaude as any;
       },
@@ -247,6 +250,69 @@ describe("Integration: POST /api/sessions/:id/agent/dispatch", () => {
       activity: "Creating PR…",
     });
 
+    client.close();
+  });
+
+  it("tells an attached viewer that the turn could not start, and keeps it in the history", async () => {
+    const client = await TestClient.connect(port);
+    await client.receive();
+    factoryError = "container unreachable";
+
+    const res = await app.inject({
+      method: "POST",
+      url: `/api/sessions/${client.sessionId}/agent/dispatch`,
+      payload: { text: "Please create a PR" },
+    });
+    expect(res.statusCode).toBe(200);
+
+    const error = await drainUntil(client, (m) => m.type === "error");
+    expect(error.message).toContain("container unreachable");
+    expect(chatHistoryManager.load(client.sessionId).filter((m) => m.isError)).toEqual([
+      expect.objectContaining({ noticeId: error.id, text: expect.stringContaining("Please create a PR") }),
+    ]);
+    client.close();
+  });
+
+  it("tells the viewer the same of a typed message that waited in the queue", async () => {
+    credentialStore.setLiveSteering(false);
+    const client = await TestClient.connect(port);
+    await client.receive();
+    client.send({ type: "send_message", text: "First" });
+    const first = await waitForClaude(() => lastClaude);
+    client.send({ type: "send_message", text: "Second" });
+    expect(await drainUntil(client, (m) => m.type === "message_queued")).toMatchObject({ text: "Second" });
+
+    factoryError = "container unreachable";
+    first.emit("event", { type: "result", subtype: "success", session_id: "cli" });
+    first.emit("done", 0);
+
+    const error = await drainUntil(client, (m) => m.type === "error");
+    expect(error.message).toContain("Second");
+    expect(chatHistoryManager.load(client.sessionId).filter((m) => m.isError)).toHaveLength(1);
+    client.close();
+  });
+
+  it("saves the reason for each queued typed message whose attachment is gone, and runs the next one", async () => {
+    credentialStore.setLiveSteering(false);
+    const client = await TestClient.connect(port);
+    await client.receive();
+    const dir = sessionManager.get(client.sessionId)!.workspaceDir!;
+    fs.writeFileSync(path.join(dir, "gone.txt"), "x");
+    client.send({ type: "send_message", text: "First" });
+    const first = await waitForClaude(() => lastClaude);
+    client.send({ type: "send_message", text: "Second", files: [{ path: "gone.txt" }] });
+    client.send({ type: "send_message", text: "Third", files: [{ path: "gone.txt" }] });
+    client.send({ type: "send_message", text: "Fourth" });
+    await drainUntil(client, (m) => m.type === "message_queued" && m.text === "Fourth");
+    fs.rmSync(path.join(dir, "gone.txt"));
+
+    first.emit("event", { type: "result", subtype: "success", session_id: "cli" });
+    first.emit("done", 0);
+
+    await waitFor(() => lastClaude !== first && lastClaude.runCalled, "fourth run");
+    expect(lastClaude.lastPrompt).toContain("Fourth");
+    const errors = chatHistoryManager.load(client.sessionId).filter((m) => m.isError);
+    expect(errors.map((m) => m.text)).toEqual([expect.stringContaining("Second"), expect.stringContaining("Third")]);
     client.close();
   });
 

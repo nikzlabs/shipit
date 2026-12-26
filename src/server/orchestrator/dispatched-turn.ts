@@ -45,6 +45,7 @@ import { formatSessionMessagePrompt } from "./session-message-origin.js";
 import { dependencyGapAgentPrefix } from "./dependency-staleness.js";
 import { residentBackgroundWork } from "./turn-admission.js";
 import { claimTakenBeforeSubmit, currentTurnPhase, endOwnClaim } from "./turn-stop-request.js";
+import { reportTurnSetupFailure } from "./turn-setup-failure.js";
 import { isCompactCommand } from "../shared/compact-command.js";
 import { getAgentCapabilities } from "../shared/agent-registry.js";
 import { isCommandInvocation } from "../shared/command-invocation.js";
@@ -93,6 +94,7 @@ export async function runDispatchedTurn(
     if (opts.deliveryId !== undefined && runner.activeDeliveryId === opts.deliveryId) {
       runner.activeDeliveryId = undefined;
     }
+    reportTurnSetupFailure(runner, deps.listenerDeps, opts, err);
     throw err;
   } finally {
     takes.reparkIfNotHandedOver();
@@ -562,15 +564,25 @@ async function runDispatchedTurnInner(
             `[turn] dispatched turn for ${runner.sessionId} exited (code ${code}) with no result — ` +
               `retrying (attempt ${noResultRetries}/${MAX_NO_RESULT_RETRIES})`,
           );
-          emitNoticePostTurn(
-            (m) => runner.emitMessage(m),
-            deps.listenerDeps.chatHistoryManager,
-            runner.sessionId,
-            "The agent didn't start on the first attempt — retrying…",
-            "warn",
-          );
-          await runOnce(attempt + 1);
-          return true;
+          try {
+            emitNoticePostTurn(
+              (m) => runner.emitMessage(m),
+              deps.listenerDeps.chatHistoryManager,
+              runner.sessionId,
+              "The agent didn't start on the first attempt — retrying…",
+              "warn",
+            );
+            await runOnce(attempt + 1);
+            return true;
+          } catch (err) {
+            console.error(`[turn] the retry for ${runner.sessionId} could not start:`, err);
+            // This attempt's own teardown ends the turn, so it settles it too.
+            currentAttempt = attempt;
+            reportTurnSetupFailure(runner, deps.listenerDeps, opts, err, {
+              endsRunningTurn: currentTurnPhase(runner) === claim,
+            });
+            return false;
+          }
         }
         console.error(
           `[turn] dispatched turn for ${runner.sessionId} exited with no result ` +
