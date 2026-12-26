@@ -41,6 +41,7 @@ export class AutoMergeManager {
       this.states.set(sessionId, state);
     } else {
       state.enabled = enabled;
+      delete state.followsGitHub;
       this.busyLogged.delete(sessionId);
       this.syncLogged.delete(sessionId);
       delete state.completed;
@@ -56,6 +57,33 @@ export class AutoMergeManager {
 
     this.onChange(sessionId);
     return state;
+  }
+
+  /** The state is only in memory, so after a restart GitHub can hold an auto-merge that ShipIt does not know. */
+  syncNative(
+    sessionId: string,
+    armed: { mergeMethod: AutoMergeState["mergeMethod"]; pr: NonNullable<AutoMergeState["nativePr"]> } | undefined,
+  ): void {
+    const state = this.states.get(sessionId);
+    if (state && !state.followsGitHub) {
+      // The user can turn it on here before the first poll; turning it off must still reach GitHub.
+      if (armed && state.enabled) state.nativePr = armed.pr;
+      return;
+    }
+    // Without a state, "off" is recorded too: a browser that stayed open can still show "on".
+    if (
+      state?.enabled === Boolean(armed)
+      && state.nativePr?.number === armed?.pr.number
+      && (!armed || state.mergeMethod === armed.mergeMethod)
+    ) return;
+
+    this.states.set(sessionId, {
+      enabled: Boolean(armed),
+      mergeMethod: armed?.mergeMethod ?? state?.mergeMethod ?? "squash",
+      nativePr: armed?.pr,
+      followsGitHub: true,
+    });
+    this.onChange(sessionId);
   }
 
   setManaged(
@@ -77,6 +105,7 @@ export class AutoMergeManager {
       this.states.set(sessionId, state);
     } else {
       state.managed = managed;
+      delete state.followsGitHub;
       state.managedReason = managedReason;
       state.settingsUrl = opts.settingsUrl;
       state.reason = opts.reason;
@@ -100,10 +129,11 @@ export class AutoMergeManager {
   setMergeMethod(sessionId: string, method: "squash" | "merge" | "rebase"): void {
     let state = this.states.get(sessionId);
     if (!state) {
-      state = { enabled: false, mergeMethod: method };
+      state = { enabled: false, mergeMethod: method, followsGitHub: true };
       this.states.set(sessionId, state);
     } else {
       state.mergeMethod = method;
+      if (state.enabled) delete state.followsGitHub;
     }
 
     this.onChange(sessionId);

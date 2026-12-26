@@ -19,6 +19,7 @@ import {
   extractCurrentHeadOid,
   extractBaseSha,
   extractChangedFiles,
+  extractNativeAutoMergeMethod,
   prStatusEqual,
 } from "./pr-status-parser.js";
 import { AutoFixManager, MAX_AUTO_FIX_ATTEMPTS, type FetchAndFixCb } from "./auto-fix-manager.js";
@@ -702,6 +703,13 @@ export class PrStatusPoller {
         const summary = parsePrNode(prNode, session.id);
         const headSha = extractHeadSha(prNode) ?? "";
 
+        // Before the awaits below, during which the user can change it or the PR can close.
+        const nativeMethod = extractNativeAutoMergeMethod(prNode);
+        this.autoMerge.syncNative(
+          session.id,
+          nativeMethod && { mergeMethod: nativeMethod, pr: { owner, repo, number: summary.prNumber } },
+        );
+
         // Allow expected CI time to register before treating absent checks as none.
         if (summary.checks.state === "none") {
           const force = this.graceTracker.shouldForcePending({
@@ -782,12 +790,10 @@ export class PrStatusPoller {
             });
         }
 
-        const withAutomation = this.attachAutomationState(summary);
-
         if (!prev || !prStatusEqual(prev, summary)) {
           this.tracker.lastKnown.set(session.id, summary);
           this.writePrStatus(session.id, summary);
-          updates.push(withAutomation);
+          updates.push(summary);
         }
       } else {
         // Pagination and indexing lag can omit an open PR; verify through REST.
@@ -812,7 +818,7 @@ export class PrStatusPoller {
     }
 
     if (updates.length > 0) {
-      this.sseBroadcast("pr_status", { updates });
+      this.sseBroadcast("pr_status", { updates: updates.map((summary) => this.attachAutomationState(summary)) });
     }
   }
 

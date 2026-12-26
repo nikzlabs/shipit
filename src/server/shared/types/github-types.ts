@@ -64,6 +64,8 @@ export interface AutoMergeState {
   completed?: boolean;
   /** Internal: the PR on which GitHub can hold its own auto-merge, also after ShipIt took the merge over. */
   nativePr?: { owner: string; repo: string; number: number };
+  /** Internal: read from GitHub, not set through ShipIt, so each poll updates it until the user changes it here. */
+  followsGitHub?: boolean;
 }
 
 export interface PrCommentAuthor {
