@@ -540,6 +540,21 @@ changes neither the turn nor the runner. A failed sign-in counts as an
 errored turn, so `shipit session wait` does not report success for the child session.
 A prompt that is still in preparation when the process fails sign-in is not submitted: the
 worker would hand it to the process that runs by then, which can be the next turn's.
+Until that preparation ends, the repair is of the account the running process has
+(`runner.residentRoute`). Without an account, every account of the provider is refreshed, and one
+unrelated account that fails makes a good repair count as failed.
+
+The next turn claims `running` before its executor starts, and `turnEpoch` moves only then. So
+the claim itself (`currentTurnPhase`) also counts as a newer turn: a repair or a late result
+neither clears it, nor commits its work, nor starts a retry beside it. A notice then names the
+repaired prompt, because it is not in the queue and does not run again.
+
+A repair waits for the turn before to end its post-turn work, but not longer than that turn's
+hold (`POST_TURN_HOLD_MAX_MS`). When the turn before hangs, a repaired prompt is sent again
+without it. After a failed repair the turn commits its own work, settles and starts the queue
+(`settleTurnBesideHungOne`), because the drain and the commit it would share belong to the turn
+that hangs. A turn that the CLI started after the prompt's own result has no prompt to send
+again, also while its handover is pending.
 
 ## Key files
 

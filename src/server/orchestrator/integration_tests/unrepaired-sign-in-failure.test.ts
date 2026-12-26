@@ -518,6 +518,380 @@ describe("a sign-in failure that ShipIt cannot repair, in a container session (d
     expect(agents).toHaveLength(2);
   });
 
+  /** "second" waits in its preparation, and its repair waits for a result behind a hung PR flow. */
+  const repairBehindHandover = async (beforeSecond?: () => void, opts: { running?: boolean } = {}) => {
+    const { releases, outcomes } = await secondInPreparation(beforeSecond);
+    let endPrFlow!: () => void;
+    const postTurnPrFlow = vi.fn(() => new Promise<void>((resolve) => { endPrFlow = resolve; }));
+    deps.postTurnPrFlow = postTurnPrFlow;
+    const agent = agents[0]!;
+    agent.emit("event", { type: "agent_self_wake", summary: "job done" });
+    agent.emit("event", { type: "agent_result", status: "success", sessionId: "cli" });
+    await waitFor(() => postTurnPrFlow.mock.calls.length === 1, "the process's own turn in its PR flow");
+    deps.postTurnPrFlow = async () => {};
+    agent.emit("event", { type: "agent_self_wake", summary: "another job done" });
+    agent.emit("event", { type: "agent_result", status: "success", sessionId: "cli" });
+    if (opts.running) {
+      agent.emit("event", { type: "agent_self_wake", summary: "a third job done" });
+      agent.emit("event", { type: "agent_assistant", content: [{ type: "text", text: "Woken" }] });
+    }
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    agent.emit("auth_required");
+    await quiet();
+    /** The turn before never ends: runs what waits for its hold to expire. */
+    const handoverHangs = (): void => {
+      const due = timers.mock.calls.filter(([, ms]) => ms !== undefined && ms >= POST_TURN_HOLD_MAX_MS);
+      pastTheHold();
+      for (const [run] of due) (run as () => void)();
+    };
+    return { releases, outcomes, handoverHangs, endPrFlow: () => { endPrFlow(); } };
+  };
+  /** Holds the next turn before its executor starts, where its epoch has not moved yet. */
+  const holdNextTurnReset = () => {
+    let release!: () => void;
+    const reset = vi.fn(async () => {
+      await new Promise<void>((resolve) => { release = resolve; });
+      return undefined;
+    });
+    deps.preTurnReset = reset as never;
+    return { reset, release: () => { deps.preTurnReset = undefined; release(); } };
+  };
+
+  it.each([true, false])("leaves a turn alone that is still before its executor (repair works: %s)", async (works) => {
+    repairWorks(works);
+    const { releases, outcomes, endPrFlow } = await repairBehindHandover();
+    const commits = order.filter((step) => step === "commit").length;
+    const { reset, release } = holdNextTurnReset();
+    runner.dispatch(testDispatch({ text: "third" }));
+    await waitFor(() => reset.mock.calls.length === 1, "third turn prepares");
+    // As when the third turn is stopped, or asks for a plan approval.
+    runner.wasInterrupted = true;
+    endPrFlow();
+    await waitFor(() => outcomes.length > 0, "second turn settled");
+    await quiet();
+    expect(outcomes[0]!.status).toBe(works ? "dropped" : "errored");
+    expect(runner.running).toBe(true);
+    expect(releases).toHaveLength(1);
+    expect(order.filter((step) => step === "commit")).toHaveLength(commits);
+    release();
+    await waitFor(() => releases.length === 2, "third turn prepares its environment");
+    releases[1]!();
+    await waitFor(() => agents[1]?.prompt === "third", "third prompt runs");
+    await quiet();
+    expect(runner.running).toBe(true);
+    expect(agents).toHaveLength(2);
+    const notFinished = history.load(SESSION_ID).filter((m) => m.text.includes('not finished: "second"'));
+    expect(notFinished).toHaveLength(works ? 1 : 0);
+    expect(rows().filter((row) => row === "error")).toHaveLength(works ? 0 : 1);
+  });
+
+  it.each([true, false, undefined])("leaves a turn alone that prepares when the idle process fails sign-in (repair works: %s)", async (works) => {
+    if (works !== undefined) repairWorks(works);
+    deps.steerInputs = () => ({ liveSteering: true, steeringCapable: true });
+    await start("first", 0);
+    agents[0]!.emit("event", { type: "agent_result", status: "success", sessionId: "cli" });
+    await waitFor(() => !runner.agentBusy, "first turn ended");
+    const { reset, release } = holdNextTurnReset();
+    runner.dispatch(testDispatch({ text: "second" }));
+    await waitFor(() => reset.mock.calls.length === 1, "second turn prepares");
+    agents[0]!.emit("auth_required");
+    await quiet();
+    expect(runner.running).toBe(true);
+    expect(agents).toHaveLength(1);
+    release();
+    await waitFor(() => agents[1]?.prompt === "second", "second prompt runs");
+    await quiet();
+    expect(agents).toHaveLength(2);
+    expect(runner.running).toBe(true);
+    expect(rows()).toEqual(works ? ["first", "second"] : ["first", "error", "second"]);
+  });
+
+  it("ends the prompt and starts the queue when the repair fails behind a turn that hangs", async () => {
+    repairWorks(false);
+    const { sessionManager } = deps.listenerDeps;
+    deps.consumePendingAgentNotice = (id) => sessionManager.consumePendingAgentNotice(id);
+    deps.restorePendingAgentNotice = (id, notice) => { sessionManager.appendPendingAgentNotice(id, notice); };
+    const { releases, outcomes, handoverHangs, endPrFlow } = await repairBehindHandover(() => {
+      sessionManager.appendPendingAgentNotice(SESSION_ID, "The branch moved.");
+    }, { running: true });
+    runner.dispatch(testDispatch({ text: "third" }));
+    await quiet();
+    expect(outcomes).toHaveLength(0);
+    const commits = order.filter((step) => step === "commit").length;
+    handoverHangs();
+    await waitFor(() => releases.length === 2, "queued turn prepares");
+    expect(outcomes.map((o) => o.status)).toEqual(["errored"]);
+    expect(rows().filter((row) => row === "error")).toHaveLength(1);
+    expect(order.filter((step) => step === "commit")).toHaveLength(commits + 1);
+    releases[1]!();
+    await waitFor(() => agents[1]?.prompt !== undefined, "queued turn runs");
+    expect(agents[1]!.prompt).toContain("The branch moved.");
+    expect(agents[1]!.prompt).toContain("third");
+    // The hung flow ends after all: what waited for it must not commit the queued turn's work.
+    endPrFlow();
+    await quiet();
+    expect(order.filter((step) => step === "commit")).toHaveLength(commits + 1);
+    expect(runner.running).toBe(true);
+  });
+
+  it("keeps the queue behind its own commit when the turn that hung ends during it", async () => {
+    repairWorks(false);
+    const pushes: string[] = [];
+    let commitNo = 0;
+    const commit = deps.commitTurn!;
+    deps.commitTurn = async (args) => {
+      const no = ++commitNo;
+      const hash = await commit(args);
+      args.deferPushArm?.(() => { pushes.push(`push ${no}`); });
+      return hash;
+    };
+    const { releases, handoverHangs, endPrFlow } = await repairBehindHandover(undefined, { running: true });
+    runner.dispatch(testDispatch({ text: "third" }));
+    let endCommit!: () => void;
+    committing = new Promise((resolve) => { endCommit = resolve; });
+    const before = commitNo;
+    handoverHangs();
+    vi.mocked(Date.now).mockRestore();
+    await waitFor(() => commitNo === before + 1, "failed turn commits");
+    endPrFlow();
+    await quiet();
+    expect(releases).toHaveLength(1);
+    expect(pushes.at(-1)).toBe(`push ${before}`);
+    endCommit();
+    await waitFor(() => releases.length === 2, "queued turn prepares");
+    expect(pushes.at(-1)).toBe(`push ${before + 1}`);
+  });
+
+  it("ends the turn when its repair throws while the turn before hangs", async () => {
+    repairWorks(false);
+    const { releases, outcomes, handoverHangs } = await repairBehindHandover(() => {
+      const prepare = deps.prepareAgentEnv!;
+      runner.residentRoute = { kind: "account", id: "account-1" };
+      deps.prepareAgentEnv = async (...args) => { await prepare(...args); return undefined; };
+      deps.routeProfile = () => ({ billingMode: "sub", serviceId: "anthropic" });
+      deps.ensureAgentTokenFresh = async () => {
+        deps.routeProfile = () => { throw new Error("no such route"); };
+        return false;
+      };
+    }, { running: true });
+    runner.dispatch(testDispatch({ text: "third" }));
+    handoverHangs();
+    await waitFor(() => releases.length === 2, "queued turn prepares");
+    await waitFor(() => outcomes.length > 0, "second turn settled");
+    expect(outcomes[0]!.status).toBe("errored");
+  });
+
+  it("gives the notices back when the repair throws after a newer turn started", async () => {
+    repairWorks(false);
+    const { sessionManager } = deps.listenerDeps;
+    deps.consumePendingAgentNotice = (id) => sessionManager.consumePendingAgentNotice(id);
+    deps.restorePendingAgentNotice = (id, notice) => { sessionManager.appendPendingAgentNotice(id, notice); };
+    let endRepair!: () => void;
+    const { releases, outcomes } = await repairBehindHandover(() => {
+      sessionManager.appendPendingAgentNotice(SESSION_ID, "The branch moved.");
+      runner.residentRoute = { kind: "account", id: "account-1" };
+      deps.ensureAgentTokenFresh = async () => {
+        await new Promise<void>((resolve) => { endRepair = resolve; });
+        deps.routeProfile = () => { throw new Error("no such route"); };
+        return false;
+      };
+      deps.routeProfile = () => ({ billingMode: "sub", serviceId: "anthropic" });
+    });
+    pastTheHold();
+    runner.dispatch(testDispatch({ text: "third" }));
+    await waitFor(() => releases.length === 2, "third turn prepares");
+    endRepair();
+    await waitFor(() => outcomes.length > 0, "second turn settled");
+    expect(outcomes[0]!.status).toBe("errored");
+    expect(sessionManager.get(SESSION_ID)?.pendingAgentNotice).toContain("The branch moved.");
+    expect(runner.running).toBe(true);
+  });
+
+  it("does not commit a late result after a newer turn's own result", async () => {
+    repairWorks(false);
+    const { releases, outcomes, endPrFlow } = await repairBehindHandover();
+    pastTheHold();
+    deps.steerInputs = undefined;
+    runner.dispatch(testDispatch({ text: "third" }));
+    await waitFor(() => releases.length === 2, "third turn prepares");
+    releases[1]!();
+    await waitFor(() => agents[1]?.prompt === "third", "third prompt runs");
+    const commits = order.filter((step) => step === "commit").length;
+    agents[1]!.emit("event", { type: "agent_result", status: "success", sessionId: "cli" });
+    await waitFor(() => !runner.running, "third turn has its result");
+    endPrFlow();
+    await waitFor(() => outcomes.length > 0, "second turn settled");
+    await quiet();
+    expect(order.filter((step) => step === "commit")).toHaveLength(commits);
+    agents[1]!.emit("done", 0);
+    await waitFor(() => order.filter((step) => step === "commit").length === commits + 1, "third turn commits");
+  });
+
+  it("starts the queue when a hung commit's hold was moved by another holder", async () => {
+    repairWorks(false);
+    const { releases, handoverHangs } = await repairBehindHandover(undefined, { running: true });
+    runner.dispatch(testDispatch({ text: "third" }));
+    committing = new Promise(() => {});
+    const before = vi.mocked(setTimeout).mock.calls.length;
+    handoverHangs();
+    await quiet();
+    const longTimers = () => vi.mocked(setTimeout).mock.calls.slice(before)
+      .filter(([, ms]) => ms !== undefined && ms > POST_TURN_HOLD_MAX_MS);
+    expect(longTimers()).toHaveLength(1);
+    (longTimers()[0]![0] as () => void)();
+    expect(longTimers()).toHaveLength(2);
+    expect(releases).toHaveLength(1);
+    const now = Date.now();
+    vi.mocked(Date.now).mockImplementation(() => now + POST_TURN_HOLD_MAX_MS + 1);
+    (longTimers()[1]![0] as () => void)();
+    await waitFor(() => releases.length === 2, "queued turn prepares");
+  });
+
+  it("starts the queue when the repair fails behind a turn that ends in time", async () => {
+    repairWorks(false);
+    const { releases, outcomes, endPrFlow } = await repairBehindHandover(undefined, { running: true });
+    runner.dispatch(testDispatch({ text: "third" }));
+    await quiet();
+    expect(runner.running).toBe(true);
+    endPrFlow();
+    await waitFor(() => releases.length === 2, "queued turn prepares");
+    releases[1]!();
+    await waitFor(() => agents[1]?.prompt === "third", "queued turn runs");
+    await waitFor(() => outcomes.length > 0, "second turn settled");
+    await quiet();
+    expect(outcomes[0]!.status).toBe("errored");
+    expect(runner.running).toBe(true);
+    expect(agents).toHaveLength(2);
+  });
+
+  it("sends the prompt again when the repair works behind a turn that hangs", async () => {
+    repairWorks(true);
+    const { releases, handoverHangs } = await repairBehindHandover();
+    handoverHangs();
+    await waitFor(() => releases.length === 2, "retry prepares");
+    releases[1]!();
+    await waitFor(() => agents[1]?.prompt === "second", "retry runs");
+    expect(runner.running).toBe(true);
+  });
+
+  it.each([[true, 1], [false, 1], [true, 2], [false, 2]])(
+    "does not send a finished prompt again behind a turn that hangs (repair works: %s, turns of the CLI's own: %s)", async (works, ownTurns) => {
+    delete deps.routeProfile;
+    if (!works) deps.routeProfile = () => ({ billingMode: "sub", serviceId: "anthropic" });
+    deps.ensureAgentTokenFresh = async () => works;
+    deps.prepareAgentEnv = async () => ({ turnRoute: { kind: "account", id: "account-1" } });
+    deps.steerInputs = () => ({ liveSteering: true, steeringCapable: true });
+    const postTurnPrFlow = vi.fn(() => new Promise<void>(() => {}));
+    deps.postTurnPrFlow = postTurnPrFlow;
+    await start("first", 0);
+    agents[0]!.emit("event", { type: "agent_result", status: "success", sessionId: "cli" });
+    await waitFor(() => postTurnPrFlow.mock.calls.length === 1, "first turn in its PR flow");
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    for (let n = 1; n <= ownTurns; n++) {
+      if (n > 1) agents[0]!.emit("event", { type: "agent_result", status: "success", sessionId: "cli" });
+      agents[0]!.emit("event", { type: "agent_self_wake", summary: "job done" });
+      agents[0]!.emit("event", { type: "agent_assistant", content: [{ type: "text", text: "Woken" }] });
+    }
+    await waitFor(() => runner.running, "woken turn runs");
+    agents[0]!.emit("auth_required");
+    runner.dispatch(testDispatch({ text: "second" }));
+    await quiet();
+    expect(agents).toHaveLength(1);
+    const due = timers.mock.calls.filter(([, ms]) => ms !== undefined && ms >= POST_TURN_HOLD_MAX_MS);
+    pastTheHold();
+    for (const [run] of due) (run as () => void)();
+    await waitFor(() => agents[1]?.prompt !== undefined, "queued turn runs");
+    expect(agents[1]!.prompt).toContain("second");
+    expect(agents).toHaveLength(2);
+  });
+
+  it("repairs the account of the running process when the prompt is still in preparation", async () => {
+    repairWorks(false);
+    const { releases } = await secondInPreparation(() => {
+      runner.residentRoute = { kind: "account", id: "account-1" };
+    });
+    const repaired = vi.fn(async (_agentId: AgentId, accountId?: string) => accountId === "account-1");
+    deps.ensureAgentTokenFresh = repaired;
+    agents[0]!.emit("auth_required");
+    await waitFor(() => releases.length === 2, "retry prepares");
+    expect(repaired).toHaveBeenCalledWith("claude", "account-1", { force: true });
+    releases[1]!();
+    await waitFor(() => agents[1]?.prompt === "second", "retry runs");
+  });
+
+  it("settles the prompt when nothing repairs the sign-in and the turn before hangs", async () => {
+    const { outcomes, handoverHangs } = await repairBehindHandover();
+    await quiet();
+    expect(outcomes).toHaveLength(0);
+    const commits = order.filter((step) => step === "commit").length;
+    handoverHangs();
+    await waitFor(() => outcomes.length > 0, "second turn settled");
+    expect(outcomes[0]!.status).toBe("errored");
+    expect(order.filter((step) => step === "commit")).toHaveLength(commits + 1);
+  });
+
+  it.each([undefined, false, "throws"] as const)("settles a prompt read behind a turn of the process's own that hangs (repair works: %s)", async (works) => {
+    if (works !== undefined) repairWorks(false);
+    if (works === "throws") {
+      deps.prepareAgentEnv = async () => ({ turnRoute: { kind: "account", id: "account-1" } });
+      deps.routeProfile = () => ({ billingMode: "sub", serviceId: "anthropic" });
+      deps.ensureAgentTokenFresh = async () => {
+        deps.routeProfile = () => { throw new Error("no such route"); };
+        return false;
+      };
+    }
+    const { agent, outcomes, endOwnTurn } = await readBehindOwnTurn({ text: "second" });
+    await endOwnTurn(new Promise<void>(() => {}));
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    agent.emit("auth_required");
+    await quiet();
+    expect(outcomes).toHaveLength(0);
+    const due = timers.mock.calls.filter(([, ms]) => ms !== undefined && ms >= POST_TURN_HOLD_MAX_MS);
+    pastTheHold();
+    for (const [run] of due) (run as () => void)();
+    await waitFor(() => outcomes.length > 0, "second turn settled");
+    expect(outcomes[0]!.status).toBe("errored");
+    expect(runner.lastTurnErrored).toBe(true);
+    vi.mocked(Date.now).mockRestore();
+    runner.dispatch(testDispatch({ text: "third" }));
+    await waitFor(() => agents[1]?.prompt === "third", "third turn runs");
+  });
+
+  it("leaves a turn alone that prepares when the repair of the idle process throws", async () => {
+    repairWorks(false);
+    deps.prepareAgentEnv = async () => ({ turnRoute: { kind: "account", id: "account-1" } });
+    deps.routeProfile = () => ({ billingMode: "sub", serviceId: "anthropic" });
+    deps.steerInputs = () => ({ liveSteering: true, steeringCapable: true });
+    await start("first", 0);
+    agents[0]!.emit("event", { type: "agent_result", status: "success", sessionId: "cli" });
+    await waitFor(() => !runner.agentBusy, "first turn ended");
+    const { reset, release } = holdNextTurnReset();
+    runner.dispatch(testDispatch({ text: "second" }));
+    await waitFor(() => reset.mock.calls.length === 1, "second turn prepares");
+    deps.ensureAgentTokenFresh = async () => {
+      deps.routeProfile = () => { throw new Error("no such route"); };
+      return false;
+    };
+    agents[0]!.emit("auth_required");
+    await quiet();
+    expect(runner.running).toBe(true);
+    delete deps.routeProfile;
+    release();
+    await waitFor(() => agents[1]?.prompt === "second", "second prompt runs");
+  });
+
+  it("does not send a finished one-shot prompt again, and lets go of the runner", async () => {
+    repairWorks(true);
+    await start("first", 0);
+    agents[0]!.emit("event", { type: "agent_result", status: "success", sessionId: "cli" });
+    await waitFor(() => !runner.running, "first turn ended");
+    agents[0]!.emit("event", { type: "agent_self_wake", summary: "job done" });
+    agents[0]!.emit("auth_required");
+    await waitFor(() => !runner.agentBusy, "runner released");
+    await quiet();
+    expect(agents).toHaveLength(1);
+  });
+
   it("moves a prompt that the process read to another account without waiting for the turn before", async () => {
     repairWorks(false);
     deps.routeProfile = () => ({ billingMode: "sub", serviceId: "anthropic" });
