@@ -4,6 +4,7 @@ import type { RepoGit } from "../repo-git.js";
 import type { RepoStore } from "../repo-store.js";
 import type { SessionRunnerInterface, SessionRunnerRegistry } from "../session-runner.js";
 import type { SessionManager } from "../sessions.js";
+import { isArchived } from "../archived-session.js";
 import { getErrorMessage } from "../validation.js";
 import { restoreSessionWorkspace } from "./session.js";
 
@@ -26,15 +27,6 @@ interface NeedsRestore {
   status: "needs-restore";
   workspaceDir: string;
   agentId: AgentId;
-}
-
-/** An archived session gets no runner: nothing would stop it again. */
-export function isArchived(
-  sessionManager: Pick<SessionManager, "get" | "isArchiving">,
-  sessionId: string,
-): boolean {
-  const session = sessionManager.get(sessionId);
-  return session?.archived === true || session?.userArchived === true || sessionManager.isArchiving(sessionId);
 }
 
 /** Keep the common path synchronous to preserve WS connection frame order. */

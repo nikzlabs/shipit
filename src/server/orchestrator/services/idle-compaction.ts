@@ -21,6 +21,7 @@ import { selectionOf } from "../turn-attribution.js";
 import { emitNoticePostTurn } from "../chat-card-persistence.js";
 import { MISSED_COMPACTION_NOTICE } from "../compact-before-turn.js";
 import { getErrorMessage } from "../validation.js";
+import { isArchived } from "../archived-session.js";
 import { busyReason } from "./agent-compaction-request.js";
 
 /** req 11 — a shorter cache would be compacted while the user may still read the reply. */
@@ -96,7 +97,7 @@ export interface IdleCompactionDeps {
   /** req 6 — `advanced.compactionMinContextTokens`. */
   getCompactionMinimum: () => number;
   defaultAgentId: AgentId;
-  sessionManager: Pick<SessionManager, "get" | "listAll">;
+  sessionManager: Pick<SessionManager, "get" | "isArchiving" | "listAll">;
   usageManager: Pick<UsageManager, "latestContextTokens" | "observedCacheTtl" | "anchoredTurnsSince">;
   chatHistoryManager: {
     latestCompactionCard(sessionId: string): CompactionCard | undefined;
@@ -297,7 +298,7 @@ export class IdleCompaction {
   ): string | null {
     if (!this.deps.isEnabled()) return `"${SETTING.label}" is off`;
     const session = this.deps.sessionManager.get(sessionId);
-    if (!session || session.archived || session.userArchived) return "the session is archived";
+    if (!session || isArchived(this.deps.sessionManager, sessionId)) return "the session is archived";
     const isWorking = (id: string): boolean => isAgentWorking(this.deps.runnerRegistry.get(id));
     if (doneSessionTest(this.deps.sessionManager.listAll(), isWorking)(session)) return "the session is done (req 7)";
     const agentId = session.agentId ?? this.deps.defaultAgentId;

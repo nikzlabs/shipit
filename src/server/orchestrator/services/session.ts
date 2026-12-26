@@ -86,11 +86,13 @@ function clearPriorPrState(
   sessionId: string,
 ): void {
   sessionManager.clearPriorPrRecord(sessionId);
+  prStatusPoller?.dropAutoMerge(sessionId);
   prStatusPoller?.clearPersisted(sessionId);
 }
 
 export interface UnarchivePrStatusPoller {
   clearPersisted(sessionId: string): void;
+  dropAutoMerge(sessionId: string): void;
 }
 
 /**
@@ -620,6 +622,7 @@ const RETAINED_SUFFIX =
  * A retained checkout stays at disk tier `light`, so the eviction pass can reclaim it later, once it is durable.
  */
 async function retainOrReclaimCheckout(
+  sessionManager: SessionManager,
   session: SessionInfo,
   createGitManager?: (dir: string) => GitManager,
 ): Promise<CheckoutRetained | undefined> {
@@ -661,7 +664,10 @@ async function retainOrReclaimCheckout(
     );
   }
 
-  if (durability.state === "durable") return undefined;
+  if (durability.state === "durable") {
+    if (durability.published) sessionManager.recordPublishedBranch(session.id, durability.published);
+    return undefined;
+  }
 
   const why = durability.state === "blocked-by-dirty"
     ? `it holds changes git refused to commit (${durability.reason.kind})`
@@ -782,8 +788,9 @@ async function tearDownAndArchive(
   // Preserve local-only workspaces: they have no remote recovery source.
   let ownRetained: CheckoutRetained | undefined;
   if (session?.remoteUrl && session?.workspaceDir) {
-    ownRetained = await retainOrReclaimCheckout(session, createGitManager);
+    ownRetained = await retainOrReclaimCheckout(sessionManager, session, createGitManager);
     if (ownRetained) {
+      sessionManager.forgetPublishedBranch(sessionId);
       // Keep only what cannot be regenerated: dependency caches are not work.
       const { removed, message } = await reclaimBlockedSessionCaches(session.workspaceDir);
       if (message) console.warn(`[server] archive: cache reclaim failed for ${sessionId}:`, message);

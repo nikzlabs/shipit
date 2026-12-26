@@ -38,7 +38,8 @@ both places — return false ⇒ suppress for that session. Default-absent means
 "always enabled". The conflict-resolve automation now has the same pause
 (docs/338-pause-conflict-resolve-per-session). `AutoFixManager` wires the hook to
 `!sessionManager.get(id)?.autoFixCiPaused`, read at decision time so a resume
-takes effect on the next poll with no per-session fan-out.
+takes effect on the next poll with no per-session fan-out. The same hook refuses an
+archived session (docs/266-auto-merge-busy-guard req 12).
 
 Note the gate sits *after* the signal is cached (base step 2), so a resume's
 first poll has the right CI baseline — mirroring how the global re-enable works.

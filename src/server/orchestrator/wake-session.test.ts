@@ -17,7 +17,7 @@ function setup(container: { status: string } | undefined, opts: { steering?: boo
   if (opts.steering) deps.steerInputs = () => ({ liveSteering: true, steeringCapable: true });
   const registry = new SessionRunnerRegistry({ onRunnerCreated: (r) => r.setSystemTurnDeps(deps) });
   const wakeDeps = {
-    sessionManager: {} as SessionManager,
+    sessionManager: { get: () => undefined, isArchiving: () => false } as unknown as SessionManager,
     runnerRegistry: registry,
     defaultAgentId: "claude" as const,
     containerManager: { get: () => container } as unknown as SessionContainerManager,
@@ -150,7 +150,7 @@ describe("wakeSessionWithTurn — the agent the session runs on", () => {
       dispatch: vi.fn(() => ({ admitted: "started", settled: new Promise(() => {}) })),
     };
     const deps = {
-      sessionManager: {} as SessionManager,
+      sessionManager: { get: () => undefined, isArchiving: () => false } as unknown as SessionManager,
       runnerRegistry: { get: () => runner, getOrCreate: () => runner, dispose: vi.fn() },
       defaultAgentId: "claude",
     } as unknown as WakeSessionDeps;
@@ -241,6 +241,15 @@ describe("wakeSessionWithTurn while the agent waits for an answer (docs/322)", (
     } as unknown as WakeSessionDeps;
     return { deps, sessionManager, getOrCreate, restoreWorkspace };
   }
+
+  it("boots nothing for a session that is archived while its files are restored", async () => {
+    const { deps, sessionManager, getOrCreate, restoreWorkspace } = setup(false);
+    restoreWorkspace.mockImplementation(async () => { sessionManager.archive("parent"); return true; });
+
+    await expect(wakeSessionWithTurn(deps, sessionManager.get("parent")!, { text: "PR merged" }))
+      .rejects.toThrow("is archived");
+    expect(getOrCreate).not.toHaveBeenCalled();
+  });
 
   it("saves the wake and boots nothing for it (req 1, 8)", async () => {
     const { deps, sessionManager, getOrCreate, restoreWorkspace } = setup(true);

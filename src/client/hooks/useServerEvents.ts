@@ -658,6 +658,11 @@ export function useServerEvents(): void {
       usePrStore.getState().applyPrStatusUpdates(data.updates, data.removals, data.isSnapshot, data.scope);
     });
 
+    es.addEventListener("merge_held", (e: MessageEvent) => {
+      const { sessionId, message } = JSON.parse(e.data as string) as { sessionId: string; message: string };
+      useUiStore.getState().setToast({ message, variant: "error", duration: Infinity, key: `merge-held:${sessionId}` });
+    });
+
     es.addEventListener("gh_rate_limited", (e: MessageEvent) => {
       const data = JSON.parse(e.data as string) as { resetAt: number | null };
       useSettingsStore.getState().setGithubRateLimit({ resetAt: data.resetAt });

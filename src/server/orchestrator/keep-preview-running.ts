@@ -2,6 +2,7 @@ import type { LogSource, SessionInfo } from "../shared/types.js";
 import type { SessionContainerManager } from "./session-container.js";
 import type { SessionRunnerRegistry } from "./session-runner.js";
 import type { SessionManager } from "./sessions.js";
+import { isArchived } from "./archived-session.js";
 
 const KEEP_PREVIEW_RESTART_DELAYS_MS = [1_000, 10_000, 30_000] as const;
 
@@ -17,9 +18,9 @@ interface KeepPreviewRuntimeDeps {
 
 function activateReservedPreview(
   session: SessionInfo,
-  deps: Pick<KeepPreviewRuntimeDeps, "runnerRegistry" | "defaultAgentId">,
+  deps: Pick<KeepPreviewRuntimeDeps, "sessionManager" | "runnerRegistry" | "defaultAgentId">,
 ): boolean {
-  if (!session.workspaceDir || session.archived || session.userArchived || session.warm) return false;
+  if (!session.workspaceDir || session.warm || isArchived(deps.sessionManager, session.id)) return false;
   deps.runnerRegistry.getOrCreate(
     session.id,
     session.workspaceDir,

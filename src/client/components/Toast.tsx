@@ -9,6 +9,8 @@ export interface ToastData {
   action?: { label: string; onClick: () => void };
   /** Milliseconds; Infinity keeps the toast until it is dismissed. */
   duration?: number;
+  /** Of the toasts that stay until dismissed, a newer one replaces one with the same key and puts any other aside. */
+  key?: string;
 
   variant?: "success" | "error";
 }
@@ -57,7 +59,7 @@ export function Toast({ toast }: ToastProps) {
   return (
     <div
       data-testid="toast"
-      className={`toast-enter fixed bottom-6 right-6 z-50 flex items-center gap-3 px-4 py-3 rounded-lg shadow-lg border border-(--color-border-primary) bg-(--color-bg-elevated) text-sm text-(--color-text-primary) transition-all duration-200 ${
+      className={`toast-enter fixed bottom-6 right-6 z-50 max-w-lg flex items-center gap-3 px-4 py-3 rounded-lg shadow-lg border border-(--color-border-primary) bg-(--color-bg-elevated) text-sm text-(--color-text-primary) transition-all duration-200 ${
         visible ? "opacity-100 translate-y-0" : "opacity-0 translate-y-2"
       }`}
     >

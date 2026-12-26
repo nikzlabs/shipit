@@ -15,12 +15,14 @@ function deps(current = session(), runners: Record<string, object> = {}) {
   const emitter = new EventEmitter();
   const containers = new Map<string, { status: string }>();
   const getOrCreate = vi.fn();
+  const archiving = { now: false };
   return {
+    archiving,
     emitter,
     containers,
     getOrCreate,
     value: {
-      sessionManager: { listAll: () => [current], get: () => current },
+      sessionManager: { listAll: () => [current], get: () => current, isArchiving: () => archiving.now },
       runnerRegistry: { getOrCreate, get: (id: string) => runners[id] },
       containerManager: Object.assign(emitter, { get: (id: string) => containers.get(id) }),
       defaultAgentId: "claude" as const,
@@ -40,6 +42,18 @@ describe("keep-preview-running lifecycle", () => {
     const d = deps(session({ userArchived: true, archived: true }));
     expect(restoreReservedPreviews(d.value)).toEqual([]);
     expect(d.getOrCreate).not.toHaveBeenCalled();
+  });
+
+  it("does not restart a preview while its session is being archived", () => {
+    vi.useFakeTimers();
+    const d = deps();
+    const supervisor = createKeepPreviewRestartSupervisor({ ...d.value, delaysMs: [10] });
+    supervisor.handleUnexpectedExit("s1");
+    d.archiving.now = true;
+    vi.advanceTimersByTime(10);
+    expect(d.getOrCreate).not.toHaveBeenCalled();
+    supervisor.dispose();
+    vi.useRealTimers();
   });
 
   it("does not duplicate a session that already has a runner", () => {

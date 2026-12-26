@@ -274,6 +274,17 @@ When GitHub holds the auto-merge and does not turn it off, the switch stays on
 and a message says so.
 After ShipIt restarts, the switch shows the auto-merge that GitHub still holds.
 One that ShipIt was to perform itself is off after a restart.
+**After the session is archived**, a pull request with ShipIt-managed auto-merge
+still merges when its checks pass, as long as its branch on GitHub is still at the
+commit that ShipIt saw there when it archived. It does not merge when ShipIt kept the
+session's files, because their work may not all be on GitHub. ShipIt does not fix
+failed checks, conflicts or requested changes of an archived session. When such a merge cannot happen,
+ShipIt says so in a message that stays until the user dismisses it, and in the
+session's transcript. The user can then restore the session and ask you to finish the
+pull request; auto-merge is off after a restore. A session whose files ShipIt removed
+to save disk space merges under the same rule. When it cannot, ShipIt turns
+auto-merge off and says so: check the pull request, then turn it on again.
+
 When a pull request has **no checks at all** and auto-merge is armed, the card
 warns in as many words that it will merge as soon as it is mergeable.
 

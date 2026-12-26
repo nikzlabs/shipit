@@ -1674,8 +1674,9 @@ describe("PrStatusPoller", () => {
 
     it("still merges an armed PR after its session is archived", async () => {
       vi.useFakeTimers();
+      const published = { branch: "shipit/abc-feature", sha: "a1" };
       const githubAuth = makeGitHubAuth({
-        data: { repository: { pullRequests: { nodes: [makeGraphQLPrNode()] } } },
+        data: { repository: { pullRequests: { nodes: [makeGraphQLPrNode({ headRefOid: "a1" })] } } },
       });
       const sessionManager = makeSessionManager([
         {
@@ -1683,6 +1684,7 @@ describe("PrStatusPoller", () => {
           workspaceDir: "/sessions/s1/workspace", archived: true,
         },
       ]);
+      sessionManager.publishedBranch = () => published;
       const registry = makeFakeRegistry();
       registry.setViewers("s1", 1);
       const poller = new PrStatusPoller({

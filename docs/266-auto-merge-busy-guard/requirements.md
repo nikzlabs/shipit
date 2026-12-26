@@ -49,6 +49,13 @@ stranded on a branch with no open PR.
    notice — is being handled in its own session.
 9. `merged-push-guard` is not weakened. It behaved correctly and is the reason
    no work was lost.
+10. The pull request of an archived session merges when its branch is known to be
+    complete on GitHub: the pull request's head is still the commit that ShipIt
+    verified before it deleted the checkout. A branch that lacks the session's last
+    commits is not merged.
+11. Where that cannot be known, the user is told in ShipIt, not only in the log.
+12. Automatic work never starts an archived session. That includes a session whose
+    archive is in progress.
 
 ## Resolved questions
 
@@ -63,6 +70,11 @@ stranded on a branch with no open PR.
   Operator, in the packet: prefer the ShipIt-managed loop while a session is
   live (req 4). Arm-late was rejected for per-turn GraphQL churn plus a new
   silent-never-merges failure mode if a re-arm failed.
+
+- **2026-12-26 — What happens to an armed pull request whose session is archived?**
+  The user approved reqs 10–12 after a code read found two faults: a CI fix or a
+  conflict fix could start an archived session again, and the merge was held for
+  ever once the checkout was gone, with only a log line.
 
 ## Open questions
 

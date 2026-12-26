@@ -20,6 +20,7 @@ import { ContainerSessionRunner } from "./container-session-runner.js";
 import { prepareSessionAgentEnvironment } from "./session-agent-env.js";
 import { reconcileRunnerAgent } from "./reconcile-runner-agent.js";
 import type { QueueHold } from "./services/recovery.js";
+import { isArchived } from "./archived-session.js";
 
 export interface WakeSessionDeps {
   sessionManager: SessionManager;
@@ -102,6 +103,7 @@ export async function wakeSessionWithTurn(
   }
 
   // Asked before the boot too: a session that was archived meanwhile must get no container.
+  refuseArchived(sessionManager, session.id);
   if (deps.restoreWorkspace) await deps.restoreWorkspace(session.id);
   if (opts.stillWanted && !opts.stillWanted()) return unwantedWake();
   const runner = await bootSessionRunner({ ...deps, restoreWorkspace: undefined }, session);
@@ -115,6 +117,11 @@ export async function wakeSessionWithTurn(
     whenBusy: opts.startOrRefuse ? "refuse" : "queue",
     ...(passesHold ? { passesQuestionHold: true } : {}),
   });
+}
+
+/** Asked again after each wait, which can be long enough for an archive. */
+function refuseArchived(sessionManager: SessionManager, sessionId: string): void {
+  if (isArchived(sessionManager, sessionId)) throw new Error(`session ${sessionId} is archived`);
 }
 
 function unwantedWake(): TurnHandle {
@@ -162,6 +169,7 @@ export async function bootSessionRunner(
 
   // Recreate reclaimed workspaces before booting a container against them.
   if (deps.restoreWorkspace) await deps.restoreWorkspace(session.id);
+  refuseArchived(sessionManager, session.id);
 
   if (containerManager) {
     const stale = runnerRegistry.get(session.id);
@@ -205,6 +213,7 @@ export async function bootSessionRunner(
       }),
     ]);
   }
+  refuseArchived(sessionManager, session.id);
   if (runner.disposed) {
     throw new Error(`session ${session.id} container could not be resumed; wake-turn not delivered`);
   }

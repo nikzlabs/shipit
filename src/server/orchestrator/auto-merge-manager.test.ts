@@ -1,6 +1,6 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
-import { AutoMergeManager } from "./auto-merge-manager.js";
+import { AutoMergeManager, HOLD_SETTLE_MS } from "./auto-merge-manager.js";
 import { logMergeObserved, resetMergeAttribution } from "./services/merge-attribution.js";
 import type { GitHubAuthManager } from "./github-auth.js";
 import type { SessionRunnerInterface } from "./session-runner.js";
@@ -92,9 +92,166 @@ describe("AutoMergeManager.handleManaged", () => {
     expect(mergePullRequest).not.toHaveBeenCalled();
     expect(manager.get("s1")?.completed).toBeUndefined();
 
-    // The hold is not terminal: once the checkout is back, the merge proceeds.
-    await manager.handleManaged("s1", makeSummary("success", "mergeable"), "o", "r");
-    expect(mergePullRequest).toHaveBeenCalledTimes(1);
+  });
+
+  describe("a session whose checkout ShipIt removed to save disk space", () => {
+    beforeEach(() => { vi.useFakeTimers(); });
+    afterEach(() => { vi.useRealTimers(); });
+
+    const gone = { checkoutMissing: true, checkedSha: "a", headSha: "a" };
+
+    it("merges the verified commit, and compares nothing with a clone", async () => {
+      const mergePullRequest = vi.fn().mockResolvedValue({ success: true, message: "merged" });
+      const resolveSync = vi.fn().mockResolvedValue(undefined);
+      const manager = new AutoMergeManager(
+        { mergePullRequest } as unknown as GitHubAuthManager, vi.fn(), undefined, resolveSync,
+      );
+      manager.setEnabled("s1", true);
+      manager.setManaged("s1", true);
+
+      await manager.handleManaged("s1", makeSummary("success", "mergeable"), "o", "r", {
+        ...gone, publishedBranch: { branch: "feature", sha: "a" },
+      });
+
+      expect(resolveSync).not.toHaveBeenCalled();
+      expect(mergePullRequest).toHaveBeenCalledWith("o", "r", 42, "squash", "a", expect.any(Function));
+    });
+
+    it("turns auto-merge off and says so when the branch is another commit, once that has lasted", async () => {
+      const tell = vi.fn(() => true);
+      const mergePullRequest = vi.fn();
+      const manager = new AutoMergeManager(
+        { mergePullRequest } as unknown as GitHubAuthManager, vi.fn(), undefined, undefined, tell,
+      );
+      manager.setEnabled("s1", true);
+      manager.setManaged("s1", true);
+      const poll = () => manager.handleManaged("s1", makeSummary("success", "mergeable"), "o", "r", {
+        ...gone, publishedBranch: { branch: "feature", sha: "older" },
+      });
+
+      await poll();
+      expect(manager.get("s1")?.enabled).toBe(true);
+      vi.advanceTimersByTime(HOLD_SETTLE_MS);
+      await poll();
+
+      expect(manager.get("s1")?.enabled).toBe(false);
+      expect(tell).toHaveBeenCalledExactlyOnceWith("s1", expect.stringContaining("Auto-merge is now off"));
+      expect(mergePullRequest).not.toHaveBeenCalled();
+    });
+
+    it("does not merge a session that is opened before a mismatch has lasted", async () => {
+      const tell = vi.fn(() => true);
+      const mergePullRequest = vi.fn();
+      const manager = new AutoMergeManager(
+        { mergePullRequest } as unknown as GitHubAuthManager, vi.fn(), undefined, undefined, tell,
+      );
+      manager.setEnabled("s1", true);
+      manager.setManaged("s1", true);
+      await manager.handleManaged("s1", makeSummary("success", "mergeable"), "o", "r", {
+        ...gone, publishedBranch: { branch: "feature", sha: "older" },
+      });
+      await manager.handleManaged("s1", makeSummary("success", "mergeable"), "o", "r", { checkedSha: "a", headSha: "a" });
+
+      expect(mergePullRequest).not.toHaveBeenCalled();
+      expect(manager.get("s1")?.enabled).toBe(false);
+      expect(tell).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("the message for an archived session", () => {
+    beforeEach(() => { vi.useFakeTimers(); });
+    afterEach(() => { vi.useRealTimers(); });
+
+    const base = {
+      checkoutMissing: true, archived: true, checkedSha: "a", headSha: "a",
+      publishedBranch: { branch: "feature", sha: "a" },
+    };
+    function archived(onArchivedHold: (sessionId: string, message: string) => boolean) {
+      const manager = new AutoMergeManager(
+        { mergePullRequest: vi.fn() } as unknown as GitHubAuthManager, vi.fn(), undefined, undefined, onArchivedHold,
+      );
+      manager.setEnabled("s1", true);
+      manager.setManaged("s1", true);
+      return {
+        manager,
+        poll: async (summary: PrStatusSummary, opts: Partial<typeof base> = {}) => {
+          await manager.handleManaged("s1", summary, "o", "r", { ...base, ...opts });
+          vi.advanceTimersByTime(HOLD_SETTLE_MS);
+        },
+      };
+    }
+
+    it("is not delivered late once the checks passed, also while mergeability is unknown", async () => {
+      const { manager, poll } = archived(() => false);
+      await poll(makeSummary("failure", "mergeable"));
+      await poll(makeSummary("failure", "mergeable"));
+      await poll(makeSummary("success", "unknown"));
+      expect(manager.takeUndeliveredHolds()).toEqual([]);
+    });
+
+    it("comes once, although a poll in between shows the checks of an older commit", async () => {
+      const tell = vi.fn(() => true);
+      const { poll } = archived(tell);
+      await poll(makeSummary("failure", "mergeable"));
+      await poll(makeSummary("failure", "mergeable"));
+      await poll(makeSummary("success", "mergeable"), { checkedSha: "old" });
+      await poll(makeSummary("failure", "mergeable"));
+      await poll(makeSummary("failure", "mergeable"));
+      expect(tell).toHaveBeenCalledTimes(1);
+    });
+
+    it("comes once, although one poll shows an older head", async () => {
+      const tell = vi.fn(() => false);
+      const { manager, poll } = archived(tell);
+      await poll(makeSummary("failure", "mergeable"));
+      await poll(makeSummary("failure", "mergeable"));
+      await poll(makeSummary("failure", "mergeable"), { checkedSha: "old", headSha: "old" });
+      await poll(makeSummary("failure", "mergeable"));
+      await poll(makeSummary("failure", "mergeable"));
+      expect(tell).toHaveBeenCalledTimes(1);
+      expect(manager.takeUndeliveredHolds()).toHaveLength(1);
+    });
+
+    it("comes for changes that a reviewer asked for", async () => {
+      const tell = vi.fn(() => true);
+      const { poll } = archived(tell);
+      await poll(makeSummary("success", "mergeable", "changes_requested"));
+      await poll(makeSummary("success", "mergeable", "changes_requested"));
+      expect(tell).toHaveBeenCalledExactlyOnceWith("s1", expect.stringContaining("asked for changes"));
+    });
+
+    it("is tried again when it could not be saved", async () => {
+      const tell = vi.fn(() => true).mockImplementationOnce(() => { throw new Error("disk full"); });
+      const { poll } = archived(tell);
+      await poll(makeSummary("failure", "mergeable"));
+      await expect(poll(makeSummary("failure", "mergeable"))).rejects.toThrow("disk full");
+      await poll(makeSummary("failure", "mergeable"));
+      await poll(makeSummary("failure", "mergeable"));
+      expect(tell).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it("tells an archived session's user of a conflict once, although GitHub works it out again", async () => {
+    vi.useFakeTimers();
+    try {
+      const onArchivedHold = vi.fn(() => true);
+      const manager = new AutoMergeManager(
+        { mergePullRequest: vi.fn() } as unknown as GitHubAuthManager, vi.fn(), undefined, undefined, onArchivedHold,
+      );
+      manager.setEnabled("s1", true);
+      manager.setManaged("s1", true);
+      const opts = {
+        checkoutMissing: true, archived: true, checkedSha: "a", headSha: "a",
+        publishedBranch: { branch: "feature", sha: "a" },
+      };
+      for (const mergeable of ["conflicting", "conflicting", "unknown", "conflicting", "conflicting"] as const) {
+        await manager.handleManaged("s1", makeSummary("success", mergeable), "o", "r", opts);
+        vi.advanceTimersByTime(HOLD_SETTLE_MS);
+      }
+      expect(onArchivedHold).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps auto-merge owning the session after a successful merge and does not re-merge", async () => {

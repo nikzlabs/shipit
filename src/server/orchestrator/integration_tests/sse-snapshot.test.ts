@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -16,6 +16,8 @@ import {
   createTestDatabaseManager,
 } from "./test-helpers.js";
 import type { PrStatusSummary } from "../../shared/types.js";
+import { HOLD_SETTLE_MS } from "../auto-merge-manager.js";
+import { makeGraphQLPrNode } from "../pr-poller-test-helpers.js";
 import { DatabaseManager } from "../../shared/database.js";
 import { GitHubAuthManager } from "../github-auth.js";
 import { CredentialStore } from "../credential-store.js";
@@ -129,12 +131,12 @@ describe("Integration: /api/events initial snapshot is authoritative", () => {
   });
 
   // The poller reads persisted PR statuses at startup, so seed before this.
-  async function start(): Promise<void> {
+  async function start(github = new StubGitHubAuthManager()): Promise<void> {
     app = await buildApp({
       createGitManager: (dir: string) => new GitManager(dir),
       sessionManager,
       authManager: new StubAuthManager() as unknown as AuthManager,
-      githubAuthManager: new StubGitHubAuthManager() as unknown as GitHubAuthManager,
+      githubAuthManager: github as unknown as GitHubAuthManager,
       agentFactory: () => new FakeClaudeProcess() as any,
       credentialStore: new CredentialStore(tmpDir),
       workspaceDir: tmpDir,
@@ -193,6 +195,63 @@ describe("Integration: /api/events initial snapshot is authoritative", () => {
     const updates = data.updates as PrStatusSummary[];
     expect(updates.map((u) => u.sessionId)).toEqual(["visible-1"]);
     expect(data.scope).toEqual(["visible-1"]);
+  });
+
+  // The user archived the session, closed the browser, and the pull request then met a conflict.
+  it.each([{ resolved: false }, { resolved: true }])("tells the next browser of an archived session's held merge (ended meanwhile: $resolved)", async ({ resolved }) => {
+    sessionManager.track("archived-1", "Fix login", path.join(tmpDir, "gone", "workspace"));
+    sessionManager.setRemoteUrl("archived-1", "https://github.com/owner/repo");
+    sessionManager.setBranch("archived-1", "shipit/abc-feature");
+    const github = new StubGitHubAuthManager();
+    await github.setToken("t");
+    let mergeable = "CONFLICTING";
+    Object.assign(github, {
+      graphqlQuery: async () => ({ data: { repository: { pullRequests: { nodes: [
+        makeGraphQLPrNode({ headRefOid: "a1", mergeable }),
+      ] } } } }),
+      mergePullRequest: async () => ({ success: true, message: "merged" }),
+      getRateLimitState: () => ({ limited: false, resetAt: null, remaining: null }),
+    });
+    await start(github);
+    const poller = app!.prStatusPoller!;
+    poller.setAutoMergeEnabled("archived-1", true);
+    poller.setAutoMergeManaged("archived-1", true, { managedReason: "session-live" });
+    sessionManager.recordPublishedBranch("archived-1", { branch: "shipit/abc-feature", sha: "a1" });
+    sessionManager.archive("archived-1");
+
+    await poller.forceRefreshSession("archived-1");
+    const later = Date.now() + HOLD_SETTLE_MS;
+    const now = vi.spyOn(Date, "now").mockImplementation(() => later);
+    await poller.forceRefreshSession("archived-1");
+    now.mockRestore();
+    const history = await fetch(`http://127.0.0.1:${port}/api/sessions/archived-1/history`);
+    expect(await history.text()).toContain("Auto-merge could not merge pull request #42");
+    if (resolved) {
+      mergeable = "MERGEABLE";
+      await poller.forceRefreshSession("archived-1");
+      sse = await SseTestClient.connect(port);
+      await expect(sse.waitFor("merge_held", 200)).rejects.toThrow("timed out");
+      return;
+    }
+
+    sse = await SseTestClient.connect(port);
+    const { message } = await sse.waitFor("merge_held");
+    expect(message).toContain("Fix login");
+    expect(message).toContain("#42");
+    expect(message).toContain("conflicts with main");
+    sse.close();
+
+    sse = await SseTestClient.connect(port);
+    await expect(sse.waitFor("merge_held", 200)).rejects.toThrow("timed out");
+  });
+
+  it("forgets the commit that an eviction verified once a runner can change the files", async () => {
+    sessionManager.track("evicted-1", "Evicted", tmpDir);
+    sessionManager.setDiskTier("evicted-1", "evicted");
+    sessionManager.recordPublishedBranch("evicted-1", { branch: "b", sha: "a1" });
+    await start();
+    await app!.inject({ method: "POST", url: "/api/_test/runner/evicted-1/running", payload: { running: false } });
+    expect(sessionManager.publishedBranch("evicted-1")).toBeUndefined();
   });
 
   describe("the status card and the goal", () => {

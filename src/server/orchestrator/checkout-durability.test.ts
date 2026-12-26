@@ -58,6 +58,18 @@ describe("ensureCheckoutDurable", () => {
     expect(result.state).toBe("durable");
   });
 
+  it("names the commit it verified, not one that a fetch brings meanwhile", async () => {
+    const git = new GitManager(workDir);
+    const verified = await git.getHeadHash();
+    const read = git.getRefHash.bind(git);
+    let reads = 0;
+    git.getRefHash = async (ref) => (reads++ === 0 ? read(ref) : "b".repeat(40));
+
+    expect(await ensureCheckoutDurable(git, "test")).toEqual({
+      state: "durable", published: { branch: SESSION_BRANCH, sha: verified },
+    });
+  });
+
   it("commits uncommitted work and pushes it", async () => {
     fs.writeFileSync(path.join(workDir, "new.txt"), "work");
 

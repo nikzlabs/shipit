@@ -188,6 +188,10 @@ export function registerSseEndpoint(app: FastifyInstance, rt: OrchestratorRuntim
       }
     }
 
+    for (const held of prStatusPoller.takeUndeliveredHolds()) {
+      client.write(`event: merge_held\ndata: ${JSON.stringify(held)}\n\n`);
+    }
+
     const stopKeepalive = startSseKeepalive(client);
 
     request.raw.on("close", () => {

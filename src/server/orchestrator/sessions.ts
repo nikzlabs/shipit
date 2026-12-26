@@ -15,6 +15,7 @@ import { allHarnesses, resolveModelSelection, sameCredentialOwner } from "../sha
 import { repoId, stripRemoteUrlCredentials } from "./git-utils.js";
 import type { QueuedMessage } from "./session-runner.js";
 import type { EmptyTurnReason, TurnOutcome } from "./turn-settlement.js";
+import type { PublishedBranch } from "./checkout-durability.js";
 
 // Bill by the actual route, which can differ from the session's requested mode.
 export function billingModeForRoute(
@@ -943,6 +944,24 @@ export class SessionManager {
     return archived;
   }
 
+  private readonly publishedBranches = new Map<string, PublishedBranch>();
+
+  /**
+   * Call before a checkout is deleted. A managed auto-merge reads it, and is in memory only too.
+   * A session with files again can get new commits, so `setDiskTier` and `unarchive` forget it.
+   */
+  recordPublishedBranch(id: string, published: PublishedBranch): void {
+    this.publishedBranches.set(id, published);
+  }
+
+  publishedBranch(id: string): PublishedBranch | undefined {
+    return this.publishedBranches.get(id);
+  }
+
+  forgetPublishedBranch(id: string): void {
+    this.publishedBranches.delete(id);
+  }
+
   private readonly archiving = new Set<string>();
 
   /** The session's container and checkout go before the archive is recorded; nothing may wake it meanwhile. */
@@ -970,6 +989,7 @@ export class SessionManager {
       "SELECT user_archived, disk_tier FROM sessions WHERE id = ?",
     ).get(id) as { user_archived: number; disk_tier: string } | undefined;
     if (!row || (!row.user_archived && row.disk_tier !== "evicted")) return false;
+    this.publishedBranches.delete(id);
     // Another session may now own the preview slot; restore must not reclaim it.
     this.db.prepare(
       "UPDATE sessions SET user_archived = 0, disk_tier = 'hot', keep_preview_running = 0, "
@@ -1065,6 +1085,7 @@ export class SessionManager {
 
   delete(id: string): boolean {
     const watcher = this.getMergeWatch(id)?.parentSessionId;
+    this.publishedBranches.delete(id);
     const result = this.db.prepare("DELETE FROM sessions WHERE id = ?").run(id);
     if (watcher) this.armedListener(watcher);
     return result.changes > 0;
@@ -1096,6 +1117,7 @@ export class SessionManager {
   }
 
   setDiskTier(id: string, tier: "hot" | "light" | "evicted"): void {
+    if (tier !== "evicted") this.publishedBranches.delete(id);
     this.db.prepare("UPDATE sessions SET disk_tier = ? WHERE id = ?").run(tier, id);
   }
 

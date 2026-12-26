@@ -360,11 +360,31 @@ describe("escalateDiskTiers", () => {
     expect(sm.get("just-started")?.diskTier).toBe("hot");
   });
 
+  it.each(["still runs", "is over"])("leaves the tier to an archive that began during the teardown and %s", async (state) => {
+    setup();
+    const sm = new SessionManager(dbManager!);
+    insertSession({ id: "raced", lastUsedAt: daysAgo(99), workspaceDir: path.join(tmpDir, "gone") });
+    const { registry } = fakeRegistry();
+    let finish = (): void => {};
+    await escalateDiskTiers({
+      ...baseDeps(sm, registry),
+      containerManager: { destroy: async () => {
+        sm.recordPublishedBranch("raced", { branch: "b", sha: "a" });
+        if (state === "is over") sm.archive("raced");
+        else void sm.whileArchiving("raced", () => new Promise<void>((resolve) => { finish = resolve; }));
+      } },
+    });
+    expect(sm.get("raced")?.diskTier).toBe(state === "is over" ? "evicted" : "hot");
+    expect(sm.publishedBranch("raced")).toBeDefined();
+    finish();
+  });
+
   it("escalates light → evicted after IDLE_EVICT when the tree is clean", async () => {
     setup();
     const sm = new SessionManager(dbManager!);
     const wsDir = path.join(tmpDir, "ws-clean");
     await initRepo(wsDir);
+    const head = (await simpleGit(wsDir).revparse(["HEAD"])).trim();
     insertSession({
       id: "old-light",
       lastUsedAt: daysAgo(DEFAULT_DISK_LADDER.evictUnmergedAfterMs / 86_400_000 + 1),
@@ -380,6 +400,7 @@ describe("escalateDiskTiers", () => {
     });
 
     expect(result.toEvicted).toBe(1);
+    expect(sm.publishedBranch("old-light")).toEqual({ branch: "main", sha: head });
     expect(result.evictBlockedByPush).toBe(0);
     expect(sm.get("old-light")?.diskTier).toBe("evicted");
     expect(fs.existsSync(wsDir)).toBe(false);

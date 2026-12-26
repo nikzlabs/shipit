@@ -33,6 +33,7 @@ import { PrSessionTracker } from "./pr-session-tracker.js";
 import { PollingGlobalGate } from "./polling-global-gate.js";
 import type { SessionRunnerInterface } from "./session-runner.js";
 import { PrPollingSupervisor } from "./pr-polling-supervisor.js";
+import { isArchived } from "./archived-session.js";
 
 export interface PrTerminalStateInfo {
   sessionId: string;
@@ -69,6 +70,8 @@ export class PrStatusPoller {
   private onPrTerminalState?: (info: PrTerminalStateInfo) => Promise<void>;
   private createGitManager?: (dir: string) => GitManager;
   private scheduleAutoPush?: (git: GitManager, sessionId: string) => void;
+  private persistNotice?: (sessionId: string, message: string) => void;
+  private browserConnected: () => boolean;
   private readonly branchHealer: BranchAheadHealer;
   private prStateListener?: (sessionId: string) => void;
 
@@ -122,6 +125,8 @@ export class PrStatusPoller {
     /** Wired to the process-lived AutoPushScheduler; absent leaves an ahead branch held. */
     scheduleAutoPush?: (git: GitManager, sessionId: string) => void;
     autoPushArmed?: (sessionId: string) => boolean;
+    persistNotice?: (sessionId: string, message: string) => void;
+    browserConnected?: () => boolean;
   }) {
     this.githubAuth = opts.githubAuth;
     this.sessionManager = opts.sessionManager;
@@ -134,6 +139,8 @@ export class PrStatusPoller {
     this.isAutoResolveEnabled = opts.isAutoResolveEnabled ?? (() => false);
     this.isAutoFixEnabled = opts.isAutoFixEnabled ?? (() => false);
     this.scheduleAutoPush = opts.scheduleAutoPush;
+    this.persistNotice = opts.persistNotice;
+    this.browserConnected = opts.browserConnected ?? (() => true);
     const autoPushArmed = opts.autoPushArmed;
     this.branchHealer = new BranchAheadHealer({
       getRunner: (sessionId) => opts.runnerRegistry?.get(sessionId),
@@ -149,7 +156,7 @@ export class PrStatusPoller {
       opts.fetchAndFixCb,
       undefined,
       this.remediationArbiter,
-      (sessionId) => !this.sessionManager.get(sessionId)?.autoFixCiPaused,
+      (sessionId) => !this.sessionManager.get(sessionId)?.autoFixCiPaused && !isArchived(this.sessionManager, sessionId),
       opts.ensureRunner,
       automaticTurnsHeld,
     );
@@ -164,6 +171,7 @@ export class PrStatusPoller {
         const git = this.openSessionGit(this.sessionManager.get(sessionId)?.workspaceDir);
         return git ? resolveMergeSync(git, headBranch, "origin", { requireFetch: true }) : undefined;
       },
+      (sessionId, message) => this.tellMergeHeld(sessionId, message),
     );
     this.graceTracker = new CiGraceTracker(opts.getSharedRepoDir);
     if (opts.runnerRegistry) {
@@ -177,7 +185,8 @@ export class PrStatusPoller {
         this.remediationArbiter,
         opts.ensureRunner,
         automaticTurnsHeld,
-        (sessionId) => !this.sessionManager.get(sessionId)?.autoResolveConflictsPaused,
+        (sessionId) => !this.sessionManager.get(sessionId)?.autoResolveConflictsPaused
+          && !isArchived(this.sessionManager, sessionId),
       );
     }
 
@@ -497,6 +506,24 @@ export class PrStatusPoller {
     return this.autoMerge.get(sessionId);
   }
 
+  private mergeHeldEvent(sessionId: string, message: string): { sessionId: string; message: string } {
+    const kind = isArchived(this.sessionManager, sessionId) ? "Archived session" : "Session";
+    return { sessionId, message: `${kind} “${this.sessionManager.get(sessionId)?.title ?? sessionId}”: ${message}` };
+  }
+
+  /** Returns false when no browser got it. */
+  private tellMergeHeld(sessionId: string, message: string): boolean {
+    this.persistNotice?.(sessionId, message);
+    if (!this.browserConnected()) return false;
+    this.sseBroadcast("merge_held", this.mergeHeldEvent(sessionId, message));
+    return true;
+  }
+
+  takeUndeliveredHolds(): { sessionId: string; message: string }[] {
+    return this.autoMerge.takeUndeliveredHolds()
+      .map(({ sessionId, message }) => this.mergeHeldEvent(sessionId, message));
+  }
+
   setAutoMergeEnabled(sessionId: string, enabled: boolean): AutoMergeState {
     return this.autoMerge.setEnabled(sessionId, enabled);
   }
@@ -513,6 +540,11 @@ export class PrStatusPoller {
   /** An idle runner can start a turn after arming; native auto-merge cannot gate it. */
   hasLiveRunner(sessionId: string): boolean {
     return this.runnerRegistry?.get(sessionId) !== undefined;
+  }
+
+  /** It belongs to the pull request it was turned on for, not to the next one of the session. */
+  dropAutoMerge(sessionId: string): void {
+    this.autoMerge.delete(sessionId);
   }
 
   setAutoMergeError(sessionId: string, error: PrAutoMergeError): void {
@@ -732,9 +764,10 @@ export class PrStatusPoller {
 
         // Match the local diff dialog while GitHub's diff indexing catches up.
         const localGit = this.openSessionGit(session.workspaceDir);
-        // Distinguish "the clone cannot be opened" from "no factory wired" — only the
-        // former is evidence, and it is what holds the managed merge below.
-        const checkoutMissing = Boolean(this.createGitManager && session.workspaceDir && !localGit);
+        // "No factory wired" is no evidence. Neither is the clone of an evicted session: it is
+        // still being restored, or its deletion failed.
+        const checkoutMissing = session.diskTier === "evicted"
+          || Boolean(this.createGitManager && session.workspaceDir && !localGit);
         if (localGit) {
           try {
             const local = await localGit.diffStatVsBranch(summary.baseBranch);
@@ -770,9 +803,16 @@ export class PrStatusPoller {
             console.error(`[pr-poller] Auto-fix handleTransition error for ${session.id}:`, err);
           });
 
-        if (!this.remediationArbiter.isClaimed(session.id)) {
+        // An archive in progress can still commit and push.
+        if (!this.remediationArbiter.isClaimed(session.id) && !this.sessionManager.isArchiving(session.id)) {
+          const archived = isArchived(this.sessionManager, session.id);
+          const publishedBranch = this.sessionManager.publishedBranch(session.id);
           this.autoMerge.handleManaged(session.id, summary, owner, repo, {
             checkoutMissing,
+            ...(publishedBranch ? { publishedBranch } : {}),
+            archived,
+            unchanged: () => isArchived(this.sessionManager, session.id) === archived
+              && this.sessionManager.publishedBranch(session.id) === publishedBranch,
             checkedSha: extractHeadSha(prNode),
             headSha: extractCurrentHeadOid(prNode),
           }).catch((err: unknown) => {

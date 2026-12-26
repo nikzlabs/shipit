@@ -100,8 +100,8 @@ interface UiState {
   sidebarView: SidebarView;
   mobileSidebarOpen: boolean;
   toast: ToastData | null;
-  /** A toast that stays until dismissed, put aside while a passing toast shows; it returns when that one clears. */
-  stashedToast: ToastData | null;
+  /** Toasts that stay until dismissed, put aside while another one shows; they return when that one clears. */
+  stashedToasts: ToastData[];
   bootstrapLoaded: boolean;
   dockerMemory: DockerMemoryStats | null;
   hostCpu: HostCpuStats | null;
@@ -190,7 +190,7 @@ const initialState = {
   sidebarView: getSavedSidebarView(),
   mobileSidebarOpen: false,
   toast: null as ToastData | null,
-  stashedToast: null as ToastData | null,
+  stashedToasts: [] as ToastData[],
   bootstrapLoaded: false,
   dockerMemory: null as DockerMemoryStats | null,
   hostCpu: null as HostCpuStats | null,
@@ -273,11 +273,10 @@ export const useUiStore = create<UiState>((set) => ({
 
   setToast: (toast) =>
     set((s) => {
-      if (toast === null) return { toast: s.stashedToast, stashedToast: null };
-      if (s.toast && s.toast !== toast && staysUntilDismissed(s.toast) && !staysUntilDismissed(toast)) {
-        return { toast, stashedToast: s.toast };
-      }
-      return { toast, stashedToast: staysUntilDismissed(toast) ? null : s.stashedToast };
+      if (toast === null) return { toast: s.stashedToasts[0] ?? null, stashedToasts: s.stashedToasts.slice(1) };
+      const kept = s.toast && staysUntilDismissed(s.toast) ? [s.toast, ...s.stashedToasts] : s.stashedToasts;
+      const replaces = staysUntilDismissed(toast);
+      return { toast, stashedToasts: kept.filter((k) => k !== toast && !(replaces && k.key === toast.key)) };
     }),
 
   setDockerMemory: (dockerMemory) => set({ dockerMemory }),

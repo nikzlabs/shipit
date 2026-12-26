@@ -17,7 +17,7 @@ import { emitNoticePostTurn } from "./chat-card-persistence.js";
 import { formatEvictBlockedNotice, type EvictBlockReason } from "./services/evict-blocked-notice.js";
 import { autoCommitAllowed } from "./services/auto-commit-gate.js";
 import { recordWorkspaceBlock } from "./services/workspace-block.js";
-import { ensureCheckoutDurable, pathState } from "./checkout-durability.js";
+import { ensureCheckoutDurable, pathState, type PublishedBranch } from "./checkout-durability.js";
 
 export interface TierEscalationDeps {
   sessionManager: SessionManager;
@@ -119,6 +119,8 @@ async function reclaimToLight(
     }
   }
 
+  // An archive that began during the teardown above decides the tier itself.
+  if (sessionManager.isArchiving(session.id) || sessionManager.get(session.id)?.diskTier !== "hot") return false;
   sessionManager.setDiskTier(session.id, "light");
   console.log(`[disk-janitor] ${session.id}: hot → light (dropped deps, kept checkout)`);
   return true;
@@ -232,6 +234,7 @@ async function reclaimToEvicted(
     return await blockedEvict(session, deps, "blocked-by-push", { kind: "no-repository" });
   }
 
+  let published: PublishedBranch | undefined;
   if (createGitManager && session.workspaceDir && !nothingToProtect) {
     try {
       const git = createGitManager(session.workspaceDir);
@@ -264,6 +267,7 @@ async function reclaimToEvicted(
         }
         return await blockedEvict(session, deps, "blocked-by-push");
       }
+      published = durability.published;
     } catch (err) {
       const message = getMessage(err);
       warnStuck(
@@ -329,6 +333,7 @@ async function reclaimToEvicted(
     return "skipped";
   }
 
+  if (published) sessionManager.recordPublishedBranch(session.id, published);
   if (session.workspaceDir) {
     const { failed } = await reclaimRegenerableSessionDirs(session.workspaceDir);
     for (const f of failed) {
