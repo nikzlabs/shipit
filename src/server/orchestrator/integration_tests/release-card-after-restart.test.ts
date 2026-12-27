@@ -138,6 +138,14 @@ describe("Integration: a release card after an orchestrator restart", () => {
     expect(cardsOf("s1")).toEqual([expect.objectContaining({ phase: "cancelled" })]);
   });
 
+  it("cancels the newest proposal, not an older release that is still running", async () => {
+    session("s1", savedCard("s1", "gating"), savedCard("s1", "proposed", "0.4.0"));
+    const running = await start();
+    running.releaseStatusPoller!.cancel("s1");
+
+    expect(cardsOf("s1").map((card) => card.phase)).toEqual(["gating", "cancelled"]);
+  });
+
   it("does not restore a finished release, and polls nothing for it", async () => {
     session("s1", savedCard("s1", "released"), savedCard("s1", "failed", "0.4.0"));
     const running = await start();

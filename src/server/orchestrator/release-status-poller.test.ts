@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   ReleaseStatusPoller,
   RELEASE_POLL_INTERVAL_MS,
+  STALE_POLL_INTERVAL_MS,
 } from "./release-status-poller.js";
 import type { GitHubAuthManager } from "./github-auth.js";
 import type { SessionRunnerInterface, SessionRunnerRegistry } from "./session-runner.js";
@@ -89,21 +90,49 @@ describe("ReleaseStatusPoller", () => {
     expect(ctx.state.releaseCalls).toBe(0);
   });
 
-  it("restore keeps the newest release that still changes, and announces nothing", () => {
+  const saved = (sessionId: string, version: string, phase: ReleasePhase, changedAt: number) => ({
+    sessionId, cardId: `release:${sessionId}:v${version}`, phase, version, tag: `v${version}`, prerelease: false, changedAt,
+  });
+
+  it("restore tracks the release whose card changed last, and announces nothing", () => {
     const ctx = makePoller();
     poller = ctx.poller;
-    const saved = (sessionId: string, version: string, phase: ReleasePhase) => ({
-      sessionId, cardId: `release:${sessionId}:v${version}`, phase, version, tag: `v${version}`, prerelease: false,
-    });
     poller.restore([
-      saved("s1", "0.3.0", "pr_open"), saved("s1", "0.4.0", "gating"),
-      saved("s1", "0.5.0", "proposed"), saved("s1", "0.6.0", "cancelled"),
-      saved("s2", "0.3.0", "proposed"), saved("s2", "0.4.0", "proposed"),
+      saved("proposed-over-running", "0.3.0", "gating", 1), saved("proposed-over-running", "0.4.0", "proposed", 2),
+      saved("back-to-older", "0.3.0", "gating", 3), saved("back-to-older", "0.4.0", "proposed", 2),
+      saved("finished", "0.3.0", "gating", 1), saved("finished", "0.4.0", "released", 2),
     ], () => REPO);
 
-    expect(poller.getStatus("s1")?.tag).toBe("v0.4.0");
-    expect(poller.getStatus("s2")?.tag).toBe("v0.4.0");
+    expect(poller.getStatus("proposed-over-running")?.tag).toBe("v0.4.0");
+    expect(poller.getStatus("back-to-older")?.tag).toBe("v0.3.0");
+    expect(poller.getStatus("finished")).toBeUndefined();
     expect(ctx.cards).toEqual([]);
+  });
+
+  it("without a GitHub repository, restore takes up a proposal but not a running release", () => {
+    const ctx = makePoller();
+    poller = ctx.poller;
+    poller.restore([saved("s1", "0.3.0", "gating", 1), saved("s2", "0.3.0", "proposed", 1)], () => "https://gitlab.com/o/r");
+    expect(poller.getStatus("s1")).toBeUndefined();
+    expect(poller.getStatus("s2")?.phase).toBe("proposed");
+  });
+
+  it("polls a release that has not changed for a day less often, and a changed one at full speed again", async () => {
+    const ctx = makePoller();
+    poller = ctx.poller;
+    const twoDaysAgo = Date.now() - 2 * 24 * 60 * 60_000;
+    poller.restore([{ ...saved("s1", "0.3.0", "gating", twoDaysAgo), commitSha: "abc", checks: ctx.state.checks }], () => REPO);
+
+    await vi.advanceTimersByTimeAsync(RELEASE_POLL_INTERVAL_MS);
+    expect(ctx.state.releaseCalls).toBe(1);
+    await vi.advanceTimersByTimeAsync(STALE_POLL_INTERVAL_MS - RELEASE_POLL_INTERVAL_MS);
+    expect(ctx.state.releaseCalls).toBe(1);
+
+    ctx.state.checks = { state: "pending", total: 1, passed: 0, failed: 0, pending: 1 };
+    await vi.advanceTimersByTimeAsync(RELEASE_POLL_INTERVAL_MS);
+    expect(ctx.state.releaseCalls).toBe(2);
+    await vi.advanceTimersByTimeAsync(2 * RELEASE_POLL_INTERVAL_MS);
+    expect(ctx.state.releaseCalls).toBe(4);
   });
 
   it("propose carries the mechanism onto the card (docs/214)", async () => {

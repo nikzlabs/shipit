@@ -1499,6 +1499,11 @@ const MIGRATIONS: Migration[] = [
     addSessionColumnIfMissing(db, "managed_auto_merge");
     addSessionColumnIfMissing(db, "published_branch");
   },
+  (db) => {
+    db.exec(
+      "CREATE INDEX IF NOT EXISTS idx_messages_release_card ON messages(session_id) WHERE release_card IS NOT NULL",
+    );
+  },
 ];
 
 /** Guard tests that rewind user_version and replay later migrations. */
