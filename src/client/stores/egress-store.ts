@@ -143,14 +143,12 @@ export const useEgressStore = create<EgressState>((set, get) => ({
 
   editHost: async (oldHost, newHost) => {
     const next = newHost.trim();
-    if (!next || next === oldHost) return;
+    if (!hostKey(next) || hostKey(next) === hostKey(oldHost)) return;
 
     // Add first, so that a failure between the two requests cannot lose a host.
     await postJson("/api/egress/hosts", "POST", { host: next, scope: "global" });
     try {
-      if (hostKey(next) !== hostKey(oldHost)) {
-        await postJson("/api/egress/hosts", "DELETE", { host: oldHost, scope: "global" });
-      }
+      await postJson("/api/egress/hosts", "DELETE", { host: oldHost, scope: "global" });
     } finally {
       await get().refresh();
     }

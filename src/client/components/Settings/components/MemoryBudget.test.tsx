@@ -52,6 +52,18 @@ describe("MemoryBudget", () => {
     expect(box).toHaveValue(8);
   });
 
+  it("stores the same value again when Save is pressed twice", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(new Response("{}")));
+    render(<MemoryBudget settingKey={KEY} />);
+    fireEvent.change(screen.getByTestId("settings-memory-budget"), { target: { value: "1.123" } });
+    await userEvent.click(screen.getByTestId("settings-memory-budget-save"));
+    expect(screen.getByTestId("settings-memory-budget")).toHaveValue(1.12);
+    await userEvent.click(screen.getByTestId("settings-memory-budget-save"));
+    expect(fetchSpy.mock.calls.map(([, init]) => init!.body)).toEqual([
+      JSON.stringify({ memoryBudgetMb: 1150 }), JSON.stringify({ memoryBudgetMb: 1150 }),
+    ]);
+  });
+
   it("is empty when no budget is stored", () => {
     render(<MemoryBudget settingKey={KEY} />);
     expect(screen.getByTestId("settings-memory-budget")).toHaveValue(null);

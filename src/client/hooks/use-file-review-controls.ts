@@ -166,7 +166,6 @@ export function useFileReviewControls({
     if (sending) return;
     setSending(true);
     setSendError(null);
-    // The dialog state belongs to the next file once the file changes.
     const isCurrent = () => currentKeyRef.current === key;
     let result;
     try {
@@ -189,6 +188,14 @@ export function useFileReviewControls({
     if (isCurrent()) {
       setSendDialogOpen(false);
       setNote("");
+    }
+    // `onSendComments` writes to the open session, which is another agent's now.
+    if (useSessionStore.getState().sessionId !== sessionId) {
+      useUiStore.getState().setToast({
+        message: `The review of ${filePath} did not reach the agent, because you opened another session. It is under Past reviews of the file.`,
+        variant: "error",
+      });
+      return;
     }
     onSendComments({
       prompt: result.prompt,

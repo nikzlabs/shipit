@@ -13,7 +13,7 @@ import type { SettingKey } from "../../../../server/shared/settings-catalogue/in
 const MB_PER_GB = 1024;
 
 function toGb(mb: number | null): string {
-  return mb === null ? "" : String(Math.round((mb / MB_PER_GB) * 10) / 10);
+  return mb === null ? "" : String(Math.round((mb / MB_PER_GB) * 100) / 100);
 }
 
 export function MemoryBudget({ settingKey }: { settingKey: SettingKey }) {
@@ -39,10 +39,11 @@ export function MemoryBudget({ settingKey }: { settingKey: SettingKey }) {
   // value that was SENT: a refusal rolls the record back while this box keeps
   // what was typed, so the button is the only thing that can report either.
   const save = async () => {
-    const gb = Number(shownGb);
+    const gb = Number(draftGb);
     editedSinceSend.current = false;
     setSaving(true);
-    const stored = await set(shownGb.trim() === "" || !(gb > 0) ? null : Math.round(gb * MB_PER_GB));
+    // An untouched box shows a rounded value, so the exact one is what goes back.
+    const stored = await set(draftGb === null ? storedMb : gb > 0 ? Math.round(gb * MB_PER_GB) : null);
     setSaving(false);
     const settled = stored && !editedSinceSend.current;
     setSaved(settled);

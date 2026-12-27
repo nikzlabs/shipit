@@ -287,6 +287,7 @@ describe("useFileReviewControls — send dialog", () => {
     );
     seedDraft();
     act(() => { useFileReviewStore.setState({ sendDraft: sendDraft as never }); });
+    act(() => { result.current.handleSend(); });
     act(() => { void result.current.confirmSend(); });
 
     rerender({ filePath: "docs/other.md" });
@@ -297,6 +298,23 @@ describe("useFileReviewControls — send dialog", () => {
     expect(result.current.sendError).toBeNull();
     expect(onSendComments).toHaveBeenCalledTimes(answer ? 1 : 0);
     expect(useUiStore.getState().toast?.message ?? null).toBe(toast);
+  });
+
+  it("does not hand the review to the agent of a session opened during the send", async () => {
+    let release: (v: unknown) => void = () => {};
+    const sendDraft = vi.fn(() => new Promise((r) => { release = r; }));
+    const onSendComments = vi.fn();
+    const { result } = renderHook(() =>
+      useFileReviewControls({ filePath: "docs/x.md", kind: "markdown", content: "# x", onSendComments }),
+    );
+    seedDraft();
+    act(() => { useFileReviewStore.setState({ sendDraft: sendDraft as never }); });
+    act(() => { void result.current.confirmSend(); });
+    act(() => { useSessionStore.getState().setSessionId("sess_2"); });
+    await act(async () => { release({ prompt: "p", filePath: "docs/x.md", commentCount: 1 }); await Promise.resolve(); });
+
+    expect(onSendComments).not.toHaveBeenCalled();
+    expect(useUiStore.getState().toast?.message).toContain("did not reach the agent");
   });
 
   it("keeps the dialog open and reports the failure when the send fails", async () => {

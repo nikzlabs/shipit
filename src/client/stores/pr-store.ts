@@ -1008,15 +1008,6 @@ export const usePrStore = create<PrState>((set, get) => ({
   },
 }));
 
-/**
- * True when the session's CURRENT pull request has reached a terminal state
- * (merged, or closed without merging).
- *
- * Reads BOTH halves of the model because they converge on different transports:
- * the card phase is what the inline card renders, `statusBySession.prState` is
- * the poller's own last word. Either saying "terminal" is enough — an arming
- * that outlives its PR must not be rendered because one channel lagged.
- */
 function updateThread(sessionId: string, threadId: string, update: (thread: PrReviewThread) => PrReviewThread): void {
   usePrStore.setState((state) => {
     const existing = state.cardBySession[sessionId];
@@ -1026,6 +1017,15 @@ function updateThread(sessionId: string, threadId: string, update: (thread: PrRe
   });
 }
 
+/**
+ * True when the session's CURRENT pull request has reached a terminal state
+ * (merged, or closed without merging).
+ *
+ * Reads BOTH halves of the model because they converge on different transports:
+ * the card phase is what the inline card renders, `statusBySession.prState` is
+ * the poller's own last word. Either saying "terminal" is enough — an arming
+ * that outlives its PR must not be rendered because one channel lagged.
+ */
 function isPrTerminal(state: PrState, sessionId: string): boolean {
   const phase = state.cardBySession[sessionId]?.phase;
   if (phase === "merged" || phase === "closed") return true;

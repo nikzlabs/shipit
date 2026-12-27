@@ -1114,7 +1114,9 @@ export default function App() {
   const handleFileSendComments = useCallback(
     (payload: SendCommentsPayload) => {
       const { prompt, filePaths, commentCount } = payload;
-      useFileStore.getState().closePreview();
+      // Another file can have been opened while the review was sent.
+      const { previewFile, closePreview } = useFileStore.getState();
+      if (previewFile && filePaths.includes(previewFile)) closePreview();
       useUiStore.getState().setMobilePanel("chat");
       const sid = useSessionStore.getState().sessionId;
       sendUserTurn({

@@ -110,12 +110,18 @@ describe("FileAutoComplete", () => {
   it("selects the last remaining file when the highlighted one was deleted", () => {
     Element.prototype.scrollIntoView = vi.fn();
     const onSelect = vi.fn();
-    const popup = (fileTree: FileTreeNode[]) => (
-      <PopoverWrapper><FileAutoComplete query="" fileTree={fileTree} onSelect={onSelect} onDismiss={() => {}} /></PopoverWrapper>
+    const popup = (fileTree: FileTreeNode[], query = "") => (
+      <PopoverWrapper><FileAutoComplete query={query} fileTree={fileTree} onSelect={onSelect} onDismiss={() => {}} /></PopoverWrapper>
     );
     const { rerender } = render(popup(sampleTree));
     for (let i = 0; i < 3; i++) fireEvent.keyDown(window, { key: "ArrowDown" });
 
+    rerender(popup(sampleTree, "ts"));
+    fireEvent.keyDown(window, { key: "Enter" });
+    expect(onSelect).toHaveBeenLastCalledWith("src/index.ts");
+
+    rerender(popup(sampleTree));
+    for (let i = 0; i < 3; i++) fireEvent.keyDown(window, { key: "ArrowDown" });
     rerender(popup(sampleTree.slice(0, 1)));
     fireEvent.keyDown(window, { key: "Enter" });
     expect(onSelect).toHaveBeenLastCalledWith("src/components/App.tsx");

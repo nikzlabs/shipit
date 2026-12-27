@@ -107,11 +107,12 @@ describe("egress-store", () => {
     expect(calls.some((c) => c.method === "DELETE")).toBe(false);
   });
 
-  it("editHost() does not remove the host when only its spelling changes", async () => {
+  // The server drops case and trailing dots, so removing the old host would leave none.
+  it.each(["A.com.", "..."])("editHost() writes nothing when the new host is the same one or none (%s)", async (next) => {
     const { calls } = stubFetch({ entries: [user("a.com")] });
     await useEgressStore.getState().load();
-    await useEgressStore.getState().editHost("a.com", "A.com.");
-    expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+    await useEgressStore.getState().editHost("a.com", next);
+    expect(calls.filter((c) => c.method !== "GET")).toEqual([]);
   });
 
   it("restoreDefaults() POSTs the restore endpoint and refreshes", async () => {

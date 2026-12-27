@@ -51,14 +51,14 @@ export function FileAutoComplete({
   const matches = filterFiles(allFiles, query);
 
   const prevQueryRef = useRef(query);
+  const lastIndex = Math.max(matches.length - 1, 0);
   if (prevQueryRef.current !== query) {
     prevQueryRef.current = query;
     setSelectedIndex(0);
+  } else if (selectedIndex > lastIndex) {
+    // Matches can disappear under an unchanged query, for example when the agent deletes a file.
+    setSelectedIndex(lastIndex);
   }
-
-  // Matches can disappear under an unchanged query, for example when the agent deletes a file.
-  const lastIndex = Math.max(matches.length - 1, 0);
-  if (selectedIndex > lastIndex) setSelectedIndex(lastIndex);
 
   const scrollSelectedIntoView = useCallback((index: number) => {
     const el = listRef.current?.children[index] as HTMLElement | undefined;
