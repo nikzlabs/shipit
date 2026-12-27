@@ -323,6 +323,11 @@ describe("AskUserQuestion", () => {
       expect(screen.getByText("Pick a DB?")).toBeInTheDocument();
     });
 
+    it("shows submit button for multiple questions even if single-select", () => {
+      renderAsk(twoQuestions);
+      expect(screen.getByTestId("submit-answer")).toBeInTheDocument();
+    });
+
     it("submits answers for multiple questions", () => {
       const { onAnswer } = renderAsk(twoQuestions);
       fireEvent.click(screen.getByTestId("option-Redis"));

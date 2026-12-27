@@ -166,6 +166,19 @@ describe("MessageInput", () => {
       expect(screen.getByTestId("stop-button")).toBeInTheDocument();
       expect(screen.queryByTestId("send-button")).not.toBeInTheDocument();
     });
+
+    it("does not render Send mid-turn when steering is explicitly disabled", () => {
+      render(
+        <MessageInput
+          onSend={vi.fn().mockReturnValue(true)}
+          disabled={false}
+          isLoading={true}
+          onInterrupt={vi.fn()}
+          liveSteeringActive={false}
+        />,
+      );
+      expect(screen.queryByLabelText("Send message")).not.toBeInTheDocument();
+    });
   });
 
   describe("permission mode selector", () => {

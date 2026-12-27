@@ -1092,6 +1092,12 @@ describe("a plan whose reading carries only some of the windows (planning#454)",
     expect(screen.queryByText(/7d/)).toBeNull();
   });
 
+  it("draws both when the reader names both", () => {
+    render(<SubscriptionLimitPill label="Work" snapshot={makeSnap({ availableWindows: ["session", "weekly"] })} />);
+    expect(screen.getByText(/5h\s*30%/)).toBeInTheDocument();
+    expect(screen.getByText(/7d\s*50%/)).toBeInTheDocument();
+  });
+
   it("keeps a window the provider reported without a number", () => {
     render(
       <SubscriptionLimitPill

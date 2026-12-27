@@ -1171,6 +1171,14 @@ describe("PreviewFrame", () => {
     expect(screen.queryByTestId("viewport-resize-handles")).not.toBeInTheDocument();
   });
 
+  it("setDevicePreset updates store state", () => {
+    const preset = findPresetById("ipad-mini")!;
+    usePreviewStore.getState().setDevicePreset(preset);
+    expect(usePreviewStore.getState().devicePreset?.id).toBe("ipad-mini");
+    usePreviewStore.getState().setDevicePreset(null);
+    expect(usePreviewStore.getState().devicePreset).toBeNull();
+  });
+
   it("scales the iframe down when the container is smaller than the device", async () => {
 
     const widthSpy = vi.spyOn(HTMLDivElement.prototype, "clientWidth", "get").mockReturnValue(400);

@@ -20,6 +20,13 @@ afterEach(() => {
 });
 
 describe("RepoTrustNotice (docs/178 consent reachable without the Preview tab)", () => {
+  it("offers the grant for an untrusted repo", () => {
+    const url = "https://github.com/owner/repo.git";
+    useRepoStore.setState({ repos: [repo(url, false)] });
+    render(<RepoTrustNotice repoUrl={url} />);
+    expect(screen.getByTestId("repo-trust-notice-accept")).toBeInTheDocument();
+  });
+
   it("grants trust without any Preview tab in the tree", async () => {
     const url = "https://github.com/owner/repo.git";
     useRepoStore.setState({ repos: [repo(url, false)] });
@@ -38,6 +45,12 @@ describe("RepoTrustNotice (docs/178 consent reachable without the Preview tab)",
     await waitFor(() =>
       expect(screen.queryByTestId("repo-trust-notice-accept")).not.toBeInTheDocument(),
     );
+  });
+
+  it("matches the repo by canonical URL form (.git suffix differs)", () => {
+    useRepoStore.setState({ repos: [repo("https://github.com/owner/repo.git", false)] });
+    render(<RepoTrustNotice repoUrl="https://github.com/owner/repo" />);
+    expect(screen.getByTestId("repo-trust-notice-accept")).toBeInTheDocument();
   });
 
   it("still explains the block when the remote isn't a tracked repo", () => {

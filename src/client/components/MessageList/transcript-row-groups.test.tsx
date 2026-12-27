@@ -22,6 +22,7 @@ import type { TranscriptRowProps } from "./TranscriptRow.js";
  * this file counts MOUNTS, via an effect that runs once per mounted instance.
  */
 const mounts = new Map<string, number>();
+const renders = new Map<string, number>();
 
 function rowKey(props: TranscriptRowProps): string {
   const el = props.el;
@@ -35,6 +36,7 @@ function rowKey(props: TranscriptRowProps): string {
 vi.mock("./TranscriptRow.js", () => ({
   TranscriptRow: memo((props: TranscriptRowProps) => {
     const key = rowKey(props);
+    renders.set(key, (renders.get(key) ?? 0) + 1);
     // eslint-disable-next-line no-restricted-syntax -- one-per-instance mount counter
     useEffect(() => {
       mounts.set(key, (mounts.get(key) ?? 0) + 1);
@@ -52,6 +54,7 @@ beforeAll(() => {
 afterEach(() => {
   cleanup();
   mounts.clear();
+  renders.clear();
 });
 
 function user(text: string): ChatMessage { return { role: "user", text }; }
@@ -165,5 +168,17 @@ describe("MessageList — content-visibility sits on row groups", () => {
     rerender(<MessageList messages={base.slice(0, 25)} isLoading={false} />);
 
     for (let i = 0; i < 25; i++) expect(mounts.get(`m-${i}`)).toBe(1);
+  });
+
+  it("still bails out of unchanged rows, now that they have a group in between", () => {
+    // A group div is rebuilt on every render, inline `style` included; that must not defeat
+    // the row memo (planning#375).
+    const base = transcript(45);
+    const { rerender } = render(<MessageList messages={base} isLoading={false} />);
+    for (let i = 0; i < 45; i++) expect(renders.get(`m-${i}`)).toBe(1);
+
+    rerender(<MessageList messages={[...base, bot("new")]} isLoading={false} />);
+
+    for (let i = 0; i < 45; i++) expect(renders.get(`m-${i}`)).toBe(1);
   });
 });

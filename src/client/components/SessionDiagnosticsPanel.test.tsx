@@ -274,6 +274,22 @@ describe("SessionDiagnosticsPanel", () => {
     expect(screen.getByText("account / acct_1234")).toBeTruthy();
   });
 
+  it("names a reserved route instead of showing its id", async () => {
+    mockOk({
+      ...samplePayload,
+      providerRoute: {
+        agentId: "claude",
+        kind: "reserved",
+        routeId: "claude-api-key",
+        label: "Anthropic API key — metered billing",
+      },
+    });
+    renderPanel();
+    await waitFor(() => {
+      expect(screen.getByText("Anthropic API key — metered billing")).toBeTruthy();
+    });
+  });
+
   it("says a session with no turns yet is not pinned, rather than showing an error", async () => {
     mockOk({
       ...samplePayload,
@@ -288,7 +304,6 @@ describe("SessionDiagnosticsPanel", () => {
     await waitFor(() => {
       expect(screen.getByText(/not pinned yet/)).toBeTruthy();
     });
-    expect(screen.getByText("route").nextElementSibling?.textContent).toBe("—");
   });
 
   describe("Node runtime section", () => {

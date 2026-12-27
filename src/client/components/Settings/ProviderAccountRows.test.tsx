@@ -331,7 +331,23 @@ describe("the authorization-code challenge", () => {
    * The POST only hands the code to the CLI, so it returns in milliseconds while
    * the sign-in runs on for seconds. With nothing left behind, a user who had
    * submitted could not tell that from a click that missed.
-   *
+   */
+  it("says the code went through, and spends the button on that code", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response(JSON.stringify({ success: true })))));
+    renderChallenge("antigravity", "google-antigravity-oauth");
+
+    await user.type(screen.getByPlaceholderText("Paste authorization code"), "4/0AY-code");
+    await user.click(screen.getByRole("button", { name: "Submit code" }));
+
+    await waitFor(() => expect(screen.getByTestId("provider-account-code-submitted-acct-agy"))
+      .toBeInTheDocument());
+    // Reported from the dogfood: a button that stays up answers the click with
+    // nothing, and invites a second one for a code already delivered.
+    expect(screen.getByRole("button", { name: "Submit code" })).toBeDisabled();
+  });
+
+  /**
    * The other half of the same rule. A resolving event that never arrives — an
    * SSE drop — must not leave the panel inert, and the dialog offers "Try again"
    * only once no challenge pends. So it is the CODE that is spent, not the
@@ -345,11 +361,7 @@ describe("the authorization-code challenge", () => {
     const box = screen.getByPlaceholderText("Paste authorization code");
     await user.type(box, "4/0AY-code");
     await user.click(screen.getByRole("button", { name: "Submit code" }));
-    await waitFor(() => expect(screen.getByTestId("provider-account-code-submitted-acct-agy"))
-      .toBeInTheDocument());
-    // Reported from the dogfood: a button that stays up answers the click with
-    // nothing, and invites a second one for a code already delivered.
-    expect(screen.getByRole("button", { name: "Submit code" })).toBeDisabled();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Submit code" })).toBeDisabled());
 
     await user.type(box, "-two");
 
