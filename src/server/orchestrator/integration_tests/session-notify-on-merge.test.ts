@@ -5,38 +5,14 @@ vi.mock("../session-namer.js", () => ({
   generateSessionName: vi.fn().mockResolvedValue({ name: null }),
 }));
 
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { execSync } from "node:child_process";
 import type { FastifyInstance } from "fastify";
-import { buildApp } from "../index.js";
-import { GitManager } from "../../shared/git.js";
-import { SessionManager } from "../sessions.js";
-import { RepoStore } from "../repo-store.js";
-import { AuthManager } from "../agents/claude/auth-manager.js";
-import type { GitHubAuthManager } from "../github-auth.js";
-import { DatabaseManager } from "../../shared/database.js";
+import type { SessionManager } from "../sessions.js";
 import { buildInboxNotice, INBOX_TURN_TEXT } from "../services/session-inbox-notice.js";
-import {
-  TestClient,
-  StubAuthManager,
-  StubGitHubAuthManager,
-  FakeClaudeProcess,
-  createTestCredentialStore,
-  createTestDatabaseManager,
-  seedRepoCacheWithLocalBare,
-} from "./test-helpers.js";
+import { TestClient, StubGitHubAuthManager, type FakeClaudeProcess } from "./test-helpers.js";
+import { waitFor } from "./container-test-helpers.js";
+import { createSpawnTestApp, type SpawnTestApp } from "./spawn-test-helpers.js";
 
 const REPO_URL = "https://github.com/owner/notify-on-merge-test.git";
-
-async function waitFor(predicate: () => boolean, timeoutMs = 10000, label = "condition"): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!predicate()) {
-    if (Date.now() > deadline) throw new Error(`waitFor("${label}") timed out`);
-    await new Promise((r) => setTimeout(r, 20));
-  }
-}
 
 // docs/328-session-message-inbox req 6 — the parent's agent reads this in its inbox. It is
 // in no prompt: the turn that ShipIt starts only says that messages wait.
@@ -51,85 +27,65 @@ const isSelfWakePrompt = (prompt: string | undefined): boolean =>
   prompt?.includes("shipit branch reset-to-base") === true;
 
 describe("Integration: notify-on-merge watch (docs/196)", () => {
+  let spawnApp: SpawnTestApp;
   let app: FastifyInstance;
   let port: number;
-  let tmpDir: string;
   let sessionManager: SessionManager;
-  let repoStore: RepoStore;
-  let dbManager: DatabaseManager;
-  let origGitTerminalPrompt: string | undefined;
   let spawnedAgents: FakeClaudeProcess[];
+  let createParent: SpawnTestApp["createParent"];
   let githubAuth: StubGitHubAuthManager;
 
   beforeEach(async () => {
-    dbManager = createTestDatabaseManager();
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "shipit-notify-merge-"));
-    origGitTerminalPrompt = process.env.GIT_TERMINAL_PROMPT;
-    process.env.GIT_TERMINAL_PROMPT = "0";
-    spawnedAgents = [];
-
-    sessionManager = new SessionManager(dbManager);
-    repoStore = new RepoStore(dbManager);
-    const credentialStore = createTestCredentialStore(tmpDir);
-    seedRepoCacheWithLocalBare({ tmpDir, repoUrl: REPO_URL, seedFiles: { "README.md": "# x\n" } });
-    repoStore.add(REPO_URL);
-    repoStore.setReady(REPO_URL);
-    repoStore.setTrusted(REPO_URL, true);
-
     githubAuth = new StubGitHubAuthManager();
-    app = await buildApp({
-      credentialStore,
-      createGitManager: (dir: string) => new GitManager(dir),
-      sessionManager,
-      repoStore,
-      authManager: new StubAuthManager() as unknown as AuthManager,
-      githubAuthManager: githubAuth as unknown as GitHubAuthManager,
-      agentFactory: () => {
-        const a = new FakeClaudeProcess();
-        spawnedAgents.push(a);
-        return a as never;
-      },
-      workspaceDir: tmpDir,
-      serveStatic: false,
-    });
-    const address = await app.listen({ port: 0, host: "127.0.0.1" });
-    port = Number(/:(\d+)$/.exec(address)?.[1] ?? 0);
+    spawnApp = await createSpawnTestApp(REPO_URL, githubAuth);
+    ({ app, port, sessionManager, spawnedAgents, createParent } = spawnApp);
   });
 
-  afterEach(async () => {
-    await app.close();
-    dbManager.close();
-    if (origGitTerminalPrompt === undefined) delete process.env.GIT_TERMINAL_PROMPT;
-    else process.env.GIT_TERMINAL_PROMPT = origGitTerminalPrompt;
-    await new Promise((r) => setTimeout(r, 50));
-    try { fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* ignore */ }
-  });
+  afterEach(() => spawnApp.close());
 
-  async function createParent(title = "Parent"): Promise<string> {
-    const res = await app.inject({ method: "POST", url: "/api/_test/sessions", payload: { title } });
-    expect(res.statusCode).toBe(200);
-    const { sessionId, workspaceDir } = res.json() as { sessionId: string; workspaceDir: string };
-    fs.writeFileSync(path.join(workspaceDir, "README.md"), "# Parent\n");
-    execSync("git add README.md && git -c user.email=t@t.com -c user.name=T commit -m init", { cwd: workspaceDir });
-    sessionManager.setRemoteUrl(sessionId, REPO_URL);
-    return sessionId;
-  }
-
-  async function spawnChild(parentId: string, title = "Child API"): Promise<string> {
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: { prompt: "Build the foundation", title, spawnedByTurn: "turn-1" },
-    });
-    expect(res.statusCode).toBe(200);
-    return (res.json() as { sessionId: string }).sessionId;
-  }
+  const spawnChild = (parentId: string, title = "Child API") =>
+    spawnApp.spawnChild(parentId, { prompt: "Build the foundation", title });
 
   function armWatch(parentId: string, childId: string) {
     return app.inject({
       method: "POST",
       url: `/api/sessions/${parentId}/children/${childId}/notify-on-merge`,
     });
+  }
+
+  const terminalPr = (childId: string, outcome: "merged" | "closed" = "merged") => ({
+    sessionId: childId,
+    outcome,
+    prNumber: 7,
+    prUrl: "https://github.com/owner/notify-on-merge-test/pull/7",
+    prTitle: "Foundation",
+    branch: sessionManager.get(childId)!.branch!,
+    ...(outcome === "merged" ? { mergeSha: "deadbeefcafe1234" } : {}),
+  });
+
+  const prData = (n: number) => ({
+    url: `https://github.com/owner/notify-on-merge-test/pull/${n}`,
+    number: n,
+    base: "main",
+    title: `Step ${n}`,
+  });
+
+  // The spawn starts the child's first turn; a wake must find the child idle to start at once.
+  async function idleChild(parentId: string, title?: string): Promise<string> {
+    const childId = await spawnChild(parentId, title);
+    await waitFor(() => spawnedAgents.some((a) => a.runCalled && a.lastPrompt?.includes("Build the foundation")), 10_000);
+    spawnedAgents.find((a) => a.lastPrompt?.includes("Build the foundation"))!.finish("child-first-turn");
+    await waitFor(() => app.runnerRegistry.get(childId)?.running === false, 10_000, "child idle");
+    return childId;
+  }
+
+  async function mergeSeenByPoller(childId: string, n: number): Promise<void> {
+    githubAuth.setPrData(null);
+    githubAuth.setFindPrAnyStateResult({
+      ...prData(n), body: "", state: "closed", merged_at: "2026-10-10T02:53:43Z", additions: 3, deletions: 1,
+    });
+    app.prStatusPoller!.trackSession(childId, REPO_URL);
+    await app.prStatusPoller!.forceVerifySessionPrState(childId);
   }
 
   interface HistoryCard {
@@ -181,15 +137,7 @@ describe("Integration: notify-on-merge watch (docs/196)", () => {
     const childId = await spawnChild(parentId);
     await armWatch(parentId, childId);
 
-    await app.mergeWatchManager!.handleChildPrTerminal({
-      sessionId: childId,
-      outcome: "merged",
-      prNumber: 7,
-      prUrl: "https://github.com/owner/notify-on-merge-test/pull/7",
-      prTitle: "Foundation",
-      branch: sessionManager.get(childId)!.branch!,
-      mergeSha: "deadbeefcafe1234",
-    });
+    await app.mergeWatchManager!.handleChildPrTerminal(terminalPr(childId));
 
     expect(await parentCardOutcomes(parentId)).toEqual(["merged"]);
     // The stored notice is the delivery: the watch does not wait for a turn.
@@ -224,15 +172,7 @@ describe("Integration: notify-on-merge watch (docs/196)", () => {
     const runner = app.runnerRegistry.get(parentId)!;
     expect(runner.running).toBe(true);
 
-    await app.mergeWatchManager!.handleChildPrTerminal({
-      sessionId: childId,
-      outcome: "merged",
-      prNumber: 7,
-      prUrl: "https://github.com/owner/notify-on-merge-test/pull/7",
-      prTitle: "Foundation",
-      branch: sessionManager.get(childId)!.branch!,
-      mergeSha: "deadbeefcafe1234",
-    });
+    await app.mergeWatchManager!.handleChildPrTerminal(terminalPr(childId));
 
     expect(await parentCardOutcomes(parentId)).toEqual(["merged"]);
     expect(sessionManager.getMergeWatch(childId)?.state).toBe("delivered");
@@ -254,15 +194,7 @@ describe("Integration: notify-on-merge watch (docs/196)", () => {
     const childId = await spawnChild(parentId);
     await armWatch(parentId, childId);
 
-    const info = {
-      sessionId: childId,
-      outcome: "merged" as const,
-      prNumber: 7,
-      prUrl: "https://github.com/owner/notify-on-merge-test/pull/7",
-      prTitle: "Foundation",
-      branch: sessionManager.get(childId)!.branch!,
-      mergeSha: "deadbeefcafe1234",
-    };
+    const info = terminalPr(childId);
 
     await app.mergeWatchManager!.handleChildPrTerminal(info);
     await waitFor(() => spawnedAgents.some(isInboxTurn), 10_000, "the turn that tells the parent");
@@ -302,14 +234,8 @@ describe("Integration: notify-on-merge watch (docs/196)", () => {
     const childId = await spawnChild(parentId);
     await armWatch(parentId, childId);
 
-    const info = {
-      sessionId: childId,
-      outcome: "merged" as const,
-      prNumber: 7,
-      prUrl: "https://github.com/owner/notify-on-merge-test/pull/7",
-      prTitle: "Foundation",
-      branch: sessionManager.get(childId)!.branch!,
-    };
+    // GitHub can report a merge without its commit.
+    const info = { ...terminalPr(childId), mergeSha: undefined };
     await app.mergeWatchManager!.handleChildPrTerminal(info);
     await app.mergeWatchManager!.handleChildPrTerminal(info);
 
@@ -326,15 +252,7 @@ describe("Integration: notify-on-merge watch (docs/196)", () => {
       .spyOn(app.runnerRegistry, "getOrCreate")
       .mockImplementationOnce(() => { throw new Error("container could not be resumed"); });
 
-    await app.mergeWatchManager!.handleChildPrTerminal({
-      sessionId: childId,
-      outcome: "merged",
-      prNumber: 7,
-      prUrl: "https://github.com/owner/notify-on-merge-test/pull/7",
-      prTitle: "Foundation",
-      branch: sessionManager.get(childId)!.branch!,
-      mergeSha: "deadbeefcafe1234",
-    });
+    await app.mergeWatchManager!.handleChildPrTerminal(terminalPr(childId));
     expect(getOrCreate).toHaveBeenCalled();
     getOrCreate.mockRestore();
 
@@ -355,14 +273,7 @@ describe("Integration: notify-on-merge watch (docs/196)", () => {
     const childId = await spawnChild(parentId);
     await armWatch(parentId, childId);
 
-    await app.mergeWatchManager!.handleChildPrTerminal({
-      sessionId: childId,
-      outcome: "closed",
-      prNumber: 7,
-      prUrl: "https://github.com/owner/notify-on-merge-test/pull/7",
-      prTitle: "Foundation",
-      branch: sessionManager.get(childId)!.branch!,
-    });
+    await app.mergeWatchManager!.handleChildPrTerminal(terminalPr(childId, "closed"));
 
     expect(sessionManager.getMergeWatch(childId)?.state).toBe("closed-unmerged");
     expect(await parentCardOutcomes(parentId)).toEqual(["closed-unmerged"]);
@@ -370,16 +281,9 @@ describe("Integration: notify-on-merge watch (docs/196)", () => {
   });
 
   describe("a child that also watches its own PR (docs/239)", () => {
-    const PR = {
-      url: "https://github.com/owner/notify-on-merge-test/pull/7",
-      number: 7,
-      base: "main",
-      title: "Foundation",
-    };
-
     async function armSelf(childId: string) {
       await githubAuth.setToken("test-token");
-      githubAuth.setPrData(PR);
+      githubAuth.setPrData(prData(7));
       return app.inject({ method: "POST", url: `/api/sessions/${childId}/notify-on-merge-self` });
     }
 
@@ -401,21 +305,12 @@ describe("Integration: notify-on-merge watch (docs/196)", () => {
 
     it("one merge, seen by the poller, tells the parent AND wakes the child", { timeout: 30_000 }, async () => {
       const parentId = await createParent();
-      const childId = await spawnChild(parentId);
-      // The spawn starts the child's first turn; a wake must find the child idle to start at once.
-      await waitFor(() => spawnedAgents.some((a) => a.runCalled && a.lastPrompt?.includes("Build the foundation")));
-      spawnedAgents.find((a) => a.lastPrompt?.includes("Build the foundation"))!.finish("child-first-turn");
-      await waitFor(() => app.runnerRegistry.get(childId)?.running === false, 10_000, "child idle");
+      const childId = await idleChild(parentId);
 
       expect((await armSelf(childId)).statusCode).toBe(200);
       expect((await armWatch(parentId, childId)).statusCode).toBe(200);
 
-      githubAuth.setPrData(null);
-      githubAuth.setFindPrAnyStateResult({
-        ...PR, body: "", state: "closed", merged_at: "2026-10-10T02:53:43Z", additions: 3, deletions: 1,
-      });
-      app.prStatusPoller!.trackSession(childId, REPO_URL);
-      await app.prStatusPoller!.forceVerifySessionPrState(childId);
+      await mergeSeenByPoller(childId, 7);
 
       await waitFor(() => spawnedAgents.some(isInboxTurn), 15_000, "the turn that tells the parent");
       // A branch that can be reset gets a compaction turn before its wake; whether this one can
@@ -450,31 +345,8 @@ describe("Integration: notify-on-merge watch (docs/196)", () => {
   });
 
   describe("a parent that follows a child across several PRs (docs/196-session-notify-on-merge)", () => {
-    const prData = (n: number) => ({
-      url: `https://github.com/owner/notify-on-merge-test/pull/${n}`,
-      number: n,
-      base: "main",
-      title: `Step ${n}`,
-    });
     const settle = () => new Promise((r) => setTimeout(r, 300));
     const reportedPr = (childId: string) => sessionManager.getMergeWatch(childId)?.reportedPr;
-
-    async function idleChild(parentId: string): Promise<string> {
-      const childId = await spawnChild(parentId);
-      await waitFor(() => spawnedAgents.some((a) => a.runCalled && a.lastPrompt?.includes("Build the foundation")));
-      spawnedAgents.find((a) => a.lastPrompt?.includes("Build the foundation"))!.finish("child-first-turn");
-      await waitFor(() => app.runnerRegistry.get(childId)?.running === false, 10_000, "child idle");
-      return childId;
-    }
-
-    async function mergeSeenByPoller(childId: string, n: number): Promise<void> {
-      githubAuth.setPrData(null);
-      githubAuth.setFindPrAnyStateResult({
-        ...prData(n), body: "", state: "closed", merged_at: "2026-10-10T02:53:43Z", additions: 3, deletions: 1,
-      });
-      app.prStatusPoller!.trackSession(childId, REPO_URL);
-      await app.prStatusPoller!.forceVerifySessionPrState(childId);
-    }
 
     it("an arm after each notice gives one notice for each PR, and none twice", { timeout: 40_000 }, async () => {
       const parentId = await createParent();
@@ -515,13 +387,6 @@ describe("Integration: notify-on-merge watch (docs/196)", () => {
   });
 
   describe("the --self arm card says when its watch is gone (docs/239)", () => {
-    const prData = (n: number) => ({
-      url: `https://github.com/owner/notify-on-merge-test/pull/${n}`,
-      number: n,
-      base: "main",
-      title: `Step ${n}`,
-    });
-
     async function armSelfOn(sessionId: string, n: number): Promise<string> {
       await githubAuth.setToken("test-token");
       githubAuth.setPrData(prData(n));
@@ -538,10 +403,7 @@ describe("Integration: notify-on-merge watch (docs/196)", () => {
 
     it("replaced, cancelled and merged are in the history that a reload reads", { timeout: 40_000 }, async () => {
       // A spawned session has a branch for the poller, and its first turn left it a runner.
-      const sessionId = await spawnChild(await createParent(), "Chained");
-      await waitFor(() => spawnedAgents.some((a) => a.runCalled && a.lastPrompt?.includes("Build the foundation")));
-      spawnedAgents.find((a) => a.lastPrompt?.includes("Build the foundation"))!.finish("first-turn");
-      await waitFor(() => app.runnerRegistry.get(sessionId)?.running === false, 10_000, "session idle");
+      const sessionId = await idleChild(await createParent(), "Chained");
 
       await armSelfOn(sessionId, 7);
       const second = await armSelfOn(sessionId, 8);
@@ -558,12 +420,7 @@ describe("Integration: notify-on-merge watch (docs/196)", () => {
       expect((await armCards(sessionId)).map((c) => c.ended)).toEqual(["replaced", "cancelled"]);
 
       await armSelfOn(sessionId, 9);
-      githubAuth.setPrData(null);
-      githubAuth.setFindPrAnyStateResult({
-        ...prData(9), body: "", state: "closed", merged_at: "2026-10-10T02:53:43Z", additions: 3, deletions: 1,
-      });
-      app.prStatusPoller!.trackSession(sessionId, REPO_URL);
-      await app.prStatusPoller!.forceVerifySessionPrState(sessionId);
+      await mergeSeenByPoller(sessionId, 9);
 
       await waitFor(
         () => sessionManager.getSelfMergeWatch(sessionId)?.state === "merge-observed",

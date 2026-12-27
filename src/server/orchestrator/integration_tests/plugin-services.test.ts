@@ -107,14 +107,17 @@ interface Stack {
   commands: string[][];
 }
 
-function makeStack(): Stack {
+function makeStack(opts: { failUp?: boolean } = {}): Stack {
   const commands: string[][] = [];
   const mgr = testServiceManager({
     sessionId: SESSION_ID,
     workspaceDir,
     serviceEnvDir: path.join(sessionDir, "service-env"),
     composeConfig: { file: "docker-compose.yml", dockerSocket: false },
-    composeRunner: (async (args: string[]) => { commands.push(args); }) as ComposeRunner,
+    composeRunner: (async (args: string[]) => {
+      commands.push(args);
+      if (opts.failUp && args.includes("up")) throw new Error("compose up failed");
+    }) as ComposeRunner,
     composeQuery: (async () => "") as ComposeQuery,
     pollIntervalMs: 0,
   });
@@ -276,19 +279,7 @@ describe("plugin services in a session's stack (docs/262)", () => {
 
   it("still sends the service list when the stack fails to start (#2325)", async () => {
     writeFixture();
-    const commands: string[][] = [];
-    const mgr = testServiceManager({
-      sessionId: SESSION_ID,
-      workspaceDir,
-      serviceEnvDir: path.join(sessionDir, "service-env"),
-      composeConfig: { file: "docker-compose.yml", dockerSocket: false },
-      composeRunner: (async (args: string[]) => {
-        commands.push(args);
-        if (args.includes("up")) throw new Error("compose up failed");
-      }) as ComposeRunner,
-      composeQuery: (async () => "") as ComposeQuery,
-      pollIntervalMs: 0,
-    });
+    const stack = makeStack({ failUp: true });
     const runner = new ContainerSessionRunner({
       sessionId: SESSION_ID,
       sessionDir,
@@ -297,14 +288,9 @@ describe("plugin services in a session's stack (docs/262)", () => {
     });
     const emitted: WsServerMessage[] = [];
     runner.on("message", (msg: WsServerMessage) => emitted.push(msg));
-    runner.setServiceManager(mgr);
+    runner.setServiceManager(stack.mgr);
 
-    const services = await resolveSessionPluginServices(SESSION_ID, workspaceDir, {
-      containEgress: false,
-      projectCompose: localProjectComposeAccess(workspaceDir),
-    });
-    mgr.setPluginServices(services);
-    await expect(mgr.start()).rejects.toThrow("compose up failed");
+    await expect(startStack(stack)).rejects.toThrow("compose up failed");
 
     const list = emitted.find((m) => m.type === "service_list") as
       { services: { name: string; port?: number }[] } | undefined;
@@ -312,7 +298,7 @@ describe("plugin services in a session's stack (docs/262)", () => {
     expect((list?.services ?? []).map((s) => s.name).sort())
       .toEqual(["probe", "probe-worker", "web"]);
     expect(list?.services.find((s) => s.name === "probe")?.port)
-      .toBe(mgr.getService("probe")?.port);
+      .toBe(stack.mgr.getService("probe")?.port);
 
     // The client clears errors on service_list, so the error must follow it.
     const order = emitted.map((m) => m.type);
@@ -321,7 +307,7 @@ describe("plugin services in a session's stack (docs/262)", () => {
       .toContain("compose up failed");
 
     runner.setServiceManager(null);
-    await mgr.stop();
+    await stack.mgr.stop();
   });
 
   it("keeps the project's stack running when a plugin cannot be mounted (req 13)", async () => {

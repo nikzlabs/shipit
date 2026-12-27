@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -30,11 +30,6 @@ describe("Integration: read-only ShipIt source surface (docs/162)", () => {
   let sessionManager: SessionManager;
   let dbManager: DatabaseManager;
   let headSha: string;
-  const savedEnv = {
-    dir: process.env.SHIPIT_SOURCE_DIR,
-    buildId: process.env.SHIPIT_BUILD_ID,
-    repoUrl: process.env.SHIPIT_SOURCE_REPO_URL,
-  };
 
   beforeEach(async () => {
     dbManager = createTestDatabaseManager();
@@ -51,9 +46,9 @@ describe("Integration: read-only ShipIt source surface (docs/162)", () => {
     git(sourceDir, '-c user.email=t@t.com -c user.name=T commit -q -m init');
     headSha = execSync("git rev-parse HEAD", { cwd: sourceDir, encoding: "utf8" }).trim();
 
-    process.env.SHIPIT_SOURCE_DIR = sourceDir;
-    process.env.SHIPIT_BUILD_ID = headSha;
-    delete process.env.SHIPIT_SOURCE_REPO_URL;
+    vi.stubEnv("SHIPIT_SOURCE_DIR", sourceDir);
+    vi.stubEnv("SHIPIT_BUILD_ID", headSha);
+    vi.stubEnv("SHIPIT_SOURCE_REPO_URL", undefined);
 
     sessionManager = new SessionManager(dbManager);
     const repoStore = new RepoStore(dbManager);
@@ -75,12 +70,7 @@ describe("Integration: read-only ShipIt source surface (docs/162)", () => {
   afterEach(async () => {
     await app.close();
     dbManager.close();
-    process.env.SHIPIT_SOURCE_DIR = savedEnv.dir;
-    process.env.SHIPIT_BUILD_ID = savedEnv.buildId;
-    process.env.SHIPIT_SOURCE_REPO_URL = savedEnv.repoUrl;
-    if (savedEnv.dir === undefined) delete process.env.SHIPIT_SOURCE_DIR;
-    if (savedEnv.buildId === undefined) delete process.env.SHIPIT_BUILD_ID;
-    if (savedEnv.repoUrl === undefined) delete process.env.SHIPIT_SOURCE_REPO_URL;
+    vi.unstubAllEnvs();
     try {
       fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     } catch {

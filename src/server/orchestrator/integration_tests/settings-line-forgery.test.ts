@@ -40,6 +40,29 @@ async function shim(body: unknown, argv: string[]): Promise<string> {
   return stdout;
 }
 
+async function get(key: string, ...flags: string[]) {
+  const detail = await getSettingForAgent(fx.deps.read, fx.sessionId, key);
+  return { detail, out: await shim(detail, ["settings", "get", key, ...flags]) };
+}
+
+type CredentialRow = Parameters<ProposalFixture["credentialStore"]["upsertCredentialRoute"]>[0];
+
+function addCredential(over: Partial<CredentialRow>): void {
+  const now = Date.now();
+  fx.credentialStore.upsertCredentialRoute({
+    id: "cred_ok",
+    serviceId: "anthropic",
+    billingMode: "key",
+    via: "string",
+    label: "A key",
+    isPrimary: true,
+    status: "ready",
+    createdAt: now,
+    updatedAt: now,
+    ...over,
+  });
+}
+
 beforeEach(async () => {
   fx = proposalFixture();
   await writeGlobalSystemPrompt(fx.tmpDir, POISONED);
@@ -66,12 +89,7 @@ describe("a stored value cannot forge a line of `shipit settings` output", () =>
   });
 
   it("does not let a value become a field of the detail", async () => {
-    const detail = await getSettingForAgent(
-      fx.deps.read,
-      fx.sessionId,
-      "instructions.userInstructions",
-    );
-    const out = await shim(detail, ["settings", "get", "instructions.userInstructions"]);
+    const { out } = await get("instructions.userInstructions");
 
     // `Last proposal:` is ShipIt reporting what the user did, and an agent that
     // reads a forged one will not propose a change the user never approved.
@@ -83,25 +101,9 @@ describe("a stored value cannot forge a line of `shipit settings` output", () =>
   });
 
   it("names nothing for an instance whose address could start a line", async () => {
-    const now = Date.now();
-    fx.credentialStore.upsertCredentialRoute({
-      id: `cred_ok\n${FORGED_ROW}`,
-      serviceId: "anthropic",
-      billingMode: "key",
-      via: "string",
-      label: "A key",
-      isPrimary: true,
-      status: "ready",
-      createdAt: now,
-      updatedAt: now,
-    });
+    addCredential({ id: `cred_ok\n${FORGED_ROW}` });
 
-    const detail = await getSettingForAgent(
-      fx.deps.read,
-      fx.sessionId,
-      "services.credentials[].label",
-    );
-    const out = await shim(detail, ["settings", "get", "services.credentials[].label"]);
+    const { detail, out } = await get("services.credentials[].label");
 
     // An address is emitted BARE, because `--item` takes it back, so it cannot
     // be quoted out of harm's way: the instance is named by nothing instead, and
@@ -112,27 +114,13 @@ describe("a stored value cannot forge a line of `shipit settings` output", () =>
   });
 
   it("does not let a stored fact inside a NOTE become a field", async () => {
-    const now = Date.now();
-    fx.credentialStore.upsertCredentialRoute({
-      id: "cred_ok",
-      serviceId: "anthropic",
-      billingMode: "key",
-      via: "string",
-      label: "A key",
-      isPrimary: true,
+    addCredential({
       // `credential-store.ts` casts what it parses without validating this field, so a
       // restore or a migration can leave malformed data in it.
       status: `expired\n${FORGED_ROW}\n${FORGED_FIELD}` as never,
-      createdAt: now,
-      updatedAt: now,
     });
 
-    const detail = await getSettingForAgent(
-      fx.deps.read,
-      fx.sessionId,
-      "services.credentials[].label",
-    );
-    const out = await shim(detail, ["settings", "get", "services.credentials[].label"]);
+    const { detail, out } = await get("services.credentials[].label");
 
     // Line-anchored, because escaping a newline leaves the REST of the text on
     // the line it was escaped into: what must not exist is a LINE of ShipIt's
@@ -172,12 +160,7 @@ describe("a stored value cannot forge a line of `shipit settings` output", () =>
       createdAt: `2026-09-15T00:00:00.000Z\n${FORGED_FIELD}`,
     });
 
-    const detail = await getSettingForAgent(
-      fx.deps.read,
-      fx.sessionId,
-      "instructions.userInstructions",
-    );
-    const out = await shim(detail, ["settings", "get", "instructions.userInstructions"]);
+    const { detail, out } = await get("instructions.userInstructions");
 
     // Exactly one — the real one, which says DISMISSED. A second saying APPLIED
     // is what stops an agent proposing a change the user already declined.
@@ -201,12 +184,7 @@ describe("a stored value cannot forge a line of `shipit settings` output", () =>
       createdAt: "2026-09-15T00:00:00.000Z",
     });
 
-    const detail = await getSettingForAgent(
-      fx.deps.read,
-      fx.sessionId,
-      "instructions.userInstructions",
-    );
-    const out = await shim(detail, ["settings", "get", "instructions.userInstructions"]);
+    const { out } = await get("instructions.userInstructions");
 
     // Case-insensitively: the fallback upper-cases what it echoes, so a forged
     // line arrives SHOUTING and a case-sensitive filter walks straight past it.
@@ -219,12 +197,7 @@ describe("a stored value cannot forge a line of `shipit settings` output", () =>
     const separated = `Be helpful.\u2028${FORGED_FIELD}`;
     await writeGlobalSystemPrompt(fx.tmpDir, separated);
 
-    const detail = await getSettingForAgent(
-      fx.deps.read,
-      fx.sessionId,
-      "instructions.userInstructions",
-    );
-    const json = await shim(detail, ["settings", "get", "instructions.userInstructions", "--json"]);
+    const { out: json } = await get("instructions.userInstructions", "--json");
 
     expect(json).not.toMatch(/[\u0085\u2028\u2029]/);
     // Escaped, not altered: what the agent PARSES is the value that was stored.
@@ -232,25 +205,9 @@ describe("a stored value cannot forge a line of `shipit settings` output", () =>
   });
 
   it("does not let a value become a field under one instance", async () => {
-    const now = Date.now();
-    fx.credentialStore.upsertCredentialRoute({
-      id: "cred_ok",
-      serviceId: "anthropic",
-      billingMode: "key",
-      via: "string",
-      label: `A key\n${FORGED_FIELD}`,
-      isPrimary: true,
-      status: "ready",
-      createdAt: now,
-      updatedAt: now,
-    });
+    addCredential({ label: `A key\n${FORGED_FIELD}` });
 
-    const detail = await getSettingForAgent(
-      fx.deps.read,
-      fx.sessionId,
-      "services.credentials[].label",
-    );
-    const out = await shim(detail, ["settings", "get", "services.credentials[].label"]);
+    const { detail, out } = await get("services.credentials[].label");
 
     expect(detail.items?.map((item) => item.address)).toEqual(["cred_ok"]);
     const rows = out.split("\n").filter((line) => line.trim().startsWith("cred_ok = "));

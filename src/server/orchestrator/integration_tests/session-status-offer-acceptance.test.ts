@@ -14,6 +14,7 @@ import {
   TestClient,
   StubAuthManager,
   FakeClaudeProcess,
+  waitFor,
   waitForClaude,
   createTestCredentialStore,
   createTestDatabaseManager,
@@ -80,15 +81,6 @@ describe("Integration: session status offers are taken on acceptance", () => {
     return sessionId;
   }
 
-  /** The frame the handler answers with; receiving it proves the send was processed. */
-  async function waitFor(client: TestClient, type: string): Promise<void> {
-    for (let i = 0; i < 400; i++) {
-      const msg = await client.receive(5000);
-      if (msg.type === type) return;
-    }
-    throw new Error(`no ${type} frame arrived`);
-  }
-
   function takenAt(sessionId: string): string | undefined {
     return sessionManager.get(sessionId)?.sessionStatus?.actions[0].takenAt;
   }
@@ -99,9 +91,9 @@ describe("Integration: session status offers are taken on acceptance", () => {
     const sessionId = await startTurnWithStoredCard(client);
 
     client.send({ type: "send_message", text: "Wire it", sessionStatusOfferIds: ["o1"] });
-    await waitFor(client, "message_queued");
+    await client.receiveType("message_queued", 5000);
     // The mark is a chained serialized write, so it settles on a later tick.
-    for (let i = 0; i < 100 && !takenAt(sessionId); i++) await new Promise((r) => setTimeout(r, 10));
+    await waitFor(() => takenAt(sessionId) !== undefined, "the offer was taken");
 
     expect(takenAt(sessionId)).toBeTruthy();
     client.close();
@@ -114,12 +106,12 @@ describe("Integration: session status offers are taken on acceptance", () => {
 
     for (let i = 0; i < 50; i++) {
       client.send({ type: "send_message", text: `filler ${i}` });
-      await waitFor(client, "message_queued");
+      await client.receiveType("message_queued", 5000);
     }
 
     client.send({ type: "send_message", text: "Wire it", sessionStatusOfferIds: ["o1"] });
     // The refusal is what the handler answers with once the queue is full.
-    await waitFor(client, "error");
+    await client.receiveType("error", 5000);
     await new Promise((r) => setTimeout(r, 50));
 
     expect(takenAt(sessionId)).toBeUndefined();

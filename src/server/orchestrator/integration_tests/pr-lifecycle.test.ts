@@ -16,6 +16,7 @@ import { DatabaseManager } from "../../shared/database.js";
 import { SessionManager } from "../sessions.js";
 import { ChatHistoryManager } from "../chat-history.js";
 import { UsageManager } from "../usage.js";
+import type { CredentialStore } from "../credential-store.js";
 import type { FastifyInstance } from "fastify";
 
 let tmpDir: string;
@@ -25,6 +26,23 @@ let sessionId: string;
 let sessionDir: string;
 let sessionManager: SessionManager;
 let dbManager: DatabaseManager;
+let credentialStore: CredentialStore;
+
+function startApp(createGitManager = (dir: string) => new GitManager(dir)): Promise<FastifyInstance> {
+  return buildApp({
+    credentialStore,
+    workspaceDir: tmpDir,
+    createGitManager,
+    agentFactory: () => new FakeClaudeProcess() as any,
+    authManager: new StubAuthManager() as any,
+    githubAuthManager: githubAuth as any,
+    sessionManager,
+    chatHistoryManager: new ChatHistoryManager(dbManager),
+    usageManager: new UsageManager(dbManager),
+    serveStatic: false,
+    generateText: async () => "## Summary\nTest changes.\n\n## Changes\n- Added feature",
+  });
+}
 
 beforeEach(async () => {
   dbManager = createTestDatabaseManager();
@@ -36,7 +54,7 @@ beforeEach(async () => {
   sessionDir = path.join(tmpDir, "sessions", sessionId);
   fs.mkdirSync(sessionDir, { recursive: true });
 
-  const credentialStore = createTestCredentialStore(tmpDir);
+  credentialStore = createTestCredentialStore(tmpDir);
   const git = new GitManager(sessionDir);
   await git.init();
 
@@ -49,19 +67,7 @@ beforeEach(async () => {
   sessionManager = new SessionManager(dbManager);
   sessionManager.track(sessionId, "Test session", sessionDir);
 
-  app = await buildApp({
-    credentialStore,
-    workspaceDir: tmpDir,
-    createGitManager: (dir: string) => new GitManager(dir),
-    agentFactory: () => new FakeClaudeProcess() as any,
-    authManager: new StubAuthManager() as any,
-    githubAuthManager: githubAuth as any,
-    sessionManager,
-    chatHistoryManager: new ChatHistoryManager(dbManager),
-    usageManager: new UsageManager(dbManager),
-    serveStatic: false,
-    generateText: async () => "## Summary\nTest changes.\n\n## Changes\n- Added feature",
-  });
+  app = await startApp();
 });
 
 afterEach(async () => {
@@ -143,27 +149,15 @@ describe("POST /api/sessions/:id/pr/quick", () => {
     githubAuth.setPrData(null);
 
     await app.close();
-    app = await buildApp({
-      credentialStore: createTestCredentialStore(tmpDir),
-      workspaceDir: tmpDir,
-      createGitManager: (dir: string) => {
-        const realGit = new GitManager(dir);
-        return new Proxy(realGit, {
-          get(target, prop) {
-            if (prop === "push") return async () => {};
-            if (prop === "listRemoteBranches") return async () => ["main"];
-            return (target as never)[prop as never];
-          },
-        });
-      },
-      agentFactory: () => new FakeClaudeProcess() as any,
-      authManager: new StubAuthManager() as any,
-      githubAuthManager: githubAuth as any,
-      sessionManager,
-      chatHistoryManager: new ChatHistoryManager(dbManager),
-      usageManager: new UsageManager(dbManager),
-      serveStatic: false,
-      generateText: async () => "## Summary\nTest changes.\n\n## Changes\n- Added feature",
+    app = await startApp((dir) => {
+      const realGit = new GitManager(dir);
+      return new Proxy(realGit, {
+        get(target, prop) {
+          if (prop === "push") return async () => {};
+          if (prop === "listRemoteBranches") return async () => ["main"];
+          return (target as never)[prop as never];
+        },
+      });
     });
 
     const res = await app.inject({

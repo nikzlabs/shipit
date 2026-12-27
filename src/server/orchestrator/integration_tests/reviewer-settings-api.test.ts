@@ -76,6 +76,9 @@ describe("Integration: reviewer settings over HTTP (docs/261 phase 3)", () => {
     return res.json().settings.reviewers as ReviewerSlotView[];
   }
 
+  const putReviewers = (reviewers: unknown) =>
+    app.inject({ method: "PUT", url: "/api/settings", payload: { reviewers } });
+
   it("round-trips a pin through the route, the store and the response", async () => {
     await addCredential("anthropic");
 
@@ -84,18 +87,12 @@ describe("Integration: reviewer settings over HTTP (docs/261 phase 3)", () => {
     const target = before[0].resolved;
     expect(target, "an install with a credential must resolve a reviewer").toBeTruthy();
 
-    const res = await app.inject({
-      method: "PUT",
-      url: "/api/settings",
-      payload: {
-        reviewers: {
-          first: {
-            serviceId: "anthropic",
-            billingMode: "key",
-            modelId: "claude-sonnet-5",
-            reasoningEffort: "low",
-          },
-        },
+    const res = await putReviewers({
+      first: {
+        serviceId: "anthropic",
+        billingMode: "key",
+        modelId: "claude-sonnet-5",
+        reasoningEffort: "low",
       },
     });
     expect(res.statusCode, res.body).toBe(200);
@@ -116,14 +113,8 @@ describe("Integration: reviewer settings over HTTP (docs/261 phase 3)", () => {
 
   it("stores a complete pin when the level is omitted", async () => {
     await addCredential("anthropic");
-    const res = await app.inject({
-      method: "PUT",
-      url: "/api/settings",
-      payload: {
-        reviewers: {
-          first: { serviceId: "anthropic", billingMode: "key", modelId: "claude-opus-5" },
-        },
-      },
+    const res = await putReviewers({
+      first: { serviceId: "anthropic", billingMode: "key", modelId: "claude-opus-5" },
     });
     expect(res.statusCode, res.body).toBe(200);
 
@@ -137,22 +128,12 @@ describe("Integration: reviewer settings over HTTP (docs/261 phase 3)", () => {
 
   it("returns a slot to auto-configuration with null", async () => {
     await addCredential("anthropic");
-    await app.inject({
-      method: "PUT",
-      url: "/api/settings",
-      payload: {
-        reviewers: {
-          first: { serviceId: "anthropic", billingMode: "key", modelId: "claude-sonnet-5" },
-        },
-      },
+    await putReviewers({
+      first: { serviceId: "anthropic", billingMode: "key", modelId: "claude-sonnet-5" },
     });
     expect(credentialStore.getReviewerPin("first")).toBeTruthy();
 
-    const res = await app.inject({
-      method: "PUT",
-      url: "/api/settings",
-      payload: { reviewers: { first: null } },
-    });
+    const res = await putReviewers({ first: null });
     expect(res.statusCode, res.body).toBe(200);
     expect(credentialStore.getReviewerPin("first")).toBeUndefined();
     expect((res.json().reviewers as ReviewerSlotView[])[0].source).toBe("auto");
@@ -160,15 +141,9 @@ describe("Integration: reviewer settings over HTTP (docs/261 phase 3)", () => {
 
   it("writes nothing when any slot in the request is invalid", async () => {
     await addCredential("anthropic");
-    const res = await app.inject({
-      method: "PUT",
-      url: "/api/settings",
-      payload: {
-        reviewers: {
-          first: { serviceId: "anthropic", billingMode: "key", modelId: "claude-opus-5" },
-          second: { serviceId: "openai", billingMode: "key", modelId: "gpt-5.6-sol" },
-        },
-      },
+    const res = await putReviewers({
+      first: { serviceId: "anthropic", billingMode: "key", modelId: "claude-opus-5" },
+      second: { serviceId: "openai", billingMode: "key", modelId: "gpt-5.6-sol" },
     });
     expect(res.statusCode).toBe(400);
     expect(credentialStore.getReviewerPin("first")).toBeUndefined();
@@ -177,18 +152,12 @@ describe("Integration: reviewer settings over HTTP (docs/261 phase 3)", () => {
 
   it("re-derives a level the derived selection does not offer, and says what it stored", async () => {
     await addCredential("anthropic");
-    const res = await app.inject({
-      method: "PUT",
-      url: "/api/settings",
-      payload: {
-        reviewers: {
-          first: {
-            serviceId: "anthropic",
-            billingMode: "key",
-            modelId: "claude-opus-5",
-            reasoningEffort: "minimal",
-          },
-        },
+    const res = await putReviewers({
+      first: {
+        serviceId: "anthropic",
+        billingMode: "key",
+        modelId: "claude-opus-5",
+        reasoningEffort: "minimal",
       },
     });
     expect(res.statusCode, res.body).toBe(200);
@@ -207,7 +176,7 @@ describe("Integration: reviewer settings over HTTP (docs/261 phase 3)", () => {
     ["a malformed pin", { first: { serviceId: "anthropic", billingMode: "key" } }],
   ])("refuses %s with a 400", async (_label, reviewers) => {
     await addCredential("anthropic");
-    const res = await app.inject({ method: "PUT", url: "/api/settings", payload: { reviewers } });
+    const res = await putReviewers(reviewers);
     expect(res.statusCode).toBe(400);
     expect(credentialStore.getReviewerPin("first")).toBeUndefined();
   });
@@ -217,7 +186,7 @@ describe("Integration: reviewer settings over HTTP (docs/261 phase 3)", () => {
     ["a scalar", 42],
     ["an array", []],
   ])("refuses a reviewers container that is %s", async (_label, reviewers) => {
-    const res = await app.inject({ method: "PUT", url: "/api/settings", payload: { reviewers } });
+    const res = await putReviewers(reviewers);
     expect(res.statusCode).toBe(400);
   });
 

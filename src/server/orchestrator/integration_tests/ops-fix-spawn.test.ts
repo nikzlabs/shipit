@@ -42,18 +42,11 @@ describe("Integration: Ops ShipIt fix-session spawn (docs/162)", () => {
   let buildSha: string;
   let agents: FakeClaudeProcess[];
   let port: number;
-  let origGitTerminalPrompt: string | undefined;
-  const savedEnv = {
-    dir: process.env.SHIPIT_SOURCE_DIR,
-    buildId: process.env.SHIPIT_BUILD_ID,
-    repoUrl: process.env.SHIPIT_SOURCE_REPO_URL,
-  };
 
   beforeEach(async () => {
     dbManager = createTestDatabaseManager();
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "shipit-fix-spawn-"));
-    origGitTerminalPrompt = process.env.GIT_TERMINAL_PROMPT;
-    process.env.GIT_TERMINAL_PROMPT = "0";
+    vi.stubEnv("GIT_TERMINAL_PROMPT", "0");
 
     sessionManager = new SessionManager(dbManager);
     repoStore = new RepoStore(dbManager);
@@ -73,10 +66,10 @@ describe("Integration: Ops ShipIt fix-session spawn (docs/162)", () => {
     // Use the same repository for running source and the child's cache.
     const cacheDir = getRepoCacheDir(tmpDir, SHIPIT_REPO_URL);
     buildSha = execSync("git rev-parse HEAD", { cwd: cacheDir, encoding: "utf8" }).trim();
-    process.env.SHIPIT_SOURCE_DIR = cacheDir;
-    process.env.SHIPIT_BUILD_ID = buildSha;
+    vi.stubEnv("SHIPIT_SOURCE_DIR", cacheDir);
+    vi.stubEnv("SHIPIT_BUILD_ID", buildSha);
     // Override the local file URL created by the test's insteadOf redirect.
-    process.env.SHIPIT_SOURCE_REPO_URL = SHIPIT_REPO_URL;
+    vi.stubEnv("SHIPIT_SOURCE_REPO_URL", SHIPIT_REPO_URL);
 
     github = new StubGitHubAuthManager();
     await github.setToken("test-token");
@@ -105,14 +98,7 @@ describe("Integration: Ops ShipIt fix-session spawn (docs/162)", () => {
   afterEach(async () => {
     await app.close();
     dbManager.close();
-    process.env.SHIPIT_SOURCE_DIR = savedEnv.dir;
-    process.env.SHIPIT_BUILD_ID = savedEnv.buildId;
-    process.env.SHIPIT_SOURCE_REPO_URL = savedEnv.repoUrl;
-    if (savedEnv.dir === undefined) delete process.env.SHIPIT_SOURCE_DIR;
-    if (savedEnv.buildId === undefined) delete process.env.SHIPIT_BUILD_ID;
-    if (savedEnv.repoUrl === undefined) delete process.env.SHIPIT_SOURCE_REPO_URL;
-    if (origGitTerminalPrompt === undefined) delete process.env.GIT_TERMINAL_PROMPT;
-    else process.env.GIT_TERMINAL_PROMPT = origGitTerminalPrompt;
+    vi.unstubAllEnvs();
     await new Promise((r) => setTimeout(r, 50));
     try {
       fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
@@ -129,15 +115,18 @@ describe("Integration: Ops ShipIt fix-session spawn (docs/162)", () => {
     return sessionId;
   }
 
+  const spawnFix = (parentId: string, overrides: Record<string, unknown> = {}) =>
+    app.inject({
+      method: "POST",
+      url: `/api/sessions/${parentId}/spawn`,
+      payload: { prompt: "Fix the container recreate loop", title: "Fix container recreate loop", shipitSource: true, ...overrides },
+    });
+
   it("spawns a writable fix child branched from the exact inspected commit", { timeout: 20_000 }, async () => {
     const parentId = await createOpsParent();
     github.setRepoWriteAccess(true);
 
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: { prompt: "Fix the container recreate loop", title: "Fix container recreate loop", shipitSource: true, spawnedByTurn: "turn-1" },
-    });
+    const res = await spawnFix(parentId, { spawnedByTurn: "turn-1" });
 
     expect(res.statusCode).toBe(200);
     const body = res.json() as {
@@ -170,11 +159,7 @@ describe("Integration: Ops ShipIt fix-session spawn (docs/162)", () => {
     const setNotice = vi.spyOn(ChatHistoryManager.prototype, "setNotice");
 
     try {
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${parentId}/spawn`,
-        payload: { prompt: "Fix it", title: "Fix it", shipitSource: true, spawnedByTurn: "turn-1" },
-      });
+      const res = await spawnFix(parentId, { spawnedByTurn: "turn-1" });
 
       const { sessionId } = res.json() as { sessionId: string };
       const lfs = setNotice.mock.calls.filter(([id, notice]) => id === sessionId && notice === "workspace-lfs");
@@ -183,7 +168,6 @@ describe("Integration: Ops ShipIt fix-session spawn (docs/162)", () => {
       expect(setNotice).toHaveBeenCalledWith(sessionId, "workspace-stale-code", null);
     } finally {
       setNotice.mockRestore();
-      vi.unstubAllEnvs();
     }
   });
 
@@ -191,15 +175,10 @@ describe("Integration: Ops ShipIt fix-session spawn (docs/162)", () => {
     const parentId = await createOpsParent();
     github.setRepoWriteAccess(true);
 
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: {
-        prompt: "Preview pane never reloads after editing shipit.yaml\n\nrepro steps...",
-        title: "Fix preview reload on shipit.yaml edit",
-        shipitSource: true,
-        spawnedByTurn: "turn-1",
-      },
+    const res = await spawnFix(parentId, {
+      prompt: "Preview pane never reloads after editing shipit.yaml\n\nrepro steps...",
+      title: "Fix preview reload on shipit.yaml edit",
+      spawnedByTurn: "turn-1",
     });
     expect(res.statusCode).toBe(200);
     const { sessionId } = res.json() as { sessionId: string };
@@ -213,11 +192,7 @@ describe("Integration: Ops ShipIt fix-session spawn (docs/162)", () => {
     const parentId = await createOpsParent();
     github.setRepoWriteAccess(true);
 
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: { prompt: "Fix the container recreate loop", shipitSource: true },
-    });
+    const res = await spawnFix(parentId, { title: undefined });
 
     expect(res.statusCode).toBe(400);
     expect(res.json().error).toMatch(/title is required/i);
@@ -232,11 +207,7 @@ describe("Integration: Ops ShipIt fix-session spawn (docs/162)", () => {
     const parentClient = await TestClient.connect(port, parentId);
 
     try {
-      const res = await app.inject({
-        method: "POST",
-        url: `/api/sessions/${parentId}/spawn`,
-        payload: { prompt: "Fix the container recreate loop\nmore detail", title: "Fix container recreate loop", shipitSource: true, spawnedByTurn: "turn-1" },
-      });
+      const res = await spawnFix(parentId, { prompt: "Fix the container recreate loop\nmore detail", spawnedByTurn: "turn-1" });
       expect(res.statusCode).toBe(200);
 
       const spawnedMsg = (await parentClient.receiveType("session_spawned", 5000)) as {
@@ -264,11 +235,7 @@ describe("Integration: Ops ShipIt fix-session spawn (docs/162)", () => {
     const parentId = await createOpsParent();
     github.setRepoWriteAccess(false);
 
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: { prompt: "Fix the bug", title: "Fix the bug", shipitSource: true },
-    });
+    const res = await spawnFix(parentId);
 
     expect(res.statusCode).toBe(403);
     expect(res.json().error).toMatch(/report_shipit_bug/i);
@@ -276,13 +243,6 @@ describe("Integration: Ops ShipIt fix-session spawn (docs/162)", () => {
     const children = await app.inject({ method: "GET", url: `/api/sessions/${parentId}/children` });
     expect((children.json().children as unknown[]).length).toBe(0);
   });
-
-  const spawnFix = (parentId: string) =>
-    app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: { prompt: "Fix the container recreate loop", title: "Fix container recreate loop", shipitSource: true },
-    });
 
   // docs/243-agent-messaging-trust-gate req 7. The incident: on a host that had never trusted
   // its own source repository, each fix spawn created a child and then refused its prompt.
@@ -337,11 +297,7 @@ describe("Integration: Ops ShipIt fix-session spawn (docs/162)", () => {
     process.env.SHIPIT_BUILD_ID = execSync("git rev-parse HEAD", { cwd: strayDir, encoding: "utf8" }).trim();
     const markStarted = vi.spyOn(sessionManager, "markStarted");
 
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${parentId}/spawn`,
-      payload: { prompt: "Fix the bug", title: "Fix the bug", shipitSource: true },
-    });
+    const res = await spawnFix(parentId);
 
     expect(res.statusCode).toBe(400);
     expect(res.json().error).toMatch(/Failed to reset to base/);
@@ -359,11 +315,7 @@ describe("Integration: Ops ShipIt fix-session spawn (docs/162)", () => {
     const { sessionId: normalParent } = res0.json() as { sessionId: string };
     github.setRepoWriteAccess(true);
 
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${normalParent}/spawn`,
-      payload: { prompt: "Fix the bug", shipitSource: true },
-    });
+    const res = await spawnFix(normalParent, { title: undefined });
     expect(res.statusCode).toBe(403);
     expect(res.json().error).toMatch(/only available in Ops sessions/i);
   });

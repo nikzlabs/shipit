@@ -898,6 +898,13 @@ export async function createTestSession(
   return { sessionId, sessionDir };
 }
 
+export function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
 export interface SseEvent { event: string; data: unknown }
 
 /**
@@ -958,6 +965,24 @@ export async function waitForClaude(
     if (c?.runCalled && c !== notInstance) return c;
     if (Date.now() > deadline) throw new Error("Timed out waiting for ClaudeProcess.run()");
     await new Promise((r) => setTimeout(r, 10));
+  }
+}
+
+/** Send a user turn, let the agent answer it, and return the prompt it was given. */
+export async function answeredTurn(client: TestClient, agents: FakeClaudeProcess[], text: string): Promise<string> {
+  const before = agents.length;
+  client.send({ type: "send_message", text });
+  const deadline = Date.now() + 5000;
+  for (;;) {
+    const agent = agents[before];
+    if (agent?.runCalled) {
+      agent.emit("event", { type: "result", subtype: "success", session_id: "agent-sid" });
+      agent.emit("done", 0);
+      await new Promise((r) => setTimeout(r, 50));
+      return agent.lastPrompt;
+    }
+    if (Date.now() > deadline) throw new Error(`no agent ran for ${JSON.stringify(text)}`);
+    await new Promise((r) => setTimeout(r, 25));
   }
 }
 

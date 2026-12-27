@@ -20,6 +20,7 @@ import {
   createTestSession,
   recordSse,
   waitFor,
+  waitForClaude,
 } from "./test-helpers.js";
 import { testDispatch } from "./dispatch-test-helpers.js";
 import type { SessionRunnerRegistry } from "../session-runner.js";
@@ -87,15 +88,7 @@ describe("Integration: session message inbox", () => {
     (await app.inject({ method: "POST", url: `/api/sessions/${sessionId}/inbox/read`, payload: { all } }))
       .json().messages as { id: number; text: string; from?: { sessionId: string; relation: string } }[];
 
-  async function agentRun(index: number): Promise<FakeClaudeProcess> {
-    const deadline = Date.now() + 5000;
-    for (;;) {
-      const agent = agents[index];
-      if (agent?.runCalled) return agent;
-      if (Date.now() > deadline) throw new Error(`agent ${index} did not run`);
-      await new Promise((r) => setTimeout(r, 25));
-    }
-  }
+  const agentRun = (index: number) => waitForClaude(() => agents[index] ?? null);
 
   async function finish(agent: FakeClaudeProcess): Promise<void> {
     agent.emit("event", { type: "result", subtype: "success", session_id: "agent-sid" });

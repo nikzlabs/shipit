@@ -29,11 +29,10 @@ describe("Integration: WS connect honours an explicit harness pick (planning#389
   let dbManager: DatabaseManager;
   const savedEnv: Record<string, string | undefined> = {};
 
-  // Rebuild the registry after changing its install report, retaining session rows.
-  async function restartAppWith(harnesses: string[]): Promise<void> {
-    await app.close();
+  async function startAppWith(harnesses: string[]): Promise<void> {
     const reportPath = path.join(tmpDir, "installed.json");
     fs.writeFileSync(reportPath, JSON.stringify({ harnesses }));
+    process.env.SHIPIT_AGENTS_INSTALL_REPORT = reportPath;
     app = await buildApp({
       credentialStore: createTestCredentialStore(tmpDir),
       createGitManager: (dir: string) => new GitManager(dir),
@@ -49,6 +48,12 @@ describe("Integration: WS connect honours an explicit harness pick (planning#389
     port = match ? Number(match[1]) : 0;
   }
 
+  // Rebuild the registry after changing its install report, retaining session rows.
+  async function restartAppWith(harnesses: string[]): Promise<void> {
+    await app.close();
+    await startAppWith(harnesses);
+  }
+
   beforeEach(async () => {
     // Supply credentials so model eligibility depends on harness support.
     for (const name of ["DEEPSEEK_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"]) {
@@ -59,24 +64,9 @@ describe("Integration: WS connect honours an explicit harness pick (planning#389
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "shipit-connect-harness-"));
 
     savedEnv.SHIPIT_AGENTS_INSTALL_REPORT = process.env.SHIPIT_AGENTS_INSTALL_REPORT;
-    const reportPath = path.join(tmpDir, "installed.json");
-    fs.writeFileSync(reportPath, JSON.stringify({ harnesses: ["claude", "codex", "opencode"] }));
-    process.env.SHIPIT_AGENTS_INSTALL_REPORT = reportPath;
 
     sessions = new SessionManager(dbManager);
-    app = await buildApp({
-      credentialStore: createTestCredentialStore(tmpDir),
-      createGitManager: (dir: string) => new GitManager(dir),
-      sessionManager: sessions,
-      chatHistoryManager: new ChatHistoryManager(dbManager),
-      authManager: new StubAuthManager() as unknown as AuthManager,
-      agentFactory: () => new FakeClaudeProcess() as any,
-      workspaceDir: tmpDir,
-      serveStatic: false,
-    });
-    const address = await app.listen({ port: 0, host: "127.0.0.1" });
-    const match = /:(\d+)$/.exec(address);
-    port = match ? Number(match[1]) : 0;
+    await startAppWith(["claude", "codex", "opencode"]);
   });
 
   afterEach(async () => {

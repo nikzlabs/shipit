@@ -2,7 +2,6 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import http from "node:http";
 import { buildApp } from "../index.js";
 import { GitManager } from "../../shared/git.js";
 import { SessionManager } from "../sessions.js";
@@ -14,6 +13,8 @@ import {
   FakeClaudeProcess,
   TestClient,
   createTestDatabaseManager,
+  recordSse,
+  waitFor,
 } from "./test-helpers.js";
 import type { PrStatusSummary } from "../../shared/types.js";
 import { HOLD_SETTLE_MS } from "../auto-merge-manager.js";
@@ -23,76 +24,11 @@ import { GitHubAuthManager } from "../github-auth.js";
 import { CredentialStore } from "../credential-store.js";
 import { initGlobalGitConfig } from "../git-config.js";
 
-interface SseFrame {
-  event: string;
-  data: Record<string, unknown>;
-}
+type SseRecord = Awaited<ReturnType<typeof recordSse>>;
 
-class SseTestClient {
-  private req: http.ClientRequest;
-  private buffer = "";
-  private frames: SseFrame[] = [];
-  private returned = new Set<number>();
-
-  private constructor(req: http.ClientRequest) {
-    this.req = req;
-  }
-
-  static connect(port: number): Promise<SseTestClient> {
-    return new Promise((resolve, reject) => {
-      const req = http.get(
-        `http://127.0.0.1:${port}/api/events`,
-        { headers: { Accept: "text/event-stream" } },
-        (res) => {
-          res.setEncoding("utf-8");
-          res.on("data", (chunk: string) => client.ingest(chunk));
-        },
-      );
-      const client = new SseTestClient(req);
-      req.on("error", reject);
-      req.on("response", () => setTimeout(() => resolve(client), 20));
-    });
-  }
-
-  private ingest(chunk: string): void {
-    this.buffer += chunk;
-    let sep: number;
-    while ((sep = this.buffer.indexOf("\n\n")) !== -1) {
-      const raw = this.buffer.slice(0, sep);
-      this.buffer = this.buffer.slice(sep + 2);
-      let event = "message";
-      const dataLines: string[] = [];
-      for (const line of raw.split("\n")) {
-        if (line.startsWith("event:")) event = line.slice(6).trim();
-        else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
-      }
-      if (dataLines.length === 0) continue;
-      try {
-        this.frames.push({ event, data: JSON.parse(dataLines.join("\n")) });
-      } catch {
-        // Non-JSON keepalive / comment — ignore.
-      }
-    }
-  }
-
-  async waitFor(event: string, timeoutMs = 4000): Promise<Record<string, unknown>> {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      for (let i = 0; i < this.frames.length; i++) {
-        if (this.returned.has(i)) continue;
-        if (this.frames[i].event === event) {
-          this.returned.add(i);
-          return this.frames[i].data;
-        }
-      }
-      await new Promise((r) => setTimeout(r, 10));
-    }
-    throw new Error(`SSE waitFor("${event}") timed out after ${timeoutMs}ms`);
-  }
-
-  close(): void {
-    this.req.destroy();
-  }
+async function firstEvent(sse: SseRecord, event: string, timeoutMs = 4000): Promise<Record<string, unknown>> {
+  await waitFor(() => sse.events.some((e) => e.event === event), event, timeoutMs);
+  return sse.events.find((e) => e.event === event)!.data as Record<string, unknown>;
 }
 
 function prSummary(sessionId: string, prState: PrStatusSummary["prState"]): PrStatusSummary {
@@ -119,7 +55,7 @@ describe("Integration: /api/events initial snapshot is authoritative", () => {
   let tmpDir: string;
   let dbManager: DatabaseManager;
   let sessionManager: SessionManager;
-  let sse: SseTestClient | null = null;
+  let sse: SseRecord | null = null;
   let ws: TestClient | null = null;
   let port: number;
 
@@ -173,15 +109,15 @@ describe("Integration: /api/events initial snapshot is authoritative", () => {
 
   it("always sends active_runners on connect, even with no active runners", async () => {
     await start();
-    sse = await SseTestClient.connect(port);
-    const data = await sse.waitFor("active_runners");
+    sse = await recordSse(port);
+    const data = await firstEvent(sse, "active_runners");
     expect(data.sessionIds).toEqual([]);
   });
 
   it("always sends pr_status as an authoritative snapshot on connect", async () => {
     await start();
-    sse = await SseTestClient.connect(port);
-    const data = await sse.waitFor("pr_status");
+    sse = await recordSse(port);
+    const data = await firstEvent(sse, "pr_status");
     expect(data.isSnapshot).toBe(true);
     expect(data.updates).toEqual([]);
   });
@@ -190,8 +126,8 @@ describe("Integration: /api/events initial snapshot is authoritative", () => {
   it("snapshots only the sidebar's PR statuses, and names that scope", async () => {
     seedSidebarAndArchivedPrs();
     await start();
-    sse = await SseTestClient.connect(port);
-    const data = await sse.waitFor("pr_status");
+    sse = await recordSse(port);
+    const data = await firstEvent(sse, "pr_status");
     const updates = data.updates as PrStatusSummary[];
     expect(updates.map((u) => u.sessionId)).toEqual(["visible-1"]);
     expect(data.scope).toEqual(["visible-1"]);
@@ -213,8 +149,8 @@ describe("Integration: /api/events initial snapshot is authoritative", () => {
     dbManager.close();
 
     await boot();
-    sse = await SseTestClient.connect(port);
-    const { updates } = await sse.waitFor("pr_status");
+    sse = await recordSse(port);
+    const { updates } = await firstEvent(sse, "pr_status");
     expect((updates as PrStatusSummary[])[0].autoMerge).toMatchObject({
       enabled: true, managed: true, managedReason: "session-live",
     });
@@ -252,21 +188,21 @@ describe("Integration: /api/events initial snapshot is authoritative", () => {
     if (resolved) {
       mergeable = "MERGEABLE";
       await poller.forceRefreshSession("archived-1");
-      sse = await SseTestClient.connect(port);
-      await expect(sse.waitFor("merge_held", 200)).rejects.toThrow("timed out");
+      sse = await recordSse(port);
+      await expect(firstEvent(sse, "merge_held", 200)).rejects.toThrow("timed out");
       return;
     }
 
-    sse = await SseTestClient.connect(port);
-    const { message, prUrl } = await sse.waitFor("merge_held");
+    sse = await recordSse(port);
+    const { message, prUrl } = await firstEvent(sse, "merge_held");
     expect(prUrl).toMatch(/\/pull\/42$/);
     expect(message).toContain("Fix login");
     expect(message).toContain("#42");
     expect(message).toContain("conflicts with main");
     sse.close();
 
-    sse = await SseTestClient.connect(port);
-    await expect(sse.waitFor("merge_held", 200)).rejects.toThrow("timed out");
+    sse = await recordSse(port);
+    await expect(firstEvent(sse, "merge_held", 200)).rejects.toThrow("timed out");
   });
 
   it("forgets the commit that an eviction verified once a runner can change the files", async () => {
@@ -293,8 +229,8 @@ describe("Integration: /api/events initial snapshot is authoritative", () => {
     it("stay off the session list every tab receives", async () => {
       seedHeavySession();
       await start();
-      sse = await SseTestClient.connect(port);
-      const data = await sse.waitFor("session_list");
+      sse = await recordSse(port);
+      const data = await firstEvent(sse, "session_list");
       const row = (data.sessions as Record<string, unknown>[]).find((s) => s.id === "open-1");
       expect(row).toBeDefined();
       expect(row).not.toHaveProperty("sessionStatus");

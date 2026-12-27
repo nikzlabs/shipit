@@ -22,7 +22,6 @@ import { RepoStore } from "../repo-store.js";
 import { SecretStore } from "../secret-store.js";
 import { AgentMergeClaimStore } from "../agent-merge-claims.js";
 import { createBareCacheDirHelper } from "../session-dir-factory.js";
-import type { WsServerMessage } from "../../shared/types.js";
 
 let tmpDir: string;
 let app: Awaited<ReturnType<typeof buildApp>>;
@@ -103,28 +102,24 @@ afterEach(async () => {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 
-async function setupPrimedSession(): Promise<{ sessionId: string; sessionDir: string }> {
+function git(dir: string, cmd: string): string {
+  return execSync(cmd, { cwd: dir, env: { ...process.env, HOME: tmpDir } }).toString().trim();
+}
+
+async function createBareSession(): Promise<{ sessionId: string; sessionDir: string }> {
   client.send({ type: "send_message", text: "hello" });
   const claude = await waitForClaude(() => latestClaude);
-  claude.emit("event", {
-    type: "system",
-    subtype: "init",
-    session_id: "agent-session-1",
-  });
+  claude.emit("event", { type: "system", subtype: "init", session_id: "agent-session-1" });
   claude.finish("agent-session-1");
-
-  const deadline = Date.now() + 3000;
-  while (Date.now() < deadline) {
-    try {
-      await client.receive(500);
-    } catch {
-      break;
-    }
-  }
-
+  await client.drain({ quietMs: 500 });
   const sessionsDir = path.join(tmpDir, "sessions");
   const sessionId = fs.readdirSync(sessionsDir)[0];
   const sessionDir = path.join(sessionsDir, sessionId, "workspace");
+  return { sessionId, sessionDir };
+}
+
+async function setupPrimedSession(): Promise<{ sessionId: string; sessionDir: string }> {
+  const { sessionId, sessionDir } = await createBareSession();
 
   execSync("git remote add origin https://github.com/test-user/test-repo.git", {
     cwd: sessionDir,
@@ -155,32 +150,26 @@ async function withLiveTurn<T>(sessionId: string, fn: () => Promise<T>): Promise
     return await fn();
   } finally {
     claude.finish("agent-session-1");
-    await drainMessages(1500);
+    await client.drain({ quietMs: 1500, maxMs: 1500 });
   }
 }
 
-function pr7(headSha: string, opts: { merged: boolean }) {
+function mergedPr9(overrides: { title?: string; merged_at?: string; head_sha?: string } = {}) {
+  return {
+    url: "https://github.com/test-user/test-repo/pull/9", number: 9, base: "main",
+    title: "Earlier (merged) PR", body: "", state: "closed" as const, merged_at: "2026-01-01T00:00:00Z",
+    additions: 0, deletions: 0, ...overrides,
+  };
+}
+
+function pr7(headSha: string, opts: { merged: boolean; mergeSha?: string }) {
   return {
     url: "https://github.com/test-user/test-repo/pull/7", number: 7, base: "main",
     title: "Feature", body: "", state: opts.merged ? "closed" : "open",
     merged_at: opts.merged ? "2026-10-30T12:00:00Z" : null,
-    merge_commit_sha: opts.merged ? "merge-sha" : null,
+    merge_commit_sha: opts.merged ? opts.mergeSha ?? "merge-sha" : null,
     head_sha: headSha, head_ref: "shipit/test-feature", additions: 1, deletions: 0,
   };
-}
-
-async function drainMessages(timeoutMs = 2500): Promise<WsServerMessage[]> {
-  const messages: WsServerMessage[] = [];
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      const msg = await client.receive(Math.max(100, deadline - Date.now()));
-      messages.push(msg);
-    } catch {
-      break;
-    }
-  }
-  return messages;
 }
 
 describe("agent-driven PR creation", () => {
@@ -302,7 +291,7 @@ describe("agent-driven PR creation", () => {
       });
       claude2.finish("agent-session-1");
 
-      await drainMessages(3000);
+      await client.drain({ quietMs: 3000, maxMs: 3000 });
 
       expect(githubAuth.createPullRequestCalls).toHaveLength(1);
       expect(githubAuth.createPullRequestCalls[0].title).toBe("Agent PR");
@@ -319,18 +308,7 @@ describe("agent-driven PR creation", () => {
       await githubAuth.setToken("test-token");
       const { sessionId, sessionDir } = await setupPrimedSession();
 
-      githubAuth.setPrData(null);
-      githubAuth.setFindPrAnyStateResult({
-        url: "https://github.com/test-user/test-repo/pull/9",
-        number: 9,
-        base: "main",
-        title: "Earlier (merged) PR",
-        body: "",
-        state: "closed",
-        merged_at: "2026-01-01T00:00:00Z",
-        additions: 0,
-        deletions: 0,
-      });
+      githubAuth.setFindPrAnyStateResult(mergedPr9());
       // Supply the base ref so refusal comes from an empty diff, not a missing ref.
       execSync("git update-ref refs/remotes/origin/main HEAD", {
         cwd: sessionDir,
@@ -363,31 +341,15 @@ describe("agent-driven PR creation", () => {
       await githubAuth.setToken("test-token");
       const { sessionId, sessionDir } = await setupPrimedSession();
 
-      githubAuth.setPrData(null);
-      githubAuth.setFindPrAnyStateResult({
-        url: "https://github.com/test-user/test-repo/pull/9",
-        number: 9,
-        base: "main",
-        title: "Earlier (merged) PR",
-        body: "",
-        state: "closed",
-        merged_at: "2026-01-01T00:00:00Z",
-        additions: 0,
-        deletions: 0,
-      });
+      githubAuth.setFindPrAnyStateResult(mergedPr9());
 
       const gitEnv = { ...process.env, HOME: tmpDir };
-      const forkPoint = execSync("git rev-parse HEAD", { cwd: sessionDir, env: gitEnv })
-        .toString().trim();
+      const forkPoint = git(sessionDir, "git rev-parse HEAD");
       fs.writeFileSync(path.join(sessionDir, "followup.ts"), "export const y = 2;\n");
       execSync("git add -A && git commit -m 'follow-up work'", { cwd: sessionDir, env: gitEnv });
       // Give origin/main a sibling commit that this branch does not contain.
-      const tree = execSync(`git rev-parse ${forkPoint}^{tree}`, { cwd: sessionDir, env: gitEnv })
-        .toString().trim();
-      const movedBase = execSync(
-        `git commit-tree ${tree} -p ${forkPoint} -m "another session's merge"`,
-        { cwd: sessionDir, env: gitEnv },
-      ).toString().trim();
+      const tree = git(sessionDir, `git rev-parse ${forkPoint}^{tree}`);
+      const movedBase = git(sessionDir, `git commit-tree ${tree} -p ${forkPoint} -m "another session's merge"`);
       execSync(`git update-ref refs/remotes/origin/main ${movedBase}`, { cwd: sessionDir, env: gitEnv });
 
       const res = await app.inject({
@@ -413,22 +375,10 @@ describe("agent-driven PR creation", () => {
       await githubAuth.setToken("test-token");
       const { sessionId, sessionDir } = await setupPrimedSession();
 
-      githubAuth.setPrData(null);
-      githubAuth.setFindPrAnyStateResult({
-        url: "https://github.com/test-user/test-repo/pull/9",
-        number: 9,
-        base: "main",
-        title: "Earlier (merged) PR",
-        body: "",
-        state: "closed",
-        merged_at: "2026-01-01T00:00:00Z",
-        additions: 0,
-        deletions: 0,
-      });
+      githubAuth.setFindPrAnyStateResult(mergedPr9());
 
       const gitEnv = { ...process.env, HOME: tmpDir };
-      const baseSha = execSync("git rev-parse HEAD", { cwd: sessionDir, env: gitEnv })
-        .toString().trim();
+      const baseSha = git(sessionDir, "git rev-parse HEAD");
       execSync(`git update-ref refs/remotes/origin/main ${baseSha}`, { cwd: sessionDir, env: gitEnv });
       fs.writeFileSync(path.join(sessionDir, "followup.ts"), "export const y = 2;\n");
       execSync("git add -A && git commit -m 'follow-up work'", { cwd: sessionDir, env: gitEnv });
@@ -463,23 +413,12 @@ describe("agent-driven PR creation", () => {
       await githubAuth.setToken("test-token");
       const { sessionId, sessionDir } = await setupPrimedSession();
       const gitEnv = { ...process.env, HOME: tmpDir };
-      const mergedHead = execSync("git rev-parse HEAD", { cwd: sessionDir, env: gitEnv })
-        .toString().trim();
+      const mergedHead = git(sessionDir, "git rev-parse HEAD");
       execSync(`git update-ref refs/remotes/origin/main ${mergedHead}`, { cwd: sessionDir, env: gitEnv });
 
-      githubAuth.setPrData(null);
-      githubAuth.setFindPrAnyStateResult({
-        url: "https://github.com/test-user/test-repo/pull/9",
-        number: 9,
-        base: "main",
-        title: "Merged earlier this turn",
-        body: "",
-        state: "closed",
-        merged_at: "2026-10-28T10:36:17Z",
-        head_sha: mergedHead,
-        additions: 0,
-        deletions: 0,
-      });
+      githubAuth.setFindPrAnyStateResult(mergedPr9({
+        title: "Merged earlier this turn", merged_at: "2026-10-28T10:36:17Z", head_sha: mergedHead,
+      }));
       sessionManager.markMerged(sessionId);
       sessionManager.setMergedHeadSha(sessionId, mergedHead);
 
@@ -621,16 +560,8 @@ describe("agent-driven PR creation", () => {
       await githubAuth.setToken("test-token");
       const { sessionId, sessionDir } = await setupPrimedSession();
 
-      const headBefore = execSync("git rev-parse HEAD", {
-        cwd: sessionDir,
-        env: { ...process.env, HOME: tmpDir },
-      }).toString().trim();
-      expect(
-        execSync("git status --porcelain", {
-          cwd: sessionDir,
-          env: { ...process.env, HOME: tmpDir },
-        }).toString().trim(),
-      ).toBe("");
+      const headBefore = git(sessionDir, "git rev-parse HEAD");
+      expect(git(sessionDir, "git status --porcelain")).toBe("");
 
       fs.writeFileSync(path.join(sessionDir, "widget.ts"), "export const widget = 42;\n");
 
@@ -646,23 +577,12 @@ describe("agent-driven PR creation", () => {
 
       expect(githubAuth.createPullRequestCalls).toHaveLength(1);
 
-      expect(
-        execSync("git status --porcelain", {
-          cwd: sessionDir,
-          env: { ...process.env, HOME: tmpDir },
-        }).toString().trim(),
-      ).toBe("");
+      expect(git(sessionDir, "git status --porcelain")).toBe("");
 
-      const headAfter = execSync("git rev-parse HEAD", {
-        cwd: sessionDir,
-        env: { ...process.env, HOME: tmpDir },
-      }).toString().trim();
+      const headAfter = git(sessionDir, "git rev-parse HEAD");
       expect(headAfter).not.toBe(headBefore);
 
-      const filesInCommit = execSync(`git show --name-only --pretty=format: ${headAfter}`, {
-        cwd: sessionDir,
-        env: { ...process.env, HOME: tmpDir },
-      }).toString().trim();
+      const filesInCommit = git(sessionDir, `git show --name-only --pretty=format: ${headAfter}`);
       expect(filesInCommit).toContain("widget.ts");
     },
   );
@@ -678,20 +598,14 @@ describe("agent-driven PR creation", () => {
       const claude = await waitForClaude(() => latestClaude, latestClaude);
 
       fs.writeFileSync(path.join(sessionDir, "widget.ts"), "export const widget = 42;\n");
-      const headBefore = execSync("git rev-parse HEAD", {
-        cwd: sessionDir,
-        env: { ...process.env, HOME: tmpDir },
-      }).toString().trim();
+      const headBefore = git(sessionDir, "git rev-parse HEAD");
       const res = await app.inject({
         method: "POST",
         url: `/api/sessions/${sessionId}/pr/agent-create`,
         payload: { title: "Add widget", body: "## Summary\nAdds the widget." },
       });
       expect(res.statusCode).toBe(200);
-      const headAfter = execSync("git rev-parse HEAD", {
-        cwd: sessionDir,
-        env: { ...process.env, HOME: tmpDir },
-      }).toString().trim();
+      const headAfter = git(sessionDir, "git rev-parse HEAD");
       expect(headAfter).not.toBe(headBefore);
 
       claude.emit("event", {
@@ -699,7 +613,7 @@ describe("agent-driven PR creation", () => {
         message: { content: [{ type: "text", text: "Opened PR with the widget." }] },
       });
       claude.finish("agent-session-1");
-      await drainMessages(2000);
+      await client.drain({ quietMs: 2000, maxMs: 2000 });
 
       const history = chatHistoryManager.load(sessionId);
       const lastAssistant = [...history].reverse().find((m) => m.role === "assistant");
@@ -711,19 +625,25 @@ describe("agent-driven PR creation", () => {
 });
 
 describe("repo-aware PR brokering (docs/211)", () => {
-  async function createBareSession(): Promise<{ sessionId: string; sessionDir: string }> {
-    client.send({ type: "send_message", text: "hello" });
-    const claude = await waitForClaude(() => latestClaude);
-    claude.emit("event", { type: "system", subtype: "init", session_id: "agent-session-1" });
-    claude.finish("agent-session-1");
-    const deadline = Date.now() + 3000;
-    while (Date.now() < deadline) {
-      try { await client.receive(500); } catch { break; }
+  async function setupSandboxClone(opts: {
+    dir: string; remote: string; branch?: string; dangerousGitHubOps?: boolean;
+  }): Promise<{ sessionId: string }> {
+    const { sessionId, sessionDir } = await createBareSession();
+    sessionManager.setKind(sessionId, "sandbox");
+    sessionManager.setCapabilities(sessionId, {
+      git: true, docker: false, network: true, dangerousGitHubOps: opts.dangerousGitHubOps ?? false,
+    });
+    const cloneDir = path.join(sessionDir, opts.dir);
+    fs.mkdirSync(cloneDir, { recursive: true });
+    git(cloneDir, "git init -q");
+    git(cloneDir, `git remote add origin ${opts.remote}`);
+    if (opts.branch) {
+      git(cloneDir, "git branch -m main");
+      fs.writeFileSync(path.join(cloneDir, "a.txt"), "hi\n");
+      git(cloneDir, "git add -A && git commit -q -m init");
+      git(cloneDir, `git checkout -q -b ${opts.branch}`);
     }
-    const sessionsDir = path.join(tmpDir, "sessions");
-    const sessionId = fs.readdirSync(sessionsDir)[0];
-    const sessionDir = path.join(sessionsDir, sessionId, "workspace");
-    return { sessionId, sessionDir };
+    return { sessionId };
   }
 
   it(
@@ -731,19 +651,9 @@ describe("repo-aware PR brokering (docs/211)", () => {
     { timeout: 15_000 },
     async () => {
       await githubAuth.setToken("test-token");
-      const { sessionId, sessionDir } = await createBareSession();
-      sessionManager.setKind(sessionId, "sandbox");
-      sessionManager.setCapabilities(sessionId, { git: true, docker: false, network: true, dangerousGitHubOps: false });
-
-      const cloneDir = path.join(sessionDir, "cloned");
-      fs.mkdirSync(cloneDir, { recursive: true });
-      const gitEnv = { ...process.env, HOME: tmpDir };
-      execSync("git init -q", { cwd: cloneDir, env: gitEnv });
-      execSync("git branch -m main", { cwd: cloneDir, env: gitEnv });
-      execSync("git remote add origin https://github.com/sand-user/sand-repo.git", { cwd: cloneDir, env: gitEnv });
-      fs.writeFileSync(path.join(cloneDir, "a.txt"), "hi\n");
-      execSync("git add -A && git commit -q -m init", { cwd: cloneDir, env: gitEnv });
-      execSync("git checkout -q -b shipit/sand-feature", { cwd: cloneDir, env: gitEnv });
+      const { sessionId } = await setupSandboxClone({
+        dir: "cloned", remote: "https://github.com/sand-user/sand-repo.git", branch: "shipit/sand-feature",
+      });
 
       const res = await app.inject({
         method: "POST",
@@ -765,19 +675,9 @@ describe("repo-aware PR brokering (docs/211)", () => {
     { timeout: 15_000 },
     async () => {
       await githubAuth.setToken("test-token");
-      const { sessionId, sessionDir } = await createBareSession();
-      sessionManager.setKind(sessionId, "sandbox");
-      sessionManager.setCapabilities(sessionId, { git: true, docker: false, network: true, dangerousGitHubOps: false });
-
-      const cloneDir = path.join(sessionDir, "wherever");
-      fs.mkdirSync(cloneDir, { recursive: true });
-      const gitEnv = { ...process.env, HOME: tmpDir };
-      execSync("git init -q", { cwd: cloneDir, env: gitEnv });
-      execSync("git branch -m main", { cwd: cloneDir, env: gitEnv });
-      execSync("git remote add origin https://github.com/other/origin-repo.git", { cwd: cloneDir, env: gitEnv });
-      fs.writeFileSync(path.join(cloneDir, "a.txt"), "hi\n");
-      execSync("git add -A && git commit -q -m init", { cwd: cloneDir, env: gitEnv });
-      execSync("git checkout -q -b shipit/x", { cwd: cloneDir, env: gitEnv });
+      const { sessionId } = await setupSandboxClone({
+        dir: "wherever", remote: "https://github.com/other/origin-repo.git", branch: "shipit/x",
+      });
 
       const res = await app.inject({
         method: "POST",
@@ -983,6 +883,21 @@ describe("repo-aware PR brokering (docs/211)", () => {
 
   const REPO = "https://github.com/test-user/test-repo.git";
 
+  /** A session with the agent-merge grant that opened pull request #7. */
+  async function setupGrantedSession(): Promise<{ sessionId: string; sessionDir: string; head: string }> {
+    await githubAuth.setToken("test-token");
+    const { sessionId, sessionDir } = await setupPrimedSession();
+    repoStore.setAllowAgentMerge(REPO, true);
+    sessionManager.recordPrProvenance(sessionId, 7, "github:test-user/test-repo");
+    return { sessionId, sessionDir, head: git(sessionDir, "git rev-parse HEAD") };
+  }
+
+  function mergeInTurn(sessionId: string, payload: object = {}) {
+    return withLiveTurn(sessionId, () => app.inject({
+      method: "POST", url: `/api/sessions/${sessionId}/pr/7/merge`, payload,
+    }));
+  }
+
   it(
     "agent merge is 403 in a repo-bound session the user has not granted",
     { timeout: 15_000 },
@@ -1021,10 +936,7 @@ describe("repo-aware PR brokering (docs/211)", () => {
     "a granted repository refuses a number other than the one this session opened",
     { timeout: 15_000 },
     async () => {
-      await githubAuth.setToken("test-token");
-      const { sessionId } = await setupPrimedSession();
-      repoStore.setAllowAgentMerge(REPO, true);
-      sessionManager.recordPrProvenance(sessionId, 7, "github:test-user/test-repo");
+      const { sessionId } = await setupGrantedSession();
 
       const res = await app.inject({
         method: "POST",
@@ -1040,10 +952,7 @@ describe("repo-aware PR brokering (docs/211)", () => {
     "a granted repository refuses --repo, which would retarget the merge",
     { timeout: 15_000 },
     async () => {
-      await githubAuth.setToken("test-token");
-      const { sessionId } = await setupPrimedSession();
-      repoStore.setAllowAgentMerge(REPO, true);
-      sessionManager.recordPrProvenance(sessionId, 7, "github:test-user/test-repo");
+      const { sessionId } = await setupGrantedSession();
 
       const res = await app.inject({
         method: "POST",
@@ -1057,29 +966,16 @@ describe("repo-aware PR brokering (docs/211)", () => {
 
   describe("no checks reported yet (nikzlabs/shipit#3073)", () => {
     async function mergeWithNoChecks(opts: { cacheWithoutWorkflows: boolean }) {
-      await githubAuth.setToken("test-token");
-      const { sessionId, sessionDir } = await setupPrimedSession();
-      repoStore.setAllowAgentMerge(REPO, true);
-      sessionManager.recordPrProvenance(sessionId, 7, "github:test-user/test-repo");
+      const { sessionId, sessionDir, head } = await setupGrantedSession();
       const env = { ...process.env, HOME: tmpDir };
-      const head = execSync("git rev-parse HEAD", { cwd: sessionDir, env }).toString().trim();
       if (opts.cacheWithoutWorkflows) {
         const cacheDir = createBareCacheDirHelper(tmpDir)(REPO);
         fs.mkdirSync(path.dirname(cacheDir), { recursive: true });
         execSync(`git clone --quiet --bare "${sessionDir}" "${cacheDir}"`, { env });
       }
       githubAuth.setMergeGateResult({ headRefOid: head, rollupState: null });
-      githubAuth.setPullRequestByNumber(7, {
-        url: "https://github.com/test-user/test-repo/pull/7",
-        number: 7, base: "main", title: "T", body: "", state: "closed",
-        merged_at: "2026-10-05T12:00:00Z", merge_commit_sha: "merge-sha",
-        head_sha: head, head_ref: "shipit/test-feature", additions: 1, deletions: 0,
-      });
-      return withLiveTurn(sessionId, () => app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/pr/7/merge`,
-        payload: {},
-      }));
+      githubAuth.setPullRequestByNumber(7, pr7(head, { merged: true }));
+      return mergeInTurn(sessionId);
     }
 
     it("merges on the first call when no workflow file can fire", { timeout: 15_000 }, async () => {
@@ -1101,27 +997,12 @@ describe("repo-aware PR brokering (docs/211)", () => {
     "the session's own pull request merges, pinned to the commit the gate read",
     { timeout: 15_000 },
     async () => {
-      await githubAuth.setToken("test-token");
-      const { sessionId, sessionDir } = await setupPrimedSession();
-      repoStore.setAllowAgentMerge(REPO, true);
-      sessionManager.recordPrProvenance(sessionId, 7, "github:test-user/test-repo");
-      const head = execSync("git rev-parse HEAD", {
-        cwd: sessionDir, env: { ...process.env, HOME: tmpDir },
-      }).toString().trim();
+      const { sessionId, head } = await setupGrantedSession();
       githubAuth.setMergeGateResult({ headRefOid: head, rollupState: "SUCCESS" });
       // Settlement needs a by-number result as well as the merge response.
-      githubAuth.setPullRequestByNumber(7, {
-        url: "https://github.com/test-user/test-repo/pull/7",
-        number: 7, base: "main", title: "T", body: "", state: "closed",
-        merged_at: "2026-09-04T12:00:00Z", merge_commit_sha: "merge-sha",
-        head_sha: head, head_ref: "shipit/test-feature", additions: 1, deletions: 0,
-      });
+      githubAuth.setPullRequestByNumber(7, pr7(head, { merged: true }));
 
-      const res = await withLiveTurn(sessionId, () => app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/pr/7/merge`,
-        payload: { cwd: "/workspace" },
-      }));
+      const res = await mergeInTurn(sessionId, { cwd: "/workspace" });
       expect(res.statusCode).toBe(200);
       expect(res.json()).toMatchObject({ success: true });
       expect(githubAuth.mergePullRequestCalls.at(-1)).toMatchObject({
@@ -1140,39 +1021,27 @@ describe("repo-aware PR brokering (docs/211)", () => {
     async () => {
       await githubAuth.setToken("test-token");
       const { sessionId, sessionDir } = await setupPrimedSession();
-      const git = (cmd: string) => execSync(cmd, {
-        cwd: sessionDir, env: { ...process.env, HOME: tmpDir },
-      }).toString().trim();
       fs.writeFileSync(path.join(sessionDir, "feature.txt"), "shipped\n");
-      git("git add feature.txt");
-      git("git -c user.name=t -c user.email=t@t commit -q -m feature");
-      const head = git("git rev-parse HEAD");
+      git(sessionDir, "git add feature.txt");
+      git(sessionDir, "git -c user.name=t -c user.email=t@t commit -q -m feature");
+      const head = git(sessionDir, "git rev-parse HEAD");
       // Fetch and push are stubbed here, so the remote-tracking refs stand in for GitHub:
       // the branch is published, and the base gained the merge as a commit on top of it.
-      git(`git update-ref refs/remotes/origin/shipit/test-feature ${head}`);
-      const mergeSha = git("git -c user.name=t -c user.email=t@t commit-tree HEAD^{tree} -p HEAD -m merged");
-      git(`git update-ref refs/remotes/origin/main ${mergeSha}`);
+      git(sessionDir, `git update-ref refs/remotes/origin/shipit/test-feature ${head}`);
+      const mergeSha = git(sessionDir, "git -c user.name=t -c user.email=t@t commit-tree HEAD^{tree} -p HEAD -m merged");
+      git(sessionDir, `git update-ref refs/remotes/origin/main ${mergeSha}`);
 
       repoStore.setAllowAgentMerge(REPO, true);
       sessionManager.recordPrProvenance(sessionId, 7, "github:test-user/test-repo");
       githubAuth.setMergeGateResult({ headRefOid: head, rollupState: "SUCCESS" });
-      githubAuth.setPullRequestByNumber(7, {
-        url: "https://github.com/test-user/test-repo/pull/7",
-        number: 7, base: "main", title: "T", body: "", state: "closed",
-        merged_at: "2026-09-04T12:00:00Z", merge_commit_sha: mergeSha,
-        head_sha: head, head_ref: "shipit/test-feature", additions: 1, deletions: 0,
-      });
+      githubAuth.setPullRequestByNumber(7, pr7(head, { merged: true, mergeSha }));
 
-      const res = await withLiveTurn(sessionId, () => app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/pr/7/merge`,
-        payload: { cwd: "/workspace" },
-      }));
+      const res = await mergeInTurn(sessionId, { cwd: "/workspace" });
 
       expect(res.json()).toMatchObject({ success: true });
       expect(res.json().message).toMatch(/^Merged PR #7\. ShipIt then moved this branch to the latest origin\/main/);
-      expect(git("git rev-parse --abbrev-ref HEAD")).toBe("shipit/test-feature");
-      expect(git("git rev-parse HEAD")).toBe(mergeSha);
+      expect(git(sessionDir, "git rev-parse --abbrev-ref HEAD")).toBe("shipit/test-feature");
+      expect(git(sessionDir, "git rev-parse HEAD")).toBe(mergeSha);
     },
   );
 
@@ -1180,21 +1049,11 @@ describe("repo-aware PR brokering (docs/211)", () => {
     "reports the merge but not a clean success when settlement cannot finish",
     { timeout: 15_000 },
     async () => {
-      await githubAuth.setToken("test-token");
-      const { sessionId, sessionDir } = await setupPrimedSession();
-      repoStore.setAllowAgentMerge(REPO, true);
-      sessionManager.recordPrProvenance(sessionId, 7, "github:test-user/test-repo");
-      const head = execSync("git rev-parse HEAD", {
-        cwd: sessionDir, env: { ...process.env, HOME: tmpDir },
-      }).toString().trim();
+      const { sessionId, head } = await setupGrantedSession();
       githubAuth.setMergeGateResult({ headRefOid: head, rollupState: "SUCCESS" });
       // Leave the by-number lookup empty so settlement cannot finish.
 
-      const res = await withLiveTurn(sessionId, () => app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/pr/7/merge`,
-        payload: {},
-      }));
+      const res = await mergeInTurn(sessionId);
 
       expect(res.json()).toMatchObject({
         success: true,
@@ -1210,13 +1069,7 @@ describe("repo-aware PR brokering (docs/211)", () => {
     "does not report a merge as failed when the read that records it gets no answer",
     { timeout: 15_000 },
     async () => {
-      await githubAuth.setToken("test-token");
-      const { sessionId, sessionDir } = await setupPrimedSession();
-      repoStore.setAllowAgentMerge(REPO, true);
-      sessionManager.recordPrProvenance(sessionId, 7, "github:test-user/test-repo");
-      const head = execSync("git rev-parse HEAD", {
-        cwd: sessionDir, env: { ...process.env, HOME: tmpDir },
-      }).toString().trim();
+      const { sessionId, head } = await setupGrantedSession();
       githubAuth.setMergeGateResult({ headRefOid: head, rollupState: "SUCCESS" });
       const error = vi.spyOn(console, "error").mockImplementation(() => { /* silence */ });
       const read = vi.spyOn(githubAuth, "findPullRequestByNumber").mockRejectedValue(
@@ -1225,11 +1078,7 @@ describe("repo-aware PR brokering (docs/211)", () => {
       const settling = vi.spyOn(AgentMergeClaimStore.prototype, "markSettling");
 
       try {
-        const res = await withLiveTurn(sessionId, () => app.inject({
-          method: "POST",
-          url: `/api/sessions/${sessionId}/pr/7/merge`,
-          payload: {},
-        }));
+        const res = await mergeInTurn(sessionId);
 
         expect(res.json()).toMatchObject({
           success: true,
@@ -1251,13 +1100,7 @@ describe("repo-aware PR brokering (docs/211)", () => {
     "does not report a merge as failed when the write that records it throws",
     { timeout: 15_000 },
     async () => {
-      await githubAuth.setToken("test-token");
-      const { sessionId, sessionDir } = await setupPrimedSession();
-      repoStore.setAllowAgentMerge(REPO, true);
-      sessionManager.recordPrProvenance(sessionId, 7, "github:test-user/test-repo");
-      const head = execSync("git rev-parse HEAD", {
-        cwd: sessionDir, env: { ...process.env, HOME: tmpDir },
-      }).toString().trim();
+      const { sessionId, head } = await setupGrantedSession();
       githubAuth.setMergeGateResult({ headRefOid: head, rollupState: "SUCCESS" });
       const error = vi.spyOn(console, "error").mockImplementation(() => { /* silence */ });
       const settling = vi.spyOn(AgentMergeClaimStore.prototype, "markSettling").mockImplementation(() => {
@@ -1265,11 +1108,7 @@ describe("repo-aware PR brokering (docs/211)", () => {
       });
 
       try {
-        const res = await withLiveTurn(sessionId, () => app.inject({
-          method: "POST",
-          url: `/api/sessions/${sessionId}/pr/7/merge`,
-          payload: {},
-        }));
+        const res = await mergeInTurn(sessionId);
 
         expect(githubAuth.mergePullRequestCalls.at(-1)).toMatchObject({ pullNumber: 7, expectedSha: head });
         expect(res.json()).toMatchObject({
@@ -1287,18 +1126,11 @@ describe("repo-aware PR brokering (docs/211)", () => {
     "refuses when the pull request head is not this workspace's commit (req 14)",
     { timeout: 15_000 },
     async () => {
-      await githubAuth.setToken("test-token");
-      const { sessionId } = await setupPrimedSession();
-      repoStore.setAllowAgentMerge(REPO, true);
-      sessionManager.recordPrProvenance(sessionId, 7, "github:test-user/test-repo");
+      const { sessionId } = await setupGrantedSession();
       githubAuth.setMergeGateResult({ headRefOid: "somebody-elses-commit", rollupState: "SUCCESS" });
       const before = githubAuth.mergePullRequestCalls.length;
 
-      const res = await withLiveTurn(sessionId, () => app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/pr/7/merge`,
-        payload: {},
-      }));
+      const res = await mergeInTurn(sessionId);
       expect(res.json()).toMatchObject({
         success: false,
         message: expect.stringContaining("not this session's current commit"),
@@ -1311,27 +1143,17 @@ describe("repo-aware PR brokering (docs/211)", () => {
     "refuses failing checks, and records --auto as a request instead of merging",
     { timeout: 15_000 },
     async () => {
-      await githubAuth.setToken("test-token");
-      const { sessionId, sessionDir } = await setupPrimedSession();
-      repoStore.setAllowAgentMerge(REPO, true);
-      sessionManager.recordPrProvenance(sessionId, 7, "github:test-user/test-repo");
-      const head = execSync("git rev-parse HEAD", {
-        cwd: sessionDir, env: { ...process.env, HOME: tmpDir },
-      }).toString().trim();
+      const { sessionId, head } = await setupGrantedSession();
       const before = githubAuth.mergePullRequestCalls.length;
 
       githubAuth.setMergeGateResult({ headRefOid: head, rollupState: "FAILURE" });
-      const failing = await withLiveTurn(sessionId, () => app.inject({
-        method: "POST", url: `/api/sessions/${sessionId}/pr/7/merge`, payload: {},
-      }));
+      const failing = await mergeInTurn(sessionId);
       expect(failing.json()).toMatchObject({
         success: false, message: expect.stringContaining("failing checks"),
       });
 
       githubAuth.setMergeGateResult({ headRefOid: head, rollupState: "PENDING" });
-      const auto = await withLiveTurn(sessionId, () => app.inject({
-        method: "POST", url: `/api/sessions/${sessionId}/pr/7/merge`, payload: { auto: true, method: "squash" },
-      }));
+      const auto = await mergeInTurn(sessionId, { auto: true, method: "squash" });
       expect(auto.json()).toMatchObject({
         success: true, message: expect.stringContaining("once its checks pass"),
       });
@@ -1347,10 +1169,7 @@ describe("repo-aware PR brokering (docs/211)", () => {
     "refuses to merge when this turn's work could not be committed (req 15)",
     { timeout: 15_000 },
     async () => {
-      await githubAuth.setToken("test-token");
-      const { sessionId, sessionDir } = await setupPrimedSession();
-      repoStore.setAllowAgentMerge(REPO, true);
-      sessionManager.recordPrProvenance(sessionId, 7, "github:test-user/test-repo");
+      const { sessionId, sessionDir } = await setupGrantedSession();
 
       const env = { ...process.env, HOME: tmpDir };
       const run = (cmd: string) => execSync(cmd, { cwd: sessionDir, env });
@@ -1370,11 +1189,7 @@ describe("repo-aware PR brokering (docs/211)", () => {
       githubAuth.setMergeGateResult({ rollupState: "SUCCESS" });
       const before = githubAuth.mergePullRequestCalls.length;
 
-      const res = await withLiveTurn(sessionId, () => app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/pr/7/merge`,
-        payload: {},
-      }));
+      const res = await mergeInTurn(sessionId);
       expect(res.statusCode).toBe(422);
       expect(res.json()).toMatchObject({ error: expect.stringContaining("unresolved conflicts") });
       expect(githubAuth.mergePullRequestCalls).toHaveLength(before);
@@ -1385,14 +1200,9 @@ describe("repo-aware PR brokering (docs/211)", () => {
     "pushes the unpushed commits and answers 'not yet' rather than merging (req 17)",
     { timeout: 15_000 },
     async () => {
-      await githubAuth.setToken("test-token");
-      const { sessionId, sessionDir } = await setupPrimedSession();
-      repoStore.setAllowAgentMerge(REPO, true);
-      sessionManager.recordPrProvenance(sessionId, 7, "github:test-user/test-repo");
+      const { sessionId, sessionDir, head: pushedTip } = await setupGrantedSession();
 
-      const env = { ...process.env, HOME: tmpDir };
-      const run = (cmd: string) => execSync(cmd, { cwd: sessionDir, env }).toString().trim();
-      const pushedTip = run("git rev-parse HEAD");
+      const run = (cmd: string) => git(sessionDir, cmd);
       fs.writeFileSync(path.join(sessionDir, "later.txt"), "work\n");
       run("git add -A && git commit -q -m 'Work GitHub has not seen'");
       run(`git update-ref refs/remotes/origin/shipit/test-feature ${pushedTip}`);
@@ -1400,11 +1210,7 @@ describe("repo-aware PR brokering (docs/211)", () => {
       githubAuth.setMergeGateResult({ rollupState: "SUCCESS" });
       const before = githubAuth.mergePullRequestCalls.length;
 
-      const res = await withLiveTurn(sessionId, () => app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/pr/7/merge`,
-        payload: {},
-      }));
+      const res = await mergeInTurn(sessionId);
       expect(res.statusCode).toBe(409);
       expect(res.json()).toMatchObject({
         error: expect.stringContaining("had not reached GitHub"),
@@ -1418,14 +1224,9 @@ describe("repo-aware PR brokering (docs/211)", () => {
     "docs/288 — `--auto` arms past its OWN push, which is its whole use case",
     { timeout: 15_000 },
     async () => {
-      await githubAuth.setToken("test-token");
-      const { sessionId, sessionDir } = await setupPrimedSession();
-      repoStore.setAllowAgentMerge(REPO, true);
-      sessionManager.recordPrProvenance(sessionId, 7, "github:test-user/test-repo");
+      const { sessionId, sessionDir, head: pushedTip } = await setupGrantedSession();
 
-      const env = { ...process.env, HOME: tmpDir };
-      const run = (cmd: string) => execSync(cmd, { cwd: sessionDir, env }).toString().trim();
-      const pushedTip = run("git rev-parse HEAD");
+      const run = (cmd: string) => git(sessionDir, cmd);
       fs.writeFileSync(path.join(sessionDir, "later.txt"), "work\n");
       run("git add -A && git commit -q -m 'Work GitHub has not seen'");
       run(`git update-ref refs/remotes/origin/shipit/test-feature ${pushedTip}`);
@@ -1434,11 +1235,7 @@ describe("repo-aware PR brokering (docs/211)", () => {
       githubAuth.setMergeGateResult({ headRefOid: newTip, rollupState: "PENDING" });
       const before = githubAuth.mergePullRequestCalls.length;
 
-      const res = await withLiveTurn(sessionId, () => app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/pr/7/merge`,
-        payload: { auto: true },
-      }));
+      const res = await mergeInTurn(sessionId, { auto: true });
 
       expect(res.statusCode).toBe(200);
       expect(res.json()).toMatchObject({
@@ -1455,13 +1252,7 @@ describe("repo-aware PR brokering (docs/211)", () => {
     "docs/288 — the answer to `--auto` names the background work that will hold the merge",
     { timeout: 15_000 },
     async () => {
-      await githubAuth.setToken("test-token");
-      const { sessionId, sessionDir } = await setupPrimedSession();
-      repoStore.setAllowAgentMerge(REPO, true);
-      sessionManager.recordPrProvenance(sessionId, 7, "github:test-user/test-repo");
-      const head = execSync("git rev-parse HEAD", {
-        cwd: sessionDir, env: { ...process.env, HOME: tmpDir },
-      }).toString().trim();
+      const { sessionId, head } = await setupGrantedSession();
       githubAuth.setMergeGateResult({ headRefOid: head, rollupState: "PENDING" });
 
       const res = await withLiveTurn(sessionId, async () => {
@@ -1488,13 +1279,9 @@ describe("repo-aware PR brokering (docs/211)", () => {
     "docs/288 — a diverged branch still refuses `--auto`, since the commit is not on GitHub",
     { timeout: 15_000 },
     async () => {
-      await githubAuth.setToken("test-token");
-      const { sessionId, sessionDir } = await setupPrimedSession();
-      repoStore.setAllowAgentMerge(REPO, true);
-      sessionManager.recordPrProvenance(sessionId, 7, "github:test-user/test-repo");
+      const { sessionId, sessionDir } = await setupGrantedSession();
 
-      const env = { ...process.env, HOME: tmpDir };
-      const run = (cmd: string) => execSync(cmd, { cwd: sessionDir, env }).toString().trim();
+      const run = (cmd: string) => git(sessionDir, cmd);
       fs.writeFileSync(path.join(sessionDir, "local.txt"), "local\n");
       run("git add -A && git commit -q -m 'Local only'");
       const local = run("git rev-parse HEAD");
@@ -1507,11 +1294,7 @@ describe("repo-aware PR brokering (docs/211)", () => {
       run(`git update-ref refs/remotes/origin/shipit/test-feature ${remoteOnly}`);
 
       githubAuth.setMergeGateResult({ rollupState: "PENDING" });
-      const res = await withLiveTurn(sessionId, () => app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/pr/7/merge`,
-        payload: { auto: true },
-      }));
+      const res = await mergeInTurn(sessionId, { auto: true });
 
       expect(res.statusCode).toBe(409);
       expect(new AgentMergeClaimStore(dbManager).get(sessionId)).toBeNull();
@@ -1522,13 +1305,7 @@ describe("repo-aware PR brokering (docs/211)", () => {
     "refuses a merge that arrives with no turn running (req 9)",
     { timeout: 15_000 },
     async () => {
-      await githubAuth.setToken("test-token");
-      const { sessionId, sessionDir } = await setupPrimedSession();
-      repoStore.setAllowAgentMerge(REPO, true);
-      sessionManager.recordPrProvenance(sessionId, 7, "github:test-user/test-repo");
-      const head = execSync("git rev-parse HEAD", {
-        cwd: sessionDir, env: { ...process.env, HOME: tmpDir },
-      }).toString().trim();
+      const { sessionId, head } = await setupGrantedSession();
       githubAuth.setMergeGateResult({ headRefOid: head, rollupState: "SUCCESS" });
       const before = githubAuth.mergePullRequestCalls.length;
 
@@ -1548,23 +1325,13 @@ describe("repo-aware PR brokering (docs/211)", () => {
     "leaves the claim standing when the merge outcome is indeterminate (req 9)",
     { timeout: 15_000 },
     async () => {
-      await githubAuth.setToken("test-token");
-      const { sessionId, sessionDir } = await setupPrimedSession();
-      repoStore.setAllowAgentMerge(REPO, true);
-      sessionManager.recordPrProvenance(sessionId, 7, "github:test-user/test-repo");
-      const head = execSync("git rev-parse HEAD", {
-        cwd: sessionDir, env: { ...process.env, HOME: tmpDir },
-      }).toString().trim();
+      const { sessionId, head } = await setupGrantedSession();
       githubAuth.setMergeGateResult({ headRefOid: head, rollupState: "SUCCESS" });
       githubAuth.setMergeAttempt({
         outcome: "indeterminate", message: "ShipIt did not hear back from GitHub",
       });
 
-      const res = await withLiveTurn(sessionId, () => app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/pr/7/merge`,
-        payload: {},
-      }));
+      const res = await mergeInTurn(sessionId);
 
       expect(res.json()).toMatchObject({ success: false });
       const claim = new AgentMergeClaimStore(dbManager).get(sessionId);
@@ -1576,21 +1343,11 @@ describe("repo-aware PR brokering (docs/211)", () => {
     "drops the claim when GitHub definitively refuses (req 9)",
     { timeout: 15_000 },
     async () => {
-      await githubAuth.setToken("test-token");
-      const { sessionId, sessionDir } = await setupPrimedSession();
-      repoStore.setAllowAgentMerge(REPO, true);
-      sessionManager.recordPrProvenance(sessionId, 7, "github:test-user/test-repo");
-      const head = execSync("git rev-parse HEAD", {
-        cwd: sessionDir, env: { ...process.env, HOME: tmpDir },
-      }).toString().trim();
+      const { sessionId, head } = await setupGrantedSession();
       githubAuth.setMergeGateResult({ headRefOid: head, rollupState: "SUCCESS" });
       githubAuth.setMergeAttempt({ outcome: "refused", message: "PR is not mergeable" });
 
-      await withLiveTurn(sessionId, () => app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/pr/7/merge`,
-        payload: {},
-      }));
+      await mergeInTurn(sessionId);
 
       expect(new AgentMergeClaimStore(dbManager).get(sessionId)).toBeNull();
     },
@@ -1603,24 +1360,14 @@ describe("repo-aware PR brokering (docs/211)", () => {
     "says so when a direct merge that %s replaced an armed --auto request (docs/343-agent-merge-cancel-notice req 1)",
     { timeout: 15_000 },
     async (_name, failMerge) => {
-      await githubAuth.setToken("test-token");
-      const { sessionId, sessionDir } = await setupPrimedSession();
-      repoStore.setAllowAgentMerge(REPO, true);
-      sessionManager.recordPrProvenance(sessionId, 7, "github:test-user/test-repo");
-      const head = execSync("git rev-parse HEAD", {
-        cwd: sessionDir, env: { ...process.env, HOME: tmpDir },
-      }).toString().trim();
+      const { sessionId, head } = await setupGrantedSession();
       new AgentMergeClaimStore(dbManager).arm({
         sessionId, repoId: "github:test-user/test-repo", prNumber: 7, expectedSha: head, method: "squash",
       });
       githubAuth.setMergeGateResult({ headRefOid: head, rollupState: "SUCCESS" });
       failMerge();
 
-      const res = await withLiveTurn(sessionId, () => app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/pr/7/merge`,
-        payload: {},
-      }));
+      const res = await mergeInTurn(sessionId);
       githubAuth.setOnMergeAttempt(null);
 
       expect(res.json()).toMatchObject({
@@ -1635,10 +1382,7 @@ describe("repo-aware PR brokering (docs/211)", () => {
     "revoking the grant closes the door again",
     { timeout: 15_000 },
     async () => {
-      await githubAuth.setToken("test-token");
-      const { sessionId } = await setupPrimedSession();
-      repoStore.setAllowAgentMerge(REPO, true);
-      sessionManager.recordPrProvenance(sessionId, 7, "github:test-user/test-repo");
+      const { sessionId } = await setupGrantedSession();
       repoStore.setAllowAgentMerge(REPO, false);
 
       const res = await app.inject({
@@ -1655,22 +1399,12 @@ describe("repo-aware PR brokering (docs/211)", () => {
     "revoking the grant DURING the merge stops it before the REST call (req 1)",
     { timeout: 15_000 },
     async () => {
-      await githubAuth.setToken("test-token");
-      const { sessionId, sessionDir } = await setupPrimedSession();
-      repoStore.setAllowAgentMerge(REPO, true);
-      sessionManager.recordPrProvenance(sessionId, 7, "github:test-user/test-repo");
-      const head = execSync("git rev-parse HEAD", {
-        cwd: sessionDir, env: { ...process.env, HOME: tmpDir },
-      }).toString().trim();
+      const { sessionId, head } = await setupGrantedSession();
       githubAuth.setMergeGateResult({ headRefOid: head, rollupState: "SUCCESS" });
       githubAuth.setOnMergeGateRead(() => { repoStore.setAllowAgentMerge(REPO, false); });
       const before = githubAuth.mergePullRequestCalls.length;
 
-      const res = await withLiveTurn(sessionId, () => app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/pr/7/merge`,
-        payload: {},
-      }));
+      const res = await mergeInTurn(sessionId);
       githubAuth.setOnMergeGateRead(null);
 
       expect(res.json()).toMatchObject({ success: false, message: expect.stringContaining("withdrawn") });
@@ -1683,28 +1417,18 @@ describe("repo-aware PR brokering (docs/211)", () => {
     "refuses a second merge while an earlier one is unresolved (req 9)",
     { timeout: 15_000 },
     async () => {
-      await githubAuth.setToken("test-token");
-      const { sessionId, sessionDir } = await setupPrimedSession();
-      repoStore.setAllowAgentMerge(REPO, true);
-      sessionManager.recordPrProvenance(sessionId, 7, "github:test-user/test-repo");
-      const head = execSync("git rev-parse HEAD", {
-        cwd: sessionDir, env: { ...process.env, HOME: tmpDir },
-      }).toString().trim();
+      const { sessionId, head } = await setupGrantedSession();
       githubAuth.setMergeGateResult({ headRefOid: head, rollupState: "SUCCESS" });
       githubAuth.setMergeAttempt({
         outcome: "indeterminate", message: "ShipIt did not hear back from GitHub",
       });
-      await withLiveTurn(sessionId, () => app.inject({
-        method: "POST", url: `/api/sessions/${sessionId}/pr/7/merge`, payload: {},
-      }));
+      await mergeInTurn(sessionId);
       const outstanding = new AgentMergeClaimStore(dbManager).get(sessionId);
       expect(outstanding).toMatchObject({ expectedSha: head, state: "merging" });
 
       githubAuth.setMergeAttempt({ outcome: "merged", message: "Pull request merged", mergeCommitSha: "m" });
       const before = githubAuth.mergePullRequestCalls.length;
-      const res = await withLiveTurn(sessionId, () => app.inject({
-        method: "POST", url: `/api/sessions/${sessionId}/pr/7/merge`, payload: {},
-      }));
+      const res = await mergeInTurn(sessionId);
 
       expect(res.json()).toMatchObject({ success: false, message: expect.stringContaining("not been resolved") });
       expect(githubAuth.mergePullRequestCalls).toHaveLength(before);
@@ -1718,13 +1442,7 @@ describe("repo-aware PR brokering (docs/211)", () => {
     "resolves an unresolved merge when its turn ends, so a later merge is not refused (#3296)",
     { timeout: 15_000 },
     async () => {
-      await githubAuth.setToken("test-token");
-      const { sessionId, sessionDir } = await setupPrimedSession();
-      repoStore.setAllowAgentMerge(REPO, true);
-      sessionManager.recordPrProvenance(sessionId, 7, "github:test-user/test-repo");
-      const head = execSync("git rev-parse HEAD", {
-        cwd: sessionDir, env: { ...process.env, HOME: tmpDir },
-      }).toString().trim();
+      const { sessionId, sessionDir, head } = await setupGrantedSession();
       githubAuth.setMergeGateResult({ headRefOid: head, rollupState: "SUCCESS" });
       githubAuth.setMergeAttempt({
         outcome: "indeterminate", message: "GitHub returned 502 for the merge of PR #7",
@@ -1745,9 +1463,7 @@ describe("repo-aware PR brokering (docs/211)", () => {
       sessionManager.recordPrProvenance(sessionId, 8, "github:test-user/test-repo");
       githubAuth.setMergeAttempt({ outcome: "merged", message: "Pull request merged", mergeCommitSha: "m8" });
       const res = await withLiveTurn(sessionId, () => {
-        const nextHead = execSync("git rev-parse HEAD", {
-          cwd: sessionDir, env: { ...process.env, HOME: tmpDir },
-        }).toString().trim();
+        const nextHead = git(sessionDir, "git rev-parse HEAD");
         githubAuth.setMergeGateResult({ headRefOid: nextHead, rollupState: "SUCCESS" });
         return app.inject({ method: "POST", url: `/api/sessions/${sessionId}/pr/8/merge`, payload: {} });
       });
@@ -1761,13 +1477,7 @@ describe("repo-aware PR brokering (docs/211)", () => {
     "does not reconcile a merge whose request is still in flight when its turn ends",
     { timeout: 15_000 },
     async () => {
-      await githubAuth.setToken("test-token");
-      const { sessionId, sessionDir } = await setupPrimedSession();
-      repoStore.setAllowAgentMerge(REPO, true);
-      sessionManager.recordPrProvenance(sessionId, 7, "github:test-user/test-repo");
-      const head = execSync("git rev-parse HEAD", {
-        cwd: sessionDir, env: { ...process.env, HOME: tmpDir },
-      }).toString().trim();
+      const { sessionId, head } = await setupGrantedSession();
       githubAuth.setMergeGateResult({ headRefOid: head, rollupState: "SUCCESS" });
       githubAuth.setMergeAttempt({ outcome: "merged", message: "Pull request merged", mergeCommitSha: "m" });
       githubAuth.setPullRequestByNumber(7, pr7(head, { merged: false }));
@@ -1826,15 +1536,9 @@ describe("repo-aware PR brokering (docs/211)", () => {
     { timeout: 15_000 },
     async () => {
       await githubAuth.setToken("test-token");
-      const { sessionId, sessionDir } = await createBareSession();
-      sessionManager.setKind(sessionId, "sandbox");
-      sessionManager.setCapabilities(sessionId, { git: true, docker: false, network: true, dangerousGitHubOps: true });
-
-      const cloneDir = path.join(sessionDir, "cloned");
-      fs.mkdirSync(cloneDir, { recursive: true });
-      const gitEnv = { ...process.env, HOME: tmpDir };
-      execSync("git init -q", { cwd: cloneDir, env: gitEnv });
-      execSync("git remote add origin https://github.com/sand-user/sand-repo.git", { cwd: cloneDir, env: gitEnv });
+      const { sessionId } = await setupSandboxClone({
+        dir: "cloned", remote: "https://github.com/sand-user/sand-repo.git", dangerousGitHubOps: true,
+      });
 
       githubAuth.setMergeGateResult({ headRefOid: "sha-feat", rollupState: "SUCCESS" });
 
@@ -1865,14 +1569,9 @@ describe("repo-aware PR brokering (docs/211)", () => {
     { timeout: 15_000 },
     async () => {
       await githubAuth.setToken("test-token");
-      const { sessionId, sessionDir } = await createBareSession();
-      sessionManager.setKind(sessionId, "sandbox");
-      sessionManager.setCapabilities(sessionId, { git: true, docker: false, network: true, dangerousGitHubOps: true });
-      const cloneDir = path.join(sessionDir, "cloned");
-      fs.mkdirSync(cloneDir, { recursive: true });
-      const gitEnv = { ...process.env, HOME: tmpDir };
-      execSync("git init -q", { cwd: cloneDir, env: gitEnv });
-      execSync("git remote add origin https://github.com/sand-user/sand-repo.git", { cwd: cloneDir, env: gitEnv });
+      const { sessionId } = await setupSandboxClone({
+        dir: "cloned", remote: "https://github.com/sand-user/sand-repo.git", dangerousGitHubOps: true,
+      });
 
       githubAuth.setMergeGateResult(null);
       const before = githubAuth.mergePullRequestCalls.length;
@@ -1892,14 +1591,9 @@ describe("repo-aware PR brokering (docs/211)", () => {
     { timeout: 15_000 },
     async () => {
       await githubAuth.setToken("test-token");
-      const { sessionId, sessionDir } = await createBareSession();
-      sessionManager.setKind(sessionId, "sandbox");
-      sessionManager.setCapabilities(sessionId, { git: true, docker: false, network: true, dangerousGitHubOps: true });
-      const cloneDir = path.join(sessionDir, "cloned");
-      fs.mkdirSync(cloneDir, { recursive: true });
-      const gitEnv = { ...process.env, HOME: tmpDir };
-      execSync("git init -q", { cwd: cloneDir, env: gitEnv });
-      execSync("git remote add origin https://github.com/sand-user/sand-repo.git", { cwd: cloneDir, env: gitEnv });
+      const { sessionId } = await setupSandboxClone({
+        dir: "cloned", remote: "https://github.com/sand-user/sand-repo.git", dangerousGitHubOps: true,
+      });
 
       githubAuth.setMergeGateResult({ rollupState: null }, [{ message: "Something went wrong" }]);
       const before = githubAuth.mergePullRequestCalls.length;

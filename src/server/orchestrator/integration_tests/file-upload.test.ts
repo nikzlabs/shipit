@@ -17,8 +17,14 @@ import {
 } from "./test-helpers.js";
 import { DatabaseManager } from "../../shared/database.js";
 
+interface MultipartFile {
+  name: string;
+  filename: string;
+  content: Buffer;
+}
+
 function buildMultipartBody(
-  files: { name: string; filename: string; content: Buffer }[],
+  files: MultipartFile[],
 ): { payload: Buffer; boundary: string } {
   const boundary = `----FormBoundary${crypto.randomUUID().replace(/-/g, "")}`;
   const parts: Buffer[] = [];
@@ -82,17 +88,20 @@ describe("Integration: File upload", () => {
     }
   });
 
-  it("uploads a single file and returns metadata", async () => {
-    const { payload, boundary } = buildMultipartBody([
-      { name: "file", filename: "data.csv", content: Buffer.from("a,b,c\n1,2,3") },
-    ]);
-
-    const res = await app.inject({
+  const upload = (files: MultipartFile[], id = sessionId) => {
+    const { payload, boundary } = buildMultipartBody(files);
+    return app.inject({
       method: "POST",
-      url: `/api/sessions/${sessionId}/files/uploads`,
+      url: `/api/sessions/${id}/files/uploads`,
       headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
       payload,
     });
+  };
+
+  it("uploads a single file and returns metadata", async () => {
+    const res = await upload([
+      { name: "file", filename: "data.csv", content: Buffer.from("a,b,c\n1,2,3") },
+    ]);
 
     expect(res.statusCode).toBe(200);
     const body = res.json() as { files: UploadedFile[] };
@@ -108,17 +117,10 @@ describe("Integration: File upload", () => {
   });
 
   it("uploads multiple files", async () => {
-    const { payload, boundary } = buildMultipartBody([
+    const res = await upload([
       { name: "file", filename: "a.txt", content: Buffer.from("hello") },
       { name: "file", filename: "b.txt", content: Buffer.from("world") },
     ]);
-
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/files/uploads`,
-      headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
-      payload,
-    });
 
     expect(res.statusCode).toBe(200);
     const body = res.json() as { files: UploadedFile[] };
@@ -126,18 +128,11 @@ describe("Integration: File upload", () => {
   });
 
   it("rolls the whole batch back when one file is rejected (docs/293)", async () => {
-    const { payload, boundary } = buildMultipartBody([
+    const res = await upload([
       { name: "file", filename: "kept.txt", content: Buffer.from("saved before the failure") },
       // Exceed the 50 MB limit after a valid part.
       { name: "file", filename: "huge.bin", content: Buffer.alloc(51 * 1024 * 1024) },
     ]);
-
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/files/uploads`,
-      headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
-      payload,
-    });
 
     expect(res.statusCode).toBeGreaterThanOrEqual(400);
 
@@ -151,25 +146,13 @@ describe("Integration: File upload", () => {
   });
 
   it("handles filename collision with numeric suffix", async () => {
-    const { payload: p1, boundary: b1 } = buildMultipartBody([
+    await upload([
       { name: "file", filename: "file.txt", content: Buffer.from("first") },
     ]);
-    await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/files/uploads`,
-      headers: { "content-type": `multipart/form-data; boundary=${b1}` },
-      payload: p1,
-    });
 
-    const { payload: p2, boundary: b2 } = buildMultipartBody([
+    const res = await upload([
       { name: "file", filename: "file.txt", content: Buffer.from("second") },
     ]);
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/files/uploads`,
-      headers: { "content-type": `multipart/form-data; boundary=${b2}` },
-      payload: p2,
-    });
 
     expect(res.statusCode).toBe(200);
     const body = res.json() as { files: UploadedFile[] };
@@ -177,16 +160,9 @@ describe("Integration: File upload", () => {
   });
 
   it("sanitizes path traversal in filenames", async () => {
-    const { payload, boundary } = buildMultipartBody([
+    const res = await upload([
       { name: "file", filename: "../../etc/passwd", content: Buffer.from("nope") },
     ]);
-
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/files/uploads`,
-      headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
-      payload,
-    });
 
     expect(res.statusCode).toBe(200);
     const body = res.json() as { files: UploadedFile[] };
@@ -195,16 +171,9 @@ describe("Integration: File upload", () => {
   });
 
   it("returns 404 for nonexistent session", async () => {
-    const { payload, boundary } = buildMultipartBody([
+    const res = await upload([
       { name: "file", filename: "test.txt", content: Buffer.from("hi") },
-    ]);
-
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/sessions/nonexistent/files/uploads`,
-      headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
-      payload,
-    });
+    ], "nonexistent");
 
     expect(res.statusCode).toBe(404);
   });

@@ -16,7 +16,6 @@ import { DatabaseManager } from "../../shared/database.js";
 import { SessionManager } from "../sessions.js";
 import { ChatHistoryManager } from "../chat-history.js";
 import { UsageManager } from "../usage.js";
-import type { WsServerMessage } from "../../shared/types.js";
 import { CredentialStore } from "../credential-store.js";
 import { ProviderAccountManager } from "../provider-account-manager.js";
 import { buildAccountFailoverNote } from "../account-failover-note.js";
@@ -28,7 +27,6 @@ let githubAuth: StubGitHubAuthManager;
 let latestClaude: FakeClaudeProcess | null = null;
 let allClaudes: FakeClaudeProcess[] = [];
 let dbManager: DatabaseManager;
-let port: number;
 let credentialStore: CredentialStore;
 let credentialsDir: string;
 
@@ -64,7 +62,7 @@ beforeEach(async () => {
 
   await app.listen({ port: 0, host: "127.0.0.1" });
   const addr = app.server.address();
-  port = typeof addr === "object" && addr ? addr.port : 0;
+  const port = typeof addr === "object" && addr ? addr.port : 0;
   client = await TestClient.connect(port);
   await client.receive();
 });
@@ -82,14 +80,7 @@ async function createSession(): Promise<{ sessionId: string; sessionDir: string 
   claude.emit("event", { type: "system", subtype: "init", session_id: "test-session-1" });
   claude.finish("test-session-1");
 
-  const deadline = Date.now() + 3000;
-  while (Date.now() < deadline) {
-    try {
-      await client.receive(500);
-    } catch {
-      break;
-    }
-  }
+  await client.drain({ quietMs: 500 });
 
   const sessionsDir = path.join(tmpDir, "sessions");
   const entries = fs.readdirSync(sessionsDir);
@@ -138,98 +129,19 @@ function setupDivergence(
   return bareDir;
 }
 
-async function postRebaseAbort(sessionId: string): Promise<number> {
-  const http = await import("node:http");
-  return new Promise((resolve, reject) => {
-    const req = http.request(
-      `http://127.0.0.1:${port}/api/sessions/${sessionId}/git/rebase/abort`,
-      { method: "POST", headers: { "Content-Length": "0" } },
-      (res) => {
-        res.on("data", () => {});
-        res.on("end", () => resolve(res.statusCode ?? 0));
-      },
-    );
-    req.on("error", reject);
-    req.end();
-  });
-}
-
-async function postRebase(sessionId: string, baseBranch = "main"): Promise<{ status: number; body: { status?: string; error?: string } }> {
-  const http = await import("node:http");
-  const body = JSON.stringify({ baseBranch });
-  return new Promise((resolve, reject) => {
-    const req = http.request(
-      `http://127.0.0.1:${port}/api/sessions/${sessionId}/git/rebase`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Content-Length": Buffer.byteLength(body),
-        },
-      },
-      (res) => {
-        let buf = "";
-        res.on("data", (chunk: Buffer) => { buf += chunk.toString(); });
-        res.on("end", () => {
-          try {
-            resolve({
-              status: res.statusCode ?? 0,
-              body: buf ? JSON.parse(buf) : {},
-            });
-          } catch (err) { reject(err instanceof Error ? err : new Error(String(err))); }
-        });
-      },
-    );
-    req.on("error", reject);
-    req.write(body);
-    req.end();
-  });
-}
-
 async function postJson(
-  urlPath: string,
-  payload: unknown,
+  url: string,
+  payload?: object,
 ): Promise<{ status: number; body: Record<string, unknown> }> {
-  const http = await import("node:http");
-  const body = JSON.stringify(payload);
-  return new Promise((resolve, reject) => {
-    const req = http.request(
-      `http://127.0.0.1:${port}${urlPath}`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Content-Length": Buffer.byteLength(body),
-        },
-      },
-      (res) => {
-        let buf = "";
-        res.on("data", (chunk: Buffer) => { buf += chunk.toString(); });
-        res.on("end", () => {
-          try {
-            resolve({ status: res.statusCode ?? 0, body: buf ? JSON.parse(buf) : {} });
-          } catch (err) { reject(err instanceof Error ? err : new Error(String(err))); }
-        });
-      },
-    );
-    req.on("error", reject);
-    req.write(body);
-    req.end();
-  });
+  const res = await app.inject({ method: "POST", url, payload });
+  return { status: res.statusCode, body: res.json() };
 }
 
-async function collectMessages(timeoutMs = 3000): Promise<WsServerMessage[]> {
-  const messages: WsServerMessage[] = [];
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      messages.push(await client.receive(Math.max(50, deadline - Date.now())));
-    } catch {
-      break;
-    }
-  }
-  return messages;
-}
+const postRebase = (sessionId: string, baseBranch = "main") =>
+  postJson(`/api/sessions/${sessionId}/git/rebase`, { baseBranch });
+
+const postRebaseAbort = async (sessionId: string) =>
+  (await postJson(`/api/sessions/${sessionId}/git/rebase/abort`)).status;
 
 // A reused process needs a prompt check to distinguish successive turns.
 async function waitForPrompt(needle: string, timeoutMs = 5000): Promise<FakeClaudeProcess> {
@@ -240,15 +152,6 @@ async function waitForPrompt(needle: string, timeoutMs = 5000): Promise<FakeClau
     await new Promise((r) => setTimeout(r, 10));
   }
   throw new Error(`Timed out waiting for a prompt containing "${needle}"`);
-}
-
-async function waitForMessage(type: string, timeoutMs = 5000): Promise<WsServerMessage> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const msg = await client.receive(Math.max(100, deadline - Date.now()));
-    if (msg.type === type) return msg;
-  }
-  throw new Error(`Timed out waiting for "${type}" message`);
 }
 
 describe("rebase flow: API + WS events", () => {
@@ -267,8 +170,8 @@ describe("rebase flow: API + WS events", () => {
     expect(res.status).toBe(200);
     expect(res.body.status).toBe("started");
 
-    await waitForMessage("rebase_started");
-    const completeMsg = await waitForMessage("rebase_complete", 8_000);
+    await client.receiveType("rebase_started", 5000);
+    const completeMsg = await client.receiveType("rebase_complete", 8_000);
     expect(completeMsg).toMatchObject({ type: "rebase_complete" });
   });
 
@@ -285,7 +188,7 @@ describe("rebase flow: API + WS events", () => {
 
     expect((await postRebase(sessionId, "main")).status).toBe(200);
 
-    const aborted = await waitForMessage("rebase_aborted", 8_000);
+    const aborted = await client.receiveType("rebase_aborted", 8_000);
     expect(aborted).toMatchObject({ reason: expect.stringContaining("commits that this session does not have") });
     expect(execSync("git ls-remote origin refs/heads/feature", { cwd: sessionDir }).toString().split("\t")[0])
       .toBe(theirs.trim());
@@ -299,7 +202,7 @@ describe("rebase flow: API + WS events", () => {
     setupDivergence(sessionDir, { conflicting: false });
 
     expect((await postRebase(sessionId, "main")).status).toBe(200);
-    await waitForMessage("rebase_complete", 8_000);
+    await client.receiveType("rebase_complete", 8_000);
 
     client.send({ type: "send_message", text: "carry on" });
     const first = await waitForPrompt("carry on");
@@ -307,7 +210,7 @@ describe("rebase flow: API + WS events", () => {
     expect(first.lastPrompt).toContain("origin/main");
     first.finish("test-session-1");
 
-    await collectMessages(500);
+    await client.drain({ quietMs: 500, maxMs: 500 });
     client.send({ type: "send_message", text: "and again" });
     const second = await waitForPrompt("and again");
     expect(second.lastPrompt).not.toContain("[System]");
@@ -325,7 +228,7 @@ describe("rebase flow: API + WS events", () => {
     const forceRefresh = vi.spyOn(poller, "forceRefreshSession").mockImplementation(async () => {});
 
     expect((await postRebase(sessionId, "main")).status).toBe(200);
-    await waitForMessage("rebase_complete", 8_000);
+    await client.receiveType("rebase_complete", 8_000);
 
     expect(notifyAutoPush).toHaveBeenCalledWith(sessionId);
     expect(forceRefresh).toHaveBeenCalledWith(sessionId);
@@ -349,11 +252,11 @@ describe("rebase flow: API + WS events", () => {
       const claude = await waitForPrompt(`round ${round}`);
       fs.writeFileSync(path.join(sessionDir, `${round}.txt`), round);
       claude.finish("test-session-1");
-      await waitForMessage("git_push_rejected", 8_000);
+      await client.receiveType("git_push_rejected", 8_000);
 
       expect((await postRebase(sessionId, "main")).status).toBe(200);
 
-      expect(await waitForMessage("rebase_complete", 8_000)).toMatchObject({ upToDate: true, forcePushed: true });
+      expect(await client.receiveType("rebase_complete", 8_000)).toMatchObject({ upToDate: true, forcePushed: true });
       expect(git("rev-parse refs/heads/feature", bareDir)).toBe(git("rev-parse HEAD"));
     }
   });
@@ -372,7 +275,7 @@ describe("rebase flow: API + WS events", () => {
     expect(res.status).toBe(200);
     expect(res.body.status).toBe("started");
 
-    const messages = await collectMessages(2000);
+    const messages = await client.drain({ quietMs: 2000, maxMs: 2000 });
     const types = messages.map((m) => m.type);
     expect(types).toContain("rebase_complete");
     expect(types).not.toContain("rebase_started");
@@ -389,8 +292,8 @@ describe("rebase flow: API + WS events", () => {
     expect(res.status).toBe(200);
     expect(res.body.status).toBe("started");
 
-    await waitForMessage("rebase_started");
-    const conflictsMsg = await waitForMessage("rebase_conflicts");
+    await client.receiveType("rebase_started", 5000);
+    const conflictsMsg = await client.receiveType("rebase_conflicts", 5000);
     expect(conflictsMsg).toMatchObject({
       type: "rebase_conflicts",
       conflicts: expect.arrayContaining([expect.objectContaining({ path: "shared.txt" })]),
@@ -401,7 +304,7 @@ describe("rebase flow: API + WS events", () => {
     fs.writeFileSync(path.join(sessionDir, "shared.txt"), "merged\n");
     conflictAgent.finish("test-session-1");
 
-    const completeMsg = await waitForMessage("rebase_complete", 8_000);
+    const completeMsg = await client.receiveType("rebase_complete", 8_000);
     expect(completeMsg).toMatchObject({ type: "rebase_complete" });
 
     const finalContent = fs.readFileSync(path.join(sessionDir, "shared.txt"), "utf-8");
@@ -416,7 +319,7 @@ describe("rebase flow: API + WS events", () => {
 
     const claudeBeforeRebase = latestClaude;
     expect((await postRebase(sessionId, "main")).status).toBe(200);
-    await waitForMessage("rebase_conflicts");
+    await client.receiveType("rebase_conflicts", 5000);
 
     const conflictAgent = await waitForClaude(() => latestClaude, claudeBeforeRebase);
     expect(conflictAgent.lastPrompt).toContain("shipit session continue-after-rebase");
@@ -429,7 +332,7 @@ describe("rebase flow: API + WS events", () => {
 
     fs.writeFileSync(path.join(sessionDir, "shared.txt"), "merged\n");
     conflictAgent.finish("test-session-1");
-    await waitForMessage("rebase_complete", 8_000);
+    await client.receiveType("rebase_complete", 8_000);
 
     const followup = await waitForPrompt("re-run codegen over the merged result", 8_000);
     expect(followup.lastPrompt).toContain("you resolved conflicts for");
@@ -443,14 +346,14 @@ describe("rebase flow: API + WS events", () => {
 
     const claudeBeforeRebase = latestClaude;
     expect((await postRebase(sessionId, "main")).status).toBe(200);
-    await waitForMessage("rebase_conflicts");
+    await client.receiveType("rebase_conflicts", 5000);
 
     const conflictAgent = await waitForClaude(() => latestClaude, claudeBeforeRebase);
     fs.writeFileSync(path.join(sessionDir, "shared.txt"), "merged\n");
     conflictAgent.finish("test-session-1");
-    await waitForMessage("rebase_complete", 8_000);
+    await client.receiveType("rebase_complete", 8_000);
 
-    await collectMessages(1500);
+    await client.drain({ quietMs: 1500, maxMs: 1500 });
     expect(allClaudes.some((c) => c.lastPrompt.includes("you resolved conflicts for"))).toBe(false);
   });
 
@@ -491,8 +394,8 @@ describe("rebase flow: API + WS events", () => {
     const res = await postRebase(sessionId, "main");
     expect(res.status).toBe(200);
 
-    await waitForMessage("rebase_started");
-    await waitForMessage("rebase_conflicts");
+    await client.receiveType("rebase_started", 5000);
+    await client.receiveType("rebase_conflicts", 5000);
 
     const attempt1 = await waitForClaude(() => latestClaude, claudeBeforeRebase);
     expect(attempt1.lastPrompt.length).toBeGreaterThan(0);
@@ -504,10 +407,10 @@ describe("rebase flow: API + WS events", () => {
     expect(attempt2.lastPrompt).toBe(`${buildAccountFailoverNote([])}\n\n${attempt1.lastPrompt}`);
 
     attempt2.emit("event", { type: "agent_result", error: quotaError, sessionId: "test-session-1" });
-    const err = await waitForMessage("error", 8_000) as unknown as { message: string };
+    const err = await client.receiveType("error", 8_000) as unknown as { message: string };
     expect(err.message).toContain("Every connected account refused this turn for quota");
     expect(err.message).toContain("usage limit");
-    await waitForMessage("rebase_aborted", 8_000);
+    await client.receiveType("rebase_aborted", 8_000);
     expect(allClaudes.slice(spawnedBefore).filter((c) => c.runCalled)).toHaveLength(2);
   });
 
@@ -518,13 +421,13 @@ describe("rebase flow: API + WS events", () => {
     const claudeBeforeRebase = latestClaude;
     await postRebase(sessionId, "main");
 
-    await waitForMessage("rebase_started");
-    await waitForMessage("rebase_conflicts");
+    await client.receiveType("rebase_started", 5000);
+    await client.receiveType("rebase_conflicts", 5000);
     await waitForClaude(() => latestClaude, claudeBeforeRebase);
 
     expect(await postRebaseAbort(sessionId)).toBe(200);
 
-    await waitForMessage("rebase_aborted");
+    await client.receiveType("rebase_aborted", 5000);
 
     const env = { ...process.env, HOME: tmpDir };
     const isRebasing = fs.existsSync(path.join(sessionDir, ".git", "rebase-merge")) ||
@@ -550,15 +453,15 @@ describe("rebase flow: API + WS events", () => {
 
     const claudeBeforeRebase = latestClaude;
     await postRebase(sessionId, "main");
-    await waitForMessage("rebase_conflicts");
+    await client.receiveType("rebase_conflicts", 5000);
     const resolutionClaude = await waitForClaude(() => latestClaude, claudeBeforeRebase);
 
     // Queued, not started: the flow holds the session across the whole rebase.
     client.send({ type: "send_message", text: "and now do the other thing" });
-    await waitForMessage("message_queued");
+    await client.receiveType("message_queued", 5000);
 
     expect(await postRebaseAbort(sessionId)).toBe(200);
-    await waitForMessage("rebase_aborted");
+    await client.receiveType("rebase_aborted", 5000);
 
     // Nothing else can start this turn: the resolution turn runs under postTurn "none", so its
     // own teardown never drains, and the user sent nothing after the abort.
@@ -581,7 +484,7 @@ describe("rebase flow: API + WS events", () => {
     const res = await postRebase(sessionId, "main");
     expect(res.status).toBe(200);
 
-    const completeMsg = await waitForMessage("rebase_complete", 10_000);
+    const completeMsg = await client.receiveType("rebase_complete", 10_000);
     expect(completeMsg).toMatchObject({ type: "rebase_complete" });
 
     const log = execSync("git log --oneline", { cwd: sessionDir, env, encoding: "utf-8" });

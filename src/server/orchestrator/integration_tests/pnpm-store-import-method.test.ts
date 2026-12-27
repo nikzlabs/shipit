@@ -7,8 +7,7 @@
  * not show that a session could be hardlinked to its store (FINDINGS.md in that folder).
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import http from "node:http";
-import type { AddressInfo } from "node:net";
+import type { Server } from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -17,6 +16,7 @@ import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 import { buildEnv } from "../container-lifecycle.js";
 import type { ContainerConfig } from "../session-container.js";
+import { startProbeRegistry, writeProbeProject } from "./pnpm-probe-helpers.js";
 
 const run = promisify(execFile);
 const PKG = "shipit-h3-probe";
@@ -70,7 +70,7 @@ function importMethodEnv(): Record<string, string> {
 }
 
 let root: string;
-let server: http.Server;
+let server: Server;
 let registry: string;
 let tgz: Buffer;
 let integrity: string;
@@ -90,13 +90,7 @@ function tarball(dir: string): void {
 }
 
 function project(name: string): string {
-  const dir = path.join(root, name);
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(
-    path.join(dir, "package.json"),
-    JSON.stringify({ name: `probe-${name}`, version: "1.0.0", dependencies: { [PKG]: VERSION } }),
-  );
-  return dir;
+  return writeProbeProject(path.join(root, name), PKG, VERSION);
 }
 
 /** A store per cell: a warm store from an earlier cell would hide a cold-install difference. */
@@ -184,36 +178,7 @@ beforeAll(async () => {
   fs.writeFileSync(path.join(root, "empty-npmrc"), "");
   tarball(path.join(root, "probe"));
 
-  server = http.createServer((req, res) => {
-    if (req.url === `/${PKG}`) {
-      const body = Buffer.from(JSON.stringify({
-        name: PKG,
-        "dist-tags": { latest: VERSION },
-        // pnpm's minimum-release-age gate reads `time`; an old date keeps the probe installable.
-        time: { created: "2020-01-01T00:00:00.000Z", modified: "2020-01-01T00:00:00.000Z", [VERSION]: "2020-01-01T00:00:00.000Z" },
-        versions: {
-          [VERSION]: {
-            name: PKG,
-            version: VERSION,
-            main: "index.js",
-            dist: { tarball: `${registry}${PKG}/-/${PKG}-${VERSION}.tgz`, integrity },
-          },
-        },
-      }));
-      res.writeHead(200, { "content-type": "application/json", "content-length": String(body.length) });
-      res.end(body);
-      return;
-    }
-    if (req.url === `/${PKG}/-/${PKG}-${VERSION}.tgz`) {
-      res.writeHead(200, { "content-type": "application/octet-stream", "content-length": String(tgz.length) });
-      res.end(tgz);
-      return;
-    }
-    res.writeHead(404, { "content-type": "application/json" });
-    res.end("{}");
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  registry = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+  ({ server, registry } = await startProbeRegistry({ pkg: PKG, version: VERSION, artifact: () => ({ tgz, integrity }) }));
 });
 
 afterAll(async () => {

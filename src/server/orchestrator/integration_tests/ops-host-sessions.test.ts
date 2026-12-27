@@ -61,6 +61,9 @@ describe("Integration: Ops host-session inventory (docs/255)", () => {
     return sessionId;
   }
 
+  const listHost = (caller: string, query = "") =>
+    app.inject({ method: "GET", url: `/api/sessions/${caller}/host-sessions${query}` });
+
   function seedSubject(id: string, branch: string, prNumber: number): void {
     sessionManager.track(id, "Fix the thing");
     sessionManager.setBranch(id, branch);
@@ -87,10 +90,7 @@ describe("Integration: Ops host-session inventory (docs/255)", () => {
     const ops = await createSession("ops");
     seedSubject("83292266-7445-4a1b-9c2d-000000000000", "shipit/kmwodw", 1744);
 
-    const res = await app.inject({
-      method: "GET",
-      url: `/api/sessions/${ops}/host-sessions?branch=shipit%2Fkmwodw`,
-    });
+    const res = await listHost(ops, "?branch=shipit%2Fkmwodw");
     expect(res.statusCode).toBe(200);
     const body = res.json() as { sessions: Record<string, unknown>[] };
     expect(body.sessions).toHaveLength(1);
@@ -102,16 +102,13 @@ describe("Integration: Ops host-session inventory (docs/255)", () => {
     const ops = await createSession("ops");
     seedSubject("83292266-7445-4a1b-9c2d-000000000000", "shipit/kmwodw", 1744);
 
-    const byPr = await app.inject({ method: "GET", url: `/api/sessions/${ops}/host-sessions?pr=1744` });
+    const byPr = await listHost(ops, "?pr=1744");
     expect(byPr.statusCode).toBe(200);
     expect((byPr.json() as { sessions: { id: string }[] }).sessions.map((s) => s.id)).toEqual([
       "83292266-7445-4a1b-9c2d-000000000000",
     ]);
 
-    const byContainer = await app.inject({
-      method: "GET",
-      url: `/api/sessions/${ops}/host-sessions?container=agent-83292266-744`,
-    });
+    const byContainer = await listHost(ops, "?container=agent-83292266-744");
     expect(byContainer.statusCode).toBe(200);
     expect((byContainer.json() as { sessions: { id: string }[] }).sessions.map((s) => s.id)).toEqual([
       "83292266-7445-4a1b-9c2d-000000000000",
@@ -123,7 +120,7 @@ describe("Integration: Ops host-session inventory (docs/255)", () => {
     seedSubject("aaaa1111-2222-3333-4444-555555555555", "shipit/a", 1);
     seedSubject("bbbb1111-2222-3333-4444-555555555555", "shipit/b", 2);
 
-    const res = await app.inject({ method: "GET", url: `/api/sessions/${ops}/host-sessions` });
+    const res = await listHost(ops);
     expect(res.statusCode).toBe(200);
     const ids = (res.json() as { sessions: { id: string }[] }).sessions.map((s) => s.id);
     expect(ids).toContain("aaaa1111-2222-3333-4444-555555555555");
@@ -139,10 +136,7 @@ describe("Integration: Ops host-session inventory (docs/255)", () => {
       "PRIVATE-TRANSCRIPT-MARKER",
     );
 
-    const res = await app.inject({
-      method: "GET",
-      url: `/api/sessions/${ops}/host-sessions?branch=shipit%2Fkmwodw`,
-    });
+    const res = await listHost(ops, "?branch=shipit%2Fkmwodw");
     expect(res.statusCode).toBe(200);
     expect(res.body).not.toContain("PRIVATE-TRANSCRIPT-MARKER");
     expect(res.body).not.toContain("workspaceDir");
@@ -158,10 +152,7 @@ describe("Integration: Ops host-session inventory (docs/255)", () => {
       "https://u:pw@github.com/o/r.git",
     );
 
-    const res = await app.inject({
-      method: "GET",
-      url: `/api/sessions/${ops}/host-sessions?branch=shipit%2Fkmwodw`,
-    });
+    const res = await listHost(ops, "?branch=shipit%2Fkmwodw");
     expect(res.statusCode).toBe(200);
     expect(res.body).not.toContain("u:pw@");
     expect((res.json() as { sessions: { remoteUrl: string }[] }).sessions[0].remoteUrl).toBe(
@@ -171,10 +162,7 @@ describe("Integration: Ops host-session inventory (docs/255)", () => {
 
   it("refuses a user-set container_name and points at the label instead", async () => {
     const ops = await createSession("ops");
-    const res = await app.inject({
-      method: "GET",
-      url: `/api/sessions/${ops}/host-sessions?container=payments-db`,
-    });
+    const res = await listHost(ops, "?container=payments-db");
     expect(res.statusCode).toBe(400);
     expect((res.json() as { error: string }).error).toContain("shipit-parent-session");
   });
@@ -184,20 +172,14 @@ describe("Integration: Ops host-session inventory (docs/255)", () => {
     seedSubject("aaaa1111-2222-3333-4444-555555555555", "shipit/a", 1);
     seedSubject("bbbb1111-2222-3333-4444-555555555555", "shipit/b", 2);
 
-    const first = await app.inject({
-      method: "GET",
-      url: `/api/sessions/${ops}/host-sessions?limit=1`,
-    });
+    const first = await listHost(ops, "?limit=1");
     expect(first.statusCode).toBe(200);
     const firstBody = first.json() as { sessions: { id: string }[]; total: number; nextOffset?: number };
     expect(firstBody.sessions).toHaveLength(1);
     expect(firstBody.total).toBe(3);
     expect(firstBody.nextOffset).toBe(1);
 
-    const second = await app.inject({
-      method: "GET",
-      url: `/api/sessions/${ops}/host-sessions?limit=1&offset=${firstBody.nextOffset}`,
-    });
+    const second = await listHost(ops, `?limit=1&offset=${firstBody.nextOffset}`);
     const secondBody = second.json() as { sessions: { id: string }[] };
     expect(secondBody.sessions).toHaveLength(1);
     expect(secondBody.sessions[0].id).not.toBe(firstBody.sessions[0].id);
@@ -205,22 +187,19 @@ describe("Integration: Ops host-session inventory (docs/255)", () => {
 
   it("rejects an invalid pr filter (400)", async () => {
     const ops = await createSession("ops");
-    const res = await app.inject({
-      method: "GET",
-      url: `/api/sessions/${ops}/host-sessions?pr=not-a-number`,
-    });
+    const res = await listHost(ops, "?pr=not-a-number");
     expect(res.statusCode).toBe(400);
   });
 
   it("returns 403 for a non-ops session", async () => {
     const id = await createSession();
-    const res = await app.inject({ method: "GET", url: `/api/sessions/${id}/host-sessions` });
+    const res = await listHost(id);
     expect(res.statusCode).toBe(403);
     expect((res.json() as { error: string }).error).toMatch(/only available in Ops sessions/);
   });
 
   it("returns 404 for a session that doesn't exist", async () => {
-    const res = await app.inject({ method: "GET", url: `/api/sessions/nope/host-sessions` });
+    const res = await listHost("nope");
     expect(res.statusCode).toBe(404);
   });
 });

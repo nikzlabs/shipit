@@ -17,15 +17,9 @@ import {
   createTestCredentialStore,
   createTestDatabaseManager,
   createTestSession,
+  jsonResponse,
 } from "./test-helpers.js";
 import type { DatabaseManager } from "../../shared/database.js";
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-}
 
 describe("Integration: issue write idempotency (planning#114)", () => {
   let app: FastifyInstance;
@@ -36,6 +30,7 @@ describe("Integration: issue write idempotency (planning#114)", () => {
   let sessionManager: SessionManager;
   let githubAuthManager: StubGitHubAuthManager;
   let sessionId: string;
+  let client: TestClient;
   let commentPostCount: number;
   let commentPatchCount: number;
   let blockers: number[];
@@ -147,9 +142,13 @@ describe("Integration: issue write idempotency (planning#114)", () => {
     const created = await createTestSession(sessionManager, tmpDir);
     sessionId = created.sessionId;
     sessionManager.setRemoteUrl(sessionId, "https://github.com/octocat/hello-world.git");
+
+    client = await TestClient.connect(port, sessionId);
+    await client.receive();
   });
 
   afterEach(async () => {
+    client.close();
     await app.close();
     dbManager.close();
     await new Promise((r) => setTimeout(r, 50));
@@ -165,43 +164,37 @@ describe("Integration: issue write idempotency (planning#114)", () => {
       .filter((c): c is { cardId: string } => Boolean(c));
   }
 
-  it("marks an agent's comment with the saved prefix, and a changed prefix does not repeat a retry (docs/346)", async () => {
-    const client = await TestClient.connect(port, sessionId);
-    await client.receive();
-    const post = (body: string) =>
-      app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/issue/comment`,
-        payload: { tracker: "github", id: "42", body },
-      });
+  const postComment = (body = "looks good") =>
+    app.inject({
+      method: "POST",
+      url: `/api/sessions/${sessionId}/issue/comment`,
+      payload: { tracker: "github", id: "42", body },
+    });
 
-    await post("looks good");
+  const editIssue = (payload: Record<string, unknown>) =>
+    app.inject({
+      method: "POST",
+      url: `/api/sessions/${sessionId}/issue/edit`,
+      payload: { tracker: "github", id: "42", ...payload },
+    });
+
+  it("marks an agent's comment with the saved prefix, and a changed prefix does not repeat a retry (docs/346)", async () => {
+    await postComment("looks good");
     const saved = await app.inject({ method: "PUT", url: "/api/settings", payload: { agentCommentPrefix: " Bot:\n" } });
     expect(saved.json()).toMatchObject({ agentCommentPrefix: " Bot:\n" });
-    await post("looks good");
-    await post("one more thing");
+    await postComment("looks good");
+    await postComment("one more thing");
 
     expect(postedBodies).toEqual(["Agent: looks good", " Bot:\none more thing"]);
-    client.close();
   });
 
   it("a replayed identical comment writes the tracker once and emits one card", async () => {
-    const client = await TestClient.connect(port, sessionId);
-    await client.receive();
-
-    const post = () =>
-      app.inject({
-        method: "POST",
-        url: `/api/sessions/${sessionId}/issue/comment`,
-        payload: { tracker: "github", id: "42", body: "looks good" },
-      });
-
-    const first = await post();
+    const first = await postComment();
     expect(first.statusCode).toBe(200);
     const firstCardId = (first.json() as { cardId: string }).cardId;
 
     for (let i = 0; i < 3; i++) {
-      const replay = await post();
+      const replay = await postComment();
       expect(replay.statusCode).toBe(200);
       expect((replay.json() as { cardId: string }).cardId).toBe(firstCardId);
     }
@@ -211,8 +204,6 @@ describe("Integration: issue write idempotency (planning#114)", () => {
     const cards = await writeCardsInHistory();
     expect(cards).toHaveLength(1);
     expect(cards[0].cardId).toBe(firstCardId);
-
-    client.close();
   });
 
   async function sendOverlapping<T>(first: () => Promise<T>, second: () => Promise<T>): Promise<T[]> {
@@ -226,30 +217,16 @@ describe("Integration: issue write idempotency (planning#114)", () => {
     return both;
   }
 
-  const postComment = () =>
-    app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/issue/comment`,
-      payload: { tracker: "github", id: "42", body: "looks good" },
-    });
-
   it("an identical comment sent while the first is still being written shares its result", async () => {
-    const client = await TestClient.connect(port, sessionId);
-    await client.receive();
-
     const [first, second] = await sendOverlapping(postComment, postComment);
 
     expect([first.statusCode, second.statusCode]).toEqual([200, 200]);
     expect(second.json()).toEqual(first.json());
     expect(commentPostCount).toBe(1);
     expect(await writeCardsInHistory()).toHaveLength(1);
-    client.close();
   });
 
   it("overlapping identical comments share a failure, which is not kept, so a retry writes", async () => {
-    const client = await TestClient.connect(port, sessionId);
-    await client.receive();
-
     failNextCommentPost = true;
     const [first, second] = await sendOverlapping(postComment, postComment);
 
@@ -263,12 +240,9 @@ describe("Integration: issue write idempotency (planning#114)", () => {
     expect((await postComment()).statusCode).toBe(200);
     expect(commentPostCount).toBe(2);
     expect(await writeCardsInHistory()).toHaveLength(1);
-    client.close();
   });
 
   it("an identical write shares the first one while the session is still being looked up", async () => {
-    const client = await TestClient.connect(port, sessionId);
-    await client.receive();
     let finishSecondLookup = () => {};
     const secondLookup = new Promise<boolean>((resolve) => { finishSecondLookup = () => resolve(false); });
     const lookUp = vi.fn(() => secondLookup).mockResolvedValueOnce(false);
@@ -286,12 +260,9 @@ describe("Integration: issue write idempotency (planning#114)", () => {
     expect([first.statusCode, second.statusCode]).toEqual([502, 502]);
     expect(lookUp).toHaveBeenCalledTimes(1);
     expect(commentPostCount).toBe(1);
-    client.close();
   });
 
   it("counts the retry window from when a slow write finished", async () => {
-    const client = await TestClient.connect(port, sessionId);
-    await client.receive();
     const realNow = Date.now.bind(Date);
     let minutesLater = 0;
     const clock = vi.spyOn(Date, "now").mockImplementation(() => realNow() + minutesLater * 60_000);
@@ -309,12 +280,9 @@ describe("Integration: issue write idempotency (planning#114)", () => {
     } finally {
       clock.mockRestore();
     }
-    client.close();
   });
 
   it("unassigning and assigning a user named null are different writes", async () => {
-    const client = await TestClient.connect(port, sessionId);
-    await client.receive();
     const assign = (assignee: string | null) =>
       app.inject({
         method: "POST",
@@ -325,46 +293,25 @@ describe("Integration: issue write idempotency (planning#114)", () => {
     expect((await assign(null)).statusCode).toBe(200);
     expect((await assign("null")).statusCode).toBe(200);
     expect(await writeCardsInHistory()).toHaveLength(2);
-    client.close();
   });
 
   it("a genuinely distinct comment still gets its own write + card", async () => {
-    const client = await TestClient.connect(port, sessionId);
-    await client.receive();
-
-    const first = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/issue/comment`,
-      payload: { tracker: "github", id: "42", body: "looks good" },
-    });
+    const first = await postComment();
     expect(first.statusCode).toBe(200);
 
-    const second = await app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/issue/comment`,
-      payload: { tracker: "github", id: "42", body: "actually, one more thing" },
-    });
+    const second = await postComment("actually, one more thing");
     expect(second.statusCode).toBe(200);
 
     expect(commentPostCount).toBe(2);
     const cards = await writeCardsInHistory();
     expect(cards).toHaveLength(2);
     expect(cards[0].cardId).not.toBe(cards[1].cardId);
-
-    client.close();
   });
 
   const editRelation = (op: "add" | "remove", blockerId = "7") =>
-    app.inject({
-      method: "POST",
-      url: `/api/sessions/${sessionId}/issue/edit`,
-      payload: { tracker: "github", id: "42", relations: [{ op, type: "blocked_by", tracker: "github", id: blockerId }] },
-    });
+    editIssue({ relations: [{ op, type: "blocked_by", tracker: "github", id: blockerId }] });
 
   it("overlapping relation edits share a write only when they name the same relation", async () => {
-    const client = await TestClient.connect(port, sessionId);
-    await client.receive();
-
     const [first, second] = await sendOverlapping(() => editRelation("add"), () => editRelation("add"));
     expect([first.statusCode, second.statusCode]).toEqual([200, 200]);
     expect(second.json()).toEqual(first.json());
@@ -374,13 +321,9 @@ describe("Integration: issue write idempotency (planning#114)", () => {
     const different = await sendOverlapping(() => editRelation("add", "7"), () => editRelation("add", "8"));
     expect(different.map((res) => res.statusCode)).toEqual([200, 200]);
     expect([...blockers].sort()).toEqual([7, 8]);
-    client.close();
   });
 
   it("re-adding a relation after a removal writes again, and Undo on its card removes it (docs/348)", async () => {
-    const client = await TestClient.connect(port, sessionId);
-    await client.receive();
-
     expect((await editRelation("add")).statusCode).toBe(200);
     expect(blockers).toEqual([7]);
     const repeat = await editRelation("add");
@@ -394,20 +337,13 @@ describe("Integration: issue write idempotency (planning#114)", () => {
 
     client.send({ type: "undo_issue_write", cardId: (again.json() as { cardId: string }).cardId });
     await vi.waitFor(() => expect(blockers).toEqual([]));
-
-    client.close();
   });
 
   it("a relation edit that also changes the title outdates an earlier cached title edit", async () => {
-    const client = await TestClient.connect(port, sessionId);
-    await client.receive();
-    const send = (payload: Record<string, unknown>) =>
-      app.inject({ method: "POST", url: `/api/sessions/${sessionId}/issue/edit`, payload: { tracker: "github", id: "42", ...payload } });
-    await send({ title: "A" });
-    await send({ title: "B", relations: [{ op: "add", type: "blocked_by", tracker: "github", id: "7" }] });
-    await send({ title: "A" });
+    await editIssue({ title: "A" });
+    await editIssue({ title: "B", relations: [{ op: "add", type: "blocked_by", tracker: "github", id: "7" }] });
+    await editIssue({ title: "A" });
     expect(titles).toEqual(["A", "B", "A"]);
-    client.close();
   });
 
   describe("a write that returns to an earlier value", () => {
@@ -420,40 +356,29 @@ describe("Integration: issue write idempotency (planning#114)", () => {
       { path: "edit", values: [{ title: "A" }, { title: "B" }] },
       { path: "comment/edit", values: [{ commentId: "9001", body: "a" }, { commentId: "9001", body: "b" }] },
     ])("reaches the tracker again: $path", async ({ path: route, values: [a, b] }) => {
-      const client = await TestClient.connect(port, sessionId);
-      await client.receive();
       for (const value of [a, b, a]) expect((await send(route, value)).statusCode).toBe(200);
       const cards = await writeCardsInHistory();
       expect(new Set(cards.map((c) => c.cardId)).size).toBe(3);
       // A retry of the last write is still one write.
       await send(route, a);
       expect(await writeCardsInHistory()).toHaveLength(3);
-      client.close();
     });
 
     it("reaches the tracker again after the user undid it on its card", async () => {
-      const client = await TestClient.connect(port, sessionId);
-      await client.receive();
       const first = await send("edit", { title: "A" });
       client.send({ type: "undo_issue_write", cardId: (first.json() as { cardId: string }).cardId });
       await vi.waitFor(() => expect(titles).toEqual(["A", "An open issue"]));
       await vi.waitFor(async () => expect(await writeCardsInHistory()).toMatchObject([{ undoState: "undone" }]));
       await send("edit", { title: "A" });
       expect(titles).toEqual(["A", "An open issue", "A"]);
-      client.close();
     });
   });
 
   it("rejects a malformed relation or web link", async () => {
-    const client = await TestClient.connect(port, sessionId);
-    await client.receive();
-    const send = (payload: Record<string, unknown>) =>
-      app.inject({ method: "POST", url: `/api/sessions/${sessionId}/issue/edit`, payload: { tracker: "github", id: "42", ...payload } });
-    expect((await send({ relations: [{ op: "add", type: "duplicate", tracker: "github", id: "7" }] })).statusCode).toBe(400);
-    expect((await send({ relations: { op: "add" } })).statusCode).toBe(400);
-    expect((await send({ links: [{ op: "add", url: "javascript:alert(1)", title: "T" }] })).statusCode).toBe(400);
-    expect((await send({ links: [{ op: "add", url: "https://x.test", title: " " }] })).statusCode).toBe(400);
-    client.close();
+    expect((await editIssue({ relations: [{ op: "add", type: "duplicate", tracker: "github", id: "7" }] })).statusCode).toBe(400);
+    expect((await editIssue({ relations: { op: "add" } })).statusCode).toBe(400);
+    expect((await editIssue({ links: [{ op: "add", url: "javascript:alert(1)", title: "T" }] })).statusCode).toBe(400);
+    expect((await editIssue({ links: [{ op: "add", url: "https://x.test", title: " " }] })).statusCode).toBe(400);
   });
 
   const editComment = (commentId: string, body: string) =>
@@ -464,9 +389,6 @@ describe("Integration: issue write idempotency (planning#114)", () => {
     });
 
   it("a replayed identical comment edit rewrites once and emits one card", async () => {
-    const client = await TestClient.connect(port, sessionId);
-    await client.receive();
-
     const first = await editComment("9001", "corrected");
     expect(first.statusCode).toBe(200);
     const firstCardId = (first.json() as { cardId: string }).cardId;
@@ -481,14 +403,9 @@ describe("Integration: issue write idempotency (planning#114)", () => {
     const cards = await writeCardsInHistory();
     expect(cards).toHaveLength(1);
     expect(cards[0].cardId).toBe(firstCardId);
-
-    client.close();
   });
 
   it("edits to DIFFERENT comments on the same issue are not collapsed", async () => {
-    const client = await TestClient.connect(port, sessionId);
-    await client.receive();
-
     expect((await editComment("9001", "corrected")).statusCode).toBe(200);
     expect((await editComment("9002", "corrected")).statusCode).toBe(200);
 
@@ -500,7 +417,5 @@ describe("Integration: issue write idempotency (planning#114)", () => {
     // A retry of the first, after the second.
     await editComment("9001", "corrected");
     expect(commentPatchCount).toBe(2);
-
-    client.close();
   });
 });

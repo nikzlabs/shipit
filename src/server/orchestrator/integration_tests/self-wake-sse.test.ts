@@ -1,6 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import fs from "node:fs";
-import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { buildApp } from "../index.js";
@@ -16,68 +15,19 @@ import {
   waitForClaude,
   createTestCredentialStore,
   createTestDatabaseManager,
+  recordSse,
+  type SseEvent,
 } from "./test-helpers.js";
 import type { CredentialStore } from "../credential-store.js";
 import { DatabaseManager } from "../../shared/database.js";
 
-interface SseFrame { event: string; data: Record<string, unknown> }
+interface EventLog { events: SseEvent[] }
 
-class SseTestClient {
-  private req: http.ClientRequest;
-  private buffer = "";
-  readonly frames: SseFrame[] = [];
-
-  private constructor(req: http.ClientRequest) {
-    this.req = req;
-  }
-
-  static connect(port: number): Promise<SseTestClient> {
-    return new Promise((resolve, reject) => {
-      const req = http.get(
-        `http://127.0.0.1:${port}/api/events`,
-        { headers: { Accept: "text/event-stream" } },
-        (res) => {
-          res.setEncoding("utf-8");
-          res.on("data", (chunk: string) => client.ingest(chunk));
-        },
-      );
-      const client = new SseTestClient(req);
-      req.on("error", reject);
-      req.on("response", () => setTimeout(() => resolve(client), 20));
-    });
-  }
-
-  private ingest(chunk: string): void {
-    this.buffer += chunk;
-    let sep: number;
-    while ((sep = this.buffer.indexOf("\n\n")) !== -1) {
-      const raw = this.buffer.slice(0, sep);
-      this.buffer = this.buffer.slice(sep + 2);
-      let event = "message";
-      const dataLines: string[] = [];
-      for (const line of raw.split("\n")) {
-        if (line.startsWith("event:")) event = line.slice(6).trim();
-        else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
-      }
-      if (dataLines.length === 0) continue;
-      try {
-        this.frames.push({ event, data: JSON.parse(dataLines.join("\n")) as Record<string, unknown> });
-      } catch {
-        // Non-JSON keepalive / comment — ignore.
-      }
-    }
-  }
-
-  lifecycle(sessionId: string): string[] {
-    return this.frames
-      .filter((f) => (f.event === "session_agent_started" || f.event === "session_agent_finished")
-        && f.data.sessionId === sessionId)
-      .map((f) => (f.event === "session_agent_started" ? "started" : "finished"));
-  }
-
-  close(): void {
-    this.req.destroy();
-  }
+function lifecycle(log: EventLog, sessionId: string): string[] {
+  return log.events
+    .filter((e) => (e.event === "session_agent_started" || e.event === "session_agent_finished")
+      && (e.data as { sessionId?: string }).sessionId === sessionId)
+    .map((e) => (e.event === "session_agent_started" ? "started" : "finished"));
 }
 
 describe("Integration: a CLI-started turn on the global SSE (docs/267)", () => {
@@ -87,7 +37,7 @@ describe("Integration: a CLI-started turn on the global SSE (docs/267)", () => {
   let credentialStore: CredentialStore;
   let lastClaude: FakeClaudeProcess = null as never;
   let dbManager: DatabaseManager;
-  let sse: SseTestClient | null = null;
+  let sse: Awaited<ReturnType<typeof recordSse>> | null = null;
 
   beforeEach(async () => {
     dbManager = createTestDatabaseManager();
@@ -128,23 +78,23 @@ describe("Integration: a CLI-started turn on the global SSE (docs/267)", () => {
   const settle = (ms = 200) => new Promise((r) => setTimeout(r, ms));
 
   async function waitForLifecycle(
-    client: SseTestClient,
+    log: EventLog,
     sessionId: string,
     length: number,
     timeoutMs = 4000,
   ): Promise<string[]> {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
-      if (client.lifecycle(sessionId).length >= length) return client.lifecycle(sessionId);
+      if (lifecycle(log, sessionId).length >= length) return lifecycle(log, sessionId);
       await new Promise((r) => setTimeout(r, 20));
     }
     throw new Error(
-      `timed out waiting for ${length} lifecycle frames; saw ${JSON.stringify(client.lifecycle(sessionId))}`,
+      `timed out waiting for ${length} lifecycle frames; saw ${JSON.stringify(lifecycle(log, sessionId))}`,
     );
   }
 
   it("announces a self-woken turn and retracts it when that turn ends", async () => {
-    sse = await SseTestClient.connect(port);
+    sse = await recordSse(port);
     const client = await TestClient.connect(port);
     await client.receive();
     const sessionId = client.sessionId;
@@ -172,7 +122,7 @@ describe("Integration: a CLI-started turn on the global SSE (docs/267)", () => {
   });
 
   it("announces a turn the CLI started from a late steer, where assistant output is the only signal", async () => {
-    sse = await SseTestClient.connect(port);
+    sse = await recordSse(port);
     const client = await TestClient.connect(port);
     await client.receive();
     const sessionId = client.sessionId;
@@ -194,7 +144,7 @@ describe("Integration: a CLI-started turn on the global SSE (docs/267)", () => {
   });
 
   it("retracts the announcement when the adopted turn's process dies without a result", async () => {
-    sse = await SseTestClient.connect(port);
+    sse = await recordSse(port);
     const client = await TestClient.connect(port);
     await client.receive();
     const sessionId = client.sessionId;
@@ -216,7 +166,7 @@ describe("Integration: a CLI-started turn on the global SSE (docs/267)", () => {
   });
 
   it("announces one start per adopted turn, however many notifications it produces", async () => {
-    sse = await SseTestClient.connect(port);
+    sse = await recordSse(port);
     const client = await TestClient.connect(port);
     await client.receive();
     const sessionId = client.sessionId;
@@ -234,7 +184,7 @@ describe("Integration: a CLI-started turn on the global SSE (docs/267)", () => {
     claude.emit("event", { type: "assistant", message: { content: [{ type: "text", text: "on it" }] } });
     await settle();
 
-    expect(sse.lifecycle(sessionId)).toEqual(["started", "finished", "started"]);
+    expect(lifecycle(sse, sessionId)).toEqual(["started", "finished", "started"]);
 
     client.close();
   });

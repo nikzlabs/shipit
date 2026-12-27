@@ -2,13 +2,18 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import http from "node:http";
 import { buildApp } from "../index.js";
 import { GitManager } from "../../shared/git.js";
 import { SessionManager } from "../sessions.js";
 import { AuthManager } from "../agents/claude/auth-manager.js";
 import type { FastifyInstance } from "fastify";
-import { StubAuthManager, FakeClaudeProcess, createTestDatabaseManager } from "./test-helpers.js";
+import {
+  StubAuthManager,
+  FakeClaudeProcess,
+  createTestDatabaseManager,
+  recordSse,
+  waitFor,
+} from "./test-helpers.js";
 import { DatabaseManager } from "../../shared/database.js";
 import { CredentialStore } from "../credential-store.js";
 import { versionAnchor } from "../services/update-notice.js";
@@ -22,72 +27,14 @@ import type { SystemInfo, UpdateNotice } from "../../shared/types.js";
  */
 
 /** Reads one SSE connection's opening burst and returns the events in it. */
-function openEvents(port: number): Promise<Map<string, unknown>> {
-  return new Promise((resolve, reject) => {
-    const req = http.request(`http://127.0.0.1:${port}/api/events`, (res) => {
-      let buffer = "";
-      const done = (): void => {
-        const events = new Map<string, unknown>();
-        for (const chunk of buffer.split("\n\n")) {
-          const name = /^event: (.+)$/m.exec(chunk)?.[1];
-          const data = /^data: (.*)$/m.exec(chunk)?.[1];
-          if (name && data !== undefined) events.set(name, JSON.parse(data));
-        }
-        res.destroy();
-        resolve(events);
-      };
-      res.on("data", (c: Buffer) => {
-        buffer += c.toString();
-        // The replay is written synchronously on connect; system_info is last.
-        if (buffer.includes("event: update_notice")) done();
-      });
-      res.on("error", reject);
-    });
-    req.on("error", reject);
-    req.end();
-  });
-}
-
-/**
- * Holds a connection open past its replay and resolves with the NEXT event of
- * that name — the one a live broadcast has to deliver.
- */
-function nextEventAfterOpen(
-  port: number,
-  eventName: string,
-): { opened: Promise<void>; next: Promise<unknown> } {
-  let markOpened: () => void = () => {};
-  let deliver: (value: unknown) => void = () => {};
-  let fail: (err: Error) => void = () => {};
-  const opened = new Promise<void>((resolve) => { markOpened = resolve; });
-  const next = new Promise<unknown>((resolve, reject) => { deliver = resolve; fail = reject; });
-
-  const req = http.request(`http://127.0.0.1:${port}/api/events`, (res) => {
-    let buffer = "";
-    let replayed = false;
-    res.on("data", (c: Buffer) => {
-      buffer += c.toString();
-      // Each chunk is consumed once: re-scanning the whole buffer would read the
-      // replay again and report it as the live event.
-      const cut = buffer.lastIndexOf("\n\n");
-      if (cut < 0) return;
-      const complete = buffer.slice(0, cut);
-      buffer = buffer.slice(cut + 2);
-      for (const chunk of complete.split("\n\n")) {
-        if (!new RegExp(`^event: ${eventName}$`, "m").test(chunk)) continue;
-        const data = /^data: (.*)$/m.exec(chunk)?.[1];
-        if (data === undefined) continue;
-        if (!replayed) { replayed = true; markOpened(); continue; }
-        res.destroy();
-        deliver(JSON.parse(data));
-        return;
-      }
-    });
-    res.on("error", fail);
-  });
-  req.on("error", fail);
-  req.end();
-  return { opened, next };
+async function openEvents(port: number): Promise<Map<string, unknown>> {
+  const sse = await recordSse(port);
+  try {
+    await waitFor(() => sse.events.some((e) => e.event === "update_notice"), "update_notice");
+  } finally {
+    sse.close();
+  }
+  return new Map(sse.events.map((e) => [e.event, e.data]));
 }
 
 describe("Integration: the update notice's server half", () => {
@@ -179,11 +126,17 @@ describe("Integration: the update notice's server half", () => {
 
     // The other device: connected and watching before the dismissal happens, so
     // the replay cannot be what tells it. Only a live broadcast can.
-    const watching = nextEventAfterOpen(port, "update_notice");
-    await watching.opened;
-    await app.inject({ method: "POST", url: "/api/updates/dismiss" });
+    const watching = await recordSse(port);
+    const notices = () => watching.events.filter((e) => e.event === "update_notice");
+    try {
+      await waitFor(() => notices().length === 1, "the replay");
+      await app.inject({ method: "POST", url: "/api/updates/dismiss" });
+      await waitFor(() => notices().length === 2, "the live broadcast");
+    } finally {
+      watching.close();
+    }
 
-    expect(await watching.next).toEqual({ available: true, latestVersion: "v9.9.9", dismissed: true });
+    expect(notices()[1].data).toEqual({ available: true, latestVersion: "v9.9.9", dismissed: true });
   });
 
   it("stops replaying a notice once the install runs different code", async () => {
