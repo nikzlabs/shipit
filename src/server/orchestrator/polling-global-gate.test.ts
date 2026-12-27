@@ -4,17 +4,16 @@ import { PR_STATUS_POLL_INTERVAL_MS } from "./pr-polling-supervisor.js";
 import {
   makeFakeRegistry,
   makeGraphQLPrNode,
+  makePendingPrNode,
   makeSessionManager,
   makeGitHubAuth,
 } from "./pr-poller-test-helpers.js";
-import type { SessionManager } from "./sessions.js";
 import type { GitHubAuthManager } from "./github-auth.js";
 
 describe("PollingGlobalGate — viewer-gated polling (Strategy 1)", () => {
   let poller: PrStatusPoller;
   let sseBroadcast: ReturnType<typeof vi.fn<(event: string, data: unknown) => void>>;
   let githubAuth: GitHubAuthManager;
-  let sessionManager: SessionManager;
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -26,18 +25,32 @@ describe("PollingGlobalGate — viewer-gated polling (Strategy 1)", () => {
     vi.useRealTimers();
   });
 
-  it("does not poll when no viewers are attached and no autonomous action is in flight", async () => {
-    const graphqlResult = {
-      data: { repository: { pullRequests: { nodes: [makeGraphQLPrNode()] } } },
-    };
-    githubAuth = makeGitHubAuth(graphqlResult);
-    sessionManager = makeSessionManager([
-      { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-    ]);
+  function startPoller({ node = makeGraphQLPrNode(), viewers, running, sessionOpts, pollerOpts }: {
+    node?: unknown;
+    viewers?: number;
+    running?: boolean;
+    sessionOpts?: Parameters<typeof makeSessionManager>[1];
+    pollerOpts?: Partial<ConstructorParameters<typeof PrStatusPoller>[0]>;
+  } = {}) {
+    githubAuth = makeGitHubAuth({
+      data: { repository: { pullRequests: { nodes: [node] } } },
+    });
+    const sessionManager = makeSessionManager(
+      [{ id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" }],
+      sessionOpts,
+    );
     const registry = makeFakeRegistry();
+    if (viewers) registry.setViewers("s1", viewers);
+    if (running) registry.setRunning("s1", true);
 
-    poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast, runnerRegistry: registry });
+    poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast, runnerRegistry: registry, ...pollerOpts });
+    if (viewers) poller.notifyViewerAttached();
     poller.trackSession("s1", "https://github.com/owner/repo");
+    return registry;
+  }
+
+  it("does not poll when no viewers are attached and no autonomous action is in flight", async () => {
+    startPoller();
 
     await vi.advanceTimersByTimeAsync(0);
     expect(githubAuth.graphqlQuery).not.toHaveBeenCalled();
@@ -47,17 +60,7 @@ describe("PollingGlobalGate — viewer-gated polling (Strategy 1)", () => {
   });
 
   it("viewer attach kicks an immediate poll", async () => {
-    const graphqlResult = {
-      data: { repository: { pullRequests: { nodes: [makeGraphQLPrNode()] } } },
-    };
-    githubAuth = makeGitHubAuth(graphqlResult);
-    sessionManager = makeSessionManager([
-      { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-    ]);
-    const registry = makeFakeRegistry();
-
-    poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast, runnerRegistry: registry });
-    poller.trackSession("s1", "https://github.com/owner/repo");
+    const registry = startPoller();
     await vi.advanceTimersByTimeAsync(0);
     expect(githubAuth.graphqlQuery).not.toHaveBeenCalled();
 
@@ -69,19 +72,7 @@ describe("PollingGlobalGate — viewer-gated polling (Strategy 1)", () => {
   });
 
   it("viewer detach + grace pauses the supervisor", async () => {
-    const graphqlResult = {
-      data: { repository: { pullRequests: { nodes: [makeGraphQLPrNode()] } } },
-    };
-    githubAuth = makeGitHubAuth(graphqlResult);
-    sessionManager = makeSessionManager([
-      { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-    ]);
-    const registry = makeFakeRegistry();
-    registry.setViewers("s1", 1);
-
-    poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast, runnerRegistry: registry });
-    poller.notifyViewerAttached();
-    poller.trackSession("s1", "https://github.com/owner/repo");
+    const registry = startPoller({ viewers: 1 });
     await vi.advanceTimersByTimeAsync(0);
     expect(githubAuth.graphqlQuery).toHaveBeenCalledTimes(1);
 
@@ -98,19 +89,7 @@ describe("PollingGlobalGate — viewer-gated polling (Strategy 1)", () => {
   });
 
   it("reconnect within the grace window does not re-burn the budget on resume", async () => {
-    const graphqlResult = {
-      data: { repository: { pullRequests: { nodes: [makeGraphQLPrNode()] } } },
-    };
-    githubAuth = makeGitHubAuth(graphqlResult);
-    sessionManager = makeSessionManager([
-      { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-    ]);
-    const registry = makeFakeRegistry();
-    registry.setViewers("s1", 1);
-
-    poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast, runnerRegistry: registry });
-    poller.notifyViewerAttached();
-    poller.trackSession("s1", "https://github.com/owner/repo");
+    const registry = startPoller({ viewers: 1 });
     await vi.advanceTimersByTimeAsync(0);
     expect(githubAuth.graphqlQuery).toHaveBeenCalledTimes(1);
 
@@ -125,35 +104,7 @@ describe("PollingGlobalGate — viewer-gated polling (Strategy 1)", () => {
   });
 
   it("armed auto-fix (enabled, no viewer, no running runner) keeps the gate open and polls continue", async () => {
-    const pendingNode = makeGraphQLPrNode({
-      commits: {
-        nodes: [{
-          commit: {
-            statusCheckRollup: {
-              state: "PENDING",
-              contexts: { nodes: [{ name: "test", status: "IN_PROGRESS", conclusion: null }] },
-            },
-          },
-        }],
-      },
-    });
-    const graphqlResult = {
-      data: { repository: { pullRequests: { nodes: [pendingNode] } } },
-    };
-    githubAuth = makeGitHubAuth(graphqlResult);
-    sessionManager = makeSessionManager([
-      { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-    ]);
-    const registry = makeFakeRegistry();
-
-    poller = new PrStatusPoller({
-      githubAuth,
-      sessionManager,
-      sseBroadcast,
-      runnerRegistry: registry,
-      isAutoFixEnabled: () => true,
-    });
-    poller.trackSession("s1", "https://github.com/owner/repo");
+    startPoller({ node: makePendingPrNode(), pollerOpts: { isAutoFixEnabled: () => true } });
     await vi.advanceTimersByTimeAsync(0);
     expect(githubAuth.graphqlQuery).toHaveBeenCalledTimes(1);
 
@@ -162,35 +113,7 @@ describe("PollingGlobalGate — viewer-gated polling (Strategy 1)", () => {
   });
 
   it("does not keep polling for a viewerless session when auto-fix is disabled", async () => {
-    const pendingNode = makeGraphQLPrNode({
-      commits: {
-        nodes: [{
-          commit: {
-            statusCheckRollup: {
-              state: "PENDING",
-              contexts: { nodes: [{ name: "test", status: "IN_PROGRESS", conclusion: null }] },
-            },
-          },
-        }],
-      },
-    });
-    const graphqlResult = {
-      data: { repository: { pullRequests: { nodes: [pendingNode] } } },
-    };
-    githubAuth = makeGitHubAuth(graphqlResult);
-    sessionManager = makeSessionManager([
-      { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-    ]);
-    const registry = makeFakeRegistry();
-
-    poller = new PrStatusPoller({
-      githubAuth,
-      sessionManager,
-      sseBroadcast,
-      runnerRegistry: registry,
-      isAutoFixEnabled: () => false,
-    });
-    poller.trackSession("s1", "https://github.com/owner/repo");
+    startPoller({ node: makePendingPrNode(), pollerOpts: { isAutoFixEnabled: () => false } });
 
     await vi.advanceTimersByTimeAsync(0);
     expect(githubAuth.graphqlQuery).not.toHaveBeenCalled();
@@ -199,36 +122,10 @@ describe("PollingGlobalGate — viewer-gated polling (Strategy 1)", () => {
   });
 
   it("armed auto-resolve (enabled, no viewer) keeps the gate open and polls continue", async () => {
-    const conflictingPendingNode = makeGraphQLPrNode({
-      mergeable: "CONFLICTING",
-      commits: {
-        nodes: [{
-          commit: {
-            statusCheckRollup: {
-              state: "PENDING",
-              contexts: { nodes: [{ name: "test", status: "IN_PROGRESS", conclusion: null }] },
-            },
-          },
-        }],
-      },
+    startPoller({
+      node: makePendingPrNode({ mergeable: "CONFLICTING" }),
+      pollerOpts: { isAutoResolveEnabled: () => true },
     });
-    const graphqlResult = {
-      data: { repository: { pullRequests: { nodes: [conflictingPendingNode] } } },
-    };
-    githubAuth = makeGitHubAuth(graphqlResult);
-    sessionManager = makeSessionManager([
-      { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-    ]);
-    const registry = makeFakeRegistry();
-
-    poller = new PrStatusPoller({
-      githubAuth,
-      sessionManager,
-      sseBroadcast,
-      runnerRegistry: registry,
-      isAutoResolveEnabled: () => true,
-    });
-    poller.trackSession("s1", "https://github.com/owner/repo");
     await vi.advanceTimersByTimeAsync(0);
     expect(githubAuth.graphqlQuery).toHaveBeenCalledTimes(1);
 
@@ -237,36 +134,10 @@ describe("PollingGlobalGate — viewer-gated polling (Strategy 1)", () => {
   });
 
   it("does not keep polling for a viewerless session when auto-resolve is disabled", async () => {
-    const conflictingPendingNode = makeGraphQLPrNode({
-      mergeable: "CONFLICTING",
-      commits: {
-        nodes: [{
-          commit: {
-            statusCheckRollup: {
-              state: "PENDING",
-              contexts: { nodes: [{ name: "test", status: "IN_PROGRESS", conclusion: null }] },
-            },
-          },
-        }],
-      },
+    startPoller({
+      node: makePendingPrNode({ mergeable: "CONFLICTING" }),
+      pollerOpts: { isAutoResolveEnabled: () => false },
     });
-    const graphqlResult = {
-      data: { repository: { pullRequests: { nodes: [conflictingPendingNode] } } },
-    };
-    githubAuth = makeGitHubAuth(graphqlResult);
-    sessionManager = makeSessionManager([
-      { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-    ]);
-    const registry = makeFakeRegistry();
-
-    poller = new PrStatusPoller({
-      githubAuth,
-      sessionManager,
-      sseBroadcast,
-      runnerRegistry: registry,
-      isAutoResolveEnabled: () => false,
-    });
-    poller.trackSession("s1", "https://github.com/owner/repo");
 
     await vi.advanceTimersByTimeAsync(0);
     expect(githubAuth.graphqlQuery).not.toHaveBeenCalled();
@@ -275,30 +146,7 @@ describe("PollingGlobalGate — viewer-gated polling (Strategy 1)", () => {
   });
 
   it("a pending notify-on-merge watch keeps the gate open with no viewer", async () => {
-    const pendingNode = makeGraphQLPrNode({
-      commits: {
-        nodes: [{
-          commit: {
-            statusCheckRollup: {
-              state: "PENDING",
-              contexts: { nodes: [{ name: "test", status: "IN_PROGRESS", conclusion: null }] },
-            },
-          },
-        }],
-      },
-    });
-    const graphqlResult = {
-      data: { repository: { pullRequests: { nodes: [pendingNode] } } },
-    };
-    githubAuth = makeGitHubAuth(graphqlResult);
-    sessionManager = makeSessionManager(
-      [{ id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" }],
-      { pendingMergeWatches: ["s1"] },
-    );
-    const registry = makeFakeRegistry();
-
-    poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast, runnerRegistry: registry });
-    poller.trackSession("s1", "https://github.com/owner/repo");
+    startPoller({ node: makePendingPrNode(), sessionOpts: { pendingMergeWatches: ["s1"] } });
     await vi.advanceTimersByTimeAsync(0);
     expect(githubAuth.graphqlQuery).toHaveBeenCalledTimes(1);
 
@@ -307,30 +155,7 @@ describe("PollingGlobalGate — viewer-gated polling (Strategy 1)", () => {
   });
 
   it("headless turn (running runner, no viewer) keeps the gate open and polls continue", async () => {
-    const pendingNode = makeGraphQLPrNode({
-      commits: {
-        nodes: [{
-          commit: {
-            statusCheckRollup: {
-              state: "PENDING",
-              contexts: { nodes: [{ name: "test", status: "IN_PROGRESS", conclusion: null }] },
-            },
-          },
-        }],
-      },
-    });
-    const graphqlResult = {
-      data: { repository: { pullRequests: { nodes: [pendingNode] } } },
-    };
-    githubAuth = makeGitHubAuth(graphqlResult);
-    sessionManager = makeSessionManager([
-      { id: "s1", branch: "shipit/abc-feature", remoteUrl: "https://github.com/owner/repo" },
-    ]);
-    const registry = makeFakeRegistry();
-    registry.setRunning("s1", true);
-
-    poller = new PrStatusPoller({ githubAuth, sessionManager, sseBroadcast, runnerRegistry: registry });
-    poller.trackSession("s1", "https://github.com/owner/repo");
+    startPoller({ node: makePendingPrNode(), running: true });
     await vi.advanceTimersByTimeAsync(0);
     expect(githubAuth.graphqlQuery).toHaveBeenCalledTimes(1);
 

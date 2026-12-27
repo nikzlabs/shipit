@@ -55,6 +55,30 @@ describe("ProviderAccountManager", () => {
     else process.env.SHIPIT_SESSION_ID = savedSessionId;
   });
 
+  function mgrWith(
+    limits: Record<string, {
+      session?: { usedPct: number | null; resetAt: string } | null;
+      weekly?: { usedPct: number | null; resetAt: string } | null;
+      fetchedAt?: number;
+    }>,
+    credentialStore = store,
+  ): ProviderAccountManager {
+    return new ProviderAccountManager({
+      credentialsDir: root,
+      credentialStore,
+      getSubscriptionLimits: () => ({ "anthropic:sub": limits as never }),
+    });
+  }
+
+  function twoReadyAccounts(): { a: string; b: string } {
+    const seed = new ProviderAccountManager({ credentialsDir: root, credentialStore: store });
+    const a = seed.create("anthropic", "A");
+    const b = seed.create("anthropic", "B");
+    seed.setAccountStatus("anthropic", a.id, "ready");
+    seed.setAccountStatus("anthropic", b.id, "ready");
+    return { a: a.id, b: b.id };
+  }
+
   it("quarantines distinct Claude rows that contain the same OAuth token", () => {
     const mgr = new ProviderAccountManager({ credentialsDir: root, credentialStore: store });
     const first = mgr.create("anthropic", "Claude 1");
@@ -832,23 +856,6 @@ describe("ProviderAccountManager", () => {
       resetAt: new Date(Date.now() + 3_600_000).toISOString(),
     });
 
-    function mgrWith(limits: Record<string, { session?: unknown; weekly?: unknown }>): ProviderAccountManager {
-      return new ProviderAccountManager({
-        credentialsDir: root,
-        credentialStore: store,
-        getSubscriptionLimits: () => ({ "anthropic:sub": limits as never }),
-      });
-    }
-
-    function twoReadyAccounts(): { a: string; b: string } {
-      const seed = new ProviderAccountManager({ credentialsDir: root, credentialStore: store });
-      const a = seed.create("anthropic", "A");
-      const b = seed.create("anthropic", "B");
-      seed.setAccountStatus("anthropic", a.id, "ready");
-      seed.setAccountStatus("anthropic", b.id, "ready");
-      return { a: a.id, b: b.id };
-    }
-
     it("defaults both cutoffs to 90% (req 5)", () => {
       expect(store.getFailoverCutoffs("anthropic", "sub")).toEqual({ session: 90, weekly: 90 });
     });
@@ -1021,57 +1028,33 @@ describe("ProviderAccountManager", () => {
   describe("selectAccountForTurn (docs/150-multiple-provider-subscriptions reqs 13, 14, 17)", () => {
     const READY = "ready" as const;
 
-    function withLimits(
-      root: string,
-      store: CredentialStore,
-      limits: Record<string, {
-        session?: { usedPct: number | null; resetAt: string } | null;
-        weekly?: { usedPct: number | null; resetAt: string } | null;
-        fetchedAt?: number;
-      }>,
-    ): ProviderAccountManager {
-      return new ProviderAccountManager({
-        credentialsDir: root,
-        credentialStore: store,
-        getSubscriptionLimits: () => ({ "anthropic:sub": limits as never }),
-      });
-    }
-
     it("skips an exhausted account and picks the next one with quota", () => {
-      const mgr = new ProviderAccountManager({ credentialsDir: root, credentialStore: store });
-      const a = mgr.create("anthropic", "A");
-      const b = mgr.create("anthropic", "B");
-      mgr.setAccountStatus("anthropic", a.id, READY);
-      mgr.setAccountStatus("anthropic", b.id, READY);
+      const { a, b } = twoReadyAccounts();
 
-      const quota = withLimits(root, store, {
-        [a.id]: { session: { usedPct: 100, resetAt: new Date(Date.now() + 3_600_000).toISOString() } },
-        [b.id]: { session: { usedPct: 20, resetAt: new Date(Date.now() + 3_600_000).toISOString() } },
+      const quota = mgrWith({
+        [a]: { session: { usedPct: 100, resetAt: new Date(Date.now() + 3_600_000).toISOString() } },
+        [b]: { session: { usedPct: 20, resetAt: new Date(Date.now() + 3_600_000).toISOString() } },
       });
 
       expect(quota.selectAccountForTurn("anthropic")).toEqual({
         ok: true,
-        route: { kind: "account", id: b.id },
+        route: { kind: "account", id: b },
       });
     });
 
     it("tries the first telemetry-spent account instead of failing untried (reqs 5, 9)", () => {
-      const mgr = new ProviderAccountManager({ credentialsDir: root, credentialStore: store });
-      const a = mgr.create("anthropic", "A");
-      const b = mgr.create("anthropic", "B");
-      mgr.setAccountStatus("anthropic", a.id, READY);
-      mgr.setAccountStatus("anthropic", b.id, READY);
+      const { a, b } = twoReadyAccounts();
 
       const later = new Date(Date.now() + 7_200_000).toISOString();
       const sooner = new Date(Date.now() + 1_800_000).toISOString();
-      const quota = withLimits(root, store, {
-        [a.id]: { session: { usedPct: 100, resetAt: later } },
-        [b.id]: { session: { usedPct: 100, resetAt: sooner } },
+      const quota = mgrWith({
+        [a]: { session: { usedPct: 100, resetAt: later } },
+        [b]: { session: { usedPct: 100, resetAt: sooner } },
       });
 
       expect(quota.selectAccountForTurn("anthropic")).toEqual({
         ok: true,
-        route: { kind: "account", id: a.id },
+        route: { kind: "account", id: a },
       });
     });
 
@@ -1097,7 +1080,7 @@ describe("ProviderAccountManager", () => {
       const mgr = new ProviderAccountManager({ credentialsDir: root, credentialStore: store });
       const a = mgr.create("anthropic", "A");
       mgr.setAccountStatus("anthropic", a.id, READY);
-      const quota = withLimits(root, store, {
+      const quota = mgrWith({
         [a.id]: { session: { usedPct: 100, resetAt: new Date(Date.now() + 3_600_000).toISOString() } },
       });
 
@@ -1113,7 +1096,7 @@ describe("ProviderAccountManager", () => {
       const mgr = new ProviderAccountManager({ credentialsDir: root, credentialStore: store });
       const a = mgr.create("anthropic", "A");
       mgr.setAccountStatus("anthropic", a.id, READY);
-      const quota = withLimits(root, store, { [a.id]: { session: { usedPct: null, resetAt: "x" } } });
+      const quota = mgrWith({ [a.id]: { session: { usedPct: null, resetAt: "x" } } });
 
       expect(quota.selectAccountForTurn("anthropic")).toEqual({
         ok: true,
@@ -1125,7 +1108,7 @@ describe("ProviderAccountManager", () => {
       const mgr = new ProviderAccountManager({ credentialsDir: root, credentialStore: store });
       const a = mgr.create("anthropic", "A");
       mgr.setAccountStatus("anthropic", a.id, READY);
-      const quota = withLimits(root, store, {
+      const quota = mgrWith({
         [a.id]: { session: { usedPct: 100, resetAt: new Date(Date.now() - 60_000).toISOString() } },
       });
 
@@ -1225,7 +1208,7 @@ describe("ProviderAccountManager", () => {
 
       it("a newer healthy snapshot clears the refusal during selection", () => {
         const { healthy, spent, exhaustedAt } = setupBenchedPair();
-        const quota = withLimits(root, store, {
+        const quota = mgrWith({
           [healthy.id]: windows(exhaustedAt + 1),
           [spent.id]: {
             ...windows(exhaustedAt + 1),
@@ -1243,7 +1226,7 @@ describe("ProviderAccountManager", () => {
 
       it("a rolled-over 100% window does not hold the refusal open", () => {
         const { healthy, exhaustedAt } = setupBenchedPair();
-        const quota = withLimits(root, store, {
+        const quota = mgrWith({
           [healthy.id]: {
             ...windows(exhaustedAt + 1),
             weekly: { usedPct: 100, resetAt: new Date(Date.now() - 60_000).toISOString() },
@@ -1259,7 +1242,7 @@ describe("ProviderAccountManager", () => {
 
       it("a null usedPct counts as HEALTHY — below the warning threshold, not unknown-bad", () => {
         const { healthy, exhaustedAt } = setupBenchedPair();
-        const quota = withLimits(root, store, { [healthy.id]: windows(exhaustedAt + 1, null) });
+        const quota = mgrWith({ [healthy.id]: windows(exhaustedAt + 1, null) });
 
         expect(quota.selectAccountForTurn("anthropic")).toEqual({
           ok: true,
@@ -1270,7 +1253,7 @@ describe("ProviderAccountManager", () => {
 
       it("keeps the memory when quota is absent — but the cap still bounds it", () => {
         const { healthy, spent } = setupBenchedPair();
-        const quota = withLimits(root, store, {});
+        const quota = mgrWith({});
         expect(quota.selectAccountForTurn("anthropic")).toMatchObject({ ok: false, reason: "all_exhausted" });
         expect(store.getCredentialRoute(healthy.id)?.exhaustedUntil).not.toBeNull();
         expect(store.getCredentialRoute(spent.id)?.exhaustedUntil).not.toBeNull();
@@ -1278,19 +1261,19 @@ describe("ProviderAccountManager", () => {
 
       it("keeps the memory when either window remains exhausted", () => {
         const { healthy, exhaustedAt } = setupBenchedPair();
-        const quota = withLimits(root, store, { [healthy.id]: windows(exhaustedAt + 1, 100) });
+        const quota = mgrWith({ [healthy.id]: windows(exhaustedAt + 1, 100) });
         quota.selectAccountForTurn("anthropic");
         expect(store.getCredentialRoute(healthy.id)?.exhaustedUntil).not.toBeNull();
       });
 
       it("rejects an older snapshot but accepts a later one after a restart", () => {
         const { healthy, exhaustedAt } = setupBenchedPair();
-        const stale = withLimits(root, store, { [healthy.id]: windows(exhaustedAt - 1) });
+        const stale = mgrWith({ [healthy.id]: windows(exhaustedAt - 1) });
         stale.selectAccountForTurn("anthropic");
         expect(store.getCredentialRoute(healthy.id)?.exhaustedUntil).not.toBeNull();
 
         const restartedStore = new CredentialStore(root);
-        const fresh = withLimits(root, restartedStore, { [healthy.id]: windows(exhaustedAt + 1) });
+        const fresh = mgrWith({ [healthy.id]: windows(exhaustedAt + 1) }, restartedStore);
         expect(fresh.selectAccountForTurn("anthropic")).toEqual({
           ok: true,
           route: { kind: "account", id: healthy.id },
@@ -1303,7 +1286,7 @@ describe("ProviderAccountManager", () => {
         const account = mgr.create("anthropic", "Account");
         mgr.setAccountStatus("anthropic", account.id, READY);
         const snapshotAt = Date.now() - 1_000;
-        const quota = withLimits(root, store, { [account.id]: windows(snapshotAt) });
+        const quota = mgrWith({ [account.id]: windows(snapshotAt) });
         quota.markAccountExhausted("anthropic", account.id, Date.now() + 3_600_000);
 
         expect(quota.selectAccountForTurn("anthropic")).toMatchObject({ ok: false, reason: "all_exhausted" });
@@ -1318,7 +1301,7 @@ describe("ProviderAccountManager", () => {
         const first = store.getCredentialRoute(account.id)!;
         const snapshotAt = first.exhaustedAt! + 1;
         while (Date.now() <= snapshotAt) { /* establish strict event order */ }
-        const quota = withLimits(root, store, { [account.id]: windows(snapshotAt) });
+        const quota = mgrWith({ [account.id]: windows(snapshotAt) });
         const near = Date.now() + 60_000;
         quota.markAccountExhausted("anthropic", account.id, near);
 

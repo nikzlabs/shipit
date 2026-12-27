@@ -732,21 +732,22 @@ describe("resolveLiveGenerations", () => {
   });
 });
 
-describe("consumer lease over a superseded generation (req 15)", () => {
-  function lease(held: string[] = []) {
-    const refuse = new Set(held);
-    const asked: string[] = [];
-    const claimed = new Set<string>();
-    const begin: BeginGenerationDeletion = async ({ generationId }) => {
-      asked.push(generationId);
-      if (refuse.has(generationId) || claimed.has(generationId)) return null;
-      claimed.add(generationId);
-      return () => claimed.delete(generationId);
-    };
-    return { begin, asked, claimed, refuse };
-  }
+function lease(held: string[] = []) {
+  const refuse = new Set(held);
+  const asked: string[] = [];
+  const claimed = new Set<string>();
+  const begin: BeginGenerationDeletion = async ({ generationId }) => {
+    asked.push(generationId);
+    if (refuse.has(generationId) || claimed.has(generationId)) return null;
+    claimed.add(generationId);
+    return () => claimed.delete(generationId);
+  };
+  return { begin, asked, claimed, refuse };
+}
 
-  const generationsDir = (): string => path.join(stateDir, "plugins", "tools", "generations");
+const generationsDir = (): string => path.join(stateDir, "plugins", "tools", "generations");
+
+describe("consumer lease over a superseded generation (req 15)", () => {
   const workDir = (commit: string): string => path.join(stateDir, "plugins", "tools", "work", commit);
 
   function seedWorkLayer(commit: string): void {
@@ -933,26 +934,10 @@ describe("consumer lease over a superseded generation (req 15)", () => {
   });
 });
 
+const INSTALLING_MANIFEST =
+  "exports:\n  plugins:\n    probe:\n      install: npm ci\n      cli:\n        probe: bin/probe.mjs\n";
+
 describe("rebuilding a live generation (docs/273-plugin-generation-rebuild)", () => {
-  function installingManifest(names: string[] = ["probe"]): string {
-    const entries = names
-      .map((n) => `    ${n}:\n      install: npm ci\n      cli:\n        ${n}: bin/${n}.mjs\n`)
-      .join("");
-    return `exports:\n  plugins:\n${entries}`;
-  }
-
-  function lease(held: string[] = []) {
-    const refuse = new Set(held);
-    const asked: string[] = [];
-    const begin: BeginGenerationDeletion = async ({ generationId }) => {
-      asked.push(generationId);
-      return refuse.has(generationId) ? null : () => undefined;
-    };
-    return { begin, asked, refuse };
-  }
-
-  const generationsDir = (): string => path.join(stateDir, "plugins", "tools", "generations");
-
   function recordingInstall(installs: string[], ok = true) {
     return async (job: { generationId: string; exports: readonly { name: string }[] }) => {
       installs.push(`${job.generationId}:${job.exports.map((e) => e.name).join(",")}`);
@@ -961,7 +946,7 @@ describe("rebuilding a live generation (docs/273-plugin-generation-rebuild)", ()
   }
 
   beforeEach(async () => {
-    await commitFiles({ "shipit.yaml": installingManifest() }, "installing manifest");
+    await commitFiles({ "shipit.yaml": INSTALLING_MANIFEST }, "installing manifest");
   });
 
   it("installs an export the live generation was never installed for", async () => {

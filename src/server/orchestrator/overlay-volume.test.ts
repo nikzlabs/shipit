@@ -42,14 +42,6 @@ function notFound(): Error & { statusCode: number } {
   return e;
 }
 
-async function waitFor(pred: () => boolean, timeoutMs = 2000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!pred()) {
-    if (Date.now() > deadline) throw new Error("waitFor timed out");
-    await new Promise((r) => setTimeout(r, 2));
-  }
-}
-
 describe("overlay naming helpers", () => {
   it("overlayVolumeName matches the disk-janitor orphan-volume regex", () => {
     const sessionId = "abcdef012345-6789-...";
@@ -379,7 +371,7 @@ describe("createOverlayVolume", () => {
 
     const p1 = createOverlayVolume(docker, { ...spec, volumeName: "vol-1" });
     const p2 = createOverlayVolume(docker, { ...spec, volumeName: "vol-2" });
-    await waitFor(() => order.includes("enter:vol-1"));
+    await vi.waitFor(() => expect(order).toContain("enter:vol-1"), { timeout: 2000 });
     const whileHeld = [...order];
     // Release before assertions so a failure cannot block the next test's create.
     resolveFirst();
@@ -609,8 +601,7 @@ describe("removeOverlayVolume", () => {
   });
 
   it("swallows 409 (in-use by a racing teardown)", async () => {
-    const conflict = Object.assign(new Error("in use"), { statusCode: 409 });
-    const { docker } = makeFakeDocker({ remove: async () => { throw conflict; } });
+    const { docker } = makeFakeDocker({ remove: async () => { throw conflict("in use"); } });
     await expect(removeOverlayVolume(docker, "busy")).resolves.toBeUndefined();
   });
 });

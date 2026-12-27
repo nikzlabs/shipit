@@ -10,6 +10,9 @@ import { configureLfsHostCredentialResolver } from "../shared/git-remote-credent
 import { initGlobalGitConfig, setGitIdentity } from "./git-config.js";
 import { createLfsHostCredentialResolver, parseLfsHostSecret } from "./lfs-host-credential.js";
 
+const run = (cmd: string, cwd: string): string =>
+  execSync(cmd, { cwd, stdio: ["pipe", "pipe", "pipe"] }).toString();
+
 const declared = { host: "lfs.example.com", credential: "LFS_CREDENTIAL" };
 
 describe("parseLfsHostSecret", () => {
@@ -38,8 +41,6 @@ describe("parseLfsHostSecret", () => {
 
 describe("createLfsHostCredentialResolver", () => {
   let root: string;
-  const run = (cmd: string, cwd: string): string =>
-    execSync(cmd, { cwd, stdio: ["pipe", "pipe", "pipe"] }).toString();
   const lfsYaml = "lfs:\n  host: lfs.example.com\n  credential: LFS_CREDENTIAL\n";
 
   beforeEach(() => {
@@ -49,10 +50,16 @@ describe("createLfsHostCredentialResolver", () => {
   });
   afterEach(() => { fs.rmSync(root, { recursive: true, force: true }); });
 
-  it("declares nothing without an `lfs` section", async () => {
+  function makeCheckout(yaml?: string): string {
     const work = path.join(root, "work");
     fs.mkdirSync(work);
     run("git init -q -b main", work);
+    if (yaml !== undefined) fs.writeFileSync(path.join(work, "shipit.yaml"), yaml);
+    return work;
+  }
+
+  it("declares nothing without an `lfs` section", async () => {
+    const work = makeCheckout();
     const resolve = createLfsHostCredentialResolver({ loadSecrets: () => ({}), repoUrlForDir: () => "https://github.com/o/r.git" });
     expect(await resolve(work)).toBeNull();
   });
@@ -60,11 +67,8 @@ describe("createLfsHostCredentialResolver", () => {
   // The checkout's origin is agent-editable; pointing it at another repository must
   // not select that repository's secrets.
   it("looks the secret up by ShipIt's record of the repository, never by the checkout's origin", async () => {
-    const work = path.join(root, "work");
-    fs.mkdirSync(work);
-    run("git init -q -b main", work);
+    const work = makeCheckout(lfsYaml);
     run("git remote add origin https://github.com/other/secrets-owner.git", work);
-    fs.writeFileSync(path.join(work, "shipit.yaml"), lfsYaml);
     const keys: string[] = [];
     const resolve = createLfsHostCredentialResolver({
       loadSecrets: (repoUrl) => { keys.push(repoUrl); return {}; },
@@ -78,10 +82,7 @@ describe("createLfsHostCredentialResolver", () => {
   });
 
   it("takes the repository a provisioning caller names over any record", async () => {
-    const work = path.join(root, "work");
-    fs.mkdirSync(work);
-    run("git init -q -b main", work);
-    fs.writeFileSync(path.join(work, "shipit.yaml"), lfsYaml);
+    const work = makeCheckout(lfsYaml);
     const keys: string[] = [];
     const resolve = createLfsHostCredentialResolver({
       loadSecrets: (repoUrl) => { keys.push(repoUrl); return {}; },
@@ -94,10 +95,7 @@ describe("createLfsHostCredentialResolver", () => {
   });
 
   it("looks up nothing for a checkout ShipIt has no record of", async () => {
-    const work = path.join(root, "work");
-    fs.mkdirSync(work);
-    run("git init -q -b main", work);
-    fs.writeFileSync(path.join(work, "shipit.yaml"), lfsYaml);
+    const work = makeCheckout(lfsYaml);
     const resolve = createLfsHostCredentialResolver({
       loadSecrets: () => { throw new Error("must not read secrets without a record"); },
       repoUrlForDir: () => null,
@@ -110,10 +108,7 @@ describe("createLfsHostCredentialResolver", () => {
   });
 
   it("reads a bare cache's declaration from the ref its LFS fetch uses", async () => {
-    const work = path.join(root, "work");
-    fs.mkdirSync(work);
-    run("git init -q -b main", work);
-    fs.writeFileSync(path.join(work, "shipit.yaml"), lfsYaml);
+    const work = makeCheckout(lfsYaml);
     run("git add -A && git commit -q -m init", work);
     const bare = path.join(root, "cache.git");
     run(`git clone -q --bare ${work} ${bare}`, root);
@@ -144,9 +139,6 @@ describe("GitManager.push to a declared LFS host", () => {
   let origGitConfigGlobal: string | undefined;
   const seenCredentials: string[] = [];
   const stored = new Set<string>();
-
-  const run = (cmd: string, cwd: string): string =>
-    execSync(cmd, { cwd, stdio: ["pipe", "pipe", "pipe"] }).toString();
 
   beforeAll(async () => {
     certDir = fs.mkdtempSync(path.join(os.tmpdir(), "shipit-lfs-tls-"));

@@ -18,32 +18,24 @@ import {
   GLOBAL_CREDENTIAL_HELPER_KEY,
 } from "./git-config.js";
 
+let tmpDir: string;
+
+beforeEach(() => {
+  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-git-config-"));
+  // The code and the tests write these directly; only a variable stubbed first is restored below.
+  for (const name of ["GIT_CONFIG_GLOBAL", "GIT_EDITOR", "LC_ALL", "GIT_OPTIONAL_LOCKS", "SHIPIT_SESSION_WORKER_UID"]) {
+    vi.stubEnv(name, process.env[name]);
+  }
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
 describe("git-config: initGlobalGitConfig", () => {
-  let tmpDir: string;
-  let origGitConfigGlobal: string | undefined;
-  let origGitEditor: string | undefined;
-  let origLcAll: string | undefined;
-  let origOptionalLocks: string | undefined;
-
   beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-git-config-"));
-    origGitConfigGlobal = process.env.GIT_CONFIG_GLOBAL;
-    origGitEditor = process.env.GIT_EDITOR;
-    origLcAll = process.env.LC_ALL;
-    origOptionalLocks = process.env.GIT_OPTIONAL_LOCKS;
     delete process.env.GIT_EDITOR;
-  });
-
-  afterEach(() => {
-    if (origGitConfigGlobal !== undefined) process.env.GIT_CONFIG_GLOBAL = origGitConfigGlobal;
-    else delete process.env.GIT_CONFIG_GLOBAL;
-    if (origGitEditor !== undefined) process.env.GIT_EDITOR = origGitEditor;
-    else delete process.env.GIT_EDITOR;
-    if (origLcAll !== undefined) process.env.LC_ALL = origLcAll;
-    else delete process.env.LC_ALL;
-    if (origOptionalLocks !== undefined) process.env.GIT_OPTIONAL_LOCKS = origOptionalLocks;
-    else delete process.env.GIT_OPTIONAL_LOCKS;
-    fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
   it("turns git's optional locks off, over an operator's own setting", () => {
@@ -237,19 +229,8 @@ describe("git-config: initGlobalGitConfig", () => {
 });
 
 describe("git-config: setGlobalCredentialHelper / clearGlobalCredentialHelper", () => {
-  let tmpDir: string;
-  let origGitConfigGlobal: string | undefined;
-
   beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-git-cred-helper-"));
-    origGitConfigGlobal = process.env.GIT_CONFIG_GLOBAL;
     initGlobalGitConfig(tmpDir);
-  });
-
-  afterEach(() => {
-    if (origGitConfigGlobal !== undefined) process.env.GIT_CONFIG_GLOBAL = origGitConfigGlobal;
-    else delete process.env.GIT_CONFIG_GLOBAL;
-    fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
   it("keeps the token OUT of the gitconfig and in a 0600 file beside it (docs/266-orchestrator-git-trust-boundary E3)", () => {
@@ -439,20 +420,6 @@ describe("git-config: setGlobalCredentialHelper / clearGlobalCredentialHelper", 
 });
 
 describe("git-config: credential permission state (planning#387)", () => {
-  let tmpDir: string;
-  let origGitConfigGlobal: string | undefined;
-
-  beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-git-modes-"));
-    origGitConfigGlobal = process.env.GIT_CONFIG_GLOBAL;
-  });
-
-  afterEach(() => {
-    if (origGitConfigGlobal !== undefined) process.env.GIT_CONFIG_GLOBAL = origGitConfigGlobal;
-    else delete process.env.GIT_CONFIG_GLOBAL;
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
-
   it("creates the credentials directory 0711 — traversable, never listable", () => {
     const dir = path.join(tmpDir, "creds");
     initGlobalGitConfig(dir);
@@ -480,19 +447,8 @@ describe("git-config: credential permission state (planning#387)", () => {
 });
 
 describe("git-config: writeContainerGitConfig (docs/088 finding #5)", () => {
-  let tmpDir: string;
-  let origGitConfigGlobal: string | undefined;
-
   beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-container-gitconfig-"));
-    origGitConfigGlobal = process.env.GIT_CONFIG_GLOBAL;
     initGlobalGitConfig(tmpDir);
-  });
-
-  afterEach(() => {
-    if (origGitConfigGlobal !== undefined) process.env.GIT_CONFIG_GLOBAL = origGitConfigGlobal;
-    else delete process.env.GIT_CONFIG_GLOBAL;
-    fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
   it("writes a token-free gitconfig pointing at the brokering helper", () => {
@@ -592,24 +548,6 @@ describe("git-config: writeContainerGitConfig (docs/088 finding #5)", () => {
 });
 
 describe("git-config: no safe.directory is granted (docs/266 E2, planning#410)", () => {
-  let tmpDir: string;
-  let origGitConfigGlobal: string | undefined;
-  let origUid: string | undefined;
-
-  beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-safedir-"));
-    origGitConfigGlobal = process.env.GIT_CONFIG_GLOBAL;
-    origUid = process.env.SHIPIT_SESSION_WORKER_UID;
-  });
-
-  afterEach(() => {
-    if (origGitConfigGlobal !== undefined) process.env.GIT_CONFIG_GLOBAL = origGitConfigGlobal;
-    else delete process.env.GIT_CONFIG_GLOBAL;
-    if (origUid !== undefined) process.env.SHIPIT_SESSION_WORKER_UID = origUid;
-    else delete process.env.SHIPIT_SESSION_WORKER_UID;
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
-
   const readSafeDirs = (): string[] => {
     try {
       return execSync("git config --global --get-all safe.directory", { encoding: "utf-8" })
@@ -664,20 +602,6 @@ describe("git-config: no safe.directory is granted (docs/266 E2, planning#410)",
 });
 
 describe("git-config: GitHub SSH→HTTPS rewrite (docs/200)", () => {
-  let tmpDir: string;
-  let origGitConfigGlobal: string | undefined;
-
-  beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-insteadof-"));
-    origGitConfigGlobal = process.env.GIT_CONFIG_GLOBAL;
-  });
-
-  afterEach(() => {
-    if (origGitConfigGlobal !== undefined) process.env.GIT_CONFIG_GLOBAL = origGitConfigGlobal;
-    else delete process.env.GIT_CONFIG_GLOBAL;
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
-
   const readInsteadOf = (): string[] => {
     try {
       return execSync('git config --global --get-all "url.https://github.com/.insteadOf"', {
@@ -727,25 +651,10 @@ describe("git-config: GitHub SSH→HTTPS rewrite (docs/200)", () => {
 });
 
 describe("git-config: reading the identity (docs/299-agent-settings-access/plan.md)", () => {
-  let tmpDir: string;
-  let origGitConfigGlobal: string | undefined;
-  let origGitConfigSystem: string | undefined;
-
   beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-git-identity-"));
-    origGitConfigGlobal = process.env.GIT_CONFIG_GLOBAL;
-    origGitConfigSystem = process.env.GIT_CONFIG_SYSTEM;
     process.env.GIT_CONFIG_GLOBAL = path.join(tmpDir, ".gitconfig");
     // Otherwise the host's own /etc/gitconfig can supply an identity.
-    process.env.GIT_CONFIG_SYSTEM = "/dev/null";
-  });
-
-  afterEach(() => {
-    if (origGitConfigGlobal !== undefined) process.env.GIT_CONFIG_GLOBAL = origGitConfigGlobal;
-    else delete process.env.GIT_CONFIG_GLOBAL;
-    if (origGitConfigSystem !== undefined) process.env.GIT_CONFIG_SYSTEM = origGitConfigSystem;
-    else delete process.env.GIT_CONFIG_SYSTEM;
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    vi.stubEnv("GIT_CONFIG_SYSTEM", "/dev/null");
   });
 
   it("reads a configured identity", () => {

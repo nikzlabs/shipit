@@ -388,8 +388,6 @@ describe("applyPreTurnReset — a merge the poller has not observed yet", () => 
     });
 
   function makeRaceHarness(opts: { merges?: boolean; bookkeepingHangs?: boolean } = {}) {
-    const emitted: WsServerMessage[] = [];
-    const appended: PersistedMessage[] = [];
     let session = makeSession({ mergedAt: undefined, mergedHeadSha: undefined });
     let prStatus = makePrStatus({ prState: "open" });
     const forceVerifySessionPrState = vi.fn(async (_id: string, _o?: unknown) => {
@@ -398,42 +396,17 @@ describe("applyPreTurnReset — a merge the poller has not observed yet", () => 
       session = { ...session, mergedAt: "2026-08-22 19:32:02", mergedHeadSha: PUSHED_TIP };
     });
 
-    const runner = {
-      emitMessage: (msg: WsServerMessage) => { emitted.push(msg); },
-      running: false,
-      chatMessageGroups: [],
-      recordedCards: [],
-      steeredMessages: [],
-      getTurnEventBuffer: () => [],
-      lastPersistedBufferIndex: 0,
-      reevaluateWorkspaceConfig: vi.fn(),
-      notifyWorkspaceRewritten: vi.fn(),
-    } as unknown as PreTurnResetRunner;
+    const h = makeHarness({ git: raceGit() });
+    Object.assign(h.deps.sessionManager, { get: () => session, getPrStatus: () => prStatus });
+    Object.assign(h.deps.prStatusPoller, {
+      getStatus: () => prStatus,
+      forceVerifySessionPrState,
+      awaitMergeHandling: vi.fn(
+        opts.bookkeepingHangs ? () => new Promise<void>(() => {}) : async () => {},
+      ),
+    });
 
-    const deps = {
-      sessionManager: {
-        get: () => session,
-        getPrStatus: () => prStatus,
-        clearMerged: vi.fn(),
-      },
-      prStatusPoller: {
-        getStatus: () => prStatus,
-        reArm: vi.fn(),
-        forceVerifySessionPrState,
-        awaitMergeHandling: vi.fn(
-          opts.bookkeepingHangs ? () => new Promise<void>(() => {}) : async () => {},
-        ),
-      },
-      createGitManager: () => raceGit(),
-      sseBroadcast: vi.fn(),
-      chatHistoryManager: {
-        replaceInProgress: vi.fn(),
-        append: (_sid: string, msg: PersistedMessage) => { appended.push(msg); },
-      },
-      getAutoResetMergedBranch: () => true,
-    } as unknown as PreTurnResetHookDeps;
-
-    return { deps, runner, emitted, appended, forceVerifySessionPrState };
+    return { ...h, forceVerifySessionPrState };
   }
 
   it("resets the branch on the turn that would otherwise have stranded its commit", async () => {
@@ -461,6 +434,7 @@ describe("applyPreTurnReset — a merge the poller has not observed yet", () => 
     expect(result).toEqual({ agentPrefix: "" });
     expect(h.appended).toHaveLength(0);
     expect(h.emitted).toHaveLength(0);
+    expect(h.parkedNotices).toEqual([]);
   });
 
   it("refuses to reset while the merge bookkeeping is still in flight", async () => {
@@ -475,7 +449,9 @@ describe("applyPreTurnReset — a merge the poller has not observed yet", () => 
     expect(result).toEqual({ agentPrefix: "" });
     expect(h.appended).toHaveLength(0);
     expect(h.emitted).toHaveLength(0);
+    expect(h.parkedNotices).toEqual([]);
     expect(h.runner.notifyWorkspaceRewritten).not.toHaveBeenCalled();
+    expect(h.deps.sessionManager.setMergeContinueDeclined).not.toHaveBeenCalled();
     warn.mockRestore();
   });
 });

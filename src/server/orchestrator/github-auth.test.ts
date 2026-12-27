@@ -486,7 +486,7 @@ describe("GitHubAuthManager.configureGitCredentials (docs/172 Gap 2 / planning#7
   });
 });
 
-function urlOf(input: Parameters<typeof fetch>[0]): string {
+function urlOf(input: RequestInfo | URL): string {
   if (typeof input !== "string") throw new Error("Expected string URL in test");
   return input;
 }
@@ -497,17 +497,22 @@ function jsonBody(init: RequestInit | undefined): unknown {
   return JSON.parse(body);
 }
 
-describe("GitHubAuthManager.mergePullRequest", () => {
+function authedManagerIn(dir: string, token = "ghp_x"): GitHubAuthManager {
+  const store = new CredentialStore(dir);
+  store.setGithubToken(token);
+  const mgr = new GitHubAuthManager(dir, store);
+  mgr.checkCredentials();
+  return mgr;
+}
+
+function useAuthedManager(prefix: string): () => GitHubAuthManager {
   let tmpDir: string;
-  let credentialStore: CredentialStore;
   let origGitConfigGlobal: string | undefined;
 
   beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-merge-pr-"));
-    credentialStore = new CredentialStore(tmpDir);
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
     origGitConfigGlobal = process.env.GIT_CONFIG_GLOBAL;
     initGlobalGitConfig(tmpDir);
-    credentialStore.setGithubToken("ghp_token");
   });
 
   afterEach(() => {
@@ -520,9 +525,15 @@ describe("GitHubAuthManager.mergePullRequest", () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
+  return () => authedManagerIn(tmpDir, "ghp_token");
+}
+
+describe("GitHubAuthManager.mergePullRequest", () => {
+  const authedManager = useAuthedManager("vibe-merge-pr-");
+
   it("forwards the PR title and body as commit_title / commit_message", async () => {
     let mergeBody: Record<string, unknown> | undefined;
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const u = urlOf(input);
       if (u.endsWith("/pulls/42") && (init?.method ?? "GET") === "GET") {
         return new Response(JSON.stringify({
@@ -546,8 +557,7 @@ describe("GitHubAuthManager.mergePullRequest", () => {
       throw new Error(`Unexpected fetch: ${init?.method ?? "GET"} ${u}`);
     });
 
-    const mgr = new GitHubAuthManager(tmpDir, credentialStore);
-    mgr.checkCredentials();
+    const mgr = authedManager();
     const result = await mgr.mergePullRequest("o", "r", 42, "squash");
 
     expect(result.success).toBe(true);
@@ -556,12 +566,11 @@ describe("GitHubAuthManager.mergePullRequest", () => {
       commit_title: "Add fancy feature",
       commit_message: "Closes #1\n\nDetails about the feature.",
     });
-    fetchSpy.mockRestore();
   });
 
   it("falls back to omitting commit_title when PR detail fetch fails", async () => {
     let mergeBody: Record<string, unknown> | undefined;
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const u = urlOf(input);
       if (u.endsWith("/pulls/42") && (init?.method ?? "GET") === "GET") {
         return new Response("Not Found", { status: 404 });
@@ -573,42 +582,20 @@ describe("GitHubAuthManager.mergePullRequest", () => {
       throw new Error(`Unexpected fetch: ${init?.method ?? "GET"} ${u}`);
     });
 
-    const mgr = new GitHubAuthManager(tmpDir, credentialStore);
-    mgr.checkCredentials();
+    const mgr = authedManager();
     const result = await mgr.mergePullRequest("o", "r", 42, "squash");
 
     expect(result.success).toBe(true);
     expect(mergeBody).toEqual({ merge_method: "squash" });
-    fetchSpy.mockRestore();
   });
 });
 
 describe("GitHubAuthManager.enableAutoMerge", () => {
-  let tmpDir: string;
-  let credentialStore: CredentialStore;
-  let origGitConfigGlobal: string | undefined;
-
-  beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-auto-merge-"));
-    credentialStore = new CredentialStore(tmpDir);
-    origGitConfigGlobal = process.env.GIT_CONFIG_GLOBAL;
-    initGlobalGitConfig(tmpDir);
-    credentialStore.setGithubToken("ghp_token");
-  });
-
-  afterEach(() => {
-    vi.restoreAllMocks();
-    if (origGitConfigGlobal !== undefined) {
-      process.env.GIT_CONFIG_GLOBAL = origGitConfigGlobal;
-    } else {
-      delete process.env.GIT_CONFIG_GLOBAL;
-    }
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
+  const authedManager = useAuthedManager("vibe-auto-merge-");
 
   it("forwards PR title and body as commitHeadline / commitBody to GraphQL", async () => {
     let graphqlVariables: Record<string, unknown> | undefined;
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const u = urlOf(input);
       if (u.endsWith("/pulls/42") && (init?.method ?? "GET") === "GET") {
         return new Response(JSON.stringify({
@@ -628,8 +615,7 @@ describe("GitHubAuthManager.enableAutoMerge", () => {
       throw new Error(`Unexpected fetch: ${u}`);
     });
 
-    const mgr = new GitHubAuthManager(tmpDir, credentialStore);
-    mgr.checkCredentials();
+    const mgr = authedManager();
     const result = await mgr.enableAutoMerge("o", "r", 42, "SQUASH");
 
     expect(result.success).toBe(true);
@@ -639,12 +625,11 @@ describe("GitHubAuthManager.enableAutoMerge", () => {
       commitHeadline: "Add fancy feature",
       commitBody: "Closes #1",
     });
-    fetchSpy.mockRestore();
   });
 
   it("uses empty string for commitBody when PR body is null", async () => {
     let graphqlVariables: Record<string, unknown> | undefined;
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const u = urlOf(input);
       if (u.endsWith("/pulls/42") && (init?.method ?? "GET") === "GET") {
         return new Response(JSON.stringify({
@@ -664,16 +649,14 @@ describe("GitHubAuthManager.enableAutoMerge", () => {
       throw new Error(`Unexpected fetch: ${u}`);
     });
 
-    const mgr = new GitHubAuthManager(tmpDir, credentialStore);
-    mgr.checkCredentials();
+    const mgr = authedManager();
     await mgr.enableAutoMerge("o", "r", 42, "SQUASH");
 
     expect(graphqlVariables).toMatchObject({ commitBody: "" });
-    fetchSpy.mockRestore();
   });
 
-  function mockGraphqlError(message: string) {
-    return vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+  function mockGraphqlError(message: string): void {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const u = urlOf(input);
       if (u.endsWith("/pulls/42") && (init?.method ?? "GET") === "GET") {
         return new Response(JSON.stringify({ node_id: "PR_node_42", title: "t", body: null }), {
@@ -690,37 +673,31 @@ describe("GitHubAuthManager.enableAutoMerge", () => {
   }
 
   it("maps a GitHub auto-merge-disabled error to actionable repo-settings guidance", async () => {
-    const fetchSpy = mockGraphqlError("Auto merge is not allowed for this repository");
-    const mgr = new GitHubAuthManager(tmpDir, credentialStore);
-    mgr.checkCredentials();
+    mockGraphqlError("Auto merge is not allowed for this repository");
+    const mgr = authedManager();
     const result = await mgr.enableAutoMerge("o", "r", 42, "SQUASH");
 
     expect(result.success).toBe(false);
     expect(result.message).toContain("Allow auto-merge");
     expect(result.message).toContain("Settings");
-    fetchSpy.mockRestore();
   });
 
   it("maps a 'clean status' error to required-check guidance", async () => {
-    const fetchSpy = mockGraphqlError("Pull request is in clean status");
-    const mgr = new GitHubAuthManager(tmpDir, credentialStore);
-    mgr.checkCredentials();
+    mockGraphqlError("Pull request is in clean status");
+    const mgr = authedManager();
     const result = await mgr.enableAutoMerge("o", "r", 42, "SQUASH");
 
     expect(result.success).toBe(false);
     expect(result.message).toContain("required check");
-    fetchSpy.mockRestore();
   });
 
   it("passes through an unrecognized GraphQL error verbatim", async () => {
-    const fetchSpy = mockGraphqlError("Some novel GitHub error");
-    const mgr = new GitHubAuthManager(tmpDir, credentialStore);
-    mgr.checkCredentials();
+    mockGraphqlError("Some novel GitHub error");
+    const mgr = authedManager();
     const result = await mgr.enableAutoMerge("o", "r", 42, "SQUASH");
 
     expect(result.success).toBe(false);
     expect(result.message).toBe("Some novel GitHub error");
-    fetchSpy.mockRestore();
   });
 });
 
@@ -774,10 +751,7 @@ describe("GitHubAuthManager.graphqlQuery rate-limit handling", () => {
 
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-graphql-rl-"));
-    const store = new CredentialStore(tmpDir);
-    store.setGithubToken("ghp_test");
-    mgr = new GitHubAuthManager(tmpDir, store);
-    mgr.checkCredentials();
+    mgr = authedManagerIn(tmpDir, "ghp_test");
   });
 
   afterEach(() => {
@@ -947,10 +921,7 @@ describe("GitHubAuthManager.createRepo — owner routing", () => {
 
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vibe-create-repo-"));
-    const store = new CredentialStore(tmpDir);
-    store.setGithubToken("ghp_x");
-    mgr = new GitHubAuthManager(tmpDir, store);
-    mgr.checkCredentials();
+    mgr = authedManagerIn(tmpDir);
   });
 
   afterEach(() => {
@@ -1000,21 +971,13 @@ describe("GitHubAuthManager.listOrgs", () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  function authedManager(): GitHubAuthManager {
-    const store = new CredentialStore(tmpDir);
-    store.setGithubToken("ghp_x");
-    const mgr = new GitHubAuthManager(tmpDir, store);
-    mgr.checkCredentials();
-    return mgr;
-  }
-
   it("returns [] when unauthenticated", async () => {
     const mgr = new GitHubAuthManager(tmpDir, new CredentialStore(tmpDir));
     expect(await mgr.listOrgs()).toEqual([]);
   });
 
   it("maps GitHub org logins and avatar URLs", async () => {
-    const mgr = authedManager();
+    const mgr = authedManagerIn(tmpDir);
     vi.spyOn(globalThis, "fetch").mockResolvedValue(
       new Response(
         JSON.stringify([
@@ -1032,7 +995,7 @@ describe("GitHubAuthManager.listOrgs", () => {
   });
 
   it("returns [] on a non-OK response instead of throwing", async () => {
-    const mgr = authedManager();
+    const mgr = authedManagerIn(tmpDir);
     vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("", { status: 403 }));
     expect(await mgr.listOrgs()).toEqual([]);
   });
@@ -1049,19 +1012,6 @@ describe("GitHubAuthManager.listUserRepos", () => {
     vi.restoreAllMocks();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
-
-  function authedManager(token = "ghp_x"): GitHubAuthManager {
-    const store = new CredentialStore(tmpDir);
-    store.setGithubToken(token);
-    const mgr = new GitHubAuthManager(tmpDir, store);
-    mgr.checkCredentials();
-    return mgr;
-  }
-
-  function urlOf(input: RequestInfo | URL): string {
-    if (typeof input === "string") return input;
-    return input instanceof URL ? input.href : input.url;
-  }
 
   function listing(fullNames: string[]): Response {
     return new Response(
@@ -1118,7 +1068,7 @@ describe("GitHubAuthManager.listUserRepos", () => {
   });
 
   it("walks every page of the account's own repos until a short one ends the list", async () => {
-    const mgr = authedManager();
+    const mgr = authedManagerIn(tmpDir);
     const fetchSpy = mockWalks({ own: (p) => (p === 1 ? page(100, "me") : page(30, "also-me")) });
 
     const repos = await mgr.listUserRepos();
@@ -1135,7 +1085,7 @@ describe("GitHubAuthManager.listUserRepos", () => {
   });
 
   it("stops at the page bound for an account with very many repos", async () => {
-    const mgr = authedManager();
+    const mgr = authedManagerIn(tmpDir);
     const fetchSpy = mockWalks({ own: (p) => page(100, "me", (p - 1) * 100) });
 
     expect(await mgr.listUserRepos()).toHaveLength(1000);
@@ -1143,14 +1093,14 @@ describe("GitHubAuthManager.listUserRepos", () => {
   });
 
   it("includes repos reached only through an organization, after the account's own", async () => {
-    const mgr = authedManager();
+    const mgr = authedManagerIn(tmpDir);
     mockWalks({ own: () => listing(["me/mine"]), org: () => listing(["acme/theirs"]) });
 
     expect(names(await mgr.listUserRepos())).toEqual(["me/mine", "acme/theirs"]);
   });
 
   it("walks the organization affiliation separately, on a smaller bound", async () => {
-    const mgr = authedManager();
+    const mgr = authedManagerIn(tmpDir);
     const fetchSpy = mockWalks({ org: (p) => page(100, "acme", (p - 1) * 100) });
 
     expect(await mgr.listUserRepos()).toHaveLength(500);
@@ -1159,21 +1109,21 @@ describe("GitHubAuthManager.listUserRepos", () => {
   });
 
   it("lists a repo once when both affiliations return it", async () => {
-    const mgr = authedManager();
+    const mgr = authedManagerIn(tmpDir);
     mockWalks({ own: () => listing(["me/shared"]), org: () => listing(["Me/Shared"]) });
 
     expect(names(await mgr.listUserRepos())).toEqual(["me/shared"]);
   });
 
   it("keeps the pages that arrived when a later page fails", async () => {
-    const mgr = authedManager();
+    const mgr = authedManagerIn(tmpDir);
     mockWalks({ own: (p) => (p === 1 ? page(100, "me") : new Response("", { status: 502 })) });
 
     expect(await mgr.listUserRepos()).toHaveLength(100);
   });
 
   it("does not cache a failed fetch", async () => {
-    const mgr = authedManager();
+    const mgr = authedManagerIn(tmpDir);
     const fetchSpy = mockWalks({ own: () => new Response("", { status: 502 }) });
 
     await mgr.listUserRepos();
@@ -1183,7 +1133,7 @@ describe("GitHubAuthManager.listUserRepos", () => {
   });
 
   it("does not cache a partial walk, so a recovered page is picked up at once", async () => {
-    const mgr = authedManager();
+    const mgr = authedManagerIn(tmpDir);
     let failPageTwo = true;
     mockWalks({
       own: (p) => {
@@ -1199,7 +1149,7 @@ describe("GitHubAuthManager.listUserRepos", () => {
   });
 
   it("still caches when only the organization walk fails, which can fail durably", async () => {
-    const mgr = authedManager();
+    const mgr = authedManagerIn(tmpDir);
     const fetchSpy = mockWalks({
       own: () => listing(["me/mine"]),
       org: () => new Response("", { status: 403 }),
@@ -1212,7 +1162,7 @@ describe("GitHubAuthManager.listUserRepos", () => {
   });
 
   it("caches a genuinely empty account", async () => {
-    const mgr = authedManager();
+    const mgr = authedManagerIn(tmpDir);
     const fetchSpy = mockWalks({});
 
     expect(await mgr.listUserRepos()).toEqual([]);
@@ -1222,7 +1172,7 @@ describe("GitHubAuthManager.listUserRepos", () => {
   });
 
   it("re-fetches once the cache entry has expired", async () => {
-    const mgr = authedManager();
+    const mgr = authedManagerIn(tmpDir);
     const fetchSpy = mockWalks({ own: () => listing(["me/a"]) });
 
     vi.spyOn(Date, "now").mockReturnValue(1_000_000);
@@ -1240,7 +1190,7 @@ describe("GitHubAuthManager.listUserRepos", () => {
   });
 
   it("drops malformed entries rather than ranking an undefined name", async () => {
-    const mgr = authedManager();
+    const mgr = authedManagerIn(tmpDir);
     mockWalks({
       own: () =>
         new Response(JSON.stringify([{}, { full_name: "me/real", clone_url: "c" }, null]), {
@@ -1253,7 +1203,7 @@ describe("GitHubAuthManager.listUserRepos", () => {
   });
 
   it("re-fetches after a repo is created so the new repo is searchable", async () => {
-    const mgr = authedManager();
+    const mgr = authedManagerIn(tmpDir);
     let created = false;
     const fetchSpy = mockWalks({
       own: () => listing(created ? ["me/repo-0", "me/fresh"] : ["me/repo-0"]),
@@ -1274,10 +1224,7 @@ describe("GitHubAuthManager.listUserRepos", () => {
   });
 
   it("re-fetches when the same token is reconnected, whose access may have changed", async () => {
-    const store = new CredentialStore(tmpDir);
-    store.setGithubToken("ghp_x");
-    const mgr = new GitHubAuthManager(tmpDir, store);
-    mgr.checkCredentials();
+    const mgr = authedManagerIn(tmpDir);
     const fetchSpy = mockWalks({ own: () => listing(["me/a"]) });
 
     await mgr.listUserRepos();
@@ -1288,10 +1235,7 @@ describe("GitHubAuthManager.listUserRepos", () => {
   });
 
   it("re-fetches when the same token is re-submitted after its access changed", async () => {
-    const store = new CredentialStore(tmpDir);
-    store.setGithubToken("ghp_x");
-    const mgr = new GitHubAuthManager(tmpDir, store);
-    mgr.checkCredentials();
+    const mgr = authedManagerIn(tmpDir);
     const fetchSpy = mockWalks({
       own: () => listing(["me/a"]),
       other: () =>
@@ -1309,7 +1253,7 @@ describe("GitHubAuthManager.listUserRepos", () => {
   });
 
   it("joins overlapping calls into one walk of the pages", async () => {
-    const mgr = authedManager();
+    const mgr = authedManagerIn(tmpDir);
     const fetchSpy = mockWalks({
       own: () => new Promise((resolve) => setTimeout(() => resolve(listing(["me/a"])), 5)),
     });
@@ -1322,7 +1266,7 @@ describe("GitHubAuthManager.listUserRepos", () => {
   });
 
   it("does not let a walk that started before a repo was created repopulate the cache", async () => {
-    const mgr = authedManager();
+    const mgr = authedManagerIn(tmpDir);
     let releaseOwnWalk: (() => void) | undefined;
     let ownCalls = 0;
     const fetchSpy = mockWalks({

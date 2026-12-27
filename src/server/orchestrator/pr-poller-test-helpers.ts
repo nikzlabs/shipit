@@ -4,12 +4,14 @@ import type { SessionManager } from "./sessions.js";
 import type { GitHubAuthManager } from "./github-auth.js";
 import type { SessionRunnerInterface, SessionRunnerRegistry } from "./session-runner.js";
 
-// setBusy models work that continues after the agent's running flag clears.
-export function makeFakeRegistry(): SessionRunnerRegistry & {
+type FakeRegistry = SessionRunnerRegistry & {
   setViewers(sessionId: string, count: number): void;
   setRunning(sessionId: string, running: boolean): void;
   setBusy(sessionId: string, busy: boolean | undefined): void;
-} {
+};
+
+// setBusy models work that continues after the agent's running flag clears.
+export function makeFakeRegistry(): FakeRegistry {
   const runners = new Map<string, { viewerCount: number; running: boolean; busy?: boolean }>();
   const ensure = (id: string) => {
     let r = runners.get(id);
@@ -30,11 +32,7 @@ export function makeFakeRegistry(): SessionRunnerRegistry & {
     setViewers(sessionId: string, count: number) { ensure(sessionId).viewerCount = count; },
     setRunning(sessionId: string, running: boolean) { ensure(sessionId).running = running; },
     setBusy(sessionId: string, busy: boolean | undefined) { ensure(sessionId).busy = busy; },
-  } as unknown as SessionRunnerRegistry & {
-    setViewers(sessionId: string, count: number): void;
-    setRunning(sessionId: string, running: boolean): void;
-    setBusy(sessionId: string, busy: boolean | undefined): void;
-  };
+  } as unknown as FakeRegistry;
 }
 
 export const ALWAYS_APPLIES: ParsedWorkflow = {
@@ -83,6 +81,20 @@ export function makeGraphQLPrNode(overrides: Record<string, unknown> = {}) {
         },
       }],
     },
+    ...overrides,
+  };
+}
+
+// The parser reads `state` too, so it is stated apart from the contexts.
+export function nodeWithChecks(state: string, contexts: unknown[], commit: Record<string, unknown> = {}) {
+  return makeGraphQLPrNode({
+    commits: { nodes: [{ commit: { ...commit, statusCheckRollup: { state, contexts: { nodes: contexts } } } }] },
+  });
+}
+
+export function makePendingPrNode(overrides: Record<string, unknown> = {}) {
+  return {
+    ...nodeWithChecks("PENDING", [{ name: "test", status: "IN_PROGRESS", conclusion: null }]),
     ...overrides,
   };
 }
