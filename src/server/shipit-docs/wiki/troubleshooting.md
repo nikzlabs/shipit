@@ -287,7 +287,9 @@ different:
 - **CI n/m** in red — checks failed. The card lists the failing checks by name
   with a one-line summary under them (capped, with "and N more") — **except
   while auto-fix is running**, which hides the list. A red chip with no
-  explanation under it usually means auto-fix already has it.
+  explanation under it usually means auto-fix already has it. An entry that
+  reads *"workflow did not start"* has no job and no log: read the workflow file
+  and its trigger, as GitHub refused to start the run.
 - **No checks** in grey — ShipIt has stopped expecting any. Usually no workflow
   matched the pull-request event, but it also appears when checks were expected
   and none arrived before ShipIt's grace window closed. So report it as an

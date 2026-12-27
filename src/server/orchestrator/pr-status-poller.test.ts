@@ -368,6 +368,78 @@ describe("parsePrNode — the rollup covers checks that the page does not list",
     expect(prStatusEqual(failing("lint"), failing("test"))).toBe(false);
   });
 
+  describe("workflows that did not start", () => {
+    const suite = (over: { id?: string; conclusion?: string | null; workflow?: string; event?: string; runNumber?: number } = {}) => {
+      const { id = "CS_1", conclusion = "STARTUP_FAILURE", workflow = "Pull request labeler", event = "pull_request_target", runNumber = 1 } = over;
+      return { id, conclusion, workflowRun: { event, runNumber, workflow: { id: `W_${workflow}`, name: workflow } } };
+    };
+    const checksOf = (suites: unknown[], opts: { rollup?: unknown; oid?: string; headRefOid?: string } = {}) => parsePrNode(makeGraphQLPrNode({
+      headRefOid: opts.headRefOid ?? "head1",
+      commits: { nodes: [{ commit: {
+        oid: opts.oid ?? "head1",
+        statusCheckRollup: opts.rollup ?? null,
+        checkSuites: { nodes: suites },
+      } }] },
+    }) as never, "s1").checks;
+    const DID_NOT_START = [{ name: "Pull request labeler", summary: "workflow did not start" }];
+
+    it("names one beside green checks, and leaves what GitHub's checks say alone (PR #3591)", () => {
+      const checks = checksOf([
+        { id: "CS_renovate", conclusion: null, workflowRun: null },
+        suite(),
+        suite({ id: "CS_2", conclusion: "SUCCESS", workflow: "CI", event: "pull_request" }),
+      ], { rollup: { state: "SUCCESS", contexts: { nodes: [{ name: "Test", status: "COMPLETED", conclusion: "SUCCESS" }] } } });
+      expect(checks).toMatchObject({ state: "success", total: 1, passed: 1, failed: 0 });
+      expect(checks.startupFailures).toEqual(DID_NOT_START);
+    });
+
+    it("names one when the head has no checks at all", () => {
+      expect(checksOf([suite()])).toMatchObject({ state: "none", total: 0, startupFailures: DID_NOT_START });
+    });
+
+    it("drops it while GitHub still describes the previous head", () => {
+      expect(checksOf([suite()], { headRefOid: "head2" }).startupFailures).toBeUndefined();
+    });
+
+    it("drops it once a newer run of the same workflow and event replaced it, in any order", () => {
+      const newer = suite({ id: "CS_2", conclusion: "SUCCESS", runNumber: 2 });
+      expect(checksOf([suite(), newer]).startupFailures).toBeUndefined();
+      expect(checksOf([newer, suite()]).startupFailures).toBeUndefined();
+      expect(checksOf([suite({ conclusion: null })]).startupFailures).toBeUndefined();
+    });
+
+    it("keeps it when only another event of the workflow ran", () => {
+      expect(checksOf([suite(), suite({ id: "CS_2", conclusion: "SUCCESS", event: "push", runNumber: 2 })]).startupFailures)
+        .toEqual(DID_NOT_START);
+    });
+
+    it("names a workflow once when several of its events did not start", () => {
+      expect(checksOf([suite(), suite({ id: "CS_2", event: "push", runNumber: 2 })]).startupFailures).toEqual(DID_NOT_START);
+    });
+
+    it("leaves one that has a check run to the list of failed checks", () => {
+      const checks = checksOf([suite()], { rollup: { state: "FAILURE", contexts: { nodes: [
+        { name: "label", status: "COMPLETED", conclusion: "STARTUP_FAILURE", checkSuite: { id: "CS_1" } },
+      ] } } });
+      expect(checks.failedChecks?.map((c) => c.name)).toEqual(["label"]);
+      expect(checks.startupFailures).toBeUndefined();
+    });
+
+    it("still shows one whose workflow GitHub does not name", () => {
+      const unnamed = (id: string) => ({ id, conclusion: "STARTUP_FAILURE", workflowRun: null });
+      expect(checksOf([null, unnamed("CS_1"), unnamed("CS_2")]).startupFailures)
+        .toEqual([{ name: "GitHub Actions", summary: "workflow did not start" }]);
+    });
+
+    it("counts as a change of status", () => {
+      const status = (suites: unknown[]) => parsePrNode(makeGraphQLPrNode({
+        commits: { nodes: [{ commit: { oid: "head1", statusCheckRollup: null, checkSuites: { nodes: suites } } }] },
+      }) as never, "s1");
+      expect(prStatusEqual(status([suite()]), status([suite()]))).toBe(true);
+      expect(prStatusEqual(status([suite()]), status([]))).toBe(false);
+    });
+  });
+
   it("asks for a full page of checks", () => {
     expect(buildPrStatusQuery({ first: 5 })).toContain("contexts(first: 100)");
   });
@@ -1671,6 +1743,21 @@ describe("PrStatusPoller", () => {
       await vi.advanceTimersByTimeAsync(0);
       return { poller, registry, mergePullRequest: githubAuth.mergePullRequest as ReturnType<typeof vi.fn> };
     }
+
+    it("shows a workflow that did not start, and still merges as GitHub would", async () => {
+      vi.useFakeTimers();
+      const node = makeGraphQLPrNode();
+      Object.assign(node.commits.nodes[0].commit, { checkSuites: { nodes: [{
+        id: "CS_1", conclusion: "STARTUP_FAILURE",
+        workflowRun: { event: "pull_request_target", runNumber: 1, workflow: { id: "W_1", name: "Pull request labeler" } },
+      }] } });
+      const { poller, mergePullRequest } = await pollGreenPr({ busy: false, nodes: [node] });
+
+      expect(poller.getStatus("s1")?.checks.startupFailures?.map((f) => f.name)).toEqual(["Pull request labeler"]);
+      expect(mergePullRequest).toHaveBeenCalledTimes(1);
+      poller.destroy();
+      vi.useRealTimers();
+    });
 
     it("still merges an armed PR after its session is archived", async () => {
       vi.useFakeTimers();

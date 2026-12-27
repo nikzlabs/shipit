@@ -1,10 +1,11 @@
 import type { PrCardState } from "../../../stores/pr-store.js";
 import { XCircleIcon } from "@phosphor-icons/react";
+import { listCiFailures } from "../../../hooks/useCiDisplay.js";
 import { MAX_VISIBLE_FAILURES } from "../shared.js";
 
 export function FailedChecksList({ checks }: { checks: PrCardState["checks"] }) {
-  const failedChecks = checks?.failedChecks;
-  if (!failedChecks || failedChecks.length === 0) return null;
+  const failedChecks = listCiFailures(checks);
+  if (failedChecks.length === 0) return null;
 
   const visible = failedChecks.slice(0, MAX_VISIBLE_FAILURES);
   const remaining = failedChecks.length - visible.length;
@@ -12,7 +13,7 @@ export function FailedChecksList({ checks }: { checks: PrCardState["checks"] }) 
   return (
     <div className="mt-1 space-y-0.5">
       {visible.map((check) => (
-        <div key={check.name} className="text-xs text-(--color-text-secondary)">
+        <div key={`${check.name}:${check.summary}`} className="text-xs text-(--color-text-secondary)">
           <XCircleIcon size={12} className="inline text-(--color-error)" /> {check.name} — <span className="text-(--color-text-tertiary)">{check.summary}</span>
         </div>
       ))}

@@ -162,19 +162,25 @@ export function computeAttentionReason({
     if (!autoFixing) return "CI checks failed";
   }
 
+  // Auto-fix and auto-resolve cannot repair this one.
+  const notStarted = checks?.startupFailures?.length ? "A CI workflow did not start" : null;
+
   // Not inside the CI branch: a CI failure auto-fix is handling must not hide a conflict nobody is.
   if (prState === "open" && mergeable === "conflicting") {
     if (autoResolve?.status === "exhausted") return "Conflict resolution failed after 3 attempts";
     if (autoResolve?.status === "running") return null;
-    if (autoResolveEnabled && !autoResolvePaused) return null;
+    if (autoResolveEnabled && !autoResolvePaused) return notStarted;
     return "PR has merge conflicts";
   }
 
-  if (ciFailed) return null;
-
-  if (autoMerge?.error) {
+  if (!ciFailed && autoMerge?.error) {
     return "Auto-merge needs repo configuration";
   }
+
+  // After what stops the merge, which this does not.
+  if (notStarted) return notStarted;
+
+  if (ciFailed) return null;
 
   if (checks?.state === "pending") return null;
 

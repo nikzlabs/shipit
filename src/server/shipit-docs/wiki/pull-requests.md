@@ -172,6 +172,12 @@ ShipIt polls GitHub for the checks on the session's branch and renders them on
 the card and in the PR tab. Failing checks are listed by name with their
 summary; there is no separate CI tab and no log viewer in the panel.
 
+A workflow that GitHub refused to start (an invalid file, a blocked trigger) has
+no check on GitHub. ShipIt lists it with the failing checks as *"workflow did
+not start"*, and the session asks for attention. It does not block a merge, and
+auto-fix and **Fix CI** do not act on it, because it has no job log. Find the
+cause yourself: `gh run list -b <branch>` shows it as `startup_failure`.
+
 **Reading the logs is yours**: `gh run list`, `gh run view --log-failed`, and
 `gh workflow view`. So is **re-running** one — `gh run rerun --failed`, which is
 cheaper and more predictable than re-running everything. Never push an empty
