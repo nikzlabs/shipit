@@ -1,5 +1,4 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -24,6 +23,7 @@ import {
 import { CONTAINER_WORKSPACE_PATH, PNPM_VERIFIED_NAMESPACE } from "./overlay-session.js";
 import { PNPM_STORE_CONTAINER_PATH } from "./container-lifecycle.js";
 import { sha512Integrity, type FetchLike } from "./pnpm-base-registry.js";
+import { makeRepo } from "./pnpm-repo-test-helpers.js";
 import { makeNpmTarball } from "./pnpm-tarball-test-helpers.js";
 import type { OverlayScope, PublishBaseArgs, PublishResult } from "./overlay-base.js";
 
@@ -55,25 +55,6 @@ const TARBALL = makeNpmTarball({ manifest: { name: "left-pad", version: "1.3.0" 
 const BUILD_BEARING_TARBALL = makeNpmTarball({
   manifest: { name: "left-pad", version: "1.3.0", scripts: { postinstall: "node-gyp rebuild" } },
 });
-
-function git(dir: string, ...args: string[]): string {
-  return execFileSync("git", ["-C", dir, ...args], { encoding: "utf8" }).trim();
-}
-
-function makeRepo(files: Record<string, string>): { dir: string; commit: string } {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pnpm-bld-repo-"));
-  git(dir, "init", "-q", "-b", "main");
-  git(dir, "config", "user.email", "test@ship-it.ai");
-  git(dir, "config", "user.name", "test");
-  for (const [rel, text] of Object.entries(files)) {
-    const p = path.join(dir, rel);
-    fs.mkdirSync(path.dirname(p), { recursive: true });
-    fs.writeFileSync(p, text);
-  }
-  git(dir, "add", "-A", "-f");
-  git(dir, "commit", "-q", "-m", "seed");
-  return { dir, commit: git(dir, "rev-parse", "HEAD") };
-}
 
 function repoFor(tarball: Buffer = TARBALL): { dir: string; commit: string } {
   return makeRepo({
@@ -186,6 +167,13 @@ const MIXED_TREE = [
   { name: "rimraf", version: "5.0.10" },
 ];
 
+function projectMountSource(cfg: Docker.ContainerCreateOptions): string {
+  const mount = (cfg.HostConfig?.Mounts ?? []).find(
+    (m) => (m as { Target?: string }).Target === BUILD_PROJECT_DIR,
+  ) as { Source?: string } | undefined;
+  return mount?.Source ?? "";
+}
+
 /**
  * What the real container leaves behind: pnpm's tree and its `.modules.yaml`, whose
  * `pendingBuilds` the builder reads before it publishes.
@@ -195,10 +183,7 @@ function writeBuiltTree(
   pendingBuilds: string[] = [],
   packages: { name: string; version: string }[] = [{ name: "left-pad", version: "1.3.0" }],
 ): void {
-  const mount = (cfg.HostConfig?.Mounts ?? []).find(
-    (m) => (m as { Target?: string }).Target === BUILD_PROJECT_DIR,
-  ) as { Source?: string } | undefined;
-  const modules = path.join(mount?.Source ?? "", "node_modules");
+  const modules = path.join(projectMountSource(cfg), "node_modules");
   // pnpm's isolated layout, in miniature: the prune reads a package's identity out of its own
   // manifest inside the virtual store, and removes it from the carried lockfile beside it.
   fs.mkdirSync(path.join(modules, ".pnpm"), { recursive: true });
@@ -347,6 +332,20 @@ describe("buildVerifiedPnpmBase", () => {
     isAncestor: () => Promise.resolve(false),
   });
 
+  function countingPublish(): {
+    publish: NonNullable<PnpmBaseBuilderDeps["publish"]>;
+    published: () => number;
+  } {
+    let published = 0;
+    return {
+      publish: () => {
+        published++;
+        return Promise.resolve({ outcome: "created", pointer: null });
+      },
+      published: () => published,
+    };
+  }
+
   it("publishes the built tree into the verified scope", async () => {
     const repo = eligibleRepo();
     cleanup.push(repo.dir);
@@ -435,20 +434,17 @@ describe("buildVerifiedPnpmBase", () => {
   it("gives a repo whose EVERY package builds no base, because a pruned one would be empty", async () => {
     const repo = repoFor(BUILD_BEARING_TARBALL);
     cleanup.push(repo.dir);
-    let published = 0;
+    const { publish, published } = countingPublish();
     const fake = fakeDocker({ onRun: (cfg) => writeBuiltTree(cfg) });
     const result = await buildVerifiedPnpmBase(
       deps(fake.docker, {
         fetchImpl: fetchFor(BUILD_BEARING_TARBALL),
-        publish: () => {
-          published++;
-          return Promise.resolve({ outcome: "created", pointer: null });
-        },
+        publish,
       }),
       request(repo),
     );
     expect(result).toMatchObject({ status: "ineligible", reason: { code: "install-script" } });
-    expect(published).toBe(0);
+    expect(published()).toBe(0);
   });
 
   it("publishes no base when the prune cannot be verified", async () => {
@@ -457,29 +453,23 @@ describe("buildVerifiedPnpmBase", () => {
     // carried lockfile is missing, so nothing can be shown to a session's own install.
     const repo = mixedRepo();
     cleanup.push(repo.dir);
-    let published = 0;
+    const { publish, published } = countingPublish();
     const fake = fakeDocker({
       onRun: (cfg) => {
         writeBuiltTree(cfg, [], MIXED_TREE);
-        const mount = (cfg.HostConfig?.Mounts ?? []).find(
-          (m) => (m as { Target?: string }).Target === BUILD_PROJECT_DIR,
-        ) as { Source?: string } | undefined;
-        fs.rmSync(path.join(mount?.Source ?? "", "node_modules", ".pnpm", "lock.yaml"));
+        fs.rmSync(path.join(projectMountSource(cfg), "node_modules", ".pnpm", "lock.yaml"));
       },
     });
     const result = await buildVerifiedPnpmBase(
       deps(fake.docker, {
         fetchImpl: MIXED_FETCH,
-        publish: () => {
-          published++;
-          return Promise.resolve({ outcome: "created", pointer: null });
-        },
+        publish,
       }),
       request(repo),
     );
     expect(result).toMatchObject({ status: "build-failed" });
     expect((result as { detail: string }).detail).toContain("could not be verified");
-    expect(published).toBe(0);
+    expect(published()).toBe(0);
   });
 
   it("does not count a PRUNED package's pending build against the publish", async () => {
@@ -505,29 +495,26 @@ describe("buildVerifiedPnpmBase", () => {
     // stays: it now covers exactly what the prune does not.
     const repo = mixedRepo();
     cleanup.push(repo.dir);
-    let published = 0;
+    const { publish, published } = countingPublish();
     const fake = fakeDocker({
       onRun: (cfg) => writeBuiltTree(cfg, ["rimraf@5.0.10"], MIXED_TREE),
     });
     const result = await buildVerifiedPnpmBase(
       deps(fake.docker, {
         fetchImpl: MIXED_FETCH,
-        publish: () => {
-          published++;
-          return Promise.resolve({ outcome: "created", pointer: null });
-        },
+        publish,
       }),
       request(repo),
     );
     expect(result).toMatchObject({ status: "build-failed" });
     expect((result as { detail: string }).detail).toContain("rimraf@5.0.10");
-    expect(published).toBe(0);
+    expect(published()).toBe(0);
   });
 
   it("skips the publish naming the first failing package when verification fails", async () => {
     const repo = eligibleRepo();
     cleanup.push(repo.dir);
-    let published = 0;
+    const { publish, published } = countingPublish();
     const swapped: FetchLike = (url) =>
       url.endsWith(".tgz")
         ? Promise.resolve(new Response(new Uint8Array(Buffer.from("other bytes")), { status: 200 }))
@@ -536,15 +523,12 @@ describe("buildVerifiedPnpmBase", () => {
     const result = await buildVerifiedPnpmBase(
       deps(fake.docker, {
         fetchImpl: swapped,
-        publish: () => {
-          published++;
-          return Promise.resolve({ outcome: "created", pointer: null });
-        },
+        publish,
       }),
       request(repo),
     );
     expect(result).toMatchObject({ status: "verification-failed", failedPackage: "left-pad@1.3.0" });
-    expect(published).toBe(0);
+    expect(published()).toBe(0);
     expect(fake.created).toHaveLength(0);
   });
 
@@ -562,31 +546,23 @@ describe("buildVerifiedPnpmBase", () => {
     // carrying one hands the consuming session a build it cannot run (planning#604).
     const repo = eligibleRepo();
     cleanup.push(repo.dir);
-    let published = 0;
+    const { publish, published } = countingPublish();
     const fake = fakeDocker({
       onRun: (cfg) => {
         if (pendingBuilds === null) {
-          const mount = (cfg.HostConfig?.Mounts ?? []).find(
-            (m) => (m as { Target?: string }).Target === BUILD_PROJECT_DIR,
-          ) as { Source?: string } | undefined;
-          fs.mkdirSync(path.join(mount?.Source ?? "", "node_modules", "left-pad"), {
+          fs.mkdirSync(path.join(projectMountSource(cfg), "node_modules", "left-pad"), {
             recursive: true,
           });
         } else writeBuiltTree(cfg, pendingBuilds);
       },
     });
     const result = await buildVerifiedPnpmBase(
-      deps(fake.docker, {
-        publish: () => {
-          published++;
-          return Promise.resolve({ outcome: "created", pointer: null });
-        },
-      }),
+      deps(fake.docker, { publish }),
       request(repo),
     );
     expect(result).toMatchObject({ status: "build-failed" });
     expect((result as { detail: string }).detail).toContain(expected);
-    expect(published).toBe(0);
+    expect(published()).toBe(0);
   });
 
   it("publishes a base for a repo whose OWN lifecycle script is deferred", async () => {
@@ -609,19 +585,14 @@ describe("buildVerifiedPnpmBase", () => {
   it("reports a failed build and publishes nothing", async () => {
     const repo = eligibleRepo();
     cleanup.push(repo.dir);
-    let published = 0;
+    const { publish, published } = countingPublish();
     const fake = fakeDocker({ exitCode: 1 });
     const result = await buildVerifiedPnpmBase(
-      deps(fake.docker, {
-        publish: () => {
-          published++;
-          return Promise.resolve({ outcome: "created", pointer: null });
-        },
-      }),
+      deps(fake.docker, { publish }),
       request(repo),
     );
     expect(result).toMatchObject({ status: "build-failed" });
-    expect(published).toBe(0);
+    expect(published()).toBe(0);
   });
 
   it("runs the builder with no network and drops the build root afterwards", async () => {

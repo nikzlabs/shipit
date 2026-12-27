@@ -66,15 +66,18 @@ interface BroadcastCall {
   data: unknown;
 }
 
-function makeBroadcastSpy(): {
-  broadcast: (event: string, data: unknown) => void;
-  calls: BroadcastCall[];
-} {
+function setup(entries: [string, LimitsProvider][]): { registry: LimitsRegistry; calls: BroadcastCall[] } {
   const calls: BroadcastCall[] = [];
-  return {
-    broadcast: (event, data) => calls.push({ event, data }),
-    calls,
-  };
+  const registry = new LimitsRegistry({
+    providers: new Map(entries),
+    sseBroadcast: (event, data) => calls.push({ event, data }),
+  });
+  return { registry, calls };
+}
+
+async function refresh(registry: LimitsRegistry, ...keys: string[]): Promise<void> {
+  for (const key of keys) registry.markAuthRefreshed(key);
+  await new Promise((resolve) => setImmediate(resolve));
 }
 
 describe("LimitsRegistry", () => {
@@ -82,40 +85,27 @@ describe("LimitsRegistry", () => {
     const claude = new StubLimitsProvider("anthropic").enqueue(
       makeSnapshot({ plan: "Max 20x" }),
     );
-    const spy = makeBroadcastSpy();
+    const { registry, calls } = setup([[ANTHROPIC, claude]]);
 
-    const registry = new LimitsRegistry({
-      providers: new Map<string, LimitsProvider>([[ANTHROPIC, claude]]),
-      sseBroadcast: spy.broadcast,
-    });
-
-    registry.markAuthRefreshed(ANTHROPIC);
-    await new Promise((resolve) => setImmediate(resolve));
+    await refresh(registry, ANTHROPIC);
 
     expect(claude.fetchCallCount).toBe(1);
-    expect(spy.calls).toHaveLength(1);
-    expect(spy.calls[0].event).toBe("subscription_limits");
-    const payload = spy.calls[0].data as { limits: Record<string, Record<string, SubscriptionLimits>> };
+    expect(calls).toHaveLength(1);
+    expect(calls[0].event).toBe("subscription_limits");
+    const payload = calls[0].data as { limits: Record<string, Record<string, SubscriptionLimits>> };
     expect(payload.limits[ANTHROPIC][STUB_ROUTE].plan).toBe("Max 20x");
   });
 
   it("does not rebroadcast when the snapshot is unchanged", async () => {
     const snap = makeSnapshot();
     const claude = new StubLimitsProvider("anthropic").enqueue(snap).enqueue(snap);
-    const spy = makeBroadcastSpy();
+    const { registry, calls } = setup([[ANTHROPIC, claude]]);
 
-    const registry = new LimitsRegistry({
-      providers: new Map<string, LimitsProvider>([[ANTHROPIC, claude]]),
-      sseBroadcast: spy.broadcast,
-    });
-
-    registry.markAuthRefreshed(ANTHROPIC);
-    await new Promise((resolve) => setImmediate(resolve));
-    registry.markAuthRefreshed(ANTHROPIC);
-    await new Promise((resolve) => setImmediate(resolve));
+    await refresh(registry, ANTHROPIC);
+    await refresh(registry, ANTHROPIC);
 
     expect(claude.fetchCallCount).toBe(2);
-    expect(spy.calls).toHaveLength(1);
+    expect(calls).toHaveLength(1);
   });
 
   it("rebroadcasts when usedPct transitions from null to a number", async () => {
@@ -130,21 +120,14 @@ describe("LimitsRegistry", () => {
                     session: { usedPct: 42, resetAt: "2026-05-19T18:00:00Z" },
         }),
       );
-    const spy = makeBroadcastSpy();
+    const { registry, calls } = setup([[ANTHROPIC, claude]]);
 
-    const registry = new LimitsRegistry({
-      providers: new Map<string, LimitsProvider>([[ANTHROPIC, claude]]),
-      sseBroadcast: spy.broadcast,
-    });
+    await refresh(registry, ANTHROPIC);
+    await refresh(registry, ANTHROPIC);
 
-    registry.markAuthRefreshed(ANTHROPIC);
-    await new Promise((resolve) => setImmediate(resolve));
-    registry.markAuthRefreshed(ANTHROPIC);
-    await new Promise((resolve) => setImmediate(resolve));
-
-    expect(spy.calls).toHaveLength(2);
-    const first = spy.calls[0].data as { limits: Record<string, Record<string, SubscriptionLimits>> };
-    const second = spy.calls[1].data as { limits: Record<string, Record<string, SubscriptionLimits>> };
+    expect(calls).toHaveLength(2);
+    const first = calls[0].data as { limits: Record<string, Record<string, SubscriptionLimits>> };
+    const second = calls[1].data as { limits: Record<string, Record<string, SubscriptionLimits>> };
     expect(first.limits[ANTHROPIC][STUB_ROUTE].session?.usedPct).toBeNull();
     expect(second.limits[ANTHROPIC][STUB_ROUTE].session?.usedPct).toBe(42);
   });
@@ -157,36 +140,22 @@ describe("LimitsRegistry", () => {
                     session: { usedPct: 65, resetAt: "2026-05-19T18:00:00Z" },
         }),
       );
-    const spy = makeBroadcastSpy();
+    const { registry, calls } = setup([[ANTHROPIC, claude]]);
 
-    const registry = new LimitsRegistry({
-      providers: new Map<string, LimitsProvider>([[ANTHROPIC, claude]]),
-      sseBroadcast: spy.broadcast,
-    });
+    await refresh(registry, ANTHROPIC);
+    await refresh(registry, ANTHROPIC);
 
-    registry.markAuthRefreshed(ANTHROPIC);
-    await new Promise((resolve) => setImmediate(resolve));
-    registry.markAuthRefreshed(ANTHROPIC);
-    await new Promise((resolve) => setImmediate(resolve));
-
-    expect(spy.calls).toHaveLength(2);
-    const second = spy.calls[1].data as { limits: Record<string, Record<string, SubscriptionLimits>> };
+    expect(calls).toHaveLength(2);
+    const second = calls[1].data as { limits: Record<string, Record<string, SubscriptionLimits>> };
     expect(second.limits[ANTHROPIC][STUB_ROUTE].session?.usedPct).toBe(65);
   });
 
   it("getSnapshot returns the cached map and omits unfetchable providers", async () => {
     const claude = new StubLimitsProvider("anthropic").enqueue(makeSnapshot());
     const codex = new StubLimitsProvider("openai");
-    const spy = makeBroadcastSpy();
+    const { registry } = setup([[ANTHROPIC, claude], [OPENAI, codex]]);
 
-    const registry = new LimitsRegistry({
-      providers: new Map<string, LimitsProvider>([[ANTHROPIC, claude], [OPENAI, codex]]),
-      sseBroadcast: spy.broadcast,
-    });
-
-    registry.markAuthRefreshed(ANTHROPIC);
-    registry.markAuthRefreshed(OPENAI);
-    await new Promise((resolve) => setImmediate(resolve));
+    await refresh(registry, ANTHROPIC, OPENAI);
 
     const snap = registry.getSnapshot();
     expect(snap[ANTHROPIC]).toBeTruthy();
@@ -195,35 +164,25 @@ describe("LimitsRegistry", () => {
 
   it("markSignedOut drops the cached entry and broadcasts", async () => {
     const claude = new StubLimitsProvider("anthropic").enqueue(makeSnapshot());
-    const spy = makeBroadcastSpy();
+    const { registry, calls } = setup([[ANTHROPIC, claude]]);
 
-    const registry = new LimitsRegistry({
-      providers: new Map<string, LimitsProvider>([[ANTHROPIC, claude]]),
-      sseBroadcast: spy.broadcast,
-    });
-
-    registry.markAuthRefreshed(ANTHROPIC);
-    await new Promise((resolve) => setImmediate(resolve));
+    await refresh(registry, ANTHROPIC);
     expect(registry.getSnapshot()[ANTHROPIC]).toBeTruthy();
 
     registry.markSignedOut(ANTHROPIC);
     expect(registry.getSnapshot()[ANTHROPIC]).toBeUndefined();
-    expect(spy.calls).toHaveLength(2);
+    expect(calls).toHaveLength(2);
     expect(
-      (spy.calls[1].data as { limits: Record<string, unknown> }).limits[ANTHROPIC],
+      (calls[1].data as { limits: Record<string, unknown> }).limits[ANTHROPIC],
     ).toBeUndefined();
   });
 
   it("markSignedOut is a no-op (no broadcast) when the entry was already absent", () => {
     const claude = new StubLimitsProvider("anthropic");
-    const spy = makeBroadcastSpy();
-    const registry = new LimitsRegistry({
-      providers: new Map<string, LimitsProvider>([[ANTHROPIC, claude]]),
-      sseBroadcast: spy.broadcast,
-    });
+    const { registry, calls } = setup([[ANTHROPIC, claude]]);
 
     registry.markSignedOut(ANTHROPIC);
-    expect(spy.calls).toHaveLength(0);
+    expect(calls).toHaveLength(0);
   });
 
   it("keeps two accounts of one provider independent (docs/150-multiple-provider-subscriptions req 10)", async () => {
@@ -231,14 +190,9 @@ describe("LimitsRegistry", () => {
     provider.liveRoutes = new Set(["acct-a", "acct-b"]);
     provider.byRoute.set("acct-a", makeSnapshot({ routeId: "acct-a", session: { usedPct: 90, resetAt: "2026-05-19T18:00:00Z" } }));
     provider.byRoute.set("acct-b", makeSnapshot({ routeId: "acct-b", session: { usedPct: 10, resetAt: "2026-05-19T20:00:00Z" } }));
-    const spy = makeBroadcastSpy();
-    const registry = new LimitsRegistry({
-      providers: new Map([[ANTHROPIC, provider]]),
-      sseBroadcast: spy.broadcast,
-    });
+    const { registry } = setup([[ANTHROPIC, provider]]);
 
-    registry.markAuthRefreshed(ANTHROPIC);
-    await new Promise((resolve) => setImmediate(resolve));
+    await refresh(registry, ANTHROPIC);
 
     const snap = registry.getSnapshot();
     expect(snap[ANTHROPIC]?.["acct-a"]?.session?.usedPct).toBe(90);
@@ -255,10 +209,7 @@ describe("LimitsRegistry", () => {
       refreshed.push(routeId);
       return { routeId, outcome: "updated" as const };
     };
-    const registry = new LimitsRegistry({
-      providers: new Map([[ANTHROPIC, provider]]),
-      sseBroadcast: makeBroadcastSpy().broadcast,
-    });
+    const { registry } = setup([[ANTHROPIC, provider]]);
 
     const scoped = await registry.refreshNow(ANTHROPIC, "manual", "acct-a");
     expect(refreshed).toEqual(["acct-a"]);
@@ -270,10 +221,7 @@ describe("LimitsRegistry", () => {
   });
 
   it("reports a route whose provider has no on-demand refresh", async () => {
-    const registry = new LimitsRegistry({
-      providers: new Map([[OPENAI, new StubLimitsProvider("openai")]]),
-      sseBroadcast: makeBroadcastSpy().broadcast,
-    });
+    const { registry } = setup([[OPENAI, new StubLimitsProvider("openai")]]);
     expect(await registry.refreshNow(OPENAI, "manual", "acct-x")).toEqual([
       { routeId: "acct-x", outcome: "unavailable" },
     ]);
@@ -284,13 +232,8 @@ describe("LimitsRegistry", () => {
     provider.liveRoutes = new Set(["acct-a", "acct-b"]);
     provider.byRoute.set("acct-a", makeSnapshot({ routeId: "acct-a" }));
     provider.byRoute.set("acct-b", makeSnapshot({ routeId: "acct-b" }));
-    const spy = makeBroadcastSpy();
-    const registry = new LimitsRegistry({
-      providers: new Map([[ANTHROPIC, provider]]),
-      sseBroadcast: spy.broadcast,
-    });
-    registry.markAuthRefreshed(ANTHROPIC);
-    await new Promise((resolve) => setImmediate(resolve));
+    const { registry } = setup([[ANTHROPIC, provider]]);
+    await refresh(registry, ANTHROPIC);
 
     registry.markSignedOut(ANTHROPIC, "acct-a");
 

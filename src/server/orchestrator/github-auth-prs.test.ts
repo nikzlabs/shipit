@@ -6,6 +6,8 @@ import {
 import { GITHUB_READ_TIMEOUT_MS } from "./github-api.js";
 import { mockGitHubPulls, mockGitHubThatNeverAnswers, type FakePr } from "./github-pulls-test-helpers.js";
 
+afterEach(() => vi.restoreAllMocks());
+
 function mockFetch(payload: unknown, status = 200): void {
   vi.spyOn(globalThis, "fetch").mockResolvedValue(
     new Response(JSON.stringify(payload), { status, headers: { "Content-Type": "application/json" } }),
@@ -40,8 +42,6 @@ function graphqlPr(over: Record<string, unknown> = {}): unknown {
 }
 
 describe("convertPullRequestToDraft", () => {
-  afterEach(() => vi.restoreAllMocks());
-
   function mockSequence(...responses: { payload: unknown; status?: number }[]): string[] {
     const bodies: string[] = [];
     const spy = vi.spyOn(globalThis, "fetch");
@@ -84,8 +84,6 @@ describe("convertPullRequestToDraft", () => {
 });
 
 describe("disableAutoMerge", () => {
-  afterEach(() => { vi.restoreAllMocks(); });
-
   it("succeeds without a mutation when GitHub has no auto-merge armed", async () => {
     const { urls } = mockFetchRecording({ node_id: "PR_1", auto_merge: null });
     expect(await disableAutoMerge("t", "o", "r", 1)).toMatchObject({ success: true });
@@ -105,8 +103,6 @@ describe("disableAutoMerge", () => {
 });
 
 describe("viewPullRequestConversation", () => {
-  afterEach(() => vi.restoreAllMocks());
-
   it("maps issue comments, reviews, and inline threads", async () => {
     mockFetch(graphqlPr({
       comments: {
@@ -257,8 +253,6 @@ describe("viewPullRequestConversation", () => {
 });
 
 describe("viewPullRequestResult", () => {
-  afterEach(() => vi.restoreAllMocks());
-
   it("treats 404 as 'no such PR'", async () => {
     mockFetch({ message: "Not Found" }, 404);
     expect(await viewPullRequestResult("tok", "o", "r", 3)).toEqual({ ok: true, pr: null });
@@ -279,8 +273,6 @@ describe("viewPullRequestResult", () => {
 });
 
 describe("viewPullRequest", () => {
-  afterEach(() => vi.restoreAllMocks());
-
   it("exposes the real-gh field aliases alongside ShipIt's own names", async () => {
     mockFetch({
       html_url: "u", number: 3, base: { ref: "main" }, head: { ref: "feat" },
@@ -307,8 +299,6 @@ describe("viewPullRequest", () => {
 });
 
 describe("listPullRequests", () => {
-  afterEach(() => vi.restoreAllMocks());
-
   function restPr(over: Record<string, unknown>): unknown {
     return {
       html_url: "u", number: 1, base: { ref: "main" }, head: { ref: "feat" },
@@ -461,8 +451,6 @@ describe("listPullRequests", () => {
 });
 
 describe("PR lookup by branch", () => {
-  afterEach(() => vi.restoreAllMocks());
-
   const BRANCH = "shipit/abc123";
 
   const transferred = (prs: FakePr[]) => mockGitHubPulls({ formerly: "olduser/app", now: "neworg/app", prs });
@@ -554,8 +542,6 @@ describe("PR lookup by branch", () => {
 });
 
 describe("findPullRequestByNumber", () => {
-  afterEach(() => vi.restoreAllMocks());
-
   it("gives up a read that GitHub does not answer", async () => {
     const github = mockGitHubThatNeverAnswers();
 

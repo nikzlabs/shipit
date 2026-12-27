@@ -43,6 +43,11 @@ function session(over: Partial<SessionInfo> = {}): SessionInfo {
   } as SessionInfo;
 }
 
+const tmpDirs: string[] = [];
+afterEach(() => {
+  for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+});
+
 describe("overlay feature gate + eligibility", () => {
   it("is on by default; only OVERLAY_DEP_STORE=0/false kills it (planning#129)", () => {
     expect(isOverlayEnabled({} as NodeJS.ProcessEnv)).toBe(true);
@@ -485,10 +490,6 @@ describe("overlayDepDirsFromMounts (#2426 — adopted containers)", () => {
 });
 
 describe("supersededSessionOverlayLayers", () => {
-  const tmpDirs: string[] = [];
-  afterEach(() => {
-    for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
-  });
   function scopeDir(names: string[]): string {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ovl-gen-"));
     tmpDirs.push(dir);
@@ -529,10 +530,6 @@ describe("supersededSessionOverlayLayers", () => {
 });
 
 describe("depDirsForSession", () => {
-  const tmpDirs: string[] = [];
-  afterEach(() => {
-    for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
-  });
   function workspace(yaml?: string): string {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "overlay-depdirs-"));
     tmpDirs.push(dir);
@@ -559,10 +556,6 @@ describe("depDirsForSession", () => {
 
 describe("classifyDepDirsForOverlay", () => {
   const validDepDirs = async (depDirs: string[], dir: string) => (await classifyDepDirsForOverlay(depDirs, dir)).valid;
-  const tmpDirs: string[] = [];
-  afterEach(() => {
-    for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
-  });
   async function repo(opts: { gitignore?: string; dirs?: string[] } = {}): Promise<string> {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "overlay-validate-"));
     tmpDirs.push(dir);
@@ -720,11 +713,6 @@ describe("parseUnignoredByNegation", () => {
 });
 
 describe("missingDepDirParents", () => {
-  const tmpDirs: string[] = [];
-  afterEach(() => {
-    for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
-  });
-
   it("lists every absent ancestor, shallowest first, and none that exist", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "overlay-parents-"));
     tmpDirs.push(dir);
@@ -737,11 +725,6 @@ describe("missingDepDirParents", () => {
 });
 
 describe("preStampInstallMarker (docs/183 base-hit pre-stamp)", () => {
-  const tmpDirs: string[] = [];
-  afterEach(() => {
-    for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
-  });
-
   async function gitWorkspace(installCmd = "npm install"): Promise<{ dir: string; head: string }> {
     const sessionDir = fs.mkdtempSync(path.join(os.tmpdir(), "prestamp-"));
     tmpDirs.push(sessionDir);
@@ -809,14 +792,19 @@ describe("preStampInstallMarker (docs/183 base-hit pre-stamp)", () => {
     return path.join(path.dirname(workspaceDir), "state", "shared", ".install-done");
   }
 
+  function stamp(
+    dir: string,
+    ptr: ReturnType<typeof pointer>,
+    over: Partial<Parameters<typeof preStampInstallMarker>[0]> = {},
+  ): Promise<boolean> {
+    return preStampInstallMarker({
+      stateDir: "/state", workspaceDir: dir, specs: [spec("h1", 3)], readPointer: () => structuredClone(ptr), ...over,
+    });
+  }
+
   it("stamps the marker when commit, generation, commands, and runtime key all line up", async () => {
     const { dir, head } = await gitWorkspace();
-    const ok = await preStampInstallMarker({
-      stateDir: "/state",
-      workspaceDir: dir,
-      specs: [spec("h1", 3)],
-      readPointer: () => pointer(head, 3, { runtimeKey: WORKER_RT, installCommands: ["npm install"] }),
-    });
+    const ok = await stamp(dir, pointer(head, 3, { runtimeKey: WORKER_RT, installCommands: ["npm install"] }));
     expect(ok).toBe(true);
     const written = JSON.parse(fs.readFileSync(markerPathFor(dir), "utf8"));
     expect(written).toMatchObject({
@@ -832,12 +820,7 @@ describe("preStampInstallMarker (docs/183 base-hit pre-stamp)", () => {
     const { dir, head } = await gitWorkspace();
     fs.writeFileSync(path.join(dir, "package.json"), '{"name":"x"}');
     fs.writeFileSync(path.join(dir, "package-lock.json"), '{"lockfileVersion":3}');
-    const ok = await preStampInstallMarker({
-      stateDir: "/state",
-      workspaceDir: dir,
-      specs: [spec("h1", 3)],
-      readPointer: () => pointer(head, 3, { runtimeKey: WORKER_RT, installCommands: ["npm install"] }),
-    });
+    const ok = await stamp(dir, pointer(head, 3, { runtimeKey: WORKER_RT, installCommands: ["npm install"] }));
     expect(ok).toBe(true);
     const written = JSON.parse(fs.readFileSync(markerPathFor(dir), "utf8"));
     expect(typeof written.depsHash).toBe("string");
@@ -860,14 +843,10 @@ describe("preStampInstallMarker (docs/183 base-hit pre-stamp)", () => {
 
     // Control: the identical inputs in the un-namespaced scope DO stamp, so this cell fails on the
     // namespace and not on some unrelated refusal.
-    expect(await preStampInstallMarker({
-      stateDir: "/state", workspaceDir: dir, specs: [spec("h1", 3)], readPointer: () => ptr,
-    })).toBe(true);
+    expect(await stamp(dir, ptr)).toBe(true);
     fs.rmSync(markerPathFor(dir));
 
-    expect(await preStampInstallMarker({
-      stateDir: "/state", workspaceDir: dir, specs: [verified], readPointer: () => ptr,
-    })).toBe(false);
+    expect(await stamp(dir, ptr, { specs: [verified] })).toBe(false);
     expect(fs.existsSync(markerPathFor(dir))).toBe(false);
   });
 
@@ -880,9 +859,7 @@ describe("preStampInstallMarker (docs/183 base-hit pre-stamp)", () => {
       pointer(head, 3),
     ];
     for (const ptr of cases) {
-      expect(await preStampInstallMarker({
-        stateDir: "/state", workspaceDir: dir, specs: [spec("h1", 3)], readPointer: () => ptr,
-      })).toBe(false);
+      expect(await stamp(dir, ptr)).toBe(false);
     }
     expect(fs.existsSync(markerPathFor(dir))).toBe(false);
   });
@@ -890,13 +867,11 @@ describe("preStampInstallMarker (docs/183 base-hit pre-stamp)", () => {
   it("hands the written marker dir + file back to the worker uid (no root-owned state dir)", async () => {
     const { dir, head } = await gitWorkspace();
     const chown = vi.fn();
-    const ok = await preStampInstallMarker({
-      stateDir: "/state",
-      workspaceDir: dir,
-      specs: [spec("h1", 3)],
-      readPointer: () => pointer(head, 3, { runtimeKey: WORKER_RT, installCommands: ["npm install"] }),
-      chown,
-    });
+    const ok = await stamp(
+      dir,
+      pointer(head, 3, { runtimeKey: WORKER_RT, installCommands: ["npm install"] }),
+      { chown },
+    );
     expect(ok).toBe(true);
     expect(chown).toHaveBeenCalledWith(path.dirname(markerPathFor(dir)));
     expect(chown).toHaveBeenCalledWith(markerPathFor(dir));
@@ -905,13 +880,11 @@ describe("preStampInstallMarker (docs/183 base-hit pre-stamp)", () => {
   it("does not chown when no marker is written (declined pre-stamp)", async () => {
     const { dir } = await gitWorkspace();
     const chown = vi.fn();
-    const ok = await preStampInstallMarker({
-      stateDir: "/state",
-      workspaceDir: dir,
-      specs: [spec("h1", 3)],
-      readPointer: () => pointer("f".repeat(40), 3, { runtimeKey: WORKER_RT, installCommands: ["npm install"] }),
-      chown,
-    });
+    const ok = await stamp(
+      dir,
+      pointer("f".repeat(40), 3, { runtimeKey: WORKER_RT, installCommands: ["npm install"] }),
+      { chown },
+    );
     expect(ok).toBe(false);
     expect(chown).not.toHaveBeenCalled();
   });
@@ -920,12 +893,7 @@ describe("preStampInstallMarker (docs/183 base-hit pre-stamp)", () => {
     const { dir, head } = await gitWorkspace();
     fs.mkdirSync(path.dirname(markerPathFor(dir)), { recursive: true });
     fs.writeFileSync(markerPathFor(dir), "EXISTING");
-    const ok = await preStampInstallMarker({
-      stateDir: "/state",
-      workspaceDir: dir,
-      specs: [spec("h1", 3)],
-      readPointer: () => pointer(head, 3, { runtimeKey: WORKER_RT, installCommands: ["npm install"] }),
-    });
+    const ok = await stamp(dir, pointer(head, 3, { runtimeKey: WORKER_RT, installCommands: ["npm install"] }));
     expect(ok).toBe(false);
     expect(fs.readFileSync(markerPathFor(dir), "utf8")).toBe("EXISTING");
   });
@@ -938,12 +906,7 @@ describe("preStampInstallMarker (docs/183 base-hit pre-stamp)", () => {
       path.join(dir, "shipit.yaml"),
       "agent:\n  install:\n    - npm install\n  dep-dirs:\n    - node_modules\n    - .tools/blender\n",
     );
-    const ok = await preStampInstallMarker({
-      stateDir: "/state",
-      workspaceDir: dir,
-      specs: [spec("h1", 3)],
-      readPointer: () => pointer(head, 3, { runtimeKey: WORKER_RT, installCommands: ["npm install"] }),
-    });
+    const ok = await stamp(dir, pointer(head, 3, { runtimeKey: WORKER_RT, installCommands: ["npm install"] }));
     expect(ok).toBe(false);
     expect(fs.existsSync(markerPathFor(dir))).toBe(false);
   });
@@ -955,25 +918,21 @@ describe("preStampInstallMarker (docs/183 base-hit pre-stamp)", () => {
       "agent:\n  install:\n    - npm install\n  dep-dirs:\n    - node_modules\n    - .tools/blender\n",
     );
     const blender = { ...spec("h2", 3), depDir: ".tools/blender", mountPath: "/workspace/.tools/blender" };
-    const ok = await preStampInstallMarker({
-      stateDir: "/state",
-      workspaceDir: dir,
-      specs: [spec("h1", 3), blender],
-      readPointer: () => pointer(head, 3, { runtimeKey: WORKER_RT, installCommands: ["npm install"] }),
-    });
+    const ok = await stamp(
+      dir,
+      pointer(head, 3, { runtimeKey: WORKER_RT, installCommands: ["npm install"] }),
+      { specs: [spec("h1", 3), blender] },
+    );
     expect(ok).toBe(true);
   });
 
   it("stamps on a commit MISMATCH when the pointer's depsHash matches this workspace (docs/198)", async () => {
     const { dir, head } = await gitWorkspace();
     const depsHash = writeNpmDepFiles(dir);
-    const ok = await preStampInstallMarker({
-      stateDir: "/state",
-      workspaceDir: dir,
-      specs: [spec("h1", 3)],
-      readPointer: () =>
-        pointer("f".repeat(40), 3, { runtimeKey: WORKER_RT, installCommands: ["npm install"], depsHash }),
-    });
+    const ok = await stamp(
+      dir,
+      pointer("f".repeat(40), 3, { runtimeKey: WORKER_RT, installCommands: ["npm install"], depsHash }),
+    );
     expect(ok).toBe(true);
     const written = JSON.parse(fs.readFileSync(markerPathFor(dir), "utf8"));
     expect(written.sourceCommit).toBe(head);
@@ -984,13 +943,10 @@ describe("preStampInstallMarker (docs/183 base-hit pre-stamp)", () => {
     const { dir } = await gitWorkspace();
     writeNpmDepFiles(dir, '{"lockfileVersion":3}');
     const otherHash = "a".repeat(64);
-    const ok = await preStampInstallMarker({
-      stateDir: "/state",
-      workspaceDir: dir,
-      specs: [spec("h1", 3)],
-      readPointer: () =>
-        pointer("f".repeat(40), 3, { runtimeKey: WORKER_RT, installCommands: ["npm install"], depsHash: otherHash }),
-    });
+    const ok = await stamp(
+      dir,
+      pointer("f".repeat(40), 3, { runtimeKey: WORKER_RT, installCommands: ["npm install"], depsHash: otherHash }),
+    );
     expect(ok).toBe(false);
     expect(fs.existsSync(markerPathFor(dir))).toBe(false);
   });
@@ -998,38 +954,29 @@ describe("preStampInstallMarker (docs/183 base-hit pre-stamp)", () => {
   it("does NOT take the content path against a legacy pointer with no depsHash (docs/198)", async () => {
     const { dir } = await gitWorkspace();
     writeNpmDepFiles(dir);
-    const ok = await preStampInstallMarker({
-      stateDir: "/state",
-      workspaceDir: dir,
-      specs: [spec("h1", 3)],
-      readPointer: () =>
-        pointer("f".repeat(40), 3, { runtimeKey: WORKER_RT, installCommands: ["npm install"] }),
-    });
+    const ok = await stamp(
+      dir,
+      pointer("f".repeat(40), 3, { runtimeKey: WORKER_RT, installCommands: ["npm install"] }),
+    );
     expect(ok).toBe(false);
   });
 
   it("does NOT take the content path when this workspace has no content key (commit mismatch, null hash)", async () => {
     const { dir } = await gitWorkspace();
-    const ok = await preStampInstallMarker({
-      stateDir: "/state",
-      workspaceDir: dir,
-      specs: [spec("h1", 3)],
-      readPointer: () =>
-        pointer("f".repeat(40), 3, { runtimeKey: WORKER_RT, installCommands: ["npm install"], depsHash: "b".repeat(64) }),
-    });
+    const ok = await stamp(
+      dir,
+      pointer("f".repeat(40), 3, { runtimeKey: WORKER_RT, installCommands: ["npm install"], depsHash: "b".repeat(64) }),
+    );
     expect(ok).toBe(false);
   });
 
   it("content path still requires command + runtime agreement (docs/198)", async () => {
     const { dir } = await gitWorkspace();
     const depsHash = writeNpmDepFiles(dir);
-    const ok = await preStampInstallMarker({
-      stateDir: "/state",
-      workspaceDir: dir,
-      specs: [spec("h1", 3)],
-      readPointer: () =>
-        pointer("f".repeat(40), 3, { runtimeKey: WORKER_RT, installCommands: ["pnpm install"], depsHash }),
-    });
+    const ok = await stamp(
+      dir,
+      pointer("f".repeat(40), 3, { runtimeKey: WORKER_RT, installCommands: ["pnpm install"], depsHash }),
+    );
     expect(ok).toBe(false);
   });
 
@@ -1049,14 +996,10 @@ describe("preStampInstallMarker (docs/183 base-hit pre-stamp)", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
     // Control: the same inputs over empty uppers do stamp.
-    expect(await preStampInstallMarker({
-      stateDir: "/state", workspaceDir: dir, specs: [spec("h1", 3), cleanVenv], readPointer: () => ptr,
-    })).toBe(true);
+    expect(await stamp(dir, ptr, { specs: [spec("h1", 3), cleanVenv] })).toBe(true);
     fs.rmSync(markerPathFor(dir));
 
-    expect(await preStampInstallMarker({
-      stateDir: "/state", workspaceDir: dir, specs: [spec("h1", 3), usedVenv], readPointer: () => ptr,
-    })).toBe(false);
+    expect(await stamp(dir, ptr, { specs: [spec("h1", 3), usedVenv] })).toBe(false);
     expect(fs.existsSync(markerPathFor(dir))).toBe(false);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("own layer for .venv already holds"));
     warn.mockRestore();
@@ -1071,9 +1014,7 @@ describe("preStampInstallMarker (docs/183 base-hit pre-stamp)", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
     for (const s of [withoutOrchDirs, missingUpper]) {
-      expect(await preStampInstallMarker({
-        stateDir: "/state", workspaceDir: dir, specs: [s], readPointer: () => ptr,
-      })).toBe(false);
+      expect(await stamp(dir, ptr, { specs: [s] })).toBe(false);
     }
     expect(fs.existsSync(markerPathFor(dir))).toBe(false);
     warn.mockRestore();

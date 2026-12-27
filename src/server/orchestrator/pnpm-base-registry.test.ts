@@ -9,6 +9,7 @@ import {
   stageVerifiedRegistry,
   tarballFileName,
   type FetchLike,
+  type VerifiedPackageRequest,
 } from "./pnpm-base-registry.js";
 import { makeNpmTarball } from "./pnpm-tarball-test-helpers.js";
 
@@ -97,25 +98,29 @@ describe("stageVerifiedRegistry", () => {
   const LEFT_PAD = { name: "left-pad", version: "1.3.0" };
   const SCOPED = { name: "@types/node", version: "20.11.0" };
 
-  function requestFor(p: { name: string; version: string }): {
-    key: string;
-    name: string;
-    version: string;
-    integrity: string;
-  } {
+  function requestFor(p: { name: string; version: string }): VerifiedPackageRequest {
     const key = `${p.name}@${p.version}`;
     return { key, name: p.name, version: p.version, integrity: sha512Integrity(bytesFor(key)) };
   }
 
-  it("stages verified tarballs with a packument that addresses the builder's own registry", async () => {
-    const reg = fakeRegistry([LEFT_PAD, SCOPED]);
-    const result = await stageVerifiedRegistry({
-      packages: [requestFor(LEFT_PAD), requestFor(SCOPED)],
+  function stage(
+    reg: FakeRegistry,
+    packages: VerifiedPackageRequest[],
+    caps: { maxTarballBytes?: number; maxTotalBytes?: number } = {},
+  ): ReturnType<typeof stageVerifiedRegistry> {
+    return stageVerifiedRegistry({
+      packages,
       destDir,
       registryUrl: REGISTRY,
       builderRegistryUrl: BUILDER,
       fetchImpl: reg.fetchImpl,
+      ...caps,
     });
+  }
+
+  it("stages verified tarballs with a packument that addresses the builder's own registry", async () => {
+    const reg = fakeRegistry([LEFT_PAD, SCOPED]);
+    const result = await stage(reg, [requestFor(LEFT_PAD), requestFor(SCOPED)]);
 
     expect(result.ok).toBe(true);
     const index = JSON.parse(fs.readFileSync(path.join(destDir, "index.json"), "utf8")) as Record<
@@ -144,13 +149,7 @@ describe("stageVerifiedRegistry", () => {
     const scoped = { name: "@foo/bar", version: "1.0.0" };
     const flat = { name: "foo-bar", version: "1.0.0" };
     const reg = fakeRegistry([scoped, flat]);
-    const result = await stageVerifiedRegistry({
-      packages: [requestFor(scoped), requestFor(flat)],
-      destDir,
-      registryUrl: REGISTRY,
-      builderRegistryUrl: BUILDER,
-      fetchImpl: reg.fetchImpl,
-    });
+    const result = await stage(reg, [requestFor(scoped), requestFor(flat)]);
     expect(result.ok).toBe(true);
     const routes = JSON.parse(fs.readFileSync(path.join(destDir, "tarballs.json"), "utf8")) as Record<
       string,
@@ -206,26 +205,14 @@ describe("stageVerifiedRegistry", () => {
 
   it("resolves against the orchestrator's registry, never a host the caller supplies", async () => {
     const reg = fakeRegistry([LEFT_PAD]);
-    await stageVerifiedRegistry({
-      packages: [requestFor(LEFT_PAD)],
-      destDir,
-      registryUrl: REGISTRY,
-      builderRegistryUrl: BUILDER,
-      fetchImpl: reg.fetchImpl,
-    });
+    await stage(reg, [requestFor(LEFT_PAD)]);
     expect(reg.urls.every((u) => u.startsWith(REGISTRY))).toBe(true);
   });
 
   it("refuses a lockfile digest the registry never published — the H1 shape", async () => {
     const reg = fakeRegistry([LEFT_PAD]);
     reg.publishedIntegrity.set("left-pad@1.3.0", sha512Integrity(Buffer.from("real bytes")));
-    const result = await stageVerifiedRegistry({
-      packages: [requestFor(LEFT_PAD)],
-      destDir,
-      registryUrl: REGISTRY,
-      builderRegistryUrl: BUILDER,
-      fetchImpl: reg.fetchImpl,
-    });
+    const result = await stage(reg, [requestFor(LEFT_PAD)]);
     expect(result).toMatchObject({ ok: false, failedPackage: "left-pad@1.3.0" });
     expect(fs.existsSync(path.join(destDir, "index.json"))).toBe(false);
   });
@@ -233,13 +220,7 @@ describe("stageVerifiedRegistry", () => {
   it("refuses bytes that do not hash to the digest both sides agreed on", async () => {
     const reg = fakeRegistry([LEFT_PAD]);
     reg.servedBytes.set("left-pad@1.3.0", Buffer.from("swapped bytes"));
-    const result = await stageVerifiedRegistry({
-      packages: [requestFor(LEFT_PAD)],
-      destDir,
-      registryUrl: REGISTRY,
-      builderRegistryUrl: BUILDER,
-      fetchImpl: reg.fetchImpl,
-    });
+    const result = await stage(reg, [requestFor(LEFT_PAD)]);
     expect(result).toMatchObject({ ok: false, failedPackage: "left-pad@1.3.0" });
     expect("detail" in result ? result.detail : "").toContain("not the pinned");
   });
@@ -247,27 +228,14 @@ describe("stageVerifiedRegistry", () => {
   it("names the first failing package and stops, rather than reporting the last", async () => {
     const reg = fakeRegistry([LEFT_PAD, SCOPED]);
     reg.missingVersions.add("left-pad@1.3.0");
-    const result = await stageVerifiedRegistry({
-      packages: [requestFor(LEFT_PAD), requestFor(SCOPED)],
-      destDir,
-      registryUrl: REGISTRY,
-      builderRegistryUrl: BUILDER,
-      fetchImpl: reg.fetchImpl,
-    });
+    const result = await stage(reg, [requestFor(LEFT_PAD), requestFor(SCOPED)]);
     expect(result).toMatchObject({ ok: false, failedPackage: "left-pad@1.3.0" });
     expect(reg.urls.some((u) => u.includes("%2fnode"))).toBe(false);
   });
 
   it("refuses a tarball past the per-package cap before buffering the whole body", async () => {
     const reg = fakeRegistry([LEFT_PAD]);
-    const result = await stageVerifiedRegistry({
-      packages: [requestFor(LEFT_PAD)],
-      destDir,
-      registryUrl: REGISTRY,
-      builderRegistryUrl: BUILDER,
-      fetchImpl: reg.fetchImpl,
-      maxTarballBytes: 4,
-    });
+    const result = await stage(reg, [requestFor(LEFT_PAD)], { maxTarballBytes: 4 });
     expect(result).toMatchObject({ ok: false, failedPackage: "left-pad@1.3.0" });
     expect("detail" in result ? result.detail : "").toContain("per-package cap");
   });
@@ -278,27 +246,14 @@ describe("stageVerifiedRegistry", () => {
     ["@scope/../x", "1.0.0"],
   ])("refuses %s@%s, which the registry could not have published", async (name, version) => {
     const reg = fakeRegistry([]);
-    const result = await stageVerifiedRegistry({
-      packages: [{ key: `${name}@${version}`, name, version, integrity: "sha512-x" }],
-      destDir,
-      registryUrl: REGISTRY,
-      builderRegistryUrl: BUILDER,
-      fetchImpl: reg.fetchImpl,
-    });
+    const result = await stage(reg, [{ key: `${name}@${version}`, name, version, integrity: "sha512-x" }]);
     expect(result.ok).toBe(false);
     expect(reg.urls).toEqual([]);
   });
 
   it("stops when the staged set passes its byte cap", async () => {
     const reg = fakeRegistry([LEFT_PAD]);
-    const result = await stageVerifiedRegistry({
-      packages: [requestFor(LEFT_PAD)],
-      destDir,
-      registryUrl: REGISTRY,
-      builderRegistryUrl: BUILDER,
-      fetchImpl: reg.fetchImpl,
-      maxTotalBytes: 4,
-    });
+    const result = await stage(reg, [requestFor(LEFT_PAD)], { maxTotalBytes: 4 });
     expect(result).toMatchObject({ ok: false, failedPackage: "left-pad@1.3.0" });
   });
 
@@ -310,13 +265,7 @@ describe("stageVerifiedRegistry", () => {
         manifest: { name: "@types/node", version: "20.11.0", scripts: { postinstall: "node b.js" } },
       }),
     );
-    const result = await stageVerifiedRegistry({
-      packages: [requestFor(LEFT_PAD), requestFor(SCOPED)],
-      destDir,
-      registryUrl: REGISTRY,
-      builderRegistryUrl: BUILDER,
-      fetchImpl: reg.fetchImpl,
-    });
+    const result = await stage(reg, [requestFor(LEFT_PAD), requestFor(SCOPED)]);
     expect(result).toMatchObject({
       ok: true,
       buildTriggers: [
@@ -340,38 +289,20 @@ describe("stageVerifiedRegistry", () => {
         files: [{ path: "binding.gyp", content: "{}" }],
       }),
     );
-    const result = await stageVerifiedRegistry({
-      packages: [requestFor(LEFT_PAD)],
-      destDir,
-      registryUrl: REGISTRY,
-      builderRegistryUrl: BUILDER,
-      fetchImpl: reg.fetchImpl,
-    });
+    const result = await stage(reg, [requestFor(LEFT_PAD)]);
     expect(result).toMatchObject({ ok: true, buildTriggers: [{ key: "left-pad@1.3.0" }] });
   });
 
   it("names no prune set when every tarball is scriptless", async () => {
     const reg = fakeRegistry([LEFT_PAD, SCOPED]);
-    const result = await stageVerifiedRegistry({
-      packages: [requestFor(LEFT_PAD), requestFor(SCOPED)],
-      destDir,
-      registryUrl: REGISTRY,
-      builderRegistryUrl: BUILDER,
-      fetchImpl: reg.fetchImpl,
-    });
+    const result = await stage(reg, [requestFor(LEFT_PAD), requestFor(SCOPED)]);
     expect(result).toMatchObject({ ok: true, buildTriggers: [] });
   });
 
   it("gives a tarball it cannot read no base, rather than assuming it scriptless", async () => {
     publishTarball("left-pad@1.3.0", Buffer.from("not an archive"));
     const reg = fakeRegistry([LEFT_PAD]);
-    const result = await stageVerifiedRegistry({
-      packages: [requestFor(LEFT_PAD)],
-      destDir,
-      registryUrl: REGISTRY,
-      builderRegistryUrl: BUILDER,
-      fetchImpl: reg.fetchImpl,
-    });
+    const result = await stage(reg, [requestFor(LEFT_PAD)]);
     expect(result).toMatchObject({ ok: false, ineligible: { code: "unreadable-input" } });
   });
 
@@ -379,26 +310,14 @@ describe("stageVerifiedRegistry", () => {
     // The two outcomes differ for the user: unverified bytes are a warning, no base is routine.
     const reg = fakeRegistry([LEFT_PAD]);
     reg.publishedIntegrity.set("left-pad@1.3.0", sha512Integrity(Buffer.from("other bytes")));
-    const result = await stageVerifiedRegistry({
-      packages: [requestFor(LEFT_PAD)],
-      destDir,
-      registryUrl: REGISTRY,
-      builderRegistryUrl: BUILDER,
-      fetchImpl: reg.fetchImpl,
-    });
+    const result = await stage(reg, [requestFor(LEFT_PAD)]);
     expect(result).toMatchObject({ ok: false, failedPackage: "left-pad@1.3.0" });
     expect("ineligible" in result).toBe(false);
   });
 
   it("fetches each package's packument once however many versions it pins", async () => {
     const reg = fakeRegistry([LEFT_PAD, { name: "left-pad", version: "1.2.0" }]);
-    await stageVerifiedRegistry({
-      packages: [requestFor(LEFT_PAD), requestFor({ name: "left-pad", version: "1.2.0" })],
-      destDir,
-      registryUrl: REGISTRY,
-      builderRegistryUrl: BUILDER,
-      fetchImpl: reg.fetchImpl,
-    });
+    await stage(reg, [requestFor(LEFT_PAD), requestFor({ name: "left-pad", version: "1.2.0" })]);
     expect(reg.urls.filter((u) => u.endsWith("/left-pad"))).toHaveLength(1);
   });
 });

@@ -18,7 +18,9 @@ const MERGED_PR = {
   deletions: 0,
 };
 
-function githubAuthFor(pr: (Omit<typeof MERGED_PR, "merged_at"> & { merged_at: string | null }) | null): GitHubAuthManager {
+type RestPr = (Omit<typeof MERGED_PR, "merged_at"> & { merged_at: string | null }) | null;
+
+function githubAuthFor(pr: RestPr): GitHubAuthManager {
   const auth = makeGitHubAuth() as GitHubAuthManager & {
     findPullRequestByNumber: ReturnType<typeof vi.fn>;
   };
@@ -26,16 +28,20 @@ function githubAuthFor(pr: (Omit<typeof MERGED_PR, "merged_at"> & { merged_at: s
   return auth;
 }
 
+function setup(pr: RestPr, { mergeCallback = true } = {}) {
+  const sessionManager = makeSessionManager([{ id: "s1", branch: "shipit/feature" }]);
+  const auth = githubAuthFor(pr);
+  const onMergeDetectedCb = vi.fn(async () => {});
+  const sseBroadcast = vi.fn();
+  const poller = new PrStatusPoller({
+    githubAuth: auth, sessionManager, sseBroadcast, ...(mergeCallback ? { onMergeDetectedCb } : {}),
+  });
+  return { auth, sessionManager, onMergeDetectedCb, sseBroadcast, poller };
+}
+
 describe("promoteMergedPrByNumber", () => {
   it("lands merged_at, the anchor and the merge handling on a first promotion", async () => {
-    const sessionManager = makeSessionManager([{ id: "s1", branch: "shipit/feature" }]);
-    const onMergeDetectedCb = vi.fn(async () => {});
-    const poller = new PrStatusPoller({
-      githubAuth: githubAuthFor(MERGED_PR),
-      sessionManager,
-      sseBroadcast: vi.fn(),
-      onMergeDetectedCb,
-    });
+    const { sessionManager, onMergeDetectedCb, poller } = setup(MERGED_PR);
 
     const facts = await poller.promoteMergedPrByNumber({
       sessionId: "s1", owner: "o", repo: "r", prNumber: 7,
@@ -47,14 +53,7 @@ describe("promoteMergedPrByNumber", () => {
   });
 
   it("re-enters after a crash that left the snapshot terminal and the rest unwritten", async () => {
-    const sessionManager = makeSessionManager([{ id: "s1", branch: "shipit/feature" }]);
-    const onMergeDetectedCb = vi.fn(async () => {});
-    const poller = new PrStatusPoller({
-      githubAuth: githubAuthFor(MERGED_PR),
-      sessionManager,
-      sseBroadcast: vi.fn(),
-      onMergeDetectedCb,
-    });
+    const { sessionManager, onMergeDetectedCb, poller } = setup(MERGED_PR);
 
     await poller.promoteMergedPrByNumber({ sessionId: "s1", owner: "o", repo: "r", prNumber: 7 });
     onMergeDetectedCb.mockClear();
@@ -67,14 +66,7 @@ describe("promoteMergedPrByNumber", () => {
   });
 
   it("leaves the claim's work undone when GitHub does not answer", async () => {
-    const sessionManager = makeSessionManager([{ id: "s1", branch: "shipit/feature" }]);
-    const onMergeDetectedCb = vi.fn(async () => {});
-    const poller = new PrStatusPoller({
-      githubAuth: githubAuthFor(null),
-      sessionManager,
-      sseBroadcast: vi.fn(),
-      onMergeDetectedCb,
-    });
+    const { onMergeDetectedCb, poller } = setup(null);
 
     const facts = await poller.promoteMergedPrByNumber({
       sessionId: "s1", owner: "o", repo: "r", prNumber: 7,
@@ -85,15 +77,7 @@ describe("promoteMergedPrByNumber", () => {
   });
 
   it("does NOT terminal-promote a pull request that is still open", async () => {
-    const sessionManager = makeSessionManager([{ id: "s1", branch: "shipit/feature" }]);
-    const onMergeDetectedCb = vi.fn(async () => {});
-    const sseBroadcast = vi.fn();
-    const poller = new PrStatusPoller({
-      githubAuth: githubAuthFor({ ...MERGED_PR, state: "open", merged_at: null }),
-      sessionManager,
-      sseBroadcast,
-      onMergeDetectedCb,
-    });
+    const { sessionManager, onMergeDetectedCb, sseBroadcast, poller } = setup({ ...MERGED_PR, state: "open", merged_at: null });
 
     const facts = await poller.promoteMergedPrByNumber({
       sessionId: "s1", owner: "o", repo: "r", prNumber: 7,
@@ -107,15 +91,7 @@ describe("promoteMergedPrByNumber", () => {
   });
 
   it("asks the caller's guard AFTER the read and writes nothing when it says no", async () => {
-    const sessionManager = makeSessionManager([{ id: "s1", branch: "shipit/feature" }]);
-    const onMergeDetectedCb = vi.fn(async () => {});
-    const sseBroadcast = vi.fn();
-    const poller = new PrStatusPoller({
-      githubAuth: githubAuthFor(MERGED_PR),
-      sessionManager,
-      sseBroadcast,
-      onMergeDetectedCb,
-    });
+    const { sessionManager, onMergeDetectedCb, sseBroadcast, poller } = setup(MERGED_PR);
 
     const guard = vi.fn(() => false);
     const res = await poller.promoteMergedPrByNumber({
@@ -131,13 +107,7 @@ describe("promoteMergedPrByNumber", () => {
   });
 
   it("promotes when the guard agrees", async () => {
-    const sessionManager = makeSessionManager([{ id: "s1", branch: "shipit/feature" }]);
-    const poller = new PrStatusPoller({
-      githubAuth: githubAuthFor(MERGED_PR),
-      sessionManager,
-      sseBroadcast: vi.fn(),
-      onMergeDetectedCb: vi.fn(async () => {}),
-    });
+    const { sessionManager, poller } = setup(MERGED_PR);
 
     const res = await poller.promoteMergedPrByNumber({
       sessionId: "s1", owner: "o", repo: "r", prNumber: 7, guard: () => true,
@@ -148,12 +118,7 @@ describe("promoteMergedPrByNumber", () => {
   });
 
   it("anchors the reset at the commit the merge pinned, not the head read later", async () => {
-    const sessionManager = makeSessionManager([{ id: "s1", branch: "shipit/feature" }]);
-    const poller = new PrStatusPoller({
-      githubAuth: githubAuthFor({ ...MERGED_PR, head_sha: null as unknown as string }),
-      sessionManager,
-      sseBroadcast: vi.fn(),
-    });
+    const { sessionManager, poller } = setup({ ...MERGED_PR, head_sha: null as unknown as string }, { mergeCallback: false });
 
     const res = await poller.promoteMergedPrByNumber({
       sessionId: "s1", owner: "o", repo: "r", prNumber: 7, mergedHeadSha: "sha-pinned",
@@ -164,12 +129,7 @@ describe("promoteMergedPrByNumber", () => {
   });
 
   it("promotes a closed-without-merge pull request, which is terminal too", async () => {
-    const sessionManager = makeSessionManager([{ id: "s1", branch: "shipit/feature" }]);
-    const poller = new PrStatusPoller({
-      githubAuth: githubAuthFor({ ...MERGED_PR, state: "closed", merged_at: null }),
-      sessionManager,
-      sseBroadcast: vi.fn(),
-    });
+    const { sessionManager, poller } = setup({ ...MERGED_PR, state: "closed", merged_at: null }, { mergeCallback: false });
 
     await poller.promoteMergedPrByNumber({ sessionId: "s1", owner: "o", repo: "r", prNumber: 7 });
 
@@ -178,11 +138,7 @@ describe("promoteMergedPrByNumber", () => {
   });
 
   it("addresses the pull request by number, never by branch", async () => {
-    const sessionManager = makeSessionManager([{ id: "s1", branch: "shipit/feature" }]);
-    const auth = githubAuthFor(MERGED_PR);
-    const poller = new PrStatusPoller({
-      githubAuth: auth, sessionManager, sseBroadcast: vi.fn(),
-    });
+    const { auth, poller } = setup(MERGED_PR, { mergeCallback: false });
 
     await poller.promoteMergedPrByNumber({ sessionId: "s1", owner: "o", repo: "r", prNumber: 7 });
 

@@ -12,6 +12,7 @@ import {
   PLUGIN_INSTALL_DIR,
   PLUGIN_INSTALL_NETWORK,
   PLUGIN_NPM_CACHE_DIR,
+  type PluginInstallDeps,
 } from "./plugin-install.js";
 import {
   PLUGIN_BROWSERS_DIR,
@@ -221,8 +222,8 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-function run2(docker: Docker) {
-  return createPluginInstallRunner({ docker, image: "worker:test", sessionId: "s1", stateDir });
+function runner(docker: Docker, over: Partial<PluginInstallDeps> = {}) {
+  return createPluginInstallRunner({ docker, image: "worker:test", sessionId: "s1", stateDir, ...over });
 }
 
 describe("installCommands", () => {
@@ -257,7 +258,7 @@ describe("pluginInstallCommand", () => {
 describe("createPluginInstallRunner", () => {
   it("runs nothing when no selected export declares an install", async () => {
     const { docker, containers, createdVolumes } = fakeDocker();
-    const run = createPluginInstallRunner({ docker, image: "worker:test", sessionId: "s1", stateDir });
+    const run = runner(docker);
 
     expect(await run(job([exportWith("probe")]))).toEqual({ ok: true });
     expect(containers).toHaveLength(0);
@@ -267,7 +268,7 @@ describe("createPluginInstallRunner", () => {
   it("gives the install container the overlay volume and NOTHING else", async () => {
     vi.stubEnv("GITHUB_TOKEN", "ghp-should-never-be-inherited");
     const { docker, containers } = fakeDocker();
-    const run = createPluginInstallRunner({ docker, image: "worker:test", sessionId: "s1", stateDir });
+    const run = runner(docker);
 
     expect(await run(job([exportWith("probe", "npm ci")]))).toEqual({ ok: true });
 
@@ -296,7 +297,7 @@ describe("createPluginInstallRunner", () => {
 
   it("overrides the image's worker-owned ENV paths with writable ones", async () => {
     const { docker, containers } = fakeDocker();
-    const run = createPluginInstallRunner({ docker, image: "worker:test", sessionId: "s1", stateDir });
+    const run = runner(docker);
 
     expect(await run(job([exportWith("probe", "npx playwright install chromium")]))).toEqual({ ok: true });
 
@@ -319,7 +320,7 @@ describe("createPluginInstallRunner", () => {
     (docker as unknown as Record<string, unknown>).getImage = () => {
       throw new Error("daemon says no");
     };
-    const run = createPluginInstallRunner({ docker, image: "worker:test", sessionId: "s1", stateDir });
+    const run = runner(docker);
 
     expect(await run(job([exportWith("probe", "npm ci")]))).toEqual({ ok: true });
 
@@ -330,7 +331,7 @@ describe("createPluginInstallRunner", () => {
 
   it("creates the writable layer, and releases the volume when install ends", async () => {
     const { docker, createdVolumes, removedVolumes, containers } = fakeDocker();
-    const run = createPluginInstallRunner({ docker, image: "worker:test", sessionId: "s1", stateDir });
+    const run = runner(docker);
 
     expect(await run(job([exportWith("probe", "npm ci")]))).toEqual({ ok: true });
 
@@ -344,7 +345,7 @@ describe("createPluginInstallRunner", () => {
 
   it("hands the staging checkout over object-aware, never with the plain recursive chown", async () => {
     const { docker } = fakeDocker();
-    const run = createPluginInstallRunner({ docker, image: "worker:test", sessionId: "s1", stateDir });
+    const run = runner(docker);
 
     expect(await run(job([exportWith("probe", "npm ci")]))).toEqual({ ok: true });
 
@@ -358,7 +359,7 @@ describe("createPluginInstallRunner", () => {
     fs.writeFileSync(path.join(work, "upper", "node_modules", "half"), "x");
 
     const { docker } = fakeDocker();
-    const run = createPluginInstallRunner({ docker, image: "worker:test", sessionId: "s1", stateDir });
+    const run = runner(docker);
     await run(job([exportWith("probe", "npm ci")]));
 
     expect(fs.existsSync(path.join(work, "upper", "node_modules"))).toBe(false);
@@ -366,7 +367,7 @@ describe("createPluginInstallRunner", () => {
 
   it("fails with the command's own output, and stamps nothing", async () => {
     const { docker, removedVolumes, createdVolumes } = fakeDocker({ exit: 1, logs: "npm ERR! 404 no-such-pkg" });
-    const run = createPluginInstallRunner({ docker, image: "worker:test", sessionId: "s1", stateDir });
+    const run = runner(docker);
 
     const result = await run(job([exportWith("probe", "npm ci")]));
     expect(result.ok).toBe(false);
@@ -382,7 +383,7 @@ describe("createPluginInstallRunner", () => {
     header[0] = 2; // stderr
     header.writeUInt32BE(payload.length, 4);
     const { docker } = fakeDocker({ exit: 1, logs: Buffer.concat([header, payload]) });
-    const run = createPluginInstallRunner({ docker, image: "worker:test", sessionId: "s1", stateDir });
+    const run = runner(docker);
 
     const result = await run(job([exportWith("probe", "npm ci")]));
     expect(result.reason).toContain("npm ERR! code E404");
@@ -392,7 +393,7 @@ describe("createPluginInstallRunner", () => {
 
   it("stops at the first failing export rather than installing the rest", async () => {
     const { docker, containers } = fakeDocker({ exit: 2 });
-    const run = createPluginInstallRunner({ docker, image: "worker:test", sessionId: "s1", stateDir });
+    const run = runner(docker);
 
     await run(job([exportWith("a", "false"), exportWith("b", "npm ci")]));
     expect(containers).toHaveLength(1);
@@ -400,9 +401,7 @@ describe("createPluginInstallRunner", () => {
 
   it("kills an install that outstays the timeout", async () => {
     const { docker, containers, removedVolumes, createdVolumes } = fakeDocker({ exit: "hang" });
-    const run = createPluginInstallRunner({
-      docker, image: "worker:test", sessionId: "s1", stateDir, timeoutMs: 10,
-    });
+    const run = runner(docker, { timeoutMs: 10 });
 
     const result = await run(job([exportWith("probe", "sleep 9999")]));
     expect(result.ok).toBe(false);
@@ -414,30 +413,22 @@ describe("createPluginInstallRunner", () => {
 
   it("skips a second install of the same generation and commands", async () => {
     const first = fakeDocker();
-    const run1 = createPluginInstallRunner({
-      docker: first.docker, image: "worker:test", sessionId: "s1", stateDir,
-    });
+    const run1 = runner(first.docker);
     await run1(job([exportWith("probe", "npm ci")]));
     expect(fs.existsSync(installStampPath(stateDir, "tools", COMMIT))).toBe(true);
 
     const second = fakeDocker();
-    const run2 = createPluginInstallRunner({
-      docker: second.docker, image: "worker:test", sessionId: "s1", stateDir,
-    });
+    const run2 = runner(second.docker);
     expect(await run2(job([exportWith("probe", "npm ci")]))).toEqual({ ok: true });
     expect(second.containers).toHaveLength(0);
   });
 
   it("re-runs when the install command changed", async () => {
     const first = fakeDocker();
-    await createPluginInstallRunner({
-      docker: first.docker, image: "worker:test", sessionId: "s1", stateDir,
-    })(job([exportWith("probe", "npm ci")]));
+    await runner(first.docker)(job([exportWith("probe", "npm ci")]));
 
     const second = fakeDocker();
-    await createPluginInstallRunner({
-      docker: second.docker, image: "worker:test", sessionId: "s1", stateDir,
-    })(job([exportWith("probe", "npm ci --foreground-scripts")]));
+    await runner(second.docker)(job([exportWith("probe", "npm ci --foreground-scripts")]));
     expect(second.containers).toHaveLength(1);
   });
 
@@ -500,10 +491,7 @@ describe("createPluginInstallRunner", () => {
 
   it("stamps the stack on the netns holder, the install container and the generation volume", async () => {
     const fake = fakeDocker();
-    const run = createPluginInstallRunner({
-      docker: fake.docker, image: "worker:test", sessionId: "s1", stateDir, stackName: "shipit-a",
-      egress: () => CONTAINED_EGRESS,
-    });
+    const run = runner(fake.docker, { stackName: "shipit-a", egress: () => CONTAINED_EGRESS });
 
     expect(await run(job([exportWith("probe", "npm ci")]))).toEqual({ ok: true });
 
@@ -517,7 +505,7 @@ describe("createPluginInstallRunner", () => {
   it("denies its own subnet at the orchestrator API before any container joins", async () => {
     clearUntrustedContainerNetworks();
     const { docker, networksCreated } = fakeDocker();
-    const run = createPluginInstallRunner({ docker, image: "worker:test", sessionId: "s1", stateDir });
+    const run = runner(docker);
 
     expect(isUntrustedContainerIp("172.28.0.7")).toBe(false);
     await run(job([exportWith("probe", "npm ci")]));
@@ -530,10 +518,7 @@ describe("createPluginInstallRunner", () => {
   it("runs a contained session's install in a holder on the install network", async () => {
     const { docker, containers } = fakeDocker();
 
-    const result = await createPluginInstallRunner({
-      docker, image: "worker:test", sessionId: "s1", stateDir,
-      egress: () => CONTAINED_EGRESS,
-    })(job([exportWith("probe", "npm ci")]));
+    const result = await runner(docker, { egress: () => CONTAINED_EGRESS })(job([exportWith("probe", "npm ci")]));
 
     expect(result).toEqual({ ok: true });
     const [holder, install] = containers;
@@ -549,10 +534,9 @@ describe("createPluginInstallRunner", () => {
   it("shares one namespace across a generation's install commands", async () => {
     const { docker, containers } = fakeDocker();
 
-    await createPluginInstallRunner({
-      docker, image: "worker:test", sessionId: "s1", stateDir,
-      egress: () => CONTAINED_EGRESS,
-    })(job([exportWith("a", "npm ci"), exportWith("b", "npm run build")]));
+    await runner(docker, { egress: () => CONTAINED_EGRESS })(
+      job([exportWith("a", "npm ci"), exportWith("b", "npm run build")]),
+    );
 
     const [holder, ...installs] = containers;
     expect(installs).toHaveLength(2);
@@ -565,10 +549,8 @@ describe("createPluginInstallRunner", () => {
   it("fails a contained session's install when containment cannot be installed", async () => {
     const { docker, containers } = fakeDocker();
 
-    const result = await createPluginInstallRunner({
-      docker, image: "worker:test", sessionId: "s1", stateDir,
-      egress: () => ({ ...CONTAINED_EGRESS, sidecarImage: undefined }),
-    })(job([exportWith("probe", "npm ci")]));
+    const run = runner(docker, { egress: () => ({ ...CONTAINED_EGRESS, sidecarImage: undefined }) });
+    const result = await run(job([exportWith("probe", "npm ci")]));
 
     expect(result.ok).toBe(false);
     expect(result.reason).toContain("SESSION_EGRESS_SIDECAR_IMAGE");
@@ -579,10 +561,7 @@ describe("createPluginInstallRunner", () => {
     const { docker } = fakeDocker({ exit: 1, logs: "npm ERR! getaddrinfo EAI_AGAIN\n" });
     const probe = { ...exportWith("probe", "npm ci"), hosts: [{ name: "downloads.vendor.example", optional: false }] };
 
-    const result = await createPluginInstallRunner({
-      docker, image: "worker:test", sessionId: "s1", stateDir,
-      egress: () => CONTAINED_EGRESS,
-    })(job([probe]));
+    const result = await runner(docker, { egress: () => CONTAINED_EGRESS })(job([probe]));
 
     expect(result.ok).toBe(false);
     expect(result.reason).toContain("downloads.vendor.example");
@@ -600,10 +579,7 @@ describe("createPluginInstallRunner", () => {
       hosts: [{ name: "api.vendor.example", optional: false }],
     };
 
-    const result = await createPluginInstallRunner({
-      docker, image: "worker:test", sessionId: "s1", stateDir,
-      egress: () => CONTAINED_EGRESS,
-    })(job([probe]));
+    const result = await runner(docker, { egress: () => CONTAINED_EGRESS })(job([probe]));
 
     expect(result.ok).toBe(false);
     expect(result.reason).toContain("Separately —");
@@ -619,10 +595,7 @@ describe("createPluginInstallRunner", () => {
       hosts: [{ name: "pixellab.ai", optional: true }],
     };
 
-    const result = await createPluginInstallRunner({
-      docker, image: "worker:test", sessionId: "s1", stateDir,
-      egress: () => CONTAINED_EGRESS,
-    })(job([probe]));
+    const result = await runner(docker, { egress: () => CONTAINED_EGRESS })(job([probe]));
 
     expect(result.ok).toBe(false);
     expect(result.reason).not.toContain("pixellab.ai");
@@ -631,11 +604,8 @@ describe("createPluginInstallRunner", () => {
       ...exportWith("probe", "npm ci"),
       hosts: [{ name: "pixellab.ai", optional: false }],
     };
-    const strict = await createPluginInstallRunner({
-      docker: fakeDocker({ exit: 1, logs: "npm ERR! syntax error\n" }).docker,
-      image: "worker:test", sessionId: "s1", stateDir,
-      egress: () => CONTAINED_EGRESS,
-    })(job([required]));
+    const failing = fakeDocker({ exit: 1, logs: "npm ERR! syntax error\n" });
+    const strict = await runner(failing.docker, { egress: () => CONTAINED_EGRESS })(job([required]));
     expect(strict.ok).toBe(false);
     expect(strict.reason).toContain("pixellab.ai");
   });
@@ -644,8 +614,7 @@ describe("createPluginInstallRunner", () => {
     const { docker } = fakeDocker({ exit: 1, logs: "npm ERR! syntax error\n" });
     const probe = { ...exportWith("probe", "npm ci"), hosts: [{ name: "ok.example", optional: false }] };
 
-    const result = await createPluginInstallRunner({
-      docker, image: "worker:test", sessionId: "s1", stateDir,
+    const result = await runner(docker, {
       egress: () => ({
         ...CONTAINED_EGRESS,
         config: { contained: true, extraHosts: ["ok.example"] },
@@ -659,10 +628,7 @@ describe("createPluginInstallRunner", () => {
   it("leaves an uncontained session's install on the plugin network unchanged", async () => {
     const { docker, containers } = fakeDocker();
 
-    await createPluginInstallRunner({
-      docker, image: "worker:test", sessionId: "s1", stateDir,
-      egress: () => UNCONTAINED_PLUGIN_EGRESS,
-    })(job([exportWith("probe", "npm ci")]));
+    await runner(docker, { egress: () => UNCONTAINED_PLUGIN_EGRESS })(job([exportWith("probe", "npm ci")]));
 
     expect(containers).toHaveLength(1);
     expect((containers[0]!.opts.HostConfig as { NetworkMode: string }).NetworkMode)
@@ -676,7 +642,7 @@ describe("createPluginInstallRunner", () => {
       inspect: async () => ({ IPAM: { Config: [] } }),
     });
 
-    const result = await run2(docker)(job([exportWith("probe", "npm ci")]));
+    const result = await runner(docker)(job([exportWith("probe", "npm ci")]));
     expect(result.ok).toBe(false);
     expect(result.reason).toContain("no IPv4 subnet");
     expect(containers).toHaveLength(0);
@@ -684,9 +650,7 @@ describe("createPluginInstallRunner", () => {
 
   it("fails the install when the layer's volume cannot be released", async () => {
     const { docker } = fakeDocker({ heldVolume: true });
-    const result = await createPluginInstallRunner({
-      docker, image: "worker:test", sessionId: "s1", stateDir,
-    })(job([exportWith("probe", "npm ci")]));
+    const result = await runner(docker)(job([exportWith("probe", "npm ci")]));
 
     expect(result.ok).toBe(false);
     expect(result.reason).toContain("could not be released");
@@ -698,9 +662,7 @@ describe("createPluginInstallRunner", () => {
     const containerStarted = new Promise<void>((resolve) => { started = resolve; });
     const { docker, containers } = fakeDocker({ exit: "hang", onStart: () => started() });
     let gone = false;
-    const run = createPluginInstallRunner({
-      docker, image: "worker:test", sessionId: "s1", stateDir, timeoutMs: 60_000,
-    });
+    const run = runner(docker, { timeoutMs: 60_000 });
     const running = run({ ...job([exportWith("probe", "sleep 9999")]), isCancelled: () => gone });
     // The runner also checks before it creates a container; leaving before the start
     // would exercise that check instead of stopping a running install.
@@ -716,9 +678,7 @@ describe("createPluginInstallRunner", () => {
 
   it("does not start the next export's install once the session is gone", async () => {
     const { docker, containers } = fakeDocker();
-    const result = await createPluginInstallRunner({
-      docker, image: "worker:test", sessionId: "s1", stateDir,
-    })({
+    const result = await runner(docker)({
       ...job([exportWith("a", "npm ci"), exportWith("b", "npm ci")]),
       isCancelled: () => containers.length >= 1,
     });
@@ -729,14 +689,7 @@ describe("createPluginInstallRunner", () => {
 
   it("translates the layer onto the daemon's view of the state volume", async () => {
     const { docker, createdVolumes } = fakeDocker();
-    const run = createPluginInstallRunner({
-      docker,
-      image: "worker:test",
-      sessionId: "s1",
-      stateDir,
-      workspaceVolume: "shipit-workspace",
-      stateRoot: stateDir,
-    });
+    const run = runner(docker, { workspaceVolume: "shipit-workspace", stateRoot: stateDir });
     await run(job([exportWith("probe", "npm ci")]));
 
     const o = createdVolumes[0]!.DriverOpts!.o;
@@ -750,9 +703,7 @@ describe("createPluginInstallRunner", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
 
     try {
-      const result = await createPluginInstallRunner({
-        docker, image: "worker:test", sessionId: "s1", stateDir,
-      })(job([exportWith("probe", "npm ci")]));
+      const result = await runner(docker)(job([exportWith("probe", "npm ci")]));
 
       expect(result).toEqual({ ok: true });
       const line = warn.mock.calls.map((c) => c.join(" ")).find((c) => c.includes(containers[0]!.id));
@@ -788,8 +739,7 @@ describe("createPluginInstallRunner and the shared dependency store", () => {
 
   it("promotes what it installed, so the next commit does not install it again", async () => {
     const first = fakeDocker({ onStart: installs() });
-    const runner = { image: "worker:test", sessionId: "s1", stateDir, depStoreDir: stateDir };
-    const cold = await createPluginInstallRunner({ ...runner, docker: first.docker })(job([npmExport()]));
+    const cold = await runner(first.docker, { depStoreDir: stateDir })(job([npmExport()]));
 
     expect(first.containers).toHaveLength(1);
     expect(cold.basePins).toHaveLength(2);
@@ -797,7 +747,7 @@ describe("createPluginInstallRunner and the shared dependency store", () => {
 
     const nextCommit = "e".repeat(40);
     const next = fakeDocker({ onStart: installs(nextCommit) });
-    const warm = await createPluginInstallRunner({ ...runner, docker: next.docker })({
+    const warm = await runner(next.docker, { depStoreDir: stateDir })({
       ...job([npmExport()]), commit: nextCommit, generationId: nextCommit,
     });
 
@@ -812,19 +762,18 @@ describe("createPluginInstallRunner and the shared dependency store", () => {
   });
 
   it("docs/266 — a forced retry installs even when the shared store has a hit", async () => {
-    const runner = { image: "worker:test", sessionId: "s1", stateDir, depStoreDir: stateDir };
     const first = fakeDocker({ onStart: installs() });
-    await createPluginInstallRunner({ ...runner, docker: first.docker })(job([npmExport()]));
+    await runner(first.docker, { depStoreDir: stateDir })(job([npmExport()]));
 
     const nextCommit = "e".repeat(40);
     const warm = fakeDocker({ onStart: installs(nextCommit) });
-    await createPluginInstallRunner({ ...runner, docker: warm.docker })({
+    await runner(warm.docker, { depStoreDir: stateDir })({
       ...job([npmExport()]), commit: nextCommit, generationId: nextCommit,
     });
     expect(warm.containers).toHaveLength(0);
 
     const forced = fakeDocker({ onStart: installs(nextCommit) });
-    const result = await createPluginInstallRunner({ ...runner, docker: forced.docker })({
+    const result = await runner(forced.docker, { depStoreDir: stateDir })({
       ...job([npmExport()]), commit: nextCommit, generationId: nextCommit, force: true,
     });
 
@@ -833,15 +782,14 @@ describe("createPluginInstallRunner and the shared dependency store", () => {
   });
 
   it("installs cold when the dependency inputs move, and shares the new tree", async () => {
-    const runner = { image: "worker:test", sessionId: "s1", stateDir, depStoreDir: stateDir };
     const first = fakeDocker({ onStart: installs() });
-    const cold = await createPluginInstallRunner({ ...runner, docker: first.docker })(job([npmExport()]));
+    const cold = await runner(first.docker, { depStoreDir: stateDir })(job([npmExport()]));
 
     const movedCommit = "f".repeat(40);
     const second = fakeDocker({ onStart: installs(movedCommit) });
     const exp = npmExport();
     fs.writeFileSync(path.join(stagingDir, "package-lock.json"), `{"lockfileVersion":4}`);
-    const moved = await createPluginInstallRunner({ ...runner, docker: second.docker })({
+    const moved = await runner(second.docker, { depStoreDir: stateDir })({
       ...job([exp]), commit: movedCommit, generationId: movedCommit,
     });
 
@@ -852,9 +800,7 @@ describe("createPluginInstallRunner and the shared dependency store", () => {
 
   it("never mounts the store into the container that runs plugin code (req 19)", async () => {
     const { docker, containers, createdVolumes } = fakeDocker({ onStart: installs() });
-    await createPluginInstallRunner({
-      docker, image: "worker:test", sessionId: "s1", stateDir, depStoreDir: stateDir,
-    })(job([npmExport()]));
+    await runner(docker, { depStoreDir: stateDir })(job([npmExport()]));
 
     const o = createdVolumes[0]!.DriverOpts!.o;
     expect(o.split(",")[0]).toBe(`lowerdir=${stagingDir}`);
@@ -881,9 +827,7 @@ describe("createPluginInstallRunner and the shared dependency store", () => {
   // `index-v5` and get their postinstall run by the next install of that plugin.
   it("keeps npm's resolution index out of the shared download cache (planning#603)", async () => {
     const { docker, containers } = fakeDocker({ onStart: installs() });
-    await createPluginInstallRunner({
-      docker, image: "worker:test", sessionId: "s1", stateDir, depStoreDir: stateDir,
-    })(job([npmExport()]));
+    await runner(docker, { depStoreDir: stateDir })(job([npmExport()]));
 
     const opts = containers[0]!.opts as {
       Env: string[];
@@ -905,11 +849,8 @@ describe("createPluginInstallRunner and the shared dependency store", () => {
   });
 
   it("gives each install job an npm cache with no trace of the last one (planning#603)", async () => {
-    const runner = {
-      image: "worker:test", sessionId: "s1", stateDir, depStoreDir: stateDir,
-    };
     const first = fakeDocker({ onStart: installs() });
-    await createPluginInstallRunner({ ...runner, docker: first.docker })(job([npmExport()]));
+    await runner(first.docker, { depStoreDir: stateDir })(job([npmExport()]));
 
     const source = (first.containers[0]!.opts.HostConfig as {
       Mounts: { Source: string; Target: string; VolumeOptions?: { Subpath?: string } }[];
@@ -925,7 +866,7 @@ describe("createPluginInstallRunner and the shared dependency store", () => {
     // `force`, so this re-runs the install rather than adopting the shared base — the one
     // path that reaches this directory a second time. Any other job has its own.
     const second = fakeDocker({ onStart: installs() });
-    await createPluginInstallRunner({ ...runner, docker: second.docker })(
+    await runner(second.docker, { depStoreDir: stateDir })(
       { ...job([npmExport()]), force: true },
     );
 
@@ -935,10 +876,9 @@ describe("createPluginInstallRunner and the shared dependency store", () => {
   it("keeps the download cache in this repository's own subtree (req 15)", async () => {
     const one = fakeDocker({ onStart: installs() });
     const two = fakeDocker({ onStart: installs() });
-    const runner = { image: "worker:test", sessionId: "s1", stateDir, depStoreDir: stateDir };
-    await createPluginInstallRunner({ ...runner, docker: one.docker })(job([npmExport()]));
+    await runner(one.docker, { depStoreDir: stateDir })(job([npmExport()]));
     const otherCommit = "a".repeat(40);
-    await createPluginInstallRunner({ ...runner, docker: two.docker })({
+    await runner(two.docker, { depStoreDir: stateDir })({
       ...job([npmExport()]), source: "acme/other", commit: otherCommit, generationId: otherCommit,
     });
 
@@ -948,13 +888,12 @@ describe("createPluginInstallRunner and the shared dependency store", () => {
   });
 
   it("re-installs when a base the stamp recorded is gone", async () => {
-    const runner = { image: "worker:test", sessionId: "s1", stateDir, depStoreDir: stateDir };
     const first = fakeDocker({ onStart: installs() });
-    const cold = await createPluginInstallRunner({ ...runner, docker: first.docker })(job([npmExport()]));
+    const cold = await runner(first.docker, { depStoreDir: stateDir })(job([npmExport()]));
 
     fs.rmSync(path.join(stateDir, "overlay-base"), { recursive: true, force: true });
     const again = fakeDocker({ onStart: installs() });
-    const redone = await createPluginInstallRunner({ ...runner, docker: again.docker })(job([npmExport()]));
+    const redone = await runner(again.docker, { depStoreDir: stateDir })(job([npmExport()]));
 
     expect(again.containers).toHaveLength(1);
     expect(redone.basePins).toEqual(cold.basePins);
@@ -965,9 +904,7 @@ describe("createPluginInstallRunner and the shared dependency store", () => {
     // Fail pointer publication after the base rename has emptied the layer.
     fs.writeFileSync(path.join(stateDir, "overlay-base-meta"), "not a directory");
 
-    const result = await createPluginInstallRunner({
-      docker, image: "worker:test", sessionId: "s1", stateDir, depStoreDir: stateDir,
-    })(job([npmExport()]));
+    const result = await runner(docker, { depStoreDir: stateDir })(job([npmExport()]));
 
     expect(containers).toHaveLength(1);
     expect(result.ok).toBe(false);
@@ -983,9 +920,7 @@ describe("createPluginInstallRunner and the shared dependency store", () => {
       ...exportWith("probe", "pip install --no-cache-dir --target vendor/py -r requirements.txt"),
       depDirs: ["vendor/py"],
     };
-    const result = await createPluginInstallRunner({
-      docker, image: "worker:test", sessionId: "s1", stateDir, depStoreDir: stateDir,
-    })(job([exp]));
+    const result = await runner(docker, { depStoreDir: stateDir })(job([exp]));
 
     expect(containers).toHaveLength(1);
     expect(result).toEqual({ ok: true });
@@ -998,9 +933,7 @@ describe("createPluginInstallRunner and the shared dependency store", () => {
 
   it("says nothing when the tree IS shared", async () => {
     const { docker } = fakeDocker({ onStart: installs() });
-    const result = await createPluginInstallRunner({
-      docker, image: "worker:test", sessionId: "s1", stateDir, depStoreDir: stateDir,
-    })(job([npmExport()]));
+    const result = await runner(docker, { depStoreDir: stateDir })(job([npmExport()]));
 
     expect(result.basePins).toHaveLength(2);
     expect(installRecord()?.depStoreReason).toBeUndefined();
@@ -1008,9 +941,7 @@ describe("createPluginInstallRunner and the shared dependency store", () => {
 
   it("records a dep dir the install left empty, which no plan could have predicted", async () => {
     const { docker, containers } = fakeDocker();
-    const result = await createPluginInstallRunner({
-      docker, image: "worker:test", sessionId: "s1", stateDir, depStoreDir: stateDir,
-    })(job([npmExport()]));
+    const result = await runner(docker, { depStoreDir: stateDir })(job([npmExport()]));
 
     expect(containers).toHaveLength(1);
     expect(result).toEqual({ ok: true });
@@ -1025,9 +956,8 @@ describe("createPluginInstallRunner and the shared dependency store", () => {
       ...exportWith("probe", "pip install --target vendor/py -r requirements.txt"),
       depDirs: ["vendor/py"],
     };
-    const runner = { image: "worker:test", sessionId: "s1", stateDir, depStoreDir: stateDir };
-    await createPluginInstallRunner({ ...runner, docker: fakeDocker().docker })(job([exp]));
-    await createPluginInstallRunner({ ...runner, docker: fakeDocker().docker })(job([exp]));
+    await runner(fakeDocker().docker, { depStoreDir: stateDir })(job([exp]));
+    await runner(fakeDocker().docker, { depStoreDir: stateDir })(job([exp]));
 
     const record = installRecord();
     expect(record?.outcome).toBe("skipped-stamp");
@@ -1036,9 +966,7 @@ describe("createPluginInstallRunner and the shared dependency store", () => {
 
   it("does nothing different without a store configured", async () => {
     const { docker, containers } = fakeDocker({ onStart: installs() });
-    const result = await createPluginInstallRunner({
-      docker, image: "worker:test", sessionId: "s1", stateDir,
-    })(job([npmExport()]));
+    const result = await runner(docker)(job([npmExport()]));
 
     expect(containers).toHaveLength(1);
     expect(result).toEqual({ ok: true });
@@ -1051,28 +979,28 @@ describe("createPluginInstallRunner — forced retry and the install record", ()
 
   it("runs the install again for a generation the stamp calls done", async () => {
     const first = fakeDocker();
-    await run2(first.docker)(job([exportWith("probe", "npm ci")]));
+    await runner(first.docker)(job([exportWith("probe", "npm ci")]));
     expect(fs.existsSync(installStampPath(stateDir, "tools", COMMIT))).toBe(true);
 
     const skipped = fakeDocker();
-    await run2(skipped.docker)(job([exportWith("probe", "npm ci")]));
+    await runner(skipped.docker)(job([exportWith("probe", "npm ci")]));
     expect(skipped.containers).toHaveLength(0);
 
     const forced = fakeDocker();
-    const result = await run2(forced.docker)({ ...job([exportWith("probe", "npm ci")]), force: true });
+    const result = await runner(forced.docker)({ ...job([exportWith("probe", "npm ci")]), force: true });
     expect(result.ok).toBe(true);
     expect(forced.containers).toHaveLength(1);
   });
 
   it("records a successful install, and the commit it was for", async () => {
-    await run2(fakeDocker().docker)(job([exportWith("probe", "npm ci")]));
+    await runner(fakeDocker().docker)(job([exportWith("probe", "npm ci")]));
     const record = readInstallRecord(pluginsDir(), "tools");
     expect(record).toMatchObject({ outcome: "succeeded", commit: COMMIT });
   });
 
   it("records what a SUCCESSFUL install printed", async () => {
     const docker = fakeDocker({ logs: "added 41 packages\nbuilt dist/index.js" }).docker;
-    await run2(docker)(job([exportWith("probe", "npm ci && npm run build")]));
+    await runner(docker)(job([exportWith("probe", "npm ci && npm run build")]));
 
     const record = readInstallRecord(pluginsDir(), "tools");
     expect(record?.outcome).toBe("succeeded");
@@ -1081,7 +1009,7 @@ describe("createPluginInstallRunner — forced retry and the install record", ()
 
   it("asks the daemon for a bounded number of lines, not the whole log", async () => {
     const { docker, logCalls } = fakeDocker({ logs: "added 41 packages" });
-    await run2(docker)(job([exportWith("probe", "npm ci")]));
+    await runner(docker)(job([exportWith("probe", "npm ci")]));
 
     expect(logCalls).toHaveLength(1);
     expect(logCalls[0]).toMatchObject({ tail: 40, stdout: true, stderr: true });
@@ -1089,7 +1017,7 @@ describe("createPluginInstallRunner — forced retry and the install record", ()
 
   it("bounds a successful install's output exactly as a failure's is bounded", async () => {
     const docker = fakeDocker({ logs: `${"x".repeat(9000)}\nTAIL-MARKER` }).docker;
-    await run2(docker)(job([exportWith("probe", "npm ci")]));
+    await runner(docker)(job([exportWith("probe", "npm ci")]));
 
     const output = readInstallRecord(pluginsDir(), "tools")?.output ?? "";
     expect(output.length).toBeLessThanOrEqual(2001);
@@ -1099,7 +1027,7 @@ describe("createPluginInstallRunner — forced retry and the install record", ()
 
   it("bounds the whole run, not each command, when several exports install", async () => {
     const docker = fakeDocker({ logs: "y".repeat(1800) }).docker;
-    await run2(docker)(job([exportWith("a", "npm ci"), exportWith("b", "npm ci")]));
+    await runner(docker)(job([exportWith("a", "npm ci"), exportWith("b", "npm ci")]));
 
     const output = readInstallRecord(pluginsDir(), "tools")?.output ?? "";
     expect(output.length).toBeLessThanOrEqual(2001);
@@ -1107,8 +1035,8 @@ describe("createPluginInstallRunner — forced retry and the install record", ()
   });
 
   it("does not erase the output when the same commit re-stages and skips", async () => {
-    await run2(fakeDocker({ logs: "built dist/index.js" }).docker)(job([exportWith("probe", "npm ci")]));
-    await run2(fakeDocker({ logs: "ignored" }).docker)(job([exportWith("probe", "npm ci")]));
+    await runner(fakeDocker({ logs: "built dist/index.js" }).docker)(job([exportWith("probe", "npm ci")]));
+    await runner(fakeDocker({ logs: "ignored" }).docker)(job([exportWith("probe", "npm ci")]));
 
     const record = readInstallRecord(pluginsDir(), "tools");
     expect(record?.outcome).toBe("skipped-stamp");
@@ -1117,9 +1045,9 @@ describe("createPluginInstallRunner — forced retry and the install record", ()
   });
 
   it("does not carry an output forward onto a different commit", async () => {
-    await run2(fakeDocker({ logs: "built dist/index.js" }).docker)(job([exportWith("probe", "npm ci")]));
+    await runner(fakeDocker({ logs: "built dist/index.js" }).docker)(job([exportWith("probe", "npm ci")]));
     const other = { ...job([exportWith("probe", "npm ci")]), commit: "d".repeat(40) };
-    await run2(fakeDocker({ logs: "added 3 packages" }).docker)(other);
+    await runner(fakeDocker({ logs: "added 3 packages" }).docker)(other);
 
     const record = readInstallRecord(pluginsDir(), "tools");
     expect(record?.commit).toBe("d".repeat(40));
@@ -1129,9 +1057,7 @@ describe("createPluginInstallRunner — forced retry and the install record", ()
 
   it("keeps a hung install's partial output instead of losing it with the container", async () => {
     const { docker } = fakeDocker({ exit: "hang", logs: "compiling src/index.ts" });
-    const result = await createPluginInstallRunner({
-      docker, image: "worker:test", sessionId: "s1", stateDir, timeoutMs: 10,
-    })(job([exportWith("probe", "npm run build")]));
+    const result = await runner(docker, { timeoutMs: 10 })(job([exportWith("probe", "npm run build")]));
 
     expect(result.ok).toBe(false);
     expect(readInstallRecord(pluginsDir(), "tools")?.output).toContain("compiling src/index.ts");
@@ -1139,7 +1065,7 @@ describe("createPluginInstallRunner — forced retry and the install record", ()
 
   it("records a FAILED install with its output — the evidence that had nowhere to live", async () => {
     const failing = fakeDocker({ exit: 1, logs: "npm ERR! missing script: build" });
-    const result = await run2(failing.docker)(job([exportWith("probe", "npm run build")]));
+    const result = await runner(failing.docker)(job([exportWith("probe", "npm run build")]));
 
     expect(result.ok).toBe(false);
     const record = readInstallRecord(pluginsDir(), "tools");
@@ -1149,13 +1075,13 @@ describe("createPluginInstallRunner — forced retry and the install record", ()
   });
 
   it("records a skip as a skip, not as a success", async () => {
-    await run2(fakeDocker().docker)(job([exportWith("probe", "npm ci")]));
-    await run2(fakeDocker().docker)(job([exportWith("probe", "npm ci")]));
+    await runner(fakeDocker().docker)(job([exportWith("probe", "npm ci")]));
+    await runner(fakeDocker().docker)(job([exportWith("probe", "npm ci")]));
     expect(readInstallRecord(pluginsDir(), "tools")?.outcome).toBe("skipped-stamp");
   });
 
   it("writes nothing for a repository whose exports declare no install", async () => {
-    await run2(fakeDocker().docker)(job([exportWith("probe")]));
+    await runner(fakeDocker().docker)(job([exportWith("probe")]));
     expect(readInstallRecord(pluginsDir(), "tools")).toBeNull();
   });
 });

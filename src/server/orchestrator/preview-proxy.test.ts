@@ -310,6 +310,19 @@ function fakeNavigation(
   };
 }
 
+async function unhandledRejectionsDuring(act: () => void): Promise<unknown[]> {
+  const rejections: unknown[] = [];
+  const onRejection = (reason: unknown) => rejections.push(reason);
+  process.on("unhandledRejection", onRejection);
+  try {
+    act();
+    await new Promise((resolve) => setImmediate(resolve));
+  } finally {
+    process.off("unhandledRejection", onRejection);
+  }
+  return rejections;
+}
+
 describe("injected preview script — path reporting", () => {
   it("reports the current path to the parent on load", () => {
     const { posted } = runInjectedScript({ pathname: "/orders/8842", search: "?tab=open", hash: "" });
@@ -387,16 +400,10 @@ describe("injected preview script — toolbar history navigation", () => {
   });
 
   it("swallows a rejection when the entry list moves between check and call", async () => {
-    const rejections: unknown[] = [];
-    const onRejection = (reason: unknown) => rejections.push(reason);
-    process.on("unhandledRejection", onRejection);
-    try {
+    const rejections = await unhandledRejectionsDuring(() => {
       const { nav } = fakeNavigation({ canGoBack: true, rejectWith: "InvalidStateError" });
       runInjectedScript(undefined, nav).toolbar("back");
-      await new Promise((resolve) => setImmediate(resolve));
-    } finally {
-      process.off("unhandledRejection", onRejection);
-    }
+    });
     expect(rejections).toEqual([]);
   });
 
@@ -593,18 +600,12 @@ describe("injected preview script — the previewed page's own traversal", () =>
   });
 
   it("swallows a rejected traversal so the app's console stays clean", async () => {
-    const rejections: unknown[] = [];
-    const onRejection = (reason: unknown) => rejections.push(reason);
-    process.on("unhandledRejection", onRejection);
-    try {
+    const rejections = await unhandledRejectionsDuring(() => {
       const { nav } = fakeNavigation({ entries: ["a", "b", "c"], currentIndex: 2, rejectWith: "InvalidStateError" });
       const { history } = runInjectedScript(undefined, nav);
       history.back();
       history.go(-2);
-      await new Promise((resolve) => setImmediate(resolve));
-    } finally {
-      process.off("unhandledRejection", onRejection);
-    }
+    });
     expect(rejections).toEqual([]);
   });
 });
@@ -784,15 +785,12 @@ describe("injected preview script — pointer navigation", () => {
   });
 
   it("swallows a rejected navigation instead of spilling it into the app's console", async () => {
-    const rejections: unknown[] = [];
-    const onRejection = (r: unknown) => rejections.push(r);
-    process.on("unhandledRejection", onRejection);
-    const { nav } = fakeNavigation({ rejectWith: "AbortError" });
-    const { toolbar } = runInjectedScript({ ...AT }, nav);
+    const rejections = await unhandledRejectionsDuring(() => {
+      const { nav } = fakeNavigation({ rejectWith: "AbortError" });
+      const { toolbar } = runInjectedScript({ ...AT }, nav);
 
-    toolbar("navigate", { url: "https://preview.localhost:3001/orders/8842" });
-    await new Promise((resolve) => setImmediate(resolve));
-    process.off("unhandledRejection", onRejection);
+      toolbar("navigate", { url: "https://preview.localhost:3001/orders/8842" });
+    });
 
     expect(rejections).toEqual([]);
   });
