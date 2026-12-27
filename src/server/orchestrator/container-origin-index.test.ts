@@ -91,15 +91,7 @@ describe("container-origin index", () => {
     expect(listContainers.mock.calls.length).toBe(afterFirst);
   });
 
-  it("still resolves a session container's IP to its session", async () => {
-    const { docker } = createFakeDocker([entry("svc", SESSION, SERVICE_IP)]);
-    manager = createManager(docker);
-
-    expect(await manager.getSessionByAnyContainerIp(SERVICE_IP)).toEqual({ sessionId: SESSION });
-    expect(await manager.getSessionByAnyContainerIp(SERVICE_IP)).toEqual({ sessionId: SESSION });
-  });
-
-  it("resolves it without any help from the session network ranges", async () => {
+  it("resolves a session container's IP without any help from the session network ranges", async () => {
     const { docker } = createFakeDocker([entry("svc", SESSION, SERVICE_IP)]);
     manager = createManager(docker);
 

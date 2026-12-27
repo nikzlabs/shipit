@@ -346,15 +346,6 @@ describe("AutoMergeManager.handleManaged", () => {
     expect(mergePullRequest).not.toHaveBeenCalled();
   });
 
-  it("still merges when checks pass (checks.state === 'success') — unchanged behavior", async () => {
-    const { manager, mergePullRequest } = armed();
-
-    await manager.handleManaged("s1", makeSummary("success", "mergeable"), "o", "r");
-
-    expect(mergePullRequest).toHaveBeenCalledTimes(1);
-    expect(manager.get("s1")?.completed).toBe(true);
-  });
-
   it.each(["review_required", "changes_requested"] as const)(
     "does NOT merge when reviewDecision is %s, even with CI green",
     async (reviewDecision) => {
@@ -422,14 +413,6 @@ describe("AutoMergeManager.handleManaged", () => {
       const { manager, mergePullRequest } = armed();
 
       await manager.handleManaged("s1", withSync("behind", 0, 3), "o", "r");
-
-      expect(mergePullRequest).toHaveBeenCalledTimes(1);
-    });
-
-    it("merges when the POLL-TIME sync state is unknown — that reading is stale by design", async () => {
-      const { manager, mergePullRequest } = armed();
-
-      await manager.handleManaged("s1", makeSummary("success", "mergeable"), "o", "r");
 
       expect(mergePullRequest).toHaveBeenCalledTimes(1);
     });

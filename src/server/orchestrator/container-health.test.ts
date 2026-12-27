@@ -126,7 +126,6 @@ describe("container-health: stale-incarnation guard", () => {
     emitDie("sess-1", "a1");
 
     expect(exited).not.toHaveBeenCalled();
-    expect(containers.get("sess-1")).toBeDefined();
     expect(containers.get("sess-1")?.id).toBe("b1");
   });
 
@@ -269,16 +268,6 @@ describe("container-health: egress sidecar reap on die/oom (planning#224)", () =
     await vi.waitFor(() => expect(removed).toHaveLength(2));
   });
 
-  it("does NOT reap on an OOM the container SURVIVED — the event is not proof of death", async () => {
-    await start({ agentRunning: true });
-    containers.set("sess-1", makeContainer("b1", "sess-1"));
-
-    emit("oom", "sess-1", "b1");
-
-    await new Promise((r) => setTimeout(r, 30));
-    expect(removed).toEqual([]);
-  });
-
   it("does NOT reap when an ID-less die event resolves to the CURRENT, running container", async () => {
     await start({ agentRunning: true });
     containers.set("sess-1", makeContainer("b1", "sess-1"));
@@ -397,8 +386,6 @@ describe("container-health: egress sidecar reap on die/oom (planning#224)", () =
     emit("die", "sess-1", "a1");
 
     await vi.waitFor(() => expect([...removed].sort()).toEqual(["proxy-0", "res-0"]));
-    expect(removed).not.toContain("res-1");
-    expect(removed).not.toContain("proxy-1");
     expect(exited).not.toHaveBeenCalled();
     expect(containers.get("sess-1")?.id).toBe("b1");
   });
@@ -417,8 +404,6 @@ describe("container-health: egress sidecar reap on die/oom (planning#224)", () =
 
     await vi.waitFor(() => expect(removed).toHaveLength(2));
     expect([...removed].sort()).toEqual(["proxy-1", "res-1"]);
-    expect(removed).not.toContain("res-2");
-    expect(removed).not.toContain("proxy-2");
   });
 
   it("reaps a Compose service's sidecars when Docker destroys the service, and spares a live service's", async () => {

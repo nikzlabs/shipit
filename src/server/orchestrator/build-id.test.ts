@@ -34,10 +34,6 @@ describe("composeVersion", () => {
     const v = composeVersion("edge", baked, head, noTag);
     expect(v.commit).toBe(baked);
     expect(v.version).toBe("main @ 1111111");
-  });
-
-  it("flags a mismatch when checkout HEAD is ahead of the running image", () => {
-    const v = composeVersion("edge", baked, head, noTag);
     expect(v.mismatch).toBe(true);
   });
 
